@@ -204,4 +204,57 @@ Format on every changed C# file: clean. Build of `Sprk.Bff.Api`: 0 warnings, 0 e
 3. **Which record a notice names.** It is the core record, otherwise the source Action. Confirm that the access check on that record (and not on the created Task) is the right gate.
 4. **The count rule against #4240.** Ruling C counts all represented users, so internal plus external counts as several. #4240 counts only Eligible users. Which rule wins when the two helpers are merged?
 
-rework: fix-round-1 task 407a
+## uac-r2 rulings 2026-12-13
+
+Three review rulings applied after the finish round. The open question 0 above is answered (transient faults are retried); open question 3 is answered below.
+
+### Ruling 1: the outbox writer-only guard names the rule for future nodes
+
+`tests/integration/data-mutation/Notifications/RulesNoticeOutboxWriterOnlyTests.cs` now states, in its class remarks, that any FUTURE executor node that creates a row of a chosen table must get its own `sprk_notificationoutbox` must-fire in that file. The trigger is a test, not prose: `EveryExecutorType_IsAccountedFor` compares `Enum.GetNames<ExecutorType>()` with a closed list (`AccountedExecutorTypes`, 33 types) and fails when a type is added or removed, with the rule in its failure message. A new node type cannot appear without its author deciding there whether it writes a row of a chosen table. Today only `UpdateRecord` does (must-fire exists); `QueryDataverse` only reads. Seeded: removing `ReturnResponse` from the list fails the guard.
+
+### Ruling 3 (answer): what the recipient sees
+
+The notice names exactly ONE record, the one the recipient access check is asked about. No Task is named, titled or linked anywhere, so no second check is added.
+
+| Where | Evidence | What it carries |
+|---|---|---|
+| Envelope | `RulesNoticeEnvelope.cs:23-39` (5 properties) built at `NotifyHandler.cs:202` | `kind`, `regardingRecordId`, `regardingRecordType` (the role's record: the source Action's core record, else the source Action), `ruleKey`, `outcomeKind`. No title, no snippet, no Task id. |
+| Outbox row | `OutboxService.cs:145-164` | `ownerid`, `sprk_kind`, `sprk_envelope`, and the same regarding id and type. No name column. |
+| Access check | `NotifyHandler.cs:182` | Asked on `record.Table` / `record.Id`, the same record the envelope names. Pinned by `TheEnvelope_IsIdsOnly` (the single access question equals the envelope's regarding id and type). |
+| Ping | `SignalRDeliveryService.cs:24` (`NotificationSignal`) | Outbox row id and kind only. |
+| Poll | `NotificationsEndpoints.cs:237-246` (`ToPendingItem`) | The row id, the kind and the envelope as written; no enrichment, no title lookup. |
+| Client | `Spaarke.Notifications/src/kindRouter.ts:72` | A kind with no registered handler is a silent no-op. A grep for `registerHandler` finds only the SpaarkeAi bootstrap (`notificationsBootstrap.ts:71-85`: communication-arrived, communication-assessed, suggestion) and the communications widget; none registers `rules-notice`. The external SPA's `NotificationBell.tsx` is a different mechanism (its own item model, `grant` and communication items), not the spine. |
+
+So today the recipient sees nothing rendered for a rules notice (the row is in the poll; no host draws it). When a host adds a renderer, it can show only the record id and table, the rule key and the outcome kind; any title it shows must come from reading the record as the recipient, through the BFF. The Notify handler creates no Task (the CreateTask intent is a separate intent with its own claim), so there is no Task to check. Changed: nothing for this ruling. If a future envelope adds a title or the id of any other record (a Task, a document), the handler must add a `CheckAsync` on that record, with the same lease and the same fixed order, before the outbox write, and a non-Allowed answer is a coded drop.
+
+### Ruling 4: transient faults retry
+
+| Before | After |
+|---|---|
+| `recipient_unreadable`, `access_unverified` and `outbox_write_failed` ended the intent as a permanent `Refused`: claim released, run `Executed`, the notice lost with only a counter. | The three throw `NotifyTransientFaultException` (code only, never a message). The executor treats it as a handler fault: it releases that intent's claim (`PlanExecutor.ApplyAsync` catch), stops the plan and returns `Failed`; `EvaluateActionJobHandler` fails the delivery retryably (5 deliveries, 1/2/4/8 minutes). |
+| | The retry re-claims only the intent that faulted. An intent already delivered keeps this run's claim, is called again, finds its row under the deterministic id (duplicate create, `OutboxService.IsDuplicateRow`) and sends no second ping. |
+| | Final delivery: `PlanExecutionRequest` gains an optional `FinalDelivery` (default false), set from `job.IsFinalDelivery` at the one construction in `EvaluateActionJobHandler.ExecuteAsync`. On it the same three cases end as the old coded, counted `Refused` drop, so the run completes with that recipient dropped and the plan goes on. |
+
+- **Where the final attempt is known.** Only the job (`JobContract.IsFinalDelivery`). The executor and the handler cannot know it, so it is passed down in the request. The interactive commit passes nothing (false): a fault fails that call and the person tries again.
+- **What stays permanent (definite answers, never thrown):** unmapped role, external role, empty role, unresolved contact, several users, disabled user, removed or inactive contact, recipient flagged external, refused access, owner-Read refusal (0x80040299), a duplicate row, and the unprovisioned binding column. The last one is now its own status and outcome word (`binding-column-missing`; code still `recipient_unreadable`) because a retry reads the same.
+- **Counting.** A retried fault is logged (code and exception type only) and is NOT counted; the final delivery counts the drop once. This keeps `notification.recipient_skipped` one per lost notice, not one per attempt.
+- **Tests that changed, and why.** `AContactThatIsNotExactlyOneEnabledPerson_DropsTheRecipient` lost its three read-fault rows (they now throw) and its binding-column row expects the new outcome word. `AnAccessCheckThatIsNotAllowed_WritesNothing` is split: Refused stays a permanent drop, Unverified is retried. `AnOutboxWriteFault_IsCoded_NotThrown` is now `AnOutboxWriteFault_IsRetried_NotDropped`. The seam negative-access theory keeps only Refused; Unverified moved to the retry tests.
+- **Noticed, not changed:** (a) `IsExternalOrUnresolvableAsync` still turns a THROWING identity read into "external" (permanent `recipient_external` drop). It is the same class of fault as the three above, but the ruling named three cases and the helper is shared with #4177 producers. (b) On a retry, an intent already delivered runs the whole pipeline again (resolve, external check, access check) before the duplicate create, so a transient fault on that re-check fails the retry, or on the final delivery records `Refused` for a notice that was delivered. Checking the row first would avoid it; it changes the handler's order, so it is left for a ruling.
+
+### Tests and gates (uac-r2 rulings)
+
+New or changed tests: `NotifyHandlerTests` (read faults retried and dropped on the final delivery, unverified access, outbox fault, each with count assertions; every definite answer stays `Refused`), `NotifyOutcomeSeamTests` (5 new through the real executor: a fault after recipient 1 was written then a retry gives recipient 1 one row and one ping; unverified access; read fault; the three faults on the final delivery; definite answers never retried), `EvaluateActionJobHandlerResumeTests.The_executor_is_told_which_delivery_is_the_final_one`, `EveryExecutorType_IsAccountedFor`.
+
+Seeded breaks (file copied, mutated, tests run, restored; hash identical):
+
+| Break | Result |
+|---|---|
+| S1 the outbox fault is dropped again (old behaviour) | 2 fail: the retry seam test, the unit retry test |
+| S2 the handler ignores `FinalDelivery` | 8 fail: every final-delivery test (unit and seam) |
+| S3 the job does not pass `FinalDelivery` | 1 fails: the job test |
+| S4 a duplicate row is not treated as delivered | 4 fail: the no-second-row tests and both retry seam tests |
+| S5 a node type missing from the guard's list | the guard fails |
+| S6 the binding-column answer is treated as a fault | the must-not-fire row fails |
+| S7 a retried fault is counted | the unverified retry test fails |
+
+Gates: format on every changed C# file clean; `dotnet build src/server/api/Sprk.Bff.Api/` 0 warnings, 0 errors; unit, filtered `Notify|Outbox|RulesNotice|Rules` 3752 of 3752 (includes the seam tests); full ArchTests 3446 of 3446; full unit 65180 pass, 2 fail, 47 skipped of 65229. The 2 are contention timeouts on the shared machine (`ProvisionProjectIdempotencyTests` 58 s, `ChatMessageStreamingContractTests` 2 m 34 s); re-run alone: 62 of 62 pass.

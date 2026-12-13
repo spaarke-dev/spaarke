@@ -25,6 +25,9 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Notifications;
 /// creates the row when the id does not exist), so each is driven at the id of a notice NOT YET WRITTEN and must refuse before any read or
 /// write. No playbook node creates a row of a chosen table ("Create Record node" exists in no executor type); the Update Record node, the
 /// only node that takes a table, is the node must-fire here.
+/// <para><b>Rule for the future (uac-r2, 2026-12-13): any FUTURE executor node that creates a row of a chosen table must get its own
+/// <c>sprk_notificationoutbox</c> must-fire in this file.</b> <see cref="EveryExecutorType_IsAccountedFor"/> enforces the trigger: a new
+/// <see cref="ExecutorType"/> fails it until its author has said, there, whether the node can write a row of a chosen table.</para>
 /// </summary>
 public sealed class RulesNoticeOutboxWriterOnlyTests
 {
@@ -115,6 +118,32 @@ public sealed class RulesNoticeOutboxWriterOnlyTests
         (updated, failed, skipped).Should().Be((0, 1, 0));
         errors.Should().ContainSingle().Which.RecordId.Should().Be(PlantedId);
         _writes.Invocations.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// Every executor node type that exists today, and what it can do to a table of the caller's choosing. Only <c>UpdateRecord</c> writes one
+    /// (an upsert; must-fire above). <c>QueryDataverse</c> takes a table but only reads. <c>CreateTask</c> and <c>CreateNotification</c> create
+    /// a row of a FIXED table (<c>sprk_event</c>, <c>appnotification</c>) and <c>ObservationEmit</c> writes observations (its own fixed tables), never the
+    /// outbox. Every other type writes no Dataverse row, or none of a chosen table.
+    /// </summary>
+    private static readonly string[] AccountedExecutorTypes =
+    [
+        "AiAnalysis", "AiCompletion", "AiEmbedding", "RuleEngine", "Calculation", "DataTransform", "CreateTask", "SendEmail", "UpdateRecord",
+        "CallWebhook", "SendTeamsMessage", "Condition", "Parallel", "Wait", "Start", "DeliverOutput", "DeliverToIndex", "DeliverComposite",
+        "CreateNotification", "QueryDataverse", "LookupUserMembership", "AgentService", "GroundingVerify", "LiveFact", "IndexRetrieve",
+        "EvidenceSufficiency", "DeclineToFind", "ReturnInsightArtifact", "Sanitization", "ObservationEmit", "EntityNameValidator", "LoadKnowledge",
+        "ReturnResponse",
+    ];
+
+    [Fact(DisplayName = "407a (uac-r2 2026-12-13, guard): every executor node type is accounted for; a new one must be classified here, and if it can create a row of a chosen table it needs its own sprk_notificationoutbox must-fire")]
+    public void EveryExecutorType_IsAccountedFor()
+    {
+        Enum.GetNames<ExecutorType>().Should().BeEquivalentTo(
+            AccountedExecutorTypes,
+            "any FUTURE executor node that creates a row of a chosen table must get its own sprk_notificationoutbox must-fire in this file "
+            + "(a notice's outbox row is written under a deterministic id the engine reads as already delivered, so a row planted by a node would "
+            + "silence a notice); add the new type to AccountedExecutorTypes only together with that must-fire, or with a note that it writes no "
+            + "row of a chosen table");
     }
 
     [Fact(DisplayName = "407a (ruling A): the outbox stays writer-only for create, update and delete; no writer kind exempts it")]

@@ -20,6 +20,7 @@ using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Notify;
+using Sprk.Bff.Api.Telemetry;
 using Sprk.Bff.Api.Tests.AccessControl;
 using Xunit;
 
@@ -75,6 +76,11 @@ public sealed class NotifyHandlerTests
         json.RootElement.GetProperty("ruleKey").GetString().Should().Be(RuleKey);
         json.RootElement.GetProperty("outcomeKind").GetString().Should().Be("Notify");
         json.RootElement.GetRawText().Should().NotContain(world.Intent.Template, "no template text");
+
+        // uac-r2 2026-12-13: every record whose id the notice shows must be readable by the recipient. The envelope names one record (the
+        // regarding columns repeat it), and the access check was asked about exactly that record: no other record's id or title is shown.
+        var named = (json.RootElement.GetProperty("regardingRecordType").GetString(), Guid.Parse(json.RootElement.GetProperty("regardingRecordId").GetString()!));
+        world.AccessAsked.Should().ContainSingle().Which.Should().Be((User, named.Item1!, named.Item2));
     }
 
     [Fact(DisplayName = "407a (P3): a retry of the same intent creates no second row and no second ping; the duplicate is already delivered")]
@@ -163,29 +169,75 @@ public sealed class NotifyHandlerTests
         { "removal-marker-unreadable", NotifyHandler.Codes.RecipientUnresolved, NotifyRecipients.Outcomes.ContactRemoved },
         { "inactive", NotifyHandler.Codes.RecipientUnresolved, NotifyRecipients.Outcomes.ContactInactive },
         { "contact-missing", NotifyHandler.Codes.RecipientUnresolved, NotifyRecipients.Outcomes.ContactInactive },
-        { "link-read-fails", NotifyHandler.Codes.RecipientUnreadable, NotifyRecipients.Outcomes.Unreadable },
-        { "contact-read-fails", NotifyHandler.Codes.RecipientUnreadable, NotifyRecipients.Outcomes.Unreadable },
-        { "binding-column-missing", NotifyHandler.Codes.RecipientUnreadable, NotifyRecipients.Outcomes.Unreadable },
-        { "record-read-fails", NotifyHandler.Codes.RecipientUnreadable, NotifyRecipients.Outcomes.ParentUnreadable },
+        // A binding column that is not provisioned is a settled answer (a retry reads the same), so it stays a permanent drop (uac-r2 2026-12-13).
+        { "binding-column-missing", NotifyHandler.Codes.RecipientUnreadable, NotifyRecipients.Outcomes.BindingColumnMissing },
         { "role-empty", NotifyHandler.Codes.RecipientUnresolved, NotifyRecipients.Outcomes.RoleEmpty },
     };
 
-    [Theory(DisplayName = "407a (ruling C, must fire): a contact that is not exactly one enabled person, or a failed read, drops the recipient: coded, counted, ids only, nothing written")]
+    /// <summary>The reads that FAIL (a fault, not an answer): the case, and the outcome word the log carries.</summary>
+    public static TheoryData<string, string> ReadFaults() => new()
+    {
+        { "link-read-fails", NotifyRecipients.Outcomes.Unreadable },
+        { "contact-read-fails", NotifyRecipients.Outcomes.Unreadable },
+        { "record-read-fails", NotifyRecipients.Outcomes.ParentUnreadable },
+    };
+
+    [Theory(DisplayName = "407a (ruling C, must fire): a contact that is not exactly one enabled person drops the recipient for good: coded, counted, ids only, nothing written, never thrown")]
     [MemberData(nameof(ContactDrops))]
     public async Task AContactThatIsNotExactlyOneEnabledPerson_DropsTheRecipient(string @case, string code, string outcome)
     {
+        using var metrics = new SkippedMetrics();
         var world = new World();
         world.Arrange(@case);
 
         var result = await world.Handler().ApplyAsync(world.Context(), OutcomeApplyMode.Apply, CancellationToken.None);
 
-        result.Should().Be(OutcomeApplyResult.Refused(code));
+        result.Should().Be(OutcomeApplyResult.Refused(code), "a definite answer is permanent on any delivery, not retried");
         world.Outbox.Should().BeEmpty();
         world.Pings.Should().BeEmpty();
         world.Journal.Should().NotContain(new[] { "external", "access", "outbox" }, "a dropped contact reaches no later step");
         var line = world.Logs.Should().ContainSingle(l => l.Contains(code)).Subject;
         line.Should().Contain(outcome).And.Contain(Action.ToString());
         line.Should().NotContain("Simulated", "the exception's message is never logged, only its type");
+        metrics.Skipped.Should().ContainSingle("a drop is counted once");
+    }
+
+    // ── uac-r2 rulings 2026-12-13: a transient fault is retried (thrown), and dropped, coded and counted only on the final delivery ──
+
+    [Theory(DisplayName = "407a (uac-r2 2026-12-13, must fire): a read that fails throws a transient fault so the run is retried: nothing written, pinged or counted")]
+    [MemberData(nameof(ReadFaults))]
+    public async Task AReadThatFails_IsRetried_NotDropped(string @case, string outcome)
+    {
+        using var metrics = new SkippedMetrics();
+        var world = new World();
+        world.Arrange(@case);
+
+        var act = () => world.Handler().ApplyAsync(world.Context(), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        (await act.Should().ThrowAsync<NotifyTransientFaultException>()).Which.Code.Should().Be(NotifyHandler.Codes.RecipientUnreadable);
+        world.Outbox.Should().BeEmpty();
+        world.Pings.Should().BeEmpty();
+        world.Journal.Should().NotContain(new[] { "external", "access", "outbox" });
+        metrics.Skipped.Should().BeEmpty("a fault that will be retried is not a drop; the final delivery counts it");
+        var line = world.Logs.Should().ContainSingle(l => l.Contains(NotifyHandler.Codes.RecipientUnreadable)).Subject;
+        line.Should().Contain(outcome).And.Contain("retried").And.NotContain("Simulated");
+    }
+
+    [Theory(DisplayName = "407a (uac-r2 2026-12-13, must fire): on the FINAL delivery a read that fails ends as the coded, counted drop, so the run completes with the recipient dropped")]
+    [MemberData(nameof(ReadFaults))]
+    public async Task AReadThatFails_OnTheFinalDelivery_IsDroppedCodedAndCounted(string @case, string outcome)
+    {
+        using var metrics = new SkippedMetrics();
+        var world = new World { FinalDelivery = true };
+        world.Arrange(@case);
+
+        var result = await world.Handler().ApplyAsync(world.Context(), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        result.Should().Be(OutcomeApplyResult.Refused(NotifyHandler.Codes.RecipientUnreadable));
+        world.Outbox.Should().BeEmpty();
+        world.Pings.Should().BeEmpty();
+        metrics.Skipped.Should().Equal(new (string?, string?)[] { (NotificationOwnerRefusal.ProducerRulesNotice, NotifyHandler.ReasonRecipientUnreadable) });
+        world.Logs.Should().ContainSingle(l => l.Contains(NotifyHandler.Codes.RecipientUnreadable)).Which.Should().Contain(outcome).And.NotContain("retried");
     }
 
     [Fact(DisplayName = "407a (ruling C, must not fire): a contact representing exactly one active, enabled internal user notifies that user")]
@@ -230,19 +282,49 @@ public sealed class NotifyHandlerTests
         world.Outbox.Should().BeEmpty();
     }
 
-    [Theory(DisplayName = "407a (P2, must fire): only Allowed delivers: a refused or unverified recipient access check writes nothing")]
-    [InlineData(NotificationRecipientDecision.Refused, NotifyHandler.Codes.AccessRefused)]
-    [InlineData(NotificationRecipientDecision.Unverified, NotifyHandler.Codes.AccessUnverified)]
-    public async Task AnAccessCheckThatIsNotAllowed_WritesNothing(NotificationRecipientDecision decision, string code)
+    [Fact(DisplayName = "407a (P2, must fire): only Allowed delivers: a refused recipient access check is a definite answer, dropped for good (never thrown), nothing written")]
+    public async Task ARefusedAccessCheck_WritesNothing()
     {
-        var world = new World { Access = decision };
+        using var metrics = new SkippedMetrics();
+        var world = new World { Access = NotificationRecipientDecision.Refused };
 
         var result = await world.Handler().ApplyAsync(world.Context(), OutcomeApplyMode.Apply, CancellationToken.None);
 
-        result.Should().Be(OutcomeApplyResult.Refused(code));
+        result.Should().Be(OutcomeApplyResult.Refused(NotifyHandler.Codes.AccessRefused));
         world.Outbox.Should().BeEmpty();
         world.Pings.Should().BeEmpty();
         world.AccessAsked.Should().Equal((User, "sprk_matter", Matter));
+        metrics.Skipped.Should().Equal(new (string?, string?)[] { (NotificationOwnerRefusal.ProducerRulesNotice, NotificationOwnerTelemetry.ReasonAccessRefused) });
+    }
+
+    [Fact(DisplayName = "407a (P2, uac-r2 2026-12-13, must fire): an access check that cannot be made is a fault: thrown so the run is retried, nothing written, pinged or counted")]
+    public async Task AnUnverifiedAccessCheck_IsRetried_NotDropped()
+    {
+        using var metrics = new SkippedMetrics();
+        var world = new World { Access = NotificationRecipientDecision.Unverified };
+
+        var act = () => world.Handler().ApplyAsync(world.Context(), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        (await act.Should().ThrowAsync<NotifyTransientFaultException>()).Which.Code.Should().Be(NotifyHandler.Codes.AccessUnverified);
+        world.Outbox.Should().BeEmpty();
+        world.Pings.Should().BeEmpty();
+        world.AccessAsked.Should().Equal((User, "sprk_matter", Matter));
+        metrics.Skipped.Should().BeEmpty("the final delivery counts it");
+        world.Logs.Should().ContainSingle(l => l.Contains(NotificationOwnerRefusal.AccessUnverifiedCode)).Which.Should().Contain("retried");
+    }
+
+    [Fact(DisplayName = "407a (P2, uac-r2 2026-12-13, must fire): on the FINAL delivery an unverified access check ends as the coded, counted drop")]
+    public async Task AnUnverifiedAccessCheck_OnTheFinalDelivery_IsDroppedCodedAndCounted()
+    {
+        using var metrics = new SkippedMetrics();
+        var world = new World { Access = NotificationRecipientDecision.Unverified, FinalDelivery = true };
+
+        var result = await world.Handler().ApplyAsync(world.Context(), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        result.Should().Be(OutcomeApplyResult.Refused(NotifyHandler.Codes.AccessUnverified));
+        world.Outbox.Should().BeEmpty();
+        world.Pings.Should().BeEmpty();
+        metrics.Skipped.Should().Equal(new (string?, string?)[] { (NotificationOwnerRefusal.ProducerRulesNotice, NotificationOwnerTelemetry.ReasonAccessUnverified) });
     }
 
     [Fact(DisplayName = "407a (P2): the access check is asked on the record the notice names: the source Action itself when it has no core record")]
@@ -272,15 +354,33 @@ public sealed class NotifyHandlerTests
         world.Logs.Should().Contain(l => l.Contains(NotificationOwnerRefusal.OwnerReadMissingCode));
     }
 
-    [Fact(DisplayName = "407a (#4177 reuse): any other outbox write fault is coded and counted, never thrown (the plan goes on); no ping")]
-    public async Task AnOutboxWriteFault_IsCoded_NotThrown()
+    [Fact(DisplayName = "407a (uac-r2 2026-12-13, must fire): any other outbox write fault is thrown so the run is retried (the exception's message is never logged); no ping, not counted")]
+    public async Task AnOutboxWriteFault_IsRetried_NotDropped()
     {
+        using var metrics = new SkippedMetrics();
         var world = new World { CreateFault = new TimeoutException("Simulated socket fault") };
+
+        var act = () => world.Handler().ApplyAsync(world.Context(), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        var thrown = (await act.Should().ThrowAsync<NotifyTransientFaultException>()).Which;
+        thrown.Code.Should().Be(NotifyHandler.Codes.OutboxWriteFailed);
+        thrown.Message.Should().Be(NotifyHandler.Codes.OutboxWriteFailed, "no message that could carry content");
+        world.Pings.Should().BeEmpty();
+        metrics.Skipped.Should().BeEmpty("the final delivery counts it");
+        world.Logs.Should().Contain(l => l.Contains(NotificationOwnerRefusal.OutboxWriteFailedCode) && l.Contains("retried")).And.NotContain(l => l.Contains("Simulated socket"));
+    }
+
+    [Fact(DisplayName = "407a (uac-r2 2026-12-13, must fire): on the FINAL delivery an outbox write fault ends as the coded, counted drop (never thrown); no ping")]
+    public async Task AnOutboxWriteFault_OnTheFinalDelivery_IsDroppedCodedAndCounted()
+    {
+        using var metrics = new SkippedMetrics();
+        var world = new World { CreateFault = new TimeoutException("Simulated socket fault"), FinalDelivery = true };
 
         var result = await world.Handler().ApplyAsync(world.Context(), OutcomeApplyMode.Apply, CancellationToken.None);
 
         result.Should().Be(OutcomeApplyResult.Refused(NotifyHandler.Codes.OutboxWriteFailed));
         world.Pings.Should().BeEmpty();
+        metrics.Skipped.Should().Equal(new (string?, string?)[] { (NotificationOwnerRefusal.ProducerRulesNotice, NotificationOwnerTelemetry.ReasonOutboxWriteFailed) });
         world.Logs.Should().Contain(l => l.Contains(NotificationOwnerRefusal.OutboxWriteFailedCode)).And.NotContain(l => l.Contains("Simulated socket"));
     }
 
@@ -334,6 +434,9 @@ public sealed class NotifyHandlerTests
         public Exception? CreateFault { get; init; }
         public bool RecordReadFails { get; set; }
         public bool RoleEmpty { get; set; }
+
+        /// <summary>The job's last delivery (no retry follows): a transient fault ends as a coded, counted drop instead of a throw.</summary>
+        public bool FinalDelivery { get; init; }
 
         public AssignedAccessTestDoubles.FakeAssignedAccessStore Links { get; } = new();
         public Mock<IContactIdentityStore> ContactStore { get; } = new();
@@ -413,7 +516,7 @@ public sealed class NotifyHandlerTests
                 Intents = [intent],
                 Diagnostics = [],
             };
-            var request = new PlanExecutionRequest(Run, action ?? Action, Guid.NewGuid(), null, "2027.Q1-full-draft", "settings-1", "corr-1", plan);
+            var request = new PlanExecutionRequest(Run, action ?? Action, Guid.NewGuid(), null, "2027.Q1-full-draft", "settings-1", "corr-1", plan, FinalDelivery);
             return new OutcomeContext(request, intent, ContentGate.Auto, new EngineRunRoute(EngineRunKind.Evaluation, Run));
         }
 
@@ -480,6 +583,42 @@ public sealed class NotifyHandlerTests
                 return Task.CompletedTask;
             }
         }
+    }
+
+    /// <summary><c>notification.recipient_skipped</c> counts on this async flow only (the Meter is process-global; the NotificationOwnerRefusalTests pattern).</summary>
+    private sealed class SkippedMetrics : IDisposable
+    {
+        private static readonly AsyncLocal<Guid> Scope = new();
+        private readonly Guid _scope = Guid.NewGuid();
+        private readonly System.Diagnostics.Metrics.MeterListener _listener = new();
+
+        public List<(string? Producer, string? Reason)> Skipped { get; } = [];
+
+        public SkippedMetrics()
+        {
+            Scope.Value = _scope;
+            _listener.InstrumentPublished = (instrument, l) =>
+            {
+                if (instrument.Meter.Name == NotificationOwnerTelemetry.MeterName && instrument.Name == NotificationOwnerTelemetry.RecipientSkippedInstrument)
+                    l.EnableMeasurementEvents(instrument);
+            };
+            _listener.SetMeasurementEventCallback<long>((_, _, tags, _) =>
+            {
+                if (Scope.Value != _scope)
+                    return;
+                string? producer = null, reason = null;
+                foreach (var tag in tags)
+                {
+                    if (tag.Key == "producer") producer = tag.Value as string;
+                    if (tag.Key == "reason") reason = tag.Value as string;
+                }
+
+                lock (Skipped) Skipped.Add((producer, reason));
+            });
+            _listener.Start();
+        }
+
+        public void Dispose() => _listener.Dispose();
     }
 
     private sealed class ListLogger(List<string> lines) : ILogger<NotifyHandler>

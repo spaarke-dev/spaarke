@@ -23,8 +23,20 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Notify;
 /// check on the record the notice names, asked fresh at delivery (<see cref="NotificationRecipientAccess.CheckAsync"/> through a
 /// <see cref="NotificationRecipientAccessLease"/>; only Allowed delivers) → the outbox row → the ping (write before ping, ADR-047). Every drop
 /// is coded (a <see cref="Codes"/> value on the intent's outcome, and a log line) and counted (<see cref="NotificationOwnerTelemetry"/>), with
-/// ids only. A drop is a permanent refusal (<see cref="OutcomeApplyResult.Refused"/>): the executor records it and goes on with the plan, so one
-/// recipient's failure never stops the rest. Only the caller's cancellation propagates.</para>
+/// ids only. A DEFINITE answer (an unmapped or external role, an unresolved or removed contact, a recipient flagged external, a refused
+/// access check, the owner-Read refusal, an unprovisioned binding column) is a permanent refusal (<see cref="OutcomeApplyResult.Refused"/>):
+/// the executor records it and goes on with the plan, so one recipient's failure never stops the rest. Only the caller's cancellation
+/// propagates.</para>
+/// <para><b>A transient fault is retried, not dropped (uac-r2 rulings 2026-12-13).</b> Three cases are faults, not answers: a read that failed
+/// (<see cref="Codes.RecipientUnreadable"/>), an access check that could not be made (<see cref="Codes.AccessUnverified"/>) and an outbox write
+/// that failed for a reason other than the owner-Read refusal (<see cref="Codes.OutboxWriteFailed"/>). Each throws
+/// <see cref="NotifyTransientFaultException"/>, which the executor treats as a handler fault: this intent's claim is released, the run fails and
+/// the job retries it (<see cref="PlanExecutor"/>; <c>EvaluateActionJobHandler</c>: five deliveries, 1/2/4/8 minutes). The retry re-claims only
+/// the intent that faulted; an intent already delivered is called again, finds its row under the deterministic id (a duplicate) and sends no
+/// second ping, so a retried run never notifies a recipient twice. The job alone knows the retry budget, so it passes
+/// <see cref="Sprk.Bff.Api.Services.Rules.Evaluation.PlanExecutionRequest.FinalDelivery"/>: on the FINAL delivery the same three cases end as
+/// the coded, counted drop (a <see cref="OutcomeApplyResult.Refused"/>) they used to be, and the run completes with that recipient dropped. A
+/// fault that is retried is logged with its code and the exception type only and is not counted; the count is made once, by the final drop.</para>
 /// <para><b>Dedupe (P3, uac-r2 condition).</b> The row id is deterministic, from the intent key AND the recipient (<see cref="OutboxRowIdFor"/>,
 /// built like <c>RunRecorder.RunIdFor</c>), so one recipient's row never suppresses another's. A second create with that id fails as a
 /// duplicate (<see cref="OutboxService.IsDuplicateRow"/>), atomically even between two concurrent deliveries, and is treated as already
@@ -58,7 +70,7 @@ internal sealed class NotifyHandler : IOutcomeHandler
         /// <summary>The role's contact does not resolve to exactly one enabled systemuser (or the role is empty).</summary>
         public const string RecipientUnresolved = "rules.notify.recipient_unresolved";
 
-        /// <summary>The record, the contact or its link could not be read: fail closed.</summary>
+        /// <summary>The record, the contact or its link could not be read: fail closed. A fault: retried, and this code only on the final delivery.</summary>
         public const string RecipientUnreadable = "rules.notify.recipient_unreadable";
 
         /// <summary>The recipient is flagged external, or whether it is could not be read.</summary>
@@ -67,13 +79,13 @@ internal sealed class NotifyHandler : IOutcomeHandler
         /// <summary>The recipient access check answered Refused.</summary>
         public const string AccessRefused = "rules.notify.access_refused";
 
-        /// <summary>The recipient access check could not be made: fail closed.</summary>
+        /// <summary>The recipient access check could not be made: fail closed. A fault: retried, and this code only on the final delivery.</summary>
         public const string AccessUnverified = "rules.notify.access_unverified";
 
         /// <summary>Dataverse refused the recipient as the row's owner (no Read on the outbox, 0x80040299).</summary>
         public const string OwnerReadMissing = "rules.notify.owner_read_missing";
 
-        /// <summary>The outbox write failed for another reason (a fault).</summary>
+        /// <summary>The outbox write failed for another reason (a fault): retried, and this code only on the final delivery.</summary>
         public const string OutboxWriteFailed = "rules.notify.outbox_write_failed";
 
         /// <summary>Every code, for the length test.</summary>
@@ -143,6 +155,7 @@ internal sealed class NotifyHandler : IOutcomeHandler
         ArgumentNullException.ThrowIfNull(context);
         var intent = Intent(context);
         var sourceActionId = context.Request.ActionEventId;
+        var finalDelivery = context.Request.FinalDelivery;
         if (sourceActionId == Guid.Empty)
         {
             NotificationOwnerTelemetry.RecordRecipientSkipped(Producer, ReasonRecipientUnresolved);
@@ -152,7 +165,7 @@ internal sealed class NotifyHandler : IOutcomeHandler
         // 1) Resolve: the role's one enabled person, through the closed map and ContactUserRepresentation only.
         var recipient = await NotifyRecipients.ResolveAsync(_dataverse, _people, sourceActionId, intent.RecipientRole, _logger, ct).ConfigureAwait(false);
         if (recipient is not { Status: NotifyRecipientStatus.Resolved, SystemUserId: { } user, Record: { } record })
-            return Unresolved(intent, sourceActionId, recipient);
+            return Unresolved(intent, sourceActionId, recipient, finalDelivery);
 
         // 2) External skip: no notices to external users this release; a read that throws counts as external.
         if (await NotificationOwnerRefusal.IsExternalOrUnresolvableAsync(_identities, _logger, Producer, user, ct).ConfigureAwait(false))
@@ -170,6 +183,15 @@ internal sealed class NotifyHandler : IOutcomeHandler
                 .ConfigureAwait(false);
             if (access != NotificationRecipientDecision.Allowed)
             {
+                if (access != NotificationRecipientDecision.Refused && !finalDelivery)
+                {
+                    // Could not be checked: a fault, not an answer. The run is retried; the drop is counted once, on the final delivery.
+                    _logger.LogWarning(
+                        "[{Producer}] notice not written ({Code}): the recipient access check for {RecipientId} could not be made; the run is retried (rule {RuleKey}).",
+                        Producer, NotificationOwnerRefusal.AccessUnverifiedCode, user, intent.Rule.RuleKey);
+                    throw new NotifyTransientFaultException(Codes.AccessUnverified);
+                }
+
                 var refused = NotificationOwnerRefusal.ReportAccessWithheld(_logger, Producer, user, NotificationKind.RulesNotice, access);
                 return Refuse(refused ? Codes.AccessRefused : Codes.AccessUnverified, intent, sourceActionId, user);
             }
@@ -207,6 +229,16 @@ internal sealed class NotifyHandler : IOutcomeHandler
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
+            if (!finalDelivery)
+            {
+                // A fault, not an answer: the run is retried. The row id is deterministic, so a retry that finds the row written (a create
+                // that succeeded but whose answer was lost) reads the duplicate as delivered. Counted once, on the final delivery.
+                _logger.LogWarning(
+                    "[{Producer}] notice not written ({Code}): the {Kind} outbox write for recipient {RecipientId} failed ({ExceptionType}); the run is retried (rule {RuleKey}).",
+                    Producer, NotificationOwnerRefusal.OutboxWriteFailedCode, NotificationKind.RulesNotice, user, ex.GetType().Name, intent.Rule.RuleKey);
+                throw new NotifyTransientFaultException(Codes.OutboxWriteFailed, ex);
+            }
+
             NotificationOwnerRefusal.ReportOutboxWriteFailed(_logger, Producer, user, NotificationKind.RulesNotice, ex);
             return Refuse(Codes.OutboxWriteFailed, intent, sourceActionId, user);
         }
@@ -238,22 +270,28 @@ internal sealed class NotifyHandler : IOutcomeHandler
         return new Guid(bytes);
     }
 
-    private OutcomeApplyResult Unresolved(NotifyIntent intent, Guid sourceActionId, NotifyRecipient recipient)
+    private OutcomeApplyResult Unresolved(NotifyIntent intent, Guid sourceActionId, NotifyRecipient recipient, bool finalDelivery)
     {
         var (code, reason, level) = recipient.Status switch
         {
             NotifyRecipientStatus.RoleNotInMap => (Codes.RoleNotInMap, ReasonRecipientUnresolved, LogLevel.Warning),
             NotifyRecipientStatus.ExternalRole => (Codes.ExternalRole, NotificationOwnerTelemetry.ReasonExternalRecipient, LogLevel.Information),
-            NotifyRecipientStatus.Unreadable => (Codes.RecipientUnreadable, ReasonRecipientUnreadable, LogLevel.Warning),
+            NotifyRecipientStatus.Unreadable or NotifyRecipientStatus.BindingColumnMissing => (Codes.RecipientUnreadable, ReasonRecipientUnreadable, LogLevel.Warning),
             _ => (Codes.RecipientUnresolved, ReasonRecipientUnresolved, LogLevel.Information),
         };
+
+        // A read that failed is a fault, not an answer: the run is retried, and the drop is counted once, on the final delivery.
+        var retry = recipient.Status == NotifyRecipientStatus.Unreadable && !finalDelivery;
 
         // Ids and codes only: the role code is a content code (truncated), never a name, an email or record text.
         _logger.Log(
             level,
-            "[{Producer}] notice not written ({Code}, {Outcome}): sourceAction={ActionId} role={Role} contact={ContactId} record={Table}({RecordId}) rule={RuleKey} ({ExceptionType}).",
+            "[{Producer}] notice not written ({Code}, {Outcome}): sourceAction={ActionId} role={Role} contact={ContactId} record={Table}({RecordId}) rule={RuleKey} ({ExceptionType}){Disposition}.",
             Producer, code, recipient.Outcome, sourceActionId, Truncate(intent.RecipientRole), recipient.ContactId, recipient.Record?.Table,
-            recipient.Record?.Id, intent.Rule.RuleKey, recipient.Fault?.GetType().Name ?? "none");
+            recipient.Record?.Id, intent.Rule.RuleKey, recipient.Fault?.GetType().Name ?? "none", retry ? "; the run is retried" : string.Empty);
+        if (retry)
+            throw new NotifyTransientFaultException(code, recipient.Fault);
+
         NotificationOwnerTelemetry.RecordRecipientSkipped(Producer, reason);
         return OutcomeApplyResult.Refused(code);
     }
@@ -272,4 +310,19 @@ internal sealed class NotifyHandler : IOutcomeHandler
     private static NotifyIntent Intent(OutcomeContext context) =>
         context.Intent as NotifyIntent
         ?? throw new InvalidOperationException($"The Notify handler was given a {context.Intent.Kind} intent.");
+}
+
+/// <summary>
+/// A Notify intent's transient fault (a read that failed, an access check that could not be made, an outbox write that failed): thrown by
+/// <see cref="NotifyHandler"/> so the executor treats it as a handler fault, releases the intent's claim and fails the run for the job to
+/// retry (task 407a, uac-r2 rulings 2026-12-13). Carries the stable code and, for the log's benefit, the exception behind it; never a message
+/// (the executor logs the type only, ADR-015).
+/// </summary>
+internal sealed class NotifyTransientFaultException : Exception
+{
+    public NotifyTransientFaultException(string code, Exception? inner = null)
+        : base(code, inner) => Code = code;
+
+    /// <summary>The <see cref="NotifyHandler.Codes"/> value the intent ends with if the retries run out.</summary>
+    public string Code { get; }
 }

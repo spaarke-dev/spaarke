@@ -20,8 +20,11 @@ internal enum NotifyRecipientStatus
     /// <summary>The role's contact did not resolve to exactly one enabled systemuser (data, not a fault): no notice.</summary>
     Unresolved,
 
-    /// <summary>A read failed (the record, the contact, its link): fail closed, no notice.</summary>
+    /// <summary>A read failed (the record, the contact, its link): fail closed. A FAULT: the handler has the run retried (task 407a, uac-r2 rulings 2026-12-13).</summary>
     Unreadable,
+
+    /// <summary>The external-access binding column is not provisioned here, so the contact's removal marker cannot be read: a settled answer, not a fault (a retry reads the same): no notice.</summary>
+    BindingColumnMissing,
 }
 
 /// <summary>
@@ -51,7 +54,8 @@ internal sealed record NotifyRecipient(
 /// read counts as set, <see cref="Infrastructure.ExternalAccess.ContactBindingRow.IsRemoved"/>); its represented users are de-duplicated by
 /// systemuserid BEFORE they are counted; exactly one must remain, and it must be an enabled person. None, several (a contact representing an
 /// internal and an external user is several), a disabled or non-person user, an inactive or removed contact: <see cref="NotifyRecipientStatus.Unresolved"/>.
-/// A failed read or an unprovisioned binding column (the marker cannot be read): <see cref="NotifyRecipientStatus.Unreadable"/>. A user flagged
+/// A failed read: <see cref="NotifyRecipientStatus.Unreadable"/>, a fault the handler has retried. An unprovisioned binding column (the marker
+/// cannot be read): <see cref="NotifyRecipientStatus.BindingColumnMissing"/>, a settled answer a retry does not change. A user flagged
 /// external is NOT hidden here: the handler's external gate skips it with the external code, so the drop keeps its true reason.</para>
 /// <para><b>Shared shape.</b> <see cref="SingleEnabledUserAsync"/> and <see cref="Outcomes"/> use the same rule and the same outcome words as
 /// the communication RI notice's assignee resolution on <c>fix/comms-ri-notice-team-recipients</c> (#4240), which is not on master; once both
@@ -90,8 +94,11 @@ internal static class NotifyRecipients
         /// <summary>The contact carries the external-access removal marker, or the marker could not be proven empty.</summary>
         public const string ContactRemoved = "contact-removed";
 
-        /// <summary>A read of the contact, its link or its binding failed (or the binding column is not provisioned): fail closed.</summary>
+        /// <summary>A read of the contact, its link or its binding failed: fail closed (a fault: the handler has the run retried).</summary>
         public const string Unreadable = "unreadable";
+
+        /// <summary>The binding column is not provisioned (the removal marker cannot be read): fail closed, and not a fault.</summary>
+        public const string BindingColumnMissing = "binding-column-missing";
 
         /// <summary>The record the role is read from could not be read: fail closed.</summary>
         public const string ParentUnreadable = "parent-unreadable";
@@ -141,7 +148,12 @@ internal static class NotifyRecipients
         if (userId is { } user)
             return new NotifyRecipient(NotifyRecipientStatus.Resolved, user, recordRef, contactId, null);
 
-        var status = outcome == Outcomes.Unreadable ? NotifyRecipientStatus.Unreadable : NotifyRecipientStatus.Unresolved;
+        var status = outcome switch
+        {
+            Outcomes.Unreadable => NotifyRecipientStatus.Unreadable,
+            Outcomes.BindingColumnMissing => NotifyRecipientStatus.BindingColumnMissing,
+            _ => NotifyRecipientStatus.Unresolved,
+        };
         return new NotifyRecipient(status, null, recordRef, contactId, outcome, fault);
     }
 
@@ -178,7 +190,9 @@ internal static class NotifyRecipients
             case ContactRepresentationStatus.NotFound:
             case ContactRepresentationStatus.Inactive:
                 return (null, Outcomes.ContactInactive, null);
-            default: // Unreadable, or ColumnMissing under FailClosed
+            case ContactRepresentationStatus.ColumnMissing: // under FailClosed: the removal marker cannot be read, and a retry reads the same
+                return (null, Outcomes.BindingColumnMissing, null);
+            default: // Unreadable
                 return (null, Outcomes.Unreadable, representation.Fault);
         }
 

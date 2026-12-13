@@ -144,11 +144,11 @@ public sealed class NotifyOutcomeSeamTests
         world.Claims.Released.Should().Be(1);
     }
 
-    [Theory(DisplayName = "407a seam, negative access (ADR-047): a recipient who cannot read the record, or whose access cannot be checked, gets no row and no ping; the other recipient still does")]
-    [InlineData(NotificationRecipientDecision.Refused, NotifyHandler.Codes.AccessRefused)]
-    [InlineData(NotificationRecipientDecision.Unverified, NotifyHandler.Codes.AccessUnverified)]
-    public async Task ARecipientWhoCannotReadTheRecord_GetsNoNotice_ThroughTheExecutor(NotificationRecipientDecision decision, string code)
+    [Fact(DisplayName = "407a seam, negative access (ADR-047): a recipient refused access to the record gets no row and no ping, for good; the other recipient still does")]
+    public async Task ARecipientWhoCannotReadTheRecord_GetsNoNotice_ThroughTheExecutor()
     {
+        const NotificationRecipientDecision decision = NotificationRecipientDecision.Refused;
+        const string code = NotifyHandler.Codes.AccessRefused;
         using var world = new World();
         world.Access[Paralegal] = decision;
         var attorney = Notify("attorney", "assignedAttorney1");
@@ -163,8 +163,129 @@ public sealed class NotifyOutcomeSeamTests
         world.Claims.Rows.Keys.Should().BeEquivalentTo(new[] { attorney.IntentId }, "the refused notice's claim was released");
     }
 
-    // ── The plan ──────────────────────────────────────────────────────────────────────────────────────────────────
+    // ── uac-r2 rulings 2026-12-13: a transient fault fails the run for a retry; the retry re-attempts only the undelivered recipient ──
 
+    [Fact(DisplayName = "407a seam (uac-r2 2026-12-13): a fault after recipient 1 was written fails the run; the retry gives recipient 1 exactly one row and one ping, and delivers recipient 2")]
+    public async Task AFaultAfterTheFirstRecipient_IsRetried_WithoutNotifyingTheFirstTwice()
+    {
+        using var world = new World();
+        var attorney = Notify("attorney", "assignedAttorney1");
+        var paralegal = Notify("paralegal", "assignedParalegal1");
+        var request = Request(Run, attorney, paralegal);
+        var executor = world.Executor();
+        world.CreateFaultFor.Add(Paralegal);
+
+        var first = await executor.ExecuteAsync(request, CancellationToken.None);
+
+        first.State.Should().Be(PlanExecutionState.Failed, "a transient fault is a handler fault: the job retries the run");
+        first.Intents!.Select(i => (i.State, i.Code)).Should().Equal(("Applied", (string?)null), ("Failed", (string?)ExecutorCodes.HandlerFault));
+        world.Outbox.Should().ContainSingle().Which.GetAttributeValue<EntityReference>("ownerid").Id.Should().Be(Attorney);
+        world.Pings.Should().ContainSingle().Which.Item2.Should().Be(Attorney);
+        world.Claims.Rows.Keys.Should().BeEquivalentTo(new[] { attorney.IntentId }, "the faulted intent's claim was released, so the retry claims it again");
+
+        world.CreateFaultFor.Clear();
+        var retry = await executor.ExecuteAsync(request, CancellationToken.None);
+
+        retry.State.Should().Be(PlanExecutionState.Executed);
+        retry.Intents!.Select(i => i.State).Should().OnlyContain(s => s == "Applied");
+        world.Outbox.Should().HaveCount(2);
+        world.Outbox.Count(r => r.GetAttributeValue<EntityReference>("ownerid").Id == Attorney).Should().Be(1, "recipient 1 has exactly one row");
+        world.Pings.Count(p => p.User == Attorney).Should().Be(1, "recipient 1 was pinged exactly once: the retry found the row (a duplicate) and did not ping again");
+        world.Pings.Count(p => p.User == Paralegal).Should().Be(1);
+        world.CreateAttempts.Should().Be(4, "attorney, paralegal (fault), then both again: the attorney's create was refused as a duplicate");
+    }
+
+    [Fact(DisplayName = "407a seam (uac-r2 2026-12-13): an access check that cannot be made fails the run for a retry; the retry delivers once the check answers")]
+    public async Task AnUnverifiedAccessCheck_FailsTheRun_ThenTheRetryDelivers()
+    {
+        using var world = new World();
+        world.Access[Paralegal] = NotificationRecipientDecision.Unverified;
+        var attorney = Notify("attorney", "assignedAttorney1");
+        var paralegal = Notify("paralegal", "assignedParalegal1");
+        var request = Request(Run, attorney, paralegal);
+        var executor = world.Executor();
+
+        var first = await executor.ExecuteAsync(request, CancellationToken.None);
+
+        first.State.Should().Be(PlanExecutionState.Failed);
+        first.Intents!.Select(i => i.State).Should().Equal("Applied", "Failed");
+        world.Outbox.Should().ContainSingle();
+
+        world.Access.Remove(Paralegal);
+        (await executor.ExecuteAsync(request, CancellationToken.None)).State.Should().Be(PlanExecutionState.Executed);
+
+        world.Outbox.Should().HaveCount(2);
+        world.Pings.Select(p => p.User).Should().BeEquivalentTo(new[] { Attorney, Paralegal }, "one ping per recipient across both deliveries");
+    }
+
+    [Fact(DisplayName = "407a seam (uac-r2 2026-12-13): a read that fails fails the run for a retry; the retry delivers once the read answers")]
+    public async Task AReadThatFails_FailsTheRun_ThenTheRetryDelivers()
+    {
+        using var world = new World { FailMatterRead = true };
+        var attorney = Notify("attorney", "assignedAttorney1");
+        var request = Request(Run, attorney);
+        var executor = world.Executor();
+
+        var first = await executor.ExecuteAsync(request, CancellationToken.None);
+
+        first.State.Should().Be(PlanExecutionState.Failed);
+        first.Intents!.Single().Code.Should().Be(ExecutorCodes.HandlerFault);
+        world.Outbox.Should().BeEmpty();
+        world.Pings.Should().BeEmpty();
+
+        world.FailMatterRead = false;
+        (await executor.ExecuteAsync(request, CancellationToken.None)).State.Should().Be(PlanExecutionState.Executed);
+
+        world.Outbox.Should().ContainSingle();
+        world.Pings.Should().ContainSingle();
+    }
+
+    [Theory(DisplayName = "407a seam (uac-r2 2026-12-13): on the FINAL delivery the same faults end as coded drops: the run completes, the recipient is dropped with its code, the plan goes on")]
+    [InlineData("outbox")]
+    [InlineData("access")]
+    [InlineData("read")]
+    public async Task OnTheFinalDelivery_ATransientFault_IsADroppedCodedRecipient_AndThePlanGoesOn(string fault)
+    {
+        using var world = new World();
+        var attorney = Notify("attorney", "assignedAttorney1");
+        var paralegal = Notify("paralegal", "assignedParalegal1");
+        var code = fault switch
+        {
+            "outbox" => NotifyHandler.Codes.OutboxWriteFailed,
+            "access" => NotifyHandler.Codes.AccessUnverified,
+            _ => NotifyHandler.Codes.RecipientUnreadable,
+        };
+        switch (fault)
+        {
+            case "outbox": world.CreateFaultFor.Add(Attorney); break;
+            case "access": world.Access[Attorney] = NotificationRecipientDecision.Unverified; break;
+            default: world.FailMatterRead = true; break;
+        }
+
+        var result = await world.Executor().ExecuteAsync(Request(Run, finalDelivery: true, attorney, paralegal), CancellationToken.None);
+
+        result.State.Should().Be(PlanExecutionState.Executed, "the retry budget is spent: the run completes with the recipient dropped");
+        result.Intents!.Select(i => (i.State, i.Code)).Should().Equal(("Refused", (string?)code), ("Applied", (string?)null));
+        world.Outbox.Should().ContainSingle().Which.GetAttributeValue<EntityReference>("ownerid").Id.Should().Be(Paralegal);
+        world.Pings.Should().ContainSingle().Which.Item2.Should().Be(Paralegal);
+        world.Claims.Rows.Keys.Should().BeEquivalentTo(new[] { paralegal.IntentId }, "the dropped intent's claim was released");
+    }
+
+    [Fact(DisplayName = "407a seam (uac-r2 2026-12-13, must not fire): a definite answer is never retried: a refused role and a refused access check end the intent for good on a non-final delivery")]
+    public async Task ADefiniteAnswer_IsNotRetried()
+    {
+        using var world = new World();
+        world.Access[Paralegal] = NotificationRecipientDecision.Refused;
+
+        var result = await world.Executor().ExecuteAsync(
+            Request(Run, Notify("team", "DOCKETING_TEAM"), Notify("external", "assignedToExternal"), Notify("paralegal", "assignedParalegal1")), CancellationToken.None);
+
+        result.State.Should().Be(PlanExecutionState.Executed);
+        result.Intents!.Select(i => (i.State, i.Code)).Should().Equal(
+            ("Refused", (string?)NotifyHandler.Codes.RoleNotInMap), ("Refused", (string?)NotifyHandler.Codes.ExternalRole), ("Refused", (string?)NotifyHandler.Codes.AccessRefused));
+    }
+
+    // ── The plan ──────────────────────────────────────────────────────────────────────────────────────────────────
     private static NotifyIntent Notify(string member, string role) => new()
     {
         IntentId = IntentId.Compute(Action.ToString("D"), Rule, IntentKind.Notify, member),
@@ -176,7 +297,9 @@ public sealed class NotifyOutcomeSeamTests
         Channel = RuleNotifyChannel.InApp,
     };
 
-    private static PlanExecutionRequest Request(Guid run, params PlanIntent[] intents) =>
+    private static PlanExecutionRequest Request(Guid run, params PlanIntent[] intents) => Request(run, finalDelivery: false, intents);
+
+    private static PlanExecutionRequest Request(Guid run, bool finalDelivery, params PlanIntent[] intents) =>
         new(run, Action, Guid.Parse("40700000-0000-4000-8000-0000000051b1"), null, "2027.Q1-full-draft", "settings-1", "corr-407a-seam", new OutcomePlan
         {
             SchemaVersion = OutcomePlan.SupportedSchemaVersion,
@@ -187,7 +310,7 @@ public sealed class NotifyOutcomeSeamTests
             CalendarVersions = [],
             Intents = intents,
             Diagnostics = [],
-        });
+        }, finalDelivery);
 
     // ── The world: the production module wiring, doubled at the boundaries only ───────────────────────────────────
 
@@ -200,6 +323,12 @@ public sealed class NotifyOutcomeSeamTests
         public List<string> Reads { get; } = [];
         public List<(Guid Row, Guid User, bool RowWasWritten)> Pings { get; } = [];
         public ClaimStore Claims { get; } = new();
+
+        /// <summary>Owners whose outbox create faults (a transient fault, not a duplicate-key answer).</summary>
+        public HashSet<Guid> CreateFaultFor { get; } = [];
+
+        /// <summary>The matter read that carries the attorney role faults (a transient read fault).</summary>
+        public bool FailMatterRead { get; set; }
 
         /// <summary>The recipient access decision, per recipient (default Allowed): the negative-access case (ADR-047).</summary>
         public Dictionary<Guid, NotificationRecipientDecision> Access { get; } = [];
@@ -216,6 +345,8 @@ public sealed class NotifyOutcomeSeamTests
                         row["sprk_regardingmatter"] = new EntityReference("sprk_matter", Matter);
                     if (table == "sprk_matter")
                     {
+                        if (FailMatterRead && columns.Contains("sprk_assignedattorney1"))
+                            throw new TimeoutException("Simulated record read fault");
                         if (columns.Contains("sprk_assignedattorney1"))
                             row["sprk_assignedattorney1"] = new EntityReference("contact", AttorneyContact);
                         if (columns.Contains("sprk_assignedparalegal1"))
@@ -228,6 +359,8 @@ public sealed class NotifyOutcomeSeamTests
                 .ReturnsAsync((Entity e, CancellationToken _) =>
                 {
                     CreateAttempts++;
+                    if (CreateFaultFor.Contains(e.GetAttributeValue<EntityReference>("ownerid").Id))
+                        throw new InvalidOperationException("Dataverse create failed", new TimeoutException("Simulated socket fault"));
                     if (Outbox.Any(o => o.Id == e.Id))
                         throw new InvalidOperationException("Dataverse create failed", new FaultException<OrganizationServiceFault>(
                             new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040237) }, new FaultReason("Cannot insert duplicate key")));
