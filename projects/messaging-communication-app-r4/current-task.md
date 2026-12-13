@@ -10,7 +10,7 @@
 | **Active task** | **None runnable.** Task 031 done 2026-12-13 (spaarke-acs-dev deleted with the owner's go, verified; owner confirmed sends before and after; notes/task-031-notes.md). Remaining: **030** (UAT of attach/open, blocked on #3880, word-add-in-r1) and **090** wrap-up (after 030; run /test-diet). |
 | **Branch / worktree** | `work/messaging-communication-app-r4` in `C:/code_files/spaarke-worktrees/demo-w2-ai-content-c381ab`. PR #4219 merged (447c149ce8), #4114 closed; dev runs candidate 81 (e919ae9070, gate PASS). |
 | **Portfolio** | Project Issue #3887, Board #2, Epic #431. Board says Tasks Completed = 12 (synced 2026-12-10); actual 16/18. Sync failed 2026-12-13: the gh token lacks `read:project`/`project` scope (`gh auth refresh -s project`). |
-| **Next action** | Wait for #3880 (030). Open follow-ups: #4211, #4212 (D8/D9), #4236 (D10, SPA threads); #3902 close after an ACME deploy; uac-r2 removes `Communication__Acs__Endpoint` from spaarke-bff-dev with candidate 82. |
+| **Next action** | Wait for #3880 (030). Open follow-ups: #4211, #4212 (D8/D9), #4236 (D10, SPA threads); #3902 close after an ACME deploy. Dev runs candidate 82 (6f3618bc63); no ACS setting is left on spaarke-bff-dev. |
 
 ## Open with the owner / others
 

@@ -49,6 +49,6 @@ The assessment (`acs-transport-assessment.md` §5 row 5) also lists the system t
 
 ## Out-of-scope items found
 - #4236 (D10): the external SPA lists messages without threads; it should match the conversation PCF.
-- `Communication__Acs__Endpoint` on `spaarke-bff-dev`: uac-r2 removes it with candidate 82.
+- `Communication__Acs__Endpoint` on `spaarke-bff-dev`: removed by uac-r2 before the candidate-82 deploy (`6f3618bc63`, LIVE 06:48:10Z, 2026-12-13). Read-only check here: 0 ACS or Event Grid settings left.
 
 rework: none task 031
