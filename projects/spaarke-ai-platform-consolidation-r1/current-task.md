@@ -7,11 +7,11 @@
 
 | Field | Value |
 |---|---|
-| **Task** | 015 Deployment, wiring and architecture docs match the code (`tasks/015-*.poml`) |
-| **Status** | not-started |
+| **Task** | 054 Console Assistant: search results open in a workspace tab (`tasks/054-console-search-results-tab.poml`, #4237) |
+| **Status** | not-started (053 done 2026-12-13) |
 | **Started** | — |
-| **Next action** | Owner picks the next task: 015 (first open task with its dependencies met), or 053 (Phase 5 dev check: only 050 remains in it and is already live in candidate 80), or 070 (coordination refresh) |
-| **Blocked on** | nothing |
+| **Next action** | Owner's go to start 054. Open owner decisions: #4233 (chat messages over 2,000 characters not saved: widen the column or split) and #4234 (playbook-only tools tried in the chat catalog every turn: fix in the projector or the rows). Waiting on mcp-r2's reply scheduling #4238 (ISS-001). |
+| **Blocked on** | Owner go |
 
 ## Session notes (2026-12-12)
 
