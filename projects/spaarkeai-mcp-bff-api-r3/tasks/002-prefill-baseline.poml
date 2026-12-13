@@ -4,7 +4,7 @@
     <title>Pre-fill baseline and queue delay (spike e)</title>
     <phase>0 Foundation and proofs</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Creates a new notes file from read-only telemetry queries; tags include testing</rigor-reason>
     <model-tier>sonnet</model-tier>
