@@ -4,7 +4,7 @@
     <title>RecordFieldSets: Copilot field allow-list (FR-14)</title>
     <phase>0 Foundation and proofs</phase>
     <gate>startable (merge origin/master into the branch first)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Task tags include bff-api; creates a new .cs service file that every tool task depends on</rigor-reason>
     <model-tier>sonnet</model-tier>
