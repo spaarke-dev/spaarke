@@ -11,10 +11,10 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | none — `/project-pipeline` Step 5, wave 4 |
-| **Step** | Done + pushed: 001-003, 010-013, 020-023, 025, 027, 040, 041 (013 = 32b6970d3f, 025 = e12b1aa87d, 027 = a34737fa75). Running (uncommitted, agents): 024 create tools (opus), 028 project-matter link route + wizard $ref moves + 2 fetch fallbacks (opus). Wave 3 publish-size measurement running in C:\tmp\pubsize\w3 (remove with Remove-WorktreeSafe.ps1 after). |
+| **Task** | 024 — commit pending (`/project-pipeline` Step 5) |
+| **Step** | Done + pushed: 001-003, 010-013, 020-023, 025, 027, 028, 040, 041 (028 = 1aefd237eb; size/ArchTests 037c37f10c). 024 (create + get-draft tools) is UNCOMMITTED in tree: built with owner option A (decide on null primary-name column, b77a0c1d15), two opus passes + fix round 1 done (F1 content-type text, deleted-draft replay, description routing; base64 whitespace; no-retry over-size text). Gate run in background: build, MCP tests, full ArchTests, conformance. |
 | **Status** | in progress |
-| **Next Action** | On each agent report: adversarial review (024: two opus passes — caller path; 028: two opus passes — auth), fix round, full ArchTests, commit separately. Record wave 3 size in decisions.md. Then 044 (card confirm, sonnet; check it needs 024/042 contracts), 026 (after 024), 042 (after 024), 029 (after 024/028). |
+| **Next Action** | When the gate run is green: mark 024 done (TASK-INDEX + POML), commit the 024 files (CreateRecordTool.cs, GetRecordDraftTool.cs, RecordToolSupport.cs, McpToolAuthorization.cs, RouteAuthorizationGuardTests.Mcp.cs + .Mcp.RecordsCreate.cs, McpCallerPathTests, McpHostContractTests, tests/integration/contract/Api/Mcp/Records/{RecordCreateHost,CreateRecordToolsContractTests}.cs, auth/Mcp/Records/CreateRecordToolsAuthTests.cs, regression/Mcp/CreateRecordThirtyMegabyteTests.cs, notes task-024 + decisions.md, 029 POML notes) and push; measure publish size. Then next wave: 026 (commit tool; deps 022, 024), 042 (update tool; deps 024, 041), 044 (card confirm; check its tool contract deps), 029 (widget; deps 024-028). 024 must not deploy without 029. |
 ### Owner decisions 2026-12-13 (all in notes/decisions.md)
 - Guard edits for 041/022 approved; 021 option A done (no model output / file names in pre-fill logs); MCP memory = measure at 039 (#4242).
 - Owner approves 013/024/025 in mcp-r2's place; 027 wizard `$ref` write -> BFF call (ADR-002 path C).
