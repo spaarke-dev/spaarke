@@ -15,7 +15,7 @@ namespace Spaarke.ArchTests;
 /// <para><b>The source.</b> Every <c>Entity.xml</c> of <c>src/dataverse/solutions/SpaarkeMaster</c> whose attributes include
 /// one with the logical name <c>sprk_accesspermission</c> (exactly; <c>sprk_accesspermissiongrant</c> is another column). The
 /// table is the entity folder's name, lower-cased.</para>
-/// <para><b>No baseline.</b> Any disagreement fails (UAC-r2, 2026-11-12); no baseline; one named, self-emptying exception for
+/// <para><b>No baseline.</b> Any disagreement fails (UAC-r2, 2026-11-12), with one named, self-emptying exception for
 /// tables whose code lands with a later merge (UAC-r2 2026-12-12): <see cref="CodeLandsLater"/>.</para>
 /// <para><b>Controls.</b> <see cref="Disagreements_MustFireAndMustNotFire"/> runs the same comparison over seeded sets: a
 /// table only the solution has, and one only the code has, are reported (must fire); equal sets are not (must not fire).
