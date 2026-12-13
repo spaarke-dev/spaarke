@@ -88,6 +88,7 @@ public static class McpToolAuthorization
     public static readonly IReadOnlySet<string> AppOnlyTools = new HashSet<string>(StringComparer.Ordinal)
     {
         "spaarke_get_playbook_run_results", // r2 task 037b: the run's results, for the playbook run widget only
+        "spaarke_get_record_card", // r3 task 012: card values, widget only
     };
 
     // The full name of the ASP.NET Core anonymity metadata interface. Matched by name because the anonymity guard

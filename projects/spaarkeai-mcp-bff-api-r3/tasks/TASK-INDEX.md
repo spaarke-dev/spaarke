@@ -13,7 +13,7 @@
 | 003 | Re-check field-set columns on DEV | 0 | ✅ [done] | none | A | MINIMAL | sonnet |
 | 010 | `RecordFieldSets` (FR-14) | 0 | ✅ [done] | none | A | FULL | sonnet |
 | 011 | Draft store over `ITenantCache` (FR-15) | 0 | ✅ [done] | none | A | FULL | sonnet |
-| 012 | `spaarke_show_record` + `spaarke_get_record_card` (FR-07, FR-08) | 0 | 🔲 [open] | 010 | B | FULL | sonnet |
+| 012 | `spaarke_show_record` + `spaarke_get_record_card` (FR-07, FR-08) | 0 | ✅ [done] | 010 | B | FULL | sonnet |
 | 013 | Record-card widget, summary mode (FR-09) + embed + CI | 0 | 🔲 [open] | 012 | C | FULL | sonnet |
 | 019 | Deploy Phase 0 to dev; summary card E2E; routing baseline | 0 | 🔲 [open] | 001, 002, 003, 010, 011, 012, 013 | — (serial) | STANDARD | sonnet |
 | 020 | Raise MCP request-body limit (FR-17) | 1 | 🔲 [open] | none (mcp-r2 OK) | B | FULL | sonnet |

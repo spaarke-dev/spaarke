@@ -4,7 +4,7 @@
     <title>spaarke_show_record + spaarke_get_record_card (FR-07, FR-08)</title>
     <phase>0 Foundation and proofs</phase>
     <gate>Startable when 010 (RecordFieldSets) is complete and mcp-r2 has answered the file-ownership message (notes/decisions.md).</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api and api; new .cs tool files; caller-read path with tenant-isolation</rigor-reason>
     <model-tier>sonnet</model-tier>
