@@ -111,6 +111,7 @@ Each producer owns its judgment and writes to Layer B. Fan-out targeting derives
 - **No second path**: one spine, one negotiate endpoint, one client library, one dispatch path (Layer A). SSE stays a chat-only presentation adapter.
 - **Grounding + gating in producers** (Layer D), as the input to the outbox write — never in the spine.
 - **Fan-out from record security**, fail-closed; internal/external via authoritative `sprk_isexternal` (never a "is a systemuser" proxy).
+- **The recipient owns its row, so it needs Read** (#4177). Dataverse refuses an owner whose roles hold no Read on `sprk_notificationoutbox` (0x80040299). Spaarke Core User and Spaarke Basic User hold Read at Basic, and no person role holds more or any write (`FeatureRolePrivilegeGuardTests`). A producer catches that refusal and reports it through `NotificationOwnerRefusal` (log code `notification.owner.read_missing`, metric `notification.owner_refused{producer,reason}`); `CommunicationRiActionService` refuses a team owner up front (`notification.owner.team_refused`). A new producer uses the same helper.
 
 ## 6. Entry points (where to start reading)
 

@@ -59,9 +59,9 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// </para>
 /// <para>
 /// <b>Reference, not binary (FR-14):</b> the binary lives in SPE (the store). The materializer returns a
-/// <see cref="MessageAttachmentReference"/> — the ACS message carries only this reference (rendered later
-/// as a file card in the timeline, task 060). No <c>Azure.Communication.*</c> type is referenced here and
-/// no binary is ever written back onto an ACS message (NFR-04: server-side only).
+/// <see cref="MessageAttachmentReference"/> — the message carries only this reference (rendered later
+/// as a file card in the timeline, task 060). No channel-provider type is referenced here and
+/// no binary is ever written back onto a message (NFR-04: server-side only).
 /// </para>
 /// <para>
 /// <b>Policy enforcement (CHAT-ATTACHMENT-POLICY.md — binding):</b> the policy gate runs FIRST, before any
@@ -314,7 +314,8 @@ public sealed class MessageAttachmentMaterializer
         }
         catch (Exception ex)
         {
-            await CompensateAsync(driveId, fileHandle.Id, documentId, request, ex);
+            await CompensateAsync(
+                driveId, fileHandle.Id, documentId, request.FileName, request.CommunicationId, request.CorrelationId, ex.GetType().Name);
             throw;
         }
 
@@ -338,9 +339,46 @@ public sealed class MessageAttachmentMaterializer
     }
 
     /// <summary>
+    /// #4114: undoes one attachment <see cref="MaterializeAsync"/> stored, when the Message send it belongs to fails after its
+    /// materialize step (an unfiled message that joined no thread, so nobody could read it). Rows before bytes: the
+    /// <c>sprk_communicationattachment</c> link row, then the <c>sprk_document</c>, then the SPE item, each only when every row
+    /// that points at it is gone (<see cref="CompensateAsync"/> deletes the last two). Runs with <see cref="CancellationToken.None"/>.
+    /// Never throws: a delete that fails is logged as an Error naming what is left for manual cleanup, and the steps after it are
+    /// skipped so no row is left pointing at nothing. A grant the thread join may have made goes with the deleted rows.
+    /// </summary>
+    internal async Task UndoAsync(MessageAttachmentReference stored, Guid communicationId, string? correlationId)
+    {
+        ArgumentNullException.ThrowIfNull(stored);
+
+        try
+        {
+            await _genericEntityService.DeleteAsync(
+                "sprk_communicationattachment", stored.CommunicationAttachmentId, CancellationToken.None);
+        }
+        catch (Exception deleteFailure)
+        {
+            _logger.LogError(deleteFailure,
+                "Message attachment '{FileName}' for communication {CommunicationId} failed ({FailureType}) and its "
+                + "sprk_communicationattachment {AttachmentId} could not be deleted; it, sprk_document {DocumentId} and SPE item "
+                + "{GraphItemId} in drive {DriveId} are kept together for manual cleanup. CorrelationId: {CorrelationId}",
+                stored.FileName, communicationId, UndoFailureType, stored.CommunicationAttachmentId, stored.DocumentId,
+                stored.GraphItemId, stored.GraphDriveId, correlationId);
+            return;
+        }
+
+        await CompensateAsync(
+            stored.GraphDriveId, stored.GraphItemId, stored.DocumentId, stored.FileName, communicationId, correlationId,
+            UndoFailureType);
+    }
+
+    /// <summary>The failure <see cref="UndoAsync"/> names in its log lines: the send failed with the message not saved (#4114).</summary>
+    private const string UndoFailureType = "MessageNotSaved";
+
+    /// <summary>
     /// #3924: undoes what <see cref="MaterializeAsync"/> stored before a create failed, row first and bytes second.
     /// Runs with <see cref="CancellationToken.None"/> so a cancelled request still cleans up. Best-effort: a compensation
     /// failure is logged and never replaces the original exception, which the caller reports as not stored.
+    /// #4114: <see cref="UndoAsync"/> runs it too, after deleting the link row, with the document id in hand.
     /// </summary>
     /// <remarks>
     /// The bytes are deleted only when no row points at them any more: the document was never created, or its delete
@@ -357,14 +395,16 @@ public sealed class MessageAttachmentMaterializer
         string driveId,
         string itemId,
         Guid? documentId,
-        MaterializeAttachmentRequest request,
-        Exception failure)
+        string fileName,
+        Guid communicationId,
+        string? correlationId,
+        string failureType)
     {
         if (documentId is null)
         {
             try
             {
-                documentId = await FindCreatedDocumentAsync(itemId, request.CommunicationId);
+                documentId = await FindCreatedDocumentAsync(itemId, communicationId);
             }
             catch (Exception lookupFailure)
             {
@@ -372,7 +412,7 @@ public sealed class MessageAttachmentMaterializer
                     "Message attachment '{FileName}' for communication {CommunicationId} failed ({FailureType}) and it "
                     + "could not be confirmed that no sprk_document was created; SPE item {GraphItemId} in drive {DriveId} "
                     + "is kept for manual cleanup. CorrelationId: {CorrelationId}",
-                    request.FileName, request.CommunicationId, failure.GetType().Name, itemId, driveId, request.CorrelationId);
+                    fileName, communicationId, failureType, itemId, driveId, correlationId);
                 return;
             }
         }
@@ -389,8 +429,8 @@ public sealed class MessageAttachmentMaterializer
                     "Message attachment '{FileName}' for communication {CommunicationId} failed ({FailureType}) and its "
                     + "sprk_document {DocumentId} could not be deleted; the row and its SPE item {GraphItemId} in drive "
                     + "{DriveId} are kept together for manual cleanup. CorrelationId: {CorrelationId}",
-                    request.FileName, request.CommunicationId, failure.GetType().Name, createdDocumentId, itemId, driveId,
-                    request.CorrelationId);
+                    fileName, communicationId, failureType, createdDocumentId, itemId, driveId,
+                    correlationId);
                 return;
             }
         }
@@ -405,14 +445,14 @@ public sealed class MessageAttachmentMaterializer
                 "Message attachment '{FileName}' for communication {CommunicationId} failed ({FailureType}); its row was "
                 + "removed but SPE item {GraphItemId} in drive {DriveId} could not be deleted and is left without a row. "
                 + "CorrelationId: {CorrelationId}",
-                request.FileName, request.CommunicationId, failure.GetType().Name, itemId, driveId, request.CorrelationId);
+                fileName, communicationId, failureType, itemId, driveId, correlationId);
             return;
         }
 
         _logger.LogWarning(
             "Message attachment '{FileName}' for communication {CommunicationId} failed ({FailureType}); what was stored "
             + "was removed (document {DocumentId}, SPE item {GraphItemId}). CorrelationId: {CorrelationId}",
-            request.FileName, request.CommunicationId, failure.GetType().Name, documentId, itemId, request.CorrelationId);
+            fileName, communicationId, failureType, documentId, itemId, correlationId);
     }
 
     /// <summary>The <c>sprk_document</c> this call may have created before its create reported a failure: the row of

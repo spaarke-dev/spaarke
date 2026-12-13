@@ -96,6 +96,8 @@ public class MessageAttachmentSecureSourceRuleTests
     private readonly Mock<IDataverseRecordShareService> _shares = new();
     private readonly Mock<IDocumentDataverseService> _documents = new();
     private readonly Mock<ISpeFileOperations> _uploads = new();
+    /// <summary>Strict: a pair-routed send never asks it. A test whose send is not routed sets up the sender's new Direct thread.</summary>
+    private readonly Mock<IThreadResolver> _resolver = new(MockBehavior.Strict);
     private readonly Mock<SpeFileStore> _spe;
     private readonly GraphMetadataCache _metadata;
     private readonly RecordingSender _sender = new();
@@ -473,6 +475,11 @@ public class MessageAttachmentSecureSourceRuleTests
     public async Task SendMessage_WithALocalUpload_AndAnOutsideRecipient_IsSent()
     {
         var upload = await SeedAsync("Scan.pdf", permission: null);
+        // The outside Bcc means the send is not routed to its pair: it gets the sender's new Direct thread (r4 task 022), without
+        // which it would fail (#4114).
+        _resolver
+            .Setup(r => r.ResolveAndAssignAsync(It.IsAny<ThreadResolutionRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ThreadAssignment.Direct(DirectThread));
 
         var response = await Service().SendAsync(
             MessageTo(OtherAddress).WithAttachments(upload) with { Bcc = new[] { OutsideAddress } }, Caller(), CancellationToken.None);
@@ -743,7 +750,7 @@ public class MessageAttachmentSecureSourceRuleTests
             CoreAncestorResolverFixtures.Inert(),
             new RecordOwnershipResolverDouble(),
             _log,
-            new Mock<IThreadResolver>(MockBehavior.Strict).Object,
+            _resolver.Object,
             scopeFactory: SpeScopeFactoryStub.Create(
                 _spe.Object, communicationContainers, recordContainers,
                 messageAttachmentMaterializer: materializer,
@@ -828,6 +835,7 @@ public class MessageAttachmentSecureSourceRuleTests
             Unused<Sprk.Bff.Api.Services.Notifications.OutboxService>(),
             Unused<Sprk.Bff.Api.Services.Notifications.SignalRDeliveryService>(),
             Mock.Of<Sprk.Bff.Api.Services.Ai.PublicContracts.IActionSeam>(),
+            Mock.Of<Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>(), // never reached: the producer stops at the thread read
             NullLogger<CommunicationArrivedProducer>.Instance);
     }
 
@@ -845,7 +853,8 @@ public class MessageAttachmentSecureSourceRuleTests
         {
             Sends++;
             LastBody = request.Communication.Body;
-            return Task.FromResult(new ChannelSendResult { FromAddress = "8:acs:sender-identity", ProviderMessageId = "1790000000000" });
+            // The native Message sender transmits nothing and returns no provider ids (ADR-046 A1, r4 task 022/023).
+            return Task.FromResult(new ChannelSendResult { FromAddress = request.FromAddress });
         }
     }
 

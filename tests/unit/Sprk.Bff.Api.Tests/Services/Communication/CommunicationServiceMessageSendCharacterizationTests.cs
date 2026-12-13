@@ -430,7 +430,7 @@ public class CommunicationServiceMessageSendCharacterizationTests
     // ── Rig ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
     private ThreadResolver RealResolver() =>
-        new(new IThreadKeyStrategy[] { new MessagingThreadKeyStrategy(_entities.Object) }, _entities.Object, new RecordOwnershipResolverDouble(),
+        new(new IThreadKeyStrategy[] { new MessagingThreadKeyStrategy() }, _entities.Object, new RecordOwnershipResolverDouble(),
             NullLogger<ThreadResolver>.Instance, _directAccess.Object, recordShares: _shares.Object);
 
     private CommunicationService Service(
@@ -591,6 +591,7 @@ public class CommunicationServiceMessageSendCharacterizationTests
             Unused<Sprk.Bff.Api.Services.Notifications.OutboxService>(),
             Unused<Sprk.Bff.Api.Services.Notifications.SignalRDeliveryService>(),
             Mock.Of<Sprk.Bff.Api.Services.Ai.PublicContracts.IActionSeam>(),
+            Mock.Of<Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>(), // never reached: the producer stops at the thread read
             NullLogger<CommunicationArrivedProducer>.Instance);
     }
 

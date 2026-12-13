@@ -44,12 +44,14 @@ namespace Sprk.Bff.Api.Tests.Api.Office;
 /// Tests the full HTTP request/response cycle including routing, filters, and serialization.
 /// </summary>
 [Trait("status", "repaired")]
-public class OfficeEndpointsContractTests : IClassFixture<OfficeTestWebAppFactory>
+public class OfficeEndpointsContractTests
+    : SharedHostTest<OfficeJobOwnershipSharedHost>, IClassFixture<OfficeJobOwnershipSharedHost>
 {
-    private readonly OfficeTestWebAppFactory _factory;
+    private readonly OfficeJobOwnershipSharedHost _factory;
     private readonly HttpClient _client;
 
-    public OfficeEndpointsContractTests(OfficeTestWebAppFactory factory)
+    public OfficeEndpointsContractTests(OfficeJobOwnershipSharedHost factory)
+        : base(factory)
     {
         _factory = factory;
         _client = factory.CreateClient();
@@ -156,7 +158,7 @@ public class OfficeEndpointsContractTests : IClassFixture<OfficeTestWebAppFactor
         // the caller returns 200 with its real status. The owner is the point — without it this asserts
         // nothing about authorization.
         var jobId = Guid.NewGuid();
-        using var factory = new OfficeJobOwnershipTestWebAppFactory();
+        var officeService = _factory.UseOfficeServiceMock();
 
         var ownedJob = new JobStatusResponse
         {
@@ -168,14 +170,14 @@ public class OfficeEndpointsContractTests : IClassFixture<OfficeTestWebAppFactor
         };
 
         // The filter reads the job through the no-caller overload; the handler through the caller one.
-        factory.OfficeServiceMock
+        officeService
             .Setup(s => s.GetJobStatusAsync(jobId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(ownedJob);
-        factory.OfficeServiceMock
+        officeService
             .Setup(s => s.GetJobStatusAsync(jobId, It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(ownedJob);
 
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
 
         // Act
         var response = await client.GetAsync($"/api/office/jobs/{jobId}");
@@ -423,7 +425,7 @@ public class OfficeEndpointsContractTests : IClassFixture<OfficeTestWebAppFactor
         // route had broken for every real job. It now streams a job that exists and is OWNED by the
         // caller, which is the shipped save-progress surface the pane actually consumes.
         var jobId = Guid.NewGuid();
-        using var factory = new OfficeJobOwnershipTestWebAppFactory();
+        var officeService = _factory.UseOfficeServiceMock();
 
         var ownedJob = new JobStatusResponse
         {
@@ -434,10 +436,10 @@ public class OfficeEndpointsContractTests : IClassFixture<OfficeTestWebAppFactor
             CreatedBy = "test-user-oid"
         };
 
-        factory.OfficeServiceMock
+        officeService
             .Setup(s => s.GetJobStatusAsync(jobId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(ownedJob);
-        factory.OfficeServiceMock
+        officeService
             .Setup(s => s.GetJobStatusAsync(jobId, It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(ownedJob);
 
@@ -445,11 +447,11 @@ public class OfficeEndpointsContractTests : IClassFixture<OfficeTestWebAppFactor
         // an IAsyncEnumerable, and `await foreach` over null throws — which surfaced as a 500 and would
         // have been easy to misread as an authorization failure. An empty stream closes cleanly, which is
         // all this test needs: it asserts the response SHAPE (200 + text/event-stream), not the frames.
-        factory.OfficeServiceMock
+        officeService
             .Setup(s => s.StreamJobStatusAsync(jobId, It.IsAny<string?>(), It.IsAny<Func<JobStatusResponse, CancellationToken, Task<JobStatusResponse>>>(), It.IsAny<CancellationToken>()))
             .Returns(EmptyEventStream());
 
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
 
         // Act
@@ -511,6 +513,9 @@ public class OfficeTestWebAppFactory : WebApplicationFactory<Program>
     /// <c>IdempotencyFilter</c>'s replayable responses (tests reuse header keys such as <c>same-key</c>) and, under
     /// <c>ITenantCache</c>, the finalization worker's "processed" marks (<c>MarkFinalizationProcessedAsync</c>).</item>
     /// <item><c>IMemoryCache</c> — cleared: in-process caches (endpoint responses, access snapshots) keyed by ids a test chose.</item>
+    /// <item><see cref="EmailFiling"/> — a fresh set of facts: a test seeds what the email save's create-time filing decision reads (a communication's
+    /// status, parent access, the caller's rights) and a later test must see the defaults. A derived factory that overrides the property (the
+    /// version-save factory answers from the test's world, which is replaced per test) is not affected: the reset is of this factory's own facts.</item>
     /// </list>
     /// <para>Per-test identity needs no reset: <see cref="TestAuthHandler"/> reads it from each request (<c>X-Test-Oid</c>,
     /// <c>X-Test-Unauthenticated</c>), so a test sets it on its own client.</para>
@@ -521,6 +526,7 @@ public class OfficeTestWebAppFactory : WebApplicationFactory<Program>
         _sharedHost = sharedHost;
         _ownershipForwarder.Set(Ownership);
         sharedHost.Register(() => UseOwnership(new RecordOwnershipResolverDouble()));
+        sharedHost.Register(() => _emailFiling = new OfficeEmailFilingFacts());
         sharedHost.Register(() => _distributedCache?.Reset());
         sharedHost.Register(() => (_hostServices?.GetService<IMemoryCache>()
             as MemoryCache)?.Clear());
@@ -548,7 +554,11 @@ public class OfficeTestWebAppFactory : WebApplicationFactory<Program>
     /// first request. A host built over an <see cref="OfficeVersionSaveWorld"/> holds that world's instance
     /// (<see cref="OfficeVersionSaveWorld.EmailFiling"/>), so one seed reaches every read.
     /// </summary>
-    public virtual OfficeEmailFilingFacts EmailFiling { get; protected set; } = new();
+    public virtual OfficeEmailFilingFacts EmailFiling { get => _emailFiling; protected set => _emailFiling = value; }
+
+    // The base host's own facts. A shared host resets this field, not the property: a derived factory that overrides EmailFiling
+    // (OfficeVersionSaveTestWebAppFactory answers from its world) keeps its override, and the override keeps its own state.
+    private OfficeEmailFilingFacts _emailFiling = new();
 
     /// <summary>
     /// Task 151: the registry double's answer to "is this a real entity?" — true for the LOGICAL name of an
@@ -938,8 +948,19 @@ public class OfficeTestWebAppFactory : WebApplicationFactory<Program>
                         EmailFiling.CallerRightsOf(recordId) ?? AccessRights.None);
                 probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync(
                         It.IsAny<string?>(), It.IsAny<IReadOnlyList<(string EntitySet, Guid RecordId)>>(), It.IsAny<CancellationToken>()))
-                    .ReturnsAsync((string? _, IReadOnlyList<(string EntitySet, Guid RecordId)> targets, CancellationToken _) =>
-                        (IReadOnlyList<AccessRights?>)targets.Select(t => EmailFiling.CallerRightsOf(t.RecordId)).ToArray());
+                    .ReturnsAsync((string? _, IReadOnlyList<(string EntitySet, Guid RecordId)> targets, CancellationToken ct) =>
+                    {
+                        // Task 162 fix round 1 (C-2): a test may act as a record is asked about (the caller disconnecting); a
+                        // cancelled request is then rethrown, as the real probe does per record.
+                        foreach (var target in targets)
+                            EmailFiling.OnCallerRightsRead?.Invoke(target.RecordId);
+                        ct.ThrowIfCancellationRequested();
+                        return (IReadOnlyList<AccessRights?>)targets.Select(t => EmailFiling.CallerRightsOf(t.RecordId)).ToArray();
+                    });
+                // Task 162 fix round 1 (item 11): the probe's own token exchange (OBO + WhoAmI). Succeeds unless a test says otherwise
+                // (OfficeEmailFilingFacts.CallerTokenExchangeFails).
+                probe.Setup(p => p.GetCallerSystemUserIdAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(() => EmailFiling.CallerTokenExchangeFails ? (Guid?)null : OfficeEmailFilingFacts.CallerSystemUserId);
                 return probe.Object;
             });
         });
@@ -1040,14 +1061,22 @@ public class TestAuthHandler : AuthenticationHandler<AuthenticationSchemeOptions
 /// module boundaries that fixture already doubles — <see cref="IDataverseService"/>, the <see cref="SpeFileStore"/>
 /// facade (ADR-007), the <see cref="OfficeJobQueue"/>'s <see cref="ServiceBusClient"/> — plus
 /// <see cref="IAccessDataSource"/>, the authorization decision's data seam (the same seam
-/// <c>DocumentIdentityContractTests</c> uses). No <c>Mock&lt;HttpMessageHandler&gt;</c> (ADR-038 B1). A fresh
-/// factory per test, because each test seeds its own world.</para>
+/// <c>DocumentIdentityContractTests</c> uses). No <c>Mock&lt;HttpMessageHandler&gt;</c> (ADR-038 B1). One
+/// shared host for the class (<see cref="OfficeVersionSaveSharedHost"/>); each test takes its own world, because each test seeds its own.</para>
 /// <para><b>"Wrote nothing"</b> is asserted against the world, not inferred from a status code: a 4xx alone
 /// would pass even if the bytes had been written first.</para>
 /// </remarks>
 [Trait("status", "repaired")]
 public class OfficeVersionSaveContractTests
+    : SharedHostTest<OfficeVersionSaveSharedHost>, IClassFixture<OfficeVersionSaveSharedHost>
 {
+    // bff-test-host-sharing-r1 task 023: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
+    // fixture empties the distributed cache and the ownership double between tests (copy of OfficeVersionSaveRevertTests).
+    public OfficeVersionSaveContractTests(OfficeVersionSaveSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     // FR-02 (task 014): REAL minimal .docx bytes. A bare PK signature classifies CORRUPT once the save path
     // stamps document identity into the uploaded bytes, so every Document save here would be refused with
     // OFFICE_021. Dropping the PK prefix would also turn these green — by making the stamper pass the bytes
@@ -1060,10 +1089,9 @@ public class OfficeVersionSaveContractTests
     [Fact]
     public async Task Post_OfficeSave_DocumentWithoutExistingDocumentId_CreatesANewDocumentAsBefore()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.NewDocumentSave("New brief.docx", InitialBytes));
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -1080,10 +1108,9 @@ public class OfficeVersionSaveContractTests
     [Fact]
     public async Task Post_OfficeSave_DocumentWithDifferentTitleAndFileName_WritesTitleToDocumentNameAndSanitizedFileNameToSpe()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save",
             OfficeVersionSaveWorld.NewDocumentSave(
                 "Acme Merger Agreement.docx", InitialBytes, title: "Acme Merger Agreement - Execution Copy"));
@@ -1101,11 +1128,10 @@ public class OfficeVersionSaveContractTests
     [Fact]
     public async Task Post_OfficeSave_DocumentWithNoTitle_FallsBackToTheSanitizedFileNameForDocumentName()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
 
         // NewDocumentSave leaves Title unset — the negative case: sprk_documentname must still never be empty.
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.NewDocumentSave("Brief.docx", InitialBytes));
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -1115,11 +1141,10 @@ public class OfficeVersionSaveContractTests
     [Fact]
     public async Task Post_OfficeSave_DocumentWithTitleOver850Characters_IsBoundedTo850AndSaveSucceeds()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
         var longTitle = new string('A', 900);
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save",
             OfficeVersionSaveWorld.NewDocumentSave("Brief.docx", InitialBytes, title: longTitle));
 
@@ -1134,11 +1159,10 @@ public class OfficeVersionSaveContractTests
     [Fact]
     public async Task Post_OfficeSave_VersionSave_Returns202_AuthorizesWriteOnTheTarget_AndWritesAVersionOfItsItem()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, itemId) = world.SeedDocument("b!doc-drive", "Brief.docx", InitialBytes);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.VersionSave(documentId, RevisedBytes));
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -1163,12 +1187,11 @@ public class OfficeVersionSaveContractTests
         // Authorization answered "allowed" (e.g. the row was deleted between the gate and the read), so the
         // refusal is the SERVICE's own. With a real access data source an unknown id is refused one step
         // earlier, by the filter — see the 403 theory below.
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var unknownId = Guid.NewGuid();
         world.AccessByDocumentId[unknownId] = AccessRights.Read | AccessRights.Write;
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.VersionSave(unknownId, RevisedBytes));
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
@@ -1185,11 +1208,10 @@ public class OfficeVersionSaveContractTests
     public async Task Post_OfficeSave_VersionSave_WhenTheCallerLacksWrite_IsRefusedByTheFilter_AndWritesNothing(
         AccessRights rights)
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, itemId) = world.SeedDocument("b!doc-drive", "Brief.docx", InitialBytes, rights);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.VersionSave(documentId, RevisedBytes));
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
@@ -1205,11 +1227,10 @@ public class OfficeVersionSaveContractTests
     [Fact]
     public async Task Post_OfficeSave_VersionSave_WhenTheDocumentHasNoSpePointers_Returns409Office017_AndNeverFallsBackToANewItem()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, _) = world.SeedDocument("b!doc-drive", "Brief.docx", InitialBytes, withPointers: false);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.VersionSave(documentId, RevisedBytes));
 
         response.StatusCode.Should().Be(HttpStatusCode.Conflict);
@@ -1222,11 +1243,10 @@ public class OfficeVersionSaveContractTests
     [Fact]
     public async Task Post_OfficeSave_ExistingDocumentIdWithIsNewVersionFalse_Returns400Office018_AndWritesNothing()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, itemId) = world.SeedDocument("b!doc-drive", "Brief.docx", InitialBytes);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.VersionSave(documentId, RevisedBytes, isNewVersion: false));
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
@@ -1240,12 +1260,11 @@ public class OfficeVersionSaveContractTests
     [Fact]
     public async Task Post_OfficeSave_VersionSave_WhenTheItemIsLocked_Returns423Office019_AndCreatesNoRow()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, itemId) = world.SeedDocument("b!doc-drive", "Brief.docx", InitialBytes);
         world.LockedItemIds.Add(itemId);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.VersionSave(documentId, RevisedBytes));
 
         response.StatusCode.Should().Be((HttpStatusCode)423);
@@ -1264,9 +1283,8 @@ public class OfficeVersionSaveContractTests
     public async Task Post_OfficeSave_EmailOrAttachmentCarryingExistingDocumentId_IgnoresIt_AndBehavesAsBefore(
         SaveContentType contentType)
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, itemId) = world.SeedDocument("b!doc-drive", "Brief.docx", InitialBytes);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
 
         var request = new SaveRequest
         {
@@ -1292,7 +1310,7 @@ public class OfficeVersionSaveContractTests
             },
         };
 
-        var response = await factory.CreateClient().PostAsJsonAsync("/api/office/save", request);
+        var response = await Fixture.CreateClient().PostAsJsonAsync("/api/office/save", request);
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
         world.DocumentCreates.Should().Be(1, "the Email/Attachment save creates its own document, as before");
@@ -1389,6 +1407,19 @@ public sealed class OfficeVersionSaveWorld
 
         /// <summary>Task 155e (F3): the row's <c>sprk_accessinheritance</c> record, written in the create.</summary>
         public string? AccessInheritanceRecord { get; set; }
+
+        /// <summary>
+        /// Task 162 gate F1: the row was written by a save's <c>CreateDocumentAsync</c>, not seeded by a test. The test-world switch
+        /// <see cref="OfficeVersionSaveWorld.SecureContainerRowsBelongToTheirRecord"/> applies to SEEDED rows only, so a row the save
+        /// creates is read with exactly the links its create wrote.
+        /// </summary>
+        public bool CreatedBySave { get; set; }
+
+        /// <summary>
+        /// Task 162 gate F1: the row's field-secured copy of its item id (<c>sprk_graphitemidbound</c>), written by the create with the
+        /// SPE pointer (<c>DocumentPointerBinding</c>). Null on seeded rows (read with no copy, as a row not yet backfilled).
+        /// </summary>
+        public string? BoundItemId { get; set; }
     }
 
     public sealed class SpeItem
@@ -1397,6 +1428,16 @@ public sealed class OfficeVersionSaveWorld
         public required string Id { get; init; }
         public required string Name { get; init; }
         public List<byte[]> Versions { get; } = new();
+
+        /// <summary>
+        /// Task 162 gate pass 1 (K3): changes to the item that are not content (a rename, a property write). Each moves the item's
+        /// eTag, as SharePoint's does, but not its content hash.
+        /// </summary>
+        public int MetadataRevisions { get; set; }
+
+        /// <summary>The item's CURRENT eTag: moves with every version and every metadata revision.</summary>
+        public string ETag => $"\"{{{Id}}},{Versions.Count + MetadataRevisions}\"";
+
         public string WebUrl => $"https://contoso.sharepoint.com/contentstorage/{DriveId}/{Uri.EscapeDataString(Name)}";
     }
 
@@ -1423,6 +1464,43 @@ public sealed class OfficeVersionSaveWorld
 
     /// <summary>Stand-in for SPE's quickXorHash: equal bytes → equal hash.</summary>
     public static string Hash(byte[] bytes) => Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(bytes));
+
+    /// <summary>
+    /// Task 162 (#4105): when set, the items' live hash (and a seeded row's) is SPE's REAL <c>quickXorHash</c>
+    /// (<see cref="Sprk.Bff.Api.Services.Documents.SpeQuickXorHash"/>), the value the save computes before its upload, so the
+    /// lookups before and after the upload find the same canonical. Off by default: every other test keeps <see cref="Hash"/>.
+    /// </summary>
+    public bool UsesSpeQuickXorHash { get; set; }
+
+    /// <summary>The content hash this world stores and serves: <see cref="Hash"/>, or the real one under <see cref="UsesSpeQuickXorHash"/>.</summary>
+    public string ContentHash(byte[] bytes) =>
+        UsesSpeQuickXorHash ? Sprk.Bff.Api.Services.Documents.SpeQuickXorHash.Compute(bytes) : Hash(bytes);
+
+    /// <summary>
+    /// Task 162: when set, <c>RecordContainerResolver.ResolveOwningRecordAsync</c>'s claimant probes are answered from
+    /// <see cref="SecureRecords"/> (each a secure record claiming its container; no non-secure claimant). Off by default: those
+    /// probes answer empty, as before.
+    /// </summary>
+    public bool AnswersSecureContainerClaimants { get; set; }
+
+    /// <summary>
+    /// Task 162 fix round 1 (item 1): under <see cref="AnswersSecureContainerClaimants"/>, a document row stored in a
+    /// <see cref="SecureRecords"/> container reads with that record's link column set (it belongs to the record), so the
+    /// document-pointer check's container half holds. On by default; a test turns it off for a row that does not belong.
+    /// </summary>
+    public bool SecureContainerRowsBelongToTheirRecord { get; set; } = true;
+
+    /// <summary>
+    /// Task 162 gate F1: a document row is read with its field-secured item-id copy (<see cref="DocumentRow.BoundItemId"/>) when it
+    /// has one. On by default; a seeding proof turns it off to show which test depends on the copy.
+    /// </summary>
+    public bool ReturnsBoundItemIds { get; set; } = true;
+
+    /// <summary>Task 162: every canonical lookup by content hash (the content dedup's query), in order, by the hash asked.</summary>
+    public List<string> CanonicalHashQueries { get; } = new();
+
+    /// <summary>Task 162 fix round 1 (item 4): every canonical lookup by content hash throws, as a Dataverse fault does. Off by default.</summary>
+    public bool FailCanonicalHashLookups { get; set; }
 
     /// <summary>Seeds an existing Spaarke document: an SPE item with ONE version, and its row.</summary>
     public (Guid DocumentId, string ItemId) SeedDocument(
@@ -1453,7 +1531,7 @@ public sealed class OfficeVersionSaveWorld
             FileName = fileName,
             FileSize = bytes.Length,
             FilePath = item.WebUrl,
-            CanonicalHash = linkedHash ?? Hash(bytes),
+            CanonicalHash = linkedHash ?? ContentHash(bytes),
             CanonicalDocumentId = linkedToCanonical,
             DocumentName = documentName,
             MatterId = matterId,
@@ -1545,6 +1623,20 @@ public sealed class OfficeVersionSaveWorld
     public HashSet<(string Entity, Guid Id)> FaultingRecordReads { get; } = new();
 
     /// <summary>
+    /// spaarkeai-word-add-in-r1 task 161 (A): whether this world has a Secure Record business unit, as the Secure team's lookup
+    /// reads it (a <c>businessunit</c> read by <c>name</c>). <see langword="false"/> by default: "no Secure Record business unit"
+    /// (the lookup answers no team and no refusal). A test that needs one opts in, with or without
+    /// <see cref="SecureRecordOwnerTeamId"/> (none: the unit holds no Secure team, which the lookup refuses).
+    /// </summary>
+    public bool HasSecureRecordBusinessUnit { get; set; }
+
+    /// <summary>Task 161 (A): the Secure Record owner team in <see cref="HasSecureRecordBusinessUnit"/>'s unit; none by default.</summary>
+    public Guid? SecureRecordOwnerTeamId { get; set; }
+
+    /// <summary>Task 161 (A): the Secure Record business unit's id, when <see cref="HasSecureRecordBusinessUnit"/>.</summary>
+    public static readonly Guid SecureRecordBusinessUnit = Guid.Parse("16100000-0000-4000-8000-0000000000b5");
+
+    /// <summary>
     /// Task 155b-1: what this world answers to the reads of an email's create-time filing decision — C as an app-only read sees it
     /// (<c>EmailDocumentFilingMirror.CurrentColumns</c>), the access walk's parent reads and the caller's rights per record. A
     /// host built over this world answers through it (<see cref="OfficeVersionSaveTestWebAppFactory"/>). Nothing seeded: C is an unfiled
@@ -1600,6 +1692,14 @@ public sealed class OfficeVersionSaveWorld
     private Microsoft.Xrm.Sdk.EntityCollection BusinessUnits(Microsoft.Xrm.Sdk.Query.QueryExpression query)
     {
         var result = new Microsoft.Xrm.Sdk.EntityCollection();
+        if (query.Criteria.Conditions.Any(c => c.AttributeName == "name" && c.Operator == Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal))
+        {
+            // Task 161 (A): the Secure Record business unit, read by name: none unless the test opts in.
+            if (HasSecureRecordBusinessUnit)
+                result.Entities.Add(new Microsoft.Xrm.Sdk.Entity("businessunit", SecureRecordBusinessUnit));
+            return result;
+        }
+
         var like = query.Criteria.Conditions.FirstOrDefault(c =>
             c.AttributeName == "sprk_containerid" && c.Operator == Microsoft.Xrm.Sdk.Query.ConditionOperator.Like);
         if (like is null)
@@ -1686,6 +1786,22 @@ public sealed class OfficeVersionSaveWorld
                     // Task 155e (F3): the rest of the row's filing as its create wrote it: an attachments add copies it.
                     foreach (var (column, record) in row.OtherFilingLinks)
                         document[column] = record;
+                    // Task 162 fix round 1 (item 1): a row stored in a secure record's claimed container belongs to that record
+                    // (its own link column), as a row the BFF placed there does, so the pointer check's container half holds.
+                    // Task 162 gate F1 (uac-r2 condition 3): SEEDED rows only. A row the save created reads with the links its create
+                    // wrote, so a test sees the real link.
+                    if (AnswersSecureContainerClaimants && SecureContainerRowsBelongToTheirRecord && !row.CreatedBySave
+                        && row.DriveId is { } rowDrive)
+                    {
+                        foreach (var ((secureEntity, secureId), secureContainer) in SecureRecords)
+                        {
+                            if (string.Equals(secureContainer, rowDrive, StringComparison.Ordinal) && !document.Contains(secureEntity))
+                                document[secureEntity] = new Microsoft.Xrm.Sdk.EntityReference(secureEntity, secureId);
+                        }
+                    }
+                    // Task 162 gate F1: the field-secured copy of the item id, when the row has one (the pointer check compares it).
+                    if (row.BoundItemId is { } boundItemId && ReturnsBoundItemIds)
+                        document[Spaarke.Dataverse.DocumentPointerBinding.BoundItemIdColumn] = boundItemId;
                     if (row.OwningTeamId is { } owningTeamId)
                         document["ownerid"] = new Microsoft.Xrm.Sdk.EntityReference("team", owningTeamId);
                     if (row.AccessPermission is { } accessPermission)
@@ -1795,7 +1911,11 @@ public sealed class OfficeVersionSaveWorld
                 Documents[id].DriveId = pointer.DriveId;
                 Documents[id].ItemId = pointer.ItemId;
                 Documents[id].FilePath = pointer.WebUrl;
+                // Task 162 gate F1: the create writes the field-secured copy of the item id with the pointer, as Dataverse stores it.
+                Documents[id].BoundItemId = pointer.ItemId;
             }
+
+            Documents[id].CreatedBySave = true;
             // Task 055: the SAVER holds rights on the document they just created. In real Dataverse that is
             // simply true — the row is created in their business unit and their role grants Read/Write on
             // sprk_document. This world granted rights ONLY through SeedDocument, so every save-created
@@ -2146,6 +2266,12 @@ public sealed class OfficeVersionSaveWorld
     public bool FailDocumentReferenceLookup { get; set; }
 
     /// <summary>
+    /// Task 162 fix round 1 (item 7): <c>sprk_document</c> columns in which a row names EVERY item (a row that references the item
+    /// through that column only). Answered by the item-reference read (see <see cref="RetrieveMultiple"/>).
+    /// </summary>
+    public HashSet<string> DocumentRowsReferenceEveryItemBy { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>
     /// The three query shapes the save path issues; every other query answers empty, exactly as this fixture
     /// always did. Seeded rows are active.
     /// <list type="bullet">
@@ -2158,11 +2284,53 @@ public sealed class OfficeVersionSaveWorld
     /// whose <c>sprk_graphdriveid</c> AND <c>sprk_filename</c> both equal the collision's, top 1.</item>
     /// </list>
     /// </summary>
-    internal Microsoft.Xrm.Sdk.EntityCollection RetrieveMultiple(Microsoft.Xrm.Sdk.Query.QueryExpression query)
+    internal Microsoft.Xrm.Sdk.EntityCollection RetrieveMultiple(
+        Microsoft.Xrm.Sdk.Query.QueryExpression query, CancellationToken cancellationToken = default)
     {
         var result = new Microsoft.Xrm.Sdk.EntityCollection();
         if (string.Equals(query.EntityName, "businessunit", StringComparison.Ordinal))
             return BusinessUnits(query);
+        if (string.Equals(query.EntityName, "team", StringComparison.Ordinal)
+            && query.Criteria.Conditions.Any(c => c.AttributeName == "businessunitid" && c.Values.Contains(SecureRecordBusinessUnit)))
+        {
+            // Task 161 (A): the Secure Record owner team in the opted-in Secure unit, if the test set one.
+            if (SecureRecordOwnerTeamId is { } secureTeam)
+                result.Entities.Add(new Microsoft.Xrm.Sdk.Entity("team", secureTeam));
+            return result;
+        }
+        if (AnswersSecureContainerClaimants
+            && query.Criteria.Conditions.Any(c =>
+                c.AttributeName == "sprk_containerid" && c.Operator == Microsoft.Xrm.Sdk.Query.ConditionOperator.Like))
+        {
+            // Task 162: the resolver's claimant probes. Pass 1 (sprk_issecure = true) finds the secure records of this table with
+            // their containers (the resolver compares the container itself); pass 2 (co-mingling) finds no non-secure claimant.
+            if (query.Criteria.Conditions.Any(c =>
+                    c.AttributeName == "sprk_issecure" && c.Operator == Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal))
+            {
+                foreach (var ((entity, id), container) in SecureRecords)
+                {
+                    if (string.Equals(entity, query.EntityName, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(container))
+                        result.Entities.Add(new Microsoft.Xrm.Sdk.Entity(entity, id) { ["sprk_containerid"] = container });
+                }
+            }
+
+            return result;
+        }
+        if (string.Equals(query.EntityName, "sprk_communicationattachment", StringComparison.Ordinal)
+            && query.Criteria.Conditions.FirstOrDefault(c =>
+                c.AttributeName == "sprk_graphitemid" && c.Operator == Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal)
+                is { Values: [string referencedItemId] })
+        {
+            // Task 162: the upload-removal reference check on attachment rows.
+            lock (_gate)
+                AttachmentReferenceQueries.Add(referencedItemId);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (FailAttachmentReferenceLookup)
+                throw new InvalidOperationException("Test: the sprk_communicationattachment item-reference lookup failed.");
+            if (AttachmentRowsReferenceEveryItem)
+                result.Entities.Add(new Microsoft.Xrm.Sdk.Entity("sprk_communicationattachment", Guid.NewGuid()));
+            return result;
+        }
         if (!string.Equals(query.EntityName, DocumentEntityName, StringComparison.Ordinal))
         {
             // Task 155b-1: the access walk's parent read answers (Standard unless seeded); any other query answers empty, as before.
@@ -2197,6 +2365,10 @@ public sealed class OfficeVersionSaveWorld
             c.AttributeName == "sprk_graphitemid" && c.Operator == Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal);
         if (itemCondition is not null && conditions.All(c => c.AttributeName != "sprk_canonicalhash"))
         {
+            // Task 162 fix round 1: the test's hook (the request aborted, the item reclaimed), then the token, as Dataverse honours it.
+            if (itemCondition.Values is [string recheckedItemId])
+                OnUploadReferenceRecheck?.Invoke(recheckedItemId);
+            cancellationToken.ThrowIfCancellationRequested();
             if (FailDocumentReferenceLookup)
                 throw new InvalidOperationException("Test: the sprk_document file-reference lookup failed.");
 
@@ -2208,6 +2380,20 @@ public sealed class OfficeVersionSaveWorld
                                  string.Equals(r.ItemId, itemId, StringComparison.OrdinalIgnoreCase)))
                     {
                         result.Entities.Add(new Microsoft.Xrm.Sdk.Entity(DocumentEntityName, row.Id));
+                    }
+
+                    // Task 162 fix round 1 (item 7): a row that names every item in ONE other column only. It matches an OR read
+                    // with a condition on that column, and an AND read only when every condition is on that column.
+                    foreach (var column in DocumentRowsReferenceEveryItemBy)
+                    {
+                        bool OnThisColumn(Microsoft.Xrm.Sdk.Query.ConditionExpression c) =>
+                            c.AttributeName == column && c.Operator == Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal
+                            && c.Values is [string value] && string.Equals(value, itemId, StringComparison.OrdinalIgnoreCase);
+                        var matches = query.Criteria.FilterOperator == Microsoft.Xrm.Sdk.Query.LogicalOperator.Or
+                            ? conditions.Any(OnThisColumn)
+                            : conditions.All(OnThisColumn);
+                        if (matches)
+                            result.Entities.Add(new Microsoft.Xrm.Sdk.Entity(DocumentEntityName, Guid.NewGuid()));
                     }
                 }
             }
@@ -2227,6 +2413,9 @@ public sealed class OfficeVersionSaveWorld
 
         lock (_gate)
         {
+            CanonicalHashQueries.Add(hash);
+            if (FailCanonicalHashLookups)
+                throw new InvalidOperationException("Test: the canonical lookup by content hash failed.");
             var canonical = Documents.Values.FirstOrDefault(r =>
                 string.Equals(r.CanonicalHash, hash, StringComparison.Ordinal) && r.CanonicalDocumentId is null);
             if (canonical is not null)
@@ -2337,6 +2526,8 @@ public sealed class OfficeVersionSaveWorld
                 var newItem = new SpeItem { DriveId = driveId, Id = $"item-{Guid.NewGuid():N}", Name = renamed };
                 newItem.Versions.Add(bytes);
                 SpeItems[newItem.Id] = newItem;
+                UploadedItems.Add((driveId, newItem.Id));
+                UploadedETags.Add(newItem.ETag);
                 return Handle(newItem, bytes.Length);
             }
 
@@ -2345,6 +2536,8 @@ public sealed class OfficeVersionSaveWorld
             if (existing is null)
                 SpeItems[item.Id] = item;
             item.Versions.Add(bytes);
+            UploadedItems.Add((driveId, item.Id));
+            UploadedETags.Add(item.ETag);
             return Handle(item, bytes.Length);
         }
     }
@@ -2377,11 +2570,27 @@ public sealed class OfficeVersionSaveWorld
         }
     }
 
+    /// <summary>
+    /// Task 162 gate pass 2 (F3): an item's CURRENT metadata, with its LIVE eTag (the eTag moves with content and metadata
+    /// changes), or <see langword="null"/> for an unknown item. The save no longer reads it (K4 dropped), but the world keeps it
+    /// so a K4-style "re-read the eTag and retry" that came back would get a real eTag, retry, and fail the F2 theory instead of
+    /// reading a null and passing.
+    /// </summary>
+    internal FileHandleDto? CurrentMetadata(string driveId, string itemId)
+    {
+        lock (_gate)
+        {
+            return SpeItems.TryGetValue(itemId, out var item) && string.Equals(item.DriveId, driveId, StringComparison.Ordinal)
+                ? Handle(item, item.Versions[^1].Length)
+                : null;
+        }
+    }
+
     internal string? LiveHash(string itemId)
     {
         lock (_gate)
         {
-            return SpeItems.TryGetValue(itemId, out var item) ? Hash(item.Versions[^1]) : null;
+            return SpeItems.TryGetValue(itemId, out var item) ? ContentHash(item.Versions[^1]) : null;
         }
     }
 
@@ -2407,14 +2616,77 @@ public sealed class OfficeVersionSaveWorld
         }
     }
 
-    internal bool Delete(string itemId)
+    internal bool Delete(string itemId, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         lock (_gate)
         {
+            if (FailRecycleDeletes)
+                throw new InvalidOperationException("Test: Failed to delete file: Graph refused the delete (status 403).");
+            DeletedItemIds.Add(itemId);
+            RecycledItemIds.Add(itemId);
+            return SpeItems.Remove(itemId);
+        }
+    }
+
+    /// <summary>Task 162: items removed by the recycle-bin delete (<c>SpeFileStore.DeleteFileAsync</c>); also in <see cref="DeletedItemIds"/>.</summary>
+    public List<string> RecycledItemIds { get; } = new();
+
+    /// <summary>Task 162 fix round 1 (item 2): when set, the recycle-bin delete throws (Graph refused it).</summary>
+    public bool FailRecycleDeletes { get; set; }
+
+    /// <summary>
+    /// Task 162 fix round 1 (items 2, 6): called with the item id when the <c>sprk_document</c> item-reference read is asked
+    /// (the first step of the own-upload removal), before it answers: a test aborts the request here, or reclaims the item.
+    /// </summary>
+    public Action<string>? OnUploadReferenceRecheck { get; set; }
+
+    /// <summary>
+    /// Task 162: items removed by the permanent delete (<c>SpeFileStore.PermanentDeleteAsync</c>), as the (drive, item) the call
+    /// named; also in <see cref="DeletedItemIds"/>, which holds every removal of either kind.
+    /// </summary>
+    public List<(string DriveId, string ItemId)> PermanentlyDeletedItems { get; } = new();
+
+    /// <summary>Task 162: when set, the permanent delete throws (Graph refused it, or the action is not supported).</summary>
+    public bool FailPermanentDeletes { get; set; }
+
+    /// <summary>Task 162: every (drive, item) a create upload returned, in order.</summary>
+    public List<(string DriveId, string ItemId)> UploadedItems { get; } = new();
+
+    /// <summary>Task 162 gate pass 1 (K3): the eTag each create upload returned, in the order of <see cref="UploadedItems"/>.</summary>
+    public List<string> UploadedETags { get; } = new();
+
+    /// <summary>Task 162 gate pass 1 (K3): the <c>If-Match</c> each permanent delete was sent with, in order.</summary>
+    public List<string> PermanentDeleteIfMatches { get; } = new();
+
+    /// <summary>
+    /// Task 162 (K3 in gate pass 1): the permanent delete, conditional on <paramref name="ifMatch"/> as Graph's is: an item whose
+    /// eTag moved since answers 412 (the facade's <see cref="EtagPreconditionFailedException"/>) and is not deleted.
+    /// </summary>
+    internal bool PermanentDelete(string driveId, string itemId, string ifMatch, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (_gate)
+        {
+            PermanentDeleteIfMatches.Add(ifMatch);
+            if (FailPermanentDeletes)
+                throw new InvalidOperationException("Test: Failed to permanently delete the item (status 403).");
+            if (SpeItems.TryGetValue(itemId, out var current) && !string.Equals(current.ETag, ifMatch, StringComparison.Ordinal))
+                throw new EtagPreconditionFailedException(itemId, ifMatch);
+            PermanentlyDeletedItems.Add((driveId, itemId));
             DeletedItemIds.Add(itemId);
             return SpeItems.Remove(itemId);
         }
     }
+
+    /// <summary>Task 162: when set, every <c>sprk_communicationattachment</c> item-reference read finds a row (the item is referenced).</summary>
+    public bool AttachmentRowsReferenceEveryItem { get; set; }
+
+    /// <summary>Task 162: when set, the <c>sprk_communicationattachment</c> item-reference read throws.</summary>
+    public bool FailAttachmentReferenceLookup { get; set; }
+
+    /// <summary>Task 162: the item ids the <c>sprk_communicationattachment</c> item-reference read was asked about.</summary>
+    public List<string> AttachmentReferenceQueries { get; } = new();
 
     private static FileHandleDto Handle(SpeItem item, long size) => new(
         Id: item.Id,
@@ -2423,7 +2695,7 @@ public sealed class OfficeVersionSaveWorld
         Size: size,
         CreatedDateTime: DateTimeOffset.UtcNow,
         LastModifiedDateTime: DateTimeOffset.UtcNow,
-        ETag: $"\"{{{item.Id}}},{item.Versions.Count}\"",
+        ETag: item.ETag,
         IsFolder: false,
         WebUrl: item.WebUrl);
 
@@ -2707,7 +2979,7 @@ public class OfficeVersionSaveTestWebAppFactory : OfficeTestWebAppFactory, IShar
             // as before), so the editable LINK a byte-identical "Save as new document" writes is observable.
             dataverse
                 .Setup(d => d.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((Microsoft.Xrm.Sdk.Query.QueryExpression query, CancellationToken _) => World.RetrieveMultiple(query));
+                .ReturnsAsync((Microsoft.Xrm.Sdk.Query.QueryExpression query, CancellationToken ct) => World.RetrieveMultiple(query, ct));
             // Task 080 review (F1): the secure-record read RecordContainerResolver makes. Null for anything the world
             // has not registered as secure — the loose mock's previous answer, so no other test changes.
             dataverse
@@ -2784,7 +3056,16 @@ public class OfficeVersionSaveTestWebAppFactory : OfficeTestWebAppFactory, IShar
             spe.Setup(s => s.DownloadFileAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((string _, string itemId, CancellationToken _) => World.Download(itemId));
             spe.Setup(s => s.DeleteFileAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((string _, string itemId, CancellationToken _) => World.Delete(itemId));
+                .ReturnsAsync((string _, string itemId, CancellationToken ct) => World.Delete(itemId, ct));
+            // Task 162: the permanent delete of the save's own upload (World.FailPermanentDeletes makes it throw; gate pass 1 K3: a
+            // moved eTag answers 412).
+            spe.Setup(s => s.PermanentDeleteAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .Returns((string driveId, string itemId, string ifMatch, CancellationToken ct) =>
+                    Task.FromResult(World.PermanentDelete(driveId, itemId, ifMatch, ct)));
+            // Task 162 gate pass 2 (F3): the item's CURRENT metadata with its LIVE eTag, app-only and uncached, so a returning
+            // K4 retry would read a real eTag and fire (failing the F2 theory) rather than read a loose mock's null and skip.
+            spe.Setup(s => s.GetFileMetadataUncachedAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((string driveId, string itemId, CancellationToken _) => World.CurrentMetadata(driveId, itemId));
             services.RemoveAll<SpeFileStore>();
             services.AddScoped(_ => spe.Object);
 
@@ -2865,7 +3146,15 @@ public sealed class OfficeVersionSaveSharedHost : OfficeVersionSaveTestWebAppFac
 /// </remarks>
 [Trait("status", "repaired")]
 public class OfficeSaveAddInWireContractTests
+    : SharedHostTest<OfficeVersionSaveSharedHost>, IClassFixture<OfficeVersionSaveSharedHost>
 {
+    // bff-test-host-sharing-r1 task 023: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
+    // fixture empties the distributed cache and the ownership double between tests (copy of OfficeVersionSaveRevertTests).
+    public OfficeSaveAddInWireContractTests(OfficeVersionSaveSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     // FR-02 (task 014): REAL minimal .docx bytes — see the note on OfficeVersionSaveContractTests' fixtures.
     private static readonly byte[] InitialBytes = MinimalDocx.Create("wire initial");
     private static readonly byte[] Revision2 = MinimalDocx.Create("wire revision 2");
@@ -2923,12 +3212,11 @@ public class OfficeSaveAddInWireContractTests
     [Fact]
     public async Task Post_OfficeSave_PaneVersionSaveBody_Returns202_WritesAVersion_AndLeavesExactlyOneRow()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, itemId) = world.SeedDocument("b!doc-drive", "Brief.docx", InitialBytes);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
         var key = Key("revision-2");
 
-        var response = await factory.CreateClient().SendAsync(
+        var response = await Fixture.CreateClient().SendAsync(
             PanePost(PaneBody(Revision2, documentId.ToString("D"), key), key));
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -2946,12 +3234,11 @@ public class OfficeSaveAddInWireContractTests
     public async Task Post_OfficeSave_PaneVersionSave_WithAnUppercaseId_IsCanonicalizedAtTheServerBoundary()
     {
         // ADR-044: the pane canonicalizes before sending, and the server does again — a typed Guid formatted "D".
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, _) = world.SeedDocument("b!doc-drive", "Brief.docx", InitialBytes);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
         var key = Key("uppercase");
 
-        var response = await factory.CreateClient().SendAsync(
+        var response = await Fixture.CreateClient().SendAsync(
             PanePost(PaneBody(Revision2, documentId.ToString("D").ToUpperInvariant(), key), key));
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -2962,10 +3249,9 @@ public class OfficeSaveAddInWireContractTests
     [Fact]
     public async Task SuccessivePaneRevisions_EachWithItsOwnKey_AreEachWritten_AndAnIdenticalResendIsNot()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, itemId) = world.SeedDocument("b!doc-drive", "Brief.docx", InitialBytes);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var client = Fixture.CreateClient();
         var id = documentId.ToString("D");
 
         (await client.SendAsync(PanePost(PaneBody(Revision2, id, Key("r2")), Key("r2"))))
@@ -2987,11 +3273,10 @@ public class OfficeSaveAddInWireContractTests
     {
         // The pane counts the failed attempt into its next key, so the retry is not answered with the FAILED job
         // that the refused attempt left behind under the first key.
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, itemId) = world.SeedDocument("b!doc-drive", "Brief.docx", InitialBytes);
         world.LockedItemIds.Add(itemId);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var client = Fixture.CreateClient();
         var id = documentId.ToString("D");
 
         var refused = await client.SendAsync(PanePost(PaneBody(Revision2, id, Key("attempt-0")), Key("attempt-0")));
@@ -3010,11 +3295,10 @@ public class OfficeSaveAddInWireContractTests
     [Fact]
     public async Task Post_OfficeSave_PaneOverrideBody_CreatesANewRow_AndNeverEngagesTheVersionGate()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (_, seededItemId) = world.SeedDocument("b!doc-drive", "Brief.docx", InitialBytes);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
 
-        var response = await factory.CreateClient().SendAsync(
+        var response = await Fixture.CreateClient().SendAsync(
             PanePost(PaneBody(Revision2, existingDocumentId: null, bodyKey: null, withTarget: true), Key("override")));
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -3049,7 +3333,15 @@ public class OfficeSaveAddInWireContractTests
 /// <c>OfficeService</c>. No <c>Mock&lt;HttpMessageHandler&gt;</c> (ADR-038 B1).</remarks>
 [Trait("status", "repaired")]
 public class OfficeSaveSpineIdempotencyContractTests
+    : SharedHostTest<OfficeVersionSaveSharedHost>, IClassFixture<OfficeVersionSaveSharedHost>
 {
+    // bff-test-host-sharing-r1 task 023: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
+    // fixture empties the distributed cache and the ownership double between tests (copy of OfficeVersionSaveRevertTests).
+    public OfficeSaveSpineIdempotencyContractTests(OfficeVersionSaveSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     // FR-02 (task 014): REAL minimal .docx bytes — see the note on OfficeVersionSaveContractTests' fixtures.
     // The ContentHash assertions below are unaffected: they hash the REQUEST's base64, which the stamper
     // never touches (it works on a decoded copy and never writes back to the request).
@@ -3088,10 +3380,9 @@ public class OfficeSaveSpineIdempotencyContractTests
         // A client that keeps ONE header across revisions but sends a fresh body key per revision. Before task
         // 039 the header answered the second revision from the response cache — its body key, the key the save
         // spine treats as authoritative, was never consulted, and the new bytes were never written.
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, itemId) = world.SeedDocument("b!doc-drive", "Brief.docx", InitialBytes);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var client = Fixture.CreateClient();
         var target = new SaveEntityReference { EntityType = "matter", EntityId = Guid.NewGuid() };
 
         var second = OfficeVersionSaveWorld.VersionSave(documentId, Revision2) with { TargetEntity = target, IdempotencyKey = "body-r2" };
@@ -3114,10 +3405,9 @@ public class OfficeSaveSpineIdempotencyContractTests
     [Fact]
     public async Task DocumentSave_WithAHeaderKeyOnly_IsKeyedByTheServer_NeverByTheHeader()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
 
-        var response = await factory.CreateClient().SendAsync(
+        var response = await Fixture.CreateClient().SendAsync(
             Post(OfficeVersionSaveWorld.NewDocumentSave("Brief.docx", InitialBytes), "pane-header-key"));
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -3130,9 +3420,8 @@ public class OfficeSaveSpineIdempotencyContractTests
         // Email/Attachment replay is deliberately UNCHANGED by task 039: the pane's Outlook header already names
         // the immutable message (and record) the server key names, so a header hit is a request the persistent
         // key would also have de-duplicated. The subject is the only thing that differs here.
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var target = new SaveEntityReference { EntityType = "matter", EntityId = Guid.NewGuid() };
         SaveRequest Email(string subject) => new()
         {
@@ -3155,11 +3444,10 @@ public class OfficeSaveSpineIdempotencyContractTests
     [Fact]
     public async Task DocumentCreateKey_CarriesTheContentHash()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
         var request = OfficeVersionSaveWorld.NewDocumentSave("Brief.docx", InitialBytes);
 
-        (await factory.CreateClient().PostAsJsonAsync("/api/office/save", request))
+        (await Fixture.CreateClient().PostAsJsonAsync("/api/office/save", request))
             .StatusCode.Should().Be(HttpStatusCode.Accepted);
 
         var canonical = $"Document|matter|{request.TargetEntity!.EntityId}|||Brief.docx||create-content:{ContentHash(InitialBytes)}";
@@ -3170,12 +3458,11 @@ public class OfficeSaveSpineIdempotencyContractTests
     public async Task VersionSaveKey_IsUnchangedByTask039()
     {
         // Task 023's shape, pinned: the create-key change must not move it.
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, _) = world.SeedDocument("b!doc-drive", "Brief.docx", InitialBytes);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
         var request = OfficeVersionSaveWorld.VersionSave(documentId, Revision2);
 
-        (await factory.CreateClient().PostAsJsonAsync("/api/office/save", request))
+        (await Fixture.CreateClient().PostAsJsonAsync("/api/office/save", request))
             .StatusCode.Should().Be(HttpStatusCode.Accepted);
 
         var canonical = $"Document|matter|{request.TargetEntity!.EntityId}|||Brief.docx|{documentId}|version-content:{ContentHash(Revision2)}";
@@ -3187,8 +3474,7 @@ public class OfficeSaveSpineIdempotencyContractTests
     [InlineData(SaveContentType.Attachment)]
     public async Task EmailAndAttachmentKeys_AreUnchangedByTask039(SaveContentType contentType)
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
         var target = new SaveEntityReference { EntityType = "matter", EntityId = Guid.NewGuid() };
         var request = new SaveRequest
         {
@@ -3202,7 +3488,7 @@ public class OfficeSaveSpineIdempotencyContractTests
                 : null,
         };
 
-        (await factory.CreateClient().PostAsJsonAsync("/api/office/save", request))
+        (await Fixture.CreateClient().PostAsJsonAsync("/api/office/save", request))
             .StatusCode.Should().Be(HttpStatusCode.Accepted);
 
         var canonical = contentType == SaveContentType.Email
@@ -3217,9 +3503,8 @@ public class OfficeSaveSpineIdempotencyContractTests
     [Fact]
     public async Task CompletedCreateSave_JobStatusCarriesTheCreatedDocumentId()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
 
         var response = await client.PostAsJsonAsync("/api/office/save", OfficeVersionSaveWorld.NewDocumentSave("Brief.docx", InitialBytes));
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -3238,10 +3523,9 @@ public class OfficeSaveSpineIdempotencyContractTests
     [Fact]
     public async Task CompletedVersionSave_JobStatusCarriesTheExistingDocumentId()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, itemId) = world.SeedDocument("b!doc-drive", "Brief.docx", InitialBytes);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var client = Fixture.CreateClient();
 
         var response = await client.PostAsJsonAsync("/api/office/save", OfficeVersionSaveWorld.VersionSave(documentId, Revision2));
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -3258,9 +3542,8 @@ public class OfficeSaveSpineIdempotencyContractTests
     public async Task CompletedEmailSave_JobStatusCarriesItsDocumentId()
     {
         // Finding 3 is equally a defect for Outlook: the same pane hook needs the id to reach its success state.
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var request = new SaveRequest
         {
             ContentType = SaveContentType.Email,
@@ -3284,10 +3567,9 @@ public class OfficeSaveSpineIdempotencyContractTests
         // The IMMUTABLE suppress branch (Email/Attachment only since task 028): no row is created, the transient
         // upload is deleted, and the job completes "DeduplicatedToExisting". It now names the canonical it
         // resolved to, so the pane can open that document instead of stalling on the job card.
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (canonicalId, _) = world.SeedDocument("b!doc-drive", "Exhibit A.pdf", Revision2);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var client = Fixture.CreateClient();
         var request = new SaveRequest
         {
             ContentType = SaveContentType.Attachment,

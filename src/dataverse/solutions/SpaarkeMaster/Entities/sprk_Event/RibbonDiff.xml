@@ -6,6 +6,21 @@
         <Button Id="Spaarke.Event.AddMemo.Button" Command="Spaarke.Event.AddMemo.Command" LabelText="$LocLabels:Spaarke.Event.AddMemo.LabelText" Alt="$LocLabels:Spaarke.Event.AddMemo.Alt" ToolTipTitle="$LocLabels:Spaarke.Event.AddMemo.ToolTipTitle" ToolTipDescription="$LocLabels:Spaarke.Event.AddMemo.ToolTipDescription" TemplateAlias="o1" ModernImage="$webresource:sprk_/icons/cmd/edit.svg" Image16by16="$webresource:sprk_/icons/cmd/edit.svg" Image32by32="$webresource:sprk_/icons/cmd/edit.svg" />
       </CommandUIDefinition>
     </CustomAction>
+    <CustomAction Id="Spaarke.Event.Complete.CustomAction" Location="Mscrm.Form.sprk_event.MainTab.Actions.Controls._children" Sequence="20">
+      <CommandUIDefinition>
+        <Button Id="Spaarke.Event.Complete.Button" Command="Spaarke.Event.Complete.Command" LabelText="$LocLabels:Spaarke.Event.Complete.LabelText" Alt="$LocLabels:Spaarke.Event.Complete.Alt" ToolTipTitle="$LocLabels:Spaarke.Event.Complete.ToolTipTitle" ToolTipDescription="$LocLabels:Spaarke.Event.Complete.ToolTipDescription" TemplateAlias="o1" ModernImage="$webresource:sprk_/icons/status/success.svg" Image16by16="$webresource:sprk_/icons/status/success.svg" Image32by32="$webresource:sprk_/icons/status/success.svg" />
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="Spaarke.Event.Reassign.CustomAction" Location="Mscrm.Form.sprk_event.MainTab.Actions.Controls._children" Sequence="40">
+      <CommandUIDefinition>
+        <Button Id="Spaarke.Event.Reassign.Button" Command="Spaarke.Event.Reassign.Command" LabelText="$LocLabels:Spaarke.Event.Reassign.LabelText" Alt="$LocLabels:Spaarke.Event.Reassign.Alt" ToolTipTitle="$LocLabels:Spaarke.Event.Reassign.ToolTipTitle" ToolTipDescription="$LocLabels:Spaarke.Event.Reassign.ToolTipDescription" TemplateAlias="o1" ModernImage="$webresource:sprk_/icons/cmd/assign.svg" Image16by16="$webresource:sprk_/icons/cmd/assign.svg" Image32by32="$webresource:sprk_/icons/cmd/assign.svg" />
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="Spaarke.Event.Reschedule.CustomAction" Location="Mscrm.Form.sprk_event.MainTab.Actions.Controls._children" Sequence="30">
+      <CommandUIDefinition>
+        <Button Id="Spaarke.Event.Reschedule.Button" Command="Spaarke.Event.Reschedule.Command" LabelText="$LocLabels:Spaarke.Event.Reschedule.LabelText" Alt="$LocLabels:Spaarke.Event.Reschedule.Alt" ToolTipTitle="$LocLabels:Spaarke.Event.Reschedule.ToolTipTitle" ToolTipDescription="$LocLabels:Spaarke.Event.Reschedule.ToolTipDescription" TemplateAlias="o1" ModernImage="$webresource:sprk_/icons/nav/events.svg" Image16by16="$webresource:sprk_/icons/nav/events.svg" Image32by32="$webresource:sprk_/icons/nav/events.svg" />
+      </CommandUIDefinition>
+    </CustomAction>
     <HideCustomAction HideActionId="sprk.AccessChecker.OpenDialog.sprk_event.Button.Hide" Location="AccessChecker.OpenDialog.sprk_event.Button" />
     <CustomAction Id="sprk.CommandBar.sprk_event.Form.Create.CustomAction" Location="Mscrm.Form.sprk_event.MainTab.Actions.Controls._children" Sequence="2">
       <CommandUIDefinition>
@@ -146,6 +161,48 @@
         <JavaScriptFunction Library="$webresource:sprk_/scripts/assignedaccess_postsave.js" FunctionName="isNaN" />
         <JavaScriptFunction Library="$webresource:sprk_/scripts/secure_child_ribbon.js" FunctionName="isNaN" />
         <JavaScriptFunction Library="$webresource:sprk_event_ribbon_commands.js" FunctionName="Spaarke.Event.AddMemo">
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="Spaarke.Event.Complete.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.Wizard.Event.Form.EnableRule" />
+        <EnableRule Id="Spaarke.Event.IsActive.EnableRule" />
+      </EnableRules>
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_/scripts/bff_auth.js" FunctionName="isNaN" />
+        <JavaScriptFunction Library="$webresource:sprk_/scripts/assignedaccess_postsave.js" FunctionName="isNaN" />
+        <JavaScriptFunction Library="$webresource:sprk_event_ribbon_commands.js" FunctionName="Spaarke.Event.CompleteEvent">
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="Spaarke.Event.Reassign.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.Wizard.Event.Form.EnableRule" />
+        <EnableRule Id="Spaarke.Event.IsActive.EnableRule" />
+      </EnableRules>
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_/scripts/bff_auth.js" FunctionName="isNaN" />
+        <JavaScriptFunction Library="$webresource:sprk_/scripts/assignedaccess_postsave.js" FunctionName="isNaN" />
+        <JavaScriptFunction Library="$webresource:sprk_event_ribbon_commands.js" FunctionName="Spaarke.Event.ReassignEvent">
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="Spaarke.Event.Reschedule.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.Wizard.Event.Form.EnableRule" />
+        <EnableRule Id="Spaarke.Event.CanReschedule.EnableRule" />
+      </EnableRules>
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_/scripts/bff_auth.js" FunctionName="isNaN" />
+        <JavaScriptFunction Library="$webresource:sprk_/scripts/assignedaccess_postsave.js" FunctionName="isNaN" />
+        <JavaScriptFunction Library="$webresource:sprk_event_ribbon_commands.js" FunctionName="Spaarke.Event.RescheduleEvent">
           <CrmParameter Value="PrimaryControl" />
         </JavaScriptFunction>
       </Actions>
@@ -301,6 +358,16 @@
       </DisplayRule>
     </DisplayRules>
     <EnableRules>
+      <EnableRule Id="Spaarke.Event.CanReschedule.EnableRule">
+        <CustomRule Library="$webresource:sprk_event_ribbon_commands.js" FunctionName="Spaarke.Event.CanReschedule" Default="false">
+          <CrmParameter Value="PrimaryControl" />
+        </CustomRule>
+      </EnableRule>
+      <EnableRule Id="Spaarke.Event.IsActive.EnableRule">
+        <CustomRule Library="$webresource:sprk_event_ribbon_commands.js" FunctionName="Spaarke.Event.IsEventActive" Default="false">
+          <CrmParameter Value="PrimaryControl" />
+        </CustomRule>
+      </EnableRule>
       <EnableRule Id="sprk.Navigator.Event.Open.EnableRule">
         <CustomRule Library="$webresource:sprk_SidePaneManager" FunctionName="Spaarke.SidePaneManager.initialize" Default="true" />
       </EnableRule>
@@ -345,6 +412,66 @@
     <LocLabel Id="Spaarke.Event.AddMemo.ToolTipTitle">
       <Titles>
         <Title description="Add Memo" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="Spaarke.Event.Complete.Alt">
+      <Titles>
+        <Title description="Complete" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="Spaarke.Event.Complete.LabelText">
+      <Titles>
+        <Title description="Complete" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="Spaarke.Event.Complete.ToolTipDescription">
+      <Titles>
+        <Title description="Mark this event as completed. Spaarke records today as the completion date." languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="Spaarke.Event.Complete.ToolTipTitle">
+      <Titles>
+        <Title description="Complete" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="Spaarke.Event.Reassign.Alt">
+      <Titles>
+        <Title description="Reassign" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="Spaarke.Event.Reassign.LabelText">
+      <Titles>
+        <Title description="Reassign" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="Spaarke.Event.Reassign.ToolTipDescription">
+      <Titles>
+        <Title description="Reassign this event to its attorney, its paralegal or another person" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="Spaarke.Event.Reassign.ToolTipTitle">
+      <Titles>
+        <Title description="Reassign" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="Spaarke.Event.Reschedule.Alt">
+      <Titles>
+        <Title description="Reschedule" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="Spaarke.Event.Reschedule.LabelText">
+      <Titles>
+        <Title description="Reschedule" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="Spaarke.Event.Reschedule.ToolTipDescription">
+      <Titles>
+        <Title description="Change this event's due date" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="Spaarke.Event.Reschedule.ToolTipTitle">
+      <Titles>
+        <Title description="Reschedule" languagecode="1033" />
       </Titles>
     </LocLabel>
     <LocLabel Id="sprk.CommandBar.sprk_event.Form.Create.Label">

@@ -15,6 +15,12 @@
  *       injected — the review itself is still bound to the EXPLICIT choice, never re-routed.
  */
 import '@testing-library/jest-dom';
+
+// Per-test budget for a whole-pane e2e test (#4224). Each test mounts the REAL ConversationPane and
+// re-renders it through several state changes: ~0.4-0.7 s of render CPU (React dev build + jsdom),
+// no real-timer waits. Jest's 5 s default left too little headroom on a heavily loaded machine.
+// Precedent: shell/__tests__/codePageMains.test.tsx.
+jest.setTimeout(20_000);
 import { TextEncoder as NodeTextEncoder, TextDecoder as NodeTextDecoder } from 'util';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 if (typeof (global as any).TextEncoder === 'undefined') (global as any).TextEncoder = NodeTextEncoder;

@@ -256,19 +256,21 @@ Tool-specific configuration passed to the `IAiToolHandler` implementation:
 **Written by**: `FinanceRollupService.RecalculateAsync()`
 **Read by**: Financial dashboard charts, `RecalculateFinanceResponse.MonthlySpendTimeline`
 
-JSON array of monthly spend data points for trend visualization. The keys are `month` (`yyyy-MM`) and `spend` (a number), as `FinanceRollupService` serializes them (`new { month, spend }`):
+JSON array of monthly spend data points for trend visualization, one row per month of the last 12, oldest first. The keys are `month` (`yyyy-MM`), `spend` (counted spend: Approved, Sent to AP, Paid, D-103) and, since ebilling-r1 task 207, `pending` (the open In Review invoices that make up Pending Spend, D-104, placed by invoice date):
 
 ```json
 [
-  { "month": "2025-10", "spend": 12500.00 },
-  { "month": "2025-11", "spend": 15000.00 },
-  { "month": "2025-12", "spend": 8750.00 },
-  { "month": "2026-01", "spend": 22000.00 },
-  { "month": "2026-02", "spend": 18500.00 }
+  { "month": "2025-12", "spend": 8750.00, "pending": 0 },
+  { "month": "2026-01", "spend": 22000.00, "pending": 1200.00 },
+  { "month": "2026-02", "spend": 18500.00, "pending": 450.00 }
 ]
 ```
 
-The RecordSection control's `timeline` renderer reads this shape by default (`labelKey` `month`, `valueKey` `spend`).
+- A value written before task 207, or by a recalculation whose pending read failed, has no `pending` key (`{ "month", "spend" }`). Readers treat a missing `pending` as "not known", not as a value.
+- An open invoice with no invoice date, or one dated before the 12 months, counts in Pending Spend but is on no row.
+- Accrued spend is not stored here. It is entered by hand on the record (`sprk_accruedspend`, `sprk_accruedreportingdate`), so the RecordSection control adds it at render time.
+
+The RecordSection control's `timeline` renderer reads one series by default (`labelKey` `month`, `valueKey` `spend`). The Matter and Project layouts (written by `scripts/ebilling/Set-EbillingFinancialsSection.ps1`) set `timeline.series` to `spend` (Approved) and `pending` (Pending), and `timeline.fieldSeries` to Accrued Spend in the month of Accrued Reporting Date, which draws a stacked chart.
 
 ---
 

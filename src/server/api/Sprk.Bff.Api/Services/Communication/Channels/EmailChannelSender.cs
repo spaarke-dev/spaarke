@@ -466,12 +466,12 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
                 extensions: extensions);
         }
 
+        // #3903: never the exception text (it can carry configuration, upstream or internal detail); the caller logged ex
+        // with the correlation id, which the response carries.
         return new SdapProblemException(
             code: "GRAPH_SEND_FAILED",
             title: "Email Send Failed",
-            detail: request.UserMode
-                ? $"Unexpected error (OBO): {ex.Message}"
-                : $"Unexpected error: {ex.Message}",
+            detail: $"The email could not be sent because of an unexpected error. Reference: {request.CorrelationId}",
             statusCode: 500,
             extensions: extensions);
     }

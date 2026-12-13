@@ -1,6 +1,6 @@
 ---
 source: https://fluent2.microsoft.design/
-fetched: 2026-05-26
+fetched: 2026-12-11
 summary: Fluent 2 design system home — pillars (Design / Develop), cross-platform component libraries (Web React / Web Components / iOS / Android / Windows / WinUI).
 loadWhen: orientation only — design-system context.
 ---

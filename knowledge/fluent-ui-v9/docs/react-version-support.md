@@ -1,7 +1,7 @@
 ---
 source: https://github.com/microsoft/fluentui/blob/master/apps/public-docsite-v9/src/Concepts/ReactVersionSupport.mdx
-upstream_commit: 0aa62de59fe5845eeba40c9028d527fd93d88f27
-fetched: 2026-05-26
+upstream_commit: 986bf2cb33b915b776f95de1cc3f1db5158dd35a
+fetched: 2026-12-11
 summary: v9 support matrix — React 17 from v9.0, React 18 from v9.66.2, React 19 from v9.72.2. React 19 cross-version JSX type rules (use JSXElement/JSXIntrinsicElement).
 loadWhen: drill-down on React 19 cross-version TS types OR bumping React in a Spaarke surface. Quick boundary reference covered by patterns/ui/fluent-v9-react-version-boundaries.md.
 notes: |

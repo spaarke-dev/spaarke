@@ -28,6 +28,7 @@ public sealed class IntakeApprovalStepTests
                 }
             })
             .ReturnsAsync(queued);
+        bed.QueueWithContext(queued);
     }
 
     [Fact]
@@ -43,6 +44,60 @@ public sealed class IntakeApprovalStepTests
         bed.Run(runId).State.Markers.Should().ContainKey("approve");
         bed.Run(runId).State.Claim.Should().BeNull("the delivery's last write releases the claim");
         bed.Triggers.Should().ContainSingle().Which.Should().Be((SignalTriggerKind.IntakeAwaitingApproval, IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId, runId));
+    }
+
+    [Fact]
+    public async Task TheApprovalTrigger_CarriesTheOutputAndSubmittedDocuments_AsContextEvidence_2026_12_11()
+    {
+        var bed = new IntakeRunTestBed();
+        var runId = await bed.CreateRunAsync();
+
+        var outcome = await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        var context = bed.TriggerContexts.Should().ContainSingle("the approval trigger is the one queued with context").Subject;
+        bed.TriggerContextPolicies.Should().Equal(["POL-INTAKE-APPROVAL"], "the lines name the one policy they belong to");
+        context.Select(l => (l.Kind, l.Ref, l.Tier, l.Text, l.Clause)).Should().Equal(
+            ("document", $"sprk_document:{IntakeRunTestBed.OutputDocumentId:D}", "Fact", "Internal Redline", (string?)null),
+            ("document", $"sprk_document:{IntakeRunTestBed.DocumentId:D}", "Fact", "Submitted document", (string?)null));
+    }
+
+    [Fact]
+    public void ApprovalEvidence_LabelsTheOutputRoles_NumbersSeveralSubjects_AndARunWithNothingHasNoLines_2026_12_11()
+    {
+        Guid Id(int n) => Guid.Parse($"02900000-0000-4000-8000-{n:D12}");
+        var state = new IntakeRunState
+        {
+            SubjectDocumentIds = [Id(1), Id(2)],
+            Outputs = new IntakePersistedOutputs(
+                new Dictionary<string, Guid> { ["redline"] = Id(10), ["clean"] = Id(11), ["external"] = Id(12), ["external@1"] = Id(20), ["other-role"] = Id(13) },
+                new Dictionary<string, Guid>(), Id(10), ApprovalRequired: true, ReturnDocumentRoles: ["external", "clean"]),
+        };
+
+        IntakeRunJobHandler.ApprovalEvidence(state).Select(l => l.Text).Should().Equal(
+            "External Redline (document 1)", "Clean copy (document 1)", "Internal Redline (document 1)", "other-role (document 1)",
+            "External Redline (document 2)", "Submitted document 1", "Submitted document 2");
+        IntakeRunJobHandler.ApprovalEvidence(state).Should().OnlyContain(l => l.Ref.StartsWith("sprk_document:") && l.Clause == null);
+
+        IntakeRunJobHandler.ApprovalEvidence(new IntakeRunState { SubjectDocumentIds = [Id(1)] }).Select(l => l.Text)
+            .Should().Equal(["Submitted document"], "no outputs: the submitted document only");
+        // K4 (review): the clause table (the run's sprk_analysis row) is listed too, per subject, before the submitted documents.
+        var withTable = new IntakeRunState
+        {
+            SubjectDocumentIds = [Id(1)],
+            Outputs = new IntakePersistedOutputs(
+                new Dictionary<string, Guid> { ["redline"] = Id(10) },
+                new Dictionary<string, Guid> { ["analysis"] = Id(30), ["clause-table"] = Id(31) },
+                Id(10), ApprovalRequired: true, ReturnDocumentRoles: ["external"]),
+        };
+        var lines = IntakeRunJobHandler.ApprovalEvidence(withTable);
+        lines.Select(l => (l.Text, l.Ref)).Should().Equal(
+            ("Internal Redline", $"sprk_document:{Id(10):D}"),
+            ("Clause table", $"sprk_analysis:{Id(30):D}"),
+            ("Submitted document", $"sprk_document:{Id(1):D}"));
+        lines.Should().OnlyContain(l => l.Clause == null);
+
+        IntakeRunJobHandler.ApprovalEvidence(new IntakeRunState()).Should().BeEmpty("nothing to cite: no lines, and the trigger is queued the same way");
     }
 
     [Fact]

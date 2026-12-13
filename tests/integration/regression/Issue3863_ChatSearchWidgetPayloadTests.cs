@@ -11,6 +11,7 @@ using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Ai.Handlers;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Identity;
+using Sprk.Bff.Api.Tests.Seam.Ai.Convergence;
 using Sprk.Bff.Api.Tests.Services.Ai.Handlers;
 using Xunit;
 
@@ -32,6 +33,7 @@ public sealed class Issue3863_ChatSearchWidgetPayloadTests : TypedToolHandlerTes
     private readonly ReadableDocumentsUserClient _userClient = new(ReadableDoc);
     private readonly Mock<IRagService> _rag = new();
     private readonly RetrievalAccessTrim _trim;
+    private readonly HttpContextAccessor _accessor;
 
     public Issue3863_ChatSearchWidgetPayloadTests()
     {
@@ -43,9 +45,9 @@ public sealed class Issue3863_ChatSearchWidgetPayloadTests : TypedToolHandlerTes
         identityResolver
             .Setup(r => r.IsExternalAsync(CallerSystemUserId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(false);
-        var accessor = new HttpContextAccessor { HttpContext = TestHttpContexts.Authenticated(CallerOid) };
+        _accessor = new HttpContextAccessor { HttpContext = TestHttpContexts.Authenticated(CallerOid) };
         _trim = new RetrievalAccessTrim(
-            accessor, _userClient, callerResolver.Object, identityResolver.Object, new AppOnlyDocumentWorld().Narrowing,
+            _accessor, _userClient, callerResolver.Object, identityResolver.Object, new AppOnlyDocumentWorld().Narrowing,
             Sprk.Bff.Api.Tests.TestInfrastructure.ExternalVisibilitySeams.AllVisible,
             NullLogger<RetrievalAccessTrim>.Instance);
     }
@@ -74,7 +76,7 @@ public sealed class Issue3863_ChatSearchWidgetPayloadTests : TypedToolHandlerTes
         ToolArgumentsJson = "{\"query\":\"termination notice\"}",
     };
 
-    private DocumentSearchHandler Handler() => new(_rag.Object, _trim, CreateLogger<DocumentSearchHandler>());
+    private DocumentSearchHandler Handler() => new(_rag.Object, _trim, _accessor, CreateLogger<DocumentSearchHandler>());
 
     private AnalysisTool ToolFor(string method) =>
         BuildAnalysisTool(nameof(DocumentSearchHandler), $"{{\"method\":\"{method}\"}}");
@@ -131,33 +133,33 @@ public sealed class Issue3863_ChatSearchWidgetPayloadTests : TypedToolHandlerTes
 
     // ── b) SearchDiscovery ─────────────────────────────────────────────────────────────────────
 
+    /// <summary>
+    /// Consolidation-r1 task 050: discovery answers through the shared as-caller document search, whose rows are documents with a
+    /// score the search service already normalised to [0, 1]. The card still carries a key, a title and a 0-1 score.
+    /// </summary>
     [Fact]
-    public async Task ExecuteChatAsync_SearchDiscovery_WidgetScoreIsScaledAndClampedToZeroToOne()
+    public async Task ExecuteChatAsync_SearchDiscovery_WidgetItemsCarryIdTitleAndAZeroToOneScore()
     {
-        IndexReturns(
-            Chunk("chunk-semantic", "Master services agreement.docx", score: 0.2, semanticScore: 5.0),
-            Chunk("chunk-hybrid", "Side letter.docx", score: 0.5, semanticScore: null));
+        await using var world = DocumentSearchWorld.For(DocumentSearchParityTests.CallerProfile.InternalAll);
 
-        var result = await Handler().ExecuteChatAsync(Chat(), ToolFor(DocumentSearchHandler.MethodSearchDiscovery), CancellationToken.None);
+        var result = await world.Handler().ExecuteChatAsync(
+            world.Chat("{\"query\":\"indemnity cap\"}"), ToolFor(DocumentSearchHandler.MethodSearchDiscovery), CancellationToken.None);
 
         var data = WidgetData(result);
         data.GetProperty("isDiscovery").GetBoolean().Should().BeTrue();
         var items = data.GetProperty("results").EnumerateArray().ToArray();
-        items.Should().HaveCount(2);
-        items[0].GetProperty("id").GetString().Should().Be("chunk-semantic");
-        items[0].GetProperty("title").GetString().Should().Be("Master services agreement.docx");
-        items[0].GetProperty("score").GetDouble().Should().Be(1.0, because: "a semantic score above 4 clamps to 1");
-        items[1].GetProperty("id").GetString().Should().Be("chunk-hybrid");
-        items[1].GetProperty("title").GetString().Should().Be("Side letter.docx");
-        items[1].GetProperty("score").GetDouble().Should().Be(0.5, because: "with no semantic score the hybrid score is used");
-        items[1].GetProperty("chunkId").GetString().Should().Be("chunk-hybrid", because: "existing widget fields stay");
+        items.Should().HaveCount(5);
+        items[0].GetProperty("id").GetString().Should().Be(DocumentSearchParityTests.D1.ToString("D"));
+        items[0].GetProperty("documentId").GetString().Should().Be(DocumentSearchParityTests.D1.ToString("D"));
+        items.Should().OnlyContain(i => !string.IsNullOrEmpty(i.GetProperty("title").GetString()));
+        items.Should().OnlyContain(i => i.GetProperty("score").GetDouble() >= 0 && i.GetProperty("score").GetDouble() <= 1);
+        items[0].GetProperty("citationMarker").GetString().Should().Be("[1]");
     }
 
     // ── c) the access check failed ─────────────────────────────────────────────────────────────
 
     [Theory]
     [InlineData(DocumentSearchHandler.MethodSearchDocuments, false)]
-    [InlineData(DocumentSearchHandler.MethodSearchDiscovery, true)]
     public async Task ExecuteChatAsync_WhenTheAccessCheckFailed_AttachesAnEmptyWidgetWithTheUnavailableWarning(
         string method, bool isDiscovery)
     {
@@ -171,6 +173,25 @@ public sealed class Issue3863_ChatSearchWidgetPayloadTests : TypedToolHandlerTes
         data.GetProperty("results").GetArrayLength().Should().Be(0);
         data.GetProperty("warnings").EnumerateArray().Select(w => w.GetString()).Should().Equal("ACCESS_CHECK_UNAVAILABLE");
         data.TryGetProperty("isDiscovery", out _).Should().Be(isDiscovery);
+        result.Metadata.Should().NotContainKey(ToolResultMetadataKeys.Citations);
+        result.Data!.Value.GetProperty("message").GetString().Should().Contain("withheld");
+        result.Data!.Value.GetProperty("resultCount").GetInt32().Should().Be(0);
+    }
+
+    /// <summary>Task 050: the shared method withholds the page when the document check fails; discovery shows the same notice.</summary>
+    [Fact]
+    public async Task ExecuteChatAsync_SearchDiscovery_WhenTheAccessCheckFailed_AttachesAnEmptyWidgetWithTheUnavailableWarning()
+    {
+        await using var world = DocumentSearchWorld.For(DocumentSearchParityTests.CallerProfile.DocumentCheckFails);
+
+        var result = await world.Handler().ExecuteChatAsync(
+            world.Chat("{\"query\":\"indemnity cap\"}"), ToolFor(DocumentSearchHandler.MethodSearchDiscovery), CancellationToken.None);
+
+        var data = WidgetData(result);
+        data.GetProperty("query").GetString().Should().Be("indemnity cap");
+        data.GetProperty("results").GetArrayLength().Should().Be(0);
+        data.GetProperty("warnings").EnumerateArray().Select(w => w.GetString()).Should().Equal("ACCESS_CHECK_UNAVAILABLE");
+        data.GetProperty("isDiscovery").GetBoolean().Should().BeTrue();
         result.Metadata.Should().NotContainKey(ToolResultMetadataKeys.Citations);
         result.Data!.Value.GetProperty("message").GetString().Should().Contain("withheld");
         result.Data!.Value.GetProperty("resultCount").GetInt32().Should().Be(0);

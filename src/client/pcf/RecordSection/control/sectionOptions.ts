@@ -111,6 +111,17 @@ export function parseSubgridNames(raw: string | null | undefined): string[] {
     .filter(name => name.length > 0);
 }
 
+/**
+ * The `reloadOnChange` value as a comparable number: the epoch milliseconds of a DateAndTime value (PCF delivers a Date),
+ * or `null` when the property is unbound, empty or not a valid date. A new Date object on every updateView with the same
+ * instant gives the same stamp, so an unchanged column never looks changed.
+ */
+export function toReloadStamp(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const time = raw instanceof Date ? raw.getTime() : typeof raw === 'string' || typeof raw === 'number' ? new Date(raw).getTime() : NaN;
+  return Number.isFinite(time) ? time : null;
+}
+
 /** `spaarke.recordSection.collapsed.{userId}.{entity}.{instance}` */
 export function buildCollapseStorageKey(userId: string, entityName: string, instanceKey: string): string {
   const user = userId.replace(/[{}]/g, '').toLowerCase();

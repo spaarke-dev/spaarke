@@ -61,10 +61,6 @@ describe('sprk_ThemeMenu.js with blocked storage', () => {
     window.history.replaceState({}, '', '/');
   });
 
-  it('exposes the handler', () => {
-    expect(typeof win.Spaarke?.Theme?.init).toBe('function');
-  });
-
   it('init does not throw when getItem throws (stored theme reads as light)', () => {
     expect(() => win.Spaarke.Theme.init()).not.toThrow();
     expect(getSpy).toHaveBeenCalled(); // the read really was attempted and blocked

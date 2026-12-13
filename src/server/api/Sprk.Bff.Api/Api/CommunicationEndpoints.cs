@@ -233,7 +233,7 @@ public static class CommunicationEndpoints
         // GET /threads/{threadId}/messages — the polling timeline's thread-read (task 050 / FR-11). Returns the
         // caller's READABLE sprk_communication rows in the thread, impersonated (Dataverse row-level security) +
         // the shared internal-only/privilege filter (task 042). Optional ?since=<iso> for incremental polls;
-        // ?top=<n> pages. NO ACS call (Dataverse is the record). "No visible messages" returns an empty 200 (never
+        // ?top=<n> pages. No channel-provider call (Dataverse is the record). "No visible messages" returns an empty 200 (never
         // 404) so a private thread's existence is not leaked (NFR-06).
         group.MapGet("/threads/{threadId:guid}/messages", GetThreadMessagesAsync)
             .AddEndpointFilter<CommunicationAuthorizationFilter>()
