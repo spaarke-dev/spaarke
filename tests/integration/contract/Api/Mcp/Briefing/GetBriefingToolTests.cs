@@ -35,7 +35,10 @@ using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Mcp.Briefing;
 
-public sealed class GetBriefingToolTests : SharedHostTest<BriefingSharedHost>, IClassFixture<BriefingSharedHost>
+public sealed class GetBriefingToolTests :
+    SharedHostTest<BriefingSharedHost>,
+    IClassFixture<BriefingSharedHost>,
+    IClassFixture<GetBriefingToolTests.BriefingMcpOffHost>
 {
     private const string RestRoute = "/api/ai/daily-briefing/render";
 
@@ -46,15 +49,26 @@ public sealed class GetBriefingToolTests : SharedHostTest<BriefingSharedHost>, I
     private const string SecretMatter = "Confidential Matter Alpha";
 
     private readonly BriefingSharedHost _factory;
+    private readonly BriefingMcpOffHost _mcpOff;
 
-    // bff-test-host-sharing-r1 task 036: ONE host for the class. The fixture's reset (run by SharedHostTest before this constructor)
-    // clears the composite's recorded renders and states and the captured log; the seeded callers are stated here, as before.
-    public GetBriefingToolTests(BriefingSharedHost factory)
+    // bff-test-host-sharing-r1 task 036: ONE host for the class (plus the kill-switch-off host, a second class fixture). The fixture's reset
+    // (run by SharedHostTest before this constructor) clears the composite's recorded renders and states and the captured log; the seeded
+    // callers are stated here, as before.
+    public GetBriefingToolTests(BriefingSharedHost factory, BriefingMcpOffHost mcpOff)
         : base(factory)
     {
         _factory = factory;
+        _mcpOff = mcpOff;
         _factory.Seed(OidA);
         _factory.Seed(OidB);
+    }
+
+    /// <summary>The briefing host with <c>Mcp:Enabled</c> false: the kill switch is read while Program.cs registers services, so it needs its own host.</summary>
+    public sealed class BriefingMcpOffHost : BriefingProgramHostFactory
+    {
+        public BriefingMcpOffHost() : base(mcpEnabled: false)
+        {
+        }
     }
 
     // ---- tools/list -------------------------------------------------------------------------------------------------------------------
@@ -315,10 +329,8 @@ public sealed class GetBriefingToolTests : SharedHostTest<BriefingSharedHost>, I
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         _factory.RenderCalls.Should().BeEmpty();
 
-        // Keeps its own host: Mcp:Enabled is read while Program.cs registers services, so the kill-switch answer (503 with MCP off) needs a host
-        // built with it off (FR-05).
-        await using var off = new BriefingProgramHostFactory(mcpEnabled: false);
-        using var offClient = off.CreateClient();
+        // The kill-switch answer (503 with MCP off) comes from the class's second fixture, a host built with Mcp:Enabled false.
+        using var offClient = _mcpOff.CreateClient();
         using var offRequest = new HttpRequestMessage(HttpMethod.Post, McpEndpoints.LegalOperationsRoute)
         {
             Content = new StringContent("""{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}""", Encoding.UTF8, "application/json"),

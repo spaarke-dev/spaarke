@@ -117,10 +117,10 @@ public sealed class WithWebHostBuilderRatchetTests
         ["tests/integration/contract/Api/Communication/CommunicationSendContractBaselineTests.cs"] = (1, "036"),
 
 
-        // Reason: keeps its own host (FR-05): Host_ReaderConfigured_StartsAndAnUnreachableAnalyzerIsReportedAsMissing and Host_MalformedEndpoint_FailsAtStartup set
-        // ContentUnderstanding:* settings bound at start-up, and the host starting (or refusing to start) with them is what each asserts.
+        // Reason: keeps its own host (FR-05): Host_MalformedEndpoint_FailsAtStartup sets a malformed ContentUnderstanding:Endpoint, and the host refusing to
+        // start with it (ValidateOnStart) is what the test asserts.
         // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/ContentUnderstandingHostContractTests.cs"] = (2, "036"),
+        ["tests/integration/contract/Api/ContentUnderstandingHostContractTests.cs"] = (1, "036"),
 
         // Reason: ExternalCaller(..) builds a derived host with the stated narrowing caller for each test (P3).
         // Citation: ADR-038 Amendment A1; spec FR-12.
@@ -143,10 +143,6 @@ public sealed class WithWebHostBuilderRatchetTests
 
 
 
-        // Reason: keeps its own host (FR-05): RealBffHost_AnonymousRequest_Returns401_WhateverTheKillSwitch builds a host per row with Mcp:Enabled on or off to
-        // prove the registration cannot abort start-up in either state (start-up configuration).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Mcp/McpHostContractTests.cs"] = (1, "036"),
 
 
         // Reason: CreateClientWithClaims varies the caller's tid claim per test (P2).
