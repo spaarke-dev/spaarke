@@ -4,7 +4,7 @@
     <title>hideNextSteps prop + CreateProjectStep fetch fallback (FR-16, part 1)</title>
     <phase>1 Create</phase>
     <gate>startable — split 2026-12-13 (owner): the two $ref moves go to task 028 with the new BFF route</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Refactor of shared .tsx wizards used by the Console (modifies code files; description says "refactor"; Console behaviour must stay byte-for-byte the same)</rigor-reason>
     <model-tier>opus</model-tier>

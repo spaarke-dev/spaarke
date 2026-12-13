@@ -28,6 +28,7 @@
       <file role="modify">src/server/api/Sprk.Bff.Api/Api/ChildRecordEndpoints.cs (new route beside the child-records routes, e.g. POST /api/v1/child-records/sprk_project/{projectId:guid}/matters/{matterId:guid} — final shape decided in step 1 and recorded)</file>
       <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/CreateProjectWizard/CreateProjectWizard.tsx</file>
       <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/CreateMatterWizard/CreateMatterWizard.tsx</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/SummarizeFilesWizard/SummarizeFilesDialog.tsx (:212 global-fetch fallback, found by the task 027 review)</file>
       <file role="modify">tests/Spaarke.ArchTests/RouteAuthorizationGuardTests.Ledger.cs (or the ledger partial the route's area uses)</file>
       <file role="new">tests/integration/contract/Api/ChildRecords/ProjectMatterAssociateContractTests.cs</file>
       <file role="new">tests/integration/auth/ChildRecords/ProjectMatterAssociateAuthTests.cs</file>
@@ -142,7 +143,7 @@
     <criterion testable="true">The route is in the route-authorization ledger and the full ArchTests pass; no app-only client is reachable from the handler (ledger/seam test).</criterion>
     <criterion testable="true">With no window.Xrm, CreateProjectWizard associated to a matter and CreateMatterWizard linked to a project complete, and the link goes through the injected authenticatedFetch to the route; a global fetch spy records no /api/data request.</criterion>
     <criterion testable="true">Negative: when the route call fails, the wizard shows the existing association warning text and the record stays created, as today.</criterion>
-    <criterion testable="true">grep of components/Create{Matter,Project,Record}Wizard (excluding __tests__) for Xrm, getXrm, /api/data and a bare global fetch( returns nothing.</criterion>
+    <criterion testable="true">grep of components/Create{Matter,Project,Record}Wizard (excluding __tests__) for Xrm, getXrm, /api/data, a bare global fetch( and fetch.bind( returns nothing. This includes the two global-fetch fallbacks the task 027 review found: CreateProjectWizard.tsx:664 (WorkAssignmentService built with `authFetch ?? fetch.bind(window)`) and SummarizeFilesWizard/SummarizeFilesDialog.tsx:212 (`authenticatedFetch ?? fetch`) — with no injected authenticatedFetch the action is not offered or not run, never sent unauthenticated.</criterion>
     <criterion testable="true">Existing wizard jest files pass; any mock edited for the URL change is listed with its reason in task-028-notes.md.</criterion>
     <criterion testable="true">No log line carries a record name or field value (sentinel test).</criterion>
     <criterion testable="true">Publish-size delta against a fresh master build and the CVE check are recorded in the notes.</criterion>

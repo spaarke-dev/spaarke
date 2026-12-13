@@ -268,6 +268,12 @@ export interface ICreateMatterWizardProps {
    * (CreateRecordWizard's `lockAssociation`). Defaults to `false`.
    */
   lockAssociation?: boolean;
+  /**
+   * Omits the Next Steps step (and every follow-on action it offers) so Finish completes from Enter Info
+   * (spaarkeai-mcp-bff-api-r3 task 027, FR-16; CreateRecordWizard's `hideNextSteps`). Set by the Microsoft 365
+   * Copilot record-create widget. Defaults to `false` — the Next Steps step is shown, as before.
+   */
+  hideNextSteps?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -310,6 +316,7 @@ export const CreateMatterWizard: React.FC<ICreateMatterWizardProps> = ({
   initialFileRefs,
   initialAssociation,
   lockAssociation,
+  hideNextSteps,
 }) => {
   // Assistant hand-off pre-seed (task 013): merge the drafted values over the empty
   // defaults so the wizard opens PRE-FILLED. Stable per `initialFormValues` identity
@@ -415,6 +422,8 @@ export const CreateMatterWizard: React.FC<ICreateMatterWizardProps> = ({
       // UAT W-2/W-5: files the Assistant create-flow drafted from, fetched above and
       // pre-seeded into the Add file(s) step so they attach to the new matter.
       initialFiles: handoffFiles,
+      // mcp-r3 task 027 (FR-16): opt-in; omitted → Next Steps shown as before.
+      hideNextSteps,
 
       // Associate To step — optional step 1.
       // Requires navigationService (for the Dataverse lookup dialog).
@@ -776,6 +785,7 @@ export const CreateMatterWizard: React.FC<ICreateMatterWizardProps> = ({
       handoffFiles,
       initialAssociation,
       lockAssociation,
+      hideNextSteps,
       handleAssociationChange,
       filingView,
       moveProject,

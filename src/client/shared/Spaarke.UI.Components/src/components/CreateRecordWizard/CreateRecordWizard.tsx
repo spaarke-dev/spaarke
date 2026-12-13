@@ -21,14 +21,16 @@
  *   [1] Add file(s)  -- always skip-able (canAdvance: true); OMITTED entirely
  *                       when config.hideFilesStep is true (task 040)
  *   [2] Entity info  -- from config.infoStep
- *   [3] Next Steps   -- follow-on action card selection
+ *   [3] Next Steps   -- follow-on action card selection; OMITTED entirely
+ *                       when config.hideNextSteps is true (mcp-r3 task 027)
  *   [4+] Dynamic     -- Assign Resources, Draft Summary, Send Email
  *
  * Steps (without associateToStep):
  *   [0] Add file(s)  -- always skip-able (canAdvance: true); OMITTED entirely
  *                       when config.hideFilesStep is true (task 040)
  *   [1] Entity info  -- from config.infoStep
- *   [2] Next Steps   -- follow-on action card selection
+ *   [2] Next Steps   -- follow-on action card selection; OMITTED entirely
+ *                       when config.hideNextSteps is true (mcp-r3 task 027)
  *   [3+] Dynamic     -- Assign Resources, Draft Summary, Send Email
  *
  * @see WizardShell -- underlying generic dialog shell
@@ -806,6 +808,11 @@ export const CreateRecordWizard: React.FC<ICreateRecordWizardProps> = ({
     // comment. Every other consumer leaves this undefined, so `filesSteps`
     // is `[addFilesStep]` exactly as before.
     const filesSteps: IWizardStepConfig[] = config.hideFilesStep ? [] : [addFilesStep];
+    // mcp-r3 task 027 (FR-16): `config.hideNextSteps` omits "Next Steps" — and
+    // so every follow-on action it would add — entirely; the entity-info step is
+    // then the last step and shows Finish. Every other consumer leaves this
+    // undefined, so `nextSteps` is `[nextStepsConfig]` exactly as before.
+    const nextSteps: IWizardStepConfig[] = config.hideNextSteps ? [] : [nextStepsConfig];
 
     if (config.associateToStep) {
       const { entityTypes, navigationService, lockAssociation } = config.associateToStep;
@@ -816,7 +823,7 @@ export const CreateRecordWizard: React.FC<ICreateRecordWizardProps> = ({
       // (set by the reset-on-open effect above), so the created child is
       // regarding the host record without the user ever seeing the picker.
       if (lockAssociation) {
-        return [...filesSteps, infoStepConfig, nextStepsConfig];
+        return [...filesSteps, infoStepConfig, ...nextSteps];
       }
 
       const associateStepConfig: IWizardStepConfig = {
@@ -837,10 +844,10 @@ export const CreateRecordWizard: React.FC<ICreateRecordWizardProps> = ({
           />
         ),
       };
-      return [associateStepConfig, ...filesSteps, infoStepConfig, nextStepsConfig];
+      return [associateStepConfig, ...filesSteps, infoStepConfig, ...nextSteps];
     }
 
-    return [...filesSteps, infoStepConfig, nextStepsConfig];
+    return [...filesSteps, infoStepConfig, ...nextSteps];
   }, [
     fileState.uploadedFiles,
     fileState.validationErrors,

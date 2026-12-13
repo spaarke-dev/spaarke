@@ -277,6 +277,22 @@ export interface ICreateRecordWizardConfig {
    */
   hideFilesStep?: boolean;
   /**
+   * When `true`, the "Next Steps" step is omitted entirely from the wizard's
+   * step sequence — not merely skippable, but never built — so none of its
+   * follow-on actions (Send Email, Assign Work, Create Event, or a custom
+   * `followOnCards` set) can be chosen, and Finish completes from the
+   * entity-info step with `selectedActions` empty.
+   *
+   * Added by spaarkeai-mcp-bff-api-r3 task 027 (FR-16, FR-04d) for the
+   * Microsoft 365 Copilot record-create widget (owner decision: no Next Steps
+   * in Copilot). Every other consumer omits this field, preserving the exact
+   * pre-existing step sequence (`[Associate To?] → Add file(s) → Entity info
+   * → Next Steps`) — fully backward compatible, opt-in only.
+   *
+   * Defaults to `false`/undefined (Next Steps step present, as before).
+   */
+  hideNextSteps?: boolean;
+  /**
    * When `true`, the "Add file(s)" step is REQUIRED: the Skip button is hidden and
    * Next stays disabled until the user uploads at least one file OR picks an existing
    * record (via `existingRecordPicker`). Use for wizards whose `onFinish` cannot

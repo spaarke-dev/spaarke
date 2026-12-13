@@ -23,7 +23,7 @@
 | 024 | `spaarke_create_record` + `spaarke_get_record_draft` (FR-01, FR-02) | 1 | 🔲 [open] | 010, 011, 020, 023 | D | FULL | opus |
 | 025 | `spaarke_search_record_lookup` (FR-05) | 1 | ✅ [done] | 010, 012 | C | FULL | sonnet |
 | 026 | `spaarke_commit_record_create` (FR-06) | 1 | 🔲 [open] | 022, 024 | E | FULL | opus |
-| 027 | `hideNextSteps` prop + CreateProjectStep fetch fallback (FR-16, part 1) | 1 | 🔲 [open] | none | C | FULL | opus |
+| 027 | `hideNextSteps` prop + CreateProjectStep fetch fallback (FR-16, part 1) | 1 | ✅ [done] | none | C | FULL | opus |
 | 028 | BFF project↔matter link route (caller); move wizard `$ref` writes onto it (FR-16 part 2) | 1 | 🔲 [open] | 027 | — (serial) | FULL | opus |
 | 029 | Record-create widget hosting the Create wizards (FR-04) | 1 | 🔲 [open] | 024, 025, 027, 028 | E | FULL | opus |
 | 039 | Deploy Phase 1 to dev; create E2E; spike (d); routing eval | 1 | 🔲 [open] | 019, 020–027, 029 | — (serial) | STANDARD | sonnet |

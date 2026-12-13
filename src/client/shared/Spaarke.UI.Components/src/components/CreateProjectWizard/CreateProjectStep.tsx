@@ -65,6 +65,14 @@ import { useAiPrefill, type IResolvedPrefillFields } from '../../hooks/useAiPref
 
 const PREFILL_PATH = '/api/workspace/projects/pre-fill';
 
+/**
+ * Stand-in for a missing host `authenticatedFetch` (mcp-r3 task 027, FR-16 / ADR-012): the pre-fill reaches the BFF
+ * only through the injected seam, never the browser's global fetch. It is never called — the pre-fill is skipped when
+ * the host passes no `authenticatedFetch` (see `skipIfInitialized` below) — and rejects if it ever were.
+ */
+const NO_AUTHENTICATED_FETCH = (): Promise<Response> =>
+  Promise.reject(new Error('CreateProjectStep: no authenticatedFetch; AI pre-fill is unavailable'));
+
 // ---------------------------------------------------------------------------
 // Props
 // ---------------------------------------------------------------------------
@@ -306,11 +314,12 @@ export const CreateProjectStep: React.FC<ICreateProjectStepProps> = ({
     setAiState({ status: 'success', prefilledFields: pfFields });
   }, []);
 
-  // Only run AI pre-fill if authenticatedFetch and bffBaseUrl are provided
+  // The AI pre-fill runs only through the host's authenticatedFetch (mcp-r3 task 027): with none it is skipped, and
+  // nothing is sent through the global fetch.
   const prefill = useAiPrefill({
     endpoint: PREFILL_PATH,
     uploadedFiles,
-    authenticatedFetch: authFetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args)),
+    authenticatedFetch: authFetch ?? NO_AUTHENTICATED_FETCH,
     bffBaseUrl: bffBaseUrl ?? '',
     fieldExtractor: data => ({
       textFields: {
@@ -338,7 +347,8 @@ export const CreateProjectStep: React.FC<ICreateProjectStepProps> = ({
     // form was seeded AND no file is present; when a carried file IS present, let the
     // wizard re-profile it (fills project-type / practice-area + shows the AI badges) —
     // useAiPrefill re-evaluates this per run, so an async-arriving file still triggers it.
-    skipIfInitialized: !!hasInitialValues && uploadedFiles.length === 0,
+    // mcp-r3 task 027: no authenticatedFetch → no pre-fill (it used to fall back to the global fetch).
+    skipIfInitialized: !authFetch || (!!hasInitialValues && uploadedFiles.length === 0),
     logPrefix: 'CreateProject',
   });
 
