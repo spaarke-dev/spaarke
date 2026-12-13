@@ -555,6 +555,8 @@ public sealed class RecordProcedureDecisionJobTests
     [InlineData(RecordOwnerRefusal.ActingUserUnresolved, RecordProcedureRefusalClass.Retryable)]
     [InlineData(RecordOwnerRefusal.ParentUndetermined, RecordProcedureRefusalClass.Retryable)]
     [InlineData(RecordOwnerRefusal.RecordMissing, RecordProcedureRefusalClass.Retryable)]
+    [InlineData(RecordOwnerRefusal.RestrictedContentOwnerTeamUnresolved, RecordProcedureRefusalClass.Retryable)] // the analogue: a team an administrator creates or repairs
+    [InlineData(RecordOwnerRefusal.IpOwnerTeamUnresolved, RecordProcedureRefusalClass.Retryable)] // ip-module-r1 task 038: no IP owner team in the unit yet; 038b provisions it, so the message is retried, not dropped
     public void F1_AnOwnerRefusal_HasTheClassOfItsCode(string code, RecordProcedureRefusalClass expected)
     {
         RecordProcedureDecisionJobHandler.ClassOf(DecisionRecordRefusalReason.OwnerRefused, code).Should().Be(expected);
