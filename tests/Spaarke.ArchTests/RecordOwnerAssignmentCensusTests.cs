@@ -252,6 +252,15 @@ public class RecordOwnerAssignmentCensusTests
             + "Queued), the ONLY stage-run create (the job creates none; ImportBatchStageRuns has no create). ForChild over the row's own "
             + "sprk_importbatch lookup (036a's rule: the configured batch approver team); no method takes an owner id; a refusal throws "
             + "OnboardingStageRunOwnerRefusedException and creates nothing. Replaces round 1's create in ImportBatchStageRuns.cs."),
+        new CensusEntry("ImportBatchSignalClaim.cs", "sprk_processingjob", 1, Disposition.Waived,
+            "spaarke-data-onboarding-r1 task 063 (ADR-004 A2 / Path C): TryClaimAsync, the receive-side ATOMIC CLAIM of a batch signal by a "
+            + "consumer (the rules engine's docket build). One create of a job type 8 marker row whose primary id is derived from the consumer "
+            + "and the signal key; a second create of that id is refused by Dataverse (DuplicateRecord) and answers false, so the row IS the "
+            + "claim. It carries ids, the signal key and a status only (no content, no participants), is never shown to a person and is read by "
+            + "nobody, so it is a transport marker like the ACS thread-key mapping row, not a record of the batch's audience: it names no "
+            + "owner and no person (the creating application identity owns it). It is never a stage run (its stage is signal-{type}, its key "
+            + "is not a run key, ImportBatchStageRuns never matches it). uac-r2 to confirm the waiver at review.",
+            WaiverKind.Permanent),
         new CensusEntry("OnboardingBatchCreateService.cs", "sprk_importbatch", 1, Disposition.Waived,
             "spaarke-data-onboarding-r1 task 048 (uac-r2 2026-12-08/09, owner D-ON-24): CreateAsync, the ONLY create of an import batch "
             + "(POST /api/admin/onboarding/batches). Like the Console door's service request it is a non-secure ROOT that names no parent "

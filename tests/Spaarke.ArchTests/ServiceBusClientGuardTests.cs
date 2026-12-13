@@ -77,6 +77,11 @@ public class ServiceBusClientGuardTests
         // L2 control plane — separate deployable, cannot reference the BFF (see remarks).
         // Managed identity only; no connection-string path exists in this project.
         "src/server/services/Sprk.Provisioning.ControlPlane.Core/Modules/ServiceBusModule.cs",
+
+        // Onboarding job (spaarke-data-onboarding-r1 task 063, ADR-052 Path C: its own Container Apps Job, never a reference to the BFF): the
+        // composition root where the job builds its ONE client for the batch signal queue. Managed identity only (the job's TokenCredential,
+        // pinned by AZURE_CLIENT_ID); no connection-string path exists in the project, and the client is built lazily on first send.
+        "src/server/services/Sprk.Onboarding.Job/Signals/SignalServiceCollectionExtensions.cs",
     };
 
     /// <summary>
