@@ -15,7 +15,7 @@
 | Field | Value |
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go. Agents never change app settings or Key Vault (names only). At most 2 agents; Opus for authorization work (two passes for auth). Don't merge other sessions' PRs. |
-| **Live** | Dev BFF 8599517c8b (80), GATE PASS ~18:02Z. Rollback = 79 b2414faad9 (C:/wtdep79). C:/wtdep78p can go. |
+| **Live** | Dev BFF e919ae9070 (81), started 03:31:55Z 2026-12-13, GATE PASS ~04:02Z. Rollback = 80 8599517c8b (C:/wtdep80). C:/wtdep79 can go. |
 | **NEXT ACTION** | Wait for fix heads: #4177 pass 2 (rules: F1 recipient access check + skip externals, F2 RI task regression, :213 lookup read, tests, log type only), 413a-4 pass 2 (rules, after gate re-run; rules-branch 054a066b3b re-run settles the unverified 421 merge), #4186 scoped check (word-add-in re-running all gates). Then cut candidate 81 (master at/after #4219 merge; includes #4204, #4070, #4219), build/test/edge check, ask owner for deploy go. |
 
 ## Open owner questions
