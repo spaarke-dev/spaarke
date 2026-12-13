@@ -25,11 +25,12 @@ namespace Sprk.Bff.Api.Tests.Api.Documents;
 /// <remarks>Drives <c>GET /api/documents/{id}/identity</c> through <see cref="DocumentIdentityTestWebAppFactory"/>; the
 /// URL and email routes share the same row-to-identity step.</remarks>
 public class DocumentEmailOwnSlotReadCheckContractTests
-    : SharedHostTest<DocumentIdentitySharedHost>, IClassFixture<DocumentIdentitySharedHost>
+    : SharedHostTest<DocumentEmailOwnSlotHost>, IClassFixture<DocumentEmailOwnSlotHost>
 {
-    // bff-test-host-sharing-r1 task 031: one host for the class (task 032's DocumentIdentitySharedHost). Each test states the doubles it used to
-    // hand to a host of its own (Fixture.Use(..) in GetIdentity); the fixture unsets them before the next test.
-    public DocumentEmailOwnSlotReadCheckContractTests(DocumentIdentitySharedHost fixture)
+    // bff-test-host-sharing-r1 task 031: one host for the class (DocumentEmailOwnSlotHost, the shared mode of task 032's factory with a strict probe
+    // slot: every test of this class replaced the probe). Each test states the doubles it used to hand to a host of its own (Fixture.Use(..) in
+    // GetIdentity); the fixture unsets them before the next test, and a test that forgot the probe throws SlotNotSetException.
+    public DocumentEmailOwnSlotReadCheckContractTests(DocumentEmailOwnSlotHost fixture)
         : base(fixture)
     {
     }

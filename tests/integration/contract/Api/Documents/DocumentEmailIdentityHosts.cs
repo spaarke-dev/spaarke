@@ -32,6 +32,34 @@ public sealed class StatedNarrowing
 }
 
 /// <summary>
+/// bff-test-host-sharing-r1 task 031: <see cref="DocumentIdentityTestWebAppFactory"/>'s shared mode for <c>DocumentEmailOwnSlotReadCheckContractTests</c>,
+/// whose every test hands the host a caller-rights probe double of its own (the per-test host replaced <see cref="CallerRecordAccessProbe"/> in every
+/// one of those tests). So here <see cref="DocumentIdentityTestWebAppFactory.Probe"/> is a strict slot, not the base's optional override: a request that
+/// reaches the probe before the test has set it throws <see cref="SlotNotSetException"/> instead of falling back to the host's own fail-closed probe,
+/// and no row of that class needs an optional-slot exception.
+/// </summary>
+/// <remarks>The slot itself is the base's (<c>Use(..)</c> sets it when a probe is given, and every test of the class gives one); only its registration
+/// changes. This is the "a host configured differently is a second class fixture" shape, not a start-up case (FR-05).</remarks>
+public sealed class DocumentEmailOwnSlotHost : DocumentIdentityTestWebAppFactory
+{
+    public DocumentEmailOwnSlotHost()
+        : base(HostMode.Shared)
+    {
+    }
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        base.ConfigureWebHost(builder);
+        builder.ConfigureTestServices(services =>
+        {
+            // Replace the base's "set, else the host's own" registration with a strict one: unset throws.
+            services.RemoveAll<CallerRecordAccessProbe>();
+            services.AddScoped(_ => Probe.Current);
+        });
+    }
+}
+
+/// <summary>
 /// bff-test-host-sharing-r1 task 031: ONE <c>resolve-email-identity</c> / identity host per test class (the shared mode of
 /// <see cref="DocumentIdentityTestWebAppFactory"/>) where a test may state the caller and the app-only world the external document
 /// narrowing reads. It replaces the per-test derived host (built with <c>AddStatedNarrowingCaller(...)</c>) of
