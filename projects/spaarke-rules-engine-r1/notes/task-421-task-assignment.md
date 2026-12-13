@@ -253,9 +253,12 @@ Each mutation was applied, the `ClosureConfirm` filter was run (91 tests), and t
 
 ### 4.4 Known limits
 
-- **K3-a (uac-r2 to rule).** A settings-read fault leaves every slot blank for good, including Assigned To, which the pre-change confirm would have filled by 404. The alternative is to answer 503 so the person retries (nothing is written or recorded before the write). I followed 421 K2 ("never fail because assignment failed").
-- **K3-b.** With Assigned To filled by a person and another slot mapped, `DecideAssigneesAsync` still computes the Assigned To fallback, which is then dropped. This adds one contact id to the state query and may log a misleading `slot=AssignedTo` blank warning. It is never written.
-- **K3-c.** 421 §3.3 K1 applies here too: the assignee is copied at confirm from the record's roles at that moment, not at the run's time.
+- **K3-a (ruled, see 4.6).** A settings-read fault leaves every slot blank for good, including Assigned To, which the pre-change confirm would have filled by 404. No 503: this follows 421 K2.
+- **K3-b (fixed, see 4.6).** Originally, with Assigned To filled by a person and another slot mapped, the fallback was computed and dropped, and could log a misleading `slot=AssignedTo` blank warning. That no longer happens.
+- **K3-c.** 421 §3.3 K1 applies here too: the assignee is copied at confirm from the record's roles at that moment, not at the run's time. uac-r2 accepted this.
+- **No settings service registered but a real version recorded** is treated as unreadable. uac-r2 accepted this.
+- **An operator-cleared slot is refilled** (uac-r2 pass 1, accepted). Event slots carry no Declined marker, so a slot a person emptied before the confirm reads as blank and gets the run's mapped assignee. It adds no reach beyond what the create would have given.
+- **421 K6 inherited** (uac-r2 pass 1, accepted). There is no eligibility check at fill time; the read-time vetoes in `AccessibleRecordSetService` protect.
 - No live DEV test (no live change allowed).
 
 ### 4.5 Gates
@@ -285,3 +288,69 @@ Each mutation was applied, the `ClosureConfirm` filter was run (91 tests), and t
   - (1) Existing: the 409b confirm write (`EngineEventWriter.ConfirmAsync`), 421's `DecideAssigneesAsync` and `TaskAssigneeRoles.Effective`, and 418's `LoadGatesForAsync`.
   - (2) Extension: all of them are reused and extended in place. A second writer would break the one-write confirmation and the caller guard.
   - (3) Cost of doing nothing: a confirmed Task has only 404's Assigned To and never its rule's or the settings' role map (421 K3).
+
+### 4.6 uac-r2 rulings on Step 4 (2026-12-13) and what was built
+
+- **K3-a: keep filling no slot when the run's settings are unreadable (no 503), but never silently.**
+  - **The answer.** `TaskConfirmResponse` gains one optional positional member, `AssigneesNotFilled` (`settings_unreadable` or `settings_version_missing`; pass 1 added the writer's own codes, see 4.7). It is omitted from the JSON when null (`JsonIgnore WhenWritingNull`), so the 409b answer is unchanged whenever assignment ran. The existing confirm contract test in `ClosureAuthTests` reads only `confirmationState` and `repeated`.
+  - **The count.** `RulesClosureEvents.ConfirmAssigneesNotFilled`, EventId **50520** (new closure range 50520-50529, unused anywhere in `src/` or `tests/`), is logged as a Warning once per such confirmation, with the item id and the code.
+    - **No rules-engine `Meter` exists.** `Services/Rules/**` counts its codes by stable EventIds: `RulesEvaluationEvents` 50500-50519 and `RulesAdminEvents` 50560-50569. The only "rules" meter is the AI `EventRulesTelemetry` (`Sprk.Bff.Api.EventRules`), a different subsystem.
+    - So the count follows the rules area's own pattern, an EventId. A new `Sprk.Bff.Api.Rules` meter would be new surface that §11 does not justify while the EventId is countable. **Coordinator / uac-r2: say if you want a meter instead.**
+  - **Only a Task.** The run's settings are read, and the code set, only when the intent is a Task (`CreateTaskHandler.EffectOf(intent).IsTask`). A system Action is never assigned, so nothing is read for it.
+- **K3-b: remove the misleading warning.**
+  - `EngineEventCreator.DecideAssigneesAsync` gains `assignedToTaken` (default false; the create never sets it).
+  - The confirm passes it when Assigned To is already filled. Then no fallback is computed (one fewer contact id in the state query) and no `slot=AssignedTo` blank warning is logged.
+- **Tests added** (`ClosureConfirmAssigneeTests`, now 17 cases):
+  - must-fire: the 3 unreadable cases now also assert that the answer carries the code, the counted event is logged exactly once (EventId 50520) with the code, no slot column is written, and the web JSON holds `"assigneesNotFilled":"<code>"`;
+  - must-not-fire: `ReadableRunSettings_CarryNoCode` (unversioned and recorded version): no code, no event, and the JSON has no `assigneesNotFilled`. Every other case also asserts no code and no event, through the shared helper;
+  - K3-b: `AFilledAssignedTo_LogsNoBlankWarningForIt`, filled (no warning names Assigned To) and the blank control (warned `no_person_to_name`).
+- **Seeding proofs** (each mutation applied, the `ClosureConfirm` slice run, 95 tests, and the file restored byte-exact with `cmp`):
+
+| Mutation | Failed / 95 |
+|---|---|
+| S1: the answer omits the code | 3 (the 3 unreadable cases) |
+| S2: the counted event is not logged | 3 (the 3 unreadable cases) |
+| S3: the code and the event always set (must-not-fire) | 16 (every confirmation that must carry no code, including two existing 409b tests) |
+| S4: the writer never passes `assignedToTaken` | 1 (the K3-b filled case; the control still passes) |
+
+### 4.7 uac-r2 pass 1 on `7c84e4204f`: FIX (F2, F1), and what changed
+
+- **F2 (K3-a): the code now comes OUT of the writer.** Before, a role-read fault inside the writer was only logged, so the answer said nothing.
+  - `EngineEventCreator.DecideAssigneesReportingAsync` returns `TaskAssigneeDecision(Assignees, NotFilled)`. `DecideAssigneesAsync` (the create's call) is a thin wrapper over it and is unchanged in behaviour.
+  - `NotFilled` is `role_read_failed` when the source Action or the core record could not be read, and `contact_state_read_failed` when the active-contact query failed (nobody is assigned then: 421 F1 fails closed).
+  - `EngineEventWriteResult.AssigneesNotFilled` (init) carries it from `ConfirmAsync`. `ClosureService.Confirm` puts it on the answer and logs the counted event 50520, the same path as the settings codes.
+  - `contact_state_read_failed` goes beyond the coordinator's example list (`settings_unreadable | settings_version_missing | role_read_failed`): a failed state query also leaves the slots unfilled, so it is coded rather than silent. **uac-r2: confirm or rename.**
+  - The no-map (404-only) path is unchanged: `AssignedToDefaults` swallows its own read fault, so it carries no code. Filed in the report as an open question, not changed (404's reviewed behaviour).
+- **F1 (K3-b): the fallback is skipped, not computed and dropped.** With Assigned To filled, the writer passes `assignedToTaken: true`. Then `ResponsibleContactOf` is not called, its contact id is not in the state query, and no `slot=AssignedTo` warning is logged.
+- **Accepted limits** (recorded in 4.4): an operator-cleared slot is refilled; 421 K6 inherited.
+- **Tests added** (`ClosureConfirmAssigneeTests`, now 19 cases; the `ClosureConfirm` slice is 97):
+  - `ARoleReadFault_LeavesTheSlotsBlank_Coded` now asserts `role_read_failed` on the answer and the counted event;
+  - `AContactStateFault_AssignsNobody_Coded` (new): `contact_state_read_failed`, no slot written, counted;
+  - `AFilledAssignedTo_IsNotDecided_NoFallbackInTheQuery` (new): `ActionNamesResponsible=false`, Assigned To filled; the contact query holds exactly the two mapped ids (no fallback attorney), and no `slot=AssignedTo` warning;
+  - each `UnreadableRunSettings_*` case asserts the answer field (already, from 4.6).
+- **Seeding proofs** (`ClosureConfirm` slice, 97 tests; each file restored byte-exact with `cmp`):
+
+| Mutation | Failed / 97 |
+|---|---|
+| S5: the writer returns null instead of `decided.NotFilled` | 2 (role-read and contact-state faults) |
+| S6: the writer passes `assignedToTaken: false` | 2 (both K3-b cases) |
+| S7: a failed contact query sets no code | 1 (the contact-state fault) |
+| S1 (re-run): the answer omits the code | 5 (3 unreadable + role-read + contact-state) |
+| S2 (re-run): the counted event is not logged | 5 (same 5) |
+
+### 4.8 Gates (after pass 1 fixes)
+
+- Code commit `57f53a18d9`.
+- `dotnet format whitespace --folder --verify-no-changes` on the 6 changed .cs files: exit 0 (3 files first had LF endings from the seeding restore; normalised to CRLF, no content change).
+- `dotnet build src/server/api/Sprk.Bff.Api/`: 0 warnings, 0 errors. The unit test project builds with 0 / 0.
+- Unit filter `Rules|Closure|Confirm|Assign`: **7002 / 7002**.
+- Full `tests/unit/Sprk.Bff.Api.Tests`: **64623 passed, 47 skipped, 2 failed** (56 m; rre-4177 and other sessions' test hosts were running).
+  - The failures: `ProvisionProjectIdempotencyTests...WhenRecordingTheContainerTimesOut...` (1 m 23 s) and `ChatMessageStreamingContractTests.SendMessage_ModelThrowsAfterTwoTokens...` (1 m 55 s). Both are timing tests outside this change.
+  - Both classes run alone: **62 / 62**.
+- Full `tests/Spaarke.ArchTests`: **3442 / 3442**. The writer-caller guard is unchanged.
+- Publish size was not re-measured. This round adds one record, one init property, one DTO member, one EventId class and two string constants, a few hundred bytes of IL against the 4.5 delta of +3,839 bytes. No package was changed.
+- §11: the new surface is inside existing files.
+  - `TaskAssigneeDecision`, `DecideAssigneesReportingAsync`, `EngineEventWriteResult.AssigneesNotFilled`, `TaskConfirmResponse.AssigneesNotFilled` and `RulesClosureEvents`.
+  - Existing: 421's `DecideAssigneesAsync` and 409b's response.
+  - Extension: each is extended in place; the old method is now a wrapper.
+  - Cost of doing nothing: an unfilled confirm stays silent to the caller (the uac-r2 F2 finding).
