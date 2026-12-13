@@ -438,6 +438,7 @@
     <RolePrivilege name="prvReadsprk_MatterType_Ref" level="Global" />
     <RolePrivilege name="prvReadsprk_Memo" level="Deep" />
     <RolePrivilege name="prvReadsprk_NavItem" level="Deep" />
+    <RolePrivilege name="prvReadsprk_notificationoutbox" level="Basic" />
     <RolePrivilege name="prvReadsprk_Organization" level="Deep" />
     <RolePrivilege name="prvReadsprk_OrganizationType_Ref" level="Global" />
     <RolePrivilege name="prvReadsprk_OutputTypes" level="Deep" />

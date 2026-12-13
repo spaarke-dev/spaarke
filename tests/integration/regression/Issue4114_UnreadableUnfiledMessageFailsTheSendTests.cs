@@ -575,6 +575,7 @@ public class Issue4114_UnreadableUnfiledMessageFailsTheSendTests
             Unused<Sprk.Bff.Api.Services.Notifications.OutboxService>(),
             Unused<Sprk.Bff.Api.Services.Notifications.SignalRDeliveryService>(),
             Mock.Of<Sprk.Bff.Api.Services.Ai.PublicContracts.IActionSeam>(),
+            Mock.Of<Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>(), // #4177: the recipient access lease; unused here
             NullLogger<CommunicationArrivedProducer>.Instance);
     }
 

@@ -4,8 +4,22 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Communication.Access;
 using Sprk.Bff.Api.Services.Communication.Membership;
 using Sprk.Bff.Api.Services.Identity;
+using Sprk.Bff.Api.Services.Notifications;
+using Sprk.Bff.Api.Services.Notifications.Envelopes;
+using Sprk.Bff.Api.Telemetry;
 
 namespace Sprk.Bff.Api.Services.Communication;
+
+/// <summary>
+/// What fan-out decided (#4177): the <see cref="Recipients"/> to notify, and how many distinct flagged-external systemusers were
+/// skipped (<see cref="ExternalSkipped"/>), so the producer's closing log counts them. No communication notices go to external users this
+/// release (owner decision), so an external systemuser is never in <see cref="Recipients"/>.
+/// </summary>
+public sealed record FanOutRecipients(IReadOnlyCollection<Guid> Recipients, int ExternalSkipped)
+{
+    /// <summary>Nobody eligible, nobody skipped.</summary>
+    public static FanOutRecipients None { get; } = new(Array.Empty<Guid>(), 0);
+}
 
 /// <summary>
 /// Fan-out targeting for a Layer-C notification ping (spec FR-08 / NFR-07): given a persisted
@@ -113,7 +127,7 @@ public sealed class CommunicationFanOutTargetingService
     /// <c>sprk_privacystate</c>). A null thread — or one whose privacy is not confirmed Open — is treated as
     /// PRIVATE (fail closed) and, under the default deny-all grant provider, yields an EMPTY recipient set.
     /// </param>
-    public async Task<IReadOnlyCollection<Guid>> GetEligibleRecipientsAsync(
+    public async Task<FanOutRecipients> GetEligibleRecipientsAsync(
         Entity message,
         Entity? thread,
         CancellationToken ct = default)
@@ -123,7 +137,7 @@ public sealed class CommunicationFanOutTargetingService
         if (message.Id == Guid.Empty)
         {
             _logger.LogWarning("[FANOUT] Message has no id — no recipients (fail closed).");
-            return Array.Empty<Guid>();
+            return FanOutRecipients.None;
         }
 
         // Privacy posture — fail closed: only an EXPLICIT Open privacy state on a present thread avoids the
@@ -138,6 +152,7 @@ public sealed class CommunicationFanOutTargetingService
         var participants = await LoadParticipantsAsync(message.Id, ct);
 
         var recipients = new HashSet<Guid>();
+        var externalSkipped = new HashSet<Guid>();
         foreach (var participant in participants)
         {
             // 2) Identity from the junction (ADR-048 rule 2 / ADR-034 path C): EXACTLY ONE of systemuser XOR
@@ -159,7 +174,7 @@ public sealed class CommunicationFanOutTargetingService
             // (EvaluateMessage reads only the message flags + IsInternalUser, so a contact's Guid.Empty
             // systemuserid is never dereferenced.)
             var isInternal = systemUserRef is not null
-                && !await _identityResolver.IsExternalAsync(systemUserRef.Id, ct);
+                && !await NotificationOwnerRefusal.IsExternalOrUnresolvableAsync(_identityResolver, _logger, "FANOUT", systemUserRef.Id, ct);
             var callerContext = new CommunicationAccessContext(
                 CallerSystemUserId: systemUserRef?.Id ?? Guid.Empty,
                 IsInternalUser: isInternal,
@@ -184,15 +199,33 @@ public sealed class CommunicationFanOutTargetingService
             // Output grain — only a systemuser-typed candidate yields a pingable systemuserid (per-user
             // fan-out targets systemuserids; a contact is external and has none). A candidate that passed the
             // gates above but is a contact simply contributes no recipient.
-            if (systemUserRef is not null && systemUserRef.Id != Guid.Empty)
-                recipients.Add(systemUserRef.Id);
+            if (systemUserRef is null || systemUserRef.Id == Guid.Empty)
+                continue;
+
+            // #4177 (owner decision "internal only"): no communication notices to external users this release. A flagged-external
+            // (or unresolvable, fail closed) systemuser that passed the gates above would have been notified, so the skip is coded and
+            // counted, once per user, and reaches the producer's closing log through FanOutRecipients.ExternalSkipped.
+            if (!isInternal)
+            {
+                if (externalSkipped.Add(systemUserRef.Id))
+                {
+                    NotificationOwnerRefusal.ReportRecipientSkipped(
+                        _logger, NotificationOwnerRefusal.ProducerCommunicationArrived, systemUserRef.Id,
+                        NotificationKind.CommunicationArrived, NotificationOwnerRefusal.ExternalRecipientCode,
+                        NotificationOwnerTelemetry.ReasonExternalRecipient);
+                }
+
+                continue;
+            }
+
+            recipients.Add(systemUserRef.Id);
         }
 
         _logger.LogDebug(
-            "[FANOUT] message={MessageId} thread={ThreadId} privateOrUnknown={Private} candidates={Candidates} recipients={Recipients}",
-            message.Id, threadId, threadIsPrivateOrUnknown, participants.Count, recipients.Count);
+            "[FANOUT] message={MessageId} thread={ThreadId} privateOrUnknown={Private} candidates={Candidates} recipients={Recipients} externalSkipped={ExternalSkipped}",
+            message.Id, threadId, threadIsPrivateOrUnknown, participants.Count, recipients.Count, externalSkipped.Count);
 
-        return recipients;
+        return new FanOutRecipients(recipients, externalSkipped.Count);
     }
 
     /// <summary>

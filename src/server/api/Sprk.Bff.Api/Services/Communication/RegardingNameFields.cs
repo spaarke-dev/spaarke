@@ -1,3 +1,4 @@
+using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 
 namespace Sprk.Bff.Api.Services.Communication;
@@ -38,6 +39,43 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// </remarks>
 public static class RegardingNameFields
 {
+
+    /// <summary>The <c>sprk_communication</c> column that names the regarding record's TYPE: a LOOKUP to <c>sprk_recordtype_ref</c>, not a string.</summary>
+    private const string CommunicationRegardingTypeField = "sprk_regardingrecordtype";
+
+    /// <summary>
+    /// Reads <c>sprk_communication.sprk_regardingrecordtype</c> as a display LABEL for the outbox row's
+    /// <c>sprk_regardingrecordtype</c> text column. Shared by the notice producers (<c>CommunicationRiActionService</c>,
+    /// <c>CommunicationArrivedProducer</c>), moved here from the RI action service (#4177).
+    /// </summary>
+    /// <remarks>
+    /// 🔴 <b>Added 2026-09-29 — do not "simplify" this back to <c>GetAttributeValue&lt;string&gt;</c>.</b> That
+    /// attribute is a <b>lookup to <c>sprk_recordtype_ref</c></b>, so a <c>&lt;string&gt;</c> read throws
+    /// <see cref="InvalidCastException"/> the moment it is populated — and a producer's outer swallow-and-log
+    /// guard (NFR-05) turns that throw into a silent no-op (the RI action on 2026-09-29; the arrived producer, found at #4177 review).
+    /// <para>
+    /// Uses the reference's formatted <c>Name</c> (e.g. "Matter"), which is what the reconciliation surfaces
+    /// already display via <c>sprk_regardingrecordtypename</c> — the outbox column is a display/type label, not
+    /// an entity logical name. Tolerates a raw string too, so an environment that models the attribute
+    /// differently degrades to the value rather than throwing. Absent/empty → <c>null</c>, which
+    /// <c>OutboxService.WriteAsync</c> already accepts.
+    /// </para>
+    /// </remarks>
+    internal static string? ReadRegardingTypeLabel(Entity communication)
+    {
+        ArgumentNullException.ThrowIfNull(communication);
+        if (!communication.Contains(CommunicationRegardingTypeField))
+        {
+            return null;
+        }
+
+        return communication[CommunicationRegardingTypeField] switch
+        {
+            EntityReference reference => string.IsNullOrWhiteSpace(reference.Name) ? null : reference.Name,
+            string text => string.IsNullOrWhiteSpace(text) ? null : text,
+            _ => null,
+        };
+    }
     /// <summary>The primary display-name attribute for <paramref name="entityLogicalName"/>, or <c>null</c>.</summary>
     /// <remarks>
     /// Delegates to the ONE map, <see cref="RegardingRecordType.GetPrimaryNameField"/> in the shared library — the
