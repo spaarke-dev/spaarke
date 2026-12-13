@@ -130,7 +130,7 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
 
     // ── Request helpers ───────────────────────────────────────────────────────────────────────
 
-    public static HttpRequestMessage Request(HttpMethod method, string url, object? body = null, bool withToken = true, bool withOid = true, bool appShaped = false)
+    public static HttpRequestMessage Request(HttpMethod method, string url, object? body = null, bool withToken = true, bool withOid = true, bool appShaped = false, bool anonymous = false)
     {
         var request = new HttpRequestMessage(method, url);
         if (withToken)
@@ -155,6 +155,11 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
 
         return request;
     }
+
+        if (anonymous)
+        {
+            request.Headers.Add(RecordAuthTestAuthHandler.AnonymousHeader, "1");
+        }
 
     public async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request)
     {
@@ -389,22 +394,34 @@ internal sealed class RecordAuthTestAuthHandler : AuthenticationHandler<Authenti
     {
         var claims = new List<Claim>
         {
-            new("tid", "test-tenant-id"),
-            new("preferred_username", "caller@contoso.com"),
+    /// <summary>
+    /// No authenticated caller at all (owner decision 2026-12-12, bff-test-host-sharing-r1 task 036): the handler answers
+    /// <see cref="AuthenticateResult.NoResult"/>, so the route's own challenge answers 401. Keyed on this header only, never on a missing
+    /// Authorization header: a request with no token is still authenticated here (the no-bearer-token contract case relies on it).
+    /// </summary>
+    public const string AnonymousHeader = "X-Test-Anonymous";
+
+    new ("tid", "test-tenant-id"),
+            new ("preferred_username", "caller@contoso.com"),
         };
-        if (!Request.Headers.ContainsKey(NoOidHeader))
-        {
-            claims.Add(new Claim("oid", "0a1b2c3d-0000-4000-8000-000000000161"));
-        }
+if (!Request.Headers.ContainsKey(NoOidHeader))
+{
+    claims.Add(new Claim("oid", "0a1b2c3d-0000-4000-8000-000000000161"));
+}
 
-        if (Request.Headers.ContainsKey(AppShapedHeader))
-        {
-            claims.Add(new Claim("sub", "0a1b2c3d-0000-4000-8000-000000000161"));
-            claims.Add(new Claim("roles", "Mail.Send"));
-        }
+if (Request.Headers.ContainsKey(AnonymousHeader))
+{
+    return Task.FromResult(AuthenticateResult.NoResult());
+}
 
-        var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, "Test"));
-        return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, "Test")));
+if (Request.Headers.ContainsKey(AppShapedHeader))
+{
+    claims.Add(new Claim("sub", "0a1b2c3d-0000-4000-8000-000000000161"));
+    claims.Add(new Claim("roles", "Mail.Send"));
+}
+
+var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, "Test"));
+return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, "Test")));
     }
 }
 

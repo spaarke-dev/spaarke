@@ -1,12 +1,6 @@
 using System.Security.Claims;
-using System.Text.Encodings.Web;
 using System.Text.RegularExpressions;
 using FluentAssertions;
-using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Ai.Context;
@@ -150,22 +144,9 @@ public sealed class CommunicationSendContractBaselineTests : IClassFixture<Commu
     [Fact]
     public async Task Send_Unauthenticated_Returns401()
     {
-        // DEFERRED, not FR-05 (task 036 notes): this test keeps a second host only because CommunicationRecordAuthorizationHost's test
-        // auth handler (RecordAuthTestAuthHandler) has no anonymous mode, and that file is outside task 036's file list (it is also the
-        // host of the send-email, private-message, thread and route-budget classes). A header the handler honours, like NoOidHeader, would
-        // let this test use the class host; that edit needs the owner's OK.
-        using var anonymous = _host.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-        {
-            services.AddAuthentication().AddScheme<AuthenticationSchemeOptions, AnonymousAuthHandler>(AnonymousAuthHandler.SchemeName, _ => { });
-            services.PostConfigure<AuthenticationOptions>(o =>
-            {
-                o.DefaultAuthenticateScheme = AnonymousAuthHandler.SchemeName;
-                o.DefaultChallengeScheme = AnonymousAuthHandler.SchemeName;
-            });
-        }));
-        using var client = anonymous.CreateClient();
-
-        var response = await client.SendAsync(Request(HttpMethod.Post, SendRoute, SendBody(), withToken: false));
+        // No authenticated caller: the class host's test auth handler answers NoResult for the anonymous header, so the route's own
+        // challenge answers 401 (owner decision 2026-12-12, task 036). A request with no token alone is still authenticated there.
+        var response = await _host.SendAsync(Request(HttpMethod.Post, SendRoute, SendBody(), withToken: false, anonymous: true));
 
         await AssertFrozenAsync(response, 401, string.Empty, string.Empty);
         _host.EmailSender.Sent.Should().BeEmpty();
@@ -259,14 +240,5 @@ public sealed class CommunicationSendContractBaselineTests : IClassFixture<Commu
             $"the REST bytes of POST {SendRoute} are frozen (task 040).{Environment.NewLine}"
             + $"  expected: {status} {contentType}{Environment.NewLine}{body}{Environment.NewLine}"
             + $"  actual:   {observed.Status} {observed.ContentType}{Environment.NewLine}{actualBody}");
-    }
-
-    /// <summary>Authenticates nobody: the route's own authentication challenge answers.</summary>
-    private sealed class AnonymousAuthHandler(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
-        : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
-    {
-        public const string SchemeName = "SendContractAnonymous";
-
-        protected override Task<AuthenticateResult> HandleAuthenticateAsync() => Task.FromResult(AuthenticateResult.NoResult());
     }
 }

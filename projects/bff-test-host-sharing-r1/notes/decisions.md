@@ -59,3 +59,12 @@ Adapter `GetDefaults_WhenTheContactCannotBeRead_GivesNoPrefill_NeverThrows`,
 `GetDefaults_WhenTheAppendToCheckCannotComplete_ReturnsNoPrefill_FailClosed` (2 rows), `GetDefaults_WhenTheCallerHasNoLinkedContact_ReturnsNoPrefill`.
 Accepted as a named exception: sibling tests on the same host and slot prove the swap, seed S3 shows the path is live (9 tests), and the
 pre-conversion tests had the same property. Not a general relaxation.
+
+## 2026-12-12 — Anonymous header on the Communication record-authorization test host (task 036)
+
+Owner, in chat: "Add the header in 036" (asked on the task 036 review, finding F3 for
+`CommunicationSendContractBaselineTests.Send_Unauthenticated_Returns401`). `RecordAuthTestAuthHandler`
+(`tests/integration/contract/Api/Communication/CommunicationRecordAuthorizationHost.cs`, the host of about 15 files) gains an additive
+`X-Test-Anonymous` header: with it the handler returns `AuthenticateResult.NoResult()`, so the route's own challenge answers 401. Anonymity is
+keyed on the header only, never on a missing Authorization header, because `Send_NoBearerToken_Returns403SendDeny` sends no token and expects to
+be authenticated. The test moved onto the class host (arrange only; assertion unchanged), its ratchet entry is gone and the class is on 1 host.

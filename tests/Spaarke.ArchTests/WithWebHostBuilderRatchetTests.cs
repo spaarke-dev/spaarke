@@ -110,11 +110,6 @@ public sealed class WithWebHostBuilderRatchetTests
 
 
 
-        // Reason: deferred (not FR-05; owner decision needed, task 036 notes): Send_Unauthenticated_Returns401 registers an anonymous authentication scheme
-        // with a derived host because CommunicationRecordAuthorizationHost's RecordAuthTestAuthHandler has no anonymous mode, and that file is outside
-        // task 036's file list. A header the handler honours would let the test use the class host and drop this entry.
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Communication/CommunicationSendContractBaselineTests.cs"] = (1, "036"),
 
 
         // Reason: keeps its own host (FR-05): Host_MalformedEndpoint_FailsAtStartup sets a malformed ContentUnderstanding:Endpoint, and the host refusing to
