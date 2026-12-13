@@ -21,7 +21,7 @@
 ## Task 043 CLOSED 2026-12-10
 - `notes/e2e-dev.md`: all 4 widgets PASS in Chat and Cowork, light and dark; write tools PASS in Chat with "Allow once" (owner go 2026-12-10: create/complete task, run_playbook + status + results, start_analysis); kill switch recorded as covered by ADR-032 tests (no setting changed). F-043-3: Copilot follow-up turns stall host-side (no request reaches BFF), observation only.
 
-## F5 (#4063) — PR #4070 open
+## F5 (#4063) — DONE 2026-12-13: #4070 merged (5e8b51e2ac), live in dev candidate 81, re-measured (7/7 ok, warm 2.4–3.1 s; `notes/defer-issues.md` F5), #4063 closed. Remaining: remove C:\wtf5 and C:\wtf5m (Remove-WorktreeSafe.ps1) on the owner's go.
 - Fix branch `fix/mcp-r2-briefing-tldr-attempt-timeout` in worktree `C:\wtf5` (2352fd2dfa + 5b70331d5a): `DailyBriefingNarrator` 6 s per TL;DR attempt + 1 retry, TimeoutException after both. 173 briefing tests + 3,309 ArchTests pass; publish +29 bytes (42.24 MB); no CVEs; independent review: no runtime defect, test-strength finding fixed.
 - **Next:** when #4070 checks are green and it merges, ask uac-r2 for a dev deploy (owner's per-SHA go), then re-measure briefing latency. Remove worktrees `C:\wtf5` and `C:\wtf5m` with `scripts/worktree/Remove-WorktreeSafe.ps1` after merge; delete `C:\pubf5m`, `C:\pubf5b`, `C:\tmp\pubf5*.zip`.
 - consolidation-r1 PR #4074 (tasks 030 + 061) MERGED 2026-12-10 (6f20dc6d60); item A (`playbook.arguments.invalid` 400) checked. Not on dev until a later candidate.
