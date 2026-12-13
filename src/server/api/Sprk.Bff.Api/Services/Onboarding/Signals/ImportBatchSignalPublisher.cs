@@ -52,7 +52,7 @@ public sealed class ImportBatchSignalPublisher
     /// Sends the signal for <paramref name="batchId"/> when its stored status says it may, and nothing otherwise.
     /// </summary>
     /// <param name="batchId">The batch.</param>
-    /// <param name="type">The signal; the batch must already be in the status it needs (<see cref="ImportBatchSignalContract.RequiredBatchStatus"/>).</param>
+    /// <param name="type">The signal; the batch must already be in a status it accepts (<see cref="ImportBatchSignalContract.AcceptedBatchStatuses"/>).</param>
     /// <param name="correlationId">The caller's correlation id (NFR-06); one the contract does not accept is replaced by the batch id.</param>
     /// <param name="releaseId">Optional: the rules release the batch was approved against.</param>
     /// <param name="ct">Cancellation.</param>

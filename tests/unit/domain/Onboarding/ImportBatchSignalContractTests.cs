@@ -290,10 +290,31 @@ public class ImportBatchSignalContractTests
         ImportBatchSignalContract.RequiredBatchStatus(ImportBatchSignalType.RolledBack).Should().Be(ImportBatchStatus.RolledBack);
     }
 
+    [Fact]
+    public void TheStatusesEachSignalAccepts_ArePinned_LoadedAlsoInBaselining()
+    {
+        // Owner, 2026-12-13: a Loaded send that failed can still be retried after baselining has started.
+        ImportBatchSignalContract.AcceptedBatchStatuses(ImportBatchSignalType.Loaded).Should().Equal(ImportBatchStatus.Verified, ImportBatchStatus.Baselining);
+        ImportBatchSignalContract.AcceptedBatchStatuses(ImportBatchSignalType.Released).Should().Equal(ImportBatchStatus.Released);
+        ImportBatchSignalContract.AcceptedBatchStatuses(ImportBatchSignalType.RolledBack).Should().Equal(ImportBatchStatus.RolledBack);
+        ImportBatchSignalContract.AcceptsBatchStatus(ImportBatchSignalType.Loaded, null).Should().BeFalse();
+    }
+
+    [Fact]
+    public void TryPrepare_BuildsLoaded_WhileTheBatchIsBaselining()
+    {
+        var facts = FactsFor(ImportBatchSignalType.Loaded) with { Status = ImportBatchStatus.Baselining };
+
+        ImportBatchSignalContract.TryPrepare(facts, ImportBatchSignalType.Loaded, "c", null, Now, out var envelope).Should().BeNull();
+
+        envelope.Should().NotBeNull();
+        ImportBatchSignalContract.Validate(envelope!.ToJson()).IsValid.Should().BeTrue();
+    }
+
     public static IEnumerable<object[]> WrongStatuses() =>
         from type in AllTypes
         from status in Enum.GetValues<ImportBatchStatus>()
-        where status != ImportBatchSignalContract.RequiredBatchStatus(type)
+        where !ImportBatchSignalContract.AcceptsBatchStatus(type, status)
         select new object[] { (int)type, status };
 
     [Theory]

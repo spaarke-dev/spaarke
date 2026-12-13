@@ -3,7 +3,7 @@
 // KeylessProofContract.cs next to it. spaarke-data-onboarding-r1 task 063 (FR-18, design 8.3, ADR-004 A2).
 //
 // WHAT IT IS. The envelope of the three batch signals the onboarding pipeline sends to the `onboarding-batch-signals` queue:
-// Loaded (the batch is Verified in Dataverse), Released, RolledBack. The envelope is the ADR-004 Job Contract JSON (the nine fields
+// Loaded (the batch is Verified, or Baselining, in Dataverse), Released, RolledBack. The envelope is the ADR-004 Job Contract JSON (the nine fields
 // of Services/Jobs/JobContract.cs) so an outside consumer accepts it with no reference to the BFF. Two senders compile this file:
 // the BFF's ImportBatchSignalPublisher (Released) and the job's ServiceBusImportBatchSignalSender (Loaded, RolledBack). One
 // definition, so both hosts send the same bytes for the same signal.
@@ -256,8 +256,9 @@ internal static partial class ImportBatchSignalContract
     }
 
     /// <summary>
-    /// The status the batch must already have in Dataverse before the signal is sent (ADR-017: send only after the status is written).
-    /// Loaded is sent by the job's verify, so the batch is Verified; Released and RolledBack are their own statuses.
+    /// The status the sender writes before it sends the signal (ADR-017: send only after the status is written). Loaded is sent by the
+    /// job's verify, so the batch is Verified; Released and RolledBack are their own statuses. <see cref="AcceptedBatchStatuses"/> is the
+    /// full set a send is allowed in.
     /// </summary>
     public static ImportBatchStatus RequiredBatchStatus(ImportBatchSignalType type) => type switch
     {
@@ -267,10 +268,28 @@ internal static partial class ImportBatchSignalContract
         _ => throw new ArgumentOutOfRangeException(nameof(type), "Not a batch signal type."),
     };
 
+    /// <summary>
+    /// The statuses a signal may be sent in: <see cref="RequiredBatchStatus"/>, and for Loaded also Baselining (owner, 2026-12-13): the
+    /// baseline pass follows Verified, so a Loaded send that failed can still be retried after baselining has started. Released and
+    /// RolledBack match their own status exactly.
+    /// </summary>
+    public static IReadOnlyList<ImportBatchStatus> AcceptedBatchStatuses(ImportBatchSignalType type) => type switch
+    {
+        ImportBatchSignalType.Loaded => [ImportBatchStatus.Verified, ImportBatchStatus.Baselining],
+        ImportBatchSignalType.Released => [ImportBatchStatus.Released],
+        ImportBatchSignalType.RolledBack => [ImportBatchStatus.RolledBack],
+        _ => throw new ArgumentOutOfRangeException(nameof(type), "Not a batch signal type."),
+    };
+
+    /// <summary>True when <paramref name="status"/> is one of <paramref name="type"/>'s <see cref="AcceptedBatchStatuses"/>; false for no status.</summary>
+    public static bool AcceptsBatchStatus(ImportBatchSignalType type, ImportBatchStatus? status) =>
+        status is { } s && AcceptedBatchStatuses(type).Contains(s);
+
     // ---- building --------------------------------------------------------------------------------------------------------
 
     /// <summary>
-    /// What both senders do after they read the batch: refuse unless its stored status is the one the signal needs, then build the
+    /// What both senders do after they read the batch: refuse unless its stored status is one the signal accepts
+    /// (<see cref="AcceptedBatchStatuses"/>), then build the
     /// envelope. Nothing is built and nothing is sent when it refuses (<see cref="Codes.StatusNotWritten"/>, <see cref="Codes.BatchNotFound"/>,
     /// <see cref="Codes.BatchFactsMissing"/>, <see cref="Codes.InvalidInput"/>).
     /// </summary>
@@ -300,8 +319,8 @@ internal static partial class ImportBatchSignalContract
             return Codes.BatchNotFound;
         }
 
-        // ADR-017: the signal follows the status. A batch not (yet) in the status the signal needs is never signalled.
-        if (facts.Status != RequiredBatchStatus(type))
+        // ADR-017: the signal follows the status. A batch not (yet) in a status the signal accepts is never signalled.
+        if (!AcceptsBatchStatus(type, facts.Status))
         {
             return Codes.StatusNotWritten;
         }

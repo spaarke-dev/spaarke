@@ -109,6 +109,7 @@ public class ServiceBusImportBatchSignalSenderTests
     public static IEnumerable<object[]> Matching() =>
     [
         [(int)ImportBatchSignalType.Loaded, ImportBatchStatus.Verified],
+        [(int)ImportBatchSignalType.Loaded, ImportBatchStatus.Baselining], // owner 2026-12-13: a failed Loaded send is retried after baselining starts
         [(int)ImportBatchSignalType.Released, ImportBatchStatus.Released],
         [(int)ImportBatchSignalType.RolledBack, ImportBatchStatus.RolledBack],
     ];
@@ -116,7 +117,7 @@ public class ServiceBusImportBatchSignalSenderTests
     public static IEnumerable<object[]> Mismatches() =>
         from type in Enum.GetValues<ImportBatchSignalType>()
         from status in Enum.GetValues<ImportBatchStatus>()
-        where status != ImportBatchSignalContract.RequiredBatchStatus(type)
+        where !ImportBatchSignalContract.AcceptsBatchStatus(type, status)
         select new object[] { (int)type, status };
 
     [Theory]

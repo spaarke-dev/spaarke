@@ -127,10 +127,23 @@ public class ImportBatchSignalPublisherTests
             "contractVersion", "batchId", "customerId", "cutoverDate", "signalType", "triggerPolicyHash", "releaseId");
     }
 
+    [Fact]
+    public async Task Loaded_IsSent_WhileTheBatchIsBaselining()
+    {
+        // Owner, 2026-12-13: a Loaded send that failed can still be retried after baselining has started.
+        var bed = new Bed(ImportBatchStatus.Baselining);
+
+        var result = await bed.Publisher.SendAsync(BatchId, ImportBatchSignalType.Loaded, "corr-063", releaseId: null, CancellationToken.None);
+
+        result.Should().Be(ImportBatchSignalSendResult.Ok);
+        bed.Sent.Should().ContainSingle().Which.Job.JobType.Should().Be(ImportBatchSignalContract.JobTypeFor(ImportBatchSignalType.Loaded));
+        bed.NothingWasWritten();
+    }
+
     public static IEnumerable<object[]> StatusMismatches() =>
         from type in AllTypes
         from status in Enum.GetValues<ImportBatchStatus>()
-        where status != ImportBatchSignalContract.RequiredBatchStatus(type)
+        where !ImportBatchSignalContract.AcceptsBatchStatus(type, status)
         select new object[] { (int)type, status };
 
     [Theory]
