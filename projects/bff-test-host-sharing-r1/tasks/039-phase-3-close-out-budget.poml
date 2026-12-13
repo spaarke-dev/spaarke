@@ -4,7 +4,7 @@
     <title>Phase 3 close-out: budget rows and shard caps</title>
     <phase>3 Insights, Documents, Memory, Workspace, Integration</phase>
     <gate>after 030-036 PRs are merged and a master Tier 2 run completed after the last merge</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Edits tests/unit/Sprk.Bff.Api.Tests/host-budget.json under tests/** and CI workflows</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -108,4 +108,11 @@
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist. Conversion tasks follow projects/bff-test-host-sharing-r1/notes/conversion-procedure.md.</protocol>
   </execution>
+  <notes>
+    Completed 2026-12-13 on branch claude/ths-039. host-budget.json 66 -> 34 rows (32 removed, 4 lowered, 3 reasons updated, none raised); local ledger comparison PASS.
+    Caps: api-insights-integration 40 -> 20, api-seam 40 -> 34; api-ai-finance-external unchanged (escalation trigger: not measurably faster, 12.2 -> 12.0 min median). Nightly caps unchanged.
+    Out-of-scope items filed: #4254 (CommunicationSetThreadPinnedContractTests unassigned, 5 hosts); #4243, #4246, #4216 recorded in defer-issues.md. Details: notes/task-039-notes.md.
+    Review: 1 opus pass, 6 F2/F4 findings fixed in one round (notes/task-039-notes.md); #4255 filed, #4243 closed (fixed by #4253).
+    rework: fix-round-1 task 039
+  </notes>
 </task>

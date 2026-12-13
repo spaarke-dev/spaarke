@@ -106,3 +106,15 @@ Owner, in chat: "Add the header in 036" (asked on the task 036 review, finding F
 `X-Test-Anonymous` header: with it the handler returns `AuthenticateResult.NoResult()`, so the route's own challenge answers 401. Anonymity is
 keyed on the header only, never on a missing Authorization header, because `Send_NoBearerToken_Returns403SendDeny` sends no token and expects to
 be authenticated. The test moved onto the class host (arrange only; assertion unchanged), its ratchet entry is gone and the class is on 1 host.
+
+## 2026-12-13 — Two-harness classes keep two shared hosts (tasks 032, 034, 035; recorded at the Phase 3 close-out)
+
+Same shape as task 021's `OfficeInvoiceTargetRefusalContractTests`: a class whose tests need two different factories runs one shared
+host per factory (two `IClassFixture`s), so its `host-budget.json` row is 2. Not FR-05 and not a deferral.
+- `OfficeAttachmentSaveNamingTests` (task 032): owner, in chat 2026-12-12: "Accept 2 hosts". The save host and the identity route's
+  `DocumentIdentityTestWebAppFactory` host use different auth handlers and doubles (`notes/host-budget/032.md`).
+- `OfficeRecordOwnershipTests` (task 034): the version-save factory for the save tests and the To Do factory for the To Do tests
+  (`notes/host-budget/034.md`). Applied on the 021 precedent; no separate owner decision was asked.
+- `SendEmailToolAuthTests` (task 035): the communication-contract host and one `McpProgramHostFactory` host for the tools/list
+  assertion (`notes/host-budget/035.md`, which asked for an owner decision). Applied on the 021 precedent.
+The rows for 034 and 035 went into `host-budget.json` in task 039; the owner's acknowledgement is asked in the 039 PR.

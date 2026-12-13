@@ -268,6 +268,8 @@ jobs:
   # cap (matrix `timeout` key) after its classes moved to one host per class; see the shard.
   # 2026-12-11 (bff-test-host-sharing-r1 task 029): api-office gets a 21-min cap the same way
   # after Phase 2; see the shard.
+  # 2026-12-13 (bff-test-host-sharing-r1 task 039): api-insights-integration 20 and api-seam 34 min
+  # caps after Phase 3; see the shards. api-ai-finance-external keeps 40 (not measurably faster).
   #
   # Each shard writes its own verdict; `full-unit-tests` (below) aggregates them,
   # so the PR comment keeps one line and a cancelled or crashed shard reads as a
@@ -304,6 +306,11 @@ jobs:
             timeout: 21
           - shard: api-insights-integration
             filter: '(FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Insights.|FullyQualifiedName~Sprk.Bff.Api.Tests.Integration.)&FullyQualifiedName!~Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.'
+            # 2026-12-13 (bff-test-host-sharing-r1 task 039, FR-15): 40 -> 20 min. After Phase 3 (Insights,
+            # Workspace, DataMutation, Auth, Regression one host per class) the job took 7.2-9.9 min in 5 master runs
+            # (49075824086..49118974166, 2026-12-13), down from 8.7-15.5 min (median 13.0) in 14 runs before it
+            # (48886143591..49020335077, 2026-12-11/12). Cap = ~2x the slowest run.
+            timeout: 20
           - shard: office-version-save
             filter: 'FullyQualifiedName~Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.'
             # 2026-12-11 (bff-test-host-sharing-r1 task 019, FR-15): 40 -> 16 min. After Phase 1
@@ -315,6 +322,11 @@ jobs:
             filter: 'FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Ai.|FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Finance.|FullyQualifiedName~Sprk.Bff.Api.Tests.Api.ExternalAccess.'
           - shard: api-seam
             filter: '(FullyQualifiedName~Sprk.Bff.Api.Tests.Api.|FullyQualifiedName~Sprk.Bff.Api.Tests.Seam.)&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.Office.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.Insights.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Integration.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.Ai.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.Finance.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.ExternalAccess.'
+            # 2026-12-13 (bff-test-host-sharing-r1 task 039, FR-15): 40 -> 34 min. After Phase 3 (Documents,
+            # Memory, Mcp, Communication one host per class) the job took 13.6-16.6 min in 3 master runs
+            # (49082630198..49118974166, 2026-12-13), down from 14.8-24.6 min (median 16.9) in 14 runs before it
+            # (48886143591..49020335077). Cap = ~2x the slowest after-run, above every before-run.
+            timeout: 34
           - shard: rest
             filter: 'FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Seam.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Integration.'
     steps:
