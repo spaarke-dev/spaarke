@@ -5,3 +5,7 @@ Each row has a GitHub issue (label `spaarkeai-mcp-bff-api-r3`).
 | Date | Issue | What | Where it gets resolved |
 |---|---|---|---|
 | 2026-12-13 | [#4242](https://github.com/spaarke-dev/spaarke/issues/4242) | MCP route memory under concurrent 48 MiB requests (~250-420 MiB working set per call in-process; no concurrency cap). Not known whether a limit is needed. | Measure at task 039 on DEV; add a limiter only if the numbers call for it (owner 2026-12-13) |
+| 2026-12-13 | [#4249](https://github.com/spaarke-dev/spaarke/issues/4249) | UploadSessionManager.UploadSmallAsync logs file names (NFR-05 vs ADR-015) | Owner decision before 026/043 |
+| 2026-12-13 | [#4250](https://github.com/spaarke-dev/spaarke/issues/4250) | DecideRouteRecordAsync folds probe faults into not-found; no other-tenant record-tool test | Later task / uac-r2 |
+| 2026-12-13 | [#4251](https://github.com/spaarke-dev/spaarke/issues/4251) | MCP 413 still writes one framework Error line | Needs a RouteAuthorizationGuard ledger row (mcp-r2) |
+| 2026-12-13 | [#4252](https://github.com/spaarke-dev/spaarke/issues/4252) | ProvisionProjectIdempotencyTests times out under full-suite load (not this project's code) | Owning project (external access) |
