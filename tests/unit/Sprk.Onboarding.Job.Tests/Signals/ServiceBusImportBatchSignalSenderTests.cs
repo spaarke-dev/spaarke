@@ -213,16 +213,26 @@ public class ServiceBusImportBatchSignalSenderTests
     }
 
     [Fact]
-    public void AddOnboardingSignals_RegistersTheSender_ButBuildsNothingAndValidatesNothingAtStart()
+    public void AddOnboardingSignals_RegistersTheSender_ButConstructsNoServiceBusClient_AndValidatesNothingAtStart()
     {
         var services = new ServiceCollection();
         services.AddSingleton<TokenCredential>(new NeverCredential());
 
         services.AddOnboardingSignals(Config());
 
+        // Nothing is resolved here, so a stage that sends no signal (and `noop`) needs no Service Bus setting. The client and the sender are
+        // registered as FACTORIES (no instance, no type to construct at registration): a ServiceBusClient is built only when first resolved.
+        var client = services.Should().ContainSingle(d => d.ServiceType == typeof(ServiceBusClient)).Subject;
+        client.ImplementationInstance.Should().BeNull("no ServiceBusClient exists at registration");
+        client.ImplementationFactory.Should().NotBeNull("the client is built lazily, by a factory");
+        client.Lifetime.Should().Be(ServiceLifetime.Singleton);
+        var sender = services.Should().ContainSingle(d => d.ServiceType == typeof(ServiceBusImportBatchSignalSender)).Subject;
+        sender.ImplementationInstance.Should().BeNull();
+        sender.ImplementationFactory.Should().NotBeNull();
+
+        // Building the provider with scope validation constructs nothing and throws nothing, though the configuration names no namespace:
+        // the options are validated only when a stage resolves the sender.
         using var provider = services.BuildServiceProvider(validateScopes: true);
-        // A stage that sends no signal, and `noop`, need no Service Bus setting: nothing is resolved here.
-        services.Should().Contain(d => d.ServiceType == typeof(ServiceBusImportBatchSignalSender));
         services.Should().NotContain(d => d.ServiceType == typeof(Microsoft.Extensions.Hosting.IHostedService), "no background service (ADR-052)");
     }
 
@@ -244,6 +254,8 @@ public class ServiceBusImportBatchSignalSenderTests
     [InlineData("Endpoint=sb://x.servicebus.windows.net/;SharedAccessKey=abc", "onboarding-batch-signals", false)]
     [InlineData("localhost", "onboarding-batch-signals", false)]
     [InlineData("spaarke-acme-dev-sbus.servicebus.windows.net", "has space", false)]
+    [InlineData("spaarke-acme-dev-sbus.servicebus.windows.net", "onboarding-batch-signals\n", false)] // review F2: "$" matched before a final newline
+    [InlineData("spaarke-acme-dev-sbus.servicebus.windows.net\n", "onboarding-batch-signals", false)]
     [InlineData("spaarke-acme-dev-sbus.servicebus.windows.net", "", false)]
     public void TheOptionsValidator_AcceptsAHostNameAndAQueue_NotAConnectionString(string ns, string queue, bool valid)
     {

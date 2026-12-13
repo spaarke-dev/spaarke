@@ -21,7 +21,7 @@ public sealed class OnboardingSignalOptions
 /// <summary>Start-up validation of <see cref="OnboardingSignalOptions"/>: a queue name Service Bus accepts. Failure messages name the option, never a value.</summary>
 public sealed partial class OnboardingSignalOptionsValidator : IValidateOptions<OnboardingSignalOptions>
 {
-    [GeneratedRegex("^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,258}[A-Za-z0-9])?$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,258}[A-Za-z0-9])?\z", RegexOptions.CultureInvariant)]
     private static partial Regex QueueNamePattern();
 
     public ValidateOptionsResult Validate(string? name, OnboardingSignalOptions options)

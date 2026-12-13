@@ -134,16 +134,16 @@ internal static partial class ImportBatchSignalContract
     public const string KeyPrefix = "onb-sig:";
 
     /// <summary>The correlation id rule, shared with the intake engine's envelope (an identifier: nothing that could carry text).</summary>
-    [GeneratedRegex("^[A-Za-z0-9._:|-]{1,128}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[A-Za-z0-9._:|-]{1,128}\z", RegexOptions.CultureInvariant)]
     internal static partial Regex CorrelationIdPattern();
 
-    [GeneratedRegex("^[a-z][a-z0-9]{2,7}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[a-z][a-z0-9]{2,7}\z", RegexOptions.CultureInvariant)]
     private static partial Regex CustomerIdPattern();
 
-    [GeneratedRegex("^[0-9a-f]{64}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[0-9a-f]{64}\z", RegexOptions.CultureInvariant)]
     private static partial Regex HashPattern();
 
-    [GeneratedRegex("^[A-Za-z0-9._:-]{1,64}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[A-Za-z0-9._:-]{1,64}\z", RegexOptions.CultureInvariant)]
     private static partial Regex ReleaseIdPattern();
 
     /// <summary>The envelope's own fields: exactly the ADR-004 Job Contract.</summary>

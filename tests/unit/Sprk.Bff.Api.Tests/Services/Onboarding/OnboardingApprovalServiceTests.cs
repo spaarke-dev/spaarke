@@ -59,6 +59,7 @@ public sealed class OnboardingApprovalServiceTests
         public DecisionRecordWriterTests.Harness Decisions { get; } = DecisionRecordWriterTests.WithBillingLookups(new DecisionRecordWriterTests.Harness());
         public RecordingRightsProbe Probe { get; } = new();
         public OnboardingAdminOptions Options { get; } = new() { StagingBlobEndpoint = "https://staging.blob.core.windows.net" };
+        public List<QueryExpression> RunQueries { get; } = [];
         public byte[] Report { get; private set; } = [];
         public string ReportHash { get; private set; } = string.Empty;
         public bool StagingConfigured { get; set; } = true;
@@ -134,6 +135,7 @@ public sealed class OnboardingApprovalServiceTests
                 {
                     query.Criteria.Conditions.Should().Contain(c => c.AttributeName == "sprk_importbatch" && Equals(c.Values[0], Batch));
                     query.Criteria.Conditions.Should().Contain(c => c.AttributeName == "sprk_jobtype");
+                    RunQueries.Add(query);
                     return Task.FromResult(new EntityCollection(Runs.ToList()));
                 });
         }
@@ -174,6 +176,15 @@ public sealed class OnboardingApprovalServiceTests
             }
 
             return run;
+        }
+
+        /// <summary>A batch signal claim (task 063): a job type 8 row of the batch that is not a stage run and names nobody.</summary>
+        public static Entity Claim()
+        {
+            var claim = new Entity("sprk_processingjob", ImportBatchSignalClaim.ClaimIdFor("rules-docket-build", Batch, "Loaded"));
+            claim["sprk_idempotencykey"] = ImportBatchSignalClaim.KeyFor(Batch, "Loaded");
+            claim["sprk_currentstage"] = "signal-loaded";
+            return claim;
         }
 
         /// <summary>The real batch store over this world's row, on this world's clock.</summary>
@@ -609,6 +620,47 @@ public sealed class OnboardingApprovalServiceTests
 
         result.Code.Should().Be(OnboardingApprovalService.StagerUnknownCode);
         world.NothingWritten();
+    }
+
+    [Fact(DisplayName = "063 (review F2) must-not-fire: a batch signal claim row is not a stage run; the four-eyes check is unaffected")]
+    public async Task FourEyesOn_ASignalClaimRow_IsNotAStageRun_AndDoesNotBlockTheApproval()
+    {
+        var world = new World();
+        world.Runs.Add(World.Claim());
+
+        var result = await world.ApproveAsync();
+
+        result.Outcome.Should().Be(OnboardingApprovalOutcome.Approved, result.Detail);
+        var facts = world.Decisions.Row.GetAttributeValue<string>("sprk_factsnapshot");
+        facts.Should().Contain(Stager.ToString()).And.Contain(Validator.ToString());
+    }
+
+    [Fact(DisplayName = "063 (review F2) must-fire: signal claims alone are no stage run; with four-eyes on that is STAGER_UNKNOWN")]
+    public async Task FourEyesOn_OnlyASignalClaimRow_IsNoStageRun_SoStagerUnknown()
+    {
+        var world = new World();
+        world.Runs.Clear();
+        world.Runs.Add(World.Claim());
+
+        var result = await world.ApproveAsync();
+
+        result.Code.Should().Be(OnboardingApprovalService.StagerUnknownCode);
+        world.NothingWritten();
+    }
+
+    [Fact(DisplayName = "063 (review F2): the stage run query itself excludes signal claims, so they cannot spend the MaxStageRuns allowance")]
+    public async Task TheStageRunQuery_ExcludesSignalClaims_OnTheServer()
+    {
+        var world = new World();
+
+        await world.ApproveAsync();
+
+        var query = world.RunQueries.Should().NotBeEmpty().And.Subject.First();
+        var filter = query.Criteria.Filters.Should().ContainSingle().Subject;
+        filter.FilterOperator.Should().Be(LogicalOperator.Or);
+        filter.Conditions.Should().Contain(c => c.AttributeName == "sprk_idempotencykey" && c.Operator == ConditionOperator.Null);
+        filter.Conditions.Should().Contain(c => c.AttributeName == "sprk_idempotencykey" && c.Operator == ConditionOperator.DoesNotBeginWith
+            && Equals(c.Values[0], "onb-sig:"));
     }
 
     [Fact(DisplayName = "036c must-not-fire: with four-eyes off, the stager may approve, and the record says four-eyes was off")]

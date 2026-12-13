@@ -197,6 +197,7 @@ public class ImportBatchSignalPublisherTests
     [InlineData("   ", false)]
     [InlineData("-bad", false)]
     [InlineData("has space", false)]
+    [InlineData("q\n", false)] // review F2: "$" matched before a final newline; the pattern ends with "\z"
     [InlineData("endpoint=sb://x;key=secret", false)]
     public void TheQueueNameIsValidated(string queue, bool valid)
     {

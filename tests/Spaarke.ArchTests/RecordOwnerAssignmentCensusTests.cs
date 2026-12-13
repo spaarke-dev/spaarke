@@ -256,10 +256,13 @@ public class RecordOwnerAssignmentCensusTests
             "spaarke-data-onboarding-r1 task 063 (ADR-004 A2 / Path C): TryClaimAsync, the receive-side ATOMIC CLAIM of a batch signal by a "
             + "consumer (the rules engine's docket build). One create of a job type 8 marker row whose primary id is derived from the consumer "
             + "and the signal key; a second create of that id is refused by Dataverse (DuplicateRecord) and answers false, so the row IS the "
-            + "claim. It carries ids, the signal key and a status only (no content, no participants), is never shown to a person and is read by "
-            + "nobody, so it is a transport marker like the ACS thread-key mapping row, not a record of the batch's audience: it names no "
-            + "owner and no person (the creating application identity owns it). It is never a stage run (its stage is signal-{type}, its key "
-            + "is not a run key, ImportBatchStageRuns never matches it). uac-r2 to confirm the waiver at review.",
+            + "claim. It carries ids, the signal key, a nonce and a status only (no content, no participants) and is never shown to a person, so it "
+            + "is a transport marker like the ACS thread-key mapping row, not a record of the batch's audience: it names no owner and no "
+            + "person (the creating application identity owns it). It is a type 8 row of the batch, so it IS visible to readers that list the "
+            + "batch's job rows: it is never a stage run (its stage is signal-{type} and its key starts onb-sig:), and the batch approval's "
+            + "stage run query excludes it through ImportBatchStageRuns.IsSignalClaim (review F2). On a duplicate id the claim reads createdby "
+            + "and accepts only its own application user's row (ONBOARDING_SIGNAL_CLAIM_FOREIGN_ROW otherwise). Waiver ACCEPTED by uac-r2 "
+            + "on 2026-12-13, on that condition.",
             WaiverKind.Permanent),
         new CensusEntry("OnboardingBatchCreateService.cs", "sprk_importbatch", 1, Disposition.Waived,
             "spaarke-data-onboarding-r1 task 048 (uac-r2 2026-12-08/09, owner D-ON-24): CreateAsync, the ONLY create of an import batch "

@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 
 namespace Spaarke.Dataverse.Onboarding;
 
@@ -112,6 +113,12 @@ public partial class ImportBatchStageRuns
     /// <summary><c>sprk_initiatedby</c>: the person who started the run (written by the BFF at create, never by the job).</summary>
     public const string InitiatedByColumn = "sprk_initiatedby";
 
+    /// <summary>
+    /// The prefix of a batch signal claim's <c>sprk_idempotencykey</c> (<c>onb-sig:{batchId:N}:{signal}</c>, <see cref="ImportBatchSignalClaim"/>).
+    /// A stage run's key is <c>onboarding-stage-{runId:N}</c>, so the prefix tells the two job type 8 rows apart.
+    /// </summary>
+    public const string SignalClaimKeyPrefix = "onb-sig:";
+
     private const string StartedColumn = "sprk_starteddate";
     private const string CompletedColumn = "sprk_completeddate";
     private const string ErrorCodeColumn = "sprk_errorcode";
@@ -171,6 +178,30 @@ public partial class ImportBatchStageRuns
         {
             throw new ArgumentOutOfRangeException(nameof(attempt), "An attempt number starts at 1.");
         }
+    }
+
+    /// <summary>
+    /// True when <paramref name="row"/> (read with <see cref="IdempotencyKeyColumn"/>) is a batch signal claim (<see cref="ImportBatchSignalClaim"/>),
+    /// not a stage run. Both are <c>sprk_processingjob</c> rows of job type 8 for a batch; every reader that lists a batch's job type 8
+    /// rows as stage runs must skip the claims.
+    /// </summary>
+    public static bool IsSignalClaim(Entity row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return row.GetAttributeValue<string>(IdempotencyKeyColumn)?.StartsWith(SignalClaimKeyPrefix, StringComparison.Ordinal) == true;
+    }
+
+    /// <summary>
+    /// The query form of <see cref="IsSignalClaim"/>: a filter that keeps a row with no key or a key that does not start with
+    /// <see cref="SignalClaimKeyPrefix"/>. Add it to a query's criteria (<c>query.Criteria.AddFilter(...)</c>); a row of unknown shape is
+    /// kept, never dropped, so a fail-closed reader sees it.
+    /// </summary>
+    public static FilterExpression NotASignalClaimFilter()
+    {
+        var filter = new FilterExpression(LogicalOperator.Or);
+        filter.AddCondition(IdempotencyKeyColumn, ConditionOperator.Null);
+        filter.AddCondition(IdempotencyKeyColumn, ConditionOperator.DoesNotBeginWith, SignalClaimKeyPrefix);
+        return filter;
     }
 
     /// <summary>True when <paramref name="row"/> (read with <see cref="IdentityColumns"/>) is the stage run of this batch, stage and attempt.</summary>

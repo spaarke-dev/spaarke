@@ -152,6 +152,11 @@ public class ImportBatchSignalContractTests
         yield return Case("a cutover date with a time", ImportBatchSignalContract.Codes.BadCutoverDate, r => r["payload"]!["cutoverDate"] = "2027-01-15T00:00:00Z");
         yield return Case("a hash that is not 64 hex", ImportBatchSignalContract.Codes.BadTriggerPolicyHash, r => r["payload"]!["triggerPolicyHash"] = "abc");
         yield return Case("an upper-case hash", ImportBatchSignalContract.Codes.BadTriggerPolicyHash, r => r["payload"]!["triggerPolicyHash"] = PolicyHash.ToUpperInvariant());
+        // review F2: a "$" anchor also matches before a final newline; every field's pattern ends with "\z", so a trailing newline is refused.
+        yield return Case("a correlation id with a trailing newline", ImportBatchSignalContract.Codes.BadCorrelationId, r => r["correlationId"] = "corr-063\n");
+        yield return Case("a customer id with a trailing newline", ImportBatchSignalContract.Codes.BadCustomerId, r => r["payload"]!["customerId"] = CustomerId + "\n");
+        // The hash's newline case is TryPrepare's (below): 64 hex plus a newline is 65 characters, which Validate's 64-character cap refuses first.
+        yield return Case("a release id with a trailing newline", ImportBatchSignalContract.Codes.BadReleaseId, r => r["payload"]!["releaseId"] = "rel-1\n");
         yield return Case("a release id with text", ImportBatchSignalContract.Codes.BadReleaseId, r => r["payload"]!["releaseId"] = "release for Smith");
         yield return Case("a job type of another signal", ImportBatchSignalContract.Codes.JobTypeMismatch, r => r["jobType"] = "ImportBatchReleased");
         yield return Case("a subject that is not the batch", ImportBatchSignalContract.Codes.SubjectMismatch, r => r["subjectId"] = Guid.NewGuid().ToString("D"));
@@ -326,6 +331,21 @@ public class ImportBatchSignalContractTests
 
         ImportBatchSignalContract.TryPrepare(FactsFor(type), type, "c", "release with spaces", Now, out _).Should().Be(ImportBatchSignalContract.Codes.InvalidInput);
         ImportBatchSignalContract.TryPrepare(FactsFor(type), (ImportBatchSignalType)99, "c", null, Now, out _).Should().Be(ImportBatchSignalContract.Codes.InvalidInput);
+    }
+
+    [Fact]
+    public void TryPrepare_RefusesATrailingNewline_InTheCustomerId_TheHash_AndTheReleaseId_AndReplacesOneInTheCorrelationId()
+    {
+        var type = ImportBatchSignalType.Released;
+
+        ImportBatchSignalContract.TryPrepare(FactsFor(type) with { CustomerId = CustomerId + "\n" }, type, "c", null, Now, out _)
+            .Should().Be(ImportBatchSignalContract.Codes.BatchFactsMissing);
+        ImportBatchSignalContract.TryPrepare(FactsFor(type) with { TriggerPolicyHash = PolicyHash + "\n" }, type, "c", null, Now, out _)
+            .Should().Be(ImportBatchSignalContract.Codes.BatchFactsMissing);
+        ImportBatchSignalContract.TryPrepare(FactsFor(type), type, "c", "rel-1\n", Now, out _)
+            .Should().Be(ImportBatchSignalContract.Codes.InvalidInput);
+        ImportBatchSignalContract.TryPrepare(FactsFor(type), type, "corr-1\n", null, Now, out var replaced).Should().BeNull();
+        replaced!.CorrelationId.Should().Be(BatchId.ToString("D"));
     }
 
     [Fact]

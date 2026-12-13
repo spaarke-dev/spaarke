@@ -32,10 +32,10 @@ internal sealed class OnboardingSignalOptions
 /// <summary>Validates <see cref="OnboardingSignalOptions"/> when the sender is first built. Messages name the option, never its value.</summary>
 internal sealed partial class OnboardingSignalOptionsValidator : IValidateOptions<OnboardingSignalOptions>
 {
-    [GeneratedRegex("^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,258}[A-Za-z0-9])?$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,258}[A-Za-z0-9])?\z", RegexOptions.CultureInvariant)]
     private static partial Regex QueueNamePattern();
 
-    [GeneratedRegex(@"^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+\z", RegexOptions.CultureInvariant)]
     private static partial Regex NamespacePattern();
 
     public ValidateOptionsResult Validate(string? name, OnboardingSignalOptions options)

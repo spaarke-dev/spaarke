@@ -389,19 +389,24 @@ public class OnboardingApprovalService
 
     /// <summary>
     /// The <c>sprk_createdbyperson</c> of every stage run of the batch (job type 8), null for a run that names nobody; null for the whole
-    /// list when there are more than <see cref="MaxStageRuns"/> (the four-eyes check could not be complete).
+    /// list when there are more than <see cref="MaxStageRuns"/> (the four-eyes check could not be complete). A batch signal claim
+    /// (<see cref="ImportBatchStageRuns.IsSignalClaim"/>) is a job type 8 row of the batch but not a stage run: it names nobody, so counting
+    /// it would make the check fail on a batch whose runs all name a person, and would spend the <see cref="MaxStageRuns"/> allowance.
     /// </summary>
     private async Task<IReadOnlyList<Guid?>?> StageRunPersonsAsync(Guid batchId, CancellationToken ct)
     {
         var query = new QueryExpression(ImportBatchStageRuns.RunEntity)
         {
-            ColumnSet = new ColumnSet(RecordCreatorPerson.Column),
+            ColumnSet = new ColumnSet(RecordCreatorPerson.Column, ImportBatchStageRuns.IdempotencyKeyColumn),
             TopCount = MaxStageRuns + 1,
             NoLock = true,
         };
         query.Criteria.AddCondition(ImportBatchStageRuns.BatchColumn, ConditionOperator.Equal, batchId);
         query.Criteria.AddCondition(ImportBatchStageRuns.JobTypeColumn, ConditionOperator.Equal, ImportBatchStageRuns.JobType);
-        var rows = (IReadOnlyList<Entity>?)(await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities ?? [];
+        query.Criteria.AddFilter(ImportBatchStageRuns.NotASignalClaimFilter());
+        var rows = ((IReadOnlyList<Entity>?)(await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities ?? [])
+            .Where(r => !ImportBatchStageRuns.IsSignalClaim(r)) // the query already excludes them; this keeps the rule true of any substitute
+            .ToList();
         if (rows.Count > MaxStageRuns)
         {
             return null;
