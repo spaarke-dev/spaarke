@@ -44,7 +44,8 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// <c>sprk_regarding{matter,project,workassignment}</c> lookups; the assignee contact columns
 /// <see cref="AssigneeColumns"/>) — only when the thread is confirmed Open, since a private message's subject goes only to its
 /// participants — each contact mapped to a systemuser ONLY through <see cref="ContactUserRepresentation"/>'s
-/// stored link and counted only when it represents exactly one enabled user, and (C) the owner when it is a user. Before,
+/// stored link and counted only when it represents exactly one enabled user, and (C) the owner when it is a user — on a thread not confirmed Open, only when the owner is also one of (A), otherwise withheld
+/// (<see cref="NotificationOwnerRefusal.PrivateThreadCode"/>, ids only, one count). Before,
 /// the notice went to <c>ownerid</c> alone; communications are team-owned (D-11), so in practice nobody was notified. Every
 /// candidate then passes, in this order, the #4177 gates: external skip, the recipient access check ON THE COMMUNICATION
 /// (never the parent: being assigned to the matter must not by itself put a Secure or Restricted communication's subject in a
@@ -446,7 +447,7 @@ public sealed class CommunicationRiActionService
     /// <summary>
     /// #4240: the notice's candidates, deduplicated by systemuserid in a fixed order (a user owner, then A, then B): (A) the people on
     /// the message through <see cref="CommunicationFanOutTargetingService"/> (the arrived notice's set, its external skips coded
-    /// under this producer), and (B) <see cref="ParentAssigneeUsersAsync"/> (only when the thread is confirmed Open). Fail closed: a source that cannot be read contributes
+    /// under this producer), and (B) <see cref="ParentAssigneeUsersAsync"/> (only when the thread is confirmed Open); a user owner (C) is added when the thread is confirmed Open, or on any other thread only when also in (A). Fail closed: a source that cannot be read contributes
     /// nobody, and the others still do. Every candidate still passes the per-recipient gates.
     /// </summary>
     private async Task<IReadOnlyList<Guid>> ResolveRecipientsAsync(
@@ -459,9 +460,6 @@ public sealed class CommunicationRiActionService
             if (id != Guid.Empty && seen.Add(id))
                 ordered.Add(id);
         }
-
-        if (userOwner is { } owner)
-            Add(owner);
 
         // (A) The thread's privacy posture, as the arrived producer reads it: a missing thread or a failed read is null, which the
         // fan-out treats as private (fail closed), never over-fans.
@@ -481,13 +479,15 @@ public sealed class CommunicationRiActionService
             }
         }
 
+        var threadConfirmedOpen = CommunicationInternalOnlyFloor.IsConfirmedOpen(thread);
+
+        var participants = new List<Guid>();
         try
         {
             var fanOut = await _targeting.GetEligibleRecipientsAsync(
                 communication, thread, ct, NotificationOwnerRefusal.ProducerCommunicationRiAction, NotificationKind.CommunicationAssessed)
                 .ConfigureAwait(false);
-            foreach (var id in fanOut.Recipients)
-                Add(id);
+            participants.AddRange(fanOut.Recipients);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -496,10 +496,24 @@ public sealed class CommunicationRiActionService
                 communication.Id, ex.GetType().Name);
         }
 
+        // (C) A user owner: on a confirmed-Open thread, always a candidate. On any other thread (Private, unset, unreadable, absent: fail
+        // closed) only when the owner is also on the message (in A, after the fan-out's own gates); otherwise withheld, ids only, no
+        // access check, row, ping or bell. The owner stays first in the order (as before).
+        if (userOwner is { } owner)
+        {
+            if (threadConfirmedOpen || participants.Contains(owner))
+                Add(owner);
+            else
+                NotificationOwnerRefusal.ReportOwnerWithheldPrivateThread(
+                    _logger, NotificationOwnerRefusal.ProducerCommunicationRiAction, NotificationKind.CommunicationAssessed, communication.Id);
+        }
+
+        foreach (var id in participants)
+            Add(id);
+
         // (B) The people assigned to the parent record, only when the thread is confirmed Open: a private message's subject goes
         // only to its participants (the gate that narrows (A)). A Private, unset, unreadable or absent thread is not Open (fail closed).
-        foreach (var id in await ParentAssigneeUsersAsync(
-            communication, CommunicationInternalOnlyFloor.IsConfirmedOpen(thread), ct).ConfigureAwait(false))
+        foreach (var id in await ParentAssigneeUsersAsync(communication, threadConfirmedOpen, ct).ConfigureAwait(false))
             Add(id);
 
         return ordered;

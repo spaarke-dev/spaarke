@@ -283,4 +283,19 @@ public static class NotificationOwnerRefusal
             producer, PrivateThreadCode, kind, communicationId, parentTable, parentId);
         NotificationOwnerTelemetry.RecordRecipientSkipped(producer, NotificationOwnerTelemetry.ReasonPrivateThread);
     }
+
+    /// <summary>
+    /// #4240 (owner decision): reports a user owner who is not notified because the communication's thread is not confirmed Open and the owner
+    /// is not on the message: an Information line carrying <see cref="PrivateThreadCode"/> with the role marker <c>owner</c>, and one count of
+    /// <see cref="NotificationOwnerTelemetry.ReasonPrivateThread"/>. Ids only: the communication, no owner id and no content.
+    /// </summary>
+    internal static void ReportOwnerWithheldPrivateThread(ILogger logger, string producer, NotificationKind kind, Guid communicationId)
+    {
+        ArgumentNullException.ThrowIfNull(logger);
+        logger.LogInformation(
+            "[{Producer}] owner not notified ({Code}): the {Kind} notice names communication {CommunicationId}, whose thread is not confirmed Open, "
+            + "and the owner is not on the message (role={Role}).",
+            producer, PrivateThreadCode, kind, communicationId, "owner");
+        NotificationOwnerTelemetry.RecordRecipientSkipped(producer, NotificationOwnerTelemetry.ReasonPrivateThread);
+    }
 }

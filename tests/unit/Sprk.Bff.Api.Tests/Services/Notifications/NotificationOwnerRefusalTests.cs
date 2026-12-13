@@ -620,7 +620,7 @@ public sealed class NotificationOwnerRefusalTests
 
     // ── #4240 uac-r2 review: the private-thread gate on the parent's assignees (F1) ─────────────────────────────────
 
-    [Fact(DisplayName = "#4240 RI action (must fire, F1): on a Private thread a parent assignee gets no outbox row, ping or bell and is not even checked; the parent is not read; coded private_thread and counted; the task is still created and a user owner is still a candidate")]
+    [Fact(DisplayName = "#4240 RI action (must fire, F1 + owner decision): on a Private thread a parent assignee, an ungranted participant and a user owner who is not on the message get no outbox row, ping or bell and are not even checked; the parent is not read; each withholding is coded private_thread and counted; the task is still created")]
     public async Task RiAction_PrivateThread_ParentAssigneeGetsNothing()
     {
         using var metrics = new OwnerRefusedMetrics();
@@ -636,20 +636,95 @@ public sealed class NotificationOwnerRefusalTests
         await h.Service.ExecuteAuthorizedActionsAsync(h.Signal, Authorized);
 
         h.Seam.Verify(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()), Times.Once);
-        h.OutboxOwners.Should().Equal(new[] { owner }, "on a Private thread the fan-out's own grant gate (default: no grants) withholds the participants too, and the parent's assignees are withheld by the F1 gate");
-        h.Delivery.Pings.Select(p => p.Recipient).Should().Equal(owner);
-        h.AppNotifications.Should().Equal(owner);
-        h.AccessChecks.Select(c => c.Recipient).Should().BeEquivalentTo(new[] { owner }, "neither the participant nor the assignees are candidates");
+        h.OutboxOwners.Should().BeEmpty("on a Private thread the fan-out's own grant gate (default: no grants) withholds the participants, the F1 gate the parent's assignees, and the owner gate a user owner who is not on the message");
+        h.Delivery.Pings.Should().BeEmpty();
+        h.AppNotifications.Should().BeEmpty();
+        h.AccessChecks.Should().BeEmpty("nobody is a candidate, so nobody is checked");
         h.ParentReads.Should().BeEmpty("a withheld parent is not read");
         var lines = h.Log.Entries.Where(e => e.Message.Contains(NotificationOwnerRefusal.PrivateThreadCode)).ToList();
-        lines.Should().HaveCount(2, "one line per withheld parent");
+        lines.Should().HaveCount(3, "one line per withheld parent and one for the withheld owner");
         lines.Should().Contain(e => e.Message.Contains(matter.ToString()) && e.Message.Contains(h.Signal.CommunicationId.ToString()));
         lines.Should().Contain(e => e.Message.Contains(project.ToString()));
-        lines.Should().OnlyContain(e => !e.Message.Contains(attorney.ToString()) && !e.Message.Contains(paralegal.ToString()), "ids of the parent and the communication only");
+        lines.Should().ContainSingle(e => e.Message.Contains("owner not notified") && e.Message.Contains("role=owner") && e.Message.Contains(h.Signal.CommunicationId.ToString()));
+        lines.Should().OnlyContain(e => !e.Message.Contains(attorney.ToString()) && !e.Message.Contains(paralegal.ToString()) && !e.Message.Contains(owner.ToString()),
+            "ids of the parent and the communication only, never a person");
         metrics.Skipped.Should().Equal(
+            (NotificationOwnerRefusal.ProducerCommunicationRiAction, NotificationOwnerTelemetry.ReasonPrivateThread),
             (NotificationOwnerRefusal.ProducerCommunicationRiAction, NotificationOwnerTelemetry.ReasonPrivateThread),
             (NotificationOwnerRefusal.ProducerCommunicationRiAction, NotificationOwnerTelemetry.ReasonPrivateThread));
         h.Log.Entries.Should().NotContain(e => e.Message.Contains("RI action path failed"));
+    }
+
+    [Fact(DisplayName = "#4240 RI action (must fire, owner decision): on a Private thread a user owner who is ALSO on the message (granted) is notified exactly once (deduplicated), with no owner-withheld line; an ungranted participant still gets nothing")]
+    public async Task RiAction_PrivateThread_OwnerOnTheMessage_IsNotifiedExactlyOnce()
+    {
+        using var metrics = new OwnerRefusedMetrics();
+        var owner = Guid.NewGuid();
+        var ungranted = Guid.NewGuid();
+        var h = new RiHarness(new EntityReference("systemuser", owner), threadPrivacy: ThreadPrivacyState.Private, grantedUsers: new HashSet<Guid> { owner });
+        h.Participants.AddRange(new[] { owner, ungranted });
+
+        await h.Service.ExecuteAuthorizedActionsAsync(h.Signal, Authorized);
+
+        h.OutboxOwners.Should().Equal(owner);
+        h.Delivery.Pings.Select(p => p.Recipient).Should().Equal(owner);
+        h.AppNotifications.Should().Equal(owner);
+        h.AccessChecks.Should().Equal((owner, (string?)"sprk_communication", h.Signal.CommunicationId));
+        h.Log.Entries.Should().NotContain(e => e.Message.Contains("owner not notified"));
+        h.Log.Entries.Should().NotContain(e => e.Message.Contains(NotificationOwnerRefusal.PrivateThreadCode) && e.Message.Contains("role=owner"));
+        metrics.Skipped.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "#4240 RI action (must not fire, owner decision): on an Open thread a user owner who is not on the message is notified as before, with no owner-withheld line and no count")]
+    public async Task RiAction_OpenThread_OwnerNotOnTheMessage_IsStillNotified()
+    {
+        using var metrics = new OwnerRefusedMetrics();
+        var owner = Guid.NewGuid();
+        var h = new RiHarness(new EntityReference("systemuser", owner), threadPrivacy: ThreadPrivacyState.Open);
+
+        await h.Service.ExecuteAuthorizedActionsAsync(h.Signal, Authorized);
+
+        h.OutboxOwners.Should().Equal(owner);
+        h.Delivery.Pings.Select(p => p.Recipient).Should().Equal(owner);
+        h.AppNotifications.Should().Equal(owner);
+        h.Log.Entries.Should().NotContain(e => e.Message.Contains(NotificationOwnerRefusal.PrivateThreadCode));
+        metrics.Skipped.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "#4240 RI action (must fire, owner decision): a user owner who is not on the message gets nothing when the thread's privacy is unset, unreadable or absent (fail closed, like Private): no row, ping, bell or check; coded and counted once")]
+    [InlineData("unset")]
+    [InlineData("read-fails")]
+    [InlineData("no-thread")]
+    public async Task RiAction_ThreadNotConfirmedOpen_OwnerNotOnTheMessage_GetsNothing(string case_)
+    {
+        using var metrics = new OwnerRefusedMetrics();
+        var owner = Guid.NewGuid();
+        var h = new RiHarness(new EntityReference("systemuser", owner),
+            threadPrivacy: case_ == "unset" ? null : ThreadPrivacyState.Open, threadReadFails: case_ == "read-fails", noThread: case_ == "no-thread");
+
+        await h.Service.ExecuteAuthorizedActionsAsync(h.Signal, Authorized);
+
+        h.Seam.Verify(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()), Times.Once);
+        h.OutboxOwners.Should().BeEmpty();
+        h.Delivery.Pings.Should().BeEmpty();
+        h.AppNotifications.Should().BeEmpty();
+        h.AccessChecks.Should().BeEmpty();
+        h.Log.Entries.Should().ContainSingle(e => e.Message.Contains(NotificationOwnerRefusal.PrivateThreadCode) && e.Message.Contains("role=owner")
+            && e.Message.Contains(h.Signal.CommunicationId.ToString()) && !e.Message.Contains(owner.ToString()));
+        metrics.Skipped.Should().Equal((NotificationOwnerRefusal.ProducerCommunicationRiAction, NotificationOwnerTelemetry.ReasonPrivateThread));
+    }
+
+    [Fact(DisplayName = "#4240 RI action (must not fire, owner decision): a TEAM owner is never reported as withheld, on a Private thread or any other (it was never a candidate)")]
+    public async Task RiAction_PrivateThread_TeamOwner_IsNotReportedAsWithheld()
+    {
+        using var metrics = new OwnerRefusedMetrics();
+        var h = new RiHarness(new EntityReference("team", Guid.NewGuid()), threadPrivacy: ThreadPrivacyState.Private);
+
+        await h.Service.ExecuteAuthorizedActionsAsync(h.Signal, Authorized);
+
+        h.OutboxOwners.Should().BeEmpty();
+        h.Log.Entries.Should().NotContain(e => e.Message.Contains("role=owner"));
+        metrics.Skipped.Should().BeEmpty();
     }
 
     [Theory(DisplayName = "#4240 RI action (must fire, F1): a thread whose privacy is unset, unreadable or absent is not confirmed Open (fail closed): the parent's assignees get nothing")]
@@ -999,6 +1074,19 @@ public sealed class NotificationOwnerRefusalTests
     /// (<see cref="Matter"/>, <see cref="Project"/>, <see cref="WorkAssignment"/>) whose assignee contacts map to users through the REAL
     /// <see cref="ContactUserRepresentation"/> over <see cref="Links"/> and <see cref="Identities"/>.
     /// </summary>
+    /// <summary>A private-thread grant provider that grants the given users from a day ago (so a message created now is readable by them).</summary>
+    private sealed class GrantingProvider : IThreadPrivateGrantProvider
+    {
+        private readonly ISet<Guid> _users;
+
+        public GrantingProvider(ISet<Guid> users) => _users = users;
+
+        public Task<IReadOnlyList<ThreadPrivateGrant>> GetActiveGrantsAsync(Guid threadId, CommunicationAccessContext caller, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<ThreadPrivateGrant>>(_users.Contains(caller.CallerSystemUserId)
+                ? new[] { new ThreadPrivateGrant(threadId, caller.CallerSystemUserId, DateTimeOffset.UtcNow.AddDays(-1)) }
+                : Array.Empty<ThreadPrivateGrant>());
+    }
+
     private sealed class RiHarness
     {
         public Mock<IGenericEntityService> Entities { get; } = new(MockBehavior.Loose);
@@ -1032,7 +1120,8 @@ public sealed class NotificationOwnerRefusalTests
         public RiHarness(EntityReference owner, Exception? outboxFailure = null, bool external = false, bool identityThrows = false,
             NotificationRecipientDecision access = NotificationRecipientDecision.Allowed, ISet<Guid>? externalUsers = null,
             IReadOnlyDictionary<Guid, NotificationRecipientDecision>? accessByRecipient = null, Guid? outboxFailureFor = null,
-            ThreadPrivacyState? threadPrivacy = ThreadPrivacyState.Open, bool threadReadFails = false, bool noThread = false)
+            ThreadPrivacyState? threadPrivacy = ThreadPrivacyState.Open, bool threadReadFails = false, bool noThread = false,
+            ISet<Guid>? grantedUsers = null)
         {
             var threadId = Guid.NewGuid();
             Communication = new DataverseEntity("sprk_communication", Signal.CommunicationId)
@@ -1086,7 +1175,7 @@ public sealed class NotificationOwnerRefusalTests
                     return accessByRecipient is not null && accessByRecipient.TryGetValue(recipient, out var decision) ? decision : access;
                 });
             var fanOut = new CommunicationFanOutTargetingService(Entities.Object, new CommunicationAccessFilter(NullLogger<CommunicationAccessFilter>.Instance),
-                new DenyAllThreadPrivateGrantProvider(), identities.Object, FanOutLog);
+                grantedUsers is null ? new DenyAllThreadPrivateGrantProvider() : new GrantingProvider(grantedUsers), identities.Object, FanOutLog);
             // The scope the singleton resolves its two scoped collaborators from: the recipient access check and the contact -> user rule.
             var scoped = new ServiceCollection();
             scoped.AddScoped(_ => accessCheck.Object);
