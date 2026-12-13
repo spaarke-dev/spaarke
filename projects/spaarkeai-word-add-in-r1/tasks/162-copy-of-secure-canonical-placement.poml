@@ -2,7 +2,7 @@
 <task id="162" project="spaarkeai-word-add-in-r1">
   <metadata>
     <title>Office save: an editable copy of a secure document is stored in the canonical's secure container (#4105)</title>
-    <status>in-progress</status>
+    <status>completed</status>
     <phase>7</phase>
     <tags>bff-api, api, auth, security, testing</tags>
     <rigor>FULL</rigor>
