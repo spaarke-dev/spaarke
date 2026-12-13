@@ -72,7 +72,7 @@
 
   <steps mode="prescriptive">
     <step order="1">Merge origin/master. Message mcp-r2 with the proposed value (48 MiB) and arithmetic; wait for its explicit OK and record it in notes/decisions.md. Read notes/spikes/host-file-spikes.md (task 001) if it exists.</step>
-    <step order="2">Check every other cap that could cut a ~42 MB request before the tool: Program.cs/Kestrel options (global MaxRequestBodySize; Kestrel's default 30,000,000 bytes is overridden per endpoint by RequestSizeLimitAttribute — confirm), the App Service OS and hosting model (IIS requestFiltering maxAllowedContentLength defaults to 30,000,000 bytes on Windows and is not overridden by Kestrel; check infrastructure/bicep and any web.config/publish settings), and whether the MCP SDK's HTTP transport buffers or limits the body. Record findings in the task notes.</step>
+    <step order="2">Check every other cap that could cut a ~48 MiB request before the tool: Program.cs/Kestrel options (global MaxRequestBodySize; Kestrel's default 30,000,000 bytes is overridden per endpoint by RequestSizeLimitAttribute — confirm), the App Service OS and hosting model (IIS requestFiltering maxAllowedContentLength defaults to 30,000,000 bytes on Windows and is not overridden by Kestrel; check infrastructure/bicep and any web.config/publish settings), and whether the MCP SDK's HTTP transport buffers or limits the body. Record findings in the task notes.</step>
     <step order="3">Change MaxRequestBodyBytes to 48 * 1024 * 1024 with the XML doc required by the constraints.</step>
     <step order="4">Update McpHostContractTests: rename the 413 test to drop "256KiB" and assert the new value; keep the just-under negative control; add a test that an unauthenticated request whose Content-Length is over the limit gets 401, not 413 (auth before body read), and that a request from a disallowed Origin with an over-limit body gets the Origin refusal, not 413.</step>
     <step order="5">Run the MCP contract suite (McpHostContractTests, McpOriginCheckTests, rate-limit test), ArchTests and the conformance host; measure the publish-size delta and run the CVE check.</step>
@@ -83,8 +83,8 @@
   <escalation>
     <trigger>The owner chose 48 MiB on 2026-12-12 (notes/decisions.md, "MCP route body limit value"); mcp-r2 still gives its OK on the change. If mcp-r2 objects to 48 MiB, STOP and escalate rather than picking another value.</trigger>
     <trigger>If mcp-r2 has not explicitly OK'd the change, STOP; do not edit McpEndpoints.cs.</trigger>
-    <trigger>If the dev App Service is Windows/IIS-hosted with a request-filtering cap below 42 MiB, or spike (d) says Copilot/Cowork rejects requests well below 42 MB, STOP and escalate (root CLAUDE.md §6): the fix is a hosting/config change or a different FR-02 limit, which is the owner's call, not this task's.</trigger>
-    <trigger>If the MCP SDK transport buffers the whole body in a way that makes a 42 MB request a memory risk under the "mcp" rate limit, STOP and escalate with the measured allocation rather than adding streaming code.</trigger>
+    <trigger>If the dev App Service is Windows/IIS-hosted with a request-filtering cap below 48 MiB, or spike (d) says Copilot/Cowork rejects requests well below 42 MB, STOP and escalate (root CLAUDE.md §6): the fix is a hosting/config change or a different FR-02 limit, which is the owner's call, not this task's.</trigger>
+    <trigger>If the MCP SDK transport buffers the whole body in a way that makes a 48 MiB request a memory risk under the "mcp" rate limit, STOP and escalate with the measured allocation rather than adding streaming code.</trigger>
   </escalation>
 
   <tools>
