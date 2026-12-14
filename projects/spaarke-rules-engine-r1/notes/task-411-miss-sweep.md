@@ -1,0 +1,125 @@
+# Task 411: the miss sweep (411a, 411b, 411d)
+
+> 2026-12-14. Branch `work/spaarke-rules-engine-r1-t411b` (worktree `spaarke-wt-rre-t411b`), cut from master 84cef7bb92. Nothing was pushed. Nothing touched a live environment. Decisions: `task-411-design-decisions.md`, the main session's split of 2026-12-14 (411a, 411b, 411d now; 411c waits), and uac-r2's 411d ruling (path b). The office zone comes from task 411-pre (`task-411p-office-timezone.md`).
+
+## Status
+
+| Part | What | Commit |
+|---|---|---|
+| 411a | The engine writer's Miss route (`EngineEventWriter.MarkMissedAsync`) | see the report |
+| 411b | The sweep: `MissSweepJob` (IScheduledJob, every 15 min UTC), `MissSweepService`, `MissQuery`/`MissDecision`, `MissSweepOptions`/`MissSweepSwitch`, `RulesModule.MissSweep.cs` | see the report |
+| 411d | The miss notice: `RulesNoticeDelivery` extracted from `NotifyHandler`, `MissNotifier`, `RulesNoticeEnvelope.TaskMissedOutcomeKind`, `RulesNoticeOutboxWriterGuardTests` | see the report |
+| 411c | `TaskMissed` emission | **waits** (owner decides the watch rule; the BFF never sets `EvaluationContext.Regarding`, see "Open items") |
+
+## Placement (`.claude/constraints/bff-extensions.md`)
+
+- **The BFF.** The write is the engine writer's (its Miss route lives beside its close), the schedule is the BFF's ADR-036 in-process scheduler under the host's Redis lease, and the notice uses the BFF's outbox, access check and SignalR ping. A separate worker would need all of these, so ADR-052's "decided per workload" lands on the BFF: a schedule → ADR-036 `IScheduledJob`, no hand-rolled timer.
+- **Nothing pure moves to `Spaarke.Rules`.** The per-row decision reads a Dataverse row and the K3 trust rule (`EngineTaskRow.IsAppCreated`), so it stays beside its caller (`MissDecision`).
+- **No new endpoint, no new package.** One DI registration area (`RulesModule.MissSweep.cs`, the task 210 skeleton's empty partial).
+
+## §11 component justifications
+
+| Component | (1) Existing | (2) Extension | (3) Cost of doing nothing |
+|---|---|---|---|
+| `EngineEventWriter.MarkMissedAsync` + `EngineRunKind.Miss` | 409a's `CloseAsync` (a person's close) | Same file, same write (`CloseFields`, `WriteClosesAsync` shared); a separate method so the Close route's allowance cannot cover it and the writer reads the closer itself | A missed Task cannot be closed by the system without impersonating a person |
+| `MissSweepJob` | ADR-036 scheduler | An `IScheduledJob` is the extension point | No miss is ever marked (FR-21) |
+| `MissSweepService`, `MissQuery`, `MissDecision`, `MissRunId` | No component finds missed Tasks | — | FR-21 fails |
+| `MissSweepOptions`, `MissSweepSwitch` | The tenant kill switches exist in the settings schema; nothing reads `missSweep` | Reads the existing switch; adds only the deployment flag ADR-018 requires | The sweep cannot be held off per deployment or per tenant |
+| `RulesNoticeDelivery`, `RulesNoticeCounts` | `NotifyHandler.DeliverAsync` and its `PendingCounts` | Moved, not copied (uac-r2 path b): a copy would be a second notification path (ADR-047) | The miss notice has no access gate, or duplicates one |
+| `MissNotifier` | `NotifyHandler` (needs an executor intent and a planned role, which a sweep has neither of) | Calls the shared delivery; adds only "the Task's slot assignees" | A missed Task is marked but nobody is told |
+| `RulesNoticeEnvelope.TaskMissedOutcomeKind` | `NotifyOutcomeKind` | A constant on the existing envelope (still 5 properties; the client type is `outcomeKind: string`) | The client cannot tell a miss from a Notify outcome |
+
+## 411a: the Miss route
+
+- `MarkMissedAsync(route, EngineEventMiss(EventId, Stamp, DueDate, MissedOn))` takes only `EngineRunKind.Miss`; `UpdateAsync` refuses Miss (close route code), `CloseAsync` and `ConfirmAsync` already refuse every kind but their own.
+- **Writes**: statuscode Closed (659490003, through the same `EventStateColumns.AddStatus` translation as the close), outcome Missed (100000004), the run id (`MissRunId.For(Task, due date)`), and an outcome provenance entry with source **Engine**, `closedBy` = the application's own systemuser (the writer reads it, `GetCurrentIdentityIdAsync`; never passed in, never a person) and `closedOn` = the office-local date.
+- **Refuses** (re-read of the row, in order): not engine-stamped; not app-created for nobody (K3, `EngineTaskRow.IsAppCreated`); rule key mismatch; not open work (incl. held Pending); a watch item (member key `watch`); a due date different from the one the miss was decided on; no row version. Plus: no application identity, an incomplete stamp, an empty id.
+- **ArchTests**: `EngineEventWriterCallerGuardTests` has the sweep's own allowance row and a guard that the sweep is the ONLY caller of `MarkMissedAsync` anywhere in the BFF, the engine's own namespace included (controls inside and outside the engine namespace). `EventStateWriteOwnerGuardTests`: the EngineEventWriter baseline row's reason now records that the Miss route reuses the same 3 sites; the count is unchanged (no new site).
+- `EngineEventWriter.WatchMemberKey` is pinned to the core's `WatchEvaluator.MemberKey` by a reflection test (the core's constant is internal).
+
+## 411b: the sweep
+
+- **Switches (ADR-018).** `Rules:MissSweep:Enabled` (default **false**) AND the tenant's `killSwitches.engine` and `killSwitches.missSweep` (both must be JSON `true`). Settings not seeded, unreadable, without `killSwitches` or with a non-boolean value: off. Off reads and writes nothing (and sends nothing).
+- **Query (M6 shape).** `sprk_source` = Engine, statecode Active, statuscode in the open-work set (Draft, Open, OnHold, Reassigned), `sprk_duedate` on or before today's UTC date (no zone is a calendar day ahead of UTC), rule key not null; ordered by id, keyset-paged (`sprk_eventid > last`), page 250 (1–1000), at most 40 pages a run, so the next run continues. **Task 016 must measure this query (M6: ≤ 5 min over 220,000+ open Tasks, the due date + status index) before production.**
+- **Permanent skips filtered out (uac-r2 pass 1 F1a).** The query also asks for `createdby` = the application, `createdonbehalfby` and `sprk_createdbyperson` empty, `sprk_officetimezone` set, member key empty or not `watch`, confirmation state empty or not Pending. These only narrow the read; `MissDecision` and the writer re-check every row. **016: measure M6 WITH these filters** (two OR groups and three creator conditions besides due date + status; the due date + status index should still lead, the rest are residual predicates).
+- **Cursor across runs (uac-r2 pass 1 F1b).** A run starts after the id the last run stopped at (`IDistributedCache`, Redis in the BFF, key `rules:miss-sweep:cursor`, 7-day sliding expiry; only the run holding the job's lease writes it). A short page wraps it to the start. An unreadable cursor starts from the beginning (always safe). So rows the query still returns but the sweep cannot mark (an invalid zone, a writer refusal) can no longer starve the rows after them.
+- **Per row** (`MissDecision`): `ReadOfficeTimeZone(row, app)` gives the zone only for an engine-stamped row the application created for nobody; any other row is skipped and counted by its reason code (`office_zone.not_engine_task`, `.missing`, `.invalid`, `.unknown`), never UTC or the server zone. Then: no longer open work → `miss.not_open_work`; member key `watch` → `miss.watch_pending` (not marked, nothing emitted; owner decision 2026-12-14); no due date → `miss.no_due_date`; due on or after the office-local today → `miss.not_yet_due`; else missed.
+- **Idempotent, retry-safe.** A marked Task is Closed and leaves the query; the write is bound to the row version and the decided due date; a conflict is counted (`miss.write.conflict`), the run reports `Success = false` and the next run retries. **One row's fault** (its read, its notice, its mark; uac-r2 pass 1 F2) is caught per row: counted `miss.row.fault` (id and exception type logged), the run goes on, the next run retries it. Only the settings read, the identity read and a page read fail the run.
+- **Lease.** The job takes none itself; the host's lease gives one dispatch per occurrence across instances (acceptance 5 test: two hosts, one lease).
+- **Logs** carry ids and codes only.
+
+## 411d: the miss notice
+
+- **One delivery path (uac-r2 path b).** `NotifyHandler`'s per-recipient pipeline moved unchanged to `RulesNoticeDelivery` (same gates, same order, same log lines, its logger is the caller's): the already-delivered lookup (skip only) → the external skip (`sprk_isexternal`; a read that throws counts as external) → `NotificationRecipientAccess.CheckAsync` on the record the notice names (only Allowed; unverified before the final delivery throws for a retry) → the outbox row under its deterministic id (duplicate = delivered; owner-read refusal coded; any other fault retried unless final) → the ping. `NotifyHandler` calls it; its tests pass unedited. The "one enabled systemuser" gate is the caller's resolve step (`NotifyRecipients.SingleEnabledUserAsync`), as before. **Order note:** the coordinator's list put "already delivered" after the outbox row; the code keeps NotifyHandler's real order (lookup first, skip only; then a duplicate create also reads as delivered), which is what "exact order" requires.
+- **Guard** (`RulesNoticeOutboxWriterGuardTests`): only `RulesNoticeDelivery` builds a `RulesNoticeEnvelope` (anywhere in the BFF); inside `Sprk.Bff.Api.Services.Rules` only it calls `OutboxService.WriteAsync`; no rules type loads `sprk_notificationoutbox`. Must-fire and must-not-fire controls.
+- **Eligibility.** The notice is sent only for a row the sweep decides to mark, so only for K3-trusted rows; a person-made stamped row gets no miss and no notice (counted `office_zone.not_engine_task`).
+- **Recipients.** Exactly the Task's slot contacts (`sprk_assignedto`, `sprk_assignedto1`, `sprk_assignedto2`), de-duplicated, each to its one enabled person, the persons de-duplicated, each through the full gate set. A contact with no single enabled person: `miss.notice.assignee_unresolved`; nobody left: `miss.notice.no_assignee`. **No fallback** (owner asked): the single seam is `MissNotifier.FallbackRecipients`, which returns nobody.
+- **Envelope.** Kind `rules-notice`, `regardingRecordType` `sprk_event`, `regardingRecordId` the Task, `ruleKey` the Task's stamp, `outcomeKind` `task-missed`. Nothing else (no matter or right name or number).
+- **Row id.** `NotifyHandler.OutboxRowIdFor("{taskId}|{due yyyy-MM-dd}|miss", recipient)`: a re-run never sends twice; a due date that moved and was missed again is a new notice.
+- **Notice before mark.** A notice fault (contact read, access check not made, outbox write) leaves the Task open (`miss.notice.retry`) and the next run retries both; a mark that fails after a delivered notice is retried and the notice is found delivered. **Final delivery** from 2 office-local days after the due date (`NoticeRetryDays`, about 96 runs of retries): a fault is then a counted drop and the Task is marked anyway. Known limit: a due date moved by a person in the seconds between the notice and the mark gives a notice for a miss the writer then refuses (`miss.write.engine_write.miss_due_date_changed`).
+- **Switches** stop the notice as well as the mark (nothing runs).
+
+## Seeding (each must-fire broken in code, the test run red, the code restored byte-equal)
+
+| Seed | Break | Red |
+|---|---|---|
+| A1 | writer ignores K3 (`IsAppCreated`) | 3 (person-made, on behalf, for a person) |
+| A2 | provenance source Human | 1 (the miss write) |
+| A3 | `UpdateAsync` accepts the Miss route | 1 |
+| B1 | zone falls back to UTC | 6 (every zone-skip case) |
+| B2 | watch key not matched | 1 |
+| B3 | deployment flag ignored | 2 |
+| B4 | tenant switch ignored | 6 |
+| B5 | `missSweep` switch not read | 2 |
+| B6 | due today counted missed | 3 (acceptance 2, 3, Tokyo) |
+| B7 | keyset not advanced | 1 |
+| B8 | two hosts, two leases | 1 (acceptance 5) |
+| B9 | Miss-route guard looks at the wrong method | 2 (guard + controls) |
+| D1 | pre-411d `NotifyHandler` put back (builds its own envelope, writes the outbox) | 2 (envelope guard, outbox guard; both name `NotifyHandler`) |
+| D2 | shared delivery skips the external gate | 26 (411d external + order; 407a/407c Notify tests through the same path) |
+| D3 | shared delivery skips the access check | 9 (411d refused, unverified, final; 407a/407c) |
+| D4 | zone falls back to UTC (person-made row) | 3 (person-made, for a person, on behalf: no notice) |
+| D5 | no-assignee drop not counted | 3 |
+| D6 | outbox row id not deterministic | 3 (duplicate re-run, happy path, moved due date) |
+| D7 | due date left out of the row id | 1 (moved due date) |
+| D8 | every delivery treated as final | 1 (unverified check retried) |
+| D9 | notice names the matter instead of the Task | 1 |
+| D10 | tenant switch ignored (notice) | 2 |
+| D11 | deployment flag ignored (notice) | 1 |
+| P1 | pass 1: the query's permanent-skip filters removed | 11 (the six "leaves out" cases, watch/held/zone re-check tests) |
+| P2 | pass 1: the cursor not read (each run from the start) | 1 (invalid-zone rows ahead of a miss) |
+| P3 | pass 1: the old code (no filters, no cursor) | 13; both starvation probes red (the uac-r2 probe: page 2, 1 page, two watch rows then a due Task, still Open after 5 runs) |
+| P4 | pass 1: the per-row catch removed | 1 (a row whose mark throws, then a good row) |
+
+## uac-r2 pass 1 (2026-12-14)
+
+FIX on two sweep-loop items, both fixed in one commit: F1 (skipped rows starve real misses: filters + cursor) and F2 (one row's fault aborted the run: per-row catch). Seeds in the table below (P1–P4). K1 and K3 are runbook notes (above).
+
+## Gates (2026-12-14, at b65d0454e8)
+
+| Gate | Result |
+|---|---|
+| Format (`dotnet format whitespace --folder --include` on every changed file) | clean |
+| Build `src/server/api/Sprk.Bff.Api/` | 0 warnings, 0 errors |
+| Filtered unit (`Sweeps.Miss`, `Outcomes.Notify`, `EnvelopeSerialization`, `NotificationOwnerRefusal`) | 321 / 321 |
+| Engine regression filter (`Sweeps.Miss`, `EngineEvent`, `Closure`, `Rules.Execution`; at 411a) | 955 / 955 |
+| Seam (`FullyQualifiedName~Seam`) | 3,756 passed, 20 skipped, 0 failed |
+| ArchTests (full) | 3,481 / 3,481 |
+| Unit (full) | 65,669 passed, 47 skipped, 1 failed: `ProvisionProjectIdempotencyTests` (the known load flake); its class re-run alone: 55 / 55 |
+| `NotifyHandlerTests`, `NoticeGroupNotifyTests` | unedited, pass |
+| Publish size (`dotnet publish -c Release`, zipped, 185 files each; `git archive` of each commit into `C:\tmp\t411-pub`, removed after) | base 84cef7bb92: 44,288,371 B. Branch b65d0454e8: 44,306,899 B (**+18,528 B** for 411a + 411b + 411d) |
+| `dotnet list package --vulnerable --include-transitive` (BFF) | no vulnerable packages |
+| Overlap with other branches | none of the changed files is changed on master since 84cef7bb92 or on any `origin/work/spaarke-rules-engine-r1*` branch since its merge base |
+
+## Turn-on runbook
+
+- **Precondition per environment:** `sprk_duedate` has DateOnly behaviour (`docs/data-model/sprk_event-date-columns.md` §4). Verify it before enabling: the sweep compares the stored date with the office-local date, so a timestamp-behaviour column shifts misses by the UTC offset.
+- **First enable, or a switch off for more than 2 days (known limit K1):** the backlog's first notice attempt is already the final delivery (`NoticeRetryDays` = 2 office-local days after the due date), so one transient fault on it drops that notice (coded, counted: the Notify codes, e.g. `rules.notify.access_unverified`) and the Task is marked. Expect a burst of marks and notices on the first runs.
+- **To enable:** `Rules__MissSweep__Enabled=true` (the default settings already have `killSwitches.engine` and `killSwitches.missSweep` true). To stop: either switch off; nothing runs, nothing is sent.
+
+## Open items
+
+- **411c (TaskMissed emission) waits.** The owner decides the watch rule; and `TaskMissed` emission needs the regarding record, which the BFF never sets on `EvaluationContext.Regarding` (first stop report).
+- **016 must measure the M6 query** before production (above).
+- **Fallback recipient** for a Task with no eligible assignee: owner to decide (seam: `MissNotifier.FallbackRecipients`).
+- **DEV**: nothing to apply. The flag defaults off; turning it on in an environment is a configuration change (`Rules__MissSweep__Enabled=true`) with the tenant switches already `true` in the default settings.

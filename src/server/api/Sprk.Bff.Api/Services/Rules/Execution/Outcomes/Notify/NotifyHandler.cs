@@ -170,6 +170,7 @@ internal sealed class NotifyHandler : IOutcomeHandler
     private readonly ILogger<NotifyHandler> _logger;
     private readonly GateSettings _settings;
     private readonly IConfiguration _configuration;
+    private readonly RulesNoticeDelivery _notices;
 
     public NotifyHandler(
         IGenericEntityService dataverse,
@@ -191,6 +192,7 @@ internal sealed class NotifyHandler : IOutcomeHandler
         _outbox = outbox ?? throw new ArgumentNullException(nameof(outbox));
         _delivery = delivery ?? throw new ArgumentNullException(nameof(delivery));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _notices = new RulesNoticeDelivery(_identities, _scopes, _outbox, _delivery, _logger);
     }
 
     /// <inheritdoc />
@@ -251,20 +253,20 @@ internal sealed class NotifyHandler : IOutcomeHandler
     /// Done when at least one member was delivered or covered by another intent; otherwise <see cref="Codes.GroupNoneDelivered"/>.
     /// </summary>
     /// <remarks>uac-r2 407c pass 1 K2: every drop this intent counts (the fallback, a member not an enabled person, a duplicate, a
-    /// member's refusal) is held in <see cref="PendingCounts"/> and counted only when the intent SETTLES on this delivery (Done or Refused).
+    /// member's refusal) is held in <see cref="RulesNoticeCounts"/> and counted only when the intent SETTLES on this delivery (Done or Refused).
     /// An attempt that throws for a retry counts nothing, so a member fault no longer recounts the drops before it; the delivery that
     /// settles the intent (at the latest the final one) counts each once.</remarks>
     private async Task<OutcomeApplyResult> ApplyGroupAsync(
         OutcomeContext context, NotifyIntent intent, Guid sourceActionId, Guid teamId, bool finalDelivery, CancellationToken ct)
     {
-        var pending = new PendingCounts();
+        var pending = new RulesNoticeCounts();
         var result = await ApplyGroupCoreAsync(context, intent, sourceActionId, teamId, finalDelivery, pending, ct).ConfigureAwait(false);
         pending.Flush();
         return result;
     }
 
     private async Task<OutcomeApplyResult> ApplyGroupCoreAsync(
-        OutcomeContext context, NotifyIntent intent, Guid sourceActionId, Guid teamId, bool finalDelivery, PendingCounts pending, CancellationToken ct)
+        OutcomeContext context, NotifyIntent intent, Guid sourceActionId, Guid teamId, bool finalDelivery, RulesNoticeCounts pending, CancellationToken ct)
     {
         (string Table, Guid Id)? recordRef;
         try
@@ -339,7 +341,7 @@ internal sealed class NotifyHandler : IOutcomeHandler
     private async Task<OutcomeApplyResult> ApplyUnconfiguredAsync(
         OutcomeContext context, NotifyIntent intent, Guid sourceActionId, bool finalDelivery, CancellationToken ct)
     {
-        var pending = new PendingCounts();
+        var pending = new RulesNoticeCounts();
         var result = await FallBackAsync(
             context, intent, sourceActionId, Guid.Empty, Codes.GroupUnconfigured, NoticeGroups.Outcomes.Unconfigured, null, finalDelivery, pending, ct).ConfigureAwait(false);
         pending.Flush();
@@ -353,7 +355,7 @@ internal sealed class NotifyHandler : IOutcomeHandler
     /// </summary>
     private async Task<OutcomeApplyResult> FallBackAsync(
         OutcomeContext context, NotifyIntent intent, Guid sourceActionId, Guid teamId, string code, string? outcome, Exception? fault,
-        bool finalDelivery, PendingCounts pending, CancellationToken ct)
+        bool finalDelivery, RulesNoticeCounts pending, CancellationToken ct)
     {
         _logger.LogWarning(
             "[{Producer}] notice group not used ({Code}, {Outcome}): group {TeamId} ({ExceptionType}); falling back to {FallbackRole} (rule {RuleKey}).",
@@ -441,7 +443,7 @@ internal sealed class NotifyHandler : IOutcomeHandler
             covered.Add(user);
     }
 
-    private void LogDuplicate(Guid user, Guid teamId, NotifyIntent intent, PendingCounts pending)
+    private void LogDuplicate(Guid user, Guid teamId, NotifyIntent intent, RulesNoticeCounts pending)
     {
         _logger.LogInformation(
             "[{Producer}] notice not written ({Code}): {RecipientId} (notice group {TeamId}) is notified by another intent of rule {RuleKey}.",
@@ -450,154 +452,21 @@ internal sealed class NotifyHandler : IOutcomeHandler
     }
 
     /// <summary>
-    /// uac-r2 407c pass 1 K2: the drops one notice group intent counts on this delivery, counted only by <see cref="Flush"/>, which
-    /// <see cref="ApplyGroupAsync"/> calls when the intent settles. An attempt that throws for a retry never flushes, so its drops are not
-    /// counted twice.
-    /// </summary>
-    private sealed class PendingCounts
-    {
-        private readonly List<(bool OwnerRefused, string Reason)> _counts = [];
-
-        public void Skipped(string reason) => _counts.Add((false, reason));
-
-        public void OwnerRefused(string reason) => _counts.Add((true, reason));
-
-        public void Flush()
-        {
-            foreach (var (ownerRefused, reason) in _counts)
-            {
-                if (ownerRefused)
-                    NotificationOwnerTelemetry.RecordOwnerRefused(Producer, reason);
-                else
-                    NotificationOwnerTelemetry.RecordRecipientSkipped(Producer, reason);
-            }
-
-            _counts.Clear();
-        }
-    }
-
-    /// <summary>
     /// The per-recipient pipeline after resolve (407a, unchanged for a person role; task 407c runs every notice group member and the
-    /// fallback through it): the delivered-row lookup, the external skip, the access check on <paramref name="record"/>, the outbox row under
-    /// <see cref="OutboxRowIdFor"/>(intent, <paramref name="user"/>), then the ping.
+    /// fallback through it): THE rules notice delivery (<see cref="RulesNoticeDelivery"/>, extracted unchanged by task 411d so the miss notice
+    /// shares it): the delivered-row lookup, the external skip, the access check on <paramref name="record"/>, the outbox row under
+    /// <see cref="OutboxRowIdFor"/>(intent, <paramref name="user"/>), then the ping. A refusal is tied to the intent here.
     /// </summary>
     private async Task<OutcomeApplyResult> DeliverAsync(
         OutcomeContext context, NotifyIntent intent, Guid sourceActionId, Guid user, (string Table, Guid Id) record, bool finalDelivery, CancellationToken ct,
-        PendingCounts? pending = null)
+        RulesNoticeCounts? pending = null)
     {
-        // 1b) Already delivered (uac-r2 pass 1): a retry skips a recipient whose row exists, before any re-judging. Only ever a skip.
-        var rowId = OutboxRowIdFor(intent.IntentId, user);
-        if (await AlreadyDeliveredAsync(rowId, user, context, intent, ct).ConfigureAwait(false))
-            return OutcomeApplyResult.Done;
-
-        // 2) External skip: no notices to external users this release; a read that throws counts as external.
-        if (await NotificationOwnerRefusal.IsExternalOrUnresolvableAsync(_identities, _logger, Producer, user, ct).ConfigureAwait(false))
-        {
-            NotificationOwnerRefusal.ReportRecipientSkipped(
-                _logger, Producer, user, NotificationKind.RulesNotice, NotificationOwnerRefusal.ExternalRecipientCode,
-                NotificationOwnerTelemetry.ReasonExternalRecipient, count: pending is null);
-            pending?.Skipped(NotificationOwnerTelemetry.ReasonExternalRecipient);
-            return Refuse(Codes.RecipientExternal, intent, sourceActionId, user);
-        }
-
-        // 3) The recipient access check on the record the notice names, asked now (uac-r2 P2): only Allowed delivers.
-        using (var lease = new NotificationRecipientAccessLease(_scopes))
-        {
-            var access = await NotificationOwnerRefusal.CheckRecipientAccessAsync(lease, _logger, Producer, user, record.Table, record.Id, ct)
-                .ConfigureAwait(false);
-            if (access != NotificationRecipientDecision.Allowed)
-            {
-                if (access != NotificationRecipientDecision.Refused && !finalDelivery)
-                {
-                    // Could not be checked: a fault, not an answer. The run is retried; the drop is counted once, on the final delivery.
-                    _logger.LogWarning(
-                        "[{Producer}] notice not written ({Code}): the recipient access check for {RecipientId} could not be made; the run is retried (rule {RuleKey}).",
-                        Producer, NotificationOwnerRefusal.AccessUnverifiedCode, user, intent.Rule.RuleKey);
-                    throw new NotifyTransientFaultException(Codes.AccessUnverified);
-                }
-
-                var refused = NotificationOwnerRefusal.ReportAccessWithheld(_logger, Producer, user, NotificationKind.RulesNotice, access, count: pending is null);
-                pending?.Skipped(refused ? NotificationOwnerTelemetry.ReasonAccessRefused : NotificationOwnerTelemetry.ReasonAccessUnverified);
-                return Refuse(refused ? Codes.AccessRefused : Codes.AccessUnverified, intent, sourceActionId, user);
-            }
-        }
-
-        // 4) The outbox row FIRST, under the deterministic id of (intent, recipient).
-        var envelope = new RulesNoticeEnvelope
-        {
-            Kind = NotificationKind.RulesNotice,
-            RegardingRecordId = record.Id.ToString("D"),
-            RegardingRecordType = record.Table,
-            RuleKey = intent.Rule.RuleKey,
-            OutcomeKind = RulesNoticeEnvelope.NotifyOutcomeKind,
-        }.Validate();
-        try
-        {
-            await _outbox.WriteAsync(
-                user, NotificationKind.RulesNotice, envelope,
-                regardingRecordId: envelope.RegardingRecordId, regardingRecordType: envelope.RegardingRecordType,
-                expiresAt: null, rowId: rowId, cancellationToken: ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (OutboxService.IsDuplicateRow(ex))
-        {
-            // A delivery of this run already wrote this recipient's row (the claim admits only this run): delivered, so no second ping.
-            _logger.LogInformation(
-                "[{Producer}] notice already delivered: outbox row {OutboxRowId} for recipient {RecipientId} exists (run {RunId}, rule {RuleKey}).",
-                Producer, rowId, user, context.Request.RunId, intent.Rule.RuleKey);
-            return OutcomeApplyResult.Done;
-        }
-        catch (Exception ex) when (NotificationOwnerRefusal.IsOwnerReadRefusal(ex))
-        {
-            NotificationOwnerRefusal.ReportOwnerReadMissing(_logger, Producer, user, NotificationKind.RulesNotice, ex, count: pending is null);
-            pending?.OwnerRefused(NotificationOwnerTelemetry.ReasonOwnerReadMissing);
-            return Refuse(Codes.OwnerReadMissing, intent, sourceActionId, user);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            if (!finalDelivery)
-            {
-                // A fault, not an answer: the run is retried. The row id is deterministic, so a retry that finds the row written (a create
-                // that succeeded but whose answer was lost) reads the duplicate as delivered. Counted once, on the final delivery.
-                _logger.LogWarning(
-                    "[{Producer}] notice not written ({Code}): the {Kind} outbox write for recipient {RecipientId} failed ({ExceptionType}); the run is retried (rule {RuleKey}).",
-                    Producer, NotificationOwnerRefusal.OutboxWriteFailedCode, NotificationKind.RulesNotice, user, ex.GetType().Name, intent.Rule.RuleKey);
-                throw new NotifyTransientFaultException(Codes.OutboxWriteFailed, ex);
-            }
-
-            NotificationOwnerRefusal.ReportOutboxWriteFailed(_logger, Producer, user, NotificationKind.RulesNotice, ex, count: pending is null);
-            pending?.Skipped(NotificationOwnerTelemetry.ReasonOutboxWriteFailed);
-            return Refuse(Codes.OutboxWriteFailed, intent, sourceActionId, user);
-        }
-
-        // 5) The ping, AFTER the row (best-effort: SignalRDeliveryService swallows its own faults; the row and the poll carry the truth).
-        await _delivery.PingUserAsync(rowId, user, NotificationKind.RulesNotice, ct).ConfigureAwait(false);
-        return OutcomeApplyResult.Done;
-    }
-
-    /// <summary>
-    /// True when this recipient's row for this intent is already in the outbox (an earlier delivery of this run wrote it). Only ever a SKIP: a
-    /// row found means delivered; not found, or a read that faults, answers false and the caller takes the full path. A fault never skips and
-    /// never throws (ids and exception type only are logged); only the caller's cancellation propagates.
-    /// </summary>
-    private async Task<bool> AlreadyDeliveredAsync(Guid rowId, Guid user, OutcomeContext context, NotifyIntent intent, CancellationToken ct)
-    {
-        try
-        {
-            if (!await _outbox.ExistsAsync(rowId, user, ct).ConfigureAwait(false))
-                return false;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            _logger.LogWarning(
-                "[{Producer}] notice delivery lookup failed for outbox row {OutboxRowId} recipient {RecipientId} ({ExceptionType}); taking the full path (rule {RuleKey}).",
-                Producer, rowId, user, ex.GetType().Name, intent.Rule.RuleKey);
-            return false;
-        }
-
-        _logger.LogInformation(
-            "[{Producer}] notice already delivered: outbox row {OutboxRowId} for recipient {RecipientId} exists (run {RunId}, rule {RuleKey}); no recheck, no ping.",
-            Producer, rowId, user, context.Request.RunId, intent.Rule.RuleKey);
-        return true;
+        var refusal = await _notices.DeliverAsync(
+            new RulesNoticeRequest(
+                OutboxRowIdFor(intent.IntentId, user), user, record, intent.Rule.RuleKey, RulesNoticeEnvelope.NotifyOutcomeKind, context.Request.RunId,
+                finalDelivery),
+            pending, ct).ConfigureAwait(false);
+        return refusal is null ? OutcomeApplyResult.Done : Refuse(refusal, intent, sourceActionId, user);
     }
 
     /// <summary>
@@ -622,7 +491,7 @@ internal sealed class NotifyHandler : IOutcomeHandler
         return new Guid(bytes);
     }
 
-    private OutcomeApplyResult Unresolved(NotifyIntent intent, Guid sourceActionId, NotifyRecipient recipient, bool finalDelivery, PendingCounts? pending = null)
+    private OutcomeApplyResult Unresolved(NotifyIntent intent, Guid sourceActionId, NotifyRecipient recipient, bool finalDelivery, RulesNoticeCounts? pending = null)
     {
         var (code, reason, level) = recipient.Status switch
         {
