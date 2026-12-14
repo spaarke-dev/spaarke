@@ -112,3 +112,64 @@ No F-class finding open.
 
 1. **(uac-r2, for b3) How the completer reaches Completed.** Rule: stamp `sprk_completedbyid` only at Completed, only when not the starter, by the writer. The synchronous commit (A's or B's) ends at Completing; the b3 job moves the run to Completed and has no person. Options: (a) a writer-only "pending completer" column the commit sets (B, last caller who passed the gate) and the job copies at Completed; (b) the job stamps no completer and the Decision Record alone names A; (c) the commit's progress names the completer and the writer keeps it on the row without treating it as the completer until Completed. b2c does not pick one.
 2. Live checks for the deploy step (owner): B with Write on the family replays A's token for a stalled run -> 201, only the missing members created, B's answer has no id for rights B cannot read; B without Write -> the one 403; B on a Failed run -> the one 403.
+
+## uac-r2 pass 1 fixes (2026-12-13)
+
+uac-r2's access review of b2c (pass 1) gave FIX. Branch `ip-r1/task-037b2c`, on `402875c38b` (the feature commits `490524d3ab`, `0da19695d5`). The reviewer's probes (`ReviewProbe_ConfirmReadFaults_OnACompletion`, `ReviewProbe_UnreadableMember_WithAReadableLaterDuplicate_RowListKeepsIt`) reproduced on the base: PROBE1 `job=failed`, XB `refused ip_check_failed` and re-created, XC created, run `Failed`; PROBE2 `rowHadXb=True rowHasXb=False count=1`. They are now real tests (below); the probe file is not committed.
+
+| # | Ruling | Change | Tests |
+|---|---|---|---|
+| F1-1 | A completion whose confirm read faults or mismatches refuses the whole call (generic refusal, `completion_confirm_failed` in the server log), before the Completed branch and before any create; nothing written, status unchanged. Post-create (run key refused, then not settled): the same refusal, status left as it is. A's path unchanged. | `IpFamilyWizardService.CommitAsync`: `SettleUnreadableAsync` returns `bool` (false on a failed read or any member whose run-key right is not the member; settles nothing then). Pre-create: false -> `Refuse(basis, CompletionConfirmFailedReason)`. Post-create (completion only): the AlreadyExists members neither the caller's re-read nor the application's read settles -> the same refusal, no progress written (so never Failed on B's account; the rights this call created stand, idempotent per run key, and the next commit settles them). New `internal const CompletionConfirmFailedReason`. | `Completion_WhenTheConfirmReadFaultsOrMismatches_IsTheGenericRefusal_NothingWritten_TheStatusUnchanged` (faults / mismatches x Started / Completing / Completed: 6), `Completion_ARunKeyRefusalTheConfirmReadCannotSettle_IsTheGenericRefusal_AndNeverFailsTheRun` (does not find it / faults) |
+| F2-1 | A completion never shrinks the run's member list. | The pre-create settle takes every member with a member key except `AlreadyCreated` and the composition's run-key mismatch (was Ready and CannotEvaluateYet only), so a member hidden from B that composes for B as a refused or warned duplicate (or anything else) is settled, not dropped. | `Completion_NeverShrinksTheRunRowsMemberList_OrItsCreatedCount` (a hidden member; a hidden member behind a readable open duplicate = PROBE2) |
+| F4-1 | Ruling (c): B recorded as the completer, no new column. | Service: a completion's progress carries `CompletedBy = callerId` (the starter's none). `IpWizardRunWriter.UpdateProgressAsync`: before Completed, `sprk_completedbyid` holds the PENDING completer, the first non-starter a progress named; it is never replaced; at Completed the writer stamps it (with `sprk_completedon`), or, with none pending, the non-starter the Completed progress names, or none (never a guess). `IpWizardRunRow.CompletedBy` and `IpWizardRunProgress` docs say so; `docs/data-model/sprk_ipwizardrun.md` updated. | writer: `ACompletersProgress_KeepsThePendingCompleter_AndTheRunIsStampedOnlyAtCompleted_ByAProgressThatNamesNone`, `AStalledCompletingRun_CanBeRetriedByAThirdPerson_AndASecondCompleterNeverReplacesTheFirst` (was `..._AndNoCompleterIsStampedBeforeCompleted`), `TheStartersOwnProgress_KeepsNoPendingCompleter`, `ARunWhoseProgressNeverNamedACompleter_IsCompletedWithNone`, `TheStarterCompletingTheirOwnRun_StampsNoCompleter` (unchanged); service: `Completion_BCompletesAStalledRunOfA_…` and `Completion_BRetriesAStalledCompletingRun_…` now assert B pending and no `sprk_completedon` (were "no `sprk_completedbyid`"); `Completion_TheStartersOwnRetryOfAStalledRun_…` (unchanged: none) |
+| Leak guard | Extend to the fault path's logs. | - | the F1-1 theory checks B's answer and every log line (service, binding, gate, writer, member writer) for A's id, XB's id, the row's inputs and the token, and that the refusal's own log ran |
+| K2 | Unreadable member: one fixed shape. | - | `Completion_AMemberBCannotRead_IsOneFixedShape_AlreadyCreated_WithNoIdCodeOrOtherDetail` (Started / Completing / Completed: equal to `(index, runKey, already-created, null, null)` and to its JSON) |
+
+**Decision Record (b3).** `IpFamilyWizardDecisionRecordRequest` has no completer field today (`ConfirmedByUserId` is the decider). b2c does not build b3. **b3 must** read the run row's `CompletedBy` (the pending completer; the completer once Completed) and name it in the Decision Record apart from the decider (`RequestedBy`, A): this needs a completer field on the wizard decision request, a 037a change for uac-r2.
+
+**Pins.** No guard pin changed: `IpWizardRunBindingGuardTests` pins callers by signature and `CommitAsync` stays the only progress caller; `IpFamilyWizardDecisionCallSiteGuardTests` unchanged. The one writer test that pinned "no `sprk_completedbyid` before Completed" was rewritten, because ruling (c) keeps the pending completer in that column before Completed (it is read as the completer only once Completed).
+
+### Known limits (uac-r2 accepted)
+
+- **K1** An engine-path bind cannot reach completion (accepted; the completion branch and the pending completer are wizard-path only).
+- **K2** A member B cannot read is answered in the fixed already-created shape (no id, code or other detail).
+- **K3** A planted right under the run key with the member's own tuple is settled as the member: the bounded b2b limit.
+- **K4** Failed versus open is visible only to a gated family writer (B passes the full gate before any answer).
+
+### Fail-without-the-fix proofs (pass 1 fixes)
+
+Each mutation applied alone, the test project rebuilt, `IpFamilyWizardCommitTests` + `IpWizardRun*` run (194 tests), the source restored (backups and script in the session scratchpad).
+
+| Mutation | Failed (of 194) |
+|---|---|
+| F1-1 pre-create: a failed or mismatched confirm read no longer refuses | 6: every `Completion_WhenTheConfirmReadFaultsOrMismatches_…` case |
+| F1-1 post-create: the unsettled run-key refusal no longer refuses | 2: both `Completion_ARunKeyRefusalTheConfirmReadCannotSettle_…` cases |
+| F2-1: the pre-create settle back to Ready / CannotEvaluateYet only | 1: `Completion_NeverShrinksTheRunRowsMemberList_…("…behind a readable open duplicate")` |
+| F4-1 service: the completion's progress names no completer | 2: `Completion_BCompletesAStalledRunOfA_…`, `Completion_BRetriesAStalledCompletingRun_…` |
+| F4-1 writer: the b2a rule (stamp only the Completed progress's own non-starter) | 4: the two above + `ACompletersProgress_KeepsThePendingCompleter_…`, `AStalledCompletingRun_…_ASecondCompleterNeverReplacesTheFirst` |
+| The whole base service (`402875c38b`, with only the reason constant added so the tests compile) | 11: the 6 + 2 + 1 + 2 above |
+| The whole base writer | 4: as the F4-1 writer mutation |
+
+Pass on the base by design (they pin behaviour that already held, and stay as guards): the K2 fixed-shape theory (3), the invariant's plain hidden-member case, `TheStartersOwnProgress_KeepsNoPendingCompleter`, `ARunWhoseProgressNeverNamedACompleter_IsCompletedWithNone`.
+
+### Test counts (pass 1 fixes)
+
+- New or rewritten: 16 service cases in `IpFamilyWizardCommitTests.Completion.cs` (6 + 2 + 2 + 3 new theory cases; 2 facts' completer assertions changed) and 4 writer facts in `IpWizardRunWriterTests` (3 new, 1 rewritten). `IpFamilyWizardCommitTests` + `IpWizardRun*`: 194 / 194 (was 178).
+- `FullyQualifiedName~Ip|FullyQualifiedName~Wizard`: 9625 passed, 0 failed, 10 skipped.
+- ArchTests, full run: 3593 passed, 0 failed. No pin changed.
+- `dotnet build src/server/api/Sprk.Bff.Api/`: 0 warnings, 0 errors. `dotnet format whitespace . --folder --include <the 4 changed .cs files> --verify-no-changes`: clean (CRLF kept).
+
+### Self-review of the fix diff (Step 9.5)
+
+Scope: the fix diff and its direct callers and callees (`CommitAsync`, `SettleUnreadableAsync`, `RunRightsAsApplicationAsync`, `Report`/`MemberOf`, `IpWizardRunWriter.UpdateProgressAsync`, `SettleAfterConflictAsync`).
+
+| # | Finding | Class |
+|---|---|---|
+| 1 | Post-create refusal: rights B created in the same call stand but are not on the row (no progress written). They are idempotent per run key and the next commit (A's or B's) settles them; a Started run is not picked up by b3, and a Completing run can only have a member to create when B's reads differ from A's (a refused duplicate for A that B cannot see is the walled-duplicate refusal, before any write). | K |
+| 2 | The pending completer is recorded by any completion progress, a Failed one included (B's own create faulted). If A then re-drives and the run completes, B is stamped the completer. B did complete part of the run; the decider stays A. | K |
+| 3 | A completion where B's own reads show a run-key right that is not the member (the composition's `RunKeyMismatchDetail`, or B's post-create re-read) still takes the b2b F4 path: member refused, run Failed. Not in pass 1's rulings (they cover the application's confirm read). Listed for uac-r2, not changed. | open (for uac-r2) |
+| 4 | Pre-create, a member B composes as refused (a rule, a duplicate) and the application's read finds under its run key is now answered `already-created` with no id; the read finds nothing for a member never created, so no refused member is turned into a created one. | K (intended, F2-1) |
+| 5 | On a Completed run, a down confirm read now answers the generic refusal rather than the already-created list (the ruling: refusal before the Completed branch). | K (intended) |
+| 6 | `sprk_completedbyid` holds a non-completer value before Completed; the only readers are the writer, `IpWizardRunBinding` (status/hash only) and `IpFactSource` (status only). The data-model doc and record docs say how to read it. | K |
+
+No F-class finding open.
