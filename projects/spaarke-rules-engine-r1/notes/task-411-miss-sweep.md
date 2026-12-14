@@ -1,4 +1,4 @@
-# Task 411: the miss sweep (411a, 411b, 411d)
+# Task 411: the miss sweep (411a, 411b, 411d; 411e follow-up)
 
 > 2026-12-14. Branch `work/spaarke-rules-engine-r1-t411b` (worktree `spaarke-wt-rre-t411b`), cut from master 84cef7bb92. Nothing was pushed. Nothing touched a live environment. Decisions: `task-411-design-decisions.md`, the main session's split of 2026-12-14 (411a, 411b, 411d now; 411c waits), and uac-r2's 411d ruling (path b). The office zone comes from task 411-pre (`task-411p-office-timezone.md`).
 
@@ -9,7 +9,8 @@
 | 411a | The engine writer's Miss route (`EngineEventWriter.MarkMissedAsync`) | see the report |
 | 411b | The sweep: `MissSweepJob` (IScheduledJob, every 15 min UTC), `MissSweepService`, `MissQuery`/`MissDecision`, `MissSweepOptions`/`MissSweepSwitch`, `RulesModule.MissSweep.cs` | see the report |
 | 411d | The miss notice: `RulesNoticeDelivery` extracted from `NotifyHandler`, `MissNotifier`, `RulesNoticeEnvelope.TaskMissedOutcomeKind`, `RulesNoticeOutboxWriterGuardTests` | see the report |
-| 411c | `TaskMissed` emission | **waits** (owner decides the watch rule; the BFF never sets `EvaluationContext.Regarding`, see "Open items") |
+| 411c | `TaskMissed` emission | **stopped again (411e, 2026-12-14)**: the owner settled the watch rule, but the evaluation job neither carries the regarding member nor lists open blocks, so a TaskMissed Action would evaluate to nothing; see "411c: why it stopped, and the options" |
+| 411e | Owner decisions of 2026-12-14: the paralegal fallback (1), the retry window confirmed (2), "Date passed" wording (3) | branch `work/spaarke-rules-engine-r1-t411e`, from master 05ca0e6d3c; see "411e" |
 
 ## Placement (`.claude/constraints/bff-extensions.md`)
 
@@ -53,7 +54,7 @@
 - **One delivery path (uac-r2 path b).** `NotifyHandler`'s per-recipient pipeline moved unchanged to `RulesNoticeDelivery` (same gates, same order, same log lines, its logger is the caller's): the already-delivered lookup (skip only) → the external skip (`sprk_isexternal`; a read that throws counts as external) → `NotificationRecipientAccess.CheckAsync` on the record the notice names (only Allowed; unverified before the final delivery throws for a retry) → the outbox row under its deterministic id (duplicate = delivered; owner-read refusal coded; any other fault retried unless final) → the ping. `NotifyHandler` calls it; its tests pass unedited. The "one enabled systemuser" gate is the caller's resolve step (`NotifyRecipients.SingleEnabledUserAsync`), as before. **Order note:** the coordinator's list put "already delivered" after the outbox row; the code keeps NotifyHandler's real order (lookup first, skip only; then a duplicate create also reads as delivered), which is what "exact order" requires.
 - **Guard** (`RulesNoticeOutboxWriterGuardTests`): only `RulesNoticeDelivery` builds a `RulesNoticeEnvelope` (anywhere in the BFF); inside `Sprk.Bff.Api.Services.Rules` only it calls `OutboxService.WriteAsync`; no rules type loads `sprk_notificationoutbox`. Must-fire and must-not-fire controls.
 - **Eligibility.** The notice is sent only for a row the sweep decides to mark, so only for K3-trusted rows; a person-made stamped row gets no miss and no notice (counted `office_zone.not_engine_task`).
-- **Recipients.** Exactly the Task's slot contacts (`sprk_assignedto`, `sprk_assignedto1`, `sprk_assignedto2`), de-duplicated, each to its one enabled person, the persons de-duplicated, each through the full gate set. A contact with no single enabled person: `miss.notice.assignee_unresolved`; nobody left: `miss.notice.no_assignee`. **No fallback** (owner asked): the single seam is `MissNotifier.FallbackRecipients`, which returns nobody.
+- **Recipients.** Exactly the Task's slot contacts (`sprk_assignedto`, `sprk_assignedto1`, `sprk_assignedto2`), de-duplicated, each to its one enabled person, the persons de-duplicated, each through the full gate set. A contact with no single enabled person: `miss.notice.assignee_unresolved`; no contact resolves to a person: `miss.notice.no_assignee`. **Fallback** (411e, owner decision 2026-12-14): see "411e".
 - **Envelope.** Kind `rules-notice`, `regardingRecordType` `sprk_event`, `regardingRecordId` the Task, `ruleKey` the Task's stamp, `outcomeKind` `task-missed`. Nothing else (no matter or right name or number).
 - **Row id.** `NotifyHandler.OutboxRowIdFor("{taskId}|{due yyyy-MM-dd}|miss", recipient)`: a re-run never sends twice; a due date that moved and was missed again is a new notice.
 - **Notice before mark.** A notice fault (contact read, access check not made, outbox write) leaves the Task open (`miss.notice.retry`) and the next run retries both; a mark that fails after a delivered notice is retried and the notice is found delivered. **Final delivery** from 2 office-local days after the due date (`NoticeRetryDays`, about 96 runs of retries): a fault is then a counted drop and the Task is marked anyway. **Owner confirmed this window, unchanged, on 2026-12-14** (decision 2 of the 411e follow-up). Known limit: a due date moved by a person in the seconds between the notice and the mark gives a notice for a miss the writer then refuses (`miss.write.engine_write.miss_due_date_changed`).
@@ -119,7 +120,83 @@ FIX on two sweep-loop items, both fixed in one commit: F1 (skipped rows starve r
 
 ## Open items
 
-- **411c (TaskMissed emission) waits.** The owner decides the watch rule; and `TaskMissed` emission needs the regarding record, which the BFF never sets on `EvaluationContext.Regarding` (first stop report).
+- **411c (TaskMissed emission) stopped again (411e).** The watch rule is settled (owner 2026-12-14); the wiring is not. Options below ("411c: why it stopped, and the options").
 - **016 must measure the M6 query** before production (above).
-- **Fallback recipient** for a Task with no eligible assignee: owner to decide (seam: `MissNotifier.FallbackRecipients`).
-- **DEV**: nothing to apply. The flag defaults off; turning it on in an environment is a configuration change (`Rules__MissSweep__Enabled=true`) with the tenant switches already `true` in the default settings.
+- **DEV relabel of 100000004 (owner's go; nothing done here).** DEV has `sprk_event.sprk_completionoutcome` with 100000004 = "Missed" (task 300 applied 2026-12-09). `Deploy-RulesEventSchema.ps1` never relabels (pinned by Pester: no `UpdateOptionValue`): against DEV, `-Verify` now reports the option gap (exit 1) and `-Apply`/`-WhatIf` stop with exit 2 before writing anything. **This also blocks the pending 411-pre `-Apply` of `sprk_officetimezone` on DEV until the relabel is done.** The relabel, on the owner's go: Web API `UpdateOptionValue` (`EntityLogicalName` `sprk_event`, `AttributeLogicalName` `sprk_completionoutcome`, `Value` 100000004, `Label` "Date passed" (1033), `MergeLabels` true, header `MSCRM.SolutionUniqueName: SpaarkeMaster`), then publish `sprk_event` only, then `-Verify` exit 0; or a SpaarkeMaster import carrying the new `Entity.xml`. No access impact (uac-r2): a label, no value, no privilege.
+- **DEV (miss sweep)**: nothing to apply. The flag defaults off; turning it on in an environment is a configuration change (`Rules__MissSweep__Enabled=true`) with the tenant switches already `true` in the default settings.
+- **No client renders `rules-notice` yet** (only the type and the router know the kind, `src/client/shared/Spaarke.Notifications`). When one is built, the miss notice (`outcomeKind` `task-missed`) reads "The due date for <task> has passed." (owner 2026-12-14), the Task's name read through the BFF, never carried in the envelope.
+- **Explanation text still says "Missed"** (not in the 411e scope list, not changed): `Spaarke.Rules/Explanation/ExplanationFormat.Outcome` maps `ContentCompletionOutcome.Missed` to "Missed", used by `RuleText`/`OutcomeText`/`IntentText` (rule explanations, e.g. "when member X is closed as Missed"). Owner to decide; changing it changes explanation output (golden texts).
+
+## 411e (2026-12-14): the owner's decisions
+
+Branch `work/spaarke-rules-engine-r1-t411e` (worktree `spaarke-wt-rre-t411e`), from master 05ca0e6d3c (411 a/b/d, #4302). Nothing pushed; nothing live.
+
+### 1. Fallback: "never orphan a task" (uac-r2 conditions folded in)
+
+- **When.** Only when no slot assignee is ELIGIBLE: none resolves to a person, or every one that does is refused FOR GOOD by the delivery (`rules.notify.recipient_external`, `access_refused`, `owner_read_missing`; `MissNotifier.IsSettledRefusal`). An assignee dropped by a FAULT (contact unreadable, access check not made, outbox write failed) never triggers it: before the final delivery the fault throws and the Task is retried; on the final delivery it is a counted drop and still no fallback. An assignee already delivered (this run or an earlier one) means no fallback.
+- **Who.** `MissNotifier.FallbackRecipientsAsync` (THE seam; was `FallbackRecipients`). The Task row is the sweep's K3-trusted read (engine-stamped, `IsAppCreated`); its `sprk_sourceaction` is used only after `EngineTaskOrigin.RefusalAsync` proves the link is the engine's (created by the app for nobody, intent key = a CreateTask intent of that Action, the Action exists). Then THE role reader, unchanged: `NotifyRecipients.ResolveAsync(sourceAction, NoticeGroups.FallbackRole)` (the Action's core record, the matter, else the Action itself; `sprk_assignedparalegal1`; one enabled person through `ContactUserRepresentation`), exactly as the Notify outcome's notice-group fallback reads it. No second reader. App-only. `MissQuery.Columns` gains `sprk_sourceaction` and `sprk_intentkey` (columns only; no filter changed).
+- **Gates.** The same `RulesNoticeDelivery` (already-delivered lookup, external skip, `CheckAsync` on the TASK, outbox row, ping); the envelope names only the Task. Row id `OutboxRowIdFor("{task}|{due}|miss", recipient)`, the same key as an assignee's, so a later run that finds the same person as an eligible assignee finds the row delivered (no double-up). A paralegal who is an assignee already refused this run is not asked twice.
+- **Codes.** `miss.notice.fallback` (taken); drops `miss.notice.fallback_unresolved` (link not the engine's, role empty, contact not one enabled person), `miss.notice.fallback_ineligible` (refused by a gate, whose own code is counted too, or an already-refused assignee), `miss.notice.fallback_unreadable` (a read fault on the final delivery; before it, retried). `miss.notice.no_assignee` still counts "no contact resolves". Logs: ids and codes only.
+- **Known limit.** The external gate counts an identity read that throws as external (`NotificationOwnerRefusal`, unchanged), so such a fault reads as a settled refusal and can trigger the fallback. The paralegal still passes every gate.
+
+### 2. Retry window
+
+2 office-local days (`NoticeRetryDays`), unchanged: owner confirmed.
+
+### 3. Wording: nothing a user sees says "missed"
+
+- Option `sprk_event.sprk_completionoutcome` 100000004 is labelled **"Date passed"** (value unchanged) in `src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Event/Entity.xml` (label and the option set description), `scripts/rules/Deploy-RulesEventSchema.ps1` (plan label, description, header) and `docs/data-model/sprk_event-related-tables.md`. DEV: see "Open items" (the script never relabels; owner's go).
+- The miss notice has no title or body to reword: its envelope is the five identifier properties (407a, ADR-015), and no client renders `rules-notice` yet; the wording is the future renderer's ("Open items").
+- Client UI: no string shows the option label or a rules "Missed" (grep of `src/client`, `src/solutions`).
+- Internal identifiers unchanged: `EngineRunKind.Miss`, `MarkMissedAsync`, `task-missed`, the `miss.*` codes, class names.
+- **Guards:** `MissWordingGuardTests` (the solution's labels and description, the script's plan and header, the doc row, the envelope's five properties; word match, case-insensitive, with controls: "Dismissed" does not fire) and Pester (`Deploy-RulesEventSchema.Tests.ps1`: the plan says Date passed and no label says missed; an environment still labelled Missed is reported by `-Verify` and stops `-Apply` with exit 2).
+
+### 411e seeding (each break red, restored byte-equal)
+
+| Seed | Break | Red |
+|---|---|---|
+| E1 | the fallback never runs | 14 (every fallback test, the three no-eligible-assignee cases) |
+| E2 | a fault-dropped assignee falls back | 2 (final-delivery fault, 411e and 411d) |
+| E3 | the Task's link to its Action not checked | 1 (re-pointed Task) |
+| E4 | the paralegal not de-duplicated against refused assignees | 1 |
+| E5 | refusals not treated as settled | 3 (refused, external, paralegal-is-refused-assignee) |
+| E6 | a fallback read fault not retried | 1 |
+| E7 | the fallback's row id not the assignee key | 2 (no double-up, happy path) |
+| W1 | old `Entity.xml` | 1 |
+| W2 | old schema script | 1 (C#), 2 (Pester) |
+| W3 | old data-model doc | 1 |
+| W4 | a `title` property on the envelope | 1 |
+
+### 411e gates (2026-12-14, at 98d75d6892)
+
+| Gate | Result |
+|---|---|
+| Format (`dotnet format whitespace --folder --include`, every changed C# file) | clean |
+| Build `src/server/api/Sprk.Bff.Api/` | 0 warnings, 0 errors |
+| Filtered unit (`Miss`, `Notify`, `RulesNotice`, `EngineEvent`, `Watch`, `CompletionAction`, `EvaluateAction`; at a9af63e2ec) | 8,100 passed, 4 skipped, 0 failed |
+| `Sweeps.Miss` (at 98d75d6892) | 106 / 106 |
+| Seam (`FullyQualifiedName~Seam`) | 3,756 passed, 20 skipped, 0 failed |
+| ArchTests (full) | first run 3,480 / 3,481: `NoticeGroupGrantsNothingGuardTests` caught `MissNotifier` naming `NoticeGroups.FallbackRole` (fixed in 98d75d6892: own constant, pinned equal by a unit test); re-run 3,481 / 3,481 |
+| Pester `tests/scripts/Deploy-RulesEventSchema.Tests.ps1` | 34 / 34 |
+| Unit (full) | 65,703 passed, 47 skipped, 0 failed |
+| `NotifyHandlerTests`, `NoticeGroupNotifyTests` | unedited, pass |
+| Publish size (`dotnet publish -c Release`, zipped, 185 files each; `git archive` of each commit into `C:\tmp\t411e-pub`, removed after) | base 05ca0e6d3c: 44,308,083 B. Branch 98d75d6892: 44,309,416 B (**+1,333 B**) |
+| `dotnet list package --vulnerable --include-transitive` (BFF) | no vulnerable packages; no package change |
+
+### 411c: why it stopped, and the options
+
+Owner decision (binding): a passed watch item emits `TaskMissed` with no notice and no mark (so `WatchEvaluator` lapses it); a passed deadline emits it too, keyed (Task, due date), following `CompletionActionEnqueuer`. uac-r2: the watch row passes the K3 rule; `ActionRegarding` comes from the run's recorded Action, never from the row; no outbox row for a watch item.
+
+Why it is not one cohesive change (found in code, 2026-12-14):
+
+1. **No open blocks.** `EvaluateActionJobHandler` (line 478) and `ActionPlanEvaluator` evaluate with `OpenBlocks = []`; the job's remarks say the remedy and close rules wait for task 403's open-block reader, which does not exist. `WatchEvaluator.Resolve` and `DeadlineFamilyEvaluator`'s `on: missed` remedies only act on a listed open block, so a TaskMissed Action with its regarding set would still evaluate to an empty plan. Wiring `Regarding` alone delivers nothing.
+2. **Where the regarding comes from.** Nothing stores it: the evaluate payload is `(ActionEventId, RightId, FamilyId?, PassKey?, AsOfDate?)` and the job reads only `sprk_eventtypecode` and `sprk_basedate` from the Action. "From the run's recorded Action, never from the row" needs a choice: (a) derive it from the TaskMissed Action row's own stamps (`sprk_blockid`, `sprk_memberkey`, written by the engine creator at the claim, plus the K3 creator check on that Action row), (b) a payload field (ids only; ADR-004 allows it, but the job "trusts the job, not the row"), or (c) the run record (`RulesRunState`) gains it.
+3. **Which right.** The evaluate job needs a `RightId`. The sweep has a Task; `CompletionActionEnqueuer` gets the right from its caller. The sweep would derive it from the source Action's trusted run (`ActionPlanEvaluator.TrustedRightAsync(sourceAction)`), a new dependency of the sweep on the evaluation area.
+4. **The query.** Watch items are filtered out of the sweep's read (pass 1 F1a) and skipped by `MissDecision` (`miss.watch_pending`). Emitting for them reverses that filter and the P1 seed, and adds a per-watch-row branch (emit, no notice, no mark: a watch Task stays open until the lapse plan closes it, so it is read again every run; the claim keeps it to one Action, but it is re-read until then).
+5. **The Action itself.** The type code (`SYS.TASK.MISSED`, catalog `GENERIC.json`), its base date (the due date, or the office-local miss date), and its parent (the Task's source Action, as `CompletionActionEnqueuer` files under it) are not settled in the notes.
+
+Options for the owner / main session:
+
+- **A (recommended): split.** 411c-1: the open-block reader for the evaluate job (task 403's hand-off) plus `Regarding` from the TaskMissed Action row's engine stamps (option 2a, K3-checked), with tests that a TaskMissed Action lapses a watch item and fires an `on: missed` remedy. 411c-2: the sweep emits (claim keyed (Task, due date), filed under the source Action, right from the source Action's trusted run), including watch rows (query filter reversed, no notice, no mark), with the ArchTest/test that a watch item never gets an outbox row.
+- **B:** emission only (411c-2) now, behind its own flag default OFF, accepting that the Actions evaluate to nothing until 411c-1 lands. Not recommended: rows nobody acts on, and the watch items re-read every run.
+- **C:** keep 411c waiting until 403's open-block reader exists (it is a dependency of every remedy and close rule, not only misses).
