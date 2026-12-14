@@ -1,0 +1,250 @@
+using System.Text.Json;
+using FluentAssertions;
+using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Ai.Nodes;
+using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Notify;
+using Sprk.Bff.Api.Services.Rules.Sweeps.Miss;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Services.Rules.Sweeps.Miss;
+
+/// <summary>
+/// spaarke-rules-engine-r1 task 411e, owner decision 2026-12-14 ("never orphan a task") and uac-r2's conditions: when no slot assignee of a
+/// missed Task is ELIGIBLE (none, or every one refused for good), the notice goes to the Assigned Paralegal 1 of the Task's source Action's
+/// record, through the same delivery gates (the access check on the TASK), under the same row id of (Task, due date, recipient). An
+/// assignee dropped by a fault never triggers it. Must-fire and must-not-fire.
+/// </summary>
+public sealed class MissFallbackTests
+{
+    private static readonly DateTimeOffset Now = MissSweepServiceTests.NewYorkFiveAfterMidnight;
+    private static readonly DateOnly Due = new(2027, 3, 1);
+
+    private readonly MissWorld _world = new() { Paralegal = MissWorld.ParalegalContact };
+
+    [Fact(DisplayName = "411e (must fire): no assignee: the paralegal is told about the Task only, checked on the Task, counted; the Task is marked")]
+    public async Task NoAssignee_TellsTheParalegal()
+    {
+        var task = _world.AddTask(Due);
+
+        var run = await _world.Sweep(Now).RunAsync("corr-1", CancellationToken.None);
+
+        run.Marked.Should().Be(1);
+        run.Counts.Should().Equal(new Dictionary<string, int> { [MissNotifier.NoAssigneeCode] = 1, [MissNotifier.FallbackCode] = 1 });
+        _world.Outbox.Select(o => o.Id).Should().Equal(RowOf(task.Id, MissWorld.UserP));
+        _world.AccessAsked.Should().Equal([(MissWorld.UserP, "sprk_event", task.Id)], "the paralegal's check is asked on the TASK, not the matter");
+        _world.RoleReads.Should().Equal([("sprk_event", MissWorld.SourceAction), ("sprk_matter", MissWorld.Matter)]);
+        using var json = JsonDocument.Parse(_world.Outbox[0].GetAttributeValue<string>("sprk_envelope"));
+        json.RootElement.GetProperty("regardingRecordType").GetString().Should().Be("sprk_event");
+        json.RootElement.GetProperty("regardingRecordId").GetString().Should().Be(task.Id.ToString("D"), "the envelope still names only the Task");
+        _world.Journal.Should().Equal("lookup", "external", "access", "outbox", "ping", "mark");
+    }
+
+    [Fact(DisplayName = "411e (must fire): every assignee refused by the access check: the paralegal is told")]
+    public async Task ARefusedAssignee_FallsBackToTheParalegal()
+    {
+        var task = _world.AddTask(Due);
+        _world.Assign(task, MissWorld.ContactA);
+        _world.AccessOf[MissWorld.UserA] = NotificationRecipientDecision.Refused;
+
+        var run = await _world.Sweep(Now).RunAsync("corr-1", CancellationToken.None);
+
+        run.Counts.Should().Equal(new Dictionary<string, int> { [NotifyHandler.Codes.AccessRefused] = 1, [MissNotifier.FallbackCode] = 1 });
+        _world.Outbox.Select(o => o.GetAttributeValue<EntityReference>("ownerid").Id).Should().Equal(MissWorld.UserP);
+        _world.Status(task.Id).Should().Be(EventStatusCode.Closed);
+    }
+
+    [Fact(DisplayName = "411e (must fire): an assignee flagged external is refused for good: the paralegal is told")]
+    public async Task AnExternalAssignee_FallsBackToTheParalegal()
+    {
+        _world.Assign(_world.AddTask(Due), MissWorld.ContactA);
+        _world.ExternalUsers.Add(MissWorld.UserA);
+
+        var run = await _world.Sweep(Now).RunAsync("corr-1", CancellationToken.None);
+
+        run.Counts.Should().Equal(new Dictionary<string, int> { [NotifyHandler.Codes.RecipientExternal] = 1, [MissNotifier.FallbackCode] = 1 });
+        _world.Outbox.Select(o => o.GetAttributeValue<EntityReference>("ownerid").Id).Should().Equal(MissWorld.UserP);
+    }
+
+    [Fact(DisplayName = "411e (must not fire): an eligible assignee is told; no fallback, no role read")]
+    public async Task AnEligibleAssignee_NoFallback()
+    {
+        _world.Assign(_world.AddTask(Due), MissWorld.ContactA);
+
+        var run = await _world.Sweep(Now).RunAsync("corr-1", CancellationToken.None);
+
+        run.Counts.Should().BeEmpty();
+        _world.RoleReads.Should().BeEmpty();
+        _world.Outbox.Select(o => o.GetAttributeValue<EntityReference>("ownerid").Id).Should().Equal(MissWorld.UserA);
+    }
+
+    [Fact(DisplayName = "411e (must not fire): an assignee dropped by a fault (check not made) is retried, never replaced by the paralegal")]
+    public async Task ATransientDrop_IsRetried_NotFallenBack()
+    {
+        var task = _world.AddTask(Due);
+        _world.Assign(task, MissWorld.ContactA);
+        _world.AccessOf[MissWorld.UserA] = NotificationRecipientDecision.Unverified;
+
+        var run = await _world.Sweep(Now).RunAsync("corr-1", CancellationToken.None);
+
+        run.Counts.Should().Equal(new Dictionary<string, int> { [MissSweepService.NoticeRetryCode] = 1 });
+        _world.RoleReads.Should().BeEmpty();
+        _world.Outbox.Should().BeEmpty();
+        _world.Status(task.Id).Should().Be(EventStatusCode.Open);
+    }
+
+    [Fact(DisplayName = "411e (must not fire): on the final delivery a fault-dropped assignee is a counted drop and still no fallback")]
+    public async Task ATransientDrop_OnTheFinalDelivery_NoFallback()
+    {
+        var task = _world.AddTask(Due);
+        _world.Assign(task, MissWorld.ContactA);
+        _world.AccessOf[MissWorld.UserA] = NotificationRecipientDecision.Unverified;
+
+        var run = await _world.Sweep(Now.AddDays(1)).RunAsync("corr-1", CancellationToken.None);
+
+        run.Counts.Should().Equal(new Dictionary<string, int> { [NotifyHandler.Codes.AccessUnverified] = 1 });
+        _world.RoleReads.Should().BeEmpty();
+        _world.Outbox.Should().BeEmpty();
+        _world.Status(task.Id).Should().Be(EventStatusCode.Closed);
+    }
+
+    [Fact(DisplayName = "411e (must fire): a paralegal without Read on the Task is dropped, coded and counted; the Task is marked")]
+    public async Task AParalegalWithoutRead_IsDropped()
+    {
+        var task = _world.AddTask(Due);
+        _world.AccessOf[MissWorld.UserP] = NotificationRecipientDecision.Refused;
+
+        var run = await _world.Sweep(Now).RunAsync("corr-1", CancellationToken.None);
+
+        run.Counts.Should().Equal(new Dictionary<string, int>
+        {
+            [MissNotifier.NoAssigneeCode] = 1,
+            [MissNotifier.FallbackCode] = 1,
+            [NotifyHandler.Codes.AccessRefused] = 1,
+            [MissNotifier.FallbackIneligibleCode] = 1,
+        });
+        _world.Outbox.Should().BeEmpty();
+        _world.Status(task.Id).Should().Be(EventStatusCode.Closed);
+    }
+
+    [Fact(DisplayName = "411e (must fire): a paralegal flagged external is skipped before the access check, coded and counted")]
+    public async Task AnExternalParalegal_IsSkipped()
+    {
+        _world.AddTask(Due);
+        _world.ExternalUsers.Add(MissWorld.UserP);
+
+        var run = await _world.Sweep(Now).RunAsync("corr-1", CancellationToken.None);
+
+        run.Counts.Should().Equal(new Dictionary<string, int>
+        {
+            [MissNotifier.NoAssigneeCode] = 1,
+            [MissNotifier.FallbackCode] = 1,
+            [NotifyHandler.Codes.RecipientExternal] = 1,
+            [MissNotifier.FallbackIneligibleCode] = 1,
+        });
+        _world.AccessAsked.Should().BeEmpty();
+        _world.Outbox.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "411e (must fire): no paralegal on the matter is a coded, counted drop")]
+    public async Task NoParalegal_IsACountedDrop()
+    {
+        _world.Paralegal = null;
+        _world.AddTask(Due);
+
+        var run = await _world.Sweep(Now).RunAsync("corr-1", CancellationToken.None);
+
+        run.Counts.Should().Equal(new Dictionary<string, int>
+        {
+            [MissNotifier.NoAssigneeCode] = 1,
+            [MissNotifier.FallbackCode] = 1,
+            [MissNotifier.FallbackUnresolvedCode] = 1,
+        });
+        run.Marked.Should().Be(1);
+        _world.Outbox.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "411e (must fire): a Task whose link to its source Action is not the engine's has no fallback, and no role is read")]
+    [InlineData("re-pointed")]
+    [InlineData("no-source-action")]
+    public async Task ATaskNotLinkedByTheEngine_HasNoFallback(string @case)
+    {
+        var task = _world.AddTask(Due);
+        if (@case == "re-pointed")
+            task[EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, Guid.Parse("41100000-0000-4000-8000-0000000a0bad"));
+        else
+            task[EngineEventColumns.SourceAction] = null;
+
+        var run = await _world.Sweep(Now).RunAsync("corr-1", CancellationToken.None);
+
+        run.Counts.Should().Equal(new Dictionary<string, int>
+        {
+            [MissNotifier.NoAssigneeCode] = 1,
+            [MissNotifier.FallbackCode] = 1,
+            [MissNotifier.FallbackUnresolvedCode] = 1,
+        });
+        _world.RoleReads.Should().BeEmpty();
+        _world.Outbox.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "411e (must fire): a fallback read fault is retried before the final delivery, then a coded drop on it")]
+    public async Task AFallbackReadFault_IsRetried_ThenDropped()
+    {
+        var task = _world.AddTask(Due);
+        _world.FailRoleRead = true;
+
+        var first = await _world.Sweep(Now).RunAsync("corr-1", CancellationToken.None);
+
+        first.Counts.Should().Equal(new Dictionary<string, int> { [MissSweepService.NoticeRetryCode] = 1 });
+        _world.Status(task.Id).Should().Be(EventStatusCode.Open);
+
+        var final = await _world.Sweep(Now.AddDays(1)).RunAsync("corr-2", CancellationToken.None);
+
+        final.Counts.Should().Equal(new Dictionary<string, int>
+        {
+            [MissNotifier.NoAssigneeCode] = 1,
+            [MissNotifier.FallbackCode] = 1,
+            [MissNotifier.FallbackUnreadableCode] = 1,
+        });
+        _world.Status(task.Id).Should().Be(EventStatusCode.Closed);
+        _world.Outbox.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "411e (must fire): a paralegal who is also a refused assignee is not asked twice: a coded fallback drop")]
+    public async Task AParalegalWhoIsARefusedAssignee_IsNotAskedTwice()
+    {
+        _world.Assign(_world.AddTask(Due), MissWorld.ParalegalContact);
+        _world.AccessOf[MissWorld.UserP] = NotificationRecipientDecision.Refused;
+
+        var run = await _world.Sweep(Now).RunAsync("corr-1", CancellationToken.None);
+
+        run.Counts.Should().Equal(new Dictionary<string, int>
+        {
+            [NotifyHandler.Codes.AccessRefused] = 1,
+            [MissNotifier.FallbackCode] = 1,
+            [MissNotifier.FallbackIneligibleCode] = 1,
+        });
+        _world.AccessAsked.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "411e (must fire): a later run that finds the paralegal as an eligible assignee does not notify that person twice")]
+    public async Task ALaterRun_DoesNotDoubleUp()
+    {
+        var task = _world.AddTask(Due);
+        _world.ChangeBeforeWrite = task.Id;
+
+        var first = await _world.Sweep(Now).RunAsync("corr-1", CancellationToken.None);
+        first.Counts.Should().ContainKey(MissSweepService.WriteConflictCode);
+        _world.Outbox.Select(o => o.Id).Should().Equal(RowOf(task.Id, MissWorld.UserP));
+
+        _world.Assign(_world.Rows[task.Id], MissWorld.ParalegalContact);
+        var second = await _world.Sweep(Now.AddMinutes(15)).RunAsync("corr-2", CancellationToken.None);
+
+        second.Marked.Should().Be(1);
+        _world.Outbox.Should().ContainSingle("the row id of (Task, due date, recipient) is the same for an assignee and the fallback");
+        _world.Pings.Should().ContainSingle();
+    }
+
+    private static Guid RowOf(Guid task, Guid user) => NotifyHandler.OutboxRowIdFor(MissNotifier.IntentKeyOf(task, Due), user);
+}

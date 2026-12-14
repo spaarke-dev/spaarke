@@ -10,6 +10,7 @@ using Microsoft.Extensions.Time.Testing;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
+using Spaarke.Rules.Plans;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ai.Nodes;
@@ -45,6 +46,13 @@ internal sealed class MissWorld
     internal static readonly Guid UserA = Guid.Parse("41100000-0000-4000-8000-0000000e0a00");
     internal static readonly Guid UserB = Guid.Parse("41100000-0000-4000-8000-0000000e0b00");
 
+    // Owner decision 2026-12-14: the fallback. Every Task is filed under SourceAction (its engine link: sprk_sourceaction and a CreateTask intent
+    // key of that Action); the Action's core record is Matter, whose Assigned Paralegal 1 is Paralegal (when set) representing UserP.
+    internal static readonly Guid SourceAction = Guid.Parse("41100000-0000-4000-8000-0000000a0000");
+    internal static readonly Guid Matter = Guid.Parse("41100000-0000-4000-8000-0000000b0000");
+    internal static readonly Guid ParalegalContact = Guid.Parse("41100000-0000-4000-8000-0000000c0d00");
+    internal static readonly Guid UserP = Guid.Parse("41100000-0000-4000-8000-0000000e0d00");
+
     private int _nextTask;
 
     public MissWorld()
@@ -57,6 +65,10 @@ internal sealed class MissWorld
         Links.UsersByLink[ContactA] = [Candidate(UserA, ContactA)];
         Links.UsersByLink[ContactB] = [Candidate(UserB, ContactB)];
         Links.UsersByLink[ContactWithNoUser] = [];
+        Links.UsersByLink[ParalegalContact] = [Candidate(UserP, ParalegalContact)];
+        Rows[SourceAction] = new Entity(EngineEventColumns.Table, SourceAction);
+        Dataverse.Setup(d => d.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns<string, Guid, string[], CancellationToken>((table, id, columns, _) => RoleRead(table, id, columns));
         ContactStore.Setup(s => s.GetContactAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((Guid id, CancellationToken _) => ContactLookup.Of(new ContactBindingRow(id, 0, null, null)));
         Identities.Setup(i => i.IsExternalAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
@@ -122,6 +134,29 @@ internal sealed class MissWorld
     /// <summary>The order the notice's gates and the mark ran in: lookup, external, access, outbox, ping, mark.</summary>
     public List<string> Journal { get; } = [];
 
+    /// <summary>The source Action's matter's Assigned Paralegal 1 (null: the role is empty).</summary>
+    public Guid? Paralegal { get; set; }
+
+    /// <summary>When set, the fallback's role read (the source Action, then its matter) throws a fault.</summary>
+    public bool FailRoleRead { get; set; }
+
+    /// <summary>The fallback's role reads (table and id), in order.</summary>
+    public List<(string Table, Guid Id)> RoleReads { get; } = [];
+
+    private Task<Entity> RoleRead(string table, Guid id, string[] columns)
+    {
+        RoleReads.Add((table, id));
+        if (FailRoleRead)
+            return System.Threading.Tasks.Task.FromException<Entity>(new TimeoutException("Simulated role read fault"));
+
+        var row = new Entity(table, id);
+        if (table == EngineEventColumns.Table && id == SourceAction)
+            row["sprk_regardingmatter"] = new EntityReference("sprk_matter", Matter);
+        if (table == "sprk_matter" && id == Matter && Paralegal is { } paralegal && columns.Contains("sprk_assignedparalegal1"))
+            row["sprk_assignedparalegal1"] = new EntityReference("contact", paralegal);
+        return System.Threading.Tasks.Task.FromResult(row);
+    }
+
     /// <summary>Puts <paramref name="contacts"/> in the Task's slots, in slot order (sprk_assignedto, 1, 2).</summary>
     public void Assign(Entity task, params Guid[] contacts)
     {
@@ -135,7 +170,7 @@ internal sealed class MissWorld
         var scopes = new ServiceCollection().AddScoped<NotificationRecipientAccess>(_ => access).BuildServiceProvider()
             .GetRequiredService<IServiceScopeFactory>();
         return new MissNotifier(
-            AssignedAccessTestDoubles.Representation(Links, ContactStore.Object), Identities.Object, scopes,
+            Dataverse.Object, AssignedAccessTestDoubles.Representation(Links, ContactStore.Object), Identities.Object, scopes,
             new OutboxService(Dataverse.Object, NullLogger<OutboxService>.Instance), new RecordingDelivery(this), NullLogger<MissNotifier>.Instance);
     }
 
@@ -220,6 +255,8 @@ internal sealed class MissWorld
             (EventStateColumns.StatusCode, new OptionSetValue(status)),
             (EventStateColumns.StateCode, new OptionSetValue(EventStatusCode.GetStateCode(status))),
             ("createdby", new EntityReference("systemuser", creator ?? App)),
+            (EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, SourceAction)),
+            (EngineEventColumns.IntentKey, IntentId.Compute(SourceAction.ToString("D"), EventOutcomeTestData.RuleKey, 3, IntentKind.CreateTask, member)),
             ("versionnumber", 1L));
         if (zone is not null)
             row[EngineEventColumns.OfficeTimeZone] = zone;
