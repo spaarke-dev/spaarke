@@ -3517,3 +3517,19 @@ Failure: a version that adds or changes a manifest property does not take effect
 **Mitigation:** task 196's publish gate confirms each acquire with Renew.
 
 **Fix direction:** fail closed, and use an atomic SET NX.
+
+### ISS-076 — Rule Review shows write buttons to read-only users
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-14 |
+| **Source** | task 196 adversarial review; pre-existing in `src/solutions/RuleReview/src/App.tsx:68,82` |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4301 |
+
+**Description**
+
+Any successful rule set read promotes the page to admin, so a Billing Rule Reader sees every write button. The server still refuses each write with 403, so this is UX, not access.
+
+**Fix:** solve it with the same positive write signal chosen for task 196.
