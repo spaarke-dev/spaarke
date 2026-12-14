@@ -2,7 +2,7 @@
 
 > **Format:** CURRENT state only; rewrite at each checkpoint, keep ≤ 10 KB. Standing rules: project `CLAUDE.md`. Every ruling: `notes/decisions.md`.
 
-> **Last Updated**: 2026-12-14 (uac-r2). **LIVE 85 64743ce5be, GATE PASS** (started 2026-12-14 18:45:26Z; 31x200, 7x401 anon, no 5xx, no exceptions) (contracts-r2 + master b6bd13d110: #4277, #4282 407b, #4283 407c, #4286, #4288 604), owner go "Yes, deploy 85" for that exact SHA in this session. t0 in scratchpad t85.txt; deploy log scratchpad deploy85.log (background job). Live before: **84 d9ca29afae, GATE PASS** (started 2026-12-14 04:13:16Z). Rollback for 85 = 84 (C:/wtdep84). Gate query: `notes/gate-bff-dev.ps1 -Start <ISO>`.
+> **Last Updated**: 2026-12-14 (uac-r2). **LIVE 86 c8a650fcf8, GATE PASS** (started 2026-12-14 21:37:08Z; rollback 85 64743ce5be in C:/wtdep85). Candidate 87 394e825df6 in test (C:/wtdep87; 86 + master 05ca0e6d3c #4302 411a/b/d sweep off, #4298) (contracts-r2 + master b6bd13d110: #4277, #4282 407b, #4283 407c, #4286, #4288 604), owner go "Yes, deploy 85" for that exact SHA in this session. t0 in scratchpad t85.txt; deploy log scratchpad deploy85.log (background job). Live before: **84 d9ca29afae, GATE PASS** (started 2026-12-14 04:13:16Z). Rollback for 85 = 84 (C:/wtdep84). Gate query: `notes/gate-bff-dev.ps1 -Start <ISO>`.
 >
 > **Environment:** az device-code sign-in `--tenant a221a95e-…`, subscription 484bc857 (dev). Prepend `C:\nvm\v22.18.0` to PATH for every commit (husky). Never `--no-verify`. pac signed in. Never change Entra consent.
 
