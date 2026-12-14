@@ -43,7 +43,21 @@ internal enum EngineRunKind
     /// this route; <see cref="EngineEventWriter.UpdateAsync"/> and <see cref="EngineEventWriter.CloseAsync"/> refuse it.
     /// </summary>
     Confirmation = 7,
+
+    /// <summary>
+    /// The miss sweep marking an open engine Task missed (task 411a, design decision 2): the run id is <c>MissRunId.For</c>(Task, due date),
+    /// and the write is the application's own (the BFF's systemuser, recorded as the system actor; never a person). Only
+    /// <see cref="EngineEventWriter.MarkMissedAsync"/> takes this route; <see cref="EngineEventWriter.UpdateAsync"/>,
+    /// <see cref="EngineEventWriter.CloseAsync"/> and <see cref="EngineEventWriter.ConfirmAsync"/> refuse it.
+    /// </summary>
+    Miss = 8,
 }
+
+/// <summary>
+/// One miss (task 411a): the open engine Task <paramref name="EventId"/>, decided missed on its due date <paramref name="DueDate"/> (the value
+/// the sweep read; the write refuses a row whose due date is no longer it), on the office-local date <paramref name="MissedOn"/>.
+/// </summary>
+internal sealed record EngineEventMiss(Guid EventId, EngineEventStamp Stamp, DateOnly DueDate, DateOnly MissedOn);
 
 /// <summary>
 /// The engine route a write comes from: which run, of which kind. A write that cannot name both is refused (ADR-002: when the caller route
@@ -383,6 +397,24 @@ internal sealed class EngineEventWriter
     /// </summary>
     internal const string NotEngineTaskCode = "engine_write.not_engine_task";
 
+    /// <summary>Task 411a: a miss reached another route method, or another route reached <see cref="MarkMissedAsync"/>. Refused, nothing written.</summary>
+    internal const string MissRouteCode = "engine_write.miss_route";
+
+    /// <summary>Task 411a: the application's own systemuser (the miss's actor) could not be read. Refused, nothing written.</summary>
+    internal const string MissActorUnknownCode = "engine_write.miss_actor_unknown";
+
+    /// <summary>Task 411a: the row's due date is no longer the one the miss was decided on (moved, or cleared). Refused, nothing written.</summary>
+    internal const string MissDueDateChangedCode = "engine_write.miss_due_date_changed";
+
+    /// <summary>Task 411a: the row is a watch item (member key <see cref="WatchMemberKey"/>): a watch lapses, it is never missed (task 108). Refused.</summary>
+    internal const string MissWatchItemCode = "engine_write.miss_watch_item";
+
+    /// <summary>
+    /// The member key of a watch item (<c>Spaarke.Rules.Evaluation.RuleTypes.WatchEvaluator.MemberKey</c>, internal to the core; a test pins the
+    /// two equal). A watch item past its date is a lapse, not a missed deadline (task 108; owner decides the watch rule in task 411c).
+    /// </summary>
+    internal const string WatchMemberKey = "watch";
+
     private const string VersionNumberColumn = "versionnumber";
 
     private readonly IGenericEntityService _dataverse;
@@ -433,8 +465,9 @@ internal sealed class EngineEventWriter
         if (update.EventId == Guid.Empty)
             return EngineEventWriteResult.Refused(InvalidEventCode);
 
-        // Task 409a: a close is CloseAsync's alone (one all-or-nothing write of the target and its siblings); never a field update.
-        if (route.Kind == EngineRunKind.Closure || update.NamesClosure)
+        // Task 409a: a close is CloseAsync's alone (one all-or-nothing write of the target and its siblings); never a field update. Task 411a:
+        // a miss is MarkMissedAsync's alone.
+        if (route.Kind is EngineRunKind.Closure or EngineRunKind.Miss || update.NamesClosure)
             return EngineEventWriteResult.Refused(CloseRouteCode);
 
         // Task 409b: a confirmation is ConfirmAsync's alone.
@@ -677,22 +710,107 @@ internal sealed class EngineEventWriter
             if (!TryRowVersion(row, out var version))
                 return EngineEventWriteResult.Refused(RowVersionUnknownCode);
 
-            var fields = new Dictionary<string, object>(StringComparer.Ordinal);
-            AddStatus(fields, close.StatusCode!.Value, close.CompletedDate);
-            var outcome = close.CompletionOutcome!.Value;
-            fields[EngineEventColumns.CompletionOutcome] = new OptionSetValue(outcome);
-            fields[EngineEventColumns.RunId] = route.RunId.ToString("D");
-            fields[EngineEventColumns.FieldProvenance] = Outcomes.Fields.FieldProvenance.With(
-                row.GetAttributeValue<string>(EngineEventColumns.FieldProvenance),
-                [(EngineEventColumns.CompletionOutcome,
-                  Outcomes.Fields.FieldProvenanceEntry.For(Outcomes.Fields.FieldValueSource.Human, outcome, route.RunId) with
-                  {
-                      ClosedBy = close.ClosedBy!.Value.ToString("D"),
-                      ClosedOn = close.ClosedOn!.Value.ToString(ClosedOnFormat, System.Globalization.CultureInfo.InvariantCulture),
-                  })]);
-            updates.Add((close.EventId, fields, version));
+            updates.Add((close.EventId, CloseFields(row, route, close, Outcomes.Fields.FieldValueSource.Human), version));
         }
 
+        return await WriteClosesAsync(route, updates, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Task 411a (design decision 2): marks the open engine Task <see cref="EngineEventMiss.EventId"/> missed through the close's own write
+    /// (<see cref="CloseFields"/>, <see cref="WriteClosesAsync"/>): statuscode Closed (659490003) built by the status owner, outcome Missed
+    /// (100000004), the miss's run id, and in the outcome's provenance the application's own systemuser as the closer, source
+    /// <see cref="Outcomes.Fields.FieldValueSource.Engine"/> (the system actor; never a person). Only the miss sweep calls it
+    /// (<c>EngineEventWriterCallerGuardTests</c>).
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Order of checks (each fails closed; nothing is written on a refusal).</b> (1) the route is a known <see cref="EngineRunKind.Miss"/>
+    /// route, else <see cref="RouteUnknownCode"/> / <see cref="MissRouteCode"/>; (2) the miss names a row and a complete stamp, else
+    /// <see cref="InvalidEventCode"/> / <see cref="StampIncompleteCode"/>; (3) the application's systemuser is read, else <see cref="MissActorUnknownCode"/>;
+    /// (4) the row is read app-only with its row version: absent is <see cref="EngineEventWriteOutcome.NotFound"/>; not engine-stamped is
+    /// <see cref="NotEngineEventCode"/>; not created by this application for nobody (<see cref="EngineTaskRow.IsAppCreated"/>, the K3 trust rule
+    /// <c>ReadOfficeTimeZone</c> asks) is <see cref="NotEngineTaskCode"/>; another rule key is <see cref="RuleKeyMismatchCode"/>; not open work
+    /// (<see cref="EngineTaskRow.IsOpenWork"/>: Active, an open status, not Pending) is <see cref="NotOpenCode"/>; a watch item is
+    /// <see cref="MissWatchItemCode"/>; a due date other than <see cref="EngineEventMiss.DueDate"/> is <see cref="MissDueDateChangedCode"/>;
+    /// (5) one conditional write bound to the version read: a change in between is a <see cref="EngineEventWriteOutcome.Conflict"/>.</para>
+    /// <para><b>Idempotent.</b> A repeat finds the row Closed (not open work) and writes nothing; the run id is deterministic over (Task, due date).</para>
+    /// </remarks>
+    internal async Task<EngineEventWriteResult> MarkMissedAsync(EngineRunRoute route, EngineEventMiss miss, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(miss);
+
+        if (route is null || !route.IsKnown || route.Kind != EngineRunKind.Miss)
+        {
+            _logger.LogWarning("[RULES-WRITE] Refused a miss with no known miss route: event {EventId}.", miss.EventId);
+            return EngineEventWriteResult.Refused(route is { IsKnown: true } ? MissRouteCode : RouteUnknownCode);
+        }
+
+        if (miss.EventId == Guid.Empty)
+            return EngineEventWriteResult.Refused(InvalidEventCode);
+        if (miss.Stamp is null || miss.Stamp.Problem() is not null)
+            return EngineEventWriteResult.Refused(StampIncompleteCode);
+
+        var app = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        if (app == Guid.Empty)
+            return EngineEventWriteResult.Refused(MissActorUnknownCode);
+
+        var row = await ReadForCloseAsync(miss.EventId, ct).ConfigureAwait(false);
+        if (row is null)
+            return new EngineEventWriteResult(EngineEventWriteOutcome.NotFound, null, [], []);
+
+        var problem = !EngineEventColumns.IsEngineStamped(row) ? NotEngineEventCode
+            : !EngineTaskRow.IsAppCreated(row, app) ? NotEngineTaskCode
+            : !string.Equals(row.GetAttributeValue<string>(EngineEventColumns.RuleKey), miss.Stamp.RuleKey, StringComparison.Ordinal) ? RuleKeyMismatchCode
+            : !EngineTaskRow.IsOpenWork(row) ? NotOpenCode
+            : string.Equals(row.GetAttributeValue<string>(EngineEventColumns.MemberKey), WatchMemberKey, StringComparison.Ordinal) ? MissWatchItemCode
+            : (row.GetAttributeValue<DateTime?>(EventStateColumns.DueDate) is { } due ? DateOnly.FromDateTime(due) : (DateOnly?)null) != miss.DueDate ? MissDueDateChangedCode
+            : !TryRowVersion(row, out _) ? RowVersionUnknownCode
+            : null;
+        if (problem is not null)
+        {
+            _logger.LogInformation("[RULES-WRITE] Refused a miss ({Code}): event {EventId}, run {RunId}.", problem, miss.EventId, route.RunId);
+            return EngineEventWriteResult.Refused(problem);
+        }
+
+        TryRowVersion(row, out var version);
+        var missed = Outcomes.Events.CompletionOutcomeChoice.Of(Spaarke.Rules.Model.ContentCompletionOutcome.Missed);
+        var close = new EngineEventUpdate(miss.EventId, miss.Stamp)
+        {
+            CompletionOutcome = missed,
+            StatusCode = ClosureStatusFor(missed),
+            ClosedBy = app,
+            ClosedOn = miss.MissedOn,
+        };
+        return await WriteClosesAsync(route, [(miss.EventId, CloseFields(row, route, close, Outcomes.Fields.FieldValueSource.Engine), version)], ct)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The columns of one close (task 409a; task 411a reuses it for a miss): the owner-built status triple, the outcome, the run id, and the
+    /// outcome's provenance entry naming the closer as <paramref name="source"/> (a person's close: Human; a miss: Engine).
+    /// </summary>
+    private static Dictionary<string, object> CloseFields(Entity row, EngineRunRoute route, EngineEventUpdate close, Outcomes.Fields.FieldValueSource source)
+    {
+        var fields = new Dictionary<string, object>(StringComparer.Ordinal);
+        AddStatus(fields, close.StatusCode!.Value, close.CompletedDate);
+        var outcome = close.CompletionOutcome!.Value;
+        fields[EngineEventColumns.CompletionOutcome] = new OptionSetValue(outcome);
+        fields[EngineEventColumns.RunId] = route.RunId.ToString("D");
+        fields[EngineEventColumns.FieldProvenance] = Outcomes.Fields.FieldProvenance.With(
+            row.GetAttributeValue<string>(EngineEventColumns.FieldProvenance),
+            [(EngineEventColumns.CompletionOutcome,
+              Outcomes.Fields.FieldProvenanceEntry.For(source, outcome, route.RunId) with
+              {
+                  ClosedBy = close.ClosedBy!.Value.ToString("D"),
+                  ClosedOn = close.ClosedOn!.Value.ToString(ClosedOnFormat, System.Globalization.CultureInfo.InvariantCulture),
+              })]);
+        return fields;
+    }
+
+    /// <summary>The close's one all-or-nothing conditional write (task 409a; task 411a's miss takes it too).</summary>
+    private async Task<EngineEventWriteResult> WriteClosesAsync(
+        EngineRunRoute route, List<(Guid id, Dictionary<string, object> fields, long rowVersion)> updates, CancellationToken ct)
+    {
         try
         {
             await _dataverse.BulkUpdateIfRowVersionsMatchAsync(EngineEventColumns.Table, updates, ct).ConfigureAwait(false);
@@ -945,9 +1063,13 @@ internal sealed class EngineEventWriter
         var query = new QueryExpression(EngineEventColumns.Table)
         {
             ColumnSet = new ColumnSet(
+            [
                 EngineEventColumns.Source, EngineEventColumns.RuleKey, EngineEventColumns.RuleVersion, EngineEventColumns.ReleaseId,
                 EngineEventColumns.ContentHash, EngineEventColumns.FieldProvenance, EngineEventColumns.CompletionOutcome,
-                EventStateColumns.StatusCode, EventStateColumns.StateCode, VersionNumberColumn),
+                EventStateColumns.StatusCode, EventStateColumns.StateCode, VersionNumberColumn,
+                // Task 411a: what a miss also checks in this read (the K3 trust rule, Pending, the watch member, the decided due date).
+                EngineEventColumns.ConfirmationState, EngineEventColumns.MemberKey, EventStateColumns.DueDate, .. EngineTaskRow.CreatorColumns,
+            ]),
             TopCount = 1,
             NoLock = false,
         };
