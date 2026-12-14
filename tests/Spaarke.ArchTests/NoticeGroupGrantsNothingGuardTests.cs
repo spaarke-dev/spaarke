@@ -20,9 +20,13 @@ namespace Spaarke.ArchTests;
 /// <item>A notice group type (<c>NoticeGroups</c>, <c>NoticeGroupSettings</c>, <c>NoticeGroupResolution</c>, <c>NoticeGroupMember</c>)
 /// named in code (not a comment) outside <see cref="AllowedFiles"/>: a notice group's team id can only be reached through them, so no
 /// other code can make a notice group an owner, a share target or a role holder.</item>
-/// <item>In <see cref="AllowedFiles"/>: an owner or team write (<c>"ownerid"</c>, <c>"owningteam"</c>, <c>@odata.bind</c>, an
-/// <c>EntityReference</c> to a team, a <c>Create/Update/Upsert/Delete…</c> call naming the team tables, an Assign, Associate,
-/// Disassociate, GrantAccess, ModifyAccess, AddMembersTeam or RemoveMembersTeam request).</item>
+/// <item>In a file that names or declares a notice group type, or is one of the settings files in <see cref="AllowedFiles"/> (#4285,
+/// uac-r2 ruling: not the whole Notify folder, so a Notify-folder file that reads no notice group is out of scope): an owner or team
+/// write (<c>"ownerid"</c>, <c>"owningteam"</c>, an <c>@odata.bind</c> whose value is not a <c>/systemusers(</c> string, any
+/// <c>/teams(</c>, <c>/teammemberships(</c> or <c>/roles(</c> string, an <c>EntityReference</c> to a team, a
+/// <c>Create/Update/Upsert/Delete…</c> call naming the team tables, an Assign, Associate, Disassociate, GrantAccess, ModifyAccess,
+/// AddMembersTeam or RemoveMembersTeam request). A bind to a systemuser grants nothing; a bind whose value is not a literal or
+/// interpolated <c>/systemusers(</c> string fails closed.</item>
 /// <item>A SpaarkeMaster (or any) solution file that declares a team, a team template or a team-role association: a team is not a
 /// solution component, so a role is never shipped to a notice group.</item>
 /// <item>A shipped settings body (<c>content/docketing/settings/**</c>, the file every environment is seeded from) that carries a
@@ -90,8 +94,11 @@ public class NoticeGroupGrantsNothingGuardTests
     [Fact(DisplayName = "407c: the files that read notice groups write no owner, no share, no team, no membership and no role")]
     public void TheNoticeGroupFiles_WriteNoOwnerOrTeam()
     {
-        var files = BffFiles().Where(f => IsAllowed(f.Path)).ToList();
-        Assert.True(files.Count >= 4, "the allowed files were not found");
+        var files = WriteScanFiles(BffFiles()).ToList();
+        Assert.Contains(files, f => f.Path.EndsWith("Outcomes/Notify/NoticeGroups.cs", StringComparison.Ordinal));
+        Assert.Contains(files, f => f.Path.EndsWith("Outcomes/Notify/NotifyHandler.cs", StringComparison.Ordinal));
+        Assert.Contains(files, f => f.Path.EndsWith("Admin/DocketingSettingsValidator.cs", StringComparison.Ordinal));
+        Assert.True(files.Count >= 4, "the notice group files were not found");
         var problems = files.SelectMany(f => GrantingWrites(f.Path, f.Source)).ToList();
         Assert.True(problems.Count == 0,
             "The notice group files may only READ the team (task 407c). The outbox row's owner is the member's systemuser, written by "
@@ -148,6 +155,12 @@ public class NoticeGroupGrantsNothingGuardTests
             "row[\"ownerid\"] = new EntityReference(\"team\", teamId);",
             "var f = new Dictionary<string, object?> { [\"owningteam\"] = teamId };",
             "var body = $\"{{\\\"ownerid@odata.bind\\\":\\\"/teams({teamId})\\\"}}\";",
+            "var f = new Dictionary<string, object?> { [\"ownerid@odata.bind\"] = $\"/teams({teamId:D})\" };",
+            "var f = new Dictionary<string, object?> { [\"sprk_x@odata.bind\"] = $\"/teams({teamId:D})\" };",
+            "var f = new Dictionary<string, object?> { [\"sprk_x@odata.bind\"] = $\"/roles({roleId:D})\" };",
+            "var f = new Dictionary<string, object?> { [\"sprk_x@odata.bind\"] = target };",
+            "var f = new Dictionary<string, object?> { [$\"{navigation}@odata.bind\"] = $\"/{entitySet}({id:D})\" };",
+            "var url = $\"/teammemberships({id:D})\";",
             "var target = new EntityReference(\"team\", teamId);",
             "var target = new EntityReference(NoticeGroups.TeamEntity, teamId);",
             "await _dataverse.CreateAsync(\"teamroles\", fields, ct);",
@@ -173,6 +186,8 @@ public class NoticeGroupGrantsNothingGuardTests
             "var rows = await _dataverse.RetrieveMultipleAsync(q, ct);",
             "await _outbox.WriteAsync(user, NotificationKind.RulesNotice, envelope, rowId: rowId, cancellationToken: ct);",
             "// never [\"ownerid\"] = new EntityReference(\"team\", id); and no AssignRequest",
+            "var f = new Dictionary<string, object?> { [\"sprk_SentBy@odata.bind\"] = $\"/systemusers({recipient:D})\" };",
+            "var f = new Dictionary<string, object?> { [\"sprk_SentBy@odata.bind\"] = \"/systemusers(00000000-0000-0000-0000-000000000001)\" };",
         ];
         foreach (var shape in shapes)
             Assert.True(GrantingWrites("fixture.cs", Method(shape)).Count == 0, $"seen but harmless: {shape}");
@@ -206,6 +221,35 @@ public class NoticeGroupGrantsNothingGuardTests
 
     // ── The scans ─────────────────────────────────────────────────────────────────────────────────────────────────
 
+    [Fact(DisplayName = "#4285 guard (must fire / must not fire): the write scan covers files that read a notice group, not the whole Notify folder")]
+    public void WriteScanFiles_CoverOnlyNoticeGroupReaders()
+    {
+        const string folder = "src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Notify/";
+        var reader = (folder + "Reader.cs", Method("var r = await NoticeGroups.ResolveAsync(d, c, id, ct); "
+            + "var f = new Dictionary<string, object?> { [\"sprk_x@odata.bind\"] = $\"/teams({id:D})\" };"));
+        var draft = (folder + "Draft.cs", Method("var f = new Dictionary<string, object?> { [\"sprk_SentBy@odata.bind\"] = $\"/systemusers({id:D})\" };"));
+        var settings = ("src/server/api/Sprk.Bff.Api/Services/Rules/Admin/DocketingSettingsService.cs", Method("var x = 1;"));
+
+        var scanned = WriteScanFiles([reader, draft, settings]).Select(f => f.Path).ToList();
+        Assert.Contains(reader.Item1, scanned);
+        Assert.Contains(settings.Item1, scanned);
+        Assert.DoesNotContain(draft.Item1, scanned);
+
+        Assert.NotEmpty(GrantingWrites(reader.Item1, reader.Item2));
+    }
+
+    /// <summary>The files the granting-write scan covers (#4285, uac-r2 ruling 1): every file that names or declares a notice group type, plus
+    /// the settings files listed in <see cref="AllowedFiles"/> (the save-time team check reads teams there).</summary>
+    internal static IEnumerable<(string Path, string Source)> WriteScanFiles(IEnumerable<(string Path, string Source)> files) =>
+        files.Where(f => AllowedFiles.Contains(f.Path, StringComparer.Ordinal) || ReadsANoticeGroup(f.Source));
+
+    private static bool ReadsANoticeGroup(string source)
+    {
+        var root = CSharpSyntaxTree.ParseText(source).GetRoot();
+        return root.DescendantNodes().OfType<IdentifierNameSyntax>().Any(n => NoticeGroupTypes.Contains(n.Identifier.ValueText, StringComparer.Ordinal))
+            || root.DescendantNodes().OfType<TypeDeclarationSyntax>().Any(t => NoticeGroupTypes.Contains(t.Identifier.ValueText, StringComparer.Ordinal));
+    }
+
     private static string Method(string body) => "class Fixture { async Task M() { " + body + " } }";
 
     internal static List<string> NamesANoticeGroupType(string path, string source)
@@ -229,14 +273,23 @@ public class NoticeGroupGrantsNothingGuardTests
         foreach (var literal in root.DescendantNodes().OfType<LiteralExpressionSyntax>().Where(l => l.IsKind(SyntaxKind.StringLiteralExpression)))
         {
             var text = literal.Token.ValueText;
-            if (text is "ownerid" or "owningteam" || text.Contains("@odata.bind", StringComparison.Ordinal))
-                problems.Add($"{At(literal)}: owner or bind literal \"{text}\"");
+            if (text is "ownerid" or "owningteam" || text.Contains("ownerid", StringComparison.Ordinal) || text.Contains("owningteam", StringComparison.Ordinal))
+                problems.Add($"{At(literal)}: owner literal \"{text}\"");
+            else if (text.Contains("@odata.bind", StringComparison.Ordinal) && !BindsASystemUser(literal))
+                problems.Add($"{At(literal)}: a bind that is not to a systemuser \"{text}\"");
+            if (NamesAGrantingTarget(text))
+                problems.Add($"{At(literal)}: a team, membership or role target \"{text}\"");
         }
 
-        foreach (var text in root.DescendantNodes().OfType<InterpolatedStringExpressionSyntax>())
+        foreach (var interpolated in root.DescendantNodes().OfType<InterpolatedStringExpressionSyntax>())
         {
-            if (text.ToString().Contains("@odata.bind", StringComparison.Ordinal) || text.ToString().Contains("ownerid", StringComparison.Ordinal))
-                problems.Add($"{At(text)}: owner or bind string");
+            var text = interpolated.ToString();
+            if (text.Contains("ownerid", StringComparison.Ordinal) || text.Contains("owningteam", StringComparison.Ordinal))
+                problems.Add($"{At(interpolated)}: owner string");
+            else if (text.Contains("@odata.bind", StringComparison.Ordinal) && !BindsASystemUser(interpolated))
+                problems.Add($"{At(interpolated)}: a bind that is not to a systemuser");
+            if (NamesAGrantingTarget(text))
+                problems.Add($"{At(interpolated)}: a team, membership or role target");
         }
 
         foreach (var creation in root.DescendantNodes().OfType<BaseObjectCreationExpressionSyntax>())
@@ -264,6 +317,27 @@ public class NoticeGroupGrantsNothingGuardTests
 
         return problems;
     }
+
+    /// <summary>A bind key whose assigned value is a literal or interpolated string that starts with <c>/systemusers(</c> (#4285, uac-r2
+    /// ruling 2: a lookup to a systemuser grants nothing). Any other shape (a variable, a computed set, a JSON body) fails closed.</summary>
+    private static bool BindsASystemUser(ExpressionSyntax key)
+    {
+        if (key.Parent is not ArgumentSyntax { Parent: BracketedArgumentListSyntax { Parent: ExpressionSyntax access } }
+            || access is not (ImplicitElementAccessSyntax or ElementAccessExpressionSyntax)
+            || access.Parent is not AssignmentExpressionSyntax assignment || assignment.Left != access)
+            return false;
+        var value = assignment.Right switch
+        {
+            LiteralExpressionSyntax l when l.IsKind(SyntaxKind.StringLiteralExpression) => l.Token.ValueText,
+            InterpolatedStringExpressionSyntax i => i.Contents.FirstOrDefault() is InterpolatedStringTextSyntax first ? first.TextToken.ValueText : "",
+            _ => "",
+        };
+        return value.StartsWith("/systemusers(", StringComparison.Ordinal);
+    }
+
+    private static bool NamesAGrantingTarget(string text) =>
+        text.Contains("/teams(", StringComparison.OrdinalIgnoreCase) || text.Contains("/teammemberships(", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("/roles(", StringComparison.OrdinalIgnoreCase);
 
     private static bool NamesTeamTable(ExpressionSyntax expression) => expression switch
     {
