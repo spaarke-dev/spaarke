@@ -152,3 +152,20 @@ A1, B1 and C1 are chosen. **The ISS-074 (#4284) server fix is built inside task 
 ## 8. Size
 
 If it grows past one reviewable change, it splits into **196a** (this note), **196b** (the page and the BFF change B1, if chosen) and **196c** (read-only forms and deploy). The owner is told before the split.
+
+### uac-r2 on the ISS-074 design: no objection, with conditions (2026-12-14)
+
+1. **Authorization first.** The route's caller checks run first, so only an authorized caller can see the 409 or the 503.
+2. **TTL on the pending key.** It is longer than the job's maximum run plus retries. When it has expired, publish still takes the run lock.
+3. **The /draft enqueue fails:** the route releases the key, owner-checked (compare-and-delete).
+4. **Publish takes the lock first,** then checks the key, holds the lock through the write, and releases it on every exit.
+5. **Tests:**
+   - queued → 409;
+   - running → 409;
+   - terminal → OK;
+   - transient → 409;
+   - cache fault → 503;
+   - expired key with the lock held → 409;
+   - unauthorized → the usual refusal.
+
+**Review:** one Opus pass on the lock and cache correctness, plus a scoped check of B1.
