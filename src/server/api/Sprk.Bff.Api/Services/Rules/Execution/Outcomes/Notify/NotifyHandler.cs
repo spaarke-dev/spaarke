@@ -382,6 +382,11 @@ internal sealed class NotifyHandler : IOutcomeHandler
     /// shared member), whose recipients are its group's enabled members, or its fallback person when that group cannot be used or is not
     /// configured. A role that does not resolve, or a group or role whose read faults, covers nobody: the member is then notified here too
     /// (a possible second notice is preferred to a lost one). Never throws but for cancellation.
+    /// <para>uac-r2 PR fix, the limit of that rule: "a second notice rather than a lost one" holds only when THIS prediction read faults. The
+    /// prediction cannot see the other intent's own timing-dependent gates. When the other intent then drops a covered person itself, this
+    /// intent has already skipped them as <see cref="Codes.GroupMemberDuplicate"/>, and that person gets no notice from either intent. Such
+    /// drops: a final-delivery outbox fault, an identity read fault, an access check that cannot be answered, a group fault that turns into its
+    /// fallback, or a member added after it settled. The drop is not silent: the other intent codes and counts it on its own delivery.</para>
     /// </summary>
     private async Task<IReadOnlySet<Guid>> CoveredByOtherIntentsAsync(OutcomeContext context, NotifyIntent intent, Guid sourceActionId, CancellationToken ct)
     {

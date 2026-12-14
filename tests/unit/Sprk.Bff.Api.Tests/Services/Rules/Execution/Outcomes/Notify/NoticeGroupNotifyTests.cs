@@ -302,6 +302,34 @@ public sealed class NoticeGroupNotifyTests
         world.Logs.Any(l => l.Contains(NotifyHandler.Codes.GroupTooLarge)).Should().Be(fallsBack);
     }
 
+    [Theory(DisplayName = "407c uac-r2 PR fix (must fire): a page of cap + 1 rows with an empty or a duplicate id is over the cap and falls back; never narrowed to cap members")]
+    [InlineData("empty-id")]
+    [InlineData("duplicate-id")]
+    public async Task APageOverTheCap_WithAnEmptyOrDuplicateId_FallsBack(string @case)
+    {
+        var world = new World { Groups = new NoticeGroupSettings { TeamByRole = new Dictionary<string, Guid>(StringComparer.Ordinal) { [TeamRole] = Team }, MaxMembers = 3 } };
+        world.Members.Clear();
+        world.Members.AddRange([(MemberA, false), (MemberB, false), (MemberC, false), (@case == "empty-id" ? Guid.Empty : MemberC, false)]);
+
+        (await world.Handler().ApplyAsync(world.Context(Notify("annuity", TeamRole)), OutcomeApplyMode.Apply, CancellationToken.None)).Should().Be(OutcomeApplyResult.Done);
+
+        world.Outbox.Select(r => r.GetAttributeValue<EntityReference>("ownerid").Id).Should().Equal([Paralegal], "the fallback, never the three members left after the drop");
+        world.Logs.Should().Contain(l => l.Contains(NotifyHandler.Codes.GroupTooLarge));
+    }
+
+    [Fact(DisplayName = "407c uac-r2 PR fix (must not fire): a page within the cap that carries an empty id is delivered to its real members")]
+    public async Task APageWithinTheCap_WithAnEmptyId_IsDelivered()
+    {
+        var world = new World { Groups = new NoticeGroupSettings { TeamByRole = new Dictionary<string, Guid>(StringComparer.Ordinal) { [TeamRole] = Team }, MaxMembers = 3 } };
+        world.Members.Clear();
+        world.Members.AddRange([(MemberA, false), (Guid.Empty, false), (MemberB, false)]);
+
+        await world.Handler().ApplyAsync(world.Context(Notify("annuity", TeamRole)), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        world.Outbox.Select(r => r.GetAttributeValue<EntityReference>("ownerid").Id).Should().Equal(MemberA, MemberB);
+        world.Logs.Should().NotContain(l => l.Contains(NotifyHandler.Codes.GroupTooLarge));
+    }
+
     [Theory(DisplayName = "407c uac-r2 hard maximum (runtime): a cap outside 1..500 that reaches the resolver is clamped, so never more than 501 members are read")]
     [InlineData(10_000, NoticeGroups.HardMaxMembers + 1)]
     [InlineData(501, NoticeGroups.HardMaxMembers + 1)]

@@ -209,14 +209,17 @@ internal static class NoticeGroups
             var rows = (await dataverse.RetrieveMultipleAsync(membersQuery, ct).ConfigureAwait(false))?.Entities
                 ?? throw new InvalidOperationException("The member read returned no collection.");
 
+            // uac-r2 PR fix: the cap is judged on the rows read, BEFORE an empty or duplicate id is dropped, so a page of cap + 1 rows is never
+            // narrowed to cap members and delivered as if whole (that would be truncation).
+            if (rows.Count > cap)
+                return Settled(NoticeGroupStatus.TooLarge, Outcomes.TooLarge);
+
             var members = rows.Where(r => r.Id != Guid.Empty)
                 .GroupBy(r => r.Id)
                 .Select(g => g.First())
                 .OrderBy(r => r.Id)
                 .Select(r => new NoticeGroupMember(r.Id, IsEnabledPerson(r)))
                 .ToList();
-            if (members.Count > cap)
-                return Settled(NoticeGroupStatus.TooLarge, Outcomes.TooLarge);
             if (members.Count == 0)
                 return Settled(NoticeGroupStatus.Empty, Outcomes.NoMember);
             if (!members.Any(m => m.IsEnabledPerson))
