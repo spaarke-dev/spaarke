@@ -184,6 +184,41 @@ public class EngineEventWriterCallerGuardTests
         Assert.False(IsAllowedOutsideCall(typeof(EngineWriterControlCloseCall), typeof(EngineEventWriter), nameof(EngineEventWriter.CloseAsync)));
     }
 
+    /// <summary>
+    /// Task 411a (design decision 2; uac-r2 standing rule): the ONLY classes that may call <see cref="EngineEventWriter.MarkMissedAsync"/>, the
+    /// Miss route, anywhere in the BFF, the engine's own namespace included. Each also has its row in <see cref="AllowedOutsideCalls"/> when it
+    /// sits outside <c>Services/Rules/Execution</c>.
+    /// </summary>
+    private static readonly Type[] MissRouteCallers = [];
+
+    private static Type[] MissCallers(IEnumerable<Type> types) =>
+        Callers(types).Where(c => c.Route == typeof(EngineEventWriter) && c.Target == nameof(EngineEventWriter.MarkMissedAsync))
+            .Select(c => c.Type).Distinct().ToArray();
+
+    [Fact(DisplayName = "411a guard: only the miss sweep calls the engine writer's Miss route (MarkMissedAsync), anywhere in the BFF")]
+    public void OnlyTheMissSweep_CallsTheMissRoute()
+    {
+        var callers = MissCallers(BffTypes.Value);
+
+        Assert.True(callers.All(MissRouteCallers.Contains),
+            "Only the miss sweep may mark a Task missed (task 411a): the Miss route closes engine Tasks app-only as the system. Found:\n"
+            + string.Join("\n", callers.Where(c => !MissRouteCallers.Contains(c)).Select(c => c.FullName)));
+        Assert.True(MissRouteCallers.All(callers.Contains), "every reviewed miss caller is found calling the route (the allowance is not stale)");
+    }
+
+    [Fact(DisplayName = "411a guard controls: a Miss route call from any other class fires; naming it does not; the close's allowance does not cover it")]
+    public void MissRouteGuard_MustFireAndMustNotFire()
+    {
+        Assert.Contains(typeof(EngineWriterControlMissCall), MissCallers(IlCallScan.WithNested(typeof(EngineWriterControlMissCall))));
+        Assert.DoesNotContain(typeof(EngineWriterControlMissCall), MissRouteCallers);
+        Assert.True(Outside(IlCallScan.WithNested(typeof(EngineWriterControlMissCall))).Length > 0, "an outsider calling MarkMissedAsync must fire");
+        Assert.Empty(MissCallers([typeof(EngineWriterControlNameOnly)]));
+        Assert.False(IsAllowedOutsideCall(typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService), typeof(EngineEventWriter), nameof(EngineEventWriter.MarkMissedAsync)));
+        // Inside the engine's namespace the general guard is silent, so the Miss route's own guard is what refuses it there.
+        Assert.Contains(typeof(Sprk.Bff.Api.Services.Rules.Execution.ArchControls.EngineWriterControlMissInsideTheEngine),
+            MissCallers(IlCallScan.WithNested(typeof(Sprk.Bff.Api.Services.Rules.Execution.ArchControls.EngineWriterControlMissInsideTheEngine))));
+    }
+
     private static string[] Outside(IEnumerable<Type> types) =>
         Callers(types)
             .Where(c => !AllowedOutsideTheEngine.Contains(c.Type))
@@ -243,6 +278,13 @@ internal static class EngineWriterControlConfirmCall
 {
     internal static Task<EngineEventWriteResult> Run(EngineEventWriter writer, EngineRunRoute route, EngineEventConfirm confirm) =>
         writer.ConfirmAsync(route, confirm, CancellationToken.None);
+}
+
+/// <summary>MUST FIRE (task 411a): a caller of the Miss route that is not the miss sweep.</summary>
+internal static class EngineWriterControlMissCall
+{
+    internal static Task<EngineEventWriteResult> Run(EngineEventWriter writer, EngineRunRoute route, EngineEventMiss miss) =>
+        writer.MarkMissedAsync(route, miss, CancellationToken.None);
 }
 
 /// <summary>MUST NOT FIRE: only names the routes.</summary>
