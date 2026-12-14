@@ -84,6 +84,9 @@ public sealed class EventStateWriteOwnerGuardTests
                     (10, "sprk_communication's own status (send, delivery, delete), not sprk_event."),
                 ["src/server/api/Sprk.Bff.Api/Services/Communication/EmailUploadCaptureService.cs"] =
                     (2, "sprk_communication's status at capture, not sprk_event."),
+                ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Notify/EmailDraftHandler.cs"] =
+                    (2, "sprk_communication's Draft status and statecode at create (the rules engine's email draft, spaarke-rules-engine-r1 task 407b; "
+                        + "Draft only, pinned by EmailDraftOutcomeGuardTests), not sprk_event: the file names sprk_event only as a filing table."),
                 ["src/server/api/Sprk.Bff.Api/Services/Signals/SignalWriter.cs"] =
                     (2, "sprk_signal's due date (the subject's date it last saw), not sprk_event."),
                 ["src/server/api/Sprk.Bff.Api/Services/Workspace/TodoGenerationService.cs"] =
