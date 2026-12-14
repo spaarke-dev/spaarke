@@ -11,9 +11,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | None active. 041 ✅ (dev build 83 = d05d1c3e10, GATE PASS 2026-12-13). Next: task 040 remainder (four Binding rows, owner go) then 042 |
-| **Step** | Dev runs our work as build 83. uac-r2's candidate 84 (plain master) would take it off dev unless 84 includes this branch: owner decision. Binding rows: `Deploy-ContractsR2Schema.ps1 -Item Consumer` (scoped to our 4 rows; not Seed-PlaybookConsumers.ps1, which upserts every row) |
-| **Status** | 001, 002, 003, 010–014, 020, 021 ✅; 022, 023, 025 🔄 [wip] (portable parts built; rest waits for the shared runner); 030 ✅; 031 🔄 (built; live checks at 041/042); 032 ✅; 024, 033 🔲; 040 🔄 |
+| **Task** | None active. 040 ✅ (Binding rows on DEV 2026-12-13), 041 ✅ (dev build 83). Next: task 042 (Profile Code Page + plugin; needs the owner's sign-in) |
+| **Step** | Dev build 84 = `d9ca29afae` (this branch + master 263989db3a) being deployed by uac-r2 with the owner's go; await LIVE/GATE, then record it in decisions.md |
+| **Status** | 001, 002, 003, 010–014, 020, 021 ✅; 022, 023, 025 🔄 [wip] (portable parts built; rest waits for the shared runner); 030 ✅; 031 🔄 (built; live checks at 041/042); 032 ✅; 024, 033 🔲; 040 ✅ |
 | **Next Action** | Pre-merge (our first master PR): if consolidation 063j is on master, add the ContractReviewJobHandler census exception naming 063l, and tell consolidation when the PR opens (decisions 2026-12-11). | 033 ✅ (routing eval; its -Live mode first runs at 044 — check the trace columns customDimensions.oid/ToolName on completion lines and the sprk_triggeredby expand). Next portable work: 043 prep or 024 when accelerator engines land; 040–042 need owner go. 042 plugin checklist: build with `SPAARKE_BFF_HOST` and `SPAARKE_COPILOT_AUTH_CONFIG_ID` set (A1 id from the owner); validate with Agents Toolkit / Developer Portal; confirm named `run_for_functions` loads, the per-agent sign-in card, and `copilotAgents` + `agentSkills` in one package; C3 register row recorded by consolidation (PR #4101) against plugin v1.3.0 at d41ab90f22; before upload, send consolidation the plugin diff since d41ab90f22 if it changed beyond the test constant (d34bf85f54). Task 042 must add the `sprk_agentprofile` row (`src\solutions\AgentProfile\dist\sprk_agentprofile.html`) to the deploy script. Open authority question: who may write Firm/Role layers and set the role link (ADR-028) |
 
 ### Task 030 state
