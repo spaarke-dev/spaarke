@@ -81,7 +81,11 @@ public class IpWizardRunBindingGuardTests
         // batch column, read-only and for its status alone (Completed or not), to say a right's links are not all written yet. It hands the row
         // to nobody, mints no run handle and takes no token. Accepted by uac-r2 2026-12-13 (ruling 3 on task 061): status and family only,
         // after the access checks.
-        new(FindAsync, new HashSet<MemberSig> { BindRunAsync, LinksPendingAsync }, CallersMustReference: true, OwnType: Writer),
+        // Task 037b b3a (uac-r2 b3a ruling 1b): the run-completion job re-reads the row through the writer, as the application, from the run
+        // key its message carries (nothing else), and refuses a row whose status, run key or inputs hash is not the one it needs; its
+        // final-delivery path re-reads it to write Failed. It returns no row content to anyone.
+        new(FindAsync, new HashSet<MemberSig> { BindRunAsync, LinksPendingAsync, IpWizardRunJobWriterGuardTests.JobComplete, IpWizardRunJobWriterGuardTests.JobFail },
+            CallersMustReference: true, OwnType: Writer),
         // Task 037b b2b (uac-r2 b1+b2a pass 2, K4): a run is started only by the family wizard's commit, with a bound run and the one
         // factory's canonical inputs; the raw start (id, action, JSON) is the writer's own (no BFF caller), and a bound run is minted only by
         // the binding after its gate.
@@ -90,7 +94,11 @@ public class IpWizardRunBindingGuardTests
         new(BoundRunCtor, new HashSet<MemberSig> { BindRunAsync }, CallersMustReference: true),
         // uac-r2 pass 2 (K1): the run row's progress is written only by the writer itself and the commit path (b2b, uac-r2 b1+b2a pass 2); b2c
         // and the run job are added with uac-r2's sign-off. The writer decides from its own read of the row, never from the row it is handed.
-        new(UpdateProgressAsync, new HashSet<MemberSig> { CommitAsync }, CallersMustReference: true, OwnType: Writer),
+        // Task 037b b3a (uac-r2 b3a scope): the run job moves a Completing run to Completed (its links written, its members' links complete)
+        // or, after its final delivery, to Failed with a reason code, through the same writer (row-version conditional, deciding from its own
+        // re-read, stamping the pending completer at Completed).
+        new(UpdateProgressAsync, new HashSet<MemberSig> { CommitAsync, IpWizardRunJobWriterGuardTests.JobComplete, IpWizardRunJobWriterGuardTests.JobFail },
+            CallersMustReference: true, OwnType: Writer),
         // Task 037b K-b2b-1: the commit that lost the progress race re-reads the run through the writer (status only, no row content, K2) and settles it (K2 of b2b pass 1).
         new(SettleAfterConflictAsync, new HashSet<MemberSig> { CommitAsync }, CallersMustReference: true, OwnType: Writer),
         // uac-r2 b2b pass 2 (F4): a member right is created only by the commit, under a bound run (the writer takes its run id from nothing
@@ -239,6 +247,22 @@ public class IpWizardRunBindingGuardTests
         Assert.DoesNotContain(ChainProblems(references, pins), p => p.Contains("::FindAsync(", StringComparison.Ordinal)
                                                                       || p.Contains("::StartAsync(", StringComparison.Ordinal)
                                                                       || p.Contains("::TryRead(", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "IP wizard run binding guard control (must not fire): a listed progress caller passes; the job is listed")]
+    public void AListedProgressCallerPasses()
+    {
+        using var module = Controls();
+        var references = References(module).Where(r => r.Outer == Fixtures).ToList();
+        var foreign = Sig(Fixtures, nameof(IpWizardRunBindingGuardControlFixtures.ForeignProgress), Writer, Row, "Sprk.Bff.Api.Services.Ip.IpWizardRunProgress");
+        var pins = PinsOf(module).Select(p => p.Target == UpdateProgressAsync || p.Target == FindAsync
+            ? p with { Callers = new HashSet<MemberSig>(p.Callers) { foreign, Sig(Fixtures, nameof(IpWizardRunBindingGuardControlFixtures.ForeignFind), Writer) } }
+            : p).ToList();
+
+        Assert.DoesNotContain(ChainProblems(references, pins), p => p.Contains("::UpdateProgressAsync(", StringComparison.Ordinal)
+                                                                      || p.Contains("::FindAsync(", StringComparison.Ordinal));
+        Assert.Contains(Pins.Single(p => p.Target == UpdateProgressAsync).Callers, c => c == IpWizardRunJobWriterGuardTests.JobComplete);
+        Assert.Contains(Pins.Single(p => p.Target == UpdateProgressAsync).Callers, c => c == IpWizardRunJobWriterGuardTests.JobFail);
     }
 
     [Fact(DisplayName = "IP wizard run binding guard control (must not fire): reading CompletedBy, not the raw completer, passes")]
