@@ -304,7 +304,7 @@ internal sealed class IpWizardRunWriter
     /// and never replaced by another person.
     /// </summary>
     /// <exception cref="ArgumentException">The progress is malformed.</exception>
-    /// <exception cref="InvalidOperationException">The run is Completed, or the progress names a second completer.</exception>
+    /// <exception cref="InvalidOperationException">The run is Completed.</exception>
     /// <exception cref="DBConcurrencyException">The row changed since <paramref name="run"/> was read.</exception>
     internal async Task UpdateProgressAsync(IpWizardRunRow run, IpWizardRunProgress progress, CancellationToken ct)
     {
@@ -349,10 +349,16 @@ internal sealed class IpWizardRunWriter
         if (progress.MembersJson is { } json)
             fields[MembersColumn] = json;
         // uac-r2 pass 2 (F4-a): the completer is stamped only when the run reaches Completed, and only when that person is not the starter.
-        // "Set once" follows from Completed being final; a non-Completed progress naming another person (a stalled Completing run retried
-        // by a third person who passed the gate) is not refused and stamps nothing.
-        if (progress.Status == IpWizardRunStatus.Completed && progress.CompletedBy is { } by && by != stored.RequestedBy)
-            fields[CompletedByColumn] = new EntityReference(SystemUserTable, by);
+        // uac-r2 b2c pass 1 (F4-1, ruling c; no new column): before Completed, sprk_completedbyid holds the PENDING completer, the first
+        // non-starter a progress named (a person who completed a run another person started); it is the completer only once the run is
+        // Completed (with sprk_completedon), when this writer stamps it. A later person never replaces it (a stalled Completing run retried by
+        // a third person keeps the first). A Completed progress with no pending completer stamps the one it names, if not the starter; one
+        // that names none (the b3 job, an older run, the engine path) stamps none: never a guess.
+        // Pass 1 rulings, round 2 (K2): a Failed progress never records a completer (the completer of a run it fails is nobody's to name).
+        var completer = stored.StoredCompleter
+                        ?? (progress.Status != IpWizardRunStatus.Failed && progress.CompletedBy is { } by && by != stored.RequestedBy ? by : null);
+        if (completer is { } person && (stored.StoredCompleter is null || progress.Status == IpWizardRunStatus.Completed))
+            fields[CompletedByColumn] = new EntityReference(SystemUserTable, person);
         if (progress.Status == IpWizardRunStatus.Completed)
             fields[CompletedOnColumn] = _time.GetUtcNow().UtcDateTime;
 
@@ -417,7 +423,7 @@ internal sealed class IpWizardRunWriter
             BasisRightId: Ref(BasisRightColumn),
             Action: e.GetAttributeValue<string>(ActionColumn) ?? string.Empty,
             RequestedBy: Ref(RequestedByColumn) ?? Guid.Empty,
-            CompletedBy: Ref(CompletedByColumn),
+            StoredCompleter: Ref(CompletedByColumn),
             InputsJson: e.GetAttributeValue<string>(InputsColumn) ?? string.Empty,
             InputsHash: e.GetAttributeValue<string>(InputsHashColumn) ?? string.Empty,
             MembersJson: e.GetAttributeValue<string>(MembersColumn),
@@ -472,15 +478,27 @@ internal enum IpWizardRunStartOutcome
 internal sealed record IpWizardRunStartResult(IpWizardRunStartOutcome Outcome, IpWizardRunRow? Run, string? OwnerRefusalCode);
 
 /// <summary>Task 037b (b1): a wizard run row as read (as the application).</summary>
+/// <remarks><para><c>StoredCompleter</c> is <c>sprk_completedbyid</c> as stored (uac-r2 b2c pass 1, F4-1, ruling c): while <c>Status</c> is
+/// not Completed, the PENDING completer (the first person other than the starter whose completion progress was recorded); once Completed, the
+/// completer. Only <see cref="IpWizardRunWriter"/> reads it, to keep the pending completer and stamp it at Completed.</para>
+/// <para><see cref="CompletedBy"/> is the completer every other reader sees (pass 1 rulings, round 2): the stored value only when the run is
+/// Completed, otherwise <c>null</c>, so a pending completer is never shown as the completer (the b3 Decision Record names a completer only
+/// from a Completed run).</para></remarks>
 internal sealed record IpWizardRunRow(
-    Guid RowId, Guid RunId, Guid FamilyId, Guid? BasisRightId, string Action, Guid RequestedBy, Guid? CompletedBy, string InputsJson,
+    Guid RowId, Guid RunId, Guid FamilyId, Guid? BasisRightId, string Action, Guid RequestedBy, Guid? StoredCompleter, string InputsJson,
     string InputsHash, string? MembersJson, int MemberCount, int CreatedCount, IpWizardRunStatus Status, string? StatusReason,
-    bool LinksPending, int Attempts, int RedriveCount, DateTime? CompletedOn, string? RowVersion);
+    bool LinksPending, int Attempts, int RedriveCount, DateTime? CompletedOn, string? RowVersion)
+{
+    /// <summary>The run's completer, a person other than its starter: only once the run is Completed; <c>null</c> before then and when nobody
+    /// else completed it (uac-r2 b2c pass 1 rulings, round 2: the column is read as the completer only at Completed).</summary>
+    public Guid? CompletedBy => Status == IpWizardRunStatus.Completed ? StoredCompleter : null;
+}
 
 /// <summary>
 /// Task 037b (b1): the progress of a run. <paramref name="MembersJson"/> (a JSON array; null keeps the stored list) holds per member its
 /// index, member key, right id, status, refusal code and links-pending flag; <paramref name="CompletedBy"/> is the server-resolved user who
-/// completed a run another user started (set once).
+/// completed a run another user started: kept on the row as the pending completer by the first progress that names one (never a Failed
+/// progress), stamped as the completer only when the run reaches Completed, never replaced (uac-r2 b2c pass 1, F4-1).
 /// </summary>
 internal sealed record IpWizardRunProgress(
     IpWizardRunStatus Status, int CreatedCount, string? MembersJson, bool LinksPending, int Attempts, string? StatusReason = null,

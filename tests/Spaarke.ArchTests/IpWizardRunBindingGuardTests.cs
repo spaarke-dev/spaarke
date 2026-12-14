@@ -43,6 +43,7 @@ public class IpWizardRunBindingGuardTests
     private const string Preview = "Sprk.Bff.Api.Services.Ip.IpFamilyWizardService";
     private const string MemberWriter = "Sprk.Bff.Api.Services.Ip.IpWizardMemberWriter";
     private const string FactSource = "Sprk.Bff.Api.Services.Ip.IpFactSource";
+    private const string Row = "Sprk.Bff.Api.Services.Ip.IpWizardRunRow";
 
     internal static readonly MemberSig VerifyAsync = Sig(Confirmation, nameof(IEngineRunConfirmation.VerifyAsync), Guid, Guid, Guid, Guid, Ct);
     internal static readonly MemberSig BindRunAsync = Sig(Binding, "BindRunAsync", BindRequest, Guid, Ct);
@@ -60,6 +61,9 @@ public class IpWizardRunBindingGuardTests
     internal static readonly MemberSig MemberCreateAsync = Sig(MemberWriter, "CreateAsync", "Sprk.Bff.Api.Services.Ip.IpWizardBoundRun", "Sprk.Bff.Api.Services.Ip.IpWizardMemberSpec", "Sprk.Bff.Api.Services.Ip.IpWizardCommitCaller", "System.String", Ct);
 
     /// <summary>Task 061: the fact read's links-pending signal (the right's filing batch id, then the run row's status). See the pin below.</summary>
+    internal static readonly MemberSig StoredCompleterGetter = Sig(Row, "get_StoredCompleter");
+    internal static readonly MemberSig CompletedByGetter = Sig(Row, "get_CompletedBy");
+    internal static readonly MemberSig RowPrintMembers = Sig(Row, "PrintMembers", "System.Text.StringBuilder");
     internal static readonly MemberSig LinksPendingAsync = Sig(FactSource, "LinksPendingAsync", "Sprk.Bff.Api.Services.Ip.IpFactRight", Ct);
 
     /// <summary>One pinned member: the methods allowed to reference it, whether each of them must (a rename check), and a type whose own
@@ -103,7 +107,23 @@ public class IpWizardRunBindingGuardTests
             .Where(t => t.Interfaces.Any(i => i.InterfaceType.FullName == Confirmation))
             .SelectMany(t => t.Methods.Where(m => m.Name == nameof(IEngineRunConfirmation.VerifyAsync) || m.Name == Confirmation + "." + nameof(IEngineRunConfirmation.VerifyAsync)))
             .Select(m => new Pin(SigOf(m), new HashSet<MemberSig> { BindRunAsync }, CallersMustReference: false)),
+        StoredCompleterPin(module),
     ];
+
+    /// <summary>uac-r2 b2c pass 2 (F4-1): the run row's raw completer column holds the PENDING completer while a run is Completing, so it is
+    /// read only by the writer itself and by the row's own members (<c>CompletedBy</c>, which shows it only at Completed, and the record's
+    /// synthesized <c>PrintMembers</c> and <c>Deconstruct</c>). Every other reader (b3's job, the Decision Record, a read API) uses
+    /// <c>CompletedBy</c>; reading <c>StoredCompleter</c> there would name a pending completer as the completer.</summary>
+    internal static Pin StoredCompleterPin(ModuleDefinition module) => new(
+        StoredCompleterGetter,
+        new HashSet<MemberSig>(
+            module.GetTypes().Where(t => t.FullName == Row).SelectMany(t => t.Methods).Where(m => m.Name == "Deconstruct").Select(SigOf))
+        {
+            CompletedByGetter,
+            RowPrintMembers,
+        },
+        CallersMustReference: false,
+        OwnType: Writer);
 
     /// <summary>The methods (full signature) allowed to reference <see cref="BindAsync"/>: the family wizard's commit and completion.</summary>
     /// <remarks>Task 037b b2b (uac-r2 b1+b2a pass 2): the commit, which binds before any write. b2c adds the completion with uac-r2's sign-off.</remarks>
@@ -199,6 +219,7 @@ public class IpWizardRunBindingGuardTests
     [InlineData(nameof(IpWizardRunBindingGuardControlFixtures.ForeignBoundRun), ".ctor")]
     [InlineData(nameof(IpWizardRunBindingGuardControlFixtures.ForeignProgress), "UpdateProgressAsync")]
     [InlineData(nameof(IpWizardRunBindingGuardControlFixtures.ForeignMemberCreate), "CreateAsync")]
+    [InlineData(nameof(IpWizardRunBindingGuardControlFixtures.ForeignStoredCompleterRead), "get_StoredCompleter")]
     public void FiresOnAHandleTouchedOutsideItsPins(string fixture, string target)
     {
         using var module = Controls();
@@ -218,6 +239,28 @@ public class IpWizardRunBindingGuardTests
         Assert.DoesNotContain(ChainProblems(references, pins), p => p.Contains("::FindAsync(", StringComparison.Ordinal)
                                                                       || p.Contains("::StartAsync(", StringComparison.Ordinal)
                                                                       || p.Contains("::TryRead(", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "IP wizard run binding guard control (must not fire): reading CompletedBy, not the raw completer, passes")]
+    public void ReadingCompletedByPasses()
+    {
+        using var module = Controls();
+        var references = References(module).Where(r => r.Outer == Fixtures).ToList();
+        Assert.Contains(references, r => r.Source.Contains("::" + nameof(IpWizardRunBindingGuardControlFixtures.CompletedByRead) + "(", StringComparison.Ordinal)
+                                         && r.Target == CompletedByGetter.ToString());
+
+        Assert.DoesNotContain(ChainProblems(references, PinsOf(module)),
+            p => p.StartsWith($"{Fixtures}::{nameof(IpWizardRunBindingGuardControlFixtures.CompletedByRead)}(", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "IP wizard run binding: the raw completer pin knows the run row's own readers (the record still declares them)")]
+    public void TheStoredCompleterPinListsTheRowsOwnReaders()
+    {
+        using var module = Bff();
+        var pin = StoredCompleterPin(module);
+
+        Assert.Contains(pin.Callers, c => c.Name == "Deconstruct");
+        Assert.Contains(References(module), r => r.Target == StoredCompleterGetter.ToString() && r.Source == CompletedByGetter.ToString());
     }
 
     [Fact(DisplayName = "IP wizard run binding guard control (must fire): a caller of BindAsync that is not allowed")]
@@ -352,6 +395,10 @@ internal static class IpWizardRunBindingGuardControlFixtures
 
     internal static IpWizardBoundRun ForeignBoundRun(IpWizardRunInputs.InputsHash hash) =>
         new(System.Guid.Empty, System.Guid.Empty, System.Guid.Empty, "paris-filing", hash, System.Guid.Empty, false);
+
+    internal static Guid? ForeignStoredCompleterRead(IpWizardRunRow run) => run.StoredCompleter;
+
+    internal static Guid? CompletedByRead(IpWizardRunRow run) => run.CompletedBy;
 
     internal static Task ForeignProgress(IpWizardRunWriter runs, IpWizardRunRow run, IpWizardRunProgress progress) => runs.UpdateProgressAsync(run, progress, CancellationToken.None);
 

@@ -323,18 +323,115 @@ public sealed class IpWizardRunWriterTests
     }
 
     [Fact]
-    public async Task AStalledCompletingRun_CanBeRetriedByAThirdPerson_AndNoCompleterIsStampedBeforeCompleted()
+    public async Task AStalledCompletingRun_CanBeRetriedByAThirdPerson_AndASecondCompleterNeverReplacesTheFirst()
     {
-        // uac-r2 pass 2 (F4-a): B's progress on a Completing run stamps nothing; a third person C may then retry the stalled run.
+        // uac-r2 pass 2 (F4-a): a third person C may retry the stalled run. uac-r2 b2c pass 1 (F4-1, ruling c): B's progress keeps B on the
+        // row as the PENDING completer (not the completer: the run is not Completed, no sprk_completedon); C's never replaces B, nor does the
+        // Completed progress that names C.
         var run = (await Writer().StartRowAsync(Start(), CancellationToken.None)).Run!;
         await Writer().UpdateProgressAsync(run, new IpWizardRunProgress(IpWizardRunStatus.Completing, 0, null, true, 1, CompletedBy: UserB), CancellationToken.None);
-        _world.LastUpdate.Should().NotContainKey("sprk_completedbyid", "a completer is stamped only at Completed");
+        _world.LastUpdate.Should().Contain("sprk_completedbyid", new EntityReference("systemuser", UserB)).And.NotContainKey("sprk_completedon");
         var held = (await Writer().FindAsync(RunId, CancellationToken.None))!;
+        held.Status.Should().Be(IpWizardRunStatus.Completing);
+        held.StoredCompleter.Should().Be(UserB, "the pending completer, kept for the b3 job");
+        held.CompletedBy.Should().BeNull("a pending completer is never shown as the completer (pass 1 rulings, round 2)");
 
         await Writer().UpdateProgressAsync(held, new IpWizardRunProgress(IpWizardRunStatus.Completing, 0, null, true, 2, CompletedBy: UserC), CancellationToken.None);
 
+        _world.LastUpdate.Should().NotContainKey("sprk_completedbyid", "the first completer is kept");
+        var retried = (await Writer().FindAsync(RunId, CancellationToken.None))!;
+        retried.Attempts.Should().Be(2, "C's retry was written");
+        retried.StoredCompleter.Should().Be(UserB);
+
+        await Writer().UpdateProgressAsync(retried, new IpWizardRunProgress(IpWizardRunStatus.Completed, 0, null, false, 3, CompletedBy: UserC), CancellationToken.None);
+
+        _world.Rows.Single().GetAttributeValue<EntityReference>("sprk_completedbyid").Should().Be(new EntityReference("systemuser", UserB), "a later completer never overwrites the first");
+    }
+
+    [Fact]
+    public async Task ACompletersProgress_KeepsThePendingCompleter_AndTheRunIsStampedOnlyAtCompleted_ByAProgressThatNamesNone()
+    {
+        // uac-r2 b2c pass 1 (F4-1, ruling c): B's completion ends at Completing; the b3 job, which has no person, moves the run to Completed
+        // with a progress that names no completer, and the writer stamps the pending completer B then.
+        var run = (await Writer().StartRowAsync(Start(), CancellationToken.None)).Run!;
+        await Writer().UpdateProgressAsync(run, new IpWizardRunProgress(IpWizardRunStatus.Completing, 1, null, true, 1, CompletedBy: UserB), CancellationToken.None);
+        var completing = (await Writer().FindAsync(RunId, CancellationToken.None))!;
+        completing.CompletedOn.Should().BeNull("not stamped before Completed");
+        completing.RequestedBy.Should().Be(UserA, "the decider stays the starter");
+
+        await Writer().UpdateProgressAsync(completing, new IpWizardRunProgress(IpWizardRunStatus.Completed, 1, null, false, 2), CancellationToken.None);
+
+        _world.LastUpdate.Should().Contain("sprk_completedbyid", new EntityReference("systemuser", UserB)).And.ContainKey("sprk_completedon");
+        var completed = (await Writer().FindAsync(RunId, CancellationToken.None))!;
+        completed.CompletedBy.Should().Be(UserB);
+        completed.RequestedBy.Should().Be(UserA, "decider A and completer B are kept apart");
+    }
+
+    [Fact]
+    public async Task TheRunRowShowsItsCompleter_OnlyOnceTheRunIsCompleted_NeverThePendingOne()
+    {
+        // uac-r2 b2c pass 1 rulings, round 2 (point 1): sprk_completedbyid holds the pending completer while the run is not Completed; the
+        // row every reader gets (FindAsync) shows a completer only when the run is Completed. Completing and Failed: none; Completed: B.
+        var run = (await Writer().StartRowAsync(Start(), CancellationToken.None)).Run!;
+        await Writer().UpdateProgressAsync(run, new IpWizardRunProgress(IpWizardRunStatus.Completing, 1, null, true, 1, CompletedBy: UserB), CancellationToken.None);
+        var completing = (await Writer().FindAsync(RunId, CancellationToken.None))!;
+        _world.Rows.Single().GetAttributeValue<EntityReference>("sprk_completedbyid").Should().Be(new EntityReference("systemuser", UserB), "the column holds the pending completer");
+        completing.Status.Should().Be(IpWizardRunStatus.Completing);
+        completing.CompletedBy.Should().BeNull("Completing: no completer is shown");
+
+        await Writer().UpdateProgressAsync(completing, new IpWizardRunProgress(IpWizardRunStatus.Failed, 1, null, true, 2, "member_create_failed"), CancellationToken.None);
+        var failed = (await Writer().FindAsync(RunId, CancellationToken.None))!;
+        failed.StoredCompleter.Should().Be(UserB);
+        failed.CompletedBy.Should().BeNull("Failed: no completer is shown");
+
+        await Writer().UpdateProgressAsync(failed, new IpWizardRunProgress(IpWizardRunStatus.Completed, 1, null, false, 3), CancellationToken.None);
+        var completed = (await Writer().FindAsync(RunId, CancellationToken.None))!;
+        completed.CompletedBy.Should().Be(UserB, "Completed: the completer is shown");
+        completed.RequestedBy.Should().Be(UserA);
+    }
+
+    [Fact]
+    public async Task AFailedProgress_NeverRecordsACompleter()
+    {
+        // uac-r2 b2c pass 1 rulings, round 2 (K2): a Failed progress that names a person records no completer, pending or final, so a later
+        // Completed run never names them.
+        var run = (await Writer().StartRowAsync(Start(), CancellationToken.None)).Run!;
+
+        await Writer().UpdateProgressAsync(run, new IpWizardRunProgress(IpWizardRunStatus.Failed, 0, null, true, 1, "member_create_failed", CompletedBy: UserB), CancellationToken.None);
+
+        _world.LastUpdate.Should().NotContainKey("sprk_completedbyid", "a Failed progress never records a completer");
+        var failed = (await Writer().FindAsync(RunId, CancellationToken.None))!;
+        failed.Status.Should().Be(IpWizardRunStatus.Failed);
+        failed.StoredCompleter.Should().BeNull();
+        await Writer().UpdateProgressAsync(failed, new IpWizardRunProgress(IpWizardRunStatus.Completed, 1, null, false, 2), CancellationToken.None);
+        _world.Rows.Single().Contains("sprk_completedbyid").Should().BeFalse("nobody was recorded, so nobody is stamped");
+        (await Writer().FindAsync(RunId, CancellationToken.None))!.CompletedBy.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task TheStartersOwnProgress_KeepsNoPendingCompleter()
+    {
+        var run = (await Writer().StartRowAsync(Start(by: UserA), CancellationToken.None)).Run!;
+
+        await Writer().UpdateProgressAsync(run, new IpWizardRunProgress(IpWizardRunStatus.Completing, 0, null, true, 1, CompletedBy: UserA), CancellationToken.None);
+
+        _world.LastUpdate.Should().NotContainKey("sprk_completedbyid", "the starter is never a completer");
+        (await Writer().FindAsync(RunId, CancellationToken.None))!.CompletedBy.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ARunWhoseProgressNeverNamedACompleter_IsCompletedWithNone()
+    {
+        // An engine-path run, an older run, or a starter's own: no progress named a completer, so Completed stamps none (never a guess).
+        var run = (await Writer().StartRowAsync(Start(), CancellationToken.None)).Run!;
+        await Writer().UpdateProgressAsync(run, new IpWizardRunProgress(IpWizardRunStatus.Completing, 1, null, true, 1), CancellationToken.None);
         _world.LastUpdate.Should().NotContainKey("sprk_completedbyid");
-        (await Writer().FindAsync(RunId, CancellationToken.None))!.Attempts.Should().Be(2, "C's retry was written");
+        var completing = (await Writer().FindAsync(RunId, CancellationToken.None))!;
+
+        await Writer().UpdateProgressAsync(completing, new IpWizardRunProgress(IpWizardRunStatus.Completed, 1, null, false, 2), CancellationToken.None);
+
+        _world.LastUpdate.Should().NotContainKey("sprk_completedbyid").And.ContainKey("sprk_completedon");
+        (await Writer().FindAsync(RunId, CancellationToken.None))!.CompletedBy.Should().BeNull();
     }
 
     [Fact]

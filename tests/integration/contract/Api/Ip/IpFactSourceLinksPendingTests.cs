@@ -71,7 +71,22 @@ public class IpFactSourceLinksPendingTests
         text.GetProperty("linksPending").GetBoolean().Should().BeFalse();
     }
 
-    private static async Task<System.Text.Json.JsonElement> ReadAsync(int? runStatus, string? batchId, Guid? runFamily = null)
+    [Theory]
+    [InlineData(100000001)]
+    [InlineData(100000002)]
+    public async Task TheFactsOfARightWhoseRunRecordsACompleter_NeverShowTheCompleter_PendingOrCompleted(int status)
+    {
+        // task 037b b2c, uac-r2 pass 1 rulings round 2 (point 1): the run row's sprk_completedbyid is the pending completer while the run is
+        // Completing and the completer once Completed. The fact read takes the run's status alone: neither shows up in the document.
+        var completer = Guid.Parse("a0610000-0000-4000-8000-0000000000bb");
+
+        var document = await ReadAsync(runStatus: status, batchId: RunId.ToString("D"), completer: completer);
+
+        document.GetProperty("linksPending").GetBoolean().Should().Be(status != 100000002);
+        document.GetRawText().Should().NotContain(completer.ToString()).And.NotContainEquivalentOf("completedBy");
+    }
+
+    private static async Task<System.Text.Json.JsonElement> ReadAsync(int? runStatus, string? batchId, Guid? runFamily = null, Guid? completer = null)
     {
         var scenario = new IpFactsScenario();
         scenario.AddRight(Guid.Parse("a0610000-0000-4000-8000-0000000000a9"), IpFactsScenario.FamilyId, "2026-09-01", ("sprk_filingbatchid", batchId));
@@ -87,7 +102,8 @@ public class IpFactSourceLinksPendingTests
         {
             scenario.World.Add("sprk_ipwizardrun", Guid.NewGuid(), ("sprk_runid", RunId.ToString("D")),
                 ("sprk_status", InMemoryEntityWorld.Opt(status)), ("sprk_linkspending", status != 100000002),
-                ("sprk_regardingipfamily", InMemoryEntityWorld.Ref("sprk_ipfamily", runFamily ?? IpFactsScenario.FamilyId)));
+                ("sprk_regardingipfamily", InMemoryEntityWorld.Ref("sprk_ipfamily", runFamily ?? IpFactsScenario.FamilyId)),
+                ("sprk_completedbyid", completer is { } by ? InMemoryEntityWorld.Ref("systemuser", by) : null));
         }
 
         var runs = new IpWizardRunWriter(scenario.World.Entities.Object, new RecordOwnershipResolverDouble(), TimeProvider.System,
