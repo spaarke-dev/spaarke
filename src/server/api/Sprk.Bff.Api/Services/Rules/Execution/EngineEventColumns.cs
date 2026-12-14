@@ -51,8 +51,11 @@ internal static class EngineEventColumns
 
     /// <summary>
     /// Task 411-pre (owner 2026-12-14; task 411 design decision 1): the IANA zone id of the office calendar an engine Task was created under
-    /// (text, <see cref="OfficeTimeZoneMaxLength"/>). Writer-only: only the engine stamps it at create, and the miss sweep (task 411) reads it
-    /// only through <see cref="ReadOfficeTimeZone"/>, so a value a person could set never steers which day a deadline is missed on.
+    /// (text, <see cref="OfficeTimeZoneMaxLength"/>). Writer-only on BFF paths: only the engine stamps it at create. The miss sweep (task 411)
+    /// reads it only through <see cref="ReadOfficeTimeZone"/>, which trusts it only on an engine-stamped row this application created for
+    /// nobody, so a row a person created with the stamps and a zone of their own gets no zone. Known limit (uac-r2 K3-a, bounded by K3): the
+    /// column is not field-secured yet, so a native edit of the zone on an app-created engine Task is still trusted until field security
+    /// ships, as a native edit of <see cref="FinalDueDate"/> on the same row is (task-700-dev-apply-plan.md, K3 list).
     /// </summary>
     internal const string OfficeTimeZone = "sprk_officetimezone";
 
@@ -89,7 +92,10 @@ internal static class EngineEventColumns
     /// </summary>
     internal const int OfficeTimeZoneMaxLength = 64;
 
-    /// <summary>Task 411-pre: why <see cref="ReadOfficeTimeZone"/> gave no zone. Stable codes for a counted diagnostic; never the stored value.</summary>
+    /// <summary>
+    /// Task 411-pre: why <see cref="ReadOfficeTimeZone"/> gave no zone. Stable codes for a counted diagnostic; never the stored value. This one:
+    /// the row is not an engine Task this application created for nobody.
+    /// </summary>
     internal const string OfficeZoneNotEngineTaskCode = "office_zone.not_engine_task";
 
     /// <summary>The row is an engine Task and carries no zone (a Task created before the column, or one whose zone was unknown at create).</summary>
@@ -135,8 +141,11 @@ internal static class EngineEventColumns
 
     /// <summary>
     /// Task 411-pre (for the miss sweep, task 411; uac-r2 condition 2026-12-11): the office zone of a stored engine Task, or no zone and why.
-    /// Only an engine-stamped row (<see cref="IsEngineStamped"/>) is read, so <see cref="OfficeTimeZone"/> on any other row grants nothing. The
-    /// value is taken exactly as stored (no trim, no case fold) and must be a zone id of the pinned TZDB. It fails closed: an empty, malformed
+    /// Only an engine-stamped row (<see cref="IsEngineStamped"/>) that this application created for nobody
+    /// (<see cref="EngineTaskRow.IsAppCreated"/>; the read selects <see cref="EngineTaskRow.CreatorColumns"/>) is read: the stamps are not
+    /// field-secured, so a person can create a row carrying them, and <c>createdby</c> is what they cannot forge (uac-r2 pass 1 F). A native edit of
+    /// the zone on an app-created engine Task is still trusted until field security ships (uac-r2 K3-a, bounded by K3). The value is taken
+    /// exactly as stored (no trim, no case fold) and must be a zone id of the pinned TZDB. It fails closed: an empty, malformed
     /// or unknown id gives no zone with a reason code, and NEVER UTC or the server's zone in its place; the caller skips the row and counts the
     /// code.
     /// </summary>
@@ -147,10 +156,10 @@ internal static class EngineEventColumns
     /// reader, so it cannot be reused for a row. (3) Cost of doing nothing: each reader of the column (task 411 first) would choose its own
     /// fallback for a bad value, and the uac-r2 condition (no UTC or server-zone fallback) would rest on each of them.</para>
     /// </remarks>
-    internal static OfficeZoneRead ReadOfficeTimeZone(Entity row)
+    internal static OfficeZoneRead ReadOfficeTimeZone(Entity row, Guid app)
     {
         ArgumentNullException.ThrowIfNull(row);
-        if (!IsEngineStamped(row))
+        if (!IsEngineStamped(row) || !EngineTaskRow.IsAppCreated(row, app))
             return new OfficeZoneRead(null, OfficeZoneNotEngineTaskCode);
 
         var id = row.GetAttributeValue<string>(OfficeTimeZone);

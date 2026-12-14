@@ -19,7 +19,7 @@
   - It is the calendar loader's own limit on a calendar's `timeZone` (`CalendarLoader.ReadTimeZone`: 1 to 64), so every zone a release can carry fits.
   - The longest IANA id is 32 characters.
   - The width is `EngineEventColumns.OfficeTimeZoneMaxLength`.
-- **Field security.** Not field-secured, like the other stamps: the BFF write path decides who writes it (task 305).
+- **Field security.** Not field-secured, like the other stamps: the BFF write path decides who writes it (task 305). This is the known limit **K3** (uac-r2): a person can write the stamps natively, past every BFF guard. The reader therefore trusts the zone only on a row this application created for nobody (§4). A native edit of the zone on such a row is still trusted until field security ships (uac-r2 K3-a, bounded by K3: the same user can edit `sprk_finalduedate` natively). `sprk_officetimezone` and `sprk_candidatepayload` are now on the K3 field-security list in `task-700-dev-apply-plan.md` §8.
 - **Pester.** The expected-columns map gains the column, the max is asserted as 64, the idempotent re-run skips 24 items (22 columns, the key and the option), and there is one must-fire test for a same-name column of another type (exit 2).
 - **Data model.** One row in `docs/data-model/sprk_event-related-tables.md`, marked "planned; not yet applied", as the other task 300 and 500b-1 rows are.
 
@@ -55,13 +55,13 @@ The tests sit in the existing guard suite, `tests/integration/data-mutation/Rule
 - The registry test's explicit list gains `sprk_officetimezone`.
 - The new assertions avoid `?.RefusalCode.Should()`. That chain skips the assertion when the refusal is null, so a must-fire written that way cannot fail (see "Noticed").
 
-## 4. Reader: `EngineEventColumns.ReadOfficeTimeZone(Entity row)`
+## 4. Reader: `EngineEventColumns.ReadOfficeTimeZone(Entity row, Guid app)`
 
 It returns an `OfficeZoneRead(DateTimeZone? Zone, string? ReasonCode)`; exactly one of the two is set.
 
 | Case | Result |
 |---|---|
-| Not `IsEngineStamped` (a person's row; any required stamp missing; origin not Engine) | `office_zone.not_engine_task` |
+| Not `IsEngineStamped` (a person's row; any required stamp missing; origin not Engine), **or not `EngineTaskRow.IsAppCreated(row, app)`** (created by a person, on a person's behalf, or by the BFF FOR a person: `sprk_createdbyperson` set; uac-r2 pass 1 F). The caller selects `EngineTaskRow.CreatorColumns` | `office_zone.not_engine_task` |
 | Engine Task, no value or empty | `office_zone.missing` (Tasks created before the column, or a zone unknown at create) |
 | Longer than 64 characters, padded, or a character outside `A-Za-z0-9/_+-` | `office_zone.invalid` (no trim, no case fold) |
 | Well formed but not an id of the pinned TZDB (`CanonicalIdMap`): wrong case, `UTC+01`, a Windows zone name, `Local`, an invented zone | `office_zone.unknown` |
@@ -77,9 +77,9 @@ Approved as the recommended shape. The code does not have a Task's zone at creat
 
 | Part | Where | What |
 |---|---|---|
-| The calendar | `PlanExecutor.OfficeZoneOf(request, intent)` | The intent's own roll calendars (`intent.Trace.Steps[*].Roll.CalendarId`). A Task with no roll takes the plan's calendars (`CalendarVersions`, the text before the first space). Exactly one zone among them is the Task's (two calendars of one zone are one zone). |
+| The calendar | `PlanExecutor.OfficeZoneOf(request, intent)` | The intent's own roll calendars (`intent.Trace.Steps[*].Roll.CalendarId`). **The evaluator traces a roll only when it moved the date** (or left coverage; `FormulaEvaluator.Roll`), so a Task whose date no roll moved takes the plan's calendars (`CalendarVersions`, the text before the first space), and in a plan of two zones gets `office_zone.ambiguous` (uac-r2 K1-a: fails closed, counted; pinned by `ATaskWhoseRollDidNotMove_IsAmbiguousInAMixedPlan`). Deriving the roll calendar from the release rule instead would carry the rule content to the executor as well; not done. Exactly one zone id among them is the Task's (two calendars of one zone are one zone). **An alias and its canonical id (`US/Eastern`, `America/New_York`) count as two zones**, so ambiguous (uac-r2 K-c, accepted). |
 | The transport | `PlanExecutionRequest.OfficeZones` (`IReadOnlyDictionary<string,string>?`, calendar id → IANA id), built by `PlanExecutionRequest.OfficeZonesOf(CalendarSet?)` | Filled by the job's fresh evaluation (`content.Calendars`), by `InteractiveRulesService` (the `Evaluated` record carries it to the commit), and by the job's resume (`OfficeZonesOfReleaseAsync`). Null means the release's calendars could not be read. |
-| Resume | `EvaluateActionJobHandler.OfficeZonesOfReleaseAsync` | Reads the run's release BY ITS ID, as the provenance read does: `ReleaseManifestRow.RuleSetIdFor` → `RuleStore.ReadReleaseRowAsync` (same release id; same content hash as the run recorded) → `ReadVerifiedBundleAsync` (Ok) → its calendars. Any miss (no row, another hash, not verifiable, an unusable id, a fault, no store) gives null and one warning `OfficeZonesUnavailable` (50512: run id, release id, reason). **Never `LoadCurrentAsync` in its place.** The plan still executes. |
+| Resume | `EvaluateActionJobHandler.OfficeZonesOfReleaseAsync` | Reads the run's release BY ITS ID, as the provenance read does: `ReleaseManifestRow.RuleSetIdFor` → `RuleStore.ReadReleaseRowAsync` (same release id; same content hash as the run recorded; a run that recorded none is refused too, uac-r2 pass 1 K-b) → `ReadVerifiedBundleAsync` (Ok) → its calendars. Any miss (no row, another hash, no recorded hash, not verifiable, an unusable id, a fault, no store) gives null and one warning `OfficeZonesUnavailable` (50512: run id, release id, reason). **Never `LoadCurrentAsync` in its place.** The plan still executes. |
 | The stamp | `EngineEventStamp.OfficeTimeZone`; `EngineEventWriter.CreateStampColumns` | Written beside `CalendarVersion`, at create only, and only when `EngineEventColumns.ZoneIdProblem` accepts it: the same pinned-TZDB check the reader uses (one helper, extracted from the reader). It is not one of the four required stamps (`Problem()` ignores it), so it never refuses a create. |
 | Which rows | `PlanExecutor.ClaimOf` | Every `CreateTaskIntent` with `EventKind` Task, whatever the gate: Auto, Draft-held, Confirm-held and Manual-held claim rows all carry it. A system Action, a Notify or a Close row carries none. |
 | Held items | `EngineEventWriter.ConfirmAsync` (unchanged) | The 409b confirm is an update that never names the column, so the zone the claim row was created with stays (test `Confirm_KeepsTheOfficeZone`). |
@@ -153,9 +153,26 @@ Each guard was broken in turn in `EngineEventColumns.cs`, rebuilt, and the 411-p
 | S13. The interactive commit passes no zones | 1: `Commit_WithTheMatchingHash_ExecutesThePlan` |
 | S14. The 409b confirm clears the zone | 1: `Confirm_KeepsTheOfficeZone` |
 
+**uac-r2 pass 1 (the fix commit).** Each seed applied, rebuilt, run, restored (byte-compared).
+
+| Seed | Tests that failed |
+|---|---|
+| P1. `ReadOfficeTimeZone` drops the `IsAppCreated` check | 2: the person-created row (by a person, on a person's behalf, no creator; and no app id), the row created FOR a person |
+| P2. The resume's pre-fix hash check (`contentHash is not null && …`) | 1: the run-recorded-no-hash case. A first seed that only disabled the new branch survived, because the next comparison also refused a null; the exact pre-fix code fails it. |
+
 ## Gates
 
 The machine was shared, so suites ran one at a time.
+
+**uac-r2 pass 1 fix**
+
+| Gate | Result |
+|---|---|
+| Format, the 7 changed .cs files | exit 0 |
+| Build BFF; build test project | 0 errors, 0 warnings each |
+| Filtered (`OfficeZone\|OfficeTimeZone\|EngineEvent\|EngineInvariant\|EvaluateActionJobHandler\|PlanExecutor`, plus the confirm test) | 423 / 423 |
+| Seam filter | 3750 passed, 20 skipped, 6 failed: the master `NoticeGroupSeamTests` defect |
+| ArchTests, full | 3472 / 3472 |
 
 **Item 3 (commit 345aa56a73)**
 

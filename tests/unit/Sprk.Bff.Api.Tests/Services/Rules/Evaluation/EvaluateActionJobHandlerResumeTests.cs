@@ -252,9 +252,10 @@ public class EvaluateActionJobHandlerResumeTests
         resumed.OfficeZones.Should().NotBeNull().And.BeEquivalentTo(first.OfficeZones);
     }
 
-    [Theory(DisplayName = "411-pre must-fire: a resumed plan whose release cannot be read by its id (gone, or not the content the run recorded) is handed no zones, never the current release's; the plan still executes")]
+    [Theory(DisplayName = "411-pre must-fire: a resumed plan whose release cannot be read by its id (gone, not the content the run recorded, or the run recorded none) is handed no zones, never the current release's; the plan still executes")]
     [InlineData("gone")]
     [InlineData("content_hash_changed")]
+    [InlineData("content_hash_missing")]
     public async Task A_resumed_plan_whose_release_cannot_be_read_gets_no_zones(string damage)
     {
         var (rig, payload, first) = await PartialThenLaterReleaseAsync();
@@ -264,10 +265,10 @@ public class EvaluateActionJobHandlerResumeTests
             rig.Store.RuleSets.Rows.TryRemove(row, out _);
         else
         {
-            // The row and its bundle still verify; only the run's own record of its release content differs (a release id re-used).
+            // The row and its bundle still verify; only the run's own record of its release content differs (a release id re-used) or is absent.
             var state = rig.StoredState(EvaluationRig.RunId(payload));
             state.ReleaseContentHash.Should().NotBeNull("the test's premise: the run recorded its release's content hash");
-            state.ReleaseContentHash = "sha256:" + new string('b', 64);
+            state.ReleaseContentHash = damage == "content_hash_missing" ? null : "sha256:" + new string('b', 64); // uac-r2 pass 1 K-b
             rig.Rows.ForeignWrite(EvaluationRig.RunId(payload), new Dictionary<string, object> { [RunRecorder.ResultColumn] = state.Serialize() });
         }
 

@@ -566,8 +566,8 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     /// <summary>
     /// Task 411-pre (main-session decision 2026-12-14): the office zones of the release a resumed plan was evaluated under, read BY ITS ID (the
     /// release row <see cref="ReleaseManifestRow.RuleSetIdFor"/> names, then its verified bundle, as the provenance read does), never from the
-    /// release applied now. A release id that names no row, a row with another content hash than the run recorded, a bundle that is not
-    /// verifiable, a store that is not registered or a read that faults all give null: the plan is still executed, its Tasks carry no zone, and
+    /// release applied now. A release id that names no row, a run that recorded no content hash, a row with another content hash than the run
+    /// recorded, a bundle that is not verifiable, a store that is not registered or a read that faults all give null: the plan is still executed, its Tasks carry no zone, and
     /// the executor counts each (<see cref="RulesEvaluationEvents.OfficeZoneNotStamped"/>). Ids only in the log.
     /// </summary>
     private async Task<IReadOnlyDictionary<string, string>?> OfficeZonesOfReleaseAsync(Guid runId, string releaseId, string? contentHash, CancellationToken ct)
@@ -583,7 +583,11 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             {
                 reason = "release-missing";
             }
-            else if (contentHash is not null && !string.Equals(release.ContentHash, contentHash, StringComparison.Ordinal))
+            else if (contentHash is null)
+            {
+                reason = "content-hash-missing"; // uac-r2 pass 1 K-b: a run that recorded no content cannot say the row is its release
+            }
+            else if (!string.Equals(release.ContentHash, contentHash, StringComparison.Ordinal))
             {
                 reason = "content-hash-changed";
             }

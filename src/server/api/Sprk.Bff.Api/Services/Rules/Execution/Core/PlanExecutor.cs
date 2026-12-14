@@ -377,10 +377,11 @@ internal sealed class PlanExecutor : IPlanExecutor
 
     /// <summary>
     /// Task 411-pre (main-session decision 2026-12-14; uac-r2 condition 2026-12-11): the office zone of a rule Task, from the calendars of the
-    /// release it was evaluated under (<see cref="PlanExecutionRequest.OfficeZones"/>). The calendars of the Task's own date rolls (each
-    /// <c>TraceStep.Roll.CalendarId</c> of its trace) decide it; a Task whose date was not rolled takes the plan's calendars
-    /// (<see cref="OutcomePlan.CalendarVersions"/>, <c>ID VERSION</c>). Exactly one zone among them is the Task's; none, an unknown calendar or
-    /// two zones give no zone, and so does an id <see cref="EngineEventColumns.ZoneIdProblem"/> refuses. It NEVER gives UTC or the server's zone,
+    /// release it was evaluated under (<see cref="PlanExecutionRequest.OfficeZones"/>). The calendars of the Task's own rolls decide it (each
+    /// <c>TraceStep.Roll.CalendarId</c> of its trace). The evaluator traces a roll only when it MOVED the date (or left coverage), so a Task whose
+    /// date no roll moved takes the plan's calendars (<see cref="OutcomePlan.CalendarVersions"/>, <c>ID VERSION</c>): in a plan of two zones it
+    /// gets none (uac-r2 K1-a, fails closed and counted). Exactly one zone id among them is the Task's; none, an unknown calendar or two zone
+    /// ids (an alias and its canonical id count as two: K-c) give no zone, and so does an id <see cref="EngineEventColumns.ZoneIdProblem"/> refuses. It NEVER gives UTC or the server's zone,
     /// and never refuses the create: the code says why the zone is empty, for the count. Pure: the plan model is not changed (no plan hash change).
     /// </summary>
     internal static OfficeZoneDecision OfficeZoneOf(PlanExecutionRequest request, CreateTaskIntent intent)

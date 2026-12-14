@@ -60,6 +60,19 @@ public sealed class PlanExecutorOfficeZoneTests
             .Should().Be(new OfficeZoneDecision(null, PlanExecutor.OfficeZoneAmbiguousCode));
     }
 
+    [Fact(DisplayName = "411-pre (uac-r2 K1-a) must-fire: a Task whose roll did not move its date has no roll step, so in a plan of two zones it gets no zone (ambiguous, counted), never its rule's calendar guessed")]
+    public void ATaskWhoseRollDidNotMove_IsAmbiguousInAMixedPlan()
+    {
+        // FormulaEvaluator traces a roll only when it moved the date (or left coverage): the Task's own calendar is not in its trace.
+        var unmoved = Task("unmoved");
+        unmoved.Trace.Steps.Should().NotContain(step => step.Roll != null, "the test's premise: an unmoved roll leaves no roll step");
+
+        PlanExecutor.OfficeZoneOf(Request(Plan(["EPO 2027.1", "USPTO 2027.1"]), Zones), unmoved)
+            .Should().Be(new OfficeZoneDecision(null, PlanExecutor.OfficeZoneAmbiguousCode));
+        PlanExecutor.OfficeZoneOf(Request(Plan(["USPTO 2027.1"]), Zones), unmoved).ZoneId
+            .Should().Be("America/New_York", "a plan of one zone still gives it");
+    }
+
     [Fact(DisplayName = "411-pre must-fire: no calendars for the run's release (resume could not read it) gives no zone, never UTC")]
     public void NoCalendarsForTheRelease_GiveNone() =>
         PlanExecutor.OfficeZoneOf(Request(Plan(["USPTO 2027.1"]), zones: null), Task("a", rolls: ["USPTO"]))
