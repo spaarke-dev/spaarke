@@ -202,10 +202,9 @@ public class AnalysisEndpointsAuthorizationContractTests
         host.Orchestration.VerifyNoOtherCalls();
     }
 
-    [Theory(DisplayName = "162 GET: a READABLE document anchor beside an anchor whose type has no entity set (budget, communication, service request) is still the uniform 404 — the unmapped anchor is rejected, never skipped")]
+    [Theory(DisplayName = "162 GET: a READABLE document anchor beside an anchor whose type has no entity set (budget, communication) is still the uniform 404 — the unmapped anchor is rejected, never skipped")]
     [InlineData("sprk_regardingbudget", "sprk_budget", "sprk_budgets")]
     [InlineData("sprk_regardingcommunication", "sprk_communication", "sprk_communications")]
-    [InlineData("sprk_regardingservicerequest", "sprk_servicerequest", "sprk_servicerequests")]
     public async Task Get_ReadableDocumentBesideAnAnchorWithoutEntitySet_IsUniform404(string column, string target, string guessedSet)
     {
         await using var host = await AnalysisAuthHost.StartAsync();
@@ -229,6 +228,150 @@ public class AnalysisEndpointsAuthorizationContractTests
 
         await AssertUniform404Async(response, analysisId);
         host.Orchestration.Verify(o => o.GetAnalysisAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    // ── GitHub #3498: an analysis on a service request (the intake NDA harness's clause-table analysis) ─────────────────
+
+    private const string ServiceRequests = "sprk_servicerequests"; // live EntityDefinitions (IntakeApprovalService.RequestEntitySet)
+
+    /// <summary>An intake-shaped analysis: the submitted draft as its document and the request as its typed regarding.</summary>
+    private static (Guid AnalysisId, Guid DocumentId, Guid RequestId) SeedServiceRequestAnalysis(AnalysisAuthHost host)
+    {
+        var analysisId = Guid.NewGuid();
+        var documentId = Guid.NewGuid();
+        var requestId = Guid.NewGuid();
+        host.SeedAnalysis(analysisId, new()
+        {
+            ["sprk_documentid"] = ("sprk_document", documentId),
+            ["sprk_regardingservicerequest"] = ("sprk_servicerequest", requestId),
+        });
+        host.Access.Grant(Documents, documentId, AccessRights.Read);
+        host.Orchestration
+            .Setup(o => o.GetAnalysisAsync(analysisId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AnalysisDetailResult { Id = analysisId, Status = "Completed", WorkingDocument = "# draft" });
+        return (analysisId, documentId, requestId);
+    }
+
+    [Fact(DisplayName = "#3498 GET: an internal user with Read on the analysis's service request (and its document) gets 200; the request is asked on the record path, as the caller")]
+    public async Task Get_ServiceRequestAnchor_InternalReaderOfTheRequest_Returns200()
+    {
+        await using var host = await AnalysisAuthHost.StartAsync();
+        var (analysisId, documentId, requestId) = SeedServiceRequestAnalysis(host);
+        host.Access.Grant(ServiceRequests, requestId, AccessRights.Read);
+
+        var response = await host.SendAsync(Get(analysisId));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("# draft");
+        host.Access.Calls.Should().BeEquivalentTo(new[]
+        {
+            new FinanceAuthz.AccessCall(FinanceAuthz.AccessPath.Document, Documents, documentId, true),
+            new FinanceAuthz.AccessCall(FinanceAuthz.AccessPath.Record, ServiceRequests, requestId, true),
+        });
+    }
+
+    [Theory(DisplayName = "#3498 GET: no Read on the analysis's service request — no rights, rights without Read, or an incomplete answer — is the uniform 404, even with Read on its document")]
+    [InlineData("no-rights")]
+    [InlineData("write-without-read")]
+    [InlineData("faulted")]
+    public async Task Get_ServiceRequestAnchor_NotReadable_IsUniform404(string @case)
+    {
+        await using var host = await AnalysisAuthHost.StartAsync();
+        var (analysisId, _, requestId) = SeedServiceRequestAnalysis(host);
+        switch (@case)
+        {
+            case "write-without-read":
+                host.Access.Grant(ServiceRequests, requestId, AccessRights.Write | AccessRights.AppendTo);
+                break;
+            case "faulted":
+                host.Access.Fault(ServiceRequests, requestId);
+                break;
+        }
+
+        var response = await host.SendAsync(Get(analysisId));
+
+        await AssertUniform404Async(response, analysisId);
+        host.Orchestration.Verify(o => o.GetAnalysisAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact(DisplayName = "#3498 GET: a rights read that throws on the service request is the uniform 404 (fail closed)")]
+    public async Task Get_ServiceRequestAnchor_RightsReadThrows_IsUniform404()
+    {
+        await using var host = await AnalysisAuthHost.StartAsync();
+        var (analysisId, _, requestId) = SeedServiceRequestAnalysis(host);
+        host.Access.Grant(ServiceRequests, requestId, AccessRights.Read);
+        host.Access.ThrowOnEveryCall = new TimeoutException("Dataverse unavailable");
+
+        var response = await host.SendAsync(Get(analysisId));
+
+        await AssertUniform404Async(response, analysisId);
+        host.Orchestration.Verify(o => o.GetAnalysisAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact(DisplayName = "#3498 GET: a caller who is not an internal systemuser (the requester) is the uniform 404 even with Read on the request and its document — AI output before return is internal only")]
+    public async Task Get_ServiceRequestAnchor_ExternalCallerWithRead_IsUniform404()
+    {
+        await using var host = await AnalysisAuthHost.StartAsync();
+        host.CallerMode = Sprk.Bff.Api.Tests.AccessControl.NarrowingCallerMode.External;
+        var analysisId = Guid.NewGuid();
+        var requestId = Guid.NewGuid();
+        var documentId = host.World.Document(Guid.NewGuid());
+        host.SeedAnalysis(analysisId, new()
+        {
+            ["sprk_documentid"] = ("sprk_document", documentId),
+            ["sprk_regardingservicerequest"] = ("sprk_servicerequest", requestId),
+        });
+        host.Access.Grant(Documents, documentId, FullRights);
+        host.Access.Grant(ServiceRequests, requestId, FullRights);
+        host.Orchestration
+            .Setup(o => o.GetAnalysisAsync(analysisId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AnalysisDetailResult { Id = analysisId, Status = "Completed", WorkingDocument = "# draft" });
+
+        var response = await host.SendAsync(Get(analysisId));
+
+        await AssertUniform404Async(response, analysisId);
+        (await response.Content.ReadAsStringAsync()).Should().NotContain("# draft");
+        host.Orchestration.Verify(o => o.GetAnalysisAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+
+        // Control: the SAME caller and the SAME document without the service-request anchor is readable, so the 404 above is the
+        // service-request rule, not the document narrowing.
+        var control = Guid.NewGuid();
+        host.SeedAnalysis(control, new() { ["sprk_documentid"] = ("sprk_document", documentId) });
+        host.Orchestration
+            .Setup(o => o.GetAnalysisAsync(control, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AnalysisDetailResult { Id = control, Status = "Completed", WorkingDocument = "# control" });
+        (await host.SendAsync(Get(control))).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact(DisplayName = "#3498 chat analysis host: an internal reader of the request may host a chat on the analysis; a caller who is not an internal systemuser may not")]
+    public async Task ChatAnalysisHost_ServiceRequestAnchor_InternalOnly()
+    {
+        await using (var host = await AnalysisAuthHost.StartAsync())
+        {
+            var (analysisId, _, requestId) = SeedServiceRequestAnalysis(host);
+            host.Access.Grant(ServiceRequests, requestId, AccessRights.Read);
+
+            (await host.WithCallerContextAsync(ctx => AnalysisAuthorizationFilter.IsAnalysisReadableAsync(ctx, analysisId, null)))
+                .Should().BeTrue();
+        }
+
+        await using (var host = await AnalysisAuthHost.StartAsync())
+        {
+            host.CallerMode = Sprk.Bff.Api.Tests.AccessControl.NarrowingCallerMode.External;
+            var analysisId = Guid.NewGuid();
+            var requestId = Guid.NewGuid();
+            var documentId = host.World.Document(Guid.NewGuid());
+            host.SeedAnalysis(analysisId, new()
+            {
+                ["sprk_documentid"] = ("sprk_document", documentId),
+                ["sprk_regardingservicerequest"] = ("sprk_servicerequest", requestId),
+            });
+            host.Access.Grant(Documents, documentId, AccessRights.Read);
+            host.Access.Grant(ServiceRequests, requestId, AccessRights.Read);
+
+            (await host.WithCallerContextAsync(ctx => AnalysisAuthorizationFilter.IsAnalysisReadableAsync(ctx, analysisId, null)))
+                .Should().BeFalse();
+        }
     }
 
     [Fact(DisplayName = "162 GET: an analysis deleted between the check and the read answers the SAME uniform 404 (handler KeyNotFoundException)")]
