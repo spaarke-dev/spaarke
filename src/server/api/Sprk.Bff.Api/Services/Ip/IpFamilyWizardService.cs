@@ -401,7 +401,8 @@ internal sealed class IpFamilyWizardService
 
     /// <summary>
     /// The server-log reason of a completion (task 037b b2c) refused because the application's confirm read of this run's rights failed or did not
-    /// confirm a member (uac-r2 b2c pass 1, F1-1). The caller gets the one generic refusal; nothing is written and the run's status is unchanged.
+    /// confirm a member (uac-r2 b2c pass 1, F1-1), or because the completer's own reads show a right under a member's run key that is not the
+    /// member (b2b F4(a); pass 1 rulings, round 2). The caller gets the one generic refusal; no progress is written and the run's status is unchanged.
     /// </summary>
     internal const string CompletionConfirmFailedReason = "completion_confirm_failed";
 
@@ -548,6 +549,12 @@ internal sealed class IpFamilyWizardService
         // row's list or its count. (F1-1) A confirm read that fails, or any member it does not confirm, refuses the WHOLE completion with the
         // one generic refusal, before the Completed answer and before any create: nothing is written and the run's status is unchanged.
         var hidden = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        // uac-r2 b2c pass 1 rulings, round 2 (point 2: a completer never fails the starter's run): when the completer's OWN reads show a
+        // right under a member's run key that is not the member (b2b F4(a), the composition's run-key mismatch), the completion is the same
+        // one generic refusal as a failed confirm read, before the Completed answer and before any create: nothing is written, no progress,
+        // and the run's status is unchanged. The starter's own commit keeps the b2b path (member refused, run Failed, re-driven by them).
+        if (completion && mismatched.Count > 0)
+            return Refuse(basis, CompletionConfirmFailedReason);
         if (completion && !await SettleUnreadableAsync(members.Where(m => m.MemberKey is not null && m.Status != IpWizardMemberStatus.AlreadyCreated
                                                                           && !mismatched.Contains(m.Index)).ToList()).ConfigureAwait(false))
         {
@@ -613,6 +620,13 @@ internal sealed class IpFamilyWizardService
         var faulted = mismatched.Count > 0 || members.Any(m =>
             creates[m.Index] is { Outcome: IpWizardMemberCreateOutcome.Faulted or IpWizardMemberCreateOutcome.AlreadyExists }
             && !settled.ContainsKey(m.MemberKey!) && !hidden.ContainsKey(m.MemberKey!));
+
+        // uac-r2 b2c pass 1 rulings, round 2 (point 2): a completion never writes Failed on the starter's run. What is left that would fault it
+        // after the creates, a run-key mismatch in the completer's own re-read (F4(a)) or a member create that faulted (a transient answer), is
+        // the one generic refusal with no progress written: the run's status is unchanged and the completer may retry. The rights this call
+        // created stand (each idempotent per run key) and the next commit of the run, by its starter or a completer, settles them (K1).
+        if (completion && faulted)
+            return Refuse(basis, mismatched.Count > 0 ? CompletionConfirmFailedReason : MemberCreateFailedReason);
 
         // (8) The progress, set by the server (K3).
         var status = faulted ? IpWizardRunStatus.Failed : IpWizardRunStatus.Completing;
