@@ -38,7 +38,7 @@ public sealed class MissSweepJob : IScheduledJob
     public string JobId => JobIdConstant;
 
     /// <inheritdoc />
-    public string DisplayName => "Docketing Miss Sweep";
+    public string DisplayName => "Docketing Date-Passed Sweep";
 
     /// <inheritdoc />
     public string Description =>

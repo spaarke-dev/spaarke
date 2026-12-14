@@ -101,15 +101,27 @@ public sealed class MissWordingGuardTests
         Says(text, "missed").Should().BeFalse();
     }
 
-    [Fact(DisplayName = "411e guard: the miss sweep's admin job name and description do not say missed")]
-    public void TheSweepJob_Text_DoesNotSayMissed()
+    [Fact(DisplayName = "411e guard: the sweep's admin job name and description say Date passed, never miss or missed (the job key stays)")]
+    public void TheSweepJob_Text_DoesNotSayMiss()
     {
         var job = new MissSweepJob(new ServiceCollection().BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(), TimeProvider.System);
 
-        Says(job.DisplayName, "missed").Should().BeFalse();
-        Says(job.Description, "missed").Should().BeFalse();
+        job.DisplayName.Should().Be("Docketing Date-Passed Sweep");
+        SaysMiss(job.DisplayName).Should().BeFalse();
+        SaysMiss(job.Description).Should().BeFalse();
         job.Description.Should().Contain("Date passed");
+        job.JobId.Should().Be("rules-miss-sweep", "only the display name changed; the job key stays");
     }
+
+    [Theory(DisplayName = "411e guard control: the job-text check sees miss, misses and missed as words, not inside Dismiss or the MissSweep config key")]
+    [InlineData("Docketing Miss Sweep", true)]
+    [InlineData("a miss", true)]
+    [InlineData("misses", true)]
+    [InlineData("Marks open engine Tasks missed", true)]
+    [InlineData("Dismiss", false)]
+    [InlineData("Rules:MissSweep:Enabled", false)]
+    [InlineData("Docketing Date-Passed Sweep", false)]
+    public void TheJobTextCheck_FiresOnMiss(string text, bool fires) => SaysMiss(text).Should().Be(fires);
 
     [Theory(DisplayName = "411e guard control: the check sees missed in any case and as a word, not inside Dismissed")]
     [InlineData("Missed", true)]
@@ -122,6 +134,10 @@ public sealed class MissWordingGuardTests
     /// <summary>True when <paramref name="text"/> holds <paramref name="word"/> as a word, in any case.</summary>
     private static bool Says(string? text, string word) =>
         text is not null && Regex.IsMatch(text, $@"\b{Regex.Escape(word)}\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>True when <paramref name="text"/> holds miss, misses or missed as a word, in any case.</summary>
+    private static bool SaysMiss(string? text) =>
+        text is not null && Regex.IsMatch(text, @"\bmiss(es|ed)?\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static string RepoRoot()
     {
