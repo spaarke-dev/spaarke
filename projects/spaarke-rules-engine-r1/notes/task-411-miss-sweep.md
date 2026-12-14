@@ -85,6 +85,22 @@
 | D10 | tenant switch ignored (notice) | 2 |
 | D11 | deployment flag ignored (notice) | 1 |
 
+## Gates (2026-12-14, at b65d0454e8)
+
+| Gate | Result |
+|---|---|
+| Format (`dotnet format whitespace --folder --include` on every changed file) | clean |
+| Build `src/server/api/Sprk.Bff.Api/` | 0 warnings, 0 errors |
+| Filtered unit (`Sweeps.Miss`, `Outcomes.Notify`, `EnvelopeSerialization`, `NotificationOwnerRefusal`) | 321 / 321 |
+| Engine regression filter (`Sweeps.Miss`, `EngineEvent`, `Closure`, `Rules.Execution`; at 411a) | 955 / 955 |
+| Seam (`FullyQualifiedName~Seam`) | 3,756 passed, 20 skipped, 0 failed |
+| ArchTests (full) | 3,481 / 3,481 |
+| Unit (full) | 65,669 passed, 47 skipped, 1 failed: `ProvisionProjectIdempotencyTests` (the known load flake); its class re-run alone: 55 / 55 |
+| `NotifyHandlerTests`, `NoticeGroupNotifyTests` | unedited, pass |
+| Publish size (`dotnet publish -c Release`, zipped, 185 files each; `git archive` of each commit into `C:\tmp\t411-pub`, removed after) | base 84cef7bb92: 44,288,371 B. Branch b65d0454e8: 44,306,899 B (**+18,528 B** for 411a + 411b + 411d) |
+| `dotnet list package --vulnerable --include-transitive` (BFF) | no vulnerable packages |
+| Overlap with other branches | none of the changed files is changed on master since 84cef7bb92 or on any `origin/work/spaarke-rules-engine-r1*` branch since its merge base |
+
 ## Open items
 
 - **411c (TaskMissed emission) waits.** The owner decides the watch rule; and `TaskMissed` emission needs the regarding record, which the BFF never sets on `EvaluationContext.Regarding` (first stop report).
