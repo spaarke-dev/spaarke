@@ -82,12 +82,13 @@ internal sealed class IpFamilyWizardService
     private readonly IpWizardRunBinding _binding;
     private readonly IpWizardRunWriter _runs;
     private readonly IpWizardMemberWriter _members;
+    private readonly Sprk.Bff.Api.Services.Jobs.JobSubmissionService _jobs;
     private readonly ILogger<IpFamilyWizardService> _logger;
 
     public IpFamilyWizardService(
         IDataverseUserClient user, IGenericEntityService app, IFieldMappingDataverseService mappings, IIpEngineTasksPreview engine,
         IpWizardRunTokenProtector runTokens, IpWizardRunBinding binding, IpWizardRunWriter runs, IpWizardMemberWriter members,
-        ILogger<IpFamilyWizardService> logger)
+        Sprk.Bff.Api.Services.Jobs.JobSubmissionService jobs, ILogger<IpFamilyWizardService> logger)
     {
         _user = user;
         _app = app;
@@ -97,6 +98,7 @@ internal sealed class IpFamilyWizardService
         _binding = binding;
         _runs = runs;
         _members = members;
+        _jobs = jobs;
         _logger = logger;
     }
 
@@ -386,7 +388,8 @@ internal sealed class IpFamilyWizardService
             familyRights, basisLinksTask.Result.Value!.Where(l => l.ToRightId is null || readable.Contains(l.ToRightId.Value)).ToList(), linkTypes,
             inventorsTask.Result.Value!.Select(ToInventor).ToList(), ownersTask.Result.Value!.Select(ToOwner).ToList());
         var members = Compose(inputs);
-        return new(null, action, basis, inputs, members, IpWizardRunInputs.InputsHash.Canonical.Of(familyId.Value, basisId, action.Code, request, members));
+        return new(null, action, basis, inputs, members, IpWizardRunInputs.InputsHash.Canonical.Of(familyId.Value, basisId, action.Code, request, members,
+            CarriedClaimsOf(inputs)));
     }
 
     // =====================================================================================
@@ -676,7 +679,7 @@ internal sealed class IpFamilyWizardService
         }
 
         if (jobState == IpWizardJobState.LinksPending)
-            RunCompletionJobSeam(bound.RunId);
+            await RunCompletionJobSeam(bound.RunId, traceId, ct).ConfigureAwait(false);
 
         _logger.LogInformation(
             "[IP-WIZARD] commit run {RunRef} family {FamilyId}: {Members} members ({Created} created, {Planned} planned, {Already} already created, " +
@@ -899,12 +902,23 @@ internal sealed class IpFamilyWizardService
         }));
 
     /// <summary>
-    /// TODO(task 037b b3): submit the ADR-004 run-completion job (links, Decision Record, creating Actions, rules trigger), its message carrying
-    /// only the run key. b2b submits nothing: the job picks the run up from its row (status Completing, links pending).
+    /// Task 037b b3a: submits the run's ADR-004 completion job (<see cref="IpWizardRunCompletionJobHandler"/>: the priority links, each member's
+    /// links marked complete, the run Completed or Failed). The message carries the run key only; the job re-reads everything from the run row.
+    /// Called whenever a commit leaves the run Completing (links pending), so a retried commit re-submits it (the job is idempotent per run
+    /// key). A submit that fails is logged and the answer stays "links pending": the next commit of the run submits again (a run nobody
+    /// commits again waits for the stalled-run sweep, DEF-26 item 2).
     /// </summary>
-    private static void RunCompletionJobSeam(Guid runId)
+    private async Task RunCompletionJobSeam(Guid runId, string traceId, CancellationToken ct)
     {
-        _ = runId;
+        try
+        {
+            await _jobs.SubmitJobAsync(IpWizardRunCompletionJobHandler.CreateJob(runId, traceId), ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[IP-WIZARD] commit: the run's completion job could not be submitted ({ExceptionType}) | Run: {RunRef} | traceId: {TraceId}",
+                ex.GetType().Name, IpWizardRunTokenProtector.RunReference(runId), traceId);
+        }
     }
 
     /// <summary>
@@ -1160,23 +1174,9 @@ internal sealed class IpFamilyWizardService
             // ── Links: the basis's priority (a Paris filing) or the basis's own claimed priority claims (every other action) ──
             var links = new List<IpWizardLinkPreview>();
             if (action.PriorityToBasis)
-            {
                 links.Add(new IpWizardLinkPreview(priority!.Id, priority.Code, basis.Id, null, null, null, true, null));
-            }
             else
-            {
-                foreach (var link in inputs.BasisLinks.OrderBy(l => l.Id))
-                {
-                    if (link is not { Claimed: true, LinkTypeId: { } typeId } || !linkTypes.TryGetValue(typeId, out var type)
-                        || !string.Equals(type.Code, PriorityLinkType, StringComparison.OrdinalIgnoreCase))
-                    {
-                        continue;
-                    }
-
-                    links.Add(new IpWizardLinkPreview(type.Id, type.Code, link.ToRightId, link.OutsideOfficeId, link.OutsideNumber,
-                        link.OutsideDate, true, link.Id));
-                }
-            }
+                links.AddRange(CarriedClaimsOf(inputs));
 
             preview = preview with { Links = links, Inventors = inventors, Owners = owners };
             var linkRefusal = links
@@ -1246,6 +1246,33 @@ internal sealed class IpFamilyWizardService
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// The priority claims every member of a run carries from its basis right (every action but a Paris filing): the basis right's claimed
+    /// PRIORITY claims, in link id order, as <paramref name="inputs"/> hold them (read as the committer; a claim to a right the committer
+    /// cannot read was left out before). None for a Paris filing, whose members claim the basis right itself. <see cref="Compose"/> gives
+    /// each member these; the run's canonical inputs record them (task 037b b3a, uac-r2 ruling 2), and the run job writes only them.
+    /// </summary>
+    internal static IReadOnlyList<IpWizardLinkPreview> CarriedClaimsOf(WizardInputs inputs)
+    {
+        ArgumentNullException.ThrowIfNull(inputs);
+        if (inputs.Action.PriorityToBasis)
+            return [];
+        var linkTypes = inputs.LinkTypes.ToDictionary(t => t.Id);
+        var claims = new List<IpWizardLinkPreview>();
+        foreach (var link in inputs.BasisLinks.OrderBy(l => l.Id))
+        {
+            if (link is not { Claimed: true, LinkTypeId: { } typeId } || !linkTypes.TryGetValue(typeId, out var type)
+                || !string.Equals(type.Code, PriorityLinkType, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            claims.Add(new IpWizardLinkPreview(type.Id, type.Code, link.ToRightId, link.OutsideOfficeId, link.OutsideNumber, link.OutsideDate, true, link.Id));
+        }
+
+        return claims;
     }
 
     /// <summary>

@@ -64,6 +64,10 @@ public sealed partial class IpFamilyWizardCommitTests
     private readonly FakeMembers _members;
     private int _version = 1;
 
+    /// <summary>Task 037b b3a: the run-completion jobs the commit submitted, in order; a submit throws when <see cref="_failSubmit"/> is set.</summary>
+    private readonly List<Sprk.Bff.Api.Services.Jobs.JobContract> _submitted = [];
+    private bool _failSubmit;
+
     /// <summary>The rules engine's run question (task 037b engine path); NotKnown for everything unless a test sets it.</summary>
     private IEngineRunConfirmation _engine = new UnavailableEngineRunConfirmation();
 
@@ -148,8 +152,21 @@ public sealed partial class IpFamilyWizardCommitTests
         var mappings = new Mock<IFieldMappingDataverseService>();
         mappings.Setup(m => m.GetFieldMappingProfilesForPurposeWithRulesAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), true, It.IsAny<CancellationToken>()))
             .ReturnsAsync([]);
+        var jobs = new Mock<Sprk.Bff.Api.Services.Jobs.JobSubmissionService>(MockBehavior.Strict,
+            Microsoft.Extensions.Options.Options.Create(new Sprk.Bff.Api.Configuration.ServiceBusOptions { QueueName = "sdap-jobs" }),
+            NullLogger<Sprk.Bff.Api.Services.Jobs.JobSubmissionService>.Instance, new Mock<Azure.Messaging.ServiceBus.ServiceBusClient>().Object);
+        jobs.Setup(j => j.SubmitJobAsync(It.IsAny<Sprk.Bff.Api.Services.Jobs.JobContract>(), It.IsAny<CancellationToken>()))
+            .Returns((Sprk.Bff.Api.Services.Jobs.JobContract job, CancellationToken _) =>
+            {
+                lock (_gate)
+                {
+                    _submitted.Add(job);
+                }
+
+                return _failSubmit ? Task.FromException(new InvalidOperationException("The queue is unavailable.")) : Task.CompletedTask;
+            });
         return new IpFamilyWizardService(_user, _app.Object, mappings.Object, new NoEngineTasksPreview(), _tokens, binding, runs, _members,
-            Log<IpFamilyWizardService>());
+            jobs.Object, Log<IpFamilyWizardService>());
     }
 
     private static IpFamilyWizardRequest Request(string? token, params IpFamilyWizardMemberRequest[] members) =>

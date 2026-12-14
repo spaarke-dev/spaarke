@@ -44,6 +44,12 @@ public static class IpModule
         // Task 037b (b2b): THE writer of the wizard's member rights (scoped: it creates as the request's caller through RecordCreationService).
         // Justification (CLAUDE.md section 11) in its remarks and notes/task-037b2b-notes.md.
         services.AddScoped<Sprk.Bff.Api.Services.Ip.IpWizardMemberWriter>();
+        // Task 037b (b3a): the run's completion job (ADR-004 IJobHandler, scoped like the other handlers; ServiceBusJobProcessor builds every
+        // handler per message, so it takes only the provider and resolves its writers when a job of its type runs) and THE fixed-body, app-only
+        // link writer it alone calls (pinned by IpWizardRunJobWriterGuardTests). Justifications (CLAUDE.md section 11) in each class's remarks
+        // and notes/task-037b3a-notes.md.
+        services.AddScoped<Sprk.Bff.Api.Services.Jobs.IJobHandler, Sprk.Bff.Api.Services.Ip.IpWizardRunCompletionJobHandler>();
+        services.AddScoped<Sprk.Bff.Api.Services.Ip.IpWizardLinkWriter>();
 
         // Task 061 (FR-21): the ONE adapter that reads an IP right's facts. It implements the rules engine's port IIpFactSource and serves
         // GET /api/ip/rights/{id}/facts from the same code. A plain AddScoped, not TryAdd: AddIpModule runs before AddRulesModule, whose
