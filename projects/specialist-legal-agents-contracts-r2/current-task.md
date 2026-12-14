@@ -42,7 +42,7 @@
 
 | From | What | Since |
 |---|---|---|
-| consolidation-r1 (`local_eb6b8a72-956c-4807-9ba2-543f707c39e9`) | PR #4074 on master; notice when task 063 (shared runner) is done | 2026-12-10 |
+| consolidation-r1 (`local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f`) | PR #4074 on master; notice when task 063 (shared runner) is done | 2026-12-10 |
 | acclerator-r1 (`local_64a7776f-8f89-4df6-81b8-9bd990288b0d`) | check_quote parity (Python side #4051 merged) | 2026-12-10 |
 | Owner | Task 040 remainder: the four Binding rows (`-Item Consumer`) after 041 puts our BFF on DEV; the Action rows for 021–023 are live (pass 2, 2026-12-11) | 2026-12-11 |
 | Triage task | #3950 fix PR #4049 (re-run after #4050); left to the daily triage run | 2026-12-10 |
