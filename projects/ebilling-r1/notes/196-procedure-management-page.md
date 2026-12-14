@@ -93,6 +93,34 @@ Three actions have no `ProcedureEndpoints` route. Per the POML I do not add a ro
   - The page only calls publish, draft and retire routes that already exist, and changes nothing in the rule-set or Decision Record code. Opening Rule Review uses the DEF-069 launch envelope.
   - Is there anything in the publish result (`Rules`, `RulesRejected`) the page should show differently?
 
+## 7a. Review answers
+
+### uac-r2: OK 2026-12-14, with conditions (binding on the build)
+
+1. **A1:**
+   - The list shows only what the `Xrm.WebApi` read returns, with no BFF-sourced extras merged in.
+   - A listed row never enables a write button; writes stay gated on `GET /procedures/{id}` and the route answers.
+   - Firm and contact pickers through `Xrm.WebApi` are OK.
+2. **B1:**
+   - `FileId` / `FileName` appear only in `ProcedureVersionView`, which only the gated `GET /procedures/{id}` returns. The content route's parent-Read check and its uniform refusal stay the enforcement, unchanged.
+   - No grant on `sprk_storedfile`.
+   - Unit tests assert that a version with no file gives null for both fields, and that the read filters on the version id and takes the newest, so it never returns another version's file.
+   - The BFF change rides a uac-r2 candidate, with a scoped check of the BFF diff.
+3. **C1:** OK.
+4. **The read-only forms are UX, not enforcement.** No role or privilege change in 196, and the form lock is never described as a security control. Enforcement is the route checks plus step 0.
+5. **A launch `procedureId` is only a hint.** The page loads it through `GET /procedures/{id}`. A 403 and a 404 show the same "not available" state.
+6. **Errors:** server messages are shown as returned. No page text reveals whether a Procedure or version the caller cannot read exists.
+
+No two-pass review is needed for the page; tell uac-r2 if the owner's A/B/C choice differs from A1/B1/C1.
+
+### ontology-r1
+
+Pending.
+
+### Owner (A / B / C)
+
+Pending.
+
 ## 8. Size
 
 If it grows past one reviewable change, it splits into **196a** (this note), **196b** (the page and the BFF change B1, if chosen) and **196c** (read-only forms and deploy). The owner is told before the split.
