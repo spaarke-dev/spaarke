@@ -107,10 +107,32 @@ All files restored and re-run green.
   - Filtered unit tests (`Rules|Mcp|InternalCaller|Authorization`): 7244 passed, 5 skipped, 0 failed.
   - ArchTests, full suite: 3465 passed, 0 failed.
 
+## uac-r2 pass 2 (on ceaa6ce966): FIX, one F2 (correctness, not access)
+
+- **F2.** `spaarke_list_applicable_rules` dropped, without counting them, the "could not decide" reasons that name no rule: a mixed hit policy in one slot, or an unknown hit policy. These are reachable because `SlotPolicyMismatch` can be downgraded in the analysis settings. Example: two rules in one slot declare Unique and Collect. The list answered "No rule applies…" with count 0 and omitted 0, while compute reported `diagnosticCount` 1.
+- **Fix** (`ListApplicableRulesTool.ResultOf`):
+  - A new field, `unattributedCount`, counts the reasons with no rule key. It is a fixed-size integer outside the row budget, so the 64 KiB accounting is unchanged.
+  - A new text line: "N reason(s) the engine could not decide that are not tied to one rule."
+  - When no rule row exists but such a reason does, the header says "The rules engine could not decide which rules apply…". It never says "No rule applies" in that case.
+- **Tests** (`RulesToolsAuthTests`, three new):
+  - Only an unattributed reason: `unattributedCount` 1, no "No rule applies", and compute's `diagnosticCount` agrees.
+  - A mixed case, one attributed reason and one not: both are counted.
+  - A must-not-fire control: with no reason at all, the text is "No rule applies" and `unattributedCount` is 0.
+- **Seeding:**
+  - Restoring the pass 1 file failed all 3 new tests.
+  - The narrow seed (the field kept, the count forced to 0) failed the 2 must-fire tests and left the control passing.
+
+  Restored.
+- **Gates:**
+  - `dotnet format whitespace` on the 2 files: clean.
+  - Builds: the BFF, the unit tests and the ArchTests each had 0 warnings and 0 errors.
+  - Filtered unit tests (`Rules|Mcp`): 4836 passed, 5 skipped, 0 failed.
+  - ArchTests, full suite: 3465 passed, 0 failed.
+
 ## Questions for the owner
 
 - **Q1:** Is `spaarke_list_applicable_rules` meant to be "the rules this Action's evaluation reached" (built) or "the release's rules for a trigger" (would need an exposure decision)?
 - **Q2:** The preview REST body gained `dueDate` and `finalDueDate` (additive). Is that acceptable for the 408 contract, or should the dates be tool-only?
 - **Q3:** The Copilot skill and instructions for the three tools, and the tenant upload, are left to task 706.
 
-rework: fix-round-2 task 604
+rework: fix-round-3 task 604

@@ -21,9 +21,10 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Rules;
 /// internal callers only, Write on the Action as the caller, the right's facts read as the caller), grouped by rule. There is no second rule
 /// read: what applies is what the engine evaluated for this Action, so the list is exactly as visible as the plan.</para>
 /// <para><b>No signal.</b> The constant caveat <c>rules.preview.caller_scoped_facts</c> is on every result.</para>
-/// <para><b>Result.</b> <c>structuredContent</c>: <c>{ actionId, rightId, asOfDate, releaseId?, engineVersion, count, omitted, rules[{ ruleKey, ruleVersion?,
+/// <para><b>Result.</b> <c>structuredContent</c>: <c>{ actionId, rightId, asOfDate, releaseId?, engineVersion, count, omitted, unattributedCount, rules[{ ruleKey, ruleVersion?,
 /// plannedItems, decided, reasons[], missingFacts[] }], caveat }</c>; keys, codes and counts only, under 64 KiB (rules past the row budget or
-/// <see cref="MaxRules"/> are counted in <c>omitted</c>).</para>
+/// <see cref="MaxRules"/> are counted in <c>omitted</c>; reasons that name no rule, such as a mixed hit policy in one slot, are counted in
+/// <c>unattributedCount</c>, a fixed-size field outside the row budget).</para>
 /// </remarks>
 [McpArea(McpEndpoints.LegalOperationsArea)]
 [Authorize]
@@ -115,8 +116,12 @@ internal sealed class ListApplicableRulesTool : McpToolDefinition
             rows.Add(new RuleRow(RulesToolSupport.Short(group.Key.RuleKey)!, group.Key.RuleVersion, group.Count(), true, [], []));
         }
 
-        var undecided = RulesToolSupport.PlanDiagnostics(preview)
-            .Select(RulesToolSupport.RowOf)
+        var reasonRows = RulesToolSupport.PlanDiagnostics(preview).Select(RulesToolSupport.RowOf).ToList();
+
+        // A reason that names no rule (a mixed or unknown hit policy across one slot; uac-r2 604 pass 2 F2) belongs to no row: it is counted, never
+        // dropped, and the answer never says "no rule applies" while one exists.
+        var unattributed = reasonRows.Count(d => d.RuleKey is null);
+        var undecided = reasonRows
             .Where(d => d.RuleKey is not null)
             .GroupBy(d => d.RuleKey!, StringComparer.Ordinal);
         foreach (var group in undecided)
@@ -156,18 +161,25 @@ internal sealed class ListApplicableRulesTool : McpToolDefinition
         var omitted = rows.Count - listed.Count;
         var body = new ListBody(
             actionId, rightId, preview.AsOfDate, RulesToolSupport.Short(preview.ReleaseId), RulesToolSupport.Short(preview.EngineVersion)!,
-            listed.Count, omitted, listed, RulesToolSupport.CallerScopedFacts);
+            listed.Count, omitted, unattributed, listed, RulesToolSupport.CallerScopedFacts);
 
         var text = new List<string>
         {
-            rows.Count == 0
-                ? $"No rule applies to this Action as of {preview.AsOfDate}."
-                : $"{rows.Count.ToString(inv)} rule(s) apply to this Action as of {preview.AsOfDate}:",
+            rows.Count > 0
+                ? $"{rows.Count.ToString(inv)} rule(s) apply to this Action as of {preview.AsOfDate}:"
+                : unattributed > 0
+                    ? $"The rules engine could not decide which rules apply to this Action as of {preview.AsOfDate}."
+                    : $"No rule applies to this Action as of {preview.AsOfDate}.",
         };
         text.AddRange(lines.Select(l => "- " + l));
         if (omitted > 0)
         {
             text.Add($"{omitted.ToString(inv)} more rule(s) are not listed here.");
+        }
+
+        if (unattributed > 0)
+        {
+            text.Add($"{unattributed.ToString(inv)} reason(s) the engine could not decide that are not tied to one rule.");
         }
 
         text.Add(RulesToolSupport.CallerScopedFacts.Message);
@@ -204,6 +216,7 @@ internal sealed class ListApplicableRulesTool : McpToolDefinition
 
     /// <summary><c>structuredContent</c> of <c>spaarke_list_applicable_rules</c>.</summary>
     internal sealed record ListBody(
-        Guid ActionId, Guid RightId, string AsOfDate, string? ReleaseId, string EngineVersion, int Count, int Omitted, IReadOnlyList<RuleRow> Rules,
+        Guid ActionId, Guid RightId, string AsOfDate, string? ReleaseId, string EngineVersion, int Count, int Omitted, int UnattributedCount,
+        IReadOnlyList<RuleRow> Rules,
         RulesToolSupport.Caveat Caveat);
 }

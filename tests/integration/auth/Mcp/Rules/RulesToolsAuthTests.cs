@@ -513,6 +513,60 @@ public sealed class RulesToolsAuthTests : IAsyncLifetime
         explain.StructuredContent!.Value.GetProperty("sources").GetArrayLength().Should().Be(ExplainDeadlineTool.MaxSources);
     }
 
+    private static InteractivePreviewResponse PreviewWith(params InteractiveDiagnosticView[] reasons) =>
+        new("sha256:" + new string('b', 64), AsOf, "release-1", "1.0.0", [], [InteractiveDiagnosticView.CallerScopedFacts, .. reasons]);
+
+    [Fact(DisplayName = "604 pass 2 F2: list counts a reason that names no rule (a mixed hit policy in one slot) and never says 'No rule applies' then")]
+    public void List_UnattributedReason_IsCounted_NotNoRuleApplies()
+    {
+        var preview = PreviewWith(new InteractiveDiagnosticView("HitPolicyConflict", null, null, []));
+
+        var list = ListApplicableRulesTool.ResultOf(ActionId, _rightId, preview);
+        var compute = ComputeDeadlinesTool.ResultOf(ActionId, _rightId, preview);
+
+        var body = list.StructuredContent!.Value;
+        body.GetProperty("count").GetInt32().Should().Be(0);
+        body.GetProperty("omitted").GetInt32().Should().Be(0);
+        body.GetProperty("unattributedCount").GetInt32().Should().Be(1);
+        compute.StructuredContent!.Value.GetProperty("diagnosticCount").GetInt32().Should().Be(1, "the two tools agree on the reasons");
+        var text = list.Content.OfType<TextContentBlock>().Single().Text;
+        text.Should().NotContain("No rule applies");
+        text.Should().Contain("could not decide which rules apply")
+            .And.Contain("1 reason(s) the engine could not decide that are not tied to one rule.")
+            .And.Contain(InteractiveCodes.CallerScopedFactsMessage);
+    }
+
+    [Fact(DisplayName = "604 pass 2 F2: list with one reason tied to a rule and one that is not counts both")]
+    public void List_MixedReasons_AreBothCounted()
+    {
+        var preview = PreviewWith(
+            new InteractiveDiagnosticView("MissingFact", "rule.a", "member-1", ["right.filingDate"]),
+            new InteractiveDiagnosticView("HitPolicyConflict", null, null, []));
+
+        var list = ListApplicableRulesTool.ResultOf(ActionId, _rightId, preview);
+
+        var body = list.StructuredContent!.Value;
+        var rules = body.GetProperty("rules").EnumerateArray().ToList();
+        rules.Should().ContainSingle();
+        rules[0].GetProperty("ruleKey").GetString().Should().Be("rule.a");
+        rules[0].GetProperty("decided").GetBoolean().Should().BeFalse();
+        body.GetProperty("count").GetInt32().Should().Be(1);
+        body.GetProperty("unattributedCount").GetInt32().Should().Be(1);
+        var text = list.Content.OfType<TextContentBlock>().Single().Text;
+        text.Should().Contain("1 rule(s) apply").And.Contain("1 reason(s) the engine could not decide that are not tied to one rule.");
+        text.Should().NotContain("No rule applies");
+    }
+
+    [Fact(DisplayName = "604 pass 2 F2 (must-not-fire): a plan with no reason at all says 'No rule applies' and counts nothing unattributed")]
+    public void List_NoReason_IsNoRuleApplies()
+    {
+        var list = ListApplicableRulesTool.ResultOf(ActionId, _rightId, PreviewWith());
+
+        list.StructuredContent!.Value.GetProperty("unattributedCount").GetInt32().Should().Be(0);
+        var text = list.Content.OfType<TextContentBlock>().Single().Text;
+        text.Should().Contain("No rule applies").And.NotContain("not tied to one rule");
+    }
+
     private sealed class CountingFacts(RulesToolsAuthTests test) : IFactResolver
     {
         public async Task<FactResolution> ResolveAsync(FactRequest request, CancellationToken cancellationToken = default)
