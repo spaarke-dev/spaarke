@@ -173,3 +173,111 @@ Scope: the fix diff and its direct callers and callees (`CommitAsync`, `SettleUn
 | 6 | `sprk_completedbyid` holds a non-completer value before Completed; the only readers are the writer, `IpWizardRunBinding` (status/hash only) and `IpFactSource` (status only). The data-model doc and record docs say how to read it. | K |
 
 No F-class finding open.
+
+## uac-r2 pass 1 rulings (round 2) (2026-12-13)
+
+uac-r2 ruled on the three points pass 1 left open. Branch `ip-r1/task-037b2c`, on `a87853d4c5`.
+
+### Point 1: the pending completer is the completer only at Completed
+
+The pending completer stays in `sprk_completedbyid` while the run is Completing. Every reader now treats that column as the completer only when the run's status is Completed.
+
+**Change.** `IpWizardRunRow`'s positional field is now `StoredCompleter` (the column as stored). Only `IpWizardRunWriter.UpdateProgressAsync` reads it, to keep the pending completer and stamp it at Completed. `IpWizardRunRow.CompletedBy` is now a computed view: the stored value when `Status == Completed`, otherwise `null`. Any reader that takes `CompletedBy` therefore gets the Completed-only answer by type. The data-model doc (`docs/data-model/sprk_ipwizardrun.md`) and the column's metadata description in `scripts/Set-IpWizardRunSchema.ps1` now say how to read the column. The table is not yet applied in dev, so the description change goes in with the first `-Apply`.
+
+**Every reader found** (grep of `src/`, `scripts/`, `config/` for `sprk_completedbyid`, `CompletedBy`, `sprk_ipwizardrun`, `IpWizardRunRow`):
+
+| # | Reader | What it reads | Pinned by |
+|---|---|---|---|
+| R1 | `IpWizardRunWriter.FindAsync` / `RowOf` → `IpWizardRunRow` (the one BFF read model of the row) | the column, into `StoredCompleter`; `CompletedBy` = Completed only | `IpWizardRunWriterTests.TheRunRowShowsItsCompleter_OnlyOnceTheRunIsCompleted_NeverThePendingOne` (Completing: none; Failed: none; Completed: B); `AStalledCompletingRun_…_ASecondCompleterNeverReplacesTheFirst` (Completing: `CompletedBy` null, `StoredCompleter` B) |
+| R2 | The commit's answer (`IpFamilyWizardCommitResult`: runId, familyId, jobState, members), the wizard's only run-status surface | no completer field | `IpFamilyWizardCommitTests.Completion_NoAnswerOfTheCommitShowsACompleter_PendingOrCompleted` (B's Completing answer, then B's and A's answers on the Completed run: no B or A id, no `completedBy`, the four properties only). This passes on the base by design: the contract never had a completer. |
+| R3 | `IpFactSource.LinksPendingAsync` (the IP fact read, `GET /api/ip/rights/{id}/facts`, rules engine) | the row's status and family only | `IpFactSourceLinksPendingTests.TheFactsOfARightWhoseRunRecordsACompleter_NeverShowTheCompleter_PendingOrCompleted` (Completing and Completed with a completer in the column: the document carries neither). Passes on the base by design. |
+| R4 | `IpWizardRunBinding.BindRunAsync` | `Matches` (family, basis, action, hash) and the row's existence only | not a completer reader. Its signature and pin are unchanged (`IpWizardRunBindingGuardTests`). |
+| R5 | `RecordFamilyReader` (record family graph) | `sprk_name` only ("Wizard run &lt;id&gt;"), as the caller; the IP roles hold no privilege on the table | not a completer reader |
+| R6 | Native Dataverse | Read only for the owner-team roles (Secure Record Owners, `config/ip-owner-role.json`; "nobody reads it natively", K7). No form, view, model-driven app or export of the table in solution source. | the metadata description (above) |
+| R7 | TS/React UI outside the BFF | **none**: no file under `src/client` or `src/solutions` names the table or its completer | nothing to note for the UI task |
+| R8 | Exports | none | - |
+
+**Note for b3.** The run-completion job's Decision Record names a completer **only from a Completed run**. It reads `IpWizardRunRow.CompletedBy` after the writer has moved the run to Completed (the writer stamps the pending completer then), never `StoredCompleter` and never a Completing row. This supersedes the pass 1 note ("b3 must read the run row's `CompletedBy` (the pending completer; …)"): the pending completer is the writer's alone. The Decision Record still needs a completer field on the wizard decision request (037a, for uac-r2).
+
+### Point 2: B never fails A's run
+
+**Change (`IpFamilyWizardService.CommitAsync`, completion only).**
+- **Pre-create.** When B's own composition shows a right under a member's run key that is not the member (b2b F4(a), `RunKeyMismatchDetail`), B gets the one generic refusal (`completion_confirm_failed` in the server log; the same refusal as a failed confirm read). This happens before the Completed answer and before any create: nothing is written, no progress, and the status is unchanged.
+- **Post-create.** If anything would still fault the run after the creates, B gets the same generic refusal and no progress is written. That covers a run-key mismatch in B's own re-read (logged `completion_confirm_failed`) and a member create that faulted (logged `member_create_failed`). The status is unchanged.
+- **A's path is unchanged.** The starter's commit keeps b2b: member refused, run Failed, re-driven by A (`Commit_ARightUnderTheRunKeyThatIsNotTheMember_IsRefused_NeverAdopted`, `Commit_ATransientAnswer_IsAFault_TheRunIsFailed` both pass unchanged).
+- **B's answer does not depend on what B cannot see.** A mismatch on a right B reads and one on a right B cannot read are the same `IpWizardCallerGate.Refusal` (status, title, detail, reasonCode).
+
+**Tests (`IpFamilyWizardCommitTests.Completion.cs`).**
+- `Completion_ARunKeyRightThatIsNotTheMember_IsTheGenericRefusal_WhateverBCanSee_TheStatusUnchanged_NothingWritten` (Started / Completing / Completed × a right B reads / a right B cannot read: 6 cases). Each asserts the refusal, nothing written, no new event, the status unchanged and no completer recorded. The leak guard checks B's answer and every log line for A's id, XB's id, the row's inputs and the token, and asserts that the refusal's own log line ran.
+- `Completion_ARunKeyRightThatIsNotTheMember_InBsReReadAfterTheCreate_IsTheGenericRefusal_AndNeverFailsTheRun`: the post-create mismatch. Asserts the refusal, Started, the same row version, no progress, no completer, and the leak guard.
+- `Completion_AMemberCreateThatFaults_IsTheGenericRefusal_NeverFailsTheRun_AndTheNextCommitSettlesWhatBCreated` (next commit by A / by B): the create fault, the leak guard and K1, below.
+
+**Other paths where B's progress could still be Failed (sweep after the fix).**
+
+| Path | Before | Same kind? | Now |
+|---|---|---|---|
+| Composition run-key mismatch (B's reads) | Failed | the ruling's own path | refusal, nothing written |
+| Run-key mismatch in B's post-create re-read | Failed | yes: B's own read shows a run-key right that is not the member | refusal, no progress |
+| A member create that faulted (a transient answer: unavailable number, service or upstream) | Failed, and B was locked out afterwards (`run_not_completable`); only A could re-drive | yes: a failure on B's account, like F1-1's failed confirm read. The rule's aim is "never Failed on the completer's account". | refusal, no progress; B may retry |
+| Run key refused and not settled by B's re-read or the confirm read | already the refusal (pass 1, F1-1) | - | unchanged |
+| The progress write itself fails | nothing written (answer `jobState: failed`) | no Failed written | unchanged |
+| Lost the row-version race (`SettleAfterConflictAsync`) | writes only Completing, over Started or Failed | never writes Failed | unchanged |
+
+After the fix, a completion's progress is always Completing. The writer also refuses to record a completer from a Failed progress (K2 below), so the rule holds at both layers.
+
+### Point 3: known limits
+
+**K1: rights B created stand, unlisted, until the next commit.**
+- **They are ordinary rights.** B created them through `IpWizardMemberWriter.CreateAsync` → `RecordCreationService`, as B, after B passed the full caller gate. They get the normal owner resolution, family stamp, create privileges and run-key channel. Access to a right follows its family and owner (`SecureChildLineage`), never the run row's member list, so being unlisted grants nothing. The fact read marks them `linksPending: true` from their own filing batch id while the run is not Completed. That is the conservative answer: no links or priority dates are claimed.
+- **The next commit settles them.** A's or B's next commit reads them as already created and lists them on the row, and they are not created twice. Pinned by `Completion_AMemberCreateThatFaults_…(next: "A")` and `(next: "B")`: XB is unlisted after B's refusal, then listed with the created count 3 and the run Completing after the next commit. No test covered this before.
+- **If nobody commits again, nothing settles them.** No stalled-run sweep exists. The b3 job is not built, and as designed it is submitted only by a commit that reached Completing (`RunCompletionJobSeam`), which a refused completion never does. Issue draft below; the main session files it.
+
+**K2: a Failed progress never records a completer.**
+- `IpWizardRunWriter.UpdateProgressAsync` now ignores the completer a Failed progress names.
+- Test: `IpWizardRunWriterTests.AFailedProgress_NeverRecordsACompleter`. A Failed progress names B: no `sprk_completedbyid` is written, `StoredCompleter` is null, and the later Completed run stamps nobody.
+
+### Issue draft (K1, for the main session to file)
+
+> **IP wizard: a run left Started, or rights a refused completion created, are settled only by a later commit of the same run**
+>
+> Context: task 037b b2c (uac-r2 b2c pass 1 rulings, round 2, K1). A completion (person B finishing person A's run) that is refused after its creates (a faulted member create, or a run-key mismatch in B's re-read) writes no progress. The rights it created stand, as ordinary rights of the family, but are not on the run row's `sprk_members` / `sprk_createdcount` until the next commit of that run (by A or B) settles them. The same applies to any run whose progress write failed (it stays Started).
+>
+> Gap: nothing settles them if nobody commits again. No stalled-run sweep exists, and the b3 run-completion job is submitted only by a commit that reaches Completing. Such rights stay `linksPending: true` in the IP fact read (conservative), and their links and creating Actions are never written.
+>
+> Proposal (b3 design): (1) the b3 job takes a run's members from its rights by run key (`sprk_filingbatchid` = run id, as the application), not only from the row's list, so a Completing run's unlisted rights are linked; (2) an ADR-036 `IScheduledJob` sweep re-drives runs left Started or Completing past a threshold (re-derive from the row's inputs and the run-key rights, then submit the b3 job). Owner: IP module b3. Labels: ip-module, backlog.
+
+### Fail-without-the-fix proofs (round 2)
+
+Each mutation was applied alone, the test project rebuilt, `IpFamilyWizardCommitTests` + `IpWizardRun*` + `IpFactSourceLinksPending*` run (217 tests), and the source restored (script and backups in the session scratchpad).
+
+| Mutation | Failed (of 217) |
+|---|---|
+| M1 `IpWizardRunRow.CompletedBy` returns the stored column whatever the status | 2: `TheRunRowShowsItsCompleter_OnlyOnceTheRunIsCompleted_NeverThePendingOne`, `AStalledCompletingRun_…_ASecondCompleterNeverReplacesTheFirst` |
+| M2 no pre-create refusal on B's composition mismatch | 2: `Completion_ARunKeyRightThatIsNotTheMember_…(Started, a right B reads)`, `(Completed, a right B reads)`. The Completing case is not observable alone: nothing is created there, so the post-create check refuses it too (layered). |
+| M3 no post-create refusal (a completion's faulted progress written as Failed again) | 3: `Completion_ARunKeyRightThatIsNotTheMember_InBsReReadAfterTheCreate_…`, both `Completion_AMemberCreateThatFaults_…` cases |
+| M4 the writer records a completer from a Failed progress | 1: `AFailedProgress_NeverRecordsACompleter` |
+
+Pass on the base by design (pins of behaviour that already held, kept as guards): the "a right B cannot read" cases (pass 1's F1-1 path), `Completion_NoAnswerOfTheCommitShowsACompleter_PendingOrCompleted`, `TheFactsOfARightWhoseRunRecordsACompleter_NeverShowTheCompleter_PendingOrCompleted`.
+
+### Self-review of the round-2 diff (Step 9.5)
+
+Scope: the diff and its direct callers and callees (`CommitAsync`, `SettleUnreadableAsync`, `Refuse`, `IpWizardRunWriter.UpdateProgressAsync`, `SettleAfterConflictAsync`, `FindAsync`/`RowOf`, `IpFactSource.LinksPendingAsync`, `IpWizardRunBinding.BindRunAsync`).
+
+| # | Finding | Class |
+|---|---|---|
+| 1 | A transient member-create fault on a completion is now the generic 403 refusal, not a 201 with `jobState: failed`. B learns only "refused" and may retry, the same as F1-1's failed confirm read. | K (intended; uac-r2 may prefer a 503 here) |
+| 2 | On a Completed run, a run-key mismatch in B's reads is now the refusal rather than the already-created list with one refused member (consistent with F1-1's ordering). | K (intended) |
+| 3 | The pre-create and post-create checks overlap for a Completing run with nothing to create (M2 is not observable alone there). | K (layered) |
+| 4 | K1: rights a refused completion created are unlisted until the next commit; nothing settles them otherwise (issue draft). | K (filed as a draft) |
+| 5 | The "only the writer reads `StoredCompleter`" rule is enforced by naming and docs, not by an IL pin. A pin needs `IpWizardRunBindingGuardTests.ChainProblems` to accept the record's own synthesized members (`PrintMembers`, `Deconstruct`) as a second own type. That is a guard change, outside this round. | K (follow-up candidate) |
+| 6 | The record's synthesized `ToString` prints `StoredCompleter` and `CompletedBy` (and the inputs). No log line formats a run row; the commit, writer and binding log `RunReference` and ids only (the leak-guard tests read every log line). | K |
+| 7 | The column's metadata description changed in `Set-IpWizardRunSchema.ps1`. The table is not applied in dev, and no Pester test pins the description. | K |
+
+No F-class finding open.
+
+### Test counts (round 2)
+
+- New: 10 service cases in `IpFamilyWizardCommitTests.Completion.cs` (6 + 1 + 2 + 1), 2 writer facts in `IpWizardRunWriterTests` (plus 1 rewritten: `AStalledCompletingRun_…` reads `StoredCompleter` for the pending value and asserts `CompletedBy` null), and 2 fact-source cases in `IpFactSourceLinksPendingTests`. `IpFamilyWizardCommitTests` + `IpWizardRun*` + `IpFactSourceLinksPending*`: 217 / 217.
+- `FullyQualifiedName~Ip|FullyQualifiedName~Wizard`: 9639 passed, 0 failed, 10 skipped (was 9625: +14).
+- ArchTests, full run: 3593 passed, 0 failed. No pin changed.
+- `dotnet build src/server/api/Sprk.Bff.Api/`: 0 warnings, 0 errors. `dotnet format whitespace . --folder --include <the 5 changed .cs files> --verify-no-changes`: clean (CRLF kept).
