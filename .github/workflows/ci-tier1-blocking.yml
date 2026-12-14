@@ -1344,8 +1344,8 @@ jobs:
   #
   # FLAKES: same rule as Tier 2 — a failure is real only when it fails twice
   # (scripts/ci/classify-and-retry.ps1). FAILS CLOSED: no test matched (namespace
-  # renamed), no TRX, a red pass with no failed test (crash), or a failed test that
-  # did not re-run is red.
+  # renamed), no TRX, a crashed or aborted pass 1, a red pass with no failed test, or a
+  # failed test that did not re-run is red.
   #
   # BLOCKING: no continue-on-error; a failure fails `CI / Router` the same way
   # compile / arch-tests do (no router change). RUNS unless classify-tier1's
@@ -1420,12 +1420,20 @@ jobs:
         run: |
           function Read-Results([string]$dir) {
             foreach ($f in Get-ChildItem -Path $dir -Filter *.trx -Recurse -ErrorAction SilentlyContinue) {
-              ([xml](Get-Content $f.FullName -Raw)).TestRun.Results.UnitTestResult
+              ([xml](Get-Content $f.FullName -Raw)).TestRun.Results.UnitTestResult | Where-Object { $_ }
             }
           }
           $p1 = @(Read-Results ./TestResults/seam/pass1)
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "Seam tests: $($p1.Count) result(s) in pass 1."
           if ($p1.Count -eq 0) { Write-Host "::error::No seam test ran (filter matched nothing, or dotnet test crashed)"; exit 1 }
+          # A crashed or aborted pass 1 left tests unrun: retrying only the recorded failures would
+          # turn the gate green over them (same check as the Tier 2 shard verdict).
+          $aborted = @(Get-ChildItem -Path ./TestResults/seam/pass1 -Filter *.trx -Recurse | Where-Object {
+              $summary = ([xml](Get-Content $_.FullName -Raw)).TestRun.ResultSummary
+              $summary.outcome -in @('Error', 'Aborted', 'Timeout') -or
+                @($summary.RunInfos.RunInfo | Where-Object { $_.outcome -eq 'Error' -and $_.Text -match 'abort|crash' }).Count -gt 0
+            })
+          if ($aborted.Count -gt 0) { Write-Host "::error::Pass 1 aborted or crashed: $($aborted.Name -join ', ')"; exit 1 }
           if ($env:PASS1 -eq 'success') { exit 0 }
           if ($env:RETRY -ne 'true') { Write-Host "::error::Pass 1 failed with no failed test to retry (crash or abort)"; exit 1 }
           $p2 = @(Read-Results ./TestResults/seam/pass2)
