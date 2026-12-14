@@ -25,14 +25,18 @@
                  pass the environment's configured names when they differ).
       ROLES      GET teams(<id>)/teamroles_association?$select=roleid&$top=1. Must be empty.
       OWNED      For every UserOwned table that is valid for Advanced Find: GET <set>?$select=<pk>&$filter=_owningteam_value eq <id>&$top=1.
-                 Every one must be empty. A table whose read fails is named and the team is UNKNOWN (fails).
-      SHARES     GET principalobjectaccessset?$select=principalobjectaccessid&$filter=principalid eq <id>&$top=1. Must be empty (a share to
-                 the team would give its members access to that record).
+                 Every one must be empty. A table whose read fails is named and the team is UNKNOWN (fails). Dataverse lets an Access
+                 team own no row at all, so this is belt and braces, and it covers UserOwned tables only: an OrganizationOwned table has
+                 no owning team, and a team that is not an Access team already FAILS the type check.
+      SHARES     GET principalobjectaccessset?$select=principalobjectaccessid&$filter=principalid eq <id> and (accessrightsmask gt 0 or
+                 inheritedaccessrightsmask gt 0)&$top=1. Must be empty (a share to the team would give its members access to that
+                 record). Only a row that grants a right counts: a revoked share can leave a zero-mask row behind (uac-r2 407c pass 1 K3).
+                 The BFF makes the same read at every delivery (NoticeGroups.SharesQuery, uac-r2 F1) and falls back when it finds one.
 
     DETECTION LIMITS (what a PASS does and does not prove):
       - It reads one environment at one moment. An administrator can add a role, assign a row or share a record later; re-run after
-        every change to a notice group and on a schedule. The BFF refuses a team that gains a role or changes type at the next delivery
-        (and falls back), but it does not re-check owned rows or shares.
+        every change to a notice group and on a schedule. The BFF refuses a team that gains a role, a live share or another type at the
+        next delivery (and falls back); it does not re-check owned rows (an Access team cannot own one).
       - An inherited share (cascade from a parent record) is a principalobjectaccess row and is seen; access a member has through their
         own roles or other teams is not the notice group's and is not judged.
       - A read that fails (HTTP error, unreadable value) is NOT a pass: the team is reported UNKNOWN and fails.
@@ -62,6 +66,10 @@
 .PARAMETER SaveObservation
     With -Verify: also write what was observed to this path, in the -InputJson shape.
 
+.PARAMETER ShowQueries
+    Print the Web API reads -Verify makes for each -TeamId (no network, no token), then exit 0. Used by the Pester tests and by an operator
+    checking a query before a run.
+
 .EXAMPLE
     pwsh ./scripts/Test-NoticeGroups.ps1 -Verify -EnvironmentUrl https://spaarkedev1.crm.dynamics.com
 
@@ -75,7 +83,8 @@ param(
     [string[]] $TeamId,
     [string[]] $SecurityTeamNames = @('Secure Record Owners', 'Spaarke Restricted Content Owners', 'Spaarke Product Content Owners'),
     [string] $InputJson,
-    [string] $SaveObservation
+    [string] $SaveObservation,
+    [switch] $ShowQueries
 )
 
 $ErrorActionPreference = 'Stop'
@@ -113,6 +122,23 @@ function Get-TeamVerdict {
     $hard = @($problems | Where-Object { $_ -notmatch 'not read|not observed' })
     $verdict = if ($hard.Count -gt 0) { 'FAIL' } elseif ($unknown) { 'UNKNOWN' } else { 'PASS' }
     return [pscustomobject]@{ Team = $Id; Name = $name; Verdict = $verdict; Problems = @($problems) }
+}
+
+# The reads -Verify makes (one place, so -ShowQueries prints exactly what runs).
+function Get-TeamQuery([string] $Id) { "teams($Id)?`$select=name,teamtype,isdefault,systemmanaged" }
+function Get-RolesQuery([string] $Id) { "teams($Id)/teamroles_association?`$select=roleid&`$top=1" }
+function Get-OwnedQuery([string] $EntitySet, [string] $PrimaryId, [string] $Id) { "$EntitySet`?`$select=$PrimaryId&`$filter=_owningteam_value eq $Id&`$top=1" }
+function Get-SharesQuery([string] $Id) { "principalobjectaccessset?`$select=principalobjectaccessid&`$filter=principalid eq $Id and (accessrightsmask gt 0 or inheritedaccessrightsmask gt 0)&`$top=1" }
+
+if ($ShowQueries) {
+    if (-not $TeamId) { [Console]::Error.WriteLine('-ShowQueries needs -TeamId.'); exit 2 }
+    foreach ($id in $TeamId) {
+        Write-Host "TEAM   $(Get-TeamQuery $id)"
+        Write-Host "ROLES  $(Get-RolesQuery $id)"
+        Write-Host "OWNED  $(Get-OwnedQuery '<set>' '<pk>' $id)  (every UserOwned table valid for Advanced Find)"
+        Write-Host "SHARES $(Get-SharesQuery $id)"
+    }
+    exit 0
 }
 
 if (-not $Verify -and -not $InputJson) {
@@ -153,7 +179,7 @@ else {
     foreach ($id in $TeamId) {
         $o = [ordered]@{ exists = $null; name = $null; teamtype = $null; isdefault = $null; systemmanaged = $null; roles = $null; ownedRows = $null; ownedUnread = @(); shares = $null }
         try {
-            $team = Get-Json "teams($id)?`$select=name,teamtype,isdefault,systemmanaged"
+            $team = Get-Json (Get-TeamQuery $id)
             $o.exists = $true; $o.name = $team.name; $o.teamtype = $team.teamtype; $o.isdefault = $team.isdefault; $o.systemmanaged = $team.systemmanaged
         }
         catch {
@@ -161,17 +187,17 @@ else {
             else { Write-Warning "$id : team read failed ($($_.Exception.Message)); reported UNKNOWN." }
         }
         if ($o.exists) {
-            try { $o.roles = @((Get-Json "teams($id)/teamroles_association?`$select=roleid&`$top=1").value).Count }
+            try { $o.roles = @((Get-Json (Get-RolesQuery $id)).value).Count }
             catch { Write-Warning "$id : roles read failed ($($_.Exception.Message))." }
             $owned = 0; $unread = New-Object System.Collections.Generic.List[string]
             foreach ($t in $ownedTables) {
                 try {
-                    if (@((Get-Json "$($t.EntitySetName)?`$select=$($t.PrimaryIdAttribute)&`$filter=_owningteam_value eq $id&`$top=1").value).Count -gt 0) { $owned++ }
+                    if (@((Get-Json (Get-OwnedQuery $t.EntitySetName $t.PrimaryIdAttribute $id)).value).Count -gt 0) { $owned++ }
                 }
                 catch { $unread.Add($t.LogicalName) }
             }
             $o.ownedRows = $owned; $o.ownedUnread = @($unread)
-            try { $o.shares = @((Get-Json "principalobjectaccessset?`$select=principalobjectaccessid&`$filter=principalid eq $id&`$top=1").value).Count }
+            try { $o.shares = @((Get-Json (Get-SharesQuery $id)).value).Count }
             catch { Write-Warning "$id : shares read failed ($($_.Exception.Message))." }
         }
         $observations[$id] = [pscustomobject]$o

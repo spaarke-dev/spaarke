@@ -22,8 +22,32 @@ A user-created **Access team** (`teamtype` = 1). Dataverse lets an Access team n
 | `teamtype` is not 1 (or unreadable) | `not-access-team` | Every uac-r2 security team is an Owner team (0), so this refuses them structurally even under a renamed configuration. Entra group teams (2, 3) are refused too: their membership is not admin-managed in Dataverse. |
 | `systemmanaged` not false | `system-managed` | A record access-team template's per-record team. |
 | any `teamroles` row | `has-role` | Belt and braces over the platform rule. |
+| a live share: a `principalobjectaccess` row whose principal is the team and that grants a right | `has-share` | uac-r2 pass 1 F1. An Access team IS a share target: a record shared with the group would give every member access through the group itself, and `CheckAsync` would then pass on that very access. A read fault (or no collection) is Unreadable: retried, fallback only on the final delivery. |
 
 Ineligible → `rules.notify.group_ineligible`, falls back (see below). The team's members are not read.
+
+#### The share read (F1), exactly
+
+`NoticeGroups.SharesQuery(teamId)`, app-only through `IGenericEntityService.RetrieveMultipleAsync`, made after the roles read and before the member read:
+
+```xml
+<fetch top="1" no-lock="true">
+  <entity name="principalobjectaccess">
+    <attribute name="principalobjectaccessid" />
+    <filter>
+      <condition attribute="principalid" operator="eq" value="{teamId}" />
+      <filter type="or">
+        <condition attribute="accessrightsmask" operator="gt" value="0" />
+        <condition attribute="inheritedaccessrightsmask" operator="gt" value="0" />
+      </filter>
+    </filter>
+  </entity>
+</fetch>
+```
+
+Web API form (the one `scripts/Test-NoticeGroups.ps1 -Verify` sends; `-ShowQueries -TeamId <id>` prints it offline):
+`GET principalobjectaccessset?$select=principalobjectaccessid&$filter=principalid eq {teamId} and (accessrightsmask gt 0 or inheritedaccessrightsmask gt 0)&$top=1`.
+A row → `has-share`. A revoked share can leave a zero-mask row behind; the mask filter keeps it from refusing the team (must-not-fire test). Not probed against DEV by this task (the coordinator runs the read-only DEV probe).
 
 ### Members
 
@@ -85,8 +109,8 @@ No Dataverse column, table, option or solution component is added. A notice grou
 | Those files write no owner, share, team, membership or role (no `"ownerid"`, `"owningteam"`, `@odata.bind`, `EntityReference` to a team, write call on a team table, Assign/Associate/GrantAccess/ModifyAccess/AddMembersTeam/... request) | `TheNoticeGroupFiles_WriteNoOwnerOrTeam` | `GrantingWrites_MustFire` (12 shapes), `GrantingWrites_MustNotFire` (the reads NoticeGroups makes, the outbox write, a comment) |
 | The outbox row's owner is a systemuser | `TheOutboxOwner_IsASystemUser` | — |
 | No solution file declares a team, team template or team-role association | `NoSolution_DeclaresATeamRole` | `SolutionAndSettings_Controls` |
-| A team a shipped settings body names is not in any solution, `config/` or `scripts/` file | `AShippedNoticeGroupTeam_IsNamedNowhereElse` | `SolutionAndSettings_Controls` |
-| A live team grants nothing: Access type, not default, not system-managed, not a uac-r2 security team name, zero roles, zero owned rows (every UserOwned table), zero shares (`principalobjectaccess`) | `scripts/Test-NoticeGroups.ps1 -Verify` (read-only; `-InputJson` offline judge) | `tests/scripts/Test-NoticeGroups.Tests.ps1`: 1 pass, 12 must-fire (one per check, incl. the three security names and a passed configured name), 5 UNKNOWN-never-PASS, missing team, no-team exit 1, usage exit 2 |
+| No shipped settings body (`content/docketing/settings/**`, the file the BFF and the provisioning seeder embed) carries a `noticeGroups` section: a team id is an environment's own (uac-r2 pass 1 F4a replaced the earlier, vacuous "shipped team id named nowhere else" test) | `NoShippedSettings_CarryNoticeGroups` | `SolutionAndSettings_Controls` (a section with groups, an empty one, a null one fire; a body without, or a mention in a value, do not) |
+| A live team grants nothing: Access type, not default, not system-managed, not a uac-r2 security team name, zero roles, zero owned rows (UserOwned tables only: an Access team cannot own a row, so this is belt and braces), zero live shares (`principalobjectaccess` with a granting mask; a revoked zero-mask row does not fail, uac-r2 K3) | `scripts/Test-NoticeGroups.ps1 -Verify` (read-only; `-InputJson` offline judge) | `tests/scripts/Test-NoticeGroups.Tests.ps1`: 1 pass, 12 must-fire (one per check, incl. the three security names and a passed configured name), 5 UNKNOWN-never-PASS, missing team, no-team exit 1, usage exit 2 |
 | Delivery-time eligibility (each security team, Owner and Entra types, system-managed, role, default team, configured name) | `NoticeGroups.IneligibleOutcome` + unit theory `AGroupThatCannotBeUsed_FallsBackToTheParalegal` | 13 cases; seam `ASecurityTeam_IsNeverUsed` (members never read) |
 
 No ratchet baseline: the guards find no existing violation.
@@ -95,12 +119,12 @@ No ratchet baseline: the guards find no existing violation.
 
 | Test | Location | Count |
 |---|---|---|
-| `NoticeGroupNotifyTests` | `tests/unit/.../Rules/Execution/Outcomes/Notify/` | 35 (cases incl. theories) |
+| `NoticeGroupNotifyTests` | `tests/unit/.../Rules/Execution/Outcomes/Notify/` | 44 (cases incl. theories; +9 in uac-r2 pass 1) |
 | `NoticeGroupSeamTests` (real `AddRulesModule`, `PlanExecutor`, registry, handler) | `tests/integration/seam/Rules/` | 5 |
 | `DocketingRunSettingsLoaderTests` | `tests/unit/.../Rules/Admin/` | +2 facts, +7 must-fire cases |
 | `DocketingSettingsValidatorTests` | `tests/unit/.../Rules/Admin/` | +1 must-not-fire, +4 schema must-fire cases, +2 service must-fire |
 | `NoticeGroupGrantsNothingGuardTests` | `tests/Spaarke.ArchTests/` | 9 |
-| `Test-NoticeGroups.Tests.ps1` (Pester) | `tests/scripts/` | 20 |
+| `Test-NoticeGroups.Tests.ps1` (Pester) | `tests/scripts/` | 22 |
 | Schema examples | `content/docketing/schema/examples/`: `settings.valid.notice-groups.json`, `settings.invalid.notice-group-person-role.json`, `settings.invalid.notice-group-team-name.json` (+ manifest rows) | 3 |
 
 ## Gates
@@ -136,14 +160,47 @@ No ratchet baseline: the guards find no existing violation.
 
 The first S7 form (an unconditional return) did not compile (CS0162 under warnings-as-errors) and was re-run as a runtime condition. The guard's own must-fire fixtures (12 write shapes, 3 type names, 3 solution shapes, a shipped team id) and the Pester must-fire cases are the remaining seeds.
 
-## Questions for uac-r2
+## uac-r2 pass 1 (FIX) and its answers
 
-1. Is "an Access team, not default, not system-managed, not one of the three named owner teams, no role" the right eligibility rule, and is the name check needed on top of the type check?
-2. Shares: the BFF does not check `principalobjectaccess` per delivery (a share to the notice group would give members access to that record). `-Verify` checks it. Is `-Verify` (on a schedule and after each change) enough, or must the BFF refuse a team with any share at delivery?
-3. Owned rows: same question. Access teams cannot own rows, so the BFF relies on the type; `-Verify` counts owned rows across every UserOwned table.
-4. The dedupe skips a member covered by a person intent of the same rule at an effective Auto gate. The interactive commit can raise a gate per call (`requested`); dedupe uses the settings gate only. Acceptable?
-5. A member's own access check runs on the record the notice names (the same rule as 407a, ruling 3). Confirm no further check is needed for a team recipient.
-6. PRE-DEPLOY: as for 407a, run the #4168 role `-Verify` before deploy; and run `scripts/Test-NoticeGroups.ps1 -Verify` after any notice group is configured in an environment.
+The questions this section asked are answered by the uac-r2 pass 1 review (relayed by the coordinator; the review's own text is the record):
+
+1. The eligibility rule: no finding raised against it.
+2. Shares: the BFF must refuse a team with a live share at every delivery. Done (F1, above): `has-share` → fallback, coded and counted; a read fault is Unreadable.
+3. Owned rows: `-Verify` only. An Access team cannot own a row; `-Verify` counts UserOwned tables only and says so (K3).
+4. The premise was wrong (F4b): nothing passes a per-call `requested` gate today. `PlanExecutor` takes every gate from `GatePolicy.Effective(intent, _settings)` (`PlanExecutor.cs` :123, :135, :358), as the dedupe does, so the dedupe and the executor agree. On the INTERACTIVE path the `GateSettings` the executor and `NotifyHandler` get are resolved before the settings load (the existing known limit K1, `InteractiveRulesService.cs` ~:296, a precondition of enabling commit), so `GateSettings.NoticeGroups` is EMPTY there: a team role notice committed interactively ends `rules.notify.role_not_in_map` (407a), not delivered to the group and not falling back. The job path loads the settings first and is not affected.
+5. The member's access check on the record the notice names: no finding raised against it.
+6. Operations: run `scripts/Test-NoticeGroups.ps1 -Verify` after ANY notice group change in an environment AND on a schedule.
+
+Fixed in pass 1 (one commit):
+
+| Finding | Fix | Tests |
+|---|---|---|
+| F1: delivery never checked shares | `NoticeGroups.SharesQuery` after the roles read: a live share → Ineligible `has-share` → fallback; a fault or no collection → Unreadable (retry; fallback on the final delivery) | unit: query shape; `has-share` and `has-inherited-share` fall back (must fire); a zero-mask row does not (must not fire); the share read faulting and returning no collection are retried; seam `ASharedTeam_IsNeverUsed` (members never read) |
+| F4a: the shipped-team-id ArchTest was vacuous (no shipped settings name a group) | replaced by `NoShippedSettings_CarryNoticeGroups` (and both embeds point at the scanned file) | must-fire and must-not-fire controls in `SolutionAndSettings_Controls` |
+| F4b: notes | Q4 and the interactive path, above | — |
+| K2: each retry recounted the group's drops | `NotifyHandler.PendingCounts`: the fallback, member-ineligible, duplicate, too-large and every member's own refusal (external, access, owner-read, final outbox failure) are held and counted only when the intent SETTLES on this delivery; an attempt that throws for a retry counts nothing. The shared `NotificationOwnerRefusal` report helpers gained an optional `count` (default true: every other producer unchanged). | `AMemberFaultRetried_CountsEachMemberDropOnce`, `AFallbackRetried_IsCountedOnce`, `ASettledIntent_CountsItsDropsAtOnce` (must not fire) |
+| K3: `-Verify` failed on revoked zero-mask shares | the mask filter on the share read; the owned-row check documented as UserOwned only | Pester: the share read carries the mask filter; the reads shown (`-ShowQueries`, offline) |
+| K5c: the upper-case person codes were accepted as notice group roles | `DocketingSettingsValidator.UpperCasePersonRoleCodes` (RESPONSIBLE_ATTORNEY, CLIENT_CONTACT and the upper-case spelling of the six person roles) → `rules.settings.notice_group_person_role` | 8 must-fire cases (schema-valid, refused by the service), 3 must-not-fire (ANNUITY_TEAM, DOCKETING_TEAM, RESPONSIBLE_ATTORNEY_TEAM) |
+
+Pass 1 gates: format (the 8 changed C# files) clean; BFF build 0 warnings 0 errors; filtered unit `Rules|Notify|Outbox|NoticeGroup` (incl. seam) 3903 passed 0 failed; full ArchTests 3459 passed 0 failed; Pester 22 passed 0 failed.
+
+Pass 1 seeding (break applied to a copy, tests run, file restored):
+
+| Seed | Break | Tests run | Result |
+|---|---|---|---|
+| P1 (F1) | the share check off | NoticeGroup (50) | 3 failed |
+| P2 (F1) | the mask filter dropped from the share read | NoticeGroup | 2 failed |
+| P3 (K2) | drops counted at once again | NoticeGroup | 2 failed |
+| P4 (K5c) | the upper-case person code check off | validator (63) | 8 failed |
+| P5 (F4a) | a `noticeGroups` section added to `default-settings.json` | ArchTest guard (9) | 1 failed |
+| P6 (K3) | the mask filter dropped from the `-Verify` share read | Pester (22) | 1 failed |
+
+Accepted known limits (uac-r2 pass 1):
+
+- **K1:** the dedupe skips a member a person intent of the same rule covers even when that person intent is not (yet) delivered: if the person intent is then refused or faults for good, that member gets no notice from either. An issue will be filed (by the coordinator).
+- **K2 residual (counting):** an intent that SETTLED is re-applied when a LATER intent of the plan faults the run (the executor resumes claims held by the run); its drops are then counted again, as 407a's settled person refusals are. Not in K2's scope; recorded.
+- **K4:** outbox row ids are predictable (name-based over intent and recipient), up to 50 per intent. The #4168 role `-Verify` is a PRE-DEPLOY step in every environment.
+- **K5a, K5b:** accepted as known limits in the pass 1 review (their text is the review's; not restated here).
 
 ## Noticed, out of scope (not fixed here)
 

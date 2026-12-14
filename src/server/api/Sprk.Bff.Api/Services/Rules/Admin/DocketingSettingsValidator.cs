@@ -369,10 +369,23 @@ public static class DocketingSettingsValidator
     }
 
     /// <summary>
+    /// uac-r2 407c pass 1 K5c: the upper-case recipient role codes that name one person, never a team: the content's
+    /// <c>RESPONSIBLE_ATTORNEY</c> (8 Notify outcomes) and <c>CLIENT_CONTACT</c> (2), and the upper-case spelling of each person role of
+    /// <see cref="TaskAssigneeRoles.ColumnByRole"/>. A notice group may name none of them. Ordinal (codes are upper-case by schema).
+    /// </summary>
+    internal static readonly IReadOnlySet<string> UpperCasePersonRoleCodes = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "RESPONSIBLE_ATTORNEY", "CLIENT_CONTACT",
+        "ASSIGNED_ATTORNEY_1", "ASSIGNED_ATTORNEY_2", "ASSIGNED_PARALEGAL_1", "ASSIGNED_PARALEGAL_2", "ASSIGNED_TO_INTERNAL", "ASSIGNED_TO_EXTERNAL",
+    };
+
+    /// <summary>
     /// Task 407c: the checks of the notice groups that need no release. A role is named at most once (one role, one team), and a role is
     /// never one of the closed person role codes (TaskAssigneeRoles: a person role resolves through its contact column, never a team).
     /// Whether the team may be a notice group (an Access team that grants nothing, never a uac-r2 security team) is checked at every
     /// delivery by the Notify handler and by <c>scripts/Test-NoticeGroups.ps1 -Verify</c>, not here: the validator reads no Dataverse.
+    /// uac-r2 407c pass 1 K5c: the upper-case content codes that name ONE PERSON (<see cref="UpperCasePersonRoleCodes"/>) are refused the
+    /// same way, so a person notice is never fanned out to a team.
     /// </summary>
     internal static List<SettingsProblem> CheckNoticeGroups(JsonArray groups)
     {
@@ -388,10 +401,10 @@ public static class DocketingSettingsValidator
                 continue;
             }
 
-            if (TaskAssigneeRoles.TryColumnOf(role, out _))
+            if (TaskAssigneeRoles.TryColumnOf(role, out _) || UpperCasePersonRoleCodes.Contains(role))
             {
                 problems.Add(new(DocketingSettingsErrors.NoticeGroupPersonRole, pointer + "/role",
-                    "The role is a person role (" + string.Join(", ", TaskAssigneeRoles.ColumnByRole.Keys) + "); a notice group names a team role."));
+                    "The role names one person (" + string.Join(", ", TaskAssigneeRoles.ColumnByRole.Keys.Concat(UpperCasePersonRoleCodes)) + "); a notice group names a team role."));
             }
 
             if (!seen.Add(role))

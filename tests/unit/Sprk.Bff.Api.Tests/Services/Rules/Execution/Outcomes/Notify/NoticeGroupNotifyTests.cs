@@ -70,7 +70,39 @@ public sealed class NoticeGroupNotifyTests
         world.Pings.Should().Equal((NotifyHandler.OutboxRowIdFor(intent.IntentId, MemberA), MemberA), (NotifyHandler.OutboxRowIdFor(intent.IntentId, MemberB), MemberB));
         world.AccessAsked.Should().Equal((MemberA, "sprk_matter", Matter), (MemberB, "sprk_matter", Matter));
         world.ExternalAsked.Should().Equal(MemberA, MemberB);
-        world.Queries.Should().Equal("team", "teamroles", "systemuser", "sprk_notificationoutbox", "sprk_notificationoutbox");
+        world.Queries.Should().Equal("team", "teamroles", "principalobjectaccess", "systemuser", "sprk_notificationoutbox", "sprk_notificationoutbox");
+    }
+
+    [Fact(DisplayName = "407c uac-r2 F1: the share read is app-only, top 1, on the team as principal, and counts only a row that grants a right (direct or inherited)")]
+    public async Task TheShareRead_AsksForOneGrantingRowOfTheTeam()
+    {
+        var world = new World();
+
+        await world.Handler().ApplyAsync(world.Context(Notify("annuity", TeamRole)), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        var query = world.ShareQueries.Should().ContainSingle().Subject;
+        query.TopCount.Should().Be(1);
+        query.ColumnSet.Columns.Should().Equal("principalobjectaccessid");
+        query.Criteria.Conditions.Should().ContainSingle(c => c.AttributeName == "principalid" && c.Operator == ConditionOperator.Equal && (Guid)c.Values[0] == Team);
+        var granting = query.Criteria.Filters.Should().ContainSingle().Subject;
+        granting.FilterOperator.Should().Be(LogicalOperator.Or);
+        granting.Conditions.Select(c => (c.AttributeName, c.Operator, c.Values.Single())).Should().BeEquivalentTo(new[]
+        {
+            ("accessrightsmask", ConditionOperator.GreaterThan, (object)0),
+            ("inheritedaccessrightsmask", ConditionOperator.GreaterThan, (object)0),
+        });
+    }
+
+    [Fact(DisplayName = "407c uac-r2 F1 (must not fire): a revoked share (a zero-mask principalobjectaccess row) does not make the team ineligible")]
+    public async Task ARevokedShare_DoesNotMakeTheTeamIneligible()
+    {
+        var world = new World();
+        world.Shares.Add((0, 0));
+
+        var result = await world.Handler().ApplyAsync(world.Context(Notify("annuity", TeamRole)), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        result.Should().Be(OutcomeApplyResult.Done);
+        world.Outbox.Select(r => r.GetAttributeValue<EntityReference>("ownerid").Id).Should().Equal(MemberA, MemberB);
     }
 
     [Fact(DisplayName = "407c: the members are read app-only, through teammembership of the one team, capped at MaxMembers + 1 and ordered")]
@@ -262,6 +294,8 @@ public sealed class NoticeGroupNotifyTests
     [InlineData("type-unreadable", NotifyHandler.Codes.GroupIneligible, NoticeGroups.Outcomes.NotAccessTeam)]
     [InlineData("system-managed", NotifyHandler.Codes.GroupIneligible, NoticeGroups.Outcomes.SystemManaged)]
     [InlineData("has-role", NotifyHandler.Codes.GroupIneligible, NoticeGroups.Outcomes.HasRole)]
+    [InlineData("has-share", NotifyHandler.Codes.GroupIneligible, NoticeGroups.Outcomes.HasShare)]
+    [InlineData("has-inherited-share", NotifyHandler.Codes.GroupIneligible, NoticeGroups.Outcomes.HasShare)]
     [InlineData("bu-default-team", NotifyHandler.Codes.GroupIneligible, NoticeGroups.Outcomes.SecurityTeam)]
     [InlineData("secure-record-owners", NotifyHandler.Codes.GroupIneligible, NoticeGroups.Outcomes.SecurityTeam)]
     [InlineData("restricted-content-owners", NotifyHandler.Codes.GroupIneligible, NoticeGroups.Outcomes.SecurityTeam)]
@@ -316,6 +350,7 @@ public sealed class NoticeGroupNotifyTests
     [Theory(DisplayName = "407c: an unreadable group (team, roles or members read faults) fails the run for a retry before the final delivery: no row, no fallback, not counted")]
     [InlineData("team")]
     [InlineData("teamroles")]
+    [InlineData("principalobjectaccess")]
     [InlineData("systemuser")]
     public async Task AnUnreadableGroup_IsRetried(string failing)
     {
@@ -344,6 +379,81 @@ public sealed class NoticeGroupNotifyTests
         world.Outbox.Select(r => r.GetAttributeValue<EntityReference>("ownerid").Id).Should().Equal(Paralegal);
         world.Logs.Should().Contain(l => l.Contains(NotifyHandler.Codes.GroupUnreadable) && l.Contains(NoticeGroups.FallbackRole));
         metrics.Skipped.Should().Equal((NotificationOwnerRefusal.ProducerRulesNotice, NotifyHandler.ReasonGroupFallback));
+    }
+
+    [Fact(DisplayName = "407c uac-r2 F1: a share read that returns no collection is unreadable (retried), never \"no share\"")]
+    public async Task AShareReadWithNoCollection_IsRetried()
+    {
+        var world = new World { NullShareCollection = true };
+
+        var act = () => world.Handler().ApplyAsync(world.Context(Notify("annuity", TeamRole)), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        (await act.Should().ThrowAsync<NotifyTransientFaultException>()).Which.Code.Should().Be(NotifyHandler.Codes.GroupUnreadable);
+        world.Outbox.Should().BeEmpty();
+    }
+
+    // ── uac-r2 K2: each drop is counted once, by the delivery that settles the intent ─────────────────────────────
+
+    [Fact(DisplayName = "407c uac-r2 K2: a member fault retried does not recount the drops before it (external, not an enabled person, duplicate): each is counted once")]
+    public async Task AMemberFaultRetried_CountsEachMemberDropOnce()
+    {
+        using var metrics = new SkippedMetrics();
+        var world = new World();
+        var external = Guid.Parse("4070c000-0000-4000-8000-0000000000f3");
+        var disabled = Guid.Parse("4070c000-0000-4000-8000-0000000000f4");
+        var faulting = Guid.Parse("4070c000-0000-4000-8000-0000000000f9");
+        world.Members.Clear();
+        world.Members.AddRange([(Attorney, false), (external, false), (disabled, true), (faulting, false)]);
+        world.External.Add(external);
+        world.CreateFaultFor.Add(faulting);
+        var handler = world.Handler();
+        var group = Notify("annuity", TeamRole);
+        var context = world.Context(group, Notify("attorney", "assignedAttorney1"), group);
+
+        var first = () => handler.ApplyAsync(context, OutcomeApplyMode.Apply, CancellationToken.None);
+        await first.Should().ThrowAsync<NotifyTransientFaultException>();
+        metrics.Skipped.Should().BeEmpty("an attempt that is retried counts nothing");
+
+        world.CreateFaultFor.Clear();
+        (await handler.ApplyAsync(context, OutcomeApplyMode.Apply, CancellationToken.None)).Should().Be(OutcomeApplyResult.Done);
+
+        metrics.Skipped.Select(s => s.Reason).Should().BeEquivalentTo(new[]
+        {
+            NotifyHandler.ReasonGroupMemberDuplicate,
+            NotificationOwnerTelemetry.ReasonExternalRecipient,
+            NotifyHandler.ReasonGroupMemberIneligible,
+        });
+        world.Outbox.Select(r => r.GetAttributeValue<EntityReference>("ownerid").Id).Should().Equal(faulting);
+    }
+
+    [Fact(DisplayName = "407c uac-r2 K2: a fallback whose delivery is retried is counted once, by the delivery that settles it")]
+    public async Task AFallbackRetried_IsCountedOnce()
+    {
+        using var metrics = new SkippedMetrics();
+        var world = new World();
+        world.Arrange("missing");
+        world.CreateFaultFor.Add(Paralegal);
+        var handler = world.Handler();
+        var intent = Notify("annuity", TeamRole);
+
+        var first = () => handler.ApplyAsync(world.Context(intent), OutcomeApplyMode.Apply, CancellationToken.None);
+        await first.Should().ThrowAsync<NotifyTransientFaultException>();
+        world.CreateFaultFor.Clear();
+        (await handler.ApplyAsync(world.Context(intent), OutcomeApplyMode.Apply, CancellationToken.None)).Should().Be(OutcomeApplyResult.Done);
+
+        metrics.Skipped.Should().Equal((NotificationOwnerRefusal.ProducerRulesNotice, NotifyHandler.ReasonGroupFallback));
+    }
+
+    [Fact(DisplayName = "407c uac-r2 K2 (must not fire): an intent that settles on its first delivery counts its drops then, each once")]
+    public async Task ASettledIntent_CountsItsDropsAtOnce()
+    {
+        using var metrics = new SkippedMetrics();
+        var world = new World();
+        world.External.Add(MemberA);
+
+        (await world.Handler().ApplyAsync(world.Context(Notify("annuity", TeamRole)), OutcomeApplyMode.Apply, CancellationToken.None)).Should().Be(OutcomeApplyResult.Done);
+
+        metrics.Skipped.Should().Equal((NotificationOwnerRefusal.ProducerRulesNotice, NotificationOwnerTelemetry.ReasonExternalRecipient));
     }
 
     // ── Must not fire: 407a's routes are unchanged ────────────────────────────────────────────────────────────────
@@ -400,6 +510,9 @@ public sealed class NoticeGroupNotifyTests
         public bool SystemManaged { get; set; }
         public string TeamName { get; set; } = "Annuity Notices";
         public bool HasRole { get; set; }
+        public List<(int Mask, int Inherited)> Shares { get; } = [];
+        public bool NullShareCollection { get; init; }
+        public List<QueryExpression> ShareQueries { get; } = [];
         public Dictionary<string, string?> Configuration { get; } = [];
         public List<(Guid Id, bool Disabled)> Members { get; } = [(MemberA, false), (MemberB, false)];
         public HashSet<string> FailQueryOf { get; } = [];
@@ -429,6 +542,8 @@ public sealed class NoticeGroupNotifyTests
                 case "type-unreadable": TeamType = null; break;
                 case "system-managed": SystemManaged = true; break;
                 case "has-role": HasRole = true; break;
+                case "has-share": Shares.Add((1, 0)); break;
+                case "has-inherited-share": Shares.Add((0, 1)); break;
                 case "bu-default-team": IsDefault = true; break;
                 case "secure-record-owners": TeamName = "Secure Record Owners"; break;
                 case "restricted-content-owners": TeamName = "spaarke restricted content owners"; break;
@@ -436,6 +551,15 @@ public sealed class NoticeGroupNotifyTests
                 case "configured-secure-record-name": TeamName = "Acme Secure Owners"; Configuration["SecureRecord:OwnerTeamName"] = "Acme Secure Owners"; break;
                 default: throw new ArgumentOutOfRangeException(nameof(@case));
             }
+        }
+
+        private static bool Matches(FilterExpression filter, (int Mask, int Inherited) share)
+        {
+            bool Holds(Microsoft.Xrm.Sdk.Query.ConditionExpression c) =>
+                c.Operator == ConditionOperator.GreaterThan
+                && (c.AttributeName switch { "accessrightsmask" => share.Mask, "inheritedaccessrightsmask" => share.Inherited, _ => throw new InvalidOperationException(c.AttributeName) })
+                > (int)c.Values[0];
+            return filter.FilterOperator == LogicalOperator.Or ? filter.Conditions.Any(Holds) : filter.Conditions.All(Holds);
         }
 
         public OutcomeContext Context(NotifyIntent intent, params PlanIntent[] plan)
@@ -492,6 +616,13 @@ public sealed class NoticeGroupNotifyTests
                             return new EntityCollection([team]);
                         case "teamroles":
                             return new EntityCollection(HasRole ? [new Entity("teamroles", Guid.NewGuid())] : []);
+                        case "principalobjectaccess":
+                            ShareQueries.Add(q);
+                            q.Criteria.Conditions.Should().ContainSingle(c => c.AttributeName == "principalid" && (Guid)c.Values[0] == Team);
+                            if (NullShareCollection)
+                                return null!;
+                            return new EntityCollection(Shares.Where(s => q.Criteria.Filters.All(f => Matches(f, s)))
+                                .Select(_ => new Entity("principalobjectaccess", Guid.NewGuid())).Take(q.TopCount ?? int.MaxValue).ToList());
                         case "systemuser":
                             MemberQueries.Add(q);
                             return new EntityCollection(Members.Take(q.TopCount ?? int.MaxValue).Select(m => new Entity("systemuser", m.Id)

@@ -243,8 +243,21 @@ internal sealed class NotifyHandler : IOutcomeHandler
     /// A member's transient fault propagates (the run is retried; members already delivered are found by the delivered-row lookup).
     /// Done when at least one member was delivered or covered by another intent; otherwise <see cref="Codes.GroupNoneDelivered"/>.
     /// </summary>
+    /// <remarks>uac-r2 407c pass 1 K2: every drop this intent counts (the fallback, a member not an enabled person, a duplicate, a
+    /// member's refusal) is held in <see cref="PendingCounts"/> and counted only when the intent SETTLES on this delivery (Done or Refused).
+    /// An attempt that throws for a retry counts nothing, so a member fault no longer recounts the drops before it; the delivery that
+    /// settles the intent (at the latest the final one) counts each once.</remarks>
     private async Task<OutcomeApplyResult> ApplyGroupAsync(
         OutcomeContext context, NotifyIntent intent, Guid sourceActionId, Guid teamId, bool finalDelivery, CancellationToken ct)
+    {
+        var pending = new PendingCounts();
+        var result = await ApplyGroupCoreAsync(context, intent, sourceActionId, teamId, finalDelivery, pending, ct).ConfigureAwait(false);
+        pending.Flush();
+        return result;
+    }
+
+    private async Task<OutcomeApplyResult> ApplyGroupCoreAsync(
+        OutcomeContext context, NotifyIntent intent, Guid sourceActionId, Guid teamId, bool finalDelivery, PendingCounts pending, CancellationToken ct)
     {
         (string Table, Guid Id)? recordRef;
         try
@@ -254,11 +267,11 @@ internal sealed class NotifyHandler : IOutcomeHandler
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return Unresolved(intent, sourceActionId, new NotifyRecipient(NotifyRecipientStatus.Unreadable, null, null, null, NotifyRecipients.Outcomes.ParentUnreadable, ex), finalDelivery);
+            return Unresolved(intent, sourceActionId, new NotifyRecipient(NotifyRecipientStatus.Unreadable, null, null, null, NotifyRecipients.Outcomes.ParentUnreadable, ex), finalDelivery, pending);
         }
 
         if (recordRef is not { } record)
-            return Unresolved(intent, sourceActionId, new NotifyRecipient(NotifyRecipientStatus.Unreadable, null, null, null, NotifyRecipients.Outcomes.ParentUnreadable), finalDelivery);
+            return Unresolved(intent, sourceActionId, new NotifyRecipient(NotifyRecipientStatus.Unreadable, null, null, null, NotifyRecipients.Outcomes.ParentUnreadable), finalDelivery, pending);
 
         var group = await NoticeGroups.ResolveAsync(_dataverse, _configuration, teamId, ct).ConfigureAwait(false);
         switch (group.Status)
@@ -269,18 +282,18 @@ internal sealed class NotifyHandler : IOutcomeHandler
                     Producer, Codes.GroupUnreadable, group.Outcome, teamId, group.Fault?.GetType().Name ?? "none", intent.Rule.RuleKey);
                 throw new NotifyTransientFaultException(Codes.GroupUnreadable, group.Fault);
             case NoticeGroupStatus.Unreadable:
-                return await FallBackAsync(context, intent, sourceActionId, teamId, Codes.GroupUnreadable, group, finalDelivery, ct).ConfigureAwait(false);
+                return await FallBackAsync(context, intent, sourceActionId, teamId, Codes.GroupUnreadable, group, finalDelivery, pending, ct).ConfigureAwait(false);
             case NoticeGroupStatus.Missing:
-                return await FallBackAsync(context, intent, sourceActionId, teamId, Codes.GroupMissing, group, finalDelivery, ct).ConfigureAwait(false);
+                return await FallBackAsync(context, intent, sourceActionId, teamId, Codes.GroupMissing, group, finalDelivery, pending, ct).ConfigureAwait(false);
             case NoticeGroupStatus.Ineligible:
-                return await FallBackAsync(context, intent, sourceActionId, teamId, Codes.GroupIneligible, group, finalDelivery, ct).ConfigureAwait(false);
+                return await FallBackAsync(context, intent, sourceActionId, teamId, Codes.GroupIneligible, group, finalDelivery, pending, ct).ConfigureAwait(false);
             case NoticeGroupStatus.Empty:
-                return await FallBackAsync(context, intent, sourceActionId, teamId, Codes.GroupEmpty, group, finalDelivery, ct).ConfigureAwait(false);
+                return await FallBackAsync(context, intent, sourceActionId, teamId, Codes.GroupEmpty, group, finalDelivery, pending, ct).ConfigureAwait(false);
             case NoticeGroupStatus.TooLarge:
                 _logger.LogWarning(
                     "[{Producer}] notice not written ({Code}): notice group {TeamId} has more than {Cap} members; refused, not truncated, no fallback (rule {RuleKey}).",
                     Producer, Codes.GroupTooLarge, teamId, NoticeGroups.MaxMembers, intent.Rule.RuleKey);
-                NotificationOwnerTelemetry.RecordRecipientSkipped(Producer, ReasonGroupTooLarge);
+                pending.Skipped(ReasonGroupTooLarge);
                 return Refuse(Codes.GroupTooLarge, intent, sourceActionId, null);
             case NoticeGroupStatus.Resolved:
                 break;
@@ -297,18 +310,18 @@ internal sealed class NotifyHandler : IOutcomeHandler
                 _logger.LogInformation(
                     "[{Producer}] notice not written ({Code}): member {RecipientId} of notice group {TeamId} is not an enabled person (rule {RuleKey}).",
                     Producer, Codes.GroupMemberIneligible, member.SystemUserId, teamId, intent.Rule.RuleKey);
-                NotificationOwnerTelemetry.RecordRecipientSkipped(Producer, ReasonGroupMemberIneligible);
+                pending.Skipped(ReasonGroupMemberIneligible);
                 continue;
             }
 
             if (covered.Contains(member.SystemUserId))
             {
-                LogDuplicate(member.SystemUserId, teamId, intent);
+                LogDuplicate(member.SystemUserId, teamId, intent, pending);
                 reached = true;
                 continue;
             }
 
-            var result = await DeliverAsync(context, intent, sourceActionId, member.SystemUserId, record, finalDelivery, ct).ConfigureAwait(false);
+            var result = await DeliverAsync(context, intent, sourceActionId, member.SystemUserId, record, finalDelivery, ct, pending).ConfigureAwait(false);
             reached |= result == OutcomeApplyResult.Done;
         }
 
@@ -322,25 +335,25 @@ internal sealed class NotifyHandler : IOutcomeHandler
     /// </summary>
     private async Task<OutcomeApplyResult> FallBackAsync(
         OutcomeContext context, NotifyIntent intent, Guid sourceActionId, Guid teamId, string code, NoticeGroupResolution group,
-        bool finalDelivery, CancellationToken ct)
+        bool finalDelivery, PendingCounts pending, CancellationToken ct)
     {
         _logger.LogWarning(
             "[{Producer}] notice group not used ({Code}, {Outcome}): group {TeamId} ({ExceptionType}); falling back to {FallbackRole} (rule {RuleKey}).",
             Producer, code, group.Outcome, teamId, group.Fault?.GetType().Name ?? "none", NoticeGroups.FallbackRole, intent.Rule.RuleKey);
-        NotificationOwnerTelemetry.RecordRecipientSkipped(Producer, ReasonGroupFallback);
+        pending.Skipped(ReasonGroupFallback);
 
         var recipient = await NotifyRecipients.ResolveAsync(_dataverse, _people, sourceActionId, NoticeGroups.FallbackRole, _logger, ct).ConfigureAwait(false);
         if (recipient is not { Status: NotifyRecipientStatus.Resolved, SystemUserId: { } user, Record: { } record })
-            return Unresolved(intent, sourceActionId, recipient, finalDelivery);
+            return Unresolved(intent, sourceActionId, recipient, finalDelivery, pending);
 
         var covered = await CoveredByOtherIntentsAsync(context, intent, sourceActionId, ct).ConfigureAwait(false);
         if (covered.Contains(user))
         {
-            LogDuplicate(user, teamId, intent);
+            LogDuplicate(user, teamId, intent, pending);
             return OutcomeApplyResult.Done;
         }
 
-        return await DeliverAsync(context, intent, sourceActionId, user, record, finalDelivery, ct).ConfigureAwait(false);
+        return await DeliverAsync(context, intent, sourceActionId, user, record, finalDelivery, ct, pending).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -371,12 +384,39 @@ internal sealed class NotifyHandler : IOutcomeHandler
         return covered;
     }
 
-    private void LogDuplicate(Guid user, Guid teamId, NotifyIntent intent)
+    private void LogDuplicate(Guid user, Guid teamId, NotifyIntent intent, PendingCounts pending)
     {
         _logger.LogInformation(
             "[{Producer}] notice not written ({Code}): {RecipientId} (notice group {TeamId}) is notified by another intent of rule {RuleKey}.",
             Producer, Codes.GroupMemberDuplicate, user, teamId, intent.Rule.RuleKey);
-        NotificationOwnerTelemetry.RecordRecipientSkipped(Producer, ReasonGroupMemberDuplicate);
+        pending.Skipped(ReasonGroupMemberDuplicate);
+    }
+
+    /// <summary>
+    /// uac-r2 407c pass 1 K2: the drops one notice group intent counts on this delivery, counted only by <see cref="Flush"/>, which
+    /// <see cref="ApplyGroupAsync"/> calls when the intent settles. An attempt that throws for a retry never flushes, so its drops are not
+    /// counted twice.
+    /// </summary>
+    private sealed class PendingCounts
+    {
+        private readonly List<(bool OwnerRefused, string Reason)> _counts = [];
+
+        public void Skipped(string reason) => _counts.Add((false, reason));
+
+        public void OwnerRefused(string reason) => _counts.Add((true, reason));
+
+        public void Flush()
+        {
+            foreach (var (ownerRefused, reason) in _counts)
+            {
+                if (ownerRefused)
+                    NotificationOwnerTelemetry.RecordOwnerRefused(Producer, reason);
+                else
+                    NotificationOwnerTelemetry.RecordRecipientSkipped(Producer, reason);
+            }
+
+            _counts.Clear();
+        }
     }
 
     /// <summary>
@@ -385,7 +425,8 @@ internal sealed class NotifyHandler : IOutcomeHandler
     /// <see cref="OutboxRowIdFor"/>(intent, <paramref name="user"/>), then the ping.
     /// </summary>
     private async Task<OutcomeApplyResult> DeliverAsync(
-        OutcomeContext context, NotifyIntent intent, Guid sourceActionId, Guid user, (string Table, Guid Id) record, bool finalDelivery, CancellationToken ct)
+        OutcomeContext context, NotifyIntent intent, Guid sourceActionId, Guid user, (string Table, Guid Id) record, bool finalDelivery, CancellationToken ct,
+        PendingCounts? pending = null)
     {
         // 1b) Already delivered (uac-r2 pass 1): a retry skips a recipient whose row exists, before any re-judging. Only ever a skip.
         var rowId = OutboxRowIdFor(intent.IntentId, user);
@@ -397,7 +438,8 @@ internal sealed class NotifyHandler : IOutcomeHandler
         {
             NotificationOwnerRefusal.ReportRecipientSkipped(
                 _logger, Producer, user, NotificationKind.RulesNotice, NotificationOwnerRefusal.ExternalRecipientCode,
-                NotificationOwnerTelemetry.ReasonExternalRecipient);
+                NotificationOwnerTelemetry.ReasonExternalRecipient, count: pending is null);
+            pending?.Skipped(NotificationOwnerTelemetry.ReasonExternalRecipient);
             return Refuse(Codes.RecipientExternal, intent, sourceActionId, user);
         }
 
@@ -417,7 +459,8 @@ internal sealed class NotifyHandler : IOutcomeHandler
                     throw new NotifyTransientFaultException(Codes.AccessUnverified);
                 }
 
-                var refused = NotificationOwnerRefusal.ReportAccessWithheld(_logger, Producer, user, NotificationKind.RulesNotice, access);
+                var refused = NotificationOwnerRefusal.ReportAccessWithheld(_logger, Producer, user, NotificationKind.RulesNotice, access, count: pending is null);
+                pending?.Skipped(refused ? NotificationOwnerTelemetry.ReasonAccessRefused : NotificationOwnerTelemetry.ReasonAccessUnverified);
                 return Refuse(refused ? Codes.AccessRefused : Codes.AccessUnverified, intent, sourceActionId, user);
             }
         }
@@ -448,7 +491,8 @@ internal sealed class NotifyHandler : IOutcomeHandler
         }
         catch (Exception ex) when (NotificationOwnerRefusal.IsOwnerReadRefusal(ex))
         {
-            NotificationOwnerRefusal.ReportOwnerReadMissing(_logger, Producer, user, NotificationKind.RulesNotice, ex);
+            NotificationOwnerRefusal.ReportOwnerReadMissing(_logger, Producer, user, NotificationKind.RulesNotice, ex, count: pending is null);
+            pending?.OwnerRefused(NotificationOwnerTelemetry.ReasonOwnerReadMissing);
             return Refuse(Codes.OwnerReadMissing, intent, sourceActionId, user);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -463,7 +507,8 @@ internal sealed class NotifyHandler : IOutcomeHandler
                 throw new NotifyTransientFaultException(Codes.OutboxWriteFailed, ex);
             }
 
-            NotificationOwnerRefusal.ReportOutboxWriteFailed(_logger, Producer, user, NotificationKind.RulesNotice, ex);
+            NotificationOwnerRefusal.ReportOutboxWriteFailed(_logger, Producer, user, NotificationKind.RulesNotice, ex, count: pending is null);
+            pending?.Skipped(NotificationOwnerTelemetry.ReasonOutboxWriteFailed);
             return Refuse(Codes.OutboxWriteFailed, intent, sourceActionId, user);
         }
 
@@ -520,7 +565,7 @@ internal sealed class NotifyHandler : IOutcomeHandler
         return new Guid(bytes);
     }
 
-    private OutcomeApplyResult Unresolved(NotifyIntent intent, Guid sourceActionId, NotifyRecipient recipient, bool finalDelivery)
+    private OutcomeApplyResult Unresolved(NotifyIntent intent, Guid sourceActionId, NotifyRecipient recipient, bool finalDelivery, PendingCounts? pending = null)
     {
         var (code, reason, level) = recipient.Status switch
         {
@@ -543,7 +588,10 @@ internal sealed class NotifyHandler : IOutcomeHandler
         if (retry)
             throw new NotifyTransientFaultException(code, recipient.Fault);
 
-        NotificationOwnerTelemetry.RecordRecipientSkipped(Producer, reason);
+        if (pending is null)
+            NotificationOwnerTelemetry.RecordRecipientSkipped(Producer, reason);
+        else
+            pending.Skipped(reason);
         return OutcomeApplyResult.Refused(code);
     }
 

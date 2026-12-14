@@ -381,4 +381,34 @@ public class DocketingSettingsValidatorTests
         DocketingSettingsValidator.CheckAgainstRelease(settings, [Optional()]).Select(p => (p.Code, p.Pointer))
             .Should().Equal((DocketingSettingsErrors.NoticeGroupPersonRole, "/noticeGroups/groups/0/role"));
     }
+
+    [Theory(DisplayName = "407c uac-r2 K5c (must fire): an upper-case code that names one person is refused as a notice group role, schema-valid as it is")]
+    [InlineData("RESPONSIBLE_ATTORNEY")]
+    [InlineData("CLIENT_CONTACT")]
+    [InlineData("ASSIGNED_ATTORNEY_1")]
+    [InlineData("ASSIGNED_ATTORNEY_2")]
+    [InlineData("ASSIGNED_PARALEGAL_1")]
+    [InlineData("ASSIGNED_PARALEGAL_2")]
+    [InlineData("ASSIGNED_TO_INTERNAL")]
+    [InlineData("ASSIGNED_TO_EXTERNAL")]
+    public void An_upper_case_person_code_is_refused_as_a_notice_group_role(string role)
+    {
+        var settings = Settings(s => s["noticeGroups"] = new JsonObject { ["groups"] = new JsonArray(Group("ANNUITY_TEAM"), Group(role, "4070c000-0000-4000-8000-0000000000d1")) });
+
+        DocketingSettingsValidator.CheckShape(settings.ToJsonString(), out _).Should().BeEmpty("the code is schema-valid; only the service knows it names a person");
+        DocketingSettingsValidator.CheckAgainstRelease(settings, [Optional()]).Select(p => (p.Code, p.Pointer))
+            .Should().Equal((DocketingSettingsErrors.NoticeGroupPersonRole, "/noticeGroups/groups/1/role"));
+        DocketingSettingsValidator.CheckAgainstRelease(settings, null).Select(p => p.Code).Should().Equal(DocketingSettingsErrors.NoticeGroupPersonRole);
+    }
+
+    [Theory(DisplayName = "407c uac-r2 K5c (must not fire): the content's team role codes, and a code that only contains a person word, pass")]
+    [InlineData("ANNUITY_TEAM")]
+    [InlineData("DOCKETING_TEAM")]
+    [InlineData("RESPONSIBLE_ATTORNEY_TEAM")]
+    public void A_team_code_passes(string role)
+    {
+        var settings = Settings(s => s["noticeGroups"] = new JsonObject { ["groups"] = new JsonArray(Group(role)) });
+
+        DocketingSettingsValidator.CheckAgainstRelease(settings, [Optional()]).Should().BeEmpty();
+    }
 }

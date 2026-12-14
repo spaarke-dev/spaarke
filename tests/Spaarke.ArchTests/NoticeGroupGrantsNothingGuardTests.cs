@@ -25,8 +25,9 @@ namespace Spaarke.ArchTests;
 /// Disassociate, GrantAccess, ModifyAccess, AddMembersTeam or RemoveMembersTeam request).</item>
 /// <item>A SpaarkeMaster (or any) solution file that declares a team, a team template or a team-role association: a team is not a
 /// solution component, so a role is never shipped to a notice group.</item>
-/// <item>A team id a shipped settings body (<c>content/docketing/settings/**</c>) names as a notice group appearing in a solution file,
-/// a <c>config/</c> file or a <c>scripts/</c> file (role assignment, ownership or seeding).</item>
+/// <item>A shipped settings body (<c>content/docketing/settings/**</c>, the file every environment is seeded from) that carries a
+/// <c>noticeGroups</c> section (uac-r2 407c pass 1 F4a): a team id is an environment's own, set by its administrator through the settings
+/// service and checked by <c>-Verify</c> there; the product never ships one.</item>
 /// </list>
 /// <para><b>Limits.</b> A name match: code that reaches a team id by another path (a computed table name, a raw Web API string built from
 /// other constants) is not seen. Enforced by: this guard (ArchTests in CI and the Stop hook).</para>
@@ -61,7 +62,6 @@ public class NoticeGroupGrantsNothingGuardTests
 
     private static readonly Regex SolutionTeamDeclaration = new(@"<\s*(Team|TeamTemplate|teamroles|TeamRoles)\b|teamroles_association", RegexOptions.Compiled);
 
-    private static readonly Regex GuidPattern = new("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", RegexOptions.Compiled);
 
     private static IEnumerable<(string Path, string Source)> BffFiles() =>
         Directory.EnumerateFiles(BffRoot, "*.cs", SearchOption.AllDirectories)
@@ -115,19 +115,24 @@ public class NoticeGroupGrantsNothingGuardTests
             + "group (task 407c):\n  " + string.Join("\n  ", problems));
     }
 
-    [Fact(DisplayName = "407c: a notice group team a shipped settings body names appears in no solution, config or script file")]
-    public void AShippedNoticeGroupTeam_IsNamedNowhereElse()
+    [Fact(DisplayName = "407c: no shipped settings body carries a noticeGroups section (a notice group team is an environment's own, never shipped)")]
+    public void NoShippedSettings_CarryNoticeGroups()
     {
         var settingsRoot = Path.Combine(SourceScan.RepoRoot, "content", "docketing", "settings");
-        var teamIds = Directory.EnumerateFiles(settingsRoot, "*.json", SearchOption.AllDirectories)
-            .SelectMany(f => NoticeGroupTeamIds(File.ReadAllText(f))).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var places = new[] { Path.Combine("src", "dataverse", "solutions"), "config", "scripts" }
-            .Select(p => Path.Combine(SourceScan.RepoRoot, p))
-            .Where(Directory.Exists)
-            .SelectMany(d => Directory.EnumerateFiles(d, "*", SearchOption.AllDirectories))
-            .Where(f => f.EndsWith(".xml", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".json", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase));
-        var problems = places.SelectMany(f => GuidPattern.Matches(File.ReadAllText(f)).Select(m => m.Value).Where(teamIds.Contains).Select(id => $"{Rel(f)}: {id}")).ToList();
-        Assert.True(problems.Count == 0, "A shipped notice group team is named where roles, owners or seeds are set (task 407c):\n  " + string.Join("\n  ", problems));
+        var files = Directory.EnumerateFiles(settingsRoot, "*.json", SearchOption.AllDirectories).ToList();
+        Assert.Contains(files, f => Path.GetFileName(f) == "default-settings.json");
+
+        // The settings the BFF and the provisioning seeder embed are these files (so this scan covers what ships).
+        foreach (var project in new[] { "src/server/api/Sprk.Bff.Api/Sprk.Bff.Api.csproj", "src/server/services/Sprk.Provisioning.ControlPlane.Core/Sprk.Provisioning.ControlPlane.Core.csproj" })
+        {
+            var text = File.ReadAllText(Path.Combine(SourceScan.RepoRoot, project));
+            Assert.Contains(@"content\docketing\settings\default-settings.json", text, StringComparison.Ordinal);
+        }
+
+        var problems = files.Where(f => HasNoticeGroups(File.ReadAllText(f))).Select(Rel).ToList();
+        Assert.True(problems.Count == 0,
+            "A shipped settings body names notice groups (task 407c, uac-r2 pass 1 F4a). A team id is the environment's own: its administrator "
+            + "sets it through the settings service and runs scripts/Test-NoticeGroups.ps1 -Verify there:\n  " + string.Join("\n  ", problems));
     }
 
     // ── Controls ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -180,7 +185,7 @@ public class NoticeGroupGrantsNothingGuardTests
         Assert.Empty(NamesANoticeGroupType("fixture.cs", Method("var s = \"NoticeGroups\";")));
     }
 
-    [Fact(DisplayName = "407c guard (must fire / must not fire): a solution team declaration, and a shipped team id")]
+    [Fact(DisplayName = "407c guard (must fire / must not fire): a solution team declaration, and a shipped noticeGroups section")]
     public void SolutionAndSettings_Controls()
     {
         Assert.Matches(SolutionTeamDeclaration, "<Team Name=\"Annuity Notices\"><TeamRoles><Role id=\"x\"/></TeamRoles></Team>");
@@ -189,9 +194,11 @@ public class NoticeGroupGrantsNothingGuardTests
         Assert.DoesNotMatch(SolutionTeamDeclaration, "<RolePrivilege name=\"prvReadTeam\" level=\"Global\" />");
         Assert.DoesNotMatch(SolutionTeamDeclaration, "<attribute PhysicalName=\"OwningTeam\">");
 
-        Assert.Equal(["4070c000-0000-4000-8000-0000000000a1"], NoticeGroupTeamIds(
-            """{ "noticeGroups": { "groups": [ { "role": "ANNUITY_TEAM", "teamId": "4070c000-0000-4000-8000-0000000000a1" } ] } }"""));
-        Assert.Empty(NoticeGroupTeamIds("""{ "profile": "Standard" }"""));
+        Assert.True(HasNoticeGroups("""{ "noticeGroups": { "groups": [ { "role": "ANNUITY_TEAM", "teamId": "4070c000-0000-4000-8000-0000000000a1" } ] } }"""));
+        Assert.True(HasNoticeGroups("""{ "schemaVersion": "1.0", "noticeGroups": { "groups": [] } }"""), "an empty section is still a shipped section");
+        Assert.True(HasNoticeGroups("""{ "noticeGroups": null }"""));
+        Assert.False(HasNoticeGroups("""{ "profile": "Standard", "taskAssignment": { "byTaskType": [] } }"""));
+        Assert.False(HasNoticeGroups("""{ "profile": "Standard", "notes": "noticeGroups are set per environment" }"""), "a mention in a value is not a section");
     }
 
     // ── The scans ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -265,9 +272,5 @@ public class NoticeGroupGrantsNothingGuardTests
 
     private static string Last(string typeName) => typeName.Split('.').Last();
 
-    internal static IEnumerable<string> NoticeGroupTeamIds(string json)
-    {
-        var groups = JsonNode.Parse(json)?["noticeGroups"]?["groups"] as JsonArray;
-        return groups is null ? [] : groups.Select(g => g?["teamId"]?.GetValue<string>()).OfType<string>().ToList();
-    }
+    internal static bool HasNoticeGroups(string json) => JsonNode.Parse(json) is JsonObject body && body.ContainsKey("noticeGroups");
 }

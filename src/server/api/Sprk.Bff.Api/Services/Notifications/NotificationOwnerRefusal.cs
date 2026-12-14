@@ -83,9 +83,10 @@ public static class NotificationOwnerRefusal
     /// <summary>
     /// Reports a notice Dataverse refused for its owner: a Warning carrying <see cref="OwnerReadMissingCode"/>, and one count of
     /// <see cref="NotificationOwnerTelemetry.ReasonOwnerReadMissing"/>. Ids only; the exception's TYPE is logged, not the exception
-    /// itself (its message and stack can carry what the fault names; #4177 F4).
+    /// itself (its message and stack can carry what the fault names; #4177 F4). <paramref name="count"/> false logs only: the caller counts
+    /// the drop itself, once (rules-engine 407c: a notice group's drops are counted when the intent settles, not on each retry).
     /// </summary>
-    public static void ReportOwnerReadMissing(ILogger logger, string producer, Guid recipientSystemUserId, NotificationKind kind, Exception ex)
+    public static void ReportOwnerReadMissing(ILogger logger, string producer, Guid recipientSystemUserId, NotificationKind kind, Exception ex, bool count = true)
     {
         ArgumentNullException.ThrowIfNull(logger);
         ArgumentNullException.ThrowIfNull(ex);
@@ -94,7 +95,8 @@ public static class NotificationOwnerRefusal
             + "(0x80040299, Read Privilege Check For Owner; {ExceptionType}). Every role that receives notices must hold Read on "
             + "sprk_notificationoutbox at Basic (#4177).",
             producer, OwnerReadMissingCode, recipientSystemUserId, kind, ex.GetType().Name);
-        NotificationOwnerTelemetry.RecordOwnerRefused(producer, NotificationOwnerTelemetry.ReasonOwnerReadMissing);
+        if (count)
+            NotificationOwnerTelemetry.RecordOwnerRefused(producer, NotificationOwnerTelemetry.ReasonOwnerReadMissing);
     }
 
     /// <summary>
@@ -103,24 +105,27 @@ public static class NotificationOwnerRefusal
     /// busy thread would otherwise flood; one of <see cref="ExternalRecipientCode"/>,
     /// <see cref="AccessRefusedCode"/>, <see cref="AccessUnverifiedCode"/>), and one count of <c>notification.recipient_skipped</c> with
     /// <paramref name="reason"/> (the matching <c>NotificationOwnerTelemetry.Reason*</c>). Ids only. Never silent (#4177).
+    /// <paramref name="count"/> false logs only: the caller counts the drop itself, once.
     /// </summary>
     public static void ReportRecipientSkipped(
-        ILogger logger, string producer, Guid recipientSystemUserId, NotificationKind kind, string code, string reason)
+        ILogger logger, string producer, Guid recipientSystemUserId, NotificationKind kind, string code, string reason, bool count = true)
     {
         ArgumentNullException.ThrowIfNull(logger);
         logger.Log(
             string.Equals(code, AccessUnverifiedCode, StringComparison.Ordinal) ? LogLevel.Warning : LogLevel.Information,
             "[{Producer}] notice not written ({Code}): recipient {RecipientId} is skipped for the {Kind} notice before any write.",
             producer, code, recipientSystemUserId, kind);
-        NotificationOwnerTelemetry.RecordRecipientSkipped(producer, reason);
+        if (count)
+            NotificationOwnerTelemetry.RecordRecipientSkipped(producer, reason);
     }
 
     /// <summary>
     /// Reports a recipient whose outbox write failed for a reason that is not the owner-Read refusal: a Warning carrying
     /// <see cref="OutboxWriteFailedCode"/> and the exception TYPE only (never the exception: its message can carry what the fault names),
     /// and one count of <see cref="NotificationOwnerTelemetry.ReasonOutboxWriteFailed"/>. The producer goes on with the other recipients.
+    /// <paramref name="count"/> false logs only: the caller counts the drop itself, once.
     /// </summary>
-    public static void ReportOutboxWriteFailed(ILogger logger, string producer, Guid recipientSystemUserId, NotificationKind kind, Exception ex)
+    public static void ReportOutboxWriteFailed(ILogger logger, string producer, Guid recipientSystemUserId, NotificationKind kind, Exception ex, bool count = true)
     {
         ArgumentNullException.ThrowIfNull(logger);
         ArgumentNullException.ThrowIfNull(ex);
@@ -128,7 +133,8 @@ public static class NotificationOwnerRefusal
             "[{Producer}] notice not written ({Code}): the {Kind} outbox write for recipient {RecipientId} failed ({ExceptionType}); "
             + "this recipient is skipped (#4177).",
             producer, OutboxWriteFailedCode, kind, recipientSystemUserId, ex.GetType().Name);
-        NotificationOwnerTelemetry.RecordRecipientSkipped(producer, NotificationOwnerTelemetry.ReasonOutboxWriteFailed);
+        if (count)
+            NotificationOwnerTelemetry.RecordRecipientSkipped(producer, NotificationOwnerTelemetry.ReasonOutboxWriteFailed);
     }
 
     /// <summary>
@@ -180,16 +186,16 @@ public static class NotificationOwnerRefusal
 
     /// <summary>
     /// Reports a recipient the access check did not allow (<see cref="NotificationRecipientDecision.Refused"/> or Unverified) as a skip, with
-    /// the matching code and reason. Returns true for Refused, false for Unverified.
+    /// the matching code and reason. Returns true for Refused, false for Unverified. <paramref name="count"/> false logs only.
     /// </summary>
     internal static bool ReportAccessWithheld(
-        ILogger logger, string producer, Guid recipientSystemUserId, NotificationKind kind, NotificationRecipientDecision decision)
+        ILogger logger, string producer, Guid recipientSystemUserId, NotificationKind kind, NotificationRecipientDecision decision, bool count = true)
     {
         var refused = decision == NotificationRecipientDecision.Refused;
         ReportRecipientSkipped(
             logger, producer, recipientSystemUserId, kind,
             refused ? AccessRefusedCode : AccessUnverifiedCode,
-            refused ? NotificationOwnerTelemetry.ReasonAccessRefused : NotificationOwnerTelemetry.ReasonAccessUnverified);
+            refused ? NotificationOwnerTelemetry.ReasonAccessRefused : NotificationOwnerTelemetry.ReasonAccessUnverified, count);
         return refused;
     }
 

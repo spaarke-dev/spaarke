@@ -66,7 +66,7 @@ internal sealed record NoticeGroupResolution(NoticeGroupStatus Status, IReadOnly
 /// A NOTICE GROUP (spaarke-rules-engine-r1 task 407c; owner decision 2026-12-13; uac-r2 required design, round 2 item 9 amended, Path B): an
 /// admin-managed Dataverse team whose members get a rules notice, and that GRANTS NOTHING. It is a user-created Access team
 /// (<c>teamtype</c> = 1): Dataverse lets an Access team neither own a row nor hold a security role, so "no role, no owned row" is the
-/// platform's rule, re-checked here at every delivery (a role found refuses the group) and by <c>scripts/Test-NoticeGroups.ps1 -Verify</c>
+/// platform's rule, re-checked here at every delivery (a role or a live share found refuses the group: an Access team is a share target) and by <c>scripts/Test-NoticeGroups.ps1 -Verify</c>
 /// (roles, owned rows and shares). Its membership is read app-only (<see cref="IGenericEntityService"/>); only an administrator changes it.
 /// Pure orchestration, static (ADR-010: no registration).
 /// </summary>
@@ -107,6 +107,7 @@ internal static class NoticeGroups
     internal const string TeamRolesEntity = "teamroles";
     internal const string TeamMembershipEntity = "teammembership";
     internal const string SystemUserEntity = "systemuser";
+    internal const string PrincipalObjectAccessEntity = "principalobjectaccess";
 
     /// <summary>Why a group was not used (ids-only log values).</summary>
     internal static class Outcomes
@@ -126,6 +127,9 @@ internal static class NoticeGroups
         /// <summary>The team holds a security role.</summary>
         public const string HasRole = "has-role";
 
+        /// <summary>A record is shared with the team (a live <c>principalobjectaccess</c> row: its members would get access through it).</summary>
+        public const string HasShare = "has-share";
+
         /// <summary>The team has no member.</summary>
         public const string NoMember = "no-member";
 
@@ -135,13 +139,13 @@ internal static class NoticeGroups
         /// <summary>More members than <see cref="MaxMembers"/>.</summary>
         public const string TooLarge = "too-large";
 
-        /// <summary>A read of the team, its roles or its members failed.</summary>
+        /// <summary>A read of the team, its roles, its shares or its members failed.</summary>
         public const string Unreadable = "unreadable";
     }
 
     /// <summary>
     /// The members of the notice group <paramref name="teamId"/>, or why it cannot be used. App-only reads: the team, its roles (at most one
-    /// row) and its members (at most <see cref="MaxMembers"/> + 1). Never throws but for the caller's cancellation: every fault is
+    /// row), its live shares (at most one row, <see cref="SharesQuery"/>) and its members (at most <see cref="MaxMembers"/> + 1). Never throws but for the caller's cancellation: every fault is
     /// <see cref="NoticeGroupStatus.Unreadable"/>.
     /// </summary>
     internal static async Task<NoticeGroupResolution> ResolveAsync(IGenericEntityService dataverse, IConfiguration configuration, Guid teamId, CancellationToken ct)
@@ -163,6 +167,15 @@ internal static class NoticeGroups
             rolesQuery.Criteria.AddCondition("teamid", ConditionOperator.Equal, teamId);
             if ((await dataverse.RetrieveMultipleAsync(rolesQuery, ct).ConfigureAwait(false))?.Entities.Count > 0)
                 return Settled(NoticeGroupStatus.Ineligible, Outcomes.HasRole);
+
+            // uac-r2 407c pass 1 F1: an Access team is a share target. A record shared with the group would give every member access through
+            // the group itself (and CheckAsync would then pass on that access), so a live share makes the team ineligible. A revoked share
+            // can leave a zero-mask row behind: only a row with a direct or inherited right counts. No collection is a fault, never "no share".
+            var sharesQuery = SharesQuery(teamId);
+            var shares = (await dataverse.RetrieveMultipleAsync(sharesQuery, ct).ConfigureAwait(false))?.Entities
+                ?? throw new InvalidOperationException("The share read returned no collection.");
+            if (shares.Count > 0)
+                return Settled(NoticeGroupStatus.Ineligible, Outcomes.HasShare);
 
             var membersQuery = new QueryExpression(SystemUserEntity)
             {
@@ -195,6 +208,25 @@ internal static class NoticeGroups
         {
             return new NoticeGroupResolution(NoticeGroupStatus.Unreadable, [], Outcomes.Unreadable, ex);
         }
+    }
+
+    /// <summary>
+    /// The share read (uac-r2 407c pass 1 F1), app-only: at most one <c>principalobjectaccess</c> row whose principal is the team and that
+    /// grants a right, directly (<c>accessrightsmask</c> &gt; 0) or inherited (<c>inheritedaccessrightsmask</c> &gt; 0). FetchXML equivalent
+    /// (task-407c notes): <c>&lt;fetch top="1" no-lock="true"&gt;&lt;entity name="principalobjectaccess"&gt;&lt;attribute name="principalobjectaccessid"/&gt;
+    /// &lt;filter&gt;&lt;condition attribute="principalid" operator="eq" value="{teamId}"/&gt;&lt;filter type="or"&gt;&lt;condition
+    /// attribute="accessrightsmask" operator="gt" value="0"/&gt;&lt;condition attribute="inheritedaccessrightsmask" operator="gt" value="0"/&gt;
+    /// &lt;/filter&gt;&lt;/filter&gt;&lt;/entity&gt;&lt;/fetch&gt;</c>.
+    /// </summary>
+    internal static QueryExpression SharesQuery(Guid teamId)
+    {
+        var query = new QueryExpression(PrincipalObjectAccessEntity) { ColumnSet = new ColumnSet("principalobjectaccessid"), TopCount = 1, NoLock = true };
+        query.Criteria.AddCondition("principalid", ConditionOperator.Equal, teamId);
+        var granting = new FilterExpression(LogicalOperator.Or);
+        granting.AddCondition("accessrightsmask", ConditionOperator.GreaterThan, 0);
+        granting.AddCondition("inheritedaccessrightsmask", ConditionOperator.GreaterThan, 0);
+        query.Criteria.AddFilter(granting);
+        return query;
     }
 
     /// <summary>

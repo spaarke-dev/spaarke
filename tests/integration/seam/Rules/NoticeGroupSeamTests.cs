@@ -106,6 +106,21 @@ public sealed class NoticeGroupSeamTests
         world.MembersRead.Should().Be(0, "an ineligible team's members are never read");
     }
 
+    [Fact(DisplayName = "407c uac-r2 F1 seam: a team a record is shared with is never used (its members would get access through it): no member is read, the notice falls back")]
+    public async Task ASharedTeam_IsNeverUsed()
+    {
+        using var world = new World { LiveShare = true };
+        world.Members.Add(Member);
+        var group = Notify("annuity", "ANNUITY_TEAM");
+
+        var result = await world.Executor().ExecuteAsync(Request(false, group), CancellationToken.None);
+
+        result.Intents!.Single().State.Should().Be("Applied");
+        world.Outbox.Select(r => (r.Id, r.GetAttributeValue<EntityReference>("ownerid").Id)).Should().Equal((NotifyHandler.OutboxRowIdFor(group.IntentId, Paralegal), Paralegal));
+        world.MembersRead.Should().Be(0, "a team with a live share is ineligible before its members are read");
+        world.ShareReads.Should().Be(1);
+    }
+
     [Fact(DisplayName = "407c seam: an unreadable group fails the run for a retry; the retry delivers each member once")]
     public async Task AnUnreadableGroup_IsRetried_ThenDelivered()
     {
@@ -166,6 +181,8 @@ public sealed class NoticeGroupSeamTests
         public string TeamName { get; init; } = "Annuity Notices";
         public int TeamType { get; init; } = NoticeGroups.AccessTeamType;
         public bool MembersFail { get; set; }
+        public bool LiveShare { get; init; }
+        public int ShareReads { get; private set; }
         public int MembersRead { get; private set; }
 
         public World()
@@ -198,6 +215,9 @@ public sealed class NoticeGroupSeamTests
                                 : []);
                         case "teamroles":
                             return new EntityCollection();
+                        case "principalobjectaccess":
+                            ShareReads++;
+                            return new EntityCollection(LiveShare ? [new Entity("principalobjectaccess", Guid.NewGuid())] : []);
                         case "systemuser":
                             MembersRead++;
                             if (MembersFail)
