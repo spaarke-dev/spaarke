@@ -435,6 +435,23 @@ public sealed class RulesToolsAuthTests : IAsyncLifetime
         _provenance.Reads.Should().ContainSingle("only the absent Task (which the caller was granted) was looked up; the denied one was never read");
     }
 
+    [Fact(DisplayName = "604 (uac-r2 pass 1 K4): a fault reading the Task is the neutral, constant 503 'temporarily unavailable' (no release, no cause)")]
+    public async Task Explain_ReadFault_IsTheNeutralUnavailable()
+    {
+        Probe.Grant(Set, ProvenanceWorld.EngineTaskId, AccessRights.Read);
+        _provenance.Events.Setup(e => e.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("dataverse down: sprk_event e0419000"));
+
+        var result = await ExplainAsync(ProvenanceWorld.EngineTaskId);
+
+        var error = ErrorOf(result);
+        error.GetProperty("reasonCode").GetString().Should().Be(ExplainDeadlineTool.UnavailableReasonCode);
+        error.GetProperty("status").GetInt32().Should().Be(503);
+        var all = error.GetRawText() + string.Join("|", result.Content.OfType<TextContentBlock>().Select(t => t.Text));
+        all.Should().Contain(ExplainDeadlineTool.UnavailableMessage);
+        all.Should().NotContainAny("release", "dataverse", "e0419000");
+    }
+
     // ---- the constant caveat ------------------------------------------------------------------------------------------------------------
 
     [Theory(DisplayName = "604 (uac-r2 no-signal): the caveat is the same constant whether the plan has items or not")]

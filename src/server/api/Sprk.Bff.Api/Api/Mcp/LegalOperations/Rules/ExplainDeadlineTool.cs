@@ -36,6 +36,19 @@ internal sealed class ExplainDeadlineTool : McpToolDefinition
 
     internal const string TaskIdArgument = "taskId";
 
+    /// <summary>
+    /// The answer when the provenance read faults (the Task row or the store; uac-r2 pass 1 K4): a neutral, constant "temporarily unavailable" that
+    /// names no record, no release and no cause, so it says nothing about what the fault was.
+    /// </summary>
+    internal static McpToolError Unavailable { get; } =
+        new(UnavailableReasonCode, UnavailableMessage, StatusCodes.Status503ServiceUnavailable);
+
+    /// <summary>The reason code of <see cref="Unavailable"/>.</summary>
+    internal const string UnavailableReasonCode = "rules.provenance.unavailable";
+
+    /// <summary>The fixed text of <see cref="Unavailable"/>.</summary>
+    internal const string UnavailableMessage = "This is temporarily unavailable. Try again shortly.";
+
     /// <summary>The most authorities a result carries.</summary>
     internal const int MaxSources = 20;
 
@@ -137,8 +150,7 @@ internal sealed class ExplainDeadlineTool : McpToolDefinition
             // The exception type only (ADR-015). REST lets the fault escape as a 500; a tool answers it as "could not answer, retry".
             logger.LogError("MCP tool {ToolName}: the provenance read failed ({ExceptionType}). CorrelationId={CorrelationId}",
                 ToolName, ex.GetType().Name, http!.TraceIdentifier);
-            return RulesToolSupport.Failure(new McpToolError(
-                ProvenanceErrors.ReleaseUnavailable, "The rule's release cannot be read now. Try again.", StatusCodes.Status503ServiceUnavailable), http);
+            return RulesToolSupport.Failure(Unavailable, http);
         }
 
         return result is { Outcome: ProvenanceOutcome.Found, Provenance: { } found }

@@ -18,8 +18,9 @@ public partial class RouteAuthorizationGuardTests
             "FR-38, model-visible, read-only, no widget: the rules one Action triggers on one right, grouped from the same preview "
             + "(RulesToolSupport.PreviewAsCallerAsync: internal callers only, then Write on the Action as the caller, facts as the caller). "
             + "No second rule read; writes nothing; carries the constant caller-scoped caveat. Bare [Authorize]."),
-        new McpTool("ExplainDeadlineTool", "", "ProvenanceService",
-            "FR-38, model-visible, read-only, no widget: one Task's provenance through ProvenanceService.GetAsync, behind the provenance route's "
+        new McpTool("ExplainDeadlineTool", "", "AuthorizeAsync",
+            "FR-38, model-visible, read-only, no widget: one Task's provenance through ProvenanceService.GetAsync (an app-only read), "
+            + "behind the provenance route's "
             + "own decisions in its order (RulesToolSupport.AuthorizeAsync: internal callers only, then Read on sprk_events(taskId) as the caller; "
             + "no Read and an absent Task are one not-found). Writes nothing. Bare [Authorize]."),
         // --- end task 604 ---

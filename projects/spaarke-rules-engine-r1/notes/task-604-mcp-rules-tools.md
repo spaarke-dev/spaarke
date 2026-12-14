@@ -85,10 +85,32 @@ All files restored and re-run green.
 - Step 9.5: a self-review of the change set against ADR-008, ADR-015, ADR-028 A10 and the uac-r2 rules. It found one F1, unbounded diagnostics and list rows, fixed by byte budgets with a must-fire worst-case test. No ADR conflict. The independent adversarial review (uac-r2 asks for two passes on auth work) is left to the main session.
 - Out of scope, reported: `scripts/check-task-status-drift.ps1 -Project spaarke-rules-engine-r1` reports 6 pre-existing drifts (418, 420, 421, 500 and others: the INDEX says merged, the POML says `not-started`). Task 604 is not one of them. They are left for the main session, which owns the project state.
 
+## uac-r2 pass 1 (on 3bad872f9b): ACCEPT, no F. Known-limit items folded in
+
+- **K1: one internal-caller decision.** `RulesEndpoints.ClassifyInternalCallerAsync` (`RulesFieldOutcomesEndpoints.cs`) is now the ONE classification. It resolves the two resolvers, calls `CallerExternality.ClassifyCallerAsync`, reduces the verdict with `IsInternalCaller`, and returns the access, the `systemuserid` and the fault's exception type. It logs nothing. Two callers use it:
+  - The route filter `RequireInternalCallerAsync` calls it with `rethrowCallerCancellation: false`. Every fault, a cancellation included, is still the 403 `system_failure`. The filter keeps its two log lines word for word and the `http.Items[InternalCallerItemKey] = systemUserId` publication.
+  - `DecideInternalCallerAsync` (the tools) calls it with `rethrowCallerCancellation: true`. Only the caller's own cancellation propagates.
+
+  The Task 167 pin in `RouteAuthorizationGuardTests.cs` now follows the classification into the shared method: the filter body calls `ClassifyInternalCallerAsync(` and `next`; the shared body asks `CallerExternality.ClassifyCallerAsync(`; neither has a record token. New IL test `RulesMcpToolDecisionGuardTests.TheFilterAndTheTools_ReachOneClassification`: the filter and the tools' decision both call it, and nothing else in `RulesEndpoints` asks `ClassifyCallerAsync`. The existing filter tests pass unchanged.
+- **K2: the explain seam is pinned.** The ledger row of `ExplainDeadlineTool` now names `AuthorizeAsync` as its seam, where before it named `ProvenanceService`, an app-only read. New IL test `ExplainDeadline_AuthorizesRead_BeforeTheProvenanceRead` checks three things in `ExplainDeadlineTool.RunAsync` (its async state machine is attributed to the outer type): it calls `RulesToolSupport.AuthorizeAsync`, it does so before `ProvenanceService.GetAsync`, and it loads `"read"`.
+- **K4: neutral 503.** A fault while reading the Task or the store now answers with the constant `ExplainDeadlineTool.Unavailable`: `rules.provenance.unavailable`, text "This is temporarily unavailable. Try again shortly." Before, it used the release-unavailable code and text, which was misleading. The service's own `Unavailable` outcome (a release read fault) keeps the route's text. New test `Explain_ReadFault_IsTheNeutralUnavailable`.
+- **K3: accepted, no change.** The explain stamp shows `SourceActionId` without a Read check on that Action, the same as the REST 419 provenance route.
+- **Seeding (one build, three mutations):**
+  - The filter got its own inline `ClassifyCallerAsync` copy. The K1 IL test and the Task 167 pin failed. The `InteractiveAuthTests` fault cases also failed, because the inline copy had no catch.
+  - The explain `AuthorizeAsync` block was removed. The K2 IL test, the ledger text guard (r2 task 020 must-not-fire and must-fire, Rule A) and the explain auth tests failed.
+  - The old release text was restored. The K4 test failed.
+
+  All files restored and green.
+- **Gates:**
+  - `dotnet format whitespace --include <6 changed files>`: clean.
+  - Builds: the BFF, the unit tests and the ArchTests each had 0 warnings and 0 errors.
+  - Filtered unit tests (`Rules|Mcp|InternalCaller|Authorization`): 7244 passed, 5 skipped, 0 failed.
+  - ArchTests, full suite: 3465 passed, 0 failed.
+
 ## Questions for the owner
 
 - **Q1:** Is `spaarke_list_applicable_rules` meant to be "the rules this Action's evaluation reached" (built) or "the release's rules for a trigger" (would need an exposure decision)?
 - **Q2:** The preview REST body gained `dueDate` and `finalDueDate` (additive). Is that acceptable for the 408 contract, or should the dates be tool-only?
 - **Q3:** The Copilot skill and instructions for the three tools, and the tenant upload, are left to task 706.
 
-rework: fix-round-1 task 604
+rework: fix-round-2 task 604

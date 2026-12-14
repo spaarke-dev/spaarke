@@ -92,7 +92,7 @@
 
   <notes>Brief section 604. Cross-project: spaarkeai-mcp-bff-api-r1/r2 and intake share Api/Mcp/**.
     Completed 2026-12-14 on work/spaarke-rules-engine-r1-t604: spaarke_compute_deadlines, spaarke_list_applicable_rules, spaarke_explain_deadline (read-only, internal callers only, the REST routes' own decisions reused, constant caller-scoped caveat, ISO dates, results bounded under 64 KiB). Deviations: no McpToolCatalog.cs edit (attribute discovery; ledger partial instead); the preview view gained optional ISO dueDate/finalDueDate; list = rules the Action's evaluation reached (owner question Q1). Details, gates and seeding: notes/task-604-mcp-rules-tools.md.
-    rework: fix-round-1 task 604</notes>
+    rework: fix-round-2 task 604</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

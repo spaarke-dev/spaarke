@@ -104,23 +104,19 @@ public static partial class RulesEndpoints
         var http = context.HttpContext;
         var logger = http.RequestServices.GetService<ILogger<AcceptHeldChangeService>>();
 
-        CallerExternalityVerdict verdict;
-        try
-        {
-            var callers = http.RequestServices.GetRequiredService<ICallerSystemUserResolver>();
-            var identities = http.RequestServices.GetRequiredService<ISystemUserIdentityResolver>();
-            verdict = await CallerExternality.ClassifyCallerAsync(http.User, callers, identities, http.RequestAborted);
-        }
-        catch (Exception ex)
+        // The ONE classification (task 604 uac-r2 K1): the MCP tools reach the same method through DecideInternalCallerAsync. Here every fault,
+        // a cancellation included, is "could not tell" (rethrowCallerCancellation: false), as before.
+        var decision = await ClassifyInternalCallerAsync(http, rethrowCallerCancellation: false, http.RequestAborted);
+        if (decision.Access == InternalCallerAccess.Unverified)
         {
             // The decision only, never next(): a fault or a timeout is "could not tell", which is "not an internal caller".
             logger?.LogWarning("[RULES] Refused an internal-only rules route: the caller's externality could not be read ({ExceptionType}). CorrelationId: {CorrelationId}",
-                ex.GetType().Name, http.TraceIdentifier);
+                decision.FaultType, http.TraceIdentifier);
             return ProblemDetailsHelper.Forbidden(AuthorizationResult.SystemFailureReasonCode,
                 InternalCallerUnverifiedDetail, http.TraceIdentifier);
         }
 
-        if (!IsInternalCaller(verdict, out var systemUserId))
+        if (decision.Access != InternalCallerAccess.Internal)
         {
             logger?.LogWarning("[RULES] Refused an internal-only rules route: the caller is not an internal user. CorrelationId: {CorrelationId}",
                 http.TraceIdentifier);
@@ -128,6 +124,7 @@ public static partial class RulesEndpoints
                 InternalCallersOnlyDetail, http.TraceIdentifier);
         }
 
+        var systemUserId = decision.SystemUserId;
         http.Items[InternalCallerItemKey] = systemUserId;
         return await next(context);
     }
@@ -139,8 +136,8 @@ public static partial class RulesEndpoints
     internal const string InternalCallerUnverifiedDetail = "Whether you may use this feature could not be verified, so this operation is refused.";
 
     /// <summary>
-    /// The reduction of the one externality verdict that <see cref="RequireInternalCallerAsync"/> and <see cref="DecideInternalCallerAsync"/> share:
-    /// an internal caller is one that is not external and resolved to a non-empty <c>systemuserid</c>.
+    /// The reduction of the one externality verdict (<see cref="ClassifyInternalCallerAsync"/>): an internal caller is one that is not external and
+    /// resolved to a non-empty <c>systemuserid</c>.
     /// </summary>
     internal static bool IsInternalCaller(CallerExternalityVerdict verdict, out Guid systemUserId)
     {
@@ -148,7 +145,7 @@ public static partial class RulesEndpoints
         return !verdict.IsExternal && systemUserId != Guid.Empty;
     }
 
-    /// <summary>What <see cref="DecideInternalCallerAsync"/> answered.</summary>
+    /// <summary>What <see cref="ClassifyInternalCallerAsync"/> answered.</summary>
     internal enum InternalCallerAccess
     {
         /// <summary>An internal user: the rules routes admit them.</summary>
@@ -161,28 +158,49 @@ public static partial class RulesEndpoints
         Unverified,
     }
 
+    /// <summary>The answer of <see cref="ClassifyInternalCallerAsync"/>: the access, the internal caller's <c>systemuserid</c> (empty otherwise) and, for <see cref="InternalCallerAccess.Unverified"/>, the fault's exception type name (for the caller's own log line; never a message).</summary>
+    internal readonly record struct InternalCallerDecision(InternalCallerAccess Access, Guid SystemUserId, string? FaultType);
+
     /// <summary>
-    /// The decision of <see cref="RequireInternalCallerAsync"/> for a caller that carries no endpoint filter (the read-only rules MCP tools,
-    /// spaarke-rules-engine-r1 task 604): the same externality definition (<see cref="CallerExternality.ClassifyCallerAsync"/>) over the request's own
-    /// services, reduced by the same <see cref="IsInternalCaller"/>. A fault is <see cref="InternalCallerAccess.Unverified"/>, never admitted; only the
-    /// caller's own cancellation propagates.
+    /// THE internal-caller classification of the rules surface, shared by the route filter (<see cref="RequireInternalCallerAsync"/>) and the read-only
+    /// rules MCP tools (<see cref="DecideInternalCallerAsync"/>, spaarke-rules-engine-r1 task 604): the one externality definition
+    /// (<see cref="CallerExternality.ClassifyCallerAsync"/>) over the request's own services, reduced by <see cref="IsInternalCaller"/>. A fault is
+    /// <see cref="InternalCallerAccess.Unverified"/>, never admitted. With <paramref name="rethrowCallerCancellation"/> the caller's own cancellation
+    /// propagates; without it (the filter) a cancellation is a fault like any other. It logs nothing: each caller logs its own line.
     /// </summary>
-    internal static async Task<InternalCallerAccess> DecideInternalCallerAsync(HttpContext http, CancellationToken ct)
+    internal static async Task<InternalCallerDecision> ClassifyInternalCallerAsync(HttpContext http, bool rethrowCallerCancellation, CancellationToken ct)
     {
         try
         {
             var callers = http.RequestServices.GetRequiredService<ICallerSystemUserResolver>();
             var identities = http.RequestServices.GetRequiredService<ISystemUserIdentityResolver>();
             var verdict = await CallerExternality.ClassifyCallerAsync(http.User, callers, identities, ct);
-            return IsInternalCaller(verdict, out _) ? InternalCallerAccess.Internal : InternalCallerAccess.NotInternal;
+            return IsInternalCaller(verdict, out var systemUserId)
+                ? new InternalCallerDecision(InternalCallerAccess.Internal, systemUserId, null)
+                : new InternalCallerDecision(InternalCallerAccess.NotInternal, Guid.Empty, null);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        catch (Exception ex) when (!rethrowCallerCancellation || ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return new InternalCallerDecision(InternalCallerAccess.Unverified, Guid.Empty, ex.GetType().Name);
+        }
+    }
+
+    /// <summary>
+    /// The decision of <see cref="RequireInternalCallerAsync"/> for a caller that carries no endpoint filter (the read-only rules MCP tools,
+    /// spaarke-rules-engine-r1 task 604): <see cref="ClassifyInternalCallerAsync"/>, the filter's own classification. Only the caller's own
+    /// cancellation propagates.
+    /// </summary>
+    internal static async Task<InternalCallerAccess> DecideInternalCallerAsync(HttpContext http, CancellationToken ct)
+    {
+        var decision = await ClassifyInternalCallerAsync(http, rethrowCallerCancellation: true, ct);
+        if (decision.Access == InternalCallerAccess.Unverified)
         {
             http.RequestServices.GetService<ILogger<AcceptHeldChangeService>>()?.LogWarning(
                 "[RULES] Refused an internal-only rules tool: the caller's externality could not be read ({ExceptionType}). CorrelationId: {CorrelationId}",
-                ex.GetType().Name, http.TraceIdentifier);
-            return InternalCallerAccess.Unverified;
+                decision.FaultType, http.TraceIdentifier);
         }
+
+        return decision.Access;
     }
 
     internal static async Task<IResult> AcceptHeldChange(Guid targetId, Guid heldChangeId, HttpContext http, CancellationToken ct)
