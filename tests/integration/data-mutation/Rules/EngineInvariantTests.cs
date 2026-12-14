@@ -104,7 +104,10 @@ public class EngineInvariantTests
                      InheritedAccessPermission.WriteIdentity.Playbook,
                  })
         {
-            InheritedAccessPermission.RefuseAppOnlyWrite(Event, [column], identity)?.RefusalCode.Should().Be(Code, $"{column} as {identity}");
+            // Non-null first: `?.RefusalCode.Should()` would skip the assertion on a null refusal (task 411-pre).
+            var refusal = InheritedAccessPermission.RefuseAppOnlyWrite(Event, [column], identity);
+            refusal.Should().NotBeNull($"{column} as {identity}");
+            refusal!.RefusalCode.Should().Be(Code, $"{column} as {identity}");
         }
 
         RecordTableRules.RefuseWriterOnlyColumns(Event, [column])!.Reason.Should().StartWith($"{column} of a {Event} ");
@@ -112,8 +115,12 @@ public class EngineInvariantTests
 
     [Theory(DisplayName = "305: the rule key is refused in every key form a writer sends")]
     [MemberData(nameof(RuleKeyForms))]
-    public void TheRuleKey_IsRefused_InEveryForm(string key) =>
-        RecordTableRules.RefuseWriterOnlyColumns($"  {Event.ToUpperInvariant()} ", [key])?.RefusalCode.Should().Be(Code, key);
+    public void TheRuleKey_IsRefused_InEveryForm(string key)
+    {
+        var refusal = RecordTableRules.RefuseWriterOnlyColumns($"  {Event.ToUpperInvariant()} ", [key]);
+        refusal.Should().NotBeNull(key);
+        refusal!.RefusalCode.Should().Be(Code, key);
+    }
 
     [Fact(DisplayName = "305 must-not-fire: ordinary event columns, neighbouring names and the same names on another table are not refused")]
     public void OtherWrites_AreNotRefused()
