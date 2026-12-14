@@ -73,14 +73,30 @@ internal sealed partial class RuleChecker
 
             case NotifyOutcome notify:
                 Matches(notify.Template, ContentPatterns.HyphenCode, Child(pointer, "template"), "template");
-                Matches(notify.RecipientRole, ContentPatterns.Code, Child(pointer, "recipientRole"), "recipientRole");
+                NoticeRecipientRole(notify.RecipientRole, Child(pointer, "recipientRole"));
                 break;
 
             case EmailOutcome email:
                 RequireGate(email, ContentGate.Draft, pointer, "Email");
                 Matches(email.Template, ContentPatterns.HyphenCode, Child(pointer, "template"), "template");
-                Matches(email.RecipientRole, ContentPatterns.Code, Child(pointer, "recipientRole"), "recipientRole");
+                NoticeRecipientRole(email.RecipientRole, Child(pointer, "recipientRole"));
                 break;
+        }
+    }
+
+    /// <summary>
+    /// A notice recipient is one of task 421's six assignee role codes (<see cref="RuleAssigneeRole"/>), spelled exactly (ordinal): content names a role
+    /// the engine reads from the record, never a label (RESPONSIBLE_ATTORNEY), a team or a person (owner decision 2026-12-13, no translation table).
+    /// </summary>
+    private void NoticeRecipientRole(string value, string pointer)
+    {
+        if (!ContentEnumNames.TryParse<RuleAssigneeRole>(value, out _))
+        {
+            Error(
+                DiagnosticCodes.NoticeRecipientRoleInvalid,
+                pointer,
+                "recipientRole '" + value + "' is not a task assignee role code; use one of: " + string.Join(", ", ContentEnumNames.AllNames<RuleAssigneeRole>()),
+                value);
         }
     }
 

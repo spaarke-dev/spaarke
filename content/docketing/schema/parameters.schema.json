@@ -108,7 +108,7 @@
       "properties": {
         "before": { "$ref": "rule.schema.json#/$defs/period", "description": "Offset before the Task's due date." },
         "delivery": { "enum": ["inApp", "email", "digest"] },
-        "recipientRole": { "$ref": "rule.schema.json#/$defs/code" }
+        "recipientRole": { "$ref": "rule.schema.json#/$defs/assigneeRole", "description": "The reminder recipient: a task assignee role code (the 421 set), never a label or a team. The loader refuses anything else (UNKNOWN-VALUE)." }
       }
     },
     "reminderSet": {

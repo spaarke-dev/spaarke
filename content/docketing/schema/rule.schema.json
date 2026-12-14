@@ -1250,7 +1250,7 @@
           }
         },
         "template": { "$ref": "#/$defs/hyphenCode" },
-        "recipientRole": { "$ref": "#/$defs/code" },
+        "recipientRole": { "$ref": "#/$defs/assigneeRole", "description": "The notice recipient: a task assignee role code (the 421 set), never a label or a team. Notify reaches internal roles only; assignedToExternal is skipped by Notify in this release. Validator RV074 refuses anything else." },
         "channel": { "enum": ["inApp", "digest"] },
         "external": { "type": "boolean" }
       },
