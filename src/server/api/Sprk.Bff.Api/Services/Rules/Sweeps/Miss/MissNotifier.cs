@@ -222,7 +222,9 @@ internal sealed class MissNotifier
                 else
                 {
                     Count(counts, refusal);
-                    Count(counts, FallbackIneligibleCode);
+
+                    // An answer about the paralegal is ineligible; a fault (an access check not made, an outbox write) is not (uac-r2 F2).
+                    Count(counts, IsSettledRefusal(refusal) ? FallbackIneligibleCode : FallbackUnreadableCode);
                 }
             }
             else

@@ -122,6 +122,9 @@ internal sealed class MissWorld
 
     public HashSet<Guid> ExternalUsers { get; } = [];
 
+    /// <summary>Users whose outbox row write throws a fault that is neither a duplicate nor an owner-read refusal (uac-r2 411e F2).</summary>
+    public HashSet<Guid> OutboxFaults { get; } = [];
+
     /// <summary>The access check's answer per recipient (Allowed when not set).</summary>
     public Dictionary<Guid, NotificationRecipientDecision> AccessOf { get; } = [];
 
@@ -179,6 +182,8 @@ internal sealed class MissWorld
     private Task<Guid> CreateOutbox(Entity row)
     {
         Journal.Add("outbox");
+        if (row.GetAttributeValue<EntityReference>("ownerid") is { } owner && OutboxFaults.Contains(owner.Id))
+            return System.Threading.Tasks.Task.FromException<Guid>(new TimeoutException("Simulated outbox write fault"));
         if (Outbox.Any(o => o.Id == row.Id))
         {
             return System.Threading.Tasks.Task.FromException<Guid>(new InvalidOperationException("Dataverse create failed", new FaultException<OrganizationServiceFault>(

@@ -254,6 +254,46 @@ public sealed class MissFallbackTests
         TaskAssigneeRoles.ColumnByRole[MissNotifier.FallbackRole].Should().Be("sprk_assignedparalegal1");
     }
 
+    // ── uac-r2 411e F2: a paralegal dropped by a FAULT on the final delivery is fallback_unreadable, never fallback_ineligible ────────────────
+
+    [Fact(DisplayName = "411e F2 (must fire): a paralegal whose access check cannot be made, on the final delivery, is fallback_unreadable")]
+    public async Task AParalegalAccessFault_OnTheFinalDelivery_IsUnreadable()
+    {
+        var task = _world.AddTask(Due);
+        _world.AccessOf[MissWorld.UserP] = NotificationRecipientDecision.Unverified;
+
+        var run = await _world.Sweep(Now.AddDays(1)).RunAsync("corr-1", CancellationToken.None);
+
+        run.Counts.Should().Equal(new Dictionary<string, int>
+        {
+            [MissNotifier.NoAssigneeCode] = 1,
+            [MissNotifier.FallbackCode] = 1,
+            [NotifyHandler.Codes.AccessUnverified] = 1,
+            [MissNotifier.FallbackUnreadableCode] = 1,
+        });
+        _world.Outbox.Should().BeEmpty();
+        _world.Status(task.Id).Should().Be(EventStatusCode.Closed);
+    }
+
+    [Fact(DisplayName = "411e F2 (must fire): a paralegal whose outbox write fails, on the final delivery, is fallback_unreadable")]
+    public async Task AParalegalOutboxFault_OnTheFinalDelivery_IsUnreadable()
+    {
+        var task = _world.AddTask(Due);
+        _world.OutboxFaults.Add(MissWorld.UserP);
+
+        var run = await _world.Sweep(Now.AddDays(1)).RunAsync("corr-1", CancellationToken.None);
+
+        run.Counts.Should().Equal(new Dictionary<string, int>
+        {
+            [MissNotifier.NoAssigneeCode] = 1,
+            [MissNotifier.FallbackCode] = 1,
+            [NotifyHandler.Codes.OutboxWriteFailed] = 1,
+            [MissNotifier.FallbackUnreadableCode] = 1,
+        });
+        _world.Pings.Should().BeEmpty();
+        _world.Status(task.Id).Should().Be(EventStatusCode.Closed);
+    }
+
     // ── uac-r2 411e F3: the sweep reads every column the K3 link check needs ────────────────────────────────────────────────────────────────
 
     [Fact(DisplayName = "411e F3: the sweep's query reads every column of the engine-Task origin check (the source Action, the intent key)")]
