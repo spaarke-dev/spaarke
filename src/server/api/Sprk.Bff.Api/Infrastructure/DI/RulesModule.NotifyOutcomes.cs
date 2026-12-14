@@ -14,7 +14,10 @@ public static partial class RulesModule
         // The Notify handler: an IOutcomeHandler the executor's closed registry (task 402) resolves. Scoped, as the other handlers are: it takes
         // the scoped ContactUserRepresentation (ExternalAccessModule, unconditional); OutboxService, SignalRDeliveryService (its Null Object when
         // SignalR is off, ADR-032) and ISystemUserIdentityResolver are unconditional singletons. NotifyRecipients is static (no registration).
-        // No EmailDraft handler yet: task 407b. Until it lands the executor holds EmailDraft intents (HeldNoHandler) and writes nothing.
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IOutcomeHandler, NotifyHandler>());
+
+        // Task 407b: the EmailDraft handler (a Draft-status sprk_communication for a person to review; never sent). Scoped: it takes the
+        // scoped RecordCreationService (OfficeModule, unconditional) and ContactUserRepresentation; the rest are unconditional singletons.
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<IOutcomeHandler, EmailDraftHandler>());
     }
 }

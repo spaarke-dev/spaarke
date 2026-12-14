@@ -69,6 +69,9 @@ internal sealed partial class RecordCreationService
     /// <summary>Creates attempted per record on an autonumber table before the number is reported unavailable.</summary>
     internal const int MaxNumberAttempts = 3;
 
+    /// <summary>Task 407b: a create-only id (<see cref="RecordCreationRequest.CreateOnlyId"/>) is already held by a row; nothing was written.</summary>
+    internal const string RecordIdTakenCode = "record_creation.record_id_taken";
+
     /// <summary>
     /// ebilling-r1 correction (b), verbatim: what the chat create shows when a pre-write rule finds a record the row names
     /// missing or not the caller's to use. The ONE copy (task 017): <see cref="OwnedChildWrite"/>'s invoice-family step reads
@@ -169,7 +172,8 @@ internal sealed partial class RecordCreationService
 
         // ── Step 11: ONE app-only create (alternate-key retry on an autonumber table only) ─────────────────────────────
         trace.Begin(RecordCreationStep.Create);
-        var id = request.PreChosenId?.Value ?? Guid.NewGuid(); // DI-183: a caller that must name a faulted create chooses the id first
+        // DI-183: a caller that must name a faulted create chooses the id first. Task 407b: a create-only id is sent with If-None-Match: *.
+        var id = request.CreateOnlyId?.Value ?? request.PreChosenId?.Value ?? Guid.NewGuid();
         // Task 018b-1s (G1): the keys of the body this create sends, exactly as sent (a copy: the create may keep the instance).
         var writtenColumns = decision.Fields!.Keys.ToArray();
         // Only the platform's own number is retried: a row that names its number (a server writer's mapped item; a caller's
@@ -179,8 +183,17 @@ internal sealed partial class RecordCreationService
         {
             try
             {
-                await _appOnly.UpdateRecordFieldsAsync(table, id, decision.Fields!, ct).ConfigureAwait(false);
+                if (request.CreateOnlyId is not null)
+                    await _appOnly.CreateRecordFieldsOnlyAsync(table, id, decision.Fields!, ct).ConfigureAwait(false);
+                else
+                    await _appOnly.UpdateRecordFieldsAsync(table, id, decision.Fields!, ct).ConfigureAwait(false);
                 break;
+            }
+            catch (Spaarke.Dataverse.RecordIdTakenException) when (request.CreateOnlyId is not null)
+            {
+                // Task 407b: the id is held. The typed answer only: no read of that row, no judgement of it, no update, no retry.
+                return trace.Refused(new RecordCreationRefusal(RecordCreationRefusalKind.Conflict, RecordIdTakenCode,
+                    $"The {noun} was not created: a record already holds its id."));
             }
             catch (Exception ex) when ((retriesTheNumber || request.EngineRoute is { IsKnown: true }) && IsAlternateKeyDuplicate(ex))
             {
@@ -303,6 +316,9 @@ internal sealed partial class RecordCreationService
                 "A system create passes a mapped item: a Web API payload is mapped as the caller, and a system principal has none.",
                 nameof(request));
         }
+
+        if (request.CreateOnlyId is not null && request.PreChosenId is not null)
+            throw new ArgumentException("A create names one id: a create-only id or a fresh one, never both.", nameof(request));
 
         if (principal is RecordCreationPrincipal.SystemPrincipal && request.Mapping is not null)
         {
@@ -2947,6 +2963,38 @@ internal sealed class FreshRecordId
     public static FreshRecordId Create() => new(Guid.NewGuid());
 }
 
+/// <summary>
+/// spaarke-rules-engine-r1 task 407b (uac-r2 option A, 2026-12-13): a FIXED id the create sends ONLY as create-only
+/// (<c>If-None-Match: *</c>, <see cref="Spaarke.Dataverse.IFieldMappingDataverseService.CreateRecordFieldsOnlyAsync"/>): a row that already
+/// holds it is refused (412, <see cref="RecordCreationService.RecordIdTakenCode"/>) and never updated, so a retry cannot duplicate and a
+/// planted row is never overwritten. Unlike <see cref="FreshRecordId"/> (DI-183, an upsert by a fresh id), it is deterministic.
+/// </summary>
+/// <remarks>A sealed class with a private constructor and ONE factory, <see cref="ForEngineDraft"/>, whose only caller is the rules engine's
+/// email-draft handler (ArchTest <c>CreateOnlyRecordIdCallerGuardTests</c>).</remarks>
+internal sealed class CreateOnlyRecordId
+{
+    private CreateOnlyRecordId(Guid value) => Value = value;
+
+    /// <summary>The id.</summary>
+    public Guid Value { get; }
+
+    /// <summary>
+    /// The id of one engine email draft: a name-based Guid (SHA-256, version 5 bits, RFC 4122 variant) over the intent key AND the recipient
+    /// (built like <c>NotifyHandler.OutboxRowIdFor</c>, with its own prefix). The only way to make one.
+    /// </summary>
+    public static CreateOnlyRecordId ForEngineDraft(string intentKey, Guid recipientSystemUserId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(intentKey);
+        if (recipientSystemUserId == Guid.Empty)
+            throw new ArgumentException("The recipient is required.", nameof(recipientSystemUserId));
+        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"rules-email-draft|{intentKey}|{recipientSystemUserId:N}"));
+        var bytes = hash.AsSpan(0, 16).ToArray();
+        bytes[7] = (byte)((bytes[7] & 0x0F) | 0x50);
+        bytes[8] = (byte)((bytes[8] & 0x3F) | 0x80);
+        return new CreateOnlyRecordId(new Guid(bytes));
+    }
+}
+
 /// <summary>What to create: the table and the payload, and the request's facts the pipeline needs.</summary>
 internal sealed record RecordCreationRequest(string Table, RecordCreationPayload Payload)
 {
@@ -3030,6 +3078,14 @@ internal sealed record RecordCreationRequest(string Table, RecordCreationPayload
     /// id instead of a second create path; no other call site changes. Cost of doing nothing: a budget inquiry whose create
     /// timed out after the row landed cannot name the service request, so the failure claims nothing was created.</remarks>
     public FreshRecordId? PreChosenId { get; init; }
+
+    /// <summary>
+    /// Task 407b (uac-r2 option A): the fixed id this create is sent with, CREATE-ONLY (<c>If-None-Match: *</c>). The whole pipeline runs
+    /// unchanged before the write; only step 11's write differs. A row that already holds the id ends the create as the refusal
+    /// <see cref="RecordCreationService.RecordIdTakenCode"/>: nothing written, the row untouched, never retried as an update, and the
+    /// service does not read or judge that row (its caller does). Not with <see cref="PreChosenId"/>.
+    /// </summary>
+    public CreateOnlyRecordId? CreateOnlyId { get; init; }
 
     /// <summary>
     /// spaarke-rules-engine-r1 task 402 (uac-r2 C2/C3): the engine run this create belongs to, set ONLY by <c>EngineEventWriter</c>

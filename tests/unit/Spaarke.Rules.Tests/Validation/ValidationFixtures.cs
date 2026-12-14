@@ -165,7 +165,7 @@ internal static class ReferenceFixtures
             reminderSets.Add(new JsonObject
             {
                 ["code"] = code,
-                ["reminders"] = new JsonArray(new JsonObject { ["before"] = "P1M", ["delivery"] = "inApp", ["recipientRole"] = "RESPONSIBLE_ATTORNEY" }),
+                ["reminders"] = new JsonArray(new JsonObject { ["before"] = "P1M", ["delivery"] = "inApp", ["recipientRole"] = "assignedAttorney1" }),
             });
         }
 
