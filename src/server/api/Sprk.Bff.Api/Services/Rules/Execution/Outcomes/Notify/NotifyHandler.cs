@@ -90,6 +90,13 @@ internal sealed class NotifyHandler : IOutcomeHandler
         /// <summary>The recipient is flagged external, or whether it is could not be read.</summary>
         public const string RecipientExternal = "rules.notify.recipient_external";
 
+        /// <summary>
+        /// Whether the recipient is external could not be read, on a delivery that asked for that fault to be retried (the miss notice,
+        /// <see cref="RulesNoticeRequest.ExternalFaultIsTransient"/>): retried, and this code only on the final delivery. Not used by the
+        /// Notify handler itself (there the fault is <see cref="RecipientExternal"/>).
+        /// </summary>
+        public const string RecipientExternalUnverified = "rules.notify.recipient_external_unverified";
+
         /// <summary>The recipient access check answered Refused.</summary>
         public const string AccessRefused = "rules.notify.access_refused";
 
@@ -105,7 +112,7 @@ internal sealed class NotifyHandler : IOutcomeHandler
         /// <summary>Every code, for the length test.</summary>
         internal static readonly IReadOnlyList<string> All =
         [
-            NoSourceAction, RoleNotInMap, ExternalRole, RecipientUnresolved, RecipientUnreadable, RecipientExternal, AccessRefused,
+            NoSourceAction, RoleNotInMap, ExternalRole, RecipientUnresolved, RecipientUnreadable, RecipientExternal, RecipientExternalUnverified, AccessRefused,
             AccessUnverified, OwnerReadMissing, OutboxWriteFailed, GroupMissing, GroupIneligible, GroupEmpty, GroupUnreadable, GroupTooLarge,
             GroupUnconfigured, GroupMemberIneligible, GroupMemberDuplicate, GroupNoneDelivered,
         ];

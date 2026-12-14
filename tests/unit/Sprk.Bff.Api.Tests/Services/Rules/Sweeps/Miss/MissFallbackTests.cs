@@ -294,6 +294,71 @@ public sealed class MissFallbackTests
         _world.Status(task.Id).Should().Be(EventStatusCode.Closed);
     }
 
+    // ── uac-r2 411e ruling (b): an identity-read fault on the miss path is a fault, not a settled "external" ────────────────────────────────
+
+    [Fact(DisplayName = "411e (b) (must fire): an assignee whose external read throws is retried before the final delivery: the Task stays open, no fallback")]
+    public async Task AnIdentityFault_IsRetried_NotFallenBack()
+    {
+        var task = _world.AddTask(Due);
+        _world.Assign(task, MissWorld.ContactA);
+        _world.ExternalReadFaults.Add(MissWorld.UserA);
+
+        var run = await _world.Sweep(Now).RunAsync("corr-1", CancellationToken.None);
+
+        run.Counts.Should().Equal(new Dictionary<string, int> { [MissSweepService.NoticeRetryCode] = 1 });
+        _world.Journal.Should().NotContain("access", "the skip stays before the access check");
+        _world.RoleReads.Should().BeEmpty();
+        _world.Outbox.Should().BeEmpty();
+        _world.Status(task.Id).Should().Be(EventStatusCode.Open);
+    }
+
+    [Fact(DisplayName = "411e (b) (must fire): on the final delivery an identity fault is a non-settled drop (fail closed) and still no fallback")]
+    public async Task AnIdentityFault_OnTheFinalDelivery_IsANonSettledDrop()
+    {
+        var task = _world.AddTask(Due);
+        _world.Assign(task, MissWorld.ContactA);
+        _world.ExternalReadFaults.Add(MissWorld.UserA);
+
+        var run = await _world.Sweep(Now.AddDays(1)).RunAsync("corr-1", CancellationToken.None);
+
+        run.Counts.Should().Equal(new Dictionary<string, int> { [NotifyHandler.Codes.RecipientExternalUnverified] = 1 });
+        MissNotifier.IsSettledRefusal(NotifyHandler.Codes.RecipientExternalUnverified).Should().BeFalse();
+        _world.Journal.Should().NotContain("access");
+        _world.RoleReads.Should().BeEmpty();
+        _world.Outbox.Should().BeEmpty();
+        _world.Status(task.Id).Should().Be(EventStatusCode.Closed);
+    }
+
+    [Fact(DisplayName = "411e (b) (must fire): a paralegal whose external read throws, on the final delivery, is fallback_unreadable")]
+    public async Task AParalegalIdentityFault_OnTheFinalDelivery_IsUnreadable()
+    {
+        _world.AddTask(Due);
+        _world.ExternalReadFaults.Add(MissWorld.UserP);
+
+        var run = await _world.Sweep(Now.AddDays(1)).RunAsync("corr-1", CancellationToken.None);
+
+        run.Counts.Should().Equal(new Dictionary<string, int>
+        {
+            [MissNotifier.NoAssigneeCode] = 1,
+            [MissNotifier.FallbackCode] = 1,
+            [NotifyHandler.Codes.RecipientExternalUnverified] = 1,
+            [MissNotifier.FallbackUnreadableCode] = 1,
+        });
+        _world.Outbox.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "411e (b) (must not fire): an assignee the read answers external is still a settled refusal: the paralegal is told")]
+    public async Task AnAnsweredExternal_IsStillSettled()
+    {
+        _world.Assign(_world.AddTask(Due), MissWorld.ContactA);
+        _world.ExternalUsers.Add(MissWorld.UserA);
+
+        var run = await _world.Sweep(Now.AddDays(1)).RunAsync("corr-1", CancellationToken.None);
+
+        run.Counts.Should().Equal(new Dictionary<string, int> { [NotifyHandler.Codes.RecipientExternal] = 1, [MissNotifier.FallbackCode] = 1 });
+        _world.Outbox.Select(o => o.GetAttributeValue<EntityReference>("ownerid").Id).Should().Equal(MissWorld.UserP);
+    }
+
     // ── uac-r2 411e F3: the sweep reads every column the K3 link check needs ────────────────────────────────────────────────────────────────
 
     [Fact(DisplayName = "411e F3: the sweep's query reads every column of the engine-Task origin check (the source Action, the intent key)")]

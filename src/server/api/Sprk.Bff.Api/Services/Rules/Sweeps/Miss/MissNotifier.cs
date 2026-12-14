@@ -253,7 +253,7 @@ internal sealed class MissNotifier
         _delivery.DeliverAsync(
             new RulesNoticeRequest(
                 NotifyHandler.OutboxRowIdFor(intentKey, user), user, (TaskTable, task.Id), ruleKey, RulesNoticeEnvelope.TaskMissedOutcomeKind,
-                runId, finalDelivery),
+                runId, finalDelivery, ExternalFaultIsTransient: true),
             pending, ct);
 
     private (Guid? User, string? DropCode) FallbackFault(Guid taskId, Exception? fault, bool finalDelivery)

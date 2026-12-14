@@ -73,7 +73,9 @@ internal sealed class MissWorld
             .ReturnsAsync((Guid id, CancellationToken _) => ContactLookup.Of(new ContactBindingRow(id, 0, null, null)));
         Identities.Setup(i => i.IsExternalAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .Callback(() => Journal.Add("external"))
-            .ReturnsAsync((Guid user, CancellationToken _) => ExternalUsers.Contains(user));
+            .ReturnsAsync((Guid user, CancellationToken _) => ExternalReadFaults.Contains(user)
+                ? throw new TimeoutException("Simulated identity read fault")
+                : ExternalUsers.Contains(user));
         Dataverse.Setup(d => d.BulkUpdateIfRowVersionsMatchAsync(EngineEventColumns.Table, It.IsAny<List<(Guid id, Dictionary<string, object> fields, long rowVersion)>>(), It.IsAny<CancellationToken>()))
             .Returns<string, List<(Guid id, Dictionary<string, object> fields, long rowVersion)>, CancellationToken>((_, updates, _) => BulkWrite(updates));
     }
@@ -121,6 +123,9 @@ internal sealed class MissWorld
     public Mock<ISystemUserIdentityResolver> Identities { get; } = new();
 
     public HashSet<Guid> ExternalUsers { get; } = [];
+
+    /// <summary>Users whose external read throws (an identity outage; uac-r2 411e ruling b).</summary>
+    public HashSet<Guid> ExternalReadFaults { get; } = [];
 
     /// <summary>Users whose outbox row write throws a fault that is neither a duplicate nor an owner-read refusal (uac-r2 411e F2).</summary>
     public HashSet<Guid> OutboxFaults { get; } = [];
