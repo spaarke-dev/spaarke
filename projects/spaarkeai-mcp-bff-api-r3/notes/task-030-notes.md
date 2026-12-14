@@ -49,7 +49,7 @@ export interface IHostStagedFile {
 `GET /api/data/v9.0/EntityDefinitions(LogicalName='<entity>')/ManyToOneRelationships?$select=ReferencingAttribute,ReferencingEntityNavigationPropertyName,ReferencedEntity`
 with `{ credentials: 'include' }` (a relative URL). **For 029:** answer it with `{ "value": [] }` (200): binds then use the
 column logical names, which `DataverseWriteItemMapper` accepts case-insensitively (task-029 notes), and the result is cached
-for the page. Type is `typeof fetch` (the `fetchImpl` type of `discoverNavProps`, unchanged), so wrap a `(url: string) => ...`
+for the page. **CORRECTION (029 fix round 1): this holds for the MATTER only** (`navPropMap[col] ?? col`). `ProjectService.createProject` resolves by referenced entity (`findNavProp`) and SKIPS every lookup bind it cannot find, so an empty list creates a project with no Project Type or Practice Area; 029 answers with a static list instead (see task-029-notes, Fix round 1). Type is `typeof fetch` (the `fetchImpl` type of `discoverNavProps`, unchanged), so wrap a `(url: string) => ...`
 shim as `((input, init) => shim(String(input), init)) as typeof fetch`.
 - Not covered: the Next Steps follow-ons (`WorkAssignmentService`, `EventService` in `CreateEventWizard/`, which the POML
   forbids changing) keep their own discovery through the global fetch. 029 sets `hideNextSteps`, so they never run.

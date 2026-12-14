@@ -207,7 +207,7 @@ function Test-HealthCheck {
 # The MCP App widgets the BFF embeds: ONE list, used by the build loop and by both embed checks below, so a new widget cannot be built
 # but left unchecked (#3550). Each name is a src\client\widgets\spaarke-<name> project and a Sprk.Bff.Api.Widgets.<name>.html logical name
 # in Sprk.Bff.Api.csproj; publish-bff-artifact.yml checks the same set.
-$McpWidgetNames = @("decisions", "briefing", "search-results", "playbook-run", "email-compose", "record-card")
+$McpWidgetNames = @("decisions", "briefing", "search-results", "playbook-run", "email-compose", "record-card", "record-create")
 
 function Test-WidgetEmbedded {
     # $Name is one of $McpWidgetNames, e.g. "decisions" or "search-results" (the manifest name is Sprk.Bff.Api.Widgets.<name>.html).
@@ -240,6 +240,7 @@ if (-not $SkipBuild) {
     # Task 037c added the playbook run widget (ui://spaarke/playbook-run.html), built and embedded the same way.
     # Task 040 added the email compose widget (ui://spaarke/email-compose.html), built and embedded the same way.
     # spaarkeai-mcp-bff-api-r3 task 013 added the record card widget (ui://spaarke/record-card.html), built and embedded the same way.
+    # spaarkeai-mcp-bff-api-r3 task 029 added the create widget (ui://spaarke/record-create.html), built and embedded the same way.
     foreach ($WidgetName in $McpWidgetNames) {
         $WidgetDir = "$RepoRoot\src\client\widgets\spaarke-$WidgetName"
         Push-Location $WidgetDir

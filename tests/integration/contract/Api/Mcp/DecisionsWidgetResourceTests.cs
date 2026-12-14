@@ -38,9 +38,9 @@ public sealed class DecisionsWidgetResourceTests
         var list = await host.RpcAsync(McpEndpoints.LegalOperationsRoute, "resources/list", new { }, McpTestHost.MintToken(Caller));
 
         var resources = list.GetProperty("resources").EnumerateArray().ToList();
-        // The Decisions widget plus the r2 widgets registered so far (task 034: ui://spaarke/briefing.html; task 035: ui://spaarke/search-results.html; task 037c: ui://spaarke/playbook-run.html; task 040: ui://spaarke/email-compose.html; r3 task 012: ui://spaarke/record-card.html; their own cases are in
+        // The Decisions widget plus the r2 widgets registered so far (task 034: ui://spaarke/briefing.html; task 035: ui://spaarke/search-results.html; task 037c: ui://spaarke/playbook-run.html; task 040: ui://spaarke/email-compose.html; r3 task 012: ui://spaarke/record-card.html; r3 task 029: ui://spaarke/record-create.html; their own cases are in
         // BriefingWidgetResourceTests, SearchResultsWidgetResourceTests, PlaybookRunWidgetResourceTests and EmailComposeWidgetResourceTests).
-        resources.Select(r => r.GetProperty("uri").GetString()).Should().BeEquivalentTo([WidgetUri, "ui://spaarke/briefing.html", "ui://spaarke/search-results.html", "ui://spaarke/playbook-run.html", "ui://spaarke/email-compose.html", "ui://spaarke/record-card.html"]);
+        resources.Select(r => r.GetProperty("uri").GetString()).Should().BeEquivalentTo([WidgetUri, "ui://spaarke/briefing.html", "ui://spaarke/search-results.html", "ui://spaarke/playbook-run.html", "ui://spaarke/email-compose.html", "ui://spaarke/record-card.html", "ui://spaarke/record-create.html"]);
         var widget = resources.Single(r => r.GetProperty("uri").GetString() == WidgetUri);
         widget.GetProperty("uri").GetString().Should().Be(WidgetUri);
         widget.GetProperty("mimeType").GetString().Should().Be(ExpectedMimeType);

@@ -72,6 +72,7 @@ public static class McpEndpoints
         WarnIfWidgetMissing(startupLogger, mcpEnabled, PlaybookRunWidgetResource.IsEmbedded, "playbook-run", PlaybookRunWidgetResource.Uri, "spaarke-playbook-run");
         WarnIfWidgetMissing(startupLogger, mcpEnabled, EmailComposeWidgetResource.IsEmbedded, "email-compose", EmailComposeWidgetResource.Uri, "spaarke-email-compose");
         WarnIfWidgetMissing(startupLogger, mcpEnabled, RecordCardWidgetResource.IsEmbedded, "record-card", RecordCardWidgetResource.Uri, "spaarke-record-card");
+        WarnIfWidgetMissing(startupLogger, mcpEnabled, RecordCreateWidgetResource.IsEmbedded, "record-create", RecordCreateWidgetResource.Uri, "spaarke-record-create");
 
         // One startup warning per Mcp:OriginCheck setting that weakens the Host/Origin check (ISS-007: unknown Mode; Enforce with no allowed host).
         McpOriginCheckFilter.WarnIfMisconfigured(startupLogger, app.Configuration, mcpEnabled);

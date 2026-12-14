@@ -952,7 +952,7 @@ public partial class RouteAuthorizationGuardTests
         }
 
         // MUST NOT FIRE: the real McpModule (WithHttpTransport, AddAuthorizationFilters, ConfigureSessionOptions, ToolCollection, and
-        // task 030's ResourceCollection of the real DecisionsWidgetResource and, since r2 task 034, BriefingWidgetResource and, since task 035, SearchResultsWidgetResource and, since task 037c, PlaybookRunWidgetResource and, since task 040, EmailComposeWidgetResource and, since r3 task 012, RecordCardWidgetResource), the catalog, the endpoints and
+        // task 030's ResourceCollection of the real DecisionsWidgetResource and, since r2 task 034, BriefingWidgetResource and, since task 035, SearchResultsWidgetResource and, since task 037c, PlaybookRunWidgetResource and, since task 040, EmailComposeWidgetResource and, since r3 task 012, RecordCardWidgetResource and, since r3 task 029, RecordCreateWidgetResource), the catalog, the endpoints and
         // the widget classes themselves.
         var widgetUnits = new[]
         {
@@ -962,6 +962,7 @@ public partial class RouteAuthorizationGuardTests
             "Api/Mcp/LegalOperations/Playbooks/PlaybookRunWidgetResource.cs",
             "Api/Mcp/LegalOperations/Email/EmailComposeWidgetResource.cs",
             "Api/Mcp/LegalOperations/Records/RecordCardWidgetResource.cs",
+            "Api/Mcp/LegalOperations/Records/RecordCreateWidgetResource.cs",
         }
             .Select(p => new SourceUnit(p, ReadRepoFile("src/server/api/Sprk.Bff.Api/" + p)!))
             .ToArray();
@@ -972,7 +973,7 @@ public partial class RouteAuthorizationGuardTests
         }
 
         Assert.Contains("ConfigureSessionOptions", ReadRepoFile("src/server/api/Sprk.Bff.Api/Infrastructure/DI/McpModule.cs")!, StringComparison.Ordinal);
-        Assert.Matches(@"ResourceCollection = new McpServerResourceCollection\s*\{\s*DecisionsWidgetResource\.Instance,\s*BriefingWidgetResource\.Instance,\s*SearchResultsWidgetResource\.Instance,\s*PlaybookRunWidgetResource\.Instance,\s*EmailComposeWidgetResource\.Instance,\s*RecordCardWidgetResource\.Instance,?\s*\}",
+        Assert.Matches(@"ResourceCollection = new McpServerResourceCollection\s*\{\s*DecisionsWidgetResource\.Instance,\s*BriefingWidgetResource\.Instance,\s*SearchResultsWidgetResource\.Instance,\s*PlaybookRunWidgetResource\.Instance,\s*EmailComposeWidgetResource\.Instance,\s*RecordCardWidgetResource\.Instance,\s*RecordCreateWidgetResource\.Instance,?\s*\}",
             ReadRepoFile("src/server/api/Sprk.Bff.Api/Infrastructure/DI/McpModule.cs")!);
 
         // Task 030 widget exception (2026-11-14). Sanctioned: McpModule, a static Api/Mcp class, one Create(Read, ...), Read().

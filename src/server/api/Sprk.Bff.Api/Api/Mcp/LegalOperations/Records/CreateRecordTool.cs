@@ -92,11 +92,6 @@ internal sealed class CreateRecordTool : McpToolDefinition
     /// </summary>
     internal const int HintsMaxJsonBytes = 24 * 1024;
 
-    /// <summary>
-    /// The widget this tool opens. Task 029 owns <c>RecordCreateWidgetResource</c> and replaces this string with its <c>Uri</c>.
-    /// </summary>
-    private const string RecordCreateWidgetUri = "ui://spaarke/record-create.html";
-
     internal const string RetryResource = "mcp-create-record";
 
     internal const string LockResource = "mcp-create-record-lock";
@@ -230,7 +225,7 @@ internal sealed class CreateRecordTool : McpToolDefinition
                 // MCP Apps: the record create widget renders the draft; the model sees the tool.
                 Meta = new JsonObject
                 {
-                    ["ui"] = new JsonObject { ["resourceUri"] = RecordCreateWidgetUri, ["visibility"] = new JsonArray("model", "app") },
+                    ["ui"] = new JsonObject { ["resourceUri"] = RecordCreateWidgetResource.Uri, ["visibility"] = new JsonArray("model", "app") },
                 },
             });
 

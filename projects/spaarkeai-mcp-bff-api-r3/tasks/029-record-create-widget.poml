@@ -4,7 +4,7 @@
     <title>Record-create widget hosting the Create wizards (FR-04)</title>
     <phase>1 Create</phase>
     <gate>startable when 024, 025 and 027 are merged</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>New widget (.tsx) with MCP adapters for three seams, a new BFF widget resource, csproj/MCP registration and CI edits; depends on 3 tasks</rigor-reason>
     <model-tier>opus</model-tier>

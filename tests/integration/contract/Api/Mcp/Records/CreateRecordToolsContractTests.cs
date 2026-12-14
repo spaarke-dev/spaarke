@@ -46,7 +46,7 @@ public sealed class CreateRecordToolsContractTests
             .And.Contain("spaarke_find_records", "finding records is another tool's job");
 
         var ui = create.GetProperty("_meta").GetProperty("ui");
-        ui.GetProperty("resourceUri").GetString().Should().Be("ui://spaarke/record-create.html");
+        ui.GetProperty("resourceUri").GetString().Should().Be(RecordCreateWidgetResource.Uri).And.Be("ui://spaarke/record-create.html");
         ui.GetProperty("visibility").EnumerateArray().Select(v => v.GetString()).Should().Equal("model", "app");
 
         var schema = create.GetProperty("inputSchema");

@@ -89,6 +89,7 @@ public static class McpModule
                         PlaybookRunWidgetResource.Instance,
                         EmailComposeWidgetResource.Instance,
                         RecordCardWidgetResource.Instance,
+                        RecordCreateWidgetResource.Instance,
                     };
                 }
 
