@@ -265,7 +265,7 @@ internal sealed class InteractiveRulesService
 
     private sealed record Evaluated(
         OutcomePlan Plan, string Hash, string AsOfText, string ReleaseId, string ReleaseContentHash, string TypeCode, Instant EvaluatedAt,
-        Sprk.Bff.Api.Services.Rules.Facts.FactSnapshot Facts, bool SyntheticFacts);
+        Sprk.Bff.Api.Services.Rules.Facts.FactSnapshot Facts, bool SyntheticFacts, IReadOnlyDictionary<string, string> OfficeZones);
 
     /// <summary>
     /// Review F4 (NFR-07): records the interactive run through the one run recorder, exactly as the background job does
@@ -346,7 +346,8 @@ internal sealed class InteractiveRulesService
         // A run that began executing keeps the version it recorded; a new one records the version in force now.
         var runSettingsVersion = state.Execution is not null && !string.IsNullOrEmpty(state.SettingsVersion) ? state.SettingsVersion : settingsVersion;
         var request0 = new PlanExecutionRequest(
-            runId, actionId, right, request.FamilyId, current.ReleaseId, runSettingsVersion, correlationId, current.Plan);
+            runId, actionId, right, request.FamilyId, current.ReleaseId, runSettingsVersion, correlationId, current.Plan,
+            OfficeZones: current.OfficeZones); // task 411-pre: the calendars of the release this plan was evaluated under
 
         if (RunRecorder.IsComplete(start.PriorStatus))
         {
@@ -564,7 +565,7 @@ internal sealed class InteractiveRulesService
 
         var synthetic = _facts is FactResolverSelector { Source: FactSource.Synthetic } || snapshot.Source == FactSource.Synthetic;
         return (new Evaluated(plan, PlanJson.Hash(plan), LocalDatePattern.Iso.Format(asOf), content.ReleaseId, index.Key.ContentHash, typeCode!, evaluatedAt,
-            snapshot, synthetic), null);
+            snapshot, synthetic, PlanExecutionRequest.OfficeZonesOf(content.Calendars)), null);
     }
 
     private static InteractiveRefusal Refusal(int status, string code, string detail) => new(status, code, detail);

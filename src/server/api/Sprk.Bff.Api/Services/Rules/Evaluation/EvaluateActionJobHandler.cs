@@ -13,6 +13,7 @@ using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Facts;
+using Sprk.Bff.Api.Services.Rules.Release;
 using Sprk.Bff.Api.Services.Rules.Store;
 
 namespace Sprk.Bff.Api.Services.Rules.Evaluation;
@@ -64,6 +65,18 @@ public static class RulesEvaluationEvents
 
     /// <summary>Information: a redelivery executes the plan an earlier delivery began executing (it is not evaluated again).</summary>
     public static readonly EventId PlanResumed = new(50510, nameof(PlanResumed));
+
+    /// <summary>
+    /// Warning (counted; task 411-pre): the executor created a rule Task, or a held Task item, with no office time zone. The code says why
+    /// (<c>PlanExecutor.OfficeZoneOf</c>); the miss sweep (task 411) skips such a Task with its own counted code. Ids only.
+    /// </summary>
+    public static readonly EventId OfficeZoneNotStamped = new(50511, nameof(OfficeZoneNotStamped));
+
+    /// <summary>
+    /// Warning (task 411-pre): a resumed delivery could not read the calendars of the release its plan was evaluated under (read by its id), so
+    /// the Tasks it creates carry no office zone. The current release is never used in its place.
+    /// </summary>
+    public static readonly EventId OfficeZonesUnavailable = new(50512, nameof(OfficeZonesUnavailable));
 }
 
 /// <summary>
@@ -503,7 +516,8 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         {
             state.Execution = new RunExecution(NothingToExecute);
         }
-        else if (await ExecuteAsync(job, recorder, state, payload, plan, content.ReleaseId, settingsVersion, correlationId, stopwatch, ct).ConfigureAwait(false) is { } ended)
+        else if (await ExecuteAsync(job, recorder, state, payload, plan, content.ReleaseId, settingsVersion, correlationId, stopwatch, ct,
+                     PlanExecutionRequest.OfficeZonesOf(content.Calendars)).ConfigureAwait(false) is { } ended)
         {
             return ended;
         }
@@ -540,12 +554,60 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
 
         // The stored diagnostics are capped review-first, so they hold every review item and decide the status as the full list did.
         var status = RunDiagnostics.StatusOf(state.Diagnostics ?? []);
-        if (await ExecuteAsync(job, recorder, state, payload, plan, releaseId, settingsVersion, correlationId, stopwatch, ct).ConfigureAwait(false) is { } ended)
+        var officeZones = await OfficeZonesOfReleaseAsync(state.RunId, releaseId, state.ReleaseContentHash, ct).ConfigureAwait(false);
+        if (await ExecuteAsync(job, recorder, state, payload, plan, releaseId, settingsVersion, correlationId, stopwatch, ct, officeZones).ConfigureAwait(false) is { } ended)
         {
             return ended;
         }
 
         return await CompleteAsync(job, recorder, state, status, stopwatch, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Task 411-pre (main-session decision 2026-12-14): the office zones of the release a resumed plan was evaluated under, read BY ITS ID (the
+    /// release row <see cref="ReleaseManifestRow.RuleSetIdFor"/> names, then its verified bundle, as the provenance read does), never from the
+    /// release applied now. A release id that names no row, a row with another content hash than the run recorded, a bundle that is not
+    /// verifiable, a store that is not registered or a read that faults all give null: the plan is still executed, its Tasks carry no zone, and
+    /// the executor counts each (<see cref="RulesEvaluationEvents.OfficeZoneNotStamped"/>). Ids only in the log.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<string, string>?> OfficeZonesOfReleaseAsync(Guid runId, string releaseId, string? contentHash, CancellationToken ct)
+    {
+        string reason;
+        try
+        {
+            var store = _services.GetService<RuleStore>();
+            var release = store is null
+                ? null
+                : await store.ReadReleaseRowAsync(ReleaseManifestRow.RuleSetIdFor(Sprk.Bff.Api.Services.Signals.RuleDomains.PolicyDomainDocketing, releaseId), ct).ConfigureAwait(false);
+            if (store is null || release is null || !string.Equals(release.ReleaseId, releaseId, StringComparison.Ordinal))
+            {
+                reason = "release-missing";
+            }
+            else if (contentHash is not null && !string.Equals(release.ContentHash, contentHash, StringComparison.Ordinal))
+            {
+                reason = "content-hash-changed";
+            }
+            else
+            {
+                var verified = await store.ReadVerifiedBundleAsync(release, ct).ConfigureAwait(false);
+                if (verified.Outcome == VerifiedBundleOutcome.Ok && verified.Content is { } content)
+                    return PlanExecutionRequest.OfficeZonesOf(content.Calendars);
+                reason = verified.Outcome.ToString();
+            }
+        }
+        catch (ArgumentException)
+        {
+            reason = "release-id-unusable"; // RuleSetIdFor: a release id that cannot name a release row
+        }
+        catch (Exception ex) when (!IsCancellationOf(ex, ct))
+        {
+            reason = ex.GetType().Name;
+        }
+
+        _logger.LogWarning(RulesEvaluationEvents.OfficeZonesUnavailable,
+            "[RULES-EVAL] run {RunId}: the calendars of release {ReleaseId} could not be read ({Reason}); the Tasks this delivery creates carry no office time zone.",
+            runId, releaseId, reason);
+        return null;
     }
 
     /// <summary>
@@ -570,7 +632,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     /// </summary>
     private async Task<JobOutcome?> ExecuteAsync(
         JobContract job, RunRecorder recorder, RulesRunState state, EvaluateActionPayload payload, OutcomePlan plan, string releaseId, string settingsVersion,
-        string correlationId, Stopwatch stopwatch, CancellationToken ct)
+        string correlationId, Stopwatch stopwatch, CancellationToken ct, IReadOnlyDictionary<string, string>? officeZones)
     {
         var runId = state.RunId;
 
@@ -608,7 +670,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         {
             result = await executor.ExecuteAsync(new PlanExecutionRequest(
                 runId, payload.ActionEventId, payload.RightId, payload.FamilyId, releaseId, settingsVersion, correlationId, plan,
-                FinalDelivery: job.IsFinalDelivery), ct).ConfigureAwait(false);
+                FinalDelivery: job.IsFinalDelivery, OfficeZones: officeZones), ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (!IsCancellationOf(ex, ct))
         {

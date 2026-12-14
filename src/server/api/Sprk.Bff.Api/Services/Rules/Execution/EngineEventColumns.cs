@@ -156,14 +156,27 @@ internal static class EngineEventColumns
         var id = row.GetAttributeValue<string>(OfficeTimeZone);
         if (string.IsNullOrEmpty(id))
             return new OfficeZoneRead(null, OfficeZoneMissingCode);
-        if (id.Length > OfficeTimeZoneMaxLength || !id.All(IsZoneIdCharacter))
-            return new OfficeZoneRead(null, OfficeZoneInvalidCode);
+        if (ZoneIdProblem(id) is { } problem)
+            return new OfficeZoneRead(null, problem);
+        return new OfficeZoneRead(PinnedTimeZoneData.Zones.GetZoneOrNull(id), null);
+    }
+
+    /// <summary>
+    /// Task 411-pre: the ONE check of an office zone id, asked by the engine before it writes <see cref="OfficeTimeZone"/>
+    /// (<c>EngineEventWriter.CreateStampColumns</c>, <c>PlanExecutor.OfficeZoneOf</c>) and by <see cref="ReadOfficeTimeZone"/> when it reads one:
+    /// <see langword="null"/> for an exact id of the pinned TZDB (canonical or alias), else <see cref="OfficeZoneInvalidCode"/> (empty, too long,
+    /// padded, a character no IANA id has) or <see cref="OfficeZoneUnknownCode"/> (well formed, not a pinned zone).
+    /// </summary>
+    internal static string? ZoneIdProblem(string? id)
+    {
+        if (string.IsNullOrEmpty(id) || id.Length > OfficeTimeZoneMaxLength || !id.All(IsZoneIdCharacter))
+            return OfficeZoneInvalidCode;
 
         // An id of the pinned TZDB, canonical or alias. GetZoneOrNull alone would also accept a fixed-offset id ("UTC+01"), which is not an
         // IANA zone and no calendar can carry.
-        if (!TzdbDateTimeZoneSource.Default.CanonicalIdMap.ContainsKey(id) || PinnedTimeZoneData.Zones.GetZoneOrNull(id) is not { } zone)
-            return new OfficeZoneRead(null, OfficeZoneUnknownCode);
-        return new OfficeZoneRead(zone, null);
+        return TzdbDateTimeZoneSource.Default.CanonicalIdMap.ContainsKey(id) && PinnedTimeZoneData.Zones.GetZoneOrNull(id) is not null
+            ? null
+            : OfficeZoneUnknownCode;
     }
 
     /// <summary>The characters of an IANA zone id: ASCII letters and digits, and <c>/ _ + -</c>.</summary>
