@@ -1,106 +1,186 @@
-# Task 407b: the Email-draft outcome (design escalation, no code)
+# Task 407b: the Email-draft outcome
 
 Part B of task 407 (`tasks/407-notify-email-draft-outcomes.poml`). Branch `work/spaarke-rules-engine-r1-t407b`, based on the rules branch at 3ffe04c308 (master plus 407a). 2026-12-13.
 
-**Status: stopped before code, under the brief's rule "if the design conflicts with the standing rules, or needs a decision the brief does not answer, stop and report".** Nothing under `src/` or `tests/` was changed.
+**Status: built and gated** (commits b0b821b3cf, 098abe5a00). Not pushed. It is ready for uac-r2 and field-mapping-r1 review.
 
-## What already exists and can be reused (no decision needed)
+## What it does
 
-| Need | Existing piece | Notes |
+An `EmailDraftIntent` (gate Draft; a Manual gate is a review item and the handler is not called) becomes ONE `sprk_communication` row with **Draft status**, for the role's one internal person to review. It is **never sent**: nothing sends a row by its status, and sending stays the user's action in the composer.
+
+The steps run in this order (`EmailDraftHandler.ApplyAsync`):
+
+1. **Resolve.** 407a's `NotifyRecipients.ResolveAsync`: the closed 421 role map, the core record (else the source Action), `ContactUserRepresentation`, and exactly one enabled systemuser. `assignedToExternal` gives `rules.email.external_role`, and nothing is read for it.
+2. **Filing check.** The record must be a table a communication can be filed under. Otherwise the code is `rules.email.not_filed`. This branch is defensive: every table `ReadRoleRecordAsync` returns can be filed.
+3. **The row at the create-only id (D3).** The handler reads that row app-only, columns `createdby` and `sprk_sentby` only.
+   - `createdby` = the BFF app user AND `sprk_sentby` = the recipient: **delivered**. Done, with no recheck and no create.
+   - Any other row, or a read that faults: the coded, counted drop **`rules.email.id_taken`**. The row is never written.
+4. **External skip.** `IsExternalOrUnresolvableAsync`.
+5. **Recipient access check.** `CheckAsync` on the one record the draft is filed under and links to. Only Allowed drafts; an unverifiable check is retried and dropped on the final delivery.
+6. **The create.** `RecordCreationService.CreateAsync` as `ForSystem()`, with no requester and `Grantor = None`, a mapped item, and `CreateOnlyId`.
+   - The ownership resolver decides the owner: the record's team, or the Secure team.
+   - `sprk_sentby` = the recipient, declared as a server-set lookup, as `EmailDraftToolHandler` does. It is a BFF-owned communication column (fm 054b).
+   - The answer `record_creation.record_id_taken` is re-read exactly as in step 3: ours means Done, anything else means `id_taken`.
+   - A fault, or a transient refusal, is retried. A definite refusal is `rules.email.create_refused`.
+
+**Columns.** These follow the `EmailDraftToolHandler` contract:
+- `sprk_name`, `sprk_communicationtype` = Email, `statuscode` = Draft (1), `statecode` 0, `sprk_direction` = Outgoing, `sprk_bodyformat` = PlainText;
+- `sprk_subject` and `sprk_body` (fixed text, D1);
+- the `sprk_sentby` bind, the regarding bind, `sprk_associationcount` 1 and `sprk_regardingrecordid`.
+
+**Never written:** `sprk_to`, `sprk_cc`, an address, a name, or any field of the record.
+
+## Rulings applied
+
+- **D1 (owner 2026-12-13): option (a), fixed text only.**
+  - The subject is `Rules engine draft: {template}`.
+  - The body is "Prepared by the rules engine for your review. It has not been sent.", then the rule key, the template code, the rule's assurance label, and a relative link to the one record that was checked.
+  - There is no record-field merge and no template renderer.
+  - **Any future field merge needs a new access review.** Every merged field must be readable by every reader of the draft, and the draft is team-owned.
+- **D2 (uac-r2 D-11): the resolver's owner stands.**
+  - The owner is the filing record's business-unit team, or the Secure team under a secure record. It is never a user (seam tests).
+  - `sprk_sentby` is the recipient. No requesting person is recorded.
+  - The recipient passes Notify's gates before the create.
+- **D3 (uac-r2): the deterministic id per (intent, recipient), with the app-only check.** It is delivered only when `createdby` is the BFF app user AND `sprk_sentby` is the recipient. Both conditions are required: field-mapping-r1 (3) is tested with the app's row for another recipient.
+- **D4 (uac-r2), amended by option A: ArchTests** (`EmailDraftOutcomeGuardTests`). Every one has must-fire and must-not-fire control fixtures:
+  1. `CreateOnlyRecordId.ForEngineDraft` and the `CreateOnlyId` setter are called only by `EmailDraftHandler`.
+  2. **The census ratchet.** System creates of `sprk_communication` through the one server create (`ForSystem` plus the table) come from exactly `EmailDraftHandler`. The direct app-only creates (`CommunicationService` 4, `EmailUploadCaptureService` 1, `IncomingCommunicationProcessor` 1) stay counted by `RecordOwnerAssignmentCensusTests`.
+  3. No other type in `Services.Rules` names `sprk_communication`, and the UpdateField outcome's target set `FieldTarget` stays {EngineEvent, IpRight}. So no generic Create or Update Record outcome can target a communication. The rules engine has no CreateRecord handler yet; when one is added, this pin fires if it names the table.
+  4. The handler references no send path: no `Send*` method, nothing under `Services.Communication` except its Models, and no Graph.
+  5. `statuscode` is written only as Draft (1).
+- **D5 (owner 2026-12-13, changed in session): `External = true` is NOT a drop.**
+  - The draft goes to the internal person the role resolves to, through the same gates, and is created and owned exactly as an internal draft.
+  - The only difference is a fixed marker: the subject prefix `[External] ` and the body line "Intended for an external recipient: review before sending. Add the addressee yourself."
+  - The flag is read in ONE place (`ExternalMarked`).
+  - `rules.email.external_intent` was **withdrawn**. It was never coded, and a test pins that it does not exist.
+  - uac-r2's conditions are tested:
+    - (1) No external party identity in any column (`sprk_to` absent, no contact id, no address).
+    - (2) The same journal, reads, access check, principal and columns as an internal draft. Only the subject and body differ.
+    - (3) No send path (ArchTest), no pre-approval, and no lookup of the external party: the same Dataverse reads and contact reads as an internal draft.
+- **Option A (uac-r2): the create-only id.**
+  1. `CreateOnlyRecordId` is a sealed type with a private constructor and ONE factory, `ForEngineDraft(intentKey, recipient)`: SHA-256 with v5 bits and the prefix `rules-email-draft|`. It never equals a notice row's id.
+     - The ArchTest pins `EmailDraftHandler` as its only caller.
+     - `FreshRecordId` and DI-183 are unchanged, and no reflection is used. A request naming both ids is an `ArgumentException`.
+  2. `RecordCreationService` step 11 writes a `CreateOnlyId` create ONLY through `IFieldMappingDataverseService.CreateRecordFieldsOnlyAsync`. That is an app-only PATCH with `If-None-Match: *` only, and no `If-Match`.
+     - A 412 becomes `RecordIdTakenException`, then the typed refusal `record_creation.record_id_taken` (Conflict).
+     - There is no fallback to `UpdateRecordFieldsAsync`, and no retry.
+  3. On "id taken" the HANDLER reads the row app-only (D3 rule). The service never reads or judges the row.
+  4. Tests: see "Tests" below.
+  5. The census lists `EmailDraftHandler` as the one new system-create site.
+- **field-mapping-r1's review conditions.**
+  - (a) The `CreateOnlyId` create runs the whole pipeline unchanged before the write. A seam test compares the step list and journal with the same create without `CreateOnlyId`: they are equal, apart from the write call.
+  - (b) A 412 maps only to the typed result, and the service does no read (seam test: no `sprk_communication` read).
+  - (c) Every new ArchTest has controls.
+  - (d) 407b does not touch the mapping or stamp code (`RecordCreationService.Mapping.cs` and the stamp code are unchanged).
+  - (e) The id-taken read only decides. None of the row's values reach the result or a log: ids and the code only. Tested with a planted subject and creator id that never appear in a log.
+  - (f) Nothing writes to that row on either branch. The test asserts the handler's Dataverse calls are reads only, and that the row's fields and owner are unchanged.
+
+## Placement and §11
+
+**Placement.** The BFF, next to the executor, `RecordCreationService` and 407a's recipient pipeline. There is no endpoint, package, background work or Dataverse column. One DI line goes in `RulesModule.NotifyOutcomes.cs` (scoped `IOutcomeHandler`).
+
+**§11, `EmailDraftHandler`.**
+1. Existing: `RecordCreationService`, `EmailDraftToolHandler`'s column contract, and 407a's recipient pipeline and #4177 helpers, all called unchanged.
+2. Extension: the per-kind slot of the closed registry.
+3. Cost of doing nothing: Email outcomes stay `HeldNoHandler` (FR-18).
+
+**§11, `CreateOnlyRecordId` and `RecordCreationRequest.CreateOnlyId`.**
+1. Existing: `FreshRecordId` and `PreChosenId`.
+2. Extension: `FreshRecordId` cannot carry a fixed id without undoing DI-183, because an upsert with a fixed id overwrites a planted row.
+3. Cost of doing nothing: D3 cannot be met. A retry duplicates the draft, or a planted row is overwritten (fields and owner).
+
+**§11, `IFieldMappingDataverseService.CreateRecordFieldsOnlyAsync`.**
+1. Existing: `UpdateRecordFieldsAsync`, an upsert, and `UpdateExistingRecordFieldsAsync` and `UpdateRecordFieldsIfUnchangedAsync`, which are update-only.
+2. Extension: none of them is create-only. The method mirrors their shape with the one header.
+3. Cost of doing nothing: no atomic create-only write.
+
+It has a default interface body (`NotSupportedException`) so test doubles compile. The only implementation is `DataverseWebApiService`, and no decorator exists.
+
+**§11, `RecordIdTakenException`.**
+1. Existing: `DBConcurrencyException` (412 to `If-Match`).
+2. Extension: reusing it would let any of the 76 existing `DBConcurrencyException` catch sites read an id-taken as a concurrency conflict.
+3. Cost of doing nothing: the 412 cannot be told apart, and an untyped 412 would surface as a create fault and be retried.
+
+## Tests
+
+| Suite | File | Count |
 |---|---|---|
-| The handler slot | `IOutcomeHandler`, closed registry (402) | `CanDraft = true`. The executor calls `ApplyAsync(…, Draft)` only at a Draft gate. A Manual gate becomes a review item and the handler is never called (`PlanExecutor.ModeOf`). `OutcomePlan.Validate` refuses Auto and Confirm for EmailDraft. |
-| Recipient | `NotifyRecipients.ResolveAsync` and `ContactUserRepresentation` (407a) | Closed 421 role map. `assignedToExternal` is skipped. Exactly one enabled systemuser is required. `CLIENT_CONTACT` is not in the map, so it gives `role_not_in_map`. |
-| Gates | 407a's order | Resolve, then the already-delivered lookup, then the external skip (`IsExternalOrUnresolvableAsync`), then `CheckAsync` on the target through `NotificationRecipientAccessLease`. Coded drops, transient faults retried with `FinalDelivery`. |
-| The create | `RecordCreationService.CreateAsync` with `RecordCreationPrincipal.ForSystem()` and `PreChosenId` | Same column contract as `EmailDraftToolHandler` (lines 1018-1070): `sprk_name`, `statuscode` = Draft (1), `statecode` 0, `sprk_communicationtype` = Email, `sprk_direction` = Outgoing, `sprk_bodyformat`, `sprk_to`, `sprk_subject`, `sprk_body`, `sprk_sentby`, regarding. `sprk_communication` has no `PreWriteRules`, so a system create filed under a record is not refused today. |
-| No send | — | No server path sends a Draft row by status. A grep for `CommunicationStatus.Draft/Queued` finds no job that picks rows up by status. Sending stays the user's action in the composer. An ArchTest can pin that the handler names no `ICommunicationService`, `EmailChannelSender` or Graph send type. |
-| Dedupe | `PreChosenId` | A deterministic id from (intent, recipient), built like `NotifyHandler.OutboxRowIdFor`. On a non-engine route, a duplicate primary key propagates from `RecordCreationService` (NFR-03), and the handler would classify it as delivered. |
+| Unit | `tests/unit/.../Outcomes/Notify/EmailDraftHandlerTests.cs` | 36 |
+| Seam | `tests/integration/seam/RecordCreation/RecordCreationServicePipelineSeamTests.EngineDraft.cs` (the real `RecordCreationService` and the handler over it) | 10 |
+| Wire | `tests/integration/auth/UnifiedAccessControl/DataverseWebApiServiceImpersonationTests.cs` (`If-None-Match: *` only; 412 to `RecordIdTakenException` with one PATCH; another failure stays HTTP) | +3 |
+| ArchTests | `tests/Spaarke.ArchTests/EmailDraftOutcomeGuardTests.cs` | 10 |
 
-## Decisions needed (blocking)
+**Ratchet baseline added.** `EventStateWriteOwnerGuardTests` gets `EmailDraftHandler.cs` with 2 sites, for `sprk_communication`'s Draft `statuscode` and `statecode` (not `sprk_event`).
 
-### D1. Where the subject and body come from (blocking; owner and uac-r2)
+**Test stand-ins.** `NotifyHandlerStandIns` and `NotifyOutcomeSeamTests` register a never-called `RecordCreationService` for the bare `AddRulesModule` containers, as `OfficeModule` does in the host.
 
-- **What the intent carries.** `EmailDraftIntent` carries only a `Template` code. P5 says the code is resolved "through a closed content map", and P5.3 says the merge uses only the target's own columns, from a closed list pinned in a test.
-- **No such map exists.**
-  - `content/docketing/` has no Email outcome in `rules/` or `drafts/`. The only ones are the schema examples `schema/examples/rule.valid.notice.json` (`PAT-GRANT-CLIENT` to `CLIENT_CONTACT`, `external: true`) and `rule.invalid.external-email-auto.json`.
-  - The code has no template map either.
-- **The only renderer does not fit.** `IEmailTemplateService` (`Services/Ai/Delivery`) renders a Dataverse `template` row by id. Its `{!entity:attribute;fallback}` tokens can name any column, which is against P5.3. It also sits in the AI namespace, and ADR-013 keeps the rules handler out of it.
-- **Options:**
-  - **(a) No merge in R1.** The subject is fixed text plus the template code. The body is fixed text naming the rule key and the target record's link. The person writes the rest. The draft shows no record content beyond the one record already checked. Nothing new is added to the content surface. **Recommended**, because no content uses Email yet.
-  - **(b) A closed map in the repo.** `content/docketing/email-templates/*.json` maps each code to a subject and body whose tokens come only from a pinned column list per target table. This needs a loader, validator and content CI. It is a new content surface (§11), and the owner must supply the legal text.
-  - **(c) Dataverse `template` rows by unique name, rendered by a new restricted renderer.** This adds environment data and a second renderer.
-
-### D2. The P5 owner: who owns the draft (uac-r2)
-
-- **What P5 says.** The draft is "for, and owned by, the resolved person", through `ForRow(sprk_communication, target, callerSystemUserId: recipient)`.
-- **What the resolver actually answers.** A communication FILED under a matter, project or work assignment is owned record-first by the target's business-unit team, or by the Secure team. It is not owned by the person; `EmailDraftToolHandler`'s filed drafts are team-owned the same way. `callerSystemUserId` only matters for an unfiled row, and the engine's draft is always filed.
-- **The consequence.** The resolver's answer is a team-owned draft that the target's business unit can see. That is the E1 concern in reverse: one person's prepared email is visible to the whole team.
-- **Ruling needed.** Accept team ownership ("no owner logic in the handler"), or decide otherwise.
-- **`RequestedBy` / `sprk_createdbyperson`.** Proposed: none, because no person started the chain (uac-r2 absent-record rule 2). `sprk_sentby` (the "for" person) is the recipient.
-
-### D3. A planted row at the deterministic id silences the draft (uac-r2; security)
-
-- **The difference from the outbox.** The 407a outbox is writer-only (#4168), so a row found at the deterministic id is trusted. `sprk_communication` cannot be writer-only, because users create communications.
-- **The attack.** A core user who can compute the id can create a row there first, by a direct Dataverse Web API create with a chosen id. The id hashes (source Action, rule key, version, member key) and the recipient. The engine's create then fails as a duplicate, or the lookup finds the row, and the draft is silently treated as delivered.
-- **Proposal.** Both the lookup and the duplicate catch read the row app-only. They treat it as delivered only when `createdby` is the BFF application user and `sprk_sentby` is the recipient. Dataverse sets `createdby`, and a caller cannot forge it. Any other row gives a coded drop (`rules.email.id_taken`) plus a warning with ids only.
-- **Tests.** One must-fire: a user-created row at the id is not treated as delivered. One must-not-fire: the engine's own row is treated as delivered.
-
-### D4. The narrow RecordCreationService kind (P5.1, P5.6) (uac-r2; write-path owners)
-
-- **Fact.** Today a system-principal create of `sprk_communication` is allowed, and the only `ForSystem()` caller is `EngineEventCreator`.
-- **Option (a).** A typed `RecordCreationRequest` field (the `EngineRoute` precedent) that only the 407b handler sets. A system create of `sprk_communication` without it is refused, and an ArchTest pins the setter, with must-fire and must-not-fire controls. This changes `RecordCreationService`, a hot path shared with unified-access-control-r2 and field-mapping.
-- **Option (b).** No service change. Only an ArchTest that pins `ForSystem()` callers creating `sprk_communication` to the handler.
-- **Ruling needed.** P5 says "new narrow kind", which reads as (a). Confirm that the refusal for every other caller is wanted.
-
-### D5. `External = true` intents (owner)
-
-- **The conflict.** P5 said "External = true drafts are allowed (still drafts)". The standing rule says no communication for external users, and a draft is addressed only to the resolved internal person.
-- **Proposal.** Refuse `External = true` with a coded drop (`rules.email.external_intent`). The content meant an email to an outside party, and an internal draft would misrepresent it.
-- **Alternative.** Ignore the flag and draft to the internal role.
-- **Answer to P5's "check the content first".** The content library has no Email outcomes, so no client-addressed drafts are expected today.
-
-## Placement and §11 (restated for when it is built)
-
-- **Placement.** The BFF (design 16.3, `.claude/constraints/bff-extensions.md`), next to the executor, `RecordCreationService` and 407a's recipient pipeline. No endpoint, package or background work. One DI line goes in `RulesModule.NotifyOutcomes.cs`.
-- **§11.** (1) Existing: `RecordCreationService`, `EmailDraftToolHandler`'s column contract, and 407a's recipient pipeline. (2) Extension: the per-kind handler slot of the closed registry. (3) Cost of doing nothing: Email outcomes stay `HeldNoHandler` (FR-18).
+Option A's test conditions, and where each is met:
+- **A planted row gives `id_taken`, and its fields and owner are unchanged.** Unit tests: `ARowThatIsNotOurs_IsIdTaken` (5 cases) and `ARowPlantedBeforeTheCreate_IsIdTaken`. Seam tests: `EngineDraft_WhoseIdIsHeld…` and `EmailDraftHandler_OverTheRealService_ARowPlantedBeforeTheWrite…`.
+- **The app's own row gives delivered, with no second row.** `ARetry_MakesNoSecondDraft`, `OurOwnRow_IsDelivered`, `AConcurrentDeliveryOfTheSameDraft_IsDone`, and seam `…DraftsOnce_AndARetryFindsItsOwnRow`.
+- **A 412 never leads to an update call.** Seam `EngineDraft_WhoseIdIsHeld…`: `UpdateRecordFieldsAsync` is called `Times.Never`, with one create-only attempt. Wire test: one PATCH, with no `If-Match`.
+- **`FreshRecordId` creates are unchanged (must-not-fire).** Seam `AFreshRecordIdCreate_IsUnchanged…`, plus the existing DI-183 test and all existing seam tests.
 
 ## Gates
 
-None run, because no code changed.
+At `098abe5a00`, on a shared machine, with one suite at a time.
 
-## Rulings received (2026-12-13)
+| Gate | Result |
+|---|---|
+| Format (`dotnet format whitespace --folder --include <the 12 changed C# files> --verify-no-changes`) | clean |
+| `dotnet build src/server/api/Sprk.Bff.Api/` | 0 errors, 0 warnings |
+| Filtered unit (`Rules\|Notify\|Email\|Draft\|Outbox\|RecordCreation`) | 8215 passed, 0 failed, 1 skipped |
+| Seam (`.Seam.`) | 3476 passed, 0 failed, 20 skipped |
+| ArchTests (full) | 3460 / 3460 |
+| Full unit | 65303 passed, 1 failed, 47 skipped |
+| `ChatMessageStreamingContractTests`, re-run alone | 7 / 7 |
+| Publish size (Release, zipped) | vs `origin/master` 263989db3a: +314 bytes (42.18 MB) |
+| Packages | no csproj or package change, so no new CVE |
 
-- **D1 (owner): option (a).** Fixed text only. The subject is fixed text plus the template code. The body is fixed text with the rule key and a relative link to the target record. There is no record-field merge and no template renderer. **Any future field merge needs a new access review:** every merged field must be readable by every reader of the draft, and the draft is team-owned.
-- **D2 (uac-r2, D-11):** the resolver's team owner stands, never a user. `sprk_sentby` is the recipient, and no requesting person is recorded. The recipient passes Notify's gates before the create.
-- **D3 (uac-r2):** keep the deterministic id.
-  - A found row, or a duplicate on create, counts as delivered only when `createdby` is the BFF app user AND `sprk_sentby` is the recipient.
-  - Otherwise the result is the coded, counted drop `rules.email.id_taken`, and the planted row is left untouched.
-  - A fault reading the row is also `id_taken`.
-- **D4 (uac-r2): option (b).** `RecordCreationService` is not changed. A census ArchTest covers every code site that system-creates `sprk_communication`. Other pins: the generic Create and Update Record nodes cannot target `sprk_communication`; only the Draft status can be set; there is no send path.
-- **D5 (owner 2026-12-13, changed during the session):** `External = true` is NOT a drop.
-  - The draft goes to the internal person through the same gates.
-  - It carries a fixed external marker: a subject prefix and a body line.
-  - `sprk_to` is never written, and no external party identity appears anywhere.
-  - `rules.email.external_intent` is withdrawn.
-  - uac-r2 conditions: (1) no external identity in any column; (2) the same gates, create and owner as an internal draft; (3) no send path and no pre-approval, and no resolution of the external party. Each condition is to be tested.
+- **The full-unit failure.** The one failure was the known load flake `ChatMessageStreamingContractTests` (2 m 11 s under load); it passes when run alone.
+- **Publish size against the branch base.** Against 3ffe04c308 (master plus 407a) the delta is +7,271 bytes; against `origin/master` it is +314 bytes, as in the table. Both are far below the +5 MB threshold.
+- **The first full ArchTests run** found one real issue: `EventStateWriteOwnerGuardTests` flagged the handler's `statuscode`/`statecode` (a `sprk_communication` create in a file that names `sprk_event`). A reviewed baseline entry was added, as that guard instructs for another table's columns.
+- **The first seam run** found one real issue: `sprk_sentby` is a BFF-owned communication column, so the one server create refused it until it was declared in `ServerSetLookupColumns`, as `EmailDraftToolHandler` does. The unit tests had bypassed the create, so the seam test caught it. It was fixed before the commit, and the unit test now pins the declaration.
 
-## Blocking conflict found while building: D3 and D4 cannot both hold
 
-`RecordCreationService` cannot take a deterministic id, and the reason is a deliberate guard (DI-183, #3356):
-- **The create is an upsert.** Step 11 is an app-only PATCH by id (`IFieldMappingDataverseService.UpdateRecordFieldsAsync` sends `SendPatchAsJsonAsync` with no `If-None-Match`). Dataverse treats that as an upsert.
-- **So the id parameter is fresh-only.** `RecordCreationRequest.PreChosenId` is typed `FreshRecordId`, which has a private constructor and only `FreshRecordId.Create()` (`Guid.NewGuid()`). Its documentation says a supplied existing id "would UPDATE that row (fields, owner, stamp) with no caller write check and still report Created".
-- **The guard is pinned by a test:** `RecordCreationServicePipelineSeamTests.FreshRecordId_CanOnlyBeMadeByItsFactory_NeverFromAGuid_DI183`.
-- **Consequences:**
-  - A deterministic draft id needs a change to `RecordCreationService`, which D4 forbids. A reflection bypass of `FreshRecordId` would defeat the guard and is not used.
-  - "A duplicate on create" never happens on this path. A row planted at the id would be written over (fields and owner), not refused. So the D3 rule "left untouched" can only be kept by reading the row first, and a plant between that read and the PATCH would still be overwritten.
+## Seeding (each new must-fire, broken on purpose, then restored)
 
-Options for uac-r2 and the write-path owners:
-- **(A) Allow a create-only id in `RecordCreationService`.** For example, a narrow typed id that sends `If-None-Match: *`, so a second create is a real duplicate (412) and never an upsert. Callers stay pinned by an ArchTest. This reverses D4 for one field, but it gives D3 exactly: an atomic dedupe and no overwrite. **Recommended.**
-- **(B) Use a random id and dedupe by lookup.** Store the deterministic key in `sprk_correlationid`, and look it up with `createdby` = app AND `sprk_sentby` = recipient. This needs no service change. It is not atomic, so two concurrent deliveries can make two drafts. It is also weaker against tampering: a user who can edit an app-created communication's `sprk_correlationid` could suppress a draft.
-- **(C) Create outside `RecordCreationService`.** Rejected (ADR-002, the one server create).
+16 seeds, scripted. For each: apply the break, run the named tests, then `git checkout --` the file and confirm it is clean. All 16 fired, and all were restored clean.
 
-## State
+| # | Break | Fired |
+|---|---|---|
+| S01 | Drop the `If-None-Match: *` line (`DataverseWebApiService`) | wire test `…WithIfNoneMatchStarOnly…` |
+| S02 | Stop mapping 412 to `RecordIdTakenException` | wire test `…On412_ThrowsRecordIdTaken…` |
+| S03 | On "id taken", fall back to `UpdateRecordFieldsAsync` (upsert) | seam `EngineDraft_WhoseIdIsHeld…` |
+| S04 | Ignore `CreateOnlyId` (write by upsert) | seam `EngineDraft_IsWrittenCreateOnly…` |
+| S05 | `IsOurs` without the `sprk_sentby` condition | 4 of 7: unit `NotOurs` (app/other recipient; no sentby), `OnTheCreatesAnswer_TheAppAloneIsNotEnough`, and seam `…TheAppsRowForAnotherRecipient…` |
+| S06 | A read fault counts as "no row" | `AReadFault_IsIdTaken` |
+| S07 | On the create's "id taken", Done without the re-read | unit `ARowPlantedBeforeTheCreate…` and seam `…ARowPlantedBeforeTheWrite…` |
+| S08 | Log the row's `createdby` | `ARowThatIsNotOurs_IsIdTaken` (2 cases whose creator is the planter) |
+| S09 | No external marker | `AnExternalIntendedDraft…` |
+| S10 | No external-user skip | `AnExternalUser_IsSkipped` |
+| S11 | No access-check refusal | `ARefusedAccessCheck…` and `AnUnverifiedAccessCheck…` |
+| S12 | Write `sprk_to` (an address) | `AnEmailDraftIntent_MakesOneDraft` and `AnExternalIntendedDraft…` |
+| S13 | `statuscode` 2 | ArchTest `…WritesOnlyTheDraftStatus` |
+| S14 | `NotifyHandler` calls `CreateOnlyRecordId.ForEngineDraft` | ArchTest `OnlyTheEmailDraftHandler_MakesOrSetsACreateOnlyId` |
+| S15 | `EngineEventCreator` (a `ForSystem` caller) names `"sprk_communication"` | ArchTests `…AreTheCensus` and `NoOtherRulesOutcome_TargetsACommunication` |
+| S16 | The handler calls `ICommunicationChannelSender.SendAsync` | ArchTest `…ReferencesNoSendPath` |
 
-- **Uncommitted draft.** `src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Notify/EmailDraftHandler.cs` is untracked and not built, and is not to be committed as it stands. It has:
-  - the gates in 407a's order, with the D1 fixed text, the D2 create request, the D3 existing-row classification (`IsOurs`) and the D5 marker branch;
-  - the transient-fault retry, and codes that fit 50 characters.
-- **What is left.** The id strategy is marked BLOCKED. No DI registration, test or ArchTest is written yet, and no gate has run.
+The ArchTests' own must-fire and must-not-fire control fixtures run in every build.
+
+
+## Conflict check (2026-12-13, against 34 open PRs and `origin/master`)
+
+- **`RecordCreationService.cs`**: no open PR touches it. Since the merge base, `origin/master` has no change to any file of this branch. The field-mapping-server-write-path-r1 and unified-access-control-r2 worktrees have no uncommitted or unmerged edits to it (their branch commits on it are master merges).
+- **`IFieldMappingDataverseService.cs`, `RecordIdTakenException.cs`, the rules and test files**: no overlap.
+- **`DataverseWebApiService.cs`**: overlaps **PR #4196** (`fix/query-dataverse-node-caller-identity`, "QueryDataverse node evaluates its query as the run's user", #4179). Its hunks are at lines about 1077-1290 and 1717-1930. This branch inserts one new method before `UpdateRecordFieldsIfUnchangedAsync`, at about line 2057. They are different regions, so a textual conflict is unlikely, but whichever merges second should rebase and re-run the wire tests.
+
+## Known limits (none holds a confirmed defect)
+
+- **K1.** On the create's id-taken answer, a re-read that faults gives `id_taken`, even when the row is in fact this application's draft from a concurrent delivery. This fails closed, as ruled ("a read fault is also `id_taken`"). The draft exists, and the drop is counted.
+- **K2.** The create-only write maps only HTTP 412 to "id taken". An alternate-key duplicate on `sprk_communication` (it has none today) would surface as a create fault and be retried. It would not be an upsert.
+- **K3.** `rules.email.not_filed` cannot be reached with today's role-record read. It is kept as a defensive branch, so a future role record of another table is refused instead of being filed wrongly.
+
+## Open questions for uac-r2
+
+1. The census ratchet counts system creates through the one server create by the IL shape `ForSystem()` plus the `"sprk_communication"` literal in the same type. A writer that builds the table name at run time is beyond a static scan, as for every `IlCallScan` rule. Is that acceptable as the pin's stated limit?
+2. Is the team-owned draft visible to the filing record's business unit acceptable for the content the engine writes (fixed text, the rule key, the template code and a link)? This is D2 as ruled; it is restated because the E1 concern runs the other way for user drafts.
