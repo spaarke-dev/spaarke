@@ -1,44 +1,40 @@
 # Current Task State — `unified-access-control-r2`
 
-> **Format:** CURRENT state only; rewrite at each checkpoint, keep ≤ 10 KB. Standing rules: project `CLAUDE.md`. Every ruling: `notes/decisions.md`. Private details: `~/.claude/projects/c--code-files-spaarke-wt-unified-access-control-r2/private-*.md` (none exist under the new account).
+> **Format:** CURRENT state only; rewrite at each checkpoint, keep ≤ 10 KB. Standing rules: project `CLAUDE.md`. Every ruling: `notes/decisions.md`.
 
-> **Last Updated**: 2026-12-13 late (uac-r2). **LIVE 84 d9ca29afae (contracts-r2 + master 263989db3a: #4261, #4263, #4268 407a, #4271), GATE PASS** (started 2026-12-14 04:13:16Z, gate to 04:43Z). Rollback = 83 d05d1c3e10 (C:/wtdep83). Next candidate queue: #4277 9cdfa40d5c; 407b (accepted d972f7f423) and 407c (accepted 1d70b8b860; owner changes coming back for review) once merged. Gate query: `notes/gate-bff-dev.ps1 -Start <ISO>`.
+> **Last Updated**: 2026-12-14 (uac-r2). **DEPLOYING 85 64743ce5be** (contracts-r2 + master b6bd13d110: #4277, #4282 407b, #4283 407c, #4286, #4288 604), owner go "Yes, deploy 85" for that exact SHA in this session. t0 in scratchpad t85.txt; deploy log scratchpad deploy85.log (background job). Live before: **84 d9ca29afae, GATE PASS** (started 2026-12-14 04:13:16Z). Rollback for 85 = 84 (C:/wtdep84). Gate query: `notes/gate-bff-dev.ps1 -Start <ISO>`.
 >
-> **New-account environment:**
-> - az: device-code sign-in with `--tenant a221a95e-…`, `core.enable_broker_on_windows=false`, default subscription 484bc857 (dev).
-> - Node: prepend `C:\nvm\v22.18.0` to PATH for every commit (husky). Never `--no-verify`.
-> - pac is signed in (owner). Never change Entra consent.
+> **Environment:** az device-code sign-in `--tenant a221a95e-…`, subscription 484bc857 (dev). Prepend `C:\nvm\v22.18.0` to PATH for every commit (husky). Never `--no-verify`. pac signed in. Never change Entra consent.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |---|---|
-| **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy. A live action needs the owner's go IN THIS SESSION; a relayed go is not a go. Agents never change app settings or Key Vault (names only). At most 2 agents; Opus for authorization work (two passes). Don't merge other sessions' PRs. |
-| **Live** | 84 d9ca29afae. Rollback 83 (C:/wtdep83). C:/wtdep82 and older, and C:/wtrole84, can go (Remove-WorktreeSafe). |
-| **NEXT ACTION** | Wait for peers: 407c owner-change head + the RV074 commit (rules-engine; review: hard cap maximum, save-time check is advisory only, delivery re-checks everything); word-add-in 156 code (two passes); merged SHAs for 407b/407c → candidate 85. After the first live 407b draft: check createdby = the SDK WhoAmI. |
+| **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go. Agents never change app settings or Key Vault. At most 2 agents; Opus; two passes for auth. Don't merge other sessions' PRs. |
+| **NEXT ACTION** | 85 deploy: when the background job ends, read deploy85.log (package MB, hashes, health, CORS); find "Application started" after t0 in App Insights; send LIVE notices (11 sessions); background `Start-Sleep 1700` + gate with -Start <started>; compare anomalies with 8 days; GATE notices (12, incl. provisioning); record in decisions.md and here. Then: after the first real 407b engine draft, check createdby = BFF SDK WhoAmI (K3). |
+| **Candidate 86 queue** | #4293 (test-only #4294 fix, accepted 90b0cbb59f, merge on owner go in rules-engine); 411-pre (accepted 5bff4c24c3; merge + DEV schema apply on owner go in rules-engine). |
 
-## Done today on DEV (owner go in this session)
-- NOTIFICATIONOUTBOX-4177 applied (Basic User Read Basic on sprk_notificationoutbox); NOTIFICATIONOUTBOX-4168 removed (Core User Create/Write/Delete/Append/AppendTo/Share). -Verify PASS. Rollback: `Set-FeatureRolePrivileges.ps1 -Restore -Gap NOTIFICATIONOUTBOX-4168 -Apply`. 10 pre-existing depth drifts → #4276.
+## Build 85 test results
+Release build 0 errors; ArchTests 3563/3563; unit 67,385 passed, 7 failed = ProvisionProject flake + 6 NoticeGroupSeamTests (#4294: test DI misses RecordCreationService; production registers it at OfficeModule.cs:76). Owner chose to deploy anyway.
 
-## Open owner questions
-1. ACME B (DocumentContainerMigration -Verify): blocked on a token.
-2. Pairing column on dev (#4183 cause 1) and deleting 5 orphan dev work assignments (#4187).
-3. Console deploy for #4271 (consolidation-r1 asks the owner who runs it).
+## Reviews in flight / waiting
+- word-add-in 156: plan ruled (D2/D5/D6 + 4 gate requirements; owner D1 confirm OK if same Write-on-C check); code → two passes.
+- ebilling 196: design OK with conditions; B1 BFF diff → scoped check.
+- rules-engine: proposing to owner that the api-seam CI shard become blocking (#4285 and #4294 slipped through it).
+- Accepted today: 407b, 407c (+ owner changes, #4283), #4286, 604 (#4288), 411-pre, IP 037b2c, #4281 K, #4277.
 
-## Reviews in flight
-- **IP 037b2c** (completion by a non-starter, C:\wt\ip037): pass 1 FIX (F1-1 confirm fault/mismatch must refuse with nothing written; F2-1 never shrink the member list; F4-1 completer via progress). Awaiting fix head → pass 2.
-- **rules 407b** (email draft): design rulings D2–D4 plus the External marker ruling given; code later → two passes.
-- **word-add-in 156** (email doc re-file moves C): plan rulings given; code later → two passes.
-- **rules notice groups**: new task later → two passes.
-- **onboarding 063**: census waiver accepted; createdby + modifiedby checks on the claim required.
-- Accepted today: #4220, #4240/#4261, #3971/#4263, 407a/#4268, IP 061, IP 038a fallout, #4271 (BFF part).
+## Open owner questions (older)
+ACME B consent; dev pairing column (#4183); delete 5 orphan dev work assignments (#4187); Console deploy for #4271 (consolidation asks the owner).
 
 ## Issues this session
-#4233, #4234, #4247, #4259, #4260, #4269 (Graph HTML 503 → Kiota exception), #4276 (dev role depth drift).
+#4269, #4276 (dev role depth drift), #4281 (K), #4285 (fixed), #4294 (fix #4293).
 
 ## Notice list
-- **BEFORE / LIVE / GATE:** ebilling local_30cf05b5…, specialist-legal-agents (runs contracts-r2) local_4b9e6f54…, mcp-r2 local_78d748ef…, field-mapping local_ea19e2cc…, word-add-in local_d857e298…, intake-pipeline local_2df7a54d…, ai-consolidation local_f1dc2d00…, rules-engine local_4d54f7e0…, messaging-r4 local_200a8a1d…, bff-performance local_64365049…, ontology local_b4304758…. **GATE only:** provisioning local_c07833dc…. Also data-onboarding local_88c89de6… (peer, not on the deploy list).
-- **Known gate noise:** SECURE-CENSUS (25 per run); /healthz/catalog 503 signal-reevaluation until the 2026-12-14 02:30Z nightly (ontology confirms); ai-catalog Degraded (contracts-r2's 4 unseeded consumer rows); start-up Polly timeout; Organization.svc 500; externalrecordaccesses 400 (#4183).
+- **BEFORE / LIVE / GATE:** ebilling local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6, specialist-legal-agents local_4b9e6f54-af11-4f41-854e-60f66968649b, mcp-r2 local_78d748ef-bf3a-4c12-8666-8435eaf67108, field-mapping local_ea19e2cc-fbe1-4041-ac63-449ed8cccf6b, word-add-in local_d857e298-8a0c-4815-ae17-ca7e087eafa3, intake-pipeline local_2df7a54d-6642-484c-b142-188761c4df4e, ai-consolidation local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f, rules-engine local_4d54f7e0-1205-4439-b10a-98168ef2752f, messaging-r4 local_200a8a1d-f1a7-42d0-8e6b-76cf53c42dca, bff-performance local_64365049-ca0c-41ec-804a-61cfb9d97842, ontology local_b4304758-3423-4111-9df5-9f6286f31743. **GATE only:** provisioning local_c07833dc-a83d-4b31-af51-ec9ad3fd594f.
+- **Baseline gate noise (8-day):** SECURE-CENSUS ~2400/day; start-up Redis/Polly timeout; Organization.svc timeout + 500; socket errors 2-19/day; occasional ID-LINK-RECON cancel; externalrecordaccesses 400 (#4183).
+
+## Worktrees
+C:/wtdep85 (deploying), C:/wtdep84 (rollback), C:/wtdep83, C:/wtrole84 — older ones can go via Remove-WorktreeSafe.
 
 ## Leave alone
-untracked 0-byte DirectMessageParticipantSharesTests.cs; stash e7cf90513a; `C:\wtD\scripts\logs\`; C:/wtrib's RibbonDiff.xml; `.claude/agent-memory/researcher/*` uncommitted; C:\wt\ip037, C:\wt\ip061, C:\wt156 (peers' worktrees; read-only).
+untracked 0-byte DirectMessageParticipantSharesTests.cs; stash e7cf90513a; `C:\wtD\scripts\logs\`; C:/wtrib RibbonDiff.xml; `.claude/agent-memory/researcher/*` uncommitted; C:\wt\ip037, C:\wt\ip061, C:\wt156 (peers').
