@@ -1,0 +1,98 @@
+# Task 196: Procedure management page — design note (step 1)
+
+> Status 2026-12-14: DRAFT for review by uac-r2 and ontology-r1 (POML step 1 gate). No page code is written until both OK it and the owner has chosen the open items in section 6.
+> Facts below are read from origin/master 432693bf2f or later (`ProcedureEndpoints.cs`, `ProcedureService.cs`, `StoredFileEndpoints.cs`, `src/solutions/RuleReview`).
+
+## 1. What the page is
+
+- A Vite code page, `src/solutions/ProceduresPage/`, web resource **`sprk_procedurespage`**, built the way `src/solutions/RuleReview` is: `main.tsx` runs `initAuth` (`@spaarke/auth`) before render, every BFF call uses `authenticatedFetch`, there is a runtime config and theme, and `ensureNavigatorSidePane()` runs at start (SPAARKE-SIDE-PANE-NAVIGATION.md).
+- Internal only, for billing administrators. Fluent v9 with semantic tokens (light and dark). Dialogs, grid, badges and upload use `@spaarke/ui-components` (FormModal, ConfirmModal, DataGrid, StatusBadge, FileUpload); no page-local copies.
+- **The page never writes Dataverse.** Every Procedure and Procedure Version write is a `ProcedureEndpoints` call. The page has no `Xrm.WebApi` create, update or delete; jest asserts this, as well as each action's method and path.
+
+## 2. Where it opens from
+
+- **Sitemap:** a new SubArea `subarea_eb_procedures` in the Billing area of `sprk_SpaarkeAdministration`, next to `subarea_eb_rulereview`.
+- **The Procedure form:** a "Manage in Procedures page" command that calls `Xrm.Navigation.navigateTo` with `data=procedureId%3D{guid}`. Launch parsing copies RuleReview's `services/launch.ts`: a bad or missing id opens the list, and is never an error.
+- **Out to Rule Review:** after "Start drafting" (or from "Open rules"), the page opens `sprk_rulereviewpage` with `ruleSetId={RuleSetId}`, the existing DEF-069 launch envelope.
+
+## 3. Screens and the route each action calls
+
+### 3.1 Procedure list
+
+- Columns: Name, Type, Applies to, Firm, Status, latest version (number, status, dates).
+- Filters: Status (Active by default, or Retired), Type, Firm.
+- Read path: **open item A** (section 6).
+- **New Procedure** opens a FormModal → `POST /api/finance/procedures` (`ProcedureCreateRequest`: Name, FirmFacingName, Type, AppliesTo, FirmId, IssuedById, ExternalContactId, InternalContactId, Notes). The firm and contact pickers are lookups through `Xrm.WebApi`, as RuleReview's `firmLookup.ts` does (DATA-ACCESS: "simple lookup").
+
+### 3.2 Procedure detail
+
+- Load with `GET /api/finance/procedures/{id}` → `ProcedureView`, which includes the versions and `RuleSetId`. Every write is followed by a reload from this route, as RuleReview does.
+- **Edit** (FormModal) → `PATCH /api/finance/procedures/{id}` (`ProcedureUpdateRequest`; a null member stays unchanged, and `ClearFirm` removes the firm). A 409 `procedure.scope_locked` shows the server text, reloads, and names the locked field.
+- **Retire Procedure:** first `GET …/{id}/retire-preview`, shown in a ConfirmModal with Warning plus AffectedText. The text is caller-scoped, and the page adds no number of its own. Then `POST …/{id}/retire` → `ProcedureRetired`. If `CloseComplete=false`, the result shows its Message ("findings close later") and does not claim full success.
+
+### 3.3 Versions (in the detail view)
+
+- Grid columns: number, status (StatusBadge), effective from / to, previous version, document.
+- **Add version:** `POST …/{id}/versions` (`EffectiveFrom?`, `EffectiveTo?`). The result says "N rules copied from version M" (`ProcedureVersionCreated.RulesCopied`).
+- **Change dates:** `PATCH …/versions/{vid}` (`EffectiveFrom?`, `EffectiveTo?`, `ClearEffectiveTo`). A 409 `procedure.version_overlap` reloads and names the overlapping version.
+- **Upload or replace the document:** FileUpload → `PUT …/versions/{vid}/file` (multipart). This is allowed on a Draft only; 409 `procedure_version.not_draft` disables the button after the reload. 413 shows the size limit.
+- **Show and open the document:** **open item B** (section 6).
+- **Start drafting:** `POST …/versions/{vid}/draft` → 202 `ProcedureVersionDraftAccepted`, then the page opens Rule Review on `RuleSetId`. It shows every 4xx/5xx code the route documents by its server text: `ruleset.source_missing` reads "upload the document first", and `ruleset.already_drafted` offers "Open rules".
+- **Publish:** a ConfirmModal with an optional "publish from" date → `POST …/versions/{vid}/publish` → `ProcedureVersionPublished`. The result shows the superseded version, the rules put in force, and `RulesRejected` when it is above 0. A 400 `procedure.publish_invalid` shows its `errors` list.
+- **Retire version:** `POST …/versions/{vid}/retire`, behind a ConfirmModal. Its preview is **open item C** (section 6).
+
+## 4. Errors and permissions (acceptance criteria 4 and 5)
+
+- **One result shape:** the `call` / `ApiResult` pattern copied from RuleReview's `ruleSetApi.ts`. `authenticatedFetch` throws on any non-2xx, and the page turns that into `{ ok: false, status, errorCode, message, errors }`. A failure is never shown as success.
+- **403** (step 0, `sdap.access.deny.*`, or not a billing admin): the page shows the notice "Billing administrators only" and hides every write button.
+  - The page does not decide permission itself. Buttons show only after `GET /procedures/{id}` succeeds; a failed write that answers 403 hides them and shows the notice.
+  - On the list, the page shows only what the read returns.
+- **409:** reload, then say what changed (the server's message plus the field or version named).
+- **400:** field errors inline from `errors`.
+- **503 `ebilling.disabled`:** a banner saying the page is unavailable.
+- **Network failure:** a Retry button, and no change of state.
+
+## 5. Read-only forms (step 6, after the owner checks the page on dev)
+
+- **What changes:** every field on the `sprk_procedure` main form `{9cfef404-…}` and the `sprk_procedureversion` main form `{1a5ca50d-…}` is set `disabled="true"` in SpaarkeMaster source. Each form gets the "Manage in Procedures page" command.
+- **How it reaches dev:** by script on dev with the owner's OK and uac-r2 notices, the way 079 did. It also rides the next SpaarkeMaster release.
+- **Order:** the forms stay editable until the page is live and checked, so admins always have one way to edit (POML constraint).
+
+## 6. Open items: the owner chooses (POML escalation trigger 1)
+
+Three actions have no `ProcedureEndpoints` route. Per the POML I do not add a route or write Dataverse without a decision.
+
+**A. The Procedure list.** `ProcedureEndpoints` has no list route.
+
+- **A1 (recommended): `Xrm.WebApi` read** of `sprk_procedure` (one table, `$expand` of its versions, `$filter` on status / type / firm), run as the signed-in user.
+  - DATA-ACCESS-DECISION-CRITERIA row "single-entity read … no cross-system coupling" applies. Dataverse enforces the caller's Read: after task 121, the Billing Administrator holds Global Read on Procedures and versions.
+  - No BFF change, so no section 10/11 cost.
+  - The list is a read only: every write still goes through the BFF.
+- **A2: a new `GET /api/finance/procedures`** list route. This needs a section 11 justification, section 10 placement, a publish-size check and a BFF deploy, for a read Dataverse already scopes. It is not recommended.
+
+**B. Showing and opening a version's document.** `ProcedureVersionView` carries no file, and Stored Files are not readable by any role (121 condition 4: no role grant on `sprk_storedfile`). The bytes route `GET /api/finance/files/{fileId}/content` already serves a Procedure source to a caller who can Read its parent; it only needs the file id.
+
+- **B1 (recommended): add `FileId?` and `FileName?` to `ProcedureVersionView`.** This is an additive change to an existing contract, filled from the read `StoredFileService` already has (`MaxRowsPerProcedureVersion`, task 116), with one new unit test.
+  - It is a BFF change, so it needs `/conflict-check`, a publish-size check and a BFF deploy through uac-r2.
+  - The page then shows the file name and opens it through the content route.
+- **B2: the page shows no document;** it says only "uploaded" after a successful PUT, until the next reload. This fails ui-test 1 ("the document shows on the version") and leaves admins unable to check what is drafting.
+- **B3: a new route `GET …/versions/{vid}/file`.** This is more surface than B1 for the same data.
+
+**C. A retire-version preview.** The POML asks for "retire version (with its preview)", but only the Procedure has a preview route.
+
+- **C1 (recommended): no new route.** The ConfirmModal states what retiring a version does, from the version's status and dates in `ProcedureView`. For example: "Version 2 (in force from 2026-01-01) stops applying; its rules stop being evaluated for invoices dated after today." The server's answer to the POST is shown as returned.
+- **C2: a new version retire-preview route,** like the Procedure's. That is new BFF surface; only worth it if a version retire affects a caller-scoped count, which the service does not compute today.
+
+## 7. Questions for the reviewers
+
+- **uac-r2:**
+  - Is A1, a client read of `sprk_procedure` and `sprk_procedureversion` as the signed-in user, acceptable for the admin list? It uses the 121 Global Reads and gives no data beyond the caller's Dataverse Read.
+  - B1 serves the file through the existing content route and adds no grant on `sprk_storedfile`.
+  - The page is internal only; step 0 and the routes' filters stay as they are.
+- **ontology-r1:**
+  - The page only calls publish, draft and retire routes that already exist, and changes nothing in the rule-set or Decision Record code. Opening Rule Review uses the DEF-069 launch envelope.
+  - Is there anything in the publish result (`Rules`, `RulesRejected`) the page should show differently?
+
+## 8. Size
+
+If it grows past one reviewable change, it splits into **196a** (this note), **196b** (the page and the BFF change B1, if chosen) and **196c** (read-only forms and deploy). The owner is told before the split.

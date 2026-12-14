@@ -4,7 +4,7 @@
     <title>Procedure management page: create, edit, versions, document, drafting, publish, dates, retire</title>
     <phase>3 Procedures (owner addition 2026-12-06)</phase>
     <gate>blocked: design note reviewed by uac-r2 and ontology-r1 (step 1) before any code</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>Creates a new code page (.ts/.tsx) and calls write routes that enforce I-P1..I-P5; 6+ steps.</rigor-reason>
     <model-tier>opus</model-tier>

@@ -1,6 +1,6 @@
 # Current Task State
 
-> **Last Updated:** 2026-12-13 (task 207 closed)
+> **Last Updated:** 2026-12-14 (task 196 step 1)
 > History: `notes/handoff-history/current-task-2026-12-08a.md` (state before task 202), `notes/handoff-history/current-task-2026-12-07a.md` (done items through 2026-12-07), `notes/handoff-history/current-task-2026-12-02a.md` (state through 2026-12-01), plus `-2026-11-28a`, `-26a`, `-24a`, `-20a`, `-16a`, `-15a` and `-13a`.
 
 ## Owner mode
@@ -12,7 +12,8 @@
 ## Now — read first
 
 - **task 207** ✅ closed 2026-12-13: merged 7df77d8378 (#4204); live on dev (BFF candidate 81 e919ae9070 and later; RecordSectionPcf 1.0.4.0 imported 2026-12-13 04:12Z; layout applied from master 19:18Z after a stale-script apply, see CLAUDE.md gotcha 2026-12-13). Owner check AS passed 2026-12-13. ontology-r1 post-merge review AGREE; owner accepted note 2; owner decided pending stays bucketed by invoice date. ISS-073 #4169 recurred (stored customcontrols row 1.0.1). C:\wt207 (detached at origin/master) can be removed with scripts/worktree/Remove-WorktreeSafe.ps1.
-- **NEXT:** no task picked. Remaining open rows (079, iss028, iss040, 112, 136, 153, 161, 162) are owner-gated or deploy tasks; ask the owner which to take next.
+- **ACTIVE: task 196** (`tasks/196-procedure-management-page.poml`, FULL, opus/high, directional; owner "continue with next tasks" 2026-12-14). Step 1 design note written: `notes/196-procedure-management-page.md`. GATE: uac-r2 + ontology-r1 written OKs before any code; owner chooses open items A (list read: A1 Xrm.WebApi recommended), B (version document: B1 add FileId/FileName to ProcedureVersionView recommended = BFF change), C (version retire preview: C1 no route recommended). Code goes in a new worktree from origin/master (this branch is far behind). Knowledge read so far: ProcedureEndpoints, ProcedureService contracts, StoredFileEndpoints, RuleReview structure + launch.ts, DATA-ACCESS criteria, 121 note; the UI knowledge files (pcf constraints, theme, ui-test, modal criteria, side pane) load at step 2.
+- Next after 196's gate: task 201 (Copilot finance alerts; design note to ontology-r1 first).
 - **task 206** ✅ closed 2026-12-12: merged cdd276e1bd (#4122), live on dev 2026-12-11 22:30Z, owner check AR passed (Total Incurred Spend updates after an accrual save without Refresh). Portfolio Tasks Completed 204. On dev the stored customcontrol row for RecordSection still says 1.0.1 although the 1.0.3 bundle loads (ISS-073 #4169); a later PCF import may hit the same thing.
 - Task 205: owner decided 2026-12-12 NOT to run Recalculate for the ~100 dev matters/projects with an empty pending count; they fill in at their next roll-up.
 - Branch work/ebilling-r1 was last merged with master 2026-12-11 (00a3854656); on 2026-12-13 it is 332 commits behind origin/master (task PRs merge to master from their own worktrees). Run live scripts from master.
