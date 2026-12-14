@@ -57,6 +57,20 @@ public sealed class MissWordingGuardTests
         Says(doc, "missed").Should().BeFalse();
     }
 
+    [Theory(DisplayName = "411e guard (uac-r2 F1): the catalog labels the system Action SYS.TASK.MISSED Task date passed, and no Action type label says miss or missed")]
+    [InlineData("catalog")]
+    [InlineData("drafts/catalog")]
+    public void TheCatalog_LabelsTheSystemAction_TaskDatePassed(string folder)
+    {
+        // EventTypeCatalogSync writes each Action type's label to sprk_eventtype.Name: a user reads it. The code stays.
+        using var catalog = JsonDocument.Parse(File.ReadAllText(Path.Combine([RepoRoot(), "content", "docketing", .. folder.Split('/'), "GENERIC.json"])));
+        var labels = catalog.RootElement.GetProperty("actionTypes").EnumerateArray()
+            .ToDictionary(t => t.GetProperty("code").GetString()!, t => t.GetProperty("label").GetString()!);
+
+        labels.Should().ContainKey("SYS.TASK.MISSED").WhoseValue.Should().Be("Task date passed");
+        labels.Values.Should().NotContain(l => SaysMiss(l));
+    }
+
     [Fact(DisplayName = "411e guard: the miss notice carries no text a user reads (five identifier properties, no title or body)")]
     public void TheMissNotice_CarriesNoUserText()
     {
