@@ -65,6 +65,14 @@ internal sealed record EngineEventStamp(string RuleKey, string RuleVersion, stri
 
     public string? CalendarVersion { get; init; }
 
+    /// <summary>
+    /// Task 411-pre: the IANA zone of the office calendar a rule Task was evaluated under (<c>PlanExecutor.OfficeZoneOf</c>), or null when it
+    /// is not known. Written at CREATE only (<see cref="EngineEventWriter.CreateStampColumns"/>), and only when
+    /// <see cref="EngineEventColumns.ZoneIdProblem"/> accepts it; an update never writes it, so a 409b confirm keeps the claim row's zone. It is
+    /// never a reason to refuse a write (<see cref="Problem"/> ignores it): a Task with no zone is created, and the executor counts why.
+    /// </summary>
+    public string? OfficeTimeZone { get; init; }
+
     /// <summary>Why the stamp cannot be written, or <see langword="null"/> when it can. A missing or malformed required stamp fails.</summary>
     internal string? Problem()
     {
@@ -403,6 +411,11 @@ internal sealed class EngineEventWriter
 
         var columns = StampColumns(route, stamp);
         columns[EngineEventColumns.Source] = new OptionSetValue(EngineEventColumns.EngineSourceValue);
+
+        // Task 411-pre: the office zone, beside the calendar version, only when it is an exact pinned-TZDB id. A zone that fails the check is
+        // left out (never UTC, never the server's zone, never a refusal); the executor decided it with the same check and counted any miss.
+        if (stamp.OfficeTimeZone is { } zone && EngineEventColumns.ZoneIdProblem(zone) is null)
+            columns[EngineEventColumns.OfficeTimeZone] = zone;
         return columns;
     }
 

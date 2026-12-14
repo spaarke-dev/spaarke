@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.ServiceModel;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
@@ -16,6 +17,7 @@ using Sprk.Bff.Api.Services.ExternalAccess;
 using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Services.Notifications;
 using Sprk.Bff.Api.Services.Notifications.Envelopes;
+using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
@@ -258,6 +260,8 @@ public sealed class NoticeGroupSeamTests
             services.AddSingleton<SignalRDeliveryService>(new RecordingDelivery(this));
             services.AddScoped<NotificationRecipientAccess>(_ => new AllowingAccess());
             services.AddScoped(_ => AssignedAccessTestDoubles.Representation(links));
+            // Task 407b: the EmailDraft handler takes the one server create (OfficeModule in the host); no plan here has an EmailDraft intent.
+            services.AddScoped(_ => (RecordCreationService)RuntimeHelpers.GetUninitializedObject(typeof(RecordCreationService)));
             services.AddRulesModule();
 
             // The per-run settings snapshot: the loader builds it from the stored body; here the body's noticeGroups section is given directly.

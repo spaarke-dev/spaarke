@@ -97,6 +97,7 @@ BeforeAll {
         sprk_completionoutcome = 'Picklist'; sprk_intentkey = 'String'
         sprk_intakechannel = 'Picklist'; sprk_confidenceband = 'Picklist'; sprk_candidateid = 'String'
         sprk_candidatepayload = 'Memo' # task 500b-1
+        sprk_officetimezone = 'String' # task 411-pre
     }
 }
 
@@ -159,6 +160,7 @@ Describe '-Apply: creates once, then is idempotent' {
         $global:Fake.Attrs['sprk_event.sprk_engineversion'].Max | Should -Be 50
         $global:Fake.Attrs['sprk_event.sprk_calendarversion'].Max | Should -Be 50
         $global:Fake.Attrs['sprk_event.sprk_candidatepayload'].Max | Should -Be 100000 -Because 'CandidatePayload.MaxLength is the column width (task 500b-1)'
+        $global:Fake.Attrs['sprk_event.sprk_officetimezone'].Max | Should -Be 64 -Because 'EngineEventColumns.OfficeTimeZoneMaxLength is the column width (task 411-pre)'
         $global:Fake.Publishes.Count | Should -Be 1
         $global:Fake.Publishes[0] | Should -Be '<importexportxml><entities><entity>sprk_event</entity></entities></importexportxml>'
     }
@@ -179,7 +181,7 @@ Describe '-Apply: creates once, then is idempotent' {
         $r.Exit | Should -Be 0
         $global:Fake.Writes.Count | Should -Be 0 -Because 'every item exists'
         $r.Out | Should -Match 'created : 0'
-        $r.Out | Should -Match 'skipped : 23' # 21 columns (task 500b-1 added sprk_candidatepayload), the key and the option
+        $r.Out | Should -Match 'skipped : 24' # 22 columns (task 500b-1 added sprk_candidatepayload, task 411-pre sprk_officetimezone), the key and the option
         $global:Fake.Publishes.Count | Should -Be 2 -Because 'a re-run publishes again so a first run whose publish did not finish is healed'
     }
 
@@ -220,6 +222,13 @@ Describe 'conflicts stop with exit 2 and write nothing further (must fire)' {
         $r = Invoke-Script @{ Apply = $true }
         $r.Exit | Should -Be 2
         $r.Out | Should -Match 'sprk_blockid already exists with type'
+    }
+    It 'sprk_officetimezone already there as another type (task 411-pre)' {
+        New-Fake
+        $global:Fake.Attrs['sprk_event.sprk_officetimezone'] = @{ Type = 'Memo'; Max = 2000; Options = @() }
+        $r = Invoke-Script @{ Apply = $true }
+        $r.Exit | Should -Be 2
+        $r.Out | Should -Match 'sprk_officetimezone already exists with type'
     }
     It 'an alternate key of the same name on other columns' {
         New-Fake

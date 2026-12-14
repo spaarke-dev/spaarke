@@ -83,7 +83,7 @@ public class EngineInvariantTests
 
         rule.WriterOnlyColumns.Should().BeEquivalentTo(EngineEventColumns.WriterOnly);
         rule.WriterOnlyColumns.Should().Contain(["sprk_rulekey", "sprk_ruleversion", "sprk_releaseid", "sprk_contenthash", "sprk_runid",
-            "sprk_blockid", "sprk_intentkey", "sprk_completionoutcome", "sprk_intakechannel", "sprk_confidenceband"]);
+            "sprk_blockid", "sprk_intentkey", "sprk_completionoutcome", "sprk_intakechannel", "sprk_confidenceband", "sprk_officetimezone"]);
         rule.WriterOnlyColumns.Should().NotContain(["sprk_source", "sprk_finalduedate", "sprk_duedate", "sprk_description"],
             "a person still names the origin at create (User), and these are ordinary columns");
         rule.MappingProtectedColumns.Should().Contain("sprk_eventnumber").And.Contain("sprk_source").And.Contain(EngineEventColumns.WriterOnly);
@@ -104,7 +104,10 @@ public class EngineInvariantTests
                      InheritedAccessPermission.WriteIdentity.Playbook,
                  })
         {
-            InheritedAccessPermission.RefuseAppOnlyWrite(Event, [column], identity)?.RefusalCode.Should().Be(Code, $"{column} as {identity}");
+            // Non-null first: `?.RefusalCode.Should()` would skip the assertion on a null refusal (task 411-pre).
+            var refusal = InheritedAccessPermission.RefuseAppOnlyWrite(Event, [column], identity);
+            refusal.Should().NotBeNull($"{column} as {identity}");
+            refusal!.RefusalCode.Should().Be(Code, $"{column} as {identity}");
         }
 
         RecordTableRules.RefuseWriterOnlyColumns(Event, [column])!.Reason.Should().StartWith($"{column} of a {Event} ");
@@ -112,8 +115,12 @@ public class EngineInvariantTests
 
     [Theory(DisplayName = "305: the rule key is refused in every key form a writer sends")]
     [MemberData(nameof(RuleKeyForms))]
-    public void TheRuleKey_IsRefused_InEveryForm(string key) =>
-        RecordTableRules.RefuseWriterOnlyColumns($"  {Event.ToUpperInvariant()} ", [key])?.RefusalCode.Should().Be(Code, key);
+    public void TheRuleKey_IsRefused_InEveryForm(string key)
+    {
+        var refusal = RecordTableRules.RefuseWriterOnlyColumns($"  {Event.ToUpperInvariant()} ", [key]);
+        refusal.Should().NotBeNull(key);
+        refusal!.RefusalCode.Should().Be(Code, key);
+    }
 
     [Fact(DisplayName = "305 must-not-fire: ordinary event columns, neighbouring names and the same names on another table are not refused")]
     public void OtherWrites_AreNotRefused()
@@ -504,6 +511,105 @@ public class EngineInvariantTests
         EngineEventColumns.IsEngineStamped(EngineRow()).Should().BeTrue();
         foreach (var item in NotEngineRows())
             EngineEventColumns.IsEngineStamped((Entity)item[1]).Should().BeFalse((string)item[0]);
+    }
+
+    // ── Task 411-pre: the office zone (sprk_officetimezone) is writer-only ──────────────────────────────────────────
+
+    /// <summary>The office zone column in the key forms a writer sends, named here (not read from the list under test).</summary>
+    public static TheoryData<string> OfficeZoneForms() => new()
+    {
+        "sprk_officetimezone",
+        " SPRK_OFFICETIMEZONE ",
+        "sprk_OfficeTimeZone",
+    };
+
+    [Theory(DisplayName = "411-pre must-fire: the office zone is refused to every write identity, in every key form")]
+    [MemberData(nameof(OfficeZoneForms))]
+    public void TheOfficeZone_IsRefused_ForEveryIdentity(string key)
+    {
+        // Not `?.`: a null refusal must fail the assertion, not skip it.
+        var column = RecordTableRules.RefuseWriterOnlyColumns(Event, [key]);
+        column.Should().NotBeNull(key);
+        column!.RefusalCode.Should().Be(Code, key);
+        foreach (var identity in new[]
+                 {
+                     InheritedAccessPermission.WriteIdentity.AppOnly, InheritedAccessPermission.WriteIdentity.Caller,
+                     InheritedAccessPermission.WriteIdentity.Playbook,
+                 })
+        {
+            var refusal = InheritedAccessPermission.RefuseAppOnlyWrite(Event, [key], identity);
+            refusal.Should().NotBeNull($"{key} as {identity}");
+            refusal!.RefusalCode.Should().Be(Code, $"{key} as {identity}");
+        }
+
+        RecordTableRules.Get(Event).MappingProtectedColumns.Should().Contain("sprk_officetimezone", "a field-mapping rule never targets it");
+    }
+
+    [Fact(DisplayName = "411-pre must-fire: a person's create of an event naming the office zone is refused before anything is written")]
+    public void APersonsCreate_NamingTheOfficeZone_IsRefused()
+    {
+        var refused = RecordCreationService.CallerBlockedColumnRefusal(RecordTableRules.Get(Event), "event", ["sprk_eventname", "sprk_officetimezone"]);
+        refused.Should().NotBeNull();
+        refused!.Code.Should().Be(Code);
+    }
+
+    [Theory(DisplayName = "411-pre must-fire: the Update Record node, a confirmed proposal (AS the person) and a playbook's output mapping are refused the office zone, and nothing is written")]
+    [MemberData(nameof(OfficeZoneForms))]
+    public async Task EveryGenericUpdate_IsRefusedTheOfficeZone(string key)
+    {
+        var node = () => Core().UpdateAsync(
+            new UpdateRecordActionInput(Event, Row, FieldMappings: null,
+                LegacyFields: new Dictionary<string, string?> { ["sprk_description"] = "x", [key] = "Europe/Berlin" }, Lookups: null),
+            CancellationToken.None);
+        (await node.Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which.RefusalCode.Should().Be(Code, key);
+
+        var proposal = () => Core().UpdateAsync(
+            new UpdateRecordActionInput(Event, Row, FieldMappings: null,
+                LegacyFields: new Dictionary<string, string?> { [key] = "Europe/Berlin" }, Lookups: null,
+                ImpersonateSystemUserId: Caller, PayloadSource: UpdateRecordPayloadSource.ConfirmedProposal),
+            CancellationToken.None);
+        (await proposal.Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which.RefusalCode.Should().Be(Code, key);
+
+        var mapping = () => Handler().UpdateAsync(
+            Event, Row, new Dictionary<string, object?> { [key] = "Europe/Berlin" }, ConcurrencyMode.None, maxRetries: 1, CancellationToken.None);
+        (await mapping.Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which.RefusalCode.Should().Be(Code, key);
+
+        _writes.Invocations.Should().BeEmpty(key);
+    }
+
+    [Fact(DisplayName = "411-pre must-fire: a field-mapping push rule aimed at the office zone is skipped; the rest of the push is written")]
+    public async Task TheFieldMappingPush_SkipsAnOfficeZoneRule()
+    {
+        var (updated, failed, skipped, errors, results) = await Push(Rule("sprk_name", "sprk_description"), Rule("sprk_name", "sprk_officetimezone"));
+
+        (updated, failed, skipped).Should().Be((1, 0, 0));
+        errors.Should().BeEmpty();
+        results.Should().ContainSingle(r => r.Status == FieldMappingStatus.Skipped).Which.ErrorMessage.Should().Contain("sprk_officetimezone");
+        _writes.Verify(w => w.UpdateExistingRecordFieldsAsync(
+            Event, Row, It.Is<Dictionary<string, object?>>(f => f.Count == 1 && f.ContainsKey("sprk_description")),
+            Caller, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact(DisplayName = "411-pre must-fire: an engine outcome's ordinary columns cannot carry the office zone (only the creator's stamps do)")]
+    public void AnOutcomeColumn_CannotCarryTheOfficeZone()
+    {
+        var create = new EngineEventCreate(Guid.NewGuid(), "intent-1", Stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
+        {
+            Columns = new Dictionary<string, object?> { ["sprk_eventname"] = "Respond", ["sprk_officetimezone"] = "Europe/Berlin" },
+        };
+
+        var body = () => EngineEventCreator.BodyOf(Route, create);
+        body.Should().Throw<ArgumentException>().WithMessage("*sprk_officetimezone*an engine stamp*");
+    }
+
+    [Fact(DisplayName = "411-pre must-not-fire: neighbouring names, the platform's zone columns and the same name on another table are not refused")]
+    public void OtherZoneColumns_AreNotRefused()
+    {
+        foreach (var column in new[] { "sprk_officetimezones", "xsprk_officetimezone", "sprk_timezone", "utcconversiontimezonecode", "timezoneruleversionnumber" })
+            RecordTableRules.RefuseWriterOnlyColumns(Event, [column]).Should().BeNull(column);
+
+        RecordTableRules.RefuseWriterOnlyColumns("sprk_todo", ["sprk_officetimezone"]).Should().BeNull();
+        RecordCreationService.CallerBlockedColumnRefusal(RecordTableRules.Get(Event), "event", ["sprk_eventname", "sprk_duedate"]).Should().BeNull();
     }
 
     // ── Harness ──────────────────────────────────────────────────────────────────────────────────────────────────
