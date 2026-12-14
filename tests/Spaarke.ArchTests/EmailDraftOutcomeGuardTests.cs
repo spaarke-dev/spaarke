@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Reflection.Emit;
 using Sprk.Bff.Api.Services.Communication.Channels;
 using Sprk.Bff.Api.Services.RecordCreation;
+using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Notify;
 using Xunit;
@@ -68,6 +69,34 @@ public class EmailDraftOutcomeGuardTests
         Assert.Equal([typeof(EmailDraftControlSystemCreatesACommunication)], SystemCommunicationCreates([typeof(EmailDraftControlSystemCreatesACommunication)]));
         Assert.Empty(SystemCommunicationCreates([typeof(EmailDraftControlCallerCreatesACommunication)]));
         Assert.Empty(SystemCommunicationCreates([typeof(EmailDraftControlSystemCreatesAnEvent)]));
+    }
+
+    // ── (2b) uac-r2 407b pass 1: the closed set of system-create sites, whatever table they build at run time ─────
+
+    /// <summary>
+    /// The ratchet: every type that makes the system principal (<see cref="RecordCreationPrincipal.ForSystem"/>, or the
+    /// <see cref="RecordCreationPrincipal.SystemPrincipal"/> record directly). A system create skips the caller's checks (FR-07), so a new
+    /// site, for any table, needs a uac-r2 review and a row here. Found by an IL scan on 2026-12-13: <c>EngineTaskOrigin</c> only names it in
+    /// a doc comment and is not a caller.
+    /// </summary>
+    private static readonly Type[] SystemPrincipalMakers = [typeof(EngineEventCreator), typeof(EmailDraftHandler)];
+
+    [Fact(DisplayName = "407b uac-r2 pass 1: only the reviewed types make the system principal for the one server create (ratchet)")]
+    public void OnlyTheReviewedTypes_MakeTheSystemPrincipal()
+    {
+        var found = SystemPrincipalUsers(BffTypes.Value);
+        Assert.True(found.SequenceEqual(SystemPrincipalMakers.OrderBy(t => t.FullName, StringComparer.Ordinal)),
+            "A system create skips the caller's checks (FR-07); a new site needs a uac-r2 review and a row in SystemPrincipalMakers. Found: "
+            + string.Join(", ", found.Select(t => t.FullName)));
+    }
+
+    [Fact(DisplayName = "407b uac-r2 pass 1 controls: ForSystem with a run-time table, or the record built directly, fires; ForCaller and nameof do not")]
+    public void SystemPrincipal_Detector_MustFireAndMustNotFire()
+    {
+        Assert.Equal([typeof(SystemPrincipalControlRunTimeTable)], SystemPrincipalUsers([typeof(SystemPrincipalControlRunTimeTable)]));
+        Assert.Equal([typeof(SystemPrincipalControlDirectRecord)], SystemPrincipalUsers([typeof(SystemPrincipalControlDirectRecord)]));
+        Assert.Empty(SystemPrincipalUsers([typeof(EmailDraftControlCallerCreatesACommunication)]));
+        Assert.Empty(SystemPrincipalUsers([typeof(SystemPrincipalControlNameOnly)]));
     }
 
     // ── (3) the rules engine's generic outcomes cannot target sprk_communication ─────────────────────────────────
@@ -152,6 +181,17 @@ public class EmailDraftOutcomeGuardTests
             .ToArray();
     }
 
+    /// <summary>The outermost types (never <see cref="RecordCreationPrincipal"/> itself) that call ForSystem or build SystemPrincipal.</summary>
+    private static Type[] SystemPrincipalUsers(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types.SelectMany(IlCallScan.WithNested))
+            .Where(r => (r.Target.DeclaringType == typeof(RecordCreationPrincipal) && r.Target.Name == nameof(RecordCreationPrincipal.ForSystem))
+                        || r.Target.DeclaringType == typeof(RecordCreationPrincipal.SystemPrincipal) && r.Target.IsConstructor)
+            .Select(r => IlCallScan.Outermost(r.Caller))
+            .Where(t => t != typeof(RecordCreationPrincipal))
+            .Distinct()
+            .OrderBy(t => t.FullName, StringComparer.Ordinal)
+            .ToArray();
+
     private static string[] SendReferences(IEnumerable<Type> types) =>
         IlCallScan.MethodReferences(types.SelectMany(IlCallScan.WithNested))
             .Where(r => IsSendPath(r.Target))
@@ -226,6 +266,25 @@ internal static class EmailDraftControlCallerCreatesACommunication
 {
     internal static Task<RecordCreationOutcome> Run(RecordCreationService records, RecordCreationPayload payload, Sprk.Bff.Api.Infrastructure.Dataverse.IDataverseUserClient user) =>
         records.CreateAsync(new RecordCreationRequest("sprk_communication", payload), RecordCreationPrincipal.ForCaller(user, null), CancellationToken.None);
+}
+
+/// <summary>MUST FIRE (2b): a system create whose table is chosen at run time (the census of a literal cannot see it; this ratchet does).</summary>
+internal static class SystemPrincipalControlRunTimeTable
+{
+    internal static Task<RecordCreationOutcome> Run(RecordCreationService records, RecordCreationPayload payload, string table) =>
+        records.CreateAsync(new RecordCreationRequest(table, payload), RecordCreationPrincipal.ForSystem(), CancellationToken.None);
+}
+
+/// <summary>MUST FIRE (2b): the system principal built directly, not through ForSystem.</summary>
+internal static class SystemPrincipalControlDirectRecord
+{
+    internal static RecordCreationPrincipal Make() => new RecordCreationPrincipal.SystemPrincipal(null);
+}
+
+/// <summary>MUST NOT FIRE (2b): only names the factory.</summary>
+internal static class SystemPrincipalControlNameOnly
+{
+    internal static string Name() => nameof(RecordCreationPrincipal.ForSystem);
 }
 
 /// <summary>MUST NOT FIRE (2, 3): a system create of another table.</summary>

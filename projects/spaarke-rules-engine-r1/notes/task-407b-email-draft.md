@@ -2,7 +2,7 @@
 
 Part B of task 407 (`tasks/407-notify-email-draft-outcomes.poml`). Branch `work/spaarke-rules-engine-r1-t407b`, based on the rules branch at 3ffe04c308 (master plus 407a). 2026-12-13.
 
-**Status: built and gated** (commits b0b821b3cf, 098abe5a00). Not pushed. It is ready for uac-r2 and field-mapping-r1 review.
+**Status: built and gated** (commits b0b821b3cf, 098abe5a00; uac-r2 pass 1 FIX applied, see "uac-r2 pass 1"). Not pushed. F1-a waits on the coordinator's DEV probe.
 
 ## What it does
 
@@ -14,7 +14,8 @@ The steps run in this order (`EmailDraftHandler.ApplyAsync`):
 2. **Filing check.** The record must be a table a communication can be filed under. Otherwise the code is `rules.email.not_filed`. This branch is defensive: every table `ReadRoleRecordAsync` returns can be filed.
 3. **The row at the create-only id (D3).** The handler reads that row app-only, columns `createdby` and `sprk_sentby` only.
    - `createdby` = the BFF app user AND `sprk_sentby` = the recipient: **delivered**. Done, with no recheck and no create.
-   - Any other row, or a read that faults: the coded, counted drop **`rules.email.id_taken`**. The row is never written.
+   - Any other row: the coded, counted drop **`rules.email.id_taken`**. The row is never written.
+   - A read that faults (uac-r2 pass 1 F1-b): retried as a transient fault (407a ruling 4), nothing counted; on the final delivery, the coded drop `rules.email.id_taken`. The same holds for the re-read after the create's id-taken answer.
 4. **External skip.** `IsExternalOrUnresolvableAsync`.
 5. **Recipient access check.** `CheckAsync` on the one record the draft is filed under and links to. Only Allowed drafts; an unverifiable check is retried and dropped on the final delivery.
 6. **The create.** `RecordCreationService.CreateAsync` as `ForSystem()`, with no requester and `Grantor = None`, a mapped item, and `CreateOnlyId`.
@@ -176,11 +177,69 @@ The ArchTests' own must-fire and must-not-fire control fixtures run in every bui
 
 ## Known limits (none holds a confirmed defect)
 
-- **K1.** On the create's id-taken answer, a re-read that faults gives `id_taken`, even when the row is in fact this application's draft from a concurrent delivery. This fails closed, as ruled ("a read fault is also `id_taken`"). The draft exists, and the drop is counted.
-- **K2.** The create-only write maps only HTTP 412 to "id taken". An alternate-key duplicate on `sprk_communication` (it has none today) would surface as a create fault and be retried. It would not be an upsert.
-- **K3.** `rules.email.not_filed` cannot be reached with today's role-record read. It is kept as a defensive branch, so a future role record of another table is refused instead of being filed wrongly.
+Renumbered at uac-r2 pass 1. The old K1 (a faulting re-read is `id_taken`) is gone: F1-b retries it. The old K2 (only 412 maps to "id taken") was wrong and is corrected as K1 below.
+
+- **K1 (corrected at pass 1).** Any 412 on a PATCH is treated as an alternate-key duplicate (`RecordCreationService.IsAlternateKeyDuplicate`, about lines 198 and 2420), and the create-only write maps any 412 to `RecordIdTakenException` (`DataverseWebApiService.IsCreateOnlyIdTaken` while `CreateOnlyIdTakenErrorCode` is null). So an alternate-key 412 on this path becomes "id taken" (the catch at about line 192), then the re-read finds no row of ours, and the draft is dropped as `rules.email.id_taken`. This fails closed: it never upserts and never sends. `sprk_communication` has no alternate key today. F1-a's error-code check closes it: once the probe reports the code, only that code is "id taken".
+- **K2.** `rules.email.not_filed` cannot be reached with today's role-record read. It is kept as a defensive branch, so a future role record of another table is refused instead of being filed wrongly.
+- **K3 (recorded at pass 1).** "Ours" compares the row's `createdby` (written by the create-only PATCH on the Web API connection) with `GetCurrentIdentityIdAsync` (WhoAmI on the SDK connection). That assumes both connections run as the same application user. If they do not, every retry of a delivered draft is `id_taken` (fails closed, counted; no duplicate). The F1-a DEV probe settles it (step 3).
+- **K4 (recorded at pass 1; accepted).** The draft is not shared to its `sprk_sentby` person. The recipient reads it through the team owner's business unit (D2). This is narrower than D-11, and it is accepted.
+
+## uac-r2 pass 1 (FIX), 2026-12-13
+
+Base: local head 97ba5837a6 (which already fixed the duplicate inheritdoc, K2 of the review).
+
+- **F1-b. A read fault retries.** `ReadExistingAsync` now returns a distinct `ExistingDraft.Faulted`, with the fault (its type is logged, never its message). Before the final delivery the handler throws `EmailDraftTransientFaultException` (code `rules.email.id_taken`, the fault as the inner exception), so the run is retried as 407a ruling 4 sets. Nothing is created or counted. On the final delivery it is the coded, counted drop `rules.email.id_taken`, as ruled. The re-read after the create's 412 does the same.
+- **Ratchet. The closed set of system-create sites.** A new ArchTest, `OnlyTheReviewedTypes_MakeTheSystemPrincipal`, lists every BFF type that calls `RecordCreationPrincipal.ForSystem()` or builds `SystemPrincipal` directly, whatever table it builds at run time. The IL scan found **`EngineEventCreator` and `EmailDraftHandler`** only. `EngineTaskOrigin` names `ForSystem()` only in a doc comment and is not a caller, so the brief's expected set of three was two. Controls: must-fire for a run-time table and for the record built directly; must-not-fire for a caller-principal create and for `nameof`. The table census (`SystemCreatesOfCommunications_AreTheCensus`) is kept. This closes open question 1 below for new sites.
+- **F1-a, prepared only.** The 412 mapping is now one named check, `DataverseWebApiService.IsCreateOnlyIdTaken(status, errorCode)`, with one constant, `CreateOnlyIdTakenErrorCode` (null until the probe). To narrow it, set the constant to the probed code and update the first assertion of the wire test `IsCreateOnlyIdTaken_IsAny412UntilProbed_ThenOnlyTheProbedCode`. The test already proves the narrowed behaviour with an explicit code. The script `scripts/Probe-CreateOnlyCommunication.ps1` is written and Pester-tested for its dry run only. It has not been run against Dataverse.
+
+### Pass 1 tests, gates and seeding
+
+Tests changed at pass 1:
+- Unit `EmailDraftHandlerTests`: 36 → 39. `AReadFault_IsIdTaken` and `OnTheCreatesAnswer_AReadFault_IsIdTaken` are replaced by `AReadFault_IsRetried_NotDropped`, `AReadFault_ThenARecoveredRead_MakesTheDraft`, `AReadFault_OnTheFinalDelivery_IsIdTaken`, `OnTheCreatesAnswer_AReadFault_IsRetried` and `OnTheCreatesAnswer_AReadFault_OnTheFinalDelivery_IsIdTaken`.
+- Wire: +2, `IsCreateOnlyIdTaken_IsAny412UntilProbed_ThenOnlyTheProbedCode` and `CreateRecordFieldsOnlyAsync_On412WithAnErrorBody_ThrowsRecordIdTaken`.
+- ArchTests `EmailDraftOutcomeGuardTests`: 10 → 12, the ratchet and its controls.
+- Pester `tests/scripts/Probe-CreateOnlyCommunication.Tests.ps1`: 10 tests, dry run only. It found a real script defect before the commit: `Write-Output` lines leaked into the function's return value, so `exit` received an array. The script now uses `Write-Host`, as `Invoke-RulesSmokeTest.ps1` does.
+
+Gates (one suite at a time, shared machine):
+
+| Gate | Result |
+|---|---|
+| Format (`--verify-no-changes`, the 5 changed C# files) | clean |
+| `dotnet build src/server/api/Sprk.Bff.Api/` | 0 errors, 0 warnings |
+| Filtered unit (`Rules\|Email\|Draft\|RecordCreation` plus `DataverseWebApiServiceImpersonationTests`) | 8218 passed, 0 failed, 1 skipped |
+| Seam (`.Seam.`) | 3476 passed, 0 failed, 20 skipped |
+| ArchTests (full) | 3462 / 3462 |
+| Pester (Probe-CreateOnlyCommunication, 5.7.1) | 10 / 10 |
+
+Seeds S17-S25 and P1 were each applied, run and restored from a backup copy (the work was uncommitted). All 10 fired, and all were restored clean.
+
+| # | Break | Fired |
+|---|---|---|
+| S17 | A read fault is `Taken` (the old behaviour) | 3 of 5 `AReadFault*` and `OnTheCreatesAnswer_AReadFault*` tests |
+| S18 | The re-read after the 412 drops on a fault before the final delivery | 1 of 2: `OnTheCreatesAnswer_AReadFault_IsRetried` |
+| S19 | The pre-create read drops on a fault before the final delivery | 2 of 3: `AReadFault_IsRetried_NotDropped`, `…ThenARecoveredRead…` |
+| S20 | The final delivery retries instead of dropping | `AReadFault_OnTheFinalDelivery_IsIdTaken` |
+| S21 | `NotifyHandler` calls `ForSystem()` | ArchTest `OnlyTheReviewedTypes_MakeTheSystemPrincipal` |
+| S22 | The ratchet list loses `EmailDraftHandler` | the same ArchTest |
+| S23 | The detector cannot see `SystemPrincipal` built directly | ArchTest `SystemPrincipal_Detector_MustFireAndMustNotFire` |
+| S24 | `IsCreateOnlyIdTaken` ignores the probed code | wire `IsCreateOnlyIdTaken_IsAny412UntilProbed_ThenOnlyTheProbedCode` |
+| S25 | The create-only write bypasses the named check | wire `…On412_ThrowsRecordIdTaken…` and `…On412WithAnErrorBody…` |
+| P1 | The dry run requests a token | Pester: 4 of 10, including `requests no token and makes no call` |
+
+The pre-pass-1 S06 row above describes the old behaviour. S17 replaces it.
+
+## F1-a DEV probe (pending)
+
+The coordinator runs it. Script: `pwsh scripts/Probe-CreateOnlyCommunication.ps1 -EnvironmentUrl https://spaarkedev1.crm.dynamics.com [-Apply] [-SdkWhoAmIUserId <guid>]`. The default is a dry run that prints the steps, with no token and no call. `-Apply` runs as the current `az` identity; sign in as the BFF's app registration first to probe what the BFF does. The probe row is deleted in a `finally` block.
+
+1. PATCH `sprk_communications(<new id>)` with `If-None-Match: *`. Expect 204 and a created row.
+2. PATCH it again with `If-None-Match: *`. Expect 412, and record the Dataverse `error.code` (and message).
+3. Compare the row's `createdby` with WhoAmI on this connection and with WhoAmI on the BFF's SDK connection (`-SdkWhoAmIUserId`; this settles K3).
+4. Delete the probe row.
+
+Then: set `DataverseWebApiService.CreateOnlyIdTakenErrorCode` to the step-2 code, update the wire test's first assertion, and close K1. If step 3 differs, re-open K3 as a defect (every retry of a delivered draft would be `id_taken`).
 
 ## Open questions for uac-r2
 
-1. The census ratchet counts system creates through the one server create by the IL shape `ForSystem()` plus the `"sprk_communication"` literal in the same type. A writer that builds the table name at run time is beyond a static scan, as for every `IlCallScan` rule. Is that acceptable as the pin's stated limit?
+1. The census ratchet counts system creates through the one server create by the IL shape `ForSystem()` plus the `"sprk_communication"` literal in the same type. A writer that builds the table name at run time is beyond a static scan, as for every `IlCallScan` rule. Is that acceptable as the pin's stated limit? (Pass 1: the `ForSystem` ratchet now catches any NEW system-create site whatever its table; a run-time table in one of the two reviewed sites stays beyond the scan.)
 2. Is the team-owned draft visible to the filing record's business unit acceptable for the content the engine writes (fixed text, the rule key, the template code and a link)? This is D2 as ruled; it is restated because the E1 concern runs the other way for user drafts.

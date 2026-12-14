@@ -47,7 +47,7 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Notify;
 /// already holds it is refused (<see cref="RecordCreationService.RecordIdTakenCode"/>) and never updated. The row at that id is read app-only
 /// (<see cref="ReadExistingAsync"/>) before the rechecks (so a retry of a delivered draft re-judges nothing, 407a pass 1 F1) and again on that
 /// refusal: one whose <c>createdby</c> is this application AND whose <c>sprk_sentby</c> is the recipient → already delivered; any other row,
-/// or a read that faults → the coded, counted drop <see cref="Codes.IdTaken"/>. The row is only compared, never written and never read into
+/// or (on the final delivery; before it, retried) a read that faults → the coded, counted drop <see cref="Codes.IdTaken"/>. The row is only compared, never written and never read into
 /// the answer or a log.</para>
 /// <para><b>Gates.</b> <see cref="CanDraft"/> is true: the executor calls this at a Draft gate in <see cref="OutcomeApplyMode.Draft"/>; a
 /// Confirm gate is held and a Manual gate is a review item, without a call (<see cref="PlanExecutor.ModeOf"/>). The plan never carries an
@@ -92,7 +92,7 @@ internal sealed class EmailDraftHandler : IOutcomeHandler
         /// <summary>The record the role was read from is not one a communication can be filed under.</summary>
         public const string NotFiled = "rules.email.not_filed";
 
-        /// <summary>A row this application did not create for this recipient holds the draft's id, or that row could not be read (D3).</summary>
+        /// <summary>A row this application did not create for this recipient holds the draft's id, or on the final delivery that row could not be read (D3; retried before it, F1-b).</summary>
         public const string IdTaken = "rules.email.id_taken";
 
         /// <summary>The one server create refused the draft for good.</summary>
@@ -216,14 +216,20 @@ internal sealed class EmailDraftHandler : IOutcomeHandler
             return Drop(Codes.NotFiled, ReasonNotFiled, intent, sourceActionId, user);
 
         // 2) The row at the draft's create-only id (D3), read first so a retry of a delivered draft re-judges nothing (407a pass 1 F1):
-        //    only this application's draft for this recipient is "delivered"; any other row, or a read that faults, is id_taken.
+        //    only this application's draft for this recipient is "delivered"; any other row is id_taken. A read that faults is retried
+        //    (407a ruling 4) and is id_taken only on the final delivery (uac-r2 407b pass 1 F1-b).
         var draftId = CreateOnlyRecordId.ForEngineDraft(intent.IntentId, user);
-        switch (await ReadExistingAsync(draftId.Value, user, intent, ct).ConfigureAwait(false))
+        var (existing, readFault) = await ReadExistingAsync(draftId.Value, user, intent, ct).ConfigureAwait(false);
+        switch (existing)
         {
             case ExistingDraft.Ours:
                 return AlreadyMade(draftId.Value, user, context, intent);
             case ExistingDraft.Taken:
                 return Drop(Codes.IdTaken, ReasonIdTaken, intent, sourceActionId, user);
+            case ExistingDraft.Faulted when !finalDelivery:
+                throw Retry(Codes.IdTaken, intent, user, readFault);
+            case ExistingDraft.Faulted:
+                return Drop(Codes.IdTaken, ReasonIdTaken, intent, sourceActionId, user, readFault?.GetType().Name);
         }
 
         // 3) External skip: no communication to external users this release.
@@ -274,10 +280,14 @@ internal sealed class EmailDraftHandler : IOutcomeHandler
         if (refusal?.Code == RecordCreationService.RecordIdTakenCode)
         {
             // uac-r2 condition 3: the id is held (a concurrent delivery, or a planted row). Read it app-only; it is delivered only when it is
-            // this application's draft for this recipient. Nothing of the row goes into the answer, and nothing writes to it.
-            return await ReadExistingAsync(draftId.Value, user, intent, ct).ConfigureAwait(false) == ExistingDraft.Ours
-                ? AlreadyMade(draftId.Value, user, context, intent)
-                : Drop(Codes.IdTaken, ReasonIdTaken, intent, sourceActionId, user);
+            // this application's draft for this recipient. Nothing of the row goes into the answer, and nothing writes to it. A read that
+            // faults is retried, and is id_taken only on the final delivery (F1-b).
+            var (held, heldFault) = await ReadExistingAsync(draftId.Value, user, intent, ct).ConfigureAwait(false);
+            if (held == ExistingDraft.Ours)
+                return AlreadyMade(draftId.Value, user, context, intent);
+            if (held == ExistingDraft.Faulted && !finalDelivery)
+                throw Retry(Codes.IdTaken, intent, user, heldFault);
+            return Drop(Codes.IdTaken, ReasonIdTaken, intent, sourceActionId, user, held == ExistingDraft.Faulted ? heldFault?.GetType().Name : null);
         }
 
         var transient = refusal?.Kind is null or RecordCreationRefusalKind.Unavailable or RecordCreationRefusalKind.Undecided or RecordCreationRefusalKind.Upstream;
@@ -306,16 +316,23 @@ internal sealed class EmailDraftHandler : IOutcomeHandler
         /// <summary>This application created it, for this recipient: already delivered.</summary>
         Ours,
 
-        /// <summary>Another row, or one that could not be read: <see cref="Codes.IdTaken"/> (fail closed, never delivered).</summary>
+        /// <summary>Another row: <see cref="Codes.IdTaken"/> (fail closed, never delivered).</summary>
         Taken,
+
+        /// <summary>
+        /// The read faulted (uac-r2 407b pass 1 F1-b): retried as a transient fault (407a ruling 4); on the final delivery the coded drop
+        /// <see cref="Codes.IdTaken"/> (fail closed, never delivered).
+        /// </summary>
+        Faulted,
     }
 
     /// <summary>
     /// D3: the row at <paramref name="draftId"/>, app-only (a query by id, so absent is an empty answer and every fault stays a fault). Only
     /// <c>createdby</c> and <c>sprk_sentby</c> are read, and only compared: no value of the row goes into the answer or a log. A read that
-    /// faults is <see cref="ExistingDraft.Taken"/>; only the caller's cancellation propagates. Never writes.
+    /// faults is <see cref="ExistingDraft.Faulted"/>, with the fault (its type is logged, never its message); only the caller's cancellation
+    /// propagates. Never writes.
     /// </summary>
-    private async Task<ExistingDraft> ReadExistingAsync(Guid draftId, Guid recipient, EmailDraftIntent intent, CancellationToken ct)
+    private async Task<(ExistingDraft State, Exception? Fault)> ReadExistingAsync(Guid draftId, Guid recipient, EmailDraftIntent intent, CancellationToken ct)
     {
         try
         {
@@ -323,17 +340,17 @@ internal sealed class EmailDraftHandler : IOutcomeHandler
             query.Criteria.AddCondition(IdColumn, ConditionOperator.Equal, draftId);
             var rows = (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities;
             if (rows.Count == 0)
-                return ExistingDraft.None;
+                return (ExistingDraft.None, null);
 
             var app = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
-            return IsOurs(rows[0], app, recipient) ? ExistingDraft.Ours : ExistingDraft.Taken;
+            return (IsOurs(rows[0], app, recipient) ? ExistingDraft.Ours : ExistingDraft.Taken, null);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogWarning(
-                "[{Producer}] the row at draft id {DraftId} could not be read ({ExceptionType}); treated as taken (fail closed, rule {RuleKey}).",
+                "[{Producer}] the row at draft id {DraftId} could not be read ({ExceptionType}); retried, or id_taken on the final delivery (rule {RuleKey}).",
                 Producer, draftId, ex.GetType().Name, intent.Rule.RuleKey);
-            return ExistingDraft.Taken;
+            return (ExistingDraft.Faulted, ex);
         }
     }
 

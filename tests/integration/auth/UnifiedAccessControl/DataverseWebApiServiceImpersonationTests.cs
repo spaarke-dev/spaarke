@@ -525,6 +525,45 @@ public class DataverseWebApiServiceImpersonationTests
         await act.Should().ThrowAsync<HttpRequestException>();
     }
 
+    /// <summary>
+    /// 4. uac-r2 pass 1 F1-a: the one id-taken check. Pending the DEV probe the expected code is unset, so any 412 is id taken (fail
+    /// closed). When the probed code is set, only a 412 with exactly that code is id taken. Update the first assertion when narrowing.
+    /// </summary>
+    [Fact]
+    public void IsCreateOnlyIdTaken_IsAny412UntilProbed_ThenOnlyTheProbedCode()
+    {
+        DataverseWebApiService.CreateOnlyIdTakenErrorCode.Should().BeNull("pending the F1-a DEV probe (notes: F1-a DEV probe)");
+        DataverseWebApiService.IsCreateOnlyIdTaken(HttpStatusCode.PreconditionFailed, null).Should().BeTrue();
+        DataverseWebApiService.IsCreateOnlyIdTaken(HttpStatusCode.PreconditionFailed, "0x80060892").Should().BeTrue();
+        DataverseWebApiService.IsCreateOnlyIdTaken(HttpStatusCode.BadRequest, null).Should().BeFalse();
+        DataverseWebApiService.IsCreateOnlyIdTaken(HttpStatusCode.Conflict, null).Should().BeFalse();
+
+        const string Probed = "0x80060892";
+        DataverseWebApiService.IsCreateOnlyIdTaken(HttpStatusCode.PreconditionFailed, "0x80060892", Probed).Should().BeTrue();
+        DataverseWebApiService.IsCreateOnlyIdTaken(HttpStatusCode.PreconditionFailed, "0x8006089a", "0x8006089A").Should().BeTrue("hex case is ignored");
+        DataverseWebApiService.IsCreateOnlyIdTaken(HttpStatusCode.PreconditionFailed, "0x80040237", Probed).Should().BeFalse("another 412 is a create fault once narrowed");
+        DataverseWebApiService.IsCreateOnlyIdTaken(HttpStatusCode.PreconditionFailed, null, Probed).Should().BeFalse();
+        DataverseWebApiService.IsCreateOnlyIdTaken(HttpStatusCode.BadRequest, Probed, Probed).Should().BeFalse();
+    }
+
+    /// <summary>5. A 412 that carries a Dataverse error body is still id taken while the code is unset (the body is read once).</summary>
+    [Fact]
+    public async Task CreateRecordFieldsOnlyAsync_On412WithAnErrorBody_ThrowsRecordIdTaken()
+    {
+        var handler = new RecordingHandler(r => r.Method == HttpMethod.Patch
+            ? new HttpResponseMessage(HttpStatusCode.PreconditionFailed)
+            {
+                Content = new StringContent("{\"error\":{\"code\":\"0x80060892\",\"message\":\"A record with matching key values already exists.\"}}",
+                    Encoding.UTF8, "application/json"),
+            }
+            : EntitySetNameResponse(r));
+        var sut = new OfflineService(handler);
+
+        var act = () => sut.CreateRecordFieldsOnlyAsync("sprk_matter", Guid.NewGuid(), RenamedField);
+
+        await act.Should().ThrowAsync<RecordIdTakenException>();
+    }
+
     private static HttpResponseMessage PatchOrEntitySetName(HttpRequestMessage request) =>
         request.Method == HttpMethod.Patch
             ? new HttpResponseMessage(HttpStatusCode.NoContent)

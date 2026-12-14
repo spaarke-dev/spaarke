@@ -137,16 +137,46 @@ public sealed class EmailDraftHandlerTests
             "none of the row's values reach a log (ids of the run and the code only)");
     }
 
-    [Fact(DisplayName = "407b (D3, must fire): a read of the row at the id that faults is id_taken (fail closed): nothing created, the fault's message never logged")]
-    public async Task AReadFault_IsIdTaken()
+    [Fact(DisplayName = "407b (uac-r2 pass 1 F1-b, must fire): a read of the row at the id that faults is retried (407a ruling 4): thrown, nothing created or counted, the message never logged")]
+    public async Task AReadFault_IsRetried_NotDropped()
+    {
+        using var metrics = new SkippedMetrics();
+        var world = new World { LookupFaults = true };
+
+        await FluentActions.Awaiting(() => world.Handler().ApplyAsync(world.Context(), OutcomeApplyMode.Draft, CancellationToken.None))
+            .Should().ThrowAsync<EmailDraftTransientFaultException>()
+            .Where(e => e.Code == EmailDraftHandler.Codes.IdTaken && e.InnerException is TimeoutException);
+        world.Creates.Should().BeEmpty();
+        world.Journal.Should().Equal("resolve", "lookup");
+        metrics.Skipped.Should().BeEmpty("a retried fault is not a drop");
+        world.Logs.Should().Contain(l => l.Contains(nameof(TimeoutException))).And.NotContain(l => l.Contains("Simulated"));
+    }
+
+    [Fact(DisplayName = "407b (F1-b, must not fire): once the read recovers, the retried delivery makes the draft")]
+    public async Task AReadFault_ThenARecoveredRead_MakesTheDraft()
     {
         var world = new World { LookupFaults = true };
+        var handler = world.Handler();
+        await FluentActions.Awaiting(() => handler.ApplyAsync(world.Context(), OutcomeApplyMode.Draft, CancellationToken.None))
+            .Should().ThrowAsync<EmailDraftTransientFaultException>();
+        world.LookupFaults = false;
+
+        (await handler.ApplyAsync(world.Context(), OutcomeApplyMode.Draft, CancellationToken.None)).Should().Be(OutcomeApplyResult.Done);
+        world.Creates.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "407b (F1-b, as ruled): on the FINAL delivery a read that faults is the coded, counted drop id_taken (fail closed)")]
+    public async Task AReadFault_OnTheFinalDelivery_IsIdTaken()
+    {
+        using var metrics = new SkippedMetrics();
+        var world = new World { LookupFaults = true, FinalDelivery = true };
 
         var result = await world.Handler().ApplyAsync(world.Context(), OutcomeApplyMode.Draft, CancellationToken.None);
 
         result.Should().Be(OutcomeApplyResult.Refused(EmailDraftHandler.Codes.IdTaken));
         world.Creates.Should().BeEmpty();
-        world.Logs.Should().Contain(l => l.Contains(nameof(TimeoutException))).And.NotContain(l => l.Contains("Simulated"));
+        metrics.Skipped.Should().Equal((EmailDraftHandler.Producer, EmailDraftHandler.ReasonIdTaken));
+        world.Logs.Should().NotContain(l => l.Contains("Simulated"));
     }
 
     [Fact(DisplayName = "407b (D3, must not fire): this application's own draft for this recipient is delivered: Done, no create, no recheck")]
@@ -198,10 +228,22 @@ public sealed class EmailDraftHandlerTests
         result.Should().Be(OutcomeApplyResult.Refused(EmailDraftHandler.Codes.IdTaken));
     }
 
-    [Fact(DisplayName = "407b (option A, must fire): on the create's id-taken answer, a re-read that faults is id_taken")]
-    public async Task OnTheCreatesAnswer_AReadFault_IsIdTaken()
+    [Fact(DisplayName = "407b (F1-b, must fire): on the create's id-taken answer, a re-read that faults is retried: thrown, not counted")]
+    public async Task OnTheCreatesAnswer_AReadFault_IsRetried()
     {
+        using var metrics = new SkippedMetrics();
         var world = new World { PlantOnCreate = (App, User), FaultAfterCreate = true };
+
+        await FluentActions.Awaiting(() => world.Handler().ApplyAsync(world.Context(), OutcomeApplyMode.Draft, CancellationToken.None))
+            .Should().ThrowAsync<EmailDraftTransientFaultException>().Where(e => e.Code == EmailDraftHandler.Codes.IdTaken);
+        metrics.Skipped.Should().BeEmpty();
+        world.Creates.Should().ContainSingle("one create-only attempt; the retry reads again before any create");
+    }
+
+    [Fact(DisplayName = "407b (F1-b, as ruled): on the create's id-taken answer, a re-read that faults on the FINAL delivery is id_taken")]
+    public async Task OnTheCreatesAnswer_AReadFault_OnTheFinalDelivery_IsIdTaken()
+    {
+        var world = new World { PlantOnCreate = (App, User), FaultAfterCreate = true, FinalDelivery = true };
 
         var result = await world.Handler().ApplyAsync(world.Context(), OutcomeApplyMode.Draft, CancellationToken.None);
 
