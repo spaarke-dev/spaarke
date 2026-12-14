@@ -281,3 +281,16 @@ No F-class finding open.
 - `FullyQualifiedName~Ip|FullyQualifiedName~Wizard`: 9639 passed, 0 failed, 10 skipped (was 9625: +14).
 - ArchTests, full run: 3593 passed, 0 failed. No pin changed.
 - `dotnet build src/server/api/Sprk.Bff.Api/`: 0 warnings, 0 errors. `dotnet format whitespace . --folder --include <the 5 changed .cs files> --verify-no-changes`: clean (CRLF kept).
+
+## uac-r2 pass 2 (2026-12-13): FIX with one F4, fixed
+
+- **F4-1:** only the writer and the row's own members may read the raw completer. `IpWizardRunBindingGuardTests.StoredCompleterPin` pins `IpWizardRunRow.get_StoredCompleter` to `IpWizardRunWriter` itself plus the row's `get_CompletedBy`, `PrintMembers` and `Deconstruct`.
+  - Must fire: the `ForeignStoredCompleterRead` control. A probe class in the BFF reading `StoredCompleter` failed the real-assembly test; the probe was then removed.
+  - Must not fire: the `CompletedByRead` control and the real assembly.
+  - Pin health: `TheStoredCompleterPinListsTheRowsOwnReaders`.
+- **K accepted, no change:**
+  - K1: a no-op re-commit by B on a fully created Completing run makes B the completer. b3 must word "completer" as "completed the run", not "created a member".
+  - K2: a non-transient refused member create on B's account still writes progress (data-driven, as on A's path).
+  - K3: a transient create fault answers 403.
+  - K4: B's pending completer survives A's later Failed progress.
+  - K5: the Secure Record Owners readers see the raw column natively while a run is Completing (the existing K7).
