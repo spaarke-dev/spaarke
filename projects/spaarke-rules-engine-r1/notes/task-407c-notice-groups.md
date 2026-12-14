@@ -206,3 +206,7 @@ Accepted known limits (uac-r2 pass 1):
 
 - **Content person role codes never resolve.** The content's Notify recipient roles are upper-case codes (`rule.schema.json $defs/code`: `RESPONSIBLE_ATTORNEY` in 8 rules, `CLIENT_CONTACT` in 2), while the 407a person map (`TaskAssigneeRoles.ColumnByRole`) is camelCase (`responsibleAttorney`, ...). As shipped, those notices are `role_not_in_map`, and the dedupe in this task only meets a person intent whose role is in the map. Needs an owner decision (map the content codes in `TaskAssigneeRoles`, or change the content); likely a follow-up issue against 407a.
 - The `DocketingSettingsValidator` reads notice groups (not their types), so it is not in the guard's allowed list and names no notice group type.
+
+### DEV probe of the share query (2026-12-13, read-only)
+
+The SHARES query (`principalobjectaccessset?$select=principalobjectaccessid&$filter=principalid eq <team> and (accessrightsmask gt 0 or inheritedaccessrightsmask gt 0)&$top=1`) ran against spaarkedev1 for all 22 teams: 18 owner teams (teamtype 0) and 4 access teams (teamtype 1). There were no errors, and 8 teams returned a share row. The query is valid on DEV, and the filter on both masks is accepted. It was run with the operator's delegated az CLI token, not the BFF app identity, so it validates the query's shape, not the app user's read privilege on principalobjectaccess. That privilege is the platform's (the app user is System Administrator on DEV).
