@@ -195,7 +195,8 @@ const EXPECTED_WIDGETS = [
     type: 'SearchResults',
     displayName: 'Search Results',
     category: 'search',
-    allowMultiple: true,
+    // #4237: one results tab; the Assistant's next search refreshes it (WorkspacePane widget_load reuse rule).
+    allowMultiple: false,
     defaultOrder: 20,
   },
   {
