@@ -59,7 +59,8 @@ public sealed partial class IpFamilyWizardCommitTests
     private readonly List<Entity> _runs = [];
     private readonly List<string> _events = [];
     private readonly object _gate = new();
-    private readonly IpWizardRunTokenProtector _tokens = new(new EphemeralDataProtectionProvider(), TimeProvider.System);
+    private readonly Microsoft.Extensions.Time.Testing.FakeTimeProvider _clock = new(TimeProvider.System.GetUtcNow());
+    private readonly IpWizardRunTokenProtector _tokens;
     private readonly FakeMembers _members;
     private int _version = 1;
 
@@ -68,6 +69,7 @@ public sealed partial class IpFamilyWizardCommitTests
 
     public IpFamilyWizardCommitTests()
     {
+        _tokens = new(new EphemeralDataProtectionProvider(), _clock);
         _user.AddRight(Family, "WO-PAT-PCT", "WO", lifecycle: 659490001, id: Pct);
         _reference = _user.AsApp();
 
@@ -77,7 +79,7 @@ public sealed partial class IpFamilyWizardCommitTests
             .ReturnsAsync((string? token, string set, Guid id, CancellationToken _) =>
                 token == CallerToken && _rights.TryGetValue((set, id), out var r) ? r : AccessRights.None);
         _probe.Setup(p => p.CallerHoldsPrivilegeAsync(CallerToken, It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
-        _probe.Setup(p => p.GetCallerSystemUserIdAsync(CallerToken, It.IsAny<CancellationToken>())).ReturnsAsync(CallerId);
+        _probe.Setup(p => p.GetCallerSystemUserIdAsync(CallerToken, It.IsAny<CancellationToken>())).ReturnsAsync(() => _who);
         _members = new FakeMembers(this);
 
         _app.Setup(a => a.RetrieveAsync("systemuser", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
@@ -120,6 +122,8 @@ public sealed partial class IpFamilyWizardCommitTests
             {
                 lock (_gate)
                 {
+                    if (_failProgress)
+                        throw new HttpRequestException("The progress write timed out.");
                     var row = _runs.Single(r => r.Id == id);
                     if (row.RowVersion != version)
                         throw new DBConcurrencyException("ConcurrencyVersionMismatch (0x80060882)");
@@ -139,13 +143,13 @@ public sealed partial class IpFamilyWizardCommitTests
     private IpFamilyWizardService Service()
     {
         var gate = new OpenWallGate(this);
-        var runs = new IpWizardRunWriter(_app.Object, new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<IpWizardRunWriter>.Instance);
-        var binding = new IpWizardRunBinding(gate, _tokens, _engine, runs, NullLogger<IpWizardRunBinding>.Instance);
+        var runs = new IpWizardRunWriter(_app.Object, new RecordOwnershipResolverDouble(), TimeProvider.System, Log<IpWizardRunWriter>());
+        var binding = new IpWizardRunBinding(gate, _tokens, _engine, runs, Log<IpWizardRunBinding>());
         var mappings = new Mock<IFieldMappingDataverseService>();
         mappings.Setup(m => m.GetFieldMappingProfilesForPurposeWithRulesAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), true, It.IsAny<CancellationToken>()))
             .ReturnsAsync([]);
         return new IpFamilyWizardService(_user, _app.Object, mappings.Object, new NoEngineTasksPreview(), _tokens, binding, runs, _members,
-            NullLogger<IpFamilyWizardService>.Instance);
+            Log<IpFamilyWizardService>());
     }
 
     private static IpFamilyWizardRequest Request(string? token, params IpFamilyWizardMemberRequest[] members) =>
@@ -205,7 +209,7 @@ public sealed partial class IpFamilyWizardCommitTests
     {
         static string KeyOf(string column) => column switch
         {
-            "sprk_iprightid" => "sprk_iprightid",
+            "sprk_iprightid" or "sprk_filingbatchid" or "sprk_wizardmemberkey" => column,
             _ => "_" + column + "_value",
         };
 
@@ -224,6 +228,7 @@ public sealed partial class IpFamilyWizardCommitTests
 
             e["sprk_lifecycle"] = row["sprk_lifecycle"]?.GetValue<long>();
             e["sprk_filingbatchid"] = row["sprk_filingbatchid"]?.GetValue<string>();
+            e["sprk_wizardmemberkey"] = row["sprk_wizardmemberkey"]?.GetValue<string>();
             found.Entities.Add(e);
         }
 
@@ -231,10 +236,10 @@ public sealed partial class IpFamilyWizardCommitTests
     }
 
     private sealed class OpenWallGate(IpFamilyWizardCommitTests t) : IpWizardCallerGate(
-        t._probe.Object, null!, t._recipients.Object, t._app.Object, NullLogger<IpWizardCallerGate>.Instance)
+        t._probe.Object, null!, t._recipients.Object, t._app.Object, t.Log<IpWizardCallerGate>())
     {
         internal override Task<SecureShareWallDecision> CallerWallAsync(Guid callerId, Guid familyId, CancellationToken ct) =>
-            Task.FromResult(new SecureShareWallDecision(SecureShareWallOutcome.NotWalled, []));
+            Task.FromResult(new SecureShareWallDecision(t._walled.Contains(callerId) ? SecureShareWallOutcome.Walled : SecureShareWallOutcome.NotWalled, []));
     }
 
     /// <summary>The create pipeline over the caller's right table, with the run key's alternate key (filing batch + member key) enforced.</summary>
@@ -617,7 +622,7 @@ public sealed partial class IpFamilyWizardCommitTests
 
         var result = await CommitAsync(request);
 
-        result.Failure.Should().Match<IResult?>(r => IsGateRefusal(r), "completing another person's run is b2c; until then the one refusal");
+        result.Failure.Should().Match<IResult?>(r => IsGateRefusal(r), "b2c: another person's Failed run is not completable; its starter re-drives it");
         _events.Should().BeEmpty();
         _members.Bodies.Should().BeEmpty();
         var json = JsonSerializer.Serialize(result);
