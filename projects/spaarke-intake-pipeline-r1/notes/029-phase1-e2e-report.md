@@ -34,6 +34,18 @@ Test User 1 (owner's sign-in in the session browser) opened RQST-0025, used **De
 - "What was found" showed "No evidence was recorded": expected, the item was raised on 2026-12-11 before #4120; the evidence check runs on a fresh NDA.
 - Not yet checked: the requester's view in the External SPA (no outputs, "In review") — needs the test contact's sign-in.
 
+## A6 duplicate re-send — 2026-12-14, build 84: PASS
+Owner go (2026-12-11 sitting). One extra `IntakeRun` message on `sdap-jobs`, same MessageId and idempotency key (`intake-run-{runId:N}`) as the original, for each of two runs; before/after snapshots of the request, runs, communications, Decision Records, documents and approval items.
+- **Finished run** (RQST-0023, Completed), 05:29:21Z: handler logged "already terminal (2); nothing to do". Nothing changed.
+- **Run waiting for approval** (RQST-0026), 05:29:43Z: the run was claimed, re-entered its Approve slot and stayed "awaiting approval"; it re-sent the approval trigger under its original key, which reported hits=1, created=0. No second Work Item, no stage change, no email, no new document or Decision Record. Only the run row changed (claim bookkeeping).
+- Side effect, expected from #4120: the re-trigger filled the evidence of RQST-0026's existing approval item (it had none, raised before the fix). See next section.
+
+## Approval evidence (#4120) on a live item — 2026-12-14, build 84: PASS, with #3498
+Test User 1 opened RQST-0026's approval in Record Decisions (no decision taken; item still unclaimed). Evidence lists five lines: External Redline, Clean copy, Internal Redline, Clause table, Submitted document, each "Open in Spaarke".
+- External Redline opens in one click; the document preview shows it.
+- Clause table opens the analysis record in one click (regarding RQST-0026), but its workspace stays empty and the assistant reports a 403 on session create: **#3498** (analysis surfaces refuse an analysis filed under a service request; fails closed). Not a #4120 defect, but #3498 is now visible on the approval path.
+- The fresh Front Door NDA (step 1) still covers evidence written at raise time rather than by a later fill.
+
 ## A5 status emails, RQST-0023 (approved 2026-12-11 05:25Z, pre-fix build)
 - Bell message posted on the request at 05:25:42Z: PASS.
-- Email updates ON, kill switch on since 02:59:17Z, request submitted 03:40Z. Only **one** status email exists (Returned, 05:25:50Z); none for In review or Awaiting approval. **Suspected defect** (expected one per stage change). Dev logs for 2026-12-11 are no longer retained; re-check on the next fresh request with email updates on before filing.
+- One status email (Returned, 05:25:50Z): **PASS, as designed.** The request's audit history shows "send email updates" was off at submit (03:40:41Z) and switched on at 03:53:55Z, after the stage changes to In review (03:43:41Z) and Awaiting approval (03:47:27Z). Only the Returned change happened while it was on. The run's state records no status-email failure. (First read as a defect; corrected on 2026-12-14 from the audit rows.)
