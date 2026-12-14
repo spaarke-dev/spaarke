@@ -96,6 +96,18 @@ mcp-r2 reviews the MCP part. Owner's call whether to do it now or later.
 
 **Hold lifted (2026-12-10, ebilling-r1 via intake-r1):** intake 042 goes with option 1. ebilling-r1 writes one new, single-delivery finance job in `Services/Finance` after its UAT: `IDocumentTextSource`, then `IInvoiceAi.ClassifyAsync`; it writes classification, confidence, `sprk_invoicereviewstatus` = ToReview (when empty) and the four hint columns. The matter suggestion is not needed for eBilling R1 (D-62, D-65), so #3970 may delete `IRecordMatchService` / `RecordMatchService` as planned. In the same change, remove the `sprk_mattersuggestedref` column from the Invoice Review Queue view, or leave it blank. Nothing reads `sprk_invoicehintsjson`. Intake 042 adds only the enqueue at the intake mailbox (`{ DocumentId }`, key `InvoiceClassification:{documentId}`, on a closed list of file types, only when the job type is registered).
 
+### ISS-001 — Copilot search answers come as widget cards plus an improvised table
+
+| Field | Value |
+|---|---|
+| **Status** | Open, routed to spaarkeai-mcp-bff-api-r2 |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-13 |
+| **Source** | Task 053 owner test on dev (candidate 81) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4238 |
+
+**Description**: the Spaarke Copilot plugin has no search skill, so after the search results widget the model writes its own grouped table and users get two presentations of one result. Fix: a `spaarke-search` skill in `src/solutions/CopilotPlugins/spaarke/skills/` (one-line summary when the widget shows; otherwise one table: document link, record, type, description, copies combined), optionally the widget as a table. Owner: mcp-r2 (plugin skills and widget); this project tracks it to closure. **Related**: #4237 (the Console side, task 054).
+
 ---
 
 ## In Progress
