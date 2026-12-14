@@ -4,6 +4,7 @@ using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Ai.Nodes;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Notify;
 using Sprk.Bff.Api.Services.Rules.Sweeps.Miss;
 using Xunit;
@@ -252,6 +253,12 @@ public sealed class MissFallbackTests
         MissNotifier.FallbackRole.Should().Be(NoticeGroups.FallbackRole);
         TaskAssigneeRoles.ColumnByRole[MissNotifier.FallbackRole].Should().Be("sprk_assignedparalegal1");
     }
+
+    // ── uac-r2 411e F3: the sweep reads every column the K3 link check needs ────────────────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "411e F3: the sweep's query reads every column of the engine-Task origin check (the source Action, the intent key)")]
+    public void TheQuery_ReadsTheOriginColumns() =>
+        MissQuery.Columns.Should().Contain(EngineTaskOrigin.TaskColumns, "a dropped column would make every fallback fallback_unresolved");
 
     private static Guid RowOf(Guid task, Guid user) => NotifyHandler.OutboxRowIdFor(MissNotifier.IntentKeyOf(task, Due), user);
 }

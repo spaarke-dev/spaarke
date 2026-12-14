@@ -293,7 +293,8 @@ internal sealed class MissWorld
             found = found.OrderBy(r => new SqlGuid(r.Id));
         }
 
-        var rows = found.Select(Clone).ToList();
+        // Dataverse returns only the requested columns (uac-r2 F3): a column the query drops is absent, never silently present.
+        var rows = found.Select(r => Project(Clone(r), query.ColumnSet)).ToList();
         return new EntityCollection(query.TopCount is { } top ? rows.Take(top).ToList() : rows);
     }
 
@@ -351,6 +352,16 @@ internal sealed class MissWorld
         }
 
         return System.Threading.Tasks.Task.CompletedTask;
+    }
+
+    private static Entity Project(Entity row, ColumnSet columns)
+    {
+        if (columns.AllColumns)
+            return row;
+
+        foreach (var name in row.Attributes.Keys.Where(k => !columns.Columns.Contains(k)).ToList())
+            row.Attributes.Remove(name);
+        return row;
     }
 
     private static Entity Clone(Entity row)
