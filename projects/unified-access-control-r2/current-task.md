@@ -2,7 +2,7 @@
 
 > **Format:** CURRENT state only; rewrite at each checkpoint, keep ≤ 10 KB. Standing rules: project `CLAUDE.md`. Every ruling: `notes/decisions.md`. Private details: `~/.claude/projects/c--code-files-spaarke-wt-unified-access-control-r2/private-*.md` (none exist under the new account).
 
-> **Last Updated**: 2026-12-13 late (uac-r2). **LIVE 83 d05d1c3e10 (contracts-r2 + master 432693bf2f), GATE PASS** (started 21:14:03Z, gate to 21:46Z). Rollback = 82 6f3618bc63 (C:/wtdep82). **Candidate 84 = d9ca29afae** (contracts-r2 + master 263989db3a: #4261, #4263, #4268 407a, #4271), owner go given ("Yes include and then proceed build 84"); build and tests running in C:/wtdep84 (log: scratchpad c84-test.log, trx in scratchpad c84trx). Gate query: `notes/gate-bff-dev.ps1 -Start <ISO>`.
+> **Last Updated**: 2026-12-13 late (uac-r2). **LIVE 84 d9ca29afae (contracts-r2 + master 263989db3a: #4261, #4263, #4268 407a, #4271), GATE PASS** (started 2026-12-14 04:13:16Z, gate to 04:43Z). Rollback = 83 d05d1c3e10 (C:/wtdep83). Next candidate queue: #4277 9cdfa40d5c; 407b (accepted d972f7f423) and 407c (accepted 1d70b8b860; owner changes coming back for review) once merged. Gate query: `notes/gate-bff-dev.ps1 -Start <ISO>`.
 >
 > **New-account environment:**
 > - az: device-code sign-in with `--tenant a221a95e-…`, `core.enable_broker_on_windows=false`, default subscription 484bc857 (dev).
@@ -14,8 +14,8 @@
 | Field | Value |
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy. A live action needs the owner's go IN THIS SESSION; a relayed go is not a go. Agents never change app settings or Key Vault (names only). At most 2 agents; Opus for authorization work (two passes). Don't merge other sessions' PRs. |
-| **Live** | 83 d05d1c3e10. Rollback 82 (C:/wtdep82). C:/wtdep81 and older, and C:/wtrole84 (role script worktree), can go (Remove-WorktreeSafe). |
-| **NEXT ACTION** | When the c84 build/test background job finishes: read c84-test.log; re-run failed classes alone; BEFORE notices (12 sessions incl. contracts via specialist-legal-agents) → remove publish, t0, Deploy-BffApi.ps1 from C:/wtdep84 in background → find "Application started" after t0 → LIVE notices → background Start-Sleep 1700 + gate → compare 7 days → GATE notices. Tell consolidation-r1 the SHA (it asked) and that the Console deploy is the owner's call. |
+| **Live** | 84 d9ca29afae. Rollback 83 (C:/wtdep83). C:/wtdep82 and older, and C:/wtrole84, can go (Remove-WorktreeSafe). |
+| **NEXT ACTION** | Wait for peers: 407c owner-change head + the RV074 commit (rules-engine; review: hard cap maximum, save-time check is advisory only, delivery re-checks everything); word-add-in 156 code (two passes); merged SHAs for 407b/407c → candidate 85. After the first live 407b draft: check createdby = the SDK WhoAmI. |
 
 ## Done today on DEV (owner go in this session)
 - NOTIFICATIONOUTBOX-4177 applied (Basic User Read Basic on sprk_notificationoutbox); NOTIFICATIONOUTBOX-4168 removed (Core User Create/Write/Delete/Append/AppendTo/Share). -Verify PASS. Rollback: `Set-FeatureRolePrivileges.ps1 -Restore -Gap NOTIFICATIONOUTBOX-4168 -Apply`. 10 pre-existing depth drifts → #4276.
