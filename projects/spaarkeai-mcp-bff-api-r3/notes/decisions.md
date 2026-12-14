@@ -171,3 +171,7 @@ Owner chose option A: a new task 030 adds opt-in props to the shared Create Matt
 ## Task 026 publish size (2026-12-13)
 
 Fresh worktree at 8dbf01fb8c vs merge-base e919ae9070: 42.86 -> 42.99 MB (+0.13 MB cumulative for the project; 026 adds about +0.02 MB over 024), 185 files each side, Compress-Archive Optimal; widget pages not built on either side. No vulnerable packages; no package changed.
+
+## Task 030 — host-staged files contract (2026-12-13)
+
+Implementer choices within option A: `hostStagedFiles` set (even `[]`) puts Add file(s) in host mode (read-only list, no drop zone, `initialFiles`/`initialFileRefs` ignored, nothing uploaded at Finish); the pre-fill sends the ids only, as a JSON string `{"hostFileIds":[...]}` POSTed through the injected `authenticatedFetch` to the usual pre-fill route, which the host answers. `navPropFetch` is typed `typeof fetch` (discoverNavProps unchanged) and covers the matter/project create and the project account link; Next Steps follow-ons keep the global fetch (029 sets `hideNextSteps`). Detail: notes/task-030-notes.md.

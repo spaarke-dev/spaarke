@@ -57,6 +57,7 @@ import { completeOrClose } from '../../services/surfaceHandoff/readHandoff';
 import { cleanGuid } from '../../utils/guid';
 import { ProjectFilingChoice, readProjectFiling, type ProjectFiling } from './projectFilingChoice';
 import type { IEmailComposeHandlers } from '../EmailComposer/composeOnlySend';
+import type { IHostStagedFile } from '../FileUpload/fileUploadTypes';
 import { createWebApiFromDataService } from '../../utils/adapters/dataServiceWebApiAdapter';
 
 // ---------------------------------------------------------------------------
@@ -240,6 +241,23 @@ export interface ICreateMatterWizardProps {
    * Copilot record-create widget. Defaults to `false` — the Next Steps step is shown, as before.
    */
   hideNextSteps?: boolean;
+  /**
+   * Files the host already holds and saves with the matter itself (spaarkeai-mcp-bff-api-r3 task 030, FR-04; set by the
+   * Microsoft 365 Copilot record-create widget). Add file(s) lists them as added and read-only, with no drop zone and
+   * no remove; the AI pre-fill runs from them by POSTing `{ "hostFileIds": [...] }` (no bytes) to
+   * `{bffBaseUrl}/api/workspace/matters/pre-fill` through {@link authenticatedFetch}, which the host answers; Finish
+   * uploads nothing and creates no document for them. `initialFileRefs` is then ignored. Omitted — the Add file(s)
+   * step, pre-fill and uploads are as before.
+   */
+  hostStagedFiles?: ReadonlyArray<IHostStagedFile>;
+  /**
+   * The fetch the Finish's nav-prop discovery (`discoverNavProps`: the `/api/data/v9.0/EntityDefinitions(...)`
+   * metadata read) runs through (spaarkeai-mcp-bff-api-r3 task 030, FR-04g), so a host with no Dataverse session
+   * answers it and the global fetch is not called. Covers the matter create and its document link; the Next Steps
+   * follow-ons (work assignment, event) keep their own discovery, so such a host also sets {@link hideNextSteps}.
+   * Omitted — the global fetch, as before.
+   */
+  navPropFetch?: typeof fetch;
 }
 
 // ---------------------------------------------------------------------------
@@ -283,6 +301,8 @@ export const CreateMatterWizard: React.FC<ICreateMatterWizardProps> = ({
   initialAssociation,
   lockAssociation,
   hideNextSteps,
+  hostStagedFiles,
+  navPropFetch,
 }) => {
   // Assistant hand-off pre-seed (task 013): merge the drafted values over the empty
   // defaults so the wizard opens PRE-FILLED. Stable per `initialFormValues` identity
@@ -296,7 +316,13 @@ export const CreateMatterWizard: React.FC<ICreateMatterWizardProps> = ({
   // Fetch the drafted-from session document(s) from the BFF and pre-seed them into the Add
   // file(s) step (via `config.initialFiles`) so they ride the wizard's own upload+link+index
   // pipeline into the new matter's container. Shared with CreateEventWizard via useHandoffFileLeg.
-  const handoffFiles = useHandoffFileLeg(open, initialFileRefs, authenticatedFetch, bffBaseUrl);
+  // mcp-r3 task 030: with host-staged files the hand-off files are not fetched (the Add file(s) step would ignore them).
+  const handoffFiles = useHandoffFileLeg(
+    open,
+    hostStagedFiles ? undefined : initialFileRefs,
+    authenticatedFetch,
+    bffBaseUrl
+  );
 
   // -- Entity-specific form state --
   const [step2Valid, setStep2Valid] = React.useState(false);
@@ -312,6 +338,16 @@ export const CreateMatterWizard: React.FC<ICreateMatterWizardProps> = ({
       setStep2FormValues(seededFormState);
     }
   }, [open, seededFormState]);
+
+  // Host mode (task 030 fix 1): true once the host pre-fill was applied, so Back-then-Next (the info step remounts)
+  // does not re-run it over the user's edits. Reset each time the wizard opens.
+  const hostPrefillDoneRef = React.useRef(false);
+  React.useEffect(() => {
+    if (open) hostPrefillDoneRef.current = false;
+  }, [open]);
+  const handleHostPrefillApplied = React.useCallback(() => {
+    hostPrefillDoneRef.current = true;
+  }, []);
 
   // -- Search callbacks --
   const handleSearchContacts = React.useCallback(
@@ -390,6 +426,8 @@ export const CreateMatterWizard: React.FC<ICreateMatterWizardProps> = ({
       initialFiles: handoffFiles,
       // mcp-r3 task 027 (FR-16): opt-in; omitted → Next Steps shown as before.
       hideNextSteps,
+      // mcp-r3 task 030: opt-in; omitted → the Add file(s) step as before.
+      hostStagedFiles,
 
       // Associate To step — optional step 1.
       // Requires navigationService (for the Dataverse lookup dialog).
@@ -429,6 +467,9 @@ export const CreateMatterWizard: React.FC<ICreateMatterWizardProps> = ({
               dataService={dataService}
               uploadedFileNames={wizardFiles.map(f => f.name)}
               uploadedFiles={wizardFiles}
+              hostStagedFiles={hostStagedFiles}
+              hostPrefillDone={hostPrefillDoneRef.current}
+              onHostPrefillApplied={handleHostPrefillApplied}
               onValidChange={setStep2Valid}
               onSubmit={values => setStep2FormValues(values)}
               initialFormValues={step2FormValues}
@@ -511,7 +552,8 @@ export const CreateMatterWizard: React.FC<ICreateMatterWizardProps> = ({
           authenticatedFetch,
           bffBaseUrl,
           context.speContainerId || undefined,
-          tenantId
+          tenantId,
+          navPropFetch
         );
         // Task 021 (FR-16): the server creates the matter (POST /api/v1/child-records/sprk_matter). The
         // AssociateToStep selection goes to that route as the explicit mapping source, and the SERVER maps the
@@ -755,6 +797,9 @@ export const CreateMatterWizard: React.FC<ICreateMatterWizardProps> = ({
       initialAssociation,
       lockAssociation,
       hideNextSteps,
+      hostStagedFiles,
+      navPropFetch,
+      handleHostPrefillApplied,
       handleAssociationChange,
       filingView,
       moveProject,

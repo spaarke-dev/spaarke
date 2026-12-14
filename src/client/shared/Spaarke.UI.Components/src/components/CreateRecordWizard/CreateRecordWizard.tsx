@@ -33,6 +33,11 @@
  *                       when config.hideNextSteps is true (mcp-r3 task 027)
  *   [3+] Dynamic     -- Assign Resources, Draft Summary, Send Email
  *
+ * Host-staged files (mcp-r3 task 030): when config.hostStagedFiles is set, Add
+ * file(s) lists those files read-only (no drop zone, remove button or
+ * existing-record picker) and the wizard's own file list stays empty, so
+ * onFinish receives no file to upload.
+ *
  * @see WizardShell -- underlying generic dialog shell
  * @see ADR-012 -- Shared Component Library
  */
@@ -44,9 +49,9 @@ import { WizardStepHeader } from '../Wizard/WizardStepHeader';
 import { WizardShell } from '../Wizard/WizardShell';
 import type { IWizardShellHandle, IWizardStepConfig, IWizardSuccessConfig } from '../Wizard/wizardShellTypes';
 
-import { FileUploadZone } from '../FileUpload/FileUploadZone';
+import { FileUploadZone, resolveUploadedFileType } from '../FileUpload/FileUploadZone';
 import { UploadedFileList } from '../FileUpload/UploadedFileList';
-import type { IUploadedFile, IFileValidationError } from '../FileUpload/fileUploadTypes';
+import type { IUploadedFile, IUploadedFileListItem, IFileValidationError } from '../FileUpload/fileUploadTypes';
 import { cleanGuid } from '../../utils/guid';
 import { closestDialogOrSelf, useFocusReturn } from '../../utils/focusReturn';
 import type { ILookupItem } from '../../types/LookupTypes';
@@ -286,11 +291,28 @@ export const CreateRecordWizard: React.FC<ICreateRecordWizardProps> = ({
   // (config.initialFiles is unchanged by a remove). No-op for the 6 wizards that
   // never set it. Runs AFTER the reset effect (definition order) so an already-set
   // array survives the open transition.
+  // mcp-r3 task 030: with host-staged files the wizard's own list stays empty (nothing it could upload), so the
+  // hand-off files are not seeded.
+  const hostStagedMode = config.hostStagedFiles !== undefined;
   React.useEffect(() => {
-    if (open && config.initialFiles && config.initialFiles.length > 0) {
+    if (open && !hostStagedMode && config.initialFiles && config.initialFiles.length > 0) {
       fileDispatch({ type: 'ADD_FILES', files: config.initialFiles });
     }
-  }, [open, config.initialFiles]);
+  }, [open, hostStagedMode, config.initialFiles]);
+
+  // -- Host-staged files (mcp-r3 task 030): the read-only rows of the Add file(s) step --
+  // Keyed by the host's id; the icon follows the name's extension, then the MIME type, then the list's generic
+  // document icon.
+  const hostStagedListItems = React.useMemo<IUploadedFileListItem[]>(
+    () =>
+      (config.hostStagedFiles ?? []).map(f => ({
+        id: f.hostFileId,
+        name: f.name,
+        sizeBytes: f.sizeBytes,
+        fileType: resolveUploadedFileType(f.name, f.contentType) ?? 'docx',
+      })),
+    [config.hostStagedFiles]
+  );
 
   // -- Refs for stale closure prevention in dynamic step renderContent --
   const associationRef = React.useRef(association);
@@ -682,7 +704,11 @@ export const CreateRecordWizard: React.FC<ICreateRecordWizardProps> = ({
   }, [config]);
 
   // -- Step configurations --
-  const filesStepSubtitle = config.filesStepSubtitle ?? 'Upload documents for AI analysis, or click Next to skip.';
+  const filesStepSubtitle = hostStagedMode
+    ? hostStagedListItems.length > 0
+      ? `These files are added to the ${config.entityLabel} and used to pre-fill its details.`
+      : `No files are added to this ${config.entityLabel}.`
+    : (config.filesStepSubtitle ?? 'Upload documents for AI analysis, or click Next to skip.');
 
   const stepConfigs: IWizardStepConfig[] = React.useMemo(() => {
     const addFilesStep: IWizardStepConfig = {
@@ -702,7 +728,9 @@ export const CreateRecordWizard: React.FC<ICreateRecordWizardProps> = ({
       // existing-record pick, and the Skip button is hidden. Every other wizard
       // omits the flag → unchanged grounding-optional default (always advanceable).
       canAdvance: () =>
-        config.requireFilesStep ? fileState.uploadedFiles.length > 0 || selectedExistingRecord !== null : true,
+        config.requireFilesStep
+          ? fileState.uploadedFiles.length > 0 || hostStagedListItems.length > 0 || selectedExistingRecord !== null
+          : true,
       isSkippable: !config.requireFilesStep,
       renderContent: () => (
         <>
@@ -722,7 +750,8 @@ export const CreateRecordWizard: React.FC<ICreateRecordWizardProps> = ({
             </MessageBar>
           )}
 
-          {!selectedExistingRecord && (
+          {/* mcp-r3 task 030: host-staged files — no drop zone, no remove, no picker; the host's files read-only */}
+          {!hostStagedMode && !selectedExistingRecord && (
             <FileUploadZone onFilesAccepted={handleFilesAccepted} onValidationErrors={handleValidationErrors} />
           )}
 
@@ -730,8 +759,10 @@ export const CreateRecordWizard: React.FC<ICreateRecordWizardProps> = ({
             <UploadedFileList files={fileState.uploadedFiles} onRemove={handleRemoveFile} />
           )}
 
+          {hostStagedListItems.length > 0 && <UploadedFileList files={hostStagedListItems} readOnly />}
+
           {/* Existing-record picker (task 040) — opt-in via config.existingRecordPicker */}
-          {config.existingRecordPicker && fileState.uploadedFiles.length === 0 && (
+          {config.existingRecordPicker && !hostStagedMode && fileState.uploadedFiles.length === 0 && (
             <div className={styles.existingRecordRow} ref={existingRecordRowRef}>
               {existingRecordLookupError && (
                 <MessageBar intent="error" className={styles.errorBar}>
@@ -865,6 +896,8 @@ export const CreateRecordWizard: React.FC<ICreateRecordWizardProps> = ({
     existingRecordLookupPending,
     handleSelectExistingRecord,
     handleClearExistingRecord,
+    hostStagedMode,
+    hostStagedListItems,
   ]);
 
   // -- Render --

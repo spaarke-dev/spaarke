@@ -296,6 +296,9 @@ export const CreateRecordStep: React.FC<ICreateRecordStepProps> = ({
   dataService,
   uploadedFileNames: _uploadedFileNames,
   uploadedFiles,
+  hostStagedFiles,
+  hostPrefillDone,
+  onHostPrefillApplied,
   onValidChange,
   onSubmit,
   initialFormValues,
@@ -338,6 +341,10 @@ export const CreateRecordStep: React.FC<ICreateRecordStepProps> = ({
   }, [form]);
 
   // -- AI Pre-fill via shared hook --
+  const onHostPrefillAppliedRef = React.useRef(onHostPrefillApplied);
+  React.useEffect(() => {
+    onHostPrefillAppliedRef.current = onHostPrefillApplied;
+  }, [onHostPrefillApplied]);
   const handlePrefillApply = React.useCallback((resolved: IResolvedPrefillFields, _prefilledFieldNames: string[]) => {
     const fields: IAiPrefillFields = {};
     for (const [key, value] of Object.entries(resolved)) {
@@ -357,11 +364,14 @@ export const CreateRecordStep: React.FC<ICreateRecordStepProps> = ({
       dispatch({ type: 'APPLY_AI_PREFILL', fields });
     }
     dispatch({ type: 'AI_PREFILL_SUCCESS' });
+    onHostPrefillAppliedRef.current?.();
   }, []);
 
   const prefill = useAiPrefill({
     endpoint: PREFILL_PATH,
     uploadedFiles,
+    // mcp-r3 task 030: files the host holds; the pre-fill sends their ids, not bytes. Omitted → uploadedFiles.
+    hostStagedFiles,
     authenticatedFetch,
     bffBaseUrl,
     fieldExtractor: data => ({
@@ -393,7 +403,11 @@ export const CreateRecordStep: React.FC<ICreateRecordStepProps> = ({
     // shows the "AI Pre-filled" badge + per-field AI tags, exactly like a direct open
     // (assistant-enhancements-r1 UAT W-3). The file arrives async, so `skipIfInitialized`
     // flips false once it lands and the (re-evaluated) hook then runs.
-    skipIfInitialized: !!hasInitialValues && uploadedFiles.length === 0,
+    // mcp-r3 task 030: a host-staged file counts as a file to analyze.
+    // Host mode: once the host pre-fill has been applied, a Back-then-Next remount must not re-run it (task 030 fix 1).
+    skipIfInitialized: hostStagedFiles?.length
+      ? !!hostPrefillDone
+      : !!hasInitialValues && uploadedFiles.length === 0 && !hostStagedFiles?.length,
     logPrefix: 'CreateMatter',
   });
 

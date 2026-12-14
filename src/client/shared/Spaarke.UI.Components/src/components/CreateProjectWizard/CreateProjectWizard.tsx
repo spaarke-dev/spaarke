@@ -41,7 +41,7 @@ import { EntityCreationService } from '../../services/EntityCreationService';
 import { discoverNavProps } from '../../services/PolymorphicResolverService';
 import type { IDataService, INavigationService, IUploadService } from '../../types/serviceInterfaces';
 import type { ILookupItem } from '../../types/LookupTypes';
-import type { IUploadedFile, UploadedFileType } from '../FileUpload/fileUploadTypes';
+import type { IHostStagedFile, IUploadedFile, UploadedFileType } from '../FileUpload/fileUploadTypes';
 import { completeOrClose } from '../../services/surfaceHandoff/readHandoff';
 import { describeHeldBackForSecure, provisionSecureProject, type IProvisionProjectResult } from './provisioningService';
 import { SecureProvisioningOutcome } from './SecureProvisioningOutcome';
@@ -73,11 +73,13 @@ import { searchContactsAsLookup, searchUsersAsLookup } from '../../services/user
 async function associateProjectWithAccount(
   dataService: IDataService,
   projectId: string,
-  accountId: string
+  accountId: string,
+  navPropFetch?: typeof fetch
 ): Promise<void> {
   // The nav-prop of the project's account lookup, from the shared discovery (#2909: one query and one cache per
   // entity for the page). It never throws; when metadata is unavailable it returns [] and the known column name stands.
-  const accountRel = (await discoverNavProps('sprk_project')).find(e => e.referencedEntity === 'account');
+  // mcp-r3 task 030: through the host's fetch when it supplied one.
+  const accountRel = (await discoverNavProps('sprk_project', navPropFetch)).find(e => e.referencedEntity === 'account');
   const navPropBind = `${accountRel?.navPropName || 'sprk_Account'}@odata.bind`;
 
   await dataService.updateRecord('sprk_project', projectId, {
@@ -217,6 +219,23 @@ export interface ICreateProjectWizardProps {
    * Copilot record-create widget. Defaults to `false` — the Next Steps step is shown, as before.
    */
   hideNextSteps?: boolean;
+  /**
+   * Files the host already holds and saves with the project itself (spaarkeai-mcp-bff-api-r3 task 030, FR-04; set by
+   * the Microsoft 365 Copilot record-create widget). Add file(s) lists them as added and read-only, with no drop zone
+   * and no remove; the AI pre-fill runs from them by POSTing `{ "hostFileIds": [...] }` (no bytes) to
+   * `{bffBaseUrl}/api/workspace/projects/pre-fill` through {@link authenticatedFetch}, which the host answers; Finish
+   * uploads nothing and creates no document for them. `initialFileRefs` is then ignored. Omitted — the Add file(s)
+   * step, pre-fill and uploads are as before.
+   */
+  hostStagedFiles?: ReadonlyArray<IHostStagedFile>;
+  /**
+   * The fetch the Finish's nav-prop discovery (`discoverNavProps`: the `/api/data/v9.0/EntityDefinitions(...)`
+   * metadata read) runs through (spaarkeai-mcp-bff-api-r3 task 030, FR-04g), so a host with no Dataverse session
+   * answers it and the global fetch is not called. Covers the project create and its account link; the Next Steps
+   * follow-ons (work assignment, event) keep their own discovery, so such a host also sets {@link hideNextSteps}.
+   * Omitted — the global fetch, as before.
+   */
+  navPropFetch?: typeof fetch;
 }
 
 // ---------------------------------------------------------------------------
@@ -271,6 +290,8 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
   initialAssociation,
   lockAssociation,
   hideNextSteps,
+  hostStagedFiles,
+  navPropFetch,
 }) => {
   // Assistant hand-off pre-seed (UAT #1): merge the drafted values over the empty
   // defaults so the wizard opens PRE-FILLED. Stable per `initialFormValues` identity
@@ -300,7 +321,8 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
     }
     const sessionId = initialFileRefs?.sessionId;
     const fileIds = initialFileRefs?.fileIds;
-    if (!sessionId || !fileIds || fileIds.length === 0 || !authFetch || !bffBaseUrl) {
+    // mcp-r3 task 030: with host-staged files the hand-off files are not fetched (the Add file(s) step would ignore them).
+    if (hostStagedFiles || !sessionId || !fileIds || fileIds.length === 0 || !authFetch || !bffBaseUrl) {
       return;
     }
     const fileNames = initialFileRefs?.fileNames;
@@ -329,7 +351,7 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [open, initialFileRefs, authFetch, bffBaseUrl]);
+  }, [open, initialFileRefs, authFetch, bffBaseUrl, hostStagedFiles]);
 
   // Reset form state on open (to the seeded values, not bare empties, so a
   // hand-off-launched wizard re-opens pre-filled).
@@ -339,6 +361,16 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
       setFormValues(seededFormState);
     }
   }, [open, seededFormState]);
+
+  // Host mode (task 030 fix 1): true once the host pre-fill was applied, so Back-then-Next (the info step remounts)
+  // does not re-run it over the user's edits. Reset each time the wizard opens.
+  const hostPrefillDoneRef = React.useRef(false);
+  React.useEffect(() => {
+    if (open) hostPrefillDoneRef.current = false;
+  }, [open]);
+  const handleHostPrefillApplied = React.useCallback(() => {
+    hostPrefillDoneRef.current = true;
+  }, []);
 
   // ── Secure parent (preview only) ────────────────────────────────────────
   // A project under a secure matter is secure too: when the Matter chosen in "Associate To" is secure, the Secure
@@ -424,6 +456,8 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
       initialFiles: handoffFiles,
       // mcp-r3 task 027 (FR-16): opt-in; omitted → Next Steps shown as before.
       hideNextSteps,
+      // mcp-r3 task 030: opt-in; omitted → the Add file(s) step as before.
+      hostStagedFiles,
 
       // ── Associate To step (step 1) ──────────────────────────────────────
       // Allows the user to optionally link the new project to an Account or
@@ -454,6 +488,9 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
             onValidChange={setFormValid}
             onFormValues={setFormValues}
             uploadedFiles={wizardFiles}
+            hostStagedFiles={hostStagedFiles}
+            hostPrefillDone={hostPrefillDoneRef.current}
+            onHostPrefillApplied={handleHostPrefillApplied}
             initialFormValues={formValues}
             authenticatedFetch={authFetch}
             bffBaseUrl={bffBaseUrl}
@@ -519,7 +556,7 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
         // values travel; the server maps (fill-only), owns and numbers the project. The AssociateToStep selection is the
         // explicit mapping source, and a secure request is created secure from creation (task 049 fix round 2). Without
         // authFetch/bffBaseUrl the service refuses the create (it never falls back to Xrm.WebApi).
-        const projectService = new ProjectService(dataService, authFetch, bffBaseUrl);
+        const projectService = new ProjectService(dataService, authFetch, bffBaseUrl, navPropFetch);
         const result = await projectService.createProject(
           mergedFormValues,
           undefined,
@@ -744,7 +781,7 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
               }
             } else if (association.entityType === 'account') {
               // N:1 account lookup on the project record
-              await associateProjectWithAccount(dataService, projectId, association.recordId);
+              await associateProjectWithAccount(dataService, projectId, association.recordId, navPropFetch);
             }
           } catch (err) {
             const message = err instanceof Error ? err.message : String(err);
@@ -963,6 +1000,9 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
       initialAssociation,
       lockAssociation,
       hideNextSteps,
+      hostStagedFiles,
+      navPropFetch,
+      handleHostPrefillApplied,
       handleAssociationChange,
       parentSecure,
     ]

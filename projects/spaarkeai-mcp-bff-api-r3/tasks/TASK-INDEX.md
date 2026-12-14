@@ -25,7 +25,7 @@
 | 026 | `spaarke_commit_record_create` (FR-06) | 1 | ✅ [done] | 022, 024 | E | FULL | opus |
 | 027 | `hideNextSteps` prop + CreateProjectStep fetch fallback (FR-16, part 1) | 1 | ✅ [done] | none | C | FULL | opus |
 | 028 | BFF project↔matter link route (caller); move wizard `$ref` writes onto it (FR-16 part 2) | 1 | ✅ [done] | 027 | — (serial) | FULL | opus |
-| 030 | Opt-in host-staged files + discovery fetch seam in the Create wizards (FR-04, FR-16) | 1 | 🔲 [open] | 027, 028 | — (serial) | FULL | opus |
+| 030 | Opt-in host-staged files + discovery fetch seam in the Create wizards (FR-04, FR-16) | 1 | ✅ [done] | 027, 028 | — (serial) | FULL | opus |
 | 029 | Record-create widget hosting the Create wizards (FR-04) | 1 | 🔲 [open] | 024, 025, 026, 027, 028, 030 | E | FULL | opus |
 | 039 | Deploy Phase 1 to dev; create E2E; spike (d); routing eval | 1 | 🔲 [open] | 019, 020–027, 029 | — (serial) | STANDARD | sonnet |
 | 040 | Frozen-bytes tests for `DataverseUpdateRecordHandler` | 2 | ✅ [done] | none | A | STANDARD | sonnet |

@@ -4,7 +4,7 @@
     <title>Opt-in host-staged files + nav-prop discovery seam in the Create wizards (FR-04, FR-16)</title>
     <phase>1 Create</phase>
     <gate>startable — owner chose option A 2026-12-13 (notes/decisions.md "Task 029 — host-staged files")</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies shared .tsx wizards used by the Console; Console behaviour must stay byte-for-byte the same</rigor-reason>
     <model-tier>opus</model-tier>
