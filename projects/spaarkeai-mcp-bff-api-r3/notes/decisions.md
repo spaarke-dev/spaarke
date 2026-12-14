@@ -187,3 +187,11 @@ Implementer choices within option A: `hostStagedFiles` set (even `[]`) puts Add 
 ## Task 029 — form locked during the AI pre-fill (owner, 2026-12-13)
 
 Owner accepted (option A): in the Copilot create window the Enter Info step shows the shared wizard's loading placeholders until the AI pre-fill answers, exactly as the Console does, instead of FR-04(b) "the form stays editable meanwhile". The wait is bounded (55 s poll, p95 goal ≤ 15 s, D-001 Q3) and the four-step progress is shown. No UIC change. Deviation from spec FR-04(b), recorded here; revisit only if users report it.
+
+## Task 029 publish size (2026-12-13)
+
+Fresh worktrees, `dotnet publish -c Release`, Compress-Archive Optimal, no widget pages built on either side: master merge-base 42.864 MB → 029 commit 06fd3cf807 42.989 MB (+0.125 MB for the project so far; 029 itself adds only RecordCreateWidgetResource.cs, the embed is conditional on a built page). Built page 1.68 MB (1,757,979 bytes), under the 3 MB ceiling. No package change; no new CVE. Follow-up fix 7f4119bd06: the widget failed `tsc` in a clean checkout (UIC chat hook's pdfjs-dist / mammoth) — type-only declarations, proven in a clean worktree.
+
+## Task 044 — lookups proposed from a file (2026-12-13, technical decision)
+
+A lookup the pre-fill job proposes from a file arrives as a display name with no candidates, so the card cannot offer FR-11b's pick. Decision: task 042's draft view resolves file-proposed lookups into caller-readable candidates the same way as typed lookups (one exact match is selected, otherwise up to 25 candidates with nothing selected); the card treats any lookup row without candidates as not saveable. Rejected: resolving loosely at save (writes a guessed row) and dropping file lookups (loses the pre-fill's value).
