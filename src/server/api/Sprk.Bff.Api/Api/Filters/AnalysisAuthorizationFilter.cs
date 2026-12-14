@@ -507,17 +507,19 @@ public class AnalysisAuthorizationFilter : IEndpointFilter
 
     /// <summary>
     /// unified-access-control-r2 task 188 round 4a (F1-3): whether analysis <paramref name="analysisId"/> must be withheld
-    /// from the request's caller because THE external document narrowing hides a document its content derives from — its
-    /// source document (<c>sprk_documentid</c>) or its output file (<c>sprk_outputfileid</c>). The ONE helper of
-    /// <c>GET /api/ai/analysis/{analysisId}</c>, the chat analysis host and <c>GET /api/ai/chat/context-mappings/analysis/{analysisId}</c>.
+    /// from the request's caller: because THE external document narrowing hides a document its content derives from — its
+    /// source document (<c>sprk_documentid</c>), its output file (<c>sprk_outputfileid</c>) or its typed regarding document
+    /// (<c>sprk_regardingdocument</c>) — or because it is an analysis on a service request (GitHub #3498: internal only). The ONE
+    /// helper of <c>GET /api/ai/analysis/{analysisId}</c>, the chat analysis host, <c>GET /api/ai/chat/context-mappings/analysis/{analysisId}</c>
+    /// and the send-time field mapping.
     /// </summary>
     /// <remarks>
-    /// <para>A resolved INTERNAL systemuser is never narrowed and nothing is read (false). For any other caller (flagged
-    /// external, unresolved, or a failed lookup) the two links are read app-only (<see cref="IGenericEntityService"/>, as
-    /// the analysis-read rule reads its anchors) and decided by <see cref="InternalPlaneDocumentNarrowing.NarrowForExternalCallerAsync"/>
-    /// in ONE call. True when either document is hidden, when the narrowing faults (it then shows none), or when the links
-    /// cannot be read (undecidable: fail closed). An analysis with neither link populated derives from no document and is
-    /// unaffected.</para>
+    /// <para>A resolved INTERNAL systemuser is never withheld here and nothing is read (false). For any other caller (flagged
+    /// external, unresolved, or a failed lookup) <see cref="AnalysisWithholdingColumns"/> are read app-only in ONE read
+    /// (<see cref="IGenericEntityService"/>, as the analysis-read rule reads its anchors). True when the service-request anchor is
+    /// populated (no further read), when any document is hidden by <see cref="InternalPlaneDocumentNarrowing.NarrowForExternalCallerAsync"/>
+    /// (ONE call), when the narrowing faults (it then shows none), or when the row cannot be read (undecidable: fail closed). An
+    /// analysis with no service request and no document link is unaffected.</para>
     /// <para>Run AFTER the route's own read rule, so a caller the rule refuses costs no app-only read. ADR-015: the log
     /// carries the analysis id (as the rule's own lines do) and a reason code, never a document id.</para>
     /// </remarks>
