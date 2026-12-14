@@ -343,6 +343,9 @@ public sealed class McpCallerPathTests
             ["spaarke_review_agreement"] = ["documentId", "idempotencyKey", "practice", "side"], // specialist-legal-agents-contracts-r2 task 020 (profile-governed)
             ["spaarke_get_agreement_review"] = ["runId"], // specialist-legal-agents-contracts-r2 task 020 (profile-governed)
             ["spaarke_summarize_redline"] = ["documentId", "idempotencyKey", "practice", "side"], // specialist-legal-agents-contracts-r2 task 021 (profile-governed)
+            ["spaarke_compute_deadlines"] = ["actionId", "asOfDate", "familyId", "rightId"], // rules-engine-r1 task 604
+            ["spaarke_list_applicable_rules"] = ["actionId", "asOfDate", "familyId", "rightId"], // rules-engine-r1 task 604
+            ["spaarke_explain_deadline"] = ["taskId"], // rules-engine-r1 task 604
         }, options => options.WithStrictOrdering());
     }
 

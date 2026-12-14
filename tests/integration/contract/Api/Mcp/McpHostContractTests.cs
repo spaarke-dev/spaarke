@@ -347,6 +347,9 @@ public sealed class McpHostContractTests :
                 "spaarke_get_matter_summary", // r2 task 032a
                 "spaarke_compose_email", // r2 task 040
                 "spaarke_send_email", // r2 task 040 (app-only)
+                "spaarke_compute_deadlines", // rules-engine-r1 task 604
+                "spaarke_list_applicable_rules", // rules-engine-r1 task 604
+                "spaarke_explain_deadline", // rules-engine-r1 task 604
             ],
             "FR-01: tools/list returns exactly the pinned tools (each new tool task adds its row); the paging tool is spaarke_list_decision_page (task 022)");
 

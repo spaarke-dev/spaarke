@@ -88,6 +88,7 @@ public partial class RouteAuthorizationGuardTests
         ("Finance", McpToolsFinance),
         ("Email", McpToolsEmail),
         ("Agreements", McpToolsAgreements),
+        ("Rules", McpToolsRules), // spaarke-rules-engine-r1 task 604
     ];
 
     private static readonly Regex McpToolClass = new(
