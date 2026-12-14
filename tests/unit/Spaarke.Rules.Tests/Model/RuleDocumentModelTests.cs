@@ -316,7 +316,7 @@ public class RuleDocumentModelTests
 
         var notify = Assert.IsType<NotifyOutcome>(outcomes[0]);
         Assert.Equal(RuleNotifyChannel.InApp, notify.Channel);
-        Assert.Equal("RESPONSIBLE_ATTORNEY", notify.RecipientRole);
+        Assert.Equal("assignedAttorney1", notify.RecipientRole);
         var email = Assert.IsType<EmailOutcome>(outcomes[1]);
         Assert.Equal(ContentGate.Draft, email.Gate);
         Assert.True(email.External);

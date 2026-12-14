@@ -112,7 +112,7 @@ public sealed class WatchEvaluatorTests
     public void Trigger_ForeignOutcome_PlansNothing()
     {
         var rule = Watch();
-        rule["outcomes"] = JsonNode.Parse("""[{ "type": "Notify", "gate": "Auto", "template": "T", "recipientRole": "R", "channel": "inApp" }]""");
+        rule["outcomes"] = JsonNode.Parse("""[{ "type": "Notify", "gate": "Auto", "template": "T", "recipientRole": "assignedAttorney1", "channel": "inApp" }]""");
 
         var plan = Evaluator.Evaluate(TriggerContext(rule));
 

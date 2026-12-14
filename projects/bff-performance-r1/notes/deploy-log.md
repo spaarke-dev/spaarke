@@ -49,6 +49,8 @@ Before a hard reload the page ran its cached 1.18.11 bundle (fixed 5 s reads). N
 | 15:07:17 | PR #4040 merged to master on the owner's go ("Yes, merge when green"); all checks green, every test shard first-run pass | merge commit `4ab0c73918` | BFF parts (task 022, 492e7aa2df) wait for a DEV candidate through uac-r2 with the owner's deploy go; client parts already on dev |
 | 2026-12-10 (after 15:23Z) | uac-r2 BEFORE: dev BFF candidate 77 `95f9c76302` (= live `e9d1161deb` + master `baff617c56`) deploying with the owner's go; restart in ~30 min; rollback `e9d1161deb`. Carries #4040 + task 022, plus #4069 #4010 #4054 #4074 #4079 #4085 #4087 #4086 | uac-r2 message | Pending LIVE. Expected one-time effect (task 022): a post-send attachment job queued by the old build has no recorded drive item id, so the new build refuses it once with one bell, no retries. No dev BFF tests until LIVE. |
 | 2026-12-10 23:38:37Z | uac-r2 LIVE + GATE PASS: dev BFF candidate 77 `95f9c76302` live; runtime .NET 10.0.16 / ASP.NET Core 10.0.16; rollback `e9d1161deb` | uac-r2 message | 0 5xx, 0 exceptions, heartbeats ok. #4040 (incl. task 022) and #4069 live on dev: every BFF and client part of this project is now on dev. |
+| 2026-12-12 04:00:15Z | PR #4166 (task 023, sender checked before the attachment download on both email send paths) merged to master on the owner's go ("Yes, merge when green"); 49 checks pass, every Tier 2 test shard "All tests passed on first run"; uac-r2 ACCEPTED | merge commit `8599517c8b` | Waits for a DEV candidate through uac-r2 with the owner's deploy go. Consolidation's #4160 (one index per saved email) goes in candidate 80. |
+| 2026-12-12 | uac-r2 BEFORE: dev BFF candidate 80 (master `8599517c8b`, replacing 79 `b2414faad9`) deploying on the owner's go; carries #4166 (task 023) and consolidation's #4160 | uac-r2 message | Pending LIVE; then check: a refused sender answered before any attachment read; one index per saved email ("[ProfileReindex] No re-index after the profile"). |
 
 ## Candidate 77 — live send check (2026-12-11, owner sent "New test email" from a service request, three attachments)
 
@@ -66,3 +68,15 @@ Read from App Insights (`6a76b012-…9559`), no records written by the coordinat
 Notes:
 - The second indexing enqueue is not from this project's code: neither `492e7aa2df` nor #4069 adds one, and the Communication diff of candidate 77 has no enqueue change. One enqueue is the enrichment step's (since 2026-07); the other carries a different key. Harmless (same chunks, ~1.5 s of background work), reported to the owner rather than chased here.
 - The refused first try downloaded all three attachments (6.8 s) before the sender check refused it; the user waits that long for a refusal. Pre-existing order in the send path, reported to the owner.
+
+## Candidate 80 — live send check (2026-12-12, owner sent two test emails with attachments)
+
+uac-r2: candidate 80 (`8599517c8b`) LIVE 17:31:59Z, GATE PASS; restarted twice for field-mapping's DI-045 setting, back to normal settings 21:53:22Z. Read from App Insights (`6a76b012-…9559`, via `az rest` on the query API: this account's CLI has no app-insights extension), no records written by the coordinator.
+
+| Check | Seen | Result |
+|---|---|---|
+| Send 1 (Spaarke shared mailbox) | 22:39:44 `POST /api/communications/send` 200 in 8.5 s; `SendMode: SharedMailbox`, From `mailbox-central@`; sender checks, then 2 attachments downloaded, sent, 2 attachment rows, `CommunicationPostSend` job queued | pass |
+| Send 2 (My mailbox) | 22:41:02 200 in 6.2 s; `SendMode: User` (OBO) as the owner; 1 attachment, 1 row, job queued | pass |
+| Task 023 (refused sender answered before any download) | Not exercised: both senders allowed. The From picker offers only allowed senders (the owner's 12-11 refusal was "My mailbox" sent in shared-mailbox mode, which the picker no longer does). Covered by the three task 023 tests that fail on the old order | not observable from the UI |
+| #4160: each sent .eml indexed once | Send 1's .eml (`98f916f0`): "[ProfileReindex] No re-index after the profile" + one index job (`06fcaa0f`). Send 2's .eml (`e619111b`): the same + one index job (`fc62fd8c`) | pass |
+| Second saved copy of send 1, 4 s later, filed under the matter (likely the received copy; `…223954.eml` `89b1f901` and its two attachments `c675e9fb`, `bbb0f901`; correlation `b975e9fb`) | each indexed, then its profile finished afterwards and queued one re-index ("[ProfileReindex] Queued re-index … after the profile"): 2 runs each | by design: consolidation confirmed (a profile re-indexes only when the first index already finished, so the party names reach the index) |

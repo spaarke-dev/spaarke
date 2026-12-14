@@ -262,6 +262,25 @@ public static class ParametersLoader
         }
     }
 
+    /// <summary>
+    /// A reminder's recipient is one of task 421's assignee role codes (<see cref="RuleAssigneeRole"/>), spelled exactly: content names a role
+    /// the engine reads from the record, never a label (RESPONSIBLE_ATTORNEY) or a team (owner decision 2026-12-13, no translation table).
+    /// </summary>
+    private static string ReadRecipientRole(ContentReader reader, JsonElement reminder, string reminderPointer)
+    {
+        var text = reader.String(reminder, reminderPointer, "recipientRole", null, 1, 64);
+        if (text.Length > 0 && !ContentEnumNames.TryParse<RuleAssigneeRole>(text, out _))
+        {
+            reader.Error(
+                "UNKNOWN-VALUE",
+                ContentReader.Child(reminderPointer, "recipientRole"),
+                "'" + text + "' is not a task assignee role code; use one of: " + string.Join(", ", ContentEnumNames.AllNames<RuleAssigneeRole>()));
+            return string.Empty;
+        }
+
+        return text;
+    }
+
     private static ParametersReminderSet ReadReminderSet(ContentReader reader, JsonElement item, string pointer)
     {
         if (!reader.IsObject(item, pointer))
@@ -283,10 +302,8 @@ public static class ParametersLoader
                     reader.Closed(element, reminderPointer, "before", "delivery", "recipientRole");
                     var beforeText = reader.String(element, reminderPointer, "before", ContentPatterns.Period, 1, 16);
                     ParametersPeriod.TryParse(beforeText, out var before);
-                    reminders.Add(new ParametersReminder(
-                        before,
-                        reader.Enum<ParametersDelivery>(element, reminderPointer, "delivery"),
-                        reader.String(element, reminderPointer, "recipientRole", ContentPatterns.Code, 1, 64)));
+                    var delivery = reader.Enum<ParametersDelivery>(element, reminderPointer, "delivery");
+                    reminders.Add(new ParametersReminder(before, delivery, ReadRecipientRole(reader, element, reminderPointer)));
                 }
 
                 index++;

@@ -1,0 +1,143 @@
+using System.Collections.Frozen;
+
+namespace Spaarke.Dataverse.Invariants;
+
+/// <summary>
+/// The column sets that both the BFF's single-record write path and the onboarding bulk invariants read
+/// (spaarke-data-onboarding-r1 task 015 step 3b, part 1). This file is their one source. The BFF's
+/// <c>RecordTableRules</c> and <c>InheritedAccessPermission</c> (<c>ParentLineage.cs</c>) point at these sets and keep
+/// no copy of their own.
+/// </summary>
+/// <remarks>
+/// <para><b>Data only.</b> Constants and immutable sets. There is no I/O and no logic. Who refuses what, and to which
+/// identity, stays with the owners in the BFF: <c>RecordCreationService</c>, <c>InheritedAccessPermission.RefuseAppOnlyWrite</c>,
+/// the secure predicate and every call site are where they were.</para>
+/// <para><b>Owners.</b> The <c>RecordTableRules</c> sets belong to field-mapping-r1; the owner, creator, access and
+/// communication sets belong to uac-r2. Any change to a set's members goes to that owner. <c>RecordColumnSetsTests</c>
+/// pins each set's exact members, so an unreviewed edit fails the build.</para>
+/// <para><b>Same as before the move.</b> Each set has the same members and the same comparer
+/// (<see cref="StringComparer.OrdinalIgnoreCase"/>) as the BFF list it replaces. A frozen set cannot be added to at run time.
+/// Where a member's name is also a BFF constant (for example <c>InheritedAccessPermission.Column</c>), a BFF test pins the
+/// two equal, so neither can drift.</para>
+/// <para><b>Component justification (CLAUDE.md §11).</b> Existing: the same lists, as literals and BFF constants, in
+/// <c>RecordTableRules.cs</c> and <c>ParentLineage.cs</c>. Extension: <c>Spaarke.Dataverse</c> cannot reference the BFF,
+/// so the onboarding job cannot read those lists where they are; moving the data (and only the data) is the extension.
+/// Cost of doing nothing: the bulk checks would need a second copy of every list, and the two copies would drift.</para>
+/// </remarks>
+public static class RecordColumnSets
+{
+    // ── field-mapping-r1: RecordTableRules ──────────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// The columns the server owns on every create, whatever the table: a caller's payload that sets one is refused, never
+    /// honoured (<c>RecordTableRules.CommonServerOwnedColumns</c>). It holds the only mention of the
+    /// createdon override column in <c>src/server</c>, which <c>OverriddenCreatedOnWriteGuardTests</c> pins as a refusal.
+    /// </summary>
+    public static readonly FrozenSet<string> CommonServerOwnedColumns = Of(
+        "ownerid", "owninguser", "owningteam", "owningbusinessunit",
+        "createdby", "createdon", "createdonbehalfby",
+        "modifiedby", "modifiedon", "modifiedonbehalfby",
+        "overriddencreatedon", "importsequencenumber");
+
+    /// <summary>
+    /// The columns a caller may never name on a secure root (matter, project, work assignment): its SPE container, the secure
+    /// business unit it is isolated in, and its Access Permission (<c>RecordTableRules</c> <c>TableServerOwnedColumns</c>).
+    /// </summary>
+    public static readonly FrozenSet<string> RootServerOwnedColumns = Of(
+        "sprk_containerid", "sprk_securitybu", "sprk_accesspermission");
+
+    /// <summary>
+    /// A document's access record (<c>AccessInheritance.Column</c>): the BFF writes it, never a caller or a mapping rule
+    /// (the document's <c>TableServerOwnedColumns</c>).
+    /// </summary>
+    public const string DocumentAccessRecordColumn = "sprk_accessinheritance";
+
+    /// <summary>The matter's platform autonumber column (<c>MAT-{SEQNUM:6}</c>).</summary>
+    public const string MatterNumberColumn = "sprk_matternumber";
+
+    /// <summary>The project's platform autonumber column (<c>PRJ-{SEQNUM:6}</c>).</summary>
+    public const string ProjectNumberColumn = "sprk_projectnumber";
+
+    /// <summary>The event's platform autonumber column (<c>EVT-{SEQNUM:6}</c>).</summary>
+    public const string EventNumberColumn = "sprk_eventnumber";
+
+
+    // ── uac-r2: InheritedAccessPermission (ParentLineage.cs) ────────────────────────────────────────────────────
+
+    /// <summary>
+    /// The id half of the ADR-024 regarding pair. Equal to the BFF's <c>SecureRootInheritance.PairIdColumn</c>, which stays
+    /// uac-r2's and is not repointed here; a BFF test pins the two equal.
+    /// </summary>
+    public const string RegardingPairIdColumn = "sprk_regardingrecordid";
+
+    /// <summary>
+    /// The type half of the ADR-024 regarding pair. Equal to the BFF's <c>SecureRootInheritance.PairTypeColumn</c>; a BFF
+    /// test pins the two equal.
+    /// </summary>
+    public const string RegardingPairTypeColumn = "sprk_regardingrecordtype";
+
+    /// <summary>
+    /// A row's owner, in every column Dataverse names it by (<c>InheritedAccessPermission.OwnerColumns</c>, #2247). Only the
+    /// BFF's typed writers write it.
+    /// </summary>
+    public static readonly FrozenSet<string> OwnerColumns = Of(
+        "ownerid", "owninguser", "owningteam", "owningbusinessunit");
+
+    /// <summary>
+    /// A row's creator (<c>InheritedAccessPermission.CreatorColumns</c>, #2247): the creator person, the creator contact and
+    /// a service request's requester. Only the create paths' typed stamps write them.
+    /// </summary>
+    public static readonly FrozenSet<string> CreatorColumns = Of(
+        RecordCreatorPersonColumn.LogicalName, "sprk_createdbycontact", "sprk_requestedby");
+
+    /// <summary>
+    /// A contact's access columns (<c>InheritedAccessPermission.AccessColumns["contact"]</c>): its external identity binding,
+    /// the identity-collision flag, and its standing grant and baseline. Only the BFF's typed writers write them.
+    /// </summary>
+    public static readonly FrozenSet<string> ContactAccessColumns = Of(
+        "sprk_externalobjectid",
+        "sprk_externalobjectidkey",
+        "sprk_identityplane",
+        "sprk_externaltenantid",
+        "sprk_externalinvitedon",
+        "sprk_externalinvitecodehash",
+        "sprk_externalaccessremovedon",
+        "sprk_externalinvitedemailhash",
+        "sprk_externalinvitedtenantid",
+        "sprk_identitycollisionon",
+        "sprk_identitycollisionoid",
+        "sprk_identitycollisionplane",
+        "sprk_identitycollisionreason",
+        "sprk_identitycollisionparties",
+        "sprk_standinggrant",
+        "sprk_accesspermissiongrant");
+
+    /// <summary>
+    /// An organization's access columns (<c>InheritedAccessPermission.AccessColumns["sprk_organization"]</c>): its standing
+    /// grant and baseline.
+    /// </summary>
+    public static readonly FrozenSet<string> OrganizationAccessColumns = Of(
+        "sprk_standinggrant", "sprk_accesspermissiongrant");
+
+    /// <summary>
+    /// The columns of a communication and of its thread that only the BFF's own typed writers write, per table
+    /// (<c>InheritedAccessPermission.BffOwnedCommunicationColumns</c>, fm task 054b). Tables match in any case.
+    /// <c>scripts/Set-ThreadFlagFieldSecurity.ps1</c> field-secures exactly these columns.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, IReadOnlySet<string>> BffOwnedCommunicationColumns =
+        new Dictionary<string, IReadOnlySet<string>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["sprk_communicationthread"] = Of("sprk_threadtype", "sprk_isdefaultthread"),
+            ["sprk_communication"] = Of(
+                "sprk_sentby",
+                "sprk_directrecipient",
+                "sprk_communicationthread",
+                "sprk_privatecontextmatter",
+                "sprk_privatecontextproject",
+                "sprk_privatecontextworkassignment",
+                "sprk_documentfilingpending"),
+        }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+
+    private static FrozenSet<string> Of(params string[] columns) =>
+        columns.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+}

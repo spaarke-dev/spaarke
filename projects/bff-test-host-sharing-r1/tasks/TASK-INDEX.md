@@ -27,14 +27,14 @@
 | 025 | Api.Office authorization, communications, profile, hermeticity | 2 | ✅ [PR #4141 merged e0c23b0baf] | 019 | Group D | FULL | sonnet / high |
 | 021 | Api.Office quick-create adapter, fields, project, invoice | 2 | ✅ [PR #4153 merged 5193d8d8f9] | 020 (merged) | Group E | FULL | sonnet / high |
 | 029 | Phase 2 close-out: budget rows and shard caps | 2 | ✅ [done] | 020–025 (merged) | serial (workflows, host-budget.json) | FULL | sonnet / high |
-| 030 | Api.Insights endpoint contract tests | 3 | 🔲 [open] | 029 | Group F | FULL | sonnet / high |
-| 031 | Api.Documents email identity family | 3 | 🔲 [open] | 029 | Group F | FULL | sonnet / high |
-| 032 | Api.Documents identity, profile, ownership, cards | 3 | 🔲 [open] | 029 | Group F | FULL | sonnet / high |
-| 033 | Api.Memory and Integration.Workspace | 3 | 🔲 [open] | 029 | Group F | FULL | sonnet / high |
-| 034 | Integration.DataMutation record ownership and person stamps | 3 | 🔲 [open] | 029 | Group F | FULL | sonnet / high |
-| 035 | Integration.Auth and Integration.Regression classes | 3 | 🔲 [open] | 029 | Group F | FULL | sonnet / high |
-| 036 | Remaining Api classes: Mcp, Ai, health, Communication | 3 | 🔲 [open] | 029 | Group F | FULL | sonnet / high |
-| 039 | Phase 3 close-out: budget rows and shard caps | 3 | 🔲 [open] | 030–036 (merged) | serial (workflows, host-budget.json) | FULL | sonnet / high |
+| 030 | Api.Insights endpoint contract tests | 3 | ✅ [PR #4215 merged 628bba5e97] | 029 | Group F | FULL | sonnet / high |
+| 031 | Api.Documents email identity family | 3 | ✅ [PR #4244 merged 086a0f0ced] | 029 | Group F | FULL | sonnet / high |
+| 032 | Api.Documents identity, profile, ownership, cards | 3 | ✅ [PR #4218 merged 08442ed1c0] | 029 | Group F | FULL | sonnet / high |
+| 033 | Api.Memory and Integration.Workspace | 3 | ✅ [PR #4222 merged d38f7780a2] | 029 | Group F | FULL | sonnet / high |
+| 034 | Integration.DataMutation record ownership and person stamps | 3 | ✅ [PR #4223 merged ed91dc456b] | 029 | Group F | FULL | sonnet / high |
+| 035 | Integration.Auth and Integration.Regression classes | 3 | ✅ [PR #4241 merged 3eeb1011bb] | 029 | Group F | FULL | sonnet / high |
+| 036 | Remaining Api classes: Mcp, Ai, health, Communication | 3 | ✅ [PR #4245 merged c479516111] | 029 | Group F | FULL | sonnet / high |
+| 039 | Phase 3 close-out: budget rows and shard caps | 3 | ✅ [done] | 030–036 (merged) | serial (workflows, host-budget.json) | FULL | sonnet / high |
 | 040 | DataMutation.ExternalAccess writer and provisioning tests | 4 | 🔲 [open] | 039 | Group G | FULL | sonnet / high |
 | 041 | AccessControl and Auth classes | 4 | 🔲 [open] | 039 | Group G | FULL | opus / high |
 | 042 | Regression, Eval, EndToEnd and Seam sites | 4 | 🔲 [open] | 039 | Group G | FULL | sonnet / high |

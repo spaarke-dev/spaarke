@@ -39,6 +39,8 @@ ADR tensions approved for this project (root CLAUDE.md §6.5; spec "ADR Tensions
 - 2026-12-06 — #3650 via chat dispatch; run rows readable by admins + document access; spec defaults accepted — `notes/decisions.md#spec-interview`.
 - 2026-12-08 — Task 010: wire the Console picker click via chat; keep the leg (no emitter exists today) — `notes/decisions.md#task-010`.
 - 2026-12-07 — Run arguments on the run-start API and `sprk_inputcontextjson`; "on behalf of" a server-set column; index retry via `RagIndexingJobHandler` + `IScheduledJob` sweep — `notes/decisions.md#reuse`.
+- 2026-12-12 — Task 051 closed without a change: the Assistant's `dataverse.search_data` (Dataverse Search) and Copilot's records index are different engines, not a duplicate — `notes/decisions.md#task-051`.
+- 2026-12-12 — Task 052 closed without a change: the Assistant's briefing (portfolio metrics) and Copilot's (activity digest) answer different questions — `notes/decisions.md#task-052`.
 - Never enable auto-merge. Never `git stash`. Remove worktrees only with `scripts/worktree/Remove-WorktreeSafe.ps1`.
 
 ## 4. Coordination

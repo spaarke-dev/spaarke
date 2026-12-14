@@ -145,7 +145,7 @@ internal static class ValidatorCases
         cases.Add(Fire(DiagnosticCodes.RuleTypePartMissing, "a Notice without outcomes", Notice, Remove("/outcomes"), "/outcomes"));
         cases.Add(Quiet(DiagnosticCodes.RuleTypePartMissing, "every part present", Watch));
         cases.Add(Fire(DiagnosticCodes.RuleTypePartForbidden, "a Notice with blockClosingActions", Notice, Set("/blockClosingActions", Step("""[{ "actionTypeCode": "US.PAT.ABANDONMENT.MAILED", "closeOutcome": "Completed" }]""")), "/blockClosingActions"));
-        cases.Add(Fire(DiagnosticCodes.RuleTypePartForbidden, "a CycleSchedule with outcomes", Cycle, Set("/outcomes", Step("""[{ "type": "Notify", "gate": "Auto", "template": "T-ONE", "recipientRole": "ROLE", "channel": "inApp" }]""")), "/outcomes"));
+        cases.Add(Fire(DiagnosticCodes.RuleTypePartForbidden, "a CycleSchedule with outcomes", Cycle, Set("/outcomes", Step("""[{ "type": "Notify", "gate": "Auto", "template": "T-ONE", "recipientRole": "assignedAttorney1", "channel": "inApp" }]""")), "/outcomes"));
         cases.Add(Quiet(DiagnosticCodes.RuleTypePartForbidden, "a DeadlineFamily with blockClosingActions", DeadlineFamily));
         cases.Add(Fire(DiagnosticCodes.OutcomeTypeNotAllowed, "a FieldDerivation with Notify", "rule.invalid.field-derivation-wrong-outcome.json", null, "/outcomes/2/type"));
         cases.Add(Quiet(DiagnosticCodes.OutcomeTypeNotAllowed, "a DeadlineFamily with CreateEvent", DeadlineFamily, Set("/outcomes", Step("""[{ "type": "CreateEvent", "gate": "Auto", "eventKind": "SystemAction", "actionTypeCode": "SYS.TASK.MISSED" }]"""))));
@@ -298,6 +298,18 @@ internal static class ValidatorCases
         cases.Add(Fire(DiagnosticCodes.SelfReferentialDerivation, "a date write anchored on the field it writes", FieldDerivation, Set("/outcomes/1/formula/0/fact", "asset.dates.expiry"), "/outcomes/1/formula/0/fact"));
         cases.Add(Fire(DiagnosticCodes.SelfReferentialDerivation, "a date write bounded by the field it writes", FieldDerivation, r => JsonEdit.Insert(r, "/outcomes/1/formula", 2, Step("""{ "op": "cap", "kind": "firstNonEmpty", "fact": "asset.dates.grant", "orElse": "asset.dates.expiry", "whenNull": "ignore" }""")), "/outcomes/1/formula/2/orElse"));
         cases.Add(Quiet(DiagnosticCodes.SelfReferentialDerivation, "a date write read from another field", FieldDerivation));
+        cases.Add(Fire(DiagnosticCodes.NoticeRecipientRoleInvalid, "a Notify to the label RESPONSIBLE_ATTORNEY", Notice, Set("/outcomes/0/recipientRole", "RESPONSIBLE_ATTORNEY"), "/outcomes/0/recipientRole"));
+        cases.Add(Fire(DiagnosticCodes.NoticeRecipientRoleInvalid, "an Email to the label CLIENT_CONTACT", Notice, Set("/outcomes/1/recipientRole", "CLIENT_CONTACT"), "/outcomes/1/recipientRole"));
+        cases.Add(Fire(DiagnosticCodes.NoticeRecipientRoleInvalid, "a Notify to a team role", Notice, Set("/outcomes/0/recipientRole", "DOCKETING_TEAM"), "/outcomes/0/recipientRole"));
+        cases.Add(Fire(DiagnosticCodes.NoticeRecipientRoleInvalid, "a Notify to a party role", Notice, Set("/outcomes/0/recipientRole", "APPLICANT"), "/outcomes/0/recipientRole"));
+        cases.Add(Fire(DiagnosticCodes.NoticeRecipientRoleInvalid, "a role code spelled in another case", Notice, Set("/outcomes/0/recipientRole", "assignedattorney1"), "/outcomes/0/recipientRole"));
+        cases.Add(Quiet(DiagnosticCodes.NoticeRecipientRoleInvalid, "a Notify to assignedAttorney1", Notice, Set("/outcomes/0/recipientRole", "assignedAttorney1")));
+        cases.Add(Quiet(DiagnosticCodes.NoticeRecipientRoleInvalid, "a Notify to assignedAttorney2", Notice, Set("/outcomes/0/recipientRole", "assignedAttorney2")));
+        cases.Add(Quiet(DiagnosticCodes.NoticeRecipientRoleInvalid, "a Notify to assignedParalegal1", Notice, Set("/outcomes/0/recipientRole", "assignedParalegal1")));
+        cases.Add(Quiet(DiagnosticCodes.NoticeRecipientRoleInvalid, "a Notify to assignedParalegal2", Notice, Set("/outcomes/0/recipientRole", "assignedParalegal2")));
+        cases.Add(Quiet(DiagnosticCodes.NoticeRecipientRoleInvalid, "a Notify to assignedToInternal", Notice, Set("/outcomes/0/recipientRole", "assignedToInternal")));
+        cases.Add(Quiet(DiagnosticCodes.NoticeRecipientRoleInvalid, "a Notify to assignedToExternal", Notice, Set("/outcomes/0/recipientRole", "assignedToExternal")));
+        cases.Add(Quiet(DiagnosticCodes.NoticeRecipientRoleInvalid, "an Email to assignedToExternal", Notice, Set("/outcomes/1/recipientRole", "assignedToExternal")));
 
         cases.AddRange(ReleaseCases.Build());
         return cases;
