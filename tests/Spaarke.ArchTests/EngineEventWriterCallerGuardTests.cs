@@ -136,6 +136,11 @@ public class EngineEventWriterCallerGuardTests
         (typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService), typeof(EngineEventWriter), nameof(EngineEventWriter.ConfirmAsync),
             "task 409b D2: a person's confirmation of a held CreateTask item into its Task; takes only the Confirmation route and requires the confirming person; "
             + "the route checks Write as the caller on the item first, then the origin check (EngineTaskOrigin), the right and the run's stored plan"),
+        // Its own row (task 411a, design decision 2): the Miss route is a different write, not covered by the close's allowance.
+        (typeof(Sprk.Bff.Api.Services.Rules.Sweeps.Miss.MissSweepService), typeof(EngineEventWriter), nameof(EngineEventWriter.MarkMissedAsync),
+            "task 411b: the miss sweep (an ADR-036 IScheduledJob, app-only) marks an open, engine-stamped, app-created Task missed once its due date has passed "
+            + "in its office's local date; takes only the Miss route; the writer re-reads the row and refuses a person-made row, a watch item, a moved due date "
+            + "and a row no longer open, and records the application's own systemuser as the closer"),
     ];
 
     /// <summary>Whether <paramref name="caller"/> calling <paramref name="route"/>.<paramref name="method"/> is a reviewed outside call.</summary>
@@ -189,7 +194,7 @@ public class EngineEventWriterCallerGuardTests
     /// Miss route, anywhere in the BFF, the engine's own namespace included. Each also has its row in <see cref="AllowedOutsideCalls"/> when it
     /// sits outside <c>Services/Rules/Execution</c>.
     /// </summary>
-    private static readonly Type[] MissRouteCallers = [];
+    private static readonly Type[] MissRouteCallers = [typeof(Sprk.Bff.Api.Services.Rules.Sweeps.Miss.MissSweepService)];
 
     private static Type[] MissCallers(IEnumerable<Type> types) =>
         Callers(types).Where(c => c.Route == typeof(EngineEventWriter) && c.Target == nameof(EngineEventWriter.MarkMissedAsync))

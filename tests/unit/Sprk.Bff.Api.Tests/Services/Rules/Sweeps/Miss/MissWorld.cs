@@ -3,12 +3,16 @@ using System.Data;
 using System.Data.SqlTypes;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Sweeps.Miss;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Sweeps.Miss;
@@ -55,6 +59,32 @@ internal sealed class MissWorld
     public ILogger<EngineEventWriter> WriterLogger { get; set; } = NullLogger<EngineEventWriter>.Instance;
 
     public EngineEventWriter Writer() => new(Dataverse.Object, FailClosedManualValueGuard.Instance, WriterLogger);
+
+    /// <summary>The deployment flag (task 411b). On by default here so a test states only the switch it is about.</summary>
+    public bool Enabled { get; set; } = true;
+
+    public int PageSize { get; set; } = 250;
+
+    public int MaxPages { get; set; } = 40;
+
+    /// <summary>The tenant settings in force: both kill switches on unless a test says otherwise.</summary>
+    public CurrentSettingsRead Settings { get; set; } = SettingsWith("""{"killSwitches":{"engine":true,"missSweep":true}}""");
+
+    public ILogger<MissSweepService> SweepLogger { get; set; } = NullLogger<MissSweepService>.Instance;
+
+    /// <summary>The miss sweep at <paramref name="now"/> (a fake clock), over this store.</summary>
+    public MissSweepService Sweep(DateTimeOffset now) => new(
+        Dataverse.Object, Writer(), new DocketingSettingsStore(Dataverse.Object),
+        Options.Create(new MissSweepOptions { Enabled = Enabled, PageSize = PageSize, MaxPagesPerRun = MaxPages }),
+        new FakeTimeProvider(now), SweepLogger)
+    {
+        SettingsSource = _ => System.Threading.Tasks.Task.FromResult(Settings),
+    };
+
+    /// <summary>A found settings version with <paramref name="body"/>.</summary>
+    public static CurrentSettingsRead SettingsWith(string body) => new(
+        CurrentSettingsState.Found,
+        Version: new SettingsVersionRow(Guid.Parse("41100000-0000-4000-8000-00000000c0de"), null, 1, null, body, null, null, null, null));
 
     /// <summary>
     /// An open engine Task as the executor writes it (task 411-pre: with its office zone), created by the application for nobody, unless the
