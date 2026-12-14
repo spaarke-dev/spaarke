@@ -2,7 +2,7 @@
 
 > **Format:** CURRENT state only; rewrite at each checkpoint, keep ≤ 10 KB. Standing rules: project `CLAUDE.md`. Every ruling: `notes/decisions.md`.
 
-> **Last Updated**: 2026-12-14 (uac-r2). **DEPLOYING 85 64743ce5be** (contracts-r2 + master b6bd13d110: #4277, #4282 407b, #4283 407c, #4286, #4288 604), owner go "Yes, deploy 85" for that exact SHA in this session. t0 in scratchpad t85.txt; deploy log scratchpad deploy85.log (background job). Live before: **84 d9ca29afae, GATE PASS** (started 2026-12-14 04:13:16Z). Rollback for 85 = 84 (C:/wtdep84). Gate query: `notes/gate-bff-dev.ps1 -Start <ISO>`.
+> **Last Updated**: 2026-12-14 (uac-r2). **LIVE 85 64743ce5be, GATE PASS** (started 2026-12-14 18:45:26Z; 31x200, 7x401 anon, no 5xx, no exceptions) (contracts-r2 + master b6bd13d110: #4277, #4282 407b, #4283 407c, #4286, #4288 604), owner go "Yes, deploy 85" for that exact SHA in this session. t0 in scratchpad t85.txt; deploy log scratchpad deploy85.log (background job). Live before: **84 d9ca29afae, GATE PASS** (started 2026-12-14 04:13:16Z). Rollback for 85 = 84 (C:/wtdep84). Gate query: `notes/gate-bff-dev.ps1 -Start <ISO>`.
 >
 > **Environment:** az device-code sign-in `--tenant a221a95e-…`, subscription 484bc857 (dev). Prepend `C:\nvm\v22.18.0` to PATH for every commit (husky). Never `--no-verify`. pac signed in. Never change Entra consent.
 
@@ -11,7 +11,7 @@
 | Field | Value |
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go. Agents never change app settings or Key Vault. At most 2 agents; Opus; two passes for auth. Don't merge other sessions' PRs. |
-| **NEXT ACTION** | 85 deploy: when the background job ends, read deploy85.log (package MB, hashes, health, CORS); find "Application started" after t0 in App Insights; send LIVE notices (11 sessions); background `Start-Sleep 1700` + gate with -Start <started>; compare anomalies with 8 days; GATE notices (12, incl. provisioning); record in decisions.md and here. Then: after the first real 407b engine draft, check createdby = BFF SDK WhoAmI (K3). |
+| **NEXT ACTION** | Candidate 86 when contracts-r2 merges master (#4293 537e6849ae, #4295 84cef7bb92): build, test, ask the owner. Pending reviews: 411a/b/d (one pass), 156 code, 196 B1+ISS-074, #3880 code, IP b3a/b3b. Also: after the first real 407b engine draft, check createdby = BFF SDK WhoAmI (K3). |
 | **Candidate 86 queue** | #4293 (test-only #4294 fix, accepted 90b0cbb59f, merge on owner go in rules-engine); 411-pre (accepted 5bff4c24c3; merge + DEV schema apply on owner go in rules-engine). |
 
 ## Build 85 test results
