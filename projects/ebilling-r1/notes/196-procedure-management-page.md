@@ -169,3 +169,16 @@ If it grows past one reviewable change, it splits into **196a** (this note), **1
    - unauthorized → the usual refusal.
 
 **Review:** one Opus pass on the lock and cache correctness, plus a scoped check of B1.
+
+### ontology-r1 on the ISS-074 design: meets condition 1 with A–C (2026-12-14)
+
+- **(A) Ordering.**
+  - /draft: take the pending key, then check the run lock (if held: release the key and answer 409), then re-read the version, then queue.
+  - Publish: take the run lock, then check the key.
+  - Test: publish holds the lock → /draft answers 409 and queues nothing.
+- **(B) Lock ownership.** Publish takes the run lock under its own owner, so the job cannot take it over. The lock is released in finally, including on the 503 and on cancellation. Both are tested.
+- **(C) Page.** The page gates on the job's terminal status, not only the drafted marker: a failed run must not leave "Drafting…" on screen forever.
+- **(D, advisory)** The job logs a Warning code when it finds the version no longer Draft (version id and job id).
+- **(E, advisory)** On an enqueue fault, the pending key is released.
+
+ontology-r1 asks to see the server and page diff for a second look.
