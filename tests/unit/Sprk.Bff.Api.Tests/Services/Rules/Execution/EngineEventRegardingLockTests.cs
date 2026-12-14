@@ -151,14 +151,13 @@ public class EngineEventRegardingLockTests
         EngineEventRegardingLock.RefuseLockedColumns("sprk_matter", ["sprk_eventtypecode"]).Should().BeNull();
     }
 
-    [Fact(DisplayName = "408b: the HTTP answer is 409 for the lock and 503 for an unreadable origin, with the code as reasonCode")]
+    [Fact(DisplayName = "408b: the HTTP answer is 409 for the lock and 503 for an unreadable origin, with the code as reasonCode and the lock's own title")]
     public void TheHttpAnswer()
     {
         Status(ProblemDetailsHelper.RecordOwnerRefused(EngineEventRegardingLock.LockedReasonCode, "x", "event"))
-            .Should().Be((StatusCodes.Status409Conflict, EngineEventRegardingLock.LockedReasonCode));
+            .Should().Be((StatusCodes.Status409Conflict, EngineEventRegardingLock.LockedReasonCode, "Event right and type are fixed"));
         Status(ProblemDetailsHelper.RecordOwnerRefused(EngineEventRegardingLock.CheckUnavailable, "x", "event"))
-            .Should().Be((StatusCodes.Status503ServiceUnavailable, EngineEventRegardingLock.CheckUnavailable));
-        ProblemDetailsHelper.RecordOwnerRefusedTitle(EngineEventRegardingLock.LockedReasonCode).Should().NotBe("Record owner unresolved");
+            .Should().Be((StatusCodes.Status503ServiceUnavailable, EngineEventRegardingLock.CheckUnavailable, "Event lock check unavailable"));
     }
 
     [Fact(DisplayName = "408b: the codes are stable, and the unavailable code extends the lock code")]
@@ -171,9 +170,9 @@ public class EngineEventRegardingLockTests
             "sprk_regardingipright", "sprk_regardingipfamily", "sprk_eventtypecode", "sprk_eventtype_ref");
     }
 
-    private static (int Status, object? Code) Status(IResult result)
+    private static (int Status, object? Code, string? Title) Status(IResult result)
     {
         var problem = result.Should().BeOfType<ProblemHttpResult>().Subject;
-        return (problem.StatusCode, problem.ProblemDetails.Extensions["reasonCode"]);
+        return (problem.StatusCode, problem.ProblemDetails.Extensions["reasonCode"], problem.ProblemDetails.Title);
     }
 }
