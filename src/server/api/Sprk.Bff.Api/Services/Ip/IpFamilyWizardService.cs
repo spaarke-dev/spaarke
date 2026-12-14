@@ -623,7 +623,11 @@ internal sealed class IpFamilyWizardService
         {
             var progress = new IpWizardRunProgress(
                 status, rowReport.Count(r => r.RightId is not null), membersJson, LinksPending: true, run.Attempts + 1,
-                faulted ? MemberCreateFailedReason : null);
+                faulted ? MemberCreateFailedReason : null,
+                // uac-r2 b2c pass 1 (F4-1, ruling c): a completion's progress names its completer, the server-resolved caller; the writer keeps
+                // the first one on the row as the pending completer and stamps it only when the run reaches Completed (the b3 job). The
+                // starter's own progress names none.
+                CompletedBy: completion ? callerId : null);
             try
             {
                 await _runs.UpdateProgressAsync(run, progress, ct).ConfigureAwait(false);

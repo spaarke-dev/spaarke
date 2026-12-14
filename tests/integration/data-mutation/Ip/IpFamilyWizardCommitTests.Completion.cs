@@ -105,7 +105,10 @@ public sealed partial class IpFamilyWizardCommitTests
         ((OptionSetValue)run["sprk_status"]).Value.Should().Be((int)IpWizardRunStatus.Completing);
         run["sprk_createdcount"].Should().Be(3);
         ((EntityReference)run["sprk_createdbyperson"]).Id.Should().Be(CallerId, "the starter stays the run's requester: the decider is A, never B");
-        run.Contains("sprk_completedbyid").Should().BeFalse("the completer is stamped by the writer only when the run reaches Completed (b3)");
+        // uac-r2 b2c pass 1 (F4-1, ruling c): B is kept as the PENDING completer; the writer stamps B as the completer only when the run
+        // reaches Completed (the b3 job), so the run is not Completed and carries no completion time.
+        ((EntityReference)run["sprk_completedbyid"]).Id.Should().Be(UserB, "B is the pending completer, apart from the decider A");
+        run.Contains("sprk_completedon").Should().BeFalse("the completer is stamped only when the run reaches Completed (b3)");
         ((string)run["sprk_members"]).Should().Contain(xb.ToString(), "the row keeps every right of the run for the b3 job");
     }
 
@@ -131,7 +134,8 @@ public sealed partial class IpFamilyWizardCommitTests
         var run = _runs.Single();
         ((OptionSetValue)run["sprk_status"]).Value.Should().Be((int)IpWizardRunStatus.Completing);
         ((EntityReference)run["sprk_createdbyperson"]).Id.Should().Be(CallerId);
-        run.Contains("sprk_completedbyid").Should().BeFalse();
+        ((EntityReference)run["sprk_completedbyid"]).Id.Should().Be(UserB, "B's progress keeps B as the pending completer (F4-1)");
+        run.Contains("sprk_completedon").Should().BeFalse();
         ((string)run["sprk_members"]).Should().Contain(xa.ToString(), "a member B cannot read keeps its right on the row");
     }
 
