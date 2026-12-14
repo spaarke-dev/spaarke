@@ -246,5 +246,12 @@ public sealed class MissFallbackTests
         _world.Pings.Should().ContainSingle();
     }
 
+    [Fact(DisplayName = "411e: the fallback role is the notice-group fallback's role, Assigned Paralegal 1 in 421's closed map")]
+    public void TheFallbackRole_IsTheNoticeGroupFallbacksRole()
+    {
+        MissNotifier.FallbackRole.Should().Be(NoticeGroups.FallbackRole);
+        TaskAssigneeRoles.ColumnByRole[MissNotifier.FallbackRole].Should().Be("sprk_assignedparalegal1");
+    }
+
     private static Guid RowOf(Guid task, Guid user) => NotifyHandler.OutboxRowIdFor(MissNotifier.IntentKeyOf(task, Due), user);
 }

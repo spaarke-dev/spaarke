@@ -25,7 +25,7 @@ internal sealed record MissNoticeResult(int Delivered, IReadOnlyDictionary<strin
 /// No resolvable assignee: counted <see cref="NoAssigneeCode"/>.</para>
 /// <para><b>Fallback (owner decision 2026-12-14, "never orphan a task"; uac-r2 conditions).</b> When no slot assignee is ELIGIBLE (none
 /// resolves, or every one that resolves is refused for good: unresolved, external, access Refused, owner read missing), the notice goes to the
-/// one person the 421 role <see cref="NoticeGroups.FallbackRole"/> names (<see cref="FallbackRecipientsAsync"/>, THE seam): read exactly as the
+/// one person the 421 role <see cref="FallbackRole"/> names (<see cref="FallbackRecipientsAsync"/>, THE seam): read exactly as the
 /// Notify outcome's notice-group fallback reads it (<see cref="NotifyRecipients.ResolveAsync"/> on the Task's source Action: its core record's
 /// Assigned Paralegal 1, else the Action's own), app-only, and only after the Task's link to that Action is proven the engine's
 /// (<see cref="EngineTaskOrigin.RefusalAsync"/>, the K3 ruling). The paralegal passes the SAME delivery gates (the access check on the TASK) under
@@ -47,10 +47,16 @@ internal sealed record MissNoticeResult(int Delivered, IReadOnlyDictionary<strin
 /// </remarks>
 internal sealed class MissNotifier
 {
+    /// <summary>
+    /// The 421 role code of the fallback person: Assigned Paralegal 1, the same role the Notify outcome's notice-group fallback names (a unit
+    /// test pins the two equal; this file may not name a notice-group type, <c>NoticeGroupGrantsNothingGuardTests</c>).
+    /// </summary>
+    internal const string FallbackRole = "assignedParalegal1";
+
     /// <summary>No slot assignee resolves to a person: counted (the fallback is then asked).</summary>
     internal const string NoAssigneeCode = "miss.notice.no_assignee";
 
-    /// <summary>No slot assignee was eligible, so the notice fell back to <see cref="NoticeGroups.FallbackRole"/> (owner decision 2026-12-14): counted.</summary>
+    /// <summary>No slot assignee was eligible, so the notice fell back to <see cref="FallbackRole"/> (owner decision 2026-12-14): counted.</summary>
     internal const string FallbackCode = "miss.notice.fallback";
 
     /// <summary>The fallback names nobody: the Task's link to its source Action is not the engine's, the role is empty, or its contact is not one enabled person.</summary>
@@ -98,7 +104,7 @@ internal sealed class MissNotifier
     /// <summary>
     /// THE fallback seam (task 411d; owner decision 2026-12-14): the one person told when no slot assignee is eligible, or the code of why there
     /// is none. <paramref name="task"/> is the sweep's K3-trusted row; its source Action is used only when its link to it is the engine's
-    /// (<see cref="EngineTaskOrigin.RefusalAsync"/>); the person is the 421 role <see cref="NoticeGroups.FallbackRole"/> read through THE role
+    /// (<see cref="EngineTaskOrigin.RefusalAsync"/>); the person is the 421 role <see cref="FallbackRole"/> read through THE role
     /// reader (<see cref="NotifyRecipients.ResolveAsync"/>, as the Notify outcome's notice-group fallback reads it). A read fault throws
     /// <see cref="NotifyTransientFaultException"/> before the final delivery; on it, it is <see cref="FallbackUnreadableCode"/>.
     /// </summary>
@@ -126,7 +132,7 @@ internal sealed class MissNotifier
             return (null, FallbackUnresolvedCode);
         }
 
-        var paralegal = await NotifyRecipients.ResolveAsync(_dataverse, _people, sourceAction, NoticeGroups.FallbackRole, _logger, ct).ConfigureAwait(false);
+        var paralegal = await NotifyRecipients.ResolveAsync(_dataverse, _people, sourceAction, FallbackRole, _logger, ct).ConfigureAwait(false);
         switch (paralegal.Status)
         {
             case NotifyRecipientStatus.Resolved when paralegal.SystemUserId is { } user:
