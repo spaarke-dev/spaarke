@@ -21,5 +21,17 @@ public partial class RouteAuthorizationGuardTests
             + "RecordUpdateService.CheckColumns / RefuseBeforeConfirmAsync. The proposal is stored under the verified token's tid + oid "
             + "(RecordDraftStore) and the pre-fill job is queued with the draft id, tid and oid only. No authorization decision is kept; Save "
             + "(task 043) decides again. Its idempotencyKey is per caller (McpIdempotency). Bare [Authorize]."),
+
+        // Task 043 (FR-12, FR-11 c): spaarke_save_record_changes (app-only; the record card's Save and Cancel).
+        new McpTool("SaveRecordChangesTool", "", "RecordUpdateService",
+            "FR-12/FR-15b, app-only write (visibility [\"app\"], McpToolAuthorization.AppOnlyTools; ADR tension path A, owner D-003: wraps "
+            + "RecordUpdateService, no REST route): the caller's proposal is read again by RecordDraftStore.GetAsync under the verified token's "
+            + "tid + oid + draft id (another caller's, another tenant's or an expired proposal is record.draft_not_found, nothing written); the "
+            + "table and record are the proposal's, the columns only RecordFieldSets' and only the fields the card ticked among the proposed "
+            + "ones; every lookup pick is read again as the caller in the field's target table, active (SearchRecordLookupTool.VerifyPickAsync). "
+            + "The write is RecordUpdateService.ApplyAsync in CopilotVersioned mode (every update rule decided again; the caller's PATCH with "
+            + "If-Match on the staged version; 412 = record.changed, proposal kept). Then each staged file is saved as the caller by "
+            + "StagedDocumentPersistService (task 022; a failure is a warning) and the proposal is deleted. Discard deletes only the caller's "
+            + "proposal. Retry key per caller and proposal, fail closed (McpIdempotency). Bare [Authorize]."),
     };
 }

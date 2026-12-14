@@ -239,8 +239,12 @@ export interface SavedChanges {
   recordId: string;
   /** The summary card the tool returned; `null` when it sent none the widget can read (the parent reads the card itself). */
   card: RecordCard | null;
-  /** The changes were saved but the file was not. */
-  fileWarning: boolean;
+  /** One user-facing line per file that was NOT saved (the changes themselves were); shown as sent. */
+  warnings: string[];
+  /** Information only (e.g. indexing is delayed); shown as sent, never a sign that anything was not saved. */
+  notices: string[];
+  /** The Save sent no fields (a file-only Save): the success line says the file was saved. */
+  fileOnly: boolean;
 }
 
 export interface ConfirmCardProps {
@@ -343,9 +347,13 @@ export function ConfirmCard({ draftId, callTimeoutMs = CALL_TIMEOUT_MS, polling,
   const [selection, setSelection] = React.useState<Selection>(EMPTY_SELECTION);
   const [phase, setPhase] = React.useState<'open' | 'saving' | 'cancelling' | 'cancelled'>('open');
   const [stale, setStale] = React.useState(false);
+  // The server said the outcome of an earlier Save is not known: Save stays off until the user has opened the record to check.
+  const [uncertain, setUncertain] = React.useState(false);
+  // The server said the proposal is gone, or was already saved with other choices: nothing more can be saved from this card (fix round 2).
+  const [closed, setClosed] = React.useState<'gone' | 'already-saved' | null>(null);
   const [notice, setNotice] = React.useState<{ intent: 'error' | 'warning'; text: string } | null>(null);
   // How Cancel ended: the proposal was deleted, was already gone, or no answer came. `maybeSaved` = a Save with an unknown outcome is outstanding.
-  const [cancelEnd, setCancelEnd] = React.useState<{ outcome: DiscardOutcome; maybeSaved: boolean } | null>(null);
+  const [cancelEnd, setCancelEnd] = React.useState<{ outcome: DiscardOutcome; maybeSaved: boolean; uncertain: boolean } | null>(null);
   const [linkFailed, setLinkFailed] = React.useState(false);
   const hintId = React.useId();
 
@@ -372,11 +380,12 @@ export function ConfirmCard({ draftId, callTimeoutMs = CALL_TIMEOUT_MS, polling,
   }, []);
 
   const save = async () => {
-    if (!proposal || busy.current || stale || phase !== 'open') return;
+    if (!proposal || busy.current || stale || uncertain || closed !== null || phase !== 'open') return;
     const probe = buildSaveArguments(proposal, selection, '');
     if (!probe) return;
     const signature = signatureOf(probe);
-    const current = attempt.current?.signature === signature ? attempt.current : { signature, key: newIdempotencyKey() };
+    const earlierAttempt = attempt.current;
+    const current = earlierAttempt?.signature === signature ? earlierAttempt : { signature, key: newIdempotencyKey() };
     attempt.current = current;
 
     busy.current = true;
@@ -388,12 +397,45 @@ export function ConfirmCard({ draftId, callTimeoutMs = CALL_TIMEOUT_MS, polling,
 
     if (outcome.status === 'saved') {
       attempt.current = null;
-      onSaved({ recordType: proposal.recordType, recordId: proposal.recordId, card: outcome.card, fileWarning: outcome.fileWarning });
+      onSaved({
+        recordType: proposal.recordType,
+        recordId: proposal.recordId,
+        card: outcome.card,
+        warnings: outcome.warnings,
+        notices: outcome.notices,
+        fileOnly: outcome.fileOnly,
+      });
+      return;
+    }
+    if (outcome.status === 'maybe-saved') {
+      // The server cannot say whether the earlier Save wrote: keep the key (Cancel then says so too) and turn Save off.
+      setUncertain(true);
+      setNotice({ intent: 'warning', text: CONFIRM_MESSAGES.saveMaybeSaved });
+      setPhase('open');
+      return;
+    }
+    if (outcome.status === 'already-saved') {
+      // A Save of this proposal went through earlier; this press changed nothing. Lock Save and point at the record (Open is always offered).
+      attempt.current = null;
+      setClosed('already-saved');
+      setNotice({ intent: 'warning', text: CONFIRM_MESSAGES.saveAlreadySaved });
+      setPhase('open');
+      return;
+    }
+    if (outcome.status === 'gone') {
+      // The proposal no longer exists. An earlier unanswered Save (its key was held) may be why: Cancel then still says so.
+      attempt.current = earlierAttempt;
+      setClosed('gone');
+      setNotice({ intent: 'error', text: CONFIRM_MESSAGES.notFound });
+      setPhase('open');
       return;
     }
     if (outcome.status === 'unknown') {
       // Outcome unknown: keep the key so the next press is a retry of this same save, not a second one.
-      setNotice({ intent: 'warning', text: outcome.inProgress ? CONFIRM_MESSAGES.saveInProgress : CONFIRM_MESSAGES.saveUnknown });
+      setNotice({
+        intent: 'warning',
+        text: outcome.inProgress ? CONFIRM_MESSAGES.saveInProgress : CONFIRM_MESSAGES.saveUnknown,
+      });
     } else {
       attempt.current = null;
       if (outcome.status === 'changed') {
@@ -415,7 +457,7 @@ export function ConfirmCard({ draftId, callTimeoutMs = CALL_TIMEOUT_MS, polling,
     const outcome = await discardProposal(transport, draftId, newIdempotencyKey());
     busy.current = false;
     if (!mounted.current) return;
-    setCancelEnd({ outcome, maybeSaved });
+    setCancelEnd({ outcome, maybeSaved, uncertain });
     setPhase('cancelled');
   };
 
@@ -435,18 +477,34 @@ export function ConfirmCard({ draftId, callTimeoutMs = CALL_TIMEOUT_MS, polling,
 
   if (phase === 'cancelled') {
     // One bar, never two: the discard either was confirmed (or the proposal was already gone and no Save is in doubt) or it was not.
-    const end = cancelEnd ?? { outcome: 'discarded' as DiscardOutcome, maybeSaved: false };
-    const doubtful = end.outcome !== 'discarded' && end.maybeSaved;
+    const end = cancelEnd ?? { outcome: 'discarded' as DiscardOutcome, maybeSaved: false, uncertain: false };
+    // A Save that went through (or may have) is never reported as "Nothing was saved".
+    const alreadySaved = end.outcome === 'already-saved';
+    // The server itself said the outcome of the earlier Save is unknown: a discard does not settle that, whatever it answers.
+    const doubtful = end.outcome === 'maybe-saved' || (!alreadySaved && (end.uncertain || (end.outcome !== 'discarded' && end.maybeSaved)));
     const warning = doubtful
       ? CONFIRM_MESSAGES.cancelMaybeSaved
       : end.outcome === 'unconfirmed'
         ? CONFIRM_MESSAGES.cancelUnconfirmed
         : null;
+    const line = alreadySaved ? CONFIRM_MESSAGES.cancelAlreadySaved : (warning ?? CONFIRM_MESSAGES.cancelled);
     return (
       <div className={styles.status}>
-        <MessageBar intent={warning ? 'warning' : 'info'} role="status">
-          <MessageBarBody>{warning ?? CONFIRM_MESSAGES.cancelled}</MessageBarBody>
+        <MessageBar intent={alreadySaved ? 'success' : warning ? 'warning' : 'info'} role="status">
+          <MessageBarBody>{line}</MessageBarBody>
         </MessageBar>
+        {alreadySaved || doubtful ? (
+          <div className={styles.actions}>
+            <Button appearance="subtle" icon={<OpenRegular />} onClick={() => void open()}>
+              {OPEN_LABEL}
+            </Button>
+          </div>
+        ) : null}
+        {linkFailed ? (
+          <Text className={styles.hint} role="status">
+            {CONFIRM_MESSAGES.linkNotOpened}
+          </Text>
+        ) : null}
       </div>
     );
   }
@@ -475,13 +533,19 @@ export function ConfirmCard({ draftId, callTimeoutMs = CALL_TIMEOUT_MS, polling,
   const blockers = saveBlockers(proposal, selection);
   const saving = phase === 'saving';
   const cancelling = phase === 'cancelling';
-  const locked = saving || cancelling || stale;
+  const locked = saving || cancelling || stale || uncertain || closed !== null;
   const saveDisabled = locked || blockers.length > 0;
   const hintText = stale
     ? STALE_HINT
-    : blockers.length > 0 && !saving && !cancelling
-      ? blockers.map(b => BLOCKER_TEXT[b]).join(' ')
-      : null;
+    : uncertain
+      ? CONFIRM_MESSAGES.saveMaybeSavedHint
+      : closed === 'already-saved'
+        ? CONFIRM_MESSAGES.saveAlreadySavedHint
+        : closed === 'gone'
+          ? CONFIRM_MESSAGES.saveGoneHint
+          : blockers.length > 0 && !saving && !cancelling
+        ? blockers.map(b => BLOCKER_TEXT[b]).join(' ')
+        : null;
   const typeWord = TYPE_LABEL[proposal.recordType];
   const hasFile = proposal.files.length > 0;
   const question = fileQuestion(proposal.recordType, proposal.files.length);
@@ -551,7 +615,12 @@ export function ConfirmCard({ draftId, callTimeoutMs = CALL_TIMEOUT_MS, polling,
               >
                 {saving ? SAVING_LABEL : SAVE_LABEL}
               </Button>
-              <Button appearance="secondary" icon={<DismissRegular />} disabledFocusable={saving || cancelling} onClick={() => void cancel()}>
+              <Button
+                appearance="secondary"
+                icon={<DismissRegular />}
+                disabledFocusable={saving || cancelling}
+                onClick={() => void cancel()}
+              >
                 {CANCEL_LABEL}
               </Button>
               <Button appearance="subtle" icon={<OpenRegular />} onClick={() => void open()}>

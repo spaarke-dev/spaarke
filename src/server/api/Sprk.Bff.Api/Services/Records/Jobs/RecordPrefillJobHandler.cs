@@ -453,12 +453,16 @@ internal sealed class RecordPrefillJobHandler : IJobHandler
             {
                 // A typed field wins over the file, including one typed equal to its current value (pinned: no change was staged for it).
                 var typed = proposal.Changes.Select(c => c.Field).Concat(proposal.PinnedFields ?? []).ToHashSet(StringComparer.Ordinal);
+                var recordType = current.RecordType;
                 proposal = proposal with
                 {
                     FileProposals =
                     [
                         .. fields
                             .Where(f => !typed.Contains(f.Key))
+                            // A value longer than its column is never offered: the card shows a file value whole (Save writes it whole), and
+                            // Dataverse would refuse it anyway (task 043 fix round 1).
+                            .Where(f => FitsColumn(recordType, f.Key, f.Value))
                             .Select(f => new RecordDraftChange(f.Key, null, f.Value, RecordChangeSource.File)),
                     ],
                 };
@@ -486,6 +490,21 @@ internal sealed class RecordPrefillJobHandler : IJobHandler
             stopwatch.ElapsedMilliseconds);
         return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
     }
+
+    /// <summary>
+    /// The longest plain value (in characters) the column of an update proposal's field holds, from the SpaarkeMaster solution's Entity.xml
+    /// (<c>sprk_mattername</c> and <c>sprk_projectname</c> 1,000; <c>sprk_matterdescription</c> 4,000; <c>sprk_projectdescription</c> 5,000); null
+    /// for a field with no bound here (a lookup's display name is never written as text).
+    /// </summary>
+    internal static int? ColumnMaxLength(string? recordType, string fieldKey) => fieldKey switch
+    {
+        TitleKey => 1_000,
+        DescriptionKey => string.Equals(recordType, RecordFieldSets.Project, StringComparison.Ordinal) ? 5_000 : 4_000,
+        _ => null,
+    };
+
+    private static bool FitsColumn(string? recordType, string fieldKey, string? value) =>
+        value is null || ColumnMaxLength(recordType, fieldKey) is not { } max || value.Length <= max;
 
     private async Task<WriteResult> WriteStageAsync(RecordDraftOwner owner, string draftId, RecordPreFillStage stage, CancellationToken ct)
     {

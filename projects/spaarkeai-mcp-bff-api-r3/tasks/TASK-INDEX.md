@@ -31,7 +31,7 @@
 | 040 | Frozen-bytes tests for `DataverseUpdateRecordHandler` | 2 | ✅ [done] | none | A | STANDARD | sonnet |
 | 041 | Extract `RecordUpdateService` (FR-13) | 2 | ✅ [done] | 040 | B | FULL | opus |
 | 042 | `spaarke_update_record` (FR-10) | 2 | ✅ [done] | 010, 011, 023, 024, 041 | E | FULL | opus |
-| 043 | `spaarke_save_record_changes` (FR-12) | 2 | 🔲 [open] | 022, 041, 042 | F | FULL | sonnet |
+| 043 | `spaarke_save_record_changes` (FR-12) | 2 | ✅ [done] | 022, 041, 042 | F | FULL | sonnet |
 | 044 | Record-card confirm mode (FR-11) | 2 | ✅ [done] | 013 | D | FULL | sonnet |
 | 049 | Deploy Phase 2 to dev; update E2E; routing eval | 2 | 🔲 [open] | 039, 041–044 | — (serial) | STANDARD | sonnet |
 | 080 | Docs and user guidance (FR-19) | 3 | 🔲 [open] | 049 | — (main session; touches `.claude/`) | MINIMAL | sonnet |

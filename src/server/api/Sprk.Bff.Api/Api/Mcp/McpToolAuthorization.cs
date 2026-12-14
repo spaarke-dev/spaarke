@@ -85,7 +85,8 @@ public static class McpToolAuthorization
     /// The read-only tools that must still be app-only (<c>_meta.ui.visibility</c> exactly <c>["app"]</c>): they return what only a widget
     /// may show, never the model (ADR-015). <see cref="ValidateTool"/> refuses startup when one is declared otherwise, as it does for a
     /// write that is not app-only. r2 task 037b adds <c>spaarke_get_playbook_run_results</c> (a run's output content). An allow-list a
-    /// tool task adds to, pinned by the tool's own tests.
+    /// tool task adds to, pinned by the tool's own tests. r3 task 043 also names one write, <c>spaarke_save_record_changes</c>, so its
+    /// app-only declaration is pinned by name and not only by the not-a-model-callable-write rule.
     /// </summary>
     public static readonly IReadOnlySet<string> AppOnlyTools = new HashSet<string>(StringComparer.Ordinal)
     {
@@ -93,6 +94,7 @@ public static class McpToolAuthorization
         "spaarke_get_record_card", // r3 task 012: card values, widget only
         "spaarke_search_record_lookup", // r3 task 025: lookup candidates (names, emails), widget only
         "spaarke_get_record_draft", // r3 task 024: the draft's hints, file names and pre-fill values, widget only
+        "spaarke_save_record_changes", // r3 task 043: a write (the record card's Save/Cancel), widget only; pinned app-only by name as well
     };
 
     // The full name of the ASP.NET Core anonymity metadata interface. Matched by name because the anonymity guard

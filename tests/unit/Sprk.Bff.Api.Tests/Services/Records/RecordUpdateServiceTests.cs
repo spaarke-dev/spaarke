@@ -110,6 +110,7 @@ public sealed class RecordUpdateServiceTests : TypedToolHandlerTestFixture
         outcome.Message.Should().Be(
             "The update was NOT written: the record changed after it was read. Read it again and ask again (record.changed).");
         outcome.Item.Should().BeNull();
+        outcome.Wrote.Should().BeFalse("task 043: the Copilot save keeps the proposal only for a refusal that wrote nothing");
         _user.Calls.Where(c => c.StartsWith("PATCH", StringComparison.Ordinal)).Should().ContainSingle()
             .Which.Should().StartWith("PATCH(version=42) ", "the one conditional PATCH is the only write: no retry, no unconditional PATCH");
         _access.Grants.ActiveRowsOf(Guid.Parse(Matter), contact).Should().BeEmpty("the materializer does not run after a 412");

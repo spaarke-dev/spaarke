@@ -203,6 +203,34 @@ public sealed class RecordPrefillJobHandlerTests
         read.Proposal.FileProposals.Should().OnlyContain(c => c.Included);
     }
 
+    [Theory]
+    [InlineData("matter", 4_000, true)]
+    [InlineData("matter", 4_001, false)]
+    [InlineData("project", 5_000, true)]
+    [InlineData("project", 5_001, false)]
+    public async Task Process_UpdateDraft_NeverProposesAFileDescriptionLongerThanItsColumn(string recordType, int length, bool proposed)
+    {
+        // The card shows a file value whole and Save writes it whole, so a value the column cannot hold is not offered (Entity.xml: matter 4,000,
+        // project 5,000 characters). The short title beside it is still proposed.
+        var description = new string('d', length);
+        _h.AiAnswer = _ => Task.FromResult(JsonSerializer.SerializeToElement(new
+        {
+            matterName = "Short title",
+            matterDescription = description,
+            projectName = "Short title",
+            projectDescription = description,
+            confidence = 0.8,
+        }));
+        var draft = await _h.CreateDraftAsync(
+            RecordDraftKind.Update, recordType, proposal: new RecordUpdateProposal(Guid.NewGuid().ToString("D"), "42", [], [], []));
+
+        await _h.Handler().ProcessAsync(await _h.QueuedJobAsync(draft), CancellationToken.None);
+
+        var read = await _h.ReadAsync(draft.DraftId);
+        read!.Proposal!.FileProposals.Any(c => c.Field == "description").Should().Be(proposed);
+        read.Proposal.FileProposals.Should().Contain(c => c.Field == "title" && c.NewValue == "Short title");
+    }
+
     [Fact]
     public async Task Process_UpdateDraft_NeverProposesAFieldTheUserTypedEqualToItsCurrentValue()
     {

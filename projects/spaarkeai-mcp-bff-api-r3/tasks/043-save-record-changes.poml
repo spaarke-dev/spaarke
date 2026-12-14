@@ -4,7 +4,7 @@
     <title>spaarke_save_record_changes (FR-12)</title>
     <phase>2 Update</phase>
     <gate>startable when 022, 041 and 042 are merged</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>New app-only MCP write tool that PATCHes Dataverse and writes SPE as the caller (tags bff-api, api, dataverse, tenant-isolation; new .cs; depends on 3 tasks)</rigor-reason>
     <model-tier>sonnet</model-tier>

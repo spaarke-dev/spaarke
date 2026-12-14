@@ -472,7 +472,7 @@ internal sealed class RecordUpdateService
         // re-filed with it is a failed call (the communication's change stands; it is marked for task 158's pass). Names nothing.
         if (refile.Resolution?.DocumentFilingUnfinished == true)
         {
-            return RecordUpdateOutcome.Refused(
+            return RecordUpdateOutcome.RefusedAfterWrite(
                 Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedMessage,
                 Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedReasonCode);
         }
@@ -615,7 +615,7 @@ internal sealed class RecordUpdateService
                     RecordUpdateOutcome.Refused($"The update was NOT written: {outcome.Detail}", ToolErrorCodes.ValidationFailed),
                 // F3: after the caller's own PATCH of the other columns, the detail says those were saved.
                 { OtherColumnsSaved: true } =>
-                    RecordUpdateOutcome.Refused(outcome.Detail!, DataverseUserClientErrorCodes.ServiceError),
+                    RecordUpdateOutcome.RefusedAfterWrite(outcome.Detail!, DataverseUserClientErrorCodes.ServiceError),
                 _ => RecordUpdateOutcome.Refused($"The update was NOT written: {outcome.Detail}", DataverseUserClientErrorCodes.ServiceError),
             };
         }
@@ -671,7 +671,7 @@ internal sealed class RecordUpdateService
             InvoiceFamilyLockedWrite.CallerPatchKind.Denied => RecordUpdateOutcome.Refused(
                 "The update was NOT written: you do not have permission to change what this record is filed under.",
                 DataverseUserClientErrorCodes.AccessDenied),
-            InvoiceFamilyLockedWrite.CallerPatchKind.PartlySaved => RecordUpdateOutcome.Refused(
+            InvoiceFamilyLockedWrite.CallerPatchKind.PartlySaved => RecordUpdateOutcome.RefusedAfterWrite(
                 InvoiceFamilyLockedWrite.PartlySavedMessage, DataverseUserClientErrorCodes.ServiceError),
             _ => RecordUpdateOutcome.Refused(
                 $"The update was NOT written: whether you may change what this record is filed under could not be checked ({InvoiceFamilyCoreRecordGuard.ReadFailedCode}).",
@@ -680,7 +680,7 @@ internal sealed class RecordUpdateService
 
     /// <summary>The update was written, but the record now filed under a secure record could not be secured yet.</summary>
     private static RecordUpdateOutcome SecuringIncomplete(Guid recordId, Sprk.Bff.Api.Services.Access.SecureRootInheritResult secured) =>
-        RecordUpdateOutcome.Refused(
+        RecordUpdateOutcome.RefusedAfterWrite(
             $"The update was written, but record {recordId:D} is now filed under a secure record and could not be made " +
             $"secure yet ({secured.ReasonCode}). " +
             (secured.CompletesAutomatically
@@ -856,7 +856,7 @@ internal enum RecordUpdateOutcomeKind
     /// <summary>The item held only the server-set search index: nothing to write, the row was read as the caller.</summary>
     NothingToWrite,
 
-    /// <summary>Refused or failed, with a reason code and message. Nothing was written unless the message says so.</summary>
+    /// <summary>Refused or failed, with a reason code and message. Nothing was written unless <see cref="RecordUpdateOutcome.Wrote"/> says so.</summary>
     Refused,
 }
 
@@ -871,4 +871,16 @@ internal sealed record RecordUpdateOutcome(
 
     internal static RecordUpdateOutcome Refused(string message, string? reasonCode) =>
         new(RecordUpdateOutcomeKind.Refused, reasonCode, message, null);
+
+    /// <summary>
+    /// Task 043 (task 041 review note a): a <see cref="RecordUpdateOutcomeKind.Refused"/> outcome whose update WAS written (the securing
+    /// after a re-file did not finish, a re-filed email's documents did not all follow it, a locked invoice-family write saved only part,
+    /// or the project filing core saved the other columns). The chat tool reads the message, which says so; a Copilot caller reads this
+    /// flag to know the write landed. False for every other outcome.
+    /// </summary>
+    internal bool Wrote { get; init; }
+
+    /// <summary>A refusal whose update was written (<see cref="Wrote"/>); the words are the caller's as before.</summary>
+    internal static RecordUpdateOutcome RefusedAfterWrite(string message, string? reasonCode) =>
+        Refused(message, reasonCode) with { Wrote = true };
 }

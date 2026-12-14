@@ -537,18 +537,87 @@ describe('Save (FR-11, FR-12)', () => {
     expect(h.of(SAVE_TOOL)).toHaveLength(1);
   });
 
-  it('a saved result the card cannot read still ends in summary mode, read through the card tool, with a file warning', async () => {
+  it('a saved result with no `fields` (the server omits them when its card read failed) ends in summary mode, read through the card tool', async () => {
     const h = host({
       [DRAFT_TOOL]: [ok(proposalBody())],
-      [SAVE_TOOL]: [ok({ warnings: ['file.not_saved'] })],
+      [SAVE_TOOL]: [ok({ recordType: 'matter', recordId: MATTER, warnings: [], notices: [] })],
       [CARD_TOOL]: [ok(savedCard('Read back title'))],
     });
     mount(h.connection);
     await ready();
     pressSave();
     expect(await screen.findByRole('heading', { name: 'Read back title' })).toBeInTheDocument();
-    expect(screen.getByText(CONFIRM_MESSAGES.warningFile)).toBeInTheDocument();
     expect(h.of(CARD_TOOL)).toEqual([{ name: CARD_TOOL, args: { recordType: 'matter', recordId: MATTER } }]);
+  });
+
+  it('a saved result with an EMPTY `fields` list is treated as no card: the card is read again, never drawn empty', async () => {
+    const h = host({
+      [DRAFT_TOOL]: [ok(proposalBody())],
+      [SAVE_TOOL]: [ok({ ...savedCard(), fields: [], warnings: [], notices: [] })],
+      [CARD_TOOL]: [ok(savedCard('Read back title'))],
+    });
+    mount(h.connection);
+    await ready();
+    pressSave();
+    expect(await screen.findByRole('heading', { name: 'Read back title' })).toBeInTheDocument();
+    expect(screen.getByText('Saved description text.')).toBeInTheDocument();
+    expect(h.of(CARD_TOOL)).toHaveLength(1);
+  });
+
+  it('shows the server warnings (a file was NOT saved) and notices (information) verbatim, and nothing of the old fixed file line', async () => {
+    const warning = 'term-sheet.docx could not be saved to the matter documents.';
+    const notice = 'The file is saved; it may take a few minutes to show up in search.';
+    const h = host({
+      [DRAFT_TOOL]: [ok(proposalBody())],
+      [SAVE_TOOL]: [ok({ ...savedCard(), warnings: [warning], notices: [notice] })],
+    });
+    mount(h.connection);
+    await ready();
+    pressSave();
+    expect(await screen.findByText(warning)).toBeInTheDocument();
+    expect(screen.getByText(notice)).toBeInTheDocument();
+    expect(screen.getByText('Saved.')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Acme Corp acquisition' })).toBeInTheDocument();
+    expect(h.of(CARD_TOOL)).toHaveLength(0);
+  });
+
+  it('a notice alone is not a warning: only the server line is added, no file-not-saved text', async () => {
+    const notice = 'Indexing of the file is delayed.';
+    const h = host({
+      [DRAFT_TOOL]: [ok(proposalBody())],
+      [SAVE_TOOL]: [ok({ ...savedCard(), warnings: [], notices: [notice] })],
+    });
+    mount(h.connection);
+    await ready();
+    pressSave();
+    expect(await screen.findByText(notice)).toBeInTheDocument();
+    expect(screen.getAllByRole('status').map(el => el.textContent)).toEqual(['Saved.', notice]);
+  });
+
+  it('a file-only Save (fields: []) says the file was saved, never "Saved." or "The changes were saved"', async () => {
+    const h = host({
+      [DRAFT_TOOL]: [ok(proposalBody({ files: ATTACHED, preFill: { stage: 'done' } }))],
+      [SAVE_TOOL]: [ok({ ...savedCard(), warnings: [], notices: [] })],
+    });
+    mount(h.connection);
+    await ready();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Title' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Yes' }));
+    await waitFor(() => expect(isDisabled(saveButton())).toBe(false));
+    pressSave();
+    expect(await screen.findByText('The file was saved.')).toBeInTheDocument();
+    expect(h.of(SAVE_TOOL)[0].args).toMatchObject({ fields: [], saveFile: true });
+    expect(screen.queryByText('Saved.')).toBeNull();
+    expect(screen.queryByText(/The changes were saved/)).toBeNull();
+  });
+
+  it('a Save of ticked fields still says "Saved."', async () => {
+    const h = host({ [DRAFT_TOOL]: [ok(proposalBody())], [SAVE_TOOL]: [ok(savedCard())] });
+    mount(h.connection);
+    await ready();
+    pressSave();
+    expect(await screen.findByText('Saved.')).toBeInTheDocument();
+    expect(screen.queryByText('The file was saved.')).toBeNull();
   });
 
   it('record.changed shows "The record changed; ask again.", writes nothing here and keeps Save disabled', async () => {
@@ -675,6 +744,12 @@ describe('a proposal that cannot be shown', () => {
   it.each([
     ['an isError from the draft read', failed('record.draft_not_found'), CONFIRM_MESSAGES.notFound],
     ['a store fault', failed('record.draft_store_unavailable'), CONFIRM_MESSAGES.unavailable],
+    [
+      'a proposal too large to show (the server words)',
+      failed('record.proposal_too_large', 'This change is too large to show on the record card. Stage it again with shorter values or fewer files.'),
+      'This change is too large to show on the record card. Stage it again with shorter values or fewer files.',
+    ],
+    ['a proposal too large to show with no words', { isError: true, structuredContent: { reasonCode: 'record.proposal_too_large' } }, CONFIRM_MESSAGES.tooLarge],
     ['no caller', failed('DATAVERSE_USER_CONTEXT_REQUIRED'), CONFIRM_MESSAGES.signIn],
     ['a create draft (no changes, no record)', ok({ draftId: DRAFT, recordType: 'matter', hints: { title: 'x' }, files: [] }), CONFIRM_MESSAGES.malformed],
     ['a body that is not a proposal', ok({ hello: 'world' }), CONFIRM_MESSAGES.malformed],
@@ -1005,6 +1080,184 @@ describe('mcp.idempotency_in_progress (F1)', () => {
     const [first, second] = h.of(SAVE_TOOL);
     expect(second.args).toEqual(first.args);
     expect(await screen.findByRole('heading', { name: 'Acme Corp acquisition' })).toBeInTheDocument();
+  });
+});
+
+describe('the server reason codes of spaarke_save_record_changes (043 contract)', () => {
+  it.each(['record.save_outcome_unknown'])(
+    '%s keeps the maybe-saved state: its own line, Save disabled, the key kept, no second call',
+    async code => {
+      const h = host({
+        [DRAFT_TOOL]: [ok(proposalBody())],
+        [SAVE_TOOL]: [failed(code, 'Server wording the card does not show.'), ok({ discarded: true })],
+      });
+      mount(h.connection);
+      await ready();
+      pressSave();
+      expect(await screen.findByText(CONFIRM_MESSAGES.saveMaybeSaved)).toBeInTheDocument();
+      expect(screen.queryByText('Server wording the card does not show.')).toBeNull();
+      expect(isDisabled(saveButton())).toBe(true);
+      expect(saveButton()).toHaveAccessibleDescription(CONFIRM_MESSAGES.saveMaybeSavedHint);
+      pressSave();
+      await new Promise(resolve => setTimeout(resolve, 30));
+      expect(h.of(SAVE_TOOL)).toHaveLength(1);
+      expect(screen.queryByText('Saved.')).toBeNull();
+
+      // The attempt is still held, so Cancel cannot claim that nothing was saved.
+      fireEvent.click(screen.getByRole('button', { name: CANCEL_LABEL }));
+      expect(await screen.findByText(CONFIRM_MESSAGES.cancelMaybeSaved)).toBeInTheDocument();
+      expect(screen.queryByText(CONFIRM_MESSAGES.cancelled)).toBeNull();
+    }
+  );
+
+  it('mcp.idempotency_key_reused is "already saved with other choices": its own line, Save locked, Open offered, no second call', async () => {
+    const h = host({
+      [DRAFT_TOOL]: [ok(proposalBody())],
+      [SAVE_TOOL]: [failed('mcp.idempotency_key_reused', 'Server wording the card does not show.'), failed('record.already_saved')],
+      [CARD_TOOL]: [ok(savedCard())],
+    });
+    mount(h.connection);
+    await ready();
+    pressSave();
+    expect(await screen.findByText(CONFIRM_MESSAGES.saveAlreadySaved)).toBeInTheDocument();
+    expect(CONFIRM_MESSAGES.saveAlreadySaved).toBe('These changes were already saved with other choices. Open the record to check.');
+    expect(screen.queryByText('Server wording the card does not show.')).toBeNull();
+    expect(screen.queryByText(CONFIRM_MESSAGES.saveMaybeSaved)).toBeNull();
+    expect(isDisabled(saveButton())).toBe(true);
+    expect(screen.getByRole('checkbox', { name: 'Title' })).toBeDisabled();
+    pressSave();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(h.of(SAVE_TOOL)).toHaveLength(1);
+
+    // Open is offered and works; Cancel then reports the server's own "already saved", never "Nothing was saved".
+    fireEvent.click(screen.getByRole('button', { name: OPEN_LABEL }));
+    await waitFor(() => expect(h.openLink).toHaveBeenCalledWith(LINK));
+    fireEvent.click(screen.getByRole('button', { name: CANCEL_LABEL }));
+    expect(await screen.findByText(CONFIRM_MESSAGES.cancelAlreadySaved)).toBeInTheDocument();
+    expect(screen.queryByText(CONFIRM_MESSAGES.cancelled)).toBeNull();
+  });
+
+  it('record.draft_not_found on Save locks Save with the not-found line, and sends no second Save', async () => {
+    const h = host({
+      [DRAFT_TOOL]: [ok(proposalBody())],
+      [SAVE_TOOL]: [failed('record.draft_not_found', 'Server wording the card does not show.'), failed('record.draft_not_found')],
+    });
+    mount(h.connection);
+    await ready();
+    pressSave();
+    expect(await screen.findByText(CONFIRM_MESSAGES.notFound)).toBeInTheDocument();
+    expect(screen.queryByText('Server wording the card does not show.')).toBeNull();
+    expect(isDisabled(saveButton())).toBe(true);
+    expect(saveButton()).toHaveAccessibleDescription(CONFIRM_MESSAGES.saveGoneHint);
+    pressSave();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(h.of(SAVE_TOOL)).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole('button', { name: CANCEL_LABEL }));
+    expect(await screen.findByText(CONFIRM_MESSAGES.cancelled)).toBeInTheDocument();
+  });
+
+  it('record.draft_not_found on the retry of an unanswered Save still lets Cancel say the earlier Save may have gone through', async () => {
+    const h = host({
+      [DRAFT_TOOL]: [ok(proposalBody())],
+      [SAVE_TOOL]: [new Error('bridge down'), failed('record.draft_not_found'), failed('record.draft_not_found')],
+    });
+    mount(h.connection);
+    await ready();
+    pressSave();
+    await screen.findByText(CONFIRM_MESSAGES.saveUnknown);
+    await waitFor(() => expect(isDisabled(saveButton())).toBe(false));
+    pressSave();
+    expect(await screen.findByText(CONFIRM_MESSAGES.notFound)).toBeInTheDocument();
+    expect(isDisabled(saveButton())).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: CANCEL_LABEL }));
+    expect(await screen.findByText(CONFIRM_MESSAGES.cancelMaybeSaved)).toBeInTheDocument();
+  });
+
+  it('record.proposal_too_large on Save shows the server words and leaves Save usable (nothing was written)', async () => {
+    const words = 'This change is too large to show on the record card. Stage it again with shorter values or fewer files.';
+    const h = host({ [DRAFT_TOOL]: [ok(proposalBody())], [SAVE_TOOL]: [failed('record.proposal_too_large', words)] });
+    mount(h.connection);
+    await ready();
+    pressSave();
+    expect(await screen.findByText(words)).toBeInTheDocument();
+    await waitFor(() => expect(isDisabled(saveButton())).toBe(false));
+  });
+
+  it('record.unavailable on Save (a ticked change that could not be checked) shows the server words and leaves Save usable', async () => {
+    const words = 'Spaarke could not check one of the ticked changes just now, so nothing was saved. Try again shortly.';
+    const h = host({ [DRAFT_TOOL]: [ok(proposalBody())], [SAVE_TOOL]: [failed('record.unavailable', words), ok(savedCard())] });
+    mount(h.connection);
+    await ready();
+    pressSave();
+    expect(await screen.findByText(words)).toBeInTheDocument();
+    await waitFor(() => expect(isDisabled(saveButton())).toBe(false));
+    pressSave();
+    await waitFor(() => expect(h.of(SAVE_TOOL)).toHaveLength(2));
+  });
+
+  it('record.file_not_saved (a file-only Save that saved no file) shows its words, keeps the proposal and leaves Save usable with a new key', async () => {
+    const words = 'The file could not be saved to the matter documents. Nothing was changed.';
+    const h = host({
+      [DRAFT_TOOL]: [ok(proposalBody({ files: ATTACHED, preFill: { stage: 'done' } }))],
+      [SAVE_TOOL]: [failed('record.file_not_saved', words), ok(savedCard())],
+    });
+    mount(h.connection);
+    await ready();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Title' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Yes' }));
+    await waitFor(() => expect(isDisabled(saveButton())).toBe(false));
+    pressSave();
+    expect(await screen.findByText(words)).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Title' })).toBeInTheDocument();
+    expect(screen.queryByText('Saved.')).toBeNull();
+    await waitFor(() => expect(isDisabled(saveButton())).toBe(false));
+    pressSave();
+    await waitFor(() => expect(h.of(SAVE_TOOL)).toHaveLength(2));
+    expect(h.of(SAVE_TOOL)[1].args.idempotencyKey).not.toBe(h.of(SAVE_TOOL)[0].args.idempotencyKey);
+  });
+
+  it('record.file_not_saved with no message still shows one plain line', async () => {
+    const h = host({
+      [DRAFT_TOOL]: [ok(proposalBody())],
+      [SAVE_TOOL]: [{ isError: true, structuredContent: { reasonCode: 'record.file_not_saved' } }],
+    });
+    mount(h.connection);
+    await ready();
+    pressSave();
+    expect(await screen.findByText(CONFIRM_MESSAGES.fileNotSaved)).toBeInTheDocument();
+    await waitFor(() => expect(isDisabled(saveButton())).toBe(false));
+  });
+
+  it('Cancel: record.already_saved says the change was saved (never "Nothing was saved") and offers Open in Spaarke', async () => {
+    const h = host({
+      [DRAFT_TOOL]: [ok(proposalBody())],
+      [SAVE_TOOL]: [failed('record.already_saved', 'Server wording.')],
+      [CARD_TOOL]: [ok(savedCard())],
+    });
+    mount(h.connection);
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: CANCEL_LABEL }));
+    expect(await screen.findByText(CONFIRM_MESSAGES.cancelAlreadySaved)).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing was saved/)).toBeNull();
+    expect(screen.queryByText(CONFIRM_MESSAGES.cancelUnconfirmed)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: OPEN_LABEL }));
+    await waitFor(() => expect(h.openLink).toHaveBeenCalledWith(LINK));
+  });
+
+  it('Cancel: record.save_outcome_unknown says the earlier Save may have gone through (never "Nothing was saved"), even with no Save pressed here', async () => {
+    const h = host({
+      [DRAFT_TOOL]: [ok(proposalBody())],
+      [SAVE_TOOL]: [failed('record.save_outcome_unknown', 'Server wording.')],
+      [CARD_TOOL]: [ok(savedCard())],
+    });
+    mount(h.connection);
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: CANCEL_LABEL }));
+    expect(await screen.findByText(CONFIRM_MESSAGES.cancelMaybeSaved)).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing was saved/)).toBeNull();
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: OPEN_LABEL })).toBeInTheDocument();
   });
 });
 

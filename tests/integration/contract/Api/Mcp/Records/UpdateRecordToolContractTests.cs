@@ -735,7 +735,7 @@ public sealed class UpdateRecordToolContractTests
     }
 
     [Fact]
-    public async Task GetRecordDraft_AnUpdateViewOver64KiB_IsTheUnavailableError_WithWordsThatDoNotSayCreate()
+    public async Task GetRecordDraft_AnUpdateViewOver64KiB_IsTheProposalTooLargeError_WithWordsThatDoNotSayCreate()
     {
         await using var host = await RecordUpdateHost.StartWithRecordsAsync();
         var draftId = Structured(await host.UpdateAsync(Update([Change("Assigned To", "Alex Kim")]))).GetProperty("draftId").GetString()!;
@@ -752,7 +752,7 @@ public sealed class UpdateRecordToolContractTests
         var view = await host.GetDraftAsync(draftId);
 
         IsError(view).Should().BeTrue();
-        Code(view).Should().Be(RecordDraftStore.UnavailableReasonCode);
+        Code(view).Should().Be("record.proposal_too_large", "reading it again gives the same answer: it is not the store's retryable code");
         Text(view).Should().Contain("change").And.NotContain("create", "this is a proposal to change a record");
     }
 
@@ -841,10 +841,11 @@ public sealed class UpdateRecordToolContractTests
         {
             Proposal = d.Proposal! with
             {
-                // As the job leaves them: the longest Description (clipped to 8,000 bytes by the view) and a type name that matches 30 rows.
+                // As the job leaves them: the longest Description a matter column holds (4,000 characters, worst-case escaping, shown whole) and a
+                // type name that matches 30 rows.
                 FileProposals =
                 [
-                    new RecordDraftChange("description", null, string.Concat(Enumerable.Repeat("\"é<", 6000)), RecordChangeSource.File),
+                    new RecordDraftChange("description", null, string.Concat(Enumerable.Repeat("\"é<", 1333)) + "x", RecordChangeSource.File),
                     new RecordDraftChange("type", null, "Type", RecordChangeSource.File),
                 ],
             },
@@ -858,6 +859,7 @@ public sealed class UpdateRecordToolContractTests
         Row(proposal.GetProperty("changes"), "assignedTo").GetProperty("candidates").GetArrayLength().Should().Be(25);
         proposal.GetProperty("fileProposals").GetArrayLength().Should().Be(2);
         Row(proposal.GetProperty("fileProposals"), "type").GetProperty("candidates").GetArrayLength().Should().Be(25);
-        Row(proposal.GetProperty("fileProposals"), "description").GetProperty("newValue").GetString()!.Length.Should().BeGreaterThan(1000, "the 8,000-byte description is in the read");
+        Row(proposal.GetProperty("fileProposals"), "description").GetProperty("newValue").GetString()!.Length.Should().BeGreaterThan(1000, "the 4,000-character description is in the read, whole");
+        Row(proposal.GetProperty("fileProposals"), "description").GetProperty("newValue").GetString()!.Length.Should().Be(4000);
     }
 }

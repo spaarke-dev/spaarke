@@ -7,6 +7,7 @@ using Sprk.Bff.Api.Api.Mcp.LegalOperations.Decisions;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Documents;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Records;
+using Sprk.Bff.Api.Services.Records.Jobs;
 using Sprk.Bff.Api.Services.Signals;
 
 namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Records;
@@ -75,9 +76,15 @@ internal sealed class GetRecordDraftTool : McpToolDefinition
         "This draft is too large to show in the create window. Start the create again with fewer or shorter hints.",
         StatusCodes.Status500InternalServerError);
 
+    /// <summary>
+    /// The <c>reasonCode</c> of an update proposal whose view is over the result limit (fix round 2, K3): its own code, not the store's, because
+    /// the store's means "try again shortly" and reading or saving this proposal again gives the same answer. Read and Save both answer it.
+    /// </summary>
+    internal const string ProposalTooLargeReasonCode = "record.proposal_too_large";
+
     /// <summary>An update proposal whose view came out over the result limit (NFR-02): see <see cref="TooLargeToShow"/>.</summary>
     internal static McpToolError ProposalTooLargeToShow { get; } = new(
-        RecordDraftStore.UnavailableReasonCode,
+        ProposalTooLargeReasonCode,
         "This change is too large to show on the record card. Stage it again with shorter values or fewer files.",
         StatusCodes.Status500InternalServerError);
 
@@ -181,12 +188,47 @@ internal sealed class GetRecordDraftTool : McpToolDefinition
             fileLookups = await ResolveFileLookupsAsync(set, proposal, user, logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, cancellationToken);
         }
 
-        var result = DecisionToolCall.Success($"Read the {draft.RecordType} draft as the signed-in user.", BodyOf(draft, fileLookups));
-
-        // NFR-02: hints, names and values are bounded above; this is the check that says so.
-        return RecordToolSupport.WireBytes(result) < RecordToolSupport.ResultLimitBytes
-            ? result
+        // NFR-02: hints, names and values are bounded above; this is the check that says so. An update view over the limit drops file-proposed
+        // plain rows, largest first (a file value is shown whole or not at all), before it is refused.
+        var fitted = FitBodyOf(draft, fileLookups);
+        return fitted.Fits
+            ? fitted.Result
             : DocumentToolSupport.Failure(draft.Kind == RecordDraftKind.Update ? ProposalTooLargeToShow : TooLargeToShow, http);
+    }
+
+    /// <summary>The result <see cref="BodyOf"/> builds, after file-proposed plain rows were dropped to make it fit (see <see cref="FitBodyOf"/>).</summary>
+    /// <param name="Dropped">The file-proposed plain rows left out to fit (the card could not show them, so Save cannot check them again either).</param>
+    internal sealed record FittedBody(DraftBody Body, CallToolResult Result, bool Fits, IReadOnlySet<string> Dropped);
+
+    /// <summary>
+    /// The draft's view as the card reads it, within 64 KiB (NFR-02). When an update view is over the limit, the file-proposed PLAIN rows (title,
+    /// description) are dropped largest first until it fits: a file value is never clipped (Save writes it whole), so a row that does not fit is
+    /// absent, and Save refuses an absent row (<see cref="SaveRecordChangesTool"/> asks this same function). <see cref="FittedBody.Fits"/> is
+    /// false when nothing more can be dropped and the view is still over the limit. Pure.
+    /// </summary>
+    internal static FittedBody FitBodyOf(RecordDraft draft, IReadOnlyDictionary<string, RecordLookupChoice>? fileLookups)
+    {
+        var dropped = new HashSet<string>(StringComparer.Ordinal);
+        while (true)
+        {
+            var body = BodyOf(draft, fileLookups, dropped);
+            var result = DecisionToolCall.Success($"Read the {draft.RecordType} draft as the signed-in user.", body);
+            if (RecordToolSupport.WireBytes(result) < RecordToolSupport.ResultLimitBytes)
+            {
+                return new FittedBody(body, result, true, dropped);
+            }
+
+            var largest = body.Proposal?.FileProposals
+                .Where(r => r.Candidates is null && r.NewValue is not null)
+                .OrderByDescending(r => r.NewValue!.Length)
+                .FirstOrDefault();
+            if (largest is null)
+            {
+                return new FittedBody(body, result, false, dropped);
+            }
+
+            dropped.Add(largest.Field);
+        }
     }
 
     /// <summary>
@@ -196,9 +238,12 @@ internal sealed class GetRecordDraftTool : McpToolDefinition
     /// (or pinned), one with no value and one equal to the current value is not searched. A lookup whose search fails (an error, a Forbidden on
     /// the target table, or no caller's client) is left out, never shown as an empty or partial list: <see cref="ProposalViewOf"/> drops a
     /// file lookup row that has no entry, so it cannot be saved (fix round 2). The drop is logged with the reason code and field key only.
+    /// <paramref name="failed"/>, when given, receives the keys of the lookups left out because the search could not answer (Save tells
+    /// "could not check just now" from "never proposed" with it, fix round 2 F4).
     /// </summary>
     internal static async Task<IReadOnlyDictionary<string, RecordLookupChoice>> ResolveFileLookupsAsync(
-        RecordFieldSet set, RecordUpdateProposal proposal, IDataverseUserClient? user, ILogger logger, CancellationToken cancellationToken)
+        RecordFieldSet set, RecordUpdateProposal proposal, IDataverseUserClient? user, ILogger logger, CancellationToken cancellationToken,
+        ISet<string>? failed = null)
     {
         var choices = new Dictionary<string, RecordLookupChoice>(StringComparer.Ordinal);
         var taken = TypedKeysOf(proposal);
@@ -217,6 +262,7 @@ internal sealed class GetRecordDraftTool : McpToolDefinition
             if (user is null)
             {
                 logger.LogWarning("A file-proposed lookup was left out of the proposal view: {ReasonCode}, field {FieldKey}.", DocumentToolSupport.UserContextRequired.ReasonCode, field.Key);
+                failed?.Add(field.Key);
                 continue;
             }
 
@@ -226,6 +272,7 @@ internal sealed class GetRecordDraftTool : McpToolDefinition
             if (search.Error is { } error)
             {
                 logger.LogWarning("A file-proposed lookup was left out of the proposal view: {ReasonCode}, field {FieldKey}.", error.ReasonCode, field.Key);
+                failed?.Add(field.Key);
                 continue;
             }
 
@@ -247,7 +294,8 @@ internal sealed class GetRecordDraftTool : McpToolDefinition
         proposal.Changes.Select(c => c.Field).Concat(proposal.PinnedFields ?? []).ToHashSet(StringComparer.Ordinal);
 
     /// <summary>The widget's view of a draft. Pure.</summary>
-    internal static DraftBody BodyOf(RecordDraft draft, IReadOnlyDictionary<string, RecordLookupChoice>? fileLookups = null) =>
+    internal static DraftBody BodyOf(
+        RecordDraft draft, IReadOnlyDictionary<string, RecordLookupChoice>? fileLookups = null, ISet<string>? droppedFileFields = null) =>
         new(
             CreateRecordTool.WireIdOf(draft.DraftId),
             draft.RecordType,
@@ -265,7 +313,7 @@ internal sealed class GetRecordDraftTool : McpToolDefinition
                 : null,
             draft.ExpiresAtUtc,
             draft.Kind == RecordDraftKind.Update && RecordFieldSets.Get(draft.RecordType) is { } set && draft.Proposal is { } proposal
-                ? ProposalViewOf(set, proposal, fileLookups)
+                ? ProposalViewOf(set, proposal, fileLookups, droppedFileFields)
                 : null);
 
     /// <summary>
@@ -276,10 +324,13 @@ internal sealed class GetRecordDraftTool : McpToolDefinition
     /// editable, for a field the user typed (also one typed equal to its current value), or for a lookup that has no entry in
     /// <paramref name="fileLookups"/> is left out. A lookup proposed from a file carries candidates exactly as a typed lookup does (see
     /// <see cref="ResolveFileLookupsAsync"/>). A typed value is returned whole (Save writes the stored value, so the card must show it
-    /// uncut); current values and file proposals are cut to the pre-fill byte budgets. Pure.
+    /// uncut; so is a file-proposed plain value: it is shown whole or not offered, never clipped, because Save writes it whole. A file value longer
+    /// than its column is not offered (the job drops it too), and <paramref name="droppedFileFields"/> names file rows left out to fit the result
+    /// limit, see <see cref="FitBodyOf"/>). Current values are cut to the pre-fill byte budgets (display only). Pure.
     /// </summary>
     internal static ProposalView ProposalViewOf(
-        RecordFieldSet set, RecordUpdateProposal proposal, IReadOnlyDictionary<string, RecordLookupChoice>? fileLookups = null)
+        RecordFieldSet set, RecordUpdateProposal proposal, IReadOnlyDictionary<string, RecordLookupChoice>? fileLookups = null,
+        ISet<string>? droppedFileFields = null)
     {
         ChangeView? ViewOf(RecordDraftChange change, string? current)
         {
@@ -302,7 +353,7 @@ internal sealed class GetRecordDraftTool : McpToolDefinition
             var newValue = typed
                 ? change.NewValue
                 : field.Lookup is null
-                    ? WorklistItemSummary.Clip(change.NewValue, budget)
+                    ? change.NewValue
                     : choice?.SelectedId is { } selected ? choice.Candidates.FirstOrDefault(c => c.Id == selected)?.Label : null;
             return new ChangeView(
                 field.Key,
@@ -323,6 +374,8 @@ internal sealed class GetRecordDraftTool : McpToolDefinition
         var fromFiles = proposal.FileProposals
             .Where(p => !taken.Contains(p.Field))
             .Where(p => RecordFieldSets.Normalize(currentValues.GetValueOrDefault(p.Field)) != RecordFieldSets.Normalize(p.NewValue))
+            .Where(p => !(droppedFileFields?.Contains(p.Field) ?? false))
+            .Where(p => p.NewValue is null || RecordPrefillJobHandler.ColumnMaxLength(set.RecordType, p.Field) is not { } max || p.NewValue.Length <= max)
             .Select(p => ViewOf(p, currentValues.GetValueOrDefault(p.Field)))
             .OfType<ChangeView>()
             .ToList();
@@ -385,7 +438,7 @@ internal sealed class GetRecordDraftTool : McpToolDefinition
     /// <param name="Column">The Dataverse column the field is (<c>sprk_mattertype</c>, <c>sprk_assignedtointernal</c>, ...).</param>
     /// <param name="TargetEntity">For a lookup, the table it points at; null otherwise.</param>
     /// <param name="CurrentValue">The value as read when staged (a lookup's display name); null when not set or not readable.</param>
-    /// <param name="NewValue">The proposed value: a typed value whole (never cut); a lookup's staged row label (typed or from a file); null while a lookup pick is needed.</param>
+    /// <param name="NewValue">The proposed value: a typed or file-proposed plain value whole (never cut); a lookup's staged row label (typed or from a file); null while a lookup pick is needed.</param>
     /// <param name="Source"><c>typed</c> or <c>file</c>.</param>
     /// <param name="Included">The include tick (default ticked).</param>
     /// <param name="Candidates">For a lookup change, typed or proposed from a file, the rows to pick from (one when the value matched one row; empty when nothing matched); null for a plain field.</param>

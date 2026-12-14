@@ -13,15 +13,7 @@
  * the host's `openLink`. Fluent v9 semantic tokens only; no colour is written here.
  */
 import * as React from 'react';
-import {
-  FluentProvider,
-  MessageBar,
-  MessageBarBody,
-  Skeleton,
-  SkeletonItem,
-  makeStyles,
-  tokens,
-} from '@fluentui/react-components';
+import { FluentProvider, MessageBar, MessageBarBody, Skeleton, SkeletonItem, makeStyles, tokens } from '@fluentui/react-components';
 import { useMcpHost } from '../../shared/mcp/mcpHostContext';
 import { hostThemeName, themeFromHostContext } from '../../shared/mcp/hostTheme';
 import { MESSAGES, parseOpening, type CardMode } from './card/cardData';
@@ -53,8 +45,7 @@ const useStyles = makeStyles({
 export const RESULT_WAIT_MS = 45_000;
 
 const NO_RECORD = 'No record arrived. Ask Copilot to show the record again.';
-const NOT_CONNECTED =
-  'The host connection failed, so the record card cannot open. Reload the conversation and try again.';
+const NOT_CONNECTED = 'The host connection failed, so the record card cannot open. Reload the conversation and try again.';
 
 export interface AppProps {
   /** The card mode, when the caller already knows it; otherwise the opening result's `mode` decides. */
@@ -64,8 +55,6 @@ export interface AppProps {
   /** How the confirm card follows the file job (a test shortens it). */
   polling?: PollOptions;
 }
-
-const FILE_WARNING = CONFIRM_MESSAGES.warningFile;
 
 function Malformed({ text }: { text: string }) {
   return (
@@ -80,25 +69,27 @@ function ConfirmFlow({ draftId, callTimeoutMs, polling }: { draftId: string; cal
   const styles = useStyles();
   const [saved, setSaved] = React.useState<SavedChanges | null>(null);
   if (!saved) return <ConfirmCard draftId={draftId} callTimeoutMs={callTimeoutMs} polling={polling} onSaved={setSaved} />;
-  const warning = saved.fileWarning ? (
-    <MessageBar intent="warning" role="status">
-      <MessageBarBody>{FILE_WARNING}</MessageBarBody>
-    </MessageBar>
-  ) : null;
+  // The server's own lines, as sent: a warning = a file was NOT saved; a notice = information only.
   return (
     <div className={styles.flow}>
       <MessageBar intent="success" role="status">
-        <MessageBarBody>Saved.</MessageBarBody>
+        <MessageBarBody>{saved.fileOnly ? CONFIRM_MESSAGES.savedFile : 'Saved.'}</MessageBarBody>
       </MessageBar>
-      {warning}
+      {saved.warnings.map((line, i) => (
+        <MessageBar key={`w${i}`} intent="warning" role="status">
+          <MessageBarBody>{line}</MessageBarBody>
+        </MessageBar>
+      ))}
+      {saved.notices.map((line, i) => (
+        <MessageBar key={`n${i}`} intent="info" role="status">
+          <MessageBarBody>{line}</MessageBarBody>
+        </MessageBar>
+      ))}
       {saved.card ? (
         <SummaryCardView card={saved.card} />
       ) : (
         // The save worked but its card was not readable here: read the record's card the way summary mode does.
-        <SummaryCard
-          record={{ recordType: saved.recordType, recordId: saved.recordId, mode: 'summary' }}
-          callTimeoutMs={callTimeoutMs}
-        />
+        <SummaryCard record={{ recordType: saved.recordType, recordId: saved.recordId, mode: 'summary' }} callTimeoutMs={callTimeoutMs} />
       )}
     </div>
   );
@@ -109,10 +100,7 @@ function Shell({ mode, resultWaitMs = RESULT_WAIT_MS, callTimeoutMs, polling }: 
   const { isConnected, error, toolResult } = useMcpHost();
   const [gaveUp, setGaveUp] = React.useState(false);
 
-  const opening = React.useMemo(
-    () => (toolResult === null || toolResult === undefined ? null : parseOpening(toolResult)),
-    [toolResult]
-  );
+  const opening = React.useMemo(() => (toolResult === null || toolResult === undefined ? null : parseOpening(toolResult)), [toolResult]);
 
   React.useEffect(() => {
     if (!isConnected || opening) return undefined;

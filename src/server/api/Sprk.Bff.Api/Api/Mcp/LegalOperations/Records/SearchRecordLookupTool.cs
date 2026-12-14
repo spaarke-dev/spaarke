@@ -340,6 +340,63 @@ internal sealed class SearchRecordLookupTool : McpToolDefinition
         };
     }
 
+    /// <summary>What <see cref="VerifyPickAsync"/> decided about one picked row.</summary>
+    internal enum PickCheck
+    {
+        /// <summary>The caller read the row in the field's target table and it is active.</summary>
+        Verified,
+
+        /// <summary>The row is not there, not readable by the caller (403/404) or not active: it cannot be written.</summary>
+        NotAvailable,
+
+        /// <summary>No signed-in caller (the client's own refusal; nothing falls back to app-only).</summary>
+        UserContextRequired,
+
+        /// <summary>The read could not be answered (any other failure, or a body with no state).</summary>
+        Unavailable,
+    }
+
+    /// <summary>
+    /// spaarkeai-mcp-bff-api-r3 task 043: re-checks one picked lookup row before it is written, AS THE CALLER. A keyed read of
+    /// <paramref name="id"/> in the ONE target table <see cref="RecordFieldSets"/> names for <paramref name="field"/> (through
+    /// <see cref="Targets"/>, so no second copy of the table map), selecting its id and <c>statecode</c>: verified only when the caller can
+    /// read it and it is active (<c>statecode</c> 0), as the search offers only active rows. A pick the card sends is never trusted on its own.
+    /// </summary>
+    internal static async Task<PickCheck> VerifyPickAsync(
+        IDataverseUserClient user, RecordFieldSet set, RecordField field, Guid id, ILogger logger, CancellationToken cancellationToken)
+    {
+        if (field.Lookup is not { } lookup || !Targets.TryGetValue(lookup.TargetEntity, out var target))
+        {
+            logger.LogError("Record lookup pick check has no target entry for a field of the {RecordType} field set.", set.RecordType);
+            return PickCheck.Unavailable;
+        }
+
+        DataverseUserResponse response;
+        try
+        {
+            response = await user.GetAsync($"{target.EntitySet}({id:D})?$select={target.IdColumn},statecode", cancellationToken);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogError("Record lookup pick check failed ({ExceptionType}).", ex.GetType().Name);
+            return PickCheck.Unavailable;
+        }
+
+        if (!response.IsSuccess)
+        {
+            return response.ErrorCode == DataverseUserClientErrorCodes.UserContextRequired
+                ? PickCheck.UserContextRequired
+                : response.StatusCode is StatusCodes.Status403Forbidden or StatusCodes.Status404NotFound
+                    ? PickCheck.NotAvailable
+                    : PickCheck.Unavailable;
+        }
+
+        return response.Body is { ValueKind: JsonValueKind.Object } body
+               && body.TryGetProperty("statecode", out var state) && state.ValueKind == JsonValueKind.Number && state.TryGetInt32(out var code)
+            ? code == 0 ? PickCheck.Verified : PickCheck.NotAvailable
+            : PickCheck.Unavailable;
+    }
+
     /// <summary>
     /// The caller read: the target's active rows (<c>statecode eq 0</c>) whose search columns contain the escaped text, by name, capped at
     /// <see cref="DecisionLookupSearch.MaxResults"/> plus one row (to tell a cut list). Built here and only here; the table and columns come
