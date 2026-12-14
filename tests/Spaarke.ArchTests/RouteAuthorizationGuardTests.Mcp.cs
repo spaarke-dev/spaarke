@@ -90,6 +90,7 @@ public partial class RouteAuthorizationGuardTests
         ("RecordsView", McpToolsRecordsView),
         ("RecordsLookup", McpToolsRecordsLookup),
         ("RecordsCreate", McpToolsRecordsCreate),
+        ("RecordsUpdate", McpToolsRecordsUpdate),
     ];
 
     private static readonly Regex McpToolClass = new(

@@ -91,6 +91,13 @@ public sealed record RecordLookupChoice(string Field, IReadOnlyList<RecordLookup
 /// <summary>
 /// What an update draft stages (FR-10): the record, its row version, the typed changes, the lookup candidates, the proposals the
 /// file job adds and the answer to "Save this file to the record's documents?" (<c>null</c> until answered, FR-11).
+/// <see cref="CurrentValues"/> (task 042): the editable fields' values as the caller's read returned them when the proposal was staged,
+/// by field key (a field the read did not return is absent), so a file proposal (which the job makes with no Dataverse read and a
+/// <c>null</c> current value) is shown old → new and dropped when it equals the current value. <see cref="RecordNumber"/> and
+/// <see cref="RecordTitle"/> (task 042, for task 044's confirm card): the record's number and title from the same read, display only
+/// (never compared, never written). <see cref="PinnedFields"/> (task 042 fix round 1): the keys of the fields the user typed that were
+/// already equal to the current value, so no change was staged; the pre-fill job never proposes them from a file and the card never shows
+/// a file row for them (the typed value, "leave it as it is", wins over a file as every typed change does).
 /// </summary>
 public sealed record RecordUpdateProposal(
     string RecordId,
@@ -98,7 +105,11 @@ public sealed record RecordUpdateProposal(
     IReadOnlyList<RecordDraftChange> Changes,
     IReadOnlyList<RecordLookupChoice> LookupChoices,
     IReadOnlyList<RecordDraftChange> FileProposals,
-    bool? SaveFileToRecord = null);
+    bool? SaveFileToRecord = null,
+    IReadOnlyDictionary<string, string?>? CurrentValues = null,
+    string? RecordNumber = null,
+    string? RecordTitle = null,
+    IReadOnlyList<string>? PinnedFields = null);
 
 /// <summary>
 /// A draft's metadata entry: what the model staged, the file descriptors, the pre-fill state and, for an update, the proposal.

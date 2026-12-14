@@ -156,9 +156,11 @@ internal static class RecordToolSupport
     /// decision of <c>spaarke_find_records</c>: every returned record is checked as the caller) and matched EXACTLY (case and spacing
     /// ignored; the number against the record's reference numbers, the title against its name). No fuzzy match is ever taken as the record.
     /// A record the caller cannot read, in either path, is the same <see cref="NotFound"/> as one that does not exist.
+    /// <paramref name="retryTool"/> is the tool the ambiguous answer tells the model to call again (task 042: the update tool names itself).
     /// </summary>
     internal static async Task<RecordResolution> ResolveAsync(
-        HttpContext http, CallerRecordAccessProbe probe, RecordFieldSet set, string record, ILogger logger, CancellationToken cancellationToken)
+        HttpContext http, CallerRecordAccessProbe probe, RecordFieldSet set, string record, ILogger logger, CancellationToken cancellationToken,
+        string retryTool = ShowRecordTool.ToolName)
     {
         if (TryReadId(record) is { } id)
         {
@@ -215,7 +217,7 @@ internal static class RecordToolSupport
 
         if (exact.Count > 1)
         {
-            return new RecordResolution(Guid.Empty, AmbiguousError(set, [.. exact.Take(MaxCandidates).Select(CandidateOf)]), null);
+            return new RecordResolution(Guid.Empty, AmbiguousError(set, [.. exact.Take(MaxCandidates).Select(CandidateOf)], retryTool), null);
         }
 
         return new RecordResolution(TryReadId(exact[0].RecordId)!.Value, null, null);
@@ -247,11 +249,11 @@ internal static class RecordToolSupport
     /// The ambiguous answer: number and title of each candidate (at most <see cref="MaxCandidates"/>), as text and as <c>partial.candidates</c>;
     /// no id and no card. The records are ones the caller may read (the search checked each), and FR-07a asks for exactly these two facts.
     /// </summary>
-    private static McpToolError AmbiguousError(RecordFieldSet set, IReadOnlyList<RecordCandidate> candidates)
+    private static McpToolError AmbiguousError(RecordFieldSet set, IReadOnlyList<RecordCandidate> candidates, string retryTool)
     {
         var lines = candidates.Select(c => $"- {(c.Number is null ? string.Empty : McpText.SingleLine(c.Number) + ": ")}{McpText.SingleLine(c.Title)}");
         var message =
-            $"More than one {set.RecordType} matches. Ask the user which one, then call spaarke_show_record again with its number:\n"
+            $"More than one {set.RecordType} matches. Ask the user which one, then call {retryTool} again with its number:\n"
             + string.Join("\n", lines);
         return new McpToolError(AmbiguousReasonCode, message, StatusCodes.Status409Conflict, new { candidates });
     }

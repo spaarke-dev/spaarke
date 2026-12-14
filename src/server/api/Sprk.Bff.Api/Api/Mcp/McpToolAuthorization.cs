@@ -78,6 +78,7 @@ public static class McpToolAuthorization
         "spaarke_complete_task", // r2 task 036: one event through IEventsCapability.CompleteAsync; a completed task is success; retry key per caller
         "spaarke_get_matter_summary", // r2 task 032c: may start the matter-summary Binding run (ADR-052 amendment row 1b); retry key per caller
         "spaarke_create_record", // r3 task 024: stages a create draft in the draft store (no Dataverse or SPE write); retry key per caller
+        "spaarke_update_record", // r3 task 042: stages an update proposal in the draft store (no Dataverse or SPE write); retry key per caller
     };
 
     /// <summary>

@@ -587,7 +587,7 @@ internal sealed class CreateRecordTool : McpToolDefinition
         return true;
     }
 
-    private static bool TryReadFiles(
+    internal static bool TryReadFiles(
         IDictionary<string, JsonElement> arguments, HttpContext? http, out IReadOnlyList<RecordToolSupport.StagedFileArgument> files, out CallToolResult? error)
     {
         files = [];

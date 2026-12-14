@@ -204,6 +204,21 @@ public sealed class RecordPrefillJobHandlerTests
     }
 
     [Fact]
+    public async Task Process_UpdateDraft_NeverProposesAFieldTheUserTypedEqualToItsCurrentValue()
+    {
+        // The title was typed equal to the current one, so no change was staged for it; the file's title must not come back as a proposal.
+        var proposal = new RecordUpdateProposal(
+            Guid.NewGuid().ToString("D"), "42", Changes: [], LookupChoices: [], FileProposals: [], PinnedFields: ["title"]);
+        var draft = await _h.CreateDraftAsync(RecordDraftKind.Update, proposal: proposal);
+
+        await _h.Handler().ProcessAsync(await _h.QueuedJobAsync(draft), CancellationToken.None);
+
+        var read = await _h.ReadAsync(draft.DraftId);
+        read!.Proposal!.FileProposals.Select(c => c.Field).Should().BeEquivalentTo(["description", "type", "practiceArea"]);
+        read.Proposal.PinnedFields.Should().Equal("title");
+    }
+
+    [Fact]
     public async Task Process_UpdateDraftWithNothingFound_LeavesTheProposalAsItWas()
     {
         _h.ExtractedText = null;

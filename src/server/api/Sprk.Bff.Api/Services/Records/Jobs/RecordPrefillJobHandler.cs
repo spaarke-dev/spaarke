@@ -451,7 +451,8 @@ internal sealed class RecordPrefillJobHandler : IJobHandler
 
             if (proposal is not null && outcome.Fields is { Count: > 0 } fields)
             {
-                var typed = proposal.Changes.Select(c => c.Field).ToHashSet(StringComparer.Ordinal);
+                // A typed field wins over the file, including one typed equal to its current value (pinned: no change was staged for it).
+                var typed = proposal.Changes.Select(c => c.Field).Concat(proposal.PinnedFields ?? []).ToHashSet(StringComparer.Ordinal);
                 proposal = proposal with
                 {
                     FileProposals =

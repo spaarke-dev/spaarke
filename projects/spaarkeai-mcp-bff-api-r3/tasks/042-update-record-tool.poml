@@ -4,7 +4,7 @@
     <title>spaarke_update_record (FR-10)</title>
     <phase>2 Update</phase>
     <gate>startable when 010, 011, 023 and 041 are merged (and 012's resolver and 025's lookup service, merged in earlier waves)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>New model-visible MCP tool on the caller path (tags bff-api, api, tenant-isolation; new .cs; depends on 4 tasks)</rigor-reason>
     <model-tier>opus</model-tier>
