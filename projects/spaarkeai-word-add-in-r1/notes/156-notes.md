@@ -67,6 +67,14 @@ Source scan modelled on `DocumentReparentSingleCoreGuardTests` (closer than the 
 
 **Owner answers 2026-12-13:** D1 "Also confirm it" (a person's re-file of an email document whose C is not Resolved moves C and marks it Resolved). D3 "Refuse" (no-person writers refuse an email document; nothing written). D4 "Delete separately" (DataverseUpdateHandler removed in its own change; task 156 makes it refuse meanwhile). D2, D5, D6 wait on uac-r2.
 
+**uac-r2 rulings 2026-12-14 (plan ACCEPTED, "go ahead with the code; two Opus passes"):** D2, D3, D5 agreed as recommended. D6 agreed plus four gate requirements:
+- G1: check everything first, as the caller, before any write: Write on the document, Write on C (logic extracted from `AuthorizeMessageWriteAsync`), AppendTo on the target, F3 where it applies. Any failure → nothing written (no half state).
+- G2 (round 87 access floor): moving or unfiling C never lowers C's own stricter Secure / Access Permission values; a looser target does not lower them; inherited values follow the new parent through the reparent core.
+- G3: a Restricted/Secure target follows the existing rules for C's participants via the existing reparent path; no new share logic.
+- G4: a failure after the first write → the mirror's M5 / 409 `refile_unfinished`.
+- D1 ("also confirm"): the Resolved status write is covered by the same Write-on-C check the move needs (no separate weaker path); a status write failing after the move → M5 like any post-write failure.
+- Guard (Rule A + Rule B source scan, no baseline): accepted. The PR must state that the chat tool `update_record` link-column gap (`DataverseUpdateRecordHandler.cs:216-219`, re-files an email document's link columns without moving C) is pre-existing and closed by 156.
+
 ## 6. POML drift
 
 - child-records PATCH does not reach documents; the chat tool (`DataverseUpdateRecordHandler`) and `ActionSeam` are the missing paths. "`UpdateRecordActionCore` = chat tool" is wrong.
