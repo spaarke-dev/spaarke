@@ -124,9 +124,30 @@ No two-pass review is needed for the page; tell uac-r2 if the owner's A/B/C choi
    - Unknown outcomes on publish and retire ("may or may not") reload and show the state, never a blind Retry.
 5. **Publish confirm text:** existing invoices are not re-checked (model 8.2). The C1 retire-version text is derived from the retire code before it is shown, not from this note.
 
-### Owner (A / B / C)
+### Owner (A / B / C): 2026-12-14 "Yes, all in 196"
 
-Pending.
+A1, B1 and C1 are chosen. **The ISS-074 (#4284) server fix is built inside task 196**, in the same BFF change as B1. This is the owner's answer to POML escalation trigger 2.
+
+## 7b. ISS-074 design: publish refused while drafting is pending or running
+
+- **No new table, column or store.** The mechanism reuses the drafting job's per-version processing lock in `IIdempotencyService`, the same distributed cache the job and the redraft route already use (task 116, fix rounds 5 and 6).
+- **Pending marker:**
+  - When `POST …/versions/{vid}/draft` queues a job (202), it also takes a second key, `billing-rule-draft-pending:{vid}`, with owner `draft-pending:{jobId:N}` and a TTL longer than the queue wait plus a run.
+  - The job releases that key, with the same owner, when it reaches a terminal outcome: drafted, refused or poisoned. A transient outcome (a retry) keeps it.
+  - A dead job's key expires with its TTL.
+- **Publish:**
+  - `PublishVersionAsync`, or the publish route before it, takes the version's run lock and checks the pending key.
+  - If either is held, it refuses with 409 `ruleset.drafting_in_progress` and writes nothing. The page shows "Rules are still being drafted for this version; publish when drafting has finished."
+  - If neither is held, publish holds the run lock for its own transaction, so a draft cannot be queued in the middle of it.
+- **Fail closed:** if the cache cannot be read, publish refuses with 503 rather than publishing blind.
+- **Not covered:** a pending key that outlives its TTL while the job is still queued (a backlog longer than the TTL) reopens the window. The TTL is set generously, and this is a known limit with the TTL named in the PR.
+- **Page side:** after the 202, Publish stays disabled and the version shows "Drafting…" until the Procedure's rule set read (`StatusUrl`) reports the drafted marker. Rule Review is opened only once that read reports done, or with a "drafting not finished" notice.
+- **Tests:**
+  - **Publish refusal:** publish is refused while the pending key is held, while the run lock is held, and on a cache fault (503).
+  - **Publish allowed:** publish goes ahead when neither is held.
+  - **Job:** it releases the pending key on success, refusal and poison, and keeps it on transient.
+  - **Draft route:** a 202 takes the pending key.
+- **Review:** the job-handler change goes to uac-r2 before merge (project rule 2026-12-10). ontology-r1 is copied.
 
 ## 8. Size
 
