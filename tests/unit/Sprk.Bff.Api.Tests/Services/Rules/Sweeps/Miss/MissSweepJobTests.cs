@@ -26,6 +26,7 @@ public sealed class MissSweepJobTests
     {
         var world = new MissWorld();
         var task = world.AddTask(new DateOnly(2027, 3, 1));
+        world.Assign(task, MissWorld.ContactA);
         var time = new FakeTimeProvider(Start);
         var lease = new ProcessLocalScheduledJobLease();
         var (hostA, storeA) = Instance(world, time, lease);
@@ -47,6 +48,7 @@ public sealed class MissSweepJobTests
         settled.Count(r => r.Result is { Skipped: false, Success: true }).Should().Be(1, "exactly one instance runs it");
         settled.Count(r => r.Result is { Skipped: true }).Should().Be(1, "the other records it skipped");
         world.Writes.Should().ContainSingle("the Task is marked once");
+        world.Outbox.Should().ContainSingle("its assignee is told once (task 411d)");
         world.Status(task.Id).Should().Be(EventStatusCode.Closed);
 
         using var result = JsonDocument.Parse(settled.Single(r => r.Result is { Skipped: false }).Result!.ResultJson!);

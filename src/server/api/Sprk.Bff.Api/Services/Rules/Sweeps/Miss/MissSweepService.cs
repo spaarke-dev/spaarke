@@ -4,6 +4,7 @@ using NodaTime;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Notify;
 
 namespace Sprk.Bff.Api.Services.Rules.Sweeps.Miss;
 
@@ -33,6 +34,8 @@ internal sealed record MissSweepRun(
 /// <para><b>Idempotent and retry-safe.</b> A marked Task is Closed, so a later run never reads it again; the write is bound to the row version and
 /// the due date the miss was decided on, and its run id is deterministic over (Task, due date) (<see cref="MissRunId"/>). A conflict or a fault is
 /// counted and left for the next run (every 15 minutes).</para>
+/// <para><b>Notice (task 411d).</b> Before the mark, each of the Task's slot assignees is told through THE rules notice delivery
+/// (<see cref="MissNotifier"/>); the switches stop the notice as well as the mark.</para>
 /// <para><b>Identity.</b> Background: app-only reads and writes, no caller, no caller-scoped facts (this sweep reads no facts).</para>
 /// <para><b>Placement</b> (bff-extensions.md; design 16.3): the BFF, on the ADR-036 in-process scheduler (<see cref="MissSweepJob"/>); the write
 /// is the engine writer's, which lives here; nothing pure is added to Spaarke.Rules.</para>
@@ -51,8 +54,21 @@ internal sealed class MissSweepService
     /// <summary>The row was gone when written.</summary>
     internal const string WriteNotFoundCode = "miss.write.not_found";
 
+    /// <summary>
+    /// The miss notice met a fault that is not an answer (a contact read, an access check, an outbox write; task 411d): the Task is left
+    /// unmarked and the next run retries it, the notice included (its outbox rows are deterministic, so nothing is sent twice).
+    /// </summary>
+    internal const string NoticeRetryCode = "miss.notice.retry";
+
+    /// <summary>
+    /// The notice's final delivery (task 411d): from this many office-local days after the due date, a notice fault is a counted drop and the
+    /// Task is marked anyway, so a recipient whose check can never be made does not hold the miss forever (about 96 runs of retries first).
+    /// </summary>
+    internal const int NoticeRetryDays = 2;
+
     private readonly IGenericEntityService _dataverse;
     private readonly EngineEventWriter _writer;
+    private readonly MissNotifier _notifier;
     private readonly DocketingSettingsStore _settings;
     private readonly MissSweepOptions _options;
     private readonly TimeProvider _time;
@@ -61,6 +77,7 @@ internal sealed class MissSweepService
     public MissSweepService(
         IGenericEntityService dataverse,
         EngineEventWriter writer,
+        MissNotifier notifier,
         DocketingSettingsStore settings,
         IOptions<MissSweepOptions> options,
         TimeProvider time,
@@ -68,6 +85,7 @@ internal sealed class MissSweepService
     {
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _writer = writer ?? throw new ArgumentNullException(nameof(writer));
+        _notifier = notifier ?? throw new ArgumentNullException(nameof(notifier));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _options = options?.Value ?? throw new ArgumentNullException(nameof(options));
         _time = time ?? throw new ArgumentNullException(nameof(time));
@@ -129,6 +147,27 @@ internal sealed class MissSweepService
 
                     continue;
                 }
+
+                // The notice FIRST (task 411d): a notice fault leaves the Task open, so the next run retries both; a mark that does not land
+                // after a delivered notice is retried too, and the notice's deterministic outbox row is then found delivered (never sent twice).
+                var due = verdict.DueDate!.Value;
+                MissNoticeResult notice;
+                try
+                {
+                    notice = await _notifier.NotifyAsync(
+                        row, due, MissRunId.For(row.Id, due), verdict.LocalToday!.Value >= due.AddDays(NoticeRetryDays), ct).ConfigureAwait(false);
+                }
+                catch (NotifyTransientFaultException ex)
+                {
+                    failed++;
+                    Count(counts, NoticeRetryCode);
+                    _logger.LogWarning("[RULES-MISS] Task {TaskId} not marked missed ({Code}, {NoticeCode}); the next run retries it: correlation {CorrelationId}.",
+                        row.Id, NoticeRetryCode, ex.Code, correlationId);
+                    continue;
+                }
+
+                foreach (var (code, n) in notice.Counts)
+                    counts[code] = counts.GetValueOrDefault(code) + n;
 
                 var result = await MarkAsync(row, verdict, ct).ConfigureAwait(false);
                 switch (result.Outcome)

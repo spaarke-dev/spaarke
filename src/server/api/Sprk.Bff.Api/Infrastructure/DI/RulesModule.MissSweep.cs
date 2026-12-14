@@ -8,7 +8,10 @@ namespace Sprk.Bff.Api.Infrastructure.DI;
 // (never a hand-rolled timer, ADR-052), every 15 minutes UTC under the host's lease. Registered here only (ADR-010).
 //
 // FLAG (ADR-018). Rules:MissSweep:Enabled, default false: a run reads and writes nothing. The tenant kill switches (killSwitches.engine and
-// killSwitches.missSweep in the docketing settings) must ALSO allow it; either off stops the run.
+// killSwitches.missSweep in the docketing settings) must ALSO allow it; either off stops the run, the notice included.
+//
+// NOTICE (task 411d). MissNotifier tells the missed Task's slot assignees through the Notify outcome's own per-recipient delivery
+// (RulesNoticeDelivery); no second notification path (ADR-047).
 //
 // Placement (CLAUDE.md section 10, design 16.3): the BFF; the write is the engine writer's Miss route (task 411a) and the scheduler, lease and
 // Dataverse identity live here. The per-row decision is pure (MissDecision) but reads a Dataverse row, so it stays beside its caller.
@@ -21,6 +24,7 @@ public static partial class RulesModule
 
         services.TryAddSingleton(TimeProvider.System);
 
+        services.AddScoped<MissNotifier>();
         services.AddScoped<MissSweepService>();
         services.AddScheduledJob<MissSweepJob>(MissSweepJob.DefaultCronSchedule);
     }

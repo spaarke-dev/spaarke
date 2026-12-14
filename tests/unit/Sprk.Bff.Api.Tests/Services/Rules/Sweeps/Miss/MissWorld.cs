@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Data;
 using System.Data.SqlTypes;
+using System.ServiceModel;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -9,10 +11,17 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Services.Ai.Nodes;
+using Sprk.Bff.Api.Services.ExternalAccess;
+using Sprk.Bff.Api.Services.Identity;
+using Sprk.Bff.Api.Services.Notifications;
+using Sprk.Bff.Api.Services.Notifications.Envelopes;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Sweeps.Miss;
+using Sprk.Bff.Api.Tests.AccessControl;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Sweeps.Miss;
@@ -29,6 +38,13 @@ internal sealed class MissWorld
     internal const string NewYork = "America/New_York";
     internal const string Tokyo = "Asia/Tokyo";
 
+    // Task 411d: the assignees' contacts and the one enabled person each represents.
+    internal static readonly Guid ContactA = Guid.Parse("41100000-0000-4000-8000-0000000c0a00");
+    internal static readonly Guid ContactB = Guid.Parse("41100000-0000-4000-8000-0000000c0b00");
+    internal static readonly Guid ContactWithNoUser = Guid.Parse("41100000-0000-4000-8000-0000000c0c00");
+    internal static readonly Guid UserA = Guid.Parse("41100000-0000-4000-8000-0000000e0a00");
+    internal static readonly Guid UserB = Guid.Parse("41100000-0000-4000-8000-0000000e0b00");
+
     private int _nextTask;
 
     public MissWorld()
@@ -36,6 +52,16 @@ internal sealed class MissWorld
         Dataverse.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => AppIdentity);
         Dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .Returns<QueryExpression, CancellationToken>((query, _) => Task.FromResult(Query(query)));
+        Dataverse.Setup(d => d.CreateAsync(It.Is<Entity>(e => e.LogicalName == OutboxTable), It.IsAny<CancellationToken>()))
+            .Returns<Entity, CancellationToken>((row, _) => CreateOutbox(row));
+        Links.UsersByLink[ContactA] = [Candidate(UserA, ContactA)];
+        Links.UsersByLink[ContactB] = [Candidate(UserB, ContactB)];
+        Links.UsersByLink[ContactWithNoUser] = [];
+        ContactStore.Setup(s => s.GetContactAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid id, CancellationToken _) => ContactLookup.Of(new ContactBindingRow(id, 0, null, null)));
+        Identities.Setup(i => i.IsExternalAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Callback(() => Journal.Add("external"))
+            .ReturnsAsync((Guid user, CancellationToken _) => ExternalUsers.Contains(user));
         Dataverse.Setup(d => d.BulkUpdateIfRowVersionsMatchAsync(EngineEventColumns.Table, It.IsAny<List<(Guid id, Dictionary<string, object> fields, long rowVersion)>>(), It.IsAny<CancellationToken>()))
             .Returns<string, List<(Guid id, Dictionary<string, object> fields, long rowVersion)>, CancellationToken>((_, updates, _) => BulkWrite(updates));
     }
@@ -72,9 +98,94 @@ internal sealed class MissWorld
 
     public ILogger<MissSweepService> SweepLogger { get; set; } = NullLogger<MissSweepService>.Instance;
 
+    // ── Task 411d: the notice world (the NotifyHandlerTests pattern: the real OutboxService over this store, a recording access check and ping) ──
+
+    private const string OutboxTable = "sprk_notificationoutbox";
+
+    public AssignedAccessTestDoubles.FakeAssignedAccessStore Links { get; } = new();
+
+    public Mock<IContactIdentityStore> ContactStore { get; } = new();
+
+    public Mock<ISystemUserIdentityResolver> Identities { get; } = new();
+
+    public HashSet<Guid> ExternalUsers { get; } = [];
+
+    /// <summary>The access check's answer per recipient (Allowed when not set).</summary>
+    public Dictionary<Guid, NotificationRecipientDecision> AccessOf { get; } = [];
+
+    public List<(Guid User, string Table, Guid Id)> AccessAsked { get; } = [];
+
+    public List<Entity> Outbox { get; } = [];
+
+    public List<(Guid Row, Guid User)> Pings { get; } = [];
+
+    /// <summary>The order the notice's gates and the mark ran in: lookup, external, access, outbox, ping, mark.</summary>
+    public List<string> Journal { get; } = [];
+
+    /// <summary>Puts <paramref name="contacts"/> in the Task's slots, in slot order (sprk_assignedto, 1, 2).</summary>
+    public void Assign(Entity task, params Guid[] contacts)
+    {
+        for (var i = 0; i < contacts.Length; i++)
+            task[MissQuery.SlotColumns[i]] = new EntityReference("contact", contacts[i]);
+    }
+
+    public MissNotifier Notifier()
+    {
+        var access = new RecordingAccess(this);
+        var scopes = new ServiceCollection().AddScoped<NotificationRecipientAccess>(_ => access).BuildServiceProvider()
+            .GetRequiredService<IServiceScopeFactory>();
+        return new MissNotifier(
+            AssignedAccessTestDoubles.Representation(Links, ContactStore.Object), Identities.Object, scopes,
+            new OutboxService(Dataverse.Object, NullLogger<OutboxService>.Instance), new RecordingDelivery(this), NullLogger<MissNotifier>.Instance);
+    }
+
+    private static AssignedLinkCandidate Candidate(Guid user, Guid contact) => new(user, contact, null, false, 0, null, false);
+
+    private Task<Guid> CreateOutbox(Entity row)
+    {
+        Journal.Add("outbox");
+        if (Outbox.Any(o => o.Id == row.Id))
+        {
+            return System.Threading.Tasks.Task.FromException<Guid>(new InvalidOperationException("Dataverse create failed", new FaultException<OrganizationServiceFault>(
+                new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040237) }, new FaultReason("Cannot insert duplicate key"))));
+        }
+
+        Outbox.Add(row);
+        return System.Threading.Tasks.Task.FromResult(row.Id);
+    }
+
+    private EntityCollection QueryOutbox(QueryExpression query)
+    {
+        Journal.Add("lookup");
+        var id = (Guid)query.Criteria.Conditions.Single(c => c.AttributeName == "sprk_notificationoutboxid").Values.Single();
+        var owner = (Guid)query.Criteria.Conditions.Single(c => c.AttributeName == "ownerid").Values.Single();
+        return new EntityCollection(Outbox.Where(o => o.Id == id && o.GetAttributeValue<EntityReference>("ownerid").Id == owner).ToList());
+    }
+
+    private sealed class RecordingAccess(MissWorld world)
+        : NotificationRecipientAccess(null!, null!, null!, null!, null!, null!, null!, NullLogger<NotificationRecipientAccess>.Instance)
+    {
+        public override Task<NotificationRecipientDecision> CheckAsync(Guid recipientId, string? recordTable, Guid recordId, CancellationToken ct)
+        {
+            world.Journal.Add("access");
+            world.AccessAsked.Add((recipientId, recordTable!, recordId));
+            return System.Threading.Tasks.Task.FromResult(world.AccessOf.GetValueOrDefault(recipientId, NotificationRecipientDecision.Allowed));
+        }
+    }
+
+    private sealed class RecordingDelivery(MissWorld world) : SignalRDeliveryService(null, NullLogger<SignalRDeliveryService>.Instance)
+    {
+        public override Task PingUserAsync(Guid outboxRowId, Guid recipientSystemUserId, NotificationKind kind, CancellationToken ct = default)
+        {
+            world.Journal.Add("ping");
+            world.Pings.Add((outboxRowId, recipientSystemUserId));
+            return System.Threading.Tasks.Task.CompletedTask;
+        }
+    }
+
     /// <summary>The miss sweep at <paramref name="now"/> (a fake clock), over this store.</summary>
     public MissSweepService Sweep(DateTimeOffset now) => new(
-        Dataverse.Object, Writer(), new DocketingSettingsStore(Dataverse.Object),
+        Dataverse.Object, Writer(), Notifier(), new DocketingSettingsStore(Dataverse.Object),
         Options.Create(new MissSweepOptions { Enabled = Enabled, PageSize = PageSize, MaxPagesPerRun = MaxPages }),
         new FakeTimeProvider(now), SweepLogger)
     {
@@ -121,6 +232,8 @@ internal sealed class MissWorld
 
     private EntityCollection Query(QueryExpression query)
     {
+        if (query.EntityName == OutboxTable)
+            return QueryOutbox(query);
         if (query.EntityName != EngineEventColumns.Table)
             return new EntityCollection();
 
@@ -140,7 +253,7 @@ internal sealed class MissWorld
         return new EntityCollection(query.TopCount is { } top ? rows.Take(top).ToList() : rows);
     }
 
-    private static bool Matches(Entity row, ConditionExpression condition)
+    private static bool Matches(Entity row, Microsoft.Xrm.Sdk.Query.ConditionExpression condition)
     {
         var stored = condition.AttributeName == $"{EngineEventColumns.Table}id" ? row.Id : Plain(row.GetAttributeValue<object>(condition.AttributeName));
         return condition.Operator switch
@@ -174,6 +287,7 @@ internal sealed class MissWorld
             return System.Threading.Tasks.Task.FromException(new DBConcurrencyException("ConcurrencyVersionMismatch"));
 
         Writes.Add(updates.Select(u => (u.id, u.fields)).ToList());
+        Journal.Add("mark");
         foreach (var (id, fields, _) in updates)
         {
             foreach (var (column, value) in fields)
