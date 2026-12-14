@@ -213,3 +213,13 @@ Step 10's selective copy missed task 300 (sprk_event: 20 engine columns, alterna
   - **provisioning-r1's side:** an H7b check that only verifies (S26–S28 style), filed with K2.
   - **Release order (binding):** the BFF that writes these columns app-only must be live on a stamp before that stamp imports the release.
   - **Pre-import check (model: the 1.3.2.0 pre-import note):** confirm every write of these columns is app-only (`EngineEventWriter`, `EngineEventCreator`, closure, recalculation, repair), and that no client bundle writes them.
+
+## Task 407c: before any notice group is configured in an environment (uac-r2 407c pass 2 condition 2)
+
+Run these, in order, in the environment BEFORE its docketing settings first name a notice group (`noticeGroups.groups`), and send the results to the security reviewer. Each is read-only. If the share read turns out wrong in an environment, the BFF fails closed: the read faults, the group is `rules.notify.group_unreadable`, the run is retried, and the final delivery falls back to Assigned Paralegal 1, coded and counted. No member is ever notified through an unchecked team.
+
+1. **The SDK share read, as the BFF app identity.** Run one read-only probe of `NoticeGroups.SharesQuery(teamId)`: a `QueryExpression` on `principalobjectaccess`, top 1, `principalid = {teamId}` and (`accessrightsmask > 0` or `inheritedaccessrightsmask > 0`). Run it through the BFF's app identity (the `IGenericEntityService` app-only path), against one access team and one team with a known share. The 2026-12-13 DEV probe sent the Web API form with a delegated token. That proved the query's shape, not the app user's read of `principalobjectaccess` or the SDK form. Expect: no fault; a row for the shared team; none for the other.
+2. **`pwsh ./scripts/Test-NoticeGroups.ps1 -Verify -EnvironmentUrl <url> -TeamId <team id>[,...]`** for every team about to be configured (or without `-TeamId` once the settings name them). Expect `VERIFY notice groups: PASS`. Re-run after ANY change to a notice group, and on a schedule.
+3. **The #4168 role `-Verify`:** `pwsh ./scripts/Set-FeatureRolePrivileges.ps1 -EnvironmentUrl <url> -Verify`. Spaarke Core User must have neither `prvCreatesprk_notificationoutbox` nor `prvAssignsprk_notificationoutbox`. The outbox row ids are predictable (K4) and the delivered-row lookup trusts a row found at its id. This is also 407a's pre-deploy condition in every environment.
+
+Source: `notes/task-407c-notice-groups.md` (same section). No environment has a notice group configured yet.

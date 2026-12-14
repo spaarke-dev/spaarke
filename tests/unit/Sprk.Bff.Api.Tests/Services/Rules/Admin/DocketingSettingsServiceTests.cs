@@ -128,6 +128,87 @@ public class DocketingSettingsServiceTests
         rig.Rows.Writes.Should().Be(0);
     }
 
+    // ── Task 407c owner decision 8: a wrong notice group team id is caught at save (advisory; delivery re-checks) ──
+
+    private static readonly Guid NoticeTeam = Guid.Parse("4070c000-0000-4000-8000-0000000000b1");
+
+    private static string WithNoticeGroup() =>
+        With(s => s["noticeGroups"] = new JsonObject
+        {
+            ["groups"] = new JsonArray(new JsonObject { ["role"] = "ANNUITY_TEAM", ["teamId"] = NoticeTeam.ToString("D") }),
+        });
+
+    private static Entity NoticeTeamRow(int teamType = 1) => new("team", NoticeTeam)
+    {
+        ["name"] = "Annuity Notices",
+        ["teamtype"] = new OptionSetValue(teamType),
+        ["isdefault"] = false,
+        ["systemmanaged"] = false,
+    };
+
+    [Fact(DisplayName = "407c owner decision 8 (must not fire): an eligible notice group team is saved; the check reads the team app-only")]
+    public async Task An_eligible_notice_group_team_is_saved()
+    {
+        var rig = (await SettingsRig.CreateAsync()).Seeded();
+        rig.Rows.Add(NoticeTeamRow());
+
+        var result = await rig.Service.ProposeAsync(WithNoticeGroup(), Caller, CancellationToken.None);
+
+        result.Status.Should().Be(StatusCodes.Status201Created);
+        rig.Rows.Calls.Should().Contain("query team");
+    }
+
+    [Fact(DisplayName = "407c owner decision 8 (must fire): a team id no team has is 400 notice_group_team_missing at save; nothing is saved")]
+    public async Task A_missing_notice_group_team_is_400()
+    {
+        var rig = (await SettingsRig.CreateAsync()).Seeded();
+
+        var result = await rig.Service.ProposeAsync(WithNoticeGroup(), Caller, CancellationToken.None);
+
+        result.Status.Should().Be(StatusCodes.Status400BadRequest);
+        result.ErrorCode.Should().Be(DocketingSettingsErrors.NoticeGroupTeamMissing);
+        result.Problems!.Should().ContainSingle().Which.Pointer.Should().Be("/noticeGroups/groups/0/teamId");
+        rig.Rows.Writes.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "407c owner decision 8 (must fire): a team that may not be a notice group (an Owner team) is 400 notice_group_team_ineligible at save")]
+    public async Task An_ineligible_notice_group_team_is_400()
+    {
+        var rig = (await SettingsRig.CreateAsync()).Seeded();
+        rig.Rows.Add(NoticeTeamRow(teamType: 0));
+
+        var result = await rig.Service.ProposeAsync(WithNoticeGroup(), Caller, CancellationToken.None);
+
+        result.Status.Should().Be(StatusCodes.Status400BadRequest);
+        result.ErrorCode.Should().Be(DocketingSettingsErrors.NoticeGroupTeamIneligible);
+        result.Detail.Should().Contain("not-access-team");
+        rig.Rows.Writes.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "407c owner decision 8 (must fire): a team that cannot be read refuses the save, 503 notice_group_team_unverified; never saved unchecked")]
+    public async Task An_unreadable_notice_group_team_refuses_the_save()
+    {
+        var rig = (await SettingsRig.CreateAsync()).Seeded();
+        rig.Rows.Mock.Setup(e => e.RetrieveMultipleAsync(It.Is<Microsoft.Xrm.Sdk.Query.QueryExpression>(q => q.EntityName == "team"), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("Simulated read fault"));
+
+        var result = await rig.Service.ProposeAsync(WithNoticeGroup(), Caller, CancellationToken.None);
+
+        result.Status.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        result.ErrorCode.Should().Be(DocketingSettingsErrors.NoticeGroupTeamUnverified);
+        rig.Rows.Writes.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "407c owner decision 8 (must not fire): settings without notice groups read no team")]
+    public async Task Settings_without_notice_groups_read_no_team()
+    {
+        var rig = (await SettingsRig.CreateAsync()).Seeded();
+
+        (await rig.Service.ProposeAsync(Tightened(), Caller, CancellationToken.None)).Status.Should().Be(StatusCodes.Status201Created);
+
+        rig.Rows.Calls.Should().NotContain("query team");
+    }
+
     [Fact]
     public async Task Confirm_to_Auto_is_400()
     {

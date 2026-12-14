@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0",
   "parameterSetId": "TREATY-PERIODS",
-  "description": "Schema example only - INVALID on purpose: a period value is a canonical ISO-8601 period, never a phrase. INTERIM: team role -> assignedParalegal1 until 407c notice groups (the reminder sets below named a team role).",
+  "description": "Schema example only - INVALID on purpose: a period value is a canonical ISO-8601 period, never a phrase.",
   "assurance": "authored-draft",
   "sources": [
     {
@@ -77,7 +77,7 @@
         {
           "before": "P7D",
           "delivery": "email",
-          "recipientRole": "assignedParalegal1"
+          "recipientRole": "DOCKETING_TEAM"
         }
       ]
     },
@@ -87,12 +87,12 @@
         {
           "before": "P3M",
           "delivery": "digest",
-          "recipientRole": "assignedParalegal1"
+          "recipientRole": "ANNUITY_TEAM"
         },
         {
           "before": "P1M",
           "delivery": "email",
-          "recipientRole": "assignedParalegal1"
+          "recipientRole": "ANNUITY_TEAM"
         }
       ]
     }

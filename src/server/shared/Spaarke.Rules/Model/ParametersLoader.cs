@@ -264,17 +264,19 @@ public static class ParametersLoader
 
     /// <summary>
     /// A reminder's recipient is one of task 421's assignee role codes (<see cref="RuleAssigneeRole"/>), spelled exactly: content names a role
-    /// the engine reads from the record, never a label (RESPONSIBLE_ATTORNEY) or a team (owner decision 2026-12-13, no translation table).
+    /// the engine reads from the record, never a label (RESPONSIBLE_ATTORNEY) (owner decision 2026-12-13, no translation table), or one of the closed
+    /// notice team role codes (<see cref="RuleNoticeTeamRole"/>, task 407c: the settings map it to a notice group). No free text.
     /// </summary>
     private static string ReadRecipientRole(ContentReader reader, JsonElement reminder, string reminderPointer)
     {
         var text = reader.String(reminder, reminderPointer, "recipientRole", null, 1, 64);
-        if (text.Length > 0 && !ContentEnumNames.TryParse<RuleAssigneeRole>(text, out _))
+        if (text.Length > 0 && !ContentEnumNames.TryParse<RuleAssigneeRole>(text, out _) && !ContentEnumNames.TryParse<RuleNoticeTeamRole>(text, out _))
         {
             reader.Error(
                 "UNKNOWN-VALUE",
                 ContentReader.Child(reminderPointer, "recipientRole"),
-                "'" + text + "' is not a task assignee role code; use one of: " + string.Join(", ", ContentEnumNames.AllNames<RuleAssigneeRole>()));
+                "'" + text + "' is not a task assignee role code or a notice team role code; use one of: "
+                + string.Join(", ", ContentEnumNames.AllNames<RuleAssigneeRole>().Concat(ContentEnumNames.AllNames<RuleNoticeTeamRole>())));
             return string.Empty;
         }
 

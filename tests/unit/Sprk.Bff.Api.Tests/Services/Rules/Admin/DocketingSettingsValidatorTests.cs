@@ -332,4 +332,121 @@ public class DocketingSettingsValidatorTests
         DocketingSettingsValidator.TaskTypesOf(Mandatory().Document).Should().OnlyContain(t => t == "TM.RESP.OA");
         DocketingSettingsValidator.TaskTypesOf(Optional().Document).Should().Equal("DES.TERM.END");
     }
+
+    // ── Task 407c: notice groups name a team role once, never a person role ─────────────────────────────────────
+
+    private static JsonObject Group(string role, string teamId = "4070c000-0000-4000-8000-0000000000a1") => new() { ["role"] = role, ["teamId"] = teamId };
+
+    [Fact(DisplayName = "407c (must not fire): notice groups for two team roles pass the schema and the service checks, with or without a release")]
+    public void Notice_groups_for_team_roles_pass()
+    {
+        var settings = Settings(s => s["noticeGroups"] = new JsonObject { ["groups"] = new JsonArray(Group("ANNUITY_TEAM"), Group("DOCKETING_TEAM", "4070c000-0000-4000-8000-0000000000d1")) });
+
+        DocketingSettingsValidator.CheckAgainstRelease(settings, [Mandatory(), Optional()]).Should().BeEmpty();
+        DocketingSettingsValidator.CheckAgainstRelease(settings, null).Should().BeEmpty("a notice group needs no release");
+    }
+
+    [Theory(DisplayName = "407c (must fire): the schema refuses a person role, a team named by name, an upper-case id and an unknown key")]
+    [InlineData("""{ "role": "assignedParalegal1", "teamId": "4070c000-0000-4000-8000-0000000000a1" }""", "/noticeGroups/groups/0/role")]
+    [InlineData("""{ "role": "ANNUITY_TEAM", "teamId": "Annuity Team" }""", "/noticeGroups/groups/0/teamId")]
+    [InlineData("""{ "role": "ANNUITY_TEAM", "teamId": "4070C000-0000-4000-8000-0000000000A1" }""", "/noticeGroups/groups/0/teamId")]
+    [InlineData("""{ "role": "ANNUITY_TEAM", "teamId": "4070c000-0000-4000-8000-0000000000a1", "roles": [] }""", "/noticeGroups/groups/0/roles")]
+    public void The_schema_refuses_a_notice_group_that_is_not_a_team_role_and_a_team_id(string entry, string pointer)
+    {
+        var text = With(s => s["noticeGroups"] = new JsonObject { ["groups"] = new JsonArray(JsonNode.Parse(entry)) });
+
+        var problems = DocketingSettingsValidator.CheckShape(text, out var parsed);
+
+        parsed.Should().BeNull();
+        problems.Should().OnlyContain(p => p.Code == DocketingSettingsErrors.Invalid);
+        problems.Should().Contain(p => p.Pointer == pointer);
+    }
+
+    [Fact(DisplayName = "407c (must fire): a role named by two notice groups is refused at save")]
+    public void A_role_named_twice_is_refused()
+    {
+        var settings = Settings(s => s["noticeGroups"] = new JsonObject { ["groups"] = new JsonArray(Group("ANNUITY_TEAM"), Group("ANNUITY_TEAM", "4070c000-0000-4000-8000-0000000000d1")) });
+
+        DocketingSettingsValidator.CheckAgainstRelease(settings, [Optional()]).Should().ContainSingle().Which.Should().Be(new SettingsProblem(
+            DocketingSettingsErrors.DuplicateNoticeGroup, "/noticeGroups/groups/1/role", "Another notice group already names the same role."));
+        DocketingSettingsValidator.CheckAgainstRelease(settings, null).Select(p => p.Code).Should().Equal(DocketingSettingsErrors.DuplicateNoticeGroup);
+    }
+
+    [Fact(DisplayName = "407c (must fire): the server refuses a person role in a notice group even when the schema let it through")]
+    public void The_server_refuses_a_person_role_in_a_notice_group()
+    {
+        var settings = Defaults();
+        settings["noticeGroups"] = new JsonObject { ["groups"] = new JsonArray(Group("assignedParalegal1")) };
+
+        DocketingSettingsValidator.CheckAgainstRelease(settings, [Optional()]).Select(p => (p.Code, p.Pointer))
+            .Should().Equal((DocketingSettingsErrors.NoticeGroupPersonRole, "/noticeGroups/groups/0/role"));
+    }
+
+    [Theory(DisplayName = "407c uac-r2 K5c (must fire): an upper-case code that names one person is refused as a notice group role, by the schema and by the service")]
+    [InlineData("RESPONSIBLE_ATTORNEY")]
+    [InlineData("CLIENT_CONTACT")]
+    [InlineData("ASSIGNED_ATTORNEY_1")]
+    [InlineData("ASSIGNED_ATTORNEY_2")]
+    [InlineData("ASSIGNED_PARALEGAL_1")]
+    [InlineData("ASSIGNED_PARALEGAL_2")]
+    [InlineData("ASSIGNED_TO_INTERNAL")]
+    [InlineData("ASSIGNED_TO_EXTERNAL")]
+    public void An_upper_case_person_code_is_refused_as_a_notice_group_role(string role)
+    {
+        var settings = Defaults();
+        settings["noticeGroups"] = new JsonObject { ["groups"] = new JsonArray(Group("ANNUITY_TEAM"), Group(role, "4070c000-0000-4000-8000-0000000000d1")) };
+
+        DocketingSettingsValidator.CheckShape(settings.ToJsonString(), out _).Should().Contain(p => p.Code == DocketingSettingsErrors.Invalid && p.Pointer == "/noticeGroups/groups/1/role",
+            "the schema closes the role to the teamRole list (RV074 follow-up)");
+        DocketingSettingsValidator.CheckAgainstRelease(settings, [Optional()]).Select(p => (p.Code, p.Pointer))
+            .Should().Equal((DocketingSettingsErrors.NoticeGroupPersonRole, "/noticeGroups/groups/1/role"));
+        DocketingSettingsValidator.CheckAgainstRelease(settings, null).Select(p => p.Code).Should().Equal(DocketingSettingsErrors.NoticeGroupPersonRole);
+    }
+
+    [Theory(DisplayName = "407c owner decision 3 / uac-r2 hard maximum: noticeGroups.maxMembers is a whole number in 1..500 (must fire outside, must not fire inside)")]
+    [InlineData("0", false)]
+    [InlineData("501", false)]
+    [InlineData("100000", false)]
+    [InlineData("2.5", false)]
+    [InlineData("\"50\"", false)]
+    [InlineData("1", true)]
+    [InlineData("50", true)]
+    [InlineData("500", true)]
+    public void The_notice_group_cap_is_bounded(string cap, bool valid)
+    {
+        var settings = Defaults();
+        settings["noticeGroups"] = new JsonObject { ["groups"] = new JsonArray(Group("ANNUITY_TEAM")), ["maxMembers"] = JsonNode.Parse(cap) };
+
+        var shape = DocketingSettingsValidator.CheckShape(settings.ToJsonString(), out _);
+
+        if (valid)
+            shape.Should().BeEmpty();
+        else
+            shape.Should().Contain(p => p.Code == DocketingSettingsErrors.Invalid && p.Pointer == "/noticeGroups/maxMembers");
+    }
+
+    [Theory(DisplayName = "407c RV074 follow-up (must not fire): each closed notice team role code passes the schema and the service")]
+    [InlineData("ANNUITY_TEAM")]
+    [InlineData("DOCKETING_TEAM")]
+    public void A_team_code_passes(string role)
+    {
+        var settings = Settings(s => s["noticeGroups"] = new JsonObject { ["groups"] = new JsonArray(Group(role)) });
+
+        DocketingSettingsValidator.CheckShape(settings.ToJsonString(), out _).Should().BeEmpty();
+        DocketingSettingsValidator.CheckAgainstRelease(settings, [Optional()]).Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "407c RV074 follow-up (must fire): a code outside the closed notice team list is refused by the schema and by the service (no free text)")]
+    [InlineData("RESPONSIBLE_ATTORNEY_TEAM")]
+    [InlineData("LEGAL_TEAM")]
+    [InlineData("annuity_team")]
+    public void An_unknown_team_code_is_refused(string role)
+    {
+        var settings = Defaults();
+        settings["noticeGroups"] = new JsonObject { ["groups"] = new JsonArray(Group(role)) };
+
+        DocketingSettingsValidator.CheckShape(settings.ToJsonString(), out _).Should().Contain(p => p.Code == DocketingSettingsErrors.Invalid && p.Pointer == "/noticeGroups/groups/0/role");
+        DocketingSettingsValidator.CheckAgainstRelease(settings, [Optional()]).Select(p => (p.Code, p.Pointer))
+            .Should().Equal((DocketingSettingsErrors.NoticeGroupUnknownRole, "/noticeGroups/groups/0/role"));
+    }
 }
