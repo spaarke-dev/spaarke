@@ -2053,6 +2053,42 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
     }
 
     /// <inheritdoc />
+    /// <inheritdoc />
+    public async Task CreateRecordFieldsOnlyAsync(
+        string entityLogicalName,
+        Guid recordId,
+        Dictionary<string, object?> fields,
+        CancellationToken ct = default)
+    {
+        if (recordId == Guid.Empty)
+            throw new ArgumentException("A create-only write names its id.", nameof(recordId));
+        if (fields.Count == 0)
+            throw new ArgumentException("A create-only write has fields.", nameof(fields));
+
+        var entitySetName = await GetEntitySetNameAsync(entityLogicalName, ct);
+        using var request = await CreateAuthenticatedRequestAsync(HttpMethod.Patch, $"{DataverseIdentifier.RequireTableName(entitySetName, nameof(entitySetName))}({recordId})", ct);
+        request.Headers.IfNoneMatch.Add(EntityTagHeaderValue.Any); // create-only: an existing row is refused with 412, never updated
+        request.Content = JsonContent.Create(fields);
+
+        using var response = await _httpClient.SendAsync(request, ct);
+        if (response.StatusCode == System.Net.HttpStatusCode.PreconditionFailed)
+        {
+            _logger.LogWarning("Create-only PATCH refused: {Entity}({Id}) already exists; nothing was written", entityLogicalName, recordId);
+            throw new RecordIdTakenException(entityLogicalName, recordId);
+        }
+
+        if (!response.IsSuccessStatusCode)
+        {
+            var errorCode = await ReadLoggableErrorCodeAsync(response, ct);
+            _logger.LogError(
+                "CreateRecordFieldsOnlyAsync PATCH failed: {StatusCode} for {Entity}({Id}). Fields: [{FieldNames}]. ErrorCode: {ErrorCode}",
+                response.StatusCode, entityLogicalName, recordId, string.Join(", ", fields.Keys), errorCode);
+            response.EnsureSuccessStatusCode(); // still throw for the caller
+        }
+
+        _logger.LogDebug("Record created by its fixed id: {Entity}({Id})", entityLogicalName, recordId);
+    }
+
     public async Task UpdateRecordFieldsIfUnchangedAsync(
         string entityLogicalName,
         Guid recordId,

@@ -474,6 +474,57 @@ public class DataverseWebApiServiceImpersonationTests
         await act.Should().ThrowAsync<HttpRequestException>();
     }
 
+    // ── spaarke-rules-engine-r1 task 407b (uac-r2 option A): the create-only write (CreateRecordFieldsOnlyAsync) ─────────
+    //
+    // A PATCH by id is an upsert; If-None-Match: * makes it create-only, so a row that already holds the id is refused (412) and
+    // never updated. Dropping the header line, or adding an If-Match, must fail here.
+
+    /// <summary>1. One app-only PATCH to the entity set and id, carrying If-None-Match: * and no If-Match and no caller header.</summary>
+    [Fact]
+    public async Task CreateRecordFieldsOnlyAsync_SendsOnePatch_WithIfNoneMatchStarOnly_AppOnly()
+    {
+        var handler = new RecordingHandler(PatchOrEntitySetName);
+        var sut = new OfflineService(handler);
+        var recordId = Guid.NewGuid();
+
+        await sut.CreateRecordFieldsOnlyAsync("sprk_matter", recordId, RenamedField);
+
+        var patch = PatchOf(handler);
+        patch.Target!.ToString().Should().EndWith($"sprk_matters({recordId})");
+        patch.Values("If-None-Match").Should().ContainSingle().Which.Should().Be("*");
+        patch.Headers.Keys.Should().NotContain("If-Match").And.NotContain("MSCRMCallerID").And.NotContain("CallerObjectId");
+        handler.Requests.Should().NotContain(r => r.Method == HttpMethod.Post);
+    }
+
+    /// <summary>2. A held id (412) is the typed id-taken answer, with one PATCH: never a retry, never an update.</summary>
+    [Fact]
+    public async Task CreateRecordFieldsOnlyAsync_On412_ThrowsRecordIdTaken_AndSendsNothingElse()
+    {
+        var handler = new RecordingHandler(r => r.Method == HttpMethod.Patch
+            ? new HttpResponseMessage(HttpStatusCode.PreconditionFailed) : EntitySetNameResponse(r));
+        var sut = new OfflineService(handler);
+        var recordId = Guid.NewGuid();
+
+        var act = () => sut.CreateRecordFieldsOnlyAsync("sprk_matter", recordId, RenamedField);
+
+        (await act.Should().ThrowAsync<RecordIdTakenException>()).Which.RecordId.Should().Be(recordId);
+        handler.Requests.Count(r => r.Method == HttpMethod.Patch).Should().Be(1);
+        handler.Requests.Single(r => r.Method == HttpMethod.Patch).Headers.Keys.Should().NotContain("If-Match");
+    }
+
+    /// <summary>3. Any other failure is a plain HTTP failure (the caller's fault path), not id-taken.</summary>
+    [Fact]
+    public async Task CreateRecordFieldsOnlyAsync_OnAnotherFailure_ThrowsHttpRequestException()
+    {
+        var handler = new RecordingHandler(r => r.Method == HttpMethod.Patch
+            ? new HttpResponseMessage(HttpStatusCode.BadRequest) : EntitySetNameResponse(r));
+        var sut = new OfflineService(handler);
+
+        var act = () => sut.CreateRecordFieldsOnlyAsync("sprk_matter", Guid.NewGuid(), RenamedField);
+
+        await act.Should().ThrowAsync<HttpRequestException>();
+    }
+
     private static HttpResponseMessage PatchOrEntitySetName(HttpRequestMessage request) =>
         request.Method == HttpMethod.Patch
             ? new HttpResponseMessage(HttpStatusCode.NoContent)
