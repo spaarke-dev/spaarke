@@ -2,7 +2,7 @@
 <task id="207" project="ebilling-r1">
   <metadata>
     <title>Monthly Spend Timeline shows approved, pending and accrued as stacked bars</title>
-    <status>not-started</status>
+    <status>completed</status>
     <phase>follow-up</phase>
     <tags>bff-api, pcf, react, testing</tags>
     <rigor>FULL</rigor>
@@ -48,4 +48,6 @@
       <file>projects/ebilling-r1/notes/200-record-section-pcf.md</file>
     </files>
   </knowledge>
+  <notes>Completed 2026-12-13. Merged 7df77d8378 (PR #4204, 2026-12-12 13:53Z). BFF: one pending read feeds Pending Spend (unchanged) and a `pending` key per month in sprk_monthlyspendtimeline; a pending fault writes the old shape. Shared parseTimelineStacks, new StackedBarChart (@spaarke/visuals). RecordSection 1.0.4: timeline.series / fieldSeries / emptyText; an accrual after the stored months adds months up to it. Adversarial review (1 pass): F4 stale month window and F2 committed build still 1.0.3, both fixed in 83152f3f5d. ontology-r1 post-merge review (owner rule): AGREE, no defect; owner accepted note 2 (a transient pending fault drops the pending series until the next good run). Re-checked on master after the 2026-12-12 crash window: jest 136/136, lint, pack. Live on dev: BFF candidate 81 (e919ae9070) GATE pass 04:02Z 2026-12-13; RecordSectionPcf 1.0.4.0 imported 04:12Z; layout first applied with a stale branch copy of the script, corrected from master at 19:18Z (gotcha added to project CLAUDE.md). Owner check AS passed 2026-12-13, including a Pending stack for a recently dated In Review invoice. Owner decision: pending stays bucketed by invoice date (older pending is not drawn). ISS-073 #4169 recurred (stored customcontrol row at 1.0.1).
+rework: fix-round-1 task 207</notes>
 </task>
