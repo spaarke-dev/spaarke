@@ -37,11 +37,13 @@ export interface VersionDatesModalProps {
   busy: boolean;
   fieldErrors: FieldError[];
   notice: Notice | null;
+  /** Retry the submit (shown only when the notice offers it). */
+  onRetry?: () => void;
   onClose: () => void;
   onSubmit: (values: DatesFormValues) => void;
 }
 
-export const VersionDatesModal: React.FC<VersionDatesModalProps> = ({ open, mode, version, busy, fieldErrors, notice, onClose, onSubmit }) => {
+export const VersionDatesModal: React.FC<VersionDatesModalProps> = ({ open, mode, version, busy, fieldErrors, notice, onRetry, onClose, onSubmit }) => {
   const s = useStyles();
   const [values, setValues] = React.useState<DatesFormValues>({ effectiveFrom: '', effectiveTo: '', clearEffectiveTo: false });
 
@@ -91,7 +93,7 @@ export const VersionDatesModal: React.FC<VersionDatesModalProps> = ({ open, mode
           onChange={(_, d) => setValues(v => ({ ...v, clearEffectiveTo: d.checked === true }))}
         />
       )}
-      {notice && <NoticeBar notice={notice} hideFieldErrors />}
+      {notice && <NoticeBar notice={notice} onRetry={onRetry} hideFieldErrors />}
     </FormModal>
   );
 };
@@ -109,11 +111,13 @@ export interface UploadModalProps {
   version: ProcedureVersionView | null;
   busy: boolean;
   notice: Notice | null;
+  /** Retry the submit (shown only when the notice offers it). */
+  onRetry?: () => void;
   onClose: () => void;
   onUpload: (file: File) => void;
 }
 
-export const UploadModal: React.FC<UploadModalProps> = ({ open, version, busy, notice, onClose, onUpload }) => {
+export const UploadModal: React.FC<UploadModalProps> = ({ open, version, busy, notice, onRetry, onClose, onUpload }) => {
   const s = useStyles();
   const [file, setFile] = React.useState<IUploadedFile | null>(null);
   const [errors, setErrors] = React.useState<IFileValidationError[]>([]);
@@ -156,7 +160,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({ open, version, busy, n
           {e.fileName}: {e.reason}
         </Text>
       ))}
-      {notice && <NoticeBar notice={notice} />}
+      {notice && <NoticeBar notice={notice} onRetry={onRetry} />}
     </FormModal>
   );
 };
@@ -171,13 +175,15 @@ export interface PublishModalProps {
   busy: boolean;
   fieldErrors: FieldError[];
   notice: Notice | null;
+  /** Retry the submit (shown only when the notice offers it). */
+  onRetry?: () => void;
   onClose: () => void;
   /** `effectiveFrom` null: the version's own effective-from. */
   onPublish: (effectiveFrom: string | null) => void;
   onOpenRules?: () => void;
 }
 
-export const PublishModal: React.FC<PublishModalProps> = ({ open, version, busy, fieldErrors, notice, onClose, onPublish, onOpenRules }) => {
+export const PublishModal: React.FC<PublishModalProps> = ({ open, version, busy, fieldErrors, notice, onRetry, onClose, onPublish, onOpenRules }) => {
   const s = useStyles();
   const [date, setDate] = React.useState('');
 
@@ -213,7 +219,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({ open, version, busy,
       >
         <Input type="date" value={date} onChange={(_, d) => setDate(d.value)} data-testid="publish-date" />
       </Field>
-      {notice && <NoticeBar notice={notice} hideFieldErrors />}
+      {notice && <NoticeBar notice={notice} onRetry={onRetry} hideFieldErrors />}
       {groups.length > 0 && (
         <div className={s.groups} data-testid="publish-errors">
           {groups.map((g, i) => (

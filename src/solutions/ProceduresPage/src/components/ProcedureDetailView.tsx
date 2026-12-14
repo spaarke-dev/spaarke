@@ -22,11 +22,13 @@ import {
   isEbillingDisabled,
   isNotAvailable,
   type ApiFailure,
+  type ApiResult,
   type FieldError,
   type ProcedureApi,
   type ProcedureRetirePreview,
   type ProcedureVersionView,
   type ProcedureView,
+  type RuleSetRead,
 } from '../services/procedureApi';
 import {
   NOT_AVAILABLE_TEXT,
@@ -50,7 +52,8 @@ import {
   DRAFTING_PENDING,
   markersAfterReload,
   pollDrafting,
-  resolveDraftingState,
+  resolveDraftingStates,
+  versionsToWatch,
 } from '../services/drafting';
 import { openVersionFile, type FileActionDeps } from '../services/fileActions';
 import { CONTACT_TABLE, FIRM_TABLE, type Lookups } from '../services/lookups';
@@ -103,8 +106,6 @@ export interface ProcedureDetailViewProps {
   fileDeps: FileActionDeps;
   procedureId: string;
   access: PageAccess;
-  /** A load succeeded: the server answered, so the page is no longer `unknown`. */
-  onLoaded: () => void;
   /** A write was refused 403. */
   onReadOnly: () => void;
   /** 503 `ebilling.disabled`. */
@@ -121,7 +122,7 @@ export interface ProcedureDetailViewProps {
 const defaultSleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
 export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
-  api, lookups, fileDeps, procedureId, access, onLoaded, onReadOnly, onDisabled, onBack, openRuleReview, initialNotice, sleep = defaultSleep,
+  api, lookups, fileDeps, procedureId, access, onReadOnly, onDisabled, onBack, openRuleReview, initialNotice, sleep = defaultSleep,
 }) => {
   const s = useStyles();
   const [view, setView] = React.useState<ProcedureView | null>(null);
@@ -132,8 +133,18 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
   const [fieldErrors, setFieldErrors] = React.useState<FieldError[]>([]);
   const [busy, setBusy] = React.useState(false);
   const [drafting, setDrafting] = React.useState<Record<string, DraftingState>>({});
-  // The versions this page started drafting in this session (drafting.ts resolveDraftingState: "did not finish" applies only to them).
+  // Mirror of `drafting`, so a reload can decide which pending runs need a poll (drafting.ts versionsToWatch).
+  const draftingRef = React.useRef<Record<string, DraftingState>>({});
+  const updateDrafting = React.useCallback((fn: (prev: Record<string, DraftingState>) => Record<string, DraftingState>) => {
+    draftingRef.current = fn(draftingRef.current);
+    setDrafting(draftingRef.current);
+  }, []);
+  // The versions whose drafting run this page started or watched in this session (resolveDraftingState: "did not finish" applies only to
+  // them), and the versions a poll is watching now.
   const startedHere = React.useRef<Set<string>>(new Set());
+  const polling = React.useRef<Set<string>>(new Set());
+  // Starts a poll for a pending run (set each render below; a reload calls it for runs no poll is watching).
+  const watchRef = React.useRef<(versionId: string, readMarker: () => Promise<ApiResult<RuleSetRead>>) => void>(() => undefined);
   const [names, setNames] = React.useState<Record<string, string>>({});
   const viewRef = React.useRef<ProcedureView | null>(null);
   const retryRef = React.useRef<(() => void) | null>(null);
@@ -161,18 +172,17 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
     if (result.ok) {
       applyView(result.value);
       setLoad({ kind: 'ok' });
-      onLoaded();
       // Each version's drafting state from the server's draftingInProgress, the marker, and what this page did (drafting.ts).
       const markers = await markersAfterReload(result.value, id => api.readRuleSet(id));
       if (isMounted()) {
-        setDrafting(prev => {
-          const next: Record<string, DraftingState> = {};
-          for (const v of result.value.versions) {
-            const state = resolveDraftingState(v, markers[v.id] === true, prev[v.id], startedHere.current.has(v.id));
-            if (state !== 'none') next[v.id] = state;
+        updateDrafting(prev => resolveDraftingStates(result.value, markers, prev, startedHere.current));
+        // A pending run no poll is watching (started elsewhere, or before this page opened): watch it, so "Drafting…" ends with the run.
+        const ruleSetId = result.value.ruleSetId;
+        if (ruleSetId) {
+          for (const versionId of versionsToWatch(draftingRef.current, polling.current)) {
+            watchRef.current(versionId, () => api.readRuleSet(ruleSetId));
           }
-          return next;
-        });
+        }
       }
       return result.value;
     }
@@ -183,7 +193,7 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
       setLoad({ kind: 'notAvailable' });
     } else setLoad({ kind: 'failed', failure: f });
     return null;
-  }, [api, procedureId, applyView, onLoaded, onDisabled]);
+  }, [api, procedureId, applyView, onDisabled, updateDrafting]);
 
   React.useEffect(() => {
     applyView(null);
@@ -310,7 +320,7 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
       closeDialog();
       // A new file makes the version draftable again (EB-D-214): forget this page's drafting state for it; the reload decides.
       startedHere.current.delete(version.id);
-      setDrafting(prev => {
+      updateDrafting(prev => {
         const next = { ...prev };
         delete next[version.id];
         return next;
@@ -323,6 +333,60 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
     if (mounted.current) setBusy(false);
   };
 
+  /**
+   * Polls one pending run (drafting.ts pollDrafting) until it is no longer pending, and says how it ended. At most one poll per version:
+   * `polling` is set before the first await, so a reload during the poll does not start another.
+   */
+  const watchDrafting = async (versionId: string, readMarker: () => Promise<ApiResult<RuleSetRead>>) => {
+    if (polling.current.has(versionId)) return;
+    polling.current.add(versionId);
+    startedHere.current.add(versionId);
+    try {
+      const outcome = await pollDrafting({
+        versionId,
+        readProcedure: () => api.get(procedureId),
+        readMarker,
+        sleep,
+        now: () => Date.now(),
+        isCancelled: () => !mounted.current,
+      });
+      if (!isMounted() || outcome.kind === 'cancelled') return;
+      polling.current.delete(versionId);
+      const number = viewRef.current?.versions.find(v => v.id === versionId)?.versionNumber;
+      const label = number === undefined ? 'the version' : `version ${number}`;
+      if (outcome.kind === 'drafted') {
+        updateDrafting(prev => ({ ...prev, [versionId]: 'drafted' }));
+        await reload();
+        setNotice({
+          intent: 'success',
+          title: `Rules drafted for ${label}`,
+          lines: ['Review them in Rule Review: accept or reject each rule, then publish the version here.'],
+          openRules: true,
+        });
+        return;
+      }
+      if (outcome.kind === 'didNotFinish') {
+        await reload();
+        if (!isMounted()) return;
+        updateDrafting(prev => ({ ...prev, [versionId]: 'didNotFinish' }));
+        setNotice({ intent: 'warning', title: `Drafting did not finish for ${label}`, lines: [DRAFTING_DID_NOT_FINISH] });
+        return;
+      }
+      updateDrafting(prev => ({ ...prev, [versionId]: 'notFinished' }));
+      retryRef.current = () => void reload();
+      setNotice({
+        intent: 'warning',
+        title: 'Drafting has not finished',
+        lines: [DRAFTING_NOT_FINISHED],
+        failure: outcome.kind === 'readRefused' ? outcome.failure : undefined,
+        retry: true,
+      });
+    } finally {
+      polling.current.delete(versionId);
+    }
+  };
+  watchRef.current = (versionId, readMarker) => void watchDrafting(versionId, readMarker);
+
   const startDrafting = async (version: ProcedureVersionView) => {
     setBusy(true);
     const result = await api.draft(procedureId, version.id);
@@ -332,46 +396,9 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
       return;
     }
     const accepted = result.value;
-    startedHere.current.add(version.id);
-    setDrafting(prev => ({ ...prev, [version.id]: 'pending' }));
+    updateDrafting(prev => ({ ...prev, [version.id]: 'pending' }));
     setNotice({ intent: 'info', title: `Drafting started for version ${version.versionNumber}`, lines: [DRAFTING_PENDING] });
-
-    const outcome = await pollDrafting({
-      versionId: version.id,
-      readProcedure: () => api.get(procedureId),
-      readMarker: () => api.readRuleSet(accepted.ruleSetId, accepted.statusUrl),
-      sleep,
-      now: () => Date.now(),
-      isCancelled: () => !mounted.current,
-    });
-    if (!mounted.current || outcome.kind === 'cancelled') return;
-    if (outcome.kind === 'drafted') {
-      setDrafting(prev => ({ ...prev, [version.id]: 'drafted' }));
-      await reload();
-      setNotice({
-        intent: 'success',
-        title: `Rules drafted for version ${version.versionNumber}`,
-        lines: ['Review them in Rule Review: accept or reject each rule, then publish the version here.'],
-        openRules: true,
-      });
-      return;
-    }
-    if (outcome.kind === 'didNotFinish') {
-      await reload();
-      if (!isMounted()) return;
-      setDrafting(prev => ({ ...prev, [version.id]: 'didNotFinish' }));
-      setNotice({ intent: 'warning', title: `Drafting did not finish for version ${version.versionNumber}`, lines: [DRAFTING_DID_NOT_FINISH] });
-      return;
-    }
-    setDrafting(prev => ({ ...prev, [version.id]: 'notFinished' }));
-    retryRef.current = () => void reload();
-    setNotice({
-      intent: 'warning',
-      title: 'Drafting has not finished',
-      lines: [DRAFTING_NOT_FINISHED],
-      failure: outcome.kind === 'readRefused' ? outcome.failure : undefined,
-      retry: true,
-    });
+    await watchDrafting(version.id, () => api.readRuleSet(accepted.ruleSetId, accepted.statusUrl));
   };
 
   const publish = async (version: ProcedureVersionView, effectiveFrom: string | null) => {
@@ -496,6 +523,8 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
   }
 
   const controls = procedureControls(access, view);
+  // The form dialogs' Retry sends the same submit again (set by `fail` only when afterWriteFailure offers Retry).
+  const dialogRetry = retryRef.current ? () => retryRef.current?.() : undefined;
   const nameOf = (id: string | null) => (id ? (names[id.toLowerCase()] ?? id) : '—');
   const fact = (term: string, value: React.ReactNode) => (
     <>
@@ -566,6 +595,7 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
         busy={busy}
         fieldErrors={fieldErrors}
         notice={dialogNotice}
+        onRetry={dialogRetry}
         onClose={closeDialog}
         onSubmit={v => void saveProcedure(v)}
       />
@@ -576,6 +606,7 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
         busy={busy}
         fieldErrors={fieldErrors}
         notice={dialogNotice}
+        onRetry={dialogRetry}
         onClose={closeDialog}
         onSubmit={v => (dialog.kind === 'changeDates' ? void changeDates(dialog.version, v) : void addVersion(v))}
       />
@@ -584,6 +615,7 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
         version={dialog.kind === 'upload' ? dialog.version : null}
         busy={busy}
         notice={dialogNotice}
+        onRetry={dialogRetry}
         onClose={closeDialog}
         onUpload={f => dialog.kind === 'upload' && void upload(dialog.version, f)}
       />
@@ -593,6 +625,7 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
         busy={busy}
         fieldErrors={fieldErrors}
         notice={dialogNotice}
+        onRetry={dialogRetry}
         onClose={closeDialog}
         onPublish={d => dialog.kind === 'publish' && void publish(dialog.version, d)}
         onOpenRules={view.ruleSetId ? () => void openRules() : undefined}

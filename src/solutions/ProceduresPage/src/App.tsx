@@ -21,6 +21,7 @@ import {
   BILLING_ADMIN_ONLY_TEXT,
   BILLING_ADMIN_ONLY_TITLE,
   afterWriteFailure,
+  canCreateProcedure,
   type Notice,
   type PageAccess,
 } from './services/procedureActions';
@@ -81,7 +82,6 @@ export const App: React.FC<AppProps> = ({ api, lookups, listData, fileDeps, open
   }, [openId, filters]);
 
   const readOnly = React.useCallback(() => setAccess('readOnly'), []);
-  const loaded = React.useCallback(() => setAccess(prev => (prev === 'readOnly' ? prev : 'admin')), []);
   const disable = React.useCallback(() => setDisabled(true), []);
 
   const create = async (values: ProcedureFormValues) => {
@@ -105,6 +105,16 @@ export const App: React.FC<AppProps> = ({ api, lookups, listData, fileDeps, open
     if (decision.readOnly) {
       setCreating(false);
       setAccess('readOnly');
+      setListNotice(decision.notice);
+      return;
+    }
+    if (!decision.keepDialog) {
+      // An unknown outcome (no response, a 5xx): close the dialog, refresh the list and say to check it before creating again; no Retry.
+      setCreating(false);
+      setCreateErrors([]);
+      setCreateNotice(null);
+      // The refresh clears the list notice when it succeeds, so the notice is set after it.
+      if (decision.reload) await loadList(filters);
       setListNotice(decision.notice);
       return;
     }
@@ -137,7 +147,6 @@ export const App: React.FC<AppProps> = ({ api, lookups, listData, fileDeps, open
             fileDeps={fileDeps}
             procedureId={openId}
             access={access}
-            onLoaded={loaded}
             onReadOnly={readOnly}
             onDisabled={disable}
             onBack={() => {
@@ -154,7 +163,7 @@ export const App: React.FC<AppProps> = ({ api, lookups, listData, fileDeps, open
             filters={filters}
             firm={firm}
             lookups={lookups}
-            canCreate={access !== 'readOnly'}
+            canCreate={canCreateProcedure(access)}
             onFilters={(f, item) => {
               setFirm(item);
               setFilters(f);

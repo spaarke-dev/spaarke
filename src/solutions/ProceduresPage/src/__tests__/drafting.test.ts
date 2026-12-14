@@ -10,6 +10,8 @@ import {
   markersAfterReload,
   pollDrafting,
   resolveDraftingState,
+  resolveDraftingStates,
+  versionsToWatch,
 } from '../services/drafting';
 import type { ApiResult, ProcedureView, RuleSetRead } from '../services/procedureApi';
 import { RULESET_ID, V1, V2, failed, offline, ok, ruleSetRead, version, view } from './testKit';
@@ -121,5 +123,20 @@ describe('the marker after a reload', () => {
     const read = jest.fn();
     await expect(markersAfterReload(view([version({ status: 'Active' })]), read)).resolves.toEqual({});
     expect(read).not.toHaveBeenCalled();
+  });
+});
+
+describe('a reload watches pending runs no poll is watching (review finding 4)', () => {
+  it('a run started elsewhere resolves to pending and is watched; one already polled is not watched twice', () => {
+    const v = view([version({ id: V1, versionNumber: 1, status: 'Active', draftingInProgress: false }), version({ id: V2, versionNumber: 2, status: 'Draft', draftingInProgress: true })]);
+    const states = resolveDraftingStates(v, {}, {}, new Set());
+    expect(states).toEqual({ [V2]: 'pending' });
+    expect(versionsToWatch(states, new Set())).toEqual([V2]);
+    expect(versionsToWatch(states, new Set([V2]))).toEqual([]);
+  });
+
+  it('must-not-fire: drafted, did-not-finish and not-finished versions are not watched', () => {
+    expect(versionsToWatch({ [V1]: 'drafted', [V2]: 'didNotFinish' }, new Set())).toEqual([]);
+    expect(versionsToWatch({ [V1]: 'notFinished' }, new Set())).toEqual([]);
   });
 });

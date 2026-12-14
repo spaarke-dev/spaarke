@@ -498,8 +498,9 @@ public static class ProcedureEndpoints
     /// Either held: 409 <see cref="CodeDraftingInProgress"/>, nothing written. The acquire answers "taken" on a cache fault (fail open), so it
     /// is read back with <see cref="IIdempotencyService.RenewProcessingLockAsync"/>, which fails closed; that not confirmed, or the pending
     /// read faulting, is 503 <see cref="CodeDraftingStateUnknown"/>, nothing written. The run lock is held through the publish write and released (owner-checked,
-    /// never on the request's token) on every exit path. A 409 on a version that is not under this Procedure answers the service's uniform
-    /// 404 instead, so the refusal never tells a caller that another Procedure's version is being drafted.
+    /// never on the request's token) on every exit path. Before any of that, the version must be under this Procedure (review of c904322c37):
+    /// a version that is not is the service's uniform 404 with no lock taken, so a caller with publish rights on one Procedure can never hold
+    /// (or hear about) the run lock of another Procedure's version. Membership never changes, so the read opens no time-of-check gap.
     /// </summary>
     /// <remarks>Placed in the route, as the <c>/draft</c> route's lock is: <see cref="ProcedureService"/> holds no lock store, and the
     /// handler is the first point after the authorization filters. The read-only <see cref="IIdempotencyService.IsProcessingLockHeldAsync"/>
@@ -508,6 +509,13 @@ public static class ProcedureEndpoints
         Guid procedureId, Guid versionId, ProcedureVersionPublishBody? body, ProcedureService service, IIdempotencyService locks,
         HttpContext http, ILogger<ProcedureService> logger, CancellationToken ct)
     {
+        // The version under THIS Procedure first, before any lock (only its 404 is answered here; every other state is the publish's own answer).
+        var member = await service.GetDraftVersionForFileAsync(procedureId, versionId, ct);
+        if (member.Kind != RuleSetOutcomeKind.Done && member.StatusCode == StatusCodes.Status404NotFound)
+        {
+            return Map(member, http);
+        }
+
         var owner = $"publish:{Guid.NewGuid():N}";
         var runKey = BillingRuleDraftJobHandler.LockKeyFor(versionId);
         var runLockTaken = false;
@@ -517,7 +525,7 @@ public static class ProcedureEndpoints
             if (!runLockTaken)
             {
                 logger.LogWarning("Procedure Version {ProcedureVersionId}: a drafting run holds the version's lock; the publish was refused", versionId);
-                return await PublishRefusedWhileDraftingAsync(procedureId, versionId, service, http, ct);
+                return DraftingInProgress(PublishWhileDraftingDetail);
             }
 
             if (!await locks.RenewProcessingLockAsync(runKey, owner, PublishLockDuration, ct))
@@ -532,7 +540,7 @@ public static class ProcedureEndpoints
             if (pending == true)
             {
                 logger.LogWarning("Procedure Version {ProcedureVersionId}: a drafting run is queued; the publish was refused", versionId);
-                return await PublishRefusedWhileDraftingAsync(procedureId, versionId, service, http, ct);
+                return DraftingInProgress(PublishWhileDraftingDetail);
             }
 
             if (pending is null)
@@ -551,16 +559,6 @@ public static class ProcedureEndpoints
                 await locks.ReleaseProcessingLockAsync(runKey, owner, CancellationToken.None);
             }
         }
-    }
-
-    /// <summary>ISS-074: the 409, unless the version is not under this Procedure (then the service's uniform 404, as the publish itself answers).</summary>
-    private static async Task<IResult> PublishRefusedWhileDraftingAsync(
-        Guid procedureId, Guid versionId, ProcedureService service, HttpContext http, CancellationToken ct)
-    {
-        var version = await service.GetDraftVersionForFileAsync(procedureId, versionId, ct);
-        return version.Kind != RuleSetOutcomeKind.Done && version.StatusCode == StatusCodes.Status404NotFound
-            ? Map(version, http)
-            : DraftingInProgress(PublishWhileDraftingDetail);
     }
 
     /// <summary>How long the redraft holds the drafting job's per-version lock at most: a few reads and one transaction, far below the job's own.</summary>

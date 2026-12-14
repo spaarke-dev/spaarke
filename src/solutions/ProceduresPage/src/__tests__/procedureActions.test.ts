@@ -8,6 +8,7 @@ import {
   BILLING_ADMIN_ONLY_TITLE,
   accessAfterWriteFailure,
   afterWriteFailure,
+  canCreateProcedure,
   groupPublishErrors,
   overlapLine,
   procedureControls,
@@ -73,6 +74,47 @@ describe('403: billing administrators only, every write button hidden', () => {
     expect(versionControls('admin', v, v.versions[0], 'none')).toEqual({
       changeDates: true, upload: true, startDrafting: true, publish: true, publishEnabled: true, retire: true,
     });
+  });
+});
+
+describe('writes show only on a positive billing-admin signal (review finding 1)', () => {
+  const v = view([version({ status: 'Draft' })]);
+
+  it('unknown (a successful read is not the signal): no Procedure button, no version button, no New Procedure', () => {
+    expect(procedureControls('unknown', v)).toEqual({ edit: false, addVersion: false, retire: false });
+    expect(Object.values(versionControls('unknown', v, v.versions[0], 'none')).some(Boolean)).toBe(false);
+    expect(canCreateProcedure('unknown')).toBe(false);
+    expect(canCreateProcedure('readOnly')).toBe(false);
+  });
+
+  it('must-fire: only admin shows them', () => {
+    expect(canCreateProcedure('admin')).toBe(true);
+    expect(procedureControls('admin', v).edit).toBe(true);
+  });
+});
+
+describe('create is an unknown-outcome write (review finding 2)', () => {
+  it('no response or a 5xx: the dialog closes, the list refreshes, the outcome is unknown, and there is no Retry', () => {
+    for (const failure of [f(0, null), f(500, 'procedure.write_failed'), f(503, null)]) {
+      const d = afterWriteFailure('create', failure);
+      expect(d.keepDialog).toBe(false);
+      expect(d.reload).toBe(true);
+      expect(d.notice.retry).toBeFalsy();
+      expect(d.notice.title).toBe('Whether the Procedure was created is not known');
+      expect(d.notice.lines.join(' ')).toContain('check it for the Procedure before creating it again');
+    }
+  });
+
+  it('must-not-fire: a 400 keeps the create dialog open with its field errors', () => {
+    const d = afterWriteFailure('create', f(400, 'procedure.invalid', { errors: [{ field: 'name', message: 'Name is required.' }] }));
+    expect(d.keepDialog).toBe(true);
+    expect(d.reload).toBe(false);
+  });
+
+  it('a non-billing-admin 403 on create keeps the dialog but offers no Retry (no Retry on the create dialog)', () => {
+    const d = afterWriteFailure('create', f(403, null, { reasonCode: 'sdap.access.error.system_failure' }));
+    expect(d.keepDialog).toBe(true);
+    expect(d.notice.retry).toBe(false);
   });
 });
 

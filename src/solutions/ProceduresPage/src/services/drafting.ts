@@ -66,6 +66,31 @@ export function resolveDraftingState(
   return session === 'pending' || session === 'notFinished' || session === 'didNotFinish' ? session : 'none';
 }
 
+/** Every version's state after a load or reload ({@link resolveDraftingState}); versions in state `none` are left out. */
+export function resolveDraftingStates(
+  view: ProcedureView,
+  markers: Readonly<Record<string, boolean>>,
+  session: Readonly<Record<string, DraftingState>>,
+  watchedHere: ReadonlySet<string>
+): Record<string, DraftingState> {
+  const next: Record<string, DraftingState> = {};
+  for (const v of view.versions) {
+    const state = resolveDraftingState(v, markers[v.id] === true, session[v.id], watchedHere.has(v.id));
+    if (state !== 'none') next[v.id] = state;
+  }
+  return next;
+}
+
+/**
+ * The versions a reload found pending that no poll is watching (a run started in another tab or session, or before this page opened):
+ * the page starts {@link pollDrafting} for each, so "Drafting…" ends when the run does (ontology-r1 point C, review finding 4).
+ */
+export function versionsToWatch(states: Readonly<Record<string, DraftingState>>, polling: ReadonlySet<string>): string[] {
+  return Object.entries(states)
+    .filter(([id, state]) => state === 'pending' && !polling.has(id))
+    .map(([id]) => id);
+}
+
 export type DraftPollResult =
   | { kind: 'drafted' }
   /** The server says no run is pending and the marker is not set: the run ended without drafting (it may have failed). */

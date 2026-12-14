@@ -51,8 +51,19 @@ export interface Notice {
 // Access
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** What the page knows of the caller's right to write: decided by the server's answers, never guessed. */
+/**
+ * What the page knows of the caller's right to write. Showing a write button is UX only: every write route decides for itself
+ * (`BillingAdminAuthorization`), and the page shows its refusal.
+ *
+ * Write buttons (New Procedure included) show only on a POSITIVE signal, `admin`; `unknown` and `readOnly` hide them. A successful read is
+ * not that signal: `GET /procedures/{id}` needs only Read on the Procedure (`BillingAdminAuthorization.ReadProcedure`), which a Billing Rule
+ * Reader holds, and the list is an `Xrm.WebApi` read. No existing route tells the page the caller is a billing administrator (review of
+ * task 196, finding 1), so nothing sets `admin` today and the page is read-only for everyone until the server offers one.
+ */
 export type PageAccess = 'unknown' | 'admin' | 'readOnly';
+
+/** New Procedure: only on the positive signal. */
+export const canCreateProcedure = (access: PageAccess): boolean => access === 'admin';
 
 /**
  * The page's access after a failed call: read-only only on the billing-admin refusal (`isBillingAdminRefusal`, reasonCode
@@ -86,9 +97,10 @@ export type WriteKind =
 
 /**
  * Writes whose failure can leave the outcome unknown ("may or may not have completed", a lost response): the page reloads and shows the
- * state; it never offers a blind Retry (ontology-r1 point 4).
+ * state; it never offers a blind Retry (ontology-r1 point 4). `create` is one: `POST /procedures` is not idempotent, so a lost response may
+ * have created the Procedure, and sending it again could create a second (review of task 196, finding 2).
  */
-export const UNKNOWN_OUTCOME_KINDS: ReadonlySet<WriteKind> = new Set<WriteKind>(['publish', 'retireVersion', 'retire']);
+export const UNKNOWN_OUTCOME_KINDS: ReadonlySet<WriteKind> = new Set<WriteKind>(['create', 'publish', 'retireVersion', 'retire']);
 
 export interface FailureDecision {
   /** Reload the Procedure from `GET /procedures/{id}` (then say what changed). */
@@ -118,6 +130,7 @@ const ACTION_TITLE: Record<WriteKind, string> = {
 };
 
 const UNKNOWN_TITLE: Partial<Record<WriteKind, string>> = {
+  create: 'Whether the Procedure was created is not known',
   publish: 'The publish result is not known',
   retireVersion: 'The retire result is not known',
   retire: 'The retire result is not known',
@@ -155,7 +168,8 @@ export function afterWriteFailure(kind: WriteKind, failure: ApiFailure, context:
   if (failure.status === 403) {
     // Any other 403 (`insufficient_rights`, `system_failure`) refuses this one call, before anything is written: the server's message,
     // Retry, and the page as it was (RuleReview's rule).
-    return { ...base, keepDialog: true, notice: { ...base.notice, retry: !failure.signInFailed } };
+    // No Retry on create: the coordinator kept Retry off the create dialog (review of task 196, finding 3).
+    return { ...base, keepDialog: true, notice: { ...base.notice, retry: kind !== 'create' && !failure.signInFailed } };
   }
 
   const unknownOutcome = UNKNOWN_OUTCOME_KINDS.has(kind) && (failure.status === 0 || failure.status >= 500);
@@ -169,7 +183,9 @@ export function afterWriteFailure(kind: WriteKind, failure: ApiFailure, context:
         intent: 'warning',
         title: named ? ACTION_TITLE[kind] : UNKNOWN_TITLE[kind],
         lines: named ? [] : [
-          `${describeFailure(failure)} The Procedure was reloaded: check the state below before doing anything again.`,
+          kind === 'create'
+            ? `${describeFailure(failure)} The list was refreshed: check it for the Procedure before creating it again.`
+            : `${describeFailure(failure)} The Procedure was reloaded: check the state below before doing anything again.`,
         ],
         failure,
       },
@@ -336,7 +352,7 @@ export interface VersionControls {
 }
 
 /** Whether the page may show write buttons for this Procedure: only after its own read succeeded, and never after a 403. */
-export const canShowWrites = (access: PageAccess, loaded: ProcedureView | null): boolean => access !== 'readOnly' && loaded !== null;
+export const canShowWrites = (access: PageAccess, loaded: ProcedureView | null): boolean => access === 'admin' && loaded !== null;
 
 export function procedureControls(access: PageAccess, view: ProcedureView | null): ProcedureControls {
   const on = canShowWrites(access, view) && view!.status !== 'Retired';

@@ -29,6 +29,8 @@ export interface ProcedureFormModalProps {
   busy: boolean;
   fieldErrors: FieldError[];
   notice: Notice | null;
+  /** Retry the submit (shown only when the notice offers it). */
+  onRetry?: () => void;
   onClose: () => void;
   onSubmit: (values: ProcedureFormValues) => void;
 }
@@ -37,7 +39,7 @@ const item = (id: string | null, names: Record<string, string>): ILookupItem | n
   id ? { id, name: names[id.toLowerCase()] ?? id } : null;
 
 export const ProcedureFormModal: React.FC<ProcedureFormModalProps> = ({
-  open, mode, initial, initialNames, lookups, busy, fieldErrors, notice, onClose, onSubmit,
+  open, mode, initial, initialNames, lookups, busy, fieldErrors, notice, onRetry, onClose, onSubmit,
 }) => {
   const s = useStyles();
   const [values, setValues] = React.useState<ProcedureFormValues>(initial);
@@ -169,7 +171,7 @@ export const ProcedureFormModal: React.FC<ProcedureFormModalProps> = ({
       <Field label="Notes" validationState={err('notes') ? 'error' : 'none'} validationMessage={err('notes')}>
         <Textarea value={values.notes} onChange={(_, d) => set('notes', d.value)} resize="vertical" />
       </Field>
-      {notice && <NoticeBar notice={notice} hideFieldErrors />}
+      {notice && <NoticeBar notice={notice} onRetry={onRetry} hideFieldErrors />}
     </FormModal>
   );
 };

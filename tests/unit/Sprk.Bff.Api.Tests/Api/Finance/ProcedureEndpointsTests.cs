@@ -1642,19 +1642,30 @@ public sealed class ProcedureEndpointsTests
         host.VerifyNothingReached();
     }
 
-    [Fact(DisplayName = "ISS-074 must-fire: a held key on a version that is not under this Procedure answers the uniform 404, not the 409")]
-    public async Task Publish_AnotherProceduresVersion_WhileDrafting_IsThe404()
+    [Theory(DisplayName = "ISS-074 (review of c904322c37) must-fire: a version that is not under this Procedure is the uniform 404 BEFORE any lock: none taken or read, nothing published, the other Procedure's run lock untouched")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Publish_AnotherProceduresVersion_IsThe404_AndTakesNoLock(bool drafting)
     {
         await using var host = await Host.StartAsync();
         host.Service.Setup(s => s.GetDraftVersionForFileAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(RuleSetOutcome<ProcedureVersionView>.Refused(404, "procedure.version_not_found", "The version was not found in this Procedure."));
-        (await host.Locks.TryAcquireProcessingLockAsync(PendingKey, "draft-pending:job", TimeSpan.FromHours(4), CancellationToken.None)).Should().BeTrue();
+        if (drafting)
+        {
+            (await host.Locks.TryAcquireProcessingLockAsync(PendingKey, "draft-pending:job", TimeSpan.FromHours(4), CancellationToken.None)).Should().BeTrue();
+        }
+
+        var lockCalls = 0;
+        host.LockCache.OnAccess = _ => Interlocked.Increment(ref lockCalls);
 
         var response = await host.Client.SendAsync(Req("POST", PublishUrl, content: BodyFor("POST")));
 
+        host.LockCache.OnAccess = null;
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
         (await Json(response))["errorCode"]!.GetValue<string>().Should().Be("procedure.version_not_found");
+        lockCalls.Should().Be(0, "no lock is acquired, renewed, read or released for a version outside this Procedure");
         VerifyNothingPublished(host);
+        (await IsFreeAsync(host, RunKey)).Should().BeTrue("the other Procedure's version stays free for its own /draft and runs");
     }
 
     [Fact(DisplayName = "ISS-074 must-fire: /draft takes the pending key under the queued job's owner before it sends the job")]
@@ -1913,8 +1924,12 @@ internal sealed class FaultableCache : Microsoft.Extensions.Caching.Distributed.
         Check(key);
     }
 
+    /// <summary>Called on every read or write, so a test can show a route touched no lock at all.</summary>
+    public Action<string>? OnAccess { get; set; }
+
     private void Check(string key)
     {
+        OnAccess?.Invoke(key);
         if (FaultWhen?.Invoke(key) == true)
         {
             throw new InvalidOperationException("simulated cache outage");
