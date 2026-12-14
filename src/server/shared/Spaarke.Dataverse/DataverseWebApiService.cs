@@ -2053,7 +2053,6 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
     }
 
     /// <inheritdoc />
-    /// <inheritdoc />
     public async Task CreateRecordFieldsOnlyAsync(
         string entityLogicalName,
         Guid recordId,
@@ -2089,6 +2088,7 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
         _logger.LogDebug("Record created by its fixed id: {Entity}({Id})", entityLogicalName, recordId);
     }
 
+    /// <inheritdoc />
     public async Task UpdateRecordFieldsIfUnchangedAsync(
         string entityLogicalName,
         Guid recordId,
