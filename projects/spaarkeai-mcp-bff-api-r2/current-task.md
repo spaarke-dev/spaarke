@@ -1,8 +1,18 @@
 # Current Task State — spaarkeai-mcp-bff-api-r2
 
-> **Last Updated**: 2026-12-10 (task 041 closed after run H; owner accepted the routing known limits)
+> **Last Updated**: 2026-12-14 (session restarted 2026-12-12 under the owner's new account; checkpoint at 85% context)
 > **Phase**: Build phases 0–3 are merged and live on dev; 34 of 38 tasks are done. Open: 019, 029, 039 (browser-pane parts only), 090 (wrap-up).
 > **Working list:** `STATUS-REPORT-2026-12-06.md` §6 (A1–A17).
+
+## Now (2026-12-14): nothing in flight; waiting on the owner
+- **Dev:** BFF build 85 (64743ce5be = contracts-r2 + master b6bd13d110) deploying via uac-r2; 84 (d9ca29afae) was the GATE PASS baseline.
+- **#4238 DONE:** PR #4239 merged f486aad978 (spaarke-search skill; Spaarke plugin 1.3.0). Register C3 updated by consolidation-r1 (PR #4267): 1.3.0 = #4239, contracts-r2's agent package = 1.4.0 (their branch 4d543a6855 already on 1.4.0, keeps spaarke-search). **Owner:** build (`node scripts/build-plugin.mjs` in src/solutions/CopilotPlugins/spaarke), upload `dist/spaarke-plugin.zip` as an update to "Spaarke" once C3 shows 1.3.0 ready, re-test the #4238 prompt (widget + one sentence).
+- **#4235 (Console chat catalog: 3 playbook-only handlers + 5 deleted handlers marked Chat; errors every chat turn):** filed by r2, owner sent it to ai-consolidation-r1 to fix. Not r2's code.
+- **#4288 (rules-engine 604, 3 read-only MCP rules tools) post-merge review DONE 2026-12-14 (owner go):** no defect. K1 (compute/list need Action + right GUIDs no MCP tool returns), K2 (routing overlap with list_tasks "deadlines"; asked rules-engine-r1 for a short routing spot check), K3 (Write on Action, route parity). Sent to rules-engine-r1.
+- **Pending review:** contracts-r2 will send its Api/Mcp diff (Agreements tools, McpProfileNarrowing, [McpProfileGoverned] ArchTest) before its master PR; those tools are already on dev builds 83–85.
+- **mcp-r3:** design final v0.5 (7d55711f48), spec.md done on the r3 branch (D-004); the r3 session owns it. Q2/Q12 below are ANSWERED (no REST update route, shared update service as ADR exception; Assigned To = the record's own field).
+- **Owner questions open:** (1) one Copilot briefing call on the current build? (2) remove worktrees `C:\wtf5`, `C:\wtf5m`, `C:\code_files\spaarke-wt-fix-4238` with `scripts/worktree/Remove-WorktreeSafe.ps1`? (3) the CLAUDE.md "Next action" line is stale.
+- **Exact next action:** wait for the owner; relay uac-r2 LIVE/GATE notices for build 85.
 
 ## State: nothing in flight
 - **Merged 2026-12-07 and live on dev** in candidate 65 (b841ac0897, 05:36:57Z, GATE PASS): #3817 (#3232), #3825 (#3615/#3178), #3830 (sampler, #2158/#3801), #3840 (log defaults, #3801).
@@ -11,12 +21,8 @@
 
 - **2026-12-08:** #3801 closed (about 0.9 GB/day, owner "Yes, close it"). The owner signed in to Copilot (A1). A3 is done on candidate 66 (5e9f2c610c, live ~03:01:40Z): three Chat widgets PASS; Console worklist, event list and briefing PASS. The Console playbook run needs a file upload by hand (`notes/deploy-dev-049.md`).
 
-## In flight 2026-12-11: mcp-r3 design (owner request)
-- r3 worktree `C:\code_files\spaarke-wt-spaarkeai-mcp-bff-api-r3`, branch `work/spaarkeai-mcp-bff-api-r3` (pushed). Files: `projects/spaarkeai-mcp-bff-api-r3/design.md` **v0.4** (e48b4f286b), `notes/mcp-getting-started.md`, `notes/decisions.md` (D-001, D-002 owner answers).
-- v0.4: create = Console Create wizard in a widget, pre-fill started at once with progress (p95 <= 15 s goal), user presses Create; view = read-only summary card (Adaptive-Card style); update = conversational changes -> confirm card (changed fields only, ask to save file); Copilot only, not Console/SPA; Next Steps hidden; 5 files x 10 MB; start now.
-- **Open owner questions:** Q2 (update tools call shared RecordUpdateService = Path A exception, no REST update route; explained in design §11), Q12 (Assigned To = sprk_assignedattorney?).
-- Next: on the owner's answers, update design.md + decisions.md in the r3 worktree; then the owner switches to an r3 session for /design-to-spec. Do NOT run design-to-spec here.
-- consolidation-r1 knows r3 consumes MatterPreFillService/ProjectPreFillService (contract unchanged by #4146).
+## mcp-r3 design (2026-12-11): HANDED OFF
+- Final v0.5 (7d55711f48), all owner questions answered (notes/decisions.md in the r3 worktree); the r3 session ran design-to-spec. consolidation-r1 knows r3 consumes MatterPreFillService/ProjectPreFillService (contract unchanged by #4146).
 
 ## Task 043 CLOSED 2026-12-10
 - `notes/e2e-dev.md`: all 4 widgets PASS in Chat and Cowork, light and dark; write tools PASS in Chat with "Allow once" (owner go 2026-12-10: create/complete task, run_playbook + status + results, start_analysis); kill switch recorded as covered by ADR-032 tests (no setting changed). F-043-3: Copilot follow-up turns stall host-side (no request reaches BFF), observation only.
