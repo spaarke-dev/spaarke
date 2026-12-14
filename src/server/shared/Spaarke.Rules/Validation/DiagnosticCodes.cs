@@ -195,6 +195,9 @@ public static class DiagnosticCodes
     /// <summary>A date UpdateField reads the field it writes (<c>expiry := expiry + P10Y</c>): evaluated again after its write was applied, it moves the field again (known limit K2). A warning.</summary>
     public const string SelfReferentialDerivation = "RV073";
 
+    /// <summary>A Notify or Email outcome's recipientRole is not a task assignee role code (task 421: assignedAttorney1, assignedAttorney2, assignedParalegal1, assignedParalegal2, assignedToInternal, assignedToExternal). A label such as RESPONSIBLE_ATTORNEY or a team name does not resolve to a person, so content may not use it (owner decision 2026-12-13).</summary>
+    public const string NoticeRecipientRoleInvalid = "RV074";
+
     // ── RV11x: content-release checks (catalog, signal map) ──────────────────────────────────────────────────────────────
 
     /// <summary>A signal-map entry maps to an Action type no catalog of the release defines (SV-24).</summary>
@@ -266,6 +269,7 @@ public static class DiagnosticCodes
         Info(UpdateFieldValueInvalid, nameof(UpdateFieldValueInvalid), ContentSeverity.Error, "The UpdateField value does not fit its value kind."),
         Info(FieldWrittenTwice, nameof(FieldWrittenTwice), ContentSeverity.Error, "One rule writes one field twice."),
         Info(SelfReferentialDerivation, nameof(SelfReferentialDerivation), ContentSeverity.Warning, "A date UpdateField reads the field it writes, so it is not idempotent across re-evaluation."),
+        Info(NoticeRecipientRoleInvalid, nameof(NoticeRecipientRoleInvalid), ContentSeverity.Error, "A Notify or Email recipientRole is not a task assignee role code."),
         Info(SignalMapUnknownActionType, nameof(SignalMapUnknownActionType), ContentSeverity.Error, "A signal-map entry maps to an unknown Action type."),
         Info(SignalMapUndeclaredFact, nameof(SignalMapUndeclaredFact), ContentSeverity.Error, "A signal-map entry extracts an undeclared fact."),
         Info(SignalMapConflict, nameof(SignalMapConflict), ContentSeverity.Error, "Two signal-map entries tie on every resolver rule and differ in an effect: the resolver would return red."),

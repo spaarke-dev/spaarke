@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0",
   "parameterSetId": "TREATY-PERIODS",
-  "description": "Schema example only. Draft - not counsel-verified; per-party declarations and reservations are incomplete. Treaty periods that differ per office or Contracting Party, and two reminder sets.",
+  "description": "Schema example only. Draft - not counsel-verified; per-party declarations and reservations are incomplete. Treaty periods that differ per office or Contracting Party, and two reminder sets. INTERIM: team role -> assignedParalegal1 until 407c notice groups (the reminder sets below named a team role).",
   "assurance": "authored-draft",
   "sources": [
     { "authorityCode": "HAGUE-GENEVA-ACT", "part": "offset", "locator": "Geneva Act (1999) Art. 12(2); Common Regulations Rule 18(1)" },
@@ -32,16 +32,16 @@
     {
       "code": "STD-PATENT-RESPONSE",
       "reminders": [
-        { "before": "P1M", "delivery": "inApp", "recipientRole": "RESPONSIBLE_ATTORNEY" },
-        { "before": "P14D", "delivery": "email", "recipientRole": "RESPONSIBLE_ATTORNEY" },
-        { "before": "P7D", "delivery": "email", "recipientRole": "DOCKETING_TEAM" }
+        { "before": "P1M", "delivery": "inApp", "recipientRole": "assignedAttorney1" },
+        { "before": "P14D", "delivery": "email", "recipientRole": "assignedAttorney1" },
+        { "before": "P7D", "delivery": "email", "recipientRole": "assignedParalegal1" }
       ]
     },
     {
       "code": "STD-ANNUITY",
       "reminders": [
-        { "before": "P3M", "delivery": "digest", "recipientRole": "ANNUITY_TEAM" },
-        { "before": "P1M", "delivery": "email", "recipientRole": "ANNUITY_TEAM" }
+        { "before": "P3M", "delivery": "digest", "recipientRole": "assignedParalegal1" },
+        { "before": "P1M", "delivery": "email", "recipientRole": "assignedParalegal1" }
       ]
     }
   ]

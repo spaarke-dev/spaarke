@@ -79,7 +79,7 @@
         "role": "APPLICANT",
         "partyKind": "ORGANIZATION",
         "partyId": "5e7e71c0-0000-4000-8000-000000000e01",
-        "share": 1.0,
+        "share": 100,
         "fromDate": "2026-01-15",
         "recordedAtOfficeDate": null,
         "inherited": false
