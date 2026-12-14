@@ -2,7 +2,11 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using Spaarke.Rules.Explanation;
+using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Services.Notifications.Envelopes;
+using Sprk.Bff.Api.Services.Rules.Sweeps.Miss;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Sweeps.Miss;
@@ -10,8 +14,11 @@ namespace Sprk.Bff.Api.Tests.Services.Rules.Sweeps.Miss;
 /// <summary>
 /// spaarke-rules-engine-r1 task 411e, owner decision 2026-12-14: nothing a user sees says "missed". The completion outcome 100000004 is
 /// labelled "Date passed" everywhere it is defined (the SpaarkeMaster solution, the schema script, the data-model doc; the VALUE stays), and
-/// the miss notice carries no text a user reads: its envelope is the five identifier properties (the client renders the words). Internal
-/// identifiers (<c>EngineRunKind.Miss</c>, <c>task-missed</c>, the codes) are not user text and are not checked.
+/// the miss notice carries no text a user reads: its envelope is the five identifier properties (the client renders the words). The rule
+/// explanation (provenance, the interactive plan and the rule text) says "Date passed" and "the member's date has passed", and the sweep's
+/// admin job text does not say missed either. Internal identifiers (<c>ContentCompletionOutcome.Missed</c>, the content-schema name
+/// <c>Missed</c>, the activation <c>on: missed</c>, <c>EngineRunKind.Miss</c>, <c>task-missed</c>, the codes) are not user text and are not
+/// checked.
 /// </summary>
 public sealed class MissWordingGuardTests
 {
@@ -66,6 +73,42 @@ public sealed class MissWordingGuardTests
         json.RootElement.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(
             ["kind", "regardingRecordId", "regardingRecordType", "ruleKey", "outcomeKind"],
             "no title, body or message: the words a user reads are rendered by the client, never sent");
+    }
+
+    [Fact(DisplayName = "411e guard: the explanation closes Tasks as Date passed, never as missed")]
+    public void TheExplanation_OfTheOutcome_SaysDatePassed()
+    {
+        var lines = RuleExplainer.ExplainOutcome(new CloseEventOutcome
+        {
+            TaskTypes = ["PAT.ISSUE.FEE"],
+            CloseOutcome = ContentCompletionOutcome.Missed,
+            Gate = ContentGate.Auto,
+        });
+
+        lines.Should().ContainSingle().Which.Should().StartWith("Close the open Tasks of type PAT.ISSUE.FEE as Date passed");
+        lines.Should().NotContain(l => Says(l, "missed"));
+    }
+
+    [Fact(DisplayName = "411e guard: the explanation of a rule with a member added on a miss says the member's date has passed, never missed")]
+    public void TheExplanation_OfAMissActivation_SaysTheDateHasPassed()
+    {
+        var rule = RuleJson.Parse(File.ReadAllText(Path.Combine(RepoRoot(), "content", "docketing", "schema", "examples", "rule.valid.deadline-family-closed-by-action.json")));
+        rule.Members.Should().NotBeNull().And.Contain(m => m.Activation is MissedActivation, "the example must keep a member added on a miss, or this check proves nothing");
+
+        var text = RuleExplainer.ExplainRule(rule, "2027.Q1");
+
+        text.Should().Contain("Created: when member issueFee's date has passed;");
+        Says(text, "missed").Should().BeFalse();
+    }
+
+    [Fact(DisplayName = "411e guard: the miss sweep's admin job name and description do not say missed")]
+    public void TheSweepJob_Text_DoesNotSayMissed()
+    {
+        var job = new MissSweepJob(new ServiceCollection().BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(), TimeProvider.System);
+
+        Says(job.DisplayName, "missed").Should().BeFalse();
+        Says(job.Description, "missed").Should().BeFalse();
+        job.Description.Should().Contain("Date passed");
     }
 
     [Theory(DisplayName = "411e guard control: the check sees missed in any case and as a word, not inside Dismissed")]
