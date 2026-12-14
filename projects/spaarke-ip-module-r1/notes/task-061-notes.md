@@ -49,7 +49,7 @@ Fail-before / pass-after was shown by mutation (the rule removed, the named test
 - **AI facade.** Not applicable: no AI code touched.
 - **Publish size.** Measured with the binding convention: `dotnet publish -c Release -r linux-x64 --self-contained false src/server/api/Sprk.Bff.Api/ -o deploy/api-publish/`, `Compress-Archive -CompressionLevel Optimal` over `deploy/api-publish/*`, PDBs included, from fresh worktrees at `C:\tmp\pubsize\061\m` (origin/master 88709d0599) and `\b` (branch). See "Publish size" below.
 - **CVE.** No package added or changed (no `.csproj` change), so no new vulnerable dependency can come from this task. `dotnet list package --vulnerable --include-transitive` is run in the same step as the publish (result below).
-- **Tests.** Updated as listed; ADR-038 placement: pure logic in `tests/unit/domain/Ip/`, mock-based and hosted tests in `tests/integration/auth/Ip/` and `tests/integration/contract/Api/Ip/`, shared fake in `tests/integration/Shared/Ip/`. Nothing added under `tests/unit/Sprk.Bff.Api.Tests/`.
+- **Tests.** Updated as listed; ADR-038 placement: pure logic in `tests/unit/domain/Ip/`, mock-based and hosted tests in `tests/integration/auth/Ip/` and `tests/integration/contract/Api/Ip/`, shared fake in `tests/integration/contract/Api/Ip/Support/`. Nothing added under `tests/unit/Sprk.Bff.Api.Tests/`.
 
 ## Component justification (CLAUDE.md section 11)
 
