@@ -152,7 +152,9 @@ internal sealed class InteractiveRulesService
                     intent.Rule.Version,
                     (intent as CreateTaskIntent)?.TypeCode,
                     string.IsNullOrEmpty(intent.MemberKey) ? null : intent.MemberKey,
-                    RuleExplainer.ExplainIntent(intent, intent.Rule.Assurance, plan.Release)));
+                    RuleExplainer.ExplainIntent(intent, intent.Rule.Assurance, plan.Release),
+                    IsoDate(DueDateOf(intent)),
+                    IsoDate((intent as CreateTaskIntent)?.FinalDueDate)));
             }
         }
         catch (ExplanationException)
@@ -568,6 +570,17 @@ internal sealed class InteractiveRulesService
     }
 
     private static InteractiveRefusal Refusal(int status, string code, string detail) => new(status, code, detail);
+
+    /// <summary>The due date an intent plans: a CreateTask's due date, or a renewal period's; null for any other intent.</summary>
+    private static LocalDate? DueDateOf(PlanIntent intent) => intent switch
+    {
+        CreateTaskIntent task => task.DueDate,
+        RaiseRenewalIntent renewal => renewal.DueDate,
+        _ => null,
+    };
+
+    /// <summary>A calendar date in canonical ISO form (<c>yyyy-MM-dd</c>, invariant); null when there is none.</summary>
+    private static string? IsoDate(LocalDate? date) => date is { } d ? LocalDatePattern.Iso.Format(d) : null;
 
     /// <summary>The shape of a plan hash: <c>sha256:</c> and 64 lowercase hex digits. A malformed one is a 400, not a stale preview.</summary>
     private static bool PlanHashShape(string hash) =>

@@ -117,19 +117,72 @@ public static partial class RulesEndpoints
             logger?.LogWarning("[RULES] Refused an internal-only rules route: the caller's externality could not be read ({ExceptionType}). CorrelationId: {CorrelationId}",
                 ex.GetType().Name, http.TraceIdentifier);
             return ProblemDetailsHelper.Forbidden(AuthorizationResult.SystemFailureReasonCode,
-                "Whether you may use this feature could not be verified, so this operation is refused.", http.TraceIdentifier);
+                InternalCallerUnverifiedDetail, http.TraceIdentifier);
         }
 
-        if (verdict.IsExternal || verdict.SystemUserId is not { } systemUserId || systemUserId == Guid.Empty)
+        if (!IsInternalCaller(verdict, out var systemUserId))
         {
             logger?.LogWarning("[RULES] Refused an internal-only rules route: the caller is not an internal user. CorrelationId: {CorrelationId}",
                 http.TraceIdentifier);
             return ProblemDetailsHelper.Forbidden(InternalCallersOnlyReasonCode,
-                "Only internal users can use this feature.", http.TraceIdentifier);
+                InternalCallersOnlyDetail, http.TraceIdentifier);
         }
 
         http.Items[InternalCallerItemKey] = systemUserId;
         return await next(context);
+    }
+
+    /// <summary>The detail of the internal-callers-only 403 (<see cref="RequireInternalCallerAsync"/>): fixed text, no record named.</summary>
+    internal const string InternalCallersOnlyDetail = "Only internal users can use this feature.";
+
+    /// <summary>The detail of the 403 when the caller's externality cannot be read (<see cref="RequireInternalCallerAsync"/>).</summary>
+    internal const string InternalCallerUnverifiedDetail = "Whether you may use this feature could not be verified, so this operation is refused.";
+
+    /// <summary>
+    /// The reduction of the one externality verdict that <see cref="RequireInternalCallerAsync"/> and <see cref="DecideInternalCallerAsync"/> share:
+    /// an internal caller is one that is not external and resolved to a non-empty <c>systemuserid</c>.
+    /// </summary>
+    internal static bool IsInternalCaller(CallerExternalityVerdict verdict, out Guid systemUserId)
+    {
+        systemUserId = verdict.SystemUserId ?? Guid.Empty;
+        return !verdict.IsExternal && systemUserId != Guid.Empty;
+    }
+
+    /// <summary>What <see cref="DecideInternalCallerAsync"/> answered.</summary>
+    internal enum InternalCallerAccess
+    {
+        /// <summary>An internal user: the rules routes admit them.</summary>
+        Internal,
+
+        /// <summary>A contact, a flagged <c>sprk_isexternal</c> or an unresolvable caller: the 403 <see cref="InternalCallersOnlyReasonCode"/>.</summary>
+        NotInternal,
+
+        /// <summary>The lookup faulted or timed out: "could not tell", the 403 <see cref="AuthorizationResult.SystemFailureReasonCode"/>.</summary>
+        Unverified,
+    }
+
+    /// <summary>
+    /// The decision of <see cref="RequireInternalCallerAsync"/> for a caller that carries no endpoint filter (the read-only rules MCP tools,
+    /// spaarke-rules-engine-r1 task 604): the same externality definition (<see cref="CallerExternality.ClassifyCallerAsync"/>) over the request's own
+    /// services, reduced by the same <see cref="IsInternalCaller"/>. A fault is <see cref="InternalCallerAccess.Unverified"/>, never admitted; only the
+    /// caller's own cancellation propagates.
+    /// </summary>
+    internal static async Task<InternalCallerAccess> DecideInternalCallerAsync(HttpContext http, CancellationToken ct)
+    {
+        try
+        {
+            var callers = http.RequestServices.GetRequiredService<ICallerSystemUserResolver>();
+            var identities = http.RequestServices.GetRequiredService<ISystemUserIdentityResolver>();
+            var verdict = await CallerExternality.ClassifyCallerAsync(http.User, callers, identities, ct);
+            return IsInternalCaller(verdict, out _) ? InternalCallerAccess.Internal : InternalCallerAccess.NotInternal;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            http.RequestServices.GetService<ILogger<AcceptHeldChangeService>>()?.LogWarning(
+                "[RULES] Refused an internal-only rules tool: the caller's externality could not be read ({ExceptionType}). CorrelationId: {CorrelationId}",
+                ex.GetType().Name, http.TraceIdentifier);
+            return InternalCallerAccess.Unverified;
+        }
     }
 
     internal static async Task<IResult> AcceptHeldChange(Guid targetId, Guid heldChangeId, HttpContext http, CancellationToken ct)
