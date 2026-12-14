@@ -113,9 +113,16 @@ Three actions have no `ProcedureEndpoints` route. Per the POML I do not add a ro
 
 No two-pass review is needed for the page; tell uac-r2 if the owner's A/B/C choice differs from A1/B1/C1.
 
-### ontology-r1
+### ontology-r1: OK 2026-12-14 on condition (1)
 
-Pending.
+1. **CONDITION: the draft → publish race.** Publish does not check for an in-flight drafting run. Filed as ISS-074 #4284 (confirmed on master). The fix is a server change to the publish write path, which POML escalation trigger 2 sends to the owner. Page side: after Start drafting, Publish stays disabled until StatusUrl reports done. Rule Review opened straight after the 202 shows no proposals, so the page waits for StatusUrl before opening it, or says "drafting not finished".
+2. **`RulesRejected`** = rules the admin rejected in review. Shown as neutral information ("N rules you rejected in review were not put in force"), never as a failure.
+3. **`Rules`** are ids only. Show counts ("N rules in force, M replacing an earlier version") plus an "Open rules" link. When Rules is 0, say the version is in force with no rules. The superseded version is shown by number and its new end date from the reloaded view.
+4. **Errors:**
+   - 400 `procedure.publish_invalid`: group the errors by rule; "still Proposed" offers "Open rules".
+   - Add 422 `procedure.too_many_rules` and 409 `procedure.ruleset_missing` to section 4.
+   - Unknown outcomes on publish and retire ("may or may not") reload and show the state, never a blind Retry.
+5. **Publish confirm text:** existing invoices are not re-checked (model 8.2). The C1 retire-version text is derived from the retire code before it is shown, not from this note.
 
 ### Owner (A / B / C)
 

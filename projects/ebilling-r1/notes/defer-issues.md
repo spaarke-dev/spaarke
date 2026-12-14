@@ -3479,3 +3479,21 @@ Failure: a version that adds or changes a manifest property does not take effect
 **Related**: task 206, PR #4122, `.claude/skills/pcf-deploy/SKILL.md` (stale published bundle note ~line 425)
 
 ---
+
+### ISS-074 — Publish can go ahead while a Procedure Version's rule drafting is still running
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | now |
+| **Filed** | 2026-12-14 |
+| **Source** | ontology-r1 review of the task 196 design note; confirmed on origin/master |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4284 |
+
+**Description**
+
+`ProcedureService.PublishVersionAsync` never checks for an accepted, unfinished drafting run on the version.
+
+**Failure:** after "Start drafting" (202), and before the job writes its first Proposed rule, a publish succeeds with only the copy-forward rules. The job then stops with 409 (version not Draft), so the drafted rules never land and no one is told. The wrong rules are in force.
+
+**Fix direction:** the server refuses publish while a draft run is in flight. The owner chooses the mechanism; task 196's page also disables Publish until the job's StatusUrl reports done.
