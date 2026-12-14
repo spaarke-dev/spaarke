@@ -4,6 +4,8 @@ using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
 using Xunit;
@@ -327,6 +329,196 @@ public sealed partial class IpFamilyWizardCommitTests
 
         JsonDocument.Parse(answer).RootElement.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo("runId", "familyId", "jobState", "members");
         answer.Should().NotContain("sprk_").And.NotContain("memberKey").And.NotContain("inputs").And.NotContain("requestedBy");
+    }
+
+    // =====================================================================================
+    // uac-r2 b2c pass 1: the confirm read, the row's member list, the fixed already-created shape
+    // =====================================================================================
+
+    /// <summary>
+    /// A's run of XA, XB and XC in <paramref name="state"/>, with XB hidden from B: Started (stalled, XC never created), Completing (every
+    /// member created), or Completed.
+    /// </summary>
+    private async Task<(IpFamilyWizardRequest Request, string Token, IpFamilyWizardPreview Preview)> RunOfAAsync(string state)
+    {
+        (IpFamilyWizardRequest Request, string Token, IpFamilyWizardPreview Preview) run;
+        if (state == "Started")
+        {
+            run = await StalledRunOfAAsync(missing: 2);
+        }
+        else
+        {
+            run = await PreviewedAsync(new IpFamilyWizardMemberRequest("XA"), new IpFamilyWizardMemberRequest("XB"), new IpFamilyWizardMemberRequest("XC"));
+            (await CommitAsync(run.Request)).JobState.Should().Be(IpWizardJobState.LinksPending);
+            if (state == "Completed")
+                _runs.Single()["sprk_status"] = new OptionSetValue((int)IpWizardRunStatus.Completed);
+        }
+
+        _user.Hidden.Add(RightOf(run.Preview, 1));
+        return run;
+    }
+
+    /// <summary>The application's read of this run's rights (the completion's confirm read): the only right read filtered on the run id.</summary>
+    private void ConfirmRead(Func<QueryExpression, Task<EntityCollection>> answer) =>
+        _app.Setup(a => a.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_ipright"
+                && q.Criteria.Conditions.Any(c => c.AttributeName == "sprk_filingbatchid")), It.IsAny<CancellationToken>()))
+            .Returns((QueryExpression q, CancellationToken _) => answer(q));
+
+    private IReadOnlyList<string> RowRightIds() =>
+        _runs.Single().GetAttributeValue<string>("sprk_members") is { } json
+            ? [.. JsonDocument.Parse(json).RootElement.EnumerateArray().Select(m => m.GetProperty("rightId")).Where(r => r.ValueKind == JsonValueKind.String).Select(r => r.GetString()!)]
+            : [];
+
+    [Theory]
+    [InlineData("faults", "Started")]
+    [InlineData("faults", "Completing")]
+    [InlineData("faults", "Completed")]
+    [InlineData("mismatches", "Started")]
+    [InlineData("mismatches", "Completing")]
+    [InlineData("mismatches", "Completed")]
+    public async Task Completion_WhenTheConfirmReadFaultsOrMismatches_IsTheGenericRefusal_NothingWritten_TheStatusUnchanged(string confirm, string state)
+    {
+        // uac-r2 b2c pass 1 (F1-1): the whole completion is refused before the Completed answer and before any create; the run is never
+        // demoted to Failed and no member is carried on one by one (the probe: XB refused and retried, XC created, the run Failed).
+        var (request, token, preview) = await RunOfAAsync(state);
+        var xb = RightOf(preview, 1);
+        if (confirm == "faults")
+            ConfirmRead(_ => throw new HttpRequestException("confirm read down"));
+        else
+            RunRights(preview.RunId).Single(r => r["sprk_iprightid"]!.GetValue<string>() == xb.ToString())["_sprk_officeid_value"] = preview.Members[0].OfficeId.ToString();
+        var before = Written(preview.RunId);
+        var status = ((OptionSetValue)_runs.Single()["sprk_status"]).Value;
+        var inputs = (string)_runs.Single()["sprk_inputs"];
+        lock (_gate)
+            _logs.Clear();
+        _writerLog.Invocations.Clear();
+        _who = UserB;
+
+        var result = await CommitAsync(request);
+
+        result.Failure.Should().Match<IResult?>(r => IsGateRefusal(r), $"the confirm read {confirm} on a {state} run");
+        Written(preview.RunId).Should().Be(before, "nothing is written: no member, no progress");
+        ((OptionSetValue)_runs.Single()["sprk_status"]).Value.Should().Be(status, "the run's status is unchanged");
+        _runs.Single().Contains("sprk_completedbyid").Should().BeFalse("a refused completer is never recorded");
+
+        // The no-leak guard over the fault path's logs: no run-row content and nothing of A.
+        string logged;
+        lock (_gate)
+            logged = string.Join("\n", _logs) + "\n" + string.Join("\n", _writerLog.Invocations.SelectMany(i => i.Arguments).Select(a => a?.ToString()));
+        logged.Should().Contain(IpFamilyWizardService.CompletionConfirmFailedReason, "the refusal's own path ran (the guard is not vacuous)");
+        foreach (var text in new[] { logged, JsonSerializer.Serialize(result) })
+        {
+            text.Should().NotContain(CallerId.ToString(), "A's id never reaches B's answer or the logs");
+            text.Should().NotContain(xb.ToString(), "a right B cannot read never reaches B's answer or the logs");
+            text.Should().NotContain(inputs, "the run row's inputs never reach B's answer or the logs");
+            text.Should().NotContain(token, "the run token never reaches B's answer or the logs");
+        }
+    }
+
+    [Theory]
+    [InlineData("does not find it")]
+    [InlineData("faults")]
+    public async Task Completion_ARunKeyRefusalTheConfirmReadCannotSettle_IsTheGenericRefusal_AndNeverFailsTheRun(string because)
+    {
+        // uac-r2 b2c pass 1 (F1-1, post-create): B's create of XB meets the run key, B's re-read does not show the right, and the application's
+        // confirm read does not settle it. B gets the one generic refusal; no progress is written, so the run is never Failed on B's account.
+        var (request, _, preview) = await StalledRunOfAAsync(missing: 1);
+        var xb = preview.Members[1];
+        var confirmDown = false;
+        ConfirmRead(q => confirmDown ? throw new HttpRequestException("confirm read down") : Task.FromResult(RightsAsTheApp(q)));
+        var planted = Guid.NewGuid();
+        _members.BeforeCreate = () =>
+        {
+            // A right under XB's run key that B cannot read: in another family (the confirm read, filtered on this family, cannot find it),
+            // or in this family while the confirm read is down.
+            _user.Add("sprk_iprights", new JsonObject
+            {
+                ["sprk_iprightid"] = planted.ToString(),
+                ["_sprk_familyid_value"] = (because == "faults" ? Family : Guid.NewGuid()).ToString(),
+                ["_sprk_officeid_value"] = xb.OfficeId.ToString(),
+                ["_sprk_filingtypeid_value"] = xb.FilingTypeId.ToString(),
+                ["_sprk_parentrightid_value"] = xb.ParentRightId?.ToString(),
+                ["sprk_filingbatchid"] = preview.RunId,
+                ["sprk_wizardmemberkey"] = xb.MemberKey,
+                ["sprk_lifecycle"] = 659490000L,
+            });
+            _user.Hidden.Add(planted);
+            confirmDown = because == "faults";
+        };
+        var version = _runs.Single().RowVersion;
+        var events = _events.Count;
+        _who = UserB;
+
+        var result = await CommitAsync(request);
+
+        result.Failure.Should().Match<IResult?>(r => IsGateRefusal(r), "the confirm read " + because);
+        _members.BeforeCreate.Should().BeNull("B's create of XB ran and met the run key");
+        ((OptionSetValue)_runs.Single()["sprk_status"]).Value.Should().Be((int)IpWizardRunStatus.Started, "never Failed on B's account");
+        _runs.Single().RowVersion.Should().Be(version, "no progress is written");
+        _events.Should().HaveCount(events, "no member was created and no progress written");
+        _runs.Single().Contains("sprk_completedbyid").Should().BeFalse();
+        JsonSerializer.Serialize(result).Should().NotContain(planted.ToString());
+    }
+
+    [Theory]
+    [InlineData("a member hidden from B")]
+    [InlineData("a member hidden from B behind a readable open duplicate")]
+    public async Task Completion_NeverShrinksTheRunRowsMemberList_OrItsCreatedCount(string because)
+    {
+        // uac-r2 b2c pass 1 (F2-1): a member hidden from B may compose, for B, as anything but already created (here a refused duplicate of
+        // an open right D that B reads, with the member's own parent, office and filing type). It is still settled from the application's
+        // rows, so it stays on the run row's list and in its count (the probe: rowHadXb=True, rowHasXb=False, count=1).
+        var (request, _, preview) = await PreviewedAsync();
+        (await CommitAsync(request)).JobState.Should().Be(IpWizardJobState.LinksPending);
+        var xb = preview.Members[1];
+        var xbId = RightOf(preview, 1);
+        _user.Hidden.Add(xbId);
+        if (because.EndsWith("duplicate", StringComparison.Ordinal))
+        {
+            _user.Add("sprk_iprights", new JsonObject
+            {
+                ["sprk_iprightid"] = Guid.NewGuid().ToString(),
+                ["_sprk_familyid_value"] = Family.ToString(),
+                ["_sprk_officeid_value"] = xb.OfficeId.ToString(),
+                ["_sprk_filingtypeid_value"] = xb.FilingTypeId.ToString(),
+                ["_sprk_parentrightid_value"] = xb.ParentRightId?.ToString(),
+                ["sprk_lifecycle"] = 659490000L,
+            });
+        }
+
+        var rowBefore = RowRightIds();
+        var countBefore = (int)_runs.Single()["sprk_createdcount"];
+        rowBefore.Should().Contain(xbId.ToString());
+        _who = UserB;
+
+        var result = await CommitAsync(request);
+
+        result.Failure.Should().BeNull();
+        result.JobState.Should().Be(IpWizardJobState.LinksPending);
+        RowRightIds().Should().Contain(rowBefore, "a completion never drops a member of the run from the row");
+        ((int)_runs.Single()["sprk_createdcount"]).Should().BeGreaterThanOrEqualTo(countBefore, "nor lowers its created count");
+        result.Members[1].Should().Be(new IpFamilyWizardCommitMember(1, xb.RunKey, IpWizardCommitMemberStatus.AlreadyCreated, null, null));
+        _members.Bodies.Should().HaveCount(2, "A's two creates only: XB is never created again");
+    }
+
+    [Theory]
+    [InlineData("Started")]
+    [InlineData("Completing")]
+    [InlineData("Completed")]
+    public async Task Completion_AMemberBCannotRead_IsOneFixedShape_AlreadyCreated_WithNoIdCodeOrOtherDetail(string state)
+    {
+        // uac-r2 b2c pass 1 (K2, accepted): whatever the run's state, a member B cannot read is answered "already created" in one fixed shape:
+        // its index and the run key B sent (B's own inputs), no right id, no code, nothing of the row.
+        var (request, _, preview) = await RunOfAAsync(state);
+        _who = UserB;
+
+        var result = await CommitAsync(request);
+
+        result.Failure.Should().BeNull();
+        var fixedShape = new IpFamilyWizardCommitMember(1, preview.Members[1].RunKey, IpWizardCommitMemberStatus.AlreadyCreated, null, null);
+        result.Members[1].Should().Be(fixedShape);
+        var web = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        JsonSerializer.Serialize(result.Members[1], web).Should().Be(JsonSerializer.Serialize(fixedShape, web));
     }
 
     // =====================================================================================

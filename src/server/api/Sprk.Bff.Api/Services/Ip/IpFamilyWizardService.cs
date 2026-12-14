@@ -400,6 +400,12 @@ internal sealed class IpFamilyWizardService
     internal const string MemberCreateFailedReason = "member_create_failed";
 
     /// <summary>
+    /// The server-log reason of a completion (task 037b b2c) refused because the application's confirm read of this run's rights failed or did not
+    /// confirm a member (uac-r2 b2c pass 1, F1-1). The caller gets the one generic refusal; nothing is written and the run's status is unchanged.
+    /// </summary>
+    internal const string CompletionConfirmFailedReason = "completion_confirm_failed";
+
+    /// <summary>
     /// The family wizard's commit, synchronous part (task 037b b2b): creates the run's member rights and records them on the run row. The links,
     /// the Decision Record, the creating Actions and the rules trigger are the run's background job (b3/b4), which picks the run up from its row.
     /// </summary>
@@ -536,9 +542,17 @@ internal sealed class IpFamilyWizardService
         // created", with no id; the application's rows decide the run's progress only and are never returned. The run key's alternate key,
         // not this read, keeps a member single: a member this read does not find is created and the key settles a race (no check-then-create).
         // The starter's own commit and retries are unchanged (b2b: a run-key refusal the starter cannot read is a fault, F2).
+        // uac-r2 b2c pass 1: (F2-1) every member with a member key is settled, whatever the completer's own reads made of it (a member hidden
+        // from the completer may compose as Ready, a warned or refused duplicate, or cannot-evaluate-yet), except a member the completer
+        // already reads as created and the run-key mismatch the composition refused: a completion never drops a member of the run from the
+        // row's list or its count. (F1-1) A confirm read that fails, or any member it does not confirm, refuses the WHOLE completion with the
+        // one generic refusal, before the Completed answer and before any create: nothing is written and the run's status is unchanged.
         var hidden = new Dictionary<string, Guid>(StringComparer.Ordinal);
-        if (completion)
-            await SettleUnreadableAsync(members.Where(m => m.Status is IpWizardMemberStatus.Ready or IpWizardMemberStatus.CannotEvaluateYet).ToList()).ConfigureAwait(false);
+        if (completion && !await SettleUnreadableAsync(members.Where(m => m.MemberKey is not null && m.Status != IpWizardMemberStatus.AlreadyCreated
+                                                                          && !mismatched.Contains(m.Index)).ToList()).ConfigureAwait(false))
+        {
+            return Refuse(basis, CompletionConfirmFailedReason);
+        }
 
         // A completed run is final: write nothing; report only what the caller reads (the re-composition, read as the caller), never the row.
         if (run.Status == IpWizardRunStatus.Completed)
@@ -572,12 +586,17 @@ internal sealed class IpFamilyWizardService
                     mismatched.Add(m.Index);
             }
 
-            // b2c: on a completion, a member the run key refused that the completer's re-read (which succeeded) does not show was created by a
-            // concurrent request of this run as a right the completer cannot read: settled as above, from the application's rows, never returned.
-            if (completion && reread is not null)
+            // b2c: on a completion, a member the run key refused that the completer's re-read does not show was created by a concurrent request
+            // of this run as a right the completer cannot read: settled as above, from the application's rows, never returned. uac-r2 b2c
+            // pass 1 (F1-1): when the application's read fails, or does not confirm every such member, the completion is the one generic
+            // refusal; no progress is written, so the run's status stays as it is (never Failed on the completer's account). The rights this
+            // call created stand (each idempotent per run key) and the next commit of the run settles them.
+            if (completion)
             {
-                await SettleUnreadableAsync(members.Where(m => m.MemberKey is { } k && !settled.ContainsKey(k) && !mismatched.Contains(m.Index)
-                                                               && creates[m.Index] is { Outcome: IpWizardMemberCreateOutcome.AlreadyExists }).ToList()).ConfigureAwait(false);
+                var unsettled = members.Where(m => m.MemberKey is { } k && !settled.ContainsKey(k) && !mismatched.Contains(m.Index)
+                                                   && creates[m.Index] is { Outcome: IpWizardMemberCreateOutcome.AlreadyExists }).ToList();
+                if (!await SettleUnreadableAsync(unsettled).ConfigureAwait(false) || unsettled.Any(m => !hidden.ContainsKey(m.MemberKey!)))
+                    return Refuse(basis, CompletionConfirmFailedReason);
             }
         }
 
@@ -663,31 +682,40 @@ internal sealed class IpFamilyWizardService
         }
 
         // b2c: settles each candidate against this run's rights as the application reads them: the member's own right (parent, office and
-        // filing type) is recorded as unreadable by the caller; any other right under its run key refuses it (F4). A failed read settles
-        // nothing (the members stay as their creates answer: a run-key refusal with nothing settled is a fault). Ids and counts only in logs.
-        async Task SettleUnreadableAsync(IReadOnlyList<IpFamilyWizardMemberPreview> candidates)
+        // filing type) is recorded as unreadable by the caller. uac-r2 b2c pass 1 (F1-1): returns false, settling nothing, when the read
+        // fails or any right under a candidate's run key is not that member (F4's match); the completion is then refused as a whole, never
+        // carried on member by member. Called on a completion only. Ids and counts only in logs.
+        async Task<bool> SettleUnreadableAsync(IReadOnlyList<IpFamilyWizardMemberPreview> candidates)
         {
             if (candidates.Count == 0)
-                return;
+                return true;
             var asApplication = await RunRightsAsApplicationAsync(runId, basis.FamilyId, traceId, ct).ConfigureAwait(false);
             if (asApplication is null)
-                return;
-            var before = hidden.Count;
+                return false;
+            var found = new Dictionary<string, Guid>(StringComparer.Ordinal);
             foreach (var m in candidates)
             {
                 if (m.MemberKey is not { } key || !asApplication.TryGetValue(key, out var right))
                     continue;
-                if (right.ParentId == m.ParentRightId && right.OfficeId == m.OfficeId && right.FilingTypeId == m.FilingTypeId)
-                    hidden[key] = right.Id;
-                else
-                    mismatched.Add(m.Index);
+                if (right.ParentId != m.ParentRightId || right.OfficeId != m.OfficeId || right.FilingTypeId != m.FilingTypeId)
+                {
+                    _logger.LogWarning("[IP-WIZARD] commit: a member's run key is held by a right that is not the member | Run: {RunRef} | Member: {Index} | traceId: {TraceId}",
+                        IpWizardRunTokenProtector.RunReference(bound.RunId), m.Index, traceId);
+                    return false;
+                }
+
+                found[key] = right.Id;
             }
 
-            if (hidden.Count > before)
+            foreach (var (key, id) in found)
+                hidden[key] = id;
+            if (found.Count > 0)
             {
                 _logger.LogInformation("[IP-WIZARD] commit: members of this run the caller cannot read are already created | Run: {RunRef} | Count: {Count} | traceId: {TraceId}",
-                    IpWizardRunTokenProtector.RunReference(bound.RunId), hidden.Count - before, traceId);
+                    IpWizardRunTokenProtector.RunReference(bound.RunId), found.Count, traceId);
             }
+
+            return true;
         }
 
         IpWizardMemberSpec SpecOf(IpFamilyWizardMemberPreview m) => new(
