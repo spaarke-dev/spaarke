@@ -65,6 +65,8 @@ Source scan modelled on `DocumentReparentSingleCoreGuardTests` (closer than the 
 | D5 | Push: refuse (080) instead of delegate | Keep 080's refusal; it meets Q4's intent | uac-r2 |
 | D6 | Refusal bodies | Write on C / AppendTo / F3 reuse each route's existing deny for the same failure on an ordinary document (PUT 403 `:208`; AI paths `RecordNotFoundRefusal`); M5 = not-found; the body cannot tell "C refused" from "target refused" | uac-r2 |
 
+**Owner answers 2026-12-13:** D1 "Also confirm it" (a person's re-file of an email document whose C is not Resolved moves C and marks it Resolved). D3 "Refuse" (no-person writers refuse an email document; nothing written). D4 "Delete separately" (DataverseUpdateHandler removed in its own change; task 156 makes it refuse meanwhile). D2, D5, D6 wait on uac-r2.
+
 ## 6. POML drift
 
 - child-records PATCH does not reach documents; the chat tool (`DataverseUpdateRecordHandler`) and `ActionSeam` are the missing paths. "`UpdateRecordActionCore` = chat tool" is wrong.
