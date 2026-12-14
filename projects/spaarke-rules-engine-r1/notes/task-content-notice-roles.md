@@ -53,3 +53,14 @@ The 14 fixtures that carried `ownership.share` `1.0` now carry `100` (0-100, the
 - `PlanSamples`, `PlanExecutorTests`, `CreateTaskHandlerTests`: plan intents built directly with free-text recipient roles (`docketing`, `client`, `owner`); they do not pass content validation.
 - `notes/task-407-design-escalation.md` and `current-task.md`: dated history; they describe the labels as they were.
 - A Notify to `assignedToExternal` is valid content (the validator does not refuse it); the handler skips it silently. Whether the validator should warn is a question for the owner.
+
+## Follow-up (2026-12-13, with 407c): the closed notice team codes, INTERIM markers removed
+
+- One closed list of notice team role codes, `RuleNoticeTeamRole` (`ANNUITY_TEAM`, `DOCKETING_TEAM`; rule schema `$defs/teamRole`, pinned by `RuleSchemaMirrorTests`). It is the only team text content may name, and the only list the settings `noticeGroups` keys accept (settings schema, `DocketingSettingsValidator` `rules.settings.notice_group_unknown_role`, and `DocketingRunSettingsLoader` at run time). No free text.
+- RV074 accepts it for a **Notify** `recipientRole`. An **Email** still names an assignee role only, because no team resolver drafts an email. The schema mirrors this: the outcome `recipientRole` is `anyOf [assigneeRole, teamRole]`, and the Email branch narrows it to `assigneeRole`.
+- The parameters loader (reminder `recipientRole`) and `parameters.schema.json` accept it too.
+- The three parameter-set examples again name `DOCKETING_TEAM` / `ANNUITY_TEAM`, and the `INTERIM: team role` markers are gone (`grep -rn "INTERIM: team role" content/` finds nothing).
+- Tests:
+  - must-fire: an unknown team code (`LEGAL_TEAM`), a team code in another case, and an Email to a team code (RV074); `LEGAL_TEAM` / `annuity_team` (loader); `RESPONSIBLE_ATTORNEY_TEAM` / `LEGAL_TEAM` / `annuity_team` (settings schema, service and run-time loader);
+  - must-not-fire: each closed code, everywhere.
+- Seeds: 5 breaks, each caught; listed in `notes/task-407c-notice-groups.md`.
