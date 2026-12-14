@@ -199,3 +199,7 @@ A lookup the pre-fill job proposes from a file arrives as a display name with no
 ## Task 042 publish size (2026-12-13)
 
 Fresh worktrees, `dotnet publish -c Release`, Compress-Archive Optimal, no widget pages built: master merge-base 42.864 MB → 042 commit a435748048 43.011 MB (+0.147 MB project total; 042 itself +0.022 MB over 029's 42.989). No package change; no new CVE. Well under the 55 MB review line.
+
+## Task 043 publish size (2026-12-14)
+
+Fresh worktrees, `dotnet publish -c Release`, Compress-Archive Optimal, no widget pages built: master merge-base 42.864 MB → 043 commit 93c2ca4d95 43.034 MB (+0.170 MB project total; 043 itself +0.023 MB over 042's 43.011). No package change; no new CVE.
