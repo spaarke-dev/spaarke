@@ -358,6 +358,10 @@
       ],
       "description": "Shared. A Task assignee role code (task 421). Closed: each code is exactly one contact column of the record the Task is about (the server's TaskAssigneeRoles map), so content names a role, never a column or a contact. Law-firm roles are organizations and are not roles here."
     },
+    "teamRole": {
+      "enum": ["ANNUITY_TEAM", "DOCKETING_TEAM"],
+      "description": "Shared. A notice TEAM role code (task 407c): a Notify outcome or a reminder may name one, and the docketing settings map it to the administrator-managed notice group (an Access team) whose members get the notice; with no group configured the notice falls back to assignedParalegal1. Closed: the same list the settings noticeGroups keys use (RuleNoticeTeamRole). Never a person; an Email draft never names one."
+    },
     "taskAssignees": {
       "type": "object",
       "additionalProperties": false,
@@ -1250,7 +1254,7 @@
           }
         },
         "template": { "$ref": "#/$defs/hyphenCode" },
-        "recipientRole": { "$ref": "#/$defs/assigneeRole", "description": "The notice recipient: a task assignee role code (the 421 set), never a label or a team. Notify reaches internal roles only; assignedToExternal is skipped by Notify in this release. Validator RV074 refuses anything else." },
+        "recipientRole": { "anyOf": [{ "$ref": "#/$defs/assigneeRole" }, { "$ref": "#/$defs/teamRole" }], "description": "The notice recipient: a task assignee role code (the 421 set) or, for Notify only, a notice team role code (teamRole, task 407c); never a label. Notify reaches internal roles only; assignedToExternal is skipped by Notify in this release. An Email draft names an assignee role only. Validator RV074 refuses anything else." },
         "channel": { "enum": ["inApp", "digest"] },
         "external": { "type": "boolean" }
       },
@@ -1345,7 +1349,7 @@
           "then": {
             "required": ["template", "recipientRole", "external"],
             "propertyNames": { "enum": ["type", "gate", "template", "recipientRole", "external"] },
-            "properties": { "gate": { "const": "Draft" } }
+            "properties": { "gate": { "const": "Draft" }, "recipientRole": { "$ref": "#/$defs/assigneeRole" } }
           },
           "description": "R1: email is draft only (FR-18, D-DK-08)."
         }

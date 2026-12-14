@@ -238,6 +238,7 @@ public class RuleSchemaMirrorTests : IDisposable
         [typeof(RuleFamilyMemberKey), "/$defs/outcome/properties/memberKey/enum", Array.Empty<string>()],
         [typeof(RuleNotifyChannel), "/$defs/outcome/properties/channel/enum", Array.Empty<string>()],
         [typeof(RuleAssigneeRole), "/$defs/assigneeRole/enum", Array.Empty<string>()],
+        [typeof(RuleNoticeTeamRole), "/$defs/teamRole/enum", Array.Empty<string>()],
     ];
 
     [Theory(DisplayName = "Closed set: the enum has exactly the schema's values, spelled as the schema spells them")]

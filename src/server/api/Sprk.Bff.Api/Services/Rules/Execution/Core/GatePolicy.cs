@@ -1,5 +1,6 @@
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Notify;
 
 namespace Sprk.Bff.Api.Services.Rules.Execution.Core;
 
@@ -29,6 +30,12 @@ internal sealed record GateSettings
     /// settings snapshot the executor already receives. Never consulted by <see cref="GatePolicy"/>.
     /// </summary>
     public TaskAssigneeSettings Assignees { get; init; } = TaskAssigneeSettings.None;
+
+    /// <summary>
+    /// Task 407c: the settings' notice groups (<c>noticeGroups.groups</c>), a team role code to its notice group team, which the Notify
+    /// handler reads. Not a gate: it rides on this record as <see cref="Assignees"/> does. Never consulted by <see cref="GatePolicy"/>.
+    /// </summary>
+    public NoticeGroupSettings NoticeGroups { get; init; } = NoticeGroupSettings.None;
 }
 
 /// <summary>

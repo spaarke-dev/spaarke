@@ -324,6 +324,28 @@
       "reason": "task 421: settings name a role code, never a column or a contact"
     },
     {
+      "file": "settings.valid.notice-groups.json",
+      "schema": "settings",
+      "expect": "valid",
+      "reason": "task 407c: notice groups, a team role code to its team id"
+    },
+    {
+      "file": "settings.invalid.notice-group-person-role.json",
+      "schema": "settings",
+      "expect": "invalid",
+      "failingKeyword": "enum",
+      "failingPath": "/noticeGroups/groups/0/role",
+      "reason": "task 407c: a notice group names a team role code, never a person role (closed teamRole list)"
+    },
+    {
+      "file": "settings.invalid.notice-group-team-name.json",
+      "schema": "settings",
+      "expect": "invalid",
+      "failingKeyword": "pattern",
+      "failingPath": "/noticeGroups/groups/0/teamId",
+      "reason": "task 407c: a notice group names its team by id, never by name"
+    },
+    {
       "file": "settings.invalid.wrong-type.json",
       "schema": "settings",
       "expect": "invalid",

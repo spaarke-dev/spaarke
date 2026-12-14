@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 using FluentAssertions;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
@@ -122,8 +123,11 @@ internal sealed class SettingsRig
 
     public DocketingSettingsStore Store => new(Rows.Service);
 
+    /// <summary>The configuration the save-time notice group check reads (the security team names).</summary>
+    public IConfiguration Configuration { get; } = new ConfigurationBuilder().Build();
+
     public DocketingSettingsService Service => new(
-        Store, Rows.Service, Release.Store, Release.Cache, Owners.Object, new AdminAuditWriter(AuditLog), Release.Time,
+        Store, Rows.Service, Release.Store, Release.Cache, Owners.Object, new AdminAuditWriter(AuditLog), Release.Time, Configuration,
         NullLogger<DocketingSettingsService>.Instance);
 
     public DateTime Now => Release.Time.GetUtcNow().UtcDateTime;

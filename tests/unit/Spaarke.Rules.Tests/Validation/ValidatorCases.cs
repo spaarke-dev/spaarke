@@ -300,7 +300,11 @@ internal static class ValidatorCases
         cases.Add(Quiet(DiagnosticCodes.SelfReferentialDerivation, "a date write read from another field", FieldDerivation));
         cases.Add(Fire(DiagnosticCodes.NoticeRecipientRoleInvalid, "a Notify to the label RESPONSIBLE_ATTORNEY", Notice, Set("/outcomes/0/recipientRole", "RESPONSIBLE_ATTORNEY"), "/outcomes/0/recipientRole"));
         cases.Add(Fire(DiagnosticCodes.NoticeRecipientRoleInvalid, "an Email to the label CLIENT_CONTACT", Notice, Set("/outcomes/1/recipientRole", "CLIENT_CONTACT"), "/outcomes/1/recipientRole"));
-        cases.Add(Fire(DiagnosticCodes.NoticeRecipientRoleInvalid, "a Notify to a team role", Notice, Set("/outcomes/0/recipientRole", "DOCKETING_TEAM"), "/outcomes/0/recipientRole"));
+        cases.Add(Fire(DiagnosticCodes.NoticeRecipientRoleInvalid, "a Notify to a team code outside the closed notice team list", Notice, Set("/outcomes/0/recipientRole", "LEGAL_TEAM"), "/outcomes/0/recipientRole"));
+        cases.Add(Fire(DiagnosticCodes.NoticeRecipientRoleInvalid, "a Notify to a notice team code spelled in another case", Notice, Set("/outcomes/0/recipientRole", "annuity_team"), "/outcomes/0/recipientRole"));
+        cases.Add(Fire(DiagnosticCodes.NoticeRecipientRoleInvalid, "an Email to a notice team code (no team drafts an email)", Notice, Set("/outcomes/1/recipientRole", "DOCKETING_TEAM"), "/outcomes/1/recipientRole"));
+        cases.Add(Quiet(DiagnosticCodes.NoticeRecipientRoleInvalid, "a Notify to the notice team code ANNUITY_TEAM (task 407c)", Notice, Set("/outcomes/0/recipientRole", "ANNUITY_TEAM")));
+        cases.Add(Quiet(DiagnosticCodes.NoticeRecipientRoleInvalid, "a Notify to the notice team code DOCKETING_TEAM (task 407c)", Notice, Set("/outcomes/0/recipientRole", "DOCKETING_TEAM")));
         cases.Add(Fire(DiagnosticCodes.NoticeRecipientRoleInvalid, "a Notify to a party role", Notice, Set("/outcomes/0/recipientRole", "APPLICANT"), "/outcomes/0/recipientRole"));
         cases.Add(Fire(DiagnosticCodes.NoticeRecipientRoleInvalid, "a role code spelled in another case", Notice, Set("/outcomes/0/recipientRole", "assignedattorney1"), "/outcomes/0/recipientRole"));
         cases.Add(Quiet(DiagnosticCodes.NoticeRecipientRoleInvalid, "a Notify to assignedAttorney1", Notice, Set("/outcomes/0/recipientRole", "assignedAttorney1")));
