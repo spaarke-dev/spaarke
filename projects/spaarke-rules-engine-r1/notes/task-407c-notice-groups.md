@@ -202,6 +202,26 @@ Accepted known limits (uac-r2 pass 1):
 - **K4:** outbox row ids are predictable (name-based over intent and recipient), up to 50 per intent. The #4168 role `-Verify` is a PRE-DEPLOY step in every environment.
 - **K5a, K5b:** accepted as known limits in the pass 1 review (their text is the review's; not restated here).
 
+### Accepted known limit (uac-r2 pass 2)
+
+- The share check runs once per delivery, before the members are read. It is not re-run between members within one delivery: a share granted to the team in that millisecond window is not seen by that delivery. The next delivery reads it, finds the team ineligible, and falls back.
+
+### uac-r2 pass 2 (ACCEPTED at 5760d920a1, two conditions)
+
+1. **Runtime twin of K5c.** `DocketingRunSettingsLoader.NoticeGroupsOf` throws `notice-groups-unreadable` (the run fails closed) when a key is in `DocketingSettingsValidator.UpperCasePersonRoleCodes`: a body edited outside the settings service cannot map RESPONSIBLE_ATTORNEY (or another person code) to a team. Tests: 3 must-fire cases (RESPONSIBLE_ATTORNEY, CLIENT_CONTACT, ASSIGNED_PARALEGAL_1) and 1 must-not-fire (RESPONSIBLE_ATTORNEY_TEAM is read). Seed (check removed): 3 failed.
+2. **Pre-configuration runbook.** See the next section. It is also in the project runbook, `notes/task-700-dev-apply-plan.md` (the project has no other deploy doc).
+
+Pass 2 gates: format clean; BFF build 0 warnings 0 errors; filtered unit `NoticeGroup|DocketingRunSettingsLoader|DocketingSettings` 198 passed 0 failed; full ArchTests 3459 passed 0 failed.
+
+## Before any notice group is configured in an environment (uac-r2 407c pass 2 condition 2)
+
+Run these, in order, in the environment BEFORE its docketing settings first name a notice group (`noticeGroups.groups`), and send the results to the security reviewer. Each is read-only. If the share read turns out wrong in an environment, the BFF fails closed: the read faults, the group is `rules.notify.group_unreadable`, the run is retried, and the final delivery falls back to Assigned Paralegal 1, coded and counted. No member is ever notified through an unchecked team.
+
+1. **The SDK share read, as the BFF app identity.** Run one read-only probe of `NoticeGroups.SharesQuery(teamId)`: a `QueryExpression` on `principalobjectaccess`, top 1, `principalid = {teamId}` and (`accessrightsmask > 0` or `inheritedaccessrightsmask > 0`). Run it through the BFF's app identity (the `IGenericEntityService` app-only path), against one access team and one team with a known share. The 2026-12-13 DEV probe sent the Web API form with a delegated token. That proved the query's shape, not the app user's read of `principalobjectaccess` or the SDK form. Expect: no fault; a row for the shared team; none for the other.
+2. **`pwsh ./scripts/Test-NoticeGroups.ps1 -Verify -EnvironmentUrl <url> -TeamId <team id>[,...]`** for every team about to be configured (or without `-TeamId` once the settings name them). Expect `VERIFY notice groups: PASS`. Re-run after ANY change to a notice group, and on a schedule.
+3. **The #4168 role `-Verify`:** `pwsh ./scripts/Set-FeatureRolePrivileges.ps1 -EnvironmentUrl <url> -Verify`. Spaarke Core User must have neither `prvCreatesprk_notificationoutbox` nor `prvAssignsprk_notificationoutbox`. The outbox row ids are predictable (K4) and the delivered-row lookup trusts a row found at its id. This is also 407a's pre-deploy condition in every environment.
+
+
 ## Noticed, out of scope (not fixed here)
 
 - **Content person role codes never resolve.** The content's Notify recipient roles are upper-case codes (`rule.schema.json $defs/code`: `RESPONSIBLE_ATTORNEY` in 8 rules, `CLIENT_CONTACT` in 2), while the 407a person map (`TaskAssigneeRoles.ColumnByRole`) is camelCase (`responsibleAttorney`, ...). As shipped, those notices are `role_not_in_map`, and the dedupe in this task only meets a person intent whose role is in the map. Needs an owner decision (map the content codes in `TaskAssigneeRoles`, or change the content); likely a follow-up issue against 407a.
