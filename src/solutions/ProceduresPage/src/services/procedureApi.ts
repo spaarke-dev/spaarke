@@ -1,0 +1,359 @@
+/**
+ * Procedure API client (ebilling-r1 task 196): every call the Procedures page makes to the BFF, through `authenticatedFetch` (ADR-028).
+ *
+ * - `/api/finance/procedures/...` (task 081, 116; `ProcedureEndpoints.cs`): read one Procedure, and every Procedure and Procedure Version
+ *   write. Each write the page makes is exactly ONE of these calls; the page never writes Dataverse itself (ADR-002). The list of
+ *   Procedures is the only read that does not come from here (owner choice A1: `procedureList.ts`, `Xrm.WebApi`, read only).
+ * - `GET /api/finance/rulesets/{id}` (task 076): the drafting job's StatusUrl, read while a drafting run is pending (`drafting.ts`).
+ * - `GET /api/finance/files/{fileId}/content` (task 090): the bytes of a version's document (owner choice B1).
+ *
+ * Copied from RuleReview's `ruleSetApi.ts` (the `call` / {@link ApiResult} pattern). `authenticatedFetch` THROWS on any non-2xx (`ApiError`,
+ * with the parsed ProblemDetails) and on an exhausted 401 (`AuthError`); it never returns a failed response, so every outcome is decided
+ * in one `catch`, through the `@spaarke/auth` guards. Authorization, validation and every lifecycle rule (I-P1..I-P5) live in the server.
+ */
+
+import { isApiError, isAuthFailure, problemOf, type AuthenticatedFetchFn } from '@spaarke/auth';
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Wire types (ProcedureService.cs / ProcedureEndpoints.cs, camelCase; dates `yyyy-MM-dd`)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** `sprk_proceduretype`, as the server names it. */
+export type ProcedureType = 'Guideline' | 'RateCard' | 'BillingInstructions' | 'InternalStandard' | 'Other';
+/** `sprk_appliesto`, as the server names it. */
+export type ProcedureAppliesTo = 'AllRecords' | 'Firm' | 'AssignedRecordsOnly';
+
+export const PROCEDURE_TYPES: readonly ProcedureType[] = ['Guideline', 'RateCard', 'BillingInstructions', 'InternalStandard', 'Other'];
+export const APPLIES_TO: readonly ProcedureAppliesTo[] = ['AllRecords', 'Firm', 'AssignedRecordsOnly'];
+
+export const TYPE_LABEL: Record<string, string> = {
+  Guideline: 'Guideline',
+  RateCard: 'Rate card',
+  BillingInstructions: 'Billing instructions',
+  InternalStandard: 'Internal standard',
+  Other: 'Other',
+};
+
+export const APPLIES_TO_LABEL: Record<string, string> = {
+  AllRecords: 'All records',
+  Firm: 'Firm',
+  AssignedRecordsOnly: 'Assigned records only',
+};
+
+export interface ProcedureVersionView {
+  id: string;
+  versionNumber: number;
+  /** `Draft`, `Active`, `Superseded` or `Retired`. */
+  status: string;
+  effectiveFrom: string | null;
+  effectiveTo: string | null;
+  previousVersionId: string | null;
+  /** B1: the version's one Servable source file, when it has one. Only `GET /procedures/{id}` returns it. */
+  fileId?: string | null;
+  fileName?: string | null;
+  /**
+   * ISS-074: true while a drafting run of this version is queued or running, false when neither, null when the server cannot tell.
+   * Optional: a server without it reads as unknown (the page falls back to the drafted marker).
+   */
+  draftingInProgress?: boolean | null;
+}
+
+export interface ProcedureView {
+  id: string;
+  name: string;
+  firmFacingName: string | null;
+  type: string;
+  appliesTo: string;
+  firmId: string | null;
+  issuedById: string | null;
+  externalContactId: string | null;
+  internalContactId: string | null;
+  /** `Active` or `Retired`. */
+  status: string;
+  notes: string | null;
+  ruleSetId: string | null;
+  versions: ProcedureVersionView[];
+}
+
+/** `ProcedureCreateRequest`. Every id member is optional. */
+export interface ProcedureCreateRequest {
+  name: string | null;
+  firmFacingName: string | null;
+  type: string | null;
+  appliesTo: string | null;
+  firmId: string | null;
+  issuedById: string | null;
+  externalContactId: string | null;
+  internalContactId: string | null;
+  notes: string | null;
+}
+
+/** `ProcedureUpdateRequest`: a null member is left as it is; `clearFirm` removes the firm. */
+export interface ProcedureUpdateRequest extends ProcedureCreateRequest {
+  clearFirm: boolean;
+}
+
+export interface VersionDates {
+  effectiveFrom: string | null;
+  effectiveTo: string | null;
+}
+
+export interface VersionDatesChange extends VersionDates {
+  clearEffectiveTo: boolean;
+}
+
+export interface ProcedureVersionCreated {
+  version: ProcedureVersionView;
+  copiedFromVersionId: string | null;
+  rulesCopied: number;
+}
+
+export interface PublishedRuleVersion {
+  policyId: string;
+  versionId: string;
+  versionNumber: number;
+  supersededVersionId: string | null;
+}
+
+export interface ProcedureVersionPublished {
+  version: ProcedureVersionView;
+  supersededVersionId: string | null;
+  rules: PublishedRuleVersion[];
+  rulesRejected: number;
+}
+
+export interface ProcedureRetirePreview {
+  warning: string;
+  affectedText: string | null;
+  visibleOpenInvoices: number | null;
+}
+
+export interface ProcedureRetired {
+  procedureId: string;
+  status: string;
+  rulesSwitchedOff: number;
+  closeComplete: boolean;
+  affectedText: string | null;
+  visibleOpenInvoices: number | null;
+  message: string | null;
+}
+
+export interface ProcedureVersionDraftAccepted {
+  procedureVersionId: string;
+  ruleSetId: string;
+  jobId: string;
+  /** The Procedure's rule set read (`/api/finance/rulesets/{id}`). */
+  statusUrl: string;
+}
+
+export interface ProcedureVersionFileStored {
+  procedureVersionId: string;
+  fileId: string;
+}
+
+/**
+ * The part of the rule set read (`RuleSetDetail`, task 076) the page uses while a drafting run is pending. `notConverted` is null until
+ * the drafting run of the Procedure's highest-numbered version has finished (the drafted marker); `[]` for a run that left nothing out.
+ */
+export interface RuleSetRead {
+  ruleSet: { id: string; status: string };
+  /** Optional on the wire: an absent field reads as "not drafted" (`drafting.ts` `isDraftedRead`), never as done. */
+  notConverted?: unknown[] | string | null;
+  proposals: { policyId: string; state: string }[];
+}
+
+export interface FetchedFile {
+  blob: Blob;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Failures (one shape for every call)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** One problem with one field, or with one rule (400 `errors`). */
+export interface FieldError {
+  policyId: string | null;
+  rule: string | null;
+  field: string;
+  message: string;
+  reason: string | null;
+}
+
+/** Everything the page needs of a failed call, whatever raised it. */
+export interface ApiFailure {
+  /** HTTP status; 0 when no response arrived (network, or a token that could not be acquired). */
+  status: number;
+  /** The stable `errorCode` of ProblemDetails (ADR-019), when there is one. */
+  errorCode: string | null;
+  /** `reasonCode` of a 403 (`sdap.access.deny.*`). */
+  reasonCode: string | null;
+  title: string | null;
+  detail: string | null;
+  errors: FieldError[];
+  /** True when sign-in failed (an exhausted 401 or no token). */
+  signInFailed: boolean;
+}
+
+export type ApiResult<T> = { ok: true; value: T } | { ok: false; failure: ApiFailure };
+
+export const CODE_EBILLING_DISABLED = 'ebilling.disabled';
+export const CODE_SCOPE_LOCKED = 'procedure.scope_locked';
+export const CODE_VERSION_OVERLAP = 'procedure.version_overlap';
+export const CODE_PUBLISH_INVALID = 'procedure.publish_invalid';
+export const CODE_TOO_MANY_RULES = 'procedure.too_many_rules';
+export const CODE_RULESET_MISSING = 'procedure.ruleset_missing';
+export const CODE_WRITE_FAILED = 'procedure.write_failed';
+export const CODE_VERSION_NOT_DRAFT = 'procedure_version.not_draft';
+export const CODE_FILE_TOO_LARGE = 'procedure_version.file_too_large';
+export const CODE_SOURCE_MISSING = 'ruleset.source_missing';
+export const CODE_ALREADY_DRAFTED = 'ruleset.already_drafted';
+export const CODE_DRAFTING_IN_PROGRESS = 'ruleset.drafting_in_progress';
+export const CODE_DRAFTING_STATE_UNKNOWN = 'ruleset.drafting_state_unknown';
+
+function str(value: unknown): string | null {
+  return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+function fieldErrors(value: unknown): FieldError[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((e): e is Record<string, unknown> => typeof e === 'object' && e !== null)
+    .map(e => ({
+      policyId: str(e.policyId),
+      rule: str(e.rule),
+      field: str(e.field) ?? '',
+      message: str(e.message) ?? '',
+      reason: str(e.reason),
+    }));
+}
+
+/** Turn whatever `authenticatedFetch` threw into an {@link ApiFailure}. Exported for the tests. */
+export function toFailure(err: unknown): ApiFailure {
+  if (isApiError(err)) {
+    const p = problemOf(err);
+    return {
+      status: err.status,
+      errorCode: str(p?.errorCode),
+      reasonCode: str(p?.reasonCode),
+      title: str(p?.title),
+      detail: str(p?.detail) ?? str(err.message),
+      errors: fieldErrors(p?.errors),
+      signInFailed: isAuthFailure(err),
+    };
+  }
+  const signIn = isAuthFailure(err);
+  return {
+    status: 0,
+    errorCode: null,
+    reasonCode: null,
+    title: signIn ? 'Sign-in failed' : 'The request could not be sent',
+    detail: err instanceof Error ? err.message : null,
+    errors: [],
+    signInFailed: signIn,
+  };
+}
+
+/** One line for a failure: the server's detail, as returned, with its stable code. */
+export function describeFailure(f: ApiFailure): string {
+  const text = f.detail ?? f.title ?? (f.status ? `The server answered ${f.status}.` : 'The request failed.');
+  const code = f.errorCode ?? f.reasonCode;
+  return code ? `${text} (${code})` : text;
+}
+
+export const isEbillingDisabled = (f: ApiFailure): boolean => f.errorCode === CODE_EBILLING_DISABLED;
+
+/** `reasonCode` of the billing-admin gate's 403: the caller does not hold the billing administrator right. */
+export const REASON_INSUFFICIENT_PRIVILEGE = 'sdap.access.deny.insufficient_privilege';
+
+/**
+ * The 403 that means "you are not a billing administrator". Any other 403 (a Procedure's `insufficient_rights`, a `system_failure`) is a
+ * refusal of that one call only: it says nothing about the caller's billing-admin right. Mirrors RuleReview `services/ruleSetApi.ts`
+ * `isBillingAdminRefusal` exactly (uac-r2 re-check round 3, F1).
+ */
+export const isBillingAdminRefusal = (f: ApiFailure): boolean => f.status === 403 && f.reasonCode === REASON_INSUFFICIENT_PRIVILEGE;
+
+/**
+ * uac-r2 condition 5: a Procedure the caller may not read (403) and one that does not exist (404) look the same on the page, so nothing
+ * the page shows tells the two apart.
+ */
+export const isNotAvailable = (f: ApiFailure): boolean => f.status === 403 || f.status === 404;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Client
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface ProcedureApi {
+  get(procedureId: string): Promise<ApiResult<ProcedureView>>;
+  create(request: ProcedureCreateRequest): Promise<ApiResult<ProcedureView>>;
+  update(procedureId: string, request: ProcedureUpdateRequest): Promise<ApiResult<ProcedureView>>;
+  createVersion(procedureId: string, dates: VersionDates): Promise<ApiResult<ProcedureVersionCreated>>;
+  changeDates(procedureId: string, versionId: string, change: VersionDatesChange): Promise<ApiResult<ProcedureVersionView>>;
+  putFile(procedureId: string, versionId: string, file: Blob, fileName: string): Promise<ApiResult<ProcedureVersionFileStored>>;
+  draft(procedureId: string, versionId: string): Promise<ApiResult<ProcedureVersionDraftAccepted>>;
+  /** `effectiveFrom` null: the version's own effective-from. */
+  publish(procedureId: string, versionId: string, effectiveFrom: string | null): Promise<ApiResult<ProcedureVersionPublished>>;
+  retireVersion(procedureId: string, versionId: string): Promise<ApiResult<ProcedureVersionView>>;
+  retirePreview(procedureId: string): Promise<ApiResult<ProcedureRetirePreview>>;
+  retire(procedureId: string): Promise<ApiResult<ProcedureRetired>>;
+  /** The drafting job's StatusUrl (the rule set read); a StatusUrl that is not a rule set read is replaced by the one built from the id. */
+  readRuleSet(ruleSetId: string, statusUrl?: string): Promise<ApiResult<RuleSetRead>>;
+  /** The bytes of a version's document, from the content route. */
+  fetchFile(fileId: string): Promise<ApiResult<FetchedFile>>;
+}
+
+export const PROCEDURES_ROUTE = '/api/finance/procedures';
+export const RULESETS_ROUTE = '/api/finance/rulesets';
+const RULESET_READ_PATH = /^\/api\/finance\/rulesets\/[0-9a-fA-F-]{36}$/;
+
+export function createProcedureApi(fetchFn: AuthenticatedFetchFn, bffBaseUrl: string): ProcedureApi {
+  const host = bffBaseUrl.replace(/\/+$/, '');
+  const base = `${host}${PROCEDURES_ROUTE}`;
+  const enc = (id: string) => encodeURIComponent(id.toLowerCase());
+  const version = (id: string, vid: string) => `${base}/${enc(id)}/versions/${enc(vid)}`;
+
+  async function call<T>(url: string, init: RequestInit, read: (res: { json(): Promise<unknown>; blob(): Promise<Blob> }) => Promise<T>): Promise<ApiResult<T>> {
+    try {
+      const res = await fetchFn(url, init);
+      return { ok: true, value: await read(res as never) };
+    } catch (err) {
+      return { ok: false, failure: toFailure(err) };
+    }
+  }
+
+  const json = <T>(url: string, init: RequestInit) => call<T>(url, init, async res => (await res.json()) as T);
+  const GET: RequestInit = { method: 'GET' };
+  const POST: RequestInit = { method: 'POST' };
+  const body = (method: string, payload: unknown): RequestInit => ({
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+  return {
+    get: id => json<ProcedureView>(`${base}/${enc(id)}`, GET),
+    create: request => json<ProcedureView>(base, body('POST', request)),
+    update: (id, request) => json<ProcedureView>(`${base}/${enc(id)}`, body('PATCH', request)),
+    createVersion: (id, dates) => json<ProcedureVersionCreated>(`${base}/${enc(id)}/versions`, body('POST', dates)),
+    changeDates: (id, vid, change) => json<ProcedureVersionView>(version(id, vid), body('PATCH', change)),
+
+    putFile: (id, vid, file, fileName) => {
+      // Multipart: the browser sets the boundary, so no Content-Type header is given here.
+      const form = new FormData();
+      form.append('file', file, fileName);
+      return json<ProcedureVersionFileStored>(`${version(id, vid)}/file`, { method: 'PUT', body: form });
+    },
+
+    draft: (id, vid) => json<ProcedureVersionDraftAccepted>(`${version(id, vid)}/draft`, POST),
+    publish: (id, vid, effectiveFrom) => json<ProcedureVersionPublished>(`${version(id, vid)}/publish`, body('POST', { effectiveFrom })),
+    retireVersion: (id, vid) => json<ProcedureVersionView>(`${version(id, vid)}/retire`, POST),
+    retirePreview: id => json<ProcedureRetirePreview>(`${base}/${enc(id)}/retire-preview`, GET),
+    retire: id => json<ProcedureRetired>(`${base}/${enc(id)}/retire`, POST),
+
+    readRuleSet: (ruleSetId, statusUrl) => {
+      const url = statusUrl && RULESET_READ_PATH.test(statusUrl) ? `${host}${statusUrl}` : `${host}${RULESETS_ROUTE}/${enc(ruleSetId)}`;
+      return json<RuleSetRead>(url, GET);
+    },
+
+    fetchFile: fileId => call<FetchedFile>(`${host}/api/finance/files/${enc(fileId)}/content`, GET, async res => ({ blob: await res.blob() })),
+  };
+}

@@ -1,0 +1,452 @@
+/**
+ * The Procedures page's decisions, kept free of React so they can be tested (ebilling-r1 task 196; RuleReview `reviewActions.ts` shape).
+ *
+ * - {@link afterWriteFailure}: what a refused or failed write does to the page (design note section 4, uac-r2 conditions 5-6, ontology-r1
+ *   point 4). One answer per failure: reload or not, Retry or not, read-only or not, the notice. A failure is never shown as success.
+ * - {@link writeControls}: which write buttons a version or the Procedure shows. Nothing is shown before `GET /procedures/{id}` has
+ *   succeeded, nothing after a 403, and Publish is off while drafting is pending (ontology-r1 condition 1, ISS-074).
+ * - {@link publishResultNotice}: the publish result in counts, never ids (ontology-r1 points 2, 3).
+ * - {@link retireVersionMessage}: what retiring a version does (owner choice C1), derived from the server code, not from the design note.
+ */
+
+import {
+  CODE_ALREADY_DRAFTED,
+  CODE_DRAFTING_IN_PROGRESS,
+  CODE_DRAFTING_STATE_UNKNOWN,
+  CODE_PUBLISH_INVALID,
+  CODE_RULESET_MISSING,
+  CODE_SCOPE_LOCKED,
+  CODE_SOURCE_MISSING,
+  CODE_TOO_MANY_RULES,
+  describeFailure,
+  isBillingAdminRefusal,
+  isEbillingDisabled,
+  type ApiFailure,
+  type FieldError,
+  type ProcedureVersionPublished,
+  type ProcedureVersionView,
+  type ProcedureView,
+  type VersionDates,
+} from './procedureApi';
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Notices
+// ─────────────────────────────────────────────────────────────────────────────
+
+export type NoticeIntent = 'error' | 'warning' | 'success' | 'info';
+
+export interface Notice {
+  intent: NoticeIntent;
+  title?: string;
+  /** Sentences shown in order. */
+  lines: string[];
+  failure?: ApiFailure;
+  /** Offer "Open rules" (Rule Review on the Procedure's rule set). */
+  openRules?: boolean;
+  /** Offer Retry (a network failure of a write whose outcome is not in doubt, or of a read). */
+  retry?: boolean;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Access
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** What the page knows of the caller's right to write: decided by the server's answers, never guessed. */
+export type PageAccess = 'unknown' | 'admin' | 'readOnly';
+
+/**
+ * The page's access after a failed call: read-only only on the billing-admin refusal (`isBillingAdminRefusal`, reasonCode
+ * `sdap.access.deny.insufficient_privilege`); any other failure, another 403 included, leaves it as it was. Mirrors RuleReview
+ * `services/ruleSetApi.ts` `accessAfterFailure` (uac-r2 re-check round 3, F1; coordinator decision 2026-12-14 for task 196).
+ */
+export const accessAfterWriteFailure = (prev: PageAccess, f: ApiFailure): PageAccess => (isBillingAdminRefusal(f) ? 'readOnly' : prev);
+
+export const BILLING_ADMIN_ONLY_TITLE = 'Billing administrators only';
+export const BILLING_ADMIN_ONLY_TEXT = 'Changes to Procedures are for billing administrators. The server refused this change, so the change buttons are hidden.';
+
+/** uac-r2 condition 5: the one state shown for a Procedure that is not there and one the caller may not read. */
+export const NOT_AVAILABLE_TITLE = 'This Procedure is not available';
+export const NOT_AVAILABLE_TEXT = 'It may not exist, or you may not have access to it. Go back to the list to choose another.';
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Write failures
+// ─────────────────────────────────────────────────────────────────────────────
+
+export type WriteKind =
+  | 'create'
+  | 'update'
+  | 'createVersion'
+  | 'changeDates'
+  | 'uploadFile'
+  | 'draft'
+  | 'publish'
+  | 'retireVersion'
+  | 'retirePreview'
+  | 'retire';
+
+/**
+ * Writes whose failure can leave the outcome unknown ("may or may not have completed", a lost response): the page reloads and shows the
+ * state; it never offers a blind Retry (ontology-r1 point 4).
+ */
+export const UNKNOWN_OUTCOME_KINDS: ReadonlySet<WriteKind> = new Set<WriteKind>(['publish', 'retireVersion', 'retire']);
+
+export interface FailureDecision {
+  /** Reload the Procedure from `GET /procedures/{id}` (then say what changed). */
+  reload: boolean;
+  /** Turn the page read-only (the billing-admin 403 only). */
+  readOnly: boolean;
+  /** The eBilling flag is off (503 `ebilling.disabled`): the page shows its banner. */
+  disabled: boolean;
+  /** Per-field errors to show inline in the open dialog (400). */
+  fieldErrors: FieldError[];
+  /** Keep the dialog open (the admin can correct and resend). */
+  keepDialog: boolean;
+  notice: Notice;
+}
+
+const ACTION_TITLE: Record<WriteKind, string> = {
+  create: 'The Procedure was not created',
+  update: 'The Procedure was not changed',
+  createVersion: 'The version was not added',
+  changeDates: 'The dates were not changed',
+  uploadFile: 'The document was not stored',
+  draft: 'Drafting did not start',
+  publish: 'The version was not published',
+  retireVersion: 'The version was not retired',
+  retirePreview: 'The retire confirmation could not be loaded',
+  retire: 'The Procedure was not retired',
+};
+
+const UNKNOWN_TITLE: Partial<Record<WriteKind, string>> = {
+  publish: 'The publish result is not known',
+  retireVersion: 'The retire result is not known',
+  retire: 'The retire result is not known',
+};
+
+/** What the page knows about the attempted write, so a refusal can name what it was about. */
+export interface WriteFailureContext {
+  /** Update: the scope fields the admin changed (`Applies to`, `Firm`), named by a 409 `procedure.scope_locked`. */
+  scopeFieldsChanged?: string[];
+}
+
+/** What a failed write does. `kind` is the action; `failure` its {@link ApiFailure}. */
+export function afterWriteFailure(kind: WriteKind, failure: ApiFailure, context: WriteFailureContext = {}): FailureDecision {
+  const base: FailureDecision = {
+    reload: false,
+    readOnly: false,
+    disabled: false,
+    fieldErrors: [],
+    keepDialog: false,
+    notice: { intent: 'error', title: ACTION_TITLE[kind], lines: [], failure },
+  };
+
+  if (isEbillingDisabled(failure)) {
+    return { ...base, disabled: true };
+  }
+
+  if (isBillingAdminRefusal(failure)) {
+    return {
+      ...base,
+      readOnly: true,
+      notice: { intent: 'warning', title: BILLING_ADMIN_ONLY_TITLE, lines: [BILLING_ADMIN_ONLY_TEXT], failure },
+    };
+  }
+
+  if (failure.status === 403) {
+    // Any other 403 (`insufficient_rights`, `system_failure`) refuses this one call, before anything is written: the server's message,
+    // Retry, and the page as it was (RuleReview's rule).
+    return { ...base, keepDialog: true, notice: { ...base.notice, retry: !failure.signInFailed } };
+  }
+
+  const unknownOutcome = UNKNOWN_OUTCOME_KINDS.has(kind) && (failure.status === 0 || failure.status >= 500);
+  if (unknownOutcome) {
+    // A refusal the server named before writing (ISS-074 fail-closed) is shown as returned; anything else may or may not have happened.
+    const named = failure.errorCode === CODE_DRAFTING_STATE_UNKNOWN;
+    return {
+      ...base,
+      reload: true,
+      notice: {
+        intent: 'warning',
+        title: named ? ACTION_TITLE[kind] : UNKNOWN_TITLE[kind],
+        lines: named ? [] : [
+          `${describeFailure(failure)} The Procedure was reloaded: check the state below before doing anything again.`,
+        ],
+        failure,
+      },
+    };
+  }
+
+  if (failure.status === 0) {
+    // No response: nothing is known to have changed, and the write is safe to send again.
+    return { ...base, keepDialog: true, notice: { ...base.notice, retry: !failure.signInFailed } };
+  }
+
+  if (failure.status === 400) {
+    const publishInvalid = failure.errorCode === CODE_PUBLISH_INVALID;
+    return {
+      ...base,
+      keepDialog: true,
+      fieldErrors: failure.errors,
+      notice: { ...base.notice, openRules: publishInvalid && hasProposedRules(failure.errors) },
+    };
+  }
+
+  if (failure.status === 409) {
+    const lines: string[] = [];
+    if (failure.errorCode === CODE_SCOPE_LOCKED) {
+      const fields = context.scopeFieldsChanged?.length ? context.scopeFieldsChanged.join(' and ') : 'Applies to and Firm';
+      lines.push(`${fields} cannot change: they are locked once a version of this Procedure has been in force.`);
+    }
+    if (failure.errorCode === CODE_RULESET_MISSING) {
+      lines.push('This Procedure has no rule set, so its rules cannot be drafted or published. Contact support.');
+    }
+    if (failure.errorCode === CODE_DRAFTING_IN_PROGRESS && kind === 'publish') {
+      lines.push('Rules are still being drafted for this version; publish when drafting has finished.');
+    }
+    return {
+      ...base,
+      reload: true,
+      notice: { ...base.notice, lines, openRules: failure.errorCode === CODE_ALREADY_DRAFTED },
+    };
+  }
+
+  if (failure.status === 422) {
+    const lines: string[] = [];
+    if (failure.errorCode === CODE_SOURCE_MISSING) lines.push('Upload the document first: drafting reads the version\'s one document.');
+    if (failure.errorCode === CODE_TOO_MANY_RULES) lines.push('The version has more rules than the server can handle in one pass. Nothing was changed.');
+    return { ...base, notice: { ...base.notice, lines } };
+  }
+
+  if (failure.status === 404) {
+    // The Procedure or version is gone, or no longer readable: reload shows what the server returns now (uac-r2 condition 6: no text
+    // saying which).
+    return { ...base, reload: true };
+  }
+
+  // 413 and the rest: the server's message as returned. A 5xx of an action whose outcome is not in doubt reloads too (a read is safe).
+  return { ...base, reload: failure.status >= 500, keepDialog: failure.status === 413 };
+}
+
+/** ontology-r1 point 4: a 400 `procedure.publish_invalid` error on a rule that is still Proposed (the server's `state` field). */
+export function hasProposedRules(errors: readonly FieldError[]): boolean {
+  return errors.some(e => e.field === 'state' && e.policyId !== null);
+}
+
+export interface RuleErrorGroup {
+  /** The rule's name, or null for errors about the version itself (its dates, its document). */
+  rule: string | null;
+  /** True when the rule is still Proposed (offer "Open rules"). */
+  proposed: boolean;
+  messages: string[];
+}
+
+/** ontology-r1 point 4: the publish errors grouped by rule; the version's own errors (dates, file) first, under no rule. */
+export function groupPublishErrors(errors: readonly FieldError[]): RuleErrorGroup[] {
+  const groups = new Map<string, RuleErrorGroup>();
+  for (const e of errors) {
+    const key = e.policyId ?? '';
+    const group = groups.get(key) ?? { rule: e.policyId ? (e.rule ?? 'A rule') : null, proposed: false, messages: [] };
+    group.messages.push(e.message || e.field);
+    if (e.field === 'state' && e.policyId) group.proposed = true;
+    groups.set(key, group);
+  }
+  return [...groups.entries()].sort(([a], [b]) => (a === '' ? -1 : b === '' ? 1 : 0)).map(([, g]) => g);
+}
+
+/** The inline message for one form field from a 400 (`errors[].field`, camelCase as the server names it). */
+export function fieldMessage(errors: readonly FieldError[], field: string): string | undefined {
+  const hit = errors.filter(e => e.field.toLowerCase() === field.toLowerCase()).map(e => e.message);
+  return hit.length ? hit.join(' ') : undefined;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// What changed (409 reload)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** The in-force versions (Active, Superseded) other than `versionId` whose window overlaps `dates` ([from, to), half-open). */
+export function overlappingVersions(view: ProcedureView, versionId: string | null, dates: VersionDates): ProcedureVersionView[] {
+  const from = dates.effectiveFrom;
+  if (!from) return [];
+  const to = dates.effectiveTo;
+  return view.versions.filter(v => {
+    if (v.id === versionId || !(v.status === 'Active' || v.status === 'Superseded') || !v.effectiveFrom) return false;
+    const otherTo = v.effectiveTo;
+    return (to === null || v.effectiveFrom < to) && (otherTo === null || from < otherTo);
+  });
+}
+
+/** A sentence naming the overlapping versions, for the 409 `procedure.version_overlap` notice after the reload. */
+export function overlapLine(view: ProcedureView, versionId: string | null, dates: VersionDates): string | null {
+  const hits = overlappingVersions(view, versionId, dates);
+  if (hits.length === 0) return null;
+  return `The dates overlap ${hits.map(v => `version ${v.versionNumber} (${windowText(v)})`).join(' and ')}.`;
+}
+
+/** What differs in the Procedure between before and after a reload, as sentences (the 409 "say what changed"). */
+export function describeChanges(before: ProcedureView | null, after: ProcedureView): string[] {
+  if (!before) return [];
+  const lines: string[] = [];
+  const field = (label: string, a: unknown, b: unknown) => {
+    if ((a ?? null) !== (b ?? null)) lines.push(`${label} is now ${b === null || b === undefined || b === '' ? '(empty)' : String(b)}.`);
+  };
+  field('Name', before.name, after.name);
+  field('Status', before.status, after.status);
+  field('Type', before.type, after.type);
+  field('Applies to', before.appliesTo, after.appliesTo);
+  if ((before.firmId ?? null) !== (after.firmId ?? null)) lines.push('The firm changed.');
+
+  for (const v of after.versions) {
+    const old = before.versions.find(o => o.id === v.id);
+    if (!old) {
+      lines.push(`Version ${v.versionNumber} was added (${v.status}).`);
+      continue;
+    }
+    if (old.status !== v.status) lines.push(`Version ${v.versionNumber} is now ${v.status}.`);
+    if (old.effectiveFrom !== v.effectiveFrom || old.effectiveTo !== v.effectiveTo) lines.push(`Version ${v.versionNumber} now runs ${windowText(v)}.`);
+    if ((old.fileId ?? null) !== (v.fileId ?? null)) lines.push(`Version ${v.versionNumber} has a new document.`);
+  }
+  return lines;
+}
+
+/** A version's window in words: "from 2026-01-01 to 2026-06-30", "from 2026-01-01", "no dates yet". */
+export function windowText(v: Pick<ProcedureVersionView, 'effectiveFrom' | 'effectiveTo'>): string {
+  if (!v.effectiveFrom && !v.effectiveTo) return 'no dates yet';
+  if (!v.effectiveFrom) return `until ${v.effectiveTo}`;
+  return v.effectiveTo ? `from ${v.effectiveFrom} to ${v.effectiveTo}` : `from ${v.effectiveFrom}`;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Write controls
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface ProcedureControls {
+  edit: boolean;
+  addVersion: boolean;
+  retire: boolean;
+}
+
+export interface VersionControls {
+  changeDates: boolean;
+  upload: boolean;
+  startDrafting: boolean;
+  /** Shown (true) and enabled (`publishEnabled`) are separate: while drafting is pending Publish shows, disabled. */
+  publish: boolean;
+  publishEnabled: boolean;
+  retire: boolean;
+}
+
+/** Whether the page may show write buttons for this Procedure: only after its own read succeeded, and never after a 403. */
+export const canShowWrites = (access: PageAccess, loaded: ProcedureView | null): boolean => access !== 'readOnly' && loaded !== null;
+
+export function procedureControls(access: PageAccess, view: ProcedureView | null): ProcedureControls {
+  const on = canShowWrites(access, view) && view!.status !== 'Retired';
+  return {
+    edit: on,
+    addVersion: on && !view!.versions.some(v => v.status === 'Draft'),
+    retire: on,
+  };
+}
+
+/**
+ * The drafting state of one version, as the page knows it (`drafting.ts` `resolveDraftingState`): `pending` while a run is queued or
+ * running; `drafted` once the marker is set; `didNotFinish` when the server says no run is pending, the marker is not set and this page
+ * started one (it may have failed); `notFinished` when the bounded poll ran out without an answer.
+ */
+export type DraftingState = 'none' | 'pending' | 'drafted' | 'notFinished' | 'didNotFinish';
+
+export function versionControls(
+  access: PageAccess,
+  view: ProcedureView | null,
+  version: ProcedureVersionView,
+  drafting: DraftingState
+): VersionControls {
+  const none: VersionControls = { changeDates: false, upload: false, startDrafting: false, publish: false, publishEnabled: false, retire: false };
+  if (!canShowWrites(access, view)) return none;
+  const procedureActive = view!.status !== 'Retired';
+  const draft = version.status === 'Draft';
+  const pending = drafting === 'pending';
+  return {
+    changeDates: procedureActive && (draft || version.status === 'Active'),
+    upload: procedureActive && draft && !pending,
+    startDrafting: procedureActive && draft && !pending && drafting !== 'drafted' && !!version.fileId,
+    publish: procedureActive && draft,
+    publishEnabled: procedureActive && draft && !pending,
+    retire: version.status !== 'Retired',
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Results
+// ─────────────────────────────────────────────────────────────────────────────
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** "Version 2 added. 5 rules copied from version 1." (`ProcedureVersionCreated`; the source version by number, from the reloaded view). */
+export function versionCreatedNotice(created: { version: ProcedureVersionView; copiedFromVersionId: string | null; rulesCopied: number }, reloaded: ProcedureView | null): Notice {
+  const lines = [`Version ${created.version.versionNumber} was added as a Draft.`];
+  const from = created.copiedFromVersionId ? reloaded?.versions.find(v => v.id === created.copiedFromVersionId) : undefined;
+  if (created.copiedFromVersionId) {
+    lines.push(`${plural(created.rulesCopied, 'rule', 'rules')} copied from ${from ? `version ${from.versionNumber}` : 'the version before it'}.`);
+  }
+  return { intent: 'success', title: 'Version added', lines };
+}
+
+/**
+ * The publish result (ontology-r1 points 2, 3): counts, not ids. `reloaded` is the Procedure as read after the publish, so the superseded
+ * version is named by its number with its new end date; when the reload failed it is not named.
+ */
+export function publishResultNotice(published: ProcedureVersionPublished, reloaded: ProcedureView | null): Notice {
+  const v = published.version;
+  const total = published.rules.length;
+  const replacing = published.rules.filter(r => r.supersededVersionId !== null).length;
+  const from = v.effectiveFrom ? ` from ${v.effectiveFrom}` : '';
+  const lines: string[] = [];
+
+  if (total === 0) {
+    lines.push(`Version ${v.versionNumber} is in force${from} with no rules, so nothing is checked against it.`);
+  } else {
+    lines.push(`Version ${v.versionNumber} is in force${from}: ${plural(total, 'rule', 'rules')} in force, ${replacing} replacing an earlier version.`);
+  }
+
+  if (published.supersededVersionId) {
+    const old = reloaded?.versions.find(x => x.id === published.supersededVersionId);
+    lines.push(old
+      ? `Version ${old.versionNumber} is now ${old.status}${old.effectiveTo ? ` and ends on ${old.effectiveTo}` : ''}.`
+      : 'The version it replaces is now Superseded.');
+  }
+
+  if (published.rulesRejected > 0) {
+    lines.push(`${plural(published.rulesRejected, 'rule you rejected in review was', 'rules you rejected in review were')} not put in force.`);
+  }
+
+  lines.push('Existing invoices were not re-checked.');
+  return { intent: 'success', title: 'Version published', lines, openRules: total > 0 };
+}
+
+/** The publish confirmation's fixed sentence (ontology-r1 point 5; the publish code: "No invoice is re-checked (model 8.2)"). */
+export const PUBLISH_NOT_RECHECKED = 'Existing invoices are not re-checked: the rules apply to invoices checked from now on.';
+
+/**
+ * The retire-version confirmation (owner choice C1), derived from the server code, not from the design note:
+ *
+ * - `ProcedureService.RetireVersionAsync` (ProcedureService.cs, the doc comment and body at lines 897-925): the version goes Retired and "is
+ *   never selected again"; "its policies stay enabled (other versions use them), nothing is re-checked and no Signal is closed"; retiring a
+ *   Retired version is a no-op. The route summary (ProcedureEndpoints.cs line 206) says the same: "its rules stay enabled; nothing is
+ *   closed or re-checked".
+ * - `ProcedureResolver.ByDate` / `Pinned` (Services/Signals/Billing/ProcedureResolver.cs lines 636-670): "A Retired version is never in
+ *   force": an invoice dated inside its window gets no version of this Procedure (a gap), and a record pinned to it gets the gap
+ *   `PinnedVersionRetired`.
+ * - Nothing returns a version from Retired (publish takes only a Draft, a date change only a Draft or Active one).
+ */
+export function retireVersionMessage(v: ProcedureVersionView): string[] {
+  const lines = [`Version ${v.versionNumber} will be retired and never selected again.`];
+  const wasInForce = v.status === 'Active' || v.status === 'Superseded';
+  if (wasInForce && v.effectiveFrom) {
+    lines.push(`Invoices dated ${windowText(v)} will have no version of this Procedure in force, and a record pinned to this version gets none.`);
+  } else {
+    lines.push('It is not in force, so no invoice date moves off it.');
+  }
+  lines.push('Its rules stay enabled, because other versions may use them. No invoice is re-checked and no finding is closed.');
+  lines.push('A retired version cannot be brought back.');
+  return lines;
+}

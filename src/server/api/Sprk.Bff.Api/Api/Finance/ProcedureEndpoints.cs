@@ -60,6 +60,10 @@ public sealed record ProcedureVersionFileStored(Guid ProcedureVersionId, Guid Fi
 /// <c>procedure_version.file_missing</c>, 409 <c>procedure_version.not_draft</c> / <c>procedure.retired</c> / the owner code, 413
 /// <c>procedure_version.file_too_large</c>, 500 <c>procedure_version.file_write_failed</c>, 503 <c>stored_file.store_not_configured</c>. On both,
 /// a version of another Procedure is the unknown-id 404 <c>procedure.version_not_found</c>.</para>
+/// <para><b>ISS-074 (#4284).</b> A queued, unfinished drafting run holds the version's pending key; a running one holds its run lock. POST
+/// <c>…/versions/{versionId}/publish</c> answers 409 <c>ruleset.drafting_in_progress</c> while either is held and 503
+/// <c>ruleset.drafting_state_unknown</c> when the cache cannot confirm it, nothing written. <c>/draft</c> answers the same 409 while a run
+/// is queued or a publish holds the lock, and the same 503 when the pending key cannot be recorded, nothing queued.</para>
 /// </remarks>
 public static class ProcedureEndpoints
 {
@@ -248,8 +252,61 @@ public static class ProcedureEndpoints
             : Map(outcome, http);
     }
 
-    private static async Task<IResult> GetProcedure(Guid procedureId, ProcedureService service, HttpContext http, CancellationToken ct) =>
-        Map(await service.GetAsync(procedureId, ct), http);
+    /// <summary>
+    /// A Procedure with its versions. Task 196 (B1, uac-r2 condition 2): once the service has found the Procedure (its 404 first), each
+    /// version carries its Servable Procedure-source Stored File's id and name, read as the application through the file store's existing
+    /// per-version read (<see cref="StoredFileService.ReadRowsForProcedureVersionAsync"/>, task 116), which re-checks the parent on every row.
+    /// One read per version (that read takes one version id; a Procedure has few versions). A read fault fails the GET, as a Procedure read
+    /// fault does: a null file would wrongly say the version has no document. ISS-074 (ontology-r1 point C): each Draft version also says
+    /// whether drafting is queued or running (<see cref="DraftingInProgressAsync"/>, a read that takes no lock).
+    /// </summary>
+    private static async Task<IResult> GetProcedure(
+        Guid procedureId, ProcedureService service, StoredFileService files, IIdempotencyService locks, HttpContext http, CancellationToken ct)
+    {
+        var outcome = await service.GetAsync(procedureId, ct);
+        if (outcome.Kind != RuleSetOutcomeKind.Done)
+        {
+            return Map(outcome, http);
+        }
+
+        var versions = new List<ProcedureVersionView>(outcome.Value!.Versions.Count);
+        foreach (var version in outcome.Value.Versions)
+        {
+            var rows = await files.ReadRowsForProcedureVersionAsync(version.Id, StoredFilePurpose.ProcedureSource, ct);
+            var drafting = version.Status == "Draft" ? await DraftingInProgressAsync(locks, version.Id, ct) : null;
+            versions.Add(WithSourceFile(version, rows) with { DraftingInProgress = drafting });
+        }
+
+        return Results.Ok(outcome.Value with { Versions = versions });
+    }
+
+    /// <summary>
+    /// ISS-074 (ontology-r1 point C): the state publish refuses on, read without taking anything (<see cref="IIdempotencyService.IsProcessingLockHeldAsync"/>):
+    /// true when the version's pending key or run lock is held, false when neither is, null when a read faulted and neither read said held.
+    /// </summary>
+    internal static async Task<bool?> DraftingInProgressAsync(IIdempotencyService locks, Guid versionId, CancellationToken ct)
+    {
+        var pending = await locks.IsProcessingLockHeldAsync(BillingRuleDraftJobHandler.PendingKeyFor(versionId), ct);
+        var running = await locks.IsProcessingLockHeldAsync(BillingRuleDraftJobHandler.LockKeyFor(versionId), ct);
+        return pending == true || running == true ? true
+            : pending is null || running is null ? null
+            : false;
+    }
+
+    /// <summary>
+    /// Task 196 (B1): <paramref name="version"/> with its source file: of <paramref name="rows"/>, only a Servable Procedure-source row whose
+    /// parent is THIS version (never another version's row, whatever the read returned), the newest by <c>createdon</c> when there are two;
+    /// none leaves both fields null.
+    /// </summary>
+    internal static ProcedureVersionView WithSourceFile(ProcedureVersionView version, IReadOnlyList<StoredFileRow> rows)
+    {
+        var file = rows
+            .Where(r => r.Purpose == StoredFilePurpose.ProcedureSource && r.Status == StoredFileStatus.Servable
+                && r.Parent is { Kind: StoredFileParentKind.ProcedureVersion } p && p.Id == version.Id)
+            .OrderByDescending(r => r.CreatedOn ?? DateTime.MinValue)
+            .FirstOrDefault();
+        return version with { FileId = file?.FileId, FileName = file?.Name };
+    }
 
     private static async Task<IResult> UpdateProcedure(
         Guid procedureId, ProcedureUpdateRequest body, ProcedureService service, HttpContext http, CancellationToken ct) =>
@@ -274,10 +331,6 @@ public static class ProcedureEndpoints
     private static async Task<IResult> ChangeVersionDates(
         Guid procedureId, Guid versionId, ProcedureVersionDatesBody body, ProcedureService service, HttpContext http, CancellationToken ct) =>
         Map(await service.ChangeDatesAsync(procedureId, versionId, body.EffectiveFrom, body.EffectiveTo, body.ClearEffectiveTo, ct), http);
-
-    private static async Task<IResult> PublishVersion(
-        Guid procedureId, Guid versionId, ProcedureVersionPublishBody? body, ProcedureService service, HttpContext http, CancellationToken ct) =>
-        Map(await service.PublishVersionAsync(procedureId, versionId, body?.EffectiveFrom, ct), http);
 
     private static async Task<IResult> RetireVersion(Guid procedureId, Guid versionId, ProcedureService service, HttpContext http, CancellationToken ct) =>
         Map(await service.RetireVersionAsync(procedureId, versionId, ct), http);
@@ -322,6 +375,82 @@ public static class ProcedureEndpoints
             return denied;
         }
 
+        if (DraftSourceRefusal(found, checkedRuleSet.RuleSetId, versionId, http, logger) is { } sourceRefused)
+        {
+            return sourceRefused;
+        }
+
+        // ISS-074 (#4284; ontology-r1 condition A): this side's own key FIRST, then the other side's. The pending key says "a run is queued and
+        // unfinished"; publish refuses while it is held. It is taken under the job's owner before the job is sent, so there is no window
+        // between the queueing and the key, and only that job (or this route, when it queues nothing) releases it.
+        var jobId = Guid.NewGuid();
+        var pendingKey = BillingRuleDraftJobHandler.PendingKeyFor(versionId);
+        var pendingOwner = BillingRuleDraftJobHandler.PendingOwnerFor(jobId);
+        if (!await locks.TryAcquireProcessingLockAsync(pendingKey, pendingOwner, BillingRuleDraftJobHandler.PendingKeyDuration, ct))
+        {
+            logger.LogWarning("Procedure Version {ProcedureVersionId}: a drafting run is already queued; the draft was refused", versionId);
+            return DraftingInProgress("Rules are already being drafted for this Procedure Version. Nothing was changed; try again when that run has finished.");
+        }
+
+        var queued = false;
+        try
+        {
+            // The acquire answers "taken" on a cache fault (fail open); the renewal reads the key back and fails closed, so a key that was
+            // never written cannot leave publish blind to the queued run.
+            if (!await locks.RenewProcessingLockAsync(pendingKey, pendingOwner, BillingRuleDraftJobHandler.PendingKeyDuration, ct))
+            {
+                logger.LogWarning("Procedure Version {ProcedureVersionId}: the drafting state could not be recorded; nothing was queued ({ReasonCode})",
+                    versionId, CodeDraftingStateUnknown);
+                return DraftingStateUnknown("The drafting state could not be recorded. Nothing was queued; try again shortly.");
+            }
+
+            // Fix round 5 (F2, fix b): the plan, the deactivation and the queueing run under the drafting job's own per-version lock (the same
+            // key and store), so a run still storing its rules (its marker not yet written) cannot have part of its output deactivated under
+            // it. ISS-074: publish holds the same lock through its write, so a /draft during a publish is refused here.
+            var lockKey = BillingRuleDraftJobHandler.LockKeyFor(versionId);
+            var lockOwner = $"redraft:{Guid.NewGuid():N}";
+            if (!await locks.TryAcquireProcessingLockAsync(lockKey, lockOwner, RedraftLockDuration, ct))
+            {
+                logger.LogWarning("Procedure Version {ProcedureVersionId}: a drafting run or a publish holds the version's lock; the draft was refused", versionId);
+                return DraftingInProgress("Rules are being drafted for this Procedure Version right now. Nothing was changed; try again when that run has finished.");
+            }
+
+            try
+            {
+                // ISS-074 (ontology-r1 condition A): re-read under both keys, so a version published since the read above is not queued.
+                var current = await ruleSets.GetDraftSourceAsync(procedureId, versionId, ct);
+                if (DraftSourceRefusal(current, checkedRuleSet.RuleSetId, versionId, http, logger) is { } nowRefused)
+                {
+                    return nowRefused;
+                }
+
+                var result = await PlanDeactivateAndQueueAsync(
+                    procedureId, versionId, jobId, current.Value!, checkedRuleSet.RuleSetId!.Value, ruleSets, jobs, http, logger, ct);
+                queued = result is IStatusCodeHttpResult { StatusCode: StatusCodes.Status202Accepted };
+                return result;
+            }
+            finally
+            {
+                await locks.ReleaseProcessingLockAsync(lockKey, lockOwner, CancellationToken.None);
+            }
+        }
+        finally
+        {
+            if (!queued)
+            {
+                // Nothing was queued (a refusal, a queue fault, a cancellation): the key is this route's to release, owner-checked.
+                await locks.ReleaseProcessingLockAsync(pendingKey, pendingOwner, CancellationToken.None);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The source read's refusals, in the order the route has always answered them: the read's own refusal, a version already drafted (409
+    /// <c>ruleset.already_drafted</c>), and (fix round 5, EB-D-216a item 3) a version whose rule set is not the one the rights were checked on.
+    /// </summary>
+    private static IResult? DraftSourceRefusal(
+        RuleSetOutcome<DraftSource> found, Guid? checkedRuleSetId, Guid versionId, HttpContext http, ILogger logger)
+    {
         if (found.Kind != RuleSetOutcomeKind.Done)
         {
             return Map(found, http);
@@ -335,33 +464,103 @@ public static class ProcedureEndpoints
                 extensions: new Dictionary<string, object?> { ["errorCode"] = RuleSetService.CodeAlreadyDrafted });
         }
 
-        // Fix round 5 (EB-D-216a, item 3): the rights above were asked on the Procedure's rule set; the version must draft into that same set.
-        if (checkedRuleSet.RuleSetId != source.RuleSetId)
-        {
-            return ScopeMismatch(versionId, source.RuleSetId, "the version's rule set is not the one the rights were checked on", http, logger);
-        }
+        return checkedRuleSetId != source.RuleSetId
+            ? ScopeMismatch(versionId, source.RuleSetId, "the version's rule set is not the one the rights were checked on", http, logger)
+            : null;
+    }
 
-        // Fix round 5 (F2, fix b): the plan, the deactivation and the queueing run under the drafting job's own per-version lock (the same key
-        // and store), so a run still storing its rules (its marker not yet written) cannot have part of its output deactivated under it.
-        var lockKey = BillingRuleDraftJobHandler.LockKeyFor(versionId);
-        var lockOwner = $"redraft:{Guid.NewGuid():N}";
-        if (!await locks.TryAcquireProcessingLockAsync(lockKey, lockOwner, RedraftLockDuration, ct))
-        {
-            logger.LogWarning("Procedure Version {ProcedureVersionId}: a drafting run holds the version's lock; the redraft was refused", versionId);
-            return Results.Problem(
-                statusCode: StatusCodes.Status409Conflict,
-                detail: "Rules are being drafted for this Procedure Version right now. Nothing was changed; try again when that run has finished.",
-                extensions: new Dictionary<string, object?> { ["errorCode"] = CodeDraftingInProgress });
-        }
+    private static IResult DraftingInProgress(string detail) =>
+        Results.Problem(
+            statusCode: StatusCodes.Status409Conflict, detail: detail,
+            extensions: new Dictionary<string, object?> { ["errorCode"] = CodeDraftingInProgress });
 
+    private static IResult DraftingStateUnknown(string detail) =>
+        Results.Problem(
+            statusCode: StatusCodes.Status503ServiceUnavailable, detail: detail,
+            extensions: new Dictionary<string, object?> { ["errorCode"] = CodeDraftingStateUnknown });
+
+    /// <summary>ISS-074 (#4284): publish refused while a drafting run is queued or running (409 <see cref="CodeDraftingInProgress"/>).</summary>
+    internal const string PublishWhileDraftingDetail =
+        "Rules are still being drafted for this Procedure Version. Nothing was published; publish when drafting has finished.";
+
+    /// <summary>ISS-074 (#4284): the drafting state of the version could not be read or recorded (a cache fault); nothing was written (503).</summary>
+    internal const string CodeDraftingStateUnknown = "ruleset.drafting_state_unknown";
+
+    /// <summary>ISS-074: how long publish holds the version's run lock at most: a few reads and one transaction, as <see cref="RedraftLockDuration"/>.</summary>
+    internal static readonly TimeSpan PublishLockDuration = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// ISS-074 (#4284): publish under the version's drafting run lock, refused while a run is queued or running. Runs inside the handler,
+    /// so step 0, the billing-admin filter and the caller's Write on the Procedure have all answered first (uac-r2 condition 1): only an
+    /// authorized caller can hear the 409 or the 503. In this order (ontology-r1 condition A, uac-r2 condition 4): take the run lock
+    /// (<see cref="BillingRuleDraftJobHandler.LockKeyFor"/>, this publish's own owner) FIRST, then read the pending key
+    /// (<see cref="BillingRuleDraftJobHandler.PendingKeyFor"/>) without taking it (<see cref="IIdempotencyService.IsProcessingLockHeldAsync"/>).
+    /// Either held: 409 <see cref="CodeDraftingInProgress"/>, nothing written. The acquire answers "taken" on a cache fault (fail open), so it
+    /// is read back with <see cref="IIdempotencyService.RenewProcessingLockAsync"/>, which fails closed; that not confirmed, or the pending
+    /// read faulting, is 503 <see cref="CodeDraftingStateUnknown"/>, nothing written. The run lock is held through the publish write and released (owner-checked,
+    /// never on the request's token) on every exit path. A 409 on a version that is not under this Procedure answers the service's uniform
+    /// 404 instead, so the refusal never tells a caller that another Procedure's version is being drafted.
+    /// </summary>
+    /// <remarks>Placed in the route, as the <c>/draft</c> route's lock is: <see cref="ProcedureService"/> holds no lock store, and the
+    /// handler is the first point after the authorization filters. The read-only <see cref="IIdempotencyService.IsProcessingLockHeldAsync"/>
+    /// (task 196, its §11 answers on the member) is shared with the GET's drafting flag.</remarks>
+    private static async Task<IResult> PublishVersion(
+        Guid procedureId, Guid versionId, ProcedureVersionPublishBody? body, ProcedureService service, IIdempotencyService locks,
+        HttpContext http, ILogger<ProcedureService> logger, CancellationToken ct)
+    {
+        var owner = $"publish:{Guid.NewGuid():N}";
+        var runKey = BillingRuleDraftJobHandler.LockKeyFor(versionId);
+        var runLockTaken = false;
         try
         {
-            return await PlanDeactivateAndQueueAsync(procedureId, versionId, source, checkedRuleSet.RuleSetId!.Value, ruleSets, jobs, http, logger, ct);
+            runLockTaken = await locks.TryAcquireProcessingLockAsync(runKey, owner, PublishLockDuration, ct);
+            if (!runLockTaken)
+            {
+                logger.LogWarning("Procedure Version {ProcedureVersionId}: a drafting run holds the version's lock; the publish was refused", versionId);
+                return await PublishRefusedWhileDraftingAsync(procedureId, versionId, service, http, ct);
+            }
+
+            if (!await locks.RenewProcessingLockAsync(runKey, owner, PublishLockDuration, ct))
+            {
+                logger.LogWarning("Procedure Version {ProcedureVersionId}: the drafting run lock could not be confirmed; the publish was refused ({ReasonCode})",
+                    versionId, CodeDraftingStateUnknown);
+                return DraftingStateUnknown("Whether rules are still being drafted for this Procedure Version could not be checked. Nothing was published; try again shortly.");
+            }
+
+            // The pending key is only read, never taken: a /draft that takes it after this read is then refused by the run lock held here.
+            var pending = await locks.IsProcessingLockHeldAsync(BillingRuleDraftJobHandler.PendingKeyFor(versionId), ct);
+            if (pending == true)
+            {
+                logger.LogWarning("Procedure Version {ProcedureVersionId}: a drafting run is queued; the publish was refused", versionId);
+                return await PublishRefusedWhileDraftingAsync(procedureId, versionId, service, http, ct);
+            }
+
+            if (pending is null)
+            {
+                logger.LogWarning("Procedure Version {ProcedureVersionId}: the drafting pending key could not be confirmed; the publish was refused ({ReasonCode})",
+                    versionId, CodeDraftingStateUnknown);
+                return DraftingStateUnknown("Whether rules are still being drafted for this Procedure Version could not be checked. Nothing was published; try again shortly.");
+            }
+
+            return Map(await service.PublishVersionAsync(procedureId, versionId, body?.EffectiveFrom, ct), http);
         }
         finally
         {
-            await locks.ReleaseProcessingLockAsync(lockKey, lockOwner, CancellationToken.None);
+            if (runLockTaken)
+            {
+                await locks.ReleaseProcessingLockAsync(runKey, owner, CancellationToken.None);
+            }
         }
+    }
+
+    /// <summary>ISS-074: the 409, unless the version is not under this Procedure (then the service's uniform 404, as the publish itself answers).</summary>
+    private static async Task<IResult> PublishRefusedWhileDraftingAsync(
+        Guid procedureId, Guid versionId, ProcedureService service, HttpContext http, CancellationToken ct)
+    {
+        var version = await service.GetDraftVersionForFileAsync(procedureId, versionId, ct);
+        return version.Kind != RuleSetOutcomeKind.Done && version.StatusCode == StatusCodes.Status404NotFound
+            ? Map(version, http)
+            : DraftingInProgress(PublishWhileDraftingDetail);
     }
 
     /// <summary>How long the redraft holds the drafting job's per-version lock at most: a few reads and one transaction, far below the job's own.</summary>
@@ -384,7 +583,7 @@ public static class ProcedureEndpoints
     /// <see cref="CodeRedraftNotQueued"/> (a retry plans nothing and queues the run).
     /// </summary>
     private static async Task<IResult> PlanDeactivateAndQueueAsync(
-        Guid procedureId, Guid versionId, DraftSource source, Guid checkedRuleSetId, RuleSetService ruleSets, JobSubmissionService jobs,
+        Guid procedureId, Guid versionId, Guid jobId, DraftSource source, Guid checkedRuleSetId, RuleSetService ruleSets, JobSubmissionService jobs,
         HttpContext http, ILogger logger, CancellationToken ct)
     {
         var plan = await ruleSets.PlanRedraftAsync(versionId, source.FileId, ct);
@@ -413,7 +612,6 @@ public static class ProcedureEndpoints
             deactivatedAny = true;
         }
 
-        var jobId = Guid.NewGuid();
         var statusUrl = $"{RuleSetEndpoints.Route}/{source.RuleSetId}";
         try
         {

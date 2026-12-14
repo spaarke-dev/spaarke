@@ -128,8 +128,16 @@ public sealed record ProcedureUpdateRequest(
     Guid? ExternalContactId, Guid? InternalContactId, string? Notes);
 
 /// <summary>One Procedure Version as the admin sees it.</summary>
+/// <param name="FileId">ebilling-r1 task 196 (B1): the version's Servable Procedure-source Stored File (the newest, if a race left two), for
+/// <c>GET /api/finance/files/{fileId}/content</c>, whose parent-Read check stays the enforcement. Filled only by <c>GET /procedures/{id}</c>;
+/// every other answer carrying a version (create, dates, publish, retire) leaves it null: reload the Procedure to read it.</param>
+/// <param name="FileName">The same file's display name (<c>sprk_name</c>); null with <paramref name="FileId"/>.</param>
+/// <param name="DraftingInProgress">Task 196 (ISS-074, ontology-r1 point C): on a Draft version, true while a drafting run is queued or running
+/// (its pending key or run lock is held, the state publish refuses on), false when neither is held, null when the lock store could not be
+/// read. Null on every non-Draft version (not read). Filled only by <c>GET /procedures/{id}</c>; null elsewhere.</param>
 public sealed record ProcedureVersionView(
-    Guid Id, int VersionNumber, string Status, DateOnly? EffectiveFrom, DateOnly? EffectiveTo, Guid? PreviousVersionId);
+    Guid Id, int VersionNumber, string Status, DateOnly? EffectiveFrom, DateOnly? EffectiveTo, Guid? PreviousVersionId,
+    Guid? FileId = null, string? FileName = null, bool? DraftingInProgress = null);
 
 /// <summary>A Procedure with its versions (internal callers only; step 0 and the caller's Read on the Procedure guard the route).</summary>
 public sealed record ProcedureView(
