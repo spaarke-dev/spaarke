@@ -496,12 +496,13 @@ public class DataverseWebApiServiceImpersonationTests
         handler.Requests.Should().NotContain(r => r.Method == HttpMethod.Post);
     }
 
-    /// <summary>2. A held id (412) is the typed id-taken answer, with one PATCH: never a retry, never an update.</summary>
+    /// <summary>
+    /// 2. A held id (412 with the probed code 0x80040237) is the typed id-taken answer, with one PATCH: never a retry, never an update.
+    /// </summary>
     [Fact]
     public async Task CreateRecordFieldsOnlyAsync_On412_ThrowsRecordIdTaken_AndSendsNothingElse()
     {
-        var handler = new RecordingHandler(r => r.Method == HttpMethod.Patch
-            ? new HttpResponseMessage(HttpStatusCode.PreconditionFailed) : EntitySetNameResponse(r));
+        var handler = new RecordingHandler(r => r.Method == HttpMethod.Patch ? Precondition412(ProbedIdTakenCode) : EntitySetNameResponse(r));
         var sut = new OfflineService(handler);
         var recordId = Guid.NewGuid();
 
@@ -525,44 +526,55 @@ public class DataverseWebApiServiceImpersonationTests
         await act.Should().ThrowAsync<HttpRequestException>();
     }
 
+    /// <summary>The code the F1-a DEV probe saw on the second create-only PATCH (spaarkedev1, 2026-12-13).</summary>
+    private const string ProbedIdTakenCode = "0x80040237";
+
     /// <summary>
-    /// 4. uac-r2 pass 1 F1-a: the one id-taken check. Pending the DEV probe the expected code is unset, so any 412 is id taken (fail
-    /// closed). When the probed code is set, only a 412 with exactly that code is id taken. Update the first assertion when narrowing.
+    /// 4. uac-r2 F1-a: the one id-taken check, narrowed to the probed code. Must fire: a 412 with 0x80040237 (any hex case). Must not
+    /// fire: a 412 with any other code or no readable code, and any other status with the code.
     /// </summary>
     [Fact]
-    public void IsCreateOnlyIdTaken_IsAny412UntilProbed_ThenOnlyTheProbedCode()
+    public void IsCreateOnlyIdTaken_IsOnlyA412WithTheProbedCode()
     {
-        DataverseWebApiService.CreateOnlyIdTakenErrorCode.Should().BeNull("pending the F1-a DEV probe (notes: F1-a DEV probe)");
-        DataverseWebApiService.IsCreateOnlyIdTaken(HttpStatusCode.PreconditionFailed, null).Should().BeTrue();
-        DataverseWebApiService.IsCreateOnlyIdTaken(HttpStatusCode.PreconditionFailed, "0x80060892").Should().BeTrue();
-        DataverseWebApiService.IsCreateOnlyIdTaken(HttpStatusCode.BadRequest, null).Should().BeFalse();
-        DataverseWebApiService.IsCreateOnlyIdTaken(HttpStatusCode.Conflict, null).Should().BeFalse();
+        DataverseWebApiService.CreateOnlyIdTakenErrorCode.Should().Be(ProbedIdTakenCode, "the F1-a DEV probe's code (notes: F1-a DEV probe)");
 
-        const string Probed = "0x80060892";
-        DataverseWebApiService.IsCreateOnlyIdTaken(HttpStatusCode.PreconditionFailed, "0x80060892", Probed).Should().BeTrue();
-        DataverseWebApiService.IsCreateOnlyIdTaken(HttpStatusCode.PreconditionFailed, "0x8006089a", "0x8006089A").Should().BeTrue("hex case is ignored");
-        DataverseWebApiService.IsCreateOnlyIdTaken(HttpStatusCode.PreconditionFailed, "0x80040237", Probed).Should().BeFalse("another 412 is a create fault once narrowed");
-        DataverseWebApiService.IsCreateOnlyIdTaken(HttpStatusCode.PreconditionFailed, null, Probed).Should().BeFalse();
-        DataverseWebApiService.IsCreateOnlyIdTaken(HttpStatusCode.BadRequest, Probed, Probed).Should().BeFalse();
+        DataverseWebApiService.IsCreateOnlyIdTaken(HttpStatusCode.PreconditionFailed, "0x80040237").Should().BeTrue();
+        DataverseWebApiService.IsCreateOnlyIdTaken(HttpStatusCode.PreconditionFailed, "0X80040237").Should().BeTrue("hex case is ignored");
+
+        DataverseWebApiService.IsCreateOnlyIdTaken(HttpStatusCode.PreconditionFailed, "0x80060892").Should().BeFalse("another 412 is a create fault");
+        DataverseWebApiService.IsCreateOnlyIdTaken(HttpStatusCode.PreconditionFailed, "0x80040238").Should().BeFalse();
+        DataverseWebApiService.IsCreateOnlyIdTaken(HttpStatusCode.PreconditionFailed, null).Should().BeFalse("no readable code is a create fault");
+        DataverseWebApiService.IsCreateOnlyIdTaken(HttpStatusCode.BadRequest, "0x80040237").Should().BeFalse();
+        DataverseWebApiService.IsCreateOnlyIdTaken(HttpStatusCode.Conflict, "0x80040237").Should().BeFalse();
     }
 
-    /// <summary>5. A 412 that carries a Dataverse error body is still id taken while the code is unset (the body is read once).</summary>
-    [Fact]
-    public async Task CreateRecordFieldsOnlyAsync_On412WithAnErrorBody_ThrowsRecordIdTaken()
+    /// <summary>
+    /// 5. Must not fire, on the wire: a 412 with another code, or with no body, is a plain HTTP failure (a create fault: fail closed),
+    /// never id taken; one PATCH, never a second write.
+    /// </summary>
+    [Theory]
+    [InlineData("0x80060892")]
+    [InlineData(null)]
+    public async Task CreateRecordFieldsOnlyAsync_On412WithAnotherCode_IsACreateFault_NotIdTaken(string? code)
     {
-        var handler = new RecordingHandler(r => r.Method == HttpMethod.Patch
-            ? new HttpResponseMessage(HttpStatusCode.PreconditionFailed)
-            {
-                Content = new StringContent("{\"error\":{\"code\":\"0x80060892\",\"message\":\"A record with matching key values already exists.\"}}",
-                    Encoding.UTF8, "application/json"),
-            }
-            : EntitySetNameResponse(r));
+        var handler = new RecordingHandler(r => r.Method == HttpMethod.Patch ? Precondition412(code) : EntitySetNameResponse(r));
         var sut = new OfflineService(handler);
 
         var act = () => sut.CreateRecordFieldsOnlyAsync("sprk_matter", Guid.NewGuid(), RenamedField);
 
-        await act.Should().ThrowAsync<RecordIdTakenException>();
+        (await act.Should().ThrowAsync<HttpRequestException>()).Which.StatusCode.Should().Be(HttpStatusCode.PreconditionFailed);
+        handler.Requests.Count(r => r.Method == HttpMethod.Patch).Should().Be(1);
+        handler.Requests.Should().NotContain(r => r.Method == HttpMethod.Post || r.Method == HttpMethod.Put);
     }
+
+    private static HttpResponseMessage Precondition412(string? code) =>
+        code is null
+            ? new HttpResponseMessage(HttpStatusCode.PreconditionFailed)
+            : new HttpResponseMessage(HttpStatusCode.PreconditionFailed)
+            {
+                Content = new StringContent($"{{\"error\":{{\"code\":\"{code}\",\"message\":\"A record with matching key values already exists.\"}}}}",
+                    Encoding.UTF8, "application/json"),
+            };
 
     private static HttpResponseMessage PatchOrEntitySetName(HttpRequestMessage request) =>
         request.Method == HttpMethod.Patch

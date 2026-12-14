@@ -45,6 +45,9 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     /// <summary>Every create-only write attempt (the If-None-Match: * PATCH).</summary>
     private readonly List<(string Table, Guid Id)> _createOnlyAttempts = [];
 
+    /// <summary>When set, the create-only write fails as Dataverse does on a 412 whose code is NOT the probed id-taken code.</summary>
+    private bool _createOnlyAnswersAnother412;
+
     private void TheCreateOnlyWriteIsArmed()
     {
         _appOnly
@@ -53,6 +56,8 @@ public sealed partial class RecordCreationServicePipelineSeamTests
             {
                 _journal.Add("create-only");
                 _createOnlyAttempts.Add((table, id));
+                if (_createOnlyAnswersAnother412)
+                    throw new HttpRequestException("412", null, System.Net.HttpStatusCode.PreconditionFailed);
                 if (_draftRows.ContainsKey(id))
                     throw new RecordIdTakenException(table, id); // 412: the row is not touched
                 _creates.Add((table, id, fields));
@@ -173,6 +178,23 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         _readBack.Invocations.Should().NotContain(i => i.Arguments.OfType<string>().Contains("sprk_communication"), "the service does not read the row");
         planted.Attributes.Select(a => (a.Key, Describe(a.Value))).Should().Equal(before);
         Steps(outcome).Last().Should().Be((RecordCreationStep.Create, RecordCreationStepState.Refused));
+    }
+
+    [Fact]
+    public async Task EngineDraft_On412WithAnotherCode_IsACreateFault_NeverIdTaken_NeverAnUpdate()
+    {
+        // uac-r2 F1-a (must not fire): a 412 whose code is not the probed 0x80040237 leaves DataverseWebApiService as a plain HTTP
+        // failure. The one server create treats it as a create fault (fail closed): it propagates, once, with no update and no refusal.
+        TheCreateOnlyWriteIsArmed();
+        _createOnlyAnswersAnother412 = true;
+        var id = CreateOnlyRecordId.ForEngineDraft("intent-412", DraftRecipient);
+
+        var act = () => Service().CreateAsync(DraftRequest(OrdinaryMatter, id), RecordCreationPrincipal.ForSystem(), CancellationToken.None);
+
+        (await act.Should().ThrowAsync<HttpRequestException>()).Which.StatusCode.Should().Be(System.Net.HttpStatusCode.PreconditionFailed);
+        _createOnlyAttempts.Should().ContainSingle("never retried");
+        _createAttempts.Should().BeEmpty("never an update-by-id");
+        _appOnly.Verify(a => a.UpdateRecordFieldsAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Dictionary<string, object?>>(), It.IsAny<CancellationToken>(), It.IsAny<Guid?>()), Times.Never());
     }
 
     [Fact]

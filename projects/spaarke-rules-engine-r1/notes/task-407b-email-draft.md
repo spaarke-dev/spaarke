@@ -2,7 +2,7 @@
 
 Part B of task 407 (`tasks/407-notify-email-draft-outcomes.poml`). Branch `work/spaarke-rules-engine-r1-t407b`, based on the rules branch at 3ffe04c308 (master plus 407a). 2026-12-13.
 
-**Status: built and gated** (commits b0b821b3cf, 098abe5a00; uac-r2 pass 1 FIX applied, see "uac-r2 pass 1"). Not pushed. F1-a waits on the coordinator's DEV probe.
+**Status: built and gated** (commits b0b821b3cf, 098abe5a00; uac-r2 pass 1 FIX applied, see "uac-r2 pass 1"). Not pushed. F1-a is narrowed to the probed code `0x80040237`. K3 waits on a post-deploy check.
 
 ## What it does
 
@@ -179,9 +179,9 @@ The ArchTests' own must-fire and must-not-fire control fixtures run in every bui
 
 Renumbered at uac-r2 pass 1. The old K1 (a faulting re-read is `id_taken`) is gone: F1-b retries it. The old K2 (only 412 maps to "id taken") was wrong and is corrected as K1 below.
 
-- **K1 (corrected at pass 1).** Any 412 on a PATCH is treated as an alternate-key duplicate (`RecordCreationService.IsAlternateKeyDuplicate`, about lines 198 and 2420), and the create-only write maps any 412 to `RecordIdTakenException` (`DataverseWebApiService.IsCreateOnlyIdTaken` while `CreateOnlyIdTakenErrorCode` is null). So an alternate-key 412 on this path becomes "id taken" (the catch at about line 192), then the re-read finds no row of ours, and the draft is dropped as `rules.email.id_taken`. This fails closed: it never upserts and never sends. `sprk_communication` has no alternate key today. F1-a's error-code check closes it: once the probe reports the code, only that code is "id taken".
+- **K1 (corrected at pass 1; narrowed after the probe).** Any 412 on a PATCH is treated as an alternate-key duplicate (`RecordCreationService.IsAlternateKeyDuplicate`, about lines 198 and 2420). The create-only write now maps only a 412 with the probed code `0x80040237` to `RecordIdTakenException` (`DataverseWebApiService.IsCreateOnlyIdTaken`). Any other 412 is a create fault. But `0x80040237` ("A record with matching key values already exists.") is also Dataverse's alternate-key duplicate code. So an alternate-key 412 on this path would still map to "id taken": the re-read finds no row of ours, and the draft is dropped as `rules.email.id_taken`. This fails closed: never an upsert, never a send. `sprk_communication` has no alternate key today; if one is ever added, revisit this.
 - **K2.** `rules.email.not_filed` cannot be reached with today's role-record read. It is kept as a defensive branch, so a future role record of another table is refused instead of being filed wrongly.
-- **K3 (recorded at pass 1).** "Ours" compares the row's `createdby` (written by the create-only PATCH on the Web API connection) with `GetCurrentIdentityIdAsync` (WhoAmI on the SDK connection). That assumes both connections run as the same application user. If they do not, every retry of a delivered draft is `id_taken` (fails closed, counted; no duplicate). The F1-a DEV probe settles it (step 3).
+- **K3 (recorded at pass 1; still open).** "Ours" compares the row's `createdby` (written by the create-only PATCH on the Web API connection) with `GetCurrentIdentityIdAsync` (WhoAmI on the SDK connection). That assumes both connections run as the same application user. If they do not, every retry of a delivered draft is `id_taken` (fails closed and counted; no duplicate). The probe ran under a delegated user, not the BFF's app identity, so it showed only that `createdby` is the writing connection's WhoAmI. The SDK comparison is settled only by the post-deploy check in "F1-a DEV probe".
 - **K4 (recorded at pass 1; accepted).** The draft is not shared to its `sprk_sentby` person. The recipient reads it through the team owner's business unit (D2). This is narrower than D-11, and it is accepted.
 
 ## uac-r2 pass 1 (FIX), 2026-12-13
@@ -228,16 +228,38 @@ Seeds S17-S25 and P1 were each applied, run and restored from a backup copy (the
 
 The pre-pass-1 S06 row above describes the old behaviour. S17 replaces it.
 
-## F1-a DEV probe (pending)
+## F1-a DEV probe (done, 2026-12-13)
 
-The coordinator runs it. Script: `pwsh scripts/Probe-CreateOnlyCommunication.ps1 -EnvironmentUrl https://spaarkedev1.crm.dynamics.com [-Apply] [-SdkWhoAmIUserId <guid>]`. The default is a dry run that prints the steps, with no token and no call. `-Apply` runs as the current `az` identity; sign in as the BFF's app registration first to probe what the BFF does. The probe row is deleted in a `finally` block.
+The coordinator ran `scripts/Probe-CreateOnlyCommunication.ps1 -EnvironmentUrl https://spaarkedev1.crm.dynamics.com -Apply` on spaarkedev1, under the operator's delegated `az` identity. The results as reported:
 
-1. PATCH `sprk_communications(<new id>)` with `If-None-Match: *`. Expect 204 and a created row.
-2. PATCH it again with `If-None-Match: *`. Expect 412, and record the Dataverse `error.code` (and message).
-3. Compare the row's `createdby` with WhoAmI on this connection and with WhoAmI on the BFF's SDK connection (`-SdkWhoAmIUserId`; this settles K3).
-4. Delete the probe row.
+- WhoAmI 200, UserId 1d02f31c-1872-f011-b4cb-7c1e52671ad0.
+- Step 1: PATCH If-None-Match:* on a new id → 204.
+- Step 2: the same again → 412, error.code 0x80040237, message "A record with matching key values already exists.".
+- Step 3: createdby = WhoAmI of that connection: True. -SdkWhoAmIUserId not given, so K3's SDK comparison isn't made.
+- Step 4: DELETE → 204. Overall: every expectation met.
 
-Then: set `DataverseWebApiService.CreateOnlyIdTakenErrorCode` to the step-2 code, update the wire test's first assertion, and close K1. If step 3 differs, re-open K3 as a defect (every retry of a delivered draft would be `id_taken`).
+Applied: `DataverseWebApiService.CreateOnlyIdTakenErrorCode = "0x80040237"`. `IsCreateOnlyIdTaken` is now true only for a 412 with that code (hex case ignored). A 412 with any other code, or with no readable code, leaves the service as an `HttpRequestException` (412). The one server create treats that as a create fault: it propagates once, with no update, no retry and no id-taken refusal. The handler then retries it as a transient create fault, or drops it as `create_failed` on the final delivery. It fails closed and is never an upsert. Tests:
+- wire `IsCreateOnlyIdTaken_IsOnlyA412WithTheProbedCode` (must fire and must not fire);
+- wire `…On412_ThrowsRecordIdTaken…` (the probed body);
+- wire `…On412WithAnotherCode_IsACreateFault_NotIdTaken` (another code; no body);
+- seam `EngineDraft_On412WithAnotherCode_IsACreateFault_NeverIdTaken_NeverAnUpdate`.
+
+The probe steps, for a re-run: (1) PATCH `sprk_communications(<new id>)` with `If-None-Match: *`, expect 204; (2) PATCH again, expect 412 and record `error.code`; (3) compare the row's `createdby` with WhoAmI on this connection and, given `-SdkWhoAmIUserId`, with the BFF's SDK connection; (4) delete the probe row (in `finally`).
+
+**Post-deploy check (K3, open).** After 407b is deployed to DEV, let the engine make one real draft. Then confirm, read-only, that the draft's `createdby` equals the systemuserid that `GetCurrentIdentityIdAsync` (WhoAmI on the BFF's SDK connection) returns. If they differ, K3 becomes a defect: every retry of a delivered draft would be `id_taken`.
+
+
+### Narrowing after the probe: gates and seeding
+
+Gates, one suite at a time: format (`--verify-no-changes`, the 3 changed C# files) clean; `dotnet build src/server/api/Sprk.Bff.Api/` 0 errors, 0 warnings; filtered unit (`Email|Draft|RecordCreation` plus `DataverseWebApiServiceImpersonationTests`) 4831 passed, 0 failed, 1 skipped; ArchTests (full) 3462 / 3462.
+
+Seeds, each applied, run and restored from a backup copy. All fired, and all were restored clean.
+
+| # | Break | Fired |
+|---|---|---|
+| S26 | Any 412 is id taken again (the pre-probe behaviour) | wire `IsCreateOnlyIdTaken_IsOnlyA412WithTheProbedCode` and `…On412WithAnotherCode…` (both cases) |
+| S27 | The wrong code (`0x80060892`) as the probed constant | wire `…IsOnlyA412WithTheProbedCode`, `…On412_ThrowsRecordIdTaken…` and `…On412WithAnotherCode…` (the other-code case) |
+| S28 | The server create maps any create-only fault to the id-taken refusal | seam `EngineDraft_On412WithAnotherCode_IsACreateFault_NeverIdTaken_NeverAnUpdate` |
 
 ## Open questions for uac-r2
 
