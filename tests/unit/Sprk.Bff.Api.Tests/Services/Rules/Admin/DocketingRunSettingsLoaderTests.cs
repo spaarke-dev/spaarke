@@ -181,15 +181,32 @@ public class DocketingRunSettingsLoaderTests
         act.Should().Throw<DocketingSettingsUnavailableException>().Which.Message.Should().Contain("notice-groups-unreadable");
     }
 
-    [Fact(DisplayName = "407c uac-r2 pass 2 (must not fire): a team code that only contains a person word is a notice group key")]
-    public void A_team_code_containing_a_person_word_is_read()
+    [Theory(DisplayName = "407c RV074 follow-up (must not fire): each closed notice team role code is a notice group key")]
+    [InlineData("ANNUITY_TEAM")]
+    [InlineData("DOCKETING_TEAM")]
+    public void A_closed_team_code_is_read(string role)
     {
-        var gates = DocketingRunSettingsLoader.GatesOf(With(s => s["noticeGroups"] = JsonNode.Parse("""
-            { "groups": [ { "role": "RESPONSIBLE_ATTORNEY_TEAM", "teamId": "4070c000-0000-4000-8000-0000000000a1" } ] }
-            """)));
+        var gates = DocketingRunSettingsLoader.GatesOf(With(s => s["noticeGroups"] = new JsonObject
+        {
+            ["groups"] = new JsonArray(new JsonObject { ["role"] = role, ["teamId"] = "4070c000-0000-4000-8000-0000000000a1" }),
+        }));
 
-        gates.NoticeGroups.TryTeamOf("RESPONSIBLE_ATTORNEY_TEAM", out var team).Should().BeTrue();
+        gates.NoticeGroups.TryTeamOf(role, out var team).Should().BeTrue();
         team.Should().Be(Guid.Parse("4070c000-0000-4000-8000-0000000000a1"));
+    }
+
+    [Theory(DisplayName = "407c RV074 follow-up (must fire): a body edited outside the settings service that keys a group by a code outside the closed team list fails closed")]
+    [InlineData("RESPONSIBLE_ATTORNEY_TEAM")]
+    [InlineData("LEGAL_TEAM")]
+    [InlineData("annuity_team")]
+    public void An_unknown_team_code_as_a_notice_group_key_fails_closed(string role)
+    {
+        var act = () => DocketingRunSettingsLoader.GatesOf(With(s => s["noticeGroups"] = new JsonObject
+        {
+            ["groups"] = new JsonArray(new JsonObject { ["role"] = role, ["teamId"] = "4070c000-0000-4000-8000-0000000000a1" }),
+        }));
+
+        act.Should().Throw<DocketingSettingsUnavailableException>().Which.Message.Should().Contain("notice-groups-unreadable");
     }
 
     [Theory]

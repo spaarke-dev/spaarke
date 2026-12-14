@@ -333,9 +333,9 @@
       "file": "settings.invalid.notice-group-person-role.json",
       "schema": "settings",
       "expect": "invalid",
-      "failingKeyword": "pattern",
+      "failingKeyword": "enum",
       "failingPath": "/noticeGroups/groups/0/role",
-      "reason": "task 407c: a notice group names a team role code, never a person role"
+      "reason": "task 407c: a notice group names a team role code, never a person role (closed teamRole list)"
     },
     {
       "file": "settings.invalid.notice-group-team-name.json",

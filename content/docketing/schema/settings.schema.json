@@ -317,8 +317,8 @@
       "required": ["role", "teamId"],
       "properties": {
         "role": {
-          "$ref": "rule.schema.json#/$defs/code",
-          "description": "The team role code a rule's Notify outcome names as its recipientRole (upper-case, so never one of the person role codes of $defs/assigneeRole)."
+          "$ref": "rule.schema.json#/$defs/teamRole",
+          "description": "The notice team role code a rule's Notify outcome or a reminder names as its recipientRole: one of the closed rule.schema.json teamRole codes (the same list RV074 and the parameters loader accept), never a person role code."
         },
         "teamId": {
           "type": "string",

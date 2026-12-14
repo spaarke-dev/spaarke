@@ -77,6 +77,9 @@ public static class DocketingSettingsErrors
 
     /// <summary>Task 407c: a notice group names a person role (TaskAssigneeRoles), which resolves through its contact column, never a team.</summary>
     public const string NoticeGroupPersonRole = "rules.settings.notice_group_person_role";
+
+    /// <summary>Task 407c (RV074 follow-up): a notice group names a code outside the closed notice team role list (<c>RuleNoticeTeamRole</c>).</summary>
+    public const string NoticeGroupUnknownRole = "rules.settings.notice_group_unknown_role";
 }
 
 /// <summary>One problem a settings document has: its stable code, the JSON pointer it is at, and a sentence safe to show (ids and codes only).</summary>
@@ -405,6 +408,12 @@ public static class DocketingSettingsValidator
             {
                 problems.Add(new(DocketingSettingsErrors.NoticeGroupPersonRole, pointer + "/role",
                     "The role names one person (" + string.Join(", ", TaskAssigneeRoles.ColumnByRole.Keys.Concat(UpperCasePersonRoleCodes)) + "); a notice group names a team role."));
+            }
+            else if (!ContentEnumNames.TryParse<RuleNoticeTeamRole>(role, out _))
+            {
+                // RV074 follow-up: the keys are the same closed list the content may name (rule.schema.json teamRole); no free text.
+                problems.Add(new(DocketingSettingsErrors.NoticeGroupUnknownRole, pointer + "/role",
+                    "The role is not a notice team role code; use one of: " + string.Join(", ", ContentEnumNames.AllNames<RuleNoticeTeamRole>()) + "."));
             }
 
             if (!seen.Add(role))

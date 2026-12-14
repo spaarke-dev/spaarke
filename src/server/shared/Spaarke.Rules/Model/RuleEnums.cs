@@ -192,3 +192,15 @@ public enum RuleAssigneeRole
     [ContentSchemaName("assignedToInternal")] AssignedToInternal,
     [ContentSchemaName("assignedToExternal")] AssignedToExternal,
 }
+
+/// <summary>
+/// A notice TEAM role code (task 407c; rule schema <c>$defs/teamRole</c>): a Notify outcome or a reminder may name one instead of an assignee role,
+/// and the docketing settings map it (<c>noticeGroups</c>) to the administrator-managed notice group whose members get the notice. Closed: the one
+/// list RV074, the parameters loader, the settings schema and the settings service accept as a team role (no free text). Never a person; an Email
+/// draft never names one.
+/// </summary>
+public enum RuleNoticeTeamRole
+{
+    [ContentSchemaName("ANNUITY_TEAM")] AnnuityTeam,
+    [ContentSchemaName("DOCKETING_TEAM")] DocketingTeam,
+}

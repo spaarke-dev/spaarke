@@ -183,10 +183,12 @@ public sealed class DocketingRunSettingsLoader
             if (node is not JsonObject entry || DocketingSettingsValidator.Text(entry["role"]) is not { Length: > 0 } role
                 || !Guid.TryParse(DocketingSettingsValidator.Text(entry["teamId"]), out var teamId) || teamId == Guid.Empty
                 || DocketingSettingsValidator.UpperCasePersonRoleCodes.Contains(role)
+                || !ContentEnumNames.TryParse<RuleNoticeTeamRole>(role, out _)
                 || !byRole.TryAdd(role, teamId))
             {
                 // uac-r2 407c pass 2 condition 1, the runtime twin of K5c: an upper-case code that names one person is never a notice group
-                // key, even in a body that did not come through the settings service (which refuses it at save).
+                // key, even in a body that did not come through the settings service (which refuses it at save). RV074 follow-up: nor is any code
+                // outside the closed notice team role list (RuleNoticeTeamRole).
                 throw new DocketingSettingsUnavailableException("notice-groups-unreadable");
             }
         }

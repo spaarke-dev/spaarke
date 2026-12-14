@@ -382,7 +382,7 @@ public class DocketingSettingsValidatorTests
             .Should().Equal((DocketingSettingsErrors.NoticeGroupPersonRole, "/noticeGroups/groups/0/role"));
     }
 
-    [Theory(DisplayName = "407c uac-r2 K5c (must fire): an upper-case code that names one person is refused as a notice group role, schema-valid as it is")]
+    [Theory(DisplayName = "407c uac-r2 K5c (must fire): an upper-case code that names one person is refused as a notice group role, by the schema and by the service")]
     [InlineData("RESPONSIBLE_ATTORNEY")]
     [InlineData("CLIENT_CONTACT")]
     [InlineData("ASSIGNED_ATTORNEY_1")]
@@ -393,22 +393,38 @@ public class DocketingSettingsValidatorTests
     [InlineData("ASSIGNED_TO_EXTERNAL")]
     public void An_upper_case_person_code_is_refused_as_a_notice_group_role(string role)
     {
-        var settings = Settings(s => s["noticeGroups"] = new JsonObject { ["groups"] = new JsonArray(Group("ANNUITY_TEAM"), Group(role, "4070c000-0000-4000-8000-0000000000d1")) });
+        var settings = Defaults();
+        settings["noticeGroups"] = new JsonObject { ["groups"] = new JsonArray(Group("ANNUITY_TEAM"), Group(role, "4070c000-0000-4000-8000-0000000000d1")) };
 
-        DocketingSettingsValidator.CheckShape(settings.ToJsonString(), out _).Should().BeEmpty("the code is schema-valid; only the service knows it names a person");
+        DocketingSettingsValidator.CheckShape(settings.ToJsonString(), out _).Should().Contain(p => p.Code == DocketingSettingsErrors.Invalid && p.Pointer == "/noticeGroups/groups/1/role",
+            "the schema closes the role to the teamRole list (RV074 follow-up)");
         DocketingSettingsValidator.CheckAgainstRelease(settings, [Optional()]).Select(p => (p.Code, p.Pointer))
             .Should().Equal((DocketingSettingsErrors.NoticeGroupPersonRole, "/noticeGroups/groups/1/role"));
         DocketingSettingsValidator.CheckAgainstRelease(settings, null).Select(p => p.Code).Should().Equal(DocketingSettingsErrors.NoticeGroupPersonRole);
     }
 
-    [Theory(DisplayName = "407c uac-r2 K5c (must not fire): the content's team role codes, and a code that only contains a person word, pass")]
+    [Theory(DisplayName = "407c RV074 follow-up (must not fire): each closed notice team role code passes the schema and the service")]
     [InlineData("ANNUITY_TEAM")]
     [InlineData("DOCKETING_TEAM")]
-    [InlineData("RESPONSIBLE_ATTORNEY_TEAM")]
     public void A_team_code_passes(string role)
     {
         var settings = Settings(s => s["noticeGroups"] = new JsonObject { ["groups"] = new JsonArray(Group(role)) });
 
+        DocketingSettingsValidator.CheckShape(settings.ToJsonString(), out _).Should().BeEmpty();
         DocketingSettingsValidator.CheckAgainstRelease(settings, [Optional()]).Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "407c RV074 follow-up (must fire): a code outside the closed notice team list is refused by the schema and by the service (no free text)")]
+    [InlineData("RESPONSIBLE_ATTORNEY_TEAM")]
+    [InlineData("LEGAL_TEAM")]
+    [InlineData("annuity_team")]
+    public void An_unknown_team_code_is_refused(string role)
+    {
+        var settings = Defaults();
+        settings["noticeGroups"] = new JsonObject { ["groups"] = new JsonArray(Group(role)) };
+
+        DocketingSettingsValidator.CheckShape(settings.ToJsonString(), out _).Should().Contain(p => p.Code == DocketingSettingsErrors.Invalid && p.Pointer == "/noticeGroups/groups/0/role");
+        DocketingSettingsValidator.CheckAgainstRelease(settings, [Optional()]).Select(p => (p.Code, p.Pointer))
+            .Should().Equal((DocketingSettingsErrors.NoticeGroupUnknownRole, "/noticeGroups/groups/0/role"));
     }
 }
