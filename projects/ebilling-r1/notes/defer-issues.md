@@ -3497,3 +3497,23 @@ Failure: a version that adds or changes a manifest property does not take effect
 **Failure:** after "Start drafting" (202), and before the job writes its first Proposed rule, a publish succeeds with only the copy-forward rules. The job then stops with 409 (version not Draft), so the drafted rules never land and no one is told. The wrong rules are in force.
 
 **Fix direction:** the server refuses publish while a draft run is in flight. The owner chooses the mechanism; task 196's page also disables Publish until the job's StatusUrl reports done.
+
+### ISS-075 — Job processing lock acquires on a cache fault and is not atomic
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-14 |
+| **Source** | task 196 build (ISS-074 fix); pre-existing in `Services/Jobs/IdempotencyService.cs` |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4300 |
+
+**Description**
+
+`TryAcquireAsync` returns true on a cache fault (fails open), and its get-then-set is not atomic. During a Redis outage, job processing locks (including the billing rule draft run lock and the redraft lock) do not exclude.
+
+**Failure:** duplicate deliveries run at once, and drafted rules are stored twice. Two concurrent acquirers can both win even with Redis healthy.
+
+**Mitigation:** task 196's publish gate confirms each acquire with Renew.
+
+**Fix direction:** fail closed, and use an atomic SET NX.
