@@ -1,6 +1,6 @@
 # IP Wizard Run (`sprk_ipwizardrun`)
 
-> **Last Updated**: 2026-12-11
+> **Last Updated**: 2026-12-13
 > **Solution**: SpaarkeMaster (to be created in dev by `scripts/Set-IpWizardRunSchema.ps1 -Apply` at the owner's go; the unpacked solution source is synchronised in spaarke-ip-module-r1 task 067)
 > **Project**: spaarke-ip-module-r1, task 037b (slice b1; coordinator decision 1, 2026-12-11). Conditions: uac-r2 037b condition 1 (audit anchor, re-derivation, re-drive) and uac-r2 2026-12-11 run-binding (the 037 POML)
 > **Source of truth**: live Dataverse metadata once applied; `scripts/Set-IpWizardRunSchema.ps1 -Verify` checks every column, relationship and the key below. The writer is `src/server/api/Sprk.Bff.Api/Services/Ip/IpWizardRunWriter.cs`.
@@ -13,7 +13,7 @@ One row is **one family wizard commit run**: the server's record of what a user 
 
 - The run id is unique in the environment (alternate key `sprk_ipwizardrun_runid`). Only a run id the server knows binds: one the server minted (at preview or commit), or an engine run the server recorded whose Confirm item regards a right or family in this family. That check is the commit's, before the first write.
 - The same run id with the same family, basis right, action and validated inputs finds the existing row, whoever asks. Another family, basis, action or changed inputs is one generic refusal with nothing written; the caller learns nothing about the row.
-- A completer (a second user finishing a run another user started) is checked fresh, as themselves, by the commit; the row records them in `sprk_completedbyid`, and the starter stays in `sprk_createdbyperson`. Before the run is Completed, `sprk_completedbyid` holds the pending completer (the first such user whose progress was recorded); it names the completer only once the status is Completed (with `sprk_completedon`), and a later user never replaces it (uac-r2 b2c pass 1, ruling c). Completion replays the row's inputs: a completer cannot change members, offices, basis or approvers.
+- A completer (a second user finishing a run another user started) is checked fresh, as themselves, by the commit; the row records them in `sprk_completedbyid`, and the starter stays in `sprk_createdbyperson`. Before the run is Completed, `sprk_completedbyid` holds the pending completer (the first such user whose progress was recorded; never one named by a Failed progress); it names the completer only once the status is Completed (with `sprk_completedon`), and a later user never replaces it (uac-r2 b2c pass 1, ruling c). **Read it as the completer only when `sprk_status` is Completed** (uac-r2 b2c pass 1 rulings, round 2): every reader shows no completer otherwise. In the BFF the run row's `CompletedBy` is that view (`IpWizardRunRow.CompletedBy`: the column only at Completed, else none) and only `IpWizardRunWriter` reads the raw column (`StoredCompleter`); the commit's answer and the IP fact read carry no completer at all; the b3 Decision Record names a completer only from a Completed run. Completion replays the row's inputs: a completer cannot change members, offices, basis or approvers.
 
 ### Who writes it
 
@@ -47,7 +47,7 @@ No title, name, claim, abstract or other free text (ADR-015): ids, codes, dates,
 | `sprk_basisrightid` | Lookup `sprk_ipright`, RemoveLink | The right the members are created from. A citation (`RecordOwnershipResolver.CitationLookups`), never filing |
 | `sprk_action` | Text 40 | The wizard action code (`paris-filing`, `pct-national-phase`, `ep-validation`, `unitary-effect`, `divisional`, `continuation`) |
 | `sprk_createdbyperson` | Lookup `systemuser`, RemoveLink | The user who started the run: the decider of its Decision Record. The standard creator-person column (task 146 c1-r1): created here with the table, stamped by the owner answer, field-secured and verified by `scripts/Set-ChildRecordCreatorPersonSchema.ps1` (run its `-Apply`, then `-Verify`, after this script and before a BFF that writes run rows deploys) |
-| `sprk_completedbyid` | Lookup `systemuser`, RemoveLink | The user who completed a run another user started; set once, by the server. Before Completed: the pending completer; from Completed: the completer |
+| `sprk_completedbyid` | Lookup `systemuser`, RemoveLink | The user who completed a run another user started; set once, by the server. Before Completed: the pending completer, which no reader shows as the completer; from Completed: the completer |
 | `sprk_inputs` | Memo 100000 | The validated inputs as canonical JSON (members with office, facts, confirmations, approver ids and dates; the matter id). Ids, codes and dates only |
 | `sprk_inputshash` | Text 64 | SHA-256 of `sprk_inputs` (lower-case hex), computed by the writer |
 | `sprk_members` | Memo 100000 | The members as created (JSON array: index, member key, right id, status, refusal code, links pending) |

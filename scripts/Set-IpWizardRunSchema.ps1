@@ -101,7 +101,7 @@ $RunColumns = @(
     # scripts/Set-ChildRecordCreatorPersonSchema.ps1 then secures it (its empty-before-securing gate), grants its profiles and
     # verifies it. Run that script's -Verify before a BFF that writes run rows deploys.
     L 'sprk_createdbyperson' 'sprk_CreatedByPerson' 'Created By (Person)' 'systemuser' 'The PERSON who started the run (the decider of its Decision Record). Stamped by the BFF only (field-secured by scripts/Set-ChildRecordCreatorPersonSchema.ps1): createdby is the BFF application user.' 'RemoveLink' 'sprk_systemuser_sprk_ipwizardrun_createdbyperson'
-    L 'sprk_completedbyid' 'sprk_CompletedById' 'Completed By' 'systemuser' 'The user who completed a run another user started (uac-r2 run-binding): set by the BFF from the signed-in completer. Empty when the starter completed it.' 'RemoveLink' 'sprk_systemuser_ipwizardrun_completedby'
+    L 'sprk_completedbyid' 'sprk_CompletedById' 'Completed By' 'systemuser' 'The user who completed a run another user started (uac-r2 run-binding): set by the BFF from the signed-in completer. Before the run is Completed it holds the pending completer; read it as the completer only when the status is Completed. Empty when the starter completed it.' 'RemoveLink' 'sprk_systemuser_ipwizardrun_completedby'
     # Inputs and members (JSON: ids, codes, dates and flags only; never free text)
     Mm 'sprk_inputs' 'sprk_Inputs' 'Validated Inputs' 100000 'The validated inputs the commit and its completion replay (JSON: members with office, facts, confirmations, approver ids and dates; the matter id). Ids, codes and dates only. Written by the BFF.'
     S 'sprk_inputshash' 'sprk_InputsHash' 'Inputs Hash' 64 'SHA-256 of the canonical validated inputs (hex). Written by the BFF.'
