@@ -91,6 +91,6 @@ Fail-before (mutation, then restored): dropping the office-specific preference, 
 
 ## Deviations from the POML
 
-1. Extra new files beyond the POML list: `IpFamilyWizardContracts.cs`, `IpEngineTasksPreview.cs` (the engine seam the criteria require), the contract test, the auth test, and the shared fake `tests/integration/Shared/Ip/IpWizardDataverse.cs`.
+1. Extra new files beyond the POML list: `IpFamilyWizardContracts.cs`, `IpEngineTasksPreview.cs` (the engine seam the criteria require), the contract test, the auth test, and the shared fake `tests/integration/contract/Api/Ip/Support/IpWizardDataverse.cs`.
 2. `IpLookupEndpoints` helpers made internal (reuse instead of copy).
 3. TASK-INDEX.md and current-task.md were not edited (wave rule); the POML status is set.
