@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="411p" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Office time zone column on sprk_event (sprk_officetimezone): schema, writer-only, engine stamp, fail-closed reader</title>
+    <phase>1 Phase 1 execution (workstream D, before 411)</phase>
+    <gate>owner approved 2026-12-14 as its own task before 411</gate>
+    <status>in-progress</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Dataverse schema, a writer-only column on the engine table and the engine create path in the BFF.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Copies task 500b-1's writer-only column (schema script, WriterOnly list, guard tests); the stamp (item 3) needs a design decision first.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W11b</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>300, 305, 403</deps>
+    <tags>dataverse, fields, bff-api</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add the writer-only sprk_event column sprk_officetimezone (text 64, an IANA zone id), stamp it on every engine-created Task from the office calendar the plan was evaluated under, and give task 411 one reader that returns the zone only for engine-stamped rows and fails closed otherwise. Design: notes/task-411-design-decisions.md decision 1 and the uac-r2 condition of 2026-12-11.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Dataverse Web API metadata scripts, the BFF write path and NodaTime.</role>
+  <goal>The column is in the schema script (not run), writer-only on every BFF write path with must-fire and must-not-fire tests, stamped by the engine at create, and readable through EngineEventColumns.ReadOfficeTimeZone with no UTC or server-zone fallback.</goal>
+
+  <context>
+    <background>Task 411 (miss sweep) needs each Task's office-local date. The zone is stamped on the Task (option A), not read from the IP right (option B rejected: it would hold FR-21 on IP's merge, and a right can move office).</background>
+    <relevant-files>
+      <file role="modify">scripts/rules/Deploy-RulesEventSchema.ps1</file>
+      <file role="modify">tests/scripts/Deploy-RulesEventSchema.Tests.ps1</file>
+      <file role="modify">docs/data-model/sprk_event-related-tables.md</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventColumns.cs</file>
+      <file role="modify">tests/integration/data-mutation/Rules/EngineInvariantTests.cs</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Execution/OfficeTimeZoneReaderTests.cs</file>
+      <file role="canonical-reference">commit 93cf544ffb (task 500b-1: sprk_candidatepayload, the last writer-only column added)</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Rules/Calendars/OfficeCalendar.cs (TimeZone), CalendarLoader.ReadTimeZone (1 to 64 characters)</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-002">No Dataverse plugin. The engine is the column's one writer (EngineEventColumns.WriterOnly); every generic writer refuses it.</constraint>
+    <constraint source="uac-r2 2026-12-11">An empty, unknown or invalid zone fails closed for that row (no zone, a reason code). Never UTC or the server's zone in its place. Must-fire test.</constraint>
+    <constraint source="task 305">The reader answers only for rows EngineEventColumns.IsEngineStamped accepts.</constraint>
+    <constraint source="project">Engine writes never use caller-scoped facts. Logs carry ids only.</constraint>
+    <constraint source="project">No live environment access: the schema script is written and tested, never run. The DEV apply is the owner's go (command in the task notes).</constraint>
+  </constraints>
+
+  <justification>
+    <existing>sprk_calendarversion (the calendar release, not its zone) and the content calendars' timeZone (not on the Task row); EngineEventColumns.IsEngineStamped.</existing>
+    <extension>The column extends the task 300 stamp set in the same script and list; the reader sits beside IsEngineStamped and asks it first.</extension>
+    <cost-of-doing-nothing>Task 411 cannot tell a Task's office-local date, so FR-21 (miss sweep, NFR-05) cannot be built without a person-writable or guessed zone.</cost-of-doing-nothing>
+  </justification>
+
+  <acceptance-criteria>
+    <criterion testable="true">The schema script plans, dry-runs, applies idempotently and verifies sprk_officetimezone (String, 64); a same-name column of another type is an escalation (exit 2). Pester green.</criterion>
+    <criterion testable="true">Must-fire: every generic writer (person create, Update Record node, confirmed proposal, output mapping, field-mapping push, every write identity, an outcome's ordinary columns) refuses the column in every key form.</criterion>
+    <criterion testable="true">Must-not-fire: neighbouring names, the platform's zone columns and the same name on another table are not refused.</criterion>
+    <criterion testable="true">ReadOfficeTimeZone gives the zone for an engine Task's valid IANA id (canonical or alias); no zone with a reason for a row that is not engine-stamped, an empty, malformed, padded, mis-cased, fixed-offset or unknown id; never UTC.</criterion>
+    <criterion testable="true">Every engine-created Task carries the office calendar's IANA id; an unknown zone at create is not invented (item 3; OPEN, see the task notes).</criterion>
+  </acceptance-criteria>
+
+  <notes>Task notes: projects/spaarke-rules-engine-r1/notes/task-411p-office-timezone.md (seeding proofs, gates, the DEV apply command, the open item-3 decision, the 411 POML corrections).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+  </execution>
+</task>
