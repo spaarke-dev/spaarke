@@ -175,3 +175,15 @@ Fresh worktree at 8dbf01fb8c vs merge-base e919ae9070: 42.86 -> 42.99 MB (+0.13 
 ## Task 030 — host-staged files contract (2026-12-13)
 
 Implementer choices within option A: `hostStagedFiles` set (even `[]`) puts Add file(s) in host mode (read-only list, no drop zone, `initialFiles`/`initialFileRefs` ignored, nothing uploaded at Finish); the pre-fill sends the ids only, as a JSON string `{"hostFileIds":[...]}` POSTed through the injected `authenticatedFetch` to the usual pre-fill route, which the host answers. `navPropFetch` is typed `typeof fetch` (discoverNavProps unchanged) and covers the matter/project create and the project account link; Next Steps follow-ons keep the global fetch (029 sets `hideNextSteps`). Detail: notes/task-030-notes.md.
+
+## 2026-12-13 — task 029 record-create widget: merge rule and bundle size
+
+- Hints vs AI values: hints seed the wizard's `initialFormValues`; the wizard's own `APPLY_AI_PREFILL` writes every non-empty AI value over
+  the form, so an AI value wins over a hint for the same field, and an empty AI value leaves the hint. Lookup hints seed only once resolved to
+  a row. `assignedTo` has no form field in either wizard.
+- `ui://spaarke/record-create.html` bundle: 1.68 MB (1,756,557 bytes) — over the 1 MB aim, under the 3 MB ceiling (UIC wizards + Lexical).
+- Secure Project toggle stays visible (no UIC prop); the widget refuses `?secure=true` before any tool call. Follow-up: a UIC prop to hide it.
+
+## Task 029 — form locked during the AI pre-fill (owner, 2026-12-13)
+
+Owner accepted (option A): in the Copilot create window the Enter Info step shows the shared wizard's loading placeholders until the AI pre-fill answers, exactly as the Console does, instead of FR-04(b) "the form stays editable meanwhile". The wait is bounded (55 s poll, p95 goal ≤ 15 s, D-001 Q3) and the four-step progress is shown. No UIC change. Deviation from spec FR-04(b), recorded here; revisit only if users report it.

@@ -14,3 +14,4 @@ Each row has a GitHub issue (label `spaarkeai-mcp-bff-api-r3`).
 | 2026-12-13 | [#4272](https://github.com/spaarke-dev/spaarke/issues/4272) | Returning to Enter Info re-runs pre-fill and overwrites edits (Console + Copilot) | Fix before 029 ships or confirm not reproducible |
 | 2026-12-13 | [#4273](https://github.com/spaarke-dev/spaarke/issues/4273) | CreateMatterWizard code page passes unknown uploadService prop; solutions lack typecheck | Owning code-page team |
 | 2026-12-13 | [#4274](https://github.com/spaarke-dev/spaarke/issues/4274) | CreateProjectWizard private hand-off fetch drops .eml | Shared-wizard owners |
+| 2026-12-13 | [#4275](https://github.com/spaarke-dev/spaarke/issues/4275) | No UIC prop to hide the Secure Project toggle; widget refuses secure at Create instead | Shared-wizard owners; small opt-in prop |
