@@ -1,0 +1,617 @@
+using System.ServiceModel;
+using FluentAssertions;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
+using NodaTime;
+using Spaarke.Dataverse;
+using Spaarke.Rules.Model;
+using Spaarke.Rules.Plans;
+using Sprk.Bff.Api.Services.Ai.Nodes;
+using Sprk.Bff.Api.Services.ExternalAccess;
+using Sprk.Bff.Api.Services.Identity;
+using Sprk.Bff.Api.Services.Notifications;
+using Sprk.Bff.Api.Services.Notifications.Envelopes;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Notify;
+using Sprk.Bff.Api.Telemetry;
+using Sprk.Bff.Api.Tests.AccessControl;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Notify;
+
+/// <summary>
+/// spaarke-rules-engine-r1 task 407c: a Notify intent whose role is a TEAM role code the settings map to a notice group (owner decision
+/// 2026-12-13; uac-r2 round 2 item 9 amended, Path B). Through the real <see cref="NotifyHandler"/>, <see cref="NoticeGroups"/>,
+/// <see cref="NotifyRecipients"/>, <see cref="ContactUserRepresentation"/> and <see cref="OutboxService"/>, over an in-memory Dataverse that
+/// answers the team, its roles and its members. Every drop, skip and fallback asserts its code (log) and its count.
+/// </summary>
+public sealed class NoticeGroupNotifyTests
+{
+    private const string RuleKey = "US-PAT-ANNUITY-NOTICE";
+    private const string TeamRole = "ANNUITY_TEAM";
+
+    private static readonly Guid Action = Guid.Parse("4070c000-0000-4000-8000-0000000000a1");
+    private static readonly Guid Matter = Guid.Parse("4070c000-0000-4000-8000-0000000000d1");
+    private static readonly Guid Team = Guid.Parse("4070c000-0000-4000-8000-0000000000b1");
+    private static readonly Guid AttorneyContact = Guid.Parse("4070c000-0000-4000-8000-0000000000c1");
+    private static readonly Guid ParalegalContact = Guid.Parse("4070c000-0000-4000-8000-0000000000c2");
+    private static readonly Guid Attorney = Guid.Parse("4070c000-0000-4000-8000-0000000000e1");
+    private static readonly Guid Paralegal = Guid.Parse("4070c000-0000-4000-8000-0000000000e2");
+    private static readonly Guid MemberA = Guid.Parse("4070c000-0000-4000-8000-0000000000f1");
+    private static readonly Guid MemberB = Guid.Parse("4070c000-0000-4000-8000-0000000000f2");
+    private static readonly Guid Run = Guid.Parse("4070c000-0000-4000-8000-000000000101");
+    private static readonly PlanRuleReference Rule = new() { RuleKey = RuleKey, Version = 2, ContentHash = "sha256:" + new string('d', 64) };
+
+    // ── The group: every member, each through the same gates ──────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "407c: a notice group's members each get one rules-notice row, under the deterministic id of (intent, member), then a ping")]
+    public async Task AGroup_WritesOneRowPerMember_ThenPingsEach()
+    {
+        var world = new World();
+        var intent = Notify("annuity", TeamRole);
+
+        var result = await world.Handler().ApplyAsync(world.Context(intent), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        result.Should().Be(OutcomeApplyResult.Done);
+        world.Outbox.Select(r => (r.Id, r.GetAttributeValue<EntityReference>("ownerid").Id)).Should().BeEquivalentTo(new[]
+        {
+            (NotifyHandler.OutboxRowIdFor(intent.IntentId, MemberA), MemberA),
+            (NotifyHandler.OutboxRowIdFor(intent.IntentId, MemberB), MemberB),
+        });
+        world.Outbox.Should().OnlyContain(r => r.GetAttributeValue<string>("sprk_kind") == "rules-notice"
+            && r.GetAttributeValue<string>("sprk_regardingrecordid") == Matter.ToString("D") && r.GetAttributeValue<string>("sprk_regardingrecordtype") == "sprk_matter");
+        world.Pings.Should().Equal((NotifyHandler.OutboxRowIdFor(intent.IntentId, MemberA), MemberA), (NotifyHandler.OutboxRowIdFor(intent.IntentId, MemberB), MemberB));
+        world.AccessAsked.Should().Equal((MemberA, "sprk_matter", Matter), (MemberB, "sprk_matter", Matter));
+        world.ExternalAsked.Should().Equal(MemberA, MemberB);
+        world.Queries.Should().Equal("team", "teamroles", "systemuser", "sprk_notificationoutbox", "sprk_notificationoutbox");
+    }
+
+    [Fact(DisplayName = "407c: the members are read app-only, through teammembership of the one team, capped at MaxMembers + 1 and ordered")]
+    public async Task TheMembers_AreReadThroughTheTeamMembership_WithTheCapPlusOne()
+    {
+        var world = new World();
+
+        await world.Handler().ApplyAsync(world.Context(Notify("annuity", TeamRole)), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        var members = world.MemberQueries.Should().ContainSingle().Subject;
+        members.TopCount.Should().Be(NoticeGroups.MaxMembers + 1);
+        var link = members.LinkEntities.Should().ContainSingle().Subject;
+        link.LinkToEntityName.Should().Be("teammembership");
+        link.LinkCriteria.Conditions.Should().ContainSingle(c => c.AttributeName == "teamid" && (Guid)c.Values[0] == Team);
+        members.Orders.Should().ContainSingle(o => o.AttributeName == "systemuserid");
+    }
+
+    [Fact(DisplayName = "407c: each member passes the same gates: an external member and a member refused access are dropped with their codes and counts; the rest are delivered")]
+    public async Task EachMember_PassesTheSameGates()
+    {
+        using var metrics = new SkippedMetrics();
+        var third = Guid.Parse("4070c000-0000-4000-8000-0000000000f3");
+        var world = new World();
+        world.Members.Add((third, false));
+        world.External.Add(MemberA);
+        world.Access[MemberB] = NotificationRecipientDecision.Refused;
+
+        var result = await world.Handler().ApplyAsync(world.Context(Notify("annuity", TeamRole)), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        result.Should().Be(OutcomeApplyResult.Done);
+        world.Outbox.Select(r => r.GetAttributeValue<EntityReference>("ownerid").Id).Should().Equal(third);
+        world.Logs.Should().Contain(l => l.Contains(NotifyHandler.Codes.RecipientExternal) && l.Contains(MemberA.ToString()));
+        world.Logs.Should().Contain(l => l.Contains(NotificationOwnerRefusal.AccessRefusedCode) && l.Contains(MemberB.ToString()));
+        metrics.Skipped.Should().BeEquivalentTo(new[]
+        {
+            (NotificationOwnerRefusal.ProducerRulesNotice, NotificationOwnerTelemetry.ReasonExternalRecipient),
+            (NotificationOwnerRefusal.ProducerRulesNotice, NotificationOwnerTelemetry.ReasonAccessRefused),
+        });
+    }
+
+    [Fact(DisplayName = "407c (must fire): a member that is not an enabled person is dropped, coded and counted, and never written")]
+    public async Task ADisabledMember_IsDropped_CodedAndCounted()
+    {
+        using var metrics = new SkippedMetrics();
+        var world = new World();
+        world.Members[1] = (MemberB, true);
+
+        await world.Handler().ApplyAsync(world.Context(Notify("annuity", TeamRole)), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        world.Outbox.Select(r => r.GetAttributeValue<EntityReference>("ownerid").Id).Should().Equal(MemberA);
+        world.Logs.Should().Contain(l => l.Contains(NotifyHandler.Codes.GroupMemberIneligible) && l.Contains(MemberB.ToString()));
+        metrics.Skipped.Should().Equal((NotificationOwnerRefusal.ProducerRulesNotice, NotifyHandler.ReasonGroupMemberIneligible));
+        world.ExternalAsked.Should().NotContain(MemberB, "no gate is asked about a member that is not a person");
+    }
+
+    [Fact(DisplayName = "407c: when every member is dropped by a gate the intent is refused with group_none_delivered")]
+    public async Task EveryMemberDropped_IsRefused()
+    {
+        var world = new World();
+        world.Access[MemberA] = NotificationRecipientDecision.Refused;
+        world.Access[MemberB] = NotificationRecipientDecision.Refused;
+
+        var result = await world.Handler().ApplyAsync(world.Context(Notify("annuity", TeamRole)), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        result.Should().Be(OutcomeApplyResult.Refused(NotifyHandler.Codes.GroupNoneDelivered));
+        world.Outbox.Should().BeEmpty();
+        world.Pings.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "407c (P3): a retry of a group intent writes no second row and no second ping for a delivered member: the lookup skips it before any recheck")]
+    public async Task ARetry_SkipsDeliveredMembers()
+    {
+        var world = new World();
+        var handler = world.Handler();
+        var intent = Notify("annuity", TeamRole);
+        await handler.ApplyAsync(world.Context(intent), OutcomeApplyMode.Apply, CancellationToken.None);
+        world.AccessAsked.Clear();
+        world.Access[MemberA] = NotificationRecipientDecision.Refused;
+
+        var result = await handler.ApplyAsync(world.Context(intent), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        result.Should().Be(OutcomeApplyResult.Done);
+        world.Outbox.Should().HaveCount(2);
+        world.Pings.Should().HaveCount(2, "no second ping");
+        world.AccessAsked.Should().BeEmpty("a delivered member is not re-judged");
+    }
+
+    [Fact(DisplayName = "407c: a member's transient fault (outbox write) fails the run for a retry; the retry delivers it once and does not repeat the member already written")]
+    public async Task AMemberFault_IsRetried_AndTheRetryDeliversEachMemberOnce()
+    {
+        var world = new World();
+        world.CreateFaultFor.Add(MemberB);
+        var handler = world.Handler();
+        var intent = Notify("annuity", TeamRole);
+
+        var first = () => handler.ApplyAsync(world.Context(intent), OutcomeApplyMode.Apply, CancellationToken.None);
+        (await first.Should().ThrowAsync<NotifyTransientFaultException>()).Which.Code.Should().Be(NotifyHandler.Codes.OutboxWriteFailed);
+        world.Outbox.Select(r => r.GetAttributeValue<EntityReference>("ownerid").Id).Should().Equal(MemberA);
+
+        world.CreateFaultFor.Clear();
+        (await handler.ApplyAsync(world.Context(intent), OutcomeApplyMode.Apply, CancellationToken.None)).Should().Be(OutcomeApplyResult.Done);
+
+        world.Outbox.Select(r => r.GetAttributeValue<EntityReference>("ownerid").Id).Should().Equal(MemberA, MemberB);
+        world.Pings.Select(p => p.User).Should().Equal(MemberA, MemberB);
+    }
+
+    // ── Dedupe against the other recipients ───────────────────────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "407c (must fire): a member who is the resolved person of another Auto Notify intent of the same rule is skipped (one notice per person), coded and counted")]
+    public async Task AMemberNotifiedByAnotherIntentOfTheRule_IsDeduped()
+    {
+        using var metrics = new SkippedMetrics();
+        var world = new World();
+        world.Members[0] = (Attorney, false);
+        var attorney = Notify("attorney", "assignedAttorney1");
+        var group = Notify("annuity", TeamRole);
+
+        var result = await world.Handler().ApplyAsync(world.Context(group, attorney, group), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        result.Should().Be(OutcomeApplyResult.Done);
+        world.Outbox.Select(r => r.GetAttributeValue<EntityReference>("ownerid").Id).Should().Equal(MemberB);
+        world.Logs.Should().Contain(l => l.Contains(NotifyHandler.Codes.GroupMemberDuplicate) && l.Contains(Attorney.ToString()));
+        metrics.Skipped.Should().Equal((NotificationOwnerRefusal.ProducerRulesNotice, NotifyHandler.ReasonGroupMemberDuplicate));
+    }
+
+    [Theory(DisplayName = "407c (must not fire): a member is NOT deduped against an intent of another rule, a gated (non-Auto) intent, or a role that resolves to someone else")]
+    [InlineData("other-rule")]
+    [InlineData("confirm-gate")]
+    [InlineData("other-person")]
+    public async Task AMember_IsNotDeduped_AgainstAnIntentThatDoesNotNotifyThem(string @case)
+    {
+        var world = new World();
+        world.Members[0] = (Attorney, false);
+        var other = @case switch
+        {
+            "other-rule" => Notify("attorney", "assignedAttorney1", new PlanRuleReference { RuleKey = "US-OTHER", Version = 1, ContentHash = Rule.ContentHash }),
+            "confirm-gate" => Notify("attorney", "assignedAttorney1") with { Gate = ContentGate.Confirm },
+            _ => Notify("paralegal", "assignedParalegal1"),
+        };
+        var group = Notify("annuity", TeamRole);
+
+        await world.Handler().ApplyAsync(world.Context(group, other, group), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        world.Outbox.Select(r => r.GetAttributeValue<EntityReference>("ownerid").Id).Should().Equal(Attorney, MemberB);
+    }
+
+    // ── The size cap: refused, never truncated ────────────────────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "407c (must fire): a group with more than MaxMembers members is refused whole with group_too_large, counted; no row, no fallback")]
+    public async Task AGroupOverTheCap_IsRefused_NeverTruncated()
+    {
+        using var metrics = new SkippedMetrics();
+        var world = new World();
+        world.Members.Clear();
+        for (var i = 0; i < NoticeGroups.MaxMembers + 1; i++)
+            world.Members.Add((Guid.Parse($"4070c000-0000-4000-8000-{i + 1:D12}"), false));
+
+        var result = await world.Handler().ApplyAsync(world.Context(Notify("annuity", TeamRole)), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        result.Should().Be(OutcomeApplyResult.Refused(NotifyHandler.Codes.GroupTooLarge));
+        world.Outbox.Should().BeEmpty("never a truncated list");
+        world.Pings.Should().BeEmpty();
+        world.ContactReads.Should().Be(0, "no fallback for a group too large");
+        metrics.Skipped.Should().Equal((NotificationOwnerRefusal.ProducerRulesNotice, NotifyHandler.ReasonGroupTooLarge));
+        world.Logs.Should().Contain(l => l.Contains(NotifyHandler.Codes.GroupTooLarge));
+    }
+
+    [Fact(DisplayName = "407c (must not fire): a group of exactly MaxMembers members is delivered to every member")]
+    public async Task AGroupAtTheCap_IsDeliveredWhole()
+    {
+        var world = new World();
+        world.Members.Clear();
+        for (var i = 0; i < NoticeGroups.MaxMembers; i++)
+            world.Members.Add((Guid.Parse($"4070c000-0000-4000-8000-{i + 1:D12}"), false));
+
+        (await world.Handler().ApplyAsync(world.Context(Notify("annuity", TeamRole)), OutcomeApplyMode.Apply, CancellationToken.None)).Should().Be(OutcomeApplyResult.Done);
+
+        world.Outbox.Should().HaveCount(NoticeGroups.MaxMembers);
+    }
+
+    // ── Fallback: Assigned Paralegal 1, under the same gates, coded and counted ───────────────────────────────────
+
+    [Theory(DisplayName = "407c (must fire): a missing, empty or ineligible group falls back to Assigned Paralegal 1, coded and counted; no member is notified")]
+    [InlineData("missing", NotifyHandler.Codes.GroupMissing, NoticeGroups.Outcomes.TeamMissing)]
+    [InlineData("no-member", NotifyHandler.Codes.GroupEmpty, NoticeGroups.Outcomes.NoMember)]
+    [InlineData("no-enabled-person", NotifyHandler.Codes.GroupEmpty, NoticeGroups.Outcomes.NoEnabledPerson)]
+    [InlineData("owner-team", NotifyHandler.Codes.GroupIneligible, NoticeGroups.Outcomes.NotAccessTeam)]
+    [InlineData("entra-group-team", NotifyHandler.Codes.GroupIneligible, NoticeGroups.Outcomes.NotAccessTeam)]
+    [InlineData("type-unreadable", NotifyHandler.Codes.GroupIneligible, NoticeGroups.Outcomes.NotAccessTeam)]
+    [InlineData("system-managed", NotifyHandler.Codes.GroupIneligible, NoticeGroups.Outcomes.SystemManaged)]
+    [InlineData("has-role", NotifyHandler.Codes.GroupIneligible, NoticeGroups.Outcomes.HasRole)]
+    [InlineData("bu-default-team", NotifyHandler.Codes.GroupIneligible, NoticeGroups.Outcomes.SecurityTeam)]
+    [InlineData("secure-record-owners", NotifyHandler.Codes.GroupIneligible, NoticeGroups.Outcomes.SecurityTeam)]
+    [InlineData("restricted-content-owners", NotifyHandler.Codes.GroupIneligible, NoticeGroups.Outcomes.SecurityTeam)]
+    [InlineData("product-content-owners", NotifyHandler.Codes.GroupIneligible, NoticeGroups.Outcomes.SecurityTeam)]
+    [InlineData("configured-secure-record-name", NotifyHandler.Codes.GroupIneligible, NoticeGroups.Outcomes.SecurityTeam)]
+    public async Task AGroupThatCannotBeUsed_FallsBackToTheParalegal(string @case, string code, string outcome)
+    {
+        using var metrics = new SkippedMetrics();
+        var world = new World();
+        world.Arrange(@case);
+        var intent = Notify("annuity", TeamRole);
+
+        var result = await world.Handler().ApplyAsync(world.Context(intent), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        result.Should().Be(OutcomeApplyResult.Done);
+        var row = world.Outbox.Should().ContainSingle().Subject;
+        row.GetAttributeValue<EntityReference>("ownerid").Id.Should().Be(Paralegal);
+        row.Id.Should().Be(NotifyHandler.OutboxRowIdFor(intent.IntentId, Paralegal));
+        world.AccessAsked.Should().Equal((Paralegal, "sprk_matter", Matter));
+        world.ExternalAsked.Should().Equal(Paralegal);
+        world.Logs.Should().Contain(l => l.Contains(code) && l.Contains(outcome) && l.Contains(NoticeGroups.FallbackRole));
+        metrics.Skipped.Should().Equal((NotificationOwnerRefusal.ProducerRulesNotice, NotifyHandler.ReasonGroupFallback));
+    }
+
+    [Fact(DisplayName = "407c: the fallback passes the same gates: a paralegal refused access is a coded drop, no row")]
+    public async Task TheFallback_PassesTheSameGates()
+    {
+        var world = new World();
+        world.Arrange("missing");
+        world.Access[Paralegal] = NotificationRecipientDecision.Refused;
+
+        var result = await world.Handler().ApplyAsync(world.Context(Notify("annuity", TeamRole)), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        result.Should().Be(OutcomeApplyResult.Refused(NotifyHandler.Codes.AccessRefused));
+        world.Outbox.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "407c: the fallback paralegal already notified by another Auto intent of the rule is deduped")]
+    public async Task TheFallback_IsDeduped()
+    {
+        var world = new World();
+        world.Arrange("missing");
+        var group = Notify("annuity", TeamRole);
+
+        var result = await world.Handler().ApplyAsync(world.Context(group, Notify("paralegal", "assignedParalegal1"), group), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        result.Should().Be(OutcomeApplyResult.Done);
+        world.Outbox.Should().BeEmpty();
+        world.Logs.Should().Contain(l => l.Contains(NotifyHandler.Codes.GroupMemberDuplicate) && l.Contains(Paralegal.ToString()));
+    }
+
+    [Theory(DisplayName = "407c: an unreadable group (team, roles or members read faults) fails the run for a retry before the final delivery: no row, no fallback, not counted")]
+    [InlineData("team")]
+    [InlineData("teamroles")]
+    [InlineData("systemuser")]
+    public async Task AnUnreadableGroup_IsRetried(string failing)
+    {
+        using var metrics = new SkippedMetrics();
+        var world = new World();
+        world.FailQueryOf.Add(failing);
+
+        var act = () => world.Handler().ApplyAsync(world.Context(Notify("annuity", TeamRole)), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        (await act.Should().ThrowAsync<NotifyTransientFaultException>()).Which.Code.Should().Be(NotifyHandler.Codes.GroupUnreadable);
+        world.Outbox.Should().BeEmpty();
+        world.ContactReads.Should().Be(0);
+        metrics.Skipped.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "407c: on the final delivery an unreadable group falls back to the paralegal, coded and counted")]
+    public async Task AnUnreadableGroup_OnTheFinalDelivery_FallsBack()
+    {
+        using var metrics = new SkippedMetrics();
+        var world = new World { FinalDelivery = true };
+        world.FailQueryOf.Add("systemuser");
+
+        var result = await world.Handler().ApplyAsync(world.Context(Notify("annuity", TeamRole)), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        result.Should().Be(OutcomeApplyResult.Done);
+        world.Outbox.Select(r => r.GetAttributeValue<EntityReference>("ownerid").Id).Should().Equal(Paralegal);
+        world.Logs.Should().Contain(l => l.Contains(NotifyHandler.Codes.GroupUnreadable) && l.Contains(NoticeGroups.FallbackRole));
+        metrics.Skipped.Should().Equal((NotificationOwnerRefusal.ProducerRulesNotice, NotifyHandler.ReasonGroupFallback));
+    }
+
+    // ── Must not fire: 407a's routes are unchanged ────────────────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "407c (must not fire): a team role the settings do not map stays role_not_in_map (407a): no team read, no fallback")]
+    public async Task AnUnmappedTeamRole_StaysRoleNotInMap()
+    {
+        var world = new World { Groups = NoticeGroupSettings.None };
+
+        var result = await world.Handler().ApplyAsync(world.Context(Notify("docketing", "DOCKETING_TEAM")), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        result.Should().Be(OutcomeApplyResult.Refused(NotifyHandler.Codes.RoleNotInMap));
+        world.Queries.Should().BeEmpty();
+        world.Outbox.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "407c (must not fire): a person role code is never treated as a notice group, even if a settings body maps it")]
+    public async Task APersonRole_IsNeverAGroup()
+    {
+        var world = new World { Groups = new NoticeGroupSettings { TeamByRole = new Dictionary<string, Guid> { ["assignedAttorney1"] = Team } } };
+
+        await world.Handler().ApplyAsync(world.Context(Notify("attorney", "assignedAttorney1")), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        world.Queries.Should().NotContain("team");
+        world.Outbox.Select(r => r.GetAttributeValue<EntityReference>("ownerid").Id).Should().Equal(Attorney);
+    }
+
+    [Fact(DisplayName = "407c: every new code fits sprk_errorcode (50)")]
+    public void EveryCode_Fits() => NotifyHandler.Codes.All.Should().OnlyContain(c => c.Length <= 50).And.OnlyHaveUniqueItems();
+
+    // ── The plan ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+    private static NotifyIntent Notify(string member, string role, PlanRuleReference? rule = null) => new()
+    {
+        IntentId = IntentId.Compute(Action.ToString("D"), rule ?? Rule, IntentKind.Notify, member),
+        MemberKey = member,
+        Gate = ContentGate.Auto,
+        Trace = new DerivationTrace { Rule = rule ?? Rule, EffectiveDate = new LocalDate(2026, 12, 1), Steps = [], Facts = [], Authorities = [] },
+        Template = "NOTICE_ANNUITY",
+        RecipientRole = role,
+        Channel = RuleNotifyChannel.InApp,
+    };
+
+    // ── The world ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+    private sealed class World
+    {
+        public NoticeGroupSettings Groups { get; init; } = new() { TeamByRole = new Dictionary<string, Guid>(StringComparer.Ordinal) { [TeamRole] = Team } };
+        public bool FinalDelivery { get; init; }
+
+        public bool TeamExists { get; set; } = true;
+        public int? TeamType { get; set; } = NoticeGroups.AccessTeamType;
+        public bool IsDefault { get; set; }
+        public bool SystemManaged { get; set; }
+        public string TeamName { get; set; } = "Annuity Notices";
+        public bool HasRole { get; set; }
+        public Dictionary<string, string?> Configuration { get; } = [];
+        public List<(Guid Id, bool Disabled)> Members { get; } = [(MemberA, false), (MemberB, false)];
+        public HashSet<string> FailQueryOf { get; } = [];
+
+        public HashSet<Guid> External { get; } = [];
+        public Dictionary<Guid, NotificationRecipientDecision> Access { get; } = [];
+        public HashSet<Guid> CreateFaultFor { get; } = [];
+
+        public List<Entity> Outbox { get; } = [];
+        public List<(Guid Row, Guid User)> Pings { get; } = [];
+        public List<(Guid User, string Table, Guid Id)> AccessAsked { get; } = [];
+        public List<Guid> ExternalAsked { get; } = [];
+        public List<string> Queries { get; } = [];
+        public List<QueryExpression> MemberQueries { get; } = [];
+        public List<string> Logs { get; } = [];
+        public int ContactReads { get; private set; }
+
+        public void Arrange(string @case)
+        {
+            switch (@case)
+            {
+                case "missing": TeamExists = false; break;
+                case "no-member": Members.Clear(); break;
+                case "no-enabled-person": Members[0] = (MemberA, true); Members[1] = (MemberB, true); break;
+                case "owner-team": TeamType = 0; break;
+                case "entra-group-team": TeamType = 2; break;
+                case "type-unreadable": TeamType = null; break;
+                case "system-managed": SystemManaged = true; break;
+                case "has-role": HasRole = true; break;
+                case "bu-default-team": IsDefault = true; break;
+                case "secure-record-owners": TeamName = "Secure Record Owners"; break;
+                case "restricted-content-owners": TeamName = "spaarke restricted content owners"; break;
+                case "product-content-owners": TeamName = "Spaarke Product Content Owners"; break;
+                case "configured-secure-record-name": TeamName = "Acme Secure Owners"; Configuration["SecureRecord:OwnerTeamName"] = "Acme Secure Owners"; break;
+                default: throw new ArgumentOutOfRangeException(nameof(@case));
+            }
+        }
+
+        public OutcomeContext Context(NotifyIntent intent, params PlanIntent[] plan)
+        {
+            var outcomePlan = new OutcomePlan
+            {
+                SchemaVersion = OutcomePlan.SupportedSchemaVersion,
+                Source = new PlanSource { ActionId = Action.ToString("D"), ActionTypeCode = "US.PAT.MAINT.DUE" },
+                AsOf = new LocalDate(2026, 12, 1),
+                Release = "2027.Q1-full-draft",
+                EngineVersion = "engine-1",
+                CalendarVersions = [],
+                Intents = plan.Length == 0 ? [intent] : plan,
+                Diagnostics = [],
+            };
+            var request = new PlanExecutionRequest(Run, Action, Guid.NewGuid(), null, "2027.Q1-full-draft", "settings-1", "corr-407c", outcomePlan, FinalDelivery);
+            return new OutcomeContext(request, intent, ContentGate.Auto, new EngineRunRoute(EngineRunKind.Evaluation, Run));
+        }
+
+        public NotifyHandler Handler()
+        {
+            var dataverse = new Mock<IGenericEntityService>();
+            dataverse.Setup(d => d.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((string table, Guid id, string[] columns, CancellationToken _) =>
+                {
+                    var row = new Entity(table, id);
+                    if (table == "sprk_event")
+                        row["sprk_regardingmatter"] = new EntityReference("sprk_matter", Matter);
+                    if (table == "sprk_matter")
+                    {
+                        if (columns.Contains("sprk_assignedattorney1"))
+                            row["sprk_assignedattorney1"] = new EntityReference("contact", AttorneyContact);
+                        if (columns.Contains("sprk_assignedparalegal1"))
+                            row["sprk_assignedparalegal1"] = new EntityReference("contact", ParalegalContact);
+                    }
+
+                    return row;
+                });
+            dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((QueryExpression q, CancellationToken _) =>
+                {
+                    Queries.Add(q.EntityName);
+                    if (FailQueryOf.Contains(q.EntityName))
+                        throw new TimeoutException("Simulated read fault");
+                    switch (q.EntityName)
+                    {
+                        case "team":
+                            q.Criteria.Conditions.Should().ContainSingle(c => c.AttributeName == "teamid" && (Guid)c.Values[0] == Team);
+                            if (!TeamExists)
+                                return new EntityCollection();
+                            var team = new Entity("team", Team) { ["name"] = TeamName, ["isdefault"] = IsDefault, ["systemmanaged"] = SystemManaged };
+                            if (TeamType is { } type)
+                                team["teamtype"] = new OptionSetValue(type);
+                            return new EntityCollection([team]);
+                        case "teamroles":
+                            return new EntityCollection(HasRole ? [new Entity("teamroles", Guid.NewGuid())] : []);
+                        case "systemuser":
+                            MemberQueries.Add(q);
+                            return new EntityCollection(Members.Take(q.TopCount ?? int.MaxValue).Select(m => new Entity("systemuser", m.Id)
+                            {
+                                ["isdisabled"] = m.Disabled,
+                                ["accessmode"] = new OptionSetValue(0),
+                            }).ToList());
+                        case "sprk_notificationoutbox":
+                            var row = (Guid)q.Criteria.Conditions.Single(c => c.AttributeName == "sprk_notificationoutboxid").Values.Single();
+                            var owner = (Guid)q.Criteria.Conditions.Single(c => c.AttributeName == "ownerid").Values.Single();
+                            return new EntityCollection(Outbox.Where(o => o.Id == row && o.GetAttributeValue<EntityReference>("ownerid").Id == owner).ToList());
+                        default:
+                            throw new InvalidOperationException("Unexpected query of " + q.EntityName);
+                    }
+                });
+            dataverse.Setup(d => d.CreateAsync(It.Is<Entity>(e => e.LogicalName == "sprk_notificationoutbox"), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((Entity e, CancellationToken _) =>
+                {
+                    if (CreateFaultFor.Contains(e.GetAttributeValue<EntityReference>("ownerid").Id))
+                        throw new InvalidOperationException("Dataverse create failed", new TimeoutException("Simulated socket fault"));
+                    if (Outbox.Any(o => o.Id == e.Id))
+                        throw new InvalidOperationException("Dataverse create failed", new FaultException<OrganizationServiceFault>(
+                            new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040237) }, new FaultReason("Cannot insert duplicate key")));
+                    Outbox.Add(e);
+                    return e.Id;
+                });
+
+            var links = new AssignedAccessTestDoubles.FakeAssignedAccessStore();
+            links.UsersByLink[AttorneyContact] = [new AssignedLinkCandidate(Attorney, AttorneyContact, null, false, 0, null, false)];
+            links.UsersByLink[ParalegalContact] = [new AssignedLinkCandidate(Paralegal, ParalegalContact, null, false, 0, null, false)];
+            var contacts = new Mock<Sprk.Bff.Api.Infrastructure.ExternalAccess.IContactIdentityStore>();
+            contacts.Setup(s => s.GetContactAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+                .Callback(() => ContactReads++)
+                .ReturnsAsync((Guid id, CancellationToken _) => Sprk.Bff.Api.Infrastructure.ExternalAccess.ContactLookup.Of(
+                    new Sprk.Bff.Api.Infrastructure.ExternalAccess.ContactBindingRow(id, 0, null, null)));
+            var identities = new Mock<ISystemUserIdentityResolver>();
+            identities.Setup(i => i.IsExternalAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((Guid user, CancellationToken _) =>
+                {
+                    ExternalAsked.Add(user);
+                    return External.Contains(user);
+                });
+
+            var access = new RecordingAccess(this);
+            var scopes = new ServiceCollection().AddScoped<NotificationRecipientAccess>(_ => access).BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
+            return new NotifyHandler(
+                dataverse.Object,
+                AssignedAccessTestDoubles.Representation(links, contacts.Object),
+                identities.Object,
+                scopes,
+                new OutboxService(dataverse.Object, NullLogger<OutboxService>.Instance),
+                new RecordingDelivery(this),
+                new ListLogger(Logs),
+                new GateSettings { NoticeGroups = Groups },
+                new ConfigurationBuilder().AddInMemoryCollection(Configuration).Build());
+        }
+
+        private sealed class RecordingAccess(World world) : NotificationRecipientAccess(null!, null!, null!, null!, null!, null!, null!, NullLogger<NotificationRecipientAccess>.Instance)
+        {
+            public override Task<NotificationRecipientDecision> CheckAsync(Guid recipientId, string? recordTable, Guid recordId, CancellationToken ct)
+            {
+                world.AccessAsked.Add((recipientId, recordTable!, recordId));
+                return Task.FromResult(world.Access.GetValueOrDefault(recipientId, NotificationRecipientDecision.Allowed));
+            }
+        }
+
+        private sealed class RecordingDelivery(World world) : SignalRDeliveryService(null, NullLogger<SignalRDeliveryService>.Instance)
+        {
+            public override Task PingUserAsync(Guid outboxRowId, Guid recipientSystemUserId, NotificationKind kind, CancellationToken ct = default)
+            {
+                kind.Should().Be(NotificationKind.RulesNotice);
+                world.Pings.Add((outboxRowId, recipientSystemUserId));
+                return Task.CompletedTask;
+            }
+        }
+    }
+
+    /// <summary><c>notification.recipient_skipped</c> counts on this async flow only (the NotifyHandlerTests pattern).</summary>
+    private sealed class SkippedMetrics : IDisposable
+    {
+        private static readonly AsyncLocal<Guid> Scope = new();
+        private readonly Guid _scope = Guid.NewGuid();
+        private readonly System.Diagnostics.Metrics.MeterListener _listener = new();
+
+        public List<(string? Producer, string? Reason)> Skipped { get; } = [];
+
+        public SkippedMetrics()
+        {
+            Scope.Value = _scope;
+            _listener.InstrumentPublished = (instrument, l) =>
+            {
+                if (instrument.Meter.Name == NotificationOwnerTelemetry.MeterName && instrument.Name == NotificationOwnerTelemetry.RecipientSkippedInstrument)
+                    l.EnableMeasurementEvents(instrument);
+            };
+            _listener.SetMeasurementEventCallback<long>((_, _, tags, _) =>
+            {
+                if (Scope.Value != _scope)
+                    return;
+                string? producer = null, reason = null;
+                foreach (var tag in tags)
+                {
+                    if (tag.Key == "producer") producer = tag.Value as string;
+                    if (tag.Key == "reason") reason = tag.Value as string;
+                }
+
+                lock (Skipped) Skipped.Add((producer, reason));
+            });
+            _listener.Start();
+        }
+
+        public void Dispose() => _listener.Dispose();
+    }
+
+    private sealed class ListLogger(List<string> lines) : ILogger<NotifyHandler>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            lines.Add(formatter(state, exception));
+    }
+}

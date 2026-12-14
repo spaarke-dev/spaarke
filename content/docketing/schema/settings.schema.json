@@ -294,9 +294,40 @@
         }
       },
       "description": "Task assignee roles (task 421, owner decision 2026-12-10). Which role fills Assigned To, Assigned To 1 and Assigned To 2 on the Tasks the engine creates. Role CODES only, from the closed set of rule.schema.json $defs/assigneeRole: never a column, never a contact. The engine reads each role's contact from the record the Task is about when it creates the Task; an empty role leaves its slot blank, and Assigned To then falls back to the responsible internal contact. Service checks (task 418): an override's rule key must be in the applied rules release, its Task type must be one a rule of that release creates, and a Task type or rule key is named at most once. Absent: no overrides."
+    },
+    "noticeGroups": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["groups"],
+      "properties": {
+        "groups": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "$ref": "#/$defs/noticeGroup" },
+          "description": "One entry per team role code. Empty or absent: a team role notice reaches nobody (role-not-in-map)."
+        }
+      },
+      "description": "Notice groups (task 407c, owner decision 2026-12-13, uac-r2 round 2 item 9 amended): which Dataverse team receives a Notify outcome whose recipientRole is a TEAM role code (ANNUITY_TEAM, DOCKETING_TEAM). A notice group is an administrator-managed Access team that grants nothing: no security role, no owned row, never a uac-r2 security team (a business unit's default team, Secure Record Owners, the content owner teams). The engine checks the team at every delivery and falls back to Assigned Paralegal 1 when the team is missing, ineligible, empty or unreadable; a team with more than 50 members is refused, never truncated. Every member passes the same per-recipient gates as any Notify recipient. Service checks (task 407c): a role is named at most once. scripts/Test-NoticeGroups.ps1 -Verify checks the teams in an environment. Absent: no notice groups."
     }
   },
   "$defs": {
+    "noticeGroup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "teamId"],
+      "properties": {
+        "role": {
+          "$ref": "rule.schema.json#/$defs/code",
+          "description": "The team role code a rule's Notify outcome names as its recipientRole (upper-case, so never one of the person role codes of $defs/assigneeRole)."
+        },
+        "teamId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "description": "The notice group team's canonical lower-case GUID (ADR-044): a user-created Access team (teamtype 1), not system-managed, holding no role."
+        }
+      },
+      "description": "One notice group: a team role code and the team whose members receive that role's notices."
+    },
     "taskAssignmentOverride": {
       "type": "object",
       "additionalProperties": false,

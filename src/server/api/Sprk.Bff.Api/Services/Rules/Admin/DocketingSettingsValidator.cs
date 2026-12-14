@@ -71,6 +71,12 @@ public static class DocketingSettingsErrors
 
     /// <summary>Task 421: two assignee overrides name the same Task type, or the same rule key.</summary>
     public const string DuplicateAssigneeOverride = "rules.settings.duplicate_assignee_override";
+
+    /// <summary>Task 407c: two notice groups name the same role.</summary>
+    public const string DuplicateNoticeGroup = "rules.settings.duplicate_notice_group";
+
+    /// <summary>Task 407c: a notice group names a person role (TaskAssigneeRoles), which resolves through its contact column, never a team.</summary>
+    public const string NoticeGroupPersonRole = "rules.settings.notice_group_person_role";
 }
 
 /// <summary>One problem a settings document has: its stable code, the JSON pointer it is at, and a sentence safe to show (ids and codes only).</summary>
@@ -208,11 +214,12 @@ public static class DocketingSettingsValidator
         var disables = entries.Count(e => e is JsonObject entry && entry["enabled"] is JsonValue enabled && enabled.TryGetValue<bool>(out var on) && !on);
         var assignment = settings["taskAssignment"]?["overrides"] as JsonArray ?? [];
         var assignmentProblems = CheckAssigneeOverrides(assignment);
+        var noticeGroupProblems = CheckNoticeGroups(settings["noticeGroups"]?["groups"] as JsonArray ?? []);
         if (rules is null)
         {
             return excluded.Count + overrides.Count + suppressed.Count + disables + assignment.Count > 0
-                ? [.. assignmentProblems, new(DocketingSettingsErrors.NoRelease, "", "No rules release is applied, so rule keys, Task types and reminder sets cannot be checked. Apply a rules release first.")]
-                : [];
+                ? [.. assignmentProblems, .. noticeGroupProblems, new(DocketingSettingsErrors.NoRelease, "", "No rules release is applied, so rule keys, Task types and reminder sets cannot be checked. Apply a rules release first.")]
+                : noticeGroupProblems;
         }
 
         var byKey = rules.GroupBy(r => r.Document.RuleKey, StringComparer.Ordinal)
@@ -297,6 +304,7 @@ public static class DocketingSettingsValidator
         }
 
         problems.AddRange(assignmentProblems);
+        problems.AddRange(noticeGroupProblems);
         var taskTypes = rules.SelectMany(r => TaskTypesOf(r.Document)).ToHashSet(StringComparer.Ordinal);
         for (var i = 0; i < assignment.Count; i++)
         {
@@ -354,6 +362,41 @@ public static class DocketingSettingsValidator
             {
                 problems.Add(new(DocketingSettingsErrors.DuplicateAssigneeOverride, pointer,
                     "Another assignee override already names the same " + (key.StartsWith("taskType:", StringComparison.Ordinal) ? "Task type" : "rule") + "."));
+            }
+        }
+
+        return problems;
+    }
+
+    /// <summary>
+    /// Task 407c: the checks of the notice groups that need no release. A role is named at most once (one role, one team), and a role is
+    /// never one of the closed person role codes (TaskAssigneeRoles: a person role resolves through its contact column, never a team).
+    /// Whether the team may be a notice group (an Access team that grants nothing, never a uac-r2 security team) is checked at every
+    /// delivery by the Notify handler and by <c>scripts/Test-NoticeGroups.ps1 -Verify</c>, not here: the validator reads no Dataverse.
+    /// </summary>
+    internal static List<SettingsProblem> CheckNoticeGroups(JsonArray groups)
+    {
+        ArgumentNullException.ThrowIfNull(groups);
+        var problems = new List<SettingsProblem>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < groups.Count; i++)
+        {
+            var pointer = "/noticeGroups/groups/" + i.ToString(CultureInfo.InvariantCulture);
+            if (groups[i] is not JsonObject entry || Text(entry["role"]) is not { Length: > 0 } role)
+            {
+                problems.Add(new(DocketingSettingsErrors.Invalid, pointer, "The notice group is not readable."));
+                continue;
+            }
+
+            if (TaskAssigneeRoles.TryColumnOf(role, out _))
+            {
+                problems.Add(new(DocketingSettingsErrors.NoticeGroupPersonRole, pointer + "/role",
+                    "The role is a person role (" + string.Join(", ", TaskAssigneeRoles.ColumnByRole.Keys) + "); a notice group names a team role."));
+            }
+
+            if (!seen.Add(role))
+            {
+                problems.Add(new(DocketingSettingsErrors.DuplicateNoticeGroup, pointer + "/role", "Another notice group already names the same role."));
             }
         }
 

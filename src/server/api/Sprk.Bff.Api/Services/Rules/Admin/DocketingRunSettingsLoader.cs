@@ -5,6 +5,7 @@ using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Notify;
 
 namespace Sprk.Bff.Api.Services.Rules.Admin;
 
@@ -151,9 +152,43 @@ public sealed class DocketingRunSettingsLoader
         }
 
         var assignees = AssigneesOf(settings);
-        return byRule.Count == 0 && byRuleAndKind.Count == 0 && assignees.IsEmpty
+        var noticeGroups = NoticeGroupsOf(settings);
+        return byRule.Count == 0 && byRuleAndKind.Count == 0 && assignees.IsEmpty && noticeGroups.IsEmpty
             ? GateSettings.None
-            : new GateSettings { ByRuleKey = byRule, ByRuleKeyAndKind = byRuleAndKind, Assignees = assignees };
+            : new GateSettings { ByRuleKey = byRule, ByRuleKeyAndKind = byRuleAndKind, Assignees = assignees, NoticeGroups = noticeGroups };
+    }
+
+    /// <summary>
+    /// Task 407c: the notice groups of a stored settings body (<c>noticeGroups.groups</c>; absent: none), a team role code to its notice
+    /// group team. An entry that does not read structurally, a role named twice, or a team id that is not a non-empty GUID (changed outside
+    /// the settings service) throws <see cref="DocketingSettingsUnavailableException"/>, never an empty snapshot (fail closed, as gates).
+    /// Whether the team may be a notice group is not decided here: the Notify handler checks the team at every delivery (<see cref="NoticeGroups"/>).
+    /// </summary>
+    internal static NoticeGroupSettings NoticeGroupsOf(JsonObject settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        if (!settings.TryGetPropertyValue("noticeGroups", out var section) || section is null)
+        {
+            return NoticeGroupSettings.None;
+        }
+
+        if (section is not JsonObject noticeGroups || noticeGroups["groups"] is not JsonArray groups)
+        {
+            throw new DocketingSettingsUnavailableException("notice-groups-unreadable");
+        }
+
+        var byRole = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        foreach (var node in groups)
+        {
+            if (node is not JsonObject entry || DocketingSettingsValidator.Text(entry["role"]) is not { Length: > 0 } role
+                || !Guid.TryParse(DocketingSettingsValidator.Text(entry["teamId"]), out var teamId) || teamId == Guid.Empty
+                || !byRole.TryAdd(role, teamId))
+            {
+                throw new DocketingSettingsUnavailableException("notice-groups-unreadable");
+            }
+        }
+
+        return byRole.Count == 0 ? NoticeGroupSettings.None : new NoticeGroupSettings { TeamByRole = byRole };
     }
 
     /// <summary>

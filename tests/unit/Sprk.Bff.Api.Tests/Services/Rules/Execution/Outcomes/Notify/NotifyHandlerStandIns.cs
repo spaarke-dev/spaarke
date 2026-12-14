@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -24,6 +25,7 @@ internal static class NotifyHandlerStandIns
     {
         services.TryAddSingleton(Mock.Of<IGenericEntityService>(MockBehavior.Strict));
         services.AddSingleton(Mock.Of<ISystemUserIdentityResolver>(MockBehavior.Strict));
+        services.TryAddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
         services.AddSingleton(sp => new OutboxService(sp.GetRequiredService<IGenericEntityService>(), NullLogger<OutboxService>.Instance));
         services.AddSingleton<SignalRDeliveryService>(new NullSignalRDeliveryService(NullLogger<SignalRDeliveryService>.Instance));
         services.AddScoped(_ => AssignedAccessTestDoubles.Representation(

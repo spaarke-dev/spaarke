@@ -476,6 +476,7 @@ public sealed class NotifyOutcomeSeamTests
             services.AddSingleton(dataverse.Object);
             services.AddSingleton<IEngineEventCreator>(Claims);
             services.AddSingleton(identities.Object);
+            services.AddSingleton<Microsoft.Extensions.Configuration.IConfiguration>(new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
             services.AddSingleton(sp => new OutboxService(sp.GetRequiredService<IGenericEntityService>(), NullLogger<OutboxService>.Instance));
             services.AddSingleton<SignalRDeliveryService>(new RecordingDelivery(this));
             services.AddScoped<NotificationRecipientAccess>(_ => new DecidingAccess(this));

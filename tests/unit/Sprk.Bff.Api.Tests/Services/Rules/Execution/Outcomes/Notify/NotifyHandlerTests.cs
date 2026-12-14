@@ -650,7 +650,9 @@ public sealed class NotifyHandlerTests
                 scopes,
                 new OutboxService(dataverse.Object, NullLogger<OutboxService>.Instance),
                 new RecordingDelivery(this),
-                logger);
+                logger,
+                GateSettings.None,
+                new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
         }
 
         private sealed class RecordingAccess(World world) : NotificationRecipientAccess(null!, null!, null!, null!, null!, null!, null!, NullLogger<NotificationRecipientAccess>.Instance)

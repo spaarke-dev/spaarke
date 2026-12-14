@@ -124,6 +124,47 @@ public class DocketingRunSettingsLoaderTests
         act.Should().Throw<DocketingSettingsUnavailableException>();
     }
 
+    // ── Task 407c: the notice groups ride on the run's snapshot ─────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "407c: the notice groups are read as a team role code to its team id, and alone make a snapshot")]
+    public void The_notice_groups_are_read_by_role_code()
+    {
+        var gates = DocketingRunSettingsLoader.GatesOf(With(s => s["noticeGroups"] = JsonNode.Parse("""
+            { "groups": [ { "role": "ANNUITY_TEAM", "teamId": "4070c000-0000-4000-8000-0000000000a1" },
+                          { "role": "DOCKETING_TEAM", "teamId": "4070c000-0000-4000-8000-0000000000d1" } ] }
+            """)));
+
+        gates.Should().NotBeSameAs(GateSettings.None, "a notice group alone is a snapshot");
+        gates.NoticeGroups.TeamByRole.Should().Equal(new Dictionary<string, Guid>
+        {
+            ["ANNUITY_TEAM"] = Guid.Parse("4070c000-0000-4000-8000-0000000000a1"),
+            ["DOCKETING_TEAM"] = Guid.Parse("4070c000-0000-4000-8000-0000000000d1"),
+        });
+        gates.NoticeGroups.TryTeamOf("annuity_team", out _).Should().BeFalse("ordinal: no case folding");
+    }
+
+    [Fact(DisplayName = "407c: no noticeGroups section, or no groups, is no notice group")]
+    public void No_notice_groups_is_none()
+    {
+        DocketingRunSettingsLoader.GatesOf(Text(Defaults())).NoticeGroups.Should().BeSameAs(Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Notify.NoticeGroupSettings.None);
+        DocketingRunSettingsLoader.GatesOf(With(s => s["noticeGroups"] = JsonNode.Parse("""{ "groups": [] }"""))).Should().BeSameAs(GateSettings.None);
+    }
+
+    [Theory(DisplayName = "407c (must fire): a noticeGroups section that does not read fails closed, never an empty snapshot")]
+    [InlineData("""{ "groups": {} }""")]
+    [InlineData("""[]""")]
+    [InlineData("""{ "groups": [ { "teamId": "4070c000-0000-4000-8000-0000000000a1" } ] }""")]
+    [InlineData("""{ "groups": [ { "role": "ANNUITY_TEAM" } ] }""")]
+    [InlineData("""{ "groups": [ { "role": "ANNUITY_TEAM", "teamId": "Annuity Team" } ] }""")]
+    [InlineData("""{ "groups": [ { "role": "ANNUITY_TEAM", "teamId": "00000000-0000-0000-0000-000000000000" } ] }""")]
+    [InlineData("""{ "groups": [ { "role": "ANNUITY_TEAM", "teamId": "4070c000-0000-4000-8000-0000000000a1" }, { "role": "ANNUITY_TEAM", "teamId": "4070c000-0000-4000-8000-0000000000d1" } ] }""")]
+    public void A_notice_groups_section_that_does_not_read_fails_closed(string section)
+    {
+        var act = () => DocketingRunSettingsLoader.GatesOf(With(s => s["noticeGroups"] = JsonNode.Parse(section)));
+
+        act.Should().Throw<DocketingSettingsUnavailableException>().Which.Message.Should().Contain("notice-groups-unreadable");
+    }
+
     [Theory]
     [InlineData("CloseEvent", IntentKind.CloseTask)]
     [InlineData("SupersedeEvent", IntentKind.CloseTask)]
