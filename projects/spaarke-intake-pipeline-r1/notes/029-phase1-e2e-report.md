@@ -25,3 +25,15 @@ Owner claimed and approved request b83863b2's Work Item in the Console; approval
 - Record Decisions page (`sprk_recorddecisions`) uploaded and published at 20:06:40Z, built from #4120's merged head 7e8055151f. The stored copy is byte-identical to the build and the page serves. The previous live copy (2026-12-05 build) is kept locally for rollback.
 - ontology-r1 post-merge review of #4120 and #4162: AGREE, no defect. Notes: context lines with no clause are left out (never shown withheld) for any older Signal too, which shows less, never more; dev's nightly Signal re-evaluation has failed since 2026-12-03 (#4111), so on dev the intake trigger does the raising.
 - Owner sitting steps still to run: fresh NDA evidence check, own list shows "waiting", approve RQST-0023 (A5), reject RQST-0025 (A4).
+
+## A4 (E2E-2) reject from the model-driven form — 2026-12-14, build 84: PASS (server side)
+Test User 1 (owner's sign-in in the session browser) opened RQST-0025, used **Decisions** on the command bar → Record Decisions → "1 open decision" → Skip Approve → Reject with a reason → Record decision. Finish screen: "Decision recorded … decided and closed", no other open items. Recording took ~20 s.
+- Request stage **In review** (04:15:55Z). Run **Cancelled**, completed 04:15Z; no Return stage ran.
+- Exactly **one** Decision Record: "Judgement: Reject", class Judgement, confirmed by Test User 1, policy POL-INTAKE-APPROVAL v1, regarding the request.
+- Email updates were off on this request: **no** status email (A5 "off" half: PASS).
+- "What was found" showed "No evidence was recorded": expected, the item was raised on 2026-12-11 before #4120; the evidence check runs on a fresh NDA.
+- Not yet checked: the requester's view in the External SPA (no outputs, "In review") — needs the test contact's sign-in.
+
+## A5 status emails, RQST-0023 (approved 2026-12-11 05:25Z, pre-fix build)
+- Bell message posted on the request at 05:25:42Z: PASS.
+- Email updates ON, kill switch on since 02:59:17Z, request submitted 03:40Z. Only **one** status email exists (Returned, 05:25:50Z); none for In review or Awaiting approval. **Suspected defect** (expected one per stage change). Dev logs for 2026-12-11 are no longer retained; re-check on the next fresh request with email updates on before filing.
