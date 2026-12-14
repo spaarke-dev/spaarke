@@ -66,3 +66,41 @@ Part B of task 407 (`tasks/407-notify-email-draft-outcomes.poml`). Branch `work/
 ## Gates
 
 None run, because no code changed.
+
+## Rulings received (2026-12-13)
+
+- **D1 (owner): option (a).** Fixed text only. The subject is fixed text plus the template code. The body is fixed text with the rule key and a relative link to the target record. There is no record-field merge and no template renderer. **Any future field merge needs a new access review:** every merged field must be readable by every reader of the draft, and the draft is team-owned.
+- **D2 (uac-r2, D-11):** the resolver's team owner stands, never a user. `sprk_sentby` is the recipient, and no requesting person is recorded. The recipient passes Notify's gates before the create.
+- **D3 (uac-r2):** keep the deterministic id.
+  - A found row, or a duplicate on create, counts as delivered only when `createdby` is the BFF app user AND `sprk_sentby` is the recipient.
+  - Otherwise the result is the coded, counted drop `rules.email.id_taken`, and the planted row is left untouched.
+  - A fault reading the row is also `id_taken`.
+- **D4 (uac-r2): option (b).** `RecordCreationService` is not changed. A census ArchTest covers every code site that system-creates `sprk_communication`. Other pins: the generic Create and Update Record nodes cannot target `sprk_communication`; only the Draft status can be set; there is no send path.
+- **D5 (owner 2026-12-13, changed during the session):** `External = true` is NOT a drop.
+  - The draft goes to the internal person through the same gates.
+  - It carries a fixed external marker: a subject prefix and a body line.
+  - `sprk_to` is never written, and no external party identity appears anywhere.
+  - `rules.email.external_intent` is withdrawn.
+  - uac-r2 conditions: (1) no external identity in any column; (2) the same gates, create and owner as an internal draft; (3) no send path and no pre-approval, and no resolution of the external party. Each condition is to be tested.
+
+## Blocking conflict found while building: D3 and D4 cannot both hold
+
+`RecordCreationService` cannot take a deterministic id, and the reason is a deliberate guard (DI-183, #3356):
+- **The create is an upsert.** Step 11 is an app-only PATCH by id (`IFieldMappingDataverseService.UpdateRecordFieldsAsync` sends `SendPatchAsJsonAsync` with no `If-None-Match`). Dataverse treats that as an upsert.
+- **So the id parameter is fresh-only.** `RecordCreationRequest.PreChosenId` is typed `FreshRecordId`, which has a private constructor and only `FreshRecordId.Create()` (`Guid.NewGuid()`). Its documentation says a supplied existing id "would UPDATE that row (fields, owner, stamp) with no caller write check and still report Created".
+- **The guard is pinned by a test:** `RecordCreationServicePipelineSeamTests.FreshRecordId_CanOnlyBeMadeByItsFactory_NeverFromAGuid_DI183`.
+- **Consequences:**
+  - A deterministic draft id needs a change to `RecordCreationService`, which D4 forbids. A reflection bypass of `FreshRecordId` would defeat the guard and is not used.
+  - "A duplicate on create" never happens on this path. A row planted at the id would be written over (fields and owner), not refused. So the D3 rule "left untouched" can only be kept by reading the row first, and a plant between that read and the PATCH would still be overwritten.
+
+Options for uac-r2 and the write-path owners:
+- **(A) Allow a create-only id in `RecordCreationService`.** For example, a narrow typed id that sends `If-None-Match: *`, so a second create is a real duplicate (412) and never an upsert. Callers stay pinned by an ArchTest. This reverses D4 for one field, but it gives D3 exactly: an atomic dedupe and no overwrite. **Recommended.**
+- **(B) Use a random id and dedupe by lookup.** Store the deterministic key in `sprk_correlationid`, and look it up with `createdby` = app AND `sprk_sentby` = recipient. This needs no service change. It is not atomic, so two concurrent deliveries can make two drafts. It is also weaker against tampering: a user who can edit an app-created communication's `sprk_correlationid` could suppress a draft.
+- **(C) Create outside `RecordCreationService`.** Rejected (ADR-002, the one server create).
+
+## State
+
+- **Uncommitted draft.** `src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Notify/EmailDraftHandler.cs` is untracked and not built, and is not to be committed as it stands. It has:
+  - the gates in 407a's order, with the D1 fixed text, the D2 create request, the D3 existing-row classification (`IsOurs`) and the D5 marker branch;
+  - the transient-fault retry, and codes that fit 50 characters.
+- **What is left.** The id strategy is marked BLOCKED. No DI registration, test or ArchTest is written yet, and no gate has run.
