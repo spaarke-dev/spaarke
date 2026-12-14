@@ -114,6 +114,23 @@ public class EvaluateActionJobHandlerResumeTests
         rig.StoredState(runId).Status.Should().NotBe(RulesRunStatus.Failed);
     }
 
+    // Task 407a (uac-r2 rulings 2026-12-13): only the job knows its retry budget, so it tells the executor which delivery is the last. A handler that
+    // would throw to have the run retried (a Notify transient fault) ends its intent as a coded, counted drop on that delivery instead.
+    [Fact]
+    public async Task The_executor_is_told_which_delivery_is_the_final_one()
+    {
+        var (rig, payload) = await RigWithIntentsAsync();
+        rig.Executor.Result = new PlanExecutionResult(PlanExecutionState.Failed, "rules.exec.handler_fault");
+
+        (await rig.RunAsync(payload)).Status.Should().Be(JobStatus.Failed);
+        rig.Executor.Result = new PlanExecutionResult(PlanExecutionState.Failed, "rules.exec.handler_fault");
+        (await rig.RunAsync(payload, deliveryCount: JobContract.MaxDeliveryCount - 1)).Status.Should().Be(JobStatus.Failed);
+        rig.Executor.Result = new PlanExecutionResult(PlanExecutionState.Executed);
+        (await rig.RunAsync(payload, deliveryCount: JobContract.MaxDeliveryCount)).Status.Should().Be(JobStatus.Completed);
+
+        rig.Executor.Requests.Select(r => r.FinalDelivery).Should().Equal(false, false, true);
+    }
+
     // (c) execution began and the stored plan is gone (dropped, or not the hashed one): failed closed, never retried, never executed again.
     [Theory]
     [InlineData("dropped")]
