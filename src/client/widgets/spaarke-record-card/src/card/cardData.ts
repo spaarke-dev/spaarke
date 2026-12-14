@@ -42,6 +42,11 @@ export type CardFailure = { status: 'failed'; kind: CardFailureKind; message: st
 
 export type OpeningOutcome =
   | { status: 'opening'; opening: OpeningRecord }
+  // The opening result of `spaarke_update_record` (task 044): `{ draftId, mode: 'confirm' }`. It names the proposal, not the record; the confirm
+  // card reads the record id and the changes from the proposal itself.
+  | { status: 'confirm'; draftId: string }
+  // `spaarke_update_record` staged nothing because every value was already set: `{ mode: 'unchanged', recordType }`. There is no card to draw.
+  | { status: 'unchanged' }
   | { status: 'malformed' }
   // `spaarke_show_record` itself failed: its structuredContent is a failure body `{ reasonCode, message, status, candidates? }`.
   | CardFailure;
@@ -84,7 +89,20 @@ export const MESSAGES = {
   unavailable: 'Spaarke could not check your access to this record right now. Ask again in a moment.',
   host: 'Your host did not answer. Ask Copilot to show the record again in a moment.',
   generic: 'The record card could not be read. Ask Copilot to show the record again.',
+  // A refusal of another tool (the update tool opened this card): the tool's reply to the user says why; the card names no tool.
+  notOpened: "Spaarke could not open this card; Copilot's reply says why.",
 } as const;
+
+/** Reason codes the show tool never emits (update, file, MCP-host and inquiry refusals): the card says only that it did not open. */
+export function isForeignReason(reasonCode: string | null | undefined): boolean {
+  if (!reasonCode) return false;
+  return (
+    reasonCode === 'record.field_not_editable' ||
+    reasonCode.startsWith('record.files_') ||
+    reasonCode.startsWith('mcp.') ||
+    reasonCode.startsWith('inquiry.')
+  );
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -111,12 +129,18 @@ export function safeLink(value: unknown): string | null {
   }
 }
 
-/** The opening result of the tool call that opened the widget (`spaarke_show_record`; later the update tool, task 044). */
+/** The opening result of the tool call that opened the widget: `spaarke_show_record` (summary) or `spaarke_update_record` (confirm, task 044). */
 export function parseOpening(structured: unknown): OpeningOutcome {
   if (!isRecord(structured)) return { status: 'malformed' };
   // The show tool itself failed: say why in one line instead of calling the body unreadable.
   const reasonCode = text(structured.reasonCode);
   if (reasonCode) return failureOf(reasonCode);
+  // The update tool's opening names a proposal (a draft id), not a record.
+  if (structured.mode === 'confirm') {
+    const draftId = normalizeRecordRef('draft', structured.draftId)?.id;
+    if (draftId) return { status: 'confirm', draftId };
+  }
+  if (structured.mode === 'unchanged') return { status: 'unchanged' };
   const recordType = recordTypeOf(structured.recordType);
   // A record id that is not a GUID names no record (ADR-044: bare lowercase GUID).
   const recordId = normalizeRecordRef(recordType ?? '', structured.recordId)?.id ?? '';
@@ -155,6 +179,7 @@ export function failureOf(reasonCode: string | null | undefined): CardFailure {
     case 'record.unavailable':
       return { status: 'failed', kind: 'error', message: MESSAGES.unavailable };
     default:
+      if (isForeignReason(reasonCode)) return { status: 'failed', kind: 'error', message: MESSAGES.notOpened };
       return {
         status: 'failed',
         kind: 'error',

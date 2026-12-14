@@ -3,8 +3,8 @@
  *
  * Source guard for the record card widget's isolation rules (spaarkeai-mcp-bff-api-r3 task 013; spec FR-09, NFR-06, ADR-021): it declares no
  * network origin, holds no token, stores nothing, renders no HTML from text (the card's values are record data), never reaches the host frame
- * (window.parent) and uses semantic tokens only. It calls exactly one tool, the app-only `spaarke_get_record_card`, by name through the shared
- * widget transport, and no other. Copied from the email compose widget's guard (r2 task 040). This file scans the widget's own `src/` and, after
+ * (window.parent) and uses semantic tokens only. It calls exactly three tools by name through the shared widget transport, all app-only: the card
+ * read (summary mode), the draft read and the save/discard tool (confirm mode, task 044; every confirm call is in `confirm/proposalTools.ts`), and no other. Copied from the email compose widget's guard (r2 task 040). This file scans the widget's own `src/` and, after
  * `npm run build`, the BUILT page (which also holds the UI framework and the shared card shell, which a source scan of `src/` cannot see: it must
  * hold no Xrm or Dataverse module, ADR-012). The shared transport and every widget's source are scanned, with the same patterns, by
  * `shared/mcp/__tests__/widgetMcpTransport.test.ts`. Must-fire controls prove each pattern matches what it is meant to catch.
@@ -93,13 +93,22 @@ describe('widget source surface', () => {
     expect(files.filter(f => RAW_COLOUR.test(code(f))).map(label)).toEqual([]);
   });
 
-  it('calls one tool by name, the app-only card read, and only through the shared transport', () => {
+  it('calls the card read, the draft read and the save tool by name, only through the shared transport', () => {
     const calls = files.flatMap(f => [...code(f).matchAll(/callTool\(\s*([A-Za-z_'"][\w'"]*)/g)].map(m => `${label(f)}:${m[1]}`));
-    expect(calls).toEqual(['card/SummaryCard.tsx:CARD_TOOL']);
-    // And the constant is the app-only card tool, nothing that writes.
+    // Save and Cancel are the two SAVE_TOOL calls; Open in Spaarke reads the card for its link.
+    expect(calls.sort()).toEqual([
+      'card/SummaryCard.tsx:CARD_TOOL',
+      'confirm/proposalTools.ts:CARD_TOOL',
+      'confirm/proposalTools.ts:DRAFT_TOOL',
+      'confirm/proposalTools.ts:SAVE_TOOL',
+      'confirm/proposalTools.ts:SAVE_TOOL',
+    ]);
+    // And the constants are the app-only tools, nothing else that writes.
     expect(code(join(SRC, 'card/cardData.ts'))).toContain("CARD_TOOL = 'spaarke_get_record_card'");
+    expect(code(join(SRC, 'confirm/proposalTools.ts'))).toContain("DRAFT_TOOL = 'spaarke_get_record_draft'");
+    expect(code(join(SRC, 'confirm/proposalTools.ts'))).toContain("SAVE_TOOL = 'spaarke_save_record_changes'");
     const names = new Set(files.flatMap(f => [...code(f).matchAll(/spaarke_[a-z_]+/g)].map(m => m[0])));
-    expect([...names]).toEqual(['spaarke_get_record_card']);
+    expect([...names].sort()).toEqual(['spaarke_get_record_card', 'spaarke_get_record_draft', 'spaarke_save_record_changes']);
   });
 
   // dist/ exists after `npm run build`. The build script runs this file as its last step (npm_lifecycle_event=build), and there a missing dist/
@@ -108,8 +117,12 @@ describe('widget source surface', () => {
   built('the built page makes no request, stores nothing and holds no token', () => {
     const html = readFileSync(BUILT, 'utf8');
     expect(html).toContain('spaarke_get_record_card'); // the guard is looking at the right file
-    // The only Spaarke tool the page names is the card read: no write, no other read.
-    expect([...new Set(html.match(/spaarke_[a-z_]+/g) ?? [])]).toEqual(['spaarke_get_record_card']);
+    // The only Spaarke tools the page names are the card read, the draft read and the save tool: no other write, no other read.
+    expect([...new Set(html.match(/spaarke_[a-z_]+/g) ?? [])].sort()).toEqual([
+      'spaarke_get_record_card',
+      'spaarke_get_record_draft',
+      'spaarke_save_record_changes',
+    ]);
     expect(html.match(new RegExp(BUILT_FORBIDDEN.source, 'g')) ?? []).toEqual([]);
     // ADR-012 / FR-09d: the shared RecordCardShell brought no Xrm or Dataverse module with it.
     expect(html).not.toMatch(/\bXrm\b|getXrm|WebApi\.|\.crm\d*\.dynamics/);

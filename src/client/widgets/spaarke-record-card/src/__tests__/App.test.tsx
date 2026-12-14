@@ -9,13 +9,14 @@
  *  - a project card draws the project icon and the project labels (the record type drives both);
  *  - an `isError` answer, a malformed answer, an answer for another record and no answer at all each show ONE line, never a blank card;
  *  - Open in Spaarke asks the host to open the tool's link, and says so when the host does not;
- *  - confirm mode (task 044) does not crash and calls no tool;
+ *  - a confirm opening that names no proposal (no draft id) is one error line and calls no tool (the confirm card itself: ConfirmCard.test.tsx);
  *  - ZERO fetch and ZERO Xrm use; the theme follows the host.
  */
 import * as React from 'react';
 import { act, cleanup, render, screen, waitFor, within, fireEvent } from '@testing-library/react';
 import { BriefcaseRegular, ClipboardTaskRegular } from '@fluentui/react-icons';
-import { App, CONFIRM_PENDING } from '../App';
+import { App } from '../App';
+import { CONFIRM_MESSAGES } from '../confirm/proposalTools';
 import { EDIT_HINT, LINK_NOT_OPENED, NOT_SET, NO_NAME, OPEN_LABEL, SHORTENED } from '../card/SummaryCard';
 import { MESSAGES, parseCardResult, parseOpening, safeLink, type OpeningRecord } from '../card/cardData';
 import { McpHostContext, type McpHostConnection } from '../../../shared/mcp/mcpHostContext';
@@ -488,21 +489,21 @@ describe('Open in Spaarke', () => {
   });
 });
 
-describe('confirm mode (task 044 draws it)', () => {
+describe('confirm mode without a proposal (the confirm card is covered in ConfirmCard.test.tsx)', () => {
   const confirmOpening = opening('matter', MATTER, { mode: 'confirm' });
 
-  it('does not crash, says it is not available yet and calls no tool (opening result)', () => {
+  it('shows one error line and calls no tool when a confirm opening names no draft', () => {
     const { connection, calls } = host(confirmOpening);
     mount(connection);
-    expect(screen.getByRole('status')).toHaveTextContent(CONFIRM_PENDING);
+    expect(screen.getByRole('alert')).toHaveTextContent(CONFIRM_MESSAGES.malformed);
     expect(calls).toEqual([]);
     expect(screen.queryByRole('listitem')).toBeNull();
   });
 
-  it('does not crash when the mode is the prop (it overrides the opening result)', () => {
+  it('shows the same line when the mode is the prop (it overrides the opening result)', () => {
     const { connection, calls } = host(opening());
     mount(connection, { mode: 'confirm' });
-    expect(screen.getByRole('status')).toHaveTextContent(CONFIRM_PENDING);
+    expect(screen.getByRole('alert')).toHaveTextContent(CONFIRM_MESSAGES.malformed);
     expect(calls).toEqual([]);
   });
 

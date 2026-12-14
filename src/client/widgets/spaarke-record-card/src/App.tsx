@@ -4,8 +4,10 @@
  *
  * It opens from the `structuredContent` of `spaarke_show_record` (`{ recordType, recordId, mode }`), then reads the card itself through the
  * app-only `spaarke_get_record_card` over the shared widget transport. `mode` is the card's mode (FR-09): `summary` is drawn here;
- * `confirm` (the update tool's proposal, task 044) is a placeholder until that task adds it, and is the only place 044 changes in this file.
- * The `mode` PROP overrides the mode in the opening result (a host or test that already knows it); with none, the result decides.
+ * `confirm` (task 044) opens from `spaarke_update_record`'s `{ draftId, mode: 'confirm' }`: the confirm card reads the proposal through the app-only
+ * `spaarke_get_record_draft`, and on Save this shell switches to the summary card with the values the save returned.
+ * The `mode` PROP overrides the mode in the opening result (a host or test that already knows it); with none, the result decides. A mode that
+ * the opening result cannot serve (confirm without a draft id, summary without a record) is the one-line malformed error.
  *
  * The widget holds no token and opens no connection (empty CSP): every read is a tool call through the host and Open in Spaarke goes through
  * the host's `openLink`. Fluent v9 semantic tokens only; no colour is written here.
@@ -22,8 +24,11 @@ import {
 } from '@fluentui/react-components';
 import { useMcpHost } from '../../shared/mcp/mcpHostContext';
 import { hostThemeName, themeFromHostContext } from '../../shared/mcp/hostTheme';
-import { MESSAGES, parseOpening, type CardMode, type OpeningRecord } from './card/cardData';
-import { FailureBar, SummaryCard } from './card/SummaryCard';
+import { MESSAGES, parseOpening, type CardMode } from './card/cardData';
+import { FailureBar, SummaryCard, SummaryCardView } from './card/SummaryCard';
+import { ConfirmCard, type SavedChanges } from './confirm/ConfirmCard';
+import { CONFIRM_MESSAGES } from './confirm/proposalTools';
+import type { PollOptions } from './confirm/useProposal';
 
 const useStyles = makeStyles({
   root: {
@@ -37,6 +42,11 @@ const useStyles = makeStyles({
     gap: tokens.spacingVerticalM,
     padding: tokens.spacingHorizontalL,
   },
+  flow: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: tokens.spacingVerticalM,
+  },
 });
 
 /** How long the widget waits for the result that opened it before it says none came (the tool answers within 30 s, FR-14). */
@@ -45,29 +55,56 @@ export const RESULT_WAIT_MS = 45_000;
 const NO_RECORD = 'No record arrived. Ask Copilot to show the record again.';
 const NOT_CONNECTED =
   'The host connection failed, so the record card cannot open. Reload the conversation and try again.';
-/** Shown for confirm mode until task 044 draws it. */
-export const CONFIRM_PENDING = 'Reviewing a change to this record is not available here yet.';
 
 export interface AppProps {
   /** The card mode, when the caller already knows it; otherwise the opening result's `mode` decides. */
   mode?: CardMode;
   resultWaitMs?: number;
   callTimeoutMs?: number;
+  /** How the confirm card follows the file job (a test shortens it). */
+  polling?: PollOptions;
 }
 
-/** The card for one record in one mode. Task 044 replaces the confirm placeholder with the confirm card. */
-function CardBody({ record, callTimeoutMs }: { record: OpeningRecord; callTimeoutMs?: number }) {
-  if (record.mode === 'confirm') {
-    return (
-      <MessageBar intent="info" role="status">
-        <MessageBarBody>{CONFIRM_PENDING}</MessageBarBody>
+const FILE_WARNING = CONFIRM_MESSAGES.warningFile;
+
+function Malformed({ text }: { text: string }) {
+  return (
+    <MessageBar intent="error" role="alert">
+      <MessageBarBody>{text}</MessageBarBody>
+    </MessageBar>
+  );
+}
+
+/** Confirm mode, then (after Save) summary mode with the values the save returned. */
+function ConfirmFlow({ draftId, callTimeoutMs, polling }: { draftId: string; callTimeoutMs?: number; polling?: PollOptions }) {
+  const styles = useStyles();
+  const [saved, setSaved] = React.useState<SavedChanges | null>(null);
+  if (!saved) return <ConfirmCard draftId={draftId} callTimeoutMs={callTimeoutMs} polling={polling} onSaved={setSaved} />;
+  const warning = saved.fileWarning ? (
+    <MessageBar intent="warning" role="status">
+      <MessageBarBody>{FILE_WARNING}</MessageBarBody>
+    </MessageBar>
+  ) : null;
+  return (
+    <div className={styles.flow}>
+      <MessageBar intent="success" role="status">
+        <MessageBarBody>Saved.</MessageBarBody>
       </MessageBar>
-    );
-  }
-  return <SummaryCard record={record} callTimeoutMs={callTimeoutMs} />;
+      {warning}
+      {saved.card ? (
+        <SummaryCardView card={saved.card} />
+      ) : (
+        // The save worked but its card was not readable here: read the record's card the way summary mode does.
+        <SummaryCard
+          record={{ recordType: saved.recordType, recordId: saved.recordId, mode: 'summary' }}
+          callTimeoutMs={callTimeoutMs}
+        />
+      )}
+    </div>
+  );
 }
 
-function Shell({ mode, resultWaitMs = RESULT_WAIT_MS, callTimeoutMs }: AppProps) {
+function Shell({ mode, resultWaitMs = RESULT_WAIT_MS, callTimeoutMs, polling }: AppProps) {
   const styles = useStyles();
   const { isConnected, error, toolResult } = useMcpHost();
   const [gaveUp, setGaveUp] = React.useState(false);
@@ -84,8 +121,27 @@ function Shell({ mode, resultWaitMs = RESULT_WAIT_MS, callTimeoutMs }: AppProps)
   }, [isConnected, opening, resultWaitMs]);
 
   let body: React.ReactNode;
-  if (opening?.status === 'opening') {
-    body = <CardBody record={{ ...opening.opening, mode: mode ?? opening.opening.mode }} callTimeoutMs={callTimeoutMs} />;
+  if (opening?.status === 'unchanged') {
+    body = (
+      <MessageBar intent="info" role="status">
+        <MessageBarBody>{CONFIRM_MESSAGES.unchanged}</MessageBarBody>
+      </MessageBar>
+    );
+  } else if (opening?.status === 'confirm') {
+    body =
+      mode === 'summary' ? (
+        <Malformed text={MESSAGES.malformed} />
+      ) : (
+        <ConfirmFlow key={opening.draftId} draftId={opening.draftId} callTimeoutMs={callTimeoutMs} polling={polling} />
+      );
+  } else if (opening?.status === 'opening') {
+    // Confirm mode needs a proposal (a draft id); an opening that names a record only can be shown as a summary, never as a confirm card.
+    body =
+      (mode ?? opening.opening.mode) === 'confirm' ? (
+        <Malformed text={CONFIRM_MESSAGES.malformed} />
+      ) : (
+        <SummaryCard record={{ ...opening.opening, mode: 'summary' }} callTimeoutMs={callTimeoutMs} />
+      );
   } else if (opening?.status === 'failed') {
     body = <FailureBar failure={opening} />;
   } else if (opening) {
@@ -119,16 +175,16 @@ function Shell({ mode, resultWaitMs = RESULT_WAIT_MS, callTimeoutMs }: AppProps)
 
   return (
     <main className={styles.root} aria-label="Spaarke record card">
-      {opening?.status === 'opening' ? body : <div className={styles.status}>{body}</div>}
+      {opening?.status === 'confirm' || opening?.status === 'opening' ? body : <div className={styles.status}>{body}</div>}
     </main>
   );
 }
 
-export function App({ mode, resultWaitMs, callTimeoutMs }: AppProps = {}) {
+export function App({ mode, resultWaitMs, callTimeoutMs, polling }: AppProps = {}) {
   const { hostContext } = useMcpHost();
   return (
     <FluentProvider theme={themeFromHostContext(hostContext)} data-theme={hostThemeName(hostContext)}>
-      <Shell mode={mode} resultWaitMs={resultWaitMs} callTimeoutMs={callTimeoutMs} />
+      <Shell mode={mode} resultWaitMs={resultWaitMs} callTimeoutMs={callTimeoutMs} polling={polling} />
     </FluentProvider>
   );
 }

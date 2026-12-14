@@ -4,7 +4,7 @@
     <title>Record-card confirm mode (FR-11)</title>
     <phase>2 Update</phase>
     <gate>startable when 013 is merged; the proposal and save result shapes come from 024/042/043 (code against their documented shapes if not merged)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>New .tsx confirm view in an existing widget with state rules gating a write (tags frontend, fluent-ui; modifies code files)</rigor-reason>
     <model-tier>sonnet</model-tier>

@@ -131,7 +131,7 @@ export const NO_NAME = '(no name)';
 export const SHORTENED = '(shortened)';
 
 /** The words the header uses for each record type (and the card's accessible name). */
-const TYPE_LABEL: Record<RecordType, string> = { matter: 'Matter', project: 'Project' };
+export const TYPE_LABEL: Record<RecordType, string> = { matter: 'Matter', project: 'Project' };
 
 /** The record-type icon: the Console's own pair (a briefcase for a matter, a task clipboard for a project). */
 export function RecordTypeIcon({ recordType }: { recordType: RecordType }) {

@@ -2,7 +2,7 @@
   "name": "spaarke-record-card-widget",
   "version": "1.0.0",
   "private": true,
-  "description": "Spaarke MCP App widget ui://spaarke/record-card.html (spaarkeai-mcp-bff-api-r3 task 013). A matter or project card read through the app-only spaarke_get_record_card on the shared widget MCP transport (summary mode; confirm mode arrives with task 044). One self-contained HTML file, embedded in Sprk.Bff.Api and served through MCP resources/read.",
+  "description": "Spaarke MCP App widget ui://spaarke/record-card.html (spaarkeai-mcp-bff-api-r3 task 013). A matter or project card read through the app-only spaarke_get_record_card on the shared widget MCP transport (summary mode, and confirm mode for a proposed update from spaarke_update_record, task 044). One self-contained HTML file, embedded in Sprk.Bff.Api and served through MCP resources/read.",
   "type": "module",
   "scripts": {
     "dev": "vite",
