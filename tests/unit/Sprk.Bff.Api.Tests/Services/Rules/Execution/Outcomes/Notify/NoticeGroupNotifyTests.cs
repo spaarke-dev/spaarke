@@ -46,6 +46,8 @@ public sealed class NoticeGroupNotifyTests
     private static readonly Guid Paralegal = Guid.Parse("4070c000-0000-4000-8000-0000000000e2");
     private static readonly Guid MemberA = Guid.Parse("4070c000-0000-4000-8000-0000000000f1");
     private static readonly Guid MemberB = Guid.Parse("4070c000-0000-4000-8000-0000000000f2");
+    private static readonly Guid MemberC = Guid.Parse("4070c000-0000-4000-8000-0000000000f3");
+    private static readonly Guid SecondTeam = Guid.Parse("4070c000-0000-4000-8000-0000000000b2");
     private static readonly Guid Run = Guid.Parse("4070c000-0000-4000-8000-000000000101");
     private static readonly PlanRuleReference Rule = new() { RuleKey = RuleKey, Version = 2, ContentHash = "sha256:" + new string('d', 64) };
 
@@ -113,7 +115,7 @@ public sealed class NoticeGroupNotifyTests
         await world.Handler().ApplyAsync(world.Context(Notify("annuity", TeamRole)), OutcomeApplyMode.Apply, CancellationToken.None);
 
         var members = world.MemberQueries.Should().ContainSingle().Subject;
-        members.TopCount.Should().Be(NoticeGroups.MaxMembers + 1);
+        members.TopCount.Should().Be(NoticeGroups.DefaultMaxMembers + 1);
         var link = members.LinkEntities.Should().ContainSingle().Subject;
         link.LinkToEntityName.Should().Be("teammembership");
         link.LinkCriteria.Conditions.Should().ContainSingle(c => c.AttributeName == "teamid" && (Guid)c.Values[0] == Team);
@@ -249,38 +251,158 @@ public sealed class NoticeGroupNotifyTests
         world.Outbox.Select(r => r.GetAttributeValue<EntityReference>("ownerid").Id).Should().Equal(Attorney, MemberB);
     }
 
-    // ── The size cap: refused, never truncated ────────────────────────────────────────────────────────────────────
+    // ── The size cap (owner decision 2026-12-13: a setting, default 50, hard maximum 500): never truncated; over it falls back ──
 
-    [Fact(DisplayName = "407c (must fire): a group with more than MaxMembers members is refused whole with group_too_large, counted; no row, no fallback")]
-    public async Task AGroupOverTheCap_IsRefused_NeverTruncated()
+    [Fact(DisplayName = "407c owner decision 4 (must fire): a group with more than the default cap (50) falls back to Assigned Paralegal 1 with group_too_large, counted; no member, never truncated")]
+    public async Task AGroupOverTheCap_FallsBack_NeverTruncated()
     {
         using var metrics = new SkippedMetrics();
         var world = new World();
         world.Members.Clear();
-        for (var i = 0; i < NoticeGroups.MaxMembers + 1; i++)
+        for (var i = 0; i < NoticeGroups.DefaultMaxMembers + 1; i++)
             world.Members.Add((Guid.Parse($"4070c000-0000-4000-8000-{i + 1:D12}"), false));
 
         var result = await world.Handler().ApplyAsync(world.Context(Notify("annuity", TeamRole)), OutcomeApplyMode.Apply, CancellationToken.None);
 
-        result.Should().Be(OutcomeApplyResult.Refused(NotifyHandler.Codes.GroupTooLarge));
-        world.Outbox.Should().BeEmpty("never a truncated list");
-        world.Pings.Should().BeEmpty();
-        world.ContactReads.Should().Be(0, "no fallback for a group too large");
-        metrics.Skipped.Should().Equal((NotificationOwnerRefusal.ProducerRulesNotice, NotifyHandler.ReasonGroupTooLarge));
-        world.Logs.Should().Contain(l => l.Contains(NotifyHandler.Codes.GroupTooLarge));
+        result.Should().Be(OutcomeApplyResult.Done);
+        world.Outbox.Select(r => r.GetAttributeValue<EntityReference>("ownerid").Id).Should().Equal([Paralegal], "the fallback only, never a truncated list");
+        metrics.Skipped.Should().Equal((NotificationOwnerRefusal.ProducerRulesNotice, NotifyHandler.ReasonGroupFallback));
+        world.Logs.Should().Contain(l => l.Contains(NotifyHandler.Codes.GroupTooLarge) && l.Contains(NoticeGroups.Outcomes.TooLarge) && l.Contains(NoticeGroups.FallbackRole));
     }
 
-    [Fact(DisplayName = "407c (must not fire): a group of exactly MaxMembers members is delivered to every member")]
+    [Fact(DisplayName = "407c (must not fire): a group of exactly the default cap is delivered to every member")]
     public async Task AGroupAtTheCap_IsDeliveredWhole()
     {
         var world = new World();
         world.Members.Clear();
-        for (var i = 0; i < NoticeGroups.MaxMembers; i++)
+        for (var i = 0; i < NoticeGroups.DefaultMaxMembers; i++)
             world.Members.Add((Guid.Parse($"4070c000-0000-4000-8000-{i + 1:D12}"), false));
 
         (await world.Handler().ApplyAsync(world.Context(Notify("annuity", TeamRole)), OutcomeApplyMode.Apply, CancellationToken.None)).Should().Be(OutcomeApplyResult.Done);
 
-        world.Outbox.Should().HaveCount(NoticeGroups.MaxMembers);
+        world.Outbox.Should().HaveCount(NoticeGroups.DefaultMaxMembers);
+    }
+
+    [Theory(DisplayName = "407c owner decision 3: the cap is the settings value: over it falls back (must fire), at it is delivered whole (must not fire)")]
+    [InlineData(3, 4, true)]
+    [InlineData(4, 4, false)]
+    [InlineData(1, 2, true)]
+    [InlineData(1, 1, false)]
+    public async Task TheCap_IsTheSettingsValue(int cap, int members, bool fallsBack)
+    {
+        var world = new World { Groups = new NoticeGroupSettings { TeamByRole = new Dictionary<string, Guid>(StringComparer.Ordinal) { [TeamRole] = Team }, MaxMembers = cap } };
+        world.Members.Clear();
+        for (var i = 0; i < members; i++)
+            world.Members.Add((Guid.Parse($"4070c000-0000-4000-8000-{i + 1:D12}"), false));
+
+        (await world.Handler().ApplyAsync(world.Context(Notify("annuity", TeamRole)), OutcomeApplyMode.Apply, CancellationToken.None)).Should().Be(OutcomeApplyResult.Done);
+
+        world.MemberQueries.Should().ContainSingle().Which.TopCount.Should().Be(cap + 1);
+        world.Outbox.Select(r => r.GetAttributeValue<EntityReference>("ownerid").Id).Should().Equal(fallsBack ? [Paralegal] : world.Members.Select(m => m.Id));
+        world.Logs.Any(l => l.Contains(NotifyHandler.Codes.GroupTooLarge)).Should().Be(fallsBack);
+    }
+
+    [Theory(DisplayName = "407c uac-r2 hard maximum (runtime): a cap outside 1..500 that reaches the resolver is clamped, so never more than 501 members are read")]
+    [InlineData(10_000, NoticeGroups.HardMaxMembers + 1)]
+    [InlineData(501, NoticeGroups.HardMaxMembers + 1)]
+    [InlineData(0, 2)]
+    [InlineData(-5, 2)]
+    public async Task ACapOutsideTheHardRange_IsClamped(int cap, int topCount)
+    {
+        var world = new World { Groups = new NoticeGroupSettings { TeamByRole = new Dictionary<string, Guid>(StringComparer.Ordinal) { [TeamRole] = Team }, MaxMembers = cap } };
+
+        await world.Handler().ApplyAsync(world.Context(Notify("annuity", TeamRole)), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        world.MemberQueries.Should().ContainSingle().Which.TopCount.Should().Be(topCount);
+    }
+
+    // ── Owner decision 7: a member in two of one rule's groups gets one notice ────────────────────────────────────
+
+    [Fact(DisplayName = "407c owner decision 7 (must fire): a member in two groups of the same rule gets one notice; the later group intent skips them, coded and counted")]
+    public async Task AMemberInTwoGroupsOfTheRule_GetsOneNotice()
+    {
+        using var metrics = new SkippedMetrics();
+        var world = TwoGroups();
+        var (first, second) = Ordered(Notify("annuity", TeamRole), Notify("docketing", "DOCKETING_TEAM"));
+
+        (await world.Handler().ApplyAsync(world.Context(first, first, second), OutcomeApplyMode.Apply, CancellationToken.None)).Should().Be(OutcomeApplyResult.Done);
+        (await world.Handler().ApplyAsync(world.Context(second, first, second), OutcomeApplyMode.Apply, CancellationToken.None)).Should().Be(OutcomeApplyResult.Done);
+
+        var owners = world.Outbox.Select(r => r.GetAttributeValue<EntityReference>("ownerid").Id).ToList();
+        owners.Should().OnlyHaveUniqueItems().And.BeEquivalentTo([MemberA, MemberB, MemberC]);
+        world.Outbox.Should().ContainSingle(r => r.GetAttributeValue<EntityReference>("ownerid").Id == MemberB)
+            .Which.Id.Should().Be(NotifyHandler.OutboxRowIdFor(first.IntentId, MemberB), "the earlier intent (ordinal IntentId) delivers the shared member");
+        world.Logs.Should().ContainSingle(l => l.Contains(NotifyHandler.Codes.GroupMemberDuplicate) && l.Contains(MemberB.ToString()));
+        metrics.Skipped.Should().Equal((NotificationOwnerRefusal.ProducerRulesNotice, NotifyHandler.ReasonGroupMemberDuplicate));
+    }
+
+    [Fact(DisplayName = "407c owner decision 7 (must fire): two unconfigured team roles of one rule fall back to the same paralegal once")]
+    public async Task TwoFallbacksToTheSamePerson_GiveOneNotice()
+    {
+        var world = new World { Groups = NoticeGroupSettings.None };
+        var (first, second) = Ordered(Notify("annuity", TeamRole), Notify("docketing", "DOCKETING_TEAM"));
+
+        await world.Handler().ApplyAsync(world.Context(first, first, second), OutcomeApplyMode.Apply, CancellationToken.None);
+        await world.Handler().ApplyAsync(world.Context(second, first, second), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        world.Outbox.Select(r => r.GetAttributeValue<EntityReference>("ownerid").Id).Should().Equal(Paralegal);
+        world.Outbox.Single().Id.Should().Be(NotifyHandler.OutboxRowIdFor(first.IntentId, Paralegal));
+    }
+
+    [Theory(DisplayName = "407c owner decision 7 (must not fire): a shared member is NOT deduped against a group intent of another rule, or a gated (non-Auto) one")]
+    [InlineData("other-rule")]
+    [InlineData("confirm-gate")]
+    public async Task ASharedMember_IsNotDeduped_AgainstAGroupIntentThatDoesNotNotifyThem(string @case)
+    {
+        var world = TwoGroups();
+        var other = Notify("docketing", "DOCKETING_TEAM", @case == "other-rule" ? new PlanRuleReference { RuleKey = "US-OTHER", Version = 1, ContentHash = Rule.ContentHash } : null);
+        if (@case == "confirm-gate")
+            other = other with { Gate = ContentGate.Confirm };
+        var group = Notify("annuity", TeamRole);
+
+        await world.Handler().ApplyAsync(world.Context(group, other, group), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        world.Outbox.Select(r => r.GetAttributeValue<EntityReference>("ownerid").Id).Should().Equal(MemberA, MemberB);
+        world.Logs.Should().NotContain(l => l.Contains(NotifyHandler.Codes.GroupMemberDuplicate));
+    }
+
+    [Fact(DisplayName = "407c owner decision 7 (must not fire): the EARLIER group intent never skips a shared member for a later one")]
+    public async Task TheEarlierGroupIntent_DeliversTheSharedMember()
+    {
+        var world = TwoGroups();
+        var (first, second) = Ordered(Notify("annuity", TeamRole), Notify("docketing", "DOCKETING_TEAM"));
+
+        await world.Handler().ApplyAsync(world.Context(first, first, second), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        world.Outbox.Should().Contain(r => r.GetAttributeValue<EntityReference>("ownerid").Id == MemberB);
+        world.Logs.Should().NotContain(l => l.Contains(NotifyHandler.Codes.GroupMemberDuplicate));
+    }
+
+    // ── uac-r2 condition (b): the save-time check is advisory; delivery re-checks everything ──────────────────────
+
+    [Theory(DisplayName = "407c uac-r2 (b): a team valid at save that gains a role or a share afterwards is refused at delivery and falls back")]
+    [InlineData("has-role", NoticeGroups.Outcomes.HasRole)]
+    [InlineData("has-share", NoticeGroups.Outcomes.HasShare)]
+    public async Task ATeamValidAtSave_ThatChangesAfterwards_IsRefusedAtDelivery(string change, string outcome)
+    {
+        var world = new World();
+        var settings = new System.Text.Json.Nodes.JsonObject
+        {
+            ["noticeGroups"] = new System.Text.Json.Nodes.JsonObject
+            {
+                ["groups"] = new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject { ["role"] = TeamRole, ["teamId"] = Team.ToString("D") }),
+            },
+        };
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(world.Configuration).Build();
+        (await Sprk.Bff.Api.Services.Rules.Admin.DocketingSettingsValidator.CheckNoticeGroupTeamsAsync(world.DataverseMock().Object, configuration, settings, CancellationToken.None))
+            .Should().BeEmpty("the team is an eligible notice group when the settings are saved");
+
+        world.Arrange(change);
+        var result = await world.Handler().ApplyAsync(world.Context(Notify("annuity", TeamRole)), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        result.Should().Be(OutcomeApplyResult.Done);
+        world.Outbox.Select(r => r.GetAttributeValue<EntityReference>("ownerid").Id).Should().Equal(Paralegal);
+        world.Logs.Should().Contain(l => l.Contains(NotifyHandler.Codes.GroupIneligible) && l.Contains(outcome));
     }
 
     // ── Fallback: Assigned Paralegal 1, under the same gates, coded and counted ───────────────────────────────────
@@ -458,16 +580,43 @@ public sealed class NoticeGroupNotifyTests
 
     // ── Must not fire: 407a's routes are unchanged ────────────────────────────────────────────────────────────────
 
-    [Fact(DisplayName = "407c (must not fire): a team role the settings do not map stays role_not_in_map (407a): no team read, no fallback")]
-    public async Task AnUnmappedTeamRole_StaysRoleNotInMap()
+    [Theory(DisplayName = "407c owner decision 6 (must fire): a notice team role with no group configured falls back to Assigned Paralegal 1, coded and counted; no team read")]
+    [InlineData("DOCKETING_TEAM", false)]
+    [InlineData("ANNUITY_TEAM", true)]
+    public async Task AnUnconfiguredTeamRole_FallsBack(string role, bool otherRoleMapped)
+    {
+        using var metrics = new SkippedMetrics();
+        var world = new World
+        {
+            Groups = otherRoleMapped
+                ? new NoticeGroupSettings { TeamByRole = new Dictionary<string, Guid>(StringComparer.Ordinal) { ["DOCKETING_TEAM"] = Team } }
+                : NoticeGroupSettings.None,
+        };
+        var intent = Notify("docketing", role);
+
+        var result = await world.Handler().ApplyAsync(world.Context(intent), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        result.Should().Be(OutcomeApplyResult.Done);
+        world.Queries.Should().NotContain("team");
+        world.Outbox.Should().ContainSingle().Which.Id.Should().Be(NotifyHandler.OutboxRowIdFor(intent.IntentId, Paralegal));
+        world.Logs.Should().Contain(l => l.Contains(NotifyHandler.Codes.GroupUnconfigured) && l.Contains(NoticeGroups.Outcomes.Unconfigured) && l.Contains(NoticeGroups.FallbackRole));
+        metrics.Skipped.Should().Equal((NotificationOwnerRefusal.ProducerRulesNotice, NotifyHandler.ReasonGroupFallback));
+    }
+
+    [Theory(DisplayName = "407c owner decision 6 (must not fire): a code outside the closed notice team list is not a notice group: it stays role_not_in_map (407a), no fallback")]
+    [InlineData("LEGAL_TEAM")]
+    [InlineData("annuity_team")]
+    [InlineData("RESPONSIBLE_ATTORNEY")]
+    public async Task ACodeOutsideTheClosedTeamList_StaysRoleNotInMap(string role)
     {
         var world = new World { Groups = NoticeGroupSettings.None };
 
-        var result = await world.Handler().ApplyAsync(world.Context(Notify("docketing", "DOCKETING_TEAM")), OutcomeApplyMode.Apply, CancellationToken.None);
+        var result = await world.Handler().ApplyAsync(world.Context(Notify("docketing", role)), OutcomeApplyMode.Apply, CancellationToken.None);
 
         result.Should().Be(OutcomeApplyResult.Refused(NotifyHandler.Codes.RoleNotInMap));
         world.Queries.Should().BeEmpty();
         world.Outbox.Should().BeEmpty();
+        world.Logs.Should().NotContain(l => l.Contains(NotifyHandler.Codes.GroupUnconfigured));
     }
 
     [Fact(DisplayName = "407c (must not fire): a person role code is never treated as a notice group, even if a settings body maps it")]
@@ -497,6 +646,21 @@ public sealed class NoticeGroupNotifyTests
         Channel = RuleNotifyChannel.InApp,
     };
 
+    /// <summary>The two intents in ordinal IntentId order (the order the cross-group dedupe uses).</summary>
+    private static (NotifyIntent First, NotifyIntent Second) Ordered(NotifyIntent a, NotifyIntent b) =>
+        string.CompareOrdinal(a.IntentId, b.IntentId) < 0 ? (a, b) : (b, a);
+
+    /// <summary>ANNUITY_TEAM is Team (members A, B); DOCKETING_TEAM is SecondTeam (members B, C).</summary>
+    private static World TwoGroups()
+    {
+        var world = new World
+        {
+            Groups = new NoticeGroupSettings { TeamByRole = new Dictionary<string, Guid>(StringComparer.Ordinal) { [TeamRole] = Team, ["DOCKETING_TEAM"] = SecondTeam } },
+        };
+        world.SecondMembers.AddRange([(MemberB, false), (MemberC, false)]);
+        return world;
+    }
+
     // ── The world ─────────────────────────────────────────────────────────────────────────────────────────────────
 
     private sealed class World
@@ -515,6 +679,9 @@ public sealed class NoticeGroupNotifyTests
         public List<QueryExpression> ShareQueries { get; } = [];
         public Dictionary<string, string?> Configuration { get; } = [];
         public List<(Guid Id, bool Disabled)> Members { get; } = [(MemberA, false), (MemberB, false)];
+
+        /// <summary>The members of <see cref="SecondTeam"/>, an eligible Access team (owner decision 7 tests).</summary>
+        public List<(Guid Id, bool Disabled)> SecondMembers { get; } = [];
         public HashSet<string> FailQueryOf { get; } = [];
 
         public HashSet<Guid> External { get; } = [];
@@ -579,7 +746,8 @@ public sealed class NoticeGroupNotifyTests
             return new OutcomeContext(request, intent, ContentGate.Auto, new EngineRunRoute(EngineRunKind.Evaluation, Run));
         }
 
-        public NotifyHandler Handler()
+        /// <summary>The in-memory Dataverse (app-only): the handler and the save-time check (DocketingSettingsValidator) read the same team.</summary>
+        public Mock<IGenericEntityService> DataverseMock()
         {
             var dataverse = new Mock<IGenericEntityService>();
             dataverse.Setup(d => d.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
@@ -606,6 +774,20 @@ public sealed class NoticeGroupNotifyTests
                         throw new TimeoutException("Simulated read fault");
                     switch (q.EntityName)
                     {
+                        case "team" when (Guid)q.Criteria.Conditions.Single(c => c.AttributeName == "teamid").Values[0] == SecondTeam:
+                            return new EntityCollection([new Entity("team", SecondTeam)
+                            {
+                                ["name"] = "Docketing Notices", ["isdefault"] = false, ["systemmanaged"] = false, ["teamtype"] = new OptionSetValue(NoticeGroups.AccessTeamType),
+                            }]);
+                        case "teamroles" or "principalobjectaccess" when q.Criteria.Conditions.Any(c => c.Values.Count > 0 && c.Values[0] is Guid g && g == SecondTeam):
+                            return new EntityCollection();
+                        case "systemuser" when q.LinkEntities.Single().LinkCriteria.Conditions.Single().Values[0] is Guid g && g == SecondTeam:
+                            MemberQueries.Add(q);
+                            return new EntityCollection(SecondMembers.Take(q.TopCount ?? int.MaxValue).Select(m => new Entity("systemuser", m.Id)
+                            {
+                                ["isdisabled"] = m.Disabled,
+                                ["accessmode"] = new OptionSetValue(0),
+                            }).ToList());
                         case "team":
                             q.Criteria.Conditions.Should().ContainSingle(c => c.AttributeName == "teamid" && (Guid)c.Values[0] == Team);
                             if (!TeamExists)
@@ -650,6 +832,12 @@ public sealed class NoticeGroupNotifyTests
                     return e.Id;
                 });
 
+            return dataverse;
+        }
+
+        public NotifyHandler Handler()
+        {
+            var dataverse = DataverseMock();
             var links = new AssignedAccessTestDoubles.FakeAssignedAccessStore();
             links.UsersByLink[AttorneyContact] = [new AssignedLinkCandidate(Attorney, AttorneyContact, null, false, 0, null, false)];
             links.UsersByLink[ParalegalContact] = [new AssignedLinkCandidate(Paralegal, ParalegalContact, null, false, 0, null, false)];

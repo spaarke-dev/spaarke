@@ -38,12 +38,15 @@ public class NoticeGroupGrantsNothingGuardTests
 
     private static readonly string[] NoticeGroupTypes = ["NoticeGroups", "NoticeGroupSettings", "NoticeGroupResolution", "NoticeGroupMember"];
 
-    /// <summary>The files that may name a notice group type: the Notify outcome folder, the settings snapshot and its loader.</summary>
+    /// <summary>The files that may name a notice group type: the Notify outcome folder, the settings snapshot and its loader, and the settings
+    /// validator and service (the save-time team check, owner decision 2026-12-13: reads only, so the write scan below covers them too).</summary>
     private static readonly string[] AllowedFiles =
     [
         "src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Notify/",
         "src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Core/GatePolicy.cs",
         "src/server/api/Sprk.Bff.Api/Services/Rules/Admin/DocketingRunSettingsLoader.cs",
+        "src/server/api/Sprk.Bff.Api/Services/Rules/Admin/DocketingSettingsValidator.cs",
+        "src/server/api/Sprk.Bff.Api/Services/Rules/Admin/DocketingSettingsService.cs",
     ];
 
     private static readonly HashSet<string> TeamTables = new(StringComparer.OrdinalIgnoreCase)

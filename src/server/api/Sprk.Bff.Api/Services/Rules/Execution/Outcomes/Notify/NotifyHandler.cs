@@ -107,10 +107,10 @@ internal sealed class NotifyHandler : IOutcomeHandler
         [
             NoSourceAction, RoleNotInMap, ExternalRole, RecipientUnresolved, RecipientUnreadable, RecipientExternal, AccessRefused,
             AccessUnverified, OwnerReadMissing, OutboxWriteFailed, GroupMissing, GroupIneligible, GroupEmpty, GroupUnreadable, GroupTooLarge,
-            GroupMemberIneligible, GroupMemberDuplicate, GroupNoneDelivered,
+            GroupUnconfigured, GroupMemberIneligible, GroupMemberDuplicate, GroupNoneDelivered,
         ];
 
-        // ── Task 407c: notice groups. The four fallback codes are logged and counted; the intent then ends as its fallback recipient does. ──
+        // ── Task 407c: notice groups. The six fallback codes are logged and counted; the intent then ends as its fallback recipient does. ──
 
         /// <summary>The notice group's team does not exist: the notice falls back to Assigned Paralegal 1 (logged and counted).</summary>
         public const string GroupMissing = "rules.notify.group_missing";
@@ -124,8 +124,11 @@ internal sealed class NotifyHandler : IOutcomeHandler
         /// <summary>The team, its roles or its members could not be read (a fault): retried; on the final delivery it falls back.</summary>
         public const string GroupUnreadable = "rules.notify.group_unreadable";
 
-        /// <summary>The team has more members than the cap: the intent is refused with this code, never truncated, and there is no fallback.</summary>
+        /// <summary>The team has more members than the settings cap: never truncated; falls back (owner decision 2026-12-13).</summary>
         public const string GroupTooLarge = "rules.notify.group_too_large";
+
+        /// <summary>The role is a notice team role code the settings map to no group: falls back (owner decision 2026-12-13).</summary>
+        public const string GroupUnconfigured = "rules.notify.group_unconfigured";
 
         /// <summary>One member is not an enabled person (disabled, an application or non-interactive account): that member is dropped.</summary>
         public const string GroupMemberIneligible = "rules.notify.group_member_ineligible";
@@ -139,9 +142,6 @@ internal sealed class NotifyHandler : IOutcomeHandler
 
     /// <summary>Task 407c count reasons (<c>notification.recipient_skipped</c>, producer rules-notice): the group was not used and the notice fell back.</summary>
     internal const string ReasonGroupFallback = "notice-group-fallback";
-
-    /// <summary>Task 407c: the group was refused for its size (no fallback).</summary>
-    internal const string ReasonGroupTooLarge = "notice-group-too-large";
 
     /// <summary>Task 407c: a member was dropped because it is not an enabled person.</summary>
     internal const string ReasonGroupMemberIneligible = "notice-group-member-ineligible";
@@ -221,9 +221,15 @@ internal sealed class NotifyHandler : IOutcomeHandler
             return Refuse(Codes.NoSourceAction, intent, sourceActionId, null);
         }
 
-        // Task 407c: a team role code the settings map to a notice group (never a person role code: those keep their contact column).
-        if (!TaskAssigneeRoles.TryColumnOf(intent.RecipientRole, out _) && _settings.NoticeGroups.TryTeamOf(intent.RecipientRole, out var teamId))
-            return await ApplyGroupAsync(context, intent, sourceActionId, teamId, finalDelivery, ct).ConfigureAwait(false);
+        // Task 407c: a team role code the settings map to a notice group (never a person role code: those keep their contact column). A
+        // closed notice team role code the settings map to no group falls back (owner decision 2026-12-13), coded and counted.
+        if (!TaskAssigneeRoles.TryColumnOf(intent.RecipientRole, out _))
+        {
+            if (_settings.NoticeGroups.TryTeamOf(intent.RecipientRole, out var teamId))
+                return await ApplyGroupAsync(context, intent, sourceActionId, teamId, finalDelivery, ct).ConfigureAwait(false);
+            if (ContentEnumNames.TryParse<RuleNoticeTeamRole>(intent.RecipientRole, out _))
+                return await ApplyUnconfiguredAsync(context, intent, sourceActionId, finalDelivery, ct).ConfigureAwait(false);
+        }
 
         // 1) Resolve: the role's one enabled person, through the closed map and ContactUserRepresentation only.
         var recipient = await NotifyRecipients.ResolveAsync(_dataverse, _people, sourceActionId, intent.RecipientRole, _logger, ct).ConfigureAwait(false);
@@ -235,11 +241,12 @@ internal sealed class NotifyHandler : IOutcomeHandler
 
     /// <summary>
     /// Task 407c: a notice to a NOTICE GROUP (<see cref="NoticeGroups"/>). The record the notice names is read as for any role (the source
-    /// Action's core record, else the source Action), then the group: a group that is missing, ineligible or empty, or unreadable on the
-    /// final delivery, falls back to <see cref="NoticeGroups.FallbackRole"/> (coded and counted, never silent); unreadable before the final
-    /// delivery is a fault the run retries; too large is refused (coded, counted, no fallback, never truncated). Each member then passes
+    /// Action's core record, else the source Action), then the group: a group that is missing, ineligible, empty or larger than the settings
+    /// cap (never truncated), or unreadable on the final delivery, falls back to <see cref="NoticeGroups.FallbackRole"/> (coded and counted,
+    /// never silent; owner decisions 2026-12-13); unreadable before the final delivery is a fault the run retries. Each member then passes
     /// <see cref="DeliverAsync"/>, the same gates as any recipient, in systemuserid order, after two member drops of its own: not an enabled
-    /// person (coded, counted), and already notified by another Auto Notify intent of the same rule in this plan (deduped, coded, counted).
+    /// person (coded, counted), and already notified by another Auto Notify intent of the same rule in this plan (a person intent, or an
+    /// earlier group intent: <see cref="CoveredByOtherIntentsAsync"/>; deduped, coded, counted).
     /// A member's transient fault propagates (the run is retried; members already delivered are found by the delivered-row lookup).
     /// Done when at least one member was delivered or covered by another intent; otherwise <see cref="Codes.GroupNoneDelivered"/>.
     /// </summary>
@@ -273,7 +280,7 @@ internal sealed class NotifyHandler : IOutcomeHandler
         if (recordRef is not { } record)
             return Unresolved(intent, sourceActionId, new NotifyRecipient(NotifyRecipientStatus.Unreadable, null, null, null, NotifyRecipients.Outcomes.ParentUnreadable), finalDelivery, pending);
 
-        var group = await NoticeGroups.ResolveAsync(_dataverse, _configuration, teamId, ct).ConfigureAwait(false);
+        var group = await NoticeGroups.ResolveAsync(_dataverse, _configuration, teamId, _settings.NoticeGroups.MaxMembers, ct).ConfigureAwait(false);
         switch (group.Status)
         {
             case NoticeGroupStatus.Unreadable when !finalDelivery:
@@ -282,19 +289,16 @@ internal sealed class NotifyHandler : IOutcomeHandler
                     Producer, Codes.GroupUnreadable, group.Outcome, teamId, group.Fault?.GetType().Name ?? "none", intent.Rule.RuleKey);
                 throw new NotifyTransientFaultException(Codes.GroupUnreadable, group.Fault);
             case NoticeGroupStatus.Unreadable:
-                return await FallBackAsync(context, intent, sourceActionId, teamId, Codes.GroupUnreadable, group, finalDelivery, pending, ct).ConfigureAwait(false);
+                return await FallBackAsync(context, intent, sourceActionId, teamId, Codes.GroupUnreadable, group.Outcome, group.Fault, finalDelivery, pending, ct).ConfigureAwait(false);
             case NoticeGroupStatus.Missing:
-                return await FallBackAsync(context, intent, sourceActionId, teamId, Codes.GroupMissing, group, finalDelivery, pending, ct).ConfigureAwait(false);
+                return await FallBackAsync(context, intent, sourceActionId, teamId, Codes.GroupMissing, group.Outcome, null, finalDelivery, pending, ct).ConfigureAwait(false);
             case NoticeGroupStatus.Ineligible:
-                return await FallBackAsync(context, intent, sourceActionId, teamId, Codes.GroupIneligible, group, finalDelivery, pending, ct).ConfigureAwait(false);
+                return await FallBackAsync(context, intent, sourceActionId, teamId, Codes.GroupIneligible, group.Outcome, null, finalDelivery, pending, ct).ConfigureAwait(false);
             case NoticeGroupStatus.Empty:
-                return await FallBackAsync(context, intent, sourceActionId, teamId, Codes.GroupEmpty, group, finalDelivery, pending, ct).ConfigureAwait(false);
+                return await FallBackAsync(context, intent, sourceActionId, teamId, Codes.GroupEmpty, group.Outcome, null, finalDelivery, pending, ct).ConfigureAwait(false);
             case NoticeGroupStatus.TooLarge:
-                _logger.LogWarning(
-                    "[{Producer}] notice not written ({Code}): notice group {TeamId} has more than {Cap} members; refused, not truncated, no fallback (rule {RuleKey}).",
-                    Producer, Codes.GroupTooLarge, teamId, NoticeGroups.MaxMembers, intent.Rule.RuleKey);
-                pending.Skipped(ReasonGroupTooLarge);
-                return Refuse(Codes.GroupTooLarge, intent, sourceActionId, null);
+                // Owner decision 2026-12-13: over the settings cap falls back (never a truncated list).
+                return await FallBackAsync(context, intent, sourceActionId, teamId, Codes.GroupTooLarge, group.Outcome, null, finalDelivery, pending, ct).ConfigureAwait(false);
             case NoticeGroupStatus.Resolved:
                 break;
             default:
@@ -329,17 +333,31 @@ internal sealed class NotifyHandler : IOutcomeHandler
     }
 
     /// <summary>
+    /// Task 407c (owner decision 2026-12-13): a closed notice team role code the settings map to no group falls back as a group that cannot be
+    /// used does (<see cref="Codes.GroupUnconfigured"/>, counted as <see cref="ReasonGroupFallback"/> when the intent settles; no team read).
+    /// </summary>
+    private async Task<OutcomeApplyResult> ApplyUnconfiguredAsync(
+        OutcomeContext context, NotifyIntent intent, Guid sourceActionId, bool finalDelivery, CancellationToken ct)
+    {
+        var pending = new PendingCounts();
+        var result = await FallBackAsync(
+            context, intent, sourceActionId, Guid.Empty, Codes.GroupUnconfigured, NoticeGroups.Outcomes.Unconfigured, null, finalDelivery, pending, ct).ConfigureAwait(false);
+        pending.Flush();
+        return result;
+    }
+
+    /// <summary>
     /// Task 407c: the group was not used (<paramref name="code"/>, logged and counted as <see cref="ReasonGroupFallback"/>), so the notice goes
     /// to the one person <see cref="NoticeGroups.FallbackRole"/> names, through the same resolution and the same gates as a person role
     /// (a fault there is retried as in 407a). A fallback person another Auto Notify intent of the rule already notifies is deduped.
     /// </summary>
     private async Task<OutcomeApplyResult> FallBackAsync(
-        OutcomeContext context, NotifyIntent intent, Guid sourceActionId, Guid teamId, string code, NoticeGroupResolution group,
+        OutcomeContext context, NotifyIntent intent, Guid sourceActionId, Guid teamId, string code, string? outcome, Exception? fault,
         bool finalDelivery, PendingCounts pending, CancellationToken ct)
     {
         _logger.LogWarning(
             "[{Producer}] notice group not used ({Code}, {Outcome}): group {TeamId} ({ExceptionType}); falling back to {FallbackRole} (rule {RuleKey}).",
-            Producer, code, group.Outcome, teamId, group.Fault?.GetType().Name ?? "none", NoticeGroups.FallbackRole, intent.Rule.RuleKey);
+            Producer, code, outcome, teamId, fault?.GetType().Name ?? "none", NoticeGroups.FallbackRole, intent.Rule.RuleKey);
         pending.Skipped(ReasonGroupFallback);
 
         var recipient = await NotifyRecipients.ResolveAsync(_dataverse, _people, sourceActionId, NoticeGroups.FallbackRole, _logger, ct).ConfigureAwait(false);
@@ -357,10 +375,13 @@ internal sealed class NotifyHandler : IOutcomeHandler
     }
 
     /// <summary>
-    /// Task 407c dedupe: the people the OTHER Notify intents of the same rule in this plan notify through a person role (the closed map,
-    /// not the external role) at an effective Auto gate (so they are delivered in this run, not held). Resolved through the same
-    /// <see cref="NotifyRecipients.ResolveAsync"/>. A role that does not resolve (or whose read faults) covers nobody: the member is then
-    /// notified by the group too (a possible second notice is preferred to a lost one). Never throws but for cancellation.
+    /// Task 407c dedupe: the people the OTHER Notify intents of the same rule in this plan notify at an effective Auto gate (so they are
+    /// delivered in this run, not held): (1) through a person role (the closed map, not the external role), resolved through the same
+    /// <see cref="NotifyRecipients.ResolveAsync"/>; (2) owner decision 2026-12-13, a member in two of one rule's groups gets one notice:
+    /// through an EARLIER notice team intent (ordinal <see cref="PlanIntent.IntentId"/> order, so exactly one of two group intents delivers a
+    /// shared member), whose recipients are its group's enabled members, or its fallback person when that group cannot be used or is not
+    /// configured. A role that does not resolve, or a group or role whose read faults, covers nobody: the member is then notified here too
+    /// (a possible second notice is preferred to a lost one). Never throws but for cancellation.
     /// </summary>
     private async Task<IReadOnlySet<Guid>> CoveredByOtherIntentsAsync(OutcomeContext context, NotifyIntent intent, Guid sourceActionId, CancellationToken ct)
     {
@@ -369,19 +390,50 @@ internal sealed class NotifyHandler : IOutcomeHandler
         {
             if (string.Equals(other.IntentId, intent.IntentId, StringComparison.Ordinal)
                 || !string.Equals(other.Rule.RuleKey, intent.Rule.RuleKey, StringComparison.Ordinal)
-                || !TaskAssigneeRoles.TryColumnOf(other.RecipientRole, out _)
                 || string.Equals(other.RecipientRole, NotifyRecipients.ExternalRoleCode, StringComparison.Ordinal)
                 || GatePolicy.Effective(other, _settings) != ContentGate.Auto)
             {
                 continue;
             }
 
-            var resolved = await NotifyRecipients.ResolveAsync(_dataverse, _people, sourceActionId, other.RecipientRole, _logger, ct).ConfigureAwait(false);
-            if (resolved is { Status: NotifyRecipientStatus.Resolved, SystemUserId: { } user })
-                covered.Add(user);
+            if (TaskAssigneeRoles.TryColumnOf(other.RecipientRole, out _))
+            {
+                var resolved = await NotifyRecipients.ResolveAsync(_dataverse, _people, sourceActionId, other.RecipientRole, _logger, ct).ConfigureAwait(false);
+                if (resolved is { Status: NotifyRecipientStatus.Resolved, SystemUserId: { } user })
+                    covered.Add(user);
+            }
+            else if (string.CompareOrdinal(other.IntentId, intent.IntentId) < 0
+                     && (_settings.NoticeGroups.TryTeamOf(other.RecipientRole, out _) || ContentEnumNames.TryParse<RuleNoticeTeamRole>(other.RecipientRole, out _)))
+            {
+                await AddGroupRecipientsAsync(covered, other.RecipientRole, sourceActionId, ct).ConfigureAwait(false);
+            }
         }
 
         return covered;
+    }
+
+    /// <summary>
+    /// The people an earlier notice team intent notifies (see <see cref="CoveredByOtherIntentsAsync"/>): its group's enabled members when the
+    /// group resolves; its fallback person when the group is missing, ineligible, empty, too large or not configured; nobody when the group
+    /// read faults.
+    /// </summary>
+    private async Task AddGroupRecipientsAsync(HashSet<Guid> covered, string role, Guid sourceActionId, CancellationToken ct)
+    {
+        if (_settings.NoticeGroups.TryTeamOf(role, out var teamId))
+        {
+            var group = await NoticeGroups.ResolveAsync(_dataverse, _configuration, teamId, _settings.NoticeGroups.MaxMembers, ct).ConfigureAwait(false);
+            if (group.Status == NoticeGroupStatus.Unreadable)
+                return;
+            if (group.Status == NoticeGroupStatus.Resolved)
+            {
+                covered.UnionWith(group.Members.Where(m => m.IsEnabledPerson).Select(m => m.SystemUserId));
+                return;
+            }
+        }
+
+        var fallback = await NotifyRecipients.ResolveAsync(_dataverse, _people, sourceActionId, NoticeGroups.FallbackRole, _logger, ct).ConfigureAwait(false);
+        if (fallback is { Status: NotifyRecipientStatus.Resolved, SystemUserId: { } user })
+            covered.Add(user);
     }
 
     private void LogDuplicate(Guid user, Guid teamId, NotifyIntent intent, PendingCounts pending)

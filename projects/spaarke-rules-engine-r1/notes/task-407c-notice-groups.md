@@ -61,7 +61,7 @@ A member (or the fallback paralegal) who is the resolved person of ANOTHER Notif
 
 ### Size cap
 
-`NoticeGroups.MaxMembers` = 50. The member read asks for 51; 51 refuses the whole group: `Refused(rules.notify.group_too_large)`, counted `notice-group-too-large`, no row, no fallback. Never truncated.
+SUPERSEDED by the owner decisions of 2026-12-13 (below): the cap is the setting `noticeGroups.maxMembers` (default 50, hard maximum 500), and a group over it falls back. Originally: `NoticeGroups.MaxMembers` = 50, the member read asked for 51, and 51 refused the whole group (`Refused(rules.notify.group_too_large)`, counted `notice-group-too-large`, no row, no fallback). Never truncated, then or now.
 
 ### Fallback (Assigned Paralegal 1, the 421 code `assignedParalegal1`)
 
@@ -90,7 +90,7 @@ The fallback resolves `assignedParalegal1` through `NotifyRecipients.ResolveAsyn
 
 ## Schema decisions and open owner questions
 
-No Dataverse column, table, option or solution component is added. A notice group is identified by the settings mapping (role code → team id) plus the platform's own team type (Access). Open questions:
+No Dataverse column, table, option or solution component is added. A notice group is identified by the settings mapping (role code → team id) plus the platform's own team type (Access). Open questions (all answered by the owner on 2026-12-13; see "Owner decisions 2026-12-13" below):
 
 1. **Settings mapping vs a team marker.** The mapping lives in the docketing settings (customer-administered, versioned, audited). The alternative is a marker column on `team` (for example `sprk_noticegrouprole`) so a team declares itself; not built (no column without the owner). Keep the settings mapping?
 2. **Access team as the type.** A notice group must be a user-created Access team. An existing Owner team with no role and no row can be converted (`ConvertOwnerTeamToAccessTeam`, one-way). Agree?
@@ -230,3 +230,76 @@ Run these, in order, in the environment BEFORE its docketing settings first name
 ### DEV probe of the share query (2026-12-13, read-only)
 
 The SHARES query (`principalobjectaccessset?$select=principalobjectaccessid&$filter=principalid eq <team> and (accessrightsmask gt 0 or inheritedaccessrightsmask gt 0)&$top=1`) ran against spaarkedev1 for all 22 teams: 18 owner teams (teamtype 0) and 4 access teams (teamtype 1). There were no errors, and 8 teams returned a share row. The query is valid on DEV, and the filter on both masks is accepted. It was run with the operator's delegated az CLI token, not the BFF app identity, so it validates the query's shape, not the app user's read privilege on principalobjectaccess. That privilege is the platform's (the app user is System Administrator on DEV).
+
+## Owner decisions 2026-12-13 (the eight open questions), and what changed
+
+| # | Decision | Built |
+|---|---|---|
+| 1 | Groups are set up in docketing settings; no Dataverse column | As built (no change) |
+| 2 | Access teams only | As built (no change) |
+| 3 | Cap 50, adjustable in settings | `noticeGroups.maxMembers` (settings schema: integer, minimum 1, maximum 500, default 50). `NoticeGroupSettings.MaxMembers` carries it to `NoticeGroups.ResolveAsync`, which reads at most cap + 1 members |
+| 4 | Over the cap falls back to `assignedParalegal1`, coded and counted | `NoticeGroupStatus.TooLarge` → `FallBackAsync` with `rules.notify.group_too_large` (outcome `too-large`), counted `notice-group-fallback`. Never truncated. The `notice-group-too-large` reason is removed |
+| 5 | Ineligible falls back | As built (no change) |
+| 6 | A team role with no group configured falls back, coded and counted | A closed notice team role code (`RuleNoticeTeamRole`) with no mapping → `ApplyUnconfiguredAsync` → `FallBackAsync` with the new code `rules.notify.group_unconfigured` (outcome `unconfigured`), counted `notice-group-fallback`; no team read. A code outside the closed list stays `rules.notify.role_not_in_map` (407a) |
+| 7 | A member in two of one rule's groups gets one notice | `CoveredByOtherIntentsAsync` also covers the recipients of every EARLIER (ordinal `IntentId`) Auto notice team intent of the same rule. Those recipients are its group's enabled members, or its fallback person when the group cannot be used or is not configured. A group read that faults covers nobody. Exactly one of two group intents delivers a shared member; the later one logs `group_member_duplicate`, counted `notice-group-duplicate`. Two fallbacks to the same paralegal give one notice |
+| 8 | A wrong team id is caught at save | `DocketingSettingsValidator.CheckNoticeGroupTeamsAsync` is called from `DocketingSettingsService.CheckAsync`, so it runs on propose and on apply. It reads each mapped team app-only through `NoticeGroups.ResolveAsync`, with the same reads and eligibility rules as delivery. Outcomes: missing → 400 `rules.settings.notice_group_team_missing`; ineligible → 400 `rules.settings.notice_group_team_ineligible` (the outcome is in the message); unreadable → 503 `rules.settings.notice_group_team_unverified` (nothing saved). A definite answer wins over an unreadable one. An empty or over-cap group is saved, because membership changes without a save and delivery falls back for both |
+
+**Hard maximum (uac-r2 condition a): 500** (`NoticeGroups.HardMaxMembers`). 500 is the bound because:
+- the member read stays one page (TopCount 501, far under Dataverse's 5,000-row page);
+- each member costs about four reads and one write in one delivery;
+- a larger list belongs in a distribution list.
+
+Where it is enforced:
+- **Schema and settings service:** `maximum: 500`; 501, 0, 2.5 and "50" are refused at save.
+- **Run loader:** `NoticeGroupsOf` refuses a non-number, a fraction, or a value < 1 or > 500 with `notice-groups-unreadable`, fail closed. 50.0 reads as 50, as the schema's `integer` does.
+- **Resolver:** `NoticeGroups.ResolveAsync` clamps to 1..500 again, so no path reads more than 501 members.
+
+**The save-time check is advisory (uac-r2 condition b).** A team can gain a role, a share or members after the save, so the Notify handler re-checks everything at every delivery; nothing at run time trusts the save check. Test: `ATeamValidAtSave_ThatChangesAfterwards_IsRefusedAtDelivery` (has-role, has-share). It passes the save check against the same in-memory Dataverse, then the team changes, then delivery refuses it (`group_ineligible`) and falls back.
+
+**Guard.** `NoticeGroupGrantsNothingGuardTests.AllowedFiles` adds `DocketingSettingsValidator.cs` and `DocketingSettingsService.cs`, which name `NoticeGroups` for the save check. Both are therefore also scanned for owner, share, team, membership and role writes; they make none. `DocketingSettingsService` gains an `IConfiguration` constructor parameter, which the security team names need.
+
+**Interactive path (existing known limit K1, consequence).** On the interactive commit path `GateSettings.NoticeGroups` is empty (the settings are not loaded there). With decision 6, a team role notice committed interactively now falls back to the paralegal (`group_unconfigured`), where before it ended `role_not_in_map`. The job path is not affected.
+
+**Tests (part B):**
+- **Must fire:**
+  - over the default cap and over a settings cap → fallback;
+  - unconfigured `DOCKETING_TEAM` and `ANNUITY_TEAM` → fallback;
+  - shared member → one notice, from the earlier intent;
+  - two unconfigured fallbacks → one notice;
+  - save check: missing, ineligible and unreadable → refused;
+  - loader: cap 501, 100000, 0, -1, 2.5, "50" or true → fail closed;
+  - schema: cap 0, 501, 100000, 2.5 or "50" → refused;
+  - valid at save, then a role or a share → refused at delivery and falls back.
+- **Must not fire:**
+  - at the default cap and at a settings cap → delivered whole;
+  - `LEGAL_TEAM`, `annuity_team` and `RESPONSIBLE_ATTORNEY` → `role_not_in_map`, no fallback;
+  - a group intent of another rule, or a gated one, does not dedupe;
+  - the earlier intent always delivers;
+  - an eligible team → saved; settings without groups → no team read;
+  - cap 1, 120, 120.0 and 500 → read.
+- **Changed tests:**
+  - the 407a theory and seam tests that used `DOCKETING_TEAM` / `ANNUITY_TEAM` as an unmapped role now use `LEGAL_TEAM`;
+  - the seam over-cap test now asserts the fallback.
+
+**Seeding.** Each break was applied to a copy and the BFF tests filtered to NoticeGroup, DocketingSettings, DocketingRunSettings and Notify (326 tests) were run; the file was then restored and re-stamped. Every break was caught:
+
+| Seed | Break | Result |
+|---|---|---|
+| B4 | over cap refuses again (no fallback) | 4 failed |
+| B3a | handler ignores the settings cap | 8 failed |
+| B3b | resolver does not clamp to 500 | 4 failed |
+| B3c | loader accepts a cap up to 100000 | 2 failed |
+| B3d | schema maximum 5000 | 1 failed |
+| B6 | unconfigured team role does not fall back | 3 failed |
+| B7a | no cross-group dedupe | 2 failed |
+| B7b | dedupe in both directions (a shared member is lost) | 3 failed |
+| B8a | save-time check not applied | 3 failed |
+| B8b | an unreadable team passes the save | 1 failed |
+| B8c | an ineligible team passes the save | 1 failed |
+
+RV074 follow-up (commit 2985004523) seeds, also all caught:
+- RV074 accepting any `*_TEAM` text: 1 failed.
+- RV074 accepting a team code on an Email: 1 failed.
+- Parameters loader refusing team codes: 20 failed.
+- Settings service accepting free text: 3 failed.
+- Run loader accepting free text: 3 failed.

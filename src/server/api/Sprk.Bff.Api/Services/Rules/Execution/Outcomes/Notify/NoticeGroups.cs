@@ -19,6 +19,13 @@ internal sealed record NoticeGroupSettings
     /// <summary>The team of each role code (ordinal).</summary>
     public IReadOnlyDictionary<string, Guid> TeamByRole { get; init; } = new Dictionary<string, Guid>(StringComparer.Ordinal);
 
+    /// <summary>
+    /// The most members a group may have (settings <c>noticeGroups.maxMembers</c>, owner decision 2026-12-13; default
+    /// <see cref="NoticeGroups.DefaultMaxMembers"/>). The loader refuses a value outside 1..<see cref="NoticeGroups.HardMaxMembers"/>, and
+    /// <see cref="NoticeGroups.ResolveAsync"/> clamps to that range again, so no more than the hard maximum is ever read.
+    /// </summary>
+    public int MaxMembers { get; init; } = NoticeGroups.DefaultMaxMembers;
+
     /// <summary>True when no role is mapped.</summary>
     public bool IsEmpty => TeamByRole.Count == 0;
 
@@ -45,7 +52,7 @@ internal enum NoticeGroupStatus
     /// <summary>The team has no member, or no member that is an enabled person: settled. Falls back.</summary>
     Empty,
 
-    /// <summary>The team has more members than <see cref="NoticeGroups.MaxMembers"/>: refused, never truncated, and no fallback.</summary>
+    /// <summary>The team has more members than <see cref="NoticeGroupSettings.MaxMembers"/>: never truncated; settled. Falls back (owner decision 2026-12-13).</summary>
     TooLarge,
 
     /// <summary>A read failed: a FAULT. The handler has the run retried; on the final delivery it falls back.</summary>
@@ -78,8 +85,9 @@ internal sealed record NoticeGroupResolution(NoticeGroupStatus Status, IReadOnly
 /// (<see cref="ProductContentOwnerTeam.OwnerTeamName"/>). Every one of those is an Owner team, so the Access-team rule refuses them too
 /// (<see cref="Outcomes.NotAccessTeam"/>); the name check keeps the code exact. A system-managed team (a record access-team template's
 /// per-record team) is refused: its membership is not an administrator's list.</para>
-/// <para><b>Size cap, never truncation.</b> At most <see cref="MaxMembers"/> members are read, plus one: one more than the cap refuses
-/// the whole group (<see cref="NoticeGroupStatus.TooLarge"/>), so no member is silently left out.</para>
+/// <para><b>Size cap, never truncation.</b> At most <see cref="NoticeGroupSettings.MaxMembers"/> members are read, plus one: one more than the cap
+/// sets the whole group aside (<see cref="NoticeGroupStatus.TooLarge"/>; the handler falls back), so no member is silently left out. The cap is a
+/// setting (default <see cref="DefaultMaxMembers"/>) under a hard maximum, <see cref="HardMaxMembers"/>, that no setting can raise.</para>
 /// <para><b>Members.</b> Read through <c>teammembership</c>, de-duplicated by systemuserid and ordered by it (deterministic). Each carries
 /// whether it is an enabled person under the ONE eligibility rule (<see cref="InternalShareEndpoints.ClassifyEligibility"/>, as
 /// <see cref="Sprk.Bff.Api.Services.ExternalAccess.ContactUserRepresentation"/> applies it: <c>rootIsRestricted: false</c>, so a user
@@ -97,10 +105,17 @@ internal static class NoticeGroups
     /// <summary>Dataverse <c>teamtype</c> of an Access team (Owner = 0, Access = 1, Entra security group = 2, Entra Office group = 3).</summary>
     internal const int AccessTeamType = 1;
 
-    /// <summary>The most members a notice group may have. One more refuses the group (coded, counted), never truncates it.</summary>
-    internal const int MaxMembers = 50;
+    /// <summary>The cap when the settings name none (owner decision 2026-12-13: 50, adjustable in settings).</summary>
+    internal const int DefaultMaxMembers = 50;
 
-    /// <summary>The role whose one person gets the notice when the group is missing, ineligible, empty or (on the final delivery) unreadable.</summary>
+    /// <summary>
+    /// The hard maximum of the cap (uac-r2 condition): the settings schema, the settings service and the run loader refuse a larger value, and
+    /// <see cref="ResolveAsync"/> clamps to it. 500: the member read stays one page (TopCount 501, far under Dataverse's 5,000-row page), and each
+    /// member costs about four reads and one write on one delivery, so a larger group belongs in a distribution list, not a notice group.
+    /// </summary>
+    internal const int HardMaxMembers = 500;
+
+    /// <summary>The role whose one person gets the notice when the group is missing, ineligible, empty, too large, not configured or (on the final delivery) unreadable.</summary>
     internal const string FallbackRole = "assignedParalegal1";
 
     internal const string TeamEntity = "team";
@@ -136,8 +151,11 @@ internal static class NoticeGroups
         /// <summary>The team has members, none of them an enabled person.</summary>
         public const string NoEnabledPerson = "no-enabled-person";
 
-        /// <summary>More members than <see cref="MaxMembers"/>.</summary>
+        /// <summary>More members than <see cref="NoticeGroupSettings.MaxMembers"/>.</summary>
         public const string TooLarge = "too-large";
+
+        /// <summary>The team role code names no group in the settings (owner decision 2026-12-13: falls back).</summary>
+        public const string Unconfigured = "unconfigured";
 
         /// <summary>A read of the team, its roles, its shares or its members failed.</summary>
         public const string Unreadable = "unreadable";
@@ -145,13 +163,15 @@ internal static class NoticeGroups
 
     /// <summary>
     /// The members of the notice group <paramref name="teamId"/>, or why it cannot be used. App-only reads: the team, its roles (at most one
-    /// row), its live shares (at most one row, <see cref="SharesQuery"/>) and its members (at most <see cref="MaxMembers"/> + 1). Never throws but for the caller's cancellation: every fault is
+    /// row), its live shares (at most one row, <see cref="SharesQuery"/>) and its members (at most <see cref="NoticeGroupSettings.MaxMembers"/> + 1). Never throws but for the caller's cancellation: every fault is
     /// <see cref="NoticeGroupStatus.Unreadable"/>.
     /// </summary>
-    internal static async Task<NoticeGroupResolution> ResolveAsync(IGenericEntityService dataverse, IConfiguration configuration, Guid teamId, CancellationToken ct)
+    internal static async Task<NoticeGroupResolution> ResolveAsync(
+        IGenericEntityService dataverse, IConfiguration configuration, Guid teamId, int maxMembers, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(dataverse);
         ArgumentNullException.ThrowIfNull(configuration);
+        var cap = Math.Clamp(maxMembers, 1, HardMaxMembers);
         try
         {
             var teamQuery = new QueryExpression(TeamEntity) { ColumnSet = new ColumnSet("teamid", "name", "teamtype", "isdefault", "systemmanaged"), TopCount = 1, NoLock = true };
@@ -180,7 +200,7 @@ internal static class NoticeGroups
             var membersQuery = new QueryExpression(SystemUserEntity)
             {
                 ColumnSet = new ColumnSet("systemuserid", "isdisabled", "accessmode", "applicationid"),
-                TopCount = MaxMembers + 1,
+                TopCount = cap + 1,
                 NoLock = true,
             };
             var membership = membersQuery.AddLink(TeamMembershipEntity, "systemuserid", "systemuserid", JoinOperator.Inner);
@@ -195,7 +215,7 @@ internal static class NoticeGroups
                 .OrderBy(r => r.Id)
                 .Select(r => new NoticeGroupMember(r.Id, IsEnabledPerson(r)))
                 .ToList();
-            if (members.Count > MaxMembers)
+            if (members.Count > cap)
                 return Settled(NoticeGroupStatus.TooLarge, Outcomes.TooLarge);
             if (members.Count == 0)
                 return Settled(NoticeGroupStatus.Empty, Outcomes.NoMember);

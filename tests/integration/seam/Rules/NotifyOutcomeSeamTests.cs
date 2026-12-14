@@ -191,7 +191,7 @@ public sealed class NotifyOutcomeSeamTests
     }
 
     [Theory(DisplayName = "407a seam: a refused role is recorded with its code on the intent; no row, no ping, its claim released; the plan goes on")]
-    [InlineData("DOCKETING_TEAM", NotifyHandler.Codes.RoleNotInMap)]
+    [InlineData("LEGAL_TEAM", NotifyHandler.Codes.RoleNotInMap)] // outside the closed notice team list (a closed team code falls back: task 407c)
     [InlineData("assignedToExternal", NotifyHandler.Codes.ExternalRole)]
     public async Task ARefusedRole_IsCoded_WritesNothing_AndThePlanGoesOn(string role, string code)
     {
@@ -346,7 +346,7 @@ public sealed class NotifyOutcomeSeamTests
         world.Access[Paralegal] = NotificationRecipientDecision.Refused;
 
         var result = await world.Executor().ExecuteAsync(
-            Request(Run, Notify("team", "DOCKETING_TEAM"), Notify("external", "assignedToExternal"), Notify("paralegal", "assignedParalegal1")), CancellationToken.None);
+            Request(Run, Notify("team", "LEGAL_TEAM"), Notify("external", "assignedToExternal"), Notify("paralegal", "assignedParalegal1")), CancellationToken.None);
 
         result.State.Should().Be(PlanExecutionState.Executed);
         result.Intents!.Select(i => (i.State, i.Code)).Should().Equal(

@@ -2,10 +2,12 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Json.Schema;
+using Spaarke.Dataverse;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Notify;
 
 namespace Sprk.Bff.Api.Services.Rules.Admin;
 
@@ -80,6 +82,15 @@ public static class DocketingSettingsErrors
 
     /// <summary>Task 407c (RV074 follow-up): a notice group names a code outside the closed notice team role list (<c>RuleNoticeTeamRole</c>).</summary>
     public const string NoticeGroupUnknownRole = "rules.settings.notice_group_unknown_role";
+
+    /// <summary>Task 407c owner decision 2026-12-13 (save-time check): no team has the notice group's team id. 400.</summary>
+    public const string NoticeGroupTeamMissing = "rules.settings.notice_group_team_missing";
+
+    /// <summary>Task 407c owner decision 2026-12-13 (save-time check): the team may not be a notice group (the delivery eligibility rules). 400.</summary>
+    public const string NoticeGroupTeamIneligible = "rules.settings.notice_group_team_ineligible";
+
+    /// <summary>Task 407c owner decision 2026-12-13 (save-time check): the team could not be read, so it was not checked; nothing is saved. 503.</summary>
+    public const string NoticeGroupTeamUnverified = "rules.settings.notice_group_team_unverified";
 }
 
 /// <summary>One problem a settings document has: its stable code, the JSON pointer it is at, and a sentence safe to show (ids and codes only).</summary>
@@ -383,10 +394,61 @@ public static class DocketingSettingsValidator
     };
 
     /// <summary>
+    /// Task 407c owner decision 2026-12-13: the save-time team check. Each mapped team is read app-only through
+    /// <see cref="NoticeGroups.ResolveAsync"/>, the same reads and the same eligibility rules as delivery: no team is
+    /// <see cref="DocketingSettingsErrors.NoticeGroupTeamMissing"/>, a team that may not be a notice group is
+    /// <see cref="DocketingSettingsErrors.NoticeGroupTeamIneligible"/>, and a team that could not be read is
+    /// <see cref="DocketingSettingsErrors.NoticeGroupTeamUnverified"/> (the save is refused, never passed unchecked). An empty or over-cap group
+    /// is saved: membership changes without a settings save, and delivery falls back for both.
+    /// ADVISORY ONLY (uac-r2 condition): a team can gain a role, a share or members after the save, so the Notify handler re-checks everything at
+    /// every delivery; nothing at run time trusts this check.
+    /// </summary>
+    internal static async Task<IReadOnlyList<SettingsProblem>> CheckNoticeGroupTeamsAsync(
+        IGenericEntityService entities, IConfiguration configuration, JsonObject settings, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(entities);
+        ArgumentNullException.ThrowIfNull(configuration);
+        ArgumentNullException.ThrowIfNull(settings);
+        var problems = new List<SettingsProblem>();
+        if (settings["noticeGroups"] is not JsonObject section || section["groups"] is not JsonArray groups)
+        {
+            return problems;
+        }
+
+        var cap = section["maxMembers"] is JsonValue value && value.TryGetValue<int>(out var max) ? max : NoticeGroups.DefaultMaxMembers;
+        for (var i = 0; i < groups.Count; i++)
+        {
+            if (groups[i] is not JsonObject entry || !Guid.TryParse(Text(entry["teamId"]), out var teamId) || teamId == Guid.Empty)
+            {
+                continue; // the shape check refused it already
+            }
+
+            var pointer = "/noticeGroups/groups/" + i.ToString(CultureInfo.InvariantCulture) + "/teamId";
+            var group = await NoticeGroups.ResolveAsync(entities, configuration, teamId, cap, ct).ConfigureAwait(false);
+            switch (group.Status)
+            {
+                case NoticeGroupStatus.Missing:
+                    problems.Add(new(DocketingSettingsErrors.NoticeGroupTeamMissing, pointer, "No team has this id."));
+                    break;
+                case NoticeGroupStatus.Ineligible:
+                    problems.Add(new(DocketingSettingsErrors.NoticeGroupTeamIneligible, pointer,
+                        "The team may not be a notice group (" + group.Outcome + "): use a user-created Access team that holds no role and no share, and is not a security team."));
+                    break;
+                case NoticeGroupStatus.Unreadable:
+                    problems.Add(new(DocketingSettingsErrors.NoticeGroupTeamUnverified, pointer,
+                        "The team could not be read, so it could not be checked; nothing was saved. Try again."));
+                    break;
+            }
+        }
+
+        return problems;
+    }
+
+    /// <summary>
     /// Task 407c: the checks of the notice groups that need no release. A role is named at most once (one role, one team), and a role is
     /// never one of the closed person role codes (TaskAssigneeRoles: a person role resolves through its contact column, never a team).
-    /// Whether the team may be a notice group (an Access team that grants nothing, never a uac-r2 security team) is checked at every
-    /// delivery by the Notify handler and by <c>scripts/Test-NoticeGroups.ps1 -Verify</c>, not here: the validator reads no Dataverse.
+    /// Whether the team may be a notice group (an Access team that grants nothing, never a uac-r2 security team) is checked at save by
+    /// <see cref="CheckNoticeGroupTeamsAsync"/> (advisory), at every delivery by the Notify handler, and by <c>scripts/Test-NoticeGroups.ps1 -Verify</c>.
     /// uac-r2 407c pass 1 K5c: the upper-case content codes that name ONE PERSON (<see cref="UpperCasePersonRoleCodes"/>) are refused the
     /// same way, so a person notice is never fanned out to a team.
     /// </summary>

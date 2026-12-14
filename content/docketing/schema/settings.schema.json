@@ -304,7 +304,14 @@
           "type": "array",
           "maxItems": 50,
           "items": { "$ref": "#/$defs/noticeGroup" },
-          "description": "One entry per team role code. Empty or absent: a team role notice reaches nobody (role-not-in-map)."
+          "description": "One entry per team role code. A team role code with no entry falls back to Assigned Paralegal 1 (owner decision 2026-12-13)."
+        },
+        "maxMembers": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500,
+          "default": 50,
+          "description": "The most members a notice group may have (owner decision 2026-12-13: adjustable, default 50). 500 is the hard maximum (NoticeGroups.HardMaxMembers): the run loader refuses a larger value and the engine never reads more. A larger group is never truncated: the notice falls back to Assigned Paralegal 1."
         }
       },
       "description": "Notice groups (task 407c, owner decision 2026-12-13, uac-r2 round 2 item 9 amended): which Dataverse team receives a Notify outcome whose recipientRole is a TEAM role code (ANNUITY_TEAM, DOCKETING_TEAM). A notice group is an administrator-managed Access team that grants nothing: no security role, no owned row, never a uac-r2 security team (a business unit's default team, Secure Record Owners, the content owner teams). The engine checks the team at every delivery and falls back to Assigned Paralegal 1 when the team is missing, ineligible, empty or unreadable; a team with more than 50 members is refused, never truncated. Every member passes the same per-recipient gates as any Notify recipient. Service checks (task 407c): a role is named at most once. scripts/Test-NoticeGroups.ps1 -Verify checks the teams in an environment. Absent: no notice groups."

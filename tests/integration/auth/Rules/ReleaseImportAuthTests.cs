@@ -71,7 +71,7 @@ public sealed class RulesHostFixture : AdminSurfaceHostFixture
                     .ReturnsAsync(RecordOwnerResolution.Owned(Guid.Parse("7e470000-0000-4000-8000-000000000418")));
                 return new DocketingSettingsService(
                     new DocketingSettingsStore(SettingsRows.Service), SettingsRows.Service, Rig.Store, Rig.Cache, owners.Object,
-                    new AdminAuditWriter(NullLogger<AdminAuditWriter>.Instance), Rig.Time, NullLogger<DocketingSettingsService>.Instance);
+                    new AdminAuditWriter(NullLogger<AdminAuditWriter>.Instance), Rig.Time, new ConfigurationBuilder().Build(), NullLogger<DocketingSettingsService>.Instance);
             });
         });
     }

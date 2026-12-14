@@ -101,6 +101,7 @@ public sealed class DocketingSettingsService
     private readonly IRecordOwnershipResolver _owners;
     private readonly AdminAuditWriter _audit;
     private readonly TimeProvider _time;
+    private readonly IConfiguration _configuration;
     private readonly ILogger<DocketingSettingsService> _logger;
 
     public DocketingSettingsService(
@@ -111,6 +112,7 @@ public sealed class DocketingSettingsService
         IRecordOwnershipResolver owners,
         AdminAuditWriter audit,
         TimeProvider time,
+        IConfiguration configuration,
         ILogger<DocketingSettingsService> logger)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
@@ -120,6 +122,7 @@ public sealed class DocketingSettingsService
         _owners = owners ?? throw new ArgumentNullException(nameof(owners));
         _audit = audit ?? throw new ArgumentNullException(nameof(audit));
         _time = time ?? throw new ArgumentNullException(nameof(time));
+        _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -381,6 +384,17 @@ public sealed class DocketingSettingsService
             var first = problems[0];
             var status = first.Code == DocketingSettingsErrors.NoRelease ? StatusCodes.Status409Conflict : StatusCodes.Status400BadRequest;
             return (SettingsResult<T>.Refused(status, first.Code, first.Message, problems), null);
+        }
+
+        // Task 407c owner decision 2026-12-13: a wrong notice group team id is caught at save (app-only read, the delivery eligibility rules).
+        // Advisory only: the Notify handler re-checks the team at every delivery. A definite answer is 400; a team that could not be read is 503.
+        var teams = await DocketingSettingsValidator.CheckNoticeGroupTeamsAsync(_entities, _configuration, settings!, ct).ConfigureAwait(false);
+        if (teams.Count > 0)
+        {
+            var definite = teams.FirstOrDefault(p => p.Code != DocketingSettingsErrors.NoticeGroupTeamUnverified);
+            var first = definite ?? teams[0];
+            var status = definite is null ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status400BadRequest;
+            return (SettingsResult<T>.Refused(status, first.Code, first.Message, teams), null);
         }
 
         return (null, settings);

@@ -181,6 +181,45 @@ public class DocketingRunSettingsLoaderTests
         act.Should().Throw<DocketingSettingsUnavailableException>().Which.Message.Should().Contain("notice-groups-unreadable");
     }
 
+    [Theory(DisplayName = "407c owner decision 3 (must not fire): noticeGroups.maxMembers is read within 1..500; absent is the default 50")]
+    [InlineData(null, 50)]
+    [InlineData("1", 1)]
+    [InlineData("120", 120)]
+    [InlineData("120.0", 120)]
+    [InlineData("500", 500)]
+    public void The_notice_group_cap_is_read(string? cap, int expected)
+    {
+        var section = new JsonObject
+        {
+            ["groups"] = new JsonArray(new JsonObject { ["role"] = "ANNUITY_TEAM", ["teamId"] = "4070c000-0000-4000-8000-0000000000a1" }),
+        };
+        if (cap is not null)
+            section["maxMembers"] = JsonNode.Parse(cap);
+
+        var gates = DocketingRunSettingsLoader.GatesOf(With(s => s["noticeGroups"] = section));
+
+        gates.NoticeGroups.MaxMembers.Should().Be(expected);
+    }
+
+    [Theory(DisplayName = "407c uac-r2 hard maximum (must fire): a cap above 500, below 1, fractional or not a number fails closed at load")]
+    [InlineData("501")]
+    [InlineData("100000")]
+    [InlineData("0")]
+    [InlineData("-1")]
+    [InlineData("2.5")]
+    [InlineData("\"50\"")]
+    [InlineData("true")]
+    public void A_cap_outside_the_hard_range_fails_closed(string cap)
+    {
+        var act = () => DocketingRunSettingsLoader.GatesOf(With(s => s["noticeGroups"] = new JsonObject
+        {
+            ["groups"] = new JsonArray(new JsonObject { ["role"] = "ANNUITY_TEAM", ["teamId"] = "4070c000-0000-4000-8000-0000000000a1" }),
+            ["maxMembers"] = JsonNode.Parse(cap),
+        }));
+
+        act.Should().Throw<DocketingSettingsUnavailableException>().Which.Message.Should().Contain("notice-groups-unreadable");
+    }
+
     [Theory(DisplayName = "407c RV074 follow-up (must not fire): each closed notice team role code is a notice group key")]
     [InlineData("ANNUITY_TEAM")]
     [InlineData("DOCKETING_TEAM")]

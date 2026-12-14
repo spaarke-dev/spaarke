@@ -403,6 +403,28 @@ public class DocketingSettingsValidatorTests
         DocketingSettingsValidator.CheckAgainstRelease(settings, null).Select(p => p.Code).Should().Equal(DocketingSettingsErrors.NoticeGroupPersonRole);
     }
 
+    [Theory(DisplayName = "407c owner decision 3 / uac-r2 hard maximum: noticeGroups.maxMembers is a whole number in 1..500 (must fire outside, must not fire inside)")]
+    [InlineData("0", false)]
+    [InlineData("501", false)]
+    [InlineData("100000", false)]
+    [InlineData("2.5", false)]
+    [InlineData("\"50\"", false)]
+    [InlineData("1", true)]
+    [InlineData("50", true)]
+    [InlineData("500", true)]
+    public void The_notice_group_cap_is_bounded(string cap, bool valid)
+    {
+        var settings = Defaults();
+        settings["noticeGroups"] = new JsonObject { ["groups"] = new JsonArray(Group("ANNUITY_TEAM")), ["maxMembers"] = JsonNode.Parse(cap) };
+
+        var shape = DocketingSettingsValidator.CheckShape(settings.ToJsonString(), out _);
+
+        if (valid)
+            shape.Should().BeEmpty();
+        else
+            shape.Should().Contain(p => p.Code == DocketingSettingsErrors.Invalid && p.Pointer == "/noticeGroups/maxMembers");
+    }
+
     [Theory(DisplayName = "407c RV074 follow-up (must not fire): each closed notice team role code passes the schema and the service")]
     [InlineData("ANNUITY_TEAM")]
     [InlineData("DOCKETING_TEAM")]

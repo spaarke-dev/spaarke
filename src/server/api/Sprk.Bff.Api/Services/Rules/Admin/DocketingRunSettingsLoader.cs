@@ -177,6 +177,21 @@ public sealed class DocketingRunSettingsLoader
             throw new DocketingSettingsUnavailableException("notice-groups-unreadable");
         }
 
+        // Owner decision 2026-12-13: the cap is a setting (default 50) under the hard maximum (uac-r2 condition). A value that is not a whole
+        // number in 1..HardMaxMembers (a body changed outside the settings service, which the schema refuses at save) fails closed.
+        var maxMembers = NoticeGroups.DefaultMaxMembers;
+        if (noticeGroups.TryGetPropertyValue("maxMembers", out var cap) && cap is not null)
+        {
+            // A whole number as JSON Schema "integer" reads it (50 and 50.0 alike); a string, a fraction or a value out of range is refused.
+            if (cap is not JsonValue capValue || cap.GetValueKind() != JsonValueKind.Number || !capValue.TryGetValue<decimal>(out var number)
+                || number != decimal.Truncate(number) || number < 1 || number > NoticeGroups.HardMaxMembers)
+            {
+                throw new DocketingSettingsUnavailableException("notice-groups-unreadable");
+            }
+
+            maxMembers = (int)number;
+        }
+
         var byRole = new Dictionary<string, Guid>(StringComparer.Ordinal);
         foreach (var node in groups)
         {
@@ -193,7 +208,7 @@ public sealed class DocketingRunSettingsLoader
             }
         }
 
-        return byRole.Count == 0 ? NoticeGroupSettings.None : new NoticeGroupSettings { TeamByRole = byRole };
+        return byRole.Count == 0 ? NoticeGroupSettings.None : new NoticeGroupSettings { TeamByRole = byRole, MaxMembers = maxMembers };
     }
 
     /// <summary>

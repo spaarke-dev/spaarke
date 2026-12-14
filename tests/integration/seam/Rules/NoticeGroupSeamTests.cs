@@ -67,19 +67,20 @@ public sealed class NoticeGroupSeamTests
         world.Pings.Should().OnlyContain(p => p.RowWasWritten).And.HaveCount(2);
     }
 
-    [Fact(DisplayName = "407c seam: a group over the cap is refused with its code on the intent, no row, its claim released; the plan goes on")]
-    public async Task AGroupOverTheCap_IsRefused_ThePlanGoesOn()
+    [Fact(DisplayName = "407c seam (owner decision 4): a group over the cap falls back to Assigned Paralegal 1 under the group intent's row id, never truncated; the plan goes on")]
+    public async Task AGroupOverTheCap_FallsBack_ThePlanGoesOn()
     {
         using var world = new World();
-        for (var i = 0; i < NoticeGroups.MaxMembers + 1; i++)
+        for (var i = 0; i < NoticeGroups.DefaultMaxMembers + 1; i++)
             world.Members.Add(Guid.Parse($"4070c000-0000-4000-8001-{i + 1:D12}"));
+        var group = Notify("annuity", "ANNUITY_TEAM");
 
-        var result = await world.Executor().ExecuteAsync(Request(false, Notify("annuity", "ANNUITY_TEAM"), Notify("attorney", "assignedAttorney1")), CancellationToken.None);
+        var result = await world.Executor().ExecuteAsync(Request(false, group, Notify("attorney", "assignedAttorney1")), CancellationToken.None);
 
         result.State.Should().Be(PlanExecutionState.Executed);
-        result.Intents!.Select(i => (i.State, i.Code)).Should().Equal(("Refused", NotifyHandler.Codes.GroupTooLarge), ("Applied", (string?)null));
-        world.Outbox.Select(r => r.GetAttributeValue<EntityReference>("ownerid").Id).Should().Equal(Attorney);
-        world.Claims.Released.Should().Be(1);
+        result.Intents!.Select(i => i.State).Should().Equal("Applied", "Applied");
+        world.Outbox.Select(r => r.GetAttributeValue<EntityReference>("ownerid").Id).Should().BeEquivalentTo([Paralegal, Attorney], "the fallback and the person, no member");
+        world.Outbox.Should().Contain(r => r.Id == NotifyHandler.OutboxRowIdFor(group.IntentId, Paralegal));
     }
 
     [Fact(DisplayName = "407c seam: a missing group falls back to Assigned Paralegal 1 under the group intent's row id")]
