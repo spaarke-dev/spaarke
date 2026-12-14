@@ -1,6 +1,16 @@
 # Current Task State — spaarke-intake-pipeline-r1
 
-> **Last Updated**: 2026-12-12 evening (task 029 sitting; candidate 80 live; Record Decisions uploaded; owner steps next). Session restarted under the new account on 2026-12-12 after the old account was lost; old scratchpad (`a5-restore.txt`) is gone — Tony Howe's original address is in the 029 checkpoint history and the old transcript summary.
+> **Last Updated**: 2026-12-14 ~05:45Z (task 029; dev build 85 deploying, 84 passed). Session restarted under the new account on 2026-12-12; old scratchpad (`a5-restore.txt`) is gone — Tony Howe's original address is in `notes/handoff-history/current-task-2026-12-12.md`.
+
+## ACTIVE NOW — fix #3498 in Phase 1 (owner go 2026-12-14: "Fix in Phase 1")
+- **Worktree** `C:\code_files\wt3498`, branch `fix/3498-analysis-service-request-anchor` off master 537e6849ae. Nothing edited yet.
+- **Design (decided):** (1) `AnalysisAuthorizationFilter.BuildAnchorTargets`: the `sprk_regardingservicerequest` anchor gets a caller Record Read check on `sprk_servicerequests` (do NOT add it to `EntityAccessFilter.EntitySetByType`: that map is lockstep with `DocumentAssociationMap`). (2) `IsAnalysisDocumentHiddenFromCallerAsync` (runs after the read rule; used by GET analysis, the chat analysis host and context-mappings): for an external/unknown caller, an analysis with a populated `sprk_regardingservicerequest` is withheld (uniform 404) — internal readers only, per the issue's owner comment (AI output never reaches the requester before approval/return).
+- **Tests to change/add:** `tests/unit/Sprk.Bff.Api.Tests/Filters/AnalysisAuthorizationFilterTests.cs:403,449` and `tests/integration/contract/Api/Ai/AnalysisEndpointsAuthorizationContractTests.cs:208` currently pin the deny; add allowed / refused / fault / external-withheld cases (also `AnalysisDerivedContentNarrowingTests.cs`).
+- **Then:** build + tests, adversarial review (auth: two passes), PR with Placement + §11 answers, **uac-r2 access review before merge** (issue requires), merge needs owner go, dev deploy via uac-r2.
+- **Seen live 2026-12-14:** RQST-0026 approval Clause table → analysis opens, workspace empty, chat "Failed to create session (403)".
+
+## 029 results 2026-12-14 (build 84, in `notes/029-phase1-e2e-report.md`, pushed 00b250f9e1)
+A4 reject PASS; A6 duplicate re-send PASS; approval evidence PASS (5 lines; Clause table hits #3498); RQST-0023 A5 email count as designed (updates switched on late). **Owner still to do:** Front Door fresh NDA as Tony Howe (step 1) + own "waiting" list (step 2) + requester view of RQST-0025; A8 unrelated contact; Console "Let Spaarke classify" x2 (needs file upload — this session's browser cannot). Test User 1 is signed in in the session browser.
 > **Phase**: Phase 1. Done: 001–007, 009–017, 019–025. 008 🔄, 018 🔄 (closes with 029). **Active: task 029 (Phase 1 dev end-to-end), opus/high; every live step needs its own owner go.** History up to 2026-12-12: `notes/handoff-history/current-task-2026-12-12.md`.
 
 ## Quick Recovery
