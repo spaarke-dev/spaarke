@@ -41,8 +41,10 @@
 
 - **Switches (ADR-018).** `Rules:MissSweep:Enabled` (default **false**) AND the tenant's `killSwitches.engine` and `killSwitches.missSweep` (both must be JSON `true`). Settings not seeded, unreadable, without `killSwitches` or with a non-boolean value: off. Off reads and writes nothing (and sends nothing).
 - **Query (M6 shape).** `sprk_source` = Engine, statecode Active, statuscode in the open-work set (Draft, Open, OnHold, Reassigned), `sprk_duedate` on or before today's UTC date (no zone is a calendar day ahead of UTC), rule key not null; ordered by id, keyset-paged (`sprk_eventid > last`), page 250 (1–1000), at most 40 pages a run, so the next run continues. **Task 016 must measure this query (M6: ≤ 5 min over 220,000+ open Tasks, the due date + status index) before production.**
+- **Permanent skips filtered out (uac-r2 pass 1 F1a).** The query also asks for `createdby` = the application, `createdonbehalfby` and `sprk_createdbyperson` empty, `sprk_officetimezone` set, member key empty or not `watch`, confirmation state empty or not Pending. These only narrow the read; `MissDecision` and the writer re-check every row. **016: measure M6 WITH these filters** (two OR groups and three creator conditions besides due date + status; the due date + status index should still lead, the rest are residual predicates).
+- **Cursor across runs (uac-r2 pass 1 F1b).** A run starts after the id the last run stopped at (`IDistributedCache`, Redis in the BFF, key `rules:miss-sweep:cursor`, 7-day sliding expiry; only the run holding the job's lease writes it). A short page wraps it to the start. An unreadable cursor starts from the beginning (always safe). So rows the query still returns but the sweep cannot mark (an invalid zone, a writer refusal) can no longer starve the rows after them.
 - **Per row** (`MissDecision`): `ReadOfficeTimeZone(row, app)` gives the zone only for an engine-stamped row the application created for nobody; any other row is skipped and counted by its reason code (`office_zone.not_engine_task`, `.missing`, `.invalid`, `.unknown`), never UTC or the server zone. Then: no longer open work → `miss.not_open_work`; member key `watch` → `miss.watch_pending` (not marked, nothing emitted; owner decision 2026-12-14); no due date → `miss.no_due_date`; due on or after the office-local today → `miss.not_yet_due`; else missed.
-- **Idempotent, retry-safe.** A marked Task is Closed and leaves the query; the write is bound to the row version and the decided due date; a conflict is counted (`miss.write.conflict`), the run reports `Success = false` and the next run retries.
+- **Idempotent, retry-safe.** A marked Task is Closed and leaves the query; the write is bound to the row version and the decided due date; a conflict is counted (`miss.write.conflict`), the run reports `Success = false` and the next run retries. **One row's fault** (its read, its notice, its mark; uac-r2 pass 1 F2) is caught per row: counted `miss.row.fault` (id and exception type logged), the run goes on, the next run retries it. Only the settings read, the identity read and a page read fail the run.
 - **Lease.** The job takes none itself; the host's lease gives one dispatch per occurrence across instances (acceptance 5 test: two hosts, one lease).
 - **Logs** carry ids and codes only.
 
@@ -84,6 +86,14 @@
 | D9 | notice names the matter instead of the Task | 1 |
 | D10 | tenant switch ignored (notice) | 2 |
 | D11 | deployment flag ignored (notice) | 1 |
+| P1 | pass 1: the query's permanent-skip filters removed | 11 (the six "leaves out" cases, watch/held/zone re-check tests) |
+| P2 | pass 1: the cursor not read (each run from the start) | 1 (invalid-zone rows ahead of a miss) |
+| P3 | pass 1: the old code (no filters, no cursor) | 13; both starvation probes red (the uac-r2 probe: page 2, 1 page, two watch rows then a due Task, still Open after 5 runs) |
+| P4 | pass 1: the per-row catch removed | 1 (a row whose mark throws, then a good row) |
+
+## uac-r2 pass 1 (2026-12-14)
+
+FIX on two sweep-loop items, both fixed in one commit: F1 (skipped rows starve real misses: filters + cursor) and F2 (one row's fault aborted the run: per-row catch). Seeds in the table below (P1–P4). K1 and K3 are runbook notes (above).
 
 ## Gates (2026-12-14, at b65d0454e8)
 
@@ -100,6 +110,12 @@
 | Publish size (`dotnet publish -c Release`, zipped, 185 files each; `git archive` of each commit into `C:\tmp\t411-pub`, removed after) | base 84cef7bb92: 44,288,371 B. Branch b65d0454e8: 44,306,899 B (**+18,528 B** for 411a + 411b + 411d) |
 | `dotnet list package --vulnerable --include-transitive` (BFF) | no vulnerable packages |
 | Overlap with other branches | none of the changed files is changed on master since 84cef7bb92 or on any `origin/work/spaarke-rules-engine-r1*` branch since its merge base |
+
+## Turn-on runbook
+
+- **Precondition per environment:** `sprk_duedate` has DateOnly behaviour (`docs/data-model/sprk_event-date-columns.md` §4). Verify it before enabling: the sweep compares the stored date with the office-local date, so a timestamp-behaviour column shifts misses by the UTC offset.
+- **First enable, or a switch off for more than 2 days (known limit K1):** the backlog's first notice attempt is already the final delivery (`NoticeRetryDays` = 2 office-local days after the due date), so one transient fault on it drops that notice (coded, counted: the Notify codes, e.g. `rules.notify.access_unverified`) and the Task is marked. Expect a burst of marks and notices on the first runs.
+- **To enable:** `Rules__MissSweep__Enabled=true` (the default settings already have `killSwitches.engine` and `killSwitches.missSweep` true). To stop: either switch off; nothing runs, nothing is sent.
 
 ## Open items
 

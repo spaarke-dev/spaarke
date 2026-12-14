@@ -183,11 +183,19 @@ internal sealed class MissWorld
         }
     }
 
+    /// <summary>The run cursor's store (uac-r2 411 pass 1 F1), shared by every run of this world, as Redis is across runs.</summary>
+    public Microsoft.Extensions.Caching.Distributed.IDistributedCache Cursor { get; set; } =
+        new Microsoft.Extensions.Caching.Distributed.MemoryDistributedCache(
+            Options.Create(new Microsoft.Extensions.Caching.Memory.MemoryDistributedCacheOptions()));
+
+    /// <summary>When set, a write that names this row throws a fault that is neither a conflict nor a not-found (uac-r2 411 pass 1 F2).</summary>
+    public Guid? FaultOnWrite { get; set; }
+
     /// <summary>The miss sweep at <paramref name="now"/> (a fake clock), over this store.</summary>
     public MissSweepService Sweep(DateTimeOffset now) => new(
         Dataverse.Object, Writer(), Notifier(), new DocketingSettingsStore(Dataverse.Object),
         Options.Create(new MissSweepOptions { Enabled = Enabled, PageSize = PageSize, MaxPagesPerRun = MaxPages }),
-        new FakeTimeProvider(now), SweepLogger)
+        new FakeTimeProvider(now), Cursor, SweepLogger)
     {
         SettingsSource = _ => System.Threading.Tasks.Task.FromResult(Settings),
     };
@@ -239,8 +247,7 @@ internal sealed class MissWorld
 
         Queries.Add(query);
         IEnumerable<Entity> found = Rows.Values;
-        foreach (var condition in query.Criteria.Conditions)
-            found = found.Where(r => Matches(r, condition));
+        found = found.Where(r => Matches(r, query.Criteria));
 
         foreach (var order in query.Orders)
         {
@@ -253,6 +260,12 @@ internal sealed class MissWorld
         return new EntityCollection(query.TopCount is { } top ? rows.Take(top).ToList() : rows);
     }
 
+    private static bool Matches(Entity row, FilterExpression filter)
+    {
+        var results = filter.Conditions.Select(c => Matches(row, c)).Concat(filter.Filters.Select(f => Matches(row, f)));
+        return filter.FilterOperator == LogicalOperator.Or ? results.Any(r => r) : results.All(r => r);
+    }
+
     private static bool Matches(Entity row, Microsoft.Xrm.Sdk.Query.ConditionExpression condition)
     {
         var stored = condition.AttributeName == $"{EngineEventColumns.Table}id" ? row.Id : Plain(row.GetAttributeValue<object>(condition.AttributeName));
@@ -261,6 +274,8 @@ internal sealed class MissWorld
             ConditionOperator.Equal => Equals(stored, Plain(condition.Values.Single())),
             ConditionOperator.In => condition.Values.Select(Plain).Contains(stored),
             ConditionOperator.NotNull => stored is not null,
+            // Dataverse: NotEqual never matches an empty column.
+            ConditionOperator.NotEqual => stored is not null && !Equals(stored, Plain(condition.Values.Single())),
             ConditionOperator.Null => stored is null,
             ConditionOperator.OnOrBefore => stored is DateTime date && date.Date <= ((DateTime)condition.Values.Single()).Date,
             ConditionOperator.GreaterThan when stored is Guid id => new SqlGuid(id).CompareTo(new SqlGuid((Guid)condition.Values.Single())) > 0,
@@ -277,6 +292,9 @@ internal sealed class MissWorld
 
     private Task BulkWrite(List<(Guid id, Dictionary<string, object> fields, long rowVersion)> updates)
     {
+        if (FaultOnWrite is { } faulty && updates.Any(u => u.id == faulty))
+            return System.Threading.Tasks.Task.FromException(new TimeoutException("Simulated write fault"));
+
         if (ChangeBeforeWrite is { } moved)
         {
             ChangeBeforeWrite = null;

@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
 using NodaTime;
@@ -66,6 +67,15 @@ internal sealed class MissSweepService
     /// </summary>
     internal const int NoticeRetryDays = 2;
 
+    /// <summary>One row's read, notice or mark threw (uac-r2 411 pass 1 F2): counted, the run goes on, the next run retries the row.</summary>
+    internal const string RowFaultCode = "miss.row.fault";
+
+    /// <summary>The distributed-cache key of the run cursor (uac-r2 411 pass 1 F1).</summary>
+    internal const string CursorKey = "rules:miss-sweep:cursor";
+
+    /// <summary>A cursor no run has moved for a week is dropped (the next run starts from the beginning, which is always safe).</summary>
+    private static readonly DistributedCacheEntryOptions CursorEntry = new() { SlidingExpiration = TimeSpan.FromDays(7) };
+
     private readonly IGenericEntityService _dataverse;
     private readonly EngineEventWriter _writer;
     private readonly MissNotifier _notifier;
@@ -73,6 +83,7 @@ internal sealed class MissSweepService
     private readonly MissSweepOptions _options;
     private readonly TimeProvider _time;
     private readonly ILogger<MissSweepService> _logger;
+    private readonly IDistributedCache _cursor;
 
     public MissSweepService(
         IGenericEntityService dataverse,
@@ -81,6 +92,7 @@ internal sealed class MissSweepService
         DocketingSettingsStore settings,
         IOptions<MissSweepOptions> options,
         TimeProvider time,
+        IDistributedCache cursor,
         ILogger<MissSweepService> logger)
     {
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
@@ -90,12 +102,16 @@ internal sealed class MissSweepService
         _options = options?.Value ?? throw new ArgumentNullException(nameof(options));
         _time = time ?? throw new ArgumentNullException(nameof(time));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _cursor = cursor ?? throw new ArgumentNullException(nameof(cursor));
     }
 
     /// <summary>Test seam: the settings in force (production: <see cref="DocketingSettingsStore.ReadCurrentAsync"/>).</summary>
     internal Func<CancellationToken, Task<CurrentSettingsRead>>? SettingsSource { get; init; }
 
-    /// <summary>One run. Throws (a failed run) only when the Tasks cannot be listed or the application's identity cannot be read.</summary>
+    /// <summary>
+    /// One run. Throws (a failed run) only when the settings or the application's identity cannot be read or a page of Tasks cannot be listed;
+    /// a fault on one row is counted (<see cref="RowFaultCode"/>) and the run goes on.
+    /// </summary>
     internal async Task<MissSweepRun> RunAsync(string correlationId, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(correlationId);
@@ -121,7 +137,10 @@ internal sealed class MissSweepService
         var counts = new Dictionary<string, int>(StringComparer.Ordinal);
         int read = 0, marked = 0, failed = 0;
         var more = false;
-        Guid? after = null;
+
+        // uac-r2 411 pass 1 F1: the run starts where the last one stopped (the cursor), so rows the run can never mark cannot hold back the
+        // rows after them; a short page wraps the cursor to the start.
+        var after = await ReadCursorAsync(correlationId, ct).ConfigureAwait(false);
 
         for (var page = 1; ; page++)
         {
@@ -131,75 +150,147 @@ internal sealed class MissSweepService
                 break;
             }
 
-            var rows = (await _dataverse.RetrieveMultipleAsync(MissQuery.Page(latestDue, after, _options.EffectivePageSize), ct).ConfigureAwait(false)).Entities;
+            var rows = (await _dataverse.RetrieveMultipleAsync(MissQuery.Page(latestDue, after, _options.EffectivePageSize, app), ct)
+                .ConfigureAwait(false)).Entities;
             foreach (var row in rows)
             {
                 read++;
-                var verdict = MissDecision.Decide(row, app, instant);
-                if (!verdict.Missed)
-                {
-                    Count(counts, verdict.ReasonCode!);
-                    if (verdict.ReasonCode != MissDecision.NotYetDueCode)
-                    {
-                        _logger.LogInformation("[RULES-MISS] Task {TaskId} not marked missed ({Code}): correlation {CorrelationId}.",
-                            row.Id, verdict.ReasonCode, correlationId);
-                    }
-
-                    continue;
-                }
-
-                // The notice FIRST (task 411d): a notice fault leaves the Task open, so the next run retries both; a mark that does not land
-                // after a delivered notice is retried too, and the notice's deterministic outbox row is then found delivered (never sent twice).
-                var due = verdict.DueDate!.Value;
-                MissNoticeResult notice;
                 try
                 {
-                    notice = await _notifier.NotifyAsync(
-                        row, due, MissRunId.For(row.Id, due), verdict.LocalToday!.Value >= due.AddDays(NoticeRetryDays), ct).ConfigureAwait(false);
+                    switch (await ProcessRowAsync(row, app, instant, counts, correlationId, ct).ConfigureAwait(false))
+                    {
+                        case RowOutcome.Marked:
+                            marked++;
+                            break;
+                        case RowOutcome.Retry:
+                            failed++;
+                            break;
+                    }
                 }
-                catch (NotifyTransientFaultException ex)
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
                 {
+                    // uac-r2 411 pass 1 F2: one row's fault (its read, its notice, its mark) never aborts the run; the next run retries it.
                     failed++;
-                    Count(counts, NoticeRetryCode);
-                    _logger.LogWarning("[RULES-MISS] Task {TaskId} not marked missed ({Code}, {NoticeCode}); the next run retries it: correlation {CorrelationId}.",
-                        row.Id, NoticeRetryCode, ex.Code, correlationId);
-                    continue;
-                }
-
-                foreach (var (code, n) in notice.Counts)
-                    counts[code] = counts.GetValueOrDefault(code) + n;
-
-                var result = await MarkAsync(row, verdict, ct).ConfigureAwait(false);
-                switch (result.Outcome)
-                {
-                    case EngineEventWriteOutcome.Written:
-                        marked++;
-                        _logger.LogInformation("[RULES-MISS] Task {TaskId} marked missed: correlation {CorrelationId}.", row.Id, correlationId);
-                        break;
-                    case EngineEventWriteOutcome.Conflict:
-                        failed++;
-                        Count(counts, WriteConflictCode);
-                        break;
-                    case EngineEventWriteOutcome.NotFound:
-                        Count(counts, WriteNotFoundCode);
-                        break;
-                    default:
-                        Count(counts, WriteRefusedPrefix + (result.ReasonCode ?? "refused"));
-                        _logger.LogInformation("[RULES-MISS] Task {TaskId} not marked missed ({Code}): correlation {CorrelationId}.",
-                            row.Id, result.ReasonCode, correlationId);
-                        break;
+                    Count(counts, RowFaultCode);
+                    _logger.LogWarning("[RULES-MISS] Task {TaskId} not marked missed ({Code}, {ExceptionType}); the next run retries it: correlation {CorrelationId}.",
+                        row.Id, RowFaultCode, ex.GetType().Name, correlationId);
                 }
             }
 
             if (rows.Count < _options.EffectivePageSize)
+            {
+                after = null;
                 break;
+            }
+
             after = rows[^1].Id;
         }
 
+        await WriteCursorAsync(after, correlationId, ct).ConfigureAwait(false);
         _logger.LogInformation(
             "[RULES-MISS] Miss sweep run: {Read} read, {Marked} marked, {Failed} to retry, more rows: {More}; correlation {CorrelationId}.",
             read, marked, failed, more, correlationId);
         return new MissSweepRun(true, null, read, marked, counts, failed, more);
+    }
+
+    private enum RowOutcome
+    {
+        Skipped,
+        Marked,
+        Retry,
+    }
+
+    /// <summary>One row: the decision, then the notice, then the mark. Counts every row not marked by its code.</summary>
+    private async Task<RowOutcome> ProcessRowAsync(
+        Entity row, Guid app, Instant instant, Dictionary<string, int> counts, string correlationId, CancellationToken ct)
+    {
+        var verdict = MissDecision.Decide(row, app, instant);
+        if (!verdict.Missed)
+        {
+            Count(counts, verdict.ReasonCode!);
+            if (verdict.ReasonCode != MissDecision.NotYetDueCode)
+            {
+                _logger.LogInformation("[RULES-MISS] Task {TaskId} not marked missed ({Code}): correlation {CorrelationId}.",
+                    row.Id, verdict.ReasonCode, correlationId);
+            }
+
+            return RowOutcome.Skipped;
+        }
+
+        // The notice FIRST (task 411d): a notice fault leaves the Task open, so the next run retries both; a mark that does not land
+        // after a delivered notice is retried too, and the notice's deterministic outbox row is then found delivered (never sent twice).
+        var due = verdict.DueDate!.Value;
+        MissNoticeResult notice;
+        try
+        {
+            notice = await _notifier.NotifyAsync(
+                row, due, MissRunId.For(row.Id, due), verdict.LocalToday!.Value >= due.AddDays(NoticeRetryDays), ct).ConfigureAwait(false);
+        }
+        catch (NotifyTransientFaultException ex)
+        {
+            Count(counts, NoticeRetryCode);
+            _logger.LogWarning("[RULES-MISS] Task {TaskId} not marked missed ({Code}, {NoticeCode}); the next run retries it: correlation {CorrelationId}.",
+                row.Id, NoticeRetryCode, ex.Code, correlationId);
+            return RowOutcome.Retry;
+        }
+
+        foreach (var (code, n) in notice.Counts)
+            counts[code] = counts.GetValueOrDefault(code) + n;
+
+        var result = await MarkAsync(row, verdict, ct).ConfigureAwait(false);
+        switch (result.Outcome)
+        {
+            case EngineEventWriteOutcome.Written:
+                _logger.LogInformation("[RULES-MISS] Task {TaskId} marked missed: correlation {CorrelationId}.", row.Id, correlationId);
+                return RowOutcome.Marked;
+            case EngineEventWriteOutcome.Conflict:
+                Count(counts, WriteConflictCode);
+                return RowOutcome.Retry;
+            case EngineEventWriteOutcome.NotFound:
+                Count(counts, WriteNotFoundCode);
+                return RowOutcome.Skipped;
+            default:
+                Count(counts, WriteRefusedPrefix + (result.ReasonCode ?? "refused"));
+                _logger.LogInformation("[RULES-MISS] Task {TaskId} not marked missed ({Code}): correlation {CorrelationId}.",
+                    row.Id, result.ReasonCode, correlationId);
+                return RowOutcome.Skipped;
+        }
+    }
+
+    /// <summary>
+    /// The id the last run stopped after (uac-r2 411 pass 1 F1), kept in the distributed cache (Redis in the BFF), which only the run holding
+    /// the job's lease writes. None, unreadable or malformed: start from the beginning (a full pass is always safe; logged by type only).
+    /// </summary>
+    private async Task<Guid?> ReadCursorAsync(string correlationId, CancellationToken ct)
+    {
+        try
+        {
+            var stored = await _cursor.GetStringAsync(CursorKey, ct).ConfigureAwait(false);
+            return Guid.TryParse(stored, out var id) && id != Guid.Empty ? id : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[RULES-MISS] The miss sweep cursor could not be read ({ExceptionType}); starting from the beginning: correlation {CorrelationId}.",
+                ex.GetType().Name, correlationId);
+            return null;
+        }
+    }
+
+    /// <summary>Where the next run starts: after <paramref name="after"/>, or the beginning (null: the run reached the end and wraps).</summary>
+    private async Task WriteCursorAsync(Guid? after, string correlationId, CancellationToken ct)
+    {
+        try
+        {
+            if (after is { } id)
+                await _cursor.SetStringAsync(CursorKey, id.ToString("D"), CursorEntry, ct).ConfigureAwait(false);
+            else
+                await _cursor.RemoveAsync(CursorKey, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[RULES-MISS] The miss sweep cursor could not be written ({ExceptionType}); the next run starts from the last kept cursor: correlation {CorrelationId}.",
+                ex.GetType().Name, correlationId);
+        }
     }
 
     /// <summary>The miss write through the engine writer's Miss route (task 411a), under the run id of (Task, due date).</summary>

@@ -3,6 +3,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Microsoft.Xrm.Sdk.Query;
+using NodaTime;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Execution;
@@ -122,9 +123,107 @@ public sealed class MissSweepServiceTests
         var run = await _world.Sweep(NewYorkFiveAfterMidnight).RunAsync("corr-1", CancellationToken.None);
 
         run.Marked.Should().Be(0);
-        run.Counts.Should().Equal(new Dictionary<string, int> { [code] = 1 });
+        run.Counts.Keys.Should().BeSubsetOf([code], "the query leaves most of these rows out (pass 1 F1); one it reads is counted by its code");
         _world.Status(task.Id).Should().Be(EventStatusCode.Open);
         _world.Writes.Should().BeEmpty();
+        MissDecision.Decide(_world.Rows[task.Id], MissWorld.App, Instant.FromDateTimeOffset(NewYorkFiveAfterMidnight))
+            .Should().Be(new MissVerdict(false, code), "the read is only an optimisation: the decision re-checks every row");
+    }
+
+    [Theory(DisplayName = "411 pass 1 F1 (must fire): the query leaves out the rows the sweep skips for good: person-made, no zone, watch items, held items")]
+    [InlineData("person-made")]
+    [InlineData("made-for-a-person")]
+    [InlineData("made-on-a-persons-behalf")]
+    [InlineData("missing-zone")]
+    [InlineData("watch")]
+    [InlineData("held")]
+    public async Task TheQuery_LeavesOutPermanentSkips(string @case)
+    {
+        var task = @case switch
+        {
+            "person-made" => _world.AddTask(Yesterday, creator: MissWorld.Person),
+            "made-for-a-person" => _world.AddTask(Yesterday, forPerson: true),
+            "made-on-a-persons-behalf" => _world.AddTask(Yesterday, onBehalf: true),
+            "missing-zone" => _world.AddTask(Yesterday, zone: null),
+            "watch" => _world.AddTask(Yesterday, member: "watch"),
+            _ => _world.AddTask(Yesterday),
+        };
+        if (@case == "held")
+            task[EngineEventColumns.ConfirmationState] = new Microsoft.Xrm.Sdk.OptionSetValue((int)EngineConfirmationState.Pending);
+        var kept = _world.AddTask(Yesterday);
+        kept[EngineEventColumns.ConfirmationState] = new Microsoft.Xrm.Sdk.OptionSetValue((int)EngineConfirmationState.Confirmed);
+        _world.AddTask(Yesterday).Attributes.Remove(EngineEventColumns.MemberKey);
+
+        var run = await _world.Sweep(NewYorkFiveAfterMidnight).RunAsync("corr-1", CancellationToken.None);
+
+        run.Read.Should().Be(2, "only the two rows that can be missed are read: a confirmed item and a row with no member key are kept");
+        run.Marked.Should().Be(2);
+        _world.Status(task.Id).Should().Be(EventStatusCode.Open);
+    }
+
+    [Fact(DisplayName = "411 pass 1 F1 (uac-r2 probe): skipped rows ahead of a real miss cannot starve it: watch items are not read")]
+    public async Task SkippedRows_CannotStarveAMiss_WatchItems()
+    {
+        _world.AddTask(Yesterday, member: "watch");
+        _world.AddTask(Yesterday, member: "watch");
+        var task = _world.AddTask(Yesterday);
+        _world.PageSize = 2;
+        _world.MaxPages = 1;
+
+        for (var run = 0; run < 5 && _world.Status(task.Id) == EventStatusCode.Open; run++)
+            await _world.Sweep(NewYorkFiveAfterMidnight).RunAsync($"corr-{run}", CancellationToken.None);
+
+        _world.Status(task.Id).Should().Be(EventStatusCode.Closed);
+    }
+
+    [Fact(DisplayName = "411 pass 1 F1 (must fire): rows the query still returns but the sweep cannot mark are passed by the cursor; the next run reaches the miss, then wraps")]
+    public async Task SkippedRows_CannotStarveAMiss_TheCursorMovesOn()
+    {
+        _world.AddTask(Yesterday, zone: " America/New_York");
+        _world.AddTask(Yesterday, zone: "UTC+01");
+        var task = _world.AddTask(Yesterday);
+        _world.PageSize = 2;
+        _world.MaxPages = 1;
+
+        var first = await _world.Sweep(NewYorkFiveAfterMidnight).RunAsync("corr-1", CancellationToken.None);
+        first.MoreRows.Should().BeTrue();
+        _world.Status(task.Id).Should().Be(EventStatusCode.Open);
+
+        var second = await _world.Sweep(NewYorkFiveAfterMidnight).RunAsync("corr-2", CancellationToken.None);
+        second.Marked.Should().Be(1);
+        _world.Status(task.Id).Should().Be(EventStatusCode.Closed);
+
+        // The short page wrapped the cursor: the third run starts from the beginning again.
+        var third = await _world.Sweep(NewYorkFiveAfterMidnight).RunAsync("corr-3", CancellationToken.None);
+        third.Counts.Should().ContainKeys(EngineEventColumns.OfficeZoneInvalidCode, EngineEventColumns.OfficeZoneUnknownCode);
+    }
+
+    [Fact(DisplayName = "411 pass 1 F2 (must fire): a row whose mark throws is counted and the run goes on to mark the next row")]
+    public async Task OneRowsFault_DoesNotAbortTheRun()
+    {
+        var faulty = _world.AddTask(Yesterday);
+        var good = _world.AddTask(Yesterday);
+        _world.FaultOnWrite = faulty.Id;
+
+        var run = await _world.Sweep(NewYorkFiveAfterMidnight).RunAsync("corr-1", CancellationToken.None);
+
+        run.Marked.Should().Be(1);
+        run.Failed.Should().Be(1);
+        run.Counts.Should().Contain(MissSweepService.RowFaultCode, 1);
+        _world.Status(good.Id).Should().Be(EventStatusCode.Closed);
+        _world.Status(faulty.Id).Should().Be(EventStatusCode.Open);
+    }
+
+    [Fact(DisplayName = "411 pass 1 F1: an unreadable cursor starts the run from the beginning")]
+    public async Task AnUnreadableCursor_StartsFromTheBeginning()
+    {
+        var task = _world.AddTask(Yesterday);
+        var cursor = new Moq.Mock<Microsoft.Extensions.Caching.Distributed.IDistributedCache>();
+        cursor.Setup(c => c.GetAsync(Moq.It.IsAny<string>(), Moq.It.IsAny<CancellationToken>())).Returns(Task.FromException<byte[]?>(new TimeoutException("Simulated cache fault")));
+        _world.Cursor = cursor.Object;
+
+        (await _world.Sweep(NewYorkFiveAfterMidnight).RunAsync("corr-1", CancellationToken.None)).Marked.Should().Be(1);
+        _world.Status(task.Id).Should().Be(EventStatusCode.Closed);
     }
 
     [Fact(DisplayName = "411 (owner 2026-12-14): a watch item past its date is not marked and emits nothing; it is counted watch_pending")]
@@ -135,7 +234,9 @@ public sealed class MissSweepServiceTests
 
         var run = await _world.Sweep(NewYorkFiveAfterMidnight).RunAsync("corr-1", CancellationToken.None);
 
-        run.Counts.Should().Contain(MissDecision.WatchPendingCode, 1);
+        run.Read.Should().Be(1, "the query leaves the watch item out (pass 1 F1)");
+        MissDecision.Decide(_world.Rows[watch.Id], MissWorld.App, Instant.FromDateTimeOffset(NewYorkFiveAfterMidnight)).ReasonCode
+            .Should().Be(MissDecision.WatchPendingCode, "the decision re-checks it if read");
         _world.Status(watch.Id).Should().Be(EventStatusCode.Open);
         _world.Status(deadline.Id).Should().Be(EventStatusCode.Closed, "only the exact member key 'watch' is a watch item");
     }
@@ -148,7 +249,9 @@ public sealed class MissSweepServiceTests
 
         var run = await _world.Sweep(NewYorkFiveAfterMidnight).RunAsync("corr-1", CancellationToken.None);
 
-        run.Counts.Should().Contain(MissDecision.NotOpenWorkCode, 1);
+        run.Read.Should().Be(0, "the query leaves the held item out (pass 1 F1)");
+        MissDecision.Decide(held, MissWorld.App, Instant.FromDateTimeOffset(NewYorkFiveAfterMidnight)).ReasonCode
+            .Should().Be(MissDecision.NotOpenWorkCode, "the decision re-checks it if read");
         _world.Writes.Should().BeEmpty();
     }
 
@@ -221,8 +324,8 @@ public sealed class MissSweepServiceTests
             && (DateTime)c.Values.Single() == new DateTime(2027, 3, 2));
         first.Should().NotContain(c => c.Operator == ConditionOperator.GreaterThan);
         pages[1].Criteria.Conditions.Should().Contain(c => c.AttributeName == "sprk_eventid" && c.Operator == ConditionOperator.GreaterThan);
-        MissQuery.Page(Today, null, MissSweepOptions.MaxPageSize).TopCount.Should().Be(MissSweepOptions.MaxPageSize);
-        FluentActions.Invoking(() => MissQuery.Page(Today, null, MissSweepOptions.MaxPageSize + 1)).Should().Throw<ArgumentOutOfRangeException>();
+        MissQuery.Page(Today, null, MissSweepOptions.MaxPageSize, MissWorld.App).TopCount.Should().Be(MissSweepOptions.MaxPageSize);
+        FluentActions.Invoking(() => MissQuery.Page(Today, null, MissSweepOptions.MaxPageSize + 1, MissWorld.App)).Should().Throw<ArgumentOutOfRangeException>();
         new MissSweepOptions { PageSize = 1_000_000 }.EffectivePageSize.Should().Be(MissSweepOptions.MaxPageSize);
     }
 

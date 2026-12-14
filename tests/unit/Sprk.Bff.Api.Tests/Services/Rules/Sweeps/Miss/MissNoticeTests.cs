@@ -78,7 +78,7 @@ public sealed class MissNoticeTests
 
         var run = await _world.Sweep(Now).RunAsync("corr-1", CancellationToken.None);
 
-        run.Counts.Should().Equal(new Dictionary<string, int> { [EngineEventColumns.OfficeZoneNotEngineTaskCode] = 1 });
+        run.Counts.Should().BeEmpty("the query leaves the row out (pass 1 F1); the decision would skip it too");
         _world.Journal.Should().BeEmpty("no lookup, no access check, no outbox row, no mark");
         _world.Outbox.Should().BeEmpty();
     }
