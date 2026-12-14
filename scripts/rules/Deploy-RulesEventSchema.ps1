@@ -35,7 +35,7 @@
         sprk_closuregroup       text 100   The closure group inside the block.
         sprk_familystatus       choice     Active / Dormant / Superseded: where this member stands in its family (design 5.2).
       Outcome
-        sprk_completionoutcome  choice     Completed / Extended / Waived / Abandoned / Missed / Closed by block / Not applicable.
+        sprk_completionoutcome  choice     Completed / Extended / Waived / Abandoned / Date passed / Closed by block / Not applicable.
       Intent claim
         sprk_intentkey          text 200   The executor's atomic claim (task 402): the deterministic intentId of task 106. Holds an
                                            ALTERNATE KEY (schema name sprk_event_intentkey) so a duplicate create is refused by the
@@ -161,8 +161,8 @@ $Specs = @(
         Labels = @('Active', 'Dormant', 'Superseded')
         Desc = 'Where this member stands in its family: Active, Dormant (not yet in play) or Superseded (replaced by a later member or a completion) (FR-14, design 5.2).' }
     @{ Group = 'outcome'; Kind = 'Choice'; Column = 'sprk_completionoutcome'; Schema = 'sprk_CompletionOutcome'; Display = 'Completion Outcome'
-        Labels = @('Completed', 'Extended', 'Waived', 'Abandoned', 'Missed', 'Closed by block', 'Not applicable')
-        Desc = 'How a Task was closed: Completed, Extended, Waived, Abandoned, Missed, Closed by block (a sibling completed) or Not applicable (FR-05, design 5.2).' }
+        Labels = @('Completed', 'Extended', 'Waived', 'Abandoned', 'Date passed', 'Closed by block', 'Not applicable')
+        Desc = 'How a Task was closed: Completed, Extended, Waived, Abandoned, Date passed, Closed by block (a sibling completed) or Not applicable (FR-05, design 5.2).' }
     @{ Group = 'intent'; Kind = 'String'; Column = $IntentColumn; Schema = 'sprk_IntentKey'; Display = 'Intent Key'; Max = 200
         Desc = 'The executor''s atomic claim: the deterministic intent id (task 106). Holds the alternate key sprk_event_intentkey (FR-14, FR-17).' }
     @{ Group = 'intake'; Kind = 'Choice'; Column = 'sprk_intakechannel'; Schema = 'sprk_IntakeChannel'; Display = 'Intake Channel'

@@ -1,0 +1,96 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
+using FluentAssertions;
+using Sprk.Bff.Api.Services.Notifications.Envelopes;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Services.Rules.Sweeps.Miss;
+
+/// <summary>
+/// spaarke-rules-engine-r1 task 411e, owner decision 2026-12-14: nothing a user sees says "missed". The completion outcome 100000004 is
+/// labelled "Date passed" everywhere it is defined (the SpaarkeMaster solution, the schema script, the data-model doc; the VALUE stays), and
+/// the miss notice carries no text a user reads: its envelope is the five identifier properties (the client renders the words). Internal
+/// identifiers (<c>EngineRunKind.Miss</c>, <c>task-missed</c>, the codes) are not user text and are not checked.
+/// </summary>
+public sealed class MissWordingGuardTests
+{
+    private const int DatePassedValue = 100000004;
+    private const string DatePassedLabel = "Date passed";
+
+    [Fact(DisplayName = "411e guard: the SpaarkeMaster completion outcome options say Date passed for 100000004 and never missed")]
+    public void TheSolution_LabelsTheOutcome_DatePassed()
+    {
+        var xml = XDocument.Load(Path.Combine(RepoRoot(), "src", "dataverse", "solutions", "SpaarkeMaster", "Entities", "sprk_Event", "Entity.xml"));
+        var optionSet = xml.Descendants("optionset").Single(o => (string?)o.Attribute("Name") == "sprk_event_sprk_completionoutcome");
+        var labels = optionSet.Descendants("option").ToDictionary(
+            o => (int)o.Attribute("value")!,
+            o => (string)o.Descendants("label").Single(l => (string?)l.Attribute("languagecode") == "1033").Attribute("description")!);
+
+        labels.Should().ContainKey(DatePassedValue).WhoseValue.Should().Be(DatePassedLabel, "the value stays; only its label changed");
+        labels.Values.Should().NotContain(l => Says(l, "missed"));
+        var description = optionSet.Descendants("Description").Select(d => (string?)d.Attribute("description")).ToList();
+        description.Should().NotContain(d => Says(d, "missed"));
+    }
+
+    [Fact(DisplayName = "411e guard: the schema script and the data-model doc plan Date passed for the completion outcome, never missed")]
+    public void TheScriptAndTheDoc_SayDatePassed()
+    {
+        var script = File.ReadAllLines(Path.Combine(RepoRoot(), "scripts", "rules", "Deploy-RulesEventSchema.ps1"));
+        var spec = script.SkipWhile(l => !l.Contains("Column = 'sprk_completionoutcome'", StringComparison.Ordinal)).Take(3).ToList();
+        spec.Should().HaveCount(3);
+        spec[1].Should().Contain("'Abandoned', 'Date passed', 'Closed by block'", "the fifth option (100000004) is Date passed");
+        spec.Should().NotContain(l => Says(l, "missed"));
+        script.Where(l => l.Contains("sprk_completionoutcome  choice", StringComparison.Ordinal)).Should().ContainSingle()
+            .Which.Should().Contain("Date passed").And.Match(l => !Says(l, "missed"));
+
+        var doc = File.ReadAllLines(Path.Combine(RepoRoot(), "docs", "data-model", "sprk_event-related-tables.md"))
+            .Single(l => l.Contains("| sprk_completionoutcome |", StringComparison.Ordinal));
+        doc.Should().Contain($"{DatePassedValue}: {DatePassedLabel}");
+        Says(doc, "missed").Should().BeFalse();
+    }
+
+    [Fact(DisplayName = "411e guard: the miss notice carries no text a user reads (five identifier properties, no title or body)")]
+    public void TheMissNotice_CarriesNoUserText()
+    {
+        var envelope = new RulesNoticeEnvelope
+        {
+            Kind = NotificationKind.RulesNotice,
+            RegardingRecordId = Guid.Parse("41100000-0000-4000-8000-000000000042").ToString("D"),
+            RegardingRecordType = "sprk_event",
+            RuleKey = "US.PAT.RESPOND",
+            OutcomeKind = RulesNoticeEnvelope.TaskMissedOutcomeKind,
+        }.Validate();
+
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(envelope));
+        json.RootElement.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(
+            ["kind", "regardingRecordId", "regardingRecordType", "ruleKey", "outcomeKind"],
+            "no title, body or message: the words a user reads are rendered by the client, never sent");
+    }
+
+    [Theory(DisplayName = "411e guard control: the check sees missed in any case and as a word, not inside Dismissed")]
+    [InlineData("Missed", true)]
+    [InlineData("MISSED", true)]
+    [InlineData("was missed.", true)]
+    [InlineData("Dismissed", false)]
+    [InlineData("Date passed", false)]
+    public void TheCheck_FiresOnMissed(string text, bool fires) => Says(text, "missed").Should().Be(fires);
+
+    /// <summary>True when <paramref name="text"/> holds <paramref name="word"/> as a word, in any case.</summary>
+    private static bool Says(string? text, string word) =>
+        text is not null && Regex.IsMatch(text, $@"\b{Regex.Escape(word)}\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static string RepoRoot()
+    {
+        var dir = AppContext.BaseDirectory;
+        while (dir is not null)
+        {
+            var git = Path.Combine(dir, ".git");
+            if (Directory.Exists(git) || File.Exists(git))
+                return dir;
+            dir = Directory.GetParent(dir)?.FullName;
+        }
+
+        throw new InvalidOperationException("Repository root (.git) not found above " + AppContext.BaseDirectory);
+    }
+}
