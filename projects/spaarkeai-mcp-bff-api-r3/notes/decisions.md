@@ -195,3 +195,7 @@ Fresh worktrees, `dotnet publish -c Release`, Compress-Archive Optimal, no widge
 ## Task 044 — lookups proposed from a file (2026-12-13, technical decision)
 
 A lookup the pre-fill job proposes from a file arrives as a display name with no candidates, so the card cannot offer FR-11b's pick. Decision: task 042's draft view resolves file-proposed lookups into caller-readable candidates the same way as typed lookups (one exact match is selected, otherwise up to 25 candidates with nothing selected); the card treats any lookup row without candidates as not saveable. Rejected: resolving loosely at save (writes a guessed row) and dropping file lookups (loses the pre-fill's value).
+
+## Task 042 publish size (2026-12-13)
+
+Fresh worktrees, `dotnet publish -c Release`, Compress-Archive Optimal, no widget pages built: master merge-base 42.864 MB → 042 commit a435748048 43.011 MB (+0.147 MB project total; 042 itself +0.022 MB over 029's 42.989). No package change; no new CVE. Well under the 55 MB review line.
