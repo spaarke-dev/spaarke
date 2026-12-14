@@ -415,3 +415,13 @@ IP rows created outside the BFF (native forms or the Web API by IP users) can be
 **Failure scenario if dropped**: after a customer goes live, user-owned IP rows accumulate unnoticed and sit outside the owner-team model.
 
 **Suggested fix**: add IP families to the scheduled pass, or schedule the census with an alert and let Repair re-own. **Blockers**: task 038.
+
+## DEF-26: IP wizard rights left unlisted after a refused completion or a stalled run (from task 037b b2c)
+
+**Found**: 2026-12-13, task 037b b2c, uac-r2 pass 1 rulings (round 2, K1). **GitHub Issue**: https://github.com/spaarke-dev/spaarke/issues/4278. **Status**: Open. **Urgency**: in R1, with b3.
+
+A completion refused after its creates writes no progress. The rights it created stand as ordinary rights, but they are not on the run row's list until a later commit of the same run settles them. The same holds for a run whose progress write failed. Nothing else settles them: there is no sweep, and the b3 job is submitted only by a commit that reaches Completing.
+
+**Failure scenario if dropped**: such rights stay `linksPending: true`, and their links and creating Actions are never written.
+
+**Suggested fix**: in b3, the job takes members by run key; add an ADR-036 sweep for runs left Started or Completing. **Blockers**: b3.
