@@ -1,6 +1,6 @@
 # Task 411-pre: the office time zone column (`sprk_officetimezone`)
 
-> 2026-12-14. The owner approved this on 2026-12-14 as its own task before 411. Spec: `task-411-design-decisions.md` decision 1, plus uac-r2's condition of 2026-12-11. POML: `tasks/411p-office-timezone-column.poml`. Branch `work/spaarke-rules-engine-r1-ttz`, cut from master 1350643e32. Nothing was pushed. Nothing touched a live environment.
+> 2026-12-14. The owner approved this on 2026-12-14 as its own task before 411. Item 3's shape was approved by the main session the same day (uac-r2 reviews it). Spec: `task-411-design-decisions.md` decision 1, plus uac-r2's condition of 2026-12-11. POML: `tasks/411p-office-timezone-column.poml`. Branch `work/spaarke-rules-engine-r1-ttz`, cut from master 1350643e32. Nothing was pushed. Nothing touched a live environment.
 
 ## Status
 
@@ -8,8 +8,8 @@
 |---|---|
 | 1. Schema: `sprk_officetimezone` in `Deploy-RulesEventSchema.ps1`, Pester, data-model doc | done; not applied |
 | 2. Writer-only: `EngineEventColumns.WriterOnly`, must-fire / must-not-fire on every BFF write path | done |
-| 3. Engine stamp at create | **open: needs a design decision** (below) |
-| 4. Reader for 411: `EngineEventColumns.ReadOfficeTimeZone` | done |
+| 3. Engine stamp at create | done, as the main session approved on 2026-12-14 (below) |
+| 4. Reader for 411: `EngineEventColumns.ReadOfficeTimeZone` | done; its shape and TZDB check are now `EngineEventColumns.ZoneIdProblem`, shared with the writer |
 | 411 POML corrections | applied to `tasks/411-miss-sweep.poml` |
 
 ## 1. Schema
@@ -71,39 +71,31 @@ It returns an `OfficeZoneRead(DateTimeZone? Zone, string? ReasonCode)`; exactly 
 - **Why `CanonicalIdMap` as well as `GetZoneOrNull`:** `DateTimeZoneCache.GetZoneOrNull` also accepts fixed-offset ids such as `UTC+01`. Those are not IANA zones, and no calendar can carry one.
 - **Tests:** `tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Execution/OfficeTimeZoneReaderTests.cs`.
 
-## 3. The engine stamp at create: open, with options
+## 3. The engine stamp at create (main-session decision 2026-12-14; uac-r2 reviews it)
 
-The brief says to stamp the zone "from the plan's evaluated OfficeCalendar". **The code does not have that value at create.**
+Approved as the recommended shape. The code does not have a Task's zone at create by itself: `OutcomePlan` carries only `CalendarVersions` (`USPTO 2027.1`), `CreateTaskIntent` carries no calendar, and the release's `CalendarSet` lived only in the job's fresh evaluation and the interactive service. The shape below supplies it without changing the plan model (no plan hash change).
 
-- `OutcomePlan` carries only `CalendarVersions`: strings such as `USPTO 2027.1`, joined into `sprk_calendarversion`.
-- `CreateTaskIntent` carries no calendar.
-- The executor (`PlanExecutor.ClaimOf`) holds only `PlanExecutionRequest`. That has the plan and the release id, but no `CalendarSet`.
-- The release's `CalendarSet` exists only inside `EvaluateActionJobHandler` (fresh evaluation), `InteractiveRulesService` and `TimelineService`. It is not loaded on the job's resume path (`ResumeStoredPlanAsync` runs the stored plan).
-- A held item that a person confirms (409b, `ClosureService.Confirm` → `EngineEventWriter.ConfirmAsync`) becomes a Task by an **update**, not a create.
+| Part | Where | What |
+|---|---|---|
+| The calendar | `PlanExecutor.OfficeZoneOf(request, intent)` | The intent's own roll calendars (`intent.Trace.Steps[*].Roll.CalendarId`). A Task with no roll takes the plan's calendars (`CalendarVersions`, the text before the first space). Exactly one zone among them is the Task's (two calendars of one zone are one zone). |
+| The transport | `PlanExecutionRequest.OfficeZones` (`IReadOnlyDictionary<string,string>?`, calendar id → IANA id), built by `PlanExecutionRequest.OfficeZonesOf(CalendarSet?)` | Filled by the job's fresh evaluation (`content.Calendars`), by `InteractiveRulesService` (the `Evaluated` record carries it to the commit), and by the job's resume (`OfficeZonesOfReleaseAsync`). Null means the release's calendars could not be read. |
+| Resume | `EvaluateActionJobHandler.OfficeZonesOfReleaseAsync` | Reads the run's release BY ITS ID, as the provenance read does: `ReleaseManifestRow.RuleSetIdFor` → `RuleStore.ReadReleaseRowAsync` (same release id; same content hash as the run recorded) → `ReadVerifiedBundleAsync` (Ok) → its calendars. Any miss (no row, another hash, not verifiable, an unusable id, a fault, no store) gives null and one warning `OfficeZonesUnavailable` (50512: run id, release id, reason). **Never `LoadCurrentAsync` in its place.** The plan still executes. |
+| The stamp | `EngineEventStamp.OfficeTimeZone`; `EngineEventWriter.CreateStampColumns` | Written beside `CalendarVersion`, at create only, and only when `EngineEventColumns.ZoneIdProblem` accepts it: the same pinned-TZDB check the reader uses (one helper, extracted from the reader). It is not one of the four required stamps (`Problem()` ignores it), so it never refuses a create. |
+| Which rows | `PlanExecutor.ClaimOf` | Every `CreateTaskIntent` with `EventKind` Task, whatever the gate: Auto, Draft-held, Confirm-held and Manual-held claim rows all carry it. A system Action, a Notify or a Close row carries none. |
+| Held items | `EngineEventWriter.ConfirmAsync` (unchanged) | The 409b confirm is an update that never names the column, so the zone the claim row was created with stays (test `Confirm_KeepsTheOfficeZone`). |
+| Missing or invalid | `PlanExecutor.RunIntentAsync` | Left empty; a Task (or held Task item) created with no zone logs one warning `OfficeZoneNotStamped` (50511) with run id, event id, intent id and the code. Ids only. Only the delivery that created the row counts it (a held claim is not counted again). |
 
-Stamping needs decisions this brief does not make:
+**Codes (stable).** `office_zone.calendars_unavailable` (no map: resume could not read the release), `office_zone.no_calendar` (no roll and no plan calendar), `office_zone.calendar_unknown` (a calendar that is not the release's), `office_zone.ambiguous` (more than one zone), and from the shared check `office_zone.invalid` / `office_zone.unknown`. Event ids 50511 and 50512 are in the rules evaluation range (50500-50519) in `RulesEvaluationEvents`.
 
-1. **Which calendar is "the office calendar" of a Task.**
-   - (a) Per intent: the calendar of the Task's own roll, `TraceStep.Roll.CalendarId` in the intent's trace. A Task with no roll step has no calendar, so no zone.
-   - (b) Per plan: the distinct calendar ids in `plan.CalendarVersions`. Stamp only when they all map to one zone; otherwise none.
-   - (c) Put the zone in the plan model (Spaarke.Rules). That changes the canonical plan JSON and hash, the golden suites, and the resume path's hash check for in-flight runs.
-2. **How the zone reaches the executor.** For example, a calendar-id → IANA-id map on `PlanExecutionRequest`, built from `content.Calendars` by the job and the interactive service. The resume path then needs the release loaded by its id (`RuleStore.LoadCurrentAsync` loads the current release, which may be another one), or it leaves the zone empty with a diagnostic.
-3. **Held items.** Either stamp the zone on every claim row, held items included, so the 409b confirm inherits it. Or have `ConfirmAsync` write it. A Task confirmed through 409b today would carry no zone, and 411 would skip it.
-4. **Missing zone at create: leave empty, or refuse.**
-   - The brief says to do what the create path does for a missing *required* stamp. That is refuse: `CreateStampColumns` throws `engine_write.stamp_incomplete`.
-   - The zone is not a required stamp (FR-14 names four). Its nearest sibling, the calendar version, is left empty when it cannot be written (`PlanExecutor.CalendarStampOf`).
-   - Refusing would block a deadline Task from being created at all, because 411 needs its zone. That is the more dangerous failure.
-   - **Recommendation: leave the zone empty and count a diagnostic** (a stable code in the run's diagnostics, ids only). 411 then skips that Task with its own counted `office_zone.missing`. This conflicts with the brief's literal wording, so it needs the main session's call.
+**Rejected:** refusing the create for a missing zone (a deadline Task would not exist at all; the brief's literal "as for a missing required stamp" was overruled by the main session); option (c), the zone in the plan model (plan JSON, hash, golden suites, in-flight resume hash checks).
 
-**Recommended shape** (for the main session to approve):
+**Tests.**
 
-- Use (a) per-intent roll calendar, falling back to (b) when the intent has no roll and the plan used exactly one zone.
-- Add a calendar-id → zone map on `PlanExecutionRequest`, filled by the job, the resume path (after loading the release by id) and the interactive service.
-- Add `EngineEventStamp.OfficeTimeZone`, written by `EngineEventWriter.CreateStampColumns`, as `CalendarVersion` is, and validated with the same TZDB check as the reader before it is written.
-- Stamp claim rows of held Task intents too, so a 409b confirm keeps the zone.
-- Leave the zone empty, with a counted diagnostic, when it is unknown.
-
-Expect about 6 to 8 files and a seam test.
+- `tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Execution/Core/PlanExecutorOfficeZoneTests.cs`: the decision (roll decides; the plan's one zone; two zones; no map; unknown calendar; no calendar; five invalid zones), the claim stamp (Auto, Confirm-held, Manual-held carry it; system Action and no-map carry none), `CreateStampColumns` (writes a valid id, leaves out four bad ones and still writes the stamps), and the count (one warning, code and ids only, not repeated on a redelivery).
+- `tests/integration/seam/RecordCreation/RecordCreationServicePipelineSeamTests.EngineOfficeZone.cs`: the real `PlanExecutor`, `CreateTaskHandler`, `EngineEventCreator` and `RecordCreationService`; an Auto Task and a Confirm-held item both reach the create with the zone (the engine route lifts the writer-only refusal); with no map, `Mars/Olympus` or `UTC+01`, both rows are created without it.
+- `EvaluateActionJobHandlerResumeTests`: the fresh evaluation hands over its release's zones; a resumed plan gets its own release's zones after a later release is applied (must-not-fire); a resumed plan whose release row is gone or carries another content hash gets null, not the current release's (must-fire), and still executes.
+- `InteractiveRulesServiceTests.Commit_WithTheMatchingHash_ExecutesThePlan`: the commit's request carries the zones.
+- `ClosureConfirmServiceTests.Confirm_KeepsTheOfficeZone`: a confirmed held Task keeps the zone; the confirm's write does not name it; `ReadOfficeTimeZone` reads it after.
 
 ## Component justification (CLAUDE.md section 11)
 
@@ -142,9 +134,44 @@ Each guard was broken in turn in `EngineEventColumns.cs`, rebuilt, and the 411-p
 | F. UTC returned for a missing zone | 2: null and empty |
 | Schema: the script from before this task | Pester: 6 of 32 fail (plan, WhatIf, Apply, idempotent re-run, the new conflict case, the task 300 brief check) |
 
+**Item 3 (the stamp).** Each seed was applied to the source, rebuilt, the item-3 tests run, and the good file restored (byte-compared). Filters: executor = `PlanExecutorOfficeZoneTests` plus the seam file (18 tests); job = `EvaluateActionJobHandlerResumeTests` (11).
+
+| Seed | Tests that failed |
+|---|---|
+| S1. `ClaimOf` never stamps the zone | 3: the claim-row test, the count test, the seam test |
+| S2. Held items not stamped (only when a mode applies) | 2: the claim-row test, the seam test (its held row) |
+| S3. `CreateStampColumns` writes the zone unchecked | 1: the create-stamp test |
+| S4. UTC when no calendars were given | 3: the decision, the claim-row test, the seam no-map case |
+| S5. UTC when two zones apply | 2: the ambiguous decision, the count test |
+| S6. The roll calendar ignored (plan calendars only) | 4: roll decides, ambiguous (rolled on two zones), unknown calendar, the count test |
+| S7. The resolver skips the TZDB check | 5: every invalid-zone case |
+| S8. The miss logged at Debug, not counted | 1: the count test |
+| S9. The fresh job passes no zones | 2: the evaluation test, the resume must-not-fire (its first request) |
+| S10. The resume passes no zones | 1: the resume must-not-fire |
+| S11. The resume falls back to the current release | 2: both resume must-fire cases (gone, content differs) |
+| S12. The resume skips the content-hash comparison | 1: the content-differs case. The first form of this test changed the release row's own hash; that also broke the bundle's verification, so the seed survived. The test now changes the run's recorded hash, leaving a verifiable row, and the seed fails it. |
+| S13. The interactive commit passes no zones | 1: `Commit_WithTheMatchingHash_ExecutesThePlan` |
+| S14. The 409b confirm clears the zone | 1: `Confirm_KeepsTheOfficeZone` |
+
 ## Gates
 
 The machine was shared, so suites ran one at a time.
+
+**Item 3 (commit 345aa56a73)**
+
+| Gate | Result |
+|---|---|
+| Format (`dotnet format whitespace --folder --verify-no-changes`, the 11 changed .cs files) | exit 0 |
+| Build `src/server/api/Sprk.Bff.Api/`; build of the unit test project | 0 errors, 0 warnings each |
+| Filtered unit (`Rules\|EngineEvent\|CreateTask\|WriterOnly\|OfficeZone`) | 4369 passed, 6 failed: the master `NoticeGroupSeamTests` defect (below) |
+| Seam filter (`FullyQualifiedName~Seam`) | 3750 passed, 20 skipped, the same 6 failed |
+| ArchTests, full | 3472 / 3472 |
+| Pester | 32 / 32 (script unchanged by item 3) |
+| Full unit | 65,548 passed, 47 skipped, 7 failed: the 6 `NoticeGroupSeamTests`, plus the `ProvisionProjectIdempotencyTests` timeout flake under load |
+| Publish size (`dotnet publish -c Release`, zipped, 185 files each; `git archive` into `C:\tmp\ttz-pub`, removed after) | base 1350643e32: 44,263,305 B. Branch 345aa56a73: 44,265,205 B (**+1,900 B** for all of 411-pre). origin/master has moved to b6bd13d110 (6 commits, 44,282,335 B), so a delta against it measures other work. |
+| Packages | none added |
+
+**Items 1, 2 and 4 (commits 51c8eb0b65, 4b674ae6f9)**
 
 | Gate | Result |
 |---|---|
@@ -167,9 +194,8 @@ The machine was shared, so suites ran one at a time.
 
 ## Noticed (not changed)
 
-- **Assertions that cannot fail.** Several existing writer-only assertions use `X?.RefusalCode.Should().Be(...)`. When `X` is null, the chain skips the assertion, so it cannot fail.
+- **Assertions that could not fail (fixed in 01665d36c0, as the main session asked).** Several existing writer-only assertions used `X?.RefusalCode.Should().Be(...)`. When `X` is null, the chain skips the assertion, so it could not fail. Each now asserts the refusal is non-null first; all still pass (111 / 111), so no writer-only gap was hiding behind them. `RefuseFixedAfterCreateColumns(...)?.RefusalCode.Should().NotBe(...)` in `EngineInvariantTests` was left as it is: it is a must-not-fire, and null is a valid answer there.
   - `EngineInvariantTests.EveryStamp_IsRefused_ForEveryIdentity`: its `RefuseAppOnlyWrite` lines. Its `RefuseWriterOnlyColumns(...)!.Reason` line does hold.
   - `EngineInvariantTests.TheRuleKey_IsRefused_InEveryForm`.
   - `CandidateStorageContractTests.EveryIntakeColumn_IsWriterOnly`.
-  - The 411-pre tests avoid the pattern. Fixing the older tests is out of scope; a candidate for a follow-up.
 - **Index drift.** `check-task-status-drift.ps1 -Project spaarke-rules-engine-r1` reports 6 POML/INDEX mismatches that were there before this task (418, 420, 421, 500 among them); none is 411 or 411p.
