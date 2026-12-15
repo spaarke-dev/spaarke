@@ -3533,3 +3533,24 @@ Failure: a version that adds or changes a manifest property does not take effect
 Any successful rule set read promotes the page to admin, so a Billing Rule Reader sees every write button. The server still refuses each write with 403, so this is UX, not access.
 
 **Fix:** solve it with the same positive write signal chosen for task 196.
+
+### ISS-077 — Front-end lock files pin dompurify and ws below their fixed versions
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-15 |
+| **Source** | task 196 CI (Trivy on the new ProceduresPage lock); pre-existing on master in 53 lock files |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4342 |
+
+**Description**
+
+Many front-end lock files on master pin vulnerable versions:
+- dompurify below 3.5.0 (CVE-2026-144292, high);
+- ws 7.x below 7.5.14, brought in by `@microsoft/signalr` (CVE-2026-140009, high);
+- ws 8.x below 8.23.0, brought in by jsdom (test-only).
+
+Our pages affected: ApExport, InvoiceFiles, InvoiceReview, RecordProcedures and RuleReview. Trivy fails any PR that changes one of these lock files.
+
+**Fix:** per lock file, bump dompurify to ^3.5.1 and add the override `"@microsoft/signalr": { "ws": "^7.5.14" }` (done for ProceduresPage in PR #4306, commit 51b0902600).
