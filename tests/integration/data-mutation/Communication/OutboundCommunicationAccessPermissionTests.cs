@@ -149,6 +149,91 @@ public sealed class OutboundCommunicationAccessPermissionTests
             .Should().Be(InheritedAccessPermission.Restricted);
     }
 
+    // ── #4311 F3-1: the carried narrowing is recorded as the reply/forward's own, so it holds when its parents loosen ─────
+
+    [Theory]
+    [InlineData(true, InheritedAccessPermission.Restricted, InheritedAccessPermission.Restricted)] // must fire: own holds
+    [InlineData(false, InheritedAccessPermission.Restricted, InheritedAccessPermission.Restricted)]
+    [InlineData(true, InheritedAccessPermission.Standard, InheritedAccessPermission.Standard)] // must not fire: inherited follows
+    [InlineData(false, InheritedAccessPermission.Standard, InheritedAccessPermission.Standard)]
+    public async Task AReplyOrForwardUnderARestrictedMatter_KeepsItsCarriedNarrowing_WhenTheMatterLoosens(
+        bool reply, int sourceLevel, int afterLoosening)
+    {
+        // The source equals what its Restricted matter gives. Only the OwnNarrowing record staged with the carried value tells the
+        // decision it is the reply/forward's own; staged without it, the decision reads it as inherited and it follows the matter
+        // down to Standard on the next refresh.
+        _world.CommunicationsHaveAccessRecordColumn = true;
+        var matter = Root(InheritedAccessPermission.Restricted);
+
+        var row = await SendAsync(matter, recordColumn: true, new Source(sourceLevel), reply);
+
+        row.GetAttributeValue<OptionSetValue>(Column)!.Value.Should().Be(InheritedAccessPermission.Restricted);
+        var (record, unreadable) = AccessInheritance.Parse(row.GetAttributeValue<string>(AccessInheritance.Column));
+        unreadable.Should().BeFalse();
+        record!.OwnPermission.Should().Be(sourceLevel == InheritedAccessPermission.Restricted ? InheritedAccessPermission.Restricted : null,
+            "the carried narrowing is recorded as its own at create, though it equals what the matter gives");
+
+        // The row as created, then the matter loosened and the refresh every parent change runs.
+        _world.Add("sprk_communication", _createdId, row.Attributes.Select(a => (a.Key, a.Value)).ToArray());
+        _world.Set("sprk_matter", matter, Column, new OptionSetValue(InheritedAccessPermission.Standard));
+        await SecureChildShareWorld.RestamperOver(() => _world)
+            .RefreshInheritedAccessPermissionAsync("sprk_communication", _createdId, CancellationToken.None);
+
+        _world.ValueOf<OptionSetValue>("sprk_communication", _createdId, Column)!.Value.Should().Be(afterLoosening);
+    }
+
+    // ── #4311 F3-2: the carried level's other branches ──────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AReplyOrForwardOfALimitedSource_UnderAStandardMatter_IsCreatedLimited_WithItsOwnRecord(bool reply)
+    {
+        // Must fire: Limited is carried as Limited (not as an unknown level, which would fail closed to Restricted).
+        var matter = Root(InheritedAccessPermission.Standard);
+
+        var row = await SendAsync(matter, recordColumn: true, new Source(InheritedAccessPermission.Limited), reply);
+
+        row.GetAttributeValue<OptionSetValue>(Column)!.Value.Should().Be(InheritedAccessPermission.Limited);
+        AccessInheritance.Parse(row.GetAttributeValue<string>(AccessInheritance.Column)).Value!.OwnPermission
+            .Should().Be(InheritedAccessPermission.Limited);
+        _log.Entries.Should().NotContain(e => e.Message.Contains(CommunicationService.ReplySourceAccessPermissionUnreadableCode, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AForward_WhenTheCommunicationsColumnSetCannotBeRead_IsCreatedRestricted_AndLogsTheCode()
+    {
+        // Fail closed: whether the source holds an Access Permission is unknown, so the forward is Restricted.
+        var matter = Root(InheritedAccessPermission.Standard);
+
+        var row = await SendAsync(matter, recordColumn: true, new Source(InheritedAccessPermission.Standard), reply: false,
+            firstCommunicationProbeFaults: true);
+
+        row.GetAttributeValue<OptionSetValue>(Column)!.Value.Should().Be(InheritedAccessPermission.Restricted);
+        AccessInheritance.Parse(row.GetAttributeValue<string>(AccessInheritance.Column)).Value!.OwnPermission
+            .Should().Be(InheritedAccessPermission.Restricted);
+        UnreadableCodeLogged().Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task AForwardOfASourceHoldingAnUnknownLevel_IsCreatedRestricted_AndLogsTheCode()
+    {
+        // Fail closed: an option value that is no known level is never ranked by guess.
+        var matter = Root(InheritedAccessPermission.Standard);
+
+        var row = await SendAsync(matter, recordColumn: true, new Source(999), reply: false);
+
+        row.GetAttributeValue<OptionSetValue>(Column)!.Value.Should().Be(InheritedAccessPermission.Restricted);
+        AccessInheritance.Parse(row.GetAttributeValue<string>(AccessInheritance.Column)).Value!.OwnPermission
+            .Should().Be(InheritedAccessPermission.Restricted);
+        UnreadableCodeLogged().Should().BeTrue();
+    }
+
+    private bool UnreadableCodeLogged() =>
+        _log.Entries.Any(e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning
+                              && e.Message.Contains(CommunicationService.ReplySourceAccessPermissionUnreadableCode, StringComparison.Ordinal)
+                              && e.Message.Contains(_sourceId.ToString(), StringComparison.OrdinalIgnoreCase));
+
     /// <summary>The source communication a reply/forward names: its stored Access Permission, or a read that faults.</summary>
     private sealed record Source(int? Level, bool Unreadable = false);
 
@@ -164,10 +249,15 @@ public sealed class OutboundCommunicationAccessPermissionTests
         return id;
     }
 
+    /// <summary>The id the sent communication's create answered (<see cref="SendAsync"/>).</summary>
+    private Guid _createdId;
+
     private async Task<Entity> SendAsync(
-        Guid matter, bool recordColumn, Source? source = null, bool reply = false, bool? isInternalOnly = null)
+        Guid matter, bool recordColumn, Source? source = null, bool reply = false, bool? isInternalOnly = null,
+        bool firstCommunicationProbeFaults = false)
     {
         Entity? written = null;
+        _createdId = Guid.NewGuid();
         var entityService = new Mock<IGenericEntityService>();
         entityService
             .Setup(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
@@ -176,7 +266,7 @@ public sealed class OutboundCommunicationAccessPermissionTests
                 if (entity.LogicalName == "sprk_communication")
                     written = entity;
             })
-            .ReturnsAsync(Guid.NewGuid());
+            .ReturnsAsync(_createdId);
         if (source is not null)
         {
             // #4311 F2-2: the reply/forward's source, filed under the same matter, read app-only (the service's own reader).
@@ -219,8 +309,12 @@ public sealed class OutboundCommunicationAccessPermissionTests
             .Setup(e => e.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .Returns((string table, Guid id, string[] columns, CancellationToken _) => Task.FromResult(_world.Retrieve(table, id, columns)));
         var probe = SecureChildShareWorld.ColumnProbe();
+        var communicationProbes = 0;
         var coreAncestors = new CoreAncestorResolver(entities.Object, async (table, ct) =>
         {
+            // #4311 F3-2: the first read of the communication's column set (the reply/forward's source read) faults.
+            if (table == "sprk_communication" && ++communicationProbes == 1 && firstCommunicationProbeFaults)
+                throw new InvalidOperationException("Test: the communication's column set could not be read.");
             var columns = new HashSet<string>(await probe(table, ct), StringComparer.OrdinalIgnoreCase);
             if (recordColumn && table == "sprk_communication")
                 columns.Add(AccessInheritance.Column);
