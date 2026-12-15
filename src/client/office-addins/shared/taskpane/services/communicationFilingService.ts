@@ -13,10 +13,11 @@ import { describeFetchFailure } from '../utils/errorMessages';
  *
  * Bodies (the route accepts only `sprk_regarding…` columns and their `@odata.bind`):
  * - **Change (move)** — the shape `EmailDocumentFilingMirrorRoutesTests.FileUnderMatter` pins:
- *   `{ "sprk_Regarding{Type}@odata.bind": "/{set}({id})" }`. A move to a record of ANOTHER type also nulls the current
- *   record's lookup (`"sprk_Regarding{OldType}@odata.bind": null`), so C ends filed to the picked record only ("re-filing
- *   means moving", owner Q8). No ADR-024 pair column is sent: the server's update planner keeps the pair in step with
- *   the lookup it repeated (OwnedChildWrite.PlanRegardingPairAsync rule 4).
+ *   `{ "sprk_Regarding{Type}@odata.bind": "/{set}({id})" }`; no ADR-024 pair column is sent: the server's update planner
+ *   keeps the pair in step with the lookup it repeated (OwnedChildWrite.PlanRegardingPairAsync rule 4). A move to a
+ *   record of ANOTHER type also nulls the current record's lookup (`"sprk_Regarding{OldType}@odata.bind": null`), so C
+ *   ends filed to the picked record only ("re-filing means moving", owner Q8), and sends the new pair id
+ *   (`sprk_regardingrecordid`) with NO type: the planner fills the type from the catalog (rule 5, task 157).
  * - **Clear** — every filing of C (fix round 1): the four typed lookups and the five ADR-024 pair fields the review
  *   panel's clear sends (`ConnectionsWriteHandler.clearPrimaryRegarding`), all null; pinned server-side by
  *   `CommunicationFullClearFilingPatchTests`. The dialog confirms C (status-only) first (fix round 1, D-R2).
@@ -72,11 +73,12 @@ export function buildMoveBody(
   }
   const body: Record<string, string | null> = { [`${lookup.navigation}@odata.bind`]: `/${lookup.entitySet}(${id})` };
   const old = current ? lookupOf(current.entityType) : undefined;
-  // Task 157c: unreachable from the dialog for now — its picker offers only the type C is filed to
-  // (`refileTargetTypesFor`), because cross-type Change is an OPEN owner question (157-brief, decision after 157b: the
-  // server keeps the ADR-024 pair in step only for a same-type move). Kept so widening the picker stays a one-line change.
+  // Task 157 rule 5 (owner 2026-12-15 "Server fills the type"): a move to another type nulls the old lookup and sends the
+  // new pair id with NO type; the server's update planner fills the type from the catalog (rule 5). Same type: the bind
+  // alone, the pair follows it (rule 4).
   if (old && old.navigation !== lookup.navigation) {
     body[`${old.navigation}@odata.bind`] = null;
+    body.sprk_regardingrecordid = id;
   }
   return body;
 }

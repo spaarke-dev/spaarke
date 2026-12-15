@@ -62,12 +62,13 @@ async function pick(name: string): Promise<void> {
 const changeButton = () => screen.getByRole('button', { name: 'Change' });
 
 describe('RefileDialogPage', () => {
-  it('shows where the email is filed, a picker of its own type, and Change disabled until a record is picked', () => {
+  it('shows where the email is filed, a picker of both types, and Change disabled until a record is picked', () => {
     renderPage();
     expect(screen.getByText('Filed to Acme v. Beta')).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: 'Matter' })).toBeInTheDocument();
-    // Task 157c: same-type only while cross-type Change is an open owner question (refileDialog.confirm.test.tsx).
-    expect(screen.queryByRole('radio', { name: 'Project' })).toBeNull();
+    // Task 157 rule 5 (owner 2026-12-15): both types since the server fills a cross-type move's pair type (updated
+    // deliberately; it was same-type only while that was an open owner question).
+    expect(screen.getByRole('radio', { name: 'Project' })).toBeInTheDocument();
     expect(screen.queryByRole('radio', { name: 'Invoice' })).toBeNull();
     expect(screen.queryByRole('button', { name: /new/i })).toBeNull();
     expect(changeButton()).toBeDisabled();

@@ -5,8 +5,9 @@
  *   status-only body `{ sprk_associationstatus: 100000000 }` (Resolved) to the same route, and only then settles
  *   `changed`. A status step that fails after the saved move is `unfinished` ("The move did not finish; try again"), never
  *   success. Clear sends no status step.
- * - **Same-type picker** (owner question on cross-type Change is open): the dialog's picker offers only the record type
- *   the email is filed to now (`refileTargetTypesFor`); Clear is always offered when filed.
+ * - **Picker types**: since task 157 rule 5 the dialog's picker offers Matter and Project for a filed email
+ *   (`refileTargetTypesFor`; it was same-type only while cross-type Change was an open owner question); Clear is always
+ *   offered when filed.
  */
 import { fireEvent, render, screen } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
@@ -177,10 +178,12 @@ describe('Change confirms the email (status-only PATCH after the move)', () => {
   });
 });
 
-describe('same-type picker (cross-type Change is an open owner question)', () => {
-  it('refileTargetTypesFor: the type the email is filed to now; nothing for an unfiled email or another type', () => {
-    expect(refileTargetTypesFor(CURRENT)).toEqual(['Matter']);
-    expect(refileTargetTypesFor({ ...CURRENT, entityType: 'sprk_project' })).toEqual(['Project']);
+// Task 157 rule 5 (owner 2026-12-15 "Server fills the type"): the picker was same-type only while cross-type Change was an
+// open owner question; it now offers both types (refileDialog.crossType.test.tsx pins the bodies). Updated deliberately.
+describe('picker types (both since rule 5)', () => {
+  it('refileTargetTypesFor: Matter and Project for an email filed to either; nothing for an unfiled email or another type', () => {
+    expect(refileTargetTypesFor(CURRENT)).toEqual(['Matter', 'Project']);
+    expect(refileTargetTypesFor({ ...CURRENT, entityType: 'sprk_project' })).toEqual(['Matter', 'Project']);
     expect(refileTargetTypesFor({ ...CURRENT, entityType: 'sprk_invoice' })).toEqual([]);
     expect(refileTargetTypesFor(null)).toEqual([]);
   });
@@ -200,18 +203,18 @@ describe('same-type picker (cross-type Change is an open owner question)', () =>
     return bridge;
   }
 
-  it('filed to a matter: only Matter is offered; Clear is offered', () => {
+  it('filed to a matter: Matter and Project are offered; Clear is offered', () => {
     jest.useRealTimers();
     renderPage(CURRENT);
     expect(screen.getByRole('radio', { name: 'Matter' })).toBeInTheDocument();
-    expect(screen.queryByRole('radio', { name: 'Project' })).toBeNull();
+    expect(screen.getByRole('radio', { name: 'Project' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Clear' })).toBeInTheDocument();
   });
 
-  it('filed to a project: the search runs for Project only', async () => {
+  it('filed to a project: Project is preselected and the search runs for Project', async () => {
     jest.useRealTimers();
     const bridge = renderPage({ ...CURRENT, entityType: 'sprk_project' });
-    expect(screen.queryByRole('radio', { name: 'Matter' })).toBeNull();
+    expect(screen.getByRole('radio', { name: 'Project' })).toBeChecked();
     fireEvent.change(screen.getByPlaceholderText('Look up related Project...'), { target: { value: 'g' } });
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     await screen.findByRole('button', { name: 'Search' });

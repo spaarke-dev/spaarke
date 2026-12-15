@@ -22,15 +22,13 @@ const TARGET_TYPE_BY_LOGICAL_NAME: Readonly<Record<string, EntityType>> = {
 };
 
 /**
- * Task 157c: the types the picker offers for an email filed to `current` — ONLY the type it is filed to now. Cross-type
- * Change is an OPEN owner question (157-brief, decision after 157b: the server keeps the ADR-024 pair in step only for a
- * same-type move, and the add-in has no `sprk_recordtype_ref` ids to send). Not filed, or filed to a type the picker
- * cannot offer → none (the dialog then offers Clear only). Widening to both types is this one line:
- * `return REFILE_TARGET_TYPES;`.
+ * The types the picker offers for an email filed to `current`: Matter AND Project (task 157 rule 5, owner 2026-12-15
+ * "Server fills the type" — a cross-type Change sends the new id with no type and the server's update planner fills it).
+ * Not filed, or filed to a type the picker cannot offer → none (the dialog then offers Clear only).
  */
 export function refileTargetTypesFor(current: ResolvedRelatedRecord | null | undefined): readonly EntityType[] {
   const type = current ? TARGET_TYPE_BY_LOGICAL_NAME[current.entityType.trim().toLowerCase()] : undefined;
-  return type && REFILE_TARGET_TYPES.includes(type) ? [type] : [];
+  return type && REFILE_TARGET_TYPES.includes(type) ? REFILE_TARGET_TYPES : [];
 }
 
 /**

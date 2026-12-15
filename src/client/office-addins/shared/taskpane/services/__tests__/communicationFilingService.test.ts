@@ -57,10 +57,13 @@ describe('buildMoveBody (the pinned move shape)', () => {
     });
   });
 
-  it('another type: the new lookup set AND the old one nulled (re-filing means moving)', () => {
+  // Task 157 rule 5 (owner 2026-12-15 "Server fills the type"): a cross-type move also sends the new pair id, no type
+  // (updated deliberately; refileDialog.crossType.test.tsx pins both bodies).
+  it('another type: the new lookup set, the old one nulled (re-filing means moving), and the new pair id', () => {
     expect(buildMoveBody(NEW_PROJECT, OLD_MATTER)).toEqual({
       'sprk_RegardingProject@odata.bind': '/sprk_projects(dddddddd-0000-0000-0000-00000000000d)',
       'sprk_RegardingMatter@odata.bind': null,
+      sprk_regardingrecordid: 'dddddddd-0000-0000-0000-00000000000d',
     });
   });
 
@@ -75,9 +78,11 @@ describe('buildMoveBody (the pinned move shape)', () => {
     expect(buildMoveBody({ entityType: 'sprk_matter', id: 'not-a-guid' }, OLD_MATTER)).toBeNull();
   });
 
-  it('never sends an ADR-024 pair column on a move', () => {
-    const body = buildMoveBody(NEW_PROJECT, OLD_MATTER)!;
-    expect(Object.keys(body).some(k => k.toLowerCase().startsWith('sprk_regardingrecord'))).toBe(false);
+  it('never sends the pair type or a display column on a move; the pair id only on a cross-type move', () => {
+    const pairColumns = (body: Record<string, unknown>) =>
+      Object.keys(body).filter(k => k.toLowerCase().startsWith('sprk_regardingrecord'));
+    expect(pairColumns(buildMoveBody(NEW_MATTER, OLD_MATTER)!)).toEqual([]);
+    expect(pairColumns(buildMoveBody(NEW_PROJECT, OLD_MATTER)!)).toEqual(['sprk_regardingrecordid']);
   });
 });
 

@@ -17,9 +17,9 @@ import type { RefileDialogBridge } from './refileDialogBridge';
  * The Change / Clear filing dialog's page (task 157b). UI only: every search and the filing PATCH are the pane's,
  * through {@link RefileDialogBridge}.
  *
- * - The picker is the pane's own `RelatedToPicker`, no "+ New". Task 157c: it offers only the type the email is filed to
- *   now (`refileTargetTypesFor` — cross-type Change is an open owner question); with none to offer there is no picker
- *   and no Change, only Clear.
+ * - The picker is the pane's own `RelatedToPicker`, no "+ New". It offers Matter and Project, the type the email is
+ *   filed to preselected (`refileTargetTypesFor`; task 157 rule 5); with none to offer there is no picker and no Change,
+ *   only Clear.
  * - **Change** is enabled once a record other than the current one is picked.
  * - **Clear** shows only when the email is filed; it asks "Remove this email and its saved files from {record}?" first.
  * - **Cancel** closes; nothing is sent.

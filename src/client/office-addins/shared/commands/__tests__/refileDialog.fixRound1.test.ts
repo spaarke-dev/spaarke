@@ -29,11 +29,11 @@ const OTHER_MATTER: EntitySearchResult = {
   name: 'Delta v. Echo',
   displayInfo: 'MAT-2',
 };
-const A_PROJECT: EntitySearchResult = {
+const AN_INVOICE: EntitySearchResult = {
   id: 'dddddddd-0000-0000-0000-00000000000d',
-  entityType: 'Project',
-  logicalName: 'sprk_project',
-  name: 'Project Gamma',
+  entityType: 'Invoice',
+  logicalName: 'sprk_invoice',
+  name: 'INV-9',
 };
 const CONFIRM_BODY = { sprk_associationstatus: 100000000 };
 
@@ -243,9 +243,11 @@ describe('finding 4: a dialog closed while a Change / Clear is in flight settles
 });
 
 describe('K3: the pane checks what the page asks for', () => {
-  it('a Change to a type the dialog does not offer (a project, for a matter-filed email) → refused without a request', async () => {
+  // Task 157 rule 5: a project is offered now for a matter-filed email (refileDialog.crossType.test.tsx), so the type the
+  // dialog does not offer is an invoice (updated deliberately).
+  it('a Change to a type the dialog does not offer (an invoice, for a matter-filed email) → refused without a request', async () => {
     const outcome = track(open());
-    await fromPage({ type: 'change', requestId: 9, record: A_PROJECT });
+    await fromPage({ type: 'change', requestId: 9, record: AN_INVOICE });
 
     expect(mockFetch).not.toHaveBeenCalled();
     expect(sentToPage()).toContainEqual({
