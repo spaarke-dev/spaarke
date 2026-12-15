@@ -269,3 +269,54 @@ Failing first:
 - D-R3 reads the content of every name-matched attachment once per change of the attachment list or the saved list (Mailbox 1.8, read mode). It never reads an attachment with no name match. Until the read ends, the name rule shows.
 - K3 checks the type against the same-type rule. Widening `refileTargetTypesFor` widens the check with it.
 - The resolved box offers Change only while the `.eml` shows "Filed to" (`resolvedRelatedRecord.kind === 'associated'`). A filed C under an `.eml` that shows unfiled gets no Change there; it keeps "File to record".
+
+## Rule 5 (owner 2026-12-15 "Server fills the type"; agreed by uac-r2 and field-mapping-r1)
+
+Brief: `notes/157-rule5-brief.md`. Commits: `7f2ef6899a` (the catalog read by table), `1193558405` (tests), `8541fff1c5` (the rule), `d9850f0339` (the client widening).
+
+### The rule as implemented
+
+`OwnedChildWrite.PlanRegardingPairAsync`, inside `if (change.WritesPair)`, after rule 2 and before rule 3 (`typeAfter` is read after it):
+
+- **When.** The update sets a pair id that parses to a non-empty GUID other than the row's, and sends no type.
+- **Candidates ((c)).** The agreement lookups the row will hold, i.e. the update's own and the ones it keeps (`fillFrom`: on a push, the row's kept lookups only, so a lookup the push maps itself never counts). Each counts only if `FillRecords` (judged over `after`) would use it, so an I-1 stamp column (`sprk_regardingproject` and the others) never counts while an intermediate stamp source (for example communication's `sprk_regardinginvoice`) is bound. Two lookups naming the id, of any tables, mean no answer. None means no answer.
+- **The read.** New `RegardingPairReaders.TypesOfTable`: the active `sprk_recordtype_ref` rows whose `sprk_recordlogicalname` is the lookup's table, `$top=2`. Caller paths read as the caller, like `Type`. App-only paths use `IGenericEntityService.RetrieveMultipleAsync`.
+- **The outcome.** One row: the type is filled (`columns[sprk_regardingrecordtype]`, the caller path's `{relatedTable, recordId}`, or the app path's `sprk_RegardingRecordType@odata.bind` via `RegardingRecordTypeNavigationPropertyOf(table)`), and rule 3 re-derives the display from the new type. None, several, 403 or 404: no fill, and the write goes as sent. Any other failure is the read's own failure, and nothing is written. A filled type equal to the row's own type is not written again (rule 4's precedent).
+- **Unchanged.** A body that sends a type is left to rules 1–4 ((b)). Columns the update itself sends are never overwritten. `BffManagedPairTables` (the project) still returns early. The planner summary's numbered list gains item 5.
+- **Checks see the filled type.** On caller paths the planner's columns merge into the body before `RefileAsync` / `CheckCallerMayRefileByPairAsync` / `PairTargetAsync`. A filled type on a catalog row the caller cannot read is therefore the same uniform 404 (`child_record.not_found`) as a sent one.
+
+### Finding: AppendTo on the catalog row
+
+The brief expected the sent-type control to be refused when `prvAppendTosprk_recordtype_ref` is removed. On update it is not. The BFF asks AppendTo on the catalog row only on create, and on a planner clear of a sent type. On update, the caller's own PATCH carries Dataverse's native check. The "filled is checked like sent" test therefore uses a catalog row the caller cannot read (`PairTargetAsync` → uniform 404). The filled and sent cases give the same answer and write nothing.
+
+### Tests (failing first: the reader committed, the rule absent)
+
+| File | Tests | Red before |
+|---|---|---|
+| `tests/unit/domain/Dataverse/RegardingPairRule5PlannerTests.cs` | 20 cases. Must-fire: communication matter→project; event matter→project; an untyped pair typed; every display column sent, type still filled; a push filling from a kept lookup; app-only invoice through its own navigation property. Must-not-fire: same type not rewritten; a sent type; two lookups naming the id; none; catalog 403 and 404; zero and two rows; a push's own mapped lookup; the row's own id; a stamp column while an intermediate is bound; the project and a table with no pair. Read failure: 500 and 503 are the read's failure | 10 of 20 (all must-fire, 403/404, and 500/503) |
+| `tests/integration/data-mutation/RecordOwnership/SecureChildOwnershipAiToolTests.RegardingPairRule5.cs` | 4: communication filing and event filing PATCH write the project's type and display; a filled type on an unreadable catalog row gets the same 404 as a sent one; no catalog row means written as sent | 4 of 4 |
+| `tests/integration/data-mutation/RecordOwnership/CommunicationCrossTypeChangeAccessRefreshTests.cs` ((e)) | 2: Standard matter → Restricted project means C becomes Restricted; Restricted matter → Standard project means C's inherited value follows the project | 2 of 2 (no type in the PATCH) |
+| `SecureChildOwnershipAiToolTests.ChildRecordRoutes.cs` `EventFiling_TheRegardingLookupsAndTheResolverFields_AreTheFiling_AndAreWrittenAsTheCaller` | Changed deliberately: the resolver payload sends the matter id and no type, so the matter's type is now filled and written | — |
+
+**(e), waiting on #4311.** The tests run the inherited refresh as it is today. The narrowing assertion (that a cross-type move narrows exactly as the access model says) is added once #4311 lands.
+
+### Client widening
+
+- `refileTargetTypesFor`: Matter and Project for an email filed to either. Unfiled, or filed to an invoice: none, as before (no Change, only Clear). K3 widens with it.
+- `buildMoveBody`, cross-type: the new typed bind, the old typed lookup nulled, and `sprk_regardingrecordid` set to the new id, with no type or display column. Then the status-only confirm, as today. Same-type: unchanged (the bind alone).
+- Tests: new `shared/commands/__tests__/refileDialog.crossType.test.tsx` (6; 4 red on the old source). Changed deliberately: `RefileDialogPage.test.tsx` (now expects the Project radio), `refileDialog.confirm.test.tsx` (picker types), `refileDialog.fixRound1.test.ts` (the K3 refused type is now an invoice), `communicationFilingService.test.ts` (cross-type body and the pair-column rule).
+- The new suite is **not** yet in `ci-gated-suites.txt`, which this round did not touch. It needs adding.
+
+### Known limits (rule 5)
+
+- An email filed to an invoice still gets no Change (`refileTargetTypesFor` → []), unchanged.
+- A filled type equal to the row's type is not written. The move is then today's rule 4 move.
+- `DataverseUpdateRecordHandlerTests` (task 156's AI-tool re-stamp tests, 3): the move sends the invoice's id with no type, and the row keeps the invoice lookup. Rule 5 therefore asks the catalog, which the loose mock did not answer (`INTERNAL_ERROR`). `SetupEventMetadata` now answers the catalog query with no invoice row. Rule 5 then fills nothing, and the tests keep their intent (the re-stamp).
+
+### Gates (rule 5 round)
+
+- `dotnet build src/server/api/Sprk.Bff.Api/ -c Release`: 0 warnings, 0 errors.
+- ArchTests (including `PairTypeBindSpellingGuardTests`): 3505 passed, 0 failed.
+- Full `Sprk.Bff.Api.Tests` (single process): 66120 passed, 4 failed, 47 skipped. Three were the `DataverseUpdateRecordHandlerTests` above, fixed (35/35 after). The fourth is `ProvisionProjectIdempotencyTests.ProvisionProject_WhenRecordingTheContainerTimesOut_…` (1 m 23 s, a timeout test in external access, which rule 5 does not touch). Re-run alone: the class passes 55/55, so this was a timing flake under the full single-process run.
+- `dotnet format --verify-no-changes` on the changed C# files: clean.
+- office-addins: full jest 207 suites, 2618 tests, all pass. `npm run typecheck`: 68 errors, the same pre-existing set (`shared/__mocks__/office-js.ts` and five test files), none in changed files. `npm run build` (production, workflow env): exit 0, `dist/outlook/refile-dialog.html` emitted.
