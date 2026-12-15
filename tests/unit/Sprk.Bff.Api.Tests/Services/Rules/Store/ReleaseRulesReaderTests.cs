@@ -262,4 +262,19 @@ public sealed class ReleaseRulesReaderTests
         result.Outcome.Should().Be(ReleaseRulesOutcome.Unavailable);
         result.ErrorCode.Should().Be(ReleaseImportErrors.StoreUnavailable);
     }
+
+    [Fact(DisplayName = "Detail: a release whose scan is pending is never applied, so it is release not_found (404), before and after the scan clears")]
+    public async Task Detail_NeverAppliedRelease_IsNotFound()
+    {
+        var (rig, reader, _) = await ImportedAsync(scanning: true);
+
+        var pending = await reader.ReadRuleAsync(RulesReleaseFiles.ReleaseId, "US-PAT-OA-NONFINAL", null, CancellationToken.None);
+        rig.ScanAllClean();
+        var afterScan = await reader.ReadRuleAsync(RulesReleaseFiles.ReleaseId, "US-PAT-OA-NONFINAL", null, CancellationToken.None);
+
+        pending.Outcome.Should().Be(ReleaseRulesOutcome.NotFound);
+        pending.ErrorCode.Should().Be(ReleaseRulesErrors.ReleaseNotFound);
+        afterScan.Outcome.Should().Be(ReleaseRulesOutcome.NotFound, "the scan clearing does not apply the release; only an import does");
+        afterScan.ErrorCode.Should().Be(ReleaseRulesErrors.ReleaseNotFound);
+    }
 }
