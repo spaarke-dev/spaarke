@@ -98,6 +98,7 @@ public sealed class ClosureAuthTests : IAsyncLifetime
         // The aggregator maps every Rules area; the other areas' handlers only need their parameters to be services (never built here).
         builder.Services.AddScoped<ReleaseImporter>(_ => throw new NotSupportedException("not under test"));
         builder.Services.AddScoped<RuleStore>(_ => throw new NotSupportedException("not under test"));
+        builder.Services.AddScoped<ReleaseRulesReader>(_ => throw new NotSupportedException("not under test"));
         builder.Services.AddScoped<ProvenanceService>(_ => throw new NotSupportedException("not under test"));
         builder.Services.AddScoped<ReportByVersionService>(_ => throw new NotSupportedException("not under test"));
         builder.Services.AddScoped(_ => Production ? _rig.ProductionService() : _rig.Service());
