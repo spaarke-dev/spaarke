@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
+using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Rules.Admin;
@@ -65,7 +66,8 @@ public static partial class RulesEndpoints
             .RequireDocketingAdministrator()
             .WithName("ListCurrentReleaseRules")
             .WithSummary("One page of the applied rules release's rules, with the release's facets")
-            .WithDescription("Query: jurisdiction (office code), ipType (PATENT, UTILITY_MODEL, DESIGN, TRADEMARK), ruleType, trigger (Action type code), q (text in the "
+            .WithDescription("Query: jurisdiction (office code), ipType (PATENT, UTILITY_MODEL, DESIGN, TRADEMARK), ruleType, trigger (Action type code), stage (FILING, PROSECUTION, GRANT, "
+                + "MAINTENANCE, APPEALS, FORMALITIES, or unset for the rules with no stage; any other value is 400), q (text in the "
                 + "rule key or title), skip (default 0), top (default 50, at most 500; a lazy-scroll client asks page by page, ADR-051). Items are in rule key then version order; facets cover the whole release.")
             .Produces<ReleaseRulesPageResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
@@ -91,7 +93,7 @@ public static partial class RulesEndpoints
 
     internal static async Task<IResult> ListCurrentReleaseRules(
         HttpContext http, ReleaseRulesReader reader, ILogger<ReleaseRulesReader> logger, CancellationToken ct,
-        string? jurisdiction = null, string? ipType = null, string? ruleType = null, string? trigger = null, string? q = null, string? skip = null, string? top = null)
+        string? jurisdiction = null, string? ipType = null, string? ruleType = null, string? trigger = null, string? stage = null, string? q = null, string? skip = null, string? top = null)
     {
         if (!TryWhole(skip, 0, 0, int.MaxValue, out var skipValue) || !TryWhole(top, ReleaseRulesQuery.DefaultTop, 1, ReleaseRulesQuery.MaxTop, out var topValue))
         {
@@ -99,11 +101,18 @@ public static partial class RulesEndpoints
                 $"skip must be a whole number of 0 or more, and top a whole number from 1 to {ReleaseRulesQuery.MaxTop}.", http);
         }
 
+        var stageValue = Blank(stage);
+        if (stageValue is not null && !string.Equals(stageValue, ReleaseRulesQuery.UnsetStage, StringComparison.OrdinalIgnoreCase) && !RuleStageNames.TryParse(stageValue, out _))
+        {
+            return Problem(StatusCodes.Status400BadRequest, ReleaseRulesErrors.QueryInvalid,
+                $"stage must be one of {string.Join(", ", RuleStageNames.All)}, or {ReleaseRulesQuery.UnsetStage}.", http);
+        }
+
         ReleaseRulesResult<ReleaseRulesPageResponse> result;
         try
         {
             result = await reader.ListCurrentAsync(
-                new ReleaseRulesQuery(Blank(jurisdiction), Blank(ipType), Blank(ruleType), Blank(trigger), Blank(q), skipValue, topValue), ct);
+                new ReleaseRulesQuery(Blank(jurisdiction), Blank(ipType), Blank(ruleType), Blank(trigger), stageValue, Blank(q), skipValue, topValue), ct);
         }
         catch (Exception ex) when (IsStoreFault(ex, ct))
         {

@@ -21,7 +21,7 @@ public static class ReleaseRulesErrors
     /// <summary>The rule version cannot be explained (no assurance tier the renderer accepts). Nothing is shown unexplained or as verified. 500.</summary>
     public const string ExplanationFailed = "rules.rule.explanation_failed";
 
-    /// <summary>A paging or version parameter is not a whole number in range. 400.</summary>
+    /// <summary>A paging or version parameter is not a whole number in range, or the stage filter is not a stage (or <c>unset</c>). 400.</summary>
     public const string QueryInvalid = "rules.rules.query_invalid";
 }
 
@@ -30,11 +30,16 @@ public static class ReleaseRulesErrors
 /// <param name="IpType">An IP type the rule's scope lists, in its schema spelling (<c>PATENT</c>, <c>UTILITY_MODEL</c>, <c>DESIGN</c>, <c>TRADEMARK</c>; case ignored).</param>
 /// <param name="RuleType">The rule type (<c>DeadlineFamily</c>, <c>Watch</c>, <c>CycleSchedule</c>, <c>FieldDerivation</c>, <c>Notice</c>; case ignored).</param>
 /// <param name="Trigger">The Action type code the rule triggers on (case ignored): the rule family, for example <c>US.PAT.OA.NONFINAL.MAILED</c>.</param>
+/// <param name="Stage">A stage in its schema spelling (<c>FILING</c>, <c>PROSECUTION</c>, <c>GRANT</c>, <c>MAINTENANCE</c>, <c>APPEALS</c>, <c>FORMALITIES</c>; case ignored), or
+/// <see cref="ReleaseRulesQuery.UnsetStage"/> for the rules that declare no stage. The endpoint refuses any other value (400); this reader matches it as given.</param>
 /// <param name="Text">A substring of the rule key or the title (case ignored).</param>
 /// <param name="Skip">How many matching items to skip (0 or more).</param>
 /// <param name="Top">How many items to return (1 to <see cref="MaxTop"/>).</param>
-public sealed record ReleaseRulesQuery(string? Jurisdiction, string? IpType, string? RuleType, string? Trigger, string? Text, int Skip, int Top)
+public sealed record ReleaseRulesQuery(string? Jurisdiction, string? IpType, string? RuleType, string? Trigger, string? Stage, string? Text, int Skip, int Top)
 {
+    /// <summary>The stage facet value and filter value of a rule that declares no stage.</summary>
+    public const string UnsetStage = "unset";
+
     /// <summary>The page size when none is asked for: one lazy-scroll page (ADR-051: page incrementally, ~25-50).</summary>
     public const int DefaultTop = 50;
 
@@ -92,10 +97,12 @@ public sealed record ReleaseContentRead(ReleaseContentState State, ReleaseBundle
 /// <see cref="VerifiedReleaseCache"/>. Fail closed: a release whose files are not verified answers nothing.</para>
 /// <para><b>Paging (decision).</b> The full draft release has 1,491 rules (1,534 artifacts); the slim list of all of them is ~675 KB of JSON,
 /// and the library is designed to grow to 4,000-6,000 rules (design 5.1). One payload is too big for a code page, so the list is filtered
-/// (jurisdiction, IP type, rule type, trigger, text) and paged (<see cref="ReleaseRulesQuery.DefaultTop"/>, at most
+/// (jurisdiction, IP type, rule type, trigger, stage, text) and paged (<see cref="ReleaseRulesQuery.DefaultTop"/>, at most
 /// <see cref="ReleaseRulesQuery.MaxTop"/>), in a stable order (rule key, then version). The facets (each value with its count) are over the
 /// whole release, so the page can offer every filter value without reading every page.</para>
-/// <para><b>Stage is not a facet.</b> Rule content schema v1 has no stage field (FR-39 names one); no stage is derived or invented here.</para>
+/// <para><b>Stage (task 606b).</b> The rule's optional <c>stage</c> (schema v1, browsing metadata only; evaluation never reads it) is an item field, a
+/// filter and a facet. A rule that declares none is <c>null</c> on the item and counts as <see cref="ReleaseRulesQuery.UnsetStage"/> in the facet and the
+/// filter; no stage is derived or invented here. A release cut before 606b has no stage on any rule, so it facets as all unset.</para>
 /// <para><b>Nothing is shown as verified.</b> The tier label is <see cref="AssuranceText"/>'s; a rule whose tier the renderer refuses is not
 /// explained (<see cref="ReleaseRulesErrors.ExplanationFailed"/>) and is labelled <see cref="AssuranceText.NotVerified"/> in the list.</para>
 /// <para><b>Logs (ADR-015, ADR-044).</b> Release ids, rule keys and codes only; never a rule's text or a source quote.</para>
@@ -251,6 +258,7 @@ public sealed class ReleaseRulesReader
             document.Scope.Offices,
             document.Scope.IpTypes.Select(ContentEnumNames.ToSchemaName).ToList(),
             TriggerOf(document),
+            StageOf(document),
             ContentEnumNames.ToSchemaName(document.Assurance),
             label,
             Iso(document.Effective.From),
@@ -268,6 +276,7 @@ public sealed class ReleaseRulesReader
         document.Scope.Offices,
         document.Scope.IpTypes.Select(ContentEnumNames.ToSchemaName).ToList(),
         TriggerOf(document),
+        StageOf(document),
         ContentEnumNames.ToSchemaName(document.Assurance),
         LabelOf(document.Assurance),
         Iso(document.Effective.From),
@@ -279,6 +288,7 @@ public sealed class ReleaseRulesReader
         && (q.IpType is null || s.IpTypes.Contains(q.IpType, StringComparer.OrdinalIgnoreCase))
         && (q.RuleType is null || string.Equals(s.RuleType, q.RuleType, StringComparison.OrdinalIgnoreCase))
         && (q.Trigger is null || string.Equals(s.Trigger, q.Trigger, StringComparison.OrdinalIgnoreCase))
+        && (q.Stage is null || string.Equals(s.Stage ?? ReleaseRulesQuery.UnsetStage, q.Stage, StringComparison.OrdinalIgnoreCase))
         && (q.Text is null
             || s.RuleKey.Contains(q.Text, StringComparison.OrdinalIgnoreCase)
             || s.Title.Contains(q.Text, StringComparison.OrdinalIgnoreCase));
@@ -287,7 +297,8 @@ public sealed class ReleaseRulesReader
         Count(all.SelectMany(s => s.Jurisdictions)),
         Count(all.SelectMany(s => s.IpTypes)),
         Count(all.Select(s => s.RuleType)),
-        Count(all.Where(s => s.Trigger is not null).Select(s => s.Trigger!)));
+        Count(all.Where(s => s.Trigger is not null).Select(s => s.Trigger!)),
+        Count(all.Select(s => s.Stage ?? ReleaseRulesQuery.UnsetStage)));
 
     private static IReadOnlyList<ReleaseRuleFacet> Count(IEnumerable<string> values) => values
         .GroupBy(v => v, StringComparer.Ordinal)
@@ -297,6 +308,9 @@ public sealed class ReleaseRulesReader
 
     /// <summary>The Action type code the rule triggers on; null for a trigger this build does not know (it is never indexed either).</summary>
     private static string? TriggerOf(RuleDocument document) => document.Match.Trigger is ActionTypeTrigger trigger ? trigger.Code : null;
+
+    /// <summary>The rule's stage in its schema spelling; null when it declares none.</summary>
+    private static string? StageOf(RuleDocument document) => document.Stage is { } stage ? RuleStageNames.ToSchemaName(stage) : null;
 
     /// <summary>The tier label; a tier the renderer refuses is labelled not verified (never verified).</summary>
     private static string LabelOf(ContentAssurance tier)

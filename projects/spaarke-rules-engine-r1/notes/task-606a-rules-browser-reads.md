@@ -8,16 +8,16 @@ Both routes: `RequireAuthorization("SystemAdmin")` then `RequireDocketingAdminis
 
 **`GET /api/rules/releases/current/rules`**
 
-- Query parameters: `jurisdiction`, `ipType`, `ruleType`, `trigger`, `q`, `skip` (default 0), `top` (default 50, max 500).
+- Query parameters: `jurisdiction`, `ipType`, `ruleType`, `trigger`, `stage` (task 606b: one of the six stages or `unset`, case ignored), `q`, `skip` (default 0), `top` (default 50, max 500).
 - Matching ignores case. `jurisdiction` must equal one of the rule's office codes; `ANY` matches only rules scoped to ANY. `q` matches a substring of the rule key or the title.
 - 200 body: `{ releaseId, versionLabel, contentHash, total, skip, top, items[], facets }`. `total` counts every match across all pages.
-- Each item: `{ ruleKey, version, title, ruleType, jurisdictions[], ipTypes[], trigger, assurance, assuranceLabel, effectiveFrom, effectiveTo, sourceCount }`. Items are ordered by rule key, then version.
-- `facets`: `{ jurisdictions, ipTypes, ruleTypes, triggers }`, each a list of `{ value, count }` sorted by value. Facets always cover the whole release; filters do not change them.
+- Each item: `{ ruleKey, version, title, ruleType, jurisdictions[], ipTypes[], trigger, stage (606b; null when the rule declares none), assurance, assuranceLabel, effectiveFrom, effectiveTo, sourceCount }`. Items are ordered by rule key, then version.
+- `facets`: `{ jurisdictions, ipTypes, ruleTypes, triggers, stages }` (`stages` counts a rule with no stage as `unset`; task 606b), each a list of `{ value, count }` sorted by value. Facets always cover the whole release; filters do not change them.
 - Errors:
 
   | Status | errorCode | When |
   |---|---|---|
-  | 400 | `rules.rules.query_invalid` | Bad `skip` or `top` |
+  | 400 | `rules.rules.query_invalid` | Bad `skip` or `top`, or a `stage` that is not one of the six or `unset` (606b) |
   | 404 | `rules.release.none_applied` | No release has been applied |
   | 503 | `rules.release.store_unavailable` | The release files cannot be read |
 
@@ -25,7 +25,7 @@ Both routes: `RequireAuthorization("SystemAdmin")` then `RequireDocketingAdminis
 
 - `releaseId` must be URL-encoded: release ids contain `/`.
 - With no `version`, or an empty one, the highest version is returned.
-- 200 body: `{ releaseId, versionLabel, ruleKey, version, title, ruleType, jurisdictions[], ipTypes[], trigger, assurance, assuranceLabel, effectiveFrom, effectiveTo, contentHash, explanation, sources[] }`.
+- 200 body: `{ releaseId, versionLabel, ruleKey, version, title, ruleType, jurisdictions[], ipTypes[], trigger, stage (606b), assurance, assuranceLabel, effectiveFrom, effectiveTo, contentHash, explanation, sources[] }`.
   - `sources[]` uses the provenance lookup's shape: `{ authorityCode, edition, locator, quote, url }`.
   - `explanation` is the output of `RuleExplainer.ExplainRule`.
 - Errors:
@@ -42,7 +42,7 @@ Both routes: `RequireAuthorization("SystemAdmin")` then `RequireDocketingAdminis
 
 - **Paging and filters.** The full draft release has 1,491 rules (1,534 artifacts). The slim list of all of them is about 675 KB of JSON, the BFF does not compress responses, and the library is designed to grow to 4,000–6,000 rules (design 5.1), so one payload is too big. The default page is 50 because ADR-051 calls for lazy scroll and pages of about 25–50. Facets cover the whole release, so the page can fill its filters without reading every page.
 - **Family.** Family is the trigger Action type (`trigger`). This matches 606's UI test ("non-final rejection" is a trigger family). `ruleType` is returned and filterable too.
-- **Stage: not provided. Open, needs the owner.** Rule schema v1 has no stage field. Stage codes appear only inside match tests and `CycleSchedule` start conditions, and nothing is derived from them. 606's acceptance criterion ("filter by stage") and its UI test (".. prosecution ..") cannot be met as written. Options:
+- **Stage: resolved by task 606b (owner decision 2026-12-15, option 1): see `task-606b-rule-stage.md`.** The text below is the question as it stood when 606a was written. Rule schema v1 had no stage field. Stage codes appear only inside match tests and `CycleSchedule` start conditions, and nothing is derived from them. 606's acceptance criterion ("filter by stage") and its UI test (".. prosecution ..") cannot be met as written. Options:
   1. Add `stage` to the rule schema, with a content migration.
   2. Derive stage from the rules area (PAT vs PAT-MAINT).
   3. Drop the stage facet from 606 for R1.
