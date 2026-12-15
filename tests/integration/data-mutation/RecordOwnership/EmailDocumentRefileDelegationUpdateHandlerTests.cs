@@ -1,4 +1,4 @@
-﻿// KEEP path classification (ADR-038 §2 + tests/CLAUDE.md):
+// KEEP path classification (ADR-038 §2 + tests/CLAUDE.md):
 //   - Category: `data-mutation`
 //   - Path:     `tests/integration/data-mutation/RecordOwnership/**`
 //   - Justification: spaarkeai-word-add-in-r1 task 156c part 3 (notes D4) — the playbook output mapping
