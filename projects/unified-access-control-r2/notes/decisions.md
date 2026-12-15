@@ -2073,3 +2073,6 @@ Commits a14a35a33d, 3480640bca, 36a48bcc5a, 45a581f809. Unit 65,756 passed/0 fai
 
 ## 2026-12-15 — IP 037b3a pass 2 (117f27bebe): CHANGES (tests only)
 No product defect. Confirmed: other tables unchanged; no other access reader can see a link's creator (every column reader is single-table or a fixed set); requester not forgeable; schema agrees. Asked: a file-level ratchet of creator-column readers (any quoting, OData _value) replacing the statement-level link check (it missed multi-line QueryExpression, FetchXML, OData, variable tables, and readers asking no trust question); two behavioural tests driving the real readers with a link row (mutation `|| t == LinkTable` must fail); note wording "after reading the run row". Next: scoped check of the test diff, then AGREE.
+
+## 2026-12-15 — IP 037b3a: AGREE at 9937792eef
+Scoped check of the pass-2 test fixes (aa9977bc2b, notes 9937792eef): no src change; file-level creator-column ratchet (33 files, 82 references) with must-fire/must-not-fire; real-reader link tests (ReparentAsync refuses NotFullAccessOrCreator; people query has no creator term; controls admitted). Fresh export: guard 12/12, link reader tests 4/4. K: CodeLines strips from the first // on a line. Two passes done; merge needs the owner's go in ip-module's session.
