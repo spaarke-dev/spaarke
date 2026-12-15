@@ -149,6 +149,32 @@ public sealed class EmailDocumentRefileDelegationChatToolTests : IClassFixture<E
             "the email document is moved by the mirror, never reparented on its own");
     }
 
+    /// <summary>The mirror places C's governing record in its table's DIRECT column (EmailDocumentFilingMap) and clears the related
+    /// twin, so a request naming the related column ends with the record direct. Must fire: before the fix the re-read looked only
+    /// at the column the request named and answered the unfinished failure after a re-file that finished.</summary>
+    [Theory]
+    [InlineData("related-matter")]
+    [InlineData("related-project")]
+    [InlineData("direct-and-related")]
+    public async Task AReFileNamingARelatedColumn_EndsInSuccess_WhenTheMirrorFiledTheRecordDirect(string which)
+    {
+        World.StandardDocuments();
+        var (item, column, expected) = which switch
+        {
+            "related-matter" => (new[] { Lookup("sprk_relatedmatter", "sprk_matter", NewMatter) }, "sprk_matter", NewMatter),
+            "related-project" => (new[] { Lookup("sprk_relatedproject", "sprk_project", Project) }, "sprk_project", Project),
+            _ => (new[] { Lookup("sprk_matter", "sprk_matter", NewMatter), Lookup("sprk_relatedmatter", "sprk_matter", NewMatter) },
+                "sprk_matter", NewMatter),
+        };
+
+        var result = await UpdateAsync(Eml, FullRights, item);
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        result.ErrorCode.Should().NotBe(EmailDocumentFilingMirror.UnfinishedReasonCode);
+        foreach (var emailDocument in EmailDocuments)
+            Held(World.Row(emailDocument), column).Should().Be(expected, "the mirror filed every email document on the record");
+    }
+
     [Fact]
     public async Task D1_AnUnconfirmedCommunication_IsMovedAndResolved_AndItsDocumentsFollow()
     {

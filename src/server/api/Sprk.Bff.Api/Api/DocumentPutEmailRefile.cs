@@ -366,15 +366,30 @@ internal static class DocumentPutEmailRefile
             }
         }
 
-        // The answer is the document as filed now: a 200 only when the mirror filed THIS document where the request named (it
-        // may not, e.g. a document filed apart from C while C was unconfirmed is not within C's prior filing at the confirm).
-        // Otherwise the re-file was written but is not finished: G4. A failed read is unfinished too (the move is written).
+        // The answer is the document as filed now: a 200 only when the mirror filed THIS document under the record the request
+        // named (it may not, e.g. a document filed apart from C while C was unconfirmed is not within C's prior filing at the
+        // confirm). The mirror places C's record where THE mapping puts it, not where the request named it: the governing record
+        // in its table's DIRECT column, any other in its RELATED column (EmailDocumentFilingMap), so a request naming
+        // sprk_relatedmatter ends with the matter in sprk_matter. The record counts as filed in the column the request named or
+        // in either column the mapping gives its table. Otherwise the re-file was written but is not finished: G4. A failed read
+        // is unfinished too (the move is written).
         try
         {
             var named = changes.Where(c => c.Value is not null).ToArray();
+            string[] ColumnsFor(KeyValuePair<string, EntityReference?> change) =>
+                new[]
+                    {
+                        change.Key,
+                        EmailDocumentFilingMap.DirectFieldFor(change.Value!.LogicalName)?.LogicalName,
+                        EmailDocumentFilingMap.RelatedFieldFor(change.Value!.LogicalName)?.LogicalName,
+                    }
+                    .OfType<string>()
+                    .ToArray();
             var filed = await entities.RetrieveAsync(
-                DocumentTable, documentId, named.Select(c => c.Key).ToArray(), ct).ConfigureAwait(false);
-            if (named.FirstOrDefault(c => filed.GetAttributeValue<EntityReference>(c.Key)?.Id != c.Value!.Id).Key is { } behind)
+                DocumentTable, documentId,
+                named.SelectMany(ColumnsFor).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(), ct).ConfigureAwait(false);
+            if (named.FirstOrDefault(c => !ColumnsFor(c).Any(column => filed.GetAttributeValue<EntityReference>(column)?.Id == c.Value!.Id))
+                    .Key is { } behind)
             {
                 logger.LogWarning(
                     "Document {DocumentId} re-file: communication {CommunicationId} moved, but the document's {Column} does not " +

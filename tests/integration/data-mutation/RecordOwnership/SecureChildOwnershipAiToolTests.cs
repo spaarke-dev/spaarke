@@ -932,6 +932,9 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
                 ("sprk_relatedevent", "sprk_event", "sprk_RelatedEvent"),
                 // spaarkeai-word-add-in-r1 task 156c: the document's person filing and its identity links (DocumentLinkFields).
                 ("sprk_relatedcontact", "contact", "sprk_RelatedContact"),
+                // Task 156 fix: the related twins of the direct matter and project lookups (DocumentLinkFields schema names).
+                ("sprk_relatedmatter", "sprk_matter", "sprk_relatedmatter"),
+                ("sprk_relatedproject", "sprk_project", "sprk_relatedproject"),
                 ("sprk_parentdocument", "sprk_document", "sprk_ParentDocument"),
                 ("sprk_relatedcommunication", "sprk_communication", "sprk_RelatedCommunication"),
             },
