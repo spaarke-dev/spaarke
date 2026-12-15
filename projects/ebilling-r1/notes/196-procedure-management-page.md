@@ -182,3 +182,11 @@ If it grows past one reviewable change, it splits into **196a** (this note), **1
 - **(E, advisory)** On an enqueue fault, the pending key is released.
 
 ontology-r1 asks to see the server and page diff for a second look.
+
+### Owner 2026-12-14: write signal, option A
+
+The adversarial review found that the page showed writes to anyone with ReadProcedure. The page will not guess: the server now returns the caller's write permissions.
+- **GET /procedures/{id}** gains `Permissions`: one boolean per write route, computed from that route's own BillingAdminAuthorization declaration. A fault gives false.
+- **The list** gets `canCreate` from an existing route if one exists. Otherwise it comes from `GET /api/finance/procedures/permissions`.
+- **Page:** each button shows only on its flag. The flags are UX only; the routes still decide.
+- **Review:** uac-r2 has been told and reviews the PR before merge.
