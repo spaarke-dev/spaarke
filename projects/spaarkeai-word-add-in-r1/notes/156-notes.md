@@ -19,6 +19,24 @@ Status (2026-12-15): **code built (156a–d), merged with master (f1940c75a6). F
 
 Filed from 156: #4311 (D7 alternative), #4316 (Signal trigger on a partial move), #4325 (actor abstraction).
 
+### uac-r2 review round (2026-12-15)
+Fixed on the branch (one commit each, each with a test that fails on the old source):
+- **A1** `sprk_emailmessageid` refused on every generic writer (gate `AlwaysRefusedColumns` + PUT identity-link set); `CrossPathLink` links only an archive with no communication link yet (as the sweep) and logs the others.
+- **A2** `sprk_sourcetype` in `EmailDocumentMappingTargets.AlwaysRefusedColumns`: push, Repair and create-time mapping skip it on every document.
+- **A3** PUT and the chat tool ask the caller's AppendTo on a new parent document before the gate; a refusal never calls the gate.
+- **B1** `MarkUnconfirmedMoveAsync` adds no document to `pending` (keeps a valid marker's list, else none).
+- **B2** a filing-route 200 with `DocumentsLeftBehind > 0` (move or confirm) is Unfinished (409 `refile_unfinished`).
+- **B3** fallback taken: a held filing whose mark does not hold is not confirmed; Unfinished. One write (move + Resolved) would need the filing route to accept a mixed body, which it refuses by contract.
+- **B4** the gate delegates only a document that follows C as stored (`FollowsAsStored`: C's filing + a valid marker's prior); otherwise OwnRefile. The delegated re-read requires the record in the named column (a related column also counts the direct one).
+- **B6** (floor and must-not-loosen tests, guard extension): not done in this round; split out.
+
+Accepted known limits (uac-r2):
+- `NormalizeColumn` assumes a navigation property name equals its column name.
+- The action core answers differently for a visible email document and a visible ordinary document.
+- C's inherited Access Permission is refreshed twice on the email path (idempotent).
+- A losing concurrent mover gets the "not filed everywhere yet" wording, which can mislead.
+- Creates are not gated (155 and 080 cover them).
+
 ## 1. The paths today (master 263989db3a, under `src/server/api/Sprk.Bff.Api/`)
 
 | Path | Writes document lookups | Via 159 core? | Identity | Hook |
