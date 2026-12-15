@@ -992,6 +992,91 @@ public sealed class IpWizardRunCompletionJobTests
         record.GetAttributeValue<string>("sprk_steps").Should().NotContain(Carried.ToString("D"));
     }
 
+    // uac-r2 b3b pass 1 (F3): the recorder's own refusals --------------------------------------------------------------
+
+    /// <summary>The shared recorder called directly with the run row as the run writer reads it, as the application.</summary>
+    private async Task<string?> RecordDirectlyAsync(Guid runId)
+    {
+        var services = Services();
+        var row = await services.GetRequiredService<IpWizardRunWriter>().FindAsync(RunId, default);
+        return await IpWizardDecisionRecorder.RecordAsync(runId, row, _records.Writer, services.GetRequiredService<SecureChildShareSynchronizer>(),
+            _log.For<IpWizardRunCompletionJobHandler>(), default);
+    }
+
+    [Fact(DisplayName = "037b b3b pass 1 (F3) recorder must-fire: a row whose run key is not the run asked for is run_not_bindable; nothing written")]
+    public async Task TheRecorder_RefusesARowWhoseRunKeyIsNotTheRunAskedFor_RunNotBindable()
+    {
+        AddMemberRight(M0, 0);
+        AddMemberRight(M1, 1);
+        AddRun("paris-filing", inputs: Inputs("paris-filing"), status: IpWizardRunStatus.Completed);
+
+        var refused = await RecordDirectlyAsync(OtherRunId);
+
+        refused.Should().Be(IpWizardRunCompletionJobHandler.RunNotBindableCode);
+        Records.Should().BeEmpty();
+        _records.H.Lookups.Should().BeEmpty("refused before the writer is called");
+        ShareCalls.Should().Be(0);
+        (await RecordDirectlyAsync(RunId)).Should().BeNull("the control: the same row asked for its own run is recorded");
+        Records.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "037b b3b pass 1 (F3) recorder must-fire: a row that is not final is run_not_final, before the writer")]
+    public async Task TheRecorder_RefusesARunThatIsNotFinal_RunNotFinal_BeforeTheWriter()
+    {
+        AddMemberRight(M0, 0);
+        AddMemberRight(M1, 1);
+        AddRun("paris-filing", inputs: Inputs("paris-filing"), status: IpWizardRunStatus.Completing);
+
+        var refused = await RecordDirectlyAsync(RunId);
+
+        refused.Should().Be(IpWizardRunCompletionJobHandler.RunNotFinalCode, "the recorder's own refusal, not the writer's record_refused");
+        Records.Should().BeEmpty();
+        ShareCalls.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "037b b3b pass 1 (F3) must-fire: FailAsync's re-read finds the run Completing again: no record, the failed-record code logged")]
+    public async Task FailAsyncsReReadFindsTheRunCompleting_WritesNoRecord_AndLogsTheFailedRecordCode()
+    {
+        AddMemberRight(M0, 0);
+        AddMemberRight(M1, 1);
+        AddRun();
+        _failCreate = true;
+        // A re-drive moves the run back to Completing between the job's Failed write and its re-read.
+        AfterProgress = () =>
+        {
+            Run[IpWizardRunWriter.StatusColumn] = InMemoryEntityWorld.Opt((int)IpWizardRunStatus.Completing);
+            Run["versionnumber"] = (long)++_version;
+        };
+
+        var final = await Handler().ProcessAsync(Job(delivery: JobContract.MaxDeliveryCount), default);
+
+        final.ErrorMessage.Should().Be(IpWizardRunCompletionJobHandler.LinksFailedReason);
+        Status.Should().Be(IpWizardRunStatus.Completing, "the precondition: the re-read finds the run Completing");
+        Records.Should().BeEmpty("a run that is not final is never recorded");
+        _records.H.Lookups.Should().BeEmpty();
+        _log.Messages.Should().ContainSingle(m => m.Contains(IpWizardRunCompletionJobHandler.FailedRecordNotWrittenCode, StringComparison.Ordinal))
+            .Which.Should().Contain(IpWizardRunTokenProtector.RunReference(RunId));
+    }
+
+    [Fact(DisplayName = "037b b3b pass 1 (F3) must-fire: the writer's ReviewInvalid refusal is record_refused and the job is Poisoned, not retried")]
+    public async Task TheWritersReviewInvalidRefusal_IsRecordRefused_AndTheJobIsPoisoned()
+    {
+        AddMemberRight(M0, 0);
+        var members = JsonSerializer.Serialize(new object[]
+        {
+            Entry(0, M0),
+            new { index = 1, memberKey = "not a wizard member key", rightId = (Guid?)null, status = IpWizardCommitMemberStatus.Refused, code = IpErrorCodes.MemberDuplicateOpen, linksPending = false },
+        });
+        AddRun("paris-filing", inputs: Inputs("paris-filing"), members: members, status: IpWizardRunStatus.Completed);
+
+        var outcome = await Handler().ProcessAsync(Job(), default);
+
+        outcome.Status.Should().Be(JobStatus.Poisoned, "a permanent refusal is never retried");
+        outcome.ErrorMessage.Should().Be(IpWizardRunCompletionJobHandler.RecordRefusedCode);
+        Records.Should().BeEmpty();
+        ShareCalls.Should().Be(0);
+    }
+
     // Must not fire -----------------------------------------------------------------------------------------------------
 
     [Fact]
