@@ -3554,3 +3554,19 @@ Many front-end lock files on master pin vulnerable versions:
 Our pages affected: ApExport, InvoiceFiles, InvoiceReview, RecordProcedures and RuleReview. Trivy fails any PR that changes one of these lock files.
 
 **Fix:** per lock file, bump dompurify to ^3.5.1 and add the override `"@microsoft/signalr": { "ws": "^7.5.14" }` (done for ProceduresPage in PR #4306, commit 51b0902600).
+
+### ISS-078 — Rule Review stays read-only after one billing-admin 403, including a transient fault
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-15 |
+| **Source** | ISS-076 adversarial review; pre-existing in `src/solutions/RuleReview/src/App.tsx` (`accessAfterFailure`) and the Finance filter's Forbidden mode |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4351 |
+
+**Description**
+
+The Finance filter maps a privilege fault to the same 403 `insufficient_privilege` as a denial. The page then turns read-only for every rule set until it is reloaded.
+
+**Fix:** either the server answers a 503 on a probe fault (uac-r2's view needed), or the page re-reads the open rule set's flags instead of going read-only page-wide.
