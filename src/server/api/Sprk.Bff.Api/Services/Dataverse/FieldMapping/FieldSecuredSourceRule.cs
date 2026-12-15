@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.FieldMapping;
 
 namespace Sprk.Bff.Api.Services.Dataverse.FieldMapping;
 

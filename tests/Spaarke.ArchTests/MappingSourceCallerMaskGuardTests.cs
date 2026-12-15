@@ -60,7 +60,7 @@ public class MappingSourceCallerMaskGuardTests
     /// </summary>
     internal static readonly IReadOnlyDictionary<string, string> Allowlist = new Dictionary<string, string>
     {
-        ["src/server/api/Sprk.Bff.Api/Services/Dataverse/FieldMapping/CreateTimeFieldMapping.cs"] =
+        ["src/server/shared/Spaarke.Dataverse/FieldMapping/CreateTimeFieldMapping.cs"] =
             "The engine itself: ApplyFillOnly is the guarded entry point, and it hands the source it was given to the private " +
             "ApplyAll — that is not a call site that reads a source.",
     };
@@ -292,9 +292,9 @@ public class MappingSourceCallerMaskGuardTests
 
     public static TheoryData<string, string> UsingItemBypasses() => new()
     {
-        { "an aliased <Using> item", """<Project><ItemGroup><Using Include="Sprk.Bff.Api.Services.Dataverse.FieldMapping.CreateTimeFieldMapping" Alias="Engine" /></ItemGroup></Project>""" },
-        { "a static <Using> item", """<Project><ItemGroup><Using Include="Sprk.Bff.Api.Services.Dataverse.FieldMapping.CreateTimeFieldMapping" Static="true" /></ItemGroup></Project>""" },
-        { "a <Using> item changed by Update", """<Project><ItemGroup><Using Update="Sprk.Bff.Api.Services.Dataverse.FieldMapping.CreateTimeFieldMapping" Static="true" /></ItemGroup></Project>""" },
+        { "an aliased <Using> item", """<Project><ItemGroup><Using Include="Spaarke.Dataverse.FieldMapping.CreateTimeFieldMapping" Alias="Engine" /></ItemGroup></Project>""" },
+        { "a static <Using> item", """<Project><ItemGroup><Using Include="Spaarke.Dataverse.FieldMapping.CreateTimeFieldMapping" Static="true" /></ItemGroup></Project>""" },
+        { "a <Using> item changed by Update", """<Project><ItemGroup><Using Update="Spaarke.Dataverse.FieldMapping.CreateTimeFieldMapping" Static="true" /></ItemGroup></Project>""" },
         { "a props file that is not well-formed XML but names the engine", """<Project><Using Include="X.CreateTimeFieldMapping" """ },
     };
 
@@ -346,7 +346,7 @@ public class MappingSourceCallerMaskGuardTests
     [Fact(DisplayName = "#2188: CreateTimeFieldMapping's only non-private methods that can take a source are ApplyFillOnly and the internal ApplyCopyOverwrite")]
     public void TheEngine_OffersNoOtherPathThatTakesASourceEntity()
     {
-        var engine = typeof(Program).Assembly.GetType("Sprk.Bff.Api.Services.Dataverse.FieldMapping.CreateTimeFieldMapping");
+        var engine = typeof(global::Spaarke.Dataverse.FieldMapping.CreateTimeFieldMapping);
         Assert.NotNull(engine);
 
         var carriers = new[]
@@ -365,9 +365,15 @@ public class MappingSourceCallerMaskGuardTests
 
         Assert.Contains(nonPrivate, m => m.Name == "ApplyFillOnly");
 
-        // Task 040: the push's Copy entry. Internal (never public), scanned as an engine call, and its one call site is exempted above.
-        var copyEntry = Assert.Single(nonPrivate, m => m.Name == "ApplyCopyOverwrite");
-        Assert.False(copyEntry.IsPublic, "ApplyCopyOverwrite is the push's entry and stays internal to the BFF assembly.");
+        // Task 040: the push's Copy entry, scanned as an engine call, with its one call site exempted above. Onboarding task 015
+        // step 2 moved the engine to Spaarke.Dataverse, which the BFF reaches only through public members (no InternalsVisibleTo
+        // for the BFF), so it is public now. What kept it safe while internal still holds: the syntax scan covers every caller
+        // under src/server/** (Spaarke.Dataverse included), so an unmasked call anywhere fails unless it is exempted above.
+        Assert.Single(nonPrivate, m => m.Name == "ApplyCopyOverwrite");
+        Assert.True(
+            SourceScan.ServerSourceFiles().Any(f => SourceScan.Relative(f).Replace('\\', '/')
+                .StartsWith("src/server/shared/Spaarke.Dataverse/", StringComparison.OrdinalIgnoreCase)),
+            "The caller scan must cover the shared library too, now that ApplyCopyOverwrite is public.");
 
         // Task 018c: Apply (the overwrite entry point) is gone; were it restored, it is one more way in and is reported here.
         var others = nonPrivate
@@ -567,14 +573,14 @@ public class MappingSourceCallerMaskGuardTests
         {
             "an engine imported with using static and called by its bare name",
             """
-            using static Sprk.Bff.Api.Services.Dataverse.FieldMapping.CreateTimeFieldMapping;
+            using static Spaarke.Dataverse.FieldMapping.CreateTimeFieldMapping;
             Apply(rules, target, appRead, p, w, l);
             """
         },
         {
             "(#2191 review, F a) the engine imported under a using alias and called through it",
             """
-            using Engine = Sprk.Bff.Api.Services.Dataverse.FieldMapping.CreateTimeFieldMapping;
+            using Engine = Spaarke.Dataverse.FieldMapping.CreateTimeFieldMapping;
             Engine.Apply(rules, target, appRead, p, w, l);
             """
         },
@@ -810,20 +816,20 @@ public class MappingSourceCallerMaskGuardTests
         {
             "(UAC-r2 re-check, F3-2) the engine named through a :: alias-qualified name",
             """
-            using FM = Sprk.Bff.Api.Services.Dataverse.FieldMapping;
+            using FM = Spaarke.Dataverse.FieldMapping;
             FM::CreateTimeFieldMapping.Apply(r, t, raw, p, w, l);
             """
         },
         {
             "(UAC-r2 re-check, F3-3) a global using alias of the engine",
             """
-            global using Engine = Sprk.Bff.Api.Services.Dataverse.FieldMapping.CreateTimeFieldMapping;
+            global using Engine = Spaarke.Dataverse.FieldMapping.CreateTimeFieldMapping;
             """
         },
         {
             "(UAC-r2 re-check, F3-3) a global using static of the engine",
             """
-            global using static Sprk.Bff.Api.Services.Dataverse.FieldMapping.CreateTimeFieldMapping;
+            global using static Spaarke.Dataverse.FieldMapping.CreateTimeFieldMapping;
             """
         },
         {
