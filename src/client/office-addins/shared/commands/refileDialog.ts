@@ -17,7 +17,8 @@
  *   left behind the pane closes the dialog; with `documentsLeftBehind > 0` the dialog stays open to say so until the user
  *   closes it.
  * - A refusal, an unfinished move or an error is shown IN the dialog (the user may pick again); the promise settles when
- *   the dialog closes, with the last such outcome, or `cancelled` when nothing was attempted. Nothing changes on screen.
+ *   the dialog closes, with the last such outcome, or `cancelled` when nothing was attempted. The pane re-reads the filing
+ *   only after `unfinished` (C has moved; fix round 2), otherwise nothing changes on screen.
  * - No DialogApi 1.2, a dialog that cannot open, or a page that never reports ready → `unavailable`.
  */
 

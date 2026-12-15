@@ -250,8 +250,8 @@ describe('Change next to "Filed to" (an email already in Spaarke)', () => {
     expect(changeButton()).toBeNull();
   });
 
+  // Fix round 2 (finding 2): `unfinished` re-reads the filing (C has moved) — see "fix round 2" below.
   it.each<[string, RefileOutcome]>([
-    ['unfinished (M3)', { kind: 'unfinished' }],
     ['refused', { kind: 'refused', detail: 'You need Append To on Delta v. Echo.' }],
     ['error', { kind: 'error', message: 'Something failed.' }],
   ])('%s → the old filing stays; no re-read', async (_label, outcome) => {
@@ -528,6 +528,19 @@ describe('fix round 1, D-R1: Change acts on the Communication’s OWN filing', (
     identitySettles(savedEmail(FILED, COMM_ID, MOVED));
     await changeComesBackWith({ kind: 'cancelled' });
     expect(mockOpen).toHaveBeenCalledWith(expect.objectContaining({ currentRecord: MOVED }));
+  });
+});
+
+// ── Task 157 fix round 2 ────────────────────────────────────────────────────────────────────────────────────────────
+
+describe('fix round 2, finding 2: an unfinished move re-reads the filing', () => {
+  it('unfinished (C moved, its documents or its confirm did not follow) → the identity is re-read and the new filing shown', async () => {
+    render(<OutlookPane initial={savedEmail(FILED)} />);
+    await changeComesBackWith({ kind: 'unfinished' });
+    expect(retry).toHaveBeenCalledTimes(1);
+    identitySettles(savedEmail(MOVED));
+    expect(screen.getByText('Delta v. Echo')).toBeInTheDocument();
+    expect(screen.queryByText('Acme v. Beta')).toBeNull();
   });
 });
 
