@@ -51,7 +51,8 @@ internal static class RecalculationCodes
     /// <summary>
     /// Task 411c R3 (uac-r2 ruling C): the matched Task is an engine row this application created for nobody (K3) but has no
     /// <c>sprk_engineright</c>, so apply and rollback write nothing to it and create nothing for it (no held change, no claim row). Never stamped
-    /// from another lookup. A Task failing K3 itself is refused with the writer's code for that rule, <see cref="EngineEventWriter.NotEngineTaskCode"/>.
+    /// from another lookup. A Task failing K3 itself is refused with the writer's code for the rule it fails,
+    /// <see cref="EngineEventWriter.NotEngineEventCode"/> (unstamped) or <see cref="EngineEventWriter.NotEngineTaskCode"/> (not created by the app for nobody).
     /// </summary>
     internal const string TaskEngineRightUntrusted = "rules.recalc.task_engine_right_untrusted";
 
@@ -444,8 +445,9 @@ internal sealed class RecalculationService
     /// <summary>
     /// Task 411c R3 (uac-r2 ruling C), shared by apply and rollback: the Task's own engine right, read app-only by its id and K3-checked
     /// (<see cref="EngineEventColumns.ReadEngineRight"/>). <see cref="TaskEngineRight.Unwritten"/> is null when it is trusted; otherwise every
-    /// item of the Task ends in that state (NotFound for a Task that is gone, as the writer would answer; Refused
-    /// <see cref="RecalculationCodes.TaskEngineRightUntrusted"/> for a Task with no trusted stamp, logged with the read's code, ids only) and
+    /// item of the Task ends in that state (NotFound for a Task that is gone, as the writer would answer; Refused with the writer's K3 code for
+    /// a Task failing K3, or <see cref="RecalculationCodes.TaskEngineRightUntrusted"/> for a trusted Task with no engine right; logged with the
+    /// read's code, ids only) and
     /// nothing is written or created for it. Never another lookup in its place. A read that throws propagates (the run is retried).
     /// </summary>
     internal static async Task<TaskEngineRight> TaskEngineRightAsync(
