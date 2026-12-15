@@ -2207,3 +2207,8 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   (d) Must-fire tests per family.
   (e) A cross-type communication re-file keeps its own narrowing (#4311).
   OwnedChildWrite is field-mapping's; the 157 diff gets two uac-r2 passes.
+- Rules R3 S2 pass 1 (c1669fb0e1): CHANGES. No live security defect; 4 of 4 mutants killed. Findings:
+  - F2: recalculation, apply and rollback don't refuse a Task engine right that differs from the Action's trusted run right. Ruling C applies there too.
+  - F2: a person's Action isn't user-checked. Not live; pin the CreateJob callers with an ArchTest, and any future producer checks as the user.
+  - F4: notes and comments.
+  Known limits for the PR: K-1 (app-created means the BFF identity, not the engine, until 700 §8), K-2 (bounds after a native edit), K-3 (a refused redelivery leaves earlier effects).
