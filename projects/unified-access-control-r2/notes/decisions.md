@@ -2163,3 +2163,9 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   - F4: record_not_written is reported on an already-recorded run.
   Ruling on the completer after a re-drive: it stays as b2c ruled (B, the person who completed; A's re-drive is a retry), pinned by a test.
 - Rules #4333 pass-1 fixes at c7451e1aec (the fake models the links; must-fire tests for the asked-for check; arm 2 agrees with the label; the linked row must be an Action). Pass 2 (full) started. Ruling: keep the join on sprk_regardingevent (Tasks people file under an Action belong on the timeline); the missing lock stays K for 700 §8.
+- #4311 pass 2 (1f438e16dc, full): CHANGES, tests only. No F1 or F2 on any path; every communication writer goes through the decision and every write is app-only; nothing loosens compared with master. Findings:
+  - F3: the reply's own record and the Limited, probe-fault and unknown-level branches are untested (3 of 7 mutants survive).
+  - F4: a scope failure in a join that runs no step.
+  - F4: the writer guard misses constants that alias InheritedAccessPermission.Column, plus #4344.
+  Known limits: K-1, the read-to-update window in inbound filing (same class as the accepted refresh race); K-2, a reply carries the source's stored level (as ruled, fails closed); K-3, a person can lower their own reply by hand (no new ability).
+  Fixes being implemented; then a scoped check (the approach is unchanged).
