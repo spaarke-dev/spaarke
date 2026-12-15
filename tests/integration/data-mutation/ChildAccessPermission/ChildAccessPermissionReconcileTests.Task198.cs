@@ -206,6 +206,35 @@ public partial class ChildAccessPermissionReconcileTests
         Holds(job, "sprk_communication", message, InternalUser).Should().BeTrue();
     }
 
+    [Theory(DisplayName = "#4311 the sweep: an existing filed communication with no record gets its first record, and its value is not changed")]
+    [InlineData(Standard, Restricted, Restricted)] // stricter than its parents: recorded as its own (fail closed, as task 189)
+    [InlineData(Standard, Limited, Limited)]
+    [InlineData(Standard, Standard, null)] // at its parents' value: inherited, nothing of its own
+    [InlineData(Restricted, Restricted, null)]
+    public async Task Run_AnExistingFiledCommunicationWithNoRecord_GetsItsFirstRecord_WithoutAValueChange(
+        int matterLevel, int communicationLevel, int? expectedOwn)
+    {
+        // Piece C: the column is new on sprk_communication, so every existing row starts with no record. The run's first pass
+        // writes one per row (the backfill rule: AccessInheritance.OwnPermissionOf with no record) and writes no value, since
+        // each stored value is already max(own, inherited). A row BELOW its parents' value is not in this set: it is raised,
+        // as it was before #4311.
+        var job = new Harness();
+        job.World.CommunicationsHaveAccessRecordColumn = true;
+        var matter = job.Root("sprk_matter", matterLevel);
+        var message = job.Child("sprk_communication", communicationLevel, ("sprk_regardingmatter", "sprk_matter", matter));
+
+        await job.RunAsync();
+
+        job.World.AccessPermissionWrites.Should().NotContain(w => w.Table == "sprk_communication",
+            "a value at or above its parents' is never changed by the first record");
+        job.World.ValueOf<OptionSetValue>("sprk_communication", message, Column)!.Value.Should().Be(communicationLevel);
+        job.World.AccessRecordWrites.Should().ContainSingle(w => w.Table == "sprk_communication" && w.Id == message);
+        var record = AccessInheritance.Parse(job.World.ValueOf<string>("sprk_communication", message, AccessInheritance.Column)).Value!;
+        record.OwnPermission.Should().Be(expectedOwn);
+        record.FloorPermission.Should().Be(matterLevel);
+        record.Parents.Should().Equal($"sprk_matter:{matter:D}");
+    }
+
     [Fact(DisplayName = "#4311 fail closed: where communications lack the record column, a FILED message above its Standard matter is never lowered, one below a Restricted matter is raised, and no record is asked for or written")]
     public async Task Run_WhenCommunicationsLackTheRecordColumn_AMessageIsOnlyRaised()
     {

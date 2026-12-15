@@ -403,6 +403,48 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         _creates.Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData("sprk_accessinheritance")]
+    [InlineData("SPRK_AccessInheritance")]
+    public async Task CreateAsync_ACommunicationPayloadNamingItsAccessRecord_IsRefusedForACaller_AndCreatesNothing(string column)
+    {
+        // #4311 (must fire): a communication's access record is the BFF's alone, as a document's is. The create is app-only, so
+        // field security would not stop a caller's value; before #4311 it was written as given.
+        var body = new Dictionary<string, object>
+        {
+            ["sprk_subject"] = "Hello",
+            ["sprk_RegardingMatter_bind"] = $"/sprk_matters({OrdinaryMatter:D})",
+            [column] = "{\"v\":1,\"parents\":[],\"floorPermission\":100000000}",
+        };
+
+        var outcome = await Service().CreateAsync(WebApiRequest("sprk_communication", body), AsCaller(), CancellationToken.None);
+
+        outcome.Refusal!.Kind.Should().Be(RecordCreationRefusalKind.BlockedColumn);
+        outcome.Refusal.Detail.Should().ContainEquivalentOf("sprk_accessinheritance");
+        Journal().Should().NotContain(["user:check", "owner", "create"]);
+        _creates.Should().BeEmpty();
+        _scripted.Posts.Should().BeEmpty();
+        _scripted.Patches.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task CreateAsync_ACallersFiledCommunication_IsCreatedAppOnly_AndNothingIsWrittenAsTheCaller()
+    {
+        // #4311 (piece C, the identity pin): the column is field-secured to the BFF's writer profile, so the record may be written
+        // only as the app. A caller's create reads and checks as the caller and writes once, app-only; the caller's client is sent
+        // no write at all, so no payload naming the record ever runs as the caller.
+        var outcome = await Service().CreateAsync(
+            WebApiRequest("sprk_communication", new { sprk_subject = "Hello", sprk_RegardingMatter_bind = $"/sprk_matters({OrdinaryMatter:D})" }),
+            AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        var (table, _, _) = _creates.Should().ContainSingle().Subject;
+        table.Should().Be("sprk_communication");
+        Journal().Should().NotContain(["user:post", "user:patch", "user:delete"]);
+        _scripted.Posts.Should().BeEmpty("the row is never created as the caller");
+        _scripted.Patches.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task CreateAsync_AnUnfiledCommunication_IsRefusedByItsOwnershipException_AndCreatesNothing()
     {
