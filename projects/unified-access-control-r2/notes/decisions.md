@@ -2243,3 +2243,4 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   - The drift guard is real (9 of 11 drift mutants killed; the 2 survivors are harmless).
   - The initialDetail seam is accepted.
 - PR #4349 pass 2 (full) started on 8dbd86b6af.
+- PR #4354 at ee3c596f92: AGREE after two full passes. The failed-reload render test is K (no DOM test environment without the ws CVE #4342), with a follow-up linked to #4342. K1, K3 and K4 are in the body. Merge on the owner's go in ebilling's session.
