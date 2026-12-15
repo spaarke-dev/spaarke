@@ -510,7 +510,8 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
             return null;
 
         if (impersonateSystemUserId is { } person
-            && !await DocumentVisibleToPersonAsync(recordId, person, ct).ConfigureAwait(false))
+            && !await DocumentVisibleToPersonAsync(
+                _readAsPerson, _genericEntityService, recordId, person, _logger, "OUTPUT-MAPPING", ct).ConfigureAwait(false))
         {
             _logger.LogWarning(
                 "OUTPUT-MAPPING: a link change on document {DocumentId} was refused: the person the write runs as cannot see it",
@@ -555,24 +556,33 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
     /// <summary>
     /// Task 156c: whether <paramref name="person"/> can see document <paramref name="documentId"/>, read AS them through the
     /// impersonated read (<see cref="Sprk.Bff.Api.Services.Communication.IImpersonatedCommunicationQuery"/>). Fail closed: an empty
-    /// person, no reader, a 403/404 and any fault are "not visible". Only the caller's own cancellation is rethrown.
+    /// person, no reader, no entity service, a 403/404 and any fault are "not visible". Only the caller's own cancellation is
+    /// rethrown. The ONE copy (task 156d): this handler and <c>UpdateRecordActionCore</c> (which resolves both readers from a scope)
+    /// ask it; <paramref name="logSource"/> is the prefix each writes its warning with.
     /// </summary>
-    private async Task<bool> DocumentVisibleToPersonAsync(Guid documentId, Guid person, CancellationToken ct)
+    internal static async Task<bool> DocumentVisibleToPersonAsync(
+        Sprk.Bff.Api.Services.Communication.IImpersonatedCommunicationQuery? readAsPerson,
+        IGenericEntityService? entities,
+        Guid documentId,
+        Guid person,
+        ILogger logger,
+        string logSource,
+        CancellationToken ct)
     {
-        if (person == Guid.Empty || _readAsPerson is null)
+        if (person == Guid.Empty || readAsPerson is null || entities is null)
             return false;
 
         try
         {
-            var entitySet = await _genericEntityService.GetEntitySetNameAsync("sprk_document", ct).ConfigureAwait(false);
-            var rows = await _readAsPerson.QueryAsync(
+            var entitySet = await entities.GetEntitySetNameAsync("sprk_document", ct).ConfigureAwait(false);
+            var rows = await readAsPerson.QueryAsync(
                 entitySet, $"$select=sprk_documentid&$filter=sprk_documentid eq {documentId:D}", person, ct).ConfigureAwait(false);
             return rows.Count > 0;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            _logger.LogWarning("OUTPUT-MAPPING: whether the person can see document {DocumentId} could not be read ({ErrorType})",
-                documentId, ex.GetType().Name);
+            logger.LogWarning("{Source}: whether the person can see document {DocumentId} could not be read ({ErrorType})",
+                logSource, documentId, ex.GetType().Name);
             return false;
         }
     }

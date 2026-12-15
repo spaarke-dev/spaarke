@@ -636,7 +636,7 @@ internal sealed class UpdateRecordActionCore
     /// binds, any other column is passed as a clear; a bind this core cannot read is refused.
     /// </summary>
     /// <remarks>
-    /// <para><b>Order.</b> On a run AS a person the document is read AS that person first (<see cref="DocumentVisibleToPersonAsync"/>):
+    /// <para><b>Order.</b> On a run AS a person the document is read AS that person first (<see cref="DataverseUpdateHandler.DocumentVisibleToPersonAsync"/>):
     /// a document they cannot see, and one whose visibility cannot be told, get this core's update-only not-found
     /// (<see cref="DataverseUpdateHandler.RecordNotFoundRefusal"/>), so the answer never tells an email document from an ordinary
     /// one. A run with no person goes straight to the gate, which reads app-only.</para>
@@ -685,8 +685,22 @@ internal sealed class UpdateRecordActionCore
         if (changes.Count == 0)
             return null;
 
-        if (input.ImpersonateSystemUserId is { } person
-            && !await DocumentVisibleToPersonAsync(input.RecordId, person, ct).ConfigureAwait(false))
+        bool visibleToPerson;
+        if (input.ImpersonateSystemUserId is not { } person)
+        {
+            visibleToPerson = true;
+        }
+        else
+        {
+            // THE one visibility read (DataverseUpdateHandler), with the readers resolved from a scope as this core resolves them.
+            using var readScope = _scopeFactory.CreateScope();
+            visibleToPerson = await DataverseUpdateHandler.DocumentVisibleToPersonAsync(
+                readScope.ServiceProvider.GetService<Sprk.Bff.Api.Services.Communication.IImpersonatedCommunicationQuery>(),
+                readScope.ServiceProvider.GetService<IGenericEntityService>(),
+                input.RecordId, person, _logger, "UpdateRecord", ct).ConfigureAwait(false);
+        }
+
+        if (!visibleToPerson)
         {
             _logger.LogWarning(
                 "UpdateRecord: a link change on document {DocumentId} was refused: the person the write runs as cannot see it",
@@ -739,38 +753,6 @@ internal sealed class UpdateRecordActionCore
             input.EntityLogicalName,
             Sprk.Bff.Api.Infrastructure.Dataverse.DataverseUserClientErrorCodes.AccessDenied,
             RecordCreationService.NotAvailableToFileUnder);
-    }
-
-    /// <summary>
-    /// Task 156c: whether <paramref name="person"/> can see document <paramref name="documentId"/>, read AS them through the
-    /// impersonated read (<see cref="Sprk.Bff.Api.Services.Communication.IImpersonatedCommunicationQuery"/>), as
-    /// <c>DataverseUpdateHandler</c> reads it. Fail closed: an empty person, no reader, a 403/404 and any fault are "not visible".
-    /// Only the caller's own cancellation is rethrown.
-    /// </summary>
-    private async Task<bool> DocumentVisibleToPersonAsync(Guid documentId, Guid person, CancellationToken ct)
-    {
-        if (person == Guid.Empty)
-            return false;
-
-        using var scope = _scopeFactory.CreateScope();
-        var readAsPerson = scope.ServiceProvider.GetService<Sprk.Bff.Api.Services.Communication.IImpersonatedCommunicationQuery>();
-        var entities = scope.ServiceProvider.GetService<IGenericEntityService>();
-        if (readAsPerson is null || entities is null)
-            return false;
-
-        try
-        {
-            var entitySet = await entities.GetEntitySetNameAsync("sprk_document", ct).ConfigureAwait(false);
-            var rows = await readAsPerson.QueryAsync(
-                entitySet, $"$select=sprk_documentid&$filter=sprk_documentid eq {documentId:D}", person, ct).ConfigureAwait(false);
-            return rows.Count > 0;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            _logger.LogWarning("UpdateRecord: whether the person can see document {DocumentId} could not be read ({ErrorType})",
-                documentId, ex.GetType().Name);
-            return false;
-        }
     }
 
     /// <summary>
