@@ -18,3 +18,67 @@ public sealed record ReleaseImportResponse(
 /// <summary>The body of <c>GET /api/rules/releases/current</c> (an OUTBOUND record): the applied release's manifest row.</summary>
 public sealed record AppliedReleaseResponse(
     Guid RuleSetId, string ReleaseId, string? VersionLabel, string ContentHash, string? SchemaVersion, DateTime AppliedOn, Guid? AppliedBy, DateTime? EffectiveFrom);
+
+/// <summary>
+/// The body of <c>GET /api/rules/releases/current/rules</c> (an OUTBOUND record; spaarke-rules-engine-r1 task 606a, FR-39): one page of the
+/// applied release's rules that match the filters, in rule key then version order, and the facets of the whole release.
+/// </summary>
+/// <param name="ReleaseId">The applied release's id (pass it, URL-encoded, to <c>GET /api/rules/releases/{releaseId}/rules/{ruleKey}</c>).</param>
+/// <param name="VersionLabel">The release's version label.</param>
+/// <param name="ContentHash">The release's canonical bundle hash.</param>
+/// <param name="Total">How many rule versions match the filters (all pages).</param>
+/// <param name="Skip">The skip this page was read with.</param>
+/// <param name="Top">The page size this page was read with.</param>
+/// <param name="Items">The page: one item per rule version.</param>
+/// <param name="Facets">Every value of each facet over the whole release (not the filtered set), with how many rule versions carry it.</param>
+public sealed record ReleaseRulesPageResponse(
+    string ReleaseId, string? VersionLabel, string ContentHash, int Total, int Skip, int Top, IReadOnlyList<ReleaseRuleSummary> Items, ReleaseRuleFacets Facets);
+
+/// <summary>One rule version in the rules browser list (an OUTBOUND record). Codes, not labels; no rule body.</summary>
+/// <param name="RuleKey">The stable rule key.</param>
+/// <param name="Version">The rule version.</param>
+/// <param name="Title">The rule's display title.</param>
+/// <param name="RuleType"><c>DeadlineFamily</c>, <c>Watch</c>, <c>CycleSchedule</c>, <c>FieldDerivation</c> or <c>Notice</c>.</param>
+/// <param name="Jurisdictions">The office codes of the rule's scope (WIPO ST.3, or <c>ANY</c>).</param>
+/// <param name="IpTypes">The IP types of the rule's scope (<c>PATENT</c>, <c>UTILITY_MODEL</c>, <c>DESIGN</c>, <c>TRADEMARK</c>).</param>
+/// <param name="Trigger">The Action type code the rule triggers on (the rule family); null for a trigger this build does not know.</param>
+/// <param name="Assurance">The tier code: <c>migrated-draft</c>, <c>helios-draft</c> or <c>authored-draft</c>.</param>
+/// <param name="AssuranceLabel">The tier as shown: always starts "draft - not counsel-verified".</param>
+/// <param name="EffectiveFrom">The first day the version applies (yyyy-MM-dd).</param>
+/// <param name="EffectiveTo">The last day it applies (yyyy-MM-dd); null when open-ended.</param>
+/// <param name="SourceCount">How many authority citations the version carries.</param>
+public sealed record ReleaseRuleSummary(
+    string RuleKey, int Version, string Title, string RuleType, IReadOnlyList<string> Jurisdictions, IReadOnlyList<string> IpTypes, string? Trigger,
+    string Assurance, string AssuranceLabel, string EffectiveFrom, string? EffectiveTo, int SourceCount);
+
+/// <summary>The facets of a release's rules (an OUTBOUND record), each sorted by value.</summary>
+public sealed record ReleaseRuleFacets(
+    IReadOnlyList<ReleaseRuleFacet> Jurisdictions, IReadOnlyList<ReleaseRuleFacet> IpTypes, IReadOnlyList<ReleaseRuleFacet> RuleTypes, IReadOnlyList<ReleaseRuleFacet> Triggers);
+
+/// <summary>One facet value and how many rule versions carry it.</summary>
+public sealed record ReleaseRuleFacet(string Value, int Count);
+
+/// <summary>
+/// The body of <c>GET /api/rules/releases/{releaseId}/rules/{ruleKey}</c> (an OUTBOUND record; task 606a, FR-39): one rule version in
+/// controlled English (<c>RuleExplainer.ExplainRule</c>) with its sources and tier.
+/// </summary>
+/// <param name="ReleaseId">The release the rule version was read from.</param>
+/// <param name="VersionLabel">The release's version label.</param>
+/// <param name="RuleKey">The stable rule key.</param>
+/// <param name="Version">The rule version (the one asked for, else the highest in the release).</param>
+/// <param name="Title">The rule's display title.</param>
+/// <param name="RuleType">As in <see cref="ReleaseRuleSummary"/>.</param>
+/// <param name="Jurisdictions">As in <see cref="ReleaseRuleSummary"/>.</param>
+/// <param name="IpTypes">As in <see cref="ReleaseRuleSummary"/>.</param>
+/// <param name="Trigger">As in <see cref="ReleaseRuleSummary"/>.</param>
+/// <param name="Assurance">As in <see cref="ReleaseRuleSummary"/>.</param>
+/// <param name="AssuranceLabel">As in <see cref="ReleaseRuleSummary"/>.</param>
+/// <param name="EffectiveFrom">As in <see cref="ReleaseRuleSummary"/>.</param>
+/// <param name="EffectiveTo">As in <see cref="ReleaseRuleSummary"/>.</param>
+/// <param name="ContentHash">The rule version's own content hash (<c>sha256:</c>).</param>
+/// <param name="Explanation">The controlled-English text: plain ASCII lines ending in <c>\n</c>, naming the key, version, release, sources and tier.</param>
+/// <param name="Sources">The authority citations, in the rule's order (the same shape as the provenance lookup's).</param>
+public sealed record ReleaseRuleDetailResponse(
+    string ReleaseId, string? VersionLabel, string RuleKey, int Version, string Title, string RuleType, IReadOnlyList<string> Jurisdictions,
+    IReadOnlyList<string> IpTypes, string? Trigger, string Assurance, string AssuranceLabel, string EffectiveFrom, string? EffectiveTo,
+    string ContentHash, string Explanation, IReadOnlyList<Sprk.Bff.Api.Services.Rules.Provenance.ProvenanceSource> Sources);

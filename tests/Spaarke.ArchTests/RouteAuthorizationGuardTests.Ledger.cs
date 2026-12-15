@@ -188,7 +188,8 @@ public partial class RouteAuthorizationGuardTests
             "/api/admin/membership/* — membership discovery audit and cache refresh, SystemAdmin."),
         new GovernedFile("Api/Rules/RulesStoreEndpoints.cs", Scope.GroupGated,
             "/api/rules/releases* — rules release import and the applied release's manifest row, SystemAdmin on each route (spaarke-rules-engine-r1 task 210, FR-13), "
-            + "then the docketing administrator marker RequireDocketingAdministrator (task 418)."),
+            + "then the docketing administrator marker RequireDocketingAdministrator (task 418); the rules browser reads of a release's rules (task 606a, FR-39) "
+            + "carry the same two."),
         new GovernedFile("Api/Rules/RulesAdminEndpoints.cs", Scope.GroupGated,
             "/api/rules/settings* — the docketing settings (read, one version, propose, apply), SystemAdmin on each route then the docketing administrator "
             + "marker RequireDocketingAdministrator (the caller's own prvReadsprk_RuleSimulation, asked as the caller; spaarke-rules-engine-r1 task 418, FR-26)."),
@@ -2077,11 +2078,15 @@ public partial class RouteAuthorizationGuardTests
             "Docketing rules release import and the applied release's manifest row: an operator control plane behind SystemAdmin (spaarke-rules-engine-r1 task 210, FR-13), "
             + "narrowed by task 418's docketing administrator marker (RequireDocketingAdministrator: the caller's own prvReadsprk_RuleSimulation; not held 403, a fault "
             + "403 system_failure). The import verifies the bundle against its manifest before it writes anything; responses carry ids "
-            + "and the content hash only. 401/403 proven by tests/integration/auth/Rules/ReleaseImportAuthTests.cs.",
+            + "and the content hash only. 401/403 proven by tests/integration/auth/Rules/ReleaseImportAuthTests.cs. Task 606a (FR-39) adds the rules browser reads "
+            + "(the applied release's rules, slim and paged; one rule version in controlled English with its sources): read-only release content, no record data; "
+            + "the same policy and marker; 401/403 by the same matrix, 200/400/404 by tests/integration/auth/Rules/ReleaseRulesAuthTests.cs.",
             new[]
             {
                 "POST /api/rules/releases",
                 "GET /api/rules/releases/current",
+                "GET /api/rules/releases/current/rules",
+                "GET /api/rules/releases/{releaseId}/rules/{ruleKey}",
             }),
         new AdminOnlyGroup("Api/Rules/RulesAdminEndpoints.cs", SystemAdminPolicy,
             "The docketing settings (spaarke-rules-engine-r1 task 418, FR-26): read, one version, save a proposal, apply it. Tenant-wide engine configuration for "
