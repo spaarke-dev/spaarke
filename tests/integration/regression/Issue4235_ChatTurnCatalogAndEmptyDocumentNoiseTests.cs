@@ -240,6 +240,29 @@ public class Issue4235_ChatTurnCatalogAndEmptyDocumentNoiseTests
     }
 
     /// <summary>Captures every log entry with its exception, so a test can assert none was logged.</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void CombineDocumentIds_EmptyPrimaryWithPinnedDocuments_LeavesThePrimaryOut(string primary)
+    {
+        // Multi-document mode: a session with pinned documents but no primary document. The empty
+        // primary must not reach DocumentContextService (Guid.Parse would throw on every turn) nor
+        // take a share of the token budget.
+        var ids = SprkChatAgentFactory.CombineDocumentIds(primary, new[] { "pinned-1", " ", "pinned-2" });
+
+        ids.Should().Equal("pinned-1", "pinned-2");
+    }
+
+    [Fact]
+    public void CombineDocumentIds_PrimaryPresent_ComesFirst()
+    {
+        var primary = Guid.NewGuid().ToString();
+
+        var ids = SprkChatAgentFactory.CombineDocumentIds(primary, new[] { "pinned-1" });
+
+        ids.Should().Equal(primary, "pinned-1");
+    }
+
     private sealed class RecordingLogger : ILogger
     {
         public List<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = [];

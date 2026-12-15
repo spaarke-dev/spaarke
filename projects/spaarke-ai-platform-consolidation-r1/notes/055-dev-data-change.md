@@ -50,6 +50,10 @@ Undo: PATCH `{"statecode":0,"statuscode":1,"sprk_availableincontexts":<previous 
 
 No seed or solution in the repo recreates these rows (`scripts/Seed-TypedHandlers.ps1` records their retirement; the only other mention is an archived project script, `projects/x-ai-spaarke-platform-enhancements-r1/scripts/Create-ToolSeedRecords.ps1`, which is not run).
 
+## New environments
+
+The AI content set that customer provisioning (H12a) writes, `scripts/seed-data/ai-content/sprk_analysistool.json`, carried the same three rows as Both; task 055 set them to Playbook in the repo, and `AnalysisToolSeedRowHandlerGuardTests` now scans that file too. The five orphan rows are not in it. If the set is re-exported from dev (`Export-AiContent.ps1`) before step 1 runs, the three rows would come back as Both and the ArchTest would fail: run step 1 first.
+
 ## Check afterwards
 
 One Console chat turn on dev: App Insights for that operation shows no `[FR-10]` / `[FR-11]` tool-row warnings and no `FormatException` (the latter needs the task 055 BFF build).

@@ -4,7 +4,7 @@
     <title>Chat tool catalog: seed rows agree with handler code; quiet per-turn noise (#4234, #4235)</title>
     <phase>5 Pairs</phase>
     <gate>startable</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .cs in Sprk.Bff.Api (hot path) and adds an ArchTest and a regression test.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -40,6 +40,8 @@
     <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/Chat/PlaybookChatContextProvider.cs</output>
     <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/Chat/DocumentContextService.cs</output>
     <output type="data">infra/dataverse/sprk_analysistool-{clause-comparison,financial-calculation,financial-calculator}-row.json</output>
+    <output type="data">scripts/seed-data/ai-content/sprk_analysistool.json</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/Chat/SprkChatAgentFactory.cs</output>
     <output type="test">tests/Spaarke.ArchTests/AnalysisToolSeedRowHandlerGuardTests.cs</output>
     <output type="test">tests/integration/regression/Issue4235_ChatTurnCatalogAndEmptyDocumentNoiseTests.cs</output>
   </outputs>
@@ -51,6 +53,11 @@
     <criterion testable="true">An empty document id makes no GetDocumentAsync call in either chat context path; a GUID id still makes one.</criterion>
     <criterion testable="false">Dev data change prepared and listed for the owner's go (not run).</criterion>
   </acceptance-criteria>
+
+  <notes>Completed 2026-12-15. Commits be70eb4cdf and the review-fix commit. Cause (#4234/#4235 A): three seed rows said Both while their handlers declare Playbook only; the adapter's FR-10 guard threw per row per turn. Cause (C): an empty document id reached GetDocumentAsync (Guid.Parse) from PlaybookChatContextProvider's playbook branch and DocumentContextService, and from multi-document mode when only pinned documents are present. B (5 orphan rows): not in any repo seed; dev data change prepared in notes/055-dev-data-change.md for the owner's go (deactivate alone is not enough: ListToolsAsync does not filter statecode).
+One adversarial review (opus): 2 F1 found and fixed (provisioning AI content seed still Both and not scanned; multi-document path still looked up the empty id), re-checked on the fix diff with the guard's must-fire run against both seeds. Known limits: K2 the guard reads HandlerId/SupportedInvocationContexts from uninitialized instances (all are constants today; a computed one would break the reading, stated in the guard); K1 the projector's InvalidOperationException catch is now defensive only; K2 the 500 ms PromptShield fail-open in #4235 C is not addressed (recurrence to watch, as the issue says).
+Not done: dev data change and the BFF deploy (owner go; uac-r2).
+rework: fix-round-1 task 055</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

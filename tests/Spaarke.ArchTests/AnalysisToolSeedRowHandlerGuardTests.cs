@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Sprk.Bff.Api.Services.Ai;
@@ -7,8 +6,11 @@ using Xunit;
 namespace Spaarke.ArchTests;
 
 /// <summary>
-/// Task 055 (spaarke-ai-platform-consolidation-r1; issues #4234, #4235): every <c>sprk_analysistool</c> seed row in
-/// <c>infra/dataverse/sprk_analysistool-*-row.json</c> must agree with the handler code it names.
+/// Task 055 (spaarke-ai-platform-consolidation-r1; issues #4234, #4235): every <c>sprk_analysistool</c> seed row
+/// must agree with the handler code it names. Two seeds are scanned: the per-row files
+/// <c>infra/dataverse/sprk_analysistool-*-row.json</c> (<c>scripts/Seed-TypedHandlers.ps1</c>) and the <c>rows[]</c> of
+/// <c>scripts/seed-data/ai-content/sprk_analysistool.json</c>, the AI content set that customer provisioning (H12a)
+/// writes into every new environment.
 /// <list type="number">
 ///   <item><c>sprk_handlerclass</c> names a handler the BFF compiles in (an <see cref="IToolHandler"/> whose
 ///   <c>HandlerId</c> equals the value). A row that names a deleted handler is dropped with a warning on every chat
@@ -18,9 +20,9 @@ namespace Spaarke.ArchTests;
 ///   the chat tool projector refuses the row on every chat turn (the FR-10 guard in
 ///   <c>ToolHandlerToAIFunctionAdapter</c>).</item>
 /// </list>
-/// The handler id is read from the handler's <c>HandlerIdValue</c> constant (every handler declares one; a handler
-/// without it falls back to its class name). The supported contexts are read from an uninitialized instance: every
-/// handler declares the property as a constant expression, so no constructor runs.
+/// The handler id and supported contexts are read from an uninitialized instance (no constructor runs); the registry
+/// keys handlers by <c>HandlerId</c>, case-insensitively, keeping the first. This relies on every handler declaring both
+/// properties as constant expressions; a handler that computes them from injected state breaks this guard's reading.
 /// <para>
 /// Rows already in an environment are not covered: this guards the seeds that create them. Retired rows in an
 /// environment are retired by a data change on the owner's go (task 055 notes).
@@ -34,6 +36,7 @@ public sealed class AnalysisToolSeedRowHandlerGuardTests
     private const int AvailabilityBoth = 100000002;
     private const string SeedFolder = "infra/dataverse";
     private const string SeedPattern = "sprk_analysistool-*-row.json";
+    private const string ContentSetSeed = "scripts/seed-data/ai-content/sprk_analysistool.json";
 
     /// <summary>
     /// Known drift, one entry per problem line ("file: problem"). Shrink-only: a new problem fails the guard, and so
@@ -53,6 +56,9 @@ public sealed class AnalysisToolSeedRowHandlerGuardTests
         Assert.NotEmpty(files); // must-fire on a moved folder: an empty scan would pass silently
 
         var rows = files.Select(f => ReadRow(Path.GetFileName(f), File.ReadAllText(f))).ToList();
+        var contentSetRows = ReadContentSetRows(File.ReadAllText(Path.Combine(root, ContentSetSeed)));
+        Assert.NotEmpty(contentSetRows);
+        rows.AddRange(contentSetRows);
         var handlers = CompiledHandlers();
         Assert.NotEmpty(handlers);
 
@@ -115,7 +121,7 @@ public sealed class AnalysisToolSeedRowHandlerGuardTests
         Assert.Equal(InvocationContextKind.Chat, handlers["WebSearchHandler"]);
         Assert.Equal(InvocationContextKind.Both, handlers["DocumentSearchHandler"]);
         Assert.Equal(InvocationContextKind.Playbook, handlers["FinancialCalculatorHandler"]);
-        // HandlerIdValue differs from the class name here (SemanticSearchToolHandler).
+        // HandlerId differs from the class name here (SemanticSearchToolHandler).
         Assert.True(handlers.ContainsKey("SemanticSearchHandler"));
     }
 
@@ -154,7 +160,21 @@ public sealed class AnalysisToolSeedRowHandlerGuardTests
     private static SeedRow ReadRow(string file, string json)
     {
         using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip });
-        var r = doc.RootElement;
+        return ReadRow(file, doc.RootElement);
+    }
+
+    private static List<SeedRow> ReadContentSetRows(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        return doc.RootElement.GetProperty("rows").EnumerateArray()
+            .Select(r => ReadRow(
+                "ai-content/sprk_analysistool.json[" +
+                (r.TryGetProperty("sprk_name", out var n) ? n.GetString() : "?") + "]", r))
+            .ToList();
+    }
+
+    private static SeedRow ReadRow(string file, JsonElement r)
+    {
         string? handler = r.TryGetProperty("sprk_handlerclass", out var h) && h.ValueKind == JsonValueKind.String
             ? h.GetString()
             : null;
@@ -166,15 +186,13 @@ public sealed class AnalysisToolSeedRowHandlerGuardTests
 
     private static Dictionary<string, InvocationContextKind> CompiledHandlers()
     {
-        var result = new Dictionary<string, InvocationContextKind>(StringComparer.Ordinal);
+        var result = new Dictionary<string, InvocationContextKind>(StringComparer.OrdinalIgnoreCase);
         var types = typeof(IToolHandler).Assembly.GetTypes()
             .Where(t => t is { IsClass: true, IsAbstract: false } && typeof(IToolHandler).IsAssignableFrom(t));
         foreach (var type in types)
         {
-            var idField = type.GetField("HandlerIdValue", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static);
-            var id = idField?.GetRawConstantValue() as string ?? type.Name;
             var instance = (IToolHandler)RuntimeHelpers.GetUninitializedObject(type);
-            result[id] = instance.SupportedInvocationContexts;
+            result.TryAdd(instance.HandlerId, instance.SupportedInvocationContexts); // the registry keeps the first
         }
 
         return result;
