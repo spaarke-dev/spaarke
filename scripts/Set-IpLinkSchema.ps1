@@ -105,6 +105,13 @@ $LinkColumns = @(
     Dt 'sprk_outsidedate' 'sprk_OutsideDate' 'Outside Target Date' 'Date of the outside filing: the priority date or benefit date claimed.'
     B 'sprk_claimed' 'sprk_Claimed' 'Claimed' 'Yes when the priority or benefit is asserted (a flag; never claim text).'
     L 'sprk_regardingipfamily' 'sprk_RegardingIPFamily' 'Regarding IP Family' $Family 'The family core-ancestor stamp (ADR-034): the family of the from right. Written by the BFF (task 030).' -Rel 'sprk_ipfamily_iprightlink_regardingipfamily'
+    # spaarke-ip-module-r1 task 037b (b3a; owner approved, uac-r2 ruling): the standard creator-person column (task 146 c1-r1), stamped by
+    # RecordOwnerResolution.ApplyTo from the owner context's RequestedBy -- the caller of a link made through RecordCreationService, the run's
+    # requester for a link the wizard run job writes. PROVENANCE ONLY: never used for access (RecordCreatorPerson.ProvenanceOnlyTables).
+    # Created here, unsecured and empty, in this table's solution (the Set-IpWizardRunSchema.ps1 precedent);
+    # scripts/Set-ChildRecordCreatorPersonSchema.ps1 then secures it (its empty-before-securing gate), grants its profiles and verifies it.
+    # Run that script's -Verify before a BFF that stamps links deploys.
+    L 'sprk_createdbyperson' 'sprk_CreatedByPerson' 'Created By (Person)' 'systemuser' 'The PERSON the link was made for: the caller who created it, or the requester of the family wizard run that wrote it. Provenance only: never used for access. Stamped by the BFF only (field-secured by scripts/Set-ChildRecordCreatorPersonSchema.ps1): createdby is the BFF application user.' -Delete 'RemoveLink' -Menu 'UseCollectionName' -Rel 'sprk_systemuser_sprk_iprightlink_createdbyperson'
     S 'sprk_sourcesystem' 'sprk_SourceSystem' 'Source System' 50 'Landing contract: the system the record was imported from. Null for records created in Spaarke.'
     S 'sprk_sourceid' 'sprk_SourceId' 'Source Id' 100 'Landing contract: the record id in the source system (URL-safe). Alternate key with Source System.'
     S 'sprk_sourceetag' 'sprk_SourceEtag' 'Source ETag' 100 'Landing contract: the source record version used to skip unchanged rows on re-import.'
@@ -266,7 +273,7 @@ function Read-Checks {
             if ($c.Delete -and $r.CascadeConfiguration.Delete -ne $c.Delete) { Report 'FAIL' "$($t.Name).$($c.N) delete behaviour is $($r.CascadeConfiguration.Delete), expected $($c.Delete)" }
         }
     }
-    Report 'INFO' 'relationship delete behaviours match the specification (Restrict on every lookup of the link row)'
+    Report 'INFO' 'relationship delete behaviours match the specification (Restrict on every lookup of the link row but sprk_createdbyperson, RemoveLink)'
 
     Write-Host '  -- alternate keys' -ForegroundColor White
     foreach ($t in $Tables) {

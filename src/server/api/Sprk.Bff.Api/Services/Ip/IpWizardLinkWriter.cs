@@ -32,6 +32,12 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para><b>Carried targets (ruling 2a, 2b).</b> A carried target right that no longer exists is skipped (<see cref="TargetGoneCode"/>), never
 /// re-resolved; an outside filing is written as the committer's composition recorded it, with no lookup.</para>
 /// <para><b>Logs (ruling 1e).</b> Run reference, ids, counts and codes only; never an outside number or a title.</para>
+/// <para><b>Who the link was made for (owner-approved column; uac-r2 ruling).</b> Every link records the run's requester in
+/// <c>sprk_createdbyperson</c>: <see cref="RecordOwnershipContext.RequestedBy"/> is the requester of the run row the job re-read
+/// (<see cref="RequesterOf"/>), never the job message, the BFF identity or the completer, and <see cref="RecordOwnerResolution.ApplyTo"/>
+/// stamps it (<c>sprk_iprightlink</c> is a stamped child table). A row with no requester, or one that is not a systemuser, is refused
+/// before anything is written (<see cref="NoRequesterCode"/>). The column is provenance only (uac-r2 condition c,
+/// <see cref="RecordCreatorPerson.ProvenanceOnlyTables"/>): nothing reads it for access.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <c>RecordCreationService</c> (the caller's link create, with the IP link
 /// rules) and its system principal. (2) Extension: the job has no caller, and a new <c>RecordCreationPrincipal.ForSystem()</c> caller is not
 /// allowed while #4107 is open (system creates skip some caller-path refusals); uac-r2 ruled a fixed-body writer pinned to the job instead.
@@ -69,6 +75,9 @@ internal sealed class IpWizardLinkWriter
     /// <summary>The run's inputs predate version 2 and record no carried claims: none is written (coded, not guessed; ruling 2).</summary>
     internal const string CarriedNotRecordedCode = "ip_wizard_link.carried_not_recorded";
 
+    /// <summary>The run row records no requester, or one that is not a single systemuser: no link is written (the job refuses the run).</summary>
+    internal const string NoRequesterCode = "ip_wizard_link.no_requester";
+
     private const string RightTable = IpFamilyInvariant.RightTable;
     private const string RightIdColumn = "sprk_iprightid";
     private const string FilingBatchColumn = "sprk_filingbatchid";
@@ -90,13 +99,16 @@ internal sealed class IpWizardLinkWriter
     /// written, what was already written, and the coded drops. Throws on a fault (a read, an owner, a create whose id holds no row), for the
     /// job's retry; what it already wrote stays, and the retry finds it.
     /// </summary>
-    /// <exception cref="InvalidOperationException">The run is not Completing, or its inputs are not the row's (hash).</exception>
+    /// <exception cref="InvalidOperationException">The run is not Completing, its inputs are not the row's (hash), or it records no requester
+    /// (<see cref="NoRequesterCode"/>).</exception>
     internal async Task<IpWizardLinkWriteResult> WriteAsync(IpWizardRunRow run, IReadOnlyList<Guid> memberRightIds, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(run);
         ArgumentNullException.ThrowIfNull(memberRightIds);
         if (run.Status != IpWizardRunStatus.Completing)
             throw new InvalidOperationException("Only a Completing run's links are written.");
+        var requester = RequesterOf(run)
+                        ?? throw new InvalidOperationException($"The run records no requester ({NoRequesterCode}); no link is written.");
         if (!string.Equals(IpWizardRunWriter.InputsHashOf(run.InputsJson), run.InputsHash, StringComparison.Ordinal))
             throw new InvalidOperationException("The run's inputs are not the inputs its hash names.");
         if (!IpWizardActionMap.TryGet(run.Action, out var action))
@@ -152,7 +164,7 @@ internal sealed class IpWizardLinkWriter
                         continue;
                     }
 
-                    var outcome = await WriteOneAsync(run, from, target, linkType, me, ct).ConfigureAwait(false);
+                    var outcome = await WriteOneAsync(run, requester, from, target, linkType, me, ct).ConfigureAwait(false);
                     switch (outcome)
                     {
                         case null:
@@ -177,9 +189,21 @@ internal sealed class IpWizardLinkWriter
 
     private const string AlreadyWritten = "already";
 
+    /// <summary>
+    /// The person the run's links are made for: the run row's requester (<c>sprk_createdbyperson</c> on the run), only when it is one systemuser
+    /// id; <c>null</c> otherwise (<see cref="NoRequesterCode"/>). Never a fallback: not the BFF identity, not the completer.
+    /// </summary>
+    internal static Guid? RequesterOf(IpWizardRunRow run)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+        return run.RequestedBy != Guid.Empty && string.Equals(run.RequestedByTable, RecordCreatorPerson.TargetEntity, StringComparison.Ordinal)
+            ? run.RequestedBy
+            : null;
+    }
+
     /// <summary>One link: <c>null</c> when written, <see cref="AlreadyWritten"/> when this writer's row is there, otherwise a drop code.</summary>
     private async Task<string?> WriteOneAsync(
-        IpWizardRunRow run, Guid from, IpWizardRunInputs.RecordedClaim target, Guid linkType, Guid me, CancellationToken ct)
+        IpWizardRunRow run, Guid requester, Guid from, IpWizardRunInputs.RecordedClaim target, Guid linkType, Guid me, CancellationToken ct)
     {
         var date = DateOf(target.OutsideDate);
         var norm = target.ToRightId is null ? IpNumberNormalizer.Normalise(target.OutsideNumber) : null;
@@ -210,8 +234,10 @@ internal sealed class IpWizardLinkWriter
             row[IpLinks.OutsideDateColumn] = date!.Value;
         }
 
-        // Ruling 1d (D-11): the owner the resolver answers for the link as a child of its rows, as for a caller-made link.
-        var owner = await _ownership.ResolveOwnerAsync(RecordOwnershipContext.ForChild(row), ct).ConfigureAwait(false);
+        // Ruling 1d (D-11): the owner the resolver answers for the link as a child of its rows, as for a caller-made link. RequestedBy is the
+        // run's requester (from the row): ApplyTo stamps it as sprk_createdbyperson (provenance only); it decides nothing about the owner.
+        var owner = await _ownership.ResolveOwnerAsync(
+            RecordOwnershipContext.ForChild(row) with { RequestedBy = RecordRequester.Of(requester) }, ct).ConfigureAwait(false);
         if (!owner.IsOwned)
             throw new RecordOwnerUnresolvedException(Table, owner);
         owner.ApplyTo(row);

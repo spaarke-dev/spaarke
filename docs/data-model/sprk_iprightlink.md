@@ -36,6 +36,7 @@ Rules for links (applicable right types, required links, at most one parent, no 
 | Outside Target Date | `sprk_outsidedate` | Date only | The priority or benefit date of the outside filing |
 | Claimed | `sprk_claimed` | Yes/No (default No) | The priority or benefit is asserted. A flag, never claim text |
 | Regarding IP Family | `sprk_regardingipfamily` | Lookup to `sprk_ipfamily` | The family core-ancestor stamp (ADR-034): the family of the from right. **Written by the BFF; task 030 stamps it and adds the registry entries.** Restrict |
+| Created By (Person) | `sprk_createdbyperson` | Lookup to `systemuser`, **field-secured** | The person the link was made for: the caller of a link created through `RecordCreationService`, or the requester of the family wizard run whose job wrote it (task 037b b3a). **Provenance only: never used for access** (uac-r2; `RecordCreatorPerson.ProvenanceOnlyTables`). Written by the BFF only (`scripts/Set-ChildRecordCreatorPersonSchema.ps1` secures it). RemoveLink |
 | Source System | `sprk_sourcesystem` | Text (50) | Landing contract. Null for records created in Spaarke |
 | Source Id | `sprk_sourceid` | Text (100) | Landing contract, URL-safe |
 | Source ETag | `sprk_sourceetag` | Text (100) | Landing contract |
@@ -54,6 +55,7 @@ A link's date, as the rules engine reads it, is the to-right's filing date, or `
 | `sprk_iplinktype_ref_iprightlink_linktype` | `sprk_iprightlink.sprk_linktypeid` | `sprk_iplinktype_ref` | Restrict | Hidden |
 | `sprk_countryregion_ref_iprightlink_outsideoffice` | `sprk_iprightlink.sprk_outsideofficeid` | `sprk_countryregion_ref` | Restrict | Hidden |
 | `sprk_ipfamily_iprightlink_regardingipfamily` | `sprk_iprightlink.sprk_regardingipfamily` | `sprk_ipfamily` | Restrict | Hidden |
+| `sprk_systemuser_sprk_iprightlink_createdbyperson` | `sprk_iprightlink.sprk_createdbyperson` | `systemuser` | RemoveLink | Shown (collection name) |
 
 None is hierarchical. `sprk_ipright` keeps exactly one hierarchical relationship, `sprk_ipright_parentright`; `-Verify` fails if that count changes. A right with links cannot be deleted (Restrict): rights are closed, not deleted, and the BFF removes a right's links first when a wizard run is rolled back.
 

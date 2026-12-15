@@ -20,7 +20,9 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para><b>What it trusts.</b> Nothing from the message but the run id (<see cref="TryReadRunId"/>: a payload with any other property is
 /// poisoned). It re-reads the run row through the run writer, as the application (the BFF managed identity; no person), and refuses, coded and
 /// with nothing written, a row whose run key is not the message's or whose inputs are not the inputs its hash names, and a run that is not
-/// Completing (ruling 1b; a Completed run is done and answered Success). Every link id comes from the row (<see cref="IpWizardLinkWriter"/>).</para>
+/// Completing (ruling 1b; a Completed run is done and answered Success), and a row that records no systemuser requester
+/// (<see cref="IpWizardLinkWriter.NoRequesterCode"/>: every link records the row's requester, never a fallback). Every link id comes from the
+/// row (<see cref="IpWizardLinkWriter"/>).</para>
 /// <para><b>The run's members (DEF-26 item 1).</b> The rights of the run's family under the run key (<c>sprk_filingbatchid</c> = run id), read
 /// as the application, are matched to the row's recorded members by member key, with the commit's checks: the same parent, office and filing
 /// type the row's canonical inputs record (version 2). A right that fails them is not adopted (coded). A right the row's list does not hold
@@ -165,6 +167,9 @@ internal sealed class IpWizardRunCompletionJobHandler : IJobHandler
 
         if (run.Status != IpWizardRunStatus.Completing)
             return Refused(RunNotCompletingCode);
+        // The links record the row's requester (owner-approved column, uac-r2 ruling): a row that names no systemuser writes nothing at all.
+        if (IpWizardLinkWriter.RequesterOf(run) is null)
+            return Refused(IpWizardLinkWriter.NoRequesterCode);
         var inputs = IpWizardRunInputs.Read(run.InputsJson);
         if (inputs is null || !IpWizardActionMap.TryGet(run.Action, out _) || !TryReadMembers(run.MembersJson, out var rowMembers))
             return Refused(InputsUnreadableCode);

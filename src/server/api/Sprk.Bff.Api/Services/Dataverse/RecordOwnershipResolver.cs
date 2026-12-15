@@ -4608,8 +4608,9 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         // #2273: sprk_createdbyperson is evidence of who created the row ONLY on a table the BFF stamps — there it is
         // field-secured, written by the BFF alone (the schema scripts' -Verify gates the deploy). A table that merely carries
         // the column (created unsecured, or not yet stamped) lets any Write holder name themselves, so its value is "not
-        // recorded": no value, no separate read, and only createdby or Full Access can admit (fail closed).
-        var creatorPersonIsTrusted = RecordCreatorPerson.IsStamped(request.EntityLogicalName);
+        // recorded": no value, no separate read, and only createdby or Full Access can admit (fail closed). Nor is it evidence on a
+        // provenance-only table (spaarke-ip-module-r1 037b, uac-r2 condition c: an IP right link): IsTrustedForAccess.
+        var creatorPersonIsTrusted = RecordCreatorPerson.IsTrustedForAccess(request.EntityLogicalName);
         var decision = await Sprk.Bff.Api.Services.Access.SecureDesignationRemoval.DecideAsync(
             new Sprk.Bff.Api.Services.Access.SecureRemovalQuestion
             {
@@ -5428,7 +5429,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
             return UnfiledCommunicationFacts.Keep(id, "what it leaves could not be read");
         }
 
-        var creator = RecordCreatorPerson.IsStamped(request.EntityLogicalName)
+        var creator = RecordCreatorPerson.IsTrustedForAccess(request.EntityLogicalName)
             ? current.GetAttributeValue<EntityReference>(RecordCreatorPerson.Column)?.Id
             : null;
         return creator is { } person && person != Guid.Empty

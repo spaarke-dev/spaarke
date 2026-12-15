@@ -435,7 +435,10 @@ internal sealed class IpWizardRunWriter
             Attempts: e.GetAttributeValue<int?>(AttemptsColumn) ?? 0,
             RedriveCount: e.GetAttributeValue<int?>(RedriveCountColumn) ?? 0,
             CompletedOn: e.GetAttributeValue<DateTime?>(CompletedOnColumn),
-            RowVersion: e.RowVersion ?? e.GetAttributeValue<long?>(VersionColumn)?.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            RowVersion: e.RowVersion ?? e.GetAttributeValue<long?>(VersionColumn)?.ToString(System.Globalization.CultureInfo.InvariantCulture))
+        {
+            RequestedByTable = e.GetAttributeValue<EntityReference>(RequestedByColumn)?.LogicalName,
+        };
     }
 }
 
@@ -492,6 +495,10 @@ internal sealed record IpWizardRunRow(
     /// <summary>The run's completer, a person other than its starter: only once the run is Completed; <c>null</c> before then and when nobody
     /// else completed it (uac-r2 b2c pass 1 rulings, round 2: the column is read as the completer only at Completed).</summary>
     public Guid? CompletedBy => Status == IpWizardRunStatus.Completed ? StoredCompleter : null;
+
+    /// <summary>The table the stored <see cref="RequestedBy"/> reference names (<c>systemuser</c> on a row this writer started); <c>null</c>
+    /// when the row records no requester. Task 037b b3a: the run job's link writer stamps the requester only when it is a systemuser.</summary>
+    public string? RequestedByTable { get; init; }
 }
 
 /// <summary>
