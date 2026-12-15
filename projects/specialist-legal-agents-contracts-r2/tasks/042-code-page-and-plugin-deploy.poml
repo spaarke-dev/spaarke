@@ -4,7 +4,7 @@
     <title>Profile Code Page deploy and plugin package</title>
     <phase>5 Deploy and verify</phase>
     <gate>owner go</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Deployment task</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -80,7 +80,15 @@
     <criterion testable="true">tools/Test-RestrictedDiff.ps1 reports a clean scan for the commit.</criterion>
   </acceptance-criteria>
 
-  <notes></notes>
+  <notes>
+Completed 2026-12-15.
+- Page: sprk_agentprofile deployed to DEV 2026-12-14 with Deploy-WizardCodePages.ps1 -Name sprk_agentprofile (new -Name filter, 1c001224c9); web resource c31b7615-d5f7-f111-a2d0-00224829aef9 in spaarke_core; DEV content equals the local build. Loads in Matter Management (owner); it must be opened in-app (main.aspx ... webresourceName=sprk_agentprofile), because the bare /WebResources/ URL has no Xrm context and fails closed.
+- Firm profile: seeded on DEV with the owner's go (Seed-FirmProfile.ps1 + build_firm_layer.py, 225e65d19e): row 44eaac23-39f8-f111-a2d0-000d3a9c9c16, version 1 3aa55624-39f8-f111-a2d0-7c1e528151de, 154 positions from the accelerator baselines; owner confirmed the page shows the profile.
+- Plugin: 1.4.0 built (dist/spaarke-plugin.zip, SHA-256 84F8442734D9379B07814878516382B7FCEF4951CE5A5820A6F72B6DBEA2C75E; npm test 77 pass / 16 skipped; gates pass) and handed to the owner; R4 row recorded by consolidation (PR #4292). Upload is the owner's step after #4292 merges: no tenant upload or toggle was done by Claude.
+- Restricted scan clean on every commit of the task.
+- Out-of-scope defect filed during the task: none (master ArchTest failure #4285 was found during a candidate merge and fixed by master in #4286).
+rework: none task 042
+</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

@@ -29,7 +29,7 @@
 | 033 | Routing eval: three hard rules plus the call rate | 4 | ✅ [done] 2026-12-10 — scripts/legal-agents/Invoke-RoutingEval.ps1, 97 Pester tests; -Live first runs at 044 | 012, 032 | W4b | sonnet / high | STANDARD |
 | 040 | Dataverse deploy to DEV: tables, columns, rows, Actions | 5 | ✅ [done] 2026-12-13: Binding rows on DEV | 002, 010, 021, 022, 023 | alone (owner go) | sonnet / high | STANDARD |
 | 041 | BFF and engine-job dev deploy through uac-r2 | 5 | ✅ [done] 2026-12-13: dev build 83 = d05d1c3e10, GATE PASS (engine image waits for the master merge) | 020–025, 030, 040; umbrella 031 | alone (owner per-SHA go) | sonnet / high | STANDARD |
-| 042 | Profile Code Page deploy and plugin package | 5 | 🔲 [open] | 031, 032, 041 | alone (owner go) | sonnet / high | STANDARD |
+| 042 | Profile Code Page deploy and plugin package | 5 | ✅ [done] 2026-12-15 (page on DEV and loads in-app; firm profile seeded and shown; plugin 1.4.0 to owner, R4 #4292) | 031, 032, 041 | alone (owner go) | sonnet / high | STANDARD |
 | 043 | Golden sets for two profiles, ratchet probes, document checks | 5 | 🔲 [open] | 040, 041, 042 | alone | sonnet / high | STANDARD |
 | 044 | G6 re-run with Legal for Cowork off | 5 | 🔲 [open] | 043 | alone (owner tenant step) | sonnet / high | STANDARD |
 | 090 | Project wrap-up | Wrap-up | 🔲 [open] | all | alone | sonnet / high | MINIMAL |
