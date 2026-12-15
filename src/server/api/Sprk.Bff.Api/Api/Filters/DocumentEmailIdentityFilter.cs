@@ -46,7 +46,11 @@ namespace Sprk.Bff.Api.Api.Filters;
 /// lineage or data on that row), its Message-ID answers 503 on every probe while no match answers "not saved". That
 /// per-record signal needs a pre-existing broken row and reveals only that such a row exists; it is accepted (UAC-r2).
 /// (b) The match path does extra reads (the authorization and the narrowing), so the response TIME
-/// differs slightly from a no-match answer; the body and status do not.</para>
+/// differs slightly from a no-match answer; the body and status do not. The same holds for the communication path of the
+/// <c>not_saved</c> answer (<see cref="ReadCommunicationFilingAsync"/>, task 157 fix round 2): a communication the caller may
+/// not read gives the identical status and body as no communication, but an absent (or unfiled) communication returns before
+/// the caller's check runs, so the response time and the server-side <c>[THREAD-READ]</c> warning (logged by the caller's
+/// read in <see cref="CommunicationThreadReadService"/>) differ. The time is accepted as above; the warning is server-side only.</para>
 /// </remarks>
 public sealed class DocumentEmailIdentityFilter : IEndpointFilter
 {
