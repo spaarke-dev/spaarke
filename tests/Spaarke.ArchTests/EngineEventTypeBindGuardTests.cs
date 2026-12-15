@@ -31,12 +31,22 @@ public sealed class EngineEventTypeBindGuardTests
         "Services/Rules/Execution/EngineEventRegardingLock.cs",
     ];
 
+    /// <summary>
+    /// The forms that name the lookup to write it: the creator's constant, the lock's constant, the Web API bind, the SDK attribute as a quoted
+    /// literal (<c>fields["sprk_eventtype_ref"] = new EntityReference(...)</c>; case-sensitive, so the PascalCase navigation of a read does not match),
+    /// and the formatted-value read column <c>_sprk_eventtype_ref_value</c> (uac-r2 pass 2 F3).
+    /// </summary>
     private static readonly Regex Binds = new(
-        @"EventTypeBind\b|TypeLookupColumn\b|eventtype_ref@odata\.bind", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        "(?i:EventTypeBind\\b|TypeLookupColumn\\b|eventtype_ref@odata\\.bind|_sprk_eventtype_ref_value)|(?-i:\"sprk_eventtype_ref\")",
+        RegexOptions.CultureInvariant);
+
+    /// <summary>The catalog files use the name as a TABLE (the type rows themselves), never as a lookup on <c>sprk_event</c>.</summary>
+    private const string CatalogFolder = "/Sprk.Bff.Api/Services/Rules/Catalog/";
 
     private static string[] BoundOutside(IEnumerable<(string Path, string Text)> files) =>
         files.Select(f => (Path: f.Path.Replace('\\', '/'), f.Text))
-            .Where(f => f.Path.Contains("/Sprk.Bff.Api/Services/Rules/", StringComparison.Ordinal) && Binds.IsMatch(f.Text))
+            .Where(f => f.Path.Contains("/Sprk.Bff.Api/Services/Rules/", StringComparison.Ordinal) && !f.Path.Contains(CatalogFolder, StringComparison.Ordinal)
+                        && Binds.IsMatch(f.Text))
             .Where(f => !BindingFiles.Any(allowed => f.Path.EndsWith("/Sprk.Bff.Api/" + allowed, StringComparison.Ordinal)))
             .Select(f => f.Path)
             .Order(StringComparer.Ordinal)
@@ -66,6 +76,9 @@ public sealed class EngineEventTypeBindGuardTests
             ("src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventWriter.cs", "fields[\"sprk_EventType_Ref@odata.bind\"] = id;"),
             ("src/server/api/Sprk.Bff.Api/Services/Rules/Closures/ClosureService.cs", "fields[\"SPRK_EVENTTYPE_REF@ODATA.BIND\"] = id;"),
             ("src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Events/CreateTaskHandler.cs", "var c = EngineEventRegardingLock.TypeLookupColumn;"),
+            // The SDK form and the formatted-value form (uac-r2 pass 2 F3).
+            ("src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventWriter.cs", "fields[\"sprk_eventtype_ref\"] = new EntityReference(\"sprk_eventtype_ref\", id);"),
+            ("src/server/api/Sprk.Bff.Api/Services/Rules/Closures/ClosureService.cs", "query.ColumnSet.AddColumn(\"_sprk_eventtype_ref_value\");"),
         ];
         foreach (var file in fire)
             Assert.True(BoundOutside([file]).Length == 1, file.Item1 + " must fire");
@@ -75,6 +88,7 @@ public sealed class EngineEventTypeBindGuardTests
             ("src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventCreator.cs", "body[EventTypeBind] = x;"),
             ("src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventRegardingLock.cs", "internal const string TypeLookupColumn = \"sprk_eventtype_ref\";"),
             ("src/server/api/Sprk.Bff.Api/Services/Rules/Provenance/ReportByVersionService.cs", "private const string EventTypeNavigation = \"sprk_EventType_Ref\";"),
+            ("src/server/api/Sprk.Bff.Api/Services/Rules/Catalog/EventTypeColumns.cs", "internal const string Table = \"sprk_eventtype_ref\";"),
             ("src/server/api/Sprk.Bff.Api/Infrastructure/ExternalAccess/ExternalDataService.cs", "internal const string EventTypeBindKey = \"sprk_EventType_Ref@odata.bind\";"),
         ];
         Assert.Empty(BoundOutside(quiet));
