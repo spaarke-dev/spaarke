@@ -178,3 +178,15 @@ Answers to the questions:
 4. The sentence in the tool output: no objection. The narrator still gets type and severity only.
 
 The build gets a full ontology-r1 review.
+
+## Adversarial review (2026-12-15) and ontology-r1's follow-up
+
+**F1 (security).** `MatterSummaryWorkflow` gave the narrator the caller's alert type and severity. The narrative is saved onto the matter as the card's summary (the matter-summary consumer row says so), and the card is a shared store. So a user who cannot see a Signal could learn of it from the card. This breaks conditions 4 and 6. Owner decision pending.
+
+ontology-r1 agrees to the fix with these conditions:
+- (a) The workflow reads no alerts and passes `ActiveSignals = null`, with or without a user. The reader call and the reader's injection are removed.
+- (b) For null, the narrator says nothing about alerts: never "no alerts" or "none open". A test pins that the facts carry no alert line.
+- (c) The cached DTO and anything the workflow saves never hold alerts.
+- (d) The Copilot tool keeps its per-caller read: its answer goes only to the caller and is never saved.
+
+**F2 (fixing).** `PolicyVersionValidator` gets a read sibling that neither logs nor meters, shaped like `TryPrepareBillingRuleForRead` and covered by the same guard. The nightly job keeps the logging method. `FinanceSignalPolicies` logs at most one aggregate count per request, at Debug or Information.
