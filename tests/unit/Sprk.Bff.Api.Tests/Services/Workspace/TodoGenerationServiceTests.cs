@@ -822,6 +822,30 @@ public class TodoGenerationServiceTests
         created.Should().BeEquivalentTo("Overdue: Released import", "Overdue: Native");
     }
 
+    // Data onboarding task 016 (review F2): Rules 2 and 5 build their own queries inside the rule, so the nearest seam is the
+    // QueryExpression each hands to the Dataverse service. A query without the guard's columns would read every row as native.
+    [Fact]
+    public async Task RunGenerationPass_Rule2AndRule5Queries_SelectTheGuardsColumns()
+    {
+        var service = CreateService(_eventSourcedEnabledOptions);
+        var queries = new List<QueryExpression>();
+        _dataverseMock
+            .Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .Callback<QueryExpression, CancellationToken>((q, _) => queries.Add(q))
+            .ReturnsAsync(new EntityCollection());
+        _eventsMock
+            .Setup(d => d.QueryEventsAsync(It.IsAny<int?>(), It.IsAny<Guid?>(), It.IsAny<Guid?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<DateTime?>(), It.IsAny<DateTime?>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<Guid?>(), It.IsAny<IReadOnlyCollection<int>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Array.Empty<EventEntity>(), 0));
+
+        await service.RunGenerationPassAsync(CancellationToken.None);
+
+        var rule2 = queries.Single(q => q.EntityName == "sprk_matter");
+        rule2.ColumnSet.Columns.Should().Contain(Spaarke.Dataverse.Onboarding.MigrationGuard.ColumnsFor("sprk_matter"));
+        var rule5 = queries.Single(q => q.EntityName == "sprk_event");
+        rule5.ColumnSet.Columns.Should().Contain(Spaarke.Dataverse.Onboarding.MigrationGuard.ColumnsFor("sprk_event"));
+        Spaarke.Dataverse.Onboarding.MigrationGuard.ColumnsFor("sprk_event").Should().Contain("sprk_importbatch").And.Contain("sprk_source");
+    }
+
     // ──────────────────────────────────────────────────────────────────────────
     // INBOUND fix (smart-todo-r5, 2026-08-17): event-sourced reroute + dry-run gate
     // ──────────────────────────────────────────────────────────────────────────

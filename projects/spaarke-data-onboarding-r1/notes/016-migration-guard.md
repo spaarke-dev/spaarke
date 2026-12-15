@@ -25,9 +25,16 @@
    `docs/data-model/onboarding-landing-contract.md` (task 012).
 2. **Statuses.** Task 011's `ImportBatchStatus`, including Baselining 100000010. Every status but Released and RolledBack suppresses
    (Failed too). RolledBack lifts suppression by owner decision 2026-12-14; see "Review amendments" below.
-3. **Deployment order: no tolerant read.** The consumers select task 012's columns, so a read fails where they are absent. The BFF
-   carrying this task deploys only after tasks 011 and 012 are applied (task 022 already assumes this). The CoreAncestor job adds
-   the columns only where its column probe reports them.
+3. **Deployment order: tolerant interactive reads (owner decision 2026-12-14; replaces "no tolerant read").** The BFF carrying
+   this task may deploy before task 012 is applied. The interactive reads that select task 012's columns ask a metadata probe
+   first (`Spaarke.Dataverse/Onboarding/LandingColumnProbe`, one `Attributes(LogicalName=...)` / `RetrieveEntity` question per
+   column) and leave an absent column out of the select, so the read answers and maps the row as "no batch" (the pre-016
+   behaviour). Until task 012 lands the guard is **inert** on those paths: it sees no batch, suppresses nothing, and the
+   background consumers below (which still select the columns) fail visibly and retry. Probe cache: a present column is
+   remembered for the life of the process; an absent one for 5 minutes only (`LandingColumnProbe.AbsentRecheck`), so applying task
+   012 is seen without a restart (a process-long "absent" would leave the guard inert after the schema it guards had landed). A
+   probe that faults answers "present" and is not cached (fail closed: the column is selected, as before). Read verdicts are in
+   "Review amendments, part B" below. Task 022 still assumes tasks 011 and 012 are applied; it is no longer a deploy gate for this BFF.
 4. **Check-only seam on CoreAncestor only.** RecordRepairPassJob has no report-only mode, so a bypass there would write; it gets no
    seam. The CoreAncestor seam forces report-only. Task 061 should use the CoreAncestor seam.
 5. **Rule 1 counts calls per consumer.** TodoGenerationService asks through its own helper, so the ArchTest requires four
@@ -88,3 +95,26 @@
 - **IndexingWorkerHostedService** note corrected (see the consumer note): it calls `IFileIndexingService.IndexFileAppOnlyAsync`
   directly; it does not dispatch to the RAG handler. The ArchTest baseline does not list it (the ArchTest does not discover it), so
   there is no baseline reason to change.
+
+## Review amendments (2026-12-14, part B)
+
+**Tolerant reads and the verdict for every read that d17e5c8dd4 changed to select a task 012 column**
+
+| Read | Path | Verdict |
+|---|---|---|
+| `GetDocumentAsync` (`DataverseServiceClientImpl`): `sprk_importbatch`, `sprk_contentnotmigrated` | interactive (document GET, and the profile/index pipeline reads it) | **Made tolerant.** `LandingProbe.PresentAsync` per column; `DocumentReadColumns(guardColumns)` is the column set; the mapper already reads an absent column as no batch / false. |
+| Event list and single-event reads (`DataverseWebApiService`: `EventListSelect`, `EventGetSelect`, via `QueryEventsCoreAsync` / `GetEventAsync`): `_sprk_importbatch_value` | interactive (events list and detail; Todo Rules 1 and 3 read the same list) | **Made tolerant.** `EventUrlForEnvironmentAsync` strips the column from `$select` when `sprk_event.sprk_importbatch` is absent; `MapToEventEntity` already tolerated its absence. `sprk_source` is not task 012's column (it predates it); only the value 4 is new. |
+| `CoreAncestorStampReconciliationJob` scan | scheduled job | **Already tolerant**: adds the guard columns only where its column probe reports them (`host.Contains`). |
+| `TodoGenerationService` Rule 2 (`sprk_matter` batch lookup) and Rule 5 (`sprk_event` batch lookup) | scheduled job | **Background job; fails visibly and is retried; acceptable.** Each rule's query is in its own try/catch (logged error, rule's candidates not read), so Rules 1, 3 and 4 still run; the next run (default 24 h) retries. Effect before task 012: no budget-alert or assigned-task to-dos are generated. |
+| `BulkRagIndexingJobHandler` `$select` | Service Bus bulk sweep (admin / scheduled) | **Background job; fails visibly and is retried; acceptable.** A 400 throws `HttpRequestException` for the job; the job is retried and then dead-lettered; nothing is written. |
+| `UnindexedDocumentCatchUpJob` query | scheduled job | **Background job; fails visibly and is retried; acceptable.** The page read throws; the job reports failed and the next scheduled pass retries. No index or stamp is written meanwhile. |
+| `RecordRepairPassJob.BuildScanQuery` (landing tables) | scheduled job | **Background job; fails visibly and is retried; acceptable.** `ScanAsync` catches, logs "The scan of {Table} failed", and returns null for the table; the run reports it and the next run rescans. |
+| `CommunicationThreadFilingSweepJob` email columns | scheduled job | **Background job; fails visibly and is retried; acceptable.** The sweep reports a problem and the cursor does not move. |
+| `EmailArchiveCommunicationLinkSweepJob.BuildCandidateQuery` | scheduled job | **Background job; fails visibly and is retried; acceptable.** The sweep reports a problem and the cursor does not move. |
+| `RagIndexingJobHandler` via `MigrationGuard.GetRowSuppressionAsync` (retrieves the two guard columns of the document) | Service Bus per-document index job | **Background job; fails visibly and is retried; acceptable, but the widest effect: OPEN QUESTION for the owner.** A fault is a retryable `JobOutcome.Failure` (part A), so until task 012 is applied every per-document RAG index job fails, is retried, then dead-lettered. Not made tolerant here (it is in `MigrationGuard`, outside part B's list). A one-line follow-up makes it tolerant: treat a `DataverseSchemaFaults.IsMissingColumnFault` for either column as "no batch". |
+
+**Column-set tests (review F2).** `MigrationGuardColumnSetTests` (event list select and `MapToEventEntity`, `RecordRepairPassJob.BuildScanQuery`,
+`EmailArchiveCommunicationLinkSweepJob.BuildCandidateQuery`), `TolerantLandingReadTests` (`GetDocumentAsync` column set and mapper, event
+reads, probe-once), `LandingColumnProbeTests`, `TodoGenerationServiceTests.RunGenerationPass_Rule2AndRule5Queries_SelectTheGuardsColumns`
+(through the `RetrieveMultipleAsync` seam: the queries are built inside the rules), and in `BulkRagIndexingJobHandlerIndexRequestTests`
+the `$select`, the JSON parse of the batch lookup and "content not migrated in a Released batch is not indexed (even on ForceReindex)".

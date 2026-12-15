@@ -478,7 +478,8 @@ public class BulkRagIndexingJobHandler : IJobHandler
 
         // Select fields needed for indexing, including parent entity (matter) via $expand
         // _sprk_importbatch_value and sprk_contentnotmigrated: the MigrationGuard facts (data onboarding task 016; task 012's
-        // columns, so this BFF deploys only after tasks 011 and 012 are applied).
+        // columns). A background sweep: where task 012 is not applied the query fails visibly and the job retries; it is not made
+        // tolerant (notes/016-migration-guard.md, part B read verdicts).
         var selectFields = "sprk_documentid,sprk_filename,sprk_graphdriveid,sprk_graphitemid,_sprk_matterid_value,_sprk_importbatch_value,sprk_contentnotmigrated";
         var expandClause = "sprk_Matter($select=sprk_name,sprk_matterid)";
         var url = $"sprk_documents?$select={selectFields}&$expand={expandClause}&$filter={filterStr}&$top={maxDocuments}&$orderby=createdon asc";
