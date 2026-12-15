@@ -150,8 +150,12 @@ export const ConversationModal: React.FC<IConversationModalProps> = ({
 
   // Open (FR-10): ALWAYS wired, never gated — a recipient can open a received attachment whatever the BFF flag says.
   const attachmentApiService = React.useMemo(() => new AttachmentApiService(hostBffBaseUrl), [hostBffBaseUrl]);
-  const [openError, setOpenError] = React.useState<string | null>(null);
-  const { onOpenAttachment: openAttachment, dialogProps: attachmentDialogProps } = useConversationAttachmentOpen({
+  const {
+    onOpenAttachment,
+    dialogProps: attachmentDialogProps,
+    openError,
+    dismissOpenError,
+  } = useConversationAttachmentOpen({
     apiService: attachmentApiService,
     apiBaseUrl: hostBffBaseUrl,
     openInDesktopApp,
@@ -159,19 +163,7 @@ export const ConversationModal: React.FC<IConversationModalProps> = ({
     logTag: 'CommunicationConversationPanel',
     // The host closes this modal (and with it the preview dialog) before it opens the OOB record form.
     onOpenRecord: documentId => onOpenRecord('sprk_document', documentId),
-    onOpenDesktopError: setOpenError,
-    onOpenError: setOpenError,
-    // The error bar renders in the modal body; close the preview so the message is not hidden behind it.
-    closeOnOpenDesktopError: true,
   });
-  // A new open starts clean: the previous failure's bar is cleared before the next attempt.
-  const onOpenAttachment = React.useCallback(
-    (...args: Parameters<typeof openAttachment>): void => {
-      setOpenError(null);
-      openAttachment(...args);
-    },
-    [openAttachment]
-  );
 
   // Attach (FR-11): the SAME upload and document-picker handlers the email composer gets in PCFs
   // (`createXrmEmailComposeHandlers`), passed ONLY once the BFF reports `messageAttachments: true` on its anonymous
@@ -237,7 +229,7 @@ export const ConversationModal: React.FC<IConversationModalProps> = ({
           <MessageBar intent="error" data-testid="attachment-open-error">
             <MessageBarBody>{openError}</MessageBarBody>
             <MessageBarActions>
-              <Button size="small" appearance="transparent" aria-label="Dismiss" onClick={() => setOpenError(null)}>
+              <Button size="small" appearance="transparent" aria-label="Dismiss" onClick={dismissOpenError}>
                 Dismiss
               </Button>
             </MessageBarActions>
