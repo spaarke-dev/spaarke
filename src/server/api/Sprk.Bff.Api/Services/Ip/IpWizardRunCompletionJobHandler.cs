@@ -352,18 +352,19 @@ internal sealed class IpWizardRunCompletionJobHandler : IJobHandler
             _logger.LogWarning("[IP-WIZARD-JOB] run {RunRef} Failed after its final delivery | Code: {Code}",
                 IpWizardRunTokenProtector.RunReference(runId), LinksFailedReason);
             // b3b (uac-r2 Q2): the Failed run's Decision Record, best effort, from the run re-read as the application after Failed was written.
+            // uac-r2 b3b pass 1 (F2): Failed is committed, so the re-read and the record are not under the host's shutdown token.
             IpWizardRunRow? failed;
             try
             {
-                failed = await runs.FindAsync(runId, ct).ConfigureAwait(false);
+                failed = await runs.FindAsync(runId, CancellationToken.None).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            catch (Exception)
             {
                 LogFailedRecordNotWritten(runId);
                 return false;
             }
 
-            await RecordFailedAsync(runId, failed, ct).ConfigureAwait(false);
+            await RecordFailedAsync(runId, failed).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -378,18 +379,19 @@ internal sealed class IpWizardRunCompletionJobHandler : IJobHandler
     /// b3b (uac-r2 Q2, a known limit): the Failed run's Decision Record, after the Failed status was written, from <paramref name="failed"/>, the
     /// run as <see cref="FailAsync"/> re-read it as the application (Failed: no completer). Best effort: a refusal or a fault is never silent
     /// (<see cref="FailedRecordNotWrittenCode"/>, logged with the run reference only) and is not retried; the stalled-run sweep (DEF-26 #4278
-    /// item 2) covers it through the same writer and refusals.
+    /// item 2) covers it through the same writer and refusals. uac-r2 b3b pass 1 (F2): written under <see cref="CancellationToken.None"/> (the
+    /// Failed status is committed; the host's shutdown token never drops the record silently).
     /// </summary>
-    private async Task RecordFailedAsync(Guid runId, IpWizardRunRow? failed, CancellationToken ct)
+    private async Task RecordFailedAsync(Guid runId, IpWizardRunRow? failed)
     {
         try
         {
-            if (await RecordDecisionAsync(runId, failed, ct).ConfigureAwait(false) is null)
+            if (await RecordDecisionAsync(runId, failed, CancellationToken.None).ConfigureAwait(false) is null)
                 return;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        catch (Exception)
         {
-            // Falls through to the one log line below: the code and the run reference only.
+            // Falls through to the one log line below: the code and the run reference only. Every fault, a timeout's cancellation included.
         }
 
         LogFailedRecordNotWritten(runId);

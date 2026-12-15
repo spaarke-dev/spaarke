@@ -98,6 +98,30 @@ public sealed partial class IpFamilyWizardCommitTests
         line.Should().NotContain("Dataverse did not answer", "no exception text");
     }
 
+    [Fact(DisplayName = "037b b3b pass 1 (F2): the request cancelled after the Failed write still gets the Failed record; the answer is unchanged")]
+    public async Task DecisionRecord_TheRequestCancelledAfterTheFailedWrite_StillWritesTheFailedRecord_AndTheAnswerIsUnchanged()
+    {
+        var (request, _, preview) = await PreviewedAsync();
+        _members.Failing.Add(preview.Members[1].MemberKey!);
+        using var closed = new CancellationTokenSource();
+        // The caller closes the wizard just after the Failed status is committed; the record writer's Dataverse honours a cancelled token.
+        _afterProgress = closed.Cancel;
+        DecisionRecordWriterIpFamilyWizardTests.HonourCancellation(_records.H);
+
+        var result = await Service().CommitAsync(request, Caller, "t-commit", closed.Token);
+
+        closed.IsCancellationRequested.Should().BeTrue("the precondition: the request was cancelled after the Failed write");
+        result.Failure.Should().BeNull("the commit answers as it does without the cancellation");
+        result.JobState.Should().Be(IpWizardJobState.Failed);
+        result.Members.Select(m => m.Status).Should().Equal(IpWizardCommitMemberStatus.Created, IpWizardCommitMemberStatus.Refused);
+        ((OptionSetValue)_runs.Single()["sprk_status"]).Value.Should().Be((int)IpWizardRunStatus.Failed);
+        Records.Should().ContainSingle("the Failed status is committed, so its record is not under the request's token")
+            .Which.Id.Should().Be(RecordIdOf(preview.RunId, IpWizardRunStatus.Failed));
+        ShareCalls.Should().Be(1);
+        lock (_gate)
+            _logs.Should().NotContain(l => l.Contains(IpWizardRunCompletionJobHandler.FailedRecordNotWrittenCode, StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task DecisionRecord_ALaterReDriveThatReachesCompleted_AddsTheCompletedRecord_TwoRecords()
     {

@@ -50,8 +50,9 @@ public class IpFamilyWizardDecisionCallSiteGuardTests
     internal static readonly MemberSig JobRecordDecision = Sig(
         "Sprk.Bff.Api.Services.Ip.IpWizardRunCompletionJobHandler", "RecordDecisionAsync", "System.Guid", Row, Ct);
 
-    /// <summary>The commit's one method that writes the Decision Record of a run it wrote Failed (a member create faulted).</summary>
-    internal static readonly MemberSig CommitRecordFailed = Sig("Sprk.Bff.Api.Services.Ip.IpFamilyWizardService", "RecordFailedAsync", "System.Guid", Row, Ct);
+    /// <summary>The commit's one method that writes the Decision Record of a run it wrote Failed (a member create faulted). uac-r2 b3b pass 1
+    /// (F2): it takes no token (the record is written under <c>CancellationToken.None</c>, after Failed is committed); the same caller.</summary>
+    internal static readonly MemberSig CommitRecordFailed = Sig("Sprk.Bff.Api.Services.Ip.IpFamilyWizardService", "RecordFailedAsync", "System.Guid", Row);
 
     /// <summary>The methods (full signature) allowed to reference <see cref="WizardEntry"/>.</summary>
     internal static readonly IReadOnlySet<MemberSig> AllowedCallers = new HashSet<MemberSig>

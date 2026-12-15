@@ -68,6 +68,9 @@ public sealed class IpWizardRunCompletionJobTests
     /// <summary>Runs once inside the next progress write, after the run writer checked the row version and before the write: another delivery.</summary>
     private Func<Task>? Interleave { get; set; }
 
+    /// <summary>Task 037b b3b pass 1 (F2): runs once after the next run-progress write lands (the host begins to stop then).</summary>
+    private Action? AfterProgress { get; set; }
+
     public IpWizardRunCompletionJobTests()
     {
         _world.Add(IpLinks.LinkTypeTable, PriorityType, (IpLinks.LinkTypeCodeColumn, "PRIORITY"));
@@ -108,6 +111,11 @@ public sealed class IpWizardRunCompletionJobTests
                 foreach (var (k, v) in fields)
                     row[k] = v is DBNull ? null : v;
                 row["versionnumber"] = (long)++_version;
+                if (AfterProgress is { } after)
+                {
+                    AfterProgress = null;
+                    after();
+                }
             });
     }
 
@@ -901,6 +909,28 @@ public sealed class IpWizardRunCompletionJobTests
         foreach (var id in new[] { RunId, Family, Basis, M0, M1, PersonA, PersonB, RecordIdOf(IpWizardRunStatus.Failed) })
             line.Should().NotContainEquivalentOf(id.ToString("N"));
         ShareCalls.Should().Be(0, "no record, no share");
+    }
+
+    [Fact(DisplayName = "037b b3b pass 1 (F2): the host stopping after the job's Failed write still gets the Failed record")]
+    public async Task TheHostStoppingAfterTheFailedWrite_StillWritesTheFailedRecord_AndTheOutcomeIsLinksFailed()
+    {
+        AddMemberRight(M0, 0);
+        AddMemberRight(M1, 1);
+        AddRun();
+        _failCreate = true;
+        using var stopping = new CancellationTokenSource();
+        // The host begins to stop just after the Failed status is committed; the record writer's Dataverse honours a cancelled token.
+        AfterProgress = stopping.Cancel;
+        DecisionRecordWriterIpFamilyWizardTests.HonourCancellation(_records.H);
+
+        var final = await Handler().ProcessAsync(Job(delivery: JobContract.MaxDeliveryCount), stopping.Token);
+
+        stopping.IsCancellationRequested.Should().BeTrue("the precondition: the host stopped after the Failed write");
+        final.ErrorMessage.Should().Be(IpWizardRunCompletionJobHandler.LinksFailedReason);
+        Status.Should().Be(IpWizardRunStatus.Failed);
+        Records.Should().ContainSingle("the Failed status is committed, so its record is not under the host's token")
+            .Which.Id.Should().Be(RecordIdOf(IpWizardRunStatus.Failed));
+        _log.Messages.Should().NotContain(m => m.Contains(IpWizardRunCompletionJobHandler.FailedRecordNotWrittenCode, StringComparison.Ordinal));
     }
 
     [Fact]

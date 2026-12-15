@@ -61,6 +61,18 @@ public sealed class DecisionRecordWriterIpFamilyWizardTests
         return (h, writer);
     }
 
+    /// <summary>Task 037b b3b pass 1 (F2): the writer's Dataverse honours a cancelled token, as the real client does: the owner question of the
+    /// record's create (asked under the writer's token) throws <see cref="OperationCanceledException"/> once that token is cancelled. Otherwise
+    /// as <see cref="World"/> answers it.</summary>
+    internal static void HonourCancellation(DecisionRecordWriterTests.Harness h) =>
+        h.Ownership.Setup(r => r.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
+            .Callback<RecordOwnershipContext, CancellationToken>((c, _) => h.OwnerAsks.Add(c))
+            .Returns((RecordOwnershipContext c, CancellationToken token) =>
+            {
+                token.ThrowIfCancellationRequested();
+                return Task.FromResult(RecordOwnerResolution.Owned(Guid.NewGuid()) with { CreatedByPerson = c.RequestedBy?.SystemUserId });
+            });
+
     private static IpFamilyWizardDecisionRecordRequest Run(
         Guid? family = null, Guid? basis = null, string action = "pct-national-phase", Guid? caller = null,
         IReadOnlyList<Guid>? created = null, IReadOnlyList<IpFamilyWizardRefusedMember>? refused = null,

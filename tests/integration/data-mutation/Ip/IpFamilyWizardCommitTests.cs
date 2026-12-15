@@ -68,6 +68,9 @@ public sealed partial class IpFamilyWizardCommitTests
     private readonly List<Sprk.Bff.Api.Services.Jobs.JobContract> _submitted = [];
     private bool _failSubmit;
 
+    /// <summary>Task 037b b3b pass 1 (F2): runs once after the next run-progress write lands (the caller closes the wizard then).</summary>
+    private Action? _afterProgress;
+
     /// <summary>The rules engine's run question (task 037b engine path); NotKnown for everything unless a test sets it.</summary>
     private IEngineRunConfirmation _engine = new UnavailableEngineRunConfirmation();
 
@@ -135,6 +138,9 @@ public sealed partial class IpFamilyWizardCommitTests
                         row[k] = v is DBNull ? null : v;
                     row.RowVersion = (++_version).ToString(System.Globalization.CultureInfo.InvariantCulture);
                     _events.Add("run-progress");
+                    var after = _afterProgress;
+                    _afterProgress = null;
+                    after?.Invoke();
                     return Task.CompletedTask;
                 }
             });
