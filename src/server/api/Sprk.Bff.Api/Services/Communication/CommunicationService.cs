@@ -1132,7 +1132,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             {
                 (storedAttachments, attachmentsNotAttached) = await MaterializeMessageAttachmentsAsync(
                     communicationId, attachmentSources,
-                    Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfCaller(httpContext.User), correlationId, afterSendCt);
+                    Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfCaller(httpContext.User), correlationId, afterSendCt,
+                    request.ThreadId); // #3880 F1: the row names no thread yet; the Direct check reads the send's
             }
 
             // Thread resolution (task 040 / FR-06). r4 task 022 (ADR-046 A1 rule 5): the named ThreadId; else, for a send filed
@@ -6128,7 +6129,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         IReadOnlyList<CheckedAttachmentSource> sources,
         Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy,
         string correlationId,
-        CancellationToken ct)
+        CancellationToken ct,
+        Guid? threadId = null)
     {
         var notAttached = new List<AttachmentNotAttached>();
         var stored = new List<MessageAttachmentReference>();
@@ -6180,6 +6182,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                             Content = content,
                             CorrelationId = correlationId,
                             OwnAccessPermission = source.OwnAccessPermission, // FR-09 (c), from the pre-flight
+                            ThreadId = threadId, // #3880 F1: the send's named thread (the row names none yet)
                         },
                         ct);
 

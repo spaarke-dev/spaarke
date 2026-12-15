@@ -3491,6 +3491,9 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
                         LineageAfterThisChange(request, current))
                     {
                         Unfiled = regardingOnlyUnfiledFrom,
+                        MessageFilingBefore = regardingOnlyUnfiledFrom is null
+                            ? new HashSet<(string Table, Guid Id)>()
+                            : Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep.MessageFilingOf(current),
                     };
                     if (await WriteChangeAsync().ConfigureAwait(false) is { } ownedMirrorRefusal)
                         return ownedMirrorRefusal;
@@ -3640,6 +3643,9 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
             LineageAfterThisChange(request, current))
         {
             Unfiled = unfiledFrom,
+            MessageFilingBefore = unfiledFrom is null
+                ? new HashSet<(string Table, Guid Id)>()
+                : Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep.MessageFilingOf(current),
         };
 
         // Task 154 (review M5): the last check before the change is written, then the write (WriteChangeAsync).
@@ -3773,6 +3779,11 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         /// (<see cref="RecordOwnershipContext.UnfiledFrom"/>), so every re-derivation after the write asks the same question as
         /// the decision before it. <c>null</c> for every other re-file.</summary>
         public UnfiledCommunicationFacts? Unfiled { get; init; }
+
+        /// <summary>#3880 (uac-r2 F1): the records the row's typed regarding lookups named BEFORE the change
+        /// (<see cref="Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep.MessageFilingOf"/>), carried on
+        /// <see cref="RecordOwnerResolution.UnfiledContentFollows"/>.</summary>
+        public IReadOnlySet<(string Table, Guid Id)> MessageFilingBefore { get; init; } = new HashSet<(string Table, Guid Id)>();
     }
 
     /// <summary>
@@ -4185,7 +4196,13 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         filingIsOwn && before.Unfiled is { MovesToCreator: true }
         && settled.IsOwned && settled.OwningTeamId is { } team && team != Guid.Empty
         && before.OwningTeam is { } previous && previous != Guid.Empty && previous != team
-            ? settled with { UnfiledContentFollows = new Sprk.Bff.Api.Services.Communication.Access.UnfiledContentMove(previous, team) }
+            ? settled with
+            {
+                UnfiledContentFollows = new Sprk.Bff.Api.Services.Communication.Access.UnfiledContentMove(previous, team)
+                {
+                    MessageFilingBefore = before.MessageFilingBefore,
+                },
+            }
             : settled;
 
     /// <summary>
@@ -5495,7 +5512,12 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
 
         return (unchanged with
         {
-            DirectUnfile = new Sprk.Bff.Api.Services.Communication.Access.DirectUnfileDue(threadId!.Value, leavesSecureOwner),
+            DirectUnfile = new Sprk.Bff.Api.Services.Communication.Access.DirectUnfileDue(threadId!.Value, leavesSecureOwner)
+            {
+                // #3880 (uac-r2 F1): what the message was filed to as read BEFORE the change; only its attachments still holding
+                // these alone follow it.
+                MessageFilingBefore = Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep.MessageFilingOf(current),
+            },
         }, null);
 
         static RecordOwnerResolution UnfileUnavailable() => RecordOwnerResolution.Refused(

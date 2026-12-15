@@ -250,7 +250,8 @@ public class EmailDocumentFilingMirrorSessionGuardTests
     private const string ClassifierFile = "src/server/api/Sprk.Bff.Api/Services/Communication/EmailDocumentClassifier.cs";
 
     private static readonly Regex OwnCopyOfTheRule = new(
-        @"sprk_sourcetype|\b659490003\b|\b659490004\b|\bSourceType(?:EmailArchive|EmailAttachment)\b", RegexOptions.Compiled);
+        @"sprk_sourcetype|\b659490003\b|\b659490004\b|\b659490007\b|\bSourceType(?:EmailArchive|EmailAttachment|MessageAttachment)\b",
+        RegexOptions.Compiled);
 
     /// <summary>The problems with <paramref name="source"/> (a file that decides which of an email communication's documents move,
     /// the mirror's — and the backfill's, which lives in the same file): it must call <c>EmailDocumentClassifier.Classify(</c> and
@@ -278,6 +279,7 @@ public class EmailDocumentFilingMirrorSessionGuardTests
         var rule = SourceScan.CodeText(SourceScan.ReadText(classifier).Split('\n'));
         Assert.Contains("659490003", rule, StringComparison.Ordinal);
         Assert.Contains("659490004", rule, StringComparison.Ordinal);
+        Assert.Contains("659490007", rule, StringComparison.Ordinal); // #3880: Message Attachment
         Assert.Contains("sprk_sourcetype", rule, StringComparison.Ordinal);
     }
 
@@ -289,11 +291,14 @@ public class EmailDocumentFilingMirrorSessionGuardTests
             {
                 private static bool IsEmailAttachment(Entity d) =>
                     d.GetAttributeValue<OptionSetValue>("sprk_sourcetype")?.Value is 659490003 or 659490004;
+                private static bool IsMessageAttachment(int value) => value == 659490007 || value == SourceTypeMessageAttachment;
             }
             """);
 
         Assert.Contains(copy, p => p.Contains("sprk_sourcetype", StringComparison.Ordinal));
         Assert.Contains(copy, p => p.Contains("659490003", StringComparison.Ordinal));
+        Assert.Contains(copy, p => p.Contains("659490007", StringComparison.Ordinal)); // #3880
+        Assert.Contains(copy, p => p.Contains("SourceTypeMessageAttachment", StringComparison.Ordinal)); // #3880
         Assert.Contains(copy, p => p.Contains("never calls", StringComparison.Ordinal));
     }
 
