@@ -2,6 +2,8 @@ using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Tests.DataMutation.ExternalAccess;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership;
@@ -30,5 +32,49 @@ public sealed partial class SecureChildOwnershipAiToolTests
         var (record, _) = AccessInheritance.Parse(ShareWorld.ValueOf<string>("sprk_communication", JoiningMessage, AccessInheritance.Column));
         record!.OwnPermission.Should().Be(RestrictedLevel);
         record.Parents.Should().Contain($"sprk_communicationthread:{JoinedThread:D}", "the refresh ran: the record names the joined thread now");
+    }
+
+    // ── #4311 F2-1: the join INSIDE the step after a re-file (#2110) refreshes too ─────────────────────────────────────
+
+    [Fact(DisplayName = "#4311 F2-1 must fire: a re-file to a Standard matter, then the step's join files the email under a Restricted matter's thread: it ends Restricted after the step")]
+    public async Task RefileStep_AThreadlessEmailJoiningARestrictedMattersThread_EndsRestricted_4311()
+    {
+        AStandardMessage_AndAThreadOfAMatterAt(RestrictedLevel);
+        AThreadlessEmail();
+
+        // The re-file route's own completion step: its refresh runs FIRST, on the parents the re-file wrote (the Standard
+        // OrdinaryMatter), then the step after the re-file, whose thread reconcile joins the thread of the Restricted matter.
+        await RefileCompletionStep.AfterWriteAsync(
+            "sprk_communication", JoiningMessage, ["sprk_regardingmatter"],
+            new Sprk.Bff.Api.Services.Dataverse.OwnedChildWrite.RefileOutcome { Written = true },
+            () => Task.FromResult(false),
+            SecureChildShareWorld.RestamperOver(() => ShareWorld),
+            Children(JoiningResolver(StepScopesWithTheAncestorServices())),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+
+        _threadStamps.Should().ContainSingle("the step's thread reconcile joined the thread its conversation key found");
+        JoiningMessageAccessPermission().Should().Be(RestrictedLevel,
+            "the join filed the email under a Restricted matter's thread after the route's refresh ran, so the join refreshes it");
+    }
+
+    [Fact(DisplayName = "#4311 F2-1 must not fire: in the step after a re-file, a join that adds no parent (a Direct thread) opens no scope and does not refresh")]
+    public async Task RefileStep_AThreadlessEmailJoiningADirectThread_DoesNotRefresh_4311()
+    {
+        AMessageFiledUnderTheOrdinaryMatter_AndAThreadOf(regardingMatter: null);
+        AThreadlessEmail();
+        // A stale stored value a refresh would raise: the matter the email is filed to reads Restricted, the email Standard.
+        ShareWorld.Set("sprk_matter", OrdinaryMatter, AccessPermissionColumn, new OptionSetValue(RestrictedLevel));
+        ShareWorld.Set("sprk_communication", JoiningMessage, AccessPermissionColumn, new OptionSetValue(StandardLevel));
+        var hostScopes = StepScopesWithTheAncestorServices();
+        var scopes = new Moq.Mock<Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>();
+        scopes.Setup(s => s.CreateScope()).Returns(() => hostScopes.CreateScope());
+
+        await Children(JoiningResolver(scopes.Object)).AfterRefileAsync(
+            "sprk_communication", JoiningMessage, () => Task.FromResult(false), CancellationToken.None);
+
+        _threadStamps.Should().ContainSingle("the email joined the Direct thread");
+        scopes.Verify(s => s.CreateScope(), Moq.Times.Never(), "a join that files the message under nothing opens no scope");
+        ShareWorld.AccessPermissionWrites.Should().NotContain(w => w.Id == JoiningMessage, "the join ran no refresh");
+        JoiningMessageAccessPermission().Should().Be(StandardLevel);
     }
 }

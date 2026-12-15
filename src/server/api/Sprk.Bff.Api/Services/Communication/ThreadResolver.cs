@@ -461,8 +461,9 @@ public sealed class ThreadResolver : IThreadResolver
     /// <summary>
     /// <see cref="JoinThreadAsync(IGenericEntityService, Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver, IServiceScopeFactory?, ILogger, Sprk.Bff.Api.Services.Access.IDataverseRecordShareService?, Guid, Guid, Func{IReadOnlyDictionary{string, object}, CancellationToken, Task}, CancellationToken, Access.ExpectedDirectPair?)"/>,
     /// running the step only when <paramref name="runsStepFor"/> answers <c>true</c> for the record the join files the message
-    /// under (#2110). A join it answers <c>false</c> for opens no scope, reads nothing and runs no step — as
-    /// <see cref="AssignToThreadReconcilingOwnerAsync"/>.
+    /// under (#2110). A join it answers <c>false</c> for reads nothing and runs no step — as
+    /// <see cref="AssignToThreadReconcilingOwnerAsync"/>; when it added a parent it still opens a scope for the message's Access
+    /// Permission refresh alone (#4311 F2-1).
     /// </summary>
     private static async Task<ThreadAssignment> JoinThreadAsync(
         IGenericEntityService entityService,
@@ -505,13 +506,17 @@ public sealed class ThreadResolver : IThreadResolver
                 ct,
                 expected).ConfigureAwait(false);
 
-            if (!refiled || !runsStep)
+            if (!refiled)
                 return assignment;
 
             // #4311 / #4331: the join re-filed the message under the thread's record, so its Access Permission now shows what its
             // parents give it, decided with its own narrowing (a message set stricter by hand keeps that level). The refresh every
             // other re-file writer runs (ChildRecordEndpoints, EmailDocumentFilingMirror), before the step after the re-file, so
             // that step reads the refreshed value. The write has landed: never cancelled.
+            // #4311 F2-1: on EVERY join that added a parent, whether or not it runs the step: the join inside the step after a
+            // re-file (#2110, NoJoinRunsTheStep) files the message under the thread's record AFTER that re-file's own refresh ran,
+            // so only this refresh shows the new parent. Such a join opens a scope for the restamper alone.
+            scope ??= scopeFactory?.CreateScope();
             if (scope?.ServiceProvider.GetService<Sprk.Bff.Api.Services.Dataverse.CoreAncestorRestamper>() is { } restamper)
             {
                 await restamper.RefreshInheritedAccessPermissionAsync(CommunicationTable, communicationId, CancellationToken.None)
@@ -524,6 +529,9 @@ public sealed class ThreadResolver : IThreadResolver
                     "CoreAncestorRestamper is registered: its Access Permission was NOT refreshed after the move; the reconcile " +
                     "job decides it (#4331)", communicationId, threadId);
             }
+
+            if (!runsStep)
+                return assignment;
 
             if (children is null || wasIsolated is null)
             {
