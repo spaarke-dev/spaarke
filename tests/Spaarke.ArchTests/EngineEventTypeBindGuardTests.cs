@@ -104,6 +104,52 @@ public sealed class EngineEventTypeBindGuardTests
         Assert.Empty(BoundOutside(quiet));
     }
 
+    /// <summary>
+    /// Write forms that must never appear in a <see cref="ReaderFiles"/> entry, so its file-level exemption cannot hide a write (uac-r2 condition on #4358):
+    /// the Web API bind, the creator's and the lock's constants, an SDK EntityReference to the type table, and any Create/Update/Upsert call.
+    /// </summary>
+    private static readonly Regex ReaderWriteForms = new(
+        "(?i:eventtype_ref@odata\\.bind)|\\bEventTypeBind\\b|\\bTypeLookupColumn\\b|EntityReference\\(\\s*\"sprk_eventtype_ref\"|\\b(?:Create|Update|Upsert)[A-Za-z]*(?:Async)?\\s*\\(",
+        RegexOptions.CultureInvariant);
+
+    private static bool ReaderWrites(string text) => ReaderWriteForms.IsMatch(text);
+
+    [Fact(DisplayName = "411c S2b: each exempt reader file holds no write form (no bind, no creator or lock constant, no EntityReference to the type, no Create/Update/Upsert)")]
+    public void ExemptReaders_HoldNoWriteForm()
+    {
+        var files = SourceScan.ServerSourceFiles().Select(f => (Path: SourceScan.Relative(f).Replace('\\', '/'), Text: SourceScan.ReadText(f))).ToArray();
+        foreach (var reader in ReaderFiles)
+        {
+            var match = files.Where(f => f.Path.EndsWith("/Sprk.Bff.Api/" + reader, StringComparison.Ordinal)).ToArray();
+            Assert.True(match.Length == 1, reader + " is listed as an exempt reader but was not found (stale list)");
+            Assert.False(ReaderWrites(match[0].Text), reader + " is exempt only as a reader, and now holds a write form: " + ReaderWriteForms.Match(match[0].Text).Value);
+        }
+
+        // Must fire: reader text that gains a write.
+        string[] fire =
+        [
+            "fields[\"sprk_EventType_Ref@odata.bind\"] = id;",
+            "body[EngineEventCreator.EventTypeBind] = x;",
+            "var c = EngineEventRegardingLock.TypeLookupColumn;",
+            "e[\"sprk_eventtype_ref\"] = new EntityReference(\"sprk_eventtype_ref\", id);",
+            "await client.UpdateAsync(\"sprk_events\", id, body, ct);",
+            "await _store.CreateAsync(row, ct);",
+            "service.Upsert(entity);",
+        ];
+        foreach (var text in fire)
+            Assert.True(ReaderWrites(text), "must fire: " + text);
+
+        // Must not fire: read forms the real reader uses.
+        string[] quiet =
+        [
+            "private const string EventTypeLookup = \"sprk_eventtype_ref\";",
+            "<link-entity name=\"sprk_eventtype_ref\" from=\"sprk_eventtype_refid\" to=\"sprk_eventtype_ref\" link-type=\"outer\" alias=\"et\">",
+            "var hasLookup = row.TryGetProperty(\"_sprk_eventtype_ref_value\", out _);",
+        ];
+        foreach (var text in quiet)
+            Assert.False(ReaderWrites(text), "must not fire: " + text);
+    }
+
     [Fact(DisplayName = "411c S2b: the creator's type bind files nothing: no filing lookup, family edge, lineage or core-ancestor lookup; sprk_eventtype_ref is no ownership parent")]
     public void TheTypeLookup_FilesNothing()
     {
