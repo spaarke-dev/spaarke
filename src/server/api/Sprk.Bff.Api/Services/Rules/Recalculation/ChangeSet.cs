@@ -348,6 +348,11 @@ internal sealed record RecalculationChangeSet(Guid RunId, IReadOnlyList<ChangeSe
         if (Items.Where(i => i.Kind == ChangeSetItemKind.Changed).GroupBy(i => i.TaskId)
             .Any(g => g.Select(i => (i.Key, i.NewIntentId, i.NewRuleVersion, i.NewContentHash, i.NewEngineVersion, i.NewCalendarVersion, i.BeforeStamp, i.ActionRightId)).Distinct().Count() > 1))
             return "the changed items of one Task disagree on its key, intent or stamps";
+        // Task 411c S2 (uac-r2 pass 2 F4, defence in depth): one Action has one trusted run right, so every Changed and ClaimOnly item under it names the
+        // same one (or none: a report stored before it carried the right, which apply refuses).
+        if (Items.Where(i => i.Kind is ChangeSetItemKind.Changed or ChangeSetItemKind.ClaimOnly).GroupBy(i => i.Key.SourceActionId)
+            .Any(g => g.Select(i => i.ActionRightId).Distinct().Count() > 1))
+            return "the items of one source Action name more than one Action right";
         if (Items.Any(i => (i.Kind is ChangeSetItemKind.Changed or ChangeSetItemKind.ClaimOnly) && i.NewStamp(ReleaseId).Problem() is not null))
             return "an item's new stamp is not a writable engine stamp";
         if (Items.Where(i => i.Kind == ChangeSetItemKind.ClaimOnly).GroupBy(i => i.TaskId).Any(g => g.Count() > 1))

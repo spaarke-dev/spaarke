@@ -44,9 +44,10 @@ public sealed class EngineEventCreatorEventTypeTests
 
         var result = await EngineEventCreator.ResolveEventTypeAsync(table.Mock.Object, "US.PAT.OA.RESPONSE", new CapturingLogger<EngineEventCreator>(), CancellationToken.None);
 
-        result.Should().Be(new EventTypeResolution(id, null));
+        result.Should().Be(new EventTypeResolution(id, null, (int)EventTypeCatalogKind.Task), "the row's catalog kind comes with it (K-b)");
         var query = table.Queries.Should().ContainSingle().Subject;
         query.EntityName.Should().Be("sprk_eventtype_ref");
+        query.ColumnSet.Columns.Should().Contain("sprk_catalogkind");
         query.TopCount.Should().Be(2);
         var condition = query.Criteria.Conditions.Should().ContainSingle().Subject;
         (condition.AttributeName, condition.Operator, condition.Values.Single()).Should().Be(("sprk_eventtypecode", ConditionOperator.Equal, "US.PAT.OA.RESPONSE"));
@@ -274,7 +275,10 @@ public sealed class EngineEventCreatorEventTypeTests
 
                     var code = (string)query.Criteria.Conditions.Single(c => c.AttributeName == "sprk_eventtypecode" && c.Operator == ConditionOperator.Equal).Values.Single();
                     var hits = _rows.Where(r => string.Equals(r.GetAttributeValue<string>("sprk_eventtypecode"), code, StringComparison.OrdinalIgnoreCase))
-                        .Take(query.TopCount ?? int.MaxValue).Select(r => new Entity(r.LogicalName, r.Id)).ToList();
+                        .Take(query.TopCount ?? int.MaxValue).Select(r => new Entity(r.LogicalName, r.Id)
+                        {
+                            ["sprk_catalogkind"] = r.GetAttributeValue<OptionSetValue>("sprk_catalogkind"),
+                        }).ToList();
                     return Task.FromResult(new EntityCollection(hits) { EntityName = "sprk_eventtype_ref" });
                 });
         }
@@ -285,9 +289,9 @@ public sealed class EngineEventCreatorEventTypeTests
 
         public Exception? Fault { get; set; }
 
-        public TypeLookup With(Guid id, string code)
+        public TypeLookup With(Guid id, string code, EventTypeCatalogKind kind = EventTypeCatalogKind.Task)
         {
-            _rows.Add(new Entity("sprk_eventtype_ref", id) { ["sprk_eventtypecode"] = code });
+            _rows.Add(new Entity("sprk_eventtype_ref", id) { ["sprk_eventtypecode"] = code, ["sprk_catalogkind"] = new OptionSetValue((int)kind) });
             return this;
         }
 

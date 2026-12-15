@@ -218,8 +218,17 @@ internal sealed class EngineEventCreator : IEngineEventCreator
     /// <summary>The type row could not be read (a fault): nothing was written and the create is retryable (the lookup cannot be bound after create).</summary>
     internal const string EventTypeReadFailedCode = "rules.event_type.read_failed";
 
-    /// <summary>The engine's own type codes (<c>SYS.HELD_FIELD_CHANGE</c>, <c>SYS.DOCKET_CANDIDATE</c>) have no catalog row by design.</summary>
-    private const string SystemTypeCodePrefix = "SYS.";
+    /// <summary>
+    /// The row has a type row, but of the other kind than the create is (a Task create bound to an Action-kind row, or the reverse): it is created
+    /// without the bind, so a row is never counted or shown under the wrong kind (uac-r2 pass 2 K-b). Ids and a code only in the log.
+    /// </summary>
+    internal const string EventTypeKindMismatchCode = "rules.event_type.kind_mismatch";
+
+    /// <summary>
+    /// The engine's own type codes (<c>SYS.HELD_FIELD_CHANGE</c>, <c>SYS.DOCKET_CANDIDATE</c>): catalog Task types from release 2027.Q1-draft2, with no
+    /// row before it. Not a rule's Task: <c>ReportByVersionService</c> does not count them.
+    /// </summary>
+    internal const string SystemTypeCodePrefix = "SYS.";
 
     private readonly RecordCreationService _records;
     private readonly IGenericEntityService _dataverse;
@@ -313,6 +322,12 @@ internal sealed class EngineEventCreator : IEngineEventCreator
             && !string.IsNullOrWhiteSpace(typeCode))
         {
             var type = await EventTypeOfAsync(typeCode, ct).ConfigureAwait(false);
+            if (type.Id is not null && type.Kind != ExpectedKindOf(create))
+            {
+                // K-b (uac-r2 pass 2): a Task is never bound to an Action-kind row, nor an Action to a Task-kind row. The row stays unbound.
+                type = new EventTypeResolution(null, EventTypeKindMismatchCode);
+            }
+
             if (type.Id is { } typeId)
             {
                 body[EventTypeBind] = $"/{EventTypeRef.EntitySet}({typeId:D})";
@@ -382,6 +397,9 @@ internal sealed class EngineEventCreator : IEngineEventCreator
             transient ? EngineEventCreateOutcome.Unavailable : EngineEventCreateOutcome.Refused, null, outcome.Refusal?.Code);
     }
 
+    /// <summary>The catalog kind a create's type row must have: a Task row for a Task (<see cref="EngineEventCreate.IsTask"/>), an Action row for any other typed row.</summary>
+    private static int ExpectedKindOf(EngineEventCreate create) => (int)(create.IsTask ? EventTypeCatalogKind.Task : EventTypeCatalogKind.Action);
+
     /// <summary>The type row of <paramref name="typeCode"/> as this instance has it: one read per distinct code (<see cref="ResolveEventTypeAsync"/>), found or not; a fault is never kept.</summary>
     private async Task<EventTypeResolution> EventTypeOfAsync(string typeCode, CancellationToken ct)
     {
@@ -407,7 +425,7 @@ internal sealed class EngineEventCreator : IEngineEventCreator
         ArgumentNullException.ThrowIfNull(logger);
         ArgumentException.ThrowIfNullOrWhiteSpace(typeCode);
 
-        var query = new QueryExpression(EventTypeColumns.Table) { ColumnSet = new ColumnSet(EventTypeColumns.Code), TopCount = 2 };
+        var query = new QueryExpression(EventTypeColumns.Table) { ColumnSet = new ColumnSet(EventTypeColumns.Code, EventTypeColumns.Kind), TopCount = 2 };
         query.Criteria.AddCondition(EventTypeColumns.Code, ConditionOperator.Equal, typeCode);
         EntityCollection? rows;
         try
@@ -427,7 +445,7 @@ internal sealed class EngineEventCreator : IEngineEventCreator
         return (rows?.Entities.Count ?? 0) switch
         {
             0 => new EventTypeResolution(null, EventTypeNotFoundCode),
-            1 => new EventTypeResolution(rows!.Entities[0].Id, null),
+            1 => new EventTypeResolution(rows!.Entities[0].Id, null, rows.Entities[0].GetAttributeValue<OptionSetValue>(EventTypeColumns.Kind)?.Value),
             _ => new EventTypeResolution(null, EventTypeAmbiguousCode),
         };
     }
@@ -742,5 +760,8 @@ internal sealed record TaskAssigneeDecision(IReadOnlyDictionary<TaskAssigneeSlot
 /// <summary>The row holding a claim: its id, the run that claimed it and its gate state.</summary>
 internal sealed record EngineClaimHolder(Guid EventId, string? RunId, int? ConfirmationState);
 
-/// <summary>Task 411c R3 S2b: the type row of a code (<see cref="Id"/>), or why there is none (<see cref="Code"/>: not found, ambiguous or read failed).</summary>
-internal sealed record EventTypeResolution(Guid? Id, string? Code);
+/// <summary>
+/// Task 411c R3 S2b: the type row of a code (<see cref="Id"/>, with its catalog <see cref="Kind"/>), or why there is none (<see cref="Code"/>: not found,
+/// ambiguous, read failed, or, from <c>CreateAsync</c>, a kind that is not the create's).
+/// </summary>
+internal sealed record EventTypeResolution(Guid? Id, string? Code, int? Kind = null);

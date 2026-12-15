@@ -94,6 +94,9 @@ public class ChangeSetModelTests
         set.Items.Single(i => i.Kind == ChangeSetItemKind.Superseded).NewIntentId.Should().BeNull();
     }
 
+    private static readonly Guid OneRight = Guid.Parse("413a2000-0000-4000-8000-0000000000b1");
+    private static readonly Guid AnotherRight = Guid.Parse("413a2000-0000-4000-8000-0000000000b2");
+
     private static readonly Dictionary<string, RecalculationChangeSet> InvalidSetCases = new()
     {
         ["no run"] = ChangeSets.OfChanged(1, Guid.Empty),
@@ -108,10 +111,26 @@ public class ChangeSetModelTests
         ["an over-long release"] = ChangeSets.OfChanged(1) with { ReleaseId = new string('r', 101) },
         ["one Task's items disagree on its stamps"] = ChangeSets.Of([ChangeSets.Changed(1), ChangeSetItem.Changed(ChangeSets.TaskId(1), EngineEventColumns.FinalDueDate, null, new DateOnly(2027, 3, 1), ChangeSets.Key(1), ChangeSets.IntentFor(1), "3", ChangeSets.NewHash, ChangeSets.EarlierStamp)]),
         ["one Task's items disagree on the new engine version"] = ChangeSets.Of([ChangeSets.Changed(1), ChangeSetItem.Changed(ChangeSets.TaskId(1), EngineEventColumns.FinalDueDate, null, new DateOnly(2027, 3, 1), ChangeSets.Key(1), ChangeSets.IntentFor(1), ChangeSets.NewVersion, ChangeSets.NewHash, ChangeSets.EarlierStamp, "engine-3")]),
+        // Task 411c S2 (uac-r2 pass 2 F4): one source Action has one trusted run right.
+        ["two Tasks of one Action name different Action rights"] = ChangeSets.Of([ChangeSets.Changed(1).WithActionRight(OneRight), ChangeSets.Changed(2).WithActionRight(AnotherRight)]),
+        ["a changed and a claim-only item of one Action, one naming a right and one none"] = ChangeSets.Of([ChangeSets.Changed(1).WithActionRight(OneRight), ChangeSets.ClaimOnly(2)]),
         ["a Task claimed twice"] = ChangeSets.Of([ChangeSets.ClaimOnly(1), ChangeSets.ClaimOnly(1)]),
         ["a claim-only Task also changed"] = ChangeSets.Of([ChangeSets.ClaimOnly(1), ChangeSets.Changed(1)]),
         ["a claim-only Task also superseded"] = ChangeSets.Of([ChangeSets.ClaimOnly(1), ChangeSetItem.Superseded(ChangeSets.TaskId(1), ChangeSets.Key(1))]),
     };
+
+    [Fact(DisplayName = "411c S2 pass 2 F4: items of one Action all name its one right; two Actions may name two rights; all naming none (an earlier report) is valid")]
+    public void TheItemsOfOneAction_NameOneRight_AndTwoActionsMayDiffer()
+    {
+        var other = new Guid("413a2000-0000-4000-8000-0000000000a2");
+        ChangeSetItem OfOther(int i) =>
+            ChangeSetItem.Changed(ChangeSets.TaskId(i), EventStateColumns.DueDate, new DateOnly(2027, 1, 4), new DateOnly(2027, 2, 4),
+                new ChangeSetMatchKey(other, "US-PAT-OA-3MO", "member-" + i), ChangeSets.IntentFor(i), ChangeSets.NewVersion, ChangeSets.NewHash, ChangeSets.EarlierStamp,
+                actionRightId: AnotherRight);
+
+        ChangeSets.Of([ChangeSets.Changed(1).WithActionRight(OneRight), ChangeSets.ClaimOnly(2).WithActionRight(OneRight), OfOther(3)]).Problem().Should().BeNull();
+        ChangeSets.Of([ChangeSets.Changed(1).WithActionRight(null), ChangeSets.ClaimOnly(2).WithActionRight(null)]).Problem().Should().BeNull();
+    }
 
     [Fact]
     public void AClaimOnlyItem_NamesItsTaskAndNewStamp_MovesNoDate_AndIsCounted()
