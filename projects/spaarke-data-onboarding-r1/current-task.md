@@ -8,8 +8,8 @@
 | Field | Value |
 |-------|-------|
 | **Branch** | `work/spaarke-data-onboarding-r1`. Master was merged 2026-12-13 at 9ec6ae2537 (31 conflicts, both sides kept). 063 was merged at ce159bc7db and pushed. 016 was merged at 165372061d and pushed (head 48c7ea250d). |
-| **Active** | Nothing in flight. 063 and 016 are merged, verified (ArchTests 3441, filtered BFF 2686, job 238, SecureChildOwnershipAiTool 912) and pushed. Size deltas: 063 +24,496 B, 016 +22,240 B (43.1 MB total). The 036a test fix is committed (97b7a5a989). |
-| **Next action** | Start 015 step 2 (mapping core) as a PR off current master, which has 407b (e0af18050e) and #4220 (432693bf2f). Read notes/015-invariant-registry.md, notes/invariant-extraction.md and notes/015-step3b-boundary.md first. field-mapping-r1 reviews; step 3 (stamp core) follows as its own PR. |
+| **Active** | 015 step 2 (mapping core): PR #4336 is open, waiting for field-mapping-r1's review (asked 2026-12-15), then the owner's go to merge. Worktree C:\code_files\spaarke-wt-onboarding-015-mapping. |
+| **Next action** | Answer field-mapping-r1's review of #4336. Then 015 step 3 (the ApplyStamps pure core) as its own small PR off master; keep CoreAncestorResolverTests' taxonomy pins (condition 5). |
 
 ## Tasks
 

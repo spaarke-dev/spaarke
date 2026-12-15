@@ -49,3 +49,32 @@ K4 (two read-back tests): a known limit.
 Re-check: contract tests 52/52 on the types branch, writer and contract tests 253/253 here, B4 2/2.
 
 rework: fix-round-1 task 015
+
+## Step 2: mapping core (2026-12-15)
+
+Branch `work/onboarding-015-mapping-core` (worktree `spaarke-wt-onboarding-015-mapping`), off master 098dd79cd6. Uncommitted at the time of writing; reviewed by field-mapping-r1.
+
+**What moved:**
+- `CreateTimeFieldMapping` moved whole, with no logic change, from `Sprk.Bff.Api/Services/Dataverse/FieldMapping/` to `Spaarke.Dataverse/FieldMapping/CreateTimeFieldMapping.cs` (namespace `Spaarke.Dataverse.FieldMapping`). No copy and no forwarding shim is left in the BFF; 34 BFF, test and ArchTest files got a `using` (or the new fully qualified name).
+- The class and its members are now `public` (the BFF's `FieldMappingEndpoints`, `RecordCreationService`, `RootInvoiceLinkRedaction` and `InvoiceFamilyCoreRecordGuard` call them and `Spaarke.Dataverse` has no `InternalsVisibleTo` for the BFF): the constants, `ApplyFillOnly`, `ApplyCopyOverwrite`, `CollectSourceColumns`, `RegardingPairAndResolverColumns`. Everything else stays private.
+- `RegardingPairAndResolverColumns` is now a `FrozenSet<string>` (`OrdinalIgnoreCase`) with the same five members. It reads `RecordColumnSets.RegardingPairIdColumn` / `RegardingPairTypeColumn` (added in step 1) instead of `SecureRootInheritance`.
+
+**What stayed:**
+- `SecureRootInheritance.cs` (uac-r2) is untouched. `RecordColumnSetsTests.RegardingPairNames_EqualSecureRootInheritance` pins the two names equal, and now says edits go to uac-r2.
+- `IsCopyInvariantColumn` and its census entries (`PrivateMessageWriteGuardCensusTests`, `EngineEventRegardingLockCensusTests`) are where they were. `RecordCreationService.Mapping.cs` changed by its `using` only.
+- No bulk caller was added.
+
+**Conditions of the field-mapping-r1 agreement:**
+- Condition 2 (regarding pair): met. The names live in `RecordColumnSets`, a BFF-side test pins them, and the set is frozen with its exact members pinned (`CreateTimeFieldMappingRefusedColumnsTests`).
+- Condition 3c (guard allowlist): met. `MappingSourceCallerMaskGuardTests.Allowlist` names the new path; the guard's type lookup and its control strings use the new namespace. `FieldSecuredSourceRuleGuardTests` scanned the old BFF folder for private `IsSecured` readings and private access-model lists; its two folder scans now also cover `Spaarke.Dataverse/FieldMapping`, so the moved file is still scanned (a seeded private reading in the core fails it).
+- Conditions 3a, 3b, 3d and 4: wait for step 4, which adds the bulk caller (RequiredCalls entry, mask scan, one protected-set builder). Condition 4 holds already, since the census entry did not move.
+
+**Open point for field-mapping-r1:** `MappingSourceCallerMaskGuardTests.TheEngine_OffersNoOtherPathThatTakesASourceEntity` asserts `ApplyCopyOverwrite` is not public ("stays internal to the BFF assembly"). The push endpoint in the BFF calls it, so it must be public once the class leaves the BFF assembly. That assertion fails and was NOT loosened. It needs the owner's decision (see the PR text).
+
+**Component justification (CLAUDE.md §11):**
+- Existing: `CreateTimeFieldMapping` in the BFF, the one create-time mapping engine.
+- Extension: it is already pure, so moving it whole is the extension; a second engine in the job would drift.
+- Cost of doing nothing: the onboarding bulk writer lives in the job, which cannot reference the BFF, so it could not apply field-mapping rules at all, or would need a copy.
+
+**Step 2 result (2026-12-15):** PR #4336 (branch work/onboarding-015-mapping-core, 30e18d8078 + 6fc143893f), sent to field-mapping-r1 for review. Publish size 098dd79cd6 45,449,319 B against 30e18d8078 45,448,904 B, -415 B, 185 files each; no vulnerable packages. One opus adversarial pass: no runtime defect. F2 (stale 'internal to the BFF' wording in the guard and the engine doc) is fixed. Hardening taken: a caller pin for ApplyCopyOverwrite (must-fire proven), and RegardingPairTypeImpliesIdGuard matches the RecordColumnSets pair constants (K1, ahead of step 4). Known limits: the Allowlist has no staleness check; a production project outside src/server would escape the scan (none exists); rules-engine-r1's spec and notes still cite the old path.
+
