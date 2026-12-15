@@ -4,15 +4,17 @@
 > **Phase**: Build phases 0–3 are merged and live on dev; 34 of 38 tasks are done. Open: 019, 029, 039 (browser-pane parts only), 090 (wrap-up).
 > **Working list:** `STATUS-REPORT-2026-12-06.md` §6 (A1–A17).
 
-## Now (2026-12-14): nothing in flight; waiting on the owner
-- **Dev:** BFF build 85 (64743ce5be = contracts-r2 + master b6bd13d110) deploying via uac-r2; 84 (d9ca29afae) was the GATE PASS baseline.
-- **#4238 DONE:** PR #4239 merged f486aad978 (spaarke-search skill; Spaarke plugin 1.3.0). Register C3 updated by consolidation-r1 (PR #4267): 1.3.0 = #4239, contracts-r2's agent package = 1.4.0 (their branch 4d543a6855 already on 1.4.0, keeps spaarke-search). **Owner:** build (`node scripts/build-plugin.mjs` in src/solutions/CopilotPlugins/spaarke), upload `dist/spaarke-plugin.zip` as an update to "Spaarke" once C3 shows 1.3.0 ready, re-test the #4238 prompt (widget + one sentence).
+## Now (2026-12-15): waiting on the owner's 1.3.0 upload
+- **Dev:** BFF build 88 (7ec14b022b) live since 2026-12-15 02:43:44Z, GATE PASS; rollback 87 (394e825df6). Builds 86–88 changed nothing in Api/Mcp.
+- **Briefing check on build 88 (owner go 2026-12-15):** "Give me my Spaarke daily briefing" in Copilot Chat → widget rendered; App Insights 03:41:43Z `spaarke_get_briefing` ok, 101 rows, 6437 ms (first call of the build).
+- **#4238 DONE:** PR #4239 merged f486aad978 (spaarke-search skill; Spaarke plugin 1.3.0). Register C3 (PR #4267) shows 1.3.0 READY TO UPLOAD; 1.4.0 (contracts-r2 task 042) contains it. **Package built 2026-12-15 from master's plugin sources:** `C:\tmp\spaarke-plugin-1.3.0\spaarke-plugin.zip`, 8 entries, app id 68427ffa-…, version 1.3.0, SHA-256 736BF540B8F84ADDF59F1FFEE413A62C3ACDFB21641D48FF287CDDE9A9251BF2, check-copilot-packages passes. **Owner (R6):** upload it in the admin center as a new version of the existing "Spaarke" app; then r2 re-tests the #4238 search prompt and reports the landed version to consolidation-r1 for C3.
+- **Worktrees removed 2026-12-15** (Remove-WorktreeSafe.ps1, owner go): C:\wtf5, C:\wtf5m, C:\code_files\spaarke-wt-fix-4238 (all clean, in master).
 - **#4235 (Console chat catalog: 3 playbook-only handlers + 5 deleted handlers marked Chat; errors every chat turn):** filed by r2, owner sent it to ai-consolidation-r1 to fix. Not r2's code.
 - **#4288 (rules-engine 604, 3 read-only MCP rules tools) post-merge review DONE 2026-12-14 (owner go):** no defect. K1 (compute/list need Action + right GUIDs no MCP tool returns), K2 (routing overlap with list_tasks "deadlines"; asked rules-engine-r1 for a short routing spot check), K3 (Write on Action, route parity). Sent to rules-engine-r1.
 - **Pending review:** contracts-r2 will send its Api/Mcp diff (Agreements tools, McpProfileNarrowing, [McpProfileGoverned] ArchTest) before its master PR; those tools are already on dev builds 83–85.
 - **mcp-r3:** design final v0.5 (7d55711f48), spec.md done on the r3 branch (D-004); the r3 session owns it. Q2/Q12 below are ANSWERED (no REST update route, shared update service as ADR exception; Assigned To = the record's own field).
-- **Owner questions open:** (1) one Copilot briefing call on the current build? (2) remove worktrees `C:\wtf5`, `C:\wtf5m`, `C:\code_files\spaarke-wt-fix-4238` with `scripts/worktree/Remove-WorktreeSafe.ps1`? (3) the CLAUDE.md "Next action" line is stale.
-- **Exact next action:** wait for the owner; relay uac-r2 LIVE/GATE notices for build 85.
+- **Open:** the project CLAUDE.md "Next action" line is stale. #4296/#4297 (rules tools reachability and routing) filed by rules-engine-r1.
+- **Exact next action:** when the owner says 1.3.0 is uploaded, re-test the search prompt in Copilot (widget + one sentence, or one table) and tell consolidation-r1 the landed version.
 
 ## State: nothing in flight
 - **Merged 2026-12-07 and live on dev** in candidate 65 (b841ac0897, 05:36:57Z, GATE PASS): #3817 (#3232), #3825 (#3615/#3178), #3830 (sampler, #2158/#3801), #3840 (log defaults, #3801).
