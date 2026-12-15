@@ -31,6 +31,13 @@ public sealed record ProcedureVersionPublishBody(DateOnly? EffectiveFrom);
 /// </summary>
 public sealed record ProcedureVersionDraftAccepted(Guid ProcedureVersionId, Guid RuleSetId, Guid JobId, string StatusUrl);
 
+/// <summary>
+/// Task 196 (owner option A): the answer of <c>GET /api/finance/procedures/permissions</c>, the Procedures list's create flag. Always true: the
+/// route's filter has already asked <see cref="BillingAdminAuthorization.CreateProcedure"/> (POST /api/finance/procedures's own declaration),
+/// so a caller who may not create never reaches the handler and gets the filter's refusal, which the page reads as false.
+/// </summary>
+public sealed record ProcedureCreatePermission(bool CanCreate);
+
 /// <summary>A Procedure Version's source file was stored (task 116): <see cref="FileId"/> is the new Stored File, now the version's one Servable file.</summary>
 public sealed record ProcedureVersionFileStored(Guid ProcedureVersionId, Guid FileId);
 
@@ -91,6 +98,17 @@ public static class ProcedureEndpoints
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
+        // Task 196 (owner option A): the list's create flag. The same declaration as POST / above, so the flag and the route agree by construction.
+        group.MapGet("/permissions", GetCreatePermission)
+            .AddFinanceAuthorizationFilter(_ => BillingAdminAuthorization.CreateProcedure())
+            .RequireEbillingEnabled()
+            .WithName("GetProcedureCreatePermission")
+            .WithSummary("Whether the caller may create a Procedure (200 canCreate true; any refusal means no)")
+            .Produces<ProcedureCreatePermission>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         group.MapGet("/{procedureId:guid}", GetProcedure)
@@ -253,6 +271,17 @@ public static class ProcedureEndpoints
     }
 
     /// <summary>
+    /// Task 196 (owner option A): the Procedures list's create flag. The route's filter runs step 0 and then
+    /// <see cref="BillingAdminAuthorization.CreateProcedure"/> as the caller, the declaration POST <c>/api/finance/procedures</c> uses, so reaching
+    /// this handler means the caller may create: 200 <c>{ canCreate: true }</c>. A caller the filter refuses gets its 403 (a fault its
+    /// <c>system_failure</c> 403), never a 200; the page treats any non-200 as false. Returns no record data.
+    /// </summary>
+    /// <remarks>§11: <i>Existing</i> — nothing returns the create right; the list reads through Xrm.WebApi. <i>Extension</i> — no read route
+    /// covers it (<c>GET /{procedureId}</c> needs a Procedure the caller can read). <i>Cost of doing nothing</i> — the list cannot know whether
+    /// to show New.</remarks>
+    private static IResult GetCreatePermission() => Results.Ok(new ProcedureCreatePermission(true));
+
+    /// <summary>
     /// A Procedure with its versions. Task 196 (B1, uac-r2 condition 2): once the service has found the Procedure (its 404 first), each
     /// version carries its Servable Procedure-source Stored File's id and name, read as the application through the file store's existing
     /// per-version read (<see cref="StoredFileService.ReadRowsForProcedureVersionAsync"/>, task 116), which re-checks the parent on every row.
@@ -284,10 +313,11 @@ public static class ProcedureEndpoints
     }
 
     /// <summary>The write flags of a Procedure, by the name of the route each stands for (<c>WithName</c>); the guard test holds this table
-    /// to the mapped write routes, so a new write route without a flag fails. <c>CreateProcedure</c>'s flag is the list's <c>canCreate</c>.</summary>
+    /// to the mapped write routes, so a new write route without a flag fails. <c>CreateProcedure</c>'s flag is the list's <c>canCreate</c>
+    /// (<see cref="ProcedureCreatePermission"/>).</summary>
     internal static readonly IReadOnlyDictionary<string, string> FlagOfWriteRoute = new Dictionary<string, string>(StringComparer.Ordinal)
     {
-        ["CreateProcedure"] = "canCreate",
+        ["CreateProcedure"] = nameof(ProcedureCreatePermission.CanCreate), // GET /permissions, the same declaration
         ["UpdateProcedure"] = nameof(ProcedurePermissions.CanEdit),
         ["CreateProcedureVersion"] = nameof(ProcedurePermissions.CanAddVersion),
         ["ChangeProcedureVersionDates"] = nameof(ProcedurePermissions.CanChangeVersion),

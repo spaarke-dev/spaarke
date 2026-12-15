@@ -48,6 +48,7 @@ public sealed class ProcedureEndpointsTests
     public static TheoryData<string, string> AllRoutes => new()
     {
         { "POST", Base },
+        { "GET", $"{Base}/permissions" }, // task 196: the list's create flag
         { "GET", $"{Base}/{ProcedureId}" },
         { "PATCH", $"{Base}/{ProcedureId}" },
         { "POST", $"{Base}/{ProcedureId}/versions" },

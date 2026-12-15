@@ -35,6 +35,7 @@ public sealed class ProcedureWritePermissionsContractTests
     /// <summary>Each write route by its <c>WithName</c>, as the test calls it (<see cref="ProcedureEndpoints.FlagOfWriteRoute"/> keys).</summary>
     private static readonly IReadOnlyDictionary<string, (string Method, string Url)> Routes = new Dictionary<string, (string, string)>
     {
+        ["CreateProcedure"] = ("POST", Base),
         ["UpdateProcedure"] = ("PATCH", $"{Base}/{ProcedureId}"),
         ["CreateProcedureVersion"] = ("POST", $"{Base}/{ProcedureId}/versions"),
         ["ChangeProcedureVersionDates"] = ("PATCH", $"{Base}/{ProcedureId}/versions/{VersionId}"),
@@ -51,7 +52,7 @@ public sealed class ProcedureWritePermissionsContractTests
 
     private static readonly string[] AllFlags =
     {
-        "CanEdit", "CanChangeVersion", "CanRetireVersion", "CanAddVersion", "CanPublish", "CanRetire", "CanUploadFile", "CanDraft",
+        "CanCreate", "CanEdit", "CanChangeVersion", "CanRetireVersion", "CanAddVersion", "CanPublish", "CanRetire", "CanUploadFile", "CanDraft",
     };
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -68,7 +69,7 @@ public sealed class ProcedureWritePermissionsContractTests
         new("Read only on the Procedure, no privilege", ProcedureType.Guideline,
             h => h.Access.Grant(ProcedureSet, ProcedureId, AccessRights.Read), Array.Empty<string>()),
         new("billing admin with only Read on the Procedure", ProcedureType.Guideline,
-            h => { h.GrantAdmin(); h.Access.Grant(ProcedureSet, ProcedureId, AccessRights.Read); }, Array.Empty<string>()),
+            h => { h.GrantAdmin(); h.Access.Grant(ProcedureSet, ProcedureId, AccessRights.Read); }, new[] { "CanCreate" }), // create names no record
         new("Write on the Procedure without the billing-admin marker", ProcedureType.Guideline,
             h => { h.GrantAdmin(); h.Probe.Release(BillingAdminAuthorization.WriteRuleSetPrivilege); }, Array.Empty<string>()),
         new("billing admin without Write on sprk_policy", ProcedureType.Guideline,
@@ -97,6 +98,10 @@ public sealed class ProcedureWritePermissionsContractTests
                 h.Probe.Hold(RateCardImportEndpoints.CreateRatePrivilege);
             },
             AllFlags),
+        new("billing admin whose Write on sprk_policy has no answer (a fault)", ProcedureType.Guideline,
+            h => { h.GrantAdmin(); h.Probe.FaultFor.Add(BillingAdminAuthorization.WritePolicyPrivilege); }, AllBut("CanPublish", "CanRetire")),
+        new("billing admin whose Create on sprk_procedure has no answer (a fault)", ProcedureType.Guideline,
+            h => { h.GrantAdmin(); h.Probe.FaultFor.Add(BillingAdminAuthorization.CreateProcedurePrivilege); }, AllBut("CanCreate")),
         new("billing admin on a Rate card Procedure with Create on the card only", ProcedureType.RateCard,
             h => { h.GrantAdmin(); h.Probe.Hold(RateCardImportEndpoints.CreateRateCardPrivilege); }, AllBut("CanAddVersion")),
     };
@@ -128,6 +133,8 @@ public sealed class ProcedureWritePermissionsContractTests
         host.ProcedureIs(type);
         host.Service.Setup(s => s.GetAsync(ProcedureId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(RuleSetOutcome<ProcedureView>.Done(View(type, versionStatus)));
+        host.Service.Setup(s => s.CreateAsync(It.IsAny<ProcedureCreateRequest>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Marker<ProcedureView>());
         host.Service.Setup(s => s.UpdateAsync(ProcedureId, It.IsAny<ProcedureUpdateRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Marker<ProcedureView>());
         host.Service.Setup(s => s.CreateVersionAsync(ProcedureId, It.IsAny<DateOnly?>(), It.IsAny<DateOnly?>(), It.IsAny<Guid?>(), It.IsAny<ProcedureType>(), It.IsAny<CancellationToken>()))
@@ -169,7 +176,27 @@ public sealed class ProcedureWritePermissionsContractTests
         return response.StatusCode == HttpStatusCode.Conflict && body.Contains($"\"{Reached}\"", StringComparison.Ordinal);
     }
 
-    /// <summary>The GET's flags by name (the Procedure's six and the one version's two), asserting a 200.</summary>
+    /// <summary>
+    /// The list's create flag: <c>GET /permissions</c> answers 200 <c>{ canCreate: true }</c>, or a refusal the page reads as false. Any 200
+    /// must say true; the refusal carries no flag.
+    /// </summary>
+    private static async Task<bool> CanCreateAsync(Host host)
+    {
+        var response = await host.Client.SendAsync(RateCardImportEndpointsTests.Req("GET", $"{Base}/permissions"));
+        var body = await response.Content.ReadAsStringAsync();
+        if (response.StatusCode != HttpStatusCode.OK)
+        {
+            body.Should().NotContain("canCreate", "a refusal carries no flag");
+            return false;
+        }
+
+        var json = JsonNode.Parse(body)!.AsObject();
+        json.Select(p => p.Key).Should().BeEquivalentTo(new[] { "canCreate" }, "the route returns the create right only, no record data");
+        json["canCreate"]!.GetValue<bool>().Should().BeTrue("the handler is reached only by a caller the create declaration allows");
+        return true;
+    }
+
+    /// <summary>The flags by name: the list's create flag, the GET's Procedure six and the one version's two (asserting the GET's 200).</summary>
     private static async Task<Dictionary<string, bool?>> FlagsAsync(Host host)
     {
         var response = await host.Client.SendAsync(RateCardImportEndpointsTests.Req("GET", $"{Base}/{ProcedureId}"));
@@ -178,13 +205,14 @@ public sealed class ProcedureWritePermissionsContractTests
         var permissions = json["permissions"]!.AsObject();
         var version = json["versions"]![0]!.AsObject();
         var flags = new Dictionary<string, bool?>(StringComparer.Ordinal);
-        foreach (var flag in AllFlags)
+        foreach (var flag in AllFlags.Where(f => f != "CanCreate"))
         {
             var camel = char.ToLowerInvariant(flag[0]) + flag[1..];
             var node = flag is "CanUploadFile" or "CanDraft" ? version[camel] : permissions[camel];
             flags[flag] = node?.GetValue<bool>();
         }
 
+        flags["CanCreate"] = await CanCreateAsync(host);
         return flags;
     }
 
@@ -261,7 +289,35 @@ public sealed class ProcedureWritePermissionsContractTests
 
         var flags = await FlagsAsync(host);
 
-        flags.Values.Should().AllSatisfy(v => v.Should().BeFalse());
+        flags.Where(f => f.Value == true).Select(f => f.Key).Should().BeEquivalentTo(new[] { "CanCreate" }, "create asks nothing about the Procedure");
+    }
+
+    [Fact(DisplayName = "196 must-fire: the create flag route answers a privilege fault with the filter's 403 system_failure, never 200")]
+    public async Task ThePermissionsRoute_OnAPrivilegeFault_IsTheFiltersFaultAnswer()
+    {
+        await using var host = await StartAsync(ProcedureType.Guideline);
+        host.GrantAdmin();
+        host.Probe.ThrowOnEveryCall = new HttpRequestException("simulated Dataverse fault");
+
+        var response = await host.Client.SendAsync(RateCardImportEndpointsTests.Req("GET", $"{Base}/permissions"));
+        var body = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        body.Should().Contain(Sprk.Bff.Api.Api.Filters.FinanceAuthorizationFilter.SystemFailureReasonCode);
+        body.Should().NotContain("canCreate");
+    }
+
+    [Fact(DisplayName = "196 must-fire: a caller without Create on sprk_procedure gets the filter's 403 from the permissions route and is refused at POST")]
+    public async Task ThePermissionsRoute_WithoutTheCreatePrivilege_Is403()
+    {
+        await using var host = await StartAsync(ProcedureType.Guideline);
+        host.GrantAdmin();
+        host.Probe.Release(BillingAdminAuthorization.CreateProcedurePrivilege);
+
+        var response = await host.Client.SendAsync(RateCardImportEndpointsTests.Req("GET", $"{Base}/permissions"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await RouteAllowsAsync(host, "CreateProcedure")).Should().BeFalse();
     }
 
     [Fact(DisplayName = "196 must-fire (uac-r2 condition 2): a fault in the version's rights probe gives false for the version flags only; the GET still answers 200")]
@@ -274,6 +330,28 @@ public sealed class ProcedureWritePermissionsContractTests
         var flags = await FlagsAsync(host);
 
         flags.Where(f => f.Value == true).Select(f => f.Key).Should().BeEquivalentTo(AllBut("CanUploadFile", "CanDraft"));
+    }
+
+    [Theory(DisplayName = "196 must-fire (uac-r2 condition 2): a timeout no one asked for (an OperationCanceledException with the request alive) in a seam the flags reach gives every Procedure flag false; the GET still answers 200")]
+    [InlineData("version rights")]
+    [InlineData("rule set read")]
+    public async Task AnUnaskedTimeout_GivesEveryFlagFalse_AndTheGetStillAnswers(string seam)
+    {
+        await using var host = await StartAsync(ProcedureType.Guideline);
+        host.GrantAdmin();
+        if (seam == "version rights")
+        {
+            host.Files.Probe.Fault = new TaskCanceledException("simulated HttpClient timeout");
+        }
+        else
+        {
+            host.RuleSets.Setup(r => r.ProcedureRuleSetIdAsync(ProcedureId, It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new TaskCanceledException("simulated HttpClient timeout"));
+        }
+
+        var flags = await FlagsAsync(host);
+
+        flags.Where(f => f.Value == true).Select(f => f.Key).Should().BeEquivalentTo(new[] { "CanCreate" }, "the GET's flags fail closed; create is its own route");
     }
 
     [Theory(DisplayName = "196 must-fire (uac-r2 condition 3): a refused GET carries no flags (no Read is 403; an unknown Procedure is 404)")]
@@ -324,8 +402,8 @@ public sealed class ProcedureWritePermissionsContractTests
 
         mapped.Should().HaveCountGreaterThanOrEqualTo(10, "not vacuous: the Procedures routes were mapped");
         FlagTableViolations(mapped, ProcedureEndpoints.FlagOfWriteRoute).Should().BeEmpty();
-        Routes.Keys.Should().BeEquivalentTo(ProcedureEndpoints.FlagOfWriteRoute.Keys.Where(k => k != "CreateProcedure"),
-            "the matrix calls every flagged route (create's flag is the list's canCreate)");
+        Routes.Keys.Should().BeEquivalentTo(ProcedureEndpoints.FlagOfWriteRoute.Keys, "the matrix calls every flagged route");
+        ProcedureEndpoints.FlagOfWriteRoute.Values.Should().OnlyContain(f => AllFlags.Contains(f), "every flag is one the matrix reads");
     }
 
     [Fact(DisplayName = "196 guard must-fire: a planted write route with no flag, and a flag whose route is gone, are each reported")]
