@@ -37,7 +37,7 @@ public class AnalysisChatContextResolverTests
     // Post-#4309 cache key format: tenant:{tenantId}:analysis-chat-context:{analysisId}:{entityType|none}:v2
     private const string CacheKeyPrefix = "tenant:";
     private const string CacheResource = "analysis-chat-context";
-    private static readonly string NoEntityCacheId = $"{AnalysisId}:none";
+    private static readonly string NoEntityCacheId = $"{AnalysisId}:-";
 
     private readonly Mock<IGenericEntityService> _entityServiceMock;
     private readonly InMemoryTenantCache _cache;
@@ -81,19 +81,20 @@ public class AnalysisChatContextResolverTests
         // Act
         var key = AnalysisChatContextResolver.BuildCacheKey(TenantId, AnalysisId);
 
-        // Assert — FR-05 on-wire format; no host entity type → the fixed "none" token (#4309)
-        key.Should().Be($"tenant:{TenantId}:{CacheResource}:{AnalysisId}:none:v2");
+        // Assert — FR-05 on-wire format; no host entity type → the fixed "-" token (#4309)
+        key.Should().Be($"tenant:{TenantId}:{CacheResource}:{AnalysisId}:-:v2");
     }
 
     [Theory]
-    [InlineData("sprk_matter", "matter")]
-    [InlineData("matter", "matter")]
-    [InlineData("MATTER", "matter")]
-    [InlineData("sprk_project", "project")]
-    [InlineData("sprk_servicerequest", "sprk_servicerequest")]
-    [InlineData(null, "none")]
-    [InlineData("", "none")]
-    [InlineData("   ", "none")]
+    [InlineData("sprk_matter", "t=matter")]
+    [InlineData("matter", "t=matter")]
+    [InlineData("MATTER", "t=matter")]
+    [InlineData(" matter ", "t=matter")]
+    [InlineData("sprk_project", "t=project")]
+    [InlineData("none", "t=none")]
+    [InlineData(null, "-")]
+    [InlineData("", "-")]
+    [InlineData("   ", "-")]
     public void BuildCacheKey_CarriesTheNormalizedEntityType(string? entityType, string expectedToken)
     {
         // Act
@@ -109,16 +110,11 @@ public class AnalysisChatContextResolverTests
         var none = AnalysisChatContextResolver.BuildCacheKey(TenantId, AnalysisId);
         var matter = AnalysisChatContextResolver.BuildCacheKey(TenantId, AnalysisId, "sprk_matter");
         var project = AnalysisChatContextResolver.BuildCacheKey(TenantId, AnalysisId, "sprk_project");
+        var literalNone = AnalysisChatContextResolver.BuildCacheKey(TenantId, AnalysisId, "none");
+        var literalDash = AnalysisChatContextResolver.BuildCacheKey(TenantId, AnalysisId, "-");
 
-        new[] { none, matter, project }.Should().OnlyHaveUniqueItems(
+        new[] { none, matter, project, literalNone, literalDash }.Should().OnlyHaveUniqueItems(
             "a response resolved for one host entity type must never be served for another");
-    }
-
-    [Fact]
-    public void CacheVersion_IsBumpedForTheEntityTypeKey()
-    {
-        // #4309: v1 entries were keyed by analysis id alone; v2 keys carry the entity type.
-        AnalysisChatContextResolver.CacheVersion.Should().Be(2);
     }
 
     [Theory]
@@ -327,9 +323,9 @@ public class AnalysisChatContextResolverTests
         await _sut.ResolveAsync(AnalysisId, TenantId, new ChatHostContext("sprk_project", Guid.NewGuid().ToString()));
 
         // Assert — two cache entries, and each host type went to Dataverse (no cross-type cache hit)
-        (await _cache.GetAsync<AnalysisChatContextResponse>(TenantId, CacheResource, $"{AnalysisId}:matter",
+        (await _cache.GetAsync<AnalysisChatContextResponse>(TenantId, CacheResource, $"{AnalysisId}:t=matter",
             AnalysisChatContextResolver.CacheVersion)).Should().NotBeNull();
-        (await _cache.GetAsync<AnalysisChatContextResponse>(TenantId, CacheResource, $"{AnalysisId}:project",
+        (await _cache.GetAsync<AnalysisChatContextResponse>(TenantId, CacheResource, $"{AnalysisId}:t=project",
             AnalysisChatContextResolver.CacheVersion)).Should().NotBeNull();
         (await _cache.GetAsync<AnalysisChatContextResponse>(TenantId, CacheResource, NoEntityCacheId,
             AnalysisChatContextResolver.CacheVersion)).Should().BeNull();

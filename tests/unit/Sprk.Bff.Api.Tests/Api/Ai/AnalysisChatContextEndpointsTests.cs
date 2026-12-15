@@ -10,8 +10,8 @@ namespace Sprk.Bff.Api.Tests.Api.Ai;
 
 // Task 070 (2026-05-31) → Task 023 r2 (2026-06-01): class-level trait "repaired".
 // GitHub #4309: the route is now {analysisId:guid} behind the analysis-read rule (the same rule as
-// GET /api/ai/analysis/{analysisId:guid}). The non-GUID test seam (Analysis:UseStubResolver) can no longer be
-// reached through HTTP, so the response-shape tests that relied on it now run against a GUID in the
+// GET /api/ai/analysis/{analysisId:guid}). The non-GUID resolver test seam is removed (it could no longer be
+// reached through HTTP), so the response-shape tests that relied on it now run against a GUID in the
 // AnalysisAuthHost, with the read rule allowing the caller (as the GET analysis contract tests do).
 [Trait("status", "repaired")]
 

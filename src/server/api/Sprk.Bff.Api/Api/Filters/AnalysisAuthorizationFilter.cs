@@ -510,7 +510,7 @@ public class AnalysisAuthorizationFilter : IEndpointFilter
     /// from the request's caller: because THE external document narrowing hides a document its content derives from — its
     /// source document (<c>sprk_documentid</c>), its output file (<c>sprk_outputfileid</c>) or its typed regarding document
     /// (<c>sprk_regardingdocument</c>) — or because it is an analysis on a service request (GitHub #3498: internal only). The ONE
-    /// helper of <c>GET /api/ai/analysis/{analysisId}</c>, the chat analysis host, <c>GET /api/ai/chat/context-mappings/analysis/{analysisId}</c>
+    /// helper of <c>GET /api/ai/analysis/{analysisId}</c>, the chat analysis host, <c>GET /api/ai/chat/context-mappings/analysis/{analysisId:guid}</c>
     /// and the send-time field mapping.
     /// </summary>
     /// <remarks>

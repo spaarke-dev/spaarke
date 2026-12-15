@@ -107,11 +107,17 @@ public static class AnalysisChatContextEndpoints
             "Resolving analysis chat context for {AnalysisId} (tenant={TenantId})",
             analysisId, tenantId);
 
-        // Build optional ChatHostContext from query parameters (ADR-013)
+        // Build optional ChatHostContext from query parameters (ADR-013). Only a known parent entity type selects a
+        // host-entity command catalog (GitHub #4309): anything else is treated as no host context, so the cache key never
+        // carries caller-chosen free text.
         ChatHostContext? hostContext = null;
         if (!string.IsNullOrWhiteSpace(entityType) && !string.IsNullOrWhiteSpace(entityId))
         {
-            hostContext = new ChatHostContext(entityType, entityId);
+            var candidate = new ChatHostContext(entityType.Trim(), entityId.Trim());
+            if (candidate.IsValid())
+            {
+                hostContext = candidate;
+            }
         }
 
         var result = await resolver.ResolveAsync(analysisId.ToString(), tenantId, hostContext, cancellationToken);
@@ -128,7 +134,8 @@ public static class AnalysisChatContextEndpoints
         // The resolver reads the analysis's playbook app-only and caches one response for every reader of the analysis.
         // Its identity (id, name, description) goes only to a caller who may use that playbook, by the same decision as
         // GET /api/ai/playbooks/{id} and the chat session's playbook (GitHub #4309); otherwise the response carries the
-        // default name and no playbook. The inline actions stay: they are the chat surface's capability chips.
+        // default name, no playbook and the default inline actions: the same shape as an analysis with no playbook, so the
+        // response does not reveal that an unusable playbook exists or what it can do.
         if (Guid.TryParse(result.DefaultPlaybookId, out var playbookId) && playbookId != Guid.Empty
             && !await PlaybookAuthorizationFilter.IsPlaybookUseAllowedForCallerAsync(httpContext, playbookId, "analysisContext.playbook"))
         {
@@ -140,6 +147,7 @@ public static class AnalysisChatContextEndpoints
                 DefaultPlaybookId = string.Empty,
                 DefaultPlaybookName = AnalysisChatContextResolver.DefaultPlaybookName,
                 AvailablePlaybooks = [],
+                InlineActions = AnalysisChatContextResolver.DefaultInlineActions.ToList(),
             };
         }
 

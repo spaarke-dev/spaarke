@@ -340,7 +340,7 @@ public class ContextResolverIntegrationTests
         cache.LastSetTtl.Should().Be(TimeSpan.FromMinutes(30),
             "ADR-009: resolver must cache with 30-minute absolute TTL");
         cache.LastSetResource.Should().Be(ContextResource);
-        cache.LastSetId.Should().Be($"{analysisId}:none", "the cache id carries the host entity type (GitHub #4309)");
+        cache.LastSetId.Should().Be($"{analysisId}:-", "the cache id carries the host entity type (GitHub #4309)");
     }
 
     // =========================================================================

@@ -1575,7 +1575,8 @@ public class AnalysisEndpointsAuthorizationContractTests
         VerifyChatContextResolverRead(host, Times.Never());
     }
 
-    /// <summary>The playbook's identity is withheld: default name, no id, no available playbooks; the capability chips stay.</summary>
+    /// <summary>The playbook's identity is withheld: default name, no id, no available playbooks, and the default chips of an
+    /// analysis with no playbook (uac-r2 ruling, PR #4349).</summary>
     private static async Task AssertPlaybookWithheldAsync(HttpResponseMessage response)
     {
         response.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -1586,7 +1587,67 @@ public class AnalysisEndpointsAuthorizationContractTests
         body["defaultPlaybookName"]!.GetValue<string>().Should().Be(AnalysisChatContextResolver.DefaultPlaybookName);
         body["availablePlaybooks"]!.AsArray().Should().BeEmpty();
         body["inlineActions"]!.AsArray().Select(a => a!["id"]!.GetValue<string>())
-            .Should().BeEquivalentTo(PlaybookCapabilities.Search, PlaybookCapabilities.SelectionRevise);
+            .Should().BeEquivalentTo(AnalysisChatContextResolver.DefaultInlineActions.Select(a => a.Id));
+    }
+
+    /// <summary>The response body with the per-analysis id removed, for comparing two analyses' responses.</summary>
+    private static async Task<string> BodyWithoutAnalysisIdAsync(HttpResponseMessage response)
+    {
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+        body["analysisContext"]!.AsObject().Remove("analysisId");
+        return body.ToJsonString();
+    }
+
+    [Fact(DisplayName = "#4309 chat context: a withheld playbook response is identical to the response for an analysis with no playbook")]
+    public async Task ChatContext_WithheldPlaybook_IsIdenticalToNoPlaybook()
+    {
+        await using var host = await AnalysisAuthHost.StartAsync();
+        var (withheldId, documentId, _) = SeedChatContextAnalysis(host, playbookUsable: false);
+        var noPlaybookId = Guid.NewGuid();
+        host.SeedAnalysis(noPlaybookId, new() { ["sprk_documentid"] = ("sprk_document", documentId) },
+            e => e["sprk_containerid"] = ChatContextContainerId);
+
+        var withheld = await BodyWithoutAnalysisIdAsync(await host.SendAsync(ChatContext(withheldId)));
+        var noPlaybook = await BodyWithoutAnalysisIdAsync(await host.SendAsync(ChatContext(noPlaybookId)));
+
+        withheld.Should().Be(noPlaybook, "the response must not reveal that an unusable playbook exists or what it can do");
+    }
+
+    [Fact(DisplayName = "#4309 chat context: a playbook-use read that throws withholds the playbook (fails closed) and still answers 200")]
+    public async Task ChatContext_PlaybookUseReadThrows_WithholdsThePlaybook()
+    {
+        await using var host = await AnalysisAuthHost.StartAsync();
+        var (analysisId, _, playbookId) = SeedChatContextAnalysis(host);
+        host.PlaybookService
+            .Setup(p => p.GetPlaybookAsync(playbookId, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("playbooks unavailable"));
+
+        var response = await host.SendAsync(ChatContext(analysisId));
+
+        await AssertPlaybookWithheldAsync(response);
+    }
+
+    [Theory(DisplayName = "#4309 chat context: an entity type that is not a known parent type is no host context — it shares the no-host cache entry")]
+    [InlineData("none")]
+    [InlineData("-")]
+    [InlineData("not_an_entity")]
+    [InlineData("long")]
+    public async Task ChatContext_UnknownEntityType_IsNoHostContext(string entityType)
+    {
+        if (entityType == "long")
+        {
+            entityType = new string('x', 4000);
+        }
+        await using var host = await AnalysisAuthHost.StartAsync();
+        var (analysisId, _, _) = SeedChatContextAnalysis(host);
+
+        var plain = await host.SendAsync(ChatContext(analysisId));
+        var withType = await host.SendAsync(ChatContext(analysisId, $"?entityType={Uri.EscapeDataString(entityType)}&entityId={Guid.NewGuid()}"));
+
+        plain.StatusCode.Should().Be(HttpStatusCode.OK);
+        withType.StatusCode.Should().Be(HttpStatusCode.OK);
+        VerifyChatContextResolverRead(host, Times.Once());
     }
 
     [Fact(DisplayName = "#4309 chat context: a reader of the analysis who may not use its playbook gets 200 without the playbook's id, name or description")]

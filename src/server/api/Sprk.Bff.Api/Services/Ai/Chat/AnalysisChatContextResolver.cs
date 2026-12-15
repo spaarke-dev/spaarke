@@ -50,8 +50,20 @@ public class AnalysisChatContextResolver
     /// <summary>Legacy alias retained for tests that referenced the pre-FR-05 prefix constant.</summary>
     internal const string CacheKeyPrefix = "tenant:";
 
-    /// <summary>The cache-id token for a request with no host entity type.</summary>
-    internal const string NoEntityTypeToken = "none";
+    /// <summary>
+    /// The cache-id component for a request with no host entity type. A present entity type is written as
+    /// <see cref="EntityTypeTokenPrefix"/> followed by its value, so no entity type can produce this token.
+    /// </summary>
+    internal const string NoEntityTypeToken = "-";
+
+    /// <summary>The prefix of the cache-id component for a present host entity type.</summary>
+    internal const string EntityTypeTokenPrefix = "t=";
+
+    /// <summary>
+    /// The inline actions of an analysis with no playbook: every capability. The route also returns them when it
+    /// withholds a playbook the caller may not use, so the two responses cannot be told apart (GitHub #4309).
+    /// </summary>
+    internal static IReadOnlyList<InlineActionInfo> DefaultInlineActions => CapabilityToActionMap.Values.ToList();
 
     /// <summary>
     /// The <c>sprk_analysis</c> columns the resolver reads (live spaarkedev1 metadata, 2026-12-15): the playbook lookup
@@ -61,20 +73,23 @@ public class AnalysisChatContextResolver
     internal static readonly string[] AnalysisContextColumns = ["sprk_playbook", "sprk_documentid", "sprk_containerid"];
 
     /// <summary>
-    /// The tenant-cache <c>id</c> component: <c>{analysisId}:{entityType}</c>, where the entity type is the host
-    /// entity type normalized by <see cref="EntityTypeNormalizer"/> and lower-cased, or
-    /// <see cref="NoEntityTypeToken"/> when there is none. The cached response carries the host-entity command
-    /// catalog, so a response built for one entity type is never served for another.
+    /// The tenant-cache <c>id</c> component: <c>{analysisId}:t={entityType}</c>, where the entity type is the SAME
+    /// normalized value (<see cref="EntityTypeNormalizer"/>) the command catalog is built from, or
+    /// <c>{analysisId}:-</c> (<see cref="NoEntityTypeToken"/>) when there is none. The cached response carries the
+    /// host-entity command catalog, so a response built for one entity type is never served for another, and no entity
+    /// type collides with "no host context".
     /// </summary>
     internal static string BuildCacheId(string analysisId, string? entityType)
     {
-        var normalized = EntityTypeNormalizer.Normalize(entityType)?.Trim().ToLowerInvariant();
-        return $"{analysisId}:{(string.IsNullOrEmpty(normalized) ? NoEntityTypeToken : normalized)}";
+        var normalized = EntityTypeNormalizer.Normalize(entityType);
+        return string.IsNullOrWhiteSpace(normalized)
+            ? $"{analysisId}:{NoEntityTypeToken}"
+            : $"{analysisId}:{EntityTypeTokenPrefix}{normalized}";
     }
 
     /// <summary>
     /// Reproduces the on-wire cache key produced by <see cref="ITenantCache"/> for legacy
-    /// test consumers. Format: <c>tenant:{tenantId}:analysis-chat-context:{analysisId}:{entityType|none}:v2</c>.
+    /// test consumers. Format: <c>tenant:{tenantId}:analysis-chat-context:{analysisId}:{t=entityType|-}:v2</c>.
     /// </summary>
     internal static string BuildCacheKey(string tenantId, string analysisId, string? entityType = null)
         => $"tenant:{tenantId}:{CacheResource}:{BuildCacheId(analysisId, entityType)}:v{CacheVersion}";
@@ -322,7 +337,7 @@ public class AnalysisChatContextResolver
                     "Analysis {AnalysisId} has no playbook reference; using defaults with all capabilities",
                     analysisId);
                 // No playbook reference — fall back to all capabilities (stub-compatible behaviour)
-                inlineActions = CapabilityToActionMap.Values.ToList();
+                inlineActions = DefaultInlineActions.ToList();
             }
 
             // =================================================================
