@@ -2249,3 +2249,4 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   - F2: the pane doesn't refresh on unfinished.
   - F4: extend the timing limit (b) to the communication path.
   Rulings: item 4 (no AppendTo on the filled type's catalog row) is harmless, pre-existing and K, with no issue. Condition (e): after #4347 lands, CommunicationCrossTypeChangeAccessRefreshTests.cs:158 must flip to "the narrowing is kept"; check it in pass 2.
+- #4358 (R3 S2) after merging master: the type-bind pin flagged #4345's ActualEventReader (a read as the caller). A one-file ReaderFiles exemption is accepted at cd15ab228a, with a check that an exempt reader holds no write form or Create/Update/Upsert call (7 must-fire, 3 must-not-fire, stale-list check). R3 S2 is accepted at cd15ab228a; merge on the owner's go in rules-engine's session.
