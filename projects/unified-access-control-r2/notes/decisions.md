@@ -2179,3 +2179,7 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
 - IP b3b pass-1 fixes at a62c557f37 (None tokens after Failed; UpdateProgressAsync returns the written row; recorder refusal tests; dropped members excluded; existence check for the final code; completer pin). Pass 2 (full) started. Rulings:
   - K7 not accepted: a Completed run whose members were all dropped gets a record with created=0 and the drops counted (an empty record with no drops is still refused); dropped members are not "refused".
   - K8 accepted, provided users can't create sprk_decisionrecord rows with a chosen id (pass 2 checks).
+- Rules R3 S2 (c1669fb0e1, fd01c5cc63..c1669fb0e1): pass 1 started. Answers:
+  (a) ActionPlanEvaluator uses the K3 check in S3/S6, with no fallback.
+  (b) Binding sprk_eventtype_ref at create: no access objection (a catalog lookup, not an access parent); bind when the type row exists, otherwise log, never block; test that the lookup and the code agree on kind.
+  Deploy order: S1's DEV apply before S2, each on the owner's go.
