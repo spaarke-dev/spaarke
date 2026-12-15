@@ -5,8 +5,9 @@ using Sprk.Bff.Api.Services.Access;
 namespace Sprk.Bff.Api.Tests.TestInfrastructure;
 
 /// <summary>
-/// <see cref="IDataverseRecordShareService"/> doubles for Message send rigs. #4211: a sender-only Message send asks
-/// <see cref="IDataverseRecordShareService.GetPrincipalRightsAsync"/> whether its sender can read the message, and fails when not.
+/// <see cref="IDataverseRecordShareService"/> doubles for Message send rigs. #4211: an unfiled Message send into a thread not anchored
+/// to a record asks <see cref="IDataverseRecordShareService.GetPrincipalRightsOrUnknownAsync"/> whether its sender can read the
+/// message, and fails when not.
 /// A rig that does not model that grant answers Read, as a grant that worked would. A test about the check sets its own answer
 /// after construction (a later Moq setup wins).
 /// </summary>

@@ -148,6 +148,22 @@ public partial class Issue4114_UnreadableUnfiledMessageFailsTheSendTests
         _entities.Verify(e => e.DeleteAsync(ThreadLookup, It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    [Fact]
+    public async Task SendMessage_UnfiledReplyIntoAThreadWhoseJoinGrantsNobody_WhoseSenderCannotReadIt_Is503_AndKeepsTheThread()
+    {
+        // uac-r2 pass 3: an untyped thread (or a record thread whose typed regarding was cleared) joins with NoGrant.
+        _entities
+            .Setup(e => e.RetrieveAsync(ThreadLookup, DirectThread, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Entity(ThreadLookup, DirectThread));
+        SenderRights(AccessRights.None);
+
+        var act = () => Service().SendAsync(MessageTo(OtherAddress) with { ThreadId = DirectThread }, Caller(), CancellationToken.None);
+
+        (await act.Should().ThrowAsync<SdapProblemException>()).Which.Code.Should().Be(CommunicationService.MessageNotSavedCode);
+        _entities.Verify(e => e.DeleteAsync("sprk_communication", MessageId, CancellationToken.None), Times.Once);
+        _entities.Verify(e => e.DeleteAsync(ThreadLookup, It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     // ── Must not fire ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]

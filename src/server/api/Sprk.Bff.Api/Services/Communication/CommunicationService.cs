@@ -1143,13 +1143,14 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     communicationId, storedAttachments, correlationId, "was filed under no record and joined no thread");
             }
 
-            // #4211: a message filed under no record in a Direct thread is read only through that thread's grant, which logs and
-            // swallows its faults. Only a strict pair (two distinct participants stamped) is repaired later, by the owner step and
-            // the share job; the owner step's join (sent.Join) exists for ANY Direct join, so it does not say which. A sender-only
-            // send's new thread is never a pair; a reply into a named Direct thread may be. Each asks Dataverse whether its sender
-            // can read the message; when not, a reply that is a strict pair is kept for that repair, and anything else fails. Only a
-            // sender-only send's NEW thread is removed with it. A record thread's reply is filed under its record: not checked.
-            if (sent.ThreadId is { } joinedThreadId && (sent.SenderOnly || sent.JoinedDirect)
+            // #4211: a message filed under no record in a thread not anchored to a record is read only through that thread's grant
+            // (which logs and swallows its faults), or by nobody when the join grants nobody. Only a strict pair (two distinct
+            // participants stamped) is repaired later, by the owner step and the share job; the owner step's join (sent.Join) exists
+            // for ANY Direct join, so it does not say which. A sender-only send's new thread is never a pair; a reply may be. Each
+            // asks Dataverse whether its sender can read the message; when not, a reply that is a strict pair is kept for that
+            // repair (logged as a Warning; known limit: the repair needs the Direct owner team), and anything else fails. Only a
+            // sender-only send's NEW thread is removed with it. A record-anchored reply is filed under its record: not checked.
+            if (sent.ThreadId is { } joinedThreadId && (sent.SenderOnly || sent.JoinedUnanchored)
                 && await CheckSenderCanReadAsync(communicationId, senderParticipant.RecordId, correlationId) is var senderRead
                 && senderRead != SenderReadCheck.CanRead
                 && (sent.SenderOnly || !await IsStrictDirectPairAsync(communicationId, correlationId)))
@@ -2140,23 +2141,25 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             directThreadOwner: outboundDirect ? senderSystemUserId : null, joined: joined);
         // #4114 / #4212: filed under no record and into no thread (a create that faulted, or a named ThreadId whose stamp faulted).
         var notFiled = threadId is null && IsUnfiledMessageSend(request, preparedRecord);
-        // #4211 (review F1): a named Direct thread the reply joined (a record thread's join files the reply under its record).
-        var joinedDirect = joined.Any(j => j.Audience == ThreadGrantAudience.DirectParticipants);
+        // #4211 (reviews): a named thread the reply joined that is not anchored to a record: a Direct thread, or a join that grants
+        // nobody (an untyped thread, or a record thread whose typed regarding was cleared). A record-anchored join files the reply
+        // under its record, whose members read it.
+        var joinedUnanchored = joined.Any(j => j.Audience != ThreadGrantAudience.AnchorRecordMembers);
         return outboundDirect
             ? new SentMessageThread(deferOwner.LastOrDefault(), threadId, RecipientsNotReachedFor(request, notRoutedReason), SenderOnly: true, notFiled)
-            : new SentMessageThread(deferOwner.LastOrDefault(), threadId, RecipientsNotReached: null, SenderOnly: false, notFiled, joinedDirect);
+            : new SentMessageThread(deferOwner.LastOrDefault(), threadId, RecipientsNotReached: null, SenderOnly: false, notFiled, joinedUnanchored);
     }
 
     /// <summary>
     /// Where <see cref="ResolveSentMessageThreadAsync"/> filed a sent Message: its Direct join (for <see cref="OwnDirectAfterContentAsync"/>),
     /// its thread (<c>null</c> when none), the recipients it did not reach, and whether only the sender can read it (an outbound Direct
     /// send not routed to its pair, r4 task 022): then nobody is notified. <c>NotFiled</c> (#4114, #4212): filed under no record and into
-    /// no thread, so nobody could read it; <see cref="SendMessageAsync"/> fails the send. <c>JoinedDirect</c> (#4211): a named
-    /// Direct thread was joined, so the message is read only through that thread's grant.
+    /// no thread, so nobody could read it; <see cref="SendMessageAsync"/> fails the send. <c>JoinedUnanchored</c> (#4211): a named
+    /// thread not anchored to a record was joined, so the message is read only through that thread's grant (or nobody's).
     /// </summary>
     private sealed record SentMessageThread(
         Access.DirectOwnerJoin? Join, Guid? ThreadId, IReadOnlyList<RecipientNotReached>? RecipientsNotReached, bool SenderOnly,
-        bool NotFiled = false, bool JoinedDirect = false);
+        bool NotFiled = false, bool JoinedUnanchored = false);
 
     /// <summary>
     /// r4 task 022 (owner, 2026-12-11): the recipients an outbound Direct send did not reach, each with the reason the sender is shown.
@@ -6290,8 +6293,17 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             var message = await _genericEntityService.RetrieveAsync(
                 "sprk_communication", communicationId, Sprk.Bff.Api.Services.Access.DirectMessageParticipantShares.MessageColumns,
                 CancellationToken.None);
-            return message is not null
+            var pair = message is not null
                 && Sprk.Bff.Api.Services.Access.DirectMessageParticipantShares.ParticipantsOf(message).Participants is not null;
+            if (pair)
+            {
+                _logger.LogWarning(
+                    "Message {CommunicationId} is a Direct pair its sender cannot read yet; it is sent and left to the Direct owner "
+                    + "step and the share job to repair (both need the Direct message owner team) | CorrelationId: {CorrelationId}",
+                    communicationId, correlationId);
+            }
+
+            return pair;
         }
         catch (Exception ex)
         {
