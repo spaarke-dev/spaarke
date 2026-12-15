@@ -23,7 +23,8 @@
 2. **IP b3b** (ip-module, C:\wt\ip037, ip-r1/task-037b3b): waiting for a new head with ruling 2 (commit's own Failed write also writes the Failed record) and ruling 3 (own final code). Then pass 1, then pass 2.
 3. **Rules 606a** (rules-engine, work/spaarke-rules-engine-r1-t606): pass 1 AGREE, pass 2 CHANGES (F3 unapplied-release test; F4 catch-all; optional gate-before-validation). Waiting for a fix head → scoped check → AGREE.
 4. **Rules R3 / 411c / #4333 timeline** (rules-engine): owner approved R3; building. Two passes each when ready. DEV schema needs the owner's go in rules-engine's session.
-5. **Rules #4333 timeline** dc724204c3 (work/spaarke-rules-engine-r1-t4333): two passes; next in the queue.`n6. **#4309** (intake): two passes when ready.
+5. **Rules #4333 timeline** dc724204c3 (work/spaarke-rules-engine-r1-t4333): two passes; next in the queue.
+6. **#4309** (intake): two passes when ready.
 
 ## Recently closed today (details in decisions.md)
 - #4320 (#3880) merged 396ea25d18; option 659490007 verified on DEV. #4328 (156) merged 098dd79cd6. IP 037b3a AGREE (merged into the IP branch). Rules 510: no access surface, straight to PR.
