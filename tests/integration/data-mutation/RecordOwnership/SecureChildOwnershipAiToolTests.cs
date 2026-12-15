@@ -76,10 +76,21 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
     private readonly List<(string Table, Guid Id, Dictionary<string, object?> Fields)> _appLockedWrites = new();
 
     /// <summary>#2799: the host's application writer (the route's request services; the chat tool's scope).</summary>
-    private IServiceProvider LockedWriteServices() =>
-        Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(
-            Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(
-                new Microsoft.Extensions.DependencyInjection.ServiceCollection(), _appOnly.Object));
+    /// Task 156c: with the email-document write gate the chat tool asks on a document's link change (fail closed without it),
+    /// over an app-only read that answers every document as linked to no communication (an ordinary document).
+    private IServiceProvider LockedWriteServices()
+    {
+        var services = Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(
+            new Microsoft.Extensions.DependencyInjection.ServiceCollection(), _appOnly.Object);
+        var unlinked = new Mock<IGenericEntityService>();
+        unlinked
+            .Setup(a => a.RetrieveAsync("sprk_document", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string table, Guid id, string[] _, CancellationToken _) => new Entity(table, id));
+        Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(
+            services, new Sprk.Bff.Api.Services.Communication.EmailDocumentWriteGate(
+                unlinked.Object, Microsoft.Extensions.Logging.Abstractions.NullLogger<Sprk.Bff.Api.Services.Communication.EmailDocumentWriteGate>.Instance));
+        return Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(services);
+    }
 
     public SecureChildOwnershipAiToolTests()
     {
@@ -919,6 +930,10 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
                 // Task 147 r1c (round 34 item 6): the document's event lookup is sprk_relatedevent / sprk_RelatedEvent
                 // (Spaarke.Dataverse.DocumentLinkFields, live metadata). There is NO sprk_event column on sprk_document.
                 ("sprk_relatedevent", "sprk_event", "sprk_RelatedEvent"),
+                // spaarkeai-word-add-in-r1 task 156c: the document's person filing and its identity links (DocumentLinkFields).
+                ("sprk_relatedcontact", "contact", "sprk_RelatedContact"),
+                ("sprk_parentdocument", "sprk_document", "sprk_ParentDocument"),
+                ("sprk_relatedcommunication", "sprk_communication", "sprk_RelatedCommunication"),
             },
             // Task 147 r1c: the remaining census create/re-file tables (live navigation-property casing).
             ["sprk_invoice"] = new[]

@@ -228,7 +228,61 @@ internal static class DocumentPutEmailRefile
         CancellationToken ct)
     {
         var traceId = context.TraceIdentifier;
+        var delegated = await DelegateToCommunicationAsync(
+            documentId, communicationId, move, confirmed, changes, context, ownership, restamper, children, authorization, probe,
+            logger, ct).ConfigureAwait(false);
+        return delegated.Kind switch
+        {
+            DelegationKind.Done => new Outcome(true, null),
+            DelegationKind.Denied => Answer(Forbidden(delegated.DenialReason!, traceId)),
+            DelegationKind.CommunicationSide => Answer(Map(delegated.CommunicationSide!, routeId, traceId)),
+            _ => Answer(Unfinished(traceId)),
+        };
+    }
 
+    /// <summary>What <see cref="DelegateToCommunicationAsync"/> did (task 156c: shared by PUT and the chat tool, each mapping it to its
+    /// own answer).</summary>
+    internal enum DelegationKind
+    {
+        /// <summary>C was re-filed (and confirmed when it was not), and the document is filed where the request named.</summary>
+        Done,
+
+        /// <summary>A G1 check refused before any write (<see cref="Delegation.DenialReason"/>, which names no record).</summary>
+        Denied,
+
+        /// <summary>C's re-file answered something other than a success (<see cref="Delegation.CommunicationSide"/>); its KIND
+        /// decides the writer's answer (<see cref="Map"/>, or the chat tool's own map).</summary>
+        CommunicationSide,
+
+        /// <summary>Written but not finished (G4): C's Resolved status failed after the move, or the document is not filed where
+        /// the request named.</summary>
+        Unfinished,
+    }
+
+    /// <summary>The answer of <see cref="DelegateToCommunicationAsync"/>.</summary>
+    internal readonly record struct Delegation(DelegationKind Kind, string? DenialReason = null, IResult? CommunicationSide = null);
+
+    /// <summary>
+    /// THE delegated re-file of an email document, as the request's caller (task 156b; shared with the chat tool
+    /// <c>dataverse.update_record</c> in task 156c, which runs inside the caller's request): uac-r2 G1 before any write, the move
+    /// through THE filing route's handler (<see cref="CommunicationEndpoints.RefileCommunicationAsync"/>), owner answer D1, and the
+    /// re-read of the document (G4). Each writer maps the result to its own answer, by KIND (uac-r2 Q3).
+    /// </summary>
+    internal static async Task<Delegation> DelegateToCommunicationAsync(
+        Guid documentId,
+        Guid communicationId,
+        EmailDocumentCommunicationMove move,
+        bool confirmed,
+        IReadOnlyDictionary<string, EntityReference?> changes,
+        HttpContext context,
+        IRecordOwnershipResolver ownership,
+        CoreAncestorRestamper restamper,
+        SecureChildReconciler children,
+        Spaarke.Core.Auth.AuthorizationService authorization,
+        CallerRecordAccessProbe probe,
+        ILogger logger,
+        CancellationToken ct)
+    {
         // G1, as the caller, BEFORE any write: Write on the document, Write on C (THE Write-on-C rule), then AppendTo on the
         // target as the document's own re-file asks it. A fault denies, as the document's own check does.
         var rights = new CallerTokenRightsSource(() => probe, TokenHelper.ExtractBearerTokenOrNull(context));
@@ -258,7 +312,7 @@ internal static class DocumentPutEmailRefile
             logger.LogWarning(
                 "Document {DocumentId} re-file DENIED before any write (communication {CommunicationId}): {Reason}",
                 documentId, communicationId, denial);
-            return Answer(Forbidden(denial, traceId));
+            return new Delegation(DelegationKind.Denied, denial);
         }
 
         var services = context.RequestServices;
@@ -278,7 +332,7 @@ internal static class DocumentPutEmailRefile
             logger.LogWarning(
                 "Document {DocumentId} re-file through communication {CommunicationId} answered {Status} ({Reason})",
                 documentId, communicationId, StatusOf(moved), ReasonCodeOf(moved));
-            return Answer(Map(moved, routeId, traceId));
+            return new Delegation(DelegationKind.CommunicationSide, CommunicationSide: moved);
         }
 
         // Owner answer D1: a re-file of a document whose C was not confirmed also confirms C (Resolved), through the filing
@@ -300,7 +354,7 @@ internal static class DocumentPutEmailRefile
             {
                 logger.LogError(ex, "Document {DocumentId} re-file: communication {CommunicationId} moved, but its Resolved status failed",
                     documentId, communicationId);
-                return Answer(Unfinished(traceId));
+                return new Delegation(DelegationKind.Unfinished);
             }
 
             if (!Succeeded(status))
@@ -308,7 +362,7 @@ internal static class DocumentPutEmailRefile
                 logger.LogWarning(
                     "Document {DocumentId} re-file: communication {CommunicationId} moved, but its Resolved status answered {Status} ({Reason})",
                     documentId, communicationId, StatusOf(status), ReasonCodeOf(status));
-                return Answer(Unfinished(traceId));
+                return new Delegation(DelegationKind.Unfinished);
             }
         }
 
@@ -325,18 +379,18 @@ internal static class DocumentPutEmailRefile
                 logger.LogWarning(
                     "Document {DocumentId} re-file: communication {CommunicationId} moved, but the document's {Column} does not " +
                     "hold the record the request named", documentId, communicationId, behind);
-                return Answer(Unfinished(traceId));
+                return new Delegation(DelegationKind.Unfinished);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger.LogError(ex, "Document {DocumentId} re-file: communication {CommunicationId} moved, but the document could not be re-read",
                 documentId, communicationId);
-            return Answer(Unfinished(traceId));
+            return new Delegation(DelegationKind.Unfinished);
         }
 
         logger.LogInformation("Document {DocumentId} re-filed through its communication {CommunicationId}", documentId, communicationId);
-        return new Outcome(true, null);
+        return new Delegation(DelegationKind.Done);
     }
 
     /// <summary>C's filing body: the target column set (the chat lookup shape the mapper reads by logical name), and every other
@@ -359,8 +413,7 @@ internal static class DocumentPutEmailRefile
     internal static IResult Map(IResult result, string routeId, string traceId) => StatusOf(result) switch
     {
         StatusCodes.Status403Forbidden => Forbidden(FinanceAuthorizationFilter.InsufficientRightsReasonCode, traceId),
-        StatusCodes.Status409Conflict when ReasonCodeOf(result)
-            is EmailDocumentFilingMirror.UnfinishedReasonCode or RecordOwnerUnsettledException.ReasonCode => Unfinished(traceId),
+        StatusCodes.Status409Conflict when IsWrittenButUnfinished(result) => Unfinished(traceId),
         StatusCodes.Status404NotFound or StatusCodes.Status409Conflict => DataverseDocumentsEndpoints.DocumentNotFound(routeId, traceId),
         StatusCodes.Status400BadRequest => ProblemDetailsHelper.ValidationError(InvalidRefileDetail),
         StatusCodes.Status503ServiceUnavailable => Results.Problem(
@@ -401,11 +454,17 @@ internal static class DocumentPutEmailRefile
     private static bool Succeeded(IResult result) =>
         StatusOf(result) is StatusCodes.Status200OK or StatusCodes.Status204NoContent;
 
-    private static int? StatusOf(IResult result) => (result as IStatusCodeHttpResult)?.StatusCode;
+    /// <summary>Whether a C-side result was written but not finished (the mirror's 409 <c>refile_unfinished</c>, or an owner that
+    /// could not be settled): the writer's unfinished answer, never a refusal.</summary>
+    internal static bool IsWrittenButUnfinished(IResult result) =>
+        StatusOf(result) == StatusCodes.Status409Conflict
+        && ReasonCodeOf(result) is EmailDocumentFilingMirror.UnfinishedReasonCode or RecordOwnerUnsettledException.ReasonCode;
+
+    internal static int? StatusOf(IResult result) => (result as IStatusCodeHttpResult)?.StatusCode;
 
     /// <summary>The result's reason code, from its typed problem details (as <c>CommunicationEndpoints.IsRefileUnfinished</c>
     /// reads it); never from a serialized body.</summary>
-    private static string? ReasonCodeOf(IResult result) =>
+    internal static string? ReasonCodeOf(IResult result) =>
         result is ProblemHttpResult problem && problem.ProblemDetails.Extensions.TryGetValue("reasonCode", out var code)
             ? code as string
             : null;

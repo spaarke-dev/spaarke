@@ -1,0 +1,467 @@
+// KEEP path classification (ADR-038 §2 + tests/CLAUDE.md):
+//   - Category: `data-mutation`
+//   - Path:     `tests/integration/data-mutation/RecordOwnership/**`
+//   - Justification: spaarkeai-word-add-in-r1 task 156c (invariant E-1; uac-r2 rulings G1, G4, Q3; owner answer D1) — the chat tool
+//     dataverse.update_record re-files an email document through its communication C (the filing route's own path, as the
+//     caller), never on its own; the checks run before any write, an identity link is refused, and no result names C. Closes the
+//     tool's link-column gap, which is older than task 156.
+//
+// The REAL tool handler, gate, filing route handler, resolver and mirror run over EmailFilingMirrorWorld, inside the document-route
+// host of EmailDocumentRefileDelegationPutTests (its caller's rights by token, its rights probe and scripted Dataverse). The tool runs
+// in a request of that host, as it does in production (the chat request, or the confirm that resumes it).
+
+using System.Security.Claims;
+using System.Text.Json;
+using FluentAssertions;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Xrm.Sdk;
+using Moq;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Models.Ai;
+using Sprk.Bff.Api.Services.Ai;
+using Sprk.Bff.Api.Services.Ai.Handlers;
+using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Services.Communication.Engine;
+using Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping;
+using Sprk.Bff.Api.Tests.Integration.Workspace;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Xunit;
+using static Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.EmailFilingMirrorWorld;
+
+namespace Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership;
+
+public sealed class EmailDocumentRefileDelegationChatToolTests : IClassFixture<EmailDocumentRefileDelegationPutFixture>
+{
+    private const string FullRights = "ReadAccess,WriteAccess,AppendToAccess";
+    private const string NoAppendTo = "ReadAccess,WriteAccess";
+    private const string OidClaim = "http://schemas.microsoft.com/identity/claims/objectidentifier";
+
+    private static readonly Guid Contact = Guid.Parse("15615615-0000-4000-8000-000000000304");
+    private static readonly Guid Standalone = Guid.Parse("15615615-0000-4000-8000-000000000302");
+    private static readonly Guid OrdinaryParent = Guid.Parse("15615615-0000-4000-8000-000000000305");
+
+    private readonly EmailDocumentRefileDelegationPutFixture _fixture;
+
+    public EmailDocumentRefileDelegationChatToolTests(EmailDocumentRefileDelegationPutFixture fixture)
+    {
+        _fixture = fixture;
+        _fixture.Fresh();
+    }
+
+    private EmailFilingMirrorWorld World => _fixture.World;
+
+    private static EntityReference CommunicationRef => new("sprk_communication", CommunicationId);
+
+    private static (string Column, JsonElement Value) Lookup(string column, string table, Guid id) =>
+        (column, JsonSerializer.SerializeToElement(new { relatedTable = table, recordId = id }));
+
+    private static (string Column, JsonElement Value) Value(string column, object? value) =>
+        (column, JsonSerializer.SerializeToElement(value));
+
+    /// <summary>The chat tool's update of document <paramref name="document"/>, inside one request of the host, as the caller.</summary>
+    private async Task<ToolResult> UpdateAsync(Guid document, string rights, params (string Column, JsonElement Value)[] item)
+    {
+        using var scope = _fixture.Services.CreateScope();
+        var request = new DefaultHttpContext
+        {
+            RequestServices = scope.ServiceProvider,
+            TraceIdentifier = EmailDocumentRefileDelegationPutFixture.FixedTraceId,
+            User = new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim(OidClaim, WorkspaceTestConstants.TestUserId), new Claim("tid", "00000000-0000-0000-0000-0000000000t1")],
+                "Test")),
+        };
+        request.Request.Headers.Authorization = $"Bearer rights={rights}";
+
+        var handler = new DataverseUpdateRecordHandler(
+            _fixture.User, new StampWorld().AfterWriteRestamp, NullLogger<DataverseUpdateRecordHandler>.Instance,
+            RouteRecordingResolver.Over(World.Resolver, _fixture.RouteReparents), SecureRootFilingGateFixtures.NothingSecure(),
+            scopes: _fixture.Services.GetRequiredService<IServiceScopeFactory>(),
+            appOnlyEntities: World.AppOnly.Object,
+            requests: new HttpContextAccessor { HttpContext = request });
+        return await handler.ExecuteChatAsync(
+            new ChatInvocationContext
+            {
+                ChatSessionId = Guid.NewGuid(),
+                TenantId = "tenant-156c",
+                DecisionId = Guid.NewGuid(),
+                RequestedToolName = "dataverse.update_record",
+                ToolArgumentsJson = JsonSerializer.Serialize(new
+                {
+                    tablename = "sprk_document",
+                    recordId = document,
+                    item = item.ToDictionary(i => i.Column, i => i.Value),
+                }),
+                UserId = WorkspaceTestConstants.TestUserId,
+            },
+            new AnalysisTool { Id = Guid.NewGuid(), Name = nameof(DataverseUpdateRecordHandler), Type = ToolType.Custom },
+            CancellationToken.None);
+    }
+
+    private Task<ToolResult> MoveAsync(Guid document, string rights = FullRights) =>
+        UpdateAsync(document, rights, Lookup("sprk_matter", "sprk_matter", NewMatter));
+
+    /// <summary>Nothing was written anywhere: no PATCH as the caller (C included), no document write by the mirror.</summary>
+    private void NothingWritten(long communicationVersion)
+    {
+        _fixture.User.Patches.Should().BeEmpty("nothing is written, the communication included");
+        World.Directory.Version("sprk_communication", CommunicationId).Should().Be(communicationVersion);
+        Held(World.CommunicationRow, "sprk_regardingmatter").Should().Be(OldMatter);
+        World.DocumentWrites.Should().BeEmpty();
+        foreach (var document in EmailDocuments)
+            Held(World.Row(document), "sprk_matter").Should().Be(OldMatter);
+    }
+
+    private static void NamesNoCommunication(ToolResult result)
+    {
+        result.Success.Should().BeFalse();
+        result.ErrorMessage.Should().NotContainEquivalentOf("communication");
+        result.ErrorMessage.Should().NotContain(CommunicationId.ToString()).And.NotContain(CommunicationId.ToString("N"));
+        result.ErrorCode.Should().NotContainEquivalentOf("communication");
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // Delegation
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    [Theory]
+    [InlineData("eml")]
+    [InlineData("attachment")]
+    [InlineData("saved-attachment")]
+    public async Task AnEmailDocument_ReFilesItsCommunication_AndEveryEmailDocumentEndsOnTheTarget(string which)
+    {
+        World.StandardDocuments();
+        var document = which switch { "eml" => Eml, "attachment" => Attachment, _ => SavedAttachment };
+        var handLinked = World.Directory.Version("sprk_document", HandLinked);
+
+        var result = await MoveAsync(document);
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        Held(World.CommunicationRow, "sprk_regardingmatter").Should().Be(NewMatter, "the communication was re-filed");
+        foreach (var emailDocument in EmailDocuments)
+            Held(World.Row(emailDocument), "sprk_matter").Should().Be(NewMatter, "the mirror moved every email document");
+        World.Directory.Version("sprk_document", HandLinked).Should().Be(handLinked, "a hand-linked document is not the email's");
+        _fixture.User.Patches.Should().ContainSingle().Which.Path.Should().Contain(CommunicationId.ToString("D"),
+            "the only write as the caller is the communication's re-file");
+        _fixture.RouteReparents.Should().OnlyContain(r => r.Table == "sprk_communication",
+            "the email document is moved by the mirror, never reparented on its own");
+    }
+
+    [Fact]
+    public async Task D1_AnUnconfirmedCommunication_IsMovedAndResolved_AndItsDocumentsFollow()
+    {
+        World.EmailCommunication(
+            ("sprk_regardingmatter", MatterRef(OldMatter)),
+            ("sprk_associationstatus", new OptionSetValue(AssociationStatusCodes.Suggested)));
+        World.EmlArchive();
+        World.Document(Attachment, EmailAttachmentSource, ("sprk_relatedcommunication", CommunicationRef));
+
+        var result = await MoveAsync(Eml);
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        Held(World.CommunicationRow, "sprk_regardingmatter").Should().Be(NewMatter);
+        World.CommunicationRow.GetAttributeValue<OptionSetValue>("sprk_associationstatus").Value
+            .Should().Be(AssociationStatusCodes.Resolved, "a person's re-file of an email document confirms its communication (D1)");
+        Held(World.Row(Eml), "sprk_matter").Should().Be(NewMatter);
+        Held(World.Row(Attachment), "sprk_matter").Should().Be(NewMatter);
+        _fixture.User.Patches.Should().HaveCount(2, "the move, then the status, both as the caller");
+    }
+
+    // ── G4 ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task G4_AMirrorThatCannotFinish_IsTheUnfinishedFailure_NamingNoRecord()
+    {
+        World.StandardDocuments();
+        World.BeforeDocumentWrite = id => World.Directory.Write(
+            "sprk_document", id, new Dictionary<string, object?> { ["sprk_documentdescription"] = Guid.NewGuid().ToString() });
+
+        var result = await MoveAsync(Eml);
+
+        result.ErrorCode.Should().Be(EmailDocumentFilingMirror.UnfinishedReasonCode);
+        NamesNoCommunication(result);
+        result.ErrorMessage.Should().NotContain(NewMatter.ToString()).And.NotContain(Eml.ToString());
+        Held(World.CommunicationRow, "sprk_regardingmatter").Should().Be(NewMatter, "the communication's change stands");
+    }
+
+    [Fact]
+    public async Task G4_AStatusWriteThatFailsAfterTheMove_IsTheUnfinishedFailure_AndTheMoveStands()
+    {
+        World.EmailCommunication(
+            ("sprk_regardingmatter", MatterRef(OldMatter)),
+            ("sprk_associationstatus", new OptionSetValue(AssociationStatusCodes.Suggested)));
+        World.EmlArchive();
+        _fixture.User.OnPatch = (path, body) =>
+        {
+            World.Directory.ApplyPatch(path, body);
+            _fixture.User.PatchStatus = StatusCodes.Status500InternalServerError;
+        };
+
+        var result = await MoveAsync(Eml);
+
+        result.ErrorCode.Should().Be(EmailDocumentFilingMirror.UnfinishedReasonCode);
+        NamesNoCommunication(result);
+        Held(World.CommunicationRow, "sprk_regardingmatter").Should().Be(NewMatter, "the move is never undone");
+    }
+
+    // ── G1: every check, as the caller, before any write ──────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task G1_NoWriteOnTheDocument_IsRefused_AndNothingIsWritten()
+    {
+        World.StandardDocuments();
+        var version = World.Directory.Version("sprk_communication", CommunicationId);
+        _fixture.Probe.Rights[Eml] = AccessRights.Read | AccessRights.AppendTo;
+
+        var result = await MoveAsync(Eml);
+
+        NamesNoCommunication(result);
+        NothingWritten(version);
+    }
+
+    [Fact]
+    public async Task G1_NoWriteOnTheCommunication_IsRefused_AndNothingIsWritten()
+    {
+        World.StandardDocuments();
+        var version = World.Directory.Version("sprk_communication", CommunicationId);
+        _fixture.Probe.Rights[CommunicationId] = AccessRights.Read | AccessRights.AppendTo;
+
+        var result = await MoveAsync(Eml);
+
+        NamesNoCommunication(result);
+        NothingWritten(version);
+        _fixture.Probe.Asked.Should().Contain(("sprk_communications", CommunicationId), "Write on C is asked as the caller");
+    }
+
+    [Fact]
+    public async Task G1_AFaultAskingWriteOnTheCommunication_Denies_AndNothingIsWritten()
+    {
+        World.StandardDocuments();
+        var version = World.Directory.Version("sprk_communication", CommunicationId);
+        _fixture.Probe.FaultOn = CommunicationId;
+
+        var result = await MoveAsync(Eml);
+
+        NamesNoCommunication(result);
+        NothingWritten(version);
+    }
+
+    [Fact]
+    public async Task G1_NoAppendToOnTheTarget_IsRefused_AndNothingIsWritten()
+    {
+        World.StandardDocuments();
+        var version = World.Directory.Version("sprk_communication", CommunicationId);
+
+        var result = await MoveAsync(Eml, NoAppendTo);
+
+        NamesNoCommunication(result);
+        NothingWritten(version);
+    }
+
+    [Fact]
+    public async Task G1_NoF3ForAMoveOutOfASecureRecord_IsRefused_AndNothingIsWritten()
+    {
+        World.EmailCommunication(("sprk_regardingmatter", MatterRef(SecureMatter)));
+        World.EmlArchive(("sprk_matter", MatterRef(SecureMatter)));
+        var version = World.Directory.Version("sprk_communication", CommunicationId);
+
+        var result = await MoveAsync(Eml);
+
+        NamesNoCommunication(result);
+        _fixture.User.Patches.Should().BeEmpty();
+        World.Directory.Version("sprk_communication", CommunicationId).Should().Be(version);
+        World.DocumentWrites.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task G1_TheMirrorsM5PreCheckSaysNo_IsRefused_AndNothingIsWritten()
+    {
+        World.StandardDocuments();
+        _fixture.User.NoAppendTo.Add(Contact);
+        var version = World.Directory.Version("sprk_communication", CommunicationId);
+
+        var result = await UpdateAsync(Eml, FullRights, Lookup("sprk_relatedcontact", "contact", Contact));
+
+        NamesNoCommunication(result);
+        result.ErrorMessage.Should().NotContain(Contact.ToString());
+        NothingWritten(version);
+    }
+
+    [Fact]
+    public async Task Q3_NoWriteOnTheCommunication_ReadsAsTheSameRefusalOfAnOrdinaryDocumentWithoutAppendTo()
+    {
+        World.StandardDocuments();
+        _fixture.User.NoAppendTo.Add(NewMatter);
+        var ordinary = await MoveAsync(HandLinked);
+        _fixture.User.NoAppendTo.Clear();
+        _fixture.Probe.Rights[CommunicationId] = AccessRights.Read | AccessRights.AppendTo;
+
+        var delegated = await MoveAsync(Eml);
+
+        ordinary.Success.Should().BeFalse();
+        delegated.ErrorMessage.Should().Be(ordinary.ErrorMessage);
+        delegated.ErrorCode.Should().Be(ordinary.ErrorCode);
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // The tool's own path
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    [Fact]
+    public async Task AnOrdinaryDocument_KeepsTheToolsOwnReFile()
+    {
+        World.StandardDocuments();
+        var version = World.Directory.Version("sprk_communication", CommunicationId);
+
+        var result = await MoveAsync(HandLinked);
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        _fixture.RouteReparents.Should().Contain(("sprk_document", HandLinked));
+        World.Directory.Version("sprk_communication", CommunicationId).Should().Be(version, "the communication is not re-filed");
+        Held(World.Row(HandLinked), "sprk_matter").Should().Be(NewMatter);
+    }
+
+    [Fact]
+    public async Task ARename_OfAnEmailDocument_IsUnchanged()
+    {
+        World.StandardDocuments();
+        var version = World.Directory.Version("sprk_communication", CommunicationId);
+
+        var result = await UpdateAsync(Eml, FullRights, Value("sprk_documentname", "renamed.eml"));
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        World.Directory.Version("sprk_communication", CommunicationId).Should().Be(version);
+        Held(World.Row(Eml), "sprk_matter").Should().Be(OldMatter);
+    }
+
+    [Fact]
+    public async Task AReFileWithOtherChanges_OfAnEmailDocument_IsRefused_AndNothingIsWritten()
+    {
+        World.StandardDocuments();
+        var version = World.Directory.Version("sprk_communication", CommunicationId);
+
+        var result = await UpdateAsync(
+            Eml, FullRights, Lookup("sprk_matter", "sprk_matter", NewMatter), Value("sprk_documentname", "renamed.eml"));
+
+        result.ErrorCode.Should().Be(ToolErrorCodes.ValidationFailed);
+        NamesNoCommunication(result);
+        NothingWritten(version);
+    }
+
+    [Fact]
+    public async Task AnUnfileOfAnEmailDocument_IsRefused_AndNothingIsWritten()
+    {
+        World.StandardDocuments();
+        var version = World.Directory.Version("sprk_communication", CommunicationId);
+
+        var result = await UpdateAsync(Eml, FullRights, Value("sprk_matter", null));
+
+        NamesNoCommunication(result);
+        NothingWritten(version);
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // Identity links and the parent-document rule
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    [Theory]
+    [InlineData("sprk_isemailarchive")]
+    [InlineData("sprk_relatedcommunication")]
+    public async Task AnIdentityLink_IsRefusedOnAnyDocument_AndNothingIsWritten(string column)
+    {
+        World.StandardDocuments();
+        var version = World.Directory.Version("sprk_communication", CommunicationId);
+
+        foreach (var document in new[] { HandLinked, Eml })
+        {
+            var result = await UpdateAsync(document, FullRights, column == "sprk_isemailarchive"
+                ? Value(column, true)
+                : Lookup(column, "sprk_communication", Guid.NewGuid()));
+
+            result.Success.Should().BeFalse();
+            result.ErrorCode.Should().Be(Sprk.Bff.Api.Api.DocumentPutEmailRefile.IdentityLinkRefusedReasonCode, result.ErrorMessage);
+            result.ErrorMessage.Should().Contain(column);
+        }
+
+        _fixture.User.Patches.Should().BeEmpty();
+        World.Directory.Version("sprk_communication", CommunicationId).Should().Be(version);
+    }
+
+    private void OrdinaryDocuments()
+    {
+        World.StandardDocuments();
+        World.Document(Standalone, ("sprk_matter", MatterRef(OldMatter)));
+        World.Document(OrdinaryParent, ("sprk_matter", MatterRef(OldMatter)));
+    }
+
+    private void ParentRefused(ToolResult result)
+    {
+        result.Success.Should().BeFalse();
+        result.ErrorCode.Should().Be(Sprk.Bff.Api.Api.DocumentPutEmailRefile.IdentityLinkRefusedReasonCode, result.ErrorMessage);
+        NamesNoCommunication(result);
+        _fixture.User.Patches.Should().BeEmpty("nothing is written");
+    }
+
+    [Fact]
+    public async Task ParentRule_AnOrdinaryDocumentToAnOrdinaryParent_KeepsTheToolsOwnPath()
+    {
+        OrdinaryDocuments();
+
+        var result = await UpdateAsync(Standalone, FullRights, Lookup("sprk_parentdocument", "sprk_document", OrdinaryParent));
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        Held(World.Row(Standalone), "sprk_parentdocument").Should().Be(OrdinaryParent);
+    }
+
+    [Theory]
+    [InlineData("archive")]
+    [InlineData("archive-child")]
+    public async Task ParentRule_AnOrdinaryDocumentUnderAnEmailDocument_IsRefused(string which)
+    {
+        OrdinaryDocuments();
+
+        ParentRefused(await UpdateAsync(
+            Standalone, FullRights, Lookup("sprk_parentdocument", "sprk_document", which == "archive" ? Eml : SavedAttachment)));
+        Held(World.Row(Standalone), "sprk_parentdocument").Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("eml")]
+    [InlineData("attachment")]
+    [InlineData("saved-attachment")]
+    public async Task ParentRule_AnEmailDocumentToAnyParent_IsRefused(string which)
+    {
+        OrdinaryDocuments();
+        var document = which switch { "eml" => Eml, "attachment" => Attachment, _ => SavedAttachment };
+
+        ParentRefused(await UpdateAsync(document, FullRights, Lookup("sprk_parentdocument", "sprk_document", OrdinaryParent)));
+    }
+
+    [Fact]
+    public async Task ParentRule_AClassifierFault_IsRefused_NeverTheToolsOwnPath()
+    {
+        OrdinaryDocuments();
+        World.AppOnly
+            .Setup(e => e.RetrieveAsync("sprk_document", OrdinaryParent, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("Test: Dataverse faulted."));
+
+        ParentRefused(await UpdateAsync(Standalone, FullRights, Lookup("sprk_parentdocument", "sprk_document", OrdinaryParent)));
+        _fixture.RouteReparents.Should().BeEmpty("the tool's own re-file never ran");
+    }
+
+    [Fact]
+    public async Task ParentRule_AParentTheCallerMayNotFileUnder_AnswersTheToolsAppendToDenial_NotTheIdentityRefusal()
+    {
+        OrdinaryDocuments();
+        _fixture.User.NoAppendTo.Add(Eml);
+
+        var result = await UpdateAsync(Standalone, FullRights, Lookup("sprk_parentdocument", "sprk_document", Eml));
+
+        result.Success.Should().BeFalse();
+        result.ErrorCode.Should().Be(Sprk.Bff.Api.Infrastructure.Dataverse.DataverseUserClientErrorCodes.AccessDenied);
+        result.ErrorMessage.Should().Be("You do not have permission to file this record under the sprk_document it names.");
+        _fixture.User.Patches.Should().BeEmpty();
+    }
+}
