@@ -198,6 +198,23 @@ public sealed class ReleaseRulesAuthTests : IClassFixture<RulesHostFixture>
         (await ErrorCodeOf(rule)).Should().Be("rules.release.store_unavailable");
     }
 
+    [Fact(DisplayName = "500: a code bug in the reader (not a store fault) reaches the global 500, never store_unavailable, on both reads")]
+    public async Task CodeBug_Is500Not503()
+    {
+        await ImportAsync();
+        _fixture.Rig.Cache.Invalidate("environment");
+        _fixture.Rig.Files.Gateway.FailEverything = new NullReferenceException("a bug");
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+
+        var list = await client.GetAsync(RulesUrl);
+        var rule = await client.GetAsync(RuleUrl(RulesReleaseFiles.ReleaseId, "US-PAT-OA-NONFINAL"));
+
+        list.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        rule.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        (await list.Content.ReadAsStringAsync()).Should().NotContain("store_unavailable");
+        (await rule.Content.ReadAsStringAsync()).Should().NotContain("store_unavailable");
+    }
+
     [Theory(DisplayName = "Detail (400): a version that is not a whole number of 1 or more is query_invalid")]
     [InlineData("0")]
     [InlineData("one")]

@@ -105,9 +105,9 @@ public static partial class RulesEndpoints
             result = await reader.ListCurrentAsync(
                 new ReleaseRulesQuery(Blank(jurisdiction), Blank(ipType), Blank(ruleType), Blank(trigger), Blank(q), skipValue, topValue), ct);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        catch (Exception ex) when (IsStoreFault(ex, ct))
         {
-            logger.LogWarning("Rules browser list faulted reading the store ({ExceptionType}); answered 503", ex.GetType().Name);
+            logger.LogWarning(ex, "Rules browser list faulted reading the store ({ExceptionType}); answered 503", ex.GetType().Name);
             return Problem(StatusCodes.Status503ServiceUnavailable, ReleaseImportErrors.StoreUnavailable, "The rules store cannot be read now. Try again later.", http);
         }
 
@@ -140,9 +140,9 @@ public static partial class RulesEndpoints
         {
             result = await reader.ReadRuleAsync(id, ruleKey, versionValue, ct);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        catch (Exception ex) when (IsStoreFault(ex, ct))
         {
-            logger.LogWarning("Rules browser read faulted reading the store ({ExceptionType}); answered 503", ex.GetType().Name);
+            logger.LogWarning(ex, "Rules browser read faulted reading the store ({ExceptionType}); answered 503", ex.GetType().Name);
             return Problem(StatusCodes.Status503ServiceUnavailable, ReleaseImportErrors.StoreUnavailable, "The rules store cannot be read now. Try again later.", http);
         }
 
@@ -156,6 +156,15 @@ public static partial class RulesEndpoints
             _ => Problem(StatusCodes.Status503ServiceUnavailable, result.ErrorCode!, "The release cannot be read now. Try again later.", http),
         };
     }
+
+    /// <summary>
+    /// A fault of what the reader reads through: Dataverse (<see cref="HttpRequestException"/>, an SDK <see cref="System.ServiceModel.FaultException"/>), the file store
+    /// (<see cref="Azure.RequestFailedException"/>, <see cref="IOException"/>), or a timeout. Those answer 503 (the caller retries). Anything else is a code bug and
+    /// reaches the global 500; a cancellation by the caller is not a fault.
+    /// </summary>
+    private static bool IsStoreFault(Exception ex, CancellationToken ct) =>
+        ex is HttpRequestException or System.ServiceModel.FaultException or Azure.RequestFailedException or IOException or TimeoutException
+        || ex is OperationCanceledException && !ct.IsCancellationRequested;
 
     /// <summary>A whole number from <paramref name="min"/> to <paramref name="max"/>, or <paramref name="fallback"/> when absent.</summary>
     private static bool TryWhole(string? text, int fallback, int min, int max, out int value)
