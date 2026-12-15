@@ -4,6 +4,8 @@ using Xunit;
 namespace Spaarke.ArchTests;
 
 /// <summary>
+/// #4311 (owner, 2026-12-15): a communication records its own narrowing too (<c>InheritedAccessPermission.RecordTables</c>),
+/// so every rule below for a "document" holds for a communication: its writers are listed with the document writers.
 /// unified-access-control-r2 task 189 (D7 T7a, #2126) — a document's <c>sprk_accesspermission</c> is max(own narrowing,
 /// inherited), and under D7 its Restricted hides it from partners (task 188). Only the writers that decide it through
 /// <c>InheritedAccessPermission.DecideDocument</c>, with its record in the same update, may write it. A writer that stores a
@@ -79,7 +81,16 @@ public class DocumentAccessPermissionWriterGuardTests
             "field-mapping-server-write-path-r1 task 022b: step 10 of the unified create. A document's value comes only from " +
             "CoreAncestorResolver.DecideNewDocumentAccessPermissionAsync, which decides it through " +
             "InheritedAccessPermission.DecideDocument (or DecideDocumentRaiseOnly where documents lack the record column), and " +
-            "is written with its record in the same create. The other three tables take their parents' value, as before."),
+            "is written with its record in the same create. #4311: a communication's too (RecordsOwnNarrowing). To Do and Event " +
+            "take their parents' value, as before."),
+        new Writer("src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs", "ApplyNewCommunicationAccessPermissionAsync",
+            "#4311: a NEW outbound communication's value, before its create, only from CoreAncestorResolver." +
+            "DecideNewDocumentAccessPermissionAsync (DecideDocument, or DecideDocumentRaiseOnly where communications lack the " +
+            "record column), with that decision's record in the same create."),
+        new Writer("src/server/api/Sprk.Bff.Api/Services/Communication/IncomingAssociationResolver.cs", "ApplyCoreAncestorStampsAsync",
+            "#4311: only a communication NOT yet created (the inbound create's fields), from CoreAncestorResolver." +
+            "DecideNewDocumentAccessPermissionAsync with its record in the same create. An existing communication gets no value " +
+            "here; ApplyDecisionAsync refreshes it after its write (RefreshInheritedAccessPermissionAsync)."),
         new Writer("src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs", "StageEmbeddedAttachmentNarrowing",
             "Ontology task 177 review F1b (uac-r2 binding addition): a sent .eml embeds its attachments' bytes, so it is created " +
             "with the most restrictive OWN value of their source documents (unreadable = Restricted), only Limited or " +
@@ -99,18 +110,16 @@ public class DocumentAccessPermissionWriterGuardTests
     private static readonly IReadOnlyList<Writer> NonDocumentWriters = new[]
     {
         new Writer(Reconciler, "RunAsync",
-            "Task 173: To Do, Event and Communication. A document always goes to DecideDocumentAsync, including where " +
-            "documents lack the record column (TablesWithoutColumn): it is then raised only, never lowered."),
+            "Task 173: To Do and Event. A document or (#4311) a communication always goes to DecideDocumentAsync, including " +
+            "where its table lacks the record column (TablesWithoutColumn): it is then raised only, never lowered."),
         new Writer(Resolver, "RefreshInheritedAccessPermissionAsync",
-            "Task 173: To Do, Event and Communication. A document returns through RefreshDocumentAccessPermissionAsync before " +
-            "this write (InheritedAccessPermission.RecordsOwnNarrowing)."),
+            "Task 173: To Do and Event. A document or (#4311) a communication returns through " +
+            "RefreshDocumentAccessPermissionAsync before this write (InheritedAccessPermission.RecordsOwnNarrowing)."),
         new Writer("src/server/api/Sprk.Bff.Api/Services/Access/SecureRootInheritance.Cascade.cs", "WritePermissionAsync",
             "Task 175: work assignments and projects only (FollowParentsAsync throws for any other table)."),
-        new Writer("src/server/api/Sprk.Bff.Api/Services/Communication/IncomingAssociationResolver.cs", "ApplyCoreAncestorStampsAsync",
-            "Task 173: the communication being associated (CommunicationEntity)."),
         new Writer(Resolver, "StampAsync",
             "Task 189's fence (both overloads): the value comes from InheritedAccessPermissionAsync, which returns none for " +
-            "a document (RecordsOwnNarrowing), so the stamp path never writes one, whoever calls it. Pinned by " +
+            "a document or (#4311) a communication (RecordsOwnNarrowing), so the stamp path never writes one, whoever calls it. Pinned by " +
             "InheritedAccessPermissionStampTests."),
         new Writer(Resolver, "ApplyInheritedAccessPermissionAsync",
             "Task 189's fence: the same helper (its only caller today is the Office To Do create)."),

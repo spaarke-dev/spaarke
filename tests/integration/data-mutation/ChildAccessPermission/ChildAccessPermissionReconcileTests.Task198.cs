@@ -151,22 +151,23 @@ public partial class ChildAccessPermissionReconcileTests
         report.GetProperty("undetermined").GetInt32().Should().Be(1, "an unknown own option is reported, not read as Standard");
         report.GetProperty("restrictedBar").GetProperty("ran").GetInt32().Should().Be(1, "#3705: an unknown own value ranks as Restricted");
         report.GetProperty("problems").EnumerateArray().Select(p => p.GetString()).Should()
-            .ContainSingle(p => p!.Contains(message.ToString("D")) && p.Contains("not a known level"));
+            .ContainSingle(p => p!.Contains(message.ToString("D")) && p.Contains("not Standard, Limited or Restricted"));
         job.World.AccessPermissionWrites.Should().BeEmpty("a parentless row's own value is never written");
         Holds(job, "sprk_communication", message, ExternalUser).Should().BeFalse("the bar removes the external user's share");
         Holds(job, "sprk_communication", message, InternalUser).Should().BeTrue();
     }
 
-    [Theory(DisplayName = "#3707 must-not-fire: a FILED message whose stale own value is Restricted (or no known level) under a Standard matter is not due for the bar")]
-    [InlineData(100000002)]
-    [InlineData(100000099)]
-    public async Task Run_AFiledMessageWhoseStaleOwnValueBars_UnderAStandardMatter_IsNotBarred(int own)
+    [Fact(DisplayName = "#3707 / #4311 must-not-fire: a FILED message whose stale stored Restricted was INHERITED (its record says so) under a Standard matter is not due for the bar, and follows its matter")]
+    public async Task Run_AFiledMessageWhoseStaleRestrictedWasInherited_UnderAStandardMatter_IsNotBarred()
     {
-        // The effective value of a filed message is what it inherits: the reconcile overwrites its stored value, and after a
-        // re-file the stored value may still be the old target's.
+        // #4311: the effective value of a filed message is max(own, inherited). A stored Restricted left by its old Restricted
+        // parent (its record: floor Restricted, no own narrowing) is not its own, so it follows its matter's Standard.
         var job = new Harness();
-        var (_, message, attachment) = SharedMessageUnderAStandardMatter(job);
-        job.World.Set("sprk_communication", message, Column, new OptionSetValue(own));
+        job.World.CommunicationsHaveAccessRecordColumn = true;
+        var (matter, message, attachment) = SharedMessageUnderAStandardMatter(job);
+        job.World.Set("sprk_communication", message, Column, new OptionSetValue(Restricted));
+        job.World.Set("sprk_communication", message, AccessInheritance.Column,
+            new AccessInheritance([$"sprk_matter:{matter:D}"], false, Restricted, false, null).Serialize());
 
         var report = (await job.RunAsync()).GetProperty("accessPermission");
 
@@ -174,6 +175,52 @@ public partial class ChildAccessPermissionReconcileTests
         job.World.AccessPermissionWrites.Should().Contain(("sprk_communication", message, Standard), "it follows its matter");
         Holds(job, "sprk_communication", message, ExternalUser).Should().BeTrue("its effective value is the matter's Standard");
         Holds(job, "sprk_communicationattachment", attachment, ExternalUser).Should().BeTrue();
+    }
+
+    [Theory(DisplayName = "#4311 must-fire: a FILED message whose OWN Restricted (recorded, or a legacy row stricter than its parents) sits under a Standard matter keeps it, is not written, and is barred")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Run_AFiledMessagesOwnRestricted_UnderAStandardMatter_IsKept_AndBarred(bool recorded)
+    {
+        // Before #4311 the run wrote the matter's Standard over it and did not bar it (D7: a filed message equals its roots).
+        var job = new Harness();
+        job.World.CommunicationsHaveAccessRecordColumn = true;
+        var (matter, message, attachment) = SharedMessageUnderAStandardMatter(job);
+        job.World.Set("sprk_communication", message, Column, new OptionSetValue(Restricted));
+        if (recorded)
+        {
+            job.World.Set("sprk_communication", message, AccessInheritance.Column,
+                new AccessInheritance([$"sprk_matter:{matter:D}"], false, Standard, false, Restricted).Serialize());
+        }
+
+        var report = (await job.RunAsync()).GetProperty("accessPermission");
+
+        job.World.AccessPermissionWrites.Should().NotContain(w => w.Table == "sprk_communication" && w.Id == message,
+            "its own Restricted is never lowered to the matter's Standard");
+        AccessInheritance.Parse(job.World.ValueOf<string>("sprk_communication", message, AccessInheritance.Column)).Value!
+            .OwnPermission.Should().Be(Restricted, "the narrowing is (or stays) recorded as its own");
+        report.GetProperty("ownKept").GetInt32().Should().Be(1);
+        report.GetProperty("restrictedBar").GetProperty("ran").GetInt32().Should().Be(1, "its effective value is Restricted");
+        Holds(job, "sprk_communication", message, ExternalUser).Should().BeFalse();
+        Holds(job, "sprk_communicationattachment", attachment, ExternalUser).Should().BeFalse();
+        Holds(job, "sprk_communication", message, InternalUser).Should().BeTrue();
+    }
+
+    [Fact(DisplayName = "#4311 fail closed: a FILED message whose stored value is no known level under a Standard matter is undetermined, not written, and barred")]
+    public async Task Run_AFiledMessageHoldingAnUnknownLevel_IsNotWritten_AndIsBarred()
+    {
+        // Before #4311 the run wrote the matter's Standard over it. Now it is decided as a document is: an unknown stored
+        // level decides nothing (it is not written), and its effective value ranks as Restricted for the bar (#3705).
+        var job = new Harness();
+        var (_, message, _) = SharedMessageUnderAStandardMatter(job);
+        job.World.Set("sprk_communication", message, Column, new OptionSetValue(100000099));
+
+        var report = (await job.RunAsync()).GetProperty("accessPermission");
+
+        job.World.AccessPermissionWrites.Should().NotContain(w => w.Table == "sprk_communication" && w.Id == message);
+        report.GetProperty("undetermined").GetInt32().Should().Be(1);
+        report.GetProperty("restrictedBar").GetProperty("ran").GetInt32().Should().Be(1);
+        Holds(job, "sprk_communication", message, ExternalUser).Should().BeFalse();
     }
 
     [Theory(DisplayName = "#3705 must-fire: a FILED message under a matter whose value is no known level (alone or beside a Restricted project) is barred, still undetermined, and nothing is written")]
@@ -278,8 +325,12 @@ public partial class ChildAccessPermissionReconcileTests
     [Fact(DisplayName = "#3707 must-not-fire: a message on a Direct thread ANCHORED under a Standard matter follows the matter: no bar, and Standard is written as today")]
     public async Task Run_AMessageOnAThreadAnchoredUnderAStandardMatter_FollowsTheMatter()
     {
+        // #4311: its stored Restricted was inherited (its record: floor Restricted, no own narrowing), so it follows the matter.
         var job = new Harness();
-        var (message, _) = SharedThreadedDirectMessage(job, Restricted, job.Root("sprk_matter", Standard));
+        job.World.CommunicationsHaveAccessRecordColumn = true;
+        var (message, thread) = SharedThreadedDirectMessage(job, Restricted, job.Root("sprk_matter", Standard));
+        job.World.Set("sprk_communication", message, AccessInheritance.Column,
+            new AccessInheritance([$"sprk_communicationthread:{thread:D}"], false, Restricted, false, null).Serialize());
 
         var report = (await job.RunAsync()).GetProperty("accessPermission");
 

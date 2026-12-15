@@ -212,13 +212,16 @@ public sealed class EmailDocumentFilingMirrorReviewFixTests
         // The communication and its email documents inherit Restricted from the old matter (no own narrowing: each document's
         // record says the last inherited value was Restricted). After the move to a Standard matter the communication's own value
         // is refreshed first, so each document follows it down, not a reconcile cycle later.
+        // #4311: the communication records its own narrowing too, so its record says the same (the environment has the column).
         var world = new EmailFilingMirrorWorld().StandardDocuments();
+        world.Stamps.CommunicationsHaveAccessRecordColumn = true;
         world.Stamps
             .Add("sprk_matter", OldMatter, ("sprk_accesspermission", new OptionSetValue(Restricted)))
             .Add("sprk_matter", NewMatter, ("sprk_accesspermission", new OptionSetValue(Standard)));
         world.Stamps.Set("sprk_communication", CommunicationId, "sprk_accesspermission", new OptionSetValue(Restricted));
         var inheritedRestricted = new AccessInheritance(
             Array.Empty<string>(), FloorSecure: false, FloorPermission: Restricted, OwnSecure: false, OwnPermission: null).Serialize();
+        world.Stamps.Set("sprk_communication", CommunicationId, AccessInheritance.Column, inheritedRestricted);
         foreach (var document in EmailDocuments)
         {
             world.Stamps.Set("sprk_document", document, "sprk_accesspermission", new OptionSetValue(Restricted));
