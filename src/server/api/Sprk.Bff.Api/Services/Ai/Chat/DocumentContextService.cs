@@ -125,6 +125,15 @@ public sealed class DocumentContextService
             "Loading document context for {DocumentId}, hasUserMessage={HasUserMessage}",
             documentId, latestUserMessage != null);
 
+        // Task 055 (#4235): a turn with no document passes an empty id. That is a normal state,
+        // not a failure — return the empty context without calling Dataverse (which would throw
+        // FormatException on Guid.Parse and log it as a warning on every such turn).
+        if (string.IsNullOrWhiteSpace(documentId))
+        {
+            _logger.LogDebug("No document id on this turn; skipping document context");
+            return DocumentContextResult.Empty(documentId);
+        }
+
         // 1. Load document metadata from Dataverse
         DocumentEntity? document;
         try
