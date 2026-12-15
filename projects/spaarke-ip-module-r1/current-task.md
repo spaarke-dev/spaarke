@@ -1,13 +1,13 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-15 (037b b3a merged)
+> **Last Updated**: 2026-12-15 (037b b3b built, awaiting uac-r2 pass 1)
 > **Format**: CURRENT state only. Standing directives and gotchas are in the project `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Active task** | **037b slice b3b** (next; not started). b3a MERGED into the work branch 2026-12-15 (3876761004, owner go; uac-r2 AGREE at 9937792eef after two passes + scoped check). b3b = the Decision Record for a run, keyed on (run, final status), append-only; completer only from CompletedBy of a Completed run, worded "completed the run". Then **b4** (creating Action + the rules.evaluate `ipmember` trigger per member of a Completed run; none on Failed). Branch for b3b: cut from the work branch tip. 061 COMPLETED 2026-12-13 (owed: the IFamilyMemberSource adapter when rules t420 lands). |
+| **Active task** | **037b slice b3b** (FULL, opus tier; owner go "start b3b" 2026-12-15). Branch `ip-r1/task-037b3b` in `C:\wt\ip037` (local), head dd01bc8f9a. **Do not move that head**: uac-r2 exports it with git archive for pass 1 (queued behind #4311, #4335 and rules #4333). Built: Decision Record keyed on (run, final status), append-only; completer as fact `completedTheRunBy` in sprk_factsnapshot (no column); record-only pass on a Completed redelivery (Q1 (a)); Failed record best-effort from both the job and the commit through one shared `IpWizardDecisionRecorder` (pinned: 2 callers); fault code `ip_wizard_decision.failed_record_not_written`; final-delivery code `ip_wizard_decision.record_not_written`. Notes: task-037b3b-notes.md. NEXT: pass 1 findings → fix → pass 2 → owner go to merge → b4. |
 | **038a test fallout** | FIXED and merged 841fe49740 (uac-r2 accepted at d718609827; owner go): IP test worlds hold an IP owner team; record_owner_ip_owner_team_unresolved is Retryable in RecordProcedureDecisionJob (never a default-team fallback). Full BFF run: 29 load timeouts in host-based tests, which pass alone (311/311). |
 | **Branch tip** | `work/spaarke-ip-module-r1`, pushed (4378a9eba9 or later). Contains 037b b1/b2a/b2b/b2c + engine path, 038a + its fallout fix, 061; uac-r2 reviews complete for both (038a Pester 892/892, 5.7.1). |
 | **037b remaining** | b3b, b4. b3a known limits (task-037b3a-notes.md): K6 plain membership mode lists link ids by creator (ids only); K7 a run with no requester stays Completing, and the stalled-run sweep (DEF-26 #4278 item 2); CodeLines `//`-in-string limit; Readers 4/0/0 shows a link's requester to row readers (accepted). Deploy order: DEV creator column -Verify PASS (done 2026-12-15) before any BFF with b3a reaches DEV. |
