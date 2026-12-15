@@ -230,6 +230,11 @@ public class RecordOwnerAssignmentCensusTests
         new CensusEntry("IpWizardRunWriter.cs", "sprk_ipwizardrun", 1, Disposition.Routed,
             "spaarke-ip-module-r1 task 037b (b1): a family wizard run row is the family's child (RecordOwnershipContext.ForChild: the basis "
             + "right is a citation, the users are not parents); a refusal writes nothing (OwnerRefused)."),
+        new CensusEntry("IpWizardLinkWriter.cs", "sprk_iprightlink", 1, Disposition.Routed,
+            "spaarke-ip-module-r1 task 037b (b3a; uac-r2 b3a ruling 1): the family wizard run job's fixed-body, app-only priority link "
+            + "writer, a named exception to FR-27 (its only caller is the run job, IpWizardRunJobWriterGuardTests). The link is a child of "
+            + "its rows (RecordOwnershipContext.ForChild, the same question as a caller-made link), so a Secure family's link is the Secure "
+            + "owners'; any answer that is not Owned throws RecordOwnerUnresolvedException and the delivery is retried."),
         new CensusEntry("CommunicationParticipantIndexer.cs", "sprk_communicationparticipant", 1, Disposition.Routed,
             "Participant index rows name the people on a message — content of it (ContentOf); a refusal writes none "
             + "(best-effort index, self-heals next pass)."),

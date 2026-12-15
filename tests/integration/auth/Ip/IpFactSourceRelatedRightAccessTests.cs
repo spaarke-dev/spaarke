@@ -1,7 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
+using Moq;
 using NodaTime;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
@@ -303,6 +305,66 @@ public class IpFactSourceRelatedRightAccessTests
         (await source.ReadAsync(IpFactsScenario.Open, Now, UserCaller())).Status.Should().Be(IpFactReadStatus.Forbidden);
         (await source.ReadAfterAccessCheckAsync(IpFactsScenario.Open, Now, RouteContext(IpFactsScenario.Open), CancellationToken.None)).Status
             .Should().Be(IpFactReadStatus.Forbidden);
+    }
+
+    // =====================================================================================
+    // 5. Task 037b b3a (uac-r2 b3a ruling 2c): a link the run job writes is no access path
+    // =====================================================================================
+
+    /// <summary>
+    /// The world after the family wizard's run job wrote the subject's carried priority claim to <c>WalledTarget</c> (a right of another family
+    /// the outsider cannot read) through the REAL link writer, as the application; the scenario's own link to that right is removed first, so
+    /// the only link to it is the job's.
+    /// </summary>
+    private static async Task<IpFactsScenario> WithJobWrittenLinkAsync()
+    {
+        var s = new IpFactsScenario();
+        var runId = Guid.Parse("037b3a00-0000-4000-8000-0000000000a1");
+        var runRow = Guid.Parse("037b3a00-0000-4000-8000-0000000000ff");
+        s.World.Remove("sprk_iprightlink", IpFactsScenario.WalledLink);
+        s.World.Row("sprk_ipright", IpFactsScenario.Open)["sprk_filingbatchid"] = runId.ToString("D");
+        s.World.Entities.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Guid.NewGuid());
+        s.World.Entities.Setup(e => e.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Entity row, CancellationToken _) => s.World.Add(row.LogicalName, row.Id, [.. row.Attributes.Select(a => (a.Key, (object?)a.Value))]).Id);
+        var inputs = $$"""{"v":2,"members":[],"carried":[{"to":"{{IpFactsScenario.WalledTarget:D}}","outsideOffice":null,"outsideNumber":null,"outsideDate":null}]}""";
+        s.World.Add(IpWizardRunWriter.Table, runRow, (IpWizardRunWriter.RunIdColumn, runId.ToString("D")),
+            (IpWizardRunWriter.FamilyColumn, InMemoryEntityWorld.Ref("sprk_ipfamily", IpFactsScenario.FamilyId)),
+            (IpWizardRunWriter.BasisRightColumn, InMemoryEntityWorld.Ref("sprk_ipright", IpFactsScenario.ReadableTarget)),
+            (IpWizardRunWriter.ActionColumn, "pct-national-phase"), (IpWizardRunWriter.InputsColumn, inputs),
+            // The run's requester (follow-up: every job-written link records it; a row without one writes nothing).
+            (IpWizardRunWriter.RequestedByColumn, InMemoryEntityWorld.Ref("systemuser", Guid.Parse("037b3a00-0000-4000-8000-00000000000a"))),
+            (IpWizardRunWriter.InputsHashColumn, IpWizardRunWriter.InputsHashOf(inputs)),
+            (IpWizardRunWriter.StatusColumn, InMemoryEntityWorld.Opt((int)IpWizardRunStatus.Completing)), ("versionnumber", 7L));
+        var run = await new IpWizardRunWriter(s.World.Entities.Object, new RecordOwnershipResolverDouble(), TimeProvider.System,
+            NullLogger<IpWizardRunWriter>.Instance).FindAsync(runId, default);
+
+        var written = await new IpWizardLinkWriter(s.World.Entities.Object, new RecordOwnershipResolverDouble(), NullLogger<IpWizardLinkWriter>.Instance)
+            .WriteAsync(run!, [IpFactsScenario.Open], default);
+
+        written.Written.Should().Be(1, "the job's writer wrote the carried claim");
+        // The run is done: its row and run key leave the read, so only the link differs from the scenario.
+        s.World.Remove(IpWizardRunWriter.Table, runRow);
+        s.World.Row("sprk_ipright", IpFactsScenario.Open).Attributes.Remove("sprk_filingbatchid");
+        return s;
+    }
+
+    [Fact]
+    public async Task ALinkTheRunJobWrote_ToATargetTheReaderCannotRead_DoesNotShowTheTarget_AndAnInsiderSeesIt()
+    {
+        var (outsiderSource, _) = SourceFor(await WithJobWrittenLinkAsync(), s => s.Outsider());
+        var (insiderSource, _) = SourceFor(await WithJobWrittenLinkAsync(), s => s.Insider());
+        var absentWorld = await WithJobWrittenLinkAsync();
+        RemoveHidden(absentWorld);
+        var (absentSource, _) = SourceFor(absentWorld, s => s.Insider());
+
+        var outsider = (await outsiderSource.ReadAsync(IpFactsScenario.Open, Now, UserCaller())).Document!.Value;
+        var insider = (await insiderSource.ReadAsync(IpFactsScenario.Open, Now, UserCaller())).Document!.Value;
+        var absent = (await absentSource.ReadAsync(IpFactsScenario.Open, Now, UserCaller())).Document!.Value;
+
+        OtherIds(insider).Should().Contain(IpFactsScenario.WalledTarget.ToString("D"), "must fire: a reader with Read on the target sees the job's link");
+        OtherIds(outsider).Should().Equal(IpFactsScenario.ReadableTarget.ToString("D"));
+        outsider.GetRawText().Should().NotContain(IpFactsScenario.WalledTarget.ToString("D"), "a link is never access: the reader trims by Read on its target");
+        Normal(outsider).Should().Be(Normal(absent), "hidden looks like absent");
     }
 
     // =====================================================================================

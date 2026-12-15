@@ -322,6 +322,11 @@ public class IpOwnerRuleCensusTests
         // not Owned (Q3): nothing is written, so the row is never left owned by the application user.
         new("IpWizardRunWriter.cs", "sprk_ipwizardrun", 1, "IpWizardRunWriter.StartRowAsync",
             "RecordOwnershipContext.ForChild(row)", "if (!owner.IsOwned)"),
+        // Task 037b b3a (uac-r2 b3a ruling 1d): the run job's priority links, written as the application by the fixed-body link writer
+        // (its only caller is the run job). Its owner comes from the resolver over ForChild(row) (from-right, to-right, family stamp), the
+        // same question as a caller-made link; any answer that is not Owned throws and nothing is written.
+        new("IpWizardLinkWriter.cs", "sprk_iprightlink", 1, "IpWizardLinkWriter.WriteOneAsync",
+            "RecordOwnershipContext.ForChild(row)", "if (!owner.IsOwned)"),
     ];
 
     /// <summary>The IP writers the scanner cannot see, each with the resolver call it must make.</summary>
@@ -400,9 +405,11 @@ public class IpOwnerRuleCensusTests
                 + body + " await _entities.CreateAsync(row, ct); } }",
         };
         var none = Array.Empty<IpWriter>();
+        // The control's world holds the run writer only, so it is held to the run row's entry (task 037b b3a added the link writer's).
+        var runRow = Census.Where(c => c.FileName == "IpWizardRunWriter.cs").ToList();
 
         // Must not fire: the listed shape (the ForChild question and the non-Owned refusal).
-        Assert.Empty(Problems(Writer(ask + " " + ownedOnly), Census, none));
+        Assert.Empty(Problems(Writer(ask + " " + ownedOnly), runRow, none));
         // Must fire: the run row's create is not listed.
         Assert.Contains(Problems(Writer(ask + " " + ownedOnly), Array.Empty<IpCreate>(), none), p => p.Contains("unlisted create of sprk_ipwizardrun", StringComparison.Ordinal));
         // Must fire: the writer writes whatever the resolver answered (no non-Owned refusal).

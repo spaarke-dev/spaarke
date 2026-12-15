@@ -926,12 +926,13 @@ public sealed class MembershipResolverService : IMembershipResolverService
 
             if (string.Equals(field, CreatorPersonAttribute, StringComparison.OrdinalIgnoreCase)
                 && string.Equals(d.IdentityType, "SystemUser", StringComparison.OrdinalIgnoreCase)
-                && Sprk.Bff.Api.Services.Dataverse.RecordCreatorPerson.IsStamped(entityType))
+                && Sprk.Bff.Api.Services.Dataverse.RecordCreatorPerson.IsTrustedForAccess(entityType))
             {
                 // Task 147 r1: discovered only where the column exists (the schema scripts put it on the roots and the
                 // stamped child tables), so a table without it never names it in the query. Bound under the human rule
                 // below, with Created By. #2273: and only on a table the BFF stamps — elsewhere the column may be
-                // unsecured, so any Write holder could name anyone as its creator.
+                // unsecured, so any Write holder could name anyone as its creator. Never on a provenance-only table
+                // (spaarke-ip-module-r1 037b, uac-r2 condition c: an IP right link).
                 creatorPerson = d;
             }
 

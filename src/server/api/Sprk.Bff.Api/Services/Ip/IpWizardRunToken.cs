@@ -19,15 +19,27 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// no status, no existing right id), so a retry after a partial commit and a completer who sees less hash the same, and the hash is not a probe
 /// of another person's view.</para>
 /// <para><b>Canonical.</b> Fixed property order, facts sorted by name (ordinal, lower case), ids as "D", dates as yyyy-MM-dd, no whitespace.</para>
+/// <para><b>Version 2 (task 037b b3a; uac-r2 b3a ruling 2).</b> The JSON starts with <c>"v":2</c>; each member also records the office id
+/// and the parent the server chose (reference data and the action's rule, the same for every caller), and the run records the priority
+/// claims its members carry (<c>"carried"</c>: the basis right's claimed PRIORITY claims, as the committer's composition kept them; empty for
+/// a Paris filing, whose one claim is to the basis right). The run-completion job writes only what is recorded here and derives nothing new
+/// as the application; a run recorded before version 2 has no <c>"carried"</c>, and the job writes no carried claim for it (coded). The
+/// carried claims depend on what the committer can read: a completer who cannot read a carried target composes other inputs and is refused
+/// as inputs drift (b3a known limit).</para>
 /// </remarks>
 internal static class IpWizardRunInputs
 {
+    /// <summary>The canonical inputs version this build writes (<c>"v"</c>). A row without it is version 1.</summary>
+    internal const int Version = 2;
+
     /// <summary>The canonical inputs JSON (the run row's <c>sprk_inputs</c>). Private: only <see cref="InputsHash.Canonical.Of"/> makes it, with its hash.</summary>
     private static string CanonicalJson(
-        Guid familyId, Guid basisRightId, string action, IpFamilyWizardRequest request, IReadOnlyList<IpFamilyWizardMemberPreview> composed)
+        Guid familyId, Guid basisRightId, string action, IpFamilyWizardRequest request, IReadOnlyList<IpFamilyWizardMemberPreview> composed,
+        IReadOnlyList<IpWizardLinkPreview> carried)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(composed);
+        ArgumentNullException.ThrowIfNull(carried);
         var requested = request.Members ?? [];
         if (composed.Count != requested.Count)
             throw new ArgumentException("The composition must hold one entry per requested member.", nameof(composed));
@@ -36,6 +48,7 @@ internal static class IpWizardRunInputs
         using (var json = new Utf8JsonWriter(buffer))
         {
             json.WriteStartObject();
+            json.WriteNumber("v", Version);
             json.WriteString("family", familyId.ToString("D"));
             json.WriteString("basis", basisRightId.ToString("D"));
             json.WriteString("action", action);
@@ -48,7 +61,9 @@ internal static class IpWizardRunInputs
                 json.WriteStartObject();
                 json.WriteNumber("index", i);
                 json.WriteString("office", (asked.Office ?? string.Empty).Trim().ToUpperInvariant());
+                WriteId(json, "officeId", member.OfficeId);
                 WriteId(json, "filingType", member.FilingTypeId);
+                WriteId(json, "parent", member.ParentRightId);
                 if (member.MemberKey is { } key)
                     json.WriteString("memberKey", key);
                 else
@@ -72,10 +87,85 @@ internal static class IpWizardRunInputs
             }
 
             json.WriteEndArray();
+            json.WriteStartArray("carried");
+            foreach (var claim in carried)
+            {
+                json.WriteStartObject();
+                WriteId(json, "to", claim.ToRightId);
+                WriteId(json, "outsideOffice", claim.OutsideOfficeId);
+                if (claim.OutsideNumber is { } number)
+                    json.WriteString("outsideNumber", number);
+                else
+                    json.WriteNull("outsideNumber");
+                if (claim.OutsideDate is { } date)
+                    json.WriteString("outsideDate", date);
+                else
+                    json.WriteNull("outsideDate");
+                json.WriteEndObject();
+            }
+
+            json.WriteEndArray();
             json.WriteEndObject();
         }
 
         return Encoding.UTF8.GetString(buffer.ToArray());
+    }
+
+    /// <summary>One member of a run as its canonical inputs record it (version 2 adds the office id and the parent).</summary>
+    internal sealed record RecordedMember(int Index, string? MemberKey, Guid? OfficeId, Guid? FilingTypeId, Guid? ParentRightId);
+
+    /// <summary>One priority claim the run's members carry, as the committer's composition recorded it: a right, or an outside filing.</summary>
+    internal sealed record RecordedClaim(Guid? ToRightId, Guid? OutsideOfficeId, string? OutsideNumber, string? OutsideDate);
+
+    /// <summary>A run's canonical inputs as recorded: the version, the members, and the carried claims (<c>null</c> before version 2).</summary>
+    internal sealed record Recorded(int Version, IReadOnlyList<RecordedMember> Members, IReadOnlyList<RecordedClaim>? Carried);
+
+    /// <summary>
+    /// Task 037b b3a: reads a run row's canonical inputs (<c>sprk_inputs</c>) back, for the run-completion job; <c>null</c> when they are not
+    /// canonical inputs this build can read. Only the job reads them, after checking the row's hash is the hash of this JSON.
+    /// </summary>
+    internal static Recorded? Read(string? inputsJson)
+    {
+        if (string.IsNullOrEmpty(inputsJson))
+            return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(inputsJson);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("members", out var members) || members.ValueKind != JsonValueKind.Array)
+                return null;
+            var version = root.TryGetProperty("v", out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : 1;
+            if (version < 1 || version > Version)
+                return null;
+
+            var recorded = new List<RecordedMember>();
+            foreach (var m in members.EnumerateArray())
+            {
+                recorded.Add(new RecordedMember(m.GetProperty("index").GetInt32(), TextOf(m, "memberKey"), version >= 2 ? IdOf(m, "officeId") : null,
+                    IdOf(m, "filingType"), version >= 2 ? IdOf(m, "parent") : null));
+            }
+
+            List<RecordedClaim>? claims = null;
+            if (version >= 2)
+            {
+                if (!root.TryGetProperty("carried", out var carried) || carried.ValueKind != JsonValueKind.Array)
+                    return null;
+                claims = carried.EnumerateArray()
+                    .Select(c => new RecordedClaim(IdOf(c, "to"), IdOf(c, "outsideOffice"), TextOf(c, "outsideNumber"), TextOf(c, "outsideDate")))
+                    .ToList();
+            }
+
+            return new Recorded(version, recorded, claims);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
+        {
+            return null;
+        }
+
+        static string? TextOf(JsonElement e, string name) =>
+            e.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
+
+        static Guid? IdOf(JsonElement e, string name) => TextOf(e, name) is { } text ? Guid.Parse(text) : null;
     }
 
     /// <summary>
@@ -112,11 +202,13 @@ internal static class IpWizardRunInputs
             /// <summary><see cref="IpWizardRunWriter.InputsHashOf"/> of <see cref="Json"/>.</summary>
             internal InputsHash Hash { get; }
 
-            /// <summary>The ONE factory: the canonical JSON of the request as the server re-composed it, and its hash.</summary>
+            /// <summary>The ONE factory: the canonical JSON of the request as the server re-composed it, and its hash. <paramref name="carried"/>:
+            /// the priority claims the run's members carry (<see cref="IpFamilyWizardService.CarriedClaimsOf"/>); none when not given.</summary>
             internal static Canonical Of(
-                Guid familyId, Guid basisRightId, string action, IpFamilyWizardRequest request, IReadOnlyList<IpFamilyWizardMemberPreview> composed)
+                Guid familyId, Guid basisRightId, string action, IpFamilyWizardRequest request, IReadOnlyList<IpFamilyWizardMemberPreview> composed,
+                IReadOnlyList<IpWizardLinkPreview>? carried = null)
             {
-                var json = CanonicalJson(familyId, basisRightId, action, request, composed);
+                var json = CanonicalJson(familyId, basisRightId, action, request, composed, carried ?? []);
                 return new Canonical(json, new InputsHash(IpWizardRunWriter.InputsHashOf(json)));
             }
 
