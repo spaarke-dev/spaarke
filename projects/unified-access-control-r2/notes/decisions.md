@@ -2153,3 +2153,4 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
 - IP b3b pass 1 started on dd01bc8f9a.
 - PR #4314 merged to master as fdddc903f8 (messaging-r4, owner's go there); #4211 and #4212 closed. It goes to dev in the next BFF candidate.
 - #4343 (DI-068) filed by field-mapping on the owner's yes: area-only wording checked, neutral; the mechanism stays in the private note. Design with uac-r2 after #4335 merges.
+- #4311 pass-1 fixes in (cd8dc75c50, ebeb1a2f9d, a18260b780, 1f438e16dc; pushed): every mutant of a new must-fire test turned it red; filtered unit tests 9851/0; ArchTests 3505/0. A Limited source carries Limited (as ruled: the source's level). Pass 2 (full) started on 1f438e16dc. Guard gap filed: https://github.com/spaarke-dev/spaarke/issues/4344.
