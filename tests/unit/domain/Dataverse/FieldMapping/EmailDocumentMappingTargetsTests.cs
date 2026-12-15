@@ -41,6 +41,8 @@ public class EmailDocumentMappingTargetsTests
     [InlineData(" SPRK_ParentDocument ")]
     [InlineData("sprk_ParentDocument@odata.bind")]
     [InlineData("_sprk_relatedcommunication_value")]
+    [InlineData("sprk_sourcetype")] // uac-r2 review A2 (2026-12-15)
+    [InlineData(" SPRK_SourceType ")]
     public void TheTwoLinkColumns_AreRefusedOnEveryDocument_InAnyForm(string column)
     {
         EmailDocumentMappingTargets.Refuses(Document, column, isEmailDocument: false).Should().BeTrue("must fire on any document");

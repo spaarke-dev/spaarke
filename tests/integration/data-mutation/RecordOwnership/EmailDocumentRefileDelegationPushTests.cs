@@ -65,6 +65,26 @@ public class EmailDocumentRefileDelegationPushTests
         results.Should().HaveCount(2).And.OnlyContain(r => r.Status == FieldMappingStatus.Skipped);
     }
 
+    [Theory]
+    [InlineData("sprk_sourcetype")]
+    [InlineData(" SPRK_SourceType ")]
+    public async Task A2_APushRule_OntoADocumentsSourceType_IsSkipped_AndThePlainColumnIsPushed(string target)
+    {
+        // Uac-r2 review (2026-12-15): the source type decides whether a document linked to a communication is one of its email
+        // attachments. A push writing it (here: Email Attachment onto an ordinary document) would reclassify the document.
+        var (updated, failed, skipped, errors, results) = await Push(
+            Rule("sprk_name", "sprk_documentdescription", "Text"),
+            Rule("sprk_sourcetypevalue", target, "OptionSet"));
+
+        (updated, failed, skipped).Should().Be((1, 0, 0));
+        errors.Should().BeEmpty();
+        _writes.Verify(w => w.UpdateExistingRecordFieldsAsync(
+            "sprk_document", Child,
+            It.Is<Dictionary<string, object?>>(f => f.Count == 1 && f.ContainsKey("sprk_documentdescription")),
+            Caller, It.IsAny<CancellationToken>()), Times.Once);
+        results.Should().ContainSingle(r => r.TargetField == target).Which.Status.Should().Be(FieldMappingStatus.Skipped);
+    }
+
     private static FieldMappingRuleDto Rule(string source, string target, string type) =>
         new() { SourceField = source, TargetField = target, SourceFieldType = type, TargetFieldType = type };
 
@@ -81,6 +101,7 @@ public class EmailDocumentRefileDelegationPushTests
                 ["sprk_matterid"] = Guid.Parse("15600000-0000-4000-8000-0000000000a1"),
                 ["sprk_communicationid"] = Guid.Parse("15600000-0000-4000-8000-0000000000a2"),
                 ["sprk_documentid"] = Guid.Parse("15600000-0000-4000-8000-0000000000a3"),
+                ["sprk_sourcetypevalue"] = 659490004, // Email Attachment
             },
             "sprk_document",
             new[] { Child },
