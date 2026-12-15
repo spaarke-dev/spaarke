@@ -178,7 +178,12 @@ describe('patchCommunicationFiling: each answer', () => {
   });
 
   it('409 reasonCode=refile_unfinished → unfinished', async () => {
-    respond(409, { title: 'Conflict', status: 409, detail: 'was saved; refile_unfinished', reasonCode: 'refile_unfinished' });
+    respond(409, {
+      title: 'Conflict',
+      status: 409,
+      detail: 'was saved; refile_unfinished',
+      reasonCode: 'refile_unfinished',
+    });
     await expect(changeCommunicationFiling(request, NEW_MATTER, OLD_MATTER)).resolves.toEqual({
       ok: false,
       reason: 'unfinished',
