@@ -2137,3 +2137,9 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   - The response key spelling: fails closed (503).
   - The paging cookie: covered by the full-page refusal.
 - 2026-12-15: PublicConfig__FeatureFlags__messageAttachments=true set on spaarke-bff-dev at 17:48:31Z on the owner's go in this session ("Yes, set it"), for messaging-r4 task 030. Restart 17:49:10Z, same instance; /api/config featureFlags {"messageAttachments":true}; /healthz 200. 10-minute check PASS: 0 5xx, 0 exceptions, no failed dependencies, no sev>=3; 401s baseline; 422 ×3 PUT /api/agent-profile/person and 400 ×1 document upload are validation answers, unrelated. Build 89 unchanged.
+- PR #4335 pass 2 (797c6147ad): AGREE, with three small items before the merge:
+  1. Tighten CopiedOnly to SourceField == sprk_accesspermission (K1, "when unsure, own").
+  2. A test for the catch path that keeps the staged record (F4-1).
+  3. A seam test for the adapter-default and value guards (F4-2).
+  No F1 or F2. It merges cleanly with #4311; #4311 adds a communication case. Scoped check of the new head next.
+- Rules #4333 pass 1 started on dc724204c3.
