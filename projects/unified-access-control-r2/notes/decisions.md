@@ -2039,3 +2039,9 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
 
 ## 2026-12-15 — #4328 (156, word-add-in) review at df81085c18: CHANGES
 Two Opus passes (gate; inheritance). Build clean; targeted tests pass. Fix in PR: A1 sprk_emailmessageid writable by PUT/chat tool then CrossPathLink re-links app-only (refuse in gate + PUT; CrossPathLink links only unlinked archives); A2 field-mapping push/Repair can write sprk_sourcetype (refuse in mapping targets); A3 gate runs before caller AppendTo on new parent (check AppendTo first); B1 D1 marker pending lists documents never checked for the person; B2 DocumentsLeftBehind>0 read as done; B3 marker write failure ignored (prefer one write of C for move + Resolved); B4 gate delegates by class not by Follows. Ruling B4: a document that does not follow C keeps its own re-file, checked as the caller on that document only, never moves or confirms C. B6 tests: non-email C floor, must-not-loosen at each new refresh site, guard extension. To file: B5 field-mapping push re-files without inherited-AP refresh; A4 Rule C const resolution. Next: scoped check + one full Opus pass on the fix head.
+
+## 2026-12-15 — #4328 rulings during fixes
+- A3 → (b): keep the early AppendTo/narrowing check in PUT and the core's own check (two calls; fail closed). No "already authorized" field on DocumentRefileCore's request (new surface, skippable). DocumentWriteRouteNarrowingTests: assert at least once, plus a must-fire test where the early check allows and the core refuses.
+- B3 fallback accepted: no mark held → no confirm, answer Unfinished; PATCH /filing 400 contract kept.
+- A2 side effect accepted: no mapping (create or push) sets sprk_sourcetype on any document. word-add-in counts dev rules targeting it (read-only) and states it in the PR body.
+- Filed by word-add-in: #4329 (B5), #4330 (A4).
