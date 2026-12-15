@@ -281,7 +281,7 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
 
     // ── Commit ───────────────────────────────────────────────────────────────────────────────────────────────
 
-    [Fact(DisplayName = "408 AC2: a commit with the matching hash executes the previewed plan under the interactive run")]
+    [Fact(DisplayName = "408 AC2: a commit with the matching hash executes the previewed plan under the interactive run, with its release's office zones (411-pre)")]
     public async Task Commit_WithTheMatchingHash_ExecutesThePlan()
     {
         var h = await WithIntentsAsync();
@@ -302,6 +302,8 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
         request.CorrelationId.Should().Be("corr-408");
         request.SettingsVersion.Should().Be(EvaluateActionJobHandler.UnversionedSettings);
         PlanJson.Hash(request.Plan).Should().Be(preview.PlanHash, "the executor is given the plan the user previewed");
+        request.OfficeZones.Should().NotBeNull("task 411-pre: the zones of the release the plan was evaluated under");
+        request.OfficeZones!.Values.Should().Contain("America/New_York");
     }
 
     [Fact(DisplayName = "418b (uac-r2 pass 1): a commit records the docketing settings version in force, not none")]

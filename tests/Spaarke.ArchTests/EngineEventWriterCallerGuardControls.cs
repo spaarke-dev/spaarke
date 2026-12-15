@@ -11,3 +11,13 @@ internal static class EngineWriterControlInsideTheEngine
     internal static Task<EngineEventCreateResult> Run(IEngineEventCreator creator, EngineRunRoute route, EngineEventCreate create) =>
         creator.CreateAsync(route, create, null, CancellationToken.None);
 }
+
+/// <summary>
+/// MUST FIRE for the Miss route's own guard (task 411a): a caller in the engine's namespace, where the general C1 guard is silent; only the miss
+/// sweep may call the Miss route.
+/// </summary>
+internal static class EngineWriterControlMissInsideTheEngine
+{
+    internal static Task<EngineEventWriteResult> Run(EngineEventWriter writer, EngineRunRoute route, EngineEventMiss miss) =>
+        writer.MarkMissedAsync(route, miss, CancellationToken.None);
+}

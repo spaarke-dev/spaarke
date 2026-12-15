@@ -6,7 +6,8 @@
 
 .DESCRIPTION
     WRITTEN ONLY IN TASK 300; NEVER RUN BY IT. The live apply is task 700, with the owner's go. Task 500b-1 added one column,
-    sprk_candidatepayload, and did not run the script either (the main session applies it on DEV).
+    sprk_candidatepayload, and did not run the script either (the main session applies it on DEV). Task 411-pre added one column,
+    sprk_officetimezone, and did not run the script either (the DEV apply is the owner's go).
 
     Idempotent, additive Dataverse Web API metadata script. Every item is check-then-create; a second -Apply run reports every item
     as skipped and creates nothing. Nothing is ever deleted, renamed, retyped or relabelled, and no row is written (no backfill:
@@ -25,13 +26,16 @@
         sprk_calendarversion    text 50    Version / release of the office calendar used for date arithmetic.
         sprk_fieldprovenance    multiline  Per-field stamp (value hash, run id, time) written only by the engine, so a manual edit
                                            can be told from an engine value (task 010 section 5, needed by task 404). JSON.
+        sprk_officetimezone     text 64    The IANA time zone id of the office calendar an engine Task was created under (task
+                                           411-pre; the miss sweep, task 411, reads the office-local date from it). 64: the longest
+                                           IANA id is 32 characters; the rest is headroom, never a reason to truncate.
       Block (task 010 decision U-09: a column on sprk_event, NOT an sprk_eventset lookup; the owner may overrule)
         sprk_blockid            text 100   The block (family instance) this member belongs to.
         sprk_memberkey          text 200   The member's key inside the block.
         sprk_closuregroup       text 100   The closure group inside the block.
         sprk_familystatus       choice     Active / Dormant / Superseded: where this member stands in its family (design 5.2).
       Outcome
-        sprk_completionoutcome  choice     Completed / Extended / Waived / Abandoned / Missed / Closed by block / Not applicable.
+        sprk_completionoutcome  choice     Completed / Extended / Waived / Abandoned / Date passed / Closed by block / Not applicable.
       Intent claim
         sprk_intentkey          text 200   The executor's atomic claim (task 402): the deterministic intentId of task 106. Holds an
                                            ALTERNATE KEY (schema name sprk_event_intentkey) so a duplicate create is refused by the
@@ -141,6 +145,10 @@ $Specs = @(
         Desc = 'Version of the rules engine that evaluated the rule (FR-14, FR-27).' }
     @{ Group = 'provenance'; Kind = 'String'; Column = 'sprk_calendarversion'; Schema = 'sprk_CalendarVersion'; Display = 'Calendar Version'; Max = 50
         Desc = 'Version or release of the office calendar used for the date arithmetic (FR-14, FR-27).' }
+    # Task 411-pre (owner 2026-12-14; task 411 design decision 1): the office zone, written only by the engine at create. Its width is
+    # EngineEventColumns.OfficeTimeZoneMaxLength (Services/Rules/Execution/EngineEventColumns.cs): the longest IANA id is 32 characters.
+    @{ Group = 'provenance'; Kind = 'String'; Column = 'sprk_officetimezone'; Schema = 'sprk_OfficeTimeZone'; Display = 'Office Time Zone'; Max = 64
+        Desc = 'IANA time zone id of the office calendar an engine Task was created under (for example America/New_York). Written only by the rules engine; read only from engine-stamped Tasks (task 411).' }
     @{ Group = 'provenance'; Kind = 'Memo'; Column = 'sprk_fieldprovenance'; Schema = 'sprk_FieldProvenance'; Display = 'Field Provenance'; Max = 100000
         Desc = 'JSON written only by the engine: for each field the engine wrote, the value hash, run id and time. A field whose current value no longer matches its stamp reads as manual (task 010 section 5).' }
     @{ Group = 'block'; Kind = 'String'; Column = 'sprk_blockid'; Schema = 'sprk_BlockId'; Display = 'Block Id'; Max = 100
@@ -153,8 +161,8 @@ $Specs = @(
         Labels = @('Active', 'Dormant', 'Superseded')
         Desc = 'Where this member stands in its family: Active, Dormant (not yet in play) or Superseded (replaced by a later member or a completion) (FR-14, design 5.2).' }
     @{ Group = 'outcome'; Kind = 'Choice'; Column = 'sprk_completionoutcome'; Schema = 'sprk_CompletionOutcome'; Display = 'Completion Outcome'
-        Labels = @('Completed', 'Extended', 'Waived', 'Abandoned', 'Missed', 'Closed by block', 'Not applicable')
-        Desc = 'How a Task was closed: Completed, Extended, Waived, Abandoned, Missed, Closed by block (a sibling completed) or Not applicable (FR-05, design 5.2).' }
+        Labels = @('Completed', 'Extended', 'Waived', 'Abandoned', 'Date passed', 'Closed by block', 'Not applicable')
+        Desc = 'How a Task was closed: Completed, Extended, Waived, Abandoned, Date passed, Closed by block (a sibling completed) or Not applicable (FR-05, design 5.2).' }
     @{ Group = 'intent'; Kind = 'String'; Column = $IntentColumn; Schema = 'sprk_IntentKey'; Display = 'Intent Key'; Max = 200
         Desc = 'The executor''s atomic claim: the deterministic intent id (task 106). Holds the alternate key sprk_event_intentkey (FR-14, FR-17).' }
     @{ Group = 'intake'; Kind = 'Choice'; Column = 'sprk_intakechannel'; Schema = 'sprk_IntakeChannel'; Display = 'Intake Channel'
