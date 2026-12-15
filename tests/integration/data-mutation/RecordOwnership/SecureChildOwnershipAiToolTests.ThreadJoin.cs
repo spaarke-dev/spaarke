@@ -453,7 +453,7 @@ public sealed partial class SecureChildOwnershipAiToolTests
             .GetRequiredService<IServiceScopeFactory>();
 
     /// <summary>A thread resolver whose channel key JOINS <see cref="JoinedThread"/>, over the REAL resolver.</summary>
-    private ThreadResolver JoiningResolver(IServiceScopeFactory scopes)
+    private ThreadResolver JoiningResolver(IServiceScopeFactory scopes, ILogger<ThreadResolver>? logger = null)
     {
         var strategy = new Mock<IThreadKeyStrategy>();
         strategy.SetupGet(s => s.SupportedType).Returns(CommunicationType.Email);
@@ -461,7 +461,8 @@ public sealed partial class SecureChildOwnershipAiToolTests
             .Setup(s => s.ResolveAsync(It.IsAny<ThreadResolutionRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ThreadKeyResolution(JoinedThread, CreateWhenAbsent: false));
         return new ThreadResolver(
-            new[] { strategy.Object }, JoinRows().Object, _world.Resolver(), NullLogger<ThreadResolver>.Instance, scopeFactory: scopes);
+            new[] { strategy.Object }, JoinRows().Object, _world.Resolver(), logger ?? NullLogger<ThreadResolver>.Instance,
+            scopeFactory: scopes);
     }
 
     private static ThreadResolutionRequest JoinRequest() => new()

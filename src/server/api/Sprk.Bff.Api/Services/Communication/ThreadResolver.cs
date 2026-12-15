@@ -516,22 +516,28 @@ public sealed class ThreadResolver : IThreadResolver
             // #4311 F2-1: on EVERY join that added a parent, whether or not it runs the step: the join inside the step after a
             // re-file (#2110, NoJoinRunsTheStep) files the message under the thread's record AFTER that re-file's own refresh ran,
             // so only this refresh shows the new parent. Such a join opens a scope for the restamper alone.
-            scope ??= scopeFactory?.CreateScope();
-            if (scope?.ServiceProvider.GetService<Sprk.Bff.Api.Services.Dataverse.CoreAncestorRestamper>() is { } restamper)
+            if (!runsStep)
             {
-                await restamper.RefreshInheritedAccessPermissionAsync(CommunicationTable, communicationId, CancellationToken.None)
-                    .ConfigureAwait(false);
-            }
-            else
-            {
-                logger.LogError(
-                    "Communication {CommunicationId} joined thread {ThreadId} and was filed under its record, but no " +
-                    "CoreAncestorRestamper is registered: its Access Permission was NOT refreshed after the move; the reconcile " +
-                    "job decides it (#4331)", communicationId, threadId);
+                // #4311 F4-1: the write has landed, so a scope that cannot be opened here (the host shutting down) or a refresh
+                // that faults does not make the join fail: the message is filed, and the reconcile job decides its value.
+                try
+                {
+                    scope = scopeFactory?.CreateScope();
+                    await RefreshAccessPermissionAfterJoinAsync(scope).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex,
+                        "Communication {CommunicationId} joined thread {ThreadId} and was filed under its record, but its Access " +
+                        "Permission could not be refreshed after the move; the reconcile job decides it (#4311)",
+                        communicationId, threadId);
+                }
+
+                return assignment;
             }
 
-            if (!runsStep)
-                return assignment;
+            scope ??= scopeFactory?.CreateScope();
+            await RefreshAccessPermissionAfterJoinAsync(scope).ConfigureAwait(false);
 
             if (children is null || wasIsolated is null)
             {
@@ -551,6 +557,20 @@ public sealed class ThreadResolver : IThreadResolver
         finally
         {
             scope?.Dispose();
+        }
+
+        // #4311 / #4331: the joined message's inherited Access Permission refresh, through the restamper the scope holds (never
+        // cancelled: the join's write has landed). With no restamper registered it logs that the refresh did not run.
+        Task RefreshAccessPermissionAfterJoinAsync(IServiceScope? refreshScope)
+        {
+            if (refreshScope?.ServiceProvider.GetService<Sprk.Bff.Api.Services.Dataverse.CoreAncestorRestamper>() is { } restamper)
+                return restamper.RefreshInheritedAccessPermissionAsync(CommunicationTable, communicationId, CancellationToken.None);
+
+            logger.LogError(
+                "Communication {CommunicationId} joined thread {ThreadId} and was filed under its record, but no " +
+                "CoreAncestorRestamper is registered: its Access Permission was NOT refreshed after the move; the reconcile " +
+                "job decides it (#4331)", communicationId, threadId);
+            return Task.CompletedTask;
         }
     }
 

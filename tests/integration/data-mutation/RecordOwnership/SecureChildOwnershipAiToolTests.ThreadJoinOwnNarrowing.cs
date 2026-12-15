@@ -77,4 +77,33 @@ public sealed partial class SecureChildOwnershipAiToolTests
         ShareWorld.AccessPermissionWrites.Should().NotContain(w => w.Id == JoiningMessage, "the join ran no refresh");
         JoiningMessageAccessPermission().Should().Be(StandardLevel);
     }
+
+    // ── #4311 F4-1: a join that runs no step does not fail when the scope for its refresh cannot be opened ─────────────
+
+    [Fact(DisplayName = "#4311 F4-1: a join that runs no step but added a parent returns its assignment when its refresh scope cannot be opened, and logs a Warning")]
+    public async Task SweepReconcile_AJoinThatRunsNoStep_WhenItsRefreshScopeCannotBeOpened_ReturnsTheAssignment_4311()
+    {
+        // The #2110 no-step join (the email joins the thread of the record it is filed to; the thread is a new filing parent),
+        // while the host is shutting down: opening a scope throws. Before F4-1 the join reported failure after its write landed.
+        AMessageFiledUnderTheOrdinaryMatter_AndAThreadOf(OrdinaryMatter);
+        AThreadlessEmail();
+        var scopes = new Moq.Mock<Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>();
+        scopes.Setup(s => s.CreateScope()).Throws(new ObjectDisposedException("IServiceProvider"));
+        var log = new Sprk.Bff.Api.Tests.Services.Communication.CapturingLogger<ThreadResolver>();
+
+        await JoiningResolver(scopes.Object, log).ReconcileThreadForFilingAsync(
+            JoiningMessage, FilingReconcileHost.Standalone, CancellationToken.None);
+
+        _threadStamps.Should().ContainSingle("the email joined the thread: its write landed");
+        scopes.Verify(s => s.CreateScope(), Moq.Times.Once(), "the join added a parent, so it tried to open a scope for its refresh");
+        log.Entries.Should().Contain(e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning
+                                          && e.Message.Contains("could not be refreshed", StringComparison.Ordinal)
+                                          && e.Message.Contains(JoiningMessage.ToString(), StringComparison.OrdinalIgnoreCase)
+                                          && e.Message.Contains(JoinedThread.ToString(), StringComparison.OrdinalIgnoreCase),
+            "the missed refresh is named for an operator, ids only");
+        log.Entries.Should().Contain(e => e.Message.Contains("Filing reconcile gave the threadless email", StringComparison.Ordinal),
+            "the join returned its assignment");
+        log.Entries.Should().NotContain(e => e.Message.Contains("Thread resolution failed", StringComparison.Ordinal),
+            "the join did not report failure");
+    }
 }
