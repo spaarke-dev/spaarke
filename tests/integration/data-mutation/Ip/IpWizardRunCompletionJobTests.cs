@@ -782,6 +782,42 @@ public sealed class IpWizardRunCompletionJobTests
         _world.Entities.Verify(e => e.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Exactly(links));
     }
 
+    [Theory(DisplayName = "037b b3b ruling 3 must-fire: a Completed run whose record write faults on the final delivery ends record_not_written, not links_failed")]
+    [InlineData(false, "the delivery writes Completed, then its record faults")]
+    [InlineData(true, "the record-only pass of a run already Completed faults")]
+    public async Task ACompletedRunsRecordFaultOnTheFinalDelivery_EndsRecordNotWritten(bool alreadyCompleted, string because)
+    {
+        AddMemberRight(M0, 0);
+        AddMemberRight(M1, 1);
+        AddRun("paris-filing", inputs: Inputs("paris-filing"), status: alreadyCompleted ? IpWizardRunStatus.Completed : IpWizardRunStatus.Completing);
+        _records.H.BeforeCreate = _ => throw new HttpRequestException("Dataverse did not answer.");
+
+        var final = await Handler().ProcessAsync(Job(delivery: JobContract.MaxDeliveryCount), default);
+
+        final.Status.Should().Be(JobStatus.Failed, because);
+        final.ErrorMessage.Should().Be(IpWizardRunCompletionJobHandler.RecordNotWrittenCode, "the links are written; only the record failed (K2)");
+        Status.Should().Be(IpWizardRunStatus.Completed, "a Completed run is final and is never written Failed");
+        Run.GetAttributeValue<string>(IpWizardRunWriter.StatusReasonColumn).Should().NotBe(IpWizardRunCompletionJobHandler.LinksFailedReason);
+        Records.Should().BeEmpty();
+        _log.Messages.Should().ContainSingle(m => m.Contains(IpWizardRunCompletionJobHandler.RecordNotWrittenCode, StringComparison.Ordinal))
+            .Which.Should().Contain(IpWizardRunTokenProtector.RunReference(RunId));
+    }
+
+    [Fact(DisplayName = "037b b3b ruling 3 must-not-fire: a links fault on the final delivery keeps links_failed")]
+    public async Task ALinksFaultOnTheFinalDelivery_KeepsLinksFailed_NotRecordNotWritten()
+    {
+        AddMemberRight(M0, 0);
+        AddMemberRight(M1, 1);
+        AddRun("paris-filing", inputs: Inputs("paris-filing"));
+        _failCreate = true;
+
+        var final = await Handler().ProcessAsync(Job(delivery: JobContract.MaxDeliveryCount), default);
+
+        final.ErrorMessage.Should().Be(IpWizardRunCompletionJobHandler.LinksFailedReason);
+        Status.Should().Be(IpWizardRunStatus.Failed);
+        _log.Messages.Should().NotContain(m => m.Contains(IpWizardRunCompletionJobHandler.RecordNotWrittenCode, StringComparison.Ordinal));
+    }
+
     [Theory(DisplayName = "037b b3b must-fire: a redelivery whose hash or run key disagrees is refused; no record")]
     [InlineData("hash")]
     [InlineData("run key")]

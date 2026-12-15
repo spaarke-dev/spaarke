@@ -102,6 +102,10 @@ internal sealed class IpWizardRunCompletionJobHandler : IJobHandler
     /// reference only, never silent, not retried here; the stalled-run sweep (DEF-26 #4278 item 2) writes it later through the same writer.</summary>
     internal const string FailedRecordNotWrittenCode = "ip_wizard_decision.failed_record_not_written";
 
+    /// <summary>b3b (uac-r2 b3b pass-1 pre-review ruling 3, 2026-12-15): the final outcome of a Completed run whose Decision Record write
+    /// faulted on every delivery (K2). <see cref="LinksFailedReason"/> stays for a run whose links failed.</summary>
+    internal const string RecordNotWrittenCode = "ip_wizard_decision.record_not_written";
+
     /// <summary>b3b: the record's inline share did not complete; the scheduled reconcile does.</summary>
     internal const string RecordShareIncompleteCode = "ip_wizard_decision.share_incomplete";
 
@@ -178,9 +182,17 @@ internal sealed class IpWizardRunCompletionJobHandler : IJobHandler
         {
             _logger.LogWarning("[IP-WIZARD-JOB] run {RunRef} (job {JobId}) faulted ({ExceptionType}) | Final: {Final}",
                 IpWizardRunTokenProtector.RunReference(runId), job.JobId, ex.GetType().Name, job.IsFinalDelivery);
-            if (job.IsFinalDelivery)
-                await FailAsync(runId, runs, ct).ConfigureAwait(false);
-            return JobOutcome.Failure(job.JobId, JobType, job.IsFinalDelivery ? LinksFailedReason : FaultCode, job.Attempt, clock.Elapsed);
+            if (!job.IsFinalDelivery)
+                return JobOutcome.Failure(job.JobId, JobType, FaultCode, job.Attempt, clock.Elapsed);
+            // uac-r2 b3b ruling 3: a run already Completed failed only its Decision Record (its links are written); the final outcome says so.
+            if (await FailAsync(runId, runs, ct).ConfigureAwait(false))
+            {
+                _logger.LogWarning("[IP-WIZARD-JOB] run {RunRef} (job {JobId}) Completed; its Decision Record was not written on any delivery | Code: {Code}",
+                    IpWizardRunTokenProtector.RunReference(runId), job.JobId, RecordNotWrittenCode);
+                return JobOutcome.Failure(job.JobId, JobType, RecordNotWrittenCode, job.Attempt, clock.Elapsed);
+            }
+
+            return JobOutcome.Failure(job.JobId, JobType, LinksFailedReason, job.Attempt, clock.Elapsed);
         }
     }
 
@@ -326,14 +338,15 @@ internal sealed class IpWizardRunCompletionJobHandler : IJobHandler
         }
     }
 
-    /// <summary>The final delivery faulted: the run, if still Completing, is written Failed with <see cref="LinksFailedReason"/>. Best effort.</summary>
-    private async Task FailAsync(Guid runId, IpWizardRunWriter runs, CancellationToken ct)
+    /// <summary>The final delivery faulted: the run, if still Completing, is written Failed with <see cref="LinksFailedReason"/>. Best effort.
+    /// Answers whether the run was found Completed (only its Decision Record failed: <see cref="RecordNotWrittenCode"/>).</summary>
+    private async Task<bool> FailAsync(Guid runId, IpWizardRunWriter runs, CancellationToken ct)
     {
         try
         {
             var run = await runs.FindAsync(runId, ct).ConfigureAwait(false);
             if (run is not { Status: IpWizardRunStatus.Completing })
-                return;
+                return run is { Status: IpWizardRunStatus.Completed };
             await runs.UpdateProgressAsync(run, new IpWizardRunProgress(IpWizardRunStatus.Failed, run.CreatedCount, null, LinksPending: true,
                 run.Attempts, LinksFailedReason), ct).ConfigureAwait(false);
             _logger.LogWarning("[IP-WIZARD-JOB] run {RunRef} Failed after its final delivery | Code: {Code}",
@@ -347,7 +360,7 @@ internal sealed class IpWizardRunCompletionJobHandler : IJobHandler
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 LogFailedRecordNotWritten(runId);
-                return;
+                return false;
             }
 
             await RecordFailedAsync(runId, failed, ct).ConfigureAwait(false);
@@ -357,6 +370,8 @@ internal sealed class IpWizardRunCompletionJobHandler : IJobHandler
             _logger.LogWarning("[IP-WIZARD-JOB] run {RunRef}: the Failed status could not be written ({ExceptionType})",
                 IpWizardRunTokenProtector.RunReference(runId), ex.GetType().Name);
         }
+
+        return false;
     }
 
     /// <summary>
