@@ -1113,14 +1113,14 @@ public sealed class IpWizardRunCompletionJobTests
         ShareCalls.Should().Be(0);
     }
 
-    [Fact(DisplayName = "037b b3b pass 1 (F3) must-fire: FailAsync's re-read finds the run Completing again: no record, the failed-record code logged")]
-    public async Task FailAsyncsReReadFindsTheRunCompleting_WritesNoRecord_AndLogsTheFailedRecordCode()
+    [Fact(DisplayName = "037b b3b pass 2 (F4) must-fire: a re-drive to Completing just after the job's Failed write still leaves exactly one Failed record")]
+    public async Task AReDriveToCompletingAfterTheJobsFailedWrite_StillWritesExactlyOneFailedRecord_FromTheRowAsWritten()
     {
         AddMemberRight(M0, 0);
         AddMemberRight(M1, 1);
         AddRun();
         _failCreate = true;
-        // A re-drive moves the run back to Completing between the job's Failed write and its re-read.
+        // The starter re-drives the run to Completing just after the job's Failed write lands.
         AfterProgress = () =>
         {
             Run[IpWizardRunWriter.StatusColumn] = InMemoryEntityWorld.Opt((int)IpWizardRunStatus.Completing);
@@ -1130,11 +1130,11 @@ public sealed class IpWizardRunCompletionJobTests
         var final = await Handler().ProcessAsync(Job(delivery: JobContract.MaxDeliveryCount), default);
 
         final.ErrorMessage.Should().Be(IpWizardRunCompletionJobHandler.LinksFailedReason);
-        Status.Should().Be(IpWizardRunStatus.Completing, "the precondition: the re-read finds the run Completing");
-        Records.Should().BeEmpty("a run that is not final is never recorded");
-        _records.H.Lookups.Should().BeEmpty();
-        _log.Messages.Should().ContainSingle(m => m.Contains(IpWizardRunCompletionJobHandler.FailedRecordNotWrittenCode, StringComparison.Ordinal))
-            .Which.Should().Contain(IpWizardRunTokenProtector.RunReference(RunId));
+        Status.Should().Be(IpWizardRunStatus.Completing, "the precondition: the run was re-driven after the Failed write");
+        var record = Records.Should().ContainSingle("the run was written Failed: its Failed record is written from the row as written, not a second read").Subject;
+        record.Id.Should().Be(RecordIdOf(IpWizardRunStatus.Failed));
+        Facts(record).GetProperty(DecisionRecordWriter.IpFamilyWizardFinalStatusFact).GetString().Should().Be("failed");
+        _log.Messages.Should().NotContain(m => m.Contains(IpWizardRunCompletionJobHandler.FailedRecordNotWrittenCode, StringComparison.Ordinal));
     }
 
     [Fact(DisplayName = "037b b3b pass 1 (F3) must-fire: the writer's ReviewInvalid refusal is record_refused and the job is Poisoned, not retried")]

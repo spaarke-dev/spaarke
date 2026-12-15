@@ -376,23 +376,14 @@ internal sealed class IpWizardRunCompletionJobHandler : IJobHandler
             var run = await runs.FindAsync(runId, ct).ConfigureAwait(false);
             if (run is not { Status: IpWizardRunStatus.Completing })
                 return run is { Status: IpWizardRunStatus.Completed };
-            await runs.UpdateProgressAsync(run, new IpWizardRunProgress(IpWizardRunStatus.Failed, run.CreatedCount, null, LinksPending: true,
+            var failed = await runs.UpdateProgressAsync(run, new IpWizardRunProgress(IpWizardRunStatus.Failed, run.CreatedCount, null, LinksPending: true,
                 run.Attempts, LinksFailedReason), ct).ConfigureAwait(false);
             _logger.LogWarning("[IP-WIZARD-JOB] run {RunRef} Failed after its final delivery | Code: {Code}",
                 IpWizardRunTokenProtector.RunReference(runId), LinksFailedReason);
-            // b3b (uac-r2 Q2): the Failed run's Decision Record, best effort, from the run re-read as the application after Failed was written.
-            // uac-r2 b3b pass 1 (F2): Failed is committed, so the re-read and the record are not under the host's shutdown token.
-            IpWizardRunRow? failed;
-            try
-            {
-                failed = await runs.FindAsync(runId, CancellationToken.None).ConfigureAwait(false);
-            }
-            catch (Exception)
-            {
-                LogFailedRecordNotWritten(runId);
-                return false;
-            }
-
+            // b3b (uac-r2 Q2): the Failed run's Decision Record, best effort. uac-r2 b3b pass 2 (F4): from the row the run writer answers as
+            // written (its own read with the Failed progress applied), as the commit records, never a second read: a re-drive to Completing in
+            // between would leave a Failed run with no Failed record that the sweep, finding it no longer Failed, could not repair. uac-r2 b3b
+            // pass 1 (F2): Failed is committed, so the record is not under the host's shutdown token.
             await RecordFailedAsync(runId, failed).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -428,7 +419,7 @@ internal sealed class IpWizardRunCompletionJobHandler : IJobHandler
 
     /// <summary>
     /// b3b (uac-r2 Q2, a known limit): the Failed run's Decision Record, after the Failed status was written, from <paramref name="failed"/>, the
-    /// run as <see cref="FailAsync"/> re-read it as the application (Failed: no completer). Best effort: a refusal or a fault is never silent
+    /// row the run writer answered for <see cref="FailAsync"/>'s Failed write (pass 2, F4; Failed: no completer). Best effort: a refusal or a fault is never silent
     /// (<see cref="FailedRecordNotWrittenCode"/>, logged with the run reference only) and is not retried; the stalled-run sweep (DEF-26 #4278
     /// item 2) covers it through the same writer and refusals. uac-r2 b3b pass 1 (F2): written under <see cref="CancellationToken.None"/> (the
     /// Failed status is committed; the host's shutdown token never drops the record silently).
