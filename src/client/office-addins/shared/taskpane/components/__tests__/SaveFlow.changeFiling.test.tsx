@@ -88,7 +88,9 @@ const MOVED: ResolvedRelatedRecord = {
 
 const savedEmail = (
   relatedRecord: ResolvedRelatedRecord | null,
-  communicationId: string | null = COMM_ID // null = the answer carried none (undefined would take the default)
+  communicationId: string | null = COMM_ID, // null = the answer carried none (undefined would take the default)
+  // Fix round 1 (D-R1): C's OWN filing; by default C is filed where the .eml is. null = the answer carried none.
+  communicationRecord: ResolvedRelatedRecord | null = relatedRecord
 ): DocumentIdentityState => ({
   kind: 'resolved',
   documentId: EML_ID,
@@ -96,6 +98,7 @@ const savedEmail = (
   fileName: 'RE_ Discovery schedule.eml',
   relatedRecord,
   ...(communicationId ? { communicationId } : {}),
+  ...(communicationId && communicationRecord ? { communicationRecord } : {}),
 });
 
 const pdf = (name: string): AttachmentInfo => ({
@@ -430,7 +433,8 @@ describe('attachments-only save with no record: File to record (owner Q9)', () =
       matterLookup: '22222222-2222-2222-2222-222222222222',
     });
     const lines = within(section).getAllByTestId('attachments-only-filed').map(line => line.textContent);
-    expect(lines[0]).toContain('A.pdf: Filed to Gamma Merger');
+    // Fix round 1 (finding 6): the PUT re-files the whole email, and the line says so.
+    expect(lines[0]).toContain('A.pdf: The email and its saved files were filed to Gamma Merger');
     expect(lines[1]).toContain('B.pdf: ');
     expect(lines[1]).toContain("You don't have permission");
   });
@@ -453,9 +457,14 @@ describe('attachments-only save with no record: File to record (owner Q9)', () =
 });
 
 describe('the email save skips an attachment already saved with the same name AND size (S17)', () => {
-  it('same name + size: saved, not tickable; same name, other size: tickable', () => {
-    const same = pdf('Exhibit A.pdf');
+  it('same name + size: saved, not tickable; same name, other size: tickable', async () => {
+    // Fix round 1 (D-R3): the size compared is the decoded content length (20 000 bytes for A), not Outlook's size (20 512).
+    const same = { ...pdf('Exhibit A.pdf'), size: 20_512 };
     const other = { ...pdf('Exhibit B.pdf') };
+    const readAttachmentContent = jest.fn(async (id: string) => ({
+      content: id === same.id ? `${'A'.repeat(26_667)}=` : 'QUJD',
+      format: 'base64' as const,
+    }));
     render(
       <FluentProvider theme={webLightTheme}>
         <EmailContentCaptureContext.Provider value={capture}>
@@ -472,11 +481,83 @@ describe('the email save skips an attachment already saved with the same name AN
               { name: 'Exhibit A.pdf', size: 20_000 },
               { name: 'Exhibit B.pdf', size: 1 },
             ]}
+            readAttachmentContent={readAttachmentContent}
           />
         </EmailContentCaptureContext.Provider>
       </FluentProvider>
     );
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Select Exhibit B.pdf' })).toBeInTheDocument());
     expect(screen.queryByRole('checkbox', { name: 'Select Exhibit A.pdf' })).toBeNull();
-    expect(screen.getByRole('checkbox', { name: 'Select Exhibit B.pdf' })).toBeInTheDocument();
+    expect(readAttachmentContent).toHaveBeenCalledTimes(2);
+  });
+});
+
+// ── Task 157 fix round 1 ────────────────────────────────────────────────────────────────────────────────────────────
+
+describe('fix round 1, D-R1: Change acts on the Communication’s OWN filing', () => {
+  it('scenario A: the .eml names one record, C another → the dialog gets C’s record, not the .eml’s', async () => {
+    render(<OutlookPane initial={savedEmail(FILED, COMM_ID, MOVED)} />);
+    expect(screen.getByText('Acme v. Beta')).toBeInTheDocument();
+    await changeComesBackWith({ kind: 'cancelled' });
+    expect(mockOpen).toHaveBeenCalledWith(expect.objectContaining({ communicationId: COMM_ID, currentRecord: MOVED }));
+  });
+
+  it('scenario B: C unfiled or its record not readable (no communicationRecord) → no Change, no note', () => {
+    render(<OutlookPane initial={savedEmail(FILED, COMM_ID, null)} />);
+    expect(screen.getByText('Acme v. Beta')).toBeInTheDocument();
+    expect(changeButton()).toBeNull();
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+
+  it('after a save: Change in the saved bar opens on C’s record, and only once the re-read names it', async () => {
+    mockFetch.mockImplementation(async (url: string) =>
+      String(url).includes('/api/office/save')
+        ? response(202, { jobId: 'job-r1', statusUrl: '/x', streamUrl: '/x/stream', status: 'Queued', duplicate: false })
+        : String(url).includes('/api/office/jobs/')
+          ? response(200, { jobId: 'job-r1', status: 'Completed', result: { artifact: { type: 'Document', id: EML_ID } } })
+          : response(200, { data: {} })
+    );
+    render(<OutlookPane initial={undefined} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Pick matter' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.getByText('Saved to Spaarke')).toBeInTheDocument());
+
+    identitySettles(savedEmail(FILED, COMM_ID, null));
+    expect(changeButton()).toBeNull();
+
+    identitySettles(savedEmail(FILED, COMM_ID, MOVED));
+    await changeComesBackWith({ kind: 'cancelled' });
+    expect(mockOpen).toHaveBeenCalledWith(expect.objectContaining({ currentRecord: MOVED }));
+  });
+});
+
+describe('fix round 1, finding 6: File to record on a saved attachment files the email', () => {
+  it('says so before the PUT, once a record is picked; nothing is sent until File to record', async () => {
+    mockFetch.mockImplementation(async (url: string) => {
+      const u = String(url);
+      if (u.includes('/api/office/save')) {
+        return response(202, { jobId: 'job-1', statusUrl: '/api/office/jobs/job-1', streamUrl: '/s', status: 'Queued', duplicate: false });
+      }
+      if (u.includes('/api/office/jobs/job-1')) {
+        return response(200, {
+          jobId: 'job-1',
+          status: 'Completed',
+          result: { artifact: { type: 'Document', id: 'dddddddd-0000-0000-0000-0000000000a1' } },
+        });
+      }
+      return response(200, { data: {} });
+    });
+    render(<OutlookPane initial={undefined} attachments={[pdf('A.pdf')]} />);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Save the email' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select A.pdf' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    const section = await screen.findByTestId('attachments-only-file-to-record');
+    expect(within(section).queryByTestId('attachments-only-files-the-email')).toBeNull();
+
+    fireEvent.click(within(section).getByRole('button', { name: 'Pick matter' }));
+    expect(within(section).getByTestId('attachments-only-files-the-email')).toHaveTextContent(
+      'This files the email and its saved files to Gamma Merger.'
+    );
+    expect(mockFetch.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === 'PUT')).toBe(false);
   });
 });

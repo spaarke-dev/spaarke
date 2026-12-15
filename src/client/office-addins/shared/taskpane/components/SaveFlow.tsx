@@ -59,6 +59,8 @@ import {
 import type { DocumentIdentityState, ResolvedRelatedRecord } from '../services/documentIdentityService';
 import { fileDocumentToRecord } from '../services/documentFilingService';
 import { useAnnounce } from '../hooks/useAnnounce';
+import { useAttachmentContentLengths } from '../hooks/useAttachmentContentLengths';
+import type { EmailContentReader } from '../services/emailContentCapture';
 import { describeEmailFilingProblem, type EmailFilingProblem } from '../services/emailFilingNotice';
 import {
   ATTACHMENTS_ADD_UNCONFIRMED_TITLE,
@@ -671,6 +673,19 @@ function relatedRecordNumber(view: RelatedRecordView): string | null {
 }
 
 /**
+ * Task 157 fix round 1 (finding 6): "File to record" on a saved attachment re-files the whole email through its
+ * Communication (`PUT /api/v1/documents/{id}` on an Email Attachment document, task 156). Said before the PUT ...
+ */
+export function filesTheEmailText(recordName: string): string {
+  return `This files the email and its saved files to ${recordName}.`;
+}
+
+/** ... and in the result line: the email was filed, not just the attachment. */
+export function emailFiledToText(recordName: string): string {
+  return `The email and its saved files were filed to ${recordName}`;
+}
+
+/**
  * Task 143: what an attachments-only save's outcome says. Success only when every attachment was saved; a partial failure
  * is a warning naming how many were saved (never "all saved"); nothing saved is an error. Exported for its unit tests.
  */
@@ -874,6 +889,11 @@ export interface SaveFlowProps {
    */
   emailCommunication?: { communicationId: string; record: ResolvedRelatedRecord };
   /**
+   * Task 157 fix round 1 (D-R3): the host's attachment-content read (the one the save uses), so the "already saved" skip
+   * compares an attachment's decoded content length with the stored size. Absent → the name rule only.
+   */
+  readAttachmentContent?: EmailContentReader['getAttachmentContent'];
+  /**
    * Task 111: called after the pane FILED the open (already-in-Spaarke, known-unfiled) document to a record, so the
    * host can put that record into its identity state — the card and the confirmation box then show it without a
    * reload. `documentId` is canonical (ADR-044).
@@ -1017,6 +1037,7 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
     standaloneSavedAttachmentCounts,
     standaloneSavedAttachmentFiles,
     emailCommunication,
+    readAttachmentContent,
     onRetryDocumentIdentity,
     onDocumentFiled,
     canOpenRecord = false,
@@ -1911,6 +1932,12 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
   const [saveEmail, setSaveEmail] = useState(true);
   const firstSaveMode = hostType === 'outlook' && savedDocument === null && !isExistingMode && attachments.length > 0;
   const attachmentsOnly = firstSaveMode && !saveEmail;
+  // Fix round 1 (D-R3): the decoded content length of each attachment a sized saved file could match (read only for those).
+  const attachmentContentLengths = useAttachmentContentLengths(
+    standaloneSavedAttachmentNames !== undefined ? attachments : undefined,
+    standaloneSavedAttachmentFiles,
+    readAttachmentContent
+  );
   // Task 143: the attachments saved on their own (the email lookup's not_saved answer) show as saved, never tickable.
   // No names → no marks at all (task 141's rule), and every attachment tickable as before.
   const firstSaveStates = useMemo(
@@ -1923,10 +1950,18 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
             undefined,
             standaloneSavedAttachmentCounts,
             // Task 157c (S17): same name AND size = already saved; same name, other size = a different file, saved.
-            standaloneSavedAttachmentFiles
+            standaloneSavedAttachmentFiles,
+            // Fix round 1 (D-R3): the size compared is the decoded content length, never Outlook's size.
+            attachmentContentLengths
           )
         : undefined,
-    [attachments, standaloneSavedAttachmentNames, standaloneSavedAttachmentCounts, standaloneSavedAttachmentFiles]
+    [
+      attachments,
+      standaloneSavedAttachmentNames,
+      standaloneSavedAttachmentCounts,
+      standaloneSavedAttachmentFiles,
+      attachmentContentLengths,
+    ]
   );
   // Task 145: a name only partly saved on its own keeps every attachment of it tickable, with its one-line note.
   const firstSavePartialNotes = useMemo(
@@ -2044,6 +2079,12 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
               defaultType="Matter"
               disabled={attachmentFiling}
             />
+            {/* Fix round 1 (finding 6): filing a saved attachment files the whole email (task 156) — said before the PUT. */}
+            {attachmentFileTarget && (
+              <Text size={200} className={styles.savedBarDetail} data-testid="attachments-only-files-the-email">
+                {filesTheEmailText(attachmentFileTarget.name)}
+              </Text>
+            )}
             <div className={styles.filingActions}>
               <Button
                 appearance="primary"
@@ -2614,13 +2655,18 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
       </Text>
     );
 
-  // Task 157c: the C id the identity answer gave for THIS saved document (only when the caller may read C).
-  const communicationIdOf = (documentId: string): string | undefined =>
+  // Task 157c: the C id the identity answer gave for THIS saved document (only when the caller may read C), with (fix round
+  // 1, D-R1) the record C itself is filed to — what Change and Clear act on. `undefined` unless both came.
+  const communicationFilingOf = (
+    documentId: string
+  ): { communicationId: string; record: ResolvedRelatedRecord } | undefined =>
     documentIdentity !== undefined &&
     documentIdentity !== 'checking' &&
     documentIdentity.kind === 'resolved' &&
-    cleanGuid(documentIdentity.documentId) === cleanGuid(documentId)
-      ? documentIdentity.communicationId
+    cleanGuid(documentIdentity.documentId) === cleanGuid(documentId) &&
+    documentIdentity.communicationId &&
+    documentIdentity.communicationRecord
+      ? { communicationId: documentIdentity.communicationId, record: documentIdentity.communicationRecord }
       : undefined;
 
   // Task 157c: after a Change / Clear on the email this pane saved, re-read its filing (the attachments re-read path
@@ -2675,9 +2721,11 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
           recordName: target.name,
           recordNumber: target.displayInfo ?? null,
         });
+        // Fix round 1 (finding 6): the PUT on an Email Attachment document re-files the whole email through its
+        // Communication (task 156), so the line says the email was filed, not just this attachment.
         results.push(
           outcome.ok
-            ? { ...document, ok: true, text: `Filed to ${target.name}` }
+            ? { ...document, ok: true, text: emailFiledToText(target.name) }
             : { ...document, ok: false, text: outcome.message }
         );
       }
@@ -2688,7 +2736,7 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
     const filed = results.filter(r => r.ok).length;
     announce(
       filed === results.length
-        ? `Filed ${filed === 1 ? 'the attachment' : `${filed} attachments`} to ${target.name}.`
+        ? `${emailFiledToText(target.name)}.`
         : `${filed} of ${results.length} attachments filed.`,
       'polite'
     );
@@ -3172,19 +3220,14 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
   };
 
   // Task 157c: what Change opens for the email this pane saved — C's id (from the identity re-read after the save, only when
-  // the caller may read C) and the record it is filed to. `undefined` when either is not known, or it is not filed.
+  // the caller may read C) and, fix round 1 (D-R1), the record C ITSELF is filed to (never the saved document's own filing,
+  // which can differ). `undefined` when either is not known, or the bar shows no filing.
   const savedChangeTargetOf = (saved: SavedDocumentState): ChangeFilingTarget | undefined => {
-    const communicationId = communicationIdOf(saved.documentId);
-    if (!communicationId || !saved.filedRecord || typeof saved.filedTo !== 'string') return undefined;
+    const communication = communicationFilingOf(saved.documentId);
+    if (!communication || typeof saved.filedTo !== 'string') return undefined;
     return {
-      communicationId,
-      currentRecord: {
-        entityType: saved.filedRecord.entityType,
-        id: saved.filedRecord.id,
-        name: saved.filedTo,
-        displayName: saved.filedTo,
-        number: saved.filedToNumber ?? null,
-      },
+      communicationId: communication.communicationId,
+      currentRecord: communication.record,
       refresh: () => refreshSavedFiling(saved.documentId),
     };
   };
@@ -3207,22 +3250,21 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
       unsavedAttachments: unsavedWarning !== undefined,
       ...(unsavedWarning ? { unsavedAttachmentsDetail: unsavedWarning } : {}),
       // Task 157c: Change beside "Filed to" when C's id is known and the email is filed (an unfiled one keeps "File to
-      // record"; a withheld or unknown filing offers nothing).
-      ...(resolvedRelatedRecord.kind === 'associated' &&
-      documentIdentity !== undefined &&
-      documentIdentity !== 'checking' &&
-      documentIdentity.kind === 'resolved' &&
-      cleanGuid(documentIdentity.documentId) === cleanGuid(identity.documentId) &&
-      documentIdentity.communicationId &&
-      documentIdentity.relatedRecord
-        ? {
-            change: {
-              communicationId: documentIdentity.communicationId,
-              currentRecord: documentIdentity.relatedRecord,
-              refresh: refreshIdentity,
-            },
-          }
-        : {}),
+      // record"; a withheld or unknown filing offers nothing). Fix round 1 (D-R1): the dialog acts on C's OWN filing
+      // (`communicationRecord`), never the .eml's `relatedRecord`; without it (C unfiled, record not readable) no Change.
+      ...(() => {
+        const communication =
+          resolvedRelatedRecord.kind === 'associated' ? communicationFilingOf(identity.documentId) : undefined;
+        return communication
+          ? {
+              change: {
+                communicationId: communication.communicationId,
+                currentRecord: communication.record,
+                refresh: refreshIdentity,
+              },
+            }
+          : {};
+      })(),
     };
   };
 

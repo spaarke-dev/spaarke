@@ -55,16 +55,36 @@ export interface SavedAttachmentFile {
  * attachment is decided when the server lists its name and EVERY listed entry of that name carries a size: it is saved when
  * a listed entry has its size, matched one-to-one (two attachments of one size need two entries). A name with an entry
  * without a size, a name not listed, an attached Outlook item (its stored `.eml` / `.ics` is not Outlook's size) and a
- * cloud link are not decided here: the name rule (names, then counts) applies, as before.
+ * cloud link are not decided here: the name rule (names, then counts) applies, as before. Fix round 1 (D-R3): the size
+ * compared is the attachment's measured content length; an attachment not measured is not decided here either.
  */
 function sizeDecidedSaved(
   attachments: readonly AttachmentInfo[],
-  savedFiles: readonly SavedAttachmentFile[] | undefined
+  savedFiles: readonly SavedAttachmentFile[] | undefined,
+  contentLengths: ReadonlyMap<string, number> | undefined
 ): Map<string, boolean> {
   const decided = new Map<string, boolean>();
-  if (!savedFiles || savedFiles.length === 0) return decided;
+  if (!contentLengths || contentLengths.size === 0) return decided;
+  const pools = sizedPools(savedFiles);
+  for (const attachment of attachments) {
+    if (!isSizeComparable(attachment)) continue;
+    const pool = pools.get(nameKey(attachment.name));
+    // Fix round 1 (D-R3): the attachment's DECODED content length, never Outlook's `size` (the Exchange attachment size,
+    // with property overhead, is not the stored `sprk_filesize`). Not measured (not read yet, or the read failed) → the
+    // name rule decides, as before.
+    const length = contentLengths.get(attachment.id);
+    if (!pool || length === undefined) continue;
+    const match = pool.indexOf(length);
+    if (match >= 0) pool.splice(match, 1);
+    decided.set(attachment.id, match >= 0);
+  }
+  return decided;
+}
+
+/** Per name key, the listed sizes — only for a name whose EVERY listed entry carries a size. */
+function sizedPools(savedFiles: readonly SavedAttachmentFile[] | undefined): Map<string, number[]> {
   const sizesByKey = new Map<string, Array<number | undefined>>();
-  for (const file of savedFiles) {
+  for (const file of savedFiles ?? []) {
     const key = nameKey(file.name);
     const sizes = sizesByKey.get(key) ?? [];
     sizes.push(typeof file.size === 'number' && Number.isFinite(file.size) ? file.size : undefined);
@@ -74,15 +94,33 @@ function sizeDecidedSaved(
   for (const [key, sizes] of sizesByKey) {
     if (sizes.every((size): size is number => size !== undefined)) pools.set(key, [...sizes] as number[]);
   }
-  for (const attachment of attachments) {
-    if (attachment.attachmentType === 'item' || attachment.attachmentType === 'cloud') continue;
-    const pool = pools.get(nameKey(attachment.name));
-    if (!pool) continue;
-    const match = pool.indexOf(attachment.size);
-    if (match >= 0) pool.splice(match, 1);
-    decided.set(attachment.id, match >= 0);
-  }
-  return decided;
+  return pools;
+}
+
+/** A file attachment (not an attached Outlook item, whose stored `.eml` / `.ics` is not its content, nor a cloud link). */
+function isSizeComparable(attachment: AttachmentInfo): boolean {
+  return attachment.attachmentType !== 'item' && attachment.attachmentType !== 'cloud';
+}
+
+/**
+ * Task 157 fix round 1 (D-R3): the attachments whose content the pane reads to compare its length with the stored size —
+ * ONLY file attachments whose name matches a listed entry and every listed entry of that name has a size. Never one with
+ * no name match (its content is never read for this).
+ */
+export function attachmentsToMeasure(
+  attachments: readonly AttachmentInfo[],
+  savedFiles: readonly SavedAttachmentFile[] | undefined
+): AttachmentInfo[] {
+  const pools = sizedPools(savedFiles);
+  return attachments.filter(attachment => isSizeComparable(attachment) && pools.has(nameKey(attachment.name)));
+}
+
+/** Fix round 1 (D-R3): the number of bytes a base64 string decodes to, or `undefined` when it is not base64. */
+export function decodedBase64Length(base64: string): number | undefined {
+  const text = base64.replace(/\s+/g, '');
+  if (text.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(text)) return undefined;
+  const padding = text.endsWith('==') ? 2 : text.endsWith('=') ? 1 : 0;
+  return (text.length / 4) * 3 - padding;
 }
 
 /** The counts by comparison key; `undefined` when none were sent. Non-numeric or negative entries are ignored. */
@@ -250,7 +288,9 @@ export function isNeverSavedByTheServer(attachment: AttachmentInfo): boolean {
  *
  * Task 157c (S17): with `savedFiles` (the server's `savedAttachmentFiles`) a file attachment whose name is listed WITH sizes
  * is `saved` only when a listed entry has the same size (same name, other size → a different file → not saved); see
- * {@link sizeDecidedSaved} for what the sizes do not decide (then the name rule above applies).
+ * {@link sizeDecidedSaved} for what the sizes do not decide (then the name rule above applies). Fix round 1 (D-R3): the
+ * size compared is `contentLengths` (the attachment's decoded content length, by id, read for {@link attachmentsToMeasure}
+ * only); an attachment without one keeps the name rule.
  */
 export function classifySavedAttachments(
   attachments: readonly AttachmentInfo[],
@@ -258,7 +298,8 @@ export function classifySavedAttachments(
   notSaveableNames?: readonly string[],
   addingNames?: readonly string[],
   savedCounts?: SavedAttachmentCounts,
-  savedFiles?: readonly SavedAttachmentFile[]
+  savedFiles?: readonly SavedAttachmentFile[],
+  contentLengths?: ReadonlyMap<string, number>
 ): Map<string, AttachmentSavedState> {
   const states = new Map<string, AttachmentSavedState>();
   const saved = new Set((savedNames ?? []).map(nameKey));
@@ -269,7 +310,8 @@ export function classifySavedAttachments(
   // An attachment matches a server list through its stored-name candidates (an attached item is stored as `.eml` / `.ics`).
   const listed = (names: ReadonlySet<string>, attachment: AttachmentInfo): boolean =>
     storedNameCandidates(attachment).some(candidate => names.has(nameKey(candidate)));
-  const bySize = savedNames === undefined ? new Map<string, boolean>() : sizeDecidedSaved(attachments, savedFiles);
+  const bySize =
+    savedNames === undefined ? new Map<string, boolean>() : sizeDecidedSaved(attachments, savedFiles, contentLengths);
   const isSaved = (attachment: AttachmentInfo): boolean => {
     const sized = bySize.get(attachment.id);
     if (sized !== undefined) return sized;

@@ -10,8 +10,31 @@
  * - A name whose listed entries carry no size keeps today's name rule (names, then counts).
  * - Two same-name attachments are matched one-to-one by size.
  */
-import { classifySavedAttachments } from '../savedEmailAttachments';
+import { classifySavedAttachments as classifyWithLengths, type SavedAttachmentFile } from '../savedEmailAttachments';
 import type { AttachmentInfo } from '@shared/adapters/types';
+
+/**
+ * Fix round 1 (D-R3): the size compared is the attachment's MEASURED decoded content length (never Outlook's `size`).
+ * Here each attachment's content length is taken to be its `size`; savedEmailAttachments.contentLength.test.ts pins
+ * that Outlook's size itself is not used.
+ */
+const classifySavedAttachments = (
+  attachments: AttachmentInfo[],
+  savedNames: string[] | undefined,
+  notSaveableNames?: string[],
+  addingNames?: string[],
+  savedCounts?: Record<string, number>,
+  savedFiles?: SavedAttachmentFile[]
+) =>
+  classifyWithLengths(
+    attachments,
+    savedNames,
+    notSaveableNames,
+    addingNames,
+    savedCounts,
+    savedFiles,
+    new Map(attachments.map(attachment => [attachment.id, attachment.size]))
+  );
 
 const file = (id: string, name: string, size: number): AttachmentInfo => ({
   id,

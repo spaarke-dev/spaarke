@@ -98,6 +98,12 @@ export type DocumentIdentityOutcome =
        * With it the pane can offer Change (`PATCH /api/communications/{id}/filing`); without it, no Change.
        */
       communicationId?: string;
+      /**
+       * Task 157 fix round 1 (D-R1): with `communicationId`, the record C ITSELF is filed to, when the caller may read it
+       * (157a's checks). Change and Clear act on this record, never on `relatedRecord` (the .eml's own slot, which can
+       * differ). Absent → C is unfiled, or its record is not readable: no Change.
+       */
+      communicationRecord?: ResolvedRelatedRecord;
     }
   | {
       /**
@@ -171,7 +177,7 @@ interface BffDocumentIdentityResponse {
   savedAttachmentFiles?: unknown;
   /** Task 157c (157a): C's id — on a resolved answer when the caller may read C; on `not_saved` only with the record. */
   communicationId?: string | null;
-  /** Task 157c (157a): on `not_saved` only — the record C is filed to, when C and the record are readable (S16). */
+  /** Task 157c (157a): the record C is filed to, when C and the record are readable (S16); fix round 1 (D-R1): on a resolved answer too. */
   communicationRecord?: BffRelatedRecord | null;
 }
 
@@ -202,6 +208,8 @@ function toResolvedOutcome(response: BffDocumentIdentityResponse): DocumentIdent
   const recordWithheld = response.relatedRecordWithheld === true && !response.relatedRecord;
   const files = Array.isArray(response.savedAttachmentNames) ? savedAttachmentFilesOf(response) : undefined;
   const communicationId = communicationIdOf(response);
+  // Fix round 1 (D-R1): C's own record only beside C's id (both valid, as on the C-only answer).
+  const communicationRecord = communicationOnlyOf(response)?.communicationRecord;
   return {
     kind: 'resolved',
     documentId: cleanGuid(response.documentId),
@@ -220,6 +228,7 @@ function toResolvedOutcome(response: BffDocumentIdentityResponse): DocumentIdent
     // Task 157c: only beside the names (both from the same read); absent from an older server.
     ...(files ? { savedAttachmentFiles: files } : {}),
     ...(communicationId ? { communicationId } : {}),
+    ...(communicationRecord ? { communicationRecord } : {}),
   };
 }
 

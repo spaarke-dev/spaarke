@@ -500,3 +500,8 @@ shared/commands/__tests__/RefileDialogPage.test.tsx
 shared/taskpane/services/__tests__/documentIdentityService.communication.test.ts
 shared/taskpane/services/__tests__/savedEmailAttachments.sizes.test.ts
 shared/taskpane/components/__tests__/SaveFlow.changeFiling.test.tsx
+shared/commands/__tests__/refileDialog.fixRound1.test.ts
+shared/taskpane/services/__tests__/communicationFilingService.fullClear.test.ts
+shared/taskpane/services/__tests__/documentIdentityService.communicationRecord.test.ts
+shared/taskpane/services/__tests__/savedEmailAttachments.contentLength.test.ts
+shared/taskpane/hooks/__tests__/useAttachmentContentLengths.test.ts
