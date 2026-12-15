@@ -389,6 +389,42 @@ public sealed class EmailDocumentRefileDelegationChatToolTests : IClassFixture<E
         World.Directory.Version("sprk_communication", CommunicationId).Should().Be(version);
     }
 
+    // ── Task 156c: the tool's own re-file of an ordinary document refreshes its inherited Access Permission ─────────
+
+    /// <summary>An ordinary document on <see cref="OldMatter"/>, both matters at the given levels in the stamp world, the document
+    /// inheriting <paramref name="oldLevel"/> (its record says so), and the caller's PATCH landing in the stamp world too.</summary>
+    private void OrdinaryDocumentBetween(int oldLevel, int newLevel)
+    {
+        World.Document(Standalone, ("sprk_matter", MatterRef(OldMatter)));
+        World.Stamps
+            .Add("sprk_matter", OldMatter, ("sprk_accesspermission", new OptionSetValue(oldLevel)))
+            .Add("sprk_matter", NewMatter, ("sprk_accesspermission", new OptionSetValue(newLevel)));
+        World.Stamps.Set("sprk_document", Standalone, "sprk_accesspermission", new OptionSetValue(oldLevel));
+        World.Stamps.Set("sprk_document", Standalone, Sprk.Bff.Api.Services.Access.AccessInheritance.Column,
+            new Sprk.Bff.Api.Services.Access.AccessInheritance([], false, oldLevel, false, null).Serialize());
+        _fixture.User.OnPatch = (path, body) =>
+        {
+            World.Directory.ApplyPatch(path, body);
+            if (path.Contains(Standalone.ToString("D"), StringComparison.OrdinalIgnoreCase))
+                World.Stamps.Set("sprk_document", Standalone, "sprk_matter", MatterRef(NewMatter));
+        };
+    }
+
+    [Theory]
+    [InlineData(Standard, Restricted)]
+    [InlineData(Restricted, Standard)]
+    public async Task AnOrdinaryDocumentsOwnReFile_TakesTheAccessPermissionOfItsNewParent(int oldLevel, int newLevel)
+    {
+        // Must fire: before task 156c the tool's own re-file never refreshed it, so the document kept its old parent's value.
+        OrdinaryDocumentBetween(oldLevel, newLevel);
+
+        var result = await MoveAsync(Standalone);
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        Held(World.Row(Standalone), "sprk_matter").Should().Be(NewMatter);
+        World.StampedAccess("sprk_document", Standalone).Should().Be(newLevel, "an inherited value follows the new parent");
+    }
+
     private void OrdinaryDocuments()
     {
         World.StandardDocuments();

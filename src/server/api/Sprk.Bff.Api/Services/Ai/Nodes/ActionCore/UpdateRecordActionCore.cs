@@ -558,6 +558,25 @@ internal sealed class UpdateRecordActionCore
         // After whichever path wrote the record (the plain PATCH or the re-file): task 156's re-stamp, then task 142's
         // Assigned-To materializer (batch 4 integration — the write, then the restamp, then the materializer).
         await RestampAfterWriteAsync(input.EntityLogicalName, input.RecordId, updatePayload.Keys).ConfigureAwait(false);
+
+        // spaarkeai-word-add-in-r1 task 156c: after a written re-file, the row's inherited Access Permission follows its parents now,
+        // as on the browser re-file routes (RefileCompletionStep). Never throws: the write stands; a host without the restamper says so.
+        if (refiledBy is not null)
+        {
+            using var refreshScope = _scopeFactory.CreateScope();
+            if (refreshScope.ServiceProvider.GetService<CoreAncestorRestamper>() is { } restamper)
+            {
+                await RefileCompletionStep.RefreshInheritedAccessPermissionAsync(input.EntityLogicalName, input.RecordId, restamper)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                _logger.LogError(
+                    "UpdateRecord re-filed {EntityType} {RecordId} but no CoreAncestorRestamper is registered: its inherited Access "
+                    + "Permission was NOT refreshed (the reconcile job corrects it)", input.EntityLogicalName, input.RecordId);
+            }
+        }
+
         await SecureFiledRootAfterWriteAsync(input.EntityLogicalName, input.RecordId, updatePayload.Keys).ConfigureAwait(false);
 
         // #2091, AFTER the re-stamp (the stamps on the rows filed under it are lookups the ownership rule reads): the re-filed

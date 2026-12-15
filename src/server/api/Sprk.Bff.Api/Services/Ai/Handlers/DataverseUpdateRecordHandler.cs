@@ -555,6 +555,23 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
                     tablename, recordId, restamp.Failures.Count, restamp.Truncated);
             }
 
+            // spaarkeai-word-add-in-r1 task 156c: after a written re-file, the row's inherited Access Permission follows its parents
+            // now, as on the browser re-file routes (RefileCompletionStep). The restamper is scoped; a host without one says so.
+            if (refile.Written)
+            {
+                using var refreshScope = _scopes?.CreateScope();
+                if (refreshScope?.ServiceProvider.GetService<CoreAncestorRestamper>() is { } restamper)
+                {
+                    await RefileCompletionStep.RefreshInheritedAccessPermissionAsync(tablename, recordId, restamper).ConfigureAwait(false);
+                }
+                else
+                {
+                    _logger.LogError(
+                        "[dataverse.update_record] re-filed {Entity} {RecordId} but no CoreAncestorRestamper is registered: its " +
+                        "inherited Access Permission was NOT refreshed (the reconcile job corrects it)", tablename, recordId);
+                }
+            }
+
             // Task 147 r1c (round 36), AFTER the re-stamp (the stamps on the rows filed under it are lookups the ownership rule
             // reads): the re-filed row's mirror and task 148's pass over everything filed under it.
             // #2091 / fm 054 piece 3b: not when the reparent moved none of the row's parents (ParentsUnchanged — a clear of a link

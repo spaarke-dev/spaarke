@@ -63,7 +63,7 @@ internal static class RefileCompletionStep
         // parent (locked on the form), the row shows what its parents give it now. A parentless row is left as written.
         // Task 189: a document shows max(its own narrowing, what its parents give it); its own narrowing is never widened.
         if (outcome.Written || columnsWritten.Contains(InheritedAccessPermission.Column, StringComparer.OrdinalIgnoreCase))
-            await restamper.RefreshInheritedAccessPermissionAsync(entity, id, CancellationToken.None).ConfigureAwait(false);
+            await RefreshInheritedAccessPermissionAsync(entity, id, restamper).ConfigureAwait(false);
 
         // #2091: not when the reparent moved none of the row's parents (ParentsUnchanged — a re-bind onto the record a column
         // already holds): written, but no re-file.
@@ -79,6 +79,16 @@ internal static class RefileCompletionStep
                 CancellationToken.None).ConfigureAwait(false);
         }
     }
+
+    /// <summary>
+    /// The inherited Access Permission refresh of <see cref="AfterWriteAsync"/> alone, after a committed re-file of
+    /// <paramref name="entity"/> <paramref name="id"/>: the row shows what its parents give it now (a document: max(own narrowing,
+    /// inherited)). Task 156c: for the AI writers (the chat tool <c>dataverse.update_record</c> and <c>UpdateRecordActionCore</c>),
+    /// which keep their own re-stamp and secure-child step but had no refresh, so a document they re-filed kept the Access
+    /// Permission of the parent it left. Never throws (cancellation aside); the reconcile job corrects a failure.
+    /// </summary>
+    internal static Task<int?> RefreshInheritedAccessPermissionAsync(string entity, Guid id, CoreAncestorRestamper restamper) =>
+        restamper.RefreshInheritedAccessPermissionAsync(entity, id, CancellationToken.None);
 
     /// <summary>
     /// After C's filing changed (ontology D-48, issue #1659): queues the association-confirmed Signal re-evaluation of its matter
