@@ -2250,3 +2250,6 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   - F4: extend the timing limit (b) to the communication path.
   Rulings: item 4 (no AppendTo on the filled type's catalog row) is harmless, pre-existing and K, with no issue. Condition (e): after #4347 lands, CommunicationCrossTypeChangeAccessRefreshTests.cs:158 must flip to "the narrowing is kept"; check it in pass 2.
 - #4358 (R3 S2) after merging master: the type-bind pin flagged #4345's ActualEventReader (a read as the caller). A one-file ReaderFiles exemption is accepted at cd15ab228a, with a check that an exempt reader holds no write form or Create/Update/Upsert call (7 must-fire, 3 must-not-fire, stale-list check). R3 S2 is accepted at cd15ab228a; merge on the owner's go in rules-engine's session.
+- PR #4349 pass 2 (8dbd86b6af): one F4. A valid entityType that the normaliser doesn't map keeps the caller's casing, giving separate cache entries and cold reads; canonicalise after IsValid() and add a test. Otherwise clean; 8 of 8 mutants killed.
+  Known limits: timing can tell "withheld" from "no playbook" (no identity revealed); #4346 reveals less than master with the gate.
+  Then a scoped check for AGREE.
