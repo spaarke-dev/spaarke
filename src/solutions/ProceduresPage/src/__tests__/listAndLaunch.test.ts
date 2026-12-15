@@ -6,7 +6,8 @@
 import { parseDataParams } from '../../../../client/shared/Spaarke.UI.Components/src/utils/parseDataParams';
 import { parseProcedureLaunch } from '../services/launch';
 import { ruleReviewPageInput } from '../services/navigation';
-import { DEFAULT_FILTERS, VERSIONS_NAV, buildListQuery, readProcedureList } from '../services/procedureList';
+import { createLatestGuard } from '../services/latestGuard';
+import { DEFAULT_FILTERS, VERSIONS_NAV, buildListQuery, loadLatestList, readProcedureList, type ProcedureList } from '../services/procedureList';
 import { PROC_ID, RULESET_ID } from './testKit';
 
 const FIRM = '55555555-5555-5555-5555-555555555555';
@@ -81,5 +82,74 @@ describe('Open rules', () => {
     expect(ruleReviewPageInput(`{${RULESET_ID.toUpperCase()}}`)).toEqual({
       pageType: 'webresource', webresourceName: 'sprk_rulereviewpage', data: `ruleSetId=${RULESET_ID}`,
     });
+  });
+});
+
+describe('overlapping list loads (review fix)', () => {
+  const row = (name: string) => ({
+    sprk_procedureid: PROC_ID, sprk_name: name, sprk_proceduretype: 100000001, sprk_appliesto: 100000001, sprk_status: 100000000, [VERSIONS_NAV]: [],
+  });
+  /** A data service whose reads answer when the test says, in any order. */
+  function controlled() {
+    const pending: Array<{ resolve: (name: string) => void; reject: (e: Error) => void }> = [];
+    const data = {
+      retrieveMultipleRecords: jest.fn(() => new Promise<{ entities: unknown[] }>((resolve, reject) => {
+        pending.push({ resolve: name => resolve({ entities: [row(name)] }), reject });
+      })),
+    };
+    return { data: data as never, pending };
+  }
+  function page() {
+    const state = { list: undefined as ProcedureList | null | undefined, error: null as string | null };
+    return {
+      state,
+      sink: {
+        begin: () => { state.list = null; },
+        loaded: (l: ProcedureList) => { state.list = l; state.error = null; },
+        failed: (m: string) => { state.list = { rows: [], truncated: false }; state.error = m; },
+      },
+    };
+  }
+
+  it('an older response that arrives after a newer one is ignored', async () => {
+    const { data, pending } = controlled();
+    const { state, sink } = page();
+    const guard = createLatestGuard();
+    const older = loadLatestList(guard, data, DEFAULT_FILTERS, sink);
+    const newer = loadLatestList(guard, data, { ...DEFAULT_FILTERS, status: 'Retired' }, sink);
+    pending[1].resolve('Newer filters');
+    expect(await newer).toBe(true);
+    pending[0].resolve('Older filters');
+    expect(await older).toBe(false);
+    expect(state.list?.rows.map(r => r.name)).toEqual(['Newer filters']);
+  });
+
+  it('an older failure arriving after a newer success does not replace the rows with an error', async () => {
+    const { data, pending } = controlled();
+    const { state, sink } = page();
+    const guard = createLatestGuard();
+    const older = loadLatestList(guard, data, DEFAULT_FILTERS, sink);
+    const newer = loadLatestList(guard, data, { ...DEFAULT_FILTERS, status: 'Retired' }, sink);
+    pending[1].resolve('Newer filters');
+    await newer;
+    pending[0].reject(new Error('older read failed'));
+    await older;
+    expect(state.error).toBeNull();
+    expect(state.list?.rows.map(r => r.name)).toEqual(['Newer filters']);
+  });
+
+  it('must-not-fire: responses in order each apply, and one load alone applies', async () => {
+    const { data, pending } = controlled();
+    const { state, sink } = page();
+    const guard = createLatestGuard();
+    const first = loadLatestList(guard, data, DEFAULT_FILTERS, sink);
+    pending[0].resolve('First');
+    expect(await first).toBe(true);
+    expect(state.list?.rows.map(r => r.name)).toEqual(['First']);
+    const second = loadLatestList(guard, data, DEFAULT_FILTERS, sink);
+    expect(state.list).toBeNull();
+    pending[1].resolve('Second');
+    expect(await second).toBe(true);
+    expect(state.list?.rows.map(r => r.name)).toEqual(['Second']);
   });
 });

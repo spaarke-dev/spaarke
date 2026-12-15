@@ -33,8 +33,12 @@ import {
 import {
   NOT_AVAILABLE_TEXT,
   NOT_AVAILABLE_TITLE,
+  RELOAD_LABEL,
+  accessWhileStale,
+  afterReload,
   afterWriteFailure,
   describeChanges,
+  failedReloadNotice,
   overlapLine,
   procedureControls,
   publishResultNotice,
@@ -55,6 +59,7 @@ import {
   resolveDraftingStates,
   versionsToWatch,
 } from '../services/drafting';
+import { createLatestGuard } from '../services/latestGuard';
 import { openVersionFile, type FileActionDeps } from '../services/fileActions';
 import { CONTACT_TABLE, FIRM_TABLE, type Lookups } from '../services/lookups';
 import {
@@ -148,6 +153,8 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
   const [names, setNames] = React.useState<Record<string, string>>({});
   const viewRef = React.useRef<ProcedureView | null>(null);
   const retryRef = React.useRef<(() => void) | null>(null);
+  // One ticket per reload: a reload that was overtaken by a later one is dropped (its state would overwrite the newer read).
+  const reloadGuard = React.useRef(createLatestGuard());
   const mounted = React.useRef(true);
   // Read through a function after an await: TypeScript keeps a `mounted.current` check narrowed across the await, but the view can unmount
   // while it waits.
@@ -167,14 +174,17 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
 
   /** GET /procedures/{id}; returns the view read, or null. Every write is followed by this. */
   const reload = React.useCallback(async (): Promise<ProcedureView | null> => {
+    const ticket = reloadGuard.current.next();
     const result = await api.get(procedureId);
     if (!mounted.current) return null;
+    // Overtaken by a later reload: that one decides what is shown. A read that succeeded is still returned for the caller's notice.
+    if (!reloadGuard.current.isLatest(ticket)) return result.ok ? result.value : null;
     if (result.ok) {
       applyView(result.value);
       setLoad({ kind: 'ok' });
       // Each version's drafting state from the server's draftingInProgress, the marker, and what this page did (drafting.ts).
       const markers = await markersAfterReload(result.value, id => api.readRuleSet(id));
-      if (isMounted()) {
+      if (isMounted() && reloadGuard.current.isLatest(ticket)) {
         updateDrafting(prev => resolveDraftingStates(result.value, markers, prev, startedHere.current));
         // A pending run no poll is watching (started elsewhere, or before this page opened): watch it, so "Drafting…" ends with the run.
         const ruleSetId = result.value.ruleSetId;
@@ -233,16 +243,19 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
     if (decision.readOnly) onReadOnly();
     const before = viewRef.current;
     let lines = decision.notice.lines;
+    let reloaded = true;
     if (decision.reload) {
       const after = await reload();
+      reloaded = after !== null;
       if (after) {
         const extra = extraLine?.(after);
         lines = [...lines, ...(extra ? [extra] : []), ...describeChanges(before, after)];
       }
     }
     if (!mounted.current) return;
-    const shown: Notice = { ...decision.notice, lines };
-    retryRef.current = shown.retry ? retry : null;
+    // A reload that failed must not be reported as done: the notice then says so and offers Reload, not a resend of the write.
+    const shown: Notice = afterReload({ ...decision.notice, lines }, reloaded);
+    retryRef.current = shown.retry ? (shown.retryLabel === RELOAD_LABEL ? () => void reload() : retry) : null;
     setFieldErrors(decision.fieldErrors);
     // Only the form dialogs show a notice; a confirmation (retire) closes and the notice shows on the page.
     const formDialog = dialog.kind === 'edit' || dialog.kind === 'addVersion' || dialog.kind === 'changeDates' || dialog.kind === 'upload' || dialog.kind === 'publish';
@@ -522,7 +535,10 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
     );
   }
 
-  const controls = procedureControls(access, view);
+  // A reload that failed while the Procedure is shown leaves data from before: stale until a reload succeeds, so no write is offered.
+  const stale = load.kind === 'failed';
+  const writeAccess = accessWhileStale(access, stale);
+  const controls = procedureControls(writeAccess, view);
   // The form dialogs' Retry sends the same submit again (set by `fail` only when afterWriteFailure offers Retry).
   const dialogRetry = retryRef.current ? () => retryRef.current?.() : undefined;
   const nameOf = (id: string | null) => (id ? (names[id.toLowerCase()] ?? id) : '—');
@@ -554,6 +570,8 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
         )}
       </div>
 
+      {stale && <NoticeBar notice={failedReloadNotice(load.failure)} onRetry={() => void reload()} />}
+
       {notice && (
         <NoticeBar
           notice={notice}
@@ -584,7 +602,7 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
           </Button>
         )}
       </div>
-      <VersionsGrid view={view} access={access} drafting={drafting} busy={busy} onAction={onVersionAction} />
+      <VersionsGrid view={view} access={writeAccess} drafting={drafting} busy={busy} onAction={onVersionAction} />
 
       <ProcedureFormModal
         open={dialog.kind === 'edit'}

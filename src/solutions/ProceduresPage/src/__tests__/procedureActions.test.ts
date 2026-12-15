@@ -7,8 +7,14 @@ import { describeFailure, toFailure, type ApiResult, type ProcedureCreatePermiss
 import {
   BILLING_ADMIN_ONLY_TITLE,
   BUTTON_FLAGS,
+  PROCEDURE_NOT_RELOADED_LINE,
+  PROCEDURE_RELOADED_LINE,
+  RELOAD_LABEL,
   accessAfterWriteFailure,
+  accessWhileStale,
+  afterReload,
   afterWriteFailure,
+  failedReloadNotice,
   canCreateProcedure,
   groupPublishErrors,
   readCanCreate,
@@ -359,5 +365,66 @@ describe('retire version confirmation (C1, from RetireVersionAsync and the resol
 
   it('a Draft never in force moves no invoice', () => {
     expect(retireVersionMessage(version({ status: 'Draft' })).join(' ')).toContain('It is not in force');
+  });
+});
+
+describe('a failed reload while a Procedure is shown (review fix)', () => {
+  const shown = view([version({ status: 'Draft' }), version({ id: V2, versionNumber: 2, status: 'Active' })]);
+  const writeButtons = (access: ReturnType<typeof accessWhileStale>) => {
+    const p = procedureControls(access, shown);
+    const vs = shown.versions.map(v => versionControls(access, shown, v, 'none'));
+    return [p.edit, p.addVersion, p.retire, ...vs.flatMap(c => [c.changeDates, c.upload, c.startDrafting, c.publish, c.publishEnabled, c.retire])];
+  };
+
+  it('must-not-fire: with a good load the flags decide, so some write button is on', () => {
+    expect(writeButtons(accessWhileStale('byFlags', false)).some(Boolean)).toBe(true);
+  });
+
+  it('while stale every write button is off, and the notice is a visible error with Reload', () => {
+    expect(accessWhileStale('byFlags', true)).toBe('readOnly');
+    expect(writeButtons(accessWhileStale('byFlags', true)).some(Boolean)).toBe(false);
+    const failure = f(503, null, { detail: 'Service unavailable.' });
+    const n = failedReloadNotice(failure);
+    expect(n.intent).toBe('error');
+    expect(n.title).toBe('The Procedure could not be reloaded');
+    expect(n.failure).toBe(failure);
+    expect(n.retry).toBe(true);
+    expect(n.retryLabel).toBe(RELOAD_LABEL);
+    expect(n.lines.join(' ')).toContain('out of date');
+  });
+
+  it('a network failure is the same: stale, with Reload', () => {
+    expect(failedReloadNotice(network()).retryLabel).toBe(RELOAD_LABEL);
+  });
+});
+
+describe('an unknown publish or retire outcome never claims a reload that failed (review fix)', () => {
+  const kinds: WriteKind[] = ['publish', 'retireVersion', 'retire'];
+  it.each(kinds)('%s: the reload worked, so the notice says the Procedure was reloaded', kind => {
+    const d = afterWriteFailure(kind, f(500, 'procedure.write_failed'));
+    const n = afterReload(d.notice, true);
+    expect(n.lines.join(' ')).toContain(PROCEDURE_RELOADED_LINE);
+    expect(n.lines.join(' ')).not.toContain('could not be reloaded');
+    expect(n.retry).toBeFalsy();
+  });
+
+  it.each(kinds)('%s: the reload failed, so the notice says it could not be reloaded and offers Reload (not a resend)', kind => {
+    const failure = f(500, 'procedure.write_failed', { detail: 'The write may or may not have completed.' });
+    const d = afterWriteFailure(kind, failure);
+    expect(d.reload).toBe(true);
+    const n = afterReload(d.notice, false);
+    const text = n.lines.join(' ');
+    expect(text).toContain('could not be reloaded');
+    expect(text).toContain(PROCEDURE_NOT_RELOADED_LINE);
+    expect(text).not.toContain(PROCEDURE_RELOADED_LINE);
+    expect(text).toContain('may or may not have completed');
+    expect(n.retry).toBe(true);
+    expect(n.retryLabel).toBe(RELOAD_LABEL);
+    expect(n.failure).toBe(failure);
+  });
+
+  it('must-not-fire: a refusal that never said "reloaded" (a 400) is left as it is when a reload fails', () => {
+    const d = afterWriteFailure('publish', f(400, 'procedure.invalid'));
+    expect(afterReload(d.notice, false)).toBe(d.notice);
   });
 });

@@ -27,7 +27,8 @@ import {
   type PageAccess,
 } from './services/procedureActions';
 import { buildCreateRequest, EMPTY_PROCEDURE_FORM, type ProcedureFormValues } from './services/procedureForm';
-import { DEFAULT_FILTERS, readProcedureList, type ProcedureList, type ProcedureListFilters } from './services/procedureList';
+import { createLatestGuard } from './services/latestGuard';
+import { DEFAULT_FILTERS, loadLatestList, type ProcedureList, type ProcedureListFilters } from './services/procedureList';
 import type { IDataService } from '@spaarke/ui-components';
 
 const useStyles = makeStyles({
@@ -68,16 +69,20 @@ export const App: React.FC<AppProps> = ({ api, lookups, listData, fileDeps, open
   const [createErrors, setCreateErrors] = React.useState<FieldError[]>([]);
   const [createNotice, setCreateNotice] = React.useState<Notice | null>(null);
 
+  // One ticket per list load: a load whose filters were changed before it answered is dropped (loadLatestList).
+  const listGuard = React.useRef(createLatestGuard());
   const loadList = React.useCallback(async (f: ProcedureListFilters): Promise<void> => {
-    setList(null);
-    const result = await readProcedureList(listData, f);
-    if (result.ok) {
-      setList(result.value);
-      setListNotice(null);
-    } else {
-      setList({ rows: [], truncated: false });
-      setListNotice({ intent: 'error', title: 'The Procedures could not be loaded', lines: [result.message], retry: true });
-    }
+    await loadLatestList(listGuard.current, listData, f, {
+      begin: () => setList(null),
+      loaded: value => {
+        setList(value);
+        setListNotice(null);
+      },
+      failed: message => {
+        setList({ rows: [], truncated: false });
+        setListNotice({ intent: 'error', title: 'The Procedures could not be loaded', lines: [message], retry: true });
+      },
+    });
   }, [listData]);
 
   React.useEffect(() => {

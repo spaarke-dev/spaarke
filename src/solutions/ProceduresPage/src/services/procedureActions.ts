@@ -48,6 +48,8 @@ export interface Notice {
   openRules?: boolean;
   /** Offer Retry (a network failure of a write whose outcome is not in doubt, or of a read). */
   retry?: boolean;
+  /** The label of the action `retry` offers ("Retry" when absent; "Reload" when the action is a reload, not a resend of a write). */
+  retryLabel?: string;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -146,6 +148,44 @@ const ACTION_TITLE: Record<WriteKind, string> = {
   retire: 'The Procedure was not retired',
 };
 
+/** Said by an unknown-outcome notice (publish, retire) once the Procedure has been read again. */
+export const PROCEDURE_RELOADED_LINE = 'The Procedure was reloaded: check the state below before doing anything again.';
+/** Replaces {@link PROCEDURE_RELOADED_LINE} when the read after the write failed: what is shown is from before the write. */
+export const PROCEDURE_NOT_RELOADED_LINE = 'The Procedure could not be reloaded, so what is shown may be out of date. Reload it and check its state before doing anything again.';
+export const RELOAD_LABEL = 'Reload';
+
+/**
+ * The notice of a failed write, once the reload it asked for has been tried. When that reload failed, the notice must not claim the
+ * Procedure was reloaded: the sentence is replaced and the action offered is Reload, not a resend of the write.
+ */
+export function afterReload(notice: Notice, reloaded: boolean): Notice {
+  if (reloaded || !notice.lines.some(l => l.endsWith(PROCEDURE_RELOADED_LINE))) return notice;
+  return {
+    ...notice,
+    lines: notice.lines.map(l => (l.endsWith(PROCEDURE_RELOADED_LINE) ? l.slice(0, -PROCEDURE_RELOADED_LINE.length) + PROCEDURE_NOT_RELOADED_LINE : l)),
+    retry: true,
+    retryLabel: RELOAD_LABEL,
+  };
+}
+
+/**
+ * The page when a reload fails while a Procedure is shown: the data on screen is from before and may be stale, so no write button
+ * works ({@link accessWhileStale}) and this notice, with Reload, says so. `stale` is true while the last reload failed.
+ */
+export function failedReloadNotice(failure: ApiFailure): Notice {
+  return {
+    intent: 'error',
+    title: 'The Procedure could not be reloaded',
+    lines: ['What is shown may be out of date, so the change buttons are off until it loads again.'],
+    failure,
+    retry: true,
+    retryLabel: RELOAD_LABEL,
+  };
+}
+
+/** The access the write buttons use: `readOnly` (every write button off) while the shown Procedure is stale. */
+export const accessWhileStale = (access: PageAccess, stale: boolean): PageAccess => (stale ? 'readOnly' : access);
+
 const UNKNOWN_TITLE: Partial<Record<WriteKind, string>> = {
   create: 'Whether the Procedure was created is not known',
   publish: 'The publish result is not known',
@@ -202,7 +242,7 @@ export function afterWriteFailure(kind: WriteKind, failure: ApiFailure, context:
         lines: named ? [] : [
           kind === 'create'
             ? `${describeFailure(failure)} The list was refreshed: check it for the Procedure before creating it again.`
-            : `${describeFailure(failure)} The Procedure was reloaded: check the state below before doing anything again.`,
+            : `${describeFailure(failure)} ${PROCEDURE_RELOADED_LINE}`,
         ],
         failure,
       },

@@ -57,3 +57,44 @@ describe('review finding 4: a reload watches pending runs', () => {
     expect(read('components/ProcedureDetailView.tsx')).toMatch(/for \(const versionId of versionsToWatch\([^)]*\)\)\s*\{\s*watchRef\.current\(versionId/);
   });
 });
+
+describe('review fix: superseded loads and failed reloads', () => {
+  const detail = () => read('components/ProcedureDetailView.tsx');
+
+  it('App loads the list through loadLatestList with a guard', () => {
+    const code = read('App.tsx');
+    expect(code).toMatch(/loadLatestList\(listGuard\.current,/);
+    expect(code).not.toMatch(/await readProcedureList\(/);
+  });
+
+  it('the detail view drops a reload that a later reload overtook', () => {
+    const code = detail();
+    expect(code).toMatch(/const ticket = reloadGuard\.current\.next\(\);\s*const result = await api\.get\(procedureId\);/);
+    expect(code).toMatch(/if \(!reloadGuard\.current\.isLatest\(ticket\)\) return/);
+  });
+
+  it('writes follow accessWhileStale in both the Procedure buttons and the versions grid', () => {
+    const code = detail();
+    expect(code).toMatch(/const stale = load\.kind === 'failed';/);
+    expect(code).toMatch(/procedureControls\(writeAccess, view\)/);
+    expect(code).toMatch(/<VersionsGrid view=\{view\} access=\{writeAccess\}/);
+    expect(code).not.toMatch(/procedureControls\(access,/);
+  });
+
+  it('the failed-reload notice shows while a view is shown, outside the no-view branch, with Reload', () => {
+    const code = detail();
+    const afterViewBranch = code.slice(code.indexOf('const controls = procedureControls'));
+    expect(afterViewBranch).toMatch(/stale && <NoticeBar notice=\{failedReloadNotice\(load\.failure\)\} onRetry=\{\(\) => void reload\(\)\}/);
+  });
+
+  it('a failed write notice goes through afterReload, and a Reload notice reloads instead of resending the write', () => {
+    const code = detail();
+    expect(code).toMatch(/afterReload\(\{ \.\.\.decision\.notice, lines \}, reloaded\)/);
+    expect(code).toMatch(/shown\.retryLabel === RELOAD_LABEL \? \(\) => void reload\(\) : retry/);
+  });
+
+  it('must-fire controls: a source without the guard or the stale access does not pass', () => {
+    expect(/procedureControls\(writeAccess, view\)/.test('const controls = procedureControls(access, view);')).toBe(false);
+    expect(/loadLatestList\(listGuard\.current,/.test('const result = await readProcedureList(listData, f);')).toBe(false);
+  });
+});

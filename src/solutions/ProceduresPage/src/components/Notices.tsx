@@ -67,7 +67,7 @@ export const NoticeBar: React.FC<NoticeBarProps> = ({ notice, onDismiss, onOpenR
         <MessageBarActions>
           {notice.retry && onRetry && (
             <Button appearance="primary" size="small" onClick={onRetry} data-testid="notice-retry">
-              Retry
+              {notice.retryLabel ?? 'Retry'}
             </Button>
           )}
           {notice.openRules && onOpenRules && (

@@ -9,6 +9,7 @@
 
 import type { IDataService } from '@spaarke/ui-components';
 import { isGuid, cleanId } from './launch';
+import type { LatestGuard } from './latestGuard';
 
 export const PROCEDURE_TABLE = 'sprk_procedure';
 /** `sprk_procedureversion.sprk_procedure` as the collection on `sprk_procedure` (SpaarkeMaster Other/Relationships/sprk_procedure.xml). */
@@ -128,4 +129,31 @@ export async function readProcedureList(data: Pick<IDataService, 'retrieveMultip
   } catch (err) {
     return { ok: false, message: err instanceof Error && err.message ? err.message : 'The Procedures could not be read.' };
   }
+}
+
+/** What a list load does to the page: the three states, applied only for the latest load. */
+export interface ListLoadSink {
+  /** A load started (the list shows loading). */
+  begin: () => void;
+  loaded: (list: ProcedureList) => void;
+  failed: (message: string) => void;
+}
+
+/**
+ * Read the list and apply the answer only when no later load has started since (a filter changed while this read was out): an older
+ * response that arrives last must not overwrite the rows of the newer filters. Resolves true when its answer was applied.
+ */
+export async function loadLatestList(
+  guard: LatestGuard,
+  data: Pick<IDataService, 'retrieveMultipleRecords'>,
+  filters: ProcedureListFilters,
+  sink: ListLoadSink
+): Promise<boolean> {
+  const ticket = guard.next();
+  sink.begin();
+  const result = await readProcedureList(data, filters);
+  if (!guard.isLatest(ticket)) return false;
+  if (result.ok) sink.loaded(result.value);
+  else sink.failed(result.message);
+  return true;
 }
