@@ -89,8 +89,9 @@ $bu = Invoke-RestMethod "$dv/businessunits($($me.BusinessUnitId))?`$select=sprk_
 $existing = @{}
 foreach ($c in $cases) {
     $name = $prefix + (Split-Path $c.File -Leaf)
-    $hit = @((Invoke-RestMethod "$dv/sprk_documents?`$filter=sprk_documentname eq '$name' and _createdby_value eq $($me.UserId) and statecode eq 0&`$select=sprk_documentid" -Headers $dvH).value)
-    if ($hit.Count -gt 0) { $existing[$c.Practice] = $hit[0].sprk_documentid }
+    # By name only: the BFF creates the row as its application user (createdby is not the caller); the golden-043- prefix is this runner's.
+    $hit = @((Invoke-RestMethod "$dv/sprk_documents?`$filter=sprk_documentname eq '$name' and statecode eq 0&`$select=sprk_documentid,sprk_graphitemid&`$orderby=createdon asc" -Headers $dvH).value)
+    if ($hit.Count -gt 0) { $existing[$c.Practice] = [pscustomobject]@{ Id = $hit[0].sprk_documentid; HasFile = [bool]$hit[0].sprk_graphitemid } }
 }
 $view = Invoke-RestMethod "$BffUrl/api/agent-profile" -Headers $bffH
 
@@ -98,7 +99,7 @@ Write-Host "Golden sets on DEV as user $($me.UserId) - $(if ($Apply) { 'APPLY' }
 Write-Host "  Business-unit container: $(if ($bu.sprk_containerid) { 'set' } else { 'NONE' })"
 foreach ($c in $cases) {
     $n = if ($c.Expect) { "$(@($c.Expect.Values | Where-Object { $_ -eq 'edit' }).Count) edits / $($c.Expect.Count) topics" } else { "$($c.EditTopics.Count) edited topics" }
-    Write-Host ("  {0} {1,-8} {2}  {3}  document: {4}" -f $c.Practice, $c.Side, (Split-Path $c.File -Leaf), $n, $(if ($existing[$c.Practice]) { "exists $($existing[$c.Practice])" } else { 'upload' }))
+    Write-Host ("  {0} {1,-8} {2}  {3}  document: {4}" -f $c.Practice, $c.Side, (Split-Path $c.File -Leaf), $n, $(if ($existing[$c.Practice].HasFile) { "exists $($existing[$c.Practice].Id)" } elseif ($existing[$c.Practice]) { "exists without a file $($existing[$c.Practice].Id): upload and attach" } else { 'upload' }))
 }
 Write-Host "  Profiles: A (firm as is), B (gate floor Tier1, default Reasoning) - 10 reviews; then probes: $($probes.Keys -join ', '); then A again"
 Write-Host "  Current compiled profile: layers $(($view.compiled.layers ?? $view.layers) -join ',')"
@@ -134,14 +135,21 @@ function Set-Person([hashtable]$Layer) {
 $results = [ordered]@{ run = $stamp; user = $me.UserId; documents = [ordered]@{}; profiles = [ordered]@{}; probes = [ordered]@{} }
 
 foreach ($c in $cases) {
-    if ($existing[$c.Practice]) { $results.documents[$c.Practice] = $existing[$c.Practice]; continue }
+    $prior = $existing[$c.Practice]
+    if ($prior.HasFile) { $results.documents[$c.Practice] = $prior.Id; continue }
     $name = $prefix + (Split-Path $c.File -Leaf)
-    $item = Invoke-RestMethod -Method Put -Uri "$BffUrl/api/obo/me/files/$name" -Headers $bffH -ContentType 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' -InFile $c.File
-    $created = Invoke-Bff 'POST' '/api/v1/documents' @{ name = $name; containerId = $bu.sprk_containerid; description = 'Synthetic golden-set agreement (task 043)' }
-    if ($created.Status -ne 201) { throw "Create document refused ($($created.Status)) for $name" }
-    $docId = $created.Body.data.id ?? $created.Body.data.documentId ?? $created.Body.data.sprk_documentid
-    $attach = Invoke-Bff 'POST' "/api/v1/documents/$docId/file" @{ driveId = $item.parentReference.driveId; itemId = $item.id }
-    if ($attach.Status -ge 300) { throw "Attach refused ($($attach.Status)) for $name" }
+    # A document left without its file by an earlier failed attach is reused: the file is uploaded again under a new name (rename; the
+    # route refuses replace) and attached to that document. The earlier upload stays in the container, unreferenced.
+    $conflict = if ($prior) { '?conflictBehavior=rename' } else { '' }
+    $item = Invoke-RestMethod -Method Put -Uri "$BffUrl/api/obo/me/files/$name$conflict" -Headers $bffH -ContentType 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' -InFile $c.File
+    if ($prior) { $docId = $prior.Id } else {
+        $created = Invoke-Bff 'POST' '/api/v1/documents' @{ name = $name; containerId = $bu.sprk_containerid; description = 'Synthetic golden-set agreement (task 043)' }
+        if ($created.Status -ne 201) { throw "Create document refused ($($created.Status)) for $name" }
+        $docId = $created.Body.data.id ?? $created.Body.data.documentId ?? $created.Body.data.sprk_documentid
+    }
+    # The upload route returns { id, name, size, driveId } (the drive id at the top level, not under parentReference).
+    $attach = Invoke-Bff 'POST' "/api/v1/documents/$docId/file" @{ driveId = $item.driveId ?? $item.parentReference.driveId; itemId = $item.id }
+    if ($attach.Status -ge 300) { throw "Attach refused ($($attach.Status) $($attach.Body.reasonCode) $($attach.Body.detail)) for $name" }
     $results.documents[$c.Practice] = $docId
     Write-Host "  UPLOADED $name -> $docId" -ForegroundColor Green
 }
