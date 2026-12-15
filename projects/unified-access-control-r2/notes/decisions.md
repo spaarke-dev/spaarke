@@ -2070,3 +2070,6 @@ IP 037b3a fixes 446c9a9974 (tests only, confirmed no src change); pass 2 (full) 
 
 ## 2026-12-15 — #4311 piece A done (local, C:\wt4311)
 Commits a14a35a33d, 3480640bca, 36a48bcc5a, 45a581f809. Unit 65,756 passed/0 failed (47 skipped; #4252 flake once, 55/55 alone); ArchTests 3,481/0; BFF 0/0. Rulings: the backfill reading of old stricter-than-parent communications as own is accepted (fail closed, as task 189). Because the DEV column is already secured, the identity audit (every write of the record runs as the app) is a deploy blocker: piece C goes first, then B. #4331 (ThreadResolver join without the inherited-AP refresh) folded into #4311.
+
+## 2026-12-15 — IP 037b3a pass 2 (117f27bebe): CHANGES (tests only)
+No product defect. Confirmed: other tables unchanged; no other access reader can see a link's creator (every column reader is single-table or a fixed set); requester not forgeable; schema agrees. Asked: a file-level ratchet of creator-column readers (any quoting, OData _value) replacing the statement-level link check (it missed multi-line QueryExpression, FetchXML, OData, variable tables, and readers asking no trust question); two behavioural tests driving the real readers with a link row (mutation `|| t == LinkTable` must fail); note wording "after reading the run row". Next: scoped check of the test diff, then AGREE.
