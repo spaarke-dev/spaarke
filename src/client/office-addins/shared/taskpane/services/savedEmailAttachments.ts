@@ -40,6 +40,51 @@ export function nameKey(name: string): string {
  */
 export type SavedAttachmentCounts = Readonly<Record<string, number>>;
 
+/**
+ * Task 157c (S17): one saved attachment document the server lists (`resolve-email-identity` → `savedAttachmentFiles`): its
+ * name (the `savedAttachmentCounts` key) and its size in bytes (`sprk_filesize`), absent when the document records none.
+ * The server lists only documents the caller may Read, so an unreadable one is never here and never skips a save.
+ */
+export interface SavedAttachmentFile {
+  name: string;
+  size?: number;
+}
+
+/**
+ * Task 157c (S17): the attachments whose saved state the SIZES decide — `true` saved, `false` not — by attachment id. A file
+ * attachment is decided when the server lists its name and EVERY listed entry of that name carries a size: it is saved when
+ * a listed entry has its size, matched one-to-one (two attachments of one size need two entries). A name with an entry
+ * without a size, a name not listed, an attached Outlook item (its stored `.eml` / `.ics` is not Outlook's size) and a
+ * cloud link are not decided here: the name rule (names, then counts) applies, as before.
+ */
+function sizeDecidedSaved(
+  attachments: readonly AttachmentInfo[],
+  savedFiles: readonly SavedAttachmentFile[] | undefined
+): Map<string, boolean> {
+  const decided = new Map<string, boolean>();
+  if (!savedFiles || savedFiles.length === 0) return decided;
+  const sizesByKey = new Map<string, Array<number | undefined>>();
+  for (const file of savedFiles) {
+    const key = nameKey(file.name);
+    const sizes = sizesByKey.get(key) ?? [];
+    sizes.push(typeof file.size === 'number' && Number.isFinite(file.size) ? file.size : undefined);
+    sizesByKey.set(key, sizes);
+  }
+  const pools = new Map<string, number[]>();
+  for (const [key, sizes] of sizesByKey) {
+    if (sizes.every((size): size is number => size !== undefined)) pools.set(key, [...sizes] as number[]);
+  }
+  for (const attachment of attachments) {
+    if (attachment.attachmentType === 'item' || attachment.attachmentType === 'cloud') continue;
+    const pool = pools.get(nameKey(attachment.name));
+    if (!pool) continue;
+    const match = pool.indexOf(attachment.size);
+    if (match >= 0) pool.splice(match, 1);
+    decided.set(attachment.id, match >= 0);
+  }
+  return decided;
+}
+
 /** The counts by comparison key; `undefined` when none were sent. Non-numeric or negative entries are ignored. */
 function countsByKey(counts: SavedAttachmentCounts | undefined): Map<string, number> | undefined {
   if (!counts) return undefined;
@@ -202,13 +247,18 @@ export function isNeverSavedByTheServer(attachment: AttachmentInfo): boolean {
  * least the number of attachments of that name in the email; a smaller count (none, or some but not all) leaves every
  * attachment of that name `unsaved` (tickable) — the server decides by content which one is already saved
  * ({@link partialSavedNotes} says "1 of 2 …"). A name the counts do not mention, or no counts at all, keeps the name rule.
+ *
+ * Task 157c (S17): with `savedFiles` (the server's `savedAttachmentFiles`) a file attachment whose name is listed WITH sizes
+ * is `saved` only when a listed entry has the same size (same name, other size → a different file → not saved); see
+ * {@link sizeDecidedSaved} for what the sizes do not decide (then the name rule above applies).
  */
 export function classifySavedAttachments(
   attachments: readonly AttachmentInfo[],
   savedNames: readonly string[] | undefined,
   notSaveableNames?: readonly string[],
   addingNames?: readonly string[],
-  savedCounts?: SavedAttachmentCounts
+  savedCounts?: SavedAttachmentCounts,
+  savedFiles?: readonly SavedAttachmentFile[]
 ): Map<string, AttachmentSavedState> {
   const states = new Map<string, AttachmentSavedState>();
   const saved = new Set((savedNames ?? []).map(nameKey));
@@ -219,7 +269,10 @@ export function classifySavedAttachments(
   // An attachment matches a server list through its stored-name candidates (an attached item is stored as `.eml` / `.ics`).
   const listed = (names: ReadonlySet<string>, attachment: AttachmentInfo): boolean =>
     storedNameCandidates(attachment).some(candidate => names.has(nameKey(candidate)));
+  const bySize = savedNames === undefined ? new Map<string, boolean>() : sizeDecidedSaved(attachments, savedFiles);
   const isSaved = (attachment: AttachmentInfo): boolean => {
+    const sized = bySize.get(attachment.id);
+    if (sized !== undefined) return sized;
     const group = groups?.get(storedNameKey(attachment));
     const count = group ? groupCount(counts, group.candidateKeys) : undefined;
     if (count === undefined) return listed(saved, attachment);
