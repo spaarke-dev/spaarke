@@ -2057,3 +2057,6 @@ The implementer escalated before coding. Adding sprk_communication to RecordTabl
 1. RestrictedFilingShareBar decides a filed communication on max(own, inherited), reusing the one decision. This follows from the owner's choice, matches the unfiled rule, and only removes access.
 2. sprk_accessinheritance on sprk_communication is secured, in Set-AccessInheritanceSchema.ps1 with the same writer profile. This holds only if the audit shows every read and write of the record runs as the app; otherwise stop and report.
 3. The work is split into A (core and writers), B (readers, incl. the share removal) and C (schema and gates); each is reviewed, then two Opus passes on the whole.
+
+## 2026-12-15 — #4311: column added on DEV (owner go)
+Owner (this session, verbatim): "Yes add the column and continue". Ran Set-AccessInheritanceSchema.ps1 with sprk_communication added to $Tables (the same one-line change piece C commits; self-test 29/29). Dry run clean, then -Apply: created sprk_communication.sprk_accessinheritance SECURED in SpaarkeCore, granted the BFF writer profile read/create/update, published; checks PASS (no other profile; both BFF app users can read). No row holds a record yet: re-run -Verify after the first BFF with #4311 runs its job. The live build 88 does not read the column.
