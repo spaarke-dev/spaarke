@@ -40,7 +40,7 @@ public sealed class MessageAttachmentFilingAtCreateTests
     {
         var rig = new MessageAttachmentFilingRig(thread: GroupThread);
 
-        var result = await rig.Materializer().MaterializeAsync(Request());
+        var result = await rig.Materializer().MaterializeAsync(rig.Send());
 
         result.Succeeded.Should().BeTrue(result.Problem?.Detail);
         var created = rig.CreatedDocument;
@@ -62,7 +62,7 @@ public sealed class MessageAttachmentFilingAtCreateTests
     {
         var rig = new MessageAttachmentFilingRig(thread: GroupThread);
 
-        var result = await rig.Materializer(withMirror: false).MaterializeAsync(Request());
+        var result = await rig.Materializer(withMirror: false).MaterializeAsync(rig.Send());
 
         result.Succeeded.Should().BeFalse("an unfiled attachment of a filed message is never created");
         result.Problem!.Status.Should().Be(500);
@@ -75,7 +75,7 @@ public sealed class MessageAttachmentFilingAtCreateTests
     {
         var rig = new MessageAttachmentFilingRig(status: AssociationStatusCodes.Suggested, thread: GroupThread);
 
-        var result = await rig.Materializer(withMirror: false).MaterializeAsync(Request());
+        var result = await rig.Materializer(withMirror: false).MaterializeAsync(rig.Send());
 
         result.Succeeded.Should().BeTrue();
         rig.CreatedDocument.Contains("sprk_matter").Should().BeFalse();
@@ -92,7 +92,7 @@ public sealed class MessageAttachmentFilingAtCreateTests
     {
         var rig = new MessageAttachmentFilingRig(status: status, thread: GroupThread);
 
-        var result = await rig.Materializer().MaterializeAsync(Request());
+        var result = await rig.Materializer().MaterializeAsync(rig.Send());
 
         result.Succeeded.Should().BeTrue();
         var created = rig.CreatedDocument;
@@ -111,7 +111,7 @@ public sealed class MessageAttachmentFilingAtCreateTests
         rig.DuringDocumentCreate = () => rig.World.Directory.Write("sprk_communication", CommunicationId,
             new Dictionary<string, object?> { ["sprk_associationstatus"] = new OptionSetValue(AssociationStatusCodes.Resolved) });
 
-        await rig.Materializer().MaterializeAsync(Request());
+        await rig.Materializer().MaterializeAsync(rig.Send());
 
         var marker = EmailDocumentFilingPendingMarker.Parse(rig.World.CommunicationRow.GetAttributeValue<string>(Marker));
         marker.Created.Should().ContainKey(NewAttachment);
@@ -132,7 +132,7 @@ public sealed class MessageAttachmentFilingAtCreateTests
             new Dictionary<string, object?> { ["sprk_regardingrecordid"] = SecureMatter.ToString() });
         rig.World.ShareTable.Seed("sprk_matter", SecureMatter, DataversePrincipalRef.User(UserA), Collaborate);
 
-        var result = await rig.Materializer().MaterializeAsync(Request());
+        var result = await rig.Materializer().MaterializeAsync(rig.Send());
 
         result.Succeeded.Should().BeTrue(result.Problem?.Detail);
         var created = rig.CreatedDocument;
@@ -152,6 +152,59 @@ public sealed class MessageAttachmentFilingAtCreateTests
         rig.World.DocumentWrites.Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData(false)] // production: the row names no thread at materialize time; the send's thread is on the request
+    [InlineData(true)]  // extra case: the thread on the row too
+    public async Task F1_AReplyInADirectThread_ThatNamesAMatter_IsNotFiled(bool threadOnRow)
+    {
+        // uac-r2 F1/F3: a reply in a 1:1 thread with Associations=[SECURE matter]: Resolved and typed, but Direct by its thread.
+        // Filed, it would be the Secure team's and shared with UserA.
+        var rig = new MessageAttachmentFilingRig(matter: SecureMatter, thread: DirectThread, threadOnRow: threadOnRow);
+        rig.World.ShareTable.Seed("sprk_matter", SecureMatter, DataversePrincipalRef.User(UserA), Collaborate);
+
+        var result = await rig.Materializer().MaterializeAsync(rig.Send());
+
+        result.Succeeded.Should().BeTrue(result.Problem?.Detail);
+        AssertKeptTheMessagesAudience(rig, await rig.MessageOwnerAsync());
+        rig.World.ShareTable.MaskOf("sprk_document", NewAttachment, DataversePrincipalRef.User(UserA))
+            .Should().BeNull("no secure record's sharee is mirrored onto it");
+    }
+
+    [Fact]
+    public async Task F1_AMessageWhoseThreadCannotBeRead_IsNotFiled()
+    {
+        // Fail closed: the send names a thread whose read throws (missing or unreadable): the narrower audience is kept.
+        var rig = new MessageAttachmentFilingRig(thread: MissingThread);
+
+        var result = await rig.Materializer().MaterializeAsync(rig.Send());
+
+        result.Succeeded.Should().BeTrue(result.Problem?.Detail);
+        AssertKeptTheMessagesAudience(rig, await rig.MessageOwnerAsync());
+    }
+
+    [Fact]
+    public async Task F1_AMessageInAGroupThread_ThatNamesAMatter_IsFiled()
+    {
+        // Control for the two above: the same send into a group (record-anchored) thread is filed (thread on the request only).
+        var rig = new MessageAttachmentFilingRig(thread: GroupThread);
+
+        var result = await rig.Materializer().MaterializeAsync(rig.Send());
+
+        result.Succeeded.Should().BeTrue(result.Problem?.Detail);
+        Held(rig.CreatedDocument, "sprk_matter").Should().Be(OldMatter);
+        Held(rig.CreatedDocument, "ownerid").Should().Be((await rig.DocumentOwnerAsync()).OwningTeamId);
+    }
+
+    private static void AssertKeptTheMessagesAudience(MessageAttachmentFilingRig rig, RecordOwnerResolution messageOwner)
+    {
+        var created = rig.CreatedDocument;
+        created.Attributes.Keys.Intersect(EmailDocumentFilingMap.OwnedColumns).Should().BeEmpty("filed to no record");
+        Held(created, "ownerid").Should().Be(messageOwner.OwningTeamId, "it keeps the message's own owner");
+        created.Attributes.Should().NotContainKey(InheritedAccessPermission.Column, "the create-time filing was not asked");
+        rig.World.MarkerWrites.Should().BeEmpty();
+        rig.World.DocumentWrites.Should().BeEmpty();
+    }
+
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
     // U1 (rule c): the pinned own-Restricted cases, through the create-time filing for a Message source
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -162,7 +215,7 @@ public sealed class MessageAttachmentFilingAtCreateTests
         // MessageAttachmentSecureSourceRuleTests.ShouldCarryItsOwnRestricted (the OwnNarrowing(Restricted) pin), through AtCreate.
         var rig = new MessageAttachmentFilingRig(thread: GroupThread);
 
-        await rig.Materializer().MaterializeAsync(Request(ownAccessPermission: Restricted));
+        await rig.Materializer().MaterializeAsync(rig.Send(ownAccessPermission: Restricted));
 
         var copy = rig.CreatedDocument;
         Held(copy, "sprk_matter").Should().Be(OldMatter, "it went through the filing");
@@ -183,7 +236,7 @@ public sealed class MessageAttachmentFilingAtCreateTests
     {
         // MessageAttachmentSecureSourceRuleTests' record-filed case (550), with the copy created through AtCreate.
         var rig = new MessageAttachmentFilingRig(thread: GroupThread);
-        await rig.Materializer().MaterializeAsync(Request(ownAccessPermission: Restricted));
+        await rig.Materializer().MaterializeAsync(rig.Send(ownAccessPermission: Restricted));
         var copy = rig.CreatedDocument;
 
         var narrowing = new NarrowingWorld();
@@ -208,7 +261,7 @@ public sealed class MessageAttachmentFilingAtCreateTests
         // Round 87 floor: created under a Restricted matter (max(own, inherited) = Restricted), then the matter loosens to Standard
         // and the REAL restamper re-decides the document: its own Restricted stays.
         var rig = new MessageAttachmentFilingRig(thread: GroupThread, parentPermission: Restricted);
-        await rig.Materializer().MaterializeAsync(Request(ownAccessPermission: Restricted));
+        await rig.Materializer().MaterializeAsync(rig.Send(ownAccessPermission: Restricted));
         rig.World.StampedAccess("sprk_document", NewAttachment).Should().Be(Restricted);
         AccessInheritance.Parse(rig.CreatedDocument.GetAttributeValue<string>(AccessInheritance.Column)).Value!.OwnPermission
             .Should().Be(Restricted, "recorded as its own, though it equals what the matter gives");
@@ -223,7 +276,7 @@ public sealed class MessageAttachmentFilingAtCreateTests
     public async Task U1_Control_AnAttachmentWithNoOwnValue_FollowsItsParentWhenItLoosens()
     {
         var rig = new MessageAttachmentFilingRig(thread: GroupThread, parentPermission: Restricted);
-        await rig.Materializer().MaterializeAsync(Request());
+        await rig.Materializer().MaterializeAsync(rig.Send());
         rig.World.StampedAccess("sprk_document", NewAttachment).Should().Be(Restricted, "inherited from the Restricted matter");
 
         rig.World.Stamps.Set("sprk_matter", OldMatter, InheritedAccessPermission.Column, new OptionSetValue(Standard));
@@ -240,7 +293,7 @@ public sealed class MessageAttachmentFilingAtCreateTests
     public async Task U3_AFiledAttachmentOfARestrictedCommunication_StaysHiddenFromAContactWithAGrantOnTheFilingRecord()
     {
         var rig = new MessageAttachmentFilingRig(thread: GroupThread);
-        await rig.Materializer().MaterializeAsync(Request());
+        await rig.Materializer().MaterializeAsync(rig.Send());
         var created = rig.CreatedDocument;
         Held(created, "sprk_matter").Should().Be(OldMatter, "filed: a contact with a grant on the matter reaches it");
         Held(created, "sprk_relatedcommunication").Should().Be(CommunicationId, "the communication leg is kept");
@@ -266,7 +319,7 @@ public sealed class MessageAttachmentFilingAtCreateTests
     public async Task U3_NoFilingPathWrite_ClearsTheAttachmentsCommunicationLink_AtCreateOrOnAReFile()
     {
         var rig = new MessageAttachmentFilingRig(thread: GroupThread);
-        await rig.Materializer().MaterializeAsync(Request());
+        await rig.Materializer().MaterializeAsync(rig.Send());
 
         await rig.World.RefileAsync(MoveTo(NewMatter, rig.World.Caller(AccessRights.Read | AccessRights.AppendTo)));
 
@@ -293,7 +346,7 @@ public sealed class MessageAttachmentFilingAtCreateTests
             });
         rig.LinkRowFault = new InvalidOperationException("link row create failed");
 
-        var act = () => rig.Materializer().MaterializeAsync(Request());
+        var act = () => rig.Materializer().MaterializeAsync(rig.Send());
         await act.Should().ThrowAsync<InvalidOperationException>();
 
         rig.Operations.Should().ContainInOrder("create sprk_document", "create sprk_communicationattachment", "delete sprk_document", "spe delete");
@@ -325,7 +378,7 @@ public sealed class MessageAttachmentFilingAtCreateTests
         var rig = new MessageAttachmentFilingRig(thread: GroupThread);
         rig.LinkRowFault = new InvalidOperationException("link row create failed");
 
-        var act = () => rig.Materializer().MaterializeAsync(Request());
+        var act = () => rig.Materializer().MaterializeAsync(rig.Send());
         await act.Should().ThrowAsync<InvalidOperationException>();
 
         rig.Operations.Should().Equal(
@@ -337,7 +390,7 @@ public sealed class MessageAttachmentFilingAtCreateTests
     {
         var rig = new MessageAttachmentFilingRig(thread: GroupThread);
         var materializer = rig.Materializer();
-        var stored = (await materializer.MaterializeAsync(Request())).Reference!;
+        var stored = (await materializer.MaterializeAsync(rig.Send())).Reference!;
         Held(rig.CreatedDocument, "sprk_matter").Should().Be(OldMatter, "control: it was created filed");
         rig.Operations.Clear();
 

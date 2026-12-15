@@ -35,6 +35,8 @@ internal sealed class MessageAttachmentFilingRig
     public static readonly Guid LinkRow = Guid.Parse("38803880-0000-4000-8000-0000000000b1");
     public static readonly Guid GroupThread = Guid.Parse("38803880-0000-4000-8000-0000000000c1");
     public static readonly Guid DirectThread = Guid.Parse("38803880-0000-4000-8000-0000000000c2");
+    /// <summary>A thread whose read throws, as Dataverse's does for a row that does not exist.</summary>
+    public static readonly Guid MissingThread = Guid.Parse("38803880-0000-4000-8000-0000000000c3");
     public const string FileName = "Settlement-terms.pdf";
     public const string ItemId = "item-3880";
     public const string Drive = "b!archive-drive";
@@ -59,13 +61,17 @@ internal sealed class MessageAttachmentFilingRig
 
     /// <param name="status">C's association status (Resolved by default).</param>
     /// <param name="matter">C's matter (its primary); <see langword="null"/>: C carries no typed regarding at all.</param>
-    /// <param name="thread">C's thread; <see langword="null"/>: no thread on the row.</param>
+    /// <param name="thread">The thread the send names (<see cref="Send"/>: the request's, as production has it — the row names no
+    /// thread at materialize time); <see langword="null"/>: none.</param>
+    /// <param name="threadOnRow">Also put <paramref name="thread"/> on C's row (an extra case; production never has it there).</param>
     /// <param name="type">C's communication type (Message by default).</param>
     /// <param name="parentPermission">The Access Permission every record holds.</param>
     public MessageAttachmentFilingRig(
         int status = AssociationStatusCodes.Resolved, Guid? matter = null, Guid? thread = null,
-        CommunicationType type = CommunicationType.Message, int parentPermission = Standard, bool noRegarding = false)
+        CommunicationType type = CommunicationType.Message, int parentPermission = Standard, bool noRegarding = false,
+        bool threadOnRow = false)
     {
+        Thread = thread;
         var columns = new List<(string Column, object Value)>
         {
             ("sprk_communicationtype", new OptionSetValue((int)type)),
@@ -81,7 +87,7 @@ internal sealed class MessageAttachmentFilingRig
         World.EmailCommunication(columns.ToArray()); // re-seeds C's row with these columns only
 
         // The thread lookup on C's row only (the materializer reads it); the restamper's and reconciler's worlds hold C's filing.
-        if (thread is { } threadId)
+        if (threadOnRow && thread is { } threadId)
         {
             World.Directory.Write("sprk_communication", CommunicationId, new Dictionary<string, object?>
             {
@@ -94,6 +100,9 @@ internal sealed class MessageAttachmentFilingRig
                 extra: new() { ["sprk_threadtype"] = new OptionSetValue(ThreadTypeRecordAnchored) })
             .WithRecord("sprk_communicationthread", DirectThread, null,
                 extra: new() { ["sprk_threadtype"] = new OptionSetValue(ThreadTypeDirect) });
+        World.AppOnly.Setup(e => e.RetrieveAsync(
+                "sprk_communicationthread", MissingThread, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("sprk_communicationthread With Id = " + MissingThread + " Does Not Exist"));
         foreach (var (table, id) in new[]
                  {
                      ("sprk_matter", OldMatter), ("sprk_matter", NewMatter), ("sprk_matter", SecureMatter),
@@ -179,7 +188,13 @@ internal sealed class MessageAttachmentFilingRig
         SpeScopeFactoryStub.NonSecureContainerResolver(),
         withMirror ? World.NewMirror() : null);
 
-    public static MaterializeAttachmentRequest Request(int? ownAccessPermission = null) => new()
+    /// <summary>The thread the send names (null: none).</summary>
+    public Guid? Thread { get; }
+
+    /// <summary>The send's request for one attachment: <see cref="Request"/> naming <see cref="Thread"/>.</summary>
+    public MaterializeAttachmentRequest Send(int? ownAccessPermission = null) => Request(ownAccessPermission, Thread);
+
+    public static MaterializeAttachmentRequest Request(int? ownAccessPermission = null, Guid? threadId = null) => new()
     {
         CommunicationId = CommunicationId,
         FileName = FileName,
@@ -187,6 +202,7 @@ internal sealed class MessageAttachmentFilingRig
         Content = new MemoryStream(Encoding.UTF8.GetBytes("pdf bytes")),
         CorrelationId = "corr-3880",
         OwnAccessPermission = ownAccessPermission,
+        ThreadId = threadId,
     };
 
     /// <summary>The <c>sprk_document</c> the materializer created.</summary>

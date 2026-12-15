@@ -86,7 +86,7 @@ public sealed class MessageAttachmentFilingFollowTests
     public async Task MustFire_AReFileOfTheMessage_MovesItsAttachment_AndNotADocumentHandLinkedToIt()
     {
         var rig = new MessageAttachmentFilingRig(thread: GroupThread);
-        await rig.Materializer().MaterializeAsync(Request());
+        await rig.Materializer().MaterializeAsync(rig.Send());
         rig.World.Document(HandLinkedToMessage, ("sprk_relatedcommunication", CommunicationRef), ("sprk_matter", MatterRef(OldMatter)));
         var handLinkedVersion = rig.World.Directory.Version("sprk_document", HandLinkedToMessage);
 
