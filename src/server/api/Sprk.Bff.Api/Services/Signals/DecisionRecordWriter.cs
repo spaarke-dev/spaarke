@@ -2973,6 +2973,15 @@ public sealed class DecisionRecordWriter
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(canonical))));
     }
 
+    /// <summary>
+    /// Task 037b b3b (uac-r2 b3b pass 2, K8): whether wizard run <paramref name="runId"/>'s Decision Record for <paramref name="finalStatus"/>
+    /// exists as THIS writer's own family wizard record: the row at its derived id, created by the writer identity (the writer filter, never a
+    /// row a person created there) with a wizard action code. The run-completion job asks it on a final-delivery fault of a Completed run.
+    /// </summary>
+    /// <exception cref="DecisionRecordRefusedException"><see cref="DecisionRecordRefusalReason.IpFamilyWizardLookupFailed"/>: the read faulted.</exception>
+    internal Task<bool> IpFamilyWizardRecordExistsAsync(Guid runId, Ip.IpWizardRunStatus finalStatus, CancellationToken ct) =>
+        WizardRecordHoldsIdAsync(DecisionRecordIdOf(IpFamilyWizardDecisionKey.IdOf(runId, finalStatus)), ct);
+
     /// <summary>Whether the record holding <paramref name="recordId"/> is this writer's own family wizard record (created by the writer identity,
     /// the wizard code), on whatever family. A row a person created at the id is not (it stays a lookup failure, the derivable-id known limit).</summary>
     /// <exception cref="DecisionRecordRefusedException"><see cref="DecisionRecordRefusalReason.IpFamilyWizardLookupFailed"/>: the read faulted.</exception>

@@ -117,14 +117,6 @@ public sealed class IpWizardRunCompletionJobTests
                     after();
                 }
             });
-        // b3b pass 1 (F5): the job's own read of a Decision Record by its id sees the records the writer created (one Dataverse in production).
-        _world.Entities.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_decisionrecord"), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((QueryExpression q, CancellationToken _) =>
-            {
-                var id = (Guid)q.Criteria.Conditions.Single(c => c.AttributeName == "sprk_decisionrecordid").Values.Single();
-                lock (_records.H.Created)
-                    return new EntityCollection(_records.H.Created.Where(r => r.Id == id).ToList());
-            });
     }
 
     // =====================================================================================
@@ -827,8 +819,8 @@ public sealed class IpWizardRunCompletionJobTests
         AddRun("paris-filing", inputs: Inputs("paris-filing"));
         (await Handler().ProcessAsync(Job(delivery: 1), default)).Status.Should().Be(JobStatus.Completed);
         Records.Should().ContainSingle("the precondition: the run is Completed and recorded");
-        // The duplicate's record-only pass faults (the writer's lookup does not answer) on its final delivery.
-        _records.H.LookupFault = new HttpRequestException("Dataverse did not answer.");
+        // The duplicate's record-only pass faults (the writer's keyed lookup does not answer) on its final delivery; the existence read answers.
+        _records.H.QueryFault = (q, _) => q.Criteria.Conditions.Any(c => c.AttributeName == "sprk_steps") ? new HttpRequestException("Dataverse did not answer.") : null;
 
         var duplicate = await Handler().ProcessAsync(Job(delivery: JobContract.MaxDeliveryCount), default);
 
@@ -839,6 +831,29 @@ public sealed class IpWizardRunCompletionJobTests
         _log.Messages.Should().NotContain(m => m.Contains(IpWizardRunCompletionJobHandler.RecordNotWrittenCode, StringComparison.Ordinal));
         _log.Messages.Should().ContainSingle(m => m.Contains("its Decision Record exists", StringComparison.Ordinal))
             .Which.Should().Contain(IpWizardRunTokenProtector.RunReference(RunId)).And.Contain(IpWizardRunCompletionJobHandler.FaultCode);
+    }
+
+    [Theory(DisplayName = "037b b3b pass 2 (K8, F3) must-fire: a row at the Completed record's id that is not the writer's own wizard record is not the record: record_not_written")]
+    [InlineData("the wizard code, created by a person")]
+    [InlineData("created by the writer, another action code")]
+    public async Task ARowAtTheCompletedRecordsIdThatIsNotTheWritersWizardRecord_EndsRecordNotWritten(string row)
+    {
+        AddMemberRight(M0, 0);
+        AddMemberRight(M1, 1);
+        AddRun("paris-filing", inputs: Inputs("paris-filing"), status: IpWizardRunStatus.Completed);
+        var person = row == "the wizard code, created by a person";
+        _records.H.Seeded.Add(new Entity("sprk_decisionrecord", RecordIdOf(IpWizardRunStatus.Completed))
+        {
+            ["sprk_actioncode"] = person ? Sprk.Bff.Api.Services.Signals.Actions.DecisionActionCatalog.IpFamilyWizardCommitCode : "matter.close",
+            ["createdby"] = new EntityReference("systemuser", person ? PersonA : DecisionRecordWriterTests.WriterUser),
+        });
+
+        var final = await Handler().ProcessAsync(Job(delivery: JobContract.MaxDeliveryCount), default);
+
+        final.Status.Should().Be(JobStatus.Failed, row);
+        final.ErrorMessage.Should().Be(IpWizardRunCompletionJobHandler.RecordNotWrittenCode, "the writer's own wizard record does not exist: " + row);
+        Records.Should().BeEmpty();
+        _log.Messages.Should().NotContain(m => m.Contains("its Decision Record exists", StringComparison.Ordinal));
     }
 
     [Fact(DisplayName = "037b b3b ruling 3 must-not-fire: a links fault on the final delivery keeps links_failed")]
