@@ -93,7 +93,7 @@ public class EvaluateActionJobHandlerResumeTests
             throw new OperationCanceledException(cts.Token);
         });
 
-        var crash = () => rig.Handler(Provider(rig, crashing)).ProcessAsync(EvaluationRig.Job(payload), cts.Token);
+        var crash = () => rig.Handler(Provider(rig, crashing)).ProcessAsync(rig.JobFor(payload), cts.Token);
 
         await crash.Should().ThrowAsync<OperationCanceledException>();
         var first = crashing.Requests.Should().ContainSingle().Subject;

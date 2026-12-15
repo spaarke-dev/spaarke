@@ -16,6 +16,7 @@ using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Tests.Services.Rules.Store;
@@ -187,6 +188,21 @@ internal sealed class RunRowsFake
         return row;
     }
 
+    /// <summary>
+    /// Task 411c R3 (uac-r2 ruling A): the job reads the right from the Action itself. Test convenience: an Action the test left with no right
+    /// and no engine claim (<see cref="EvaluateActionJobHandler.ClaimsEngine"/>) becomes a person's Action about <paramref name="rightId"/>
+    /// (its <c>sprk_regardingipright</c>). An Action that is absent, already names a right, or claims to be the engine's is left as the test made
+    /// it, so the ruling's must-fire tests see exactly their own rows.
+    /// </summary>
+    public void LinkRight(Guid actionId, Guid rightId)
+    {
+        if (Rows.TryGetValue(actionId, out var row) && row.LogicalName == RunRecorder.ActionEntity
+            && !row.Contains(EngineEventRegardingLock.RightColumn) && !EvaluateActionJobHandler.ClaimsEngine(row))
+        {
+            row[EngineEventRegardingLock.RightColumn] = new EntityReference("sprk_ipright", rightId);
+        }
+    }
+
     private static Entity Clone(Entity source)
     {
         var copy = new Entity(source.LogicalName, source.Id);
@@ -297,8 +313,15 @@ internal sealed class EvaluationRig
         return job;
     }
 
+    /// <summary>The job for <paramref name="payload"/>, with its Action linked to the payload's right as a person's (<see cref="RunRowsFake.LinkRight"/>).</summary>
+    public JobContract JobFor(EvaluateActionPayload payload, int deliveryCount = 1)
+    {
+        Rows.LinkRight(payload.ActionEventId, payload.RightId);
+        return Job(payload, deliveryCount);
+    }
+
     public async Task<JobOutcome> RunAsync(EvaluateActionPayload payload, int deliveryCount = 1) =>
-        await Handler().ProcessAsync(Job(payload, deliveryCount), CancellationToken.None);
+        await Handler().ProcessAsync(JobFor(payload, deliveryCount), CancellationToken.None);
 
     public RulesRunState StoredState(Guid runId) =>
         RulesRunState.TryParse(Rows.Rows[runId].GetAttributeValue<string>(RunRecorder.ResultColumn))!;

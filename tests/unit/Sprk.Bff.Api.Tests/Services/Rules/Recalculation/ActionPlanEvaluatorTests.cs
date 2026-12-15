@@ -181,6 +181,35 @@ public class ActionPlanEvaluatorTests
         result.Code.Should().Be(ActionEvaluationCodes.RightNoRun);
     }
 
+    [Fact(DisplayName = "411c ruling B (must-fire): an Action with only an intact IP member run is unevaluated right_run_ipmember (#4340), a final, counted code")]
+    public async Task AnIpMemberRunAlone_IsUntrusted_UntilIp037b()
+    {
+        var rig = await Rig.CreateAsync(link: Right);
+        await rig.RunAsync(Right, ActionPlanEvaluator.IpMemberPassKey);
+        var writes = rig.Writes;
+
+        var result = await rig.EvaluateAsync();
+
+        result.Plan.Should().BeNull();
+        result.Code.Should().Be(ActionEvaluationCodes.RightRunIpMemberUntrusted);
+        ActionEvaluationCodes.Final.Should().Contain(ActionEvaluationCodes.RightRunIpMemberUntrusted, "recalculation counts it");
+        ActionEvaluationCodes.All.Should().OnlyContain(c => c.Length <= 50).And.OnlyHaveUniqueItems();
+        rig.Writes.Should().Be(writes, "nothing evaluated, nothing written");
+    }
+
+    [Fact(DisplayName = "411c ruling B (must-not-fire): an intact evaluate run beside an IP member run is still trusted")]
+    public async Task AnIpMemberRun_BesideAnEvaluateRun_LeavesTheEvaluateRunTrusted()
+    {
+        var rig = await Rig.CreateAsync(link: Right);
+        await rig.RunAsync(Right);
+        await rig.RunAsync(Right, ActionPlanEvaluator.IpMemberPassKey);
+
+        var result = await rig.EvaluateAsync();
+
+        result.Code.Should().BeNull();
+        result.Plan.Should().NotBeNull();
+    }
+
     [Fact(DisplayName = "413a-4: the release loads once with its id; settings that cannot be read are the passing settings_unavailable; a missing Action is not_found")]
     public async Task TheReleaseLoad_AndAMissingAction()
     {

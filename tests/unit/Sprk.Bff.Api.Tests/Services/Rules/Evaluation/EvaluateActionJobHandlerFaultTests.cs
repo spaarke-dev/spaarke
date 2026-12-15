@@ -41,7 +41,7 @@ public class EvaluateActionJobHandlerFaultTests
         var provider = Provider(rig, _ => throw new IOException("secret blob text 12345"));
         var payload = Payload();
 
-        var outcome = await rig.Handler(provider).ProcessAsync(EvaluationRig.Job(payload, deliveryCount: JobContract.MaxDeliveryCount), CancellationToken.None);
+        var outcome = await rig.Handler(provider).ProcessAsync(rig.JobFor(payload, deliveryCount: JobContract.MaxDeliveryCount), CancellationToken.None);
 
         outcome.Status.Should().Be(JobStatus.Failed);
         outcome.ErrorMessage.Should().NotContain("secret");
@@ -58,7 +58,7 @@ public class EvaluateActionJobHandlerFaultTests
         rig.Rows.AddAction(EvaluationRig.ActionId, UnknownTrigger, BaseDate);
         var payload = Payload();
 
-        var outcome = await rig.Handler(Provider(rig, _ => throw new IOException("x"))).ProcessAsync(EvaluationRig.Job(payload), CancellationToken.None);
+        var outcome = await rig.Handler(Provider(rig, _ => throw new IOException("x"))).ProcessAsync(rig.JobFor(payload), CancellationToken.None);
 
         outcome.Status.Should().Be(JobStatus.Failed);
         StatusOf(rig).Should().Be((int)ProcessingJobStatus.InProgress);
@@ -93,7 +93,7 @@ public class EvaluateActionJobHandlerFaultTests
         var payload = Payload();
 
         var outcome = await rig.Handler(Provider(rig, _ => throw new TaskCanceledException("timed out")))
-            .ProcessAsync(EvaluationRig.Job(payload, deliveryCount: JobContract.MaxDeliveryCount), CancellationToken.None);
+            .ProcessAsync(rig.JobFor(payload, deliveryCount: JobContract.MaxDeliveryCount), CancellationToken.None);
 
         outcome.Status.Should().Be(JobStatus.Failed);
         StatusOf(rig).Should().Be((int)ProcessingJobStatus.Failed);
@@ -108,7 +108,7 @@ public class EvaluateActionJobHandlerFaultTests
         using var cts = new CancellationTokenSource();
         rig.Facts = new ThrowingFactResolver(new OperationCanceledException(cts.Token), () => cts.Cancel());
 
-        var act = () => rig.Handler().ProcessAsync(EvaluationRig.Job(Payload(), deliveryCount: JobContract.MaxDeliveryCount), cts.Token);
+        var act = () => rig.Handler().ProcessAsync(rig.JobFor(Payload(), deliveryCount: JobContract.MaxDeliveryCount), cts.Token);
 
         await act.Should().ThrowAsync<OperationCanceledException>();
         StatusOf(rig).Should().Be((int)ProcessingJobStatus.InProgress);
@@ -122,7 +122,7 @@ public class EvaluateActionJobHandlerFaultTests
         rig.Rows.BeforeConditionalUpdate = () => throw new IOException("dataverse down");
 
         var outcome = await rig.Handler(Provider(rig, _ => throw new IOException("x")))
-            .ProcessAsync(EvaluationRig.Job(Payload(), deliveryCount: JobContract.MaxDeliveryCount), CancellationToken.None);
+            .ProcessAsync(rig.JobFor(Payload(), deliveryCount: JobContract.MaxDeliveryCount), CancellationToken.None);
 
         outcome.Status.Should().Be(JobStatus.Failed);
     }
@@ -229,7 +229,7 @@ public class EvaluateActionJobHandlerFaultTests
         });
 
         var outcome = await rig.Handler(Provider(rig, _ => throw new IOException("x")))
-            .ProcessAsync(EvaluationRig.Job(payload, deliveryCount: JobContract.MaxDeliveryCount), CancellationToken.None);
+            .ProcessAsync(rig.JobFor(payload, deliveryCount: JobContract.MaxDeliveryCount), CancellationToken.None);
 
         outcome.Status.Should().Be(JobStatus.Completed, "the run is complete: this delivery is done, not retried or dead-lettered");
         rig.Rows.Runs.Single().GetAttributeValue<string>(RunRecorder.ResultColumn).Should().Be(completedJson);

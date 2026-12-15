@@ -56,7 +56,7 @@ public class EvaluateActionSettingsTests
         var payload = new EvaluateActionPayload(EvaluationRig.ActionId, RulesFactTestSupport.RightIdOf(found.Value.Fixture), null, null, null);
         var (provider, gates) = Provider(rig, SettingsInForce());
 
-        var outcome = await rig.Handler(provider).ProcessAsync(EvaluationRig.Job(payload), CancellationToken.None);
+        var outcome = await rig.Handler(provider).ProcessAsync(rig.JobFor(payload), CancellationToken.None);
 
         outcome.Status.Should().Be(JobStatus.Completed);
         var version = VersionId(2).ToString("D");
@@ -75,7 +75,7 @@ public class EvaluateActionSettingsTests
         rows.Add(Policy(VersionId(2), id: Guid.NewGuid())); // a second DK-SETTINGS: fail closed
         var (provider, _) = Provider(rig, rows);
 
-        var outcome = await rig.Handler(provider).ProcessAsync(EvaluationRig.Job(payload), CancellationToken.None);
+        var outcome = await rig.Handler(provider).ProcessAsync(rig.JobFor(payload), CancellationToken.None);
 
         outcome.Status.Should().Be(JobStatus.Failed);
         var state = rig.StoredState(EvaluationRig.RunId(payload));

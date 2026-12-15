@@ -60,9 +60,17 @@ internal static class ActionEvaluationCodes
     /// <summary>Release load: the release loaded is not the one the caller expected. Passing: never stored.</summary>
     internal const string ReleaseChanged = "rules.recalc.release_changed";
 
+    /// <summary>
+    /// Task 411c R3 (uac-r2 ruling B, 2026-12-15): the Action has no trusted evaluate run, only intact runs of the IP member pass
+    /// (<see cref="ActionPlanEvaluator.IpMemberPassKey"/>). Those stay untrusted for recalculation until IP 037b's run row is on master
+    /// (issue #4340); counted, never evaluated.
+    /// </summary>
+    internal const string RightRunIpMemberUntrusted = "rules.recalc.right_run_ipmember";
+
     /// <summary>The per-Action codes a caller may store as a count.</summary>
     internal static readonly IReadOnlyList<string> Final =
-        [RightLinkMismatch, RightNoRun, RightRunUntrusted, TypeMismatch, ActionNotFound, ActionIncomplete, FactsUnavailable, EvaluationFault];
+        [RightLinkMismatch, RightNoRun, RightRunUntrusted, TypeMismatch, ActionNotFound, ActionIncomplete, FactsUnavailable, EvaluationFault,
+            RightRunIpMemberUntrusted];
 
     internal static readonly IReadOnlyList<string> All = [.. Final, SettingsUnavailable, ReleaseUnavailable, ReleaseChanged];
 }
@@ -133,6 +141,13 @@ internal sealed class ActionPlanEvaluator
 {
     /// <summary>The pass of the Action's own evaluate run: the only run whose right is trusted.</summary>
     internal const string TrustedPassKey = EvaluateActionJobHandler.DefaultPassKey;
+
+    /// <summary>
+    /// Task 411c R3 (uac-r2 ruling B): the pass key of the IP member evaluation runs (IP 037b). Not trusted for recalculation until that
+    /// project's run row is on master (issue #4340): an Action with only such runs is counted as
+    /// <see cref="ActionEvaluationCodes.RightRunIpMemberUntrusted"/>, never evaluated.
+    /// </summary>
+    internal const string IpMemberPassKey = "ipmember";
 
     private static readonly string[] ActionColumns = ["sprk_eventtypecode", "sprk_basedate", EngineEventRegardingLock.RightColumn];
 
@@ -308,6 +323,7 @@ internal sealed class ActionPlanEvaluator
         }
 
         var trusted = new List<RulesRunState>();
+        var ipMember = false;
         foreach (var (rowId, stored) in found)
         {
             // Every pass is checked for integrity BEFORE the pass is looked at: a person-changed run of any pass fails the Action closed.
@@ -315,7 +331,11 @@ internal sealed class ActionPlanEvaluator
                 return ActionTrustedRight.None(ActionEvaluationCodes.RightRunUntrusted);
 
             if (!string.Equals(state.PassKey, TrustedPassKey, StringComparison.Ordinal))
-                continue; // an intact run of another pass (interactive, docket build): not the Action's evaluate run
+            {
+                // Task 411c R3 (uac-r2 ruling B, #4340): an intact IP member run is noted, never trusted, until IP 037b's run row is on master.
+                ipMember |= string.Equals(state.PassKey, IpMemberPassKey, StringComparison.Ordinal);
+                continue; // an intact run of another pass (interactive, docket build, IP member): not the Action's evaluate run
+            }
 
             if (rowId != state.RunId || !RunRecorder.IsTrustedRunOf(stored, actionId, state.RightId, TrustedPassKey)
                 || state.AsOf is not { } asOfText || !LocalDatePattern.Iso.Parse(asOfText).Success)
@@ -325,7 +345,14 @@ internal sealed class ActionPlanEvaluator
         }
 
         if (trusted.Count == 0)
-            return ActionTrustedRight.None(ActionEvaluationCodes.RightNoRun);
+        {
+            if (!ipMember)
+                return ActionTrustedRight.None(ActionEvaluationCodes.RightNoRun);
+
+            _logger.LogWarning("[RULES-RIGHT] Action {ActionId}: only IP member runs, not trusted for recalculation yet ({Code}, #4340).",
+                actionId, ActionEvaluationCodes.RightRunIpMemberUntrusted);
+            return ActionTrustedRight.None(ActionEvaluationCodes.RightRunIpMemberUntrusted);
+        }
 
         var run = trusted[0];
         var link = action.GetAttributeValue<EntityReference>(EngineEventRegardingLock.RightColumn)?.Id;
