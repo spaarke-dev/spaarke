@@ -65,6 +65,13 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
     public Mock<IGraphClientFactory> Graph { get; } = new();
 
     /// <summary>
+    /// #4211: the record share seam. The real one calls a Dataverse this host does not have, so every call faulted; the Message
+    /// send's sender-read check (an unfiled reply into a thread not anchored to a record) would read that fault as "could not be
+    /// checked" and fail the send. Answers Read by default: who can read the message is not this suite's subject.
+    /// </summary>
+    public Mock<Sprk.Bff.Api.Services.Access.IDataverseRecordShareService> Shares { get; } = new();
+
+    /// <summary>
     /// The host's <see cref="Sprk.Bff.Api.Infrastructure.Cache.ITenantCache"/>: the email tool's idempotency entries and in-flight lock live here, so one test's send under a
     /// key would otherwise make the next test's send under the same key a replay ("Email already sent with this key"). A process-local
     /// stand-in (the real TenantCache over the in-memory distributed cache has no clear), emptied by <see cref="Reset"/>.
@@ -130,6 +137,9 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
         Templates.Reset();
         Graph.Reset();
         FieldMapping.Reset();
+        Shares.Reset();
+        Shares.Setup(s => s.GetPrincipalRightsOrUnknownAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((AccessRights?)AccessRights.Read);
         TenantCache.Clear();
         Downloads.Clear();
         SubmittedJobs.Clear();
@@ -322,6 +332,8 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
             services.AddSingleton(Identity.Object);
             services.RemoveAll<CallerRecordAccessProbe>();
             services.AddSingleton<CallerRecordAccessProbe>(Probe);
+            services.RemoveAll<Sprk.Bff.Api.Services.Access.IDataverseRecordShareService>();
+            services.AddSingleton(Shares.Object);
             services.RemoveAll<IAccessDataSource>();
             services.AddSingleton<IAccessDataSource>(Access);
             services.RemoveAll<InternalRouteDocumentNarrowing>();
