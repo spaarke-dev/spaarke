@@ -94,6 +94,11 @@ public sealed class PrivateMessageSendHost : IDisposable
             .Setup(s => s.GetPrincipalAccessAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string _, Guid id, CancellationToken _) =>
                 (IReadOnlyList<DataversePrincipalAccess>)(_threadShares.TryGetValue(id, out var s) ? s : new List<DataversePrincipalAccess>()));
+        // #4211: the send asks whether its sender can read a Message filed under no record in a Direct thread. This host does not
+        // model that grant, so the sender reads it, as a grant that worked would allow.
+        Shares
+            .Setup(s => s.GetPrincipalRightsAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AccessRights.Read);
     }
 
     /// <summary>

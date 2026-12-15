@@ -1144,12 +1144,14 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             }
 
             // #4211: a message filed under no record in a Direct thread is read only through that thread's grant, which logs and
-            // swallows its faults. Only a message with two participants is repaired later (the owner step, via Join, and the share
-            // job). Any other (a sender-only send's new thread, or a reply into a Direct thread that is not a pair) asks Dataverse
-            // whether its sender can read it, and fails if not. Only a sender-only send's NEW thread is removed with it. A record
-            // thread's reply is filed under its record, so its record's team reads it: not checked.
-            if (sent.ThreadId is { } joinedThreadId && sent.Join is null && (sent.SenderOnly || sent.JoinedDirect)
-                && !await SenderCanReadAsync(communicationId, senderParticipant.RecordId, correlationId))
+            // swallows its faults. Only a strict pair (two distinct participants stamped) is repaired later, by the owner step and
+            // the share job; the owner step's join (sent.Join) exists for ANY Direct join, so it does not say which. A sender-only
+            // send's new thread is never a pair; a reply into a named Direct thread may be. Each asks Dataverse whether its sender
+            // can read the message; when not, a reply that is a strict pair is kept for that repair, and anything else fails. Only a
+            // sender-only send's NEW thread is removed with it. A record thread's reply is filed under its record: not checked.
+            if (sent.ThreadId is { } joinedThreadId && (sent.SenderOnly || sent.JoinedDirect)
+                && !await SenderCanReadAsync(communicationId, senderParticipant.RecordId, correlationId)
+                && (sent.SenderOnly || !await IsStrictDirectPairAsync(communicationId, correlationId)))
             {
                 throw await UndoUnreadableMessageAsync(
                     communicationId, storedAttachments, correlationId, "joined a thread but its sender cannot read it",
@@ -6225,6 +6227,31 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     }
 
     /// <summary>
+    /// #4211: whether <paramref name="communicationId"/> is a strict Direct pair (two distinct systemusers in <c>sprk_sentby</c> and
+    /// <c>sprk_directrecipient</c>, <see cref="Sprk.Bff.Api.Services.Access.DirectMessageParticipantShares.ParticipantsOf"/>): the
+    /// only shape the owner step and the share job repair. A fault answers <c>false</c> (fail closed: not shown to be repairable).
+    /// </summary>
+    private async Task<bool> IsStrictDirectPairAsync(Guid communicationId, string correlationId)
+    {
+        try
+        {
+            var message = await _genericEntityService.RetrieveAsync(
+                "sprk_communication", communicationId, Sprk.Bff.Api.Services.Access.DirectMessageParticipantShares.MessageColumns,
+                CancellationToken.None);
+            return message is not null
+                && Sprk.Bff.Api.Services.Access.DirectMessageParticipantShares.ParticipantsOf(message).Participants is not null;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Could not read whether message {CommunicationId} is a Direct pair; treated as not repairable | CorrelationId: {CorrelationId}",
+                communicationId, correlationId);
+            return false;
+        }
+    }
+
+    /// <summary>
     /// #4211: deletes the new Direct thread a failed sender-only send created, once its message is deleted, only when no other message
     /// is filed into it (so a thread the send joined rather than created is never removed). Never throws: a read or delete that fails
     /// is logged as a Warning naming the thread for cleanup.
@@ -6240,8 +6267,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             };
             query.Criteria.AddCondition(ThreadResolver.ThreadLookupOnCommunication, ConditionOperator.Equal, threadId);
             var others = await _genericEntityService.RetrieveMultipleAsync(query, CancellationToken.None);
-            if (others?.Entities.Count > 0)
-                return;
+            if (others is null || others.Entities.Count > 0)
+                return; // a read that answers nothing does not prove the thread empty: keep it
 
             await _genericEntityService.DeleteAsync("sprk_communicationthread", threadId, CancellationToken.None);
         }

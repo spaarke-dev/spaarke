@@ -30,6 +30,12 @@ public partial class Issue4114_UnreadableUnfiledMessageFailsTheSendTests
             .Setup(s => s.GetPrincipalRightsAsync(Sender, "sprk_communications", MessageId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(rights);
 
+    private void ThreadHoldsNoOtherMessage() =>
+        _entities
+            .Setup(e => e.RetrieveMultipleAsync(
+                It.Is<QueryExpression>(q => q.EntityName == "sprk_communication"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection());
+
     private void ThreadHoldsAnotherMessage() =>
         _entities
             .Setup(e => e.RetrieveMultipleAsync(
@@ -51,6 +57,7 @@ public partial class Issue4114_UnreadableUnfiledMessageFailsTheSendTests
     {
         ResolverCreatesTheSendersThread();
         SenderRights(AccessRights.None); // the grant to the sender faulted and was swallowed
+        ThreadHoldsNoOtherMessage();
 
         var act = () => Service().SendAsync(MessageTo(OtherAddress, ThirdAddress), Caller(), CancellationToken.None);
 
