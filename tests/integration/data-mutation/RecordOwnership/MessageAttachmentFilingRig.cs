@@ -37,6 +37,8 @@ internal sealed class MessageAttachmentFilingRig
     public static readonly Guid DirectThread = Guid.Parse("38803880-0000-4000-8000-0000000000c2");
     /// <summary>A thread whose read throws, as Dataverse's does for a row that does not exist.</summary>
     public static readonly Guid MissingThread = Guid.Parse("38803880-0000-4000-8000-0000000000c3");
+    /// <summary>The identity that creates a row naming no owner (the app user).</summary>
+    public static readonly Guid Creator = Guid.Parse("38803880-0000-4000-8000-0000000000e1");
     public const string FileName = "Settlement-terms.pdf";
     public const string ItemId = "item-3880";
     public const string Drive = "b!archive-drive";
@@ -170,6 +172,16 @@ internal sealed class MessageAttachmentFilingRig
             if (owner.LogicalName == "team")
                 World.Shares.Set("sprk_document", NewAttachment, "owningteam", owner);
         }
+        else
+        {
+            // As Dataverse: a create that names no owner is owned by the identity that created it (the app user), no team —
+            // never the team World.Document seeds by default.
+            World.Directory.Write("sprk_document", NewAttachment, new Dictionary<string, object?>
+            {
+                ["ownerid"] = new EntityReference("systemuser", Creator),
+                ["owningteam"] = null,
+            });
+        }
 
         foreach (var column in new[] { InheritedAccessPermission.Column, Sprk.Bff.Api.Services.Access.AccessInheritance.Column })
         {
@@ -203,6 +215,8 @@ internal sealed class MessageAttachmentFilingRig
         CorrelationId = "corr-3880",
         OwnAccessPermission = ownAccessPermission,
         ThreadId = threadId,
+        // As the send passes it (CommunicationService: RecordRequester.OfCaller): the caller, a user of the general unit.
+        RequestedBy = RecordRequester.Of(Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.CallerUserId, Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.CallerOid),
     };
 
     /// <summary>The <c>sprk_document</c> the materializer created.</summary>

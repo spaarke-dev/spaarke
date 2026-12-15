@@ -196,11 +196,14 @@ public sealed class MessageAttachmentFilingAtCreateTests
     }
 
     [Fact]
-    public async Task F1_AMessageRegardingOnlyAContact_KeepsTheMessagesOwnerAndAudience_NoBusinessUnitTeam()
+    public async Task F1_AMessageRegardingOnlyAContact_KeepsTheMessagesOwnerAndAudience_NoBusinessUnitTeam_AlsoAfterTheMarkerRetry()
     {
         // uac-r2 F1: a Resolved group message (not Direct: it carries a typed regarding) regarding only a CONTACT, owned by its
-        // sender (a user). It has no ownership parent to give its attachment: through the create-time filing the attachment's only
-        // parent would be the message, and an unfiled user-owned parent hands a child its business unit's team.
+        // sender (a user). It has no ownership parent to give its attachment, so the create-time filing is not asked. The marker
+        // retry (the alignment job's entry point) then runs as the job would: the attachment keeps its owner, gets no team and no
+        // sharee. Without the check the resolver refuses the filing (it looks through the unfiled user-owned message, finds no
+        // filing, and the create-time question names no acting user: record_owner_no_source), so the attachment is created unfiled
+        // and marked, and the retry refuses again: the observable difference is the marker (and its refused retry), not the owner.
         var contactId = Guid.Parse("38803880-0000-4000-8000-0000000000d1");
         var sender = Guid.Parse("38803880-0000-4000-8000-0000000000d2");
         var rig = new MessageAttachmentFilingRig(noRegarding: true, thread: GroupThread);
@@ -213,19 +216,23 @@ public sealed class MessageAttachmentFilingAtCreateTests
         });
 
         var result = await rig.Materializer().MaterializeAsync(rig.Send());
-
         result.Succeeded.Should().BeTrue(result.Problem?.Detail);
-        var created = rig.CreatedDocument;
-        created.Attributes.Keys.Intersect(EmailDocumentFilingMap.OwnedColumns).Should().BeEmpty("filed to no record");
-        var messageOwner = await rig.MessageOwnerAsync();
-        Held(created, "ownerid").Should().Be(messageOwner.IsOwned ? messageOwner.OwningTeamId : null,
-            "it keeps the message's own owner answer (the attachment as content of the message)");
-        created.GetAttributeValue<EntityReference>("ownerid")?.LogicalName.Should().NotBe("team",
-            "no business unit team that could read the attachment but not the message");
-        created.Attributes.Should().NotContainKey(InheritedAccessPermission.Column, "the create-time filing was not asked");
-        rig.World.MarkerWrites.Should().BeEmpty();
-    }
+        var createdOwner = rig.CreatedDocument.GetAttributeValue<EntityReference>("ownerid");
 
+        await rig.World.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None);
+
+        var row = rig.World.Row(NewAttachment);
+        var owner = row.GetAttributeValue<EntityReference>("ownerid");
+        (owner?.LogicalName).Should().NotBe("team",
+            "no business unit team that could read the attachment but not the message (after the retry: {0})", owner?.Id);
+        (owner?.Id).Should().Be(createdOwner?.Id ?? Creator, "it keeps the owner it was created with (the message's answer; none named: its creator)");
+        rig.World.Shares.OwnerWrites.Where(w => w.Id == NewAttachment).Should().BeEmpty("the reconciler re-owned it to no team");
+        EmailDocumentFilingMap.OwnedColumns.Where(c => row.GetAttributeValue<EntityReference>(c) is not null)
+            .Should().BeEmpty("filed to no record");
+        rig.World.ShareTable.WriteLog.Where(w => w.RecordId == NewAttachment).Should().BeEmpty("no sharee is mirrored onto it");
+        row.Attributes.Should().NotContainKey(InheritedAccessPermission.Column, "the create-time filing was not asked");
+        rig.World.MarkerWrites.Should().BeEmpty("no filing of it was started, so none is left for the retry");
+    }
     private static void AssertKeptTheMessagesAudience(MessageAttachmentFilingRig rig, RecordOwnerResolution messageOwner)
     {
         var created = rig.CreatedDocument;
