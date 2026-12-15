@@ -576,6 +576,16 @@ public static class ProcedureEndpoints
 
             try
             {
+                // The acquire answers "taken" on a cache fault (fail open), so two simultaneous /draft calls could both pass it; read it back
+                // as publish does. A read-back that is not confirmed (another owner now holds the key, or the store faulted) is not told apart
+                // here, so it answers publish's mapping: 503 CodeDraftingStateUnknown, nothing queued; the finally blocks release both keys.
+                if (!await locks.RenewProcessingLockAsync(lockKey, lockOwner, RedraftLockDuration, ct))
+                {
+                    logger.LogWarning("Procedure Version {ProcedureVersionId}: the drafting run lock could not be confirmed; nothing was queued ({ReasonCode})",
+                        versionId, CodeDraftingStateUnknown);
+                    return DraftingStateUnknown("Whether rules are still being drafted for this Procedure Version could not be checked. Nothing was queued; try again shortly.");
+                }
+
                 // ISS-074 (ontology-r1 condition A): re-read under both keys, so a version published since the read above is not queued.
                 var current = await ruleSets.GetDraftSourceAsync(procedureId, versionId, ct);
                 if (DraftSourceRefusal(current, checkedRuleSet.RuleSetId, versionId, http, logger) is { } nowRefused)
@@ -668,9 +678,9 @@ public static class ProcedureEndpoints
         Guid procedureId, Guid versionId, ProcedureVersionPublishBody? body, ProcedureService service, IIdempotencyService locks,
         HttpContext http, ILogger<ProcedureService> logger, CancellationToken ct)
     {
-        // The version under THIS Procedure first, before any lock (only its 404 is answered here; every other state is the publish's own answer).
+        // The version under THIS Procedure first, before any lock: every outcome that is not Done (404 not a member, 409 not a Draft or retired) is answered here, so a cache fault cannot turn it into a 503.
         var member = await service.GetDraftVersionForFileAsync(procedureId, versionId, ct);
-        if (member.Kind != RuleSetOutcomeKind.Done && member.StatusCode == StatusCodes.Status404NotFound)
+        if (member.Kind != RuleSetOutcomeKind.Done)
         {
             return Map(member, http);
         }

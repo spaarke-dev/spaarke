@@ -1625,6 +1625,7 @@ public sealed class ProcedureEndpointsTests
             // The test server surfaces the handler's exception; only the lock matters here.
         }
 
+        host.Service.Verify(s => s.PublishVersionAsync(ProcedureId, VersionId, It.IsAny<DateOnly?>(), It.IsAny<CancellationToken>()), Times.Once);
         (await IsFreeAsync(host, RunKey)).Should().BeTrue();
     }
 
@@ -1667,6 +1668,47 @@ public sealed class ProcedureEndpointsTests
         lockCalls.Should().Be(0, "no lock is acquired, renewed, read or released for a version outside this Procedure");
         VerifyNothingPublished(host);
         (await IsFreeAsync(host, RunKey)).Should().BeTrue("the other Procedure's version stays free for its own /draft and runs");
+    }
+
+    [Fact(DisplayName = "ISS-074 (uac-r2 K3) must-fire: a non-Draft version is the 409 not_draft BEFORE any lock, even with a faulting cache: not a 503, no lock touched, nothing published")]
+    public async Task Publish_ANonDraftVersion_IsThe409_BeforeAnyLock_EvenOnACacheFault()
+    {
+        await using var host = await Host.StartAsync();
+        host.Service.Setup(s => s.GetDraftVersionForFileAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RuleSetOutcome<ProcedureVersionView>.Refused(409, RuleSetService.CodeVersionNotDraft, "A file can be stored only on a Draft version."));
+        var lockCalls = 0;
+        host.LockCache.OnAccess = _ => Interlocked.Increment(ref lockCalls);
+        host.LockCache.FaultWhen = _ => true;
+
+        var response = await host.Client.SendAsync(Req("POST", PublishUrl, content: BodyFor("POST")));
+
+        host.LockCache.OnAccess = null;
+        host.LockCache.FaultWhen = null;
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await Json(response))["errorCode"]!.GetValue<string>().Should().Be(RuleSetService.CodeVersionNotDraft);
+        lockCalls.Should().Be(0, "no lock is acquired, renewed, read or released for a version that is not a Draft");
+        VerifyNothingPublished(host);
+    }
+
+    [Fact(DisplayName = "ISS-074 (uac-r2 K2) must-fire: /draft whose run lock cannot be read back is refused 503 drafting_state_unknown; nothing planned or queued, the pending key released")]
+    public async Task Draft_WhoseRunLockCannotBeConfirmed_IsRefused_QueuesNothing_AndReleasesThePendingKey()
+    {
+        await using var host = await Host.StartAsync();
+        host.RuleSets.Setup(r => r.GetDraftSourceAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RuleSetOutcome<DraftSource>.Done(Source()));
+        // The run key faults: the acquire answers "taken" (it fails open), the read-back does not confirm it. The pending key works.
+        host.LockCache.FaultWhen = key => key.Contains("billing-rule-draft:", StringComparison.Ordinal);
+
+        var response = await host.Client.SendAsync(Req("POST", DraftUrl, content: BodyFor("POST")));
+
+        host.LockCache.FaultWhen = null;
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await Json(response))["errorCode"]!.GetValue<string>().Should().Be(ProcedureEndpoints.CodeDraftingStateUnknown);
+        host.RuleSets.Verify(r => r.PlanRedraftAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        host.RuleSets.Verify(r => r.DeactivateSupersededDraftsAsync(It.IsAny<Guid>(), It.IsAny<RedraftPlan>(), It.IsAny<CancellationToken>()), Times.Never);
+        host.Jobs.VerifyNoOtherCalls();
+        (await IsFreeAsync(host, PendingKey)).Should().BeTrue("the refused /draft released the pending key it took");
+        (await IsFreeAsync(host, RunKey)).Should().BeTrue();
     }
 
     [Fact(DisplayName = "ISS-074 must-fire: /draft takes the pending key under the queued job's owner before it sends the job")]
