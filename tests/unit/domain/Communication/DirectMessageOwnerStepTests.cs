@@ -38,6 +38,8 @@ public partial class DirectMessageOwnerStepTests
     private static readonly Guid OwnDocument = Guid.Parse("a1a1a1a1-0000-0000-0000-000000000014");
     private static readonly Guid FiledDocument = Guid.Parse("a1a1a1a1-0000-0000-0000-000000000015");
     private static readonly Guid MessageAttachmentDocument = Guid.Parse("a1a1a1a1-0000-0000-0000-000000000031");
+    private static readonly Guid SecondMessageAttachmentDocument = Guid.Parse("a1a1a1a1-0000-0000-0000-000000000032");
+    private static readonly Guid CreatorTeam = Guid.Parse("a1a1a1a1-0000-0000-0000-000000000033");
 
     private readonly Mock<IGenericEntityService> _dataverse = new();
     private readonly Mock<IDirectThreadAccessService> _access = new();
@@ -715,12 +717,72 @@ public partial class DirectMessageOwnerStepTests
         handLinked["sprk_matter"] = matter;
         Store(handLinked);
 
-        await Step(Resolved()).AfterReparentAsync(MessageId, Due(leavesSecureOwner: false), CancellationToken.None);
+        await Step(Resolved()).AfterReparentAsync(MessageId, Due(leavesSecureOwner: false, matter), CancellationToken.None);
 
         OwningTeam("sprk_communication", MessageId).Should().Be(DirectTeam);
         OwningTeam("sprk_document", MessageAttachmentDocument).Should().Be(DirectTeam, "the message's attachment has the message's audience");
         OwningTeam("sprk_document", FiledDocument).Should().Be(RecordTeam, "a hand-linked document filed under the matter is the matter's");
         _log.Errors.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AfterReparent_AMessageAttachmentReFiledOnItsOwnToAnotherRecord_KeepsItsOwner_SoTheParticipantsAreNotGrantedIt()
+    {
+        // uac-r2 F1 (A): a Direct message filed to Standard matter A, its attachment then re-filed by hand to Restricted matter B
+        // in the same business unit (so the same team owns both), then the message is unfiled back to Direct. The attachment is
+        // B's now, not the message's: it keeps its owner, so the participant grant (which covers the Direct team's rows only)
+        // never reaches it.
+        UnfiledFromRecordTeam();
+        var matterA = new EntityReference("sprk_matter", Guid.NewGuid());
+        var restrictedB = new EntityReference("sprk_matter", Guid.NewGuid());
+        Store(MessageAttachmentFiledTo(MessageAttachmentDocument, restrictedB));
+
+        await Step(Resolved()).AfterReparentAsync(MessageId, Due(leavesSecureOwner: false, matterA), CancellationToken.None);
+
+        OwningTeam("sprk_communication", MessageId).Should().Be(DirectTeam, "control: the message itself moves");
+        OwningTeam("sprk_document", MessageAttachmentDocument).Should().Be(RecordTeam, "filed on its own under B, it is B's");
+        _calls.Should().NotContain(c => c.Contains(MessageAttachmentDocument.ToString()), "no owner write is tried for it");
+        _log.Errors.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AfterReparent_197a_AGroupMessagesAttachmentReFiledOnItsOwnToARestrictedRecord_StaysWithItsTeam()
+    {
+        // uac-r2 F1 (B): a group message filed to Standard matter A is unfiled to its creator's team (uac-r2 197a). Its attachment
+        // re-filed by hand to Restricted matter B stays with its team; its other attachment still holding only A follows it
+        // (control: the 197a path does move a filed attachment of the message's own filing).
+        UnfiledFromRecordTeam();
+        var matterA = new EntityReference("sprk_matter", Guid.NewGuid());
+        var restrictedB = new EntityReference("sprk_matter", Guid.NewGuid());
+        Store(MessageAttachmentFiledTo(MessageAttachmentDocument, restrictedB));
+        Store(MessageAttachmentFiledTo(SecondMessageAttachmentDocument, matterA));
+
+        await Step(Resolved()).AfterReparentAsync(MessageId, ToCreatorsTeam(matterA), CancellationToken.None);
+
+        OwningTeam("sprk_document", MessageAttachmentDocument).Should().Be(RecordTeam, "filed on its own under B, it is B's");
+        OwningTeam("sprk_document", SecondMessageAttachmentDocument).Should().Be(CreatorTeam, "it holds only the message's prior filing");
+        _calls.Should().NotContain(c => c.Contains(MessageAttachmentDocument.ToString()));
+        _log.Errors.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("Direct return")]
+    [InlineData("197a creator's team")]
+    public async Task AfterReparent_AnEmailsLinkedDocumentCarryingTheMessageAttachmentSourceType_IsNotMoved(string path)
+    {
+        // uac-r2 F1 (C): sprk_sourcetype is not field-secured, so a user can set Message Attachment on an email's linked document
+        // (an invoice submission, say) filed to the email's own record. The source type only narrows: the communication, read from
+        // its row, is not a Message, so the document keeps its owner on either path.
+        UnfiledFromRecordTeam();
+        _rows[("sprk_communication", MessageId)]["sprk_communicationtype"] = new OptionSetValue((int)CommunicationType.Email);
+        var matterA = new EntityReference("sprk_matter", Guid.NewGuid());
+        Store(MessageAttachmentFiledTo(MessageAttachmentDocument, matterA));
+
+        await Step(Resolved()).AfterReparentAsync(
+            MessageId, path == "Direct return" ? Due(leavesSecureOwner: false, matterA) : ToCreatorsTeam(matterA), CancellationToken.None);
+
+        OwningTeam("sprk_document", MessageAttachmentDocument).Should().Be(RecordTeam, "an email's document never follows as a message's");
+        _calls.Should().NotContain(c => c.Contains(MessageAttachmentDocument.ToString()));
     }
 
     [Fact]
@@ -846,11 +908,33 @@ public partial class DirectMessageOwnerStepTests
         Store(Content("sprk_document", OwnDocument, "sprk_relatedcommunication", new EntityReference("team", RecordTeam)));
     }
 
-    private static Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution Due(bool leavesSecureOwner) =>
+    /// <param name="filingBefore">The records the message was filed to before the unfile (#3880).</param>
+    private static Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution Due(bool leavesSecureOwner, params EntityReference[] filingBefore) =>
         Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution.Unchanged("unfiled") with
         {
-            DirectUnfile = new DirectUnfileDue(ThreadId, leavesSecureOwner),
+            DirectUnfile = new DirectUnfileDue(ThreadId, leavesSecureOwner) { MessageFilingBefore = Keys(filingBefore) },
         };
+
+    /// <summary>uac-r2 197a: the message moved from <see cref="RecordTeam"/> to its creator's team, filed before to
+    /// <paramref name="filingBefore"/>.</summary>
+    private static Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution ToCreatorsTeam(params EntityReference[] filingBefore) =>
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution.Owned(CreatorTeam) with
+        {
+            UnfiledContentFollows = new UnfiledContentMove(RecordTeam, CreatorTeam) { MessageFilingBefore = Keys(filingBefore) },
+        };
+
+    private static HashSet<(string Table, Guid Id)> Keys(IEnumerable<EntityReference> records) =>
+        records.Select(r => (r.LogicalName, r.Id)).ToHashSet();
+
+    /// <summary>A Message Attachment of the message, owned (as the message was) by <see cref="RecordTeam"/>, filed to
+    /// <paramref name="record"/>.</summary>
+    private static Entity MessageAttachmentFiledTo(Guid id, EntityReference record)
+    {
+        var document = Content("sprk_document", id, "sprk_relatedcommunication", new EntityReference("team", RecordTeam));
+        document[record.LogicalName] = record;
+        document["sprk_sourcetype"] = new OptionSetValue(EmailDocumentClassifier.SourceTypeMessageAttachment);
+        return document;
+    }
 
     private DirectMessageOwnerStep Step(DirectMessageOwnerTeam lookup, bool withConfiguration = true) =>
         new(_access.Object, _dataverse.Object, lookup, _log,
