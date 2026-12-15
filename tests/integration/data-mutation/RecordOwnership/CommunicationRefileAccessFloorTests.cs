@@ -4,7 +4,8 @@
 //   - Justification: spaarkeai-word-add-in-r1 task 156a, uac-r2 gate G2 (round 87 access floor): the delegated document re-file
 //     moves or unfiles the communication C through the EXISTING reparent core. Moving C to a looser target, and unfiling C, never
 //     lowers C's own stricter Secure flag or Access Permission; what C inherits follows the new parent. Pins the existing core
-//     (no change to it); task 156's later parts rely on it.
+//     (no change to it); task 156's later parts rely on it. #4311: C records its own Access Permission narrowing, so a value set
+//     stricter by hand stays on a re-file to a looser parent (it followed the parent under D7).
 //
 // The REAL resolver, mirror and restamper run over EmailFilingMirrorWorld (Dataverse, the index queue and the caller's rights are
 // the only doubles, ADR-038 §4). After the reparent the test runs THE step the communication re-file route runs after the write
@@ -17,6 +18,7 @@ using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Dataverse;
 using Xunit;
 using static Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.EmailFilingMirrorWorld;
@@ -71,28 +73,41 @@ public sealed class CommunicationRefileAccessFloorTests
     private static RecordReparent UnfileC(EmailFilingMirrorWorld world) =>
         RefileOf(world.Caller(ReadAndAppendTo), ("sprk_regardingmatter", null));
 
-    [Fact]
-    public async Task D7_MovingAFiledCToALooserTarget_ItsValueEqualsTheNewParents()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MovingAFiledCNarrowedByHand_ToALooserTarget_KeepsItsOwnRestricted(bool recordColumn)
     {
-        // Decision D7 (uac-r2, 2026-12-15): only sprk_document records its own narrowing; a FILED
-        // communication's Access Permission equals what its roots give. A value set stricter by hand
-        // on a filed C therefore follows the new parent on a re-file. This pins master's behaviour;
-        // whether communications should keep their own narrowing is issue #4311 (owner decision).
+        // #4311 (owner decision 2026-12-15; replaces D7's "a filed communication's value equals its roots'"): a communication a user
+        // set stricter by hand keeps that level when it is re-filed under a looser parent, as a document does. With the record
+        // column (DEV since 2026-12-15) its narrowing is recorded as its own; without it the value is only raised, never lowered.
         var world = World(oldLevel: Standard, newLevel: Standard, communicationLevel: Restricted);
+        world.Stamps.CommunicationsHaveAccessRecordColumn = recordColumn;
 
         var answer = await RefileCAsync(world, MoveTo(NewMatter, world.Caller(ReadAndAppendTo)));
 
         answer.IsRefused.Should().BeFalse(answer.Reason);
         Held(world.CommunicationRow, "sprk_regardingmatter").Should().Be(NewMatter);
-        world.StampedAccess("sprk_communication", CommunicationId).Should().Be(Standard,
-            "D7: a filed communication's value equals its new parent's (#4311 tracks the alternative)");
+        world.StampedAccess("sprk_communication", CommunicationId).Should().Be(Restricted, "a re-file never lowers C's own narrowing");
+        world.Stamps.AccessPermissionWrites.Should().NotContain(
+            w => w.Table == "sprk_communication" && w.Id == CommunicationId && w.Value != Restricted);
+        if (recordColumn)
+        {
+            AccessInheritance.Parse(world.Stamps.ValueOf<string>("sprk_communication", CommunicationId, AccessInheritance.Column))
+                .Value!.OwnPermission.Should().Be(Restricted, "the narrowing is recorded as C's own");
+        }
     }
 
     [Fact]
     public async Task MovingCOffARestrictedRecord_ToAStandardOne_ItsInheritedValueFollowsTheNewParent()
     {
-        // C is Restricted only because its matter is: an inherited value, which follows the new parent.
+        // C is Restricted only because its matter is: an inherited value, which follows the new parent. #4311: its record says so
+        // (floor Restricted, nothing of its own). A legacy C with no record reads that Restricted as its own and keeps it (the
+        // accepted fail-closed limit, ParentLineage RecordTables), so the record is what lets it follow.
         var world = World(oldLevel: Restricted, newLevel: Standard, communicationLevel: Restricted);
+        world.Stamps.CommunicationsHaveAccessRecordColumn = true;
+        world.Stamps.Set("sprk_communication", CommunicationId, AccessInheritance.Column,
+            new AccessInheritance([$"sprk_matter:{OldMatter:D}"], false, Restricted, false, null).Serialize());
 
         var answer = await RefileCAsync(world, MoveTo(NewMatter, world.Caller(ReadAndAppendTo)));
 
