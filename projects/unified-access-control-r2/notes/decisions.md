@@ -2213,3 +2213,8 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   - F4: notes and comments.
   Known limits for the PR: K-1 (app-created means the BFF identity, not the engine, until 700 §8), K-2 (bounds after a native edit), K-3 (a refused redelivery leaves earlier effects).
 - IP b3b scoped check of 126e8eb799..9d166c0f42: AGREE (after two full passes). FailAsync uses the written row; MB and MA are pinned; the all-dropped record-only pass is tested; a link-writer drop is never listed as created; the existence check is in the writer with its identity filter (K8 resolved). The future sweep (DEF-26 #4278) must reuse the recorder. Merge on the owner's go in ip-module's session.
+- PR #4349 (intake #4309) pass 1 (d951399347): AGREE; 4 of 4 mutants caught. Ruling: when the playbook is withheld, return the no-playbook chip shape so the two cases look the same. Asks:
+  - F4: a cache key that can't collide with entityType=none;
+  - F4: remove the stale UseStubResolver settings and fix the route name;
+  - F4 tests: drop the constant test; add a case where the playbook-use read faults.
+  Known limits: #4346 must land before or with any #3005 fix and before Create-PlaybookTriggerFields.ps1 runs anywhere; cached anchors up to 30 minutes stale. Pass 2 on the new head.
