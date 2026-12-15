@@ -71,6 +71,73 @@ public sealed class MissWordingGuardTests
         labels.Values.Should().NotContain(l => SaysMiss(l));
     }
 
+    /// <summary>
+    /// Releases cut before the relabel (frozen: a release's content never changes, task 210). DEV imported 2027.Q1-full-draft on
+    /// 2026-12-10. Every other folder under <c>content/docketing/releases</c> is checked by the release-bundle guard below.
+    /// </summary>
+    private static readonly string[] ReleasesCutBeforeTheRelabel = ["2027.Q1-draft", "2027.Q1-full-draft"];
+
+    /// <summary>Every release folder cut after the relabel (owner go 2026-12-14: 2027.Q1-draft2 and 2027.Q1-full-draft2, and any later one).</summary>
+    public static TheoryData<string> ReleasesCutAfterTheRelabel()
+    {
+        var data = new TheoryData<string>();
+        foreach (var folder in Directory.GetDirectories(Path.Combine(RepoRoot(), "content", "docketing", "releases")).Select(d => Path.GetFileName(d)).Order(StringComparer.Ordinal))
+        {
+            if (!ReleasesCutBeforeTheRelabel.Contains(folder, StringComparer.Ordinal))
+                data.Add(folder);
+        }
+
+        return data;
+    }
+
+    [Fact(DisplayName = "411e guard (re-cut 2026-12-14): the releases cut after the relabel include 2027.Q1-draft2 and 2027.Q1-full-draft2")]
+    public void TheReleaseGuard_CoversTheReCutReleases()
+    {
+        ReleasesCutAfterTheRelabel().Select(row => (string)row[0]).Should().Contain(["2027.Q1-draft2", "2027.Q1-full-draft2"]);
+    }
+
+    [Theory(DisplayName = "411e guard (re-cut 2026-12-14): a release bundle cut after the relabel labels SYS.TASK.MISSED Task date passed, and no catalog label in it says miss or missed")]
+    [MemberData(nameof(ReleasesCutAfterTheRelabel))]
+    public void TheReleaseBundle_LabelsTheSystemAction_TaskDatePassed(string release)
+    {
+        // The importer's catalog sync (task 301) writes these labels to sprk_eventtype.Name from the bundle, not from content/docketing.
+        var labels = CatalogLabelsOf(release);
+
+        labels.Should().Contain(("SYS.TASK.MISSED", "Task date passed"));
+        labels.Should().NotContain(l => SaysMiss(l.Label));
+    }
+
+    [Theory(DisplayName = "411e guard control: the releases cut before the relabel still say Task missed (frozen), so the bundle check reads the label it guards")]
+    [InlineData("2027.Q1-draft")]
+    [InlineData("2027.Q1-full-draft")]
+    public void TheReleaseBundleCheck_SeesTheOldLabel(string release)
+    {
+        var labels = CatalogLabelsOf(release);
+
+        labels.Should().Contain(("SYS.TASK.MISSED", "Task missed"));
+        labels.Should().Contain(l => SaysMiss(l.Label));
+    }
+
+    /// <summary>The code and label of every Action and Task type in every catalog artifact of the release's <c>bundle.json</c>.</summary>
+    private static List<(string Code, string Label)> CatalogLabelsOf(string release)
+    {
+        using var bundle = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(RepoRoot(), "content", "docketing", "releases", release, "bundle.json")));
+        var labels = new List<(string Code, string Label)>();
+        foreach (var artifact in bundle.RootElement.GetProperty("artifacts").EnumerateArray().Where(a => a.GetProperty("kind").GetString() == "catalog"))
+        {
+            foreach (var list in new[] { "actionTypes", "taskTypes" })
+            {
+                if (!artifact.GetProperty("content").TryGetProperty(list, out var types))
+                    continue;
+
+                labels.AddRange(types.EnumerateArray().Select(t => (t.GetProperty("code").GetString()!, t.GetProperty("label").GetString()!)));
+            }
+        }
+
+        labels.Should().NotBeEmpty("a release carries its catalogs; an empty list would prove nothing");
+        return labels;
+    }
+
     [Fact(DisplayName = "411e guard: the miss notice carries no text a user reads (five identifier properties, no title or body)")]
     public void TheMissNotice_CarriesNoUserText()
     {

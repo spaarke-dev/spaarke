@@ -5806,6 +5806,14 @@
                   <Description description="" languagecode="1033" />
                 </Descriptions>
               </option>
+              <option value="659490007" ExternalValue="" IsHidden="0">
+                <labels>
+                  <label description="Message Attachment" languagecode="1033" />
+                </labels>
+                <Descriptions>
+                  <Description description="" languagecode="1033" />
+                </Descriptions>
+              </option>
             </options>
           </optionset>
           <displaynames>

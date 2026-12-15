@@ -46,6 +46,7 @@ internal sealed class EmailFilingMirrorWorld
     public static readonly Guid Attachment = Guid.Parse("15415415-0000-4000-8000-000000000212");
     public static readonly Guid SavedAttachment = Guid.Parse("15415415-0000-4000-8000-000000000213");
     public static readonly Guid HandLinked = Guid.Parse("15415415-0000-4000-8000-000000000214");
+    public static readonly Guid MessageAttachment = Guid.Parse("15415415-0000-4000-8000-000000000215");
 
     public const string Marker = EmailDocumentFilingMirror.PendingMarkerColumn;
     public const int Standard = InheritedAccessPermission.Standard;
@@ -219,6 +220,18 @@ internal sealed class EmailFilingMirrorWorld
         return this;
     }
 
+    /// <summary>#3880 (task 156 integration): the communication as a Message (<c>sprk_communicationtype</c> Message) with one Message
+    /// Attachment (<see cref="EmailDocumentClassifier.SourceTypeMessageAttachment"/>) linked to it on its matter, as
+    /// <c>MessageAttachmentMaterializer</c> files it.</summary>
+    public EmailFilingMirrorWorld MessageWithAttachment()
+    {
+        CommunicationRow["sprk_communicationtype"] = new OptionSetValue((int)Sprk.Bff.Api.Services.Communication.Models.CommunicationType.Message);
+        return Document(MessageAttachment,
+            ("sprk_relatedcommunication", new EntityReference("sprk_communication", CommunicationId)),
+            ("sprk_sourcetype", new OptionSetValue(EmailDocumentClassifier.SourceTypeMessageAttachment)),
+            ("sprk_matter", MatterRef(OldMatter)));
+    }
+
     /// <summary>Task 158 (owner ruling 2026-12-06): the source type every inbound and outbound attachment carries (Email Attachment),
     /// which tells it from a document hand-linked to the communication.</summary>
     public static (string Column, object Value) EmailAttachmentSource =>
@@ -312,6 +325,23 @@ internal sealed class EmailFilingMirrorWorld
         WhenUnfiled = UnfiledOwnership.KeepCreator,
         SecureExitCaller = caller,
     };
+
+    /// <summary>
+    /// Task 156 review B6: <paramref name="document"/> (filed to <paramref name="matter"/>, Standard) was narrowed by hand to
+    /// Restricted: its stored value and its own record (<see cref="AccessInheritance.Column"/>, own Restricted over a Standard
+    /// floor) both say so. A re-file of it to a Standard record must never loosen it.
+    /// </summary>
+    public EmailFilingMirrorWorld NarrowedByHand(Guid document, Guid matter)
+    {
+        Stamps.Set("sprk_document", document, "sprk_accesspermission", new OptionSetValue(Restricted));
+        Stamps.Set("sprk_document", document, AccessInheritance.Column,
+            new AccessInheritance([$"sprk_matter:{matter:D}"], false, Standard, false, Restricted).Serialize());
+        return this;
+    }
+
+    /// <summary>The own narrowing <see cref="Stamps"/> records on <paramref name="document"/> now (null: none recorded).</summary>
+    public int? OwnNarrowingRecorded(Guid document) =>
+        AccessInheritance.Parse(Stamps.ValueOf<string>("sprk_document", document, AccessInheritance.Column)).Value?.OwnPermission;
 
     /// <summary>The Access Permission <see cref="Stamps"/> holds on a row now (null: none).</summary>
     public int? StampedAccess(string table, Guid id) =>

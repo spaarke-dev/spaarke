@@ -284,7 +284,7 @@ public class AnalysisAuthorizationFilter : IEndpointFilter
         new("sprk_regardinginvoice", "sprk_invoice", AnalysisLookupRole.RecordAnchor, "typed regarding: invoice"),
         new("sprk_regardingbudget", "sprk_budget", AnalysisLookupRole.RecordAnchor, "typed regarding: budget (no entity set in EntityAccessFilter: denies)"),
         new("sprk_regardingcommunication", "sprk_communication", AnalysisLookupRole.RecordAnchor, "typed regarding: communication (no entity set in EntityAccessFilter: denies)"),
-        new("sprk_regardingservicerequest", "sprk_servicerequest", AnalysisLookupRole.RecordAnchor, "typed regarding: service request (no entity set in EntityAccessFilter: denies)"),
+        new(ServiceRequestAnchorColumn, ServiceRequestLogicalName, AnalysisLookupRole.RecordAnchor, "typed regarding: service request (GitHub #3498: Read on the request; withheld from a caller who is not an internal systemuser)"),
 
         // ── Configuration rows: they confer nothing about this analysis.
         new("sprk_actionid", "sprk_analysisaction", AnalysisLookupRole.NotAnchor, "configuration: the analysis action"),
@@ -482,22 +482,44 @@ public class AnalysisAuthorizationFilter : IEndpointFilter
     /// the typed regarding document, <c>sprk_regardingdocument</c>, which the analysis-read rule also treats as an anchor).</summary>
     internal static readonly string[] AnalysisDocumentColumns = ["sprk_documentid", "sprk_outputfileid", "sprk_regardingdocument"];
 
+    /// <summary>The typed regarding service request of <c>sprk_analysis</c> (GitHub #3498).</summary>
+    internal const string ServiceRequestAnchorColumn = "sprk_regardingservicerequest";
+
+    /// <summary><c>sprk_servicerequest</c>'s logical name.</summary>
+    internal const string ServiceRequestLogicalName = "sprk_servicerequest";
+
+    /// <summary>
+    /// <c>sprk_servicerequest</c>'s entity set (live metadata: <c>sprk_servicerequests</c>; the same set
+    /// <c>IntakeApprovalService.RequestEntitySet</c> names). The analysis-read rule's OWN mapping for its service-request anchor
+    /// (GitHub #3498), deliberately not an <see cref="EntityAccessFilter"/> entry: that map is in lockstep with the document
+    /// association map, and a service request is not a document parent on that route.
+    /// </summary>
+    internal const string ServiceRequestEntitySet = "sprk_servicerequests";
+
+    /// <summary>
+    /// The ONE app-only read of the withholding decision (<see cref="IsAnalysisDocumentHiddenFromCallerAsync"/>): the document
+    /// links plus the service-request anchor (GitHub #3498).
+    /// </summary>
+    internal static readonly string[] AnalysisWithholdingColumns = [.. AnalysisDocumentColumns, ServiceRequestAnchorColumn];
+
     /// <summary>The narrowing's log label for the analysis routes (no ids).</summary>
     private const string AnalysisNarrowingSurface = "analysis-derived-content";
 
     /// <summary>
     /// unified-access-control-r2 task 188 round 4a (F1-3): whether analysis <paramref name="analysisId"/> must be withheld
-    /// from the request's caller because THE external document narrowing hides a document its content derives from — its
-    /// source document (<c>sprk_documentid</c>) or its output file (<c>sprk_outputfileid</c>). The ONE helper of
-    /// <c>GET /api/ai/analysis/{analysisId}</c>, the chat analysis host and <c>GET /api/ai/chat/context-mappings/analysis/{analysisId}</c>.
+    /// from the request's caller: because THE external document narrowing hides a document its content derives from — its
+    /// source document (<c>sprk_documentid</c>), its output file (<c>sprk_outputfileid</c>) or its typed regarding document
+    /// (<c>sprk_regardingdocument</c>) — or because it is an analysis on a service request (GitHub #3498: internal only). The ONE
+    /// helper of <c>GET /api/ai/analysis/{analysisId}</c>, the chat analysis host, <c>GET /api/ai/chat/context-mappings/analysis/{analysisId}</c>
+    /// and the send-time field mapping.
     /// </summary>
     /// <remarks>
-    /// <para>A resolved INTERNAL systemuser is never narrowed and nothing is read (false). For any other caller (flagged
-    /// external, unresolved, or a failed lookup) the two links are read app-only (<see cref="IGenericEntityService"/>, as
-    /// the analysis-read rule reads its anchors) and decided by <see cref="InternalPlaneDocumentNarrowing.NarrowForExternalCallerAsync"/>
-    /// in ONE call. True when either document is hidden, when the narrowing faults (it then shows none), or when the links
-    /// cannot be read (undecidable: fail closed). An analysis with neither link populated derives from no document and is
-    /// unaffected.</para>
+    /// <para>A resolved INTERNAL systemuser is never withheld here and nothing is read (false). For any other caller (flagged
+    /// external, unresolved, or a failed lookup) <see cref="AnalysisWithholdingColumns"/> are read app-only in ONE read
+    /// (<see cref="IGenericEntityService"/>, as the analysis-read rule reads its anchors). True when the service-request anchor is
+    /// populated (no further read), when any document is hidden by <see cref="InternalPlaneDocumentNarrowing.NarrowForExternalCallerAsync"/>
+    /// (ONE call), when the narrowing faults (it then shows none), or when the row cannot be read (undecidable: fail closed). An
+    /// analysis with no service request and no document link is unaffected.</para>
     /// <para>Run AFTER the route's own read rule, so a caller the rule refuses costs no app-only read. ADR-015: the log
     /// carries the analysis id (as the rule's own lines do) and a reason code, never a document id.</para>
     /// </remarks>
@@ -514,7 +536,7 @@ public class AnalysisAuthorizationFilter : IEndpointFilter
         try
         {
             var entityService = httpContext.RequestServices.GetRequiredService<IGenericEntityService>();
-            row = await entityService.RetrieveAsync(AnalysisEntityLogicalName, analysisId, AnalysisDocumentColumns, ct);
+            row = await entityService.RetrieveAsync(AnalysisEntityLogicalName, analysisId, AnalysisWithholdingColumns, ct);
             if (row is null)
             {
                 throw new InvalidOperationException("The analysis row did not come back.");
@@ -529,6 +551,17 @@ public class AnalysisAuthorizationFilter : IEndpointFilter
             logger?.LogWarning(ex,
                 "[ANALYSIS-AUTH] Analysis {AnalysisId}: its document links could not be read for the external document "
                 + "narrowing; withheld (fail closed, reason=source_document_undecidable)", analysisId);
+            return true;
+        }
+
+        // GitHub #3498 (owner, on the issue): an analysis on a service request is AI output the requester must not read before
+        // attorney approval and return, as the request's output documents are held until return on the external plane. Only an
+        // internal systemuser (returned above, never narrowed) may read it; any other caller is withheld, with no further read.
+        if (row.GetAttributeValue<EntityReference>(ServiceRequestAnchorColumn) is { } request && request.Id != Guid.Empty)
+        {
+            logger?.LogInformation(
+                "[ANALYSIS-AUTH] Analysis {AnalysisId} withheld from a caller who is not an internal systemuser "
+                + "(reason=service_request_internal_only); uniform 404", analysisId);
             return true;
         }
 
@@ -757,10 +790,10 @@ public class AnalysisAuthorizationFilter : IEndpointFilter
                 continue;
             }
 
-            if (!EntityAccessFilter.TryResolveEntitySet(column.TargetLogicalName, out var entitySet))
+            if (!TryResolveAnchorEntitySet(column.TargetLogicalName, out var entitySet))
             {
                 logger?.LogWarning(
-                    "[ANALYSIS-AUTH] Analysis anchor {Column} targets {Target}, which has no entity set in EntityAccessFilter; uniform 404",
+                    "[ANALYSIS-AUTH] Analysis anchor {Column} targets {Target}, which has no entity set for the analysis-read rule; uniform 404",
                     column.Column, column.TargetLogicalName);
                 return FinanceAuthorizationTargets.Reject(FinanceAuthorizationFilter.UniformRecordNotFound(httpContext));
             }
@@ -776,6 +809,26 @@ public class AnalysisAuthorizationFilter : IEndpointFilter
         }
 
         return FinanceAuthorizationTargets.Authorize(checks.ToArray());
+    }
+
+    /// <summary>
+    /// The entity set of a record anchor: <see cref="EntityAccessFilter.TryResolveEntitySet"/>, plus the analysis-read rule's own
+    /// service-request anchor (GitHub #3498, <see cref="ServiceRequestEntitySet"/>). A type in neither has no entity set (deny).
+    /// </summary>
+    private static bool TryResolveAnchorEntitySet(string logicalName, out string entitySet)
+    {
+        if (EntityAccessFilter.TryResolveEntitySet(logicalName, out entitySet))
+        {
+            return true;
+        }
+
+        if (string.Equals(logicalName, ServiceRequestLogicalName, StringComparison.Ordinal))
+        {
+            entitySet = ServiceRequestEntitySet;
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>POST /promote: the G5 checks that depend only on the BODY (the session-derived ones are in the handler).</summary>
