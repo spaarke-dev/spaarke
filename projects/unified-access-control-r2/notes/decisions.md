@@ -2122,3 +2122,13 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   - K: raise-only where the column is absent, so run the schema script before each environment's BFF deploy; the refresh has no re-read (the existing document pattern); a document's record is caller-writable (pre-existing, by design D1; it can only remove an own narrowing).
   Ruling on F2-2 (main session, consistent with round 87 and fail-closed): a reply or forward carries the source's stricter value as its own narrowing (an unreadable source counts as Restricted); the result is max(own, parents). Fixes are being implemented in C:\wt4311.
 - 89 GATE PASS (30 minutes from 16:51:09Z, one process e8b526…): 0 5xx; 401s are anonymous GET / ×8 and robots ×1; the 403 is the known #2197 (intake's re-check); one FaultException is the known #3005 (sprk_triggerphrases, also seen 12/10); dependency failures within the 8-day baseline (RetrievePrincipalAccess 404 ×2, sprk_externalrecordaccesses 400 ×1, Organization.svc 500 ×1); SECURE-CENSUS 48 (baseline). GATE sent to 12. 89 stays live; rollback = 88.
+- PR #4314 (messaging-r4) full pass at 47905edf61: CHANGES, tests only; no F1 or F2. Findings:
+  - F3: the Direct-team identity check (CommunicationService.cs:6354) has no must-fire test; a `return true` mutant survives.
+  - F3: no test for the recheck failing with attachments.
+  - F4: a null participant read is not logged.
+  - Required fix: an empty pair thread created by a failed send is cleaned up (emptyThreadId).
+  - K-a: the recipient can read the message for about 1.6 s before the undo.
+  - K-b: the exemption relies on the share job; the Warning should say "may".
+  Scoped check after the fixes.
+- PR #4335 pass 2 (full) started on 797c6147ad.
+- Message attachments flag (PublicConfig__FeatureFlags__messageAttachments=true on spaarke-bff-dev, a restart): uac-r2 makes the change on the owner's go in this session; asked.
