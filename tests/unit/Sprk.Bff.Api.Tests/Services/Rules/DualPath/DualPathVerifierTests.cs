@@ -207,16 +207,17 @@ public sealed class DualPathVerifierTests
         merged.BandReasons.Should().Contain(GateCodes.FactsConflict);
     }
 
-    [Fact(DisplayName = "510: verifying a red dual-path candidate again against a clean copy does not compare the verifier's own conflict facts")]
+    [Fact(DisplayName = "510: two red dual-path candidates are compared on what the sources extracted, not on the verifier's own conflict facts")]
     public void TheVerifiersOwnFacts_AreNotCompared()
     {
-        var red = _verifier.Verify(Dp.Feed(Dp.Dec1), Dp.Email(Dp.Dec2)).Candidate;
-        var again = Dp.Email(Dp.Dec1, signalRef: "mail-2");
+        var first = _verifier.Verify(Dp.Feed(Dp.Dec1, signalRef: "feed-1"), Dp.Email(Dp.Dec2, signalRef: "mail-1")).Candidate;
+        var second = _verifier.Verify(Dp.Feed(Dp.Dec1, signalRef: "feed-2"), Dp.Email(Dp.Date3, signalRef: "mail-2")).Candidate;
 
-        var verdict = _verifier.Verify(red, again);
+        var verdict = _verifier.Verify(first, second);
 
+        verdict.Differences.Should().NotContain(d => d.Field.Contains("dualPath."));
         verdict.Outcome.Should().Be(DualPathOutcome.Agreed);
-        verdict.Candidate.Band.Should().Be(ConfidenceBand.Red, "its reasons include the surviving fact conflict");
+        verdict.Candidate.Band.Should().Be(ConfidenceBand.Red, "both carry the surviving fact conflict");
     }
 
     // ── A candidate a person already handled ───────────────────────────────────────────────────────────────────────────

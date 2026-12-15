@@ -13,6 +13,7 @@ internal static class Dp
 {
     internal static readonly DateOnly Dec1 = new(2026, 12, 1);
     internal static readonly DateOnly Dec2 = new(2026, 12, 2);
+    internal static readonly DateOnly Date3 = new(2026, 12, 3);
 
     private static readonly PlanRuleReference Rule = new() { RuleKey = "US-PAT-OA-NONFINAL", Version = 7, ContentHash = "sha256:" + new string('a', 64) };
 
