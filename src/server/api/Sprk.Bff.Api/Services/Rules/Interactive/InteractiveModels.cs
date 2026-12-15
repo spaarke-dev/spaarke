@@ -118,6 +118,12 @@ public static class InteractiveCodes
     /// <summary>The run record cannot be written now (no owner resolved for the Action's run) (503). Nothing was executed.</summary>
     public const string RunUnavailable = "rules.interactive.run_unavailable";
 
+    /// <summary>
+    /// Task 411c R3 S4: the right's open blocks could not be listed for the commit's evaluation (503; one constant answer whether the read
+    /// faulted or the right has too many engine rows). Nothing was evaluated, recorded or written; never a commit with no open blocks.
+    /// </summary>
+    public const string OpenBlocksUnavailable = "rules.interactive.open_blocks_unavailable";
+
     /// <summary>The plan does not fit the run record, so it is not executed (422; the background path refuses it the same way).</summary>
     public const string PlanTooLarge = "rules.interactive.plan_too_large";
 

@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using NodaTime;
 using Spaarke.Dataverse;
@@ -98,7 +99,33 @@ internal sealed class RunRowsFake
                 Versions[id]++;
                 return Task.CompletedTask;
             });
+
+        // Task 411c R3 S3: the engine open-block reader's two reads (engine rows by sprk_engineright; creating Actions by id), answered from the
+        // rows held here, one page. Not recorded in Calls. A test's own RetrieveMultipleAsync setup made later takes precedence.
+        Mock.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => IsOpenBlockRead(q)), It.IsAny<CancellationToken>()))
+            .Returns((QueryExpression query, CancellationToken _) =>
+            {
+                Interlocked.Increment(ref _openBlockReads);
+                var matched = Rows.Values.Where(r => r.LogicalName == EngineEventColumns.Table && query.Criteria.Conditions.All(c => Satisfies(r, c)))
+                    .OrderBy(r => r.Id).Select(Clone).ToList();
+                return Task.FromResult(new EntityCollection(matched) { MoreRecords = false });
+            });
     }
+
+    private int _openBlockReads;
+
+    /// <summary>How many open-block reads (either query) were answered.</summary>
+    public int OpenBlockReads => Volatile.Read(ref _openBlockReads);
+
+    private static bool IsOpenBlockRead(QueryExpression query) =>
+        query.EntityName == EngineEventColumns.Table
+        && query.Criteria.Conditions.Any(c => c.Operator == ConditionOperator.In && c.AttributeName is EngineEventColumns.EngineRight or "sprk_eventid");
+
+    private static bool Satisfies(Entity row, ConditionExpression condition) => condition.AttributeName switch
+    {
+        "sprk_eventid" => condition.Values.Contains(row.Id),
+        _ => row.GetAttributeValue<EntityReference>(condition.AttributeName) is { } reference && condition.Values.Contains(reference.Id),
+    };
 
     public Mock<IGenericEntityService> Mock { get; } = new();
 
