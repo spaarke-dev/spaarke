@@ -1,6 +1,6 @@
 # Current Task State
 
-> **Last Updated:** 2026-12-14 (task 196 step 1)
+> **Last Updated:** 2026-12-15 (task 196 merged; ISS-076 in progress)
 > History: `notes/handoff-history/current-task-2026-12-08a.md` (state before task 202), `notes/handoff-history/current-task-2026-12-07a.md` (done items through 2026-12-07), `notes/handoff-history/current-task-2026-12-02a.md` (state through 2026-12-01), plus `-2026-11-28a`, `-26a`, `-24a`, `-20a`, `-16a`, `-15a` and `-13a`.
 
 ## Owner mode
@@ -12,7 +12,8 @@
 ## Now — read first
 
 - **task 207** ✅ closed 2026-12-13: merged 7df77d8378 (#4204); live on dev (BFF candidate 81 e919ae9070 and later; RecordSectionPcf 1.0.4.0 imported 2026-12-13 04:12Z; layout applied from master 19:18Z after a stale-script apply, see CLAUDE.md gotcha 2026-12-13). Owner check AS passed 2026-12-13. ontology-r1 post-merge review AGREE; owner accepted note 2; owner decided pending stays bucketed by invoice date. ISS-073 #4169 recurred (stored customcontrols row 1.0.1). C:\wt207 (detached at origin/master) can be removed with scripts/worktree/Remove-WorktreeSafe.ps1.
-- **ACTIVE: task 196** (FULL). **PR #4306** (https://github.com/spaarke-dev/spaarke/pull/4306), branch feat/ebilling-196-procedure-page in C:\wt196, rebased on master, head **bf32d54945** (page fixes for 2 codex bot findings: superseded list loads, hidden reload failures; jest 111). **uac-r2 ACCEPTED at d20d20ba3b** (K2-K4 fixed; K1 added to ISS-075 #4300); ontology-r1 AGREE. Merge needs: CI green incl. full ArchTests (local full run hung) + owner go. Follow-up: ISS-076 #4301 RuleReview flags, own PR. NEXT (exact): when CI is green ask the owner to merge; then deploy BFF candidate + page via uac-r2, sitemap entry + Procedure form command, owner check; then step 6 read-only forms.
+- **ACTIVE: task 196** (FULL). **PR #4306 MERGED** to master 02cf5ef66a on 2026-12-15 (owner go: "merge when ready"). CI fix 51b0902600 (Xrm capability guard line in main.tsx; ProceduresPage lock dompurify 3.5.1 + signalr ws override); ISS-077 #4342 filed for the same CVEs in 53 other locks. uac-r2 asked (queued msg) to take 02cf5ef66a into the next dev BFF candidate + deploy sprk_procedurespage; owner go is given in uac-r2. NEXT (exact): after uac-r2's LIVE + GATE notices, add sitemap SubArea subarea_eb_procedures + Procedure form command (BEFORE/AFTER notices to uac-r2), owner check on DEV; then step 6 read-only forms (owner OK); then close 196 (POML, TASK-INDEX, checklist, portfolio sync).
+- **ISS-076 #4301 in progress:** branch feat/ebilling-iss076-rulereview-flags in C:\wt196 (from 02cf5ef66a); an implementer agent (opus/high) builds rule set write flags on GET /api/finance/rulesets/{id} + RuleReview wiring, brief in the session scratchpad iss076/brief.md. Then review, PR, uac-r2 + ontology-r1 look, owner merge go.
 - Next after 196's gate: task 201 (Copilot finance alerts; design note to ontology-r1 first).
 - **task 206** ✅ closed 2026-12-12: merged cdd276e1bd (#4122), live on dev 2026-12-11 22:30Z, owner check AR passed (Total Incurred Spend updates after an accrual save without Refresh). Portfolio Tasks Completed 204. On dev the stored customcontrol row for RecordSection still says 1.0.1 although the 1.0.3 bundle loads (ISS-073 #4169); a later PCF import may hit the same thing.
 - Task 205: owner decided 2026-12-12 NOT to run Recalculate for the ~100 dev matters/projects with an empty pending count; they fill in at their next roll-up.
