@@ -650,6 +650,37 @@ public sealed class EmailDocumentRefileDelegationPutTests : IClassFixture<EmailD
         _fixture.RouteReparents.Should().Contain(("sprk_document", HandLinked));
     }
 
+    [Fact]
+    public async Task B4_AnEmailDocumentFiledOnItsOwn_KeepsItsOwnReFile_AndNeverMovesOrConfirmsTheCommunication()
+    {
+        // Uac-r2 review B4 (2026-12-15): the attachment is filed apart from C (C on OldMatter, it on NewMatter). Its re-file is its
+        // own, asked as the caller on that document only; C is never moved or confirmed.
+        World.StandardDocuments();
+        World.Row(Attachment)["sprk_matter"] = MatterRef(NewMatter);
+        var version = World.Directory.Version("sprk_communication", CommunicationId);
+
+        var answer = await PutAsync(Attachment, new { matterLookup = OldMatter });
+
+        TookTheRoutesOwnPath(answer, Attachment, version);
+        _fixture.RouteReparents.Should().Contain(("sprk_document", Attachment));
+        Held(World.CommunicationRow, "sprk_regardingmatter").Should().Be(OldMatter);
+    }
+
+    [Theory]
+    [InlineData("sprk_matter", "sprk_matter", new[] { "sprk_matter" })]
+    [InlineData("sprk_Matter@odata.bind", "sprk_matter", new[] { "sprk_matter" })]
+    [InlineData("sprk_relatedmatter", "sprk_matter", new[] { "sprk_relatedmatter", "sprk_matter" })]
+    [InlineData("sprk_project", "sprk_project", new[] { "sprk_project" })]
+    [InlineData("sprk_relatedproject", "sprk_project", new[] { "sprk_relatedproject", "sprk_project" })]
+    [InlineData("sprk_relatedcontact", "contact", new[] { "sprk_relatedcontact" })]
+    public void B4_TheReReadAcceptsTheRecordOnlyInTheNamedColumn_OrADirectColumnForARelatedOne(
+        string named, string table, string[] expected)
+    {
+        // A change naming a DIRECT column is filed only when the record is in that column (must fire: the related twin does not
+        // count); a related column may end in the table's direct column, where the mapping files C's governing record.
+        DocumentPutEmailRefile.FiledColumnsFor(named, table).Should().Equal(expected);
+    }
+
     /// <summary>An ordinary document on <see cref="OldMatter"/>, both matters at the given levels in the stamp world, the document
     /// inheriting <paramref name="oldLevel"/> (its record says so: no own narrowing).</summary>
     private void OrdinaryDocumentBetween(int oldLevel, int newLevel)

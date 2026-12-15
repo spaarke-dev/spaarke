@@ -178,8 +178,9 @@ public sealed record EmailDocumentWriteGateResult
 /// own path (the PUT route's task 188 r4d checks).
 /// (3) The document's C, read app-only: its own <c>sprk_relatedcommunication</c>, or the C of the .eml it is saved under
 /// (<see cref="EmailDocumentCommunicationLink"/>, the reading <c>DocumentRefileCore</c> also uses). (4) The movable set, exactly the
-/// mirror's: C is an email, no document of C's whole listing is an invoice submission, and
-/// <see cref="EmailDocumentClassifier.Classify"/> calls the document Archive, ArchiveChild or EmailAttachment; anything else →
+/// mirror's: C is an email, no document of C's whole listing is an invoice submission,
+/// <see cref="EmailDocumentClassifier.Classify"/> calls the document Archive, ArchiveChild or EmailAttachment, and it follows C as
+/// stored (<see cref="EmailDocumentFilingMirror.FollowsAsStored"/>, uac-r2 review B4); anything else →
 /// <see cref="EmailDocumentWriteDecision.OwnRefile"/>. (5) The inverse map (notes §3, <see cref="CommunicationColumnFor"/>): one
 /// record named → move C there; every filing lookup cleared → unfile C; several records, a partial clear or a non-mappable column
 /// → <see cref="EmailDocumentWriteDecision.Refuse"/>.</para>
@@ -303,7 +304,8 @@ public sealed class EmailDocumentWriteGate
         }
     }
 
-    private static readonly string[] CommunicationColumns = [CommunicationTypeColumn, AssociationStatusColumn];
+    private static readonly string[] CommunicationColumns =
+        [.. new[] { CommunicationTypeColumn, AssociationStatusColumn }.Union(EmailDocumentFilingMirror.FollowsAsStoredColumns, StringComparer.OrdinalIgnoreCase)];
 
     private readonly IGenericEntityService _appOnly;
     private readonly ILogger<EmailDocumentWriteGate> _logger;
@@ -469,6 +471,17 @@ public sealed class EmailDocumentWriteGate
         var documentClass = classes[documentId];
         if (documentClass == EmailDocumentClass.LinkedOnly)
             return OwnRefile(communicationId, documentClass);
+
+        // Uac-r2 review B4 (2026-12-15): delegated only when the document FOLLOWS C as stored (the mirror's rule B: every record it
+        // is filed to is one of C's filing, or of a valid marker's earlier filing). A document filed on its own keeps its own
+        // re-file, asked as the caller on that document only; it never moves or confirms C.
+        if (!EmailDocumentFilingMirror.FollowsAsStored(row, communication))
+        {
+            _logger.LogInformation(
+                "Email document write gate: document {DocumentId} of communication {CommunicationId} is filed on its own; it keeps its "
+                + "own re-file", documentId, communicationId);
+            return OwnRefile(communicationId, documentClass);
+        }
 
         return Plan(row, linkChanges, communicationId, documentClass, EmailDocumentFilingMirror.IsConfirmed(communication));
     }

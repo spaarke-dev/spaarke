@@ -1207,6 +1207,30 @@ public sealed partial class EmailDocumentFilingMirror
     private static IEnumerable<EntityReference> PriorOfMarker(EmailDocumentFilingPendingMarker.ParsedMarker marker) =>
         marker.State == EmailDocumentFilingPendingMarker.MarkerState.Valid ? marker.Prior : [];
 
+    /// <summary>The columns of C <see cref="FollowsAsStored"/> reads: its type and status, every regarding column and the retry
+    /// marker.</summary>
+    internal static IReadOnlyList<string> FollowsAsStoredColumns { get; } = CommunicationColumns
+        .Concat(RegardingFieldMap.AllRegardingFields)
+        .Append(PendingMarkerColumn)
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToArray();
+
+    /// <summary>
+    /// Task 156 (uac-r2 review B4): whether <paramref name="document"/> (a row of <see cref="ReadEmailDocumentsAsync"/>) follows
+    /// <paramref name="communication"/> as both are stored NOW, before a writer moves C: rule B (<see cref="Follows(Entity, PriorFiling)"/>)
+    /// against C's filing as read and a valid marker's earlier filing (<c>prior</c>), Suggested as C's status says. A document filed
+    /// on its own does not follow: a re-file of it is its own, and never moves C.
+    /// </summary>
+    internal static bool FollowsAsStored(Entity document, Entity communication)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(communication);
+        return Follows(document, PriorFiling.Of(
+            TargetsOf(communication) is null,
+            EmailDocumentFilingMap.FilingOf(communication, RegardingFieldMap.All),
+            PriorOfMarker(EmailDocumentFilingPendingMarker.Parse(communication.GetAttributeValue<string>(PendingMarkerColumn)))));
+    }
+
     /// <summary>Whether <paramref name="communication"/> is an email (its <c>sprk_communicationtype</c> is Email). Task 156: the
     /// email-document write gate asks it too.</summary>
     internal static bool IsEmail(Entity communication) =>

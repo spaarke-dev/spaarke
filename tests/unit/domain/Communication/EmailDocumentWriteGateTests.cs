@@ -60,6 +60,7 @@ public class EmailDocumentWriteGateTests
         // The standard world: an email communication C filed to Matter (Resolved); its .eml, an attachment linked to C, one saved
         // under the .eml, each on the direct matter lookup; a document hand-linked to C (no email source type).
         Communication(C, CommunicationType.Email, AssociationStatusCodes.Resolved);
+        _rows[("sprk_communication", C)]["sprk_regardingmatter"] = Ref("sprk_matter", Matter);
         Document(Eml, ("sprk_relatedcommunication", Ref("sprk_communication", C)), ("sprk_isemailarchive", true),
             ("sprk_matter", Ref("sprk_matter", Matter)));
         Document(Attachment, ("sprk_relatedcommunication", Ref("sprk_communication", C)), EmailAttachmentSource,
@@ -321,6 +322,7 @@ public class EmailDocumentWriteGateTests
     public async Task UnconfirmedC_StillDelegates_AndSaysSo()
     {
         Communication(C, CommunicationType.Email, AssociationStatusCodes.Suggested);
+        _rows[("sprk_communication", C)]["sprk_regardingmatter"] = Ref("sprk_matter", Matter); // B4: the attachment follows C
 
         var result = await DecideAsync(Attachment, ("sprk_matter", Ref("sprk_matter", OtherMatter)));
 
@@ -335,6 +337,7 @@ public class EmailDocumentWriteGateTests
     {
         Document(Attachment, ("sprk_relatedcommunication", Ref("sprk_communication", C)), EmailAttachmentSource,
             ("sprk_matter", Ref("sprk_matter", Matter)), ("sprk_relatedproject", Ref("sprk_project", Project)));
+        _rows[("sprk_communication", C)]["sprk_regardingproject"] = Ref("sprk_project", Project); // B4: it follows C
 
         var result = await DecideAsync(Attachment, ("sprk_matter", null), ("sprk_relatedproject", new EntityReference("sprk_project", Guid.Empty)));
 
@@ -349,6 +352,7 @@ public class EmailDocumentWriteGateTests
     {
         Document(Attachment, ("sprk_relatedcommunication", Ref("sprk_communication", C)), EmailAttachmentSource,
             ("sprk_matter", Ref("sprk_matter", Matter)), ("sprk_relatedproject", Ref("sprk_project", Project)));
+        _rows[("sprk_communication", C)]["sprk_regardingproject"] = Ref("sprk_project", Project); // B4: it follows C
 
         var result = await DecideAsync(Attachment, ("sprk_relatedproject", null));
 
@@ -428,6 +432,46 @@ public class EmailDocumentWriteGateTests
 
         result.Decision.Should().Be(EmailDocumentWriteDecision.RefuseIdentityLink);
         result.Column.Should().Be("sprk_parentdocument");
+    }
+
+    // ── Uac-r2 review B4 (2026-12-15): delegated only when the document follows C as stored ───────────────────
+
+    [Theory]
+    [InlineData("eml")]
+    [InlineData("attachment")]
+    [InlineData("saved-attachment")]
+    public async Task B4_AnEmailDocumentFiledOnItsOwn_KeepsItsOwnRefile_AndNeverMovesC(string which)
+    {
+        var document = which switch { "eml" => Eml, "attachment" => Attachment, _ => SavedAttachment };
+        _rows[("sprk_document", document)]["sprk_matter"] = Ref("sprk_matter", OtherMatter); // filed apart from C (Matter)
+
+        var result = await DecideAsync(document, ("sprk_matter", Ref("sprk_matter", Target)));
+
+        result.Decision.Should().Be(EmailDocumentWriteDecision.OwnRefile, "a document filed on its own never moves C (must fire)");
+        result.Move.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task B4_AnEmailDocumentStillOnAValidMarkersEarlierFiling_FollowsC_AndDelegates()
+    {
+        // C moved to Project; its marker's prior holds Matter, where the attachment still is: it follows C (must not fire).
+        var c = _rows[("sprk_communication", C)];
+        c["sprk_regardingmatter"] = null;
+        c["sprk_regardingproject"] = Ref("sprk_project", Project);
+        c[EmailDocumentFilingMirror.PendingMarkerColumn] = EmailDocumentFilingPendingMarker
+            .Serialize(DateTime.UtcNow, [Ref("sprk_matter", Matter)], [Attachment]).Value;
+
+        var result = await DecideAsync(Attachment, ("sprk_matter", Ref("sprk_matter", Target)));
+
+        result.Decision.Should().Be(EmailDocumentWriteDecision.DelegateToCommunication);
+    }
+
+    [Fact]
+    public async Task B4_AnEmailDocumentOnTheFilingOfC_Delegates()
+    {
+        var result = await DecideAsync(Attachment, ("sprk_matter", Ref("sprk_matter", Target)));
+
+        result.Decision.Should().Be(EmailDocumentWriteDecision.DelegateToCommunication, "must not fire");
     }
 
     [Fact]
