@@ -138,3 +138,95 @@ A second Change / Clear while one runs or after a success is answered `error` wi
 - New suites 69 tests + `quickSaveDialog` (2 suites) + `RelatedToPicker` (4 suites): 10 suites, 152 tests, all pass.
 - `npm run typecheck`: 0 errors in production files, 0 in the new files (68 remaining, all in pre-existing test files).
 - `npm run build` with the workflow's env, including `NODE_ENV=production` (without it `webpack.config.js` asks `office-addin-dev-certs` for dev HTTPS certs, which tries to install a CA certificate and waits on a Windows prompt): succeeds; `dist/outlook/refile-dialog.html` and `dist/word/refile-dialog.html` emitted.
+
+## 157c — pane wiring (Change, notices, size skip, File to record)
+
+### Decisions
+
+- **Change confirms the email (157b follow-up a).** In `refileDialog.ts` `apply()`, after the move PATCH succeeds, the pane sends the status-only body `{ sprk_associationstatus: 100000000 }` (Resolved; the value in `EmailConnectionsReview.helpers.tsx` and `bffChildWriteAdapter`) to the same `PATCH /api/communications/{id}/filing` (`confirmCommunicationFiling`). Only then is the outcome `changed`; `documentsLeftBehind` is the larger of the two answers. If the status step fails after the move was saved, the outcome is `unfinished` ("The move did not finish; try again"), never success. Clear sends no status step.
+- **Same-type picker (157b follow-up b).** `refileTargetTypesFor(currentRecord)` (in `refileDialogProtocol.ts`) gives the picker only the type the email is filed to now (matter → Matter, project → Project). Not filed, or filed to a type the picker cannot offer (an invoice), gives none: then there is no picker and no Change, only Clear. To widen, make that function `return REFILE_TARGET_TYPES;`. **The cross-type move body path is kept but cannot be reached from the UI.** A comment in `communicationFilingService.buildMoveBody` points to the open owner question. I kept it rather than removing it so that widening stays a one-line change. The opener has no hard check: the 157b opener tests still use a cross-type change.
+- **Identity fields.**
+  - `documentIdentityService` reads 157a's optional fields:
+    - `communicationId` on the resolved outcome. It must be a GUID; it is lowercased.
+    - `savedAttachmentFiles`, only next to `savedAttachmentNames`.
+    - The C-only pair `communicationId` + `communicationRecord` on a `not_saved` answer. Both must be valid, or neither is used.
+  - These reach App through an optional third callback argument, sent only when there is something in it. An older server's answer therefore reaches the callback exactly as before, and the App tests that check the two-argument call still pass.
+  - A C-only answer with no saved names calls the callback with `names` undefined ("not determined").
+- **Where Change shows.**
+  - It shows beside "Filed to" in the saved bar, in two cases:
+    - the resolved box, for an email already in Spaarke;
+    - the post-save bar, once the identity re-read brings `communicationId` for that saved document.
+  - It needs all of the following: C's id is known, the email is filed, and the filing is known. When DialogApi 1.2 is missing, the bar shows the one-line note instead. When anything else is missing, it shows nothing.
+  - `RelatedRecordCard` is unchanged: it does not render for a resolved email (the box shows instead), so it is not where the filed email shows.
+  - On a `changed` / `cleared` outcome:
+    - the resolved box and the C-only notice re-read the identity (`onRetryDocumentIdentity`);
+    - the saved bar re-reads through the existing attachments-refresh path (`requestAttachmentsRefresh(documentId, [])`), which applies the identity's record or `null` to the bar.
+  - Any other outcome changes nothing in the pane.
+- **C-only.** "This email is in Spaarke, filed to {record}" (`data-testid="email-communication-filed"`) shows with Change, or with the note when DialogApi 1.2 is missing. The Save form stays in place.
+- **`emailFiledTo`.**
+  - Carried on `SaveAttachmentsAnswer.emailFiledTo` (parsed by `readEmailFiledTo`).
+  - On a first save, the saved bar names that record (not the pick), and "This email is filed to {X}" (`email-filed-to-notice`) shows.
+  - Change appears in that notice once the identity re-read names C. The bar's own Change is suppressed while the notice shows, so there is one Change only.
+  - The notice is dropped after a Change or Clear succeeds.
+  - An add (`isAdd`) ignores it.
+- **Size skip (S17).**
+  - `classifySavedAttachments(..., savedFiles)` decides a file attachment by size when its name is listed and every listed entry of that name has a size. Same size → saved; other size → not saved. Same-name copies are matched one-to-one.
+  - The name rule (names, then counts) still applies to:
+    - a name with any entry that has no size;
+    - an attached Outlook item (its stored `.eml`/`.ics` is not Outlook's size);
+    - a cloud link;
+    - a name the server does not list.
+  - Only files the server listed count, and the server lists only documents the caller can Read (157a), so an unreadable document never causes a skip.
+  - Applied to the email first-save marks only (`standaloneSavedAttachmentFiles`). The add-to-saved-email path keeps names + counts, because the server's add planner skips by name.
+- **File to record (owner Q9).**
+  - In `saveAttachmentsOnly`, an attachment saved OK, with no record picked and no `emailFiledTo` in its answer, gets its document id from one `GET /api/office/jobs/{jobId}` → `result.artifact.id`. The save completes the job with the document before answering.
+  - The ids go on the new `AttachmentsOnlyOutcome.unfiledDocuments`. The outcome type was extended; the server was not changed.
+  - The pane offers a picker and "File to record" (`attachments-only-file-to-record`). It files each document with the existing `fileDocumentToRecord` PUT, one at a time, and shows the server's answer per document (`attachments-only-filed`).
+  - An attachment whose id cannot be read is not offered.
+  - Retrying after a partial failure re-sends only the documents that failed.
+
+### Acceptance criteria → tests (whole task 157)
+
+| AC | Tests |
+|---|---|
+| 1 Change opens a dialog; the email is re-filed; the pane shows the new filing | `refileDialog.opener.test.ts` (Change 204/200), `refileDialog.roundTrip.test.ts`, `refileDialog.confirm.test.tsx` (move then status, settles changed), `SaveFlow.changeFiling.test.tsx` "filed + Communication id + DialogApi 1.2 → Change…", "changed → the identity is re-read and the new filing shown" |
+| 2 Clear after confirm; saved, not filed | `RefileDialogPage.test.tsx` (Clear confirm), `refileDialog.opener.test.ts` (Clear), `refileDialog.confirm.test.tsx` (Clear: one PATCH, no status), `SaveFlow.changeFiling.test.tsx` "cleared → … saved and not filed" |
+| 3 Negative: refused shows the server message, nothing changes; cancel changes nothing | `refileDialog.opener.test.ts` (403), `RefileDialogPage.test.tsx` (refused words), `refileDialog.confirm.test.tsx` (refused move sends no status), `SaveFlow.changeFiling.test.tsx` "refused → the old filing stays", "error → …", "cancelled → nothing changes; nothing is sent", "unavailable → …" |
+| 4 C without .eml → "This email is in Spaarke, filed to {record}" | `documentIdentityService.communication.test.ts` (C-only pair, both or neither), `SaveFlow.changeFiling.test.tsx` "the C-only answer …" (3 tests) |
+| 5 S16 byte-identical not_saved (server) | 157a: `DocumentEmailIdentityCommunicationOnlyContractTests` (see 157a Tests) |
+| 6 M3: 409 → "The move did not finish; try again"; old filing kept | `refileDialog.opener.test.ts` (409), `RefileDialogPage.test.tsx` (unfinished words), `refileDialog.confirm.test.tsx` (a status step failing 409/403/500 → unfinished), `SaveFlow.changeFiling.test.tsx` "unfinished (M3) → the old filing stays; no re-read" |
+| 7 S17: an unreadable saved document is not used to skip | Server: 157a (listed only when readable). Client: `savedEmailAttachments.sizes.test.ts` "only server-listed files count" |
+| 8 A save that names another record shows it, with Change | `SaveFlow.changeFiling.test.tsx` "This email is filed to {X} with Change; the saved bar names X", "a save filed where the user picked … shows no notice" |
+| 9 Same name + size not saved again; a different file with the same name is | `savedEmailAttachments.sizes.test.ts` (9), `SaveFlow.changeFiling.test.tsx` "same name + size: saved, not tickable; same name, other size: tickable" |
+| 10 Standalone saved attachment with no record → File to record | `SaveFlow.changeFiling.test.tsx` "offers File to record; files each … per document" (includes a 403 per-document message), "a save filed to a record … offers no File to record", "a saved attachment whose document id cannot be read is not offered" |
+| 11 Test scope | All of the above; the same-type picker: `refileDialog.confirm.test.tsx` (`refileTargetTypesFor`, Matter-only / Project-only / invoice pages) |
+
+### Tests (157c, new files)
+
+- `shared/taskpane/services/__tests__/communicationFilingService.confirm.test.ts` (5)
+- `shared/commands/__tests__/refileDialog.confirm.test.tsx` (12)
+- `shared/taskpane/services/__tests__/documentIdentityService.communication.test.ts` (8)
+- `shared/taskpane/services/__tests__/savedEmailAttachments.sizes.test.ts` (9)
+- `shared/taskpane/components/__tests__/SaveFlow.changeFiling.test.tsx` (20)
+- Failing first: 5 suites, 37 of 54 tests failed on the code before 157c. The 17 that passed are negatives that hold by construction (for example "no Change when …").
+- 157b tests updated to the new rules:
+  - three call-count assertions (1 → 2: the move plus the status step), in `refileDialog.opener.test.ts` (2) and `refileDialog.roundTrip.test.ts` (1);
+  - one picker assertion in `RefileDialogPage.test.tsx` (no Project radio for a Matter-filed email).
+- Suites to add to `ci-gated-suites.txt` (not edited here): the five paths above, plus the four 157b suites listed in the 157b section.
+
+### Known limits
+
+- Size comparison: Outlook's attachment `size` against the server's `sprk_filesize`. If Outlook reports a size that differs from the stored bytes for the same file (encoding), a same-name same-file attachment is treated as different and saved again: a duplicate, never a loss. Names with an unsized entry keep the name-only rule.
+- The add-to-saved-email path (a resolved `.eml`) still skips by name and count, as the server's add planner does.
+- After a save, Change appears only once the identity re-read brings `communicationId`. That read is the existing post-save attachments re-read, so Change appears shortly after "Saved", not at once. If the caller cannot read C, no Change appears.
+- File to record on a standalone attachment that is linked to a C re-files C as well (task 156 behaviour of `PUT /api/v1/documents/{id}` for an email document). In practice this is not reached: a standalone attachment of a filed C comes back with `emailFiledTo` and is not offered.
+- File to record needs one extra GET per saved attachment, and only when no record was picked. If that GET fails, the attachment is not offered; it is still saved.
+- `RelatedRecordCard` is unchanged (see Decisions).
+- Cross-type Change remains an open owner question (see Decisions).
+
+### Gates (157c)
+
+- Spaarke.Auth `npm run build`: OK. `npm install --legacy-peer-deps --no-audit --no-fund`: up to date; `package-lock.json` restored.
+- Full office-addins jest: 201 suites, 2564 tests, all pass.
+- `npm run typecheck`: 68 errors, all in files that have not changed since 098dd79cd6 (`shared/__mocks__/office-js.ts`, which is a test mock, and five pre-existing test files). None are in production source, in touched files or in new files.
+- `npm run build` with the workflow env and `NODE_ENV=production`: exit 0, no errors; `dist/outlook/refile-dialog.html` and `dist/word/refile-dialog.html` emitted.
