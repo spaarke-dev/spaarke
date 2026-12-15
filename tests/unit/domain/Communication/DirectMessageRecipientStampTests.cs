@@ -8,6 +8,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Services.Access;
@@ -68,7 +69,7 @@ public partial class DirectMessageRecipientStampTests
 
     private readonly Mock<IGenericEntityService> _entities = new();
     private readonly Mock<IDirectThreadAccessService> _directAccess = new();
-    private readonly Mock<IDataverseRecordShareService> _shares = new();
+    private readonly Mock<IDataverseRecordShareService> _shares = RecordShareDoubles.SenderCanRead();
     private readonly RecordingLogger<ThreadResolver> _resolverLog = new();
     private readonly RecordingLogger<CommunicationService> _serviceLog = new();
 

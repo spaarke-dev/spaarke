@@ -1131,14 +1131,30 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
             // Thread resolution (task 040 / FR-06). r4 task 022 (ADR-046 A1 rule 5): the named ThreadId; else, for a send filed
             // under no record, its pair's Direct thread (task 054a piece 2b) or a new Direct thread; else the record's default
-            // thread. Non-fatal (NFR-02) for a send that names a ThreadId, a send filed under a record (the record's team can read
-            // it) and a pair-routed send. #4114 (owner, 2026-12-12): an outbound Direct send that was not routed to its pair and
-            // joined no thread has no Direct grant, so nobody could read it, not even its sender. That send FAILS: what it stored
-            // is undone and the sender gets the 503, before any enrichment, participant index, owner step or notification.
+            // thread. Non-fatal (NFR-02) for a send filed under a record: the record's team can read it. #4114 (owner, 2026-12-12):
+            // a send filed under no record that is filed into no thread has no grant, so nobody could read it, not even its sender.
+            // That send FAILS: what it stored is undone and the sender gets the 503, before any enrichment, participant index, owner
+            // step or notification. #4212: the same holds when the thread it names, or its pair's thread, could not be stamped.
             var sent = await ResolveSentMessageThreadAsync(
                 communicationId, request, preparedRecord, senderParticipant.RecordId, correlationId, afterSendCt);
-            if (sent.SenderOnly && sent.ThreadId is null)
-                throw await UndoUnreadableMessageAsync(communicationId, storedAttachments, correlationId);
+            if (sent.NotFiled)
+            {
+                throw await UndoUnreadableMessageAsync(
+                    communicationId, storedAttachments, correlationId, "was filed under no record and joined no thread");
+            }
+
+            // #4211: a message filed under no record in a Direct thread is read only through that thread's grant, which logs and
+            // swallows its faults. Only a message with two participants is repaired later (the owner step, via Join, and the share
+            // job). Any other (a sender-only send's new thread, or a reply into a Direct thread that is not a pair) asks Dataverse
+            // whether its sender can read it, and fails if not. Only a sender-only send's NEW thread is removed with it. A record
+            // thread's reply is filed under its record, so its record's team reads it: not checked.
+            if (sent.ThreadId is { } joinedThreadId && sent.Join is null && (sent.SenderOnly || sent.JoinedDirect)
+                && !await SenderCanReadAsync(communicationId, senderParticipant.RecordId, correlationId))
+            {
+                throw await UndoUnreadableMessageAsync(
+                    communicationId, storedAttachments, correlationId, "joined a thread but its sender cannot read it",
+                    emptyThreadId: sent.SenderOnly ? joinedThreadId : null);
+            }
             var (directJoin, sentThreadId) = (sent.Join, sent.ThreadId);
 
             // Review F1: lower the row written internal-only above, only when its thread resolved AND reads Open. Non-fatal.
@@ -2060,8 +2076,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// Direct thread of exactly that pair, and otherwise refuses before any write (one Information
     /// <see cref="PairFilingRefusedEventCode"/>). Every other send, an outbound Direct send that does not resolve, and a refused
     /// join take <see cref="ResolveOutboundMessageThreadAsync"/>; for an outbound Direct send it creates a new Direct thread (r4
-    /// task 022). Never throws. #4114: when that create faults, the result is <c>SenderOnly</c> with no thread, and
-    /// <see cref="SendMessageAsync"/> fails the send (nobody could read the message).
+    /// task 022). Never throws. #4114 / #4212: when a send filed under no record ends in no thread (that create faults, or the pair's
+    /// or the named thread's stamp faults), the result is <c>NotFiled</c>, and <see cref="SendMessageAsync"/> fails the send (nobody
+    /// could read the message).
     /// <para>fm task 054 (F1): the join grants only. Its Direct join is returned for <see cref="OwnDirectAfterContentAsync"/>, which
     /// the send runs once its content rows are written; <c>null</c> when the message joined no Direct audience. Also returns the
     /// thread the message was filed into (<c>null</c> when none), for the internal-only floor (r4 task 022).</para>
@@ -2081,10 +2098,13 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             {
                 try
                 {
-                    await AssignExplicitThreadAsync(
+                    // #4212: a stamp fault that is not a refusal files and grants nothing (null), so nobody could read the message.
+                    var paired = await AssignExplicitThreadAsync(
                         communicationId, pair.ThreadId, correlationId, ct, filing: "outbound Direct pair thread",
                         expected: new Access.ExpectedDirectPair(senderSystemUserId, pair.Recipient), deferOwner: deferOwner);
-                    return new SentMessageThread(deferOwner.LastOrDefault(), pair.ThreadId, RecipientsNotReached: null, SenderOnly: false);
+                    return paired is null
+                        ? new SentMessageThread(null, null, RecipientsNotReached: null, SenderOnly: false, NotFiled: true)
+                        : new SentMessageThread(deferOwner.LastOrDefault(), paired, RecipientsNotReached: null, SenderOnly: false);
                 }
                 catch (Access.DirectPairFilingRefusedException refused)
                 {
@@ -2108,21 +2128,29 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         // Direct thread of its own, OWNED BY THE SENDER, so the Direct grant (its owner and shares) lets the sender read what they
         // sent. It reaches nobody else: no recipient is granted, so none is notified, and the response tells the sender who was not
         // reached and why (RecipientsNotReached).
+        var joined = new List<ThreadAssignment>();
         var threadId = await ResolveOutboundMessageThreadAsync(
             communicationId, request, correlationId, ct, deferOwner: deferOwner, createWhenNoChannelKey: outboundDirect,
-            directThreadOwner: outboundDirect ? senderSystemUserId : null);
+            directThreadOwner: outboundDirect ? senderSystemUserId : null, joined: joined);
+        // #4114 / #4212: filed under no record and into no thread (a create that faulted, or a named ThreadId whose stamp faulted).
+        var notFiled = threadId is null && IsUnfiledMessageSend(request, preparedRecord);
+        // #4211 (review F1): a named Direct thread the reply joined (a record thread's join files the reply under its record).
+        var joinedDirect = joined.Any(j => j.Audience == ThreadGrantAudience.DirectParticipants);
         return outboundDirect
-            ? new SentMessageThread(deferOwner.LastOrDefault(), threadId, RecipientsNotReachedFor(request, notRoutedReason), SenderOnly: true)
-            : new SentMessageThread(deferOwner.LastOrDefault(), threadId, RecipientsNotReached: null, SenderOnly: false);
+            ? new SentMessageThread(deferOwner.LastOrDefault(), threadId, RecipientsNotReachedFor(request, notRoutedReason), SenderOnly: true, notFiled)
+            : new SentMessageThread(deferOwner.LastOrDefault(), threadId, RecipientsNotReached: null, SenderOnly: false, notFiled, joinedDirect);
     }
 
     /// <summary>
     /// Where <see cref="ResolveSentMessageThreadAsync"/> filed a sent Message: its Direct join (for <see cref="OwnDirectAfterContentAsync"/>),
     /// its thread (<c>null</c> when none), the recipients it did not reach, and whether only the sender can read it (an outbound Direct
-    /// send not routed to its pair, r4 task 022): then nobody is notified.
+    /// send not routed to its pair, r4 task 022): then nobody is notified. <c>NotFiled</c> (#4114, #4212): filed under no record and into
+    /// no thread, so nobody could read it; <see cref="SendMessageAsync"/> fails the send. <c>JoinedDirect</c> (#4211): a named
+    /// Direct thread was joined, so the message is read only through that thread's grant.
     /// </summary>
     private sealed record SentMessageThread(
-        Access.DirectOwnerJoin? Join, Guid? ThreadId, IReadOnlyList<RecipientNotReached>? RecipientsNotReached, bool SenderOnly);
+        Access.DirectOwnerJoin? Join, Guid? ThreadId, IReadOnlyList<RecipientNotReached>? RecipientsNotReached, bool SenderOnly,
+        bool NotFiled = false, bool JoinedDirect = false);
 
     /// <summary>
     /// r4 task 022 (owner, 2026-12-11): the recipients an outbound Direct send did not reach, each with the reason the sender is shown.
@@ -2321,11 +2349,12 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     private async Task<Guid?> ResolveOutboundMessageThreadAsync(
         Guid communicationId, SendCommunicationRequest request, string correlationId, CancellationToken ct,
         CommunicationDirection direction = CommunicationDirection.Outgoing, bool requireOpenDefaultThread = false,
-        List<Access.DirectOwnerJoin>? deferOwner = null, bool createWhenNoChannelKey = false, Guid? directThreadOwner = null)
+        List<Access.DirectOwnerJoin>? deferOwner = null, bool createWhenNoChannelKey = false, Guid? directThreadOwner = null,
+        List<ThreadAssignment>? joined = null)
     {
         if (request.ThreadId.HasValue)
         {
-            return await AssignExplicitThreadAsync(communicationId, request.ThreadId.Value, correlationId, ct, deferOwner: deferOwner);
+            return await AssignExplicitThreadAsync(communicationId, request.ThreadId.Value, correlationId, ct, deferOwner: deferOwner, joined: joined);
         }
 
         if (_threadResolver is null)
@@ -2390,7 +2419,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     private async Task<Guid?> AssignExplicitThreadAsync(
         Guid communicationId, Guid threadId, string correlationId, CancellationToken ct,
         string filing = "respond-into-thread", Access.ExpectedDirectPair? expected = null,
-        List<Access.DirectOwnerJoin>? deferOwner = null)
+        List<Access.DirectOwnerJoin>? deferOwner = null, List<ThreadAssignment>? joined = null)
     {
         try
         {
@@ -2421,6 +2450,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             // fm 054 piece 3a: through the owner step (grant first, then the Direct team for a Direct message filed under nothing;
             // for a Message send, after its content rows: deferOwner).
             await GrantThenOwnDirectAsync(communicationId, assignment, ct, deferOwner);
+            joined?.Add(assignment);
 
             return threadId;
         }
@@ -6124,21 +6154,25 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     }
 
     /// <summary>
-    /// #4114 (owner, 2026-12-12): fails an outbound Direct send that was not routed to its pair and joined no thread. With no thread
-    /// there is no Direct grant, so nobody could read the message, not even its sender. Undoes what the send stored: each attachment
-    /// (<see cref="MessageAttachmentMaterializer.UndoAsync"/>: link row, document, SPE item), then the <c>sprk_communication</c> row.
+    /// #4114 (owner, 2026-12-12), #4211, #4212: fails a Message send that left its message where nobody can read it: filed under no
+    /// record and into no thread, or (sender-only) its sender cannot read it. Undoes what the send stored: each attachment
+    /// (<see cref="MessageAttachmentMaterializer.UndoAsync"/>: link row, document, SPE item), then the <c>sprk_communication</c> row,
+    /// then <paramref name="emptyThreadId"/> when no other message is filed into it (<see cref="DeleteThreadIfEmptyAsync"/>).
     /// Best-effort with <see cref="CancellationToken.None"/>: a delete that fails is logged as an Error naming what is left for manual
-    /// cleanup and never replaces the 503. A message row that cannot be deleted stays app-owned and unshared, so it stays unreadable
-    /// (fail closed). Returns the 503 <see cref="MessageNotSavedCode"/> problem for the caller to throw.
+    /// cleanup and never replaces the 503. A message row that cannot be deleted stays as unreadable as it was (fail closed). Returns
+    /// the 503 <see cref="MessageNotSavedCode"/> problem for the caller to throw.
     /// </summary>
+    /// <param name="why">What left it unreadable, for the log.</param>
+    /// <param name="emptyThreadId">The new thread the message joined (#4211), deleted with it when it holds nothing else.</param>
     private async Task<SdapProblemException> UndoUnreadableMessageAsync(
-        Guid communicationId, IReadOnlyList<MessageAttachmentReference> storedAttachments, string correlationId)
+        Guid communicationId, IReadOnlyList<MessageAttachmentReference> storedAttachments, string correlationId, string why,
+        Guid? emptyThreadId = null)
     {
         _logger.LogError(
             UnreadableMessageFailedEvent,
-            "{EventCode}: message {CommunicationId} was filed under no record and joined no thread, so nobody could read it; the "
-            + "send fails and what it stored is removed | CorrelationId: {CorrelationId}",
-            UnreadableMessageFailedEventCode, communicationId, correlationId);
+            "{EventCode}: message {CommunicationId} {Why}, so nobody could read it; the send fails and what it stored is removed "
+            + "| CorrelationId: {CorrelationId}",
+            UnreadableMessageFailedEventCode, communicationId, why, correlationId);
 
         if (storedAttachments.Count > 0)
             await UndoMessageAttachmentsAsync(communicationId, storedAttachments, correlationId);
@@ -6151,12 +6185,74 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         {
             _logger.LogError(
                 deleteFailure,
-                "Message {CommunicationId} joined no thread and its sprk_communication row could not be deleted; it stays app-owned and "
-                + "unshared, so nobody can read it, and is left for manual cleanup | CorrelationId: {CorrelationId}",
+                "Message {CommunicationId} could not be read by anyone and its sprk_communication row could not be deleted; it is "
+                + "left for manual cleanup | CorrelationId: {CorrelationId}",
                 communicationId, correlationId);
+            return MessageNotSavedProblem(correlationId);
         }
 
+        if (emptyThreadId is { } threadId)
+            await DeleteThreadIfEmptyAsync(threadId, communicationId, correlationId);
+
         return MessageNotSavedProblem(correlationId);
+    }
+
+    /// <summary>
+    /// #4211: whether the sender of a sender-only Message send can read it, from Dataverse's effective rights (owner, team or share).
+    /// <c>false</c> when the read cannot be answered (fail closed: the send fails and is retried). <c>true</c> when the share seam is
+    /// not composed (production always composes it: <c>CommunicationModule</c>).
+    /// </summary>
+    private async Task<bool> SenderCanReadAsync(Guid communicationId, Guid senderSystemUserId, string correlationId)
+    {
+        if (_recordShares is null)
+            return true;
+
+        try
+        {
+            var rights = await _recordShares.GetPrincipalRightsAsync(
+                senderSystemUserId, Sprk.Bff.Api.Api.Filters.CommunicationRecordAuthorizationFilter.CommunicationEntitySet,
+                communicationId, CancellationToken.None);
+            return rights.HasFlag(AccessRights.Read);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Whether the sender can read message {CommunicationId} could not be checked; the send fails | CorrelationId: {CorrelationId}",
+                communicationId, correlationId);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// #4211: deletes the new Direct thread a failed sender-only send created, once its message is deleted, only when no other message
+    /// is filed into it (so a thread the send joined rather than created is never removed). Never throws: a read or delete that fails
+    /// is logged as a Warning naming the thread for cleanup.
+    /// </summary>
+    private async Task DeleteThreadIfEmptyAsync(Guid threadId, Guid communicationId, string correlationId)
+    {
+        try
+        {
+            var query = new QueryExpression("sprk_communication")
+            {
+                ColumnSet = new ColumnSet(false),
+                TopCount = 1,
+            };
+            query.Criteria.AddCondition(ThreadResolver.ThreadLookupOnCommunication, ConditionOperator.Equal, threadId);
+            var others = await _genericEntityService.RetrieveMultipleAsync(query, CancellationToken.None);
+            if (others?.Entities.Count > 0)
+                return;
+
+            await _genericEntityService.DeleteAsync("sprk_communicationthread", threadId, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "The thread {ThreadId} of failed message {CommunicationId} could not be checked or deleted; it may be left empty for "
+                + "cleanup | CorrelationId: {CorrelationId}",
+                threadId, communicationId, correlationId);
+        }
     }
 
     /// <summary>The 503 <see cref="MessageNotSavedCode"/> problem: fixed text and the correlation id, never exception text (#3903).</summary>

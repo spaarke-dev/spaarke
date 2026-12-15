@@ -66,7 +66,7 @@ public class CommunicationServiceMessageSendCharacterizationTests
 
     private readonly Mock<IGenericEntityService> _entities = new();
     private readonly Mock<IDirectThreadAccessService> _directAccess = new();
-    private readonly Mock<IDataverseRecordShareService> _shares = new();
+    private readonly Mock<IDataverseRecordShareService> _shares = RecordShareDoubles.SenderCanRead();
     private readonly Mock<IDocumentDataverseService> _documents = new();
     private readonly Mock<ICommunicationEnrichmentService> _enrichment = new();
     private readonly RecordingSender _sender;

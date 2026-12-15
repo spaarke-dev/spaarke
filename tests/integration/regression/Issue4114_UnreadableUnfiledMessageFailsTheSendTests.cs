@@ -50,7 +50,7 @@ namespace Sprk.Bff.Api.Tests.Integration.Regression;
 /// <see cref="CommunicationServiceMessageAttachmentSendTests"/> and <see cref="CommunicationServiceMessageSendCharacterizationTests"/>;
 /// the multi-record arrange is inherent to a send that writes a message and its attachment rows.
 /// </remarks>
-public class Issue4114_UnreadableUnfiledMessageFailsTheSendTests
+public partial class Issue4114_UnreadableUnfiledMessageFailsTheSendTests
 {
     private const string SenderOid = "11111111-1111-1111-1111-111111111111";
     private const string SenderAddress = "sender@contoso.com";
@@ -74,7 +74,7 @@ public class Issue4114_UnreadableUnfiledMessageFailsTheSendTests
 
     private readonly Mock<IGenericEntityService> _entities = new();
     private readonly Mock<IDirectThreadAccessService> _directAccess = new();
-    private readonly Mock<IDataverseRecordShareService> _shares = new();
+    private readonly Mock<IDataverseRecordShareService> _shares = RecordShareDoubles.SenderCanRead();
     private readonly Mock<IDocumentDataverseService> _documents = new();
     private readonly Mock<ICommunicationEnrichmentService> _enrichment = new();
     private readonly Mock<ISpeFileOperations> _uploads = new();
@@ -322,26 +322,6 @@ public class Issue4114_UnreadableUnfiledMessageFailsTheSendTests
         response.Status.Should().Be(CommunicationStatus.Send);
         response.RecipientsNotReached.Should().BeNull();
         _entities.Verify(e => e.DeleteAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
-    }
-
-    [Fact]
-    public async Task SendMessage_NamingAThreadWhoseStampFails_StillSucceeds_AndDeletesNothing()
-    {
-        // A send that names a ThreadId is filed by the sender's choice of thread, not by the resolver; its stamp fault stays
-        // non-fatal. Guards the trigger against being narrowed to "joined no thread" alone.
-        _entities
-            .Setup(e => e.UpdateAsync(
-                "sprk_communication", MessageId,
-                It.Is<Dictionary<string, object>>(d => d.ContainsKey(ThreadLookup)), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new HttpRequestException("simulated Dataverse fault on the thread stamp"));
-
-        var response = await Service().SendAsync(
-            MessageTo(OtherAddress) with { ThreadId = DirectThread }, Caller(), CancellationToken.None);
-
-        response.CommunicationId.Should().Be(MessageId);
-        response.Status.Should().Be(CommunicationStatus.Send);
-        _entities.Verify(e => e.DeleteAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
-        _resolver.Invocations.Should().BeEmpty();
     }
 
     [Fact]
