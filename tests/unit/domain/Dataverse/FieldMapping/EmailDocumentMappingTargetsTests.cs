@@ -41,6 +41,8 @@ public class EmailDocumentMappingTargetsTests
     [InlineData(" SPRK_ParentDocument ")]
     [InlineData("sprk_ParentDocument@odata.bind")]
     [InlineData("_sprk_relatedcommunication_value")]
+    [InlineData("sprk_sourcetype")] // uac-r2 review A2 (2026-12-15)
+    [InlineData(" SPRK_SourceType ")]
     public void TheTwoLinkColumns_AreRefusedOnEveryDocument_InAnyForm(string column)
     {
         EmailDocumentMappingTargets.Refuses(Document, column, isEmailDocument: false).Should().BeTrue("must fire on any document");
@@ -109,6 +111,18 @@ public class EmailDocumentMappingTargetsTests
     {
         var warning = EmailDocumentMappingTargets.SkipWarning("sprk_matter");
         warning.Should().Contain("\"sprk_matter\"").And.Contain(EmailDocumentMappingTargets.ReasonCode);
+    }
+
+    /// <summary>The source type is refused on every document, so its warning does not talk about email links; a link column's does.</summary>
+    [Theory]
+    [InlineData("sprk_sourcetype")]
+    [InlineData(" SPRK_SourceType ")]
+    public void TheSourceTypeWarning_SaysAMappingCannotSetIt_NotAnEmailLink(string column)
+    {
+        var warning = EmailDocumentMappingTargets.SkipWarning(column);
+        warning.Should().Contain("can't set a document's source type").And.Contain(EmailDocumentMappingTargets.ReasonCode);
+        warning.Should().NotContain("email document", "an ordinary document's skip must not read as an email-document skip");
+        EmailDocumentMappingTargets.SkipWarning("sprk_parentdocument").Should().Contain("record links follow its email", "must not fire: a link column keeps its wording");
     }
 
     // ── the batched app-only read the push asks ──────────────────────────────────────────────────────────────
