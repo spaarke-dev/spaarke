@@ -687,6 +687,8 @@ public sealed class EmailDocumentRefileDelegationPutTests : IClassFixture<EmailD
     {
         { "isEmailArchive", nameof(UpdateDocumentRequest.IsEmailArchive) },
         { "emailLookup", nameof(UpdateDocumentRequest.EmailLookup) },
+        // Uac-r2 review (2026-12-15) A1: the archive's message key, BFF-owned, keys the capture-side link.
+        { "emailMessageId", nameof(UpdateDocumentRequest.EmailMessageId) },
     };
 
     [Theory]
@@ -698,7 +700,12 @@ public sealed class EmailDocumentRefileDelegationPutTests : IClassFixture<EmailD
 
         foreach (var document in new[] { HandLinked, Eml, Elsewhere })
         {
-            object value = property == "isEmailArchive" ? true : Guid.NewGuid();
+            object value = property switch
+            {
+                "isEmailArchive" => true,
+                "emailMessageId" => "<a1-message-key@example.test>",
+                _ => Guid.NewGuid(),
+            };
             var answer = await PutAsync(document, new Dictionary<string, object> { [property] = value });
 
             answer.Status.Should().Be(HttpStatusCode.BadRequest, $"{document}: {answer.Body}");

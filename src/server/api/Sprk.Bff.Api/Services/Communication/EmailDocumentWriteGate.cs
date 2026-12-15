@@ -213,10 +213,15 @@ public sealed class EmailDocumentWriteGate
         EmailDocumentCommunicationLink.EmailArchiveColumn,
     };
 
-    /// <summary>The identity links refused on EVERY document with nothing read (uac-r2, 2026-12-15): every
-    /// <see cref="IdentityLinkColumns"/> but <c>sprk_parentdocument</c>, which the narrowed parent-document rule decides.</summary>
+    /// <summary>The columns refused on EVERY document with nothing read (uac-r2, 2026-12-15): every
+    /// <see cref="IdentityLinkColumns"/> but <c>sprk_parentdocument</c>, which the narrowed parent-document rule decides, and the
+    /// archive's recorded message key <c>sprk_emailmessageid</c> (uac-r2 review, 2026-12-15): a BFF-owned column
+    /// (<c>InheritedAccessPermission.BffOwnedDocumentColumns</c>) that the capture-side link
+    /// (<see cref="CrossPathLink.FindAndLinkArchiveDocumentsAsync"/>) keys on, so writing it chooses which communication an archive
+    /// is linked to.</summary>
     public static readonly IReadOnlySet<string> AlwaysRefusedColumns = IdentityLinkColumns
         .Where(c => !string.Equals(c, EmailDocumentCommunicationLink.ParentDocumentColumn, StringComparison.OrdinalIgnoreCase))
+        .Append(CrossPathLink.EmailMessageIdAttribute)
         .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The columns the parent-document rule reads on the document and on the new parent.</summary>
@@ -238,11 +243,13 @@ public sealed class EmailDocumentWriteGate
 
     /// <summary>THE set of document columns whose write makes the gate look (defined once): the identity links, every column the
     /// mapping owns (<see cref="EmailDocumentFilingMap.OwnedColumns"/>), the non-mappable links, and <c>sprk_sourcetype</c> (task 156
-    /// review: it decides whether a linked document is an email attachment, so changing it reclassifies the document).</summary>
+    /// review: it decides whether a linked document is an email attachment, so changing it reclassifies the document), and every
+    /// <see cref="AlwaysRefusedColumns"/> column (<c>sprk_emailmessageid</c> included).</summary>
     public static readonly IReadOnlySet<string> TriggerColumns = IdentityLinkColumns
         .Concat(EmailDocumentFilingMap.OwnedColumns)
         .Concat(NonMappableColumns)
         .Append(EmailDocumentClassifier.SourceTypeColumn)
+        .Concat(AlwaysRefusedColumns)
         .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The <c>sprk_sourcetype</c> values that make a document linked to a communication one of its email documents

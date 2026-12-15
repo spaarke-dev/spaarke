@@ -132,7 +132,8 @@ public class EmailDocumentWriteGateTests
             EmailDocumentWriteGate.IdentityLinkColumns
                 .Concat(EmailDocumentFilingMap.OwnedColumns)
                 .Concat(EmailDocumentWriteGate.NonMappableColumns)
-                .Append("sprk_sourcetype"));
+                .Append("sprk_sourcetype")
+                .Append("sprk_emailmessageid"));
     }
 
     // ── Task 156 review: the source type reclassifies a document ────────────────────────────────────────────
@@ -394,7 +395,7 @@ public class EmailDocumentWriteGateTests
     public static TheoryData<string, string> IdentityLinksOnEveryKindOfDocument()
     {
         var data = new TheoryData<string, string>();
-        foreach (var column in new[] { "sprk_relatedcommunication", "sprk_email", "sprk_isemailarchive" })
+        foreach (var column in new[] { "sprk_relatedcommunication", "sprk_email", "sprk_isemailarchive", "sprk_emailmessageid" })
         {
             data.Add(column, "email");
             data.Add(column, "non-email");
@@ -412,7 +413,8 @@ public class EmailDocumentWriteGateTests
         _appOnly.Invocations.Clear();
 
         var result = await DecideAsync(document,
-            ("sprk_matter", Ref("sprk_matter", OtherMatter)), (column, column == "sprk_isemailarchive" ? null : Ref("sprk_document", Target)));
+            ("sprk_matter", Ref("sprk_matter", OtherMatter)),
+            (column, column is "sprk_isemailarchive" or "sprk_emailmessageid" ? null : Ref("sprk_document", Target)));
 
         result.Decision.Should().Be(EmailDocumentWriteDecision.RefuseIdentityLink);
         result.Column.Should().Be(column);
@@ -429,9 +431,24 @@ public class EmailDocumentWriteGateTests
     }
 
     [Fact]
-    public void AlwaysRefusedColumns_AreEveryIdentityLinkButTheParentDocument()
+    public void AlwaysRefusedColumns_AreEveryIdentityLinkButTheParentDocument_AndTheArchivesMessageKey()
     {
-        EmailDocumentWriteGate.AlwaysRefusedColumns.Should().BeEquivalentTo("sprk_relatedcommunication", "sprk_email", "sprk_isemailarchive");
+        EmailDocumentWriteGate.AlwaysRefusedColumns.Should().BeEquivalentTo(
+            "sprk_relatedcommunication", "sprk_email", "sprk_isemailarchive", "sprk_emailmessageid");
+    }
+
+    [Fact]
+    public async Task A1_TheArchivesMessageKey_AloneOnAnOrdinaryDocument_IsRefused_BeforeAnythingIsRead()
+    {
+        // Uac-r2 review (2026-12-15): the capture-side link keys on sprk_emailmessageid, so a generic writer setting it on any
+        // document chooses which communication that document is linked to.
+        _appOnly.Invocations.Clear();
+
+        var result = await DecideAsync(Standalone, ("sprk_EmailMessageId", null));
+
+        result.Decision.Should().Be(EmailDocumentWriteDecision.RefuseIdentityLink);
+        result.Column.Should().Be("sprk_emailmessageid");
+        _appOnly.Invocations.Should().BeEmpty();
     }
 
     // ── The narrowed parent-document rule (uac-r2, 2026-12-15) ──────────────────────────────────

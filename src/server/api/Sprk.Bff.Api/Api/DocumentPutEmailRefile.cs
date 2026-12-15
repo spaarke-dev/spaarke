@@ -28,7 +28,7 @@ namespace Sprk.Bff.Api.Api;
 /// </summary>
 /// <remarks>
 /// <para><b>Decisions.</b> Unchanged and OwnRefile → the route's existing path. RefuseIdentityLink → 400, nothing written:
-/// <c>IsEmailArchive</c> and <c>EmailLookup</c> on EVERY document; <c>ParentDocumentLookup</c> only by the gate's narrowed
+/// <c>IsEmailArchive</c>, <c>EmailLookup</c> and <c>EmailMessageId</c> on EVERY document; <c>ParentDocumentLookup</c> only by the gate's narrowed
 /// parent-document rule (an email document, or a new parent that would make it one; a read fault refuses), and only after the
 /// route's own question about the new parent (uac-r2 condition 4: a parent the caller cannot see answers as it always did, never
 /// the 400). Any other parent change keeps the route's existing path (task 188 r4d). Refuse → the route's not-found body.
@@ -85,14 +85,17 @@ internal static class DocumentPutEmailRefile
         nameof(UpdateDocumentRequest.EventLookup), nameof(UpdateDocumentRequest.TodoLookup),
         nameof(UpdateDocumentRequest.ContactLookup), nameof(UpdateDocumentRequest.ParentDocumentLookup),
         nameof(UpdateDocumentRequest.EmailLookup), nameof(UpdateDocumentRequest.IsEmailArchive),
+        nameof(UpdateDocumentRequest.EmailMessageId),
     };
 
-    /// <summary>The identity links PUT can name (<see cref="EmailDocumentWriteGate.IdentityLinkColumns"/>), by request property.</summary>
+    /// <summary>The identity links PUT can name (<see cref="EmailDocumentWriteGate.IdentityLinkColumns"/>), and the archive's
+    /// message key (<see cref="EmailDocumentWriteGate.AlwaysRefusedColumns"/>, uac-r2 review 2026-12-15), by request property.</summary>
     private static readonly (string Column, string Property)[] IdentityLinkProperties =
     [
         ("sprk_parentdocument", nameof(UpdateDocumentRequest.ParentDocumentLookup)),
         ("sprk_email", nameof(UpdateDocumentRequest.EmailLookup)),
         (EmailDocumentCommunicationLink.EmailArchiveColumn, nameof(UpdateDocumentRequest.IsEmailArchive)),
+        (CrossPathLink.EmailMessageIdAttribute, nameof(UpdateDocumentRequest.EmailMessageId)),
     ];
 
     private static readonly PropertyInfo[] OtherProperties = typeof(UpdateDocumentRequest)
@@ -102,7 +105,8 @@ internal static class DocumentPutEmailRefile
 
     /// <summary>
     /// Every document link column <paramref name="request"/> writes, as the gate reads them: a lookup → the record it names
-    /// (<see cref="Guid.Empty"/> → <see langword="null"/>); <c>IsEmailArchive</c> → <see langword="null"/> (its value is not read).
+    /// (<see cref="Guid.Empty"/> → <see langword="null"/>); <c>IsEmailArchive</c> and <c>EmailMessageId</c> → <see langword="null"/>
+    /// (their values are not read).
     /// </summary>
     internal static IReadOnlyDictionary<string, EntityReference?> LinkChangesOf(UpdateDocumentRequest request)
     {
@@ -130,6 +134,8 @@ internal static class DocumentPutEmailRefile
         Set("sprk_email", "email", request.EmailLookup);
         if (request.IsEmailArchive.HasValue)
             changes[EmailDocumentCommunicationLink.EmailArchiveColumn] = null;
+        if (request.EmailMessageId is not null)
+            changes[CrossPathLink.EmailMessageIdAttribute] = null;
         return changes;
     }
 

@@ -21,7 +21,8 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// on the document). Capture-then-upload links from the office side (<c>OfficeDocumentPersistence</c> writes the lookup
 /// in the document create itself, task 130); upload-then-capture links from the capture side (<c>IncomingCommunicationProcessor</c>, the archive
 /// document already exists — found via <see cref="FindAndLinkArchiveDocumentsAsync"/>).</para>
-/// <para>Idempotent: the link is only written when the document is not already linked to this communication (a
+/// <para>Idempotent: the link is only written when the document is linked to no communication yet (one linked to another
+/// communication is left as it is and logged, uac-r2 review 2026-12-15; a
 /// single-valued lookup cannot duplicate; re-processing / SB redelivery is a no-op). Best-effort / non-fatal (NFR-04):
 /// every failure logs and degrades — the link is written via the generic seam (NOT the atomic document build), so
 /// capture/upload NEVER fails on the write (contract-first, non-fatal — mirrors task 022 <see cref="DeliveryContextMerge"/>).
@@ -106,6 +107,19 @@ public static class CrossPathLink
             var current = row.GetAttributeValue<EntityReference>(LinkedCommunicationAttribute);
             if (current is not null && current.Id == communicationId)
                 continue;
+
+            // Uac-r2 review (2026-12-15): only an archive linked to NO communication yet is linked, as the sweep links only those
+            // (EmailArchiveCommunicationLinkSweepJob). An archive already linked to another communication keeps its link: the
+            // message key matched here is no proof the two are the same email, and re-linking it (app-only) would hand it and its
+            // children to the other communication's filing.
+            if (current is not null && current.Id != Guid.Empty)
+            {
+                logger.LogWarning(
+                    "FR-C4: archive document {DocumentId} matches the message key of communication {CommunicationId} but is already " +
+                    "linked to communication {LinkedCommunicationId}; its link is left as it is.",
+                    row.Id, communicationId, current.Id);
+                continue;
+            }
 
             try
             {

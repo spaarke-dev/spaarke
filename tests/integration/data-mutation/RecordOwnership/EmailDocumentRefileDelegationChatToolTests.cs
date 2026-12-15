@@ -420,6 +420,7 @@ public sealed class EmailDocumentRefileDelegationChatToolTests : IClassFixture<E
     [Theory]
     [InlineData("sprk_isemailarchive")]
     [InlineData("sprk_relatedcommunication")]
+    [InlineData("sprk_emailmessageid")]
     public async Task AnIdentityLink_IsRefusedOnAnyDocument_AndNothingIsWritten(string column)
     {
         World.StandardDocuments();
@@ -427,9 +428,12 @@ public sealed class EmailDocumentRefileDelegationChatToolTests : IClassFixture<E
 
         foreach (var document in new[] { HandLinked, Eml })
         {
-            var result = await UpdateAsync(document, FullRights, column == "sprk_isemailarchive"
-                ? Value(column, true)
-                : Lookup(column, "sprk_communication", Guid.NewGuid()));
+            var result = await UpdateAsync(document, FullRights, column switch
+            {
+                "sprk_isemailarchive" => Value(column, true),
+                "sprk_emailmessageid" => Value(column, "<a1-message-key@example.test>"),
+                _ => Lookup(column, "sprk_communication", Guid.NewGuid()),
+            });
 
             result.Success.Should().BeFalse();
             result.ErrorCode.Should().Be(Sprk.Bff.Api.Api.DocumentPutEmailRefile.IdentityLinkRefusedReasonCode, result.ErrorMessage);
