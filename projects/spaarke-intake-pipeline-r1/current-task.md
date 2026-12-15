@@ -2,12 +2,11 @@
 
 > **Last Updated**: 2026-12-14 ~05:45Z (task 029; dev build 85 deploying, 84 passed). Session restarted under the new account on 2026-12-12; old scratchpad (`a5-restore.txt`) is gone — Tony Howe's original address is in `notes/handoff-history/current-task-2026-12-12.md`.
 
-## ACTIVE NOW — #3498 fix: PR #4307 open (owner go 2026-12-14 "Fix in Phase 1", then "No block, open the PR")
-- **PR** https://github.com/spaarke-dev/spaarke/pull/4307, branch `fix/3498-analysis-service-request-anchor` (worktree `C:\code_files\wt3498`), commits 4708a46a8c + f4a74196bb on master 537e6849ae.
+## ACTIVE NOW — #3498 fix MERGED (PR #4307 → master 7eeccfa541, 2026-12-15, owner go "merge when green"); #3498 closed
+- **PR** https://github.com/spaarke-dev/spaarke/pull/4307 (CI 50 passed / 0 failed). Production change: `Api/Filters/AnalysisAuthorizationFilter.cs` only.
 - **What it does:** the service-request anchor of an analysis is a caller Read on the request (the analysis rule's own mapping, not `EntityAccessFilter`); an analysis on a service request is withheld from any caller who is not a resolved internal systemuser. Owner decision: no block for an internal (Console) submitter, same as the output documents.
-- **Verified:** new tests fail with each part switched off; full unit 65,541 passed (1 known flake #2543); ArchTests 3,475; publish +3,740 bytes. First adversarial pass: no runtime defect, doc fix done; known limit filed #4308.
 - **Reviews done:** both own adversarial passes no fix-now; **uac-r2 AGREE at f4a74196bb** (two passes); cosmetic log-text commit 634b9ef5c9 after AGREE (diff sent to uac-r2). Filed from the reviews: #4308 (AI Dataverse tools, scope widened), #4309 (F1 pre-existing: chat context-mappings route, own PR, not started), #4310 (send-time mapping).
-- **Waiting on:** owner go to merge #4307, then tell uac-r2 for the dev deploy, then re-check the Clause table line on RQST-0026.
+- **Next:** uac-r2 told (dev deploy in its next candidate). When LIVE: re-check RQST-0026 approval Clause table as Test User 1 (analysis opens, chat session creates), add the result to `notes/029-phase1-e2e-report.md`. Worktree `C:\code_files\wt3498` can then be removed with Remove-WorktreeSafe. #4309 (pre-existing, own PR) not started.
 
 ## 029 results 2026-12-14 (build 84, in `notes/029-phase1-e2e-report.md`, pushed 00b250f9e1)
 A4 reject PASS; A6 duplicate re-send PASS; approval evidence PASS (5 lines; Clause table hits #3498); RQST-0023 A5 email count as designed (updates switched on late). **Owner still to do:** Front Door fresh NDA as Tony Howe (step 1) + own "waiting" list (step 2) + requester view of RQST-0025; A8 unrelated contact; Console "Let Spaarke classify" x2 (needs file upload — this session's browser cannot). Test User 1 is signed in in the session browser.
