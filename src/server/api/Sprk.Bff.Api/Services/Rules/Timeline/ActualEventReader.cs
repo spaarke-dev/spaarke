@@ -122,7 +122,7 @@ public sealed class ActualEventReader
         EventIdColumn, NameColumn, TypeCodeColumn, StatusColumn, "sprk_basedate", EventStateColumns.DueDate, EngineEventColumns.FinalDueDate,
         EventStateColumns.CompletedDate, EngineEventColumns.Source, EngineEventColumns.RuleKey, EngineEventColumns.RuleVersion,
         EngineEventColumns.ReleaseId, EngineEventColumns.ContentHash, EngineEventColumns.MemberKey, EngineEventColumns.BlockId,
-        EngineEventColumns.SourceAction, EngineEventRegardingLock.RightColumn,
+        EngineEventColumns.SourceAction, EngineEventRegardingLock.RightColumn, EventTypeLookup,
     ];
 
     private readonly IDataverseUserClient _user;
@@ -297,8 +297,11 @@ public sealed class ActualEventReader
             return null;
         }
 
+        // The kind is the type LOOKUP's when the row has one (even when that type row gives no kind: then the row is an Event, never read from its code);
+        // only a row with no lookup takes the kind of the type row holding its code. The filter decides the same way.
         var kind = ActualEventKind.Event;
-        if ((LinkedIntOf(row, TypeAlias, CatalogKindColumn) ?? LinkedIntOf(row, TypeByCodeAlias, CatalogKindColumn)) is { } catalogKind)
+        var hasLookup = TextOf(row, "_" + EventTypeLookup + "_value") is not null;
+        if ((hasLookup ? LinkedIntOf(row, TypeAlias, CatalogKindColumn) : LinkedIntOf(row, TypeByCodeAlias, CatalogKindColumn)) is { } catalogKind)
         {
             kind = catalogKind == (int)EventTypeCatalogKind.Action ? ActualEventKind.Action
                 : catalogKind == (int)EventTypeCatalogKind.Task ? ActualEventKind.Task

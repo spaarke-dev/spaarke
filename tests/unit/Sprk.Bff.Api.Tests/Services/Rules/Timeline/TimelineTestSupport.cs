@@ -77,8 +77,8 @@ internal sealed class UserClientFake : IDataverseUserClient
 /// </summary>
 internal sealed class FetchXmlEventStore
 {
-    /// <summary>A stored event: its row, its <c>sprk_regardingevent</c> and the catalog kind of the type row its type LOOKUP points at (null: no lookup).</summary>
-    private sealed record Stored(JsonObject Row, Guid? Regarding, int? LookupKind);
+    /// <summary>A stored event: its row, its <c>sprk_regardingevent</c> and whether its type LOOKUP is set and the catalog kind of the type row it points at (null: that row has no kind).</summary>
+    private sealed record Stored(JsonObject Row, Guid? Regarding, bool HasLookup, int? LookupKind);
 
     /// <summary>A row a link resolved to: how to read its columns, and the stored event when it is one (so a link can nest under it).</summary>
     private sealed record Linked(Func<string, JsonNode?> Column, Stored? Event);
@@ -93,19 +93,22 @@ internal sealed class FetchXmlEventStore
 
     /// <summary>
     /// Adds an event. <paramref name="regardingEvent"/> is its <c>sprk_regardingevent</c> lookup (null for none). A seeded <c>et.sprk_catalogkind</c> means "the
-    /// event's type LOOKUP is set and points at a type row of that kind" (absent: no lookup); every other <c>alias.column</c> key is dropped, because link
+    /// event's type LOOKUP is set and points at a type row of that kind" (the key present with a null value: set, and the type row has no kind; absent: no
+    /// lookup); every other <c>alias.column</c> key is dropped, because link
     /// columns are computed from the query, never seeded.
     /// </summary>
     public FetchXmlEventStore Add(JsonObject row, Guid? regardingEvent = null)
     {
         var copy = (JsonObject)row.DeepClone();
+        var hasLookup = copy.ContainsKey("et.sprk_catalogkind");
         var lookupKind = copy["et.sprk_catalogkind"]?.GetValue<int>();
+        copy.Remove("_sprk_eventtype_ref_value"); // the lookup column is computed from hasLookup
         foreach (var key in copy.Select(p => p.Key).Where(k => k.Contains('.', StringComparison.Ordinal)).ToList())
         {
             copy.Remove(key);
         }
 
-        _events[Guid.Parse(row["sprk_eventid"]!.GetValue<string>())] = new Stored(copy, regardingEvent, lookupKind);
+        _events[Guid.Parse(row["sprk_eventid"]!.GetValue<string>())] = new Stored(copy, regardingEvent, hasLookup, lookupKind);
         return this;
     }
 
@@ -137,6 +140,11 @@ internal sealed class FetchXmlEventStore
                 }
             }
 
+            if (asked.Contains("sprk_eventtype_ref") && root.Column("sprk_eventtype_ref") is { } lookup)
+            {
+                answer["_sprk_eventtype_ref_value"] = lookup.DeepClone();
+            }
+
             Emit(entity, aliases, answer);
             rows.Add(answer);
         }
@@ -147,16 +155,16 @@ internal sealed class FetchXmlEventStore
     private static Linked EventNode(Stored stored) => new(
         column => column switch
         {
-            "sprk_eventtype_ref" => stored.LookupKind is null ? null : JsonValue.Create("a-type-row"),
+            "sprk_eventtype_ref" => stored.HasLookup ? JsonValue.Create("7e000000-0000-4000-8000-000000000001") : null,
             "sprk_regardingevent" => stored.Regarding is { } r ? JsonValue.Create(r.ToString()) : null,
             _ => stored.Row["_" + column + "_value"] ?? stored.Row[column],
         },
         stored);
 
-    private static Linked TypeNode(int kind, string? code) => new(
+    private static Linked TypeNode(int? kind, string? code) => new(
         column => column switch
         {
-            "sprk_catalogkind" => JsonValue.Create(kind),
+            "sprk_catalogkind" => kind is { } k ? JsonValue.Create(k) : null,
             "sprk_eventtypecode" => code is null ? null : JsonValue.Create(code),
             _ => null,
         },
@@ -167,6 +175,11 @@ internal sealed class FetchXmlEventStore
     {
         foreach (var link in owner.Elements("link-entity"))
         {
+            if (link.Elements("filter").Any())
+            {
+                throw new InvalidOperationException("the store does not model a filter inside a link-entity (it would be ignored): " + (string?)link.Attribute("alias"));
+            }
+
             var child = ownerNode is null ? null : Resolve(link, ownerNode);
             aliases[(string)link.Attribute("alias")!] = child;
             if (child is null && (string?)link.Attribute("link-type") != "outer")
@@ -190,7 +203,7 @@ internal sealed class FetchXmlEventStore
         var to = (string?)link.Attribute("to");
         if (name == "sprk_eventtype_ref" && from == "sprk_eventtype_refid" && to == "sprk_eventtype_ref")
         {
-            return owner.Event?.LookupKind is { } lookupKind ? TypeNode(lookupKind, null) : null;
+            return owner.Event is { HasLookup: true } withLookup ? TypeNode(withLookup.LookupKind, null) : null;
         }
 
         if (name == "sprk_eventtype_ref" && from == "sprk_eventtypecode" && to == "sprk_eventtypecode")
@@ -337,6 +350,7 @@ internal sealed class TimelineHarness
             ["_sprk_sourceaction_value"] = sourceAction?.ToString(),
             ["_sprk_regardingipright_value"] = right.ToString(),
             ["et.sprk_catalogkind"] = 100000001,
+            ["_sprk_eventtype_ref_value"] = "7e000000-0000-4000-8000-000000000001",
         };
 
     /// <summary>
@@ -348,6 +362,7 @@ internal sealed class TimelineHarness
     {
         var row = EngineTask(actionRight, eventId, typeCode, ruleKey, ruleVersion, memberKey, blockId, due, sourceAction: sourceAction);
         row.Remove("_sprk_regardingipright_value");
+        row.Remove("_sprk_eventtype_ref_value");
         row.Remove("et.sprk_catalogkind"); // the engine writes the type CODE only, never the type lookup: the kind is found through the code
         row["act.sprk_regardingipright"] = actionRight.ToString();
         return row;
@@ -363,6 +378,7 @@ internal sealed class TimelineHarness
         ["sprk_basedate"] = baseDate + "T00:00:00Z",
         ["_sprk_regardingipright_value"] = right.ToString(),
         ["et.sprk_catalogkind"] = 100000000,
+        ["_sprk_eventtype_ref_value"] = "7e000000-0000-4000-8000-000000000001",
     };
 }
 

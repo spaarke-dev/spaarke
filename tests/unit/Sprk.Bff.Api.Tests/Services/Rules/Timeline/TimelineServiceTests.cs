@@ -422,6 +422,36 @@ public class TimelineServiceTests(Xunit.Abstractions.ITestOutputHelper output)
         timeline.Entries.Where(e => e.EventId == EngineTaskId).Should().ContainSingle();
     }
 
+    [Fact(DisplayName = "4333 (uac-r2): a Task whose own right (A) and whose Action's right (B) are both asked for is shown under its OWN right")]
+    public async Task EngineTask_WithOwnRightAndAnActionOnAnotherAskedRight_IsShownUnderItsOwn()
+    {
+        using var fixtures = new GrantedPatentFixtures((RightA, "2026-06-01"), (RightB, "2026-03-01"));
+        var (h, store) = await StoreAsync(fixtures);
+        store.Add(TimelineHarness.Action(RightB, OtherAction, GrantedPatentFixtures.GrantedCode, "2026-03-01"))
+            .Add(TimelineHarness.EngineTask(RightA, EngineTaskId, "PAT.MAINT.FEE", "US-PAT-MAINT-FEE", 1, "period:1/due", "open", "2029-12-03", sourceAction: OtherAction),
+                regardingEvent: OtherAction);
+
+        var read = await ReaderOver(h).ReadAsync([RightA, RightB], CancellationToken.None);
+
+        read.Events.Should().ContainSingle(e => e.EventId == EngineTaskId).Which.RightId.Should().Be(RightA);
+    }
+
+    [Theory(DisplayName = "4333 (uac-r2): a row whose type LOOKUP is set is labelled from that type row only: with no kind there it is an Event, never read from its type code")]
+    [InlineData("US.PAT.GRANTED")]
+    [InlineData("PAT.MAINT.FEE")]
+    public async Task RowWithATypeLookupButNoKind_IsNotLabelledFromItsCode(string code)
+    {
+        using var fixtures = new GrantedPatentFixtures((RightA, "2026-06-01"));
+        var (h, store) = await StoreAsync(fixtures);
+        var row = TimelineHarness.Action(RightA, GrantAction, code, "2026-06-01"); // its own right: found by arm 1
+        row["et.sprk_catalogkind"] = null; // the lookup is set; the type row it points at has no kind
+        store.Add(row);
+
+        var read = await ReaderOver(h).ReadAsync([RightA], CancellationToken.None);
+
+        read.Events.Should().ContainSingle().Which.Kind.Should().Be(ActualEventKind.Event);
+    }
+
     [Fact(DisplayName = "4333: a Task whose own right is one the caller did not ask about, under an Action on one they did, is shown under the asked right only")]
     public async Task EngineTask_WithADifferentOwnRight_IsShownUnderTheAskedRight()
     {
@@ -551,10 +581,10 @@ public class TimelineServiceTests(Xunit.Abstractions.ITestOutputHelper output)
     }
 
     [Theory(DisplayName = "4333 (uac-r2): a Task whose regarding event is not an Action (a Task, a row of no type, or a lookup that says Task over an Action code) is NOT pulled in through it")]
-    [InlineData("PAT.MAINT.FEE", null)]
-    [InlineData("NO.SUCH.TYPE", null)]
-    [InlineData("US.PAT.GRANTED", 100000001)]
-    public async Task TaskRegardingARowThatIsNotAnAction_IsNotPulledIn(string parentCode, int? parentLookupKind)
+    [InlineData("PAT.MAINT.FEE", null, ActualEventKind.Task)]
+    [InlineData("NO.SUCH.TYPE", null, ActualEventKind.Event)]
+    [InlineData("US.PAT.GRANTED", 100000001, ActualEventKind.Task)]
+    public async Task TaskRegardingARowThatIsNotAnAction_IsNotPulledIn(string parentCode, int? parentLookupKind, ActualEventKind parentKind)
     {
         using var fixtures = new GrantedPatentFixtures((RightA, "2026-06-01"));
         var (h, store) = await StoreAsync(fixtures);
@@ -572,6 +602,7 @@ public class TimelineServiceTests(Xunit.Abstractions.ITestOutputHelper output)
 
         var read = await ReaderOver(h).ReadAsync([RightA], CancellationToken.None);
 
+        read.Events.Should().ContainSingle().Which.Kind.Should().Be(parentKind, "the label is the lookup's, else the code's (a lookup that says Task over an Action code is a Task)");
         read.Events.Select(e => e.EventId).Should().ContainSingle().Which.Should().Be(GrantAction, "the parent is on the right itself; its child Task hangs on a row that is not an Action");
     }
 
