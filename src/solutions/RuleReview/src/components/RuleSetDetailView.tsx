@@ -3,8 +3,8 @@
  * from; Accept / Reject / Edit per rule, Publish, assignment and "visible to firms". Drafting is started from a Procedure Version, not here (116).
  *
  * Which write controls show is the server's answer (ISS-076): the rule set read carries the caller's write flags (`permissions`), one per
- * write route family; a control shows only when its flag is true, and none shows while the rule set is loading, after a failed read, or
- * after a billing-admin 403 (`writeControls`). The write routes still decide.
+ * write route family; a control shows only when its flag is true, and none shows before the first read, after a failed read, or
+ * after a billing-admin 403 (`writeControls`, `effectivePermissions`). The write routes still decide.
  *
  * Every state change is a BFF call and is followed by a reload of the rule set, so what the admin sees is what the server stored. A
  * decision names the version of the rule that was displayed; when it is refused because the rule changed, the page reloads, says what
@@ -41,6 +41,8 @@ import {
   saveEdit,
 } from '../services/reviewActions';
 import {
+  effectivePermissions,
+  publishButtonShown,
   writeControls,
   type ApiFailure,
   type NotConvertedClause,
@@ -146,7 +148,7 @@ export const RuleSetDetailView: React.FC<RuleSetDetailViewProps> = ({
     void load();
   }, [load]);
 
-  const permissions = detail && !readFailed ? detail.permissions : null;
+  const permissions = effectivePermissions(detail, readFailed);
   React.useEffect(() => {
     onPermissions?.(permissions);
   }, [onPermissions, permissions]);
@@ -315,7 +317,7 @@ export const RuleSetDetailView: React.FC<RuleSetDetailViewProps> = ({
         </div>
         <RuleSetStatusBadge status={summary.status} />
         <Button icon={<ArrowClockwiseRegular />} appearance="subtle" disabled={loading || busy} onClick={() => void load()} aria-label="Reload the rule set" />
-        {controls.canPublish && !retired && (
+        {publishButtonShown(controls, retired) && (
           <Button
             appearance="primary"
             disabled={busy || (counts?.toPublish ?? 0) === 0}

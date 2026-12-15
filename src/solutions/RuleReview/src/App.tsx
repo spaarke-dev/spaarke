@@ -19,6 +19,7 @@ import { useFirmNames } from './components/useFirmNames';
 import type { FirmLookup } from './services/firmLookup';
 import {
   accessAfterFailure,
+  accessAfterList,
   isBillingAdminRefusal,
   isEbillingDisabled,
   readOnlyBanner,
@@ -71,6 +72,7 @@ export const App: React.FC<AppProps> = ({ api, firmLookup, initialRuleSetId }) =
       setRuleSets(result.value);
       setListNotice(null);
       setListRefused(false);
+      setAccess(prev => accessAfterList(prev));
       return;
     }
 

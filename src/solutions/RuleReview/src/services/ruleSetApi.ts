@@ -227,6 +227,22 @@ export function writeControls(access: PageAccess, permissions: RuleSetPermission
   return parsePermissions(permissions);
 }
 
+/**
+ * The flags the page trusts for the open rule set (ISS-076): the last read's `permissions`, or null (none known) before the first read
+ * has arrived and after a failed read (what is shown is then from before, so its flags are not trusted). A reload in flight keeps the
+ * previous flags.
+ */
+export const effectivePermissions = (
+  detail: { permissions: RuleSetPermissions } | null | undefined,
+  readFailed: boolean
+): RuleSetPermissions | null => (detail && !readFailed ? detail.permissions : null);
+
+/** The rule set header shows Publish only when the server's `canPublish` flag is true and the rule set is not retired. */
+export const publishButtonShown = (controls: RuleSetPermissions, retired: boolean): boolean => controls.canPublish === true && !retired;
+
+/** The page's access after a successful list: unchanged. A list that merely succeeded grants nothing (ISS-076); the rule set's flags do. */
+export const accessAfterList = (prev: PageAccess): PageAccess => prev;
+
 export const hasAnyWrite = (p: RuleSetPermissions): boolean => Object.values(p).some(v => v === true);
 
 /**

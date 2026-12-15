@@ -164,7 +164,9 @@ const RuleForm: React.FC<FormProps> = ({
 
   const decidable = mayDecide && !proposal.inForce && !dirty;
   const decideHint = proposal.inForce
-    ? 'This version is in force. Edit it to draft a new version.'
+    ? mayEdit
+      ? 'This version is in force. Edit it to draft a new version.'
+      : 'This version is in force.'
     : dirty
       ? 'Save or discard your edits before deciding.'
       : null;

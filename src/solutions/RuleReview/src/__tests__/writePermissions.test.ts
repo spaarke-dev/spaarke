@@ -1,7 +1,7 @@
 /**
  * ISS-076 (#4301): the Rule Review page shows a write control only when the server's flag for it is true. The rule set read carries the
  * caller's write flags (`permissions`, one per write route family); a successful list grants nothing; missing or garbled flags, a rule set
- * that is still loading and a billing-admin 403 show none. The markup is read from server rendering (a node environment, as the other page
+ * not yet read, a failed read and a billing-admin 403 show none. The markup is read from server rendering (a node environment, as the other page
  * tests); the shared `@spaarke/ui-components` is replaced by probes so no `dist` build is needed.
  */
 
@@ -10,11 +10,13 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { SET_ID, detail, proposal, summary } from './testKit';
 import {
   NO_PERMISSIONS,
+  accessAfterList,
   createRuleSetApi,
+  effectivePermissions,
   parsePermissions,
+  publishButtonShown,
   readOnlyBanner,
   writeControls,
-  type RuleSetApi,
   type RuleSetPermissions,
 } from '../services/ruleSetApi';
 import type { FirmLookup } from '../services/firmLookup';
@@ -41,7 +43,6 @@ jest.mock(
 
 import { AssignmentPanel } from '../components/AssignmentPanel';
 import { ProposalDetailPane } from '../components/ProposalDetailPane';
-import { RuleSetDetailView } from '../components/RuleSetDetailView';
 
 const FLAGS: (keyof RuleSetPermissions)[] = ['canEditRule', 'canDecideRule', 'canPublish', 'canAssign', 'canSetVisibility'];
 const only = (flag: keyof RuleSetPermissions): RuleSetPermissions => ({ ...NO_PERMISSIONS, [flag]: true });
@@ -170,7 +171,7 @@ describe('the write controls of the rule detail and the assignment panel (ISS-07
     ['canDecideRule', ['accept', 'reject']],
     ['canAssign', ['assign-save']],
     ['canSetVisibility', ['visibility-switch']],
-    ['canPublish', []], // Publish is on the rule set header (RuleSetDetailView), not in these two
+    ['canPublish', []], // Publish is on the rule set header; see publishButtonShown below
   ] as [keyof RuleSetPermissions, string[]][])('each flag alone shows only its own control: %s', (flag, expected) => {
     expect(writeControlsShown(only(flag)).sort()).toEqual([...expected].sort());
   });
@@ -187,25 +188,89 @@ describe('the write controls of the rule detail and the assignment panel (ISS-07
   });
 });
 
-describe('the rule set view while it loads (ISS-076)', () => {
-  it('must-fire: shows no write control before the rule set (and its flags) has been read', () => {
-    const api = { get: jest.fn(() => new Promise(() => undefined)) } as unknown as RuleSetApi;
-    const html = renderToStaticMarkup(
-      React.createElement(RuleSetDetailView, {
-        api,
-        firmLookup,
-        ruleSetId: SET_ID,
-        access: 'unknown',
-        onBack: jest.fn(),
-        onFailure: jest.fn(),
-        onListChanged: jest.fn(),
+describe('the in-force hint names only what the caller can do (ISS-076 review F1)', () => {
+  const inForce = proposal({ inForce: true });
+  const render = (canEdit: boolean, canDecide: boolean): string =>
+    renderToStaticMarkup(
+      React.createElement(ProposalDetailPane, {
+        proposal: inForce,
+        canEdit,
+        canDecide,
+        editable: true,
+        busy: false,
+        ruleSetName: 'Acme guidelines',
+        onAccept: jest.fn(),
+        onReject: jest.fn(),
+        onSave: jest.fn(async () => undefined),
       })
     );
 
-    expect(has(html, 'detail-loading')).toBe(true);
-    for (const id of ['publish', 'assign-save', 'save-edit', 'accept', 'reject', 'visibility-switch']) {
-      expect(has(html, id)).toBe(false);
+  it('must-fire: a decide-only caller is not sent to an edit control they do not have', () => {
+    const html = render(false, true);
+    expect(html).toContain('This version is in force.');
+    expect(html).not.toContain('Edit it to draft a new version');
+  });
+
+  it('must-not-fire: a caller who can edit is still told to edit it to draft a new version', () => {
+    expect(render(true, true)).toContain('This version is in force. Edit it to draft a new version.');
+    expect(render(true, false)).not.toContain('This version is in force');
+  });
+});
+
+describe('which flags the page trusts (effectivePermissions, ISS-076 review F2)', () => {
+  const read = { permissions: ALL };
+
+  it('must-fire: no detail yet (before the first read) gives no flags, so no write control shows', () => {
+    expect(effectivePermissions(null, false)).toBeNull();
+    expect(effectivePermissions(undefined, false)).toBeNull();
+    expect(writeControls('admin', effectivePermissions(null, false))).toEqual(NO_PERMISSIONS);
+    expect(writeControls('unknown', effectivePermissions(null, false))).toEqual(NO_PERMISSIONS);
+  });
+
+  it('must-fire: a failed read hides the earlier flags, even though the earlier detail is still shown', () => {
+    expect(effectivePermissions(read, true)).toBeNull();
+    expect(writeControls('admin', effectivePermissions(read, true))).toEqual(NO_PERMISSIONS);
+  });
+
+  it('must-not-fire: a successful read (or a reload in flight, which keeps the last read) keeps the server flags', () => {
+    expect(effectivePermissions(read, false)).toBe(ALL);
+    expect(writeControls('admin', effectivePermissions(read, false))).toEqual(ALL);
+    expect(effectivePermissions(detail(), false)).toEqual(NO_PERMISSIONS);
+  });
+});
+
+describe('the Publish button (publishButtonShown, ISS-076 review F2)', () => {
+  it('must-fire: hidden without canPublish, whatever the rule set status', () => {
+    for (const flag of FLAGS.filter(f => f !== 'canPublish')) {
+      expect(publishButtonShown(only(flag), false)).toBe(false);
     }
+    expect(publishButtonShown(NO_PERMISSIONS, false)).toBe(false);
+  });
+
+  it('must-fire: hidden for a retired rule set even with canPublish', () => {
+    expect(publishButtonShown(ALL, true)).toBe(false);
+  });
+
+  it('must-fire: hidden after a billing-admin 403 (writeControls clears canPublish) and before the flags are known', () => {
+    expect(publishButtonShown(writeControls('readOnly', ALL), false)).toBe(false);
+    expect(publishButtonShown(writeControls('admin', effectivePermissions(null, false)), false)).toBe(false);
+  });
+
+  it('must-not-fire: shown with canPublish on a rule set that is not retired', () => {
+    expect(publishButtonShown(only('canPublish'), false)).toBe(true);
+    expect(publishButtonShown(writeControls('admin', only('canPublish')), false)).toBe(true);
+  });
+});
+
+describe('the page access after a successful list (accessAfterList, ISS-076 review F2)', () => {
+  it('must-fire: a successful list does not promote the page to admin', () => {
+    expect(accessAfterList('unknown')).toBe('unknown');
+    expect(writeControls(accessAfterList('unknown'), null)).toEqual(NO_PERMISSIONS);
+  });
+
+  it('must-not-fire: a successful list does not lift a billing-admin 403 either', () => {
+    expect(accessAfterList('readOnly')).toBe('readOnly');
+    expect(accessAfterList('admin')).toBe('admin');
   });
 
   it('the test kit detail carries no flags by default (a fixture never grants writes by accident)', () => {

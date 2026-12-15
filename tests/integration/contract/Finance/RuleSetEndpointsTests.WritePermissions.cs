@@ -185,6 +185,43 @@ public sealed partial class RuleSetEndpointsTests
         flags.Where(f => f.Value).Select(f => f.Key).Should().BeEquivalentTo(new[] { "CanPublish", "CanAssign", "CanSetVisibility" });
     }
 
+    [Fact(DisplayName = "ISS-076 review F2 must-fire: a client abort while reading the set's Procedure propagates (no 403 answered, nothing logged as an error)")]
+    public async Task AClientAbort_ReadingTheSetsProcedure_Propagates_AndIsNotLoggedAsAnError()
+    {
+        await using var host = await Host.StartAsync();
+        using var aborted = new CancellationTokenSource();
+        aborted.Cancel();
+        host.Service.Setup(s => s.ProcedureOfRuleSetAsync(SetId, It.IsAny<CancellationToken>())).ThrowsAsync(new OperationCanceledException(aborted.Token));
+        var logger = new Mock<Microsoft.Extensions.Logging.ILogger>();
+
+        var act = () => BillingAdminAuthorization.CallerRightsOnTheRuleSetsProcedureRefusalAsync(
+            new DefaultHttpContext(), SetId, "write", host.Service.Object, null!, logger.Object, aborted.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        VerifyErrorsLogged(logger, Times.Never());
+    }
+
+    [Fact(DisplayName = "ISS-076 review F2 must-not-fire: a timeout (a cancellation the request did not ask for) still fails closed with 403 system_failure, logged as an error")]
+    public async Task ATimeout_ReadingTheSetsProcedure_StillFailsClosed_AndIsLoggedAsAnError()
+    {
+        await using var host = await Host.StartAsync();
+        host.Service.Setup(s => s.ProcedureOfRuleSetAsync(SetId, It.IsAny<CancellationToken>())).ThrowsAsync(new TaskCanceledException("simulated HttpClient timeout"));
+        var logger = new Mock<Microsoft.Extensions.Logging.ILogger>();
+
+        var refusal = await BillingAdminAuthorization.CallerRightsOnTheRuleSetsProcedureRefusalAsync(
+            new DefaultHttpContext(), SetId, "write", host.Service.Object, null!, logger.Object, CancellationToken.None);
+
+        refusal.Should().NotBeNull("the read did not answer: denied, as before");
+        VerifyErrorsLogged(logger, Times.Once());
+    }
+
+    private static void VerifyErrorsLogged(Mock<Microsoft.Extensions.Logging.ILogger> logger, Times times) =>
+        logger.Verify(
+            l => l.Log(
+                Microsoft.Extensions.Logging.LogLevel.Error, It.IsAny<Microsoft.Extensions.Logging.EventId>(), It.IsAny<It.IsAnyType>(),
+                It.IsAny<Exception?>(), It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            times);
+
     [Fact(DisplayName = "ISS-076 must-not-fire: the Procedure Write check is not asked when no flag needs it (no edit or decision privilege)")]
     public async Task TheProcedureWriteCheck_IsNotAsked_WhenNoFlagNeedsIt()
     {
