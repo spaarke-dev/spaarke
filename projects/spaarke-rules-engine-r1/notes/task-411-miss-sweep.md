@@ -380,3 +380,36 @@ uac-r2's S2 pass-1 findings, built as new commits after the eventtype_ref slice 
 **Gates.** `dotnet format whitespace --verify-no-changes` on the changed `.cs` files: exit 0. BFF `dotnet build -warnaserror`: 0 warnings, 0 errors. Unit, filtered `Recalculation|Rollback|Evaluate|CompletionAction|EngineEvent|WriterOnly`: 1,498 / 1,498. Seam `Seam.Rules`: 62 / 62. ArchTests full: 3,493 / 3,494, the one failure being `EngineRightStampGuardTests` condition 4 naming a comment in `ChangeSet.cs` (reworded); the pinned groups (engine right, engine type bind, writer callers, producer pin) re-run 24 / 24. No package, DI, endpoint or background change, so no publish delta.
 
 **Found, not fixed.** (a) Apply and rollback have no production caller yet; the carry and the refusal are proven through the service tests only. (b) A change set stored by an earlier build (no `actionRight`) is refused wholesale at apply; none exists outside DEV tests.
+
+### 411c R3 S2 pass-2 fixes (2026-12-15): IL pins, the type-kind check, the by-version SYS exclusion
+
+uac-r2 pass 2 on S2 at `2f5e97ee1c`: CHANGES, small, no F1. New commits only.
+
+1. **F3, the producer pin is read from IL.** `EvaluateActionProducerGuardTests` no longer scans text. Outside `EvaluateActionJobHandler`, `EvaluateActionPayload` and `CompletionActionEnqueuer`, no BFF method references `EvaluateActionJobHandler.CreateJob` (a call or a method group), the `EvaluateActionPayload` constructor (a target-typed `new(...)` too), or loads the string `"rules.evaluate"` (written out or folded from `JobTypeName`). One must-fire control per form (call, aliased method group, target-typed payload, hand-built `JobContract` with the constant, with the literal) and must-not-fire controls (a `nameof`, another handler's `CreateJob`). Not visible to it: a payload deserialized by the runtime, a job type assembled at run time.
+2. **F3, the type-bind pin** now also matches `"sprk_eventtype_ref"` as a quoted lowercase literal (the SDK `fields[...] = new EntityReference(...)` form; case-sensitive, so the PascalCase `$expand` navigation of a read does not match) and `_sprk_eventtype_ref_value`; `Services/Rules/Catalog/*` is excluded (it uses the name as a table). New must-fire controls for both forms and a Catalog must-not-fire.
+3. **F3, "a fault is never kept"** is tested through the real create: the first read faults (Unavailable), the retry reads again and binds, two reads in all.
+4. **F4, `ChangeSet.Problem()`** requires one `ActionRightId` per source Action across its Changed and ClaimOnly items (a mix of a right and none is a problem too; all none is the earlier-report shape, valid, refused at apply); two Actions may differ. Tests: two must-fire sets and a must-not-fire.
+5. **K-b, done at runtime.** The bind query selects `sprk_catalogkind` in the same one read. A Task create (`IsTask`) over an Action-kind row, and any other typed create over a Task-kind row, is created unbound with `rules.event_type.kind_mismatch` (Warning; run and source Action ids only, no code text). It never blocks docketing. The offline kind-agreement test stays as the content-side check.
+6. **Product decision on F2-1 (uac-r2): held-change rows are not rule Tasks.** `SYS.HELD_FIELD_CHANGE` now binds to a Task-kind row (catalog draft2 on), so `ReportByVersionService` would have counted held changes as rule Tasks. The report now selects each row's own `sprk_eventtypecode` and skips a row whose code starts with `SYS.` (bound or not), as it counted them 0 before. Tests: a held-change row bound to a Task-kind row is not counted, a rule Task created beside it is.
+
+**Known limits (uac-r2 pass 2).**
+- **K-a.** The change set carries the Action's trusted run right (`actionRight`, accepted). **Condition for S6:** when apply gets a production caller, it re-derives `ActionPlanEvaluator.TrustedRightOfAsync` once per source Action at apply and refuses on a difference from the carried right.
+- **K-b.** The type-kind check, now done at runtime (item 5), by the create's own kind: Task for a rule Task and a held change, Action for a system Action.
+- **K-c.** A fault reading the type row makes the create Unavailable and is retried to `MaxDeliveryCount`, then the job dead-letters; a deterministic fault (a missing column, a permission) stops every typed engine create until it is fixed. Not silent: it is logged `rules.event_type.read_failed`.
+- **K-d.** The type-row cache is scoped per delivery (the creator is scoped), never kept across deliveries, so a catalog sync is seen by the next delivery.
+
+**Tests (new; each seeded).** Seam `RecordCreationServicePipelineSeamTests.EngineEventType` (+4 and a theory): fault not kept, kind mismatch (2 rows of the theory), the kind is selected in the one read, held-change row not counted. Unit: the resolver carries the kind and asks for the column; `ChangeSetModelTests` (+2 invalid, +1 valid). ArchTests: the producer pin (5 controls), the bind pin (+3 controls).
+
+**Seeding (each break in real code, the run red, the code restored byte-equal; md5 checked).**
+
+| Seed | Break | Red |
+|---|---|---|
+| A | the type-row fault is cached | 1: fault not kept |
+| B | the kind check inverted (binds the wrong kind, drops the right one) | 6: kind mismatch (both rows of the theory), fault, missing row, two rows, fault not kept |
+| C | the bind query does not select `sprk_catalogkind` | 2: resolver reads the kind; the kind is in the one read |
+| D | the report counts `SYS.*` rows | 1: held-change row not counted |
+| E | `Problem()` allows several rights per Action | 2: both invalid sets |
+| F | a stray `EvaluateActionJobHandler.CreateJob` call / a target-typed `EvaluateActionPayload` / a hand-built `JobContract` with `JobTypeName`, each in a stray file | 1 each: the producer pin (three seeds) |
+| G | a stray `fields["sprk_eventtype_ref"] = new EntityReference(...)` in a Rules file | 1: the bind pin |
+
+**Gates.** `dotnet format whitespace --verify-no-changes` on the changed `.cs` files: exit 0. BFF `dotnet build -warnaserror`: 0 warnings, 0 errors. Unit, filtered (`Recalculation|Rollback|Evaluate|CompletionAction|EngineEvent|WriterOnly|EventType|ReportByVersion|HeldField`): 1,697 / 1,697. Seam `Seam.Rules|Seam.RecordCreation`: 692 / 692. ArchTests, full: 3,494 / 3,494. No package, DI, endpoint or background change, so no publish delta.
