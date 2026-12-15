@@ -193,6 +193,21 @@ public sealed class DocumentRefileCore
     }
 
     /// <summary>
+    /// Task 156 (uac-r2 G1): THE AppendTo question this core asks before a document's own re-file, asked for a re-file that is
+    /// delegated to the document's communication (PUT on an email document): the same check, the same deny reason codes, so the
+    /// delegated re-file's 403 cannot be told from the document's own. <c>null</c> when allowed; otherwise the deny reason code.
+    /// Only a person's caller (<see cref="DocumentRefileCallerKind.Request"/> or <see cref="DocumentRefileCallerKind.ImpersonatedUser"/>)
+    /// is asked; with no caller every target is denied (no stored filing is read here).
+    /// </summary>
+    internal Task<string?> AuthorizeTargetsAsync(
+        DocumentRefileCaller caller, Guid documentId, IReadOnlyDictionary<string, EntityReference?> targets, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(caller);
+        ArgumentNullException.ThrowIfNull(targets);
+        return AuthorizeRefileTargetsAsync(caller, Array.Empty<EntityReference>(), null, documentId, targets, ct);
+    }
+
+    /// <summary>
     /// AppendTo (<see cref="RefileTargetOperation"/>) on every record the change files the document under, asked as the
     /// caller before the owner is resolved or anything is written (task 146 r2, verifier items 7 and 8). <c>null</c> when
     /// allowed; otherwise the deny reason code, which names no target. A cleared lookup (a <c>null</c> target) costs nothing.
