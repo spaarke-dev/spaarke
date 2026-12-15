@@ -1113,6 +1113,34 @@ public sealed class IpWizardRunCompletionJobTests
         ShareCalls.Should().Be(1);
     }
 
+    [Fact(DisplayName = "037b b3b pass 2 (K7 on the re-derive path): the record-only pass of an all-dropped Completed run writes one record, nothing created, the drops counted")]
+    public async Task TheRecordOnlyPassOfAnAllDroppedCompletedRun_WritesOneRecord_NothingCreated_TheDropsCountedFromTheRow()
+    {
+        // No stalled-run sweep exists in this branch (DEF-26 #4278 item 2); the path that re-derives a record from a Completed row is the
+        // record-only pass of a redelivery, through the same recorder.
+        AddRun("paris-filing", inputs: Inputs("paris-filing"), members: MemberList(M0, M1));
+        var recordFaults = 1;
+        _records.H.BeforeCreate = _ =>
+        {
+            if (recordFaults-- > 0)
+                throw new HttpRequestException("Dataverse did not answer.");
+        };
+
+        var first = await Handler().ProcessAsync(Job(delivery: 1), default);
+        first.Status.Should().Be(JobStatus.Failed, "the precondition: Completed was written, its record faulted");
+        Status.Should().Be(IpWizardRunStatus.Completed);
+        Records.Should().BeEmpty();
+
+        var redelivery = await Handler().ProcessAsync(Job(delivery: 2), default);
+
+        redelivery.Status.Should().Be(JobStatus.Completed, "never record_refused or Poisoned");
+        var record = Records.Should().ContainSingle().Subject;
+        record.Id.Should().Be(RecordIdOf(IpWizardRunStatus.Completed));
+        RecordStep(record).GetProperty("written").EnumerateArray().Should().BeEmpty("nothing was created");
+        RecordStep(record).GetProperty("values").GetProperty("refusedMembers").EnumerateArray().Should().BeEmpty("dropped members are not refused");
+        Facts(record).GetProperty(DecisionRecordWriter.IpFamilyWizardLinkDropsFact).GetInt32().Should().Be(2, "the drop count re-derived from the row");
+    }
+
     // uac-r2 b3b pass 1 (F3): the recorder's own refusals --------------------------------------------------------------
 
     /// <summary>The shared recorder called directly with the run row as the run writer reads it, as the application.</summary>
