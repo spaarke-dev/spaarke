@@ -51,7 +51,11 @@ function Root() {
       // The pickers open the Dataverse side pane when this frame can reach Xrm.Utility.lookupObjects (as RuleReview's firm picker).
       lookups: createLookups(data, getXrm('lookupObjects')?.Utility?.lookupObjects ? createXrmNavigationService() : undefined),
       fileDeps: browserFileDeps(api),
-      openRuleReview: createRuleReviewOpener(() => getXrm('navigation')?.Navigation as XrmNavigationLike | undefined),
+      // navigateTo is called here, on the getXrm value itself, so the Xrm capability guard can follow it (a returned Navigation is a blind spot).
+      openRuleReview: createRuleReviewOpener((): XrmNavigationLike | undefined => {
+        const navigation = getXrm('navigation')?.Navigation;
+        return navigation ? { navigateTo: (input, options) => navigation.navigateTo(input, options) } : undefined;
+      }),
     };
   }, [ready]);
 

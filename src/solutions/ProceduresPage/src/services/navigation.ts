@@ -4,6 +4,7 @@
  * Rule Review reads it in its `services/launch.ts`. The page builds the input here (pure, tested) and the host's `Xrm.Navigation` opens it.
  */
 
+import type { NavigateToOptions } from '@spaarke/ui-components';
 import { cleanId } from './launch';
 
 export const RULE_REVIEW_PAGE = 'sprk_rulereviewpage';
@@ -28,7 +29,7 @@ export const RULE_REVIEW_DIALOG_OPTIONS = {
 } as const;
 
 export interface XrmNavigationLike {
-  navigateTo(pageInput: WebResourcePageInput, options?: unknown): Promise<unknown>;
+  navigateTo(pageInput: WebResourcePageInput, options?: NavigateToOptions): Promise<unknown>;
 }
 
 /** Opens Rule Review; resolves false when this frame has no `Xrm.Navigation` (the page then says so). */
