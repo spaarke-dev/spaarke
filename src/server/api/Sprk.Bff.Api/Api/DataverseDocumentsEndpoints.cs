@@ -212,12 +212,13 @@ public static class DataverseDocumentsEndpoints
                 // F3 rights, then the re-stamp and the step after a re-file. Only an update with no parent lookup is a plain
                 // write, then the re-stamp. A denial or
                 // refusal writes nothing (403 / 409 + reason code); a Dataverse fault propagates to the 500 below.
+                var parentChanges = Sprk.Bff.Api.Services.Dataverse.RecordReparent.ParentChangesOf(request);
                 var refile = await new Sprk.Bff.Api.Services.Documents.DocumentRefileCore(ownershipResolver, restamper, children, logger)
                     .RefileAsync(
                         new Sprk.Bff.Api.Services.Documents.DocumentRefileRequest
                         {
                             DocumentId = Guid.Parse(id),
-                            ParentChanges = Sprk.Bff.Api.Services.Dataverse.RecordReparent.ParentChangesOf(request),
+                            ParentChanges = parentChanges,
                             Caller = Sprk.Bff.Api.Services.Documents.DocumentRefileCaller.ForRequest(
                                 context, authorization, callerAccessProbe),
                             WriteAsync = token => dataverseService.UpdateDocumentAsync(id, request, token),
@@ -233,6 +234,18 @@ public static class DataverseDocumentsEndpoints
                 if (refile.Refusal is { } refusal)
                 {
                     return ProblemDetailsHelper.RecordOwnerRefused(refusal, "document", traceId);
+                }
+
+                // Task 156 review (F1; a master defect on this route): after a written re-file the document shows what its parents
+                // give it now (max(own narrowing, inherited); task 189), as every other re-file writer does (RefileCompletionStep).
+                // Here, not in DocumentRefileCore: the core's other caller, the email-document mirror, refreshes each document it
+                // moves itself (after C's own refresh, R1-K3), so a refresh in the core would run twice there. The delegated re-file
+                // of an email document returned above; the mirror refreshes those documents. Never throws (the reconcile job
+                // corrects a failure).
+                if (refile.IsWritten && parentChanges.Count > 0)
+                {
+                    await Sprk.Bff.Api.Services.Dataverse.RefileCompletionStep.RefreshInheritedAccessPermissionAsync(
+                        "sprk_document", Guid.Parse(id), restamper);
                 }
 
                 var updatedDocument = await dataverseService.GetDocumentAsync(id);

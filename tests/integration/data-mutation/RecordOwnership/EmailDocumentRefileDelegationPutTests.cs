@@ -573,6 +573,50 @@ public sealed class EmailDocumentRefileDelegationPutTests : IClassFixture<EmailD
         _fixture.RouteReparents.Should().Contain(("sprk_document", HandLinked));
     }
 
+    /// <summary>An ordinary document on <see cref="OldMatter"/>, both matters at the given levels in the stamp world, the document
+    /// inheriting <paramref name="oldLevel"/> (its record says so: no own narrowing).</summary>
+    private void OrdinaryDocumentBetween(int oldLevel, int newLevel)
+    {
+        World.Document(Standalone, ("sprk_matter", MatterRef(OldMatter)));
+        World.Stamps
+            .Add("sprk_matter", OldMatter, ("sprk_accesspermission", new OptionSetValue(oldLevel)))
+            .Add("sprk_matter", NewMatter, ("sprk_accesspermission", new OptionSetValue(newLevel)));
+        World.Stamps.Set("sprk_document", Standalone, "sprk_accesspermission", new OptionSetValue(oldLevel));
+        World.Stamps.Set("sprk_document", Standalone, Sprk.Bff.Api.Services.Access.AccessInheritance.Column,
+            new Sprk.Bff.Api.Services.Access.AccessInheritance([], false, oldLevel, false, null).Serialize());
+    }
+
+    [Theory]
+    [InlineData(Standard, Restricted)]
+    [InlineData(Restricted, Standard)]
+    public async Task AnOrdinaryDocumentsOwnReFile_TakesTheAccessPermissionOfItsNewParent(int oldLevel, int newLevel)
+    {
+        // Must fire: before the task 156 review fix (a master defect) PUT's own re-file never refreshed it, so the document kept
+        // the Access Permission of the parent it left.
+        OrdinaryDocumentBetween(oldLevel, newLevel);
+
+        var answer = await PutAsync(Standalone, new { matterLookup = NewMatter });
+
+        answer.Status.Should().Be(HttpStatusCode.OK, answer.Body);
+        _fixture.RouteReparents.Should().Contain(("sprk_document", Standalone), "the document's own re-file");
+        Held(World.Row(Standalone), "sprk_matter").Should().Be(NewMatter);
+        World.StampedAccess("sprk_document", Standalone).Should().Be(newLevel, "an inherited value follows the new parent");
+    }
+
+    [Fact]
+    public async Task Control_ARenameOfAnOrdinaryDocument_LeavesItsAccessPermission()
+    {
+        // No re-file, no refresh: a stored value that differs from its parent's is left as it is.
+        OrdinaryDocumentBetween(Standard, Restricted);
+        World.Stamps.Set("sprk_document", Standalone, "sprk_accesspermission", new OptionSetValue(Restricted));
+        var writes = World.Stamps.AccessPermissionWrites.Count;
+
+        var answer = await PutAsync(Standalone, new { name = "renamed.docx" });
+
+        answer.Status.Should().Be(HttpStatusCode.OK, answer.Body);
+        World.Stamps.AccessPermissionWrites.Should().HaveCount(writes, "a rename is no re-file");
+    }
+
     [Fact]
     public async Task Q9_AStandaloneAttachment_KeepsItsOwnReFile()
     {
@@ -916,7 +960,13 @@ public sealed class EmailDocumentRefileDelegationPutFixture : DocumentDestroyAut
                     if (request.Name is { } name)
                         fields["sprk_documentname"] = name;
                     if (fields.Count > 0)
+                    {
                         World.Directory.Write("sprk_document", documentId, fields);
+                        // The same row as the restamper reads it (its Access Permission refresh reads the filing it holds now).
+                        foreach (var (column, value) in fields)
+                            World.Stamps.Set("sprk_document", documentId, column, value);
+                    }
+
                     return Task.CompletedTask;
                 });
             services.RemoveAll<IDocumentDataverseService>();
