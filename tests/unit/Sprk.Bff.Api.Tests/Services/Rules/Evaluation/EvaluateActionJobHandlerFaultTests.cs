@@ -144,6 +144,40 @@ public class EvaluateActionJobHandlerFaultTests
         rig.StoredState(EvaluationRig.RunId(payload)).ErrorCode.Should().Be("rules.action.not_found");
     }
 
+    [Fact(DisplayName = "411c condition 5 must-fire: a redelivery refused on the Action's right ends the run an earlier delivery left open Failed, with the refusal code")]
+    public async Task Action_right_changed_after_the_first_delivery_ends_the_open_run_Failed()
+    {
+        var rig = await EvaluationRig.CreateAsync(importRelease: false);
+        rig.Rows.AddAction(EvaluationRig.ActionId, UnknownTrigger, BaseDate);
+        var payload = Payload();
+        (await rig.RunAsync(payload)).Status.Should().Be(JobStatus.Failed);
+        StatusOf(rig).Should().Be((int)ProcessingJobStatus.InProgress);
+        rig.Rows.Rows[EvaluationRig.ActionId][Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.RightColumn] =
+            new Microsoft.Xrm.Sdk.EntityReference("sprk_ipright", Guid.Parse("e411c000-0000-4000-8000-0000000000c3"));
+
+        var outcome = await rig.RunAsync(payload, deliveryCount: 2);
+
+        outcome.Status.Should().Be(JobStatus.Poisoned);
+        outcome.ErrorMessage.Should().Be(EvaluateActionJobHandler.RightMismatchCode);
+        StatusOf(rig).Should().Be((int)ProcessingJobStatus.Failed, "a run is never left open");
+        rig.StoredState(EvaluationRig.RunId(payload)).ErrorCode.Should().Be(EvaluateActionJobHandler.RightMismatchCode);
+    }
+
+    [Fact(DisplayName = "411c condition 5 must-not-fire: a redelivery of a completed run whose Action's right changed since leaves the completed run alone")]
+    public async Task Action_right_changed_after_the_run_completed_leaves_the_completed_run_alone()
+    {
+        var rig = await EvaluationRig.CreateAsync();
+        rig.Rows.AddAction(EvaluationRig.ActionId, UnknownTrigger, BaseDate);
+        var payload = Payload();
+        (await rig.RunAsync(payload)).Status.Should().Be(JobStatus.Completed);
+        rig.Rows.Rows[EvaluationRig.ActionId][Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.RightColumn] = null;
+
+        var outcome = await rig.RunAsync(payload, deliveryCount: 2);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        rig.StoredState(EvaluationRig.RunId(payload)).Status.Should().Be(RulesRunStatus.Completed);
+    }
+
     [Fact]
     public async Task Action_deleted_after_the_run_completed_leaves_the_completed_run_alone()
     {

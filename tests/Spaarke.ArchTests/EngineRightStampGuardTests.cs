@@ -1,10 +1,13 @@
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.RecordCreation;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
+using Sprk.Bff.Api.Services.Rules.Interactive;
+using Sprk.Bff.Api.Services.Rules.Recalculation;
 using Xunit;
 
 namespace Spaarke.ArchTests;
@@ -72,6 +75,58 @@ public class EngineRightStampGuardTests
             .Where(r => r.Target.DeclaringType == typeof(EngineEventCreate) && r.Target.Name == "set_" + nameof(EngineEventCreate.EngineRightId))
             .Select(r => IlCallScan.Outermost(r.Caller))
             .Where(t => t != typeof(EngineEventCreate))
+            .Distinct()
+            .ToArray();
+
+    // ── 1b. Where each create site's right comes from (review pass 1, F2-a) ──
+
+    /// <summary>
+    /// The four create sites take the right as a parameter; these are the only places a right is handed to them, each with its verified
+    /// source: the evaluate job's right read from the Action (ruling A) and the interactive service's right source (task 408; today
+    /// <c>NoActionRightSource</c>, which answers Unavailable, so it runs nothing); recalculation's matched Task's own right
+    /// (<c>TaskEngineRightAsync</c>, ruling C), passed through <see cref="FieldWriteRequest.EngineRightId"/> to
+    /// <see cref="UpdateFieldHandler"/>, the one builder of a held change's request. No code re-points a request's right with a <c>with</c>.
+    /// </summary>
+    private static readonly (Type Target, string Member, Type[] Allowed)[] RightOrigins =
+    [
+        (typeof(PlanExecutionRequest), ".ctor", [typeof(EvaluateActionJobHandler), typeof(InteractiveRulesService)]),
+        (typeof(PlanExecutionRequest), "set_" + nameof(PlanExecutionRequest.RightId), []),
+        (typeof(ClaimOnlyRow), nameof(ClaimOnlyRow.Create), [typeof(RecalculationService)]),
+        (typeof(FieldWriteRequest), "set_" + nameof(FieldWriteRequest.EngineRightId), [typeof(RecalculationService)]),
+        (typeof(HeldFieldChangeRequest), ".ctor", [typeof(UpdateFieldHandler)]),
+        (typeof(HeldFieldChangeRequest), "set_" + nameof(HeldFieldChangeRequest.EngineRightId), []),
+    ];
+
+    [Fact(DisplayName = "411c condition 4: a create site's right is handed to it only from a verified source (the job, the interactive right source, recalculation's Task read)")]
+    public void TheRightsOrigins_AreOnlyTheVerifiedSources()
+    {
+        var found = Origins(BffTypes.Value);
+
+        var outside = found.Where(f => !RightOrigins.Single(o => o.Target == f.Target && o.Member == f.Member).Allowed.Contains(f.Caller)).ToArray();
+        Assert.True(outside.Length == 0,
+            "An engine right reaches sprk_engineright only from a verified source (uac-r2 rulings A and C). Found:\n" +
+            string.Join("\n", outside.Select(f => $"{f.Caller.FullName} -> {f.Target.Name}.{f.Member}")));
+
+        // Armed, and not stale: every allowed origin is found.
+        foreach (var (target, member, allowed) in RightOrigins)
+            foreach (var caller in allowed)
+                Assert.Contains(found, f => f.Target == target && f.Member == member && f.Caller == caller);
+    }
+
+    [Fact(DisplayName = "411c condition 4 controls: a right handed to a create site from anywhere else fires (a request, a claim, a field write, a re-point); naming one does not")]
+    public void TheRightsOrigins_MustFireAndMustNotFire()
+    {
+        var fired = Origins(IlCallScan.WithNested(typeof(EngineRightControlOrigins)));
+        foreach (var (target, member, _) in RightOrigins)
+            Assert.True(fired.Any(f => f.Target == target && f.Member == member && f.Caller == typeof(EngineRightControlOrigins)), $"{target.Name}.{member} must fire");
+        Assert.Empty(Origins([typeof(EngineRightControlNameOnly)]));
+    }
+
+    private static (Type Caller, Type Target, string Member)[] Origins(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types)
+            .Where(r => RightOrigins.Any(o => o.Target == r.Target.DeclaringType && o.Member == r.Target.Name))
+            .Select(r => (Caller: IlCallScan.Outermost(r.Caller), Target: r.Target.DeclaringType!, Member: r.Target.Name))
+            .Where(f => f.Caller != f.Target)
             .Distinct()
             .ToArray();
 
@@ -156,6 +211,20 @@ internal static class EngineRightControlOutsideBuilder
 internal static class EngineRightControlRepoint
 {
     internal static EngineEventCreate Repoint(EngineEventCreate create, Guid right) => create with { EngineRightId = right };
+}
+
+/// <summary>MUST FIRE (each origin pin): hands a right to a create site from a class that is no verified source.</summary>
+internal static class EngineRightControlOrigins
+{
+    internal static object[] Build(PlanExecutionRequest request, FieldWriteRequest write, HeldFieldChangeRequest held, EngineEventStamp stamp, Guid right) =>
+    [
+        new PlanExecutionRequest(Guid.NewGuid(), Guid.NewGuid(), right, null, "evaluate", default!, default!, default!),
+        request with { RightId = right },
+        ClaimOnlyRow.Create(Guid.NewGuid(), right, "k", stamp),
+        write with { EngineRightId = right },
+        new HeldFieldChangeRequest(Guid.NewGuid(), right, stamp, Guid.NewGuid(), "c", null, "v", null),
+        held with { EngineRightId = right },
+    ];
 }
 
 /// <summary>MUST NOT FIRE: only names the property.</summary>

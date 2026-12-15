@@ -326,14 +326,18 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             return await ActionGoneAsync(job, recorder, payload, passKey, asOfDate, runId, stopwatch, ct).ConfigureAwait(false);
         }
 
-        // 1b. Task 411c R3 (uac-r2 ruling A): the right is the Action's own, never the queue's. Refused before any run row exists, so a refused
-        //     payload leaves no run that names its right.
+        // 1b. Task 411c R3 (uac-r2 ruling A): the right is the Action's own, never the queue's. Refused before this delivery creates or
+        //     resumes a run, so a refused payload starts nothing. A run an earlier delivery left open (the Action's right changed or was
+        //     cleared in between) is written Failed with the refusal code, as when the Action is gone: a run is never left open.
         var right = await ActionRightOfAsync(entities, action.Row, ct).ConfigureAwait(false);
         var refusal = right.Code ?? (right.RightId != payload.RightId ? RightMismatchCode : null);
         if (refusal is not null)
         {
+            if (await FailOpenRunAsync(job, recorder, payload, passKey, asOfDate, runId, refusal, stopwatch, ct).ConfigureAwait(false) is { } done)
+                return done;
+
             _logger.LogError(RulesEvaluationEvents.ActionRightRefused,
-                "[RULES-EVAL] job {JobId}: Action {ActionEventId}, payload right {RightId}: refused ({Code}); nothing was evaluated or written.",
+                "[RULES-EVAL] job {JobId}: Action {ActionEventId}, payload right {RightId}: refused ({Code}); nothing was evaluated; the run (if any) is failed.",
                 job.JobId, payload.ActionEventId, payload.RightId, refusal);
             return JobOutcome.Poisoned(job.JobId, JobType, refusal, job.Attempt, stopwatch.Elapsed);
         }
@@ -811,6 +815,23 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         JobContract job, RunRecorder recorder, EvaluateActionPayload payload, string passKey, LocalDate? asOfDate, Guid runId, Stopwatch stopwatch, CancellationToken ct)
     {
         const string Code = "rules.action.not_found";
+        if (await FailOpenRunAsync(job, recorder, payload, passKey, asOfDate, runId, Code, stopwatch, ct).ConfigureAwait(false) is { } done)
+            return done;
+
+        _logger.LogError(RulesEvaluationEvents.RunSkipped,
+            "[RULES-EVAL] job {JobId}: Action {ActionEventId} does not exist; the run (if any) is failed.", job.JobId, payload.ActionEventId);
+        return JobOutcome.Poisoned(job.JobId, JobType, Code, job.Attempt, stopwatch.Elapsed);
+    }
+
+    /// <summary>
+    /// A delivery that cannot evaluate (the Action is gone, or its right is refused, task 411c R3) closes the run an earlier delivery left
+    /// open: written Failed with <paramref name="code"/>. Returns the delivery's outcome when it is decided here (the run was already
+    /// complete: done; the stored row is not trusted or not the payload's run: <see cref="RefusedAsync"/>), else <see langword="null"/> and
+    /// the caller poisons the job with its own code.
+    /// </summary>
+    private async Task<JobOutcome?> FailOpenRunAsync(
+        JobContract job, RunRecorder recorder, EvaluateActionPayload payload, string passKey, LocalDate? asOfDate, Guid runId, string code, Stopwatch stopwatch, CancellationToken ct)
+    {
         try
         {
             if (await recorder.ReadAsync(runId, ct).ConfigureAwait(false) is { } stored)
@@ -819,12 +840,13 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
                 if (RunRecorder.IsComplete(stored.Status))
                 {
                     _logger.LogInformation(RulesEvaluationEvents.RunAlreadyDone,
-                        "[RULES-EVAL] job {JobId}: run {RunId} was already complete and Action {ActionEventId} is gone; nothing was done.", job.JobId, runId, payload.ActionEventId);
+                        "[RULES-EVAL] job {JobId}: run {RunId} was already complete; Action {ActionEventId} cannot be evaluated now ({Code}); nothing was done.",
+                        job.JobId, runId, payload.ActionEventId, code);
                     return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
                 }
 
                 var state = stored.State ?? new RulesRunState { RunId = runId, ActionEventId = payload.ActionEventId, RightId = payload.RightId, FamilyId = payload.FamilyId, PassKey = passKey };
-                await FinishFailedAsync(recorder, state, Code, ct).ConfigureAwait(false);
+                await FinishFailedAsync(recorder, state, code, ct).ConfigureAwait(false);
             }
         }
         catch (RulesRunRefusedException refused)
@@ -835,12 +857,11 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         {
             // Best effort: the delivery is poisoned either way; the run row, if any, is reported in the log.
             _logger.LogWarning(RulesEvaluationEvents.RunRetry,
-                "[RULES-EVAL] run {RunId}: Action {ActionEventId} is gone and the run could not be marked failed ({ExceptionType}).", runId, payload.ActionEventId, ex.GetType().Name);
+                "[RULES-EVAL] run {RunId}: Action {ActionEventId} cannot be evaluated ({Code}) and the run could not be marked failed ({ExceptionType}).",
+                runId, payload.ActionEventId, code, ex.GetType().Name);
         }
 
-        _logger.LogError(RulesEvaluationEvents.RunSkipped,
-            "[RULES-EVAL] job {JobId}: Action {ActionEventId} does not exist; the run (if any) is failed.", job.JobId, payload.ActionEventId);
-        return JobOutcome.Poisoned(job.JobId, JobType, Code, job.Attempt, stopwatch.Elapsed);
+        return null;
     }
 
     /// <summary>

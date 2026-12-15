@@ -522,9 +522,22 @@ public class RecalculationServiceTests
         world.Creator.Creates.Should().HaveCount(creates);
     }
 
-    [Fact(DisplayName = "411c: the recalculation codes fit sprk_errorcode (50)")]
-    public void TheRecalculationCodes_FitTheErrorCodeColumn() =>
-        RecalculationCodes.All.Should().OnlyContain(c => c.Length <= 50).And.OnlyHaveUniqueItems();
+    [Fact(DisplayName = "411c condition 6 must-fire: a claim-only Task deleted since compute gets no claim, refused task_not_found (not untrusted)")]
+    public async Task Apply_OfAClaimOnlyTaskDeletedSinceCompute_ClaimsNothing_TaskNotFound()
+    {
+        var world = await DocketAsync("m1", "m2");
+        var plan = W.Plan(W.Release2, W.TaskIntent("m1", 2, NewDue, NewFinal), W.TaskIntent("m2", 2, Due, Final));
+        var set = await world.ComputeAsync(RecalcRun, plan, W.Release2);
+        var gone = world.TaskOf("m2").Id;
+        world.Rows.Remove(gone).Should().BeTrue();
+
+        var result = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+
+        result.Claims.Should().ContainSingle(c => c.TaskId == gone).Which.Should()
+            .Be(new RecalculationClaimOutcome(gone, EngineEventCreateOutcome.Refused, null, RecalculationCodes.TaskNotFound));
+        result.Claims.Should().HaveCount(2).And.ContainSingle(c => c.Outcome == EngineEventCreateOutcome.Created, "m1, which moved, is still claimed");
+        world.Creator.Creates.Where(c => c.Route.Kind == EngineRunKind.Recalculation).Should().ContainSingle("only m1's claim row is created");
+    }
 
     [Fact]
     public async Task Apply_ExpectsTheBeforeValue_AValueChangedSinceComputeIsHeld_NotOverwritten()
@@ -783,7 +796,7 @@ public class RecalculationServiceTests
     [Fact]
     public void TheCodes_FitTheErrorCodeColumn()
     {
-        RecalculationCodes.All.Should().OnlyContain(c => c.Length <= 50 && c.StartsWith("rules.recalc.", StringComparison.Ordinal));
+        RecalculationCodes.All.Should().OnlyContain(c => c.Length <= 50 && c.StartsWith("rules.recalc.", StringComparison.Ordinal)).And.OnlyHaveUniqueItems();
         RecalculationCodes.RollbackEmptyBefore.Should().Be("rules.recalc.rollback_empty_before");
     }
 

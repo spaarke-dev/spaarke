@@ -55,9 +55,15 @@ internal static class RecalculationCodes
     /// </summary>
     internal const string TaskEngineRightUntrusted = "rules.recalc.task_engine_right_untrusted";
 
+    /// <summary>
+    /// Task 411c R3: a claim-only item's Task is gone since compute, so its engine right cannot be read and no claim row is created for it
+    /// (its field items read <see cref="RecalculationItemState.NotFound"/>, as the writer answers).
+    /// </summary>
+    internal const string TaskNotFound = "rules.recalc.task_not_found";
+
     internal static readonly IReadOnlyList<string> All =
         [RollbackEmptyBefore, ClaimUnavailable, StillChanging, RollbackSuperseded, RowNotSelected, RollbackNotApplied, ActionUnevaluated,
-            TaskEngineRightUntrusted];
+            TaskEngineRightUntrusted, TaskNotFound];
 }
 
 /// <summary>One Action's already-evaluated input to <see cref="RecalculationService.ComputeAsync"/> (D-413 compute seam: 413a-4's job evaluates).</summary>
@@ -411,7 +417,7 @@ internal sealed class RecalculationService
             var right = await TaskEngineRightAsync(_dataverse, route, item.TaskId!.Value, app, _logger, ct).ConfigureAwait(false);
             claims.Add(right.Unwritten is null
                 ? await ClaimAsync(route, item, right.RightId, changeSet.ReleaseId, correlationId, ct).ConfigureAwait(false)
-                : new RecalculationClaimOutcome(item.TaskId!.Value, EngineEventCreateOutcome.Refused, null, right.Code ?? RecalculationCodes.TaskEngineRightUntrusted));
+                : new RecalculationClaimOutcome(item.TaskId!.Value, EngineEventCreateOutcome.Refused, null, right.Code ?? RecalculationCodes.TaskNotFound));
         }
 
         _logger.LogInformation(

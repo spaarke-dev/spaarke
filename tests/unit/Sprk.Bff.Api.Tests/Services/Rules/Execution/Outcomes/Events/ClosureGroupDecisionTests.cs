@@ -90,5 +90,6 @@ public sealed class ClosureGroupDecisionTests
     public void EveryCode_FitsTheErrorCodeColumn()
     {
         CloseCodes.All.Concat(CompletionCodes.All).Concat(UndoCodes.All).Should().OnlyContain(c => c.Length <= 50);
+        CompletionCodes.All.Should().OnlyHaveUniqueItems();
     }
 }

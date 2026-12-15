@@ -158,6 +158,22 @@ public class EvaluateActionJobHandlerRightSourceTests
         RefusedWith(rig, await RunDirectAsync(rig, Payload(Right)), EvaluateActionJobHandler.EngineRightMissingCode);
     }
 
+    [Fact(DisplayName = "411c condition 5: the Action read selects every column the right source decides on (the rig returns whole rows, so this pins the read itself)")]
+    public async Task TheActionRead_SelectsTheRightSourceColumns()
+    {
+        var rig = await EvaluationRig.CreateAsync();
+        rig.Rows.AddAction(EvaluationRig.ActionId, UnknownTrigger, BaseDate)[EngineEventRegardingLock.RightColumn] = IpRight(Right);
+
+        await RunDirectAsync(rig, Payload(Right));
+
+        var columns = rig.Rows.Mock.Invocations
+            .Where(i => i.Method.Name == "RetrieveAsync" && (string)i.Arguments[0] == "sprk_event" && (Guid)i.Arguments[1] == EvaluationRig.ActionId)
+            .Select(i => (string[])i.Arguments[2])
+            .Should().ContainSingle().Subject;
+        columns.Should().Contain([EngineEventRegardingLock.RightColumn, .. EngineEventColumns.EngineRightReadColumns]);
+        columns.Should().Contain([EngineEventColumns.EngineRight, EngineEventColumns.Source, .. EngineEventColumns.RequiredStamps, .. EngineTaskRow.CreatorColumns]);
+    }
+
     [Fact(DisplayName = "411c: every right-source code fits sprk_errorcode (50)")]
     public void TheRightCodes_FitTheErrorCodeColumn() =>
         EvaluateActionJobHandler.RightCodes.Should().OnlyContain(c => c.Length <= 50).And.OnlyHaveUniqueItems();

@@ -306,10 +306,6 @@ public sealed class CompletionActionEnqueuerTests
         _submitted.Should().ContainSingle();
     }
 
-    [Fact(DisplayName = "411c: the completion codes fit sprk_errorcode (50)")]
-    public void TheCompletionCodes_FitTheErrorCodeColumn() =>
-        CompletionCodes.All.Should().OnlyContain(c => c.Length <= 50).And.OnlyHaveUniqueItems();
-
     [Fact]
     public void TheKey_IsDeterministic_AndDiffersByRightCodeAndPeriod()
     {
