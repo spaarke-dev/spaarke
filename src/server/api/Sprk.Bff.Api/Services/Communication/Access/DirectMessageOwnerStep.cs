@@ -21,9 +21,11 @@ namespace Sprk.Bff.Api.Services.Communication.Access;
 /// </summary>
 /// <remarks>
 /// <para><b>When.</b> Step 1 runs at the join (<see cref="GrantAtJoinAsync"/>). Steps 2 to 8 (<see cref="OwnDirectAfterContentAsync"/>)
-/// run once the path has written the message's content rows (the send and the inbound capture: after the participant index and
-/// the enrichment), so those rows move with the message and the second grant covers them. A content row created later is owned
-/// by the record ownership resolver's Direct rule, never by a business unit's default team.</para>
+/// run once the path has written the message's content rows (the inbound capture: after the participant index and the enrichment;
+/// the Message send: after the participant index and before the enrichment, so its sender check runs before anything it cannot
+/// undo, #4211), so those rows move with the message and the second grant covers them. A content row created later is owned
+/// by the record ownership resolver's Direct rule, never by a business unit's default team; the send grants again after its
+/// enrichment.</para>
 /// <para><b>Order.</b> (1) The grant (<see cref="IDirectThreadAccessService.GrantMessageAccessAsync"/>) while the message is still
 /// owned by its creator, so its participants read it whatever happens next. (2) Only a <see cref="ThreadGrantAudience.DirectParticipants"/>
 /// join goes on. (3) The lookup: <see cref="DirectMessageOwnerTeamRefusal.NotConfigured"/> stops here with nothing written and nothing
@@ -155,7 +157,7 @@ public sealed class DirectMessageOwnerStep
     /// <summary>
     /// Steps 2 to 8 of the class remarks, the one entry to the owner write: a join whose grant ran (<see cref="GrantAtJoinAsync"/>
     /// is the only maker of <paramref name="join"/>). A path calls it after it has written the message's content rows (the
-    /// participant index, the review logs), so they move with the message and the second grant covers them. Never throws for a
+    /// participant index; on the inbound capture the review logs too), so they move with the message and the second grant covers them. Never throws for a
     /// Dataverse fault; cancellation of <paramref name="ct"/> propagates.
     /// </summary>
     public async Task OwnDirectAfterContentAsync(DirectOwnerJoin join, CancellationToken ct)

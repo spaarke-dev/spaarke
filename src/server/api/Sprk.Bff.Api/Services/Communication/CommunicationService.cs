@@ -55,6 +55,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// compiling (they keep the bare grant); production DI always supplies it.
     /// </summary>
     private readonly Access.DirectMessageOwnerStep? _directMessageOwnerStep;
+
+    /// <summary>#4211: the Direct message owner team lookup the pair-send recheck asks whether a message its sender cannot read is
+    /// owned by that team (then the share job repairs it). Without it no message is taken as Direct-owned.</summary>
+    private readonly Sprk.Bff.Api.Infrastructure.Dataverse.DirectMessageOwnerTeam? _directMessageOwnerTeam;
     // Task 054: the strict POA share read the respond path's Direct participant stamp decides from; null stamps nothing.
     private readonly Sprk.Bff.Api.Services.Access.IDataverseRecordShareService? _recordShares;
     // Task 054a piece 2b: the internal-user email read (the A9 licensed-user read) the outbound Direct pair routing maps its one
@@ -134,8 +138,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         Sprk.Bff.Api.Services.Access.IDataverseRecordShareService? recordShares = null,
         Sprk.Bff.Api.Infrastructure.ExternalAccess.IContactIdentityStore? contactIdentities = null,
         Access.DirectMessageOwnerStep? directMessageOwnerStep = null,
-        Sprk.Bff.Api.Telemetry.CommunicationTelemetry? telemetry = null)
+        Sprk.Bff.Api.Telemetry.CommunicationTelemetry? telemetry = null,
+        Sprk.Bff.Api.Infrastructure.Dataverse.DirectMessageOwnerTeam? directMessageOwnerTeam = null)
     {
+        _directMessageOwnerTeam = directMessageOwnerTeam;
         _recordShares = recordShares;
         _contactIdentities = contactIdentities;
         _directMessageOwnerStep = directMessageOwnerStep;
@@ -1144,23 +1150,29 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             }
 
             // #4211: a message filed under no record in a thread not anchored to a record is read only through that thread's grant
-            // (which logs and swallows its faults), or by nobody when the join grants nobody. Only a strict pair (two distinct
-            // participants stamped) is repaired later, by the owner step and the share job; the owner step's join (sent.Join) exists
-            // for ANY Direct join, so it does not say which. A sender-only send's new thread is never a pair; a reply may be. Each
-            // asks Dataverse whether its sender can read the message; when not, a reply that is a strict pair is kept for that
-            // repair (logged as a Warning; known limit: the repair needs the Direct owner team), and anything else fails. Only a
-            // sender-only send's NEW thread is removed with it. A record-anchored reply is filed under its record: not checked.
+            // (which logs and swallows its faults), or by nobody when the join grants nobody. A sender-only send's new thread is never
+            // a pair; a reply may be. Each asks Dataverse whether its sender can read the message. When not, a reply that is a strict
+            // pair (two distinct participants stamped) is checked again after the Direct owner step below, which may move it to the
+            // Direct team; anything else fails now. Only a sender-only send's NEW thread is removed with it. A record-anchored reply
+            // is filed under its record: not checked. A send routed to its pair's thread is always checked after the owner step.
+            var recheckAfterOwnerStep = sent.PairRouted;
             if (sent.ThreadId is { } joinedThreadId && (sent.SenderOnly || sent.JoinedUnanchored)
                 && await CheckSenderCanReadAsync(communicationId, senderParticipant.RecordId, correlationId) is var senderRead
-                && senderRead != SenderReadCheck.CanRead
-                && (sent.SenderOnly || !await IsStrictDirectPairAsync(communicationId, correlationId)))
+                && senderRead != SenderReadCheck.CanRead)
             {
-                throw await UndoUnreadableMessageAsync(
-                    communicationId, storedAttachments, correlationId,
-                    senderRead == SenderReadCheck.Unknown
-                        ? "joined a thread but whether its sender can read it could not be checked"
-                        : "joined a thread but its sender cannot read it",
-                    emptyThreadId: sent.SenderOnly ? joinedThreadId : null);
+                if (!sent.SenderOnly && await IsStrictDirectPairAsync(communicationId, correlationId))
+                {
+                    recheckAfterOwnerStep = true;
+                }
+                else
+                {
+                    throw await UndoUnreadableMessageAsync(
+                        communicationId, storedAttachments, correlationId,
+                        senderRead == SenderReadCheck.Unknown
+                            ? "joined a thread but whether its sender can read it could not be checked"
+                            : "joined a thread but its sender cannot read it",
+                        emptyThreadId: sent.SenderOnly ? joinedThreadId : null);
+                }
             }
             var (directJoin, sentThreadId) = (sent.Join, sent.ThreadId);
 
@@ -1181,6 +1193,25 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 }
             }
 
+            // Participant index (task 050 / FR-08 / ADR-048) — best-effort / non-fatal + idempotent. The sender
+            // is already resolved to a systemuser (ResolveMessageSenderAsync), so its row carries sprk_systemuser
+            // directly (no redundant lookup); recipients resolve via the shared email→contact resolver.
+            await WriteParticipantIndexAsync(
+                communicationId, senderEmail, senderParticipant,
+                request.To, request.Cc, request.Bcc, ct);
+
+            // fm task 054 (F1): the owner part of a Direct join, after the participant index, so its rows move with the message to
+            // the Direct team and its second grant covers them. The join's grant ran at the join. #4211 (owner, 2026-12-15): it runs
+            // BEFORE enrichment, so the pair recheck below comes before anything a failed send cannot take back (the gate's
+            // Decision Record and signal jobs, and the notifications an authorized rule sends). Enrichment's rows written after a
+            // move are owned by the Direct team (the record ownership resolver's Direct rule) and granted after enrichment.
+            await OwnDirectAfterContentAsync(directJoin, correlationId, ct);
+            if (recheckAfterOwnerStep)
+            {
+                await FailUnlessPairSenderCanReadAsync(
+                    communicationId, senderParticipant.RecordId, storedAttachments, correlationId);
+            }
+
             // Direction-symmetric enrichment (ADR-045 / FR-08) — best-effort, non-fatal (NFR-02).
             try
             {
@@ -1199,16 +1230,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     correlationId, communicationId);
             }
 
-            // Participant index (task 050 / FR-08 / ADR-048) — best-effort / non-fatal + idempotent. The sender
-            // is already resolved to a systemuser (ResolveMessageSenderAsync), so its row carries sprk_systemuser
-            // directly (no redundant lookup); recipients resolve via the shared email→contact resolver.
-            await WriteParticipantIndexAsync(
-                communicationId, senderEmail, senderParticipant,
-                request.To, request.Cc, request.Bcc, ct);
-
-            // fm task 054 (F1): the owner part of a Direct join, after the enrichment rows and the participant index, so they move
-            // with the message to the Direct team and its second grant covers them. The join's grant ran at the join.
-            await OwnDirectAfterContentAsync(directJoin, correlationId, ct);
+            await GrantDirectContentAfterEnrichmentAsync(directJoin, correlationId, ct);
 
             // communication-arrived (spaarke-notification-spine-r1 task 024 / FR-09) — non-fatal, emitted
             // AFTER thread resolution + participant index so the fan-out junction + thread lookup are populated
@@ -2075,6 +2097,29 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     }
 
     /// <summary>
+    /// #4211 (owner, 2026-12-15): a Message send's owner step now runs before enrichment, so the rows enrichment writes (a review
+    /// log) did not exist when the step's second grant ran. The join's grant runs once more after enrichment so its participants
+    /// read them, as they did when the step ran last. Best-effort, non-fatal (NFR-02); the share job repairs a grant that fails.
+    /// </summary>
+    private async Task GrantDirectContentAfterEnrichmentAsync(Access.DirectOwnerJoin? join, string correlationId, CancellationToken ct)
+    {
+        if (join is null || _directThreadAccess is null)
+            return;
+
+        try
+        {
+            await _directThreadAccess.GrantMessageAccessAsync(join.CommunicationId, join.Assignment, ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Direct grant after enrichment failed (non-fatal) | CorrelationId: {CorrelationId}, CommunicationId: {CommunicationId}",
+                correlationId, join.CommunicationId);
+        }
+    }
+
+    /// <summary>
     /// The thread step of <see cref="SendMessageAsync"/> (task 054a piece 2b). An outbound Direct send
     /// (<see cref="IsOutboundDirectSend"/>) whose one recipient resolves and whose pair's thread passes the Direct-pair shape rule
     /// (<see cref="FindDirectPairThreadAsync"/>) is filed into that thread through the respond path's explicit join
@@ -2111,7 +2156,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                         expected: new Access.ExpectedDirectPair(senderSystemUserId, pair.Recipient), deferOwner: deferOwner);
                     return paired is null
                         ? new SentMessageThread(null, null, RecipientsNotReached: null, SenderOnly: false, NotFiled: true)
-                        : new SentMessageThread(deferOwner.LastOrDefault(), paired, RecipientsNotReached: null, SenderOnly: false);
+                        : new SentMessageThread(deferOwner.LastOrDefault(), paired, RecipientsNotReached: null, SenderOnly: false, PairRouted: true);
                 }
                 catch (Access.DirectPairFilingRefusedException refused)
                 {
@@ -2156,10 +2201,11 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// send not routed to its pair, r4 task 022): then nobody is notified. <c>NotFiled</c> (#4114, #4212): filed under no record and into
     /// no thread, so nobody could read it; <see cref="SendMessageAsync"/> fails the send. <c>JoinedUnanchored</c> (#4211): a named
     /// thread not anchored to a record was joined, so the message is read only through that thread's grant (or nobody's).
+    /// <c>PairRouted</c> (#4211): filed into its pair's Direct thread, so its sender's Read is checked after the owner step.
     /// </summary>
     private sealed record SentMessageThread(
         Access.DirectOwnerJoin? Join, Guid? ThreadId, IReadOnlyList<RecipientNotReached>? RecipientsNotReached, bool SenderOnly,
-        bool NotFiled = false, bool JoinedUnanchored = false);
+        bool NotFiled = false, bool JoinedUnanchored = false, bool PairRouted = false);
 
     /// <summary>
     /// r4 task 022 (owner, 2026-12-11): the recipients an outbound Direct send did not reach, each with the reason the sender is shown.
@@ -6165,8 +6211,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// <summary>
     /// #4114 (owner, 2026-12-12), #4211, #4212: fails a Message send that left its message where nobody can read it: filed under no
     /// record and into no thread, or filed into a Direct thread its sender cannot read it through (a sender-only send, or a reply
-    /// into a Direct thread that is not a strict pair). Undoes what the send stored: each attachment
-    /// (<see cref="MessageAttachmentMaterializer.UndoAsync"/>: link row, document, SPE item), then the <c>sprk_communication</c> row,
+    /// into a Direct thread that is not a strict pair, or a Direct pair send the Direct team does not own whose sender cannot read it
+    /// after the owner step). Undoes what the send stored: each attachment
+    /// (<see cref="MessageAttachmentMaterializer.UndoAsync"/>: link row, document, SPE item), its participant rows when the send wrote
+    /// them, then the <c>sprk_communication</c> row,
     /// then <paramref name="emptyThreadId"/> when no other message is filed into it (<see cref="DeleteThreadIfEmptyAsync"/>).
     /// Best-effort with <see cref="CancellationToken.None"/>: a delete that fails is logged as an Error naming what is left for manual
     /// cleanup and never replaces the 503. Known limit (two faults, logged): a message row that cannot be deleted keeps whatever its
@@ -6175,9 +6223,12 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// </summary>
     /// <param name="why">What left it unreadable, for the log.</param>
     /// <param name="emptyThreadId">The new thread the message joined (#4211), deleted with it when it holds nothing else.</param>
+    /// <param name="participantIndexWritten">The send wrote its participant index (#4211, the pair recheck after the owner step):
+    /// its <c>sprk_communicationparticipant</c> rows are deleted before the message, whose delete would only unlink them. A row
+    /// that cannot be read or deleted is logged as an Error for cleanup; it names no message, and only its creator owns it.</param>
     private async Task<SdapProblemException> UndoUnreadableMessageAsync(
         Guid communicationId, IReadOnlyList<MessageAttachmentReference> storedAttachments, string correlationId, string why,
-        Guid? emptyThreadId = null)
+        Guid? emptyThreadId = null, bool participantIndexWritten = false)
     {
         _logger.LogError(
             UnreadableMessageFailedEvent,
@@ -6187,6 +6238,43 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
         if (storedAttachments.Count > 0)
             await UndoMessageAttachmentsAsync(communicationId, storedAttachments, correlationId);
+
+        if (participantIndexWritten)
+        {
+            try
+            {
+                var query = new QueryExpression(ParticipantIndexTable)
+                {
+                    ColumnSet = new ColumnSet(false),
+                    TopCount = 500,
+                };
+                query.Criteria.AddCondition("sprk_communication", ConditionOperator.Equal, communicationId);
+                var rows = await _genericEntityService.RetrieveMultipleAsync(query, CancellationToken.None);
+                foreach (var row in rows?.Entities.ToList() ?? [])
+                {
+                    try
+                    {
+                        await _genericEntityService.DeleteAsync(ParticipantIndexTable, row.Id, CancellationToken.None);
+                    }
+                    catch (Exception rowFailure)
+                    {
+                        _logger.LogError(
+                            rowFailure,
+                            "Participant row {ParticipantId} of failed message {CommunicationId} could not be deleted; it is left for "
+                            + "manual cleanup | CorrelationId: {CorrelationId}",
+                            row.Id, communicationId, correlationId);
+                    }
+                }
+            }
+            catch (Exception readFailure)
+            {
+                _logger.LogError(
+                    readFailure,
+                    "The participant rows of failed message {CommunicationId} could not be read; any are left for manual cleanup "
+                    + "| CorrelationId: {CorrelationId}",
+                    communicationId, correlationId);
+            }
+        }
 
         try
         {
@@ -6206,6 +6294,71 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             await DeleteThreadIfEmptyAsync(threadId, communicationId, correlationId);
 
         return MessageNotSavedProblem(correlationId);
+    }
+
+    /// <summary>The participant index table (task 050): one row per (message, address, role), keyed by <c>sprk_communication</c>.</summary>
+    private const string ParticipantIndexTable = "sprk_communicationparticipant";
+
+    /// <summary>
+    /// #4211 (owner, 2026-12-15): the check of a Direct pair send after the owner step and before enrichment, so a failed send has
+    /// written nothing it cannot take back. Runs for a send routed to its pair's thread, and for a reply into a strict pair whose
+    /// sender could not read it before the step. The sender reads it: sent. The sender does not (or it could not be checked) but
+    /// the Direct message owner team owns it: sent, with a Warning; the step moved it, so the share job adds a share its second
+    /// grant missed. Otherwise the send fails with the 503 and the undo removes its attachments, its participant rows and the
+    /// message. The pair's thread is kept: it is the pair's conversation, and a retry finds it (as #4212 keeps it).
+    /// </summary>
+    private async Task FailUnlessPairSenderCanReadAsync(
+        Guid communicationId, Guid senderSystemUserId, IReadOnlyList<MessageAttachmentReference> storedAttachments, string correlationId)
+    {
+        var senderRead = await CheckSenderCanReadAsync(communicationId, senderSystemUserId, correlationId);
+        if (senderRead == SenderReadCheck.CanRead)
+            return;
+
+        if (await IsOwnedByTheDirectTeamAsync(communicationId, correlationId))
+        {
+            _logger.LogWarning(
+                "Direct pair message {CommunicationId} is owned by the Direct message owner team, but whether its sender can read it "
+                + "is {SenderRead}; it is sent, and the share job adds the sender's share | CorrelationId: {CorrelationId}",
+                communicationId, senderRead, correlationId);
+            return;
+        }
+
+        throw await UndoUnreadableMessageAsync(
+            communicationId, storedAttachments, correlationId,
+            senderRead == SenderReadCheck.Unknown
+                ? "is a Direct pair message the Direct team does not own, and whether its sender can read it could not be checked"
+                : "is a Direct pair message the Direct team does not own, and its sender cannot read it",
+            participantIndexWritten: true);
+    }
+
+    /// <summary>
+    /// #4211: whether <paramref name="communicationId"/> is owned by the Direct message owner team, as the lookup resolves it now.
+    /// <c>false</c> when the lookup is not composed, does not resolve, or a read faults (logged): not shown to be repairable.
+    /// </summary>
+    private async Task<bool> IsOwnedByTheDirectTeamAsync(Guid communicationId, string correlationId)
+    {
+        if (_directMessageOwnerTeam is null)
+            return false;
+
+        try
+        {
+            var message = await _genericEntityService.RetrieveAsync(
+                "sprk_communication", communicationId, ["ownerid"], CancellationToken.None);
+            if (message?.GetAttributeValue<EntityReference>("ownerid") is not { LogicalName: "team" } owner)
+                return false;
+
+            var direct = await _directMessageOwnerTeam.ResolveDirectMessageOwnerTeamAsync(CancellationToken.None);
+            return direct.IsResolved && direct.Fault is null && direct.TeamId == owner.Id;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Could not read whether message {CommunicationId} is owned by the Direct message owner team; treated as not "
+                + "| CorrelationId: {CorrelationId}",
+                communicationId, correlationId);
+            return false;
+        }
     }
 
     /// <summary>#4211: what <see cref="CheckSenderCanReadAsync"/> learned about the sender of a just-filed Message.</summary>
@@ -6298,8 +6451,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             if (pair)
             {
                 _logger.LogWarning(
-                    "Message {CommunicationId} is a Direct pair its sender cannot read yet; it is sent and left to the Direct owner "
-                    + "step and the share job to repair (both need the Direct message owner team) | CorrelationId: {CorrelationId}",
+                    "Message {CommunicationId} is a Direct pair its sender cannot read yet; it is checked again after the Direct "
+                    + "owner step | CorrelationId: {CorrelationId}",
                     communicationId, correlationId);
             }
 

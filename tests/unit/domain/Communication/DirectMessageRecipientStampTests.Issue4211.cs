@@ -149,23 +149,6 @@ public partial class DirectMessageRecipientStampTests
     }
 
     [Fact]
-    public async Task ReplyIntoAStrictPair_WhoseSenderCannotReadYet_IsSent_AndLeftToTheOwnerStepsRepair()
-    {
-        // The default thread: owned by the sender, shared with Read to the other party. The message carries the pair.
-        _messageRow[RecipientColumn] = new EntityReference("systemuser", Other);
-        SenderReadsTheMessage(AccessRights.None);
-        var team = ArrangeTheOwnerStepWorld();
-
-        await Service(resolver: null, ownerStep: OwnerStep(new DirectMessageOwnerTeamDouble().WithDirectTeam(team).Lookup()))
-            .SendAsync(MessageRequest() with { ThreadId = DirectThread }, Caller(), CancellationToken.None);
-
-        _entities.Verify(e => e.DeleteAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
-        _messageOwnerTeam.Should().Be(team, "the repair the exemption relies on ran: the Direct team, which the sender reads through, owns it");
-        _serviceLog.Entries.Should().Contain(e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning
-            && e.Message.Contains("Direct pair its sender cannot read yet", StringComparison.Ordinal));
-    }
-
-    [Fact]
     public async Task SenderOnlySend_WithTheOwnerStepComposed_WhoseSenderCanRead_IsSent_AndDeletesNothing()
     {
         SenderReadsTheMessage(AccessRights.Read);

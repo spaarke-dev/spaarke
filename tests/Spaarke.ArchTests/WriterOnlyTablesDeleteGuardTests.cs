@@ -73,8 +73,9 @@ public class WriterOnlyTablesDeleteGuardTests
             + "\"sprk_communicationattachment\" link row, then CompensateAsync's sprk_document (messaging-communication-app-r4, #4114)."),
         (typeof(Sprk.Bff.Api.Services.Communication.CommunicationService), "UndoUnreadableMessageAsync",
             "Removes the sprk_communication row THIS Message send just created, when nobody could read it: filed under no record and "
-            + "into no thread, or (sender-only) its sender cannot read it; the table is the literal \"sprk_communication\" "
-            + "(messaging-communication-app-r4, #4114, #4211, #4212)."),
+            + "into no thread, or its sender cannot read it; first the sprk_communicationparticipant rows THIS send's participant "
+            + "index wrote for it (a Direct pair send checked after the owner step). The tables are the literals "
+            + "\"sprk_communication\" and \"sprk_communicationparticipant\" (messaging-communication-app-r4, #4114, #4211, #4212)."),
         (typeof(Sprk.Bff.Api.Services.Communication.CommunicationService), "DeleteThreadIfEmptyAsync",
             "Removes the new Direct sprk_communicationthread of a sender-only Message send THIS send failed, after its message is "
             + "deleted, and only when no other message is filed into it; the table is the literal \"sprk_communicationthread\" "

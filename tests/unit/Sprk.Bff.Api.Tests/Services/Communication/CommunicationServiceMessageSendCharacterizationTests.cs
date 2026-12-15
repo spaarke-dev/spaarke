@@ -342,7 +342,7 @@ public class CommunicationServiceMessageSendCharacterizationTests
     // ── Call order ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
-    public async Task SendMessage_OnTheDirectPairRoute_RunsPrepareSendCreateJoinEnrichOwnDirectArrivedInThatOrder()
+    public async Task SendMessage_OnTheDirectPairRoute_RunsPrepareSendCreateJoinOwnDirectEnrichGrantArrivedInThatOrder()
     {
         PairThreadAsStored();
         var step = new DirectMessageOwnerStep(
@@ -357,8 +357,10 @@ public class CommunicationServiceMessageSendCharacterizationTests
             "create:sprk_communication",  // CreatePreparedRecordAsync, after the send
             "file:thread",                // the join (ResolveSentMessageThreadAsync) ...
             "grant",                      // ... and its grant at the join (GrantAtJoinAsync)
+            "ownDirect",                  // OwnDirectAfterContentAsync, after the participant index; #4211: before enrichment, so
+                                          // the pair recheck comes before anything a failed send cannot take back
             "enrich",                     // direction-symmetric enrichment
-            "ownDirect",                  // OwnDirectAfterContentAsync, after enrichment (and the participant index)
+            "grant",                      // #4211: the join's grant again, so the rows enrichment wrote are granted
             "arrived");                   // communication-arrived, last
     }
 
