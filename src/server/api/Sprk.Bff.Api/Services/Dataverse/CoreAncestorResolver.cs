@@ -1194,7 +1194,7 @@ public sealed class CoreAncestorResolver
     /// <param name="Write">The value the create writes, or <see langword="null"/> when it writes none (the row keeps what its
     /// payload carries).</param>
     /// <param name="Record">The own-narrowing record (<see cref="AccessInheritance.Column"/>) the create writes with it, or
-    /// <see langword="null"/>.</param>
+    /// <see langword="null"/>. With no <paramref name="Target"/>, only a staged own narrowing's record (#4315).</param>
     internal sealed record NewDocumentAccessPermission(int? Target, int? Write, string? Record)
     {
         /// <summary>Nothing decided: nothing is written in the create.</summary>
@@ -1219,6 +1219,13 @@ public sealed class CoreAncestorResolver
         if (!InheritedAccessPermission.RecordsOwnNarrowing(table))
             throw new ArgumentException($"{table} does not record its own narrowing.", nameof(table));
 
+        // spaarkeai-word-add-in-r1 #3880 (U1, round 87): an own narrowing the server staged on the payload with its record
+        // (CommunicationService.StageEmbeddedAttachmentNarrowing; RecordCreationService for a caller's own value, #4315; a caller's
+        // own record is refused before this, task 175 F1-1) is the row's stored record, so an own Restricted equal to what the
+        // parents give is still recorded as its own and stays the floor when a parent later loosens. Without it the decision read
+        // that value as inherited.
+        var stagedRecord = fields.TryGetValue(AccessInheritance.Column, out var staged) ? staged as string : null;
+        var recordColumn = false;
         try
         {
             var columns = await _columnProbe(table, ct).ConfigureAwait(false);
@@ -1233,17 +1240,12 @@ public sealed class CoreAncestorResolver
             var parents = ParentLineage.ParentsIn(table, column =>
                 fields.TryGetValue(column, out var value) ? value as EntityReference : null);
             var walk = new ParentLineageWalk(_entityService, _columnProbe, [InheritedAccessPermission.Column]);
-            // spaarkeai-word-add-in-r1 #3880 (U1, round 87): an own narrowing the server staged on the payload with its record
-            // (CommunicationService.StageEmbeddedAttachmentNarrowing; caller-supplied records are refused before this, task 175
-            // F1-1) is the row's stored record, so an own Restricted equal to what the parents give is still recorded as its own
-            // and stays the floor when a parent later loosens. Without it the decision read that value as inherited.
-            var stagedRecord = fields.TryGetValue(AccessInheritance.Column, out var staged) ? staged as string : null;
+            recordColumn = await DocumentRecordColumnAsync(table, NewDocumentForLog, ct).ConfigureAwait(false);
             var decision = await DecideDocumentAsync(
-                    table, NewDocumentForLog, await DocumentRecordColumnAsync(table, NewDocumentForLog, ct).ConfigureAwait(false),
-                    walk, parents, own, storedRecord: stagedRecord, self: null, ct)
+                    table, NewDocumentForLog, recordColumn, walk, parents, own, storedRecord: stagedRecord, self: null, ct)
                 .ConfigureAwait(false);
             return decision is null
-                ? NewDocumentAccessPermission.Undecided
+                ? UndecidedKeepingStagedRecord(recordColumn, stagedRecord)
                 : new NewDocumentAccessPermission(
                     decision.Target, decision.WriteValue ? decision.Target : null, decision.Record?.Serialize());
         }
@@ -1251,10 +1253,22 @@ public sealed class CoreAncestorResolver
         {
             _logger.LogWarning(ex,
                 "[INHERITED-ACCESS-PERMISSION] A new {Table}'s Access Permission could not be decided; nothing is written in the " +
-                "create, and the refresh after it and the reconciliation job look at it again.", table);
-            return NewDocumentAccessPermission.Undecided;
+                "create but a staged own narrowing's record, and the refresh after it and the reconciliation job look at it again.",
+                table);
+            return UndecidedKeepingStagedRecord(recordColumn, stagedRecord);
         }
     }
+
+    /// <summary>
+    /// #4315 (uac-r2 review F1): nothing decided, but a staged own narrowing (above) keeps its record in the create when this
+    /// environment is known to have the record column, so the refresh and the reconciler read the value as the row's own, never as
+    /// inherited. <see cref="NewDocumentAccessPermission.Target"/> stays <see langword="null"/>: the value is not decided, and a
+    /// caller that writes nothing on an undecided answer is unchanged.
+    /// </summary>
+    private static NewDocumentAccessPermission UndecidedKeepingStagedRecord(bool recordColumn, string? stagedRecord) =>
+        recordColumn && !string.IsNullOrWhiteSpace(stagedRecord)
+            ? new NewDocumentAccessPermission(null, null, stagedRecord)
+            : NewDocumentAccessPermission.Undecided;
 
     /// <summary>What the shared document steps log in place of a record id for a document that does not exist yet.</summary>
     private const string NewDocumentForLog = "(new, in its create)";

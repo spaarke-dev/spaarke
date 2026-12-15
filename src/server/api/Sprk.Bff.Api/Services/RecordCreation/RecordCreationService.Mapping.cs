@@ -104,6 +104,11 @@ internal sealed partial class RecordCreationService
         /// (<see cref="MayCopyWithoutCallerChecks"/>).</summary>
         public bool FromFilingParent { get; init; }
 
+        /// <summary>#4315 (uac-r2 ruling): the columns Copy rules filled from the record the caller's row is filed under (by table
+        /// and id), and no other kind of rule targets. Empty when the source is any other record. Only such a value of the row's own
+        /// Access Permission is inherited (<see cref="OwnAccessPermissionMapped"/>); every other one is the row's own.</summary>
+        public IReadOnlySet<string> CopiedFromFilingParent { get; init; } = NoDefaultColumns;
+
         /// <summary>Task 064c: how many mapped values step 5 wrote without the caller's checks (for the step trace).</summary>
         public int CopiedWithoutCallerChecks { get; init; }
 
@@ -524,7 +529,33 @@ internal sealed partial class RecordCreationService
         // Task 064c: step 5's skip asks for the filing parent by table AND id (the gate above keeps its own question).
         return (await MapMergedAsync(user, table, callerItem, values, warnings, ct).ConfigureAwait(false))
             with
-        { Gate = gate, FromFilingParent = sourceIsFilingRecord };
+        {
+            Gate = gate,
+            FromFilingParent = sourceIsFilingRecord,
+            CopiedFromFilingParent = sourceIsFilingRecord ? CopiedOnly(copyable, values.Keys) : NoDefaultColumns,
+        };
+    }
+
+    /// <summary>
+    /// #4315: of the <paramref name="mapped"/> columns, those every rule targeting them is a Copy rule of the SAME column (its
+    /// source field names the target column): what the parent holds in that column, passed down. A column a Default, Concat or
+    /// Template rule also targets, or a Copy from another column, is left out, whichever rule filled it (uac-r2 pass 2: when
+    /// unsure, the value is the row's own). Case- and space-insensitive, as the engine names a column. Pure.
+    /// </summary>
+    internal static IReadOnlySet<string> CopiedOnly(IEnumerable<FieldMappingRuleEntity> rules, IEnumerable<string> mapped)
+    {
+        var byTarget = rules
+            .Where(r => !string.IsNullOrWhiteSpace(r.TargetField))
+            .GroupBy(r => r.TargetField.Trim(), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(
+                g => g.Key,
+                g => g.All(r => r.MappingType == CreateTimeFieldMapping.MappingTypeCopy
+                                && string.Equals(r.SourceField?.Trim(), g.Key, StringComparison.OrdinalIgnoreCase)),
+                StringComparer.OrdinalIgnoreCase);
+        return mapped
+            .Where(c => byTarget.TryGetValue(c.Trim(), out var copyOnly) && copyOnly)
+            .Select(c => c.Trim())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>A copy of <paramref name="row"/> (its name, id and values), so a probe of the engine leaves the row as it is.</summary>
@@ -1008,13 +1039,13 @@ internal sealed partial class RecordCreationService
             IReadOnlyDictionary<string, JsonElement> mappedValues, IReadOnlySet<string> defaultColumns,
             IReadOnlyCollection<(string Column, string Source)> copiedDefaults, IReadOnlySet<string> stepThreeMappedColumns,
             DisplacedDefaults displaced, IReadOnlyDictionary<string, object>? stampPlan, AccessPermissionFloor? rootFloor,
-            List<RecordCreationWarning> warnings, string noun, CancellationToken ct)
+            bool ownMapped, List<RecordCreationWarning> warnings, string noun, CancellationToken ct)
     {
         var source = MappingSourceAccessOf(gate.SourceTable, gate.Read);
         if (source is MappingSourceAccess.NoColumn or MappingSourceAccess.NotRestricted)
             return (null, item, mappedValues, defaultColumns, null);
 
-        var access = await InCreateAccessPermissionAsync(table, item, stampPlan, rootFloor, ct).ConfigureAwait(false);
+        var access = await InCreateAccessPermissionAsync(table, item, stampPlan, rootFloor, ownMapped, ct).ConfigureAwait(false);
         if (access.EndsRestricted)
             return (null, item, mappedValues, defaultColumns, access);
 
