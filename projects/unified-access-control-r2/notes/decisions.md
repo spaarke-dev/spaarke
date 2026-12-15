@@ -2114,3 +2114,10 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   (A) An engine Action's right comes from its own sprk_engineright, trusted only on a K3 engine-stamped, app-created row. A person's Action's right comes from sprk_regardingipright, user-checked. Neither present or a mismatch is refused with a code. Never write sprk_regardingipright on engine rows. S2 condition: sprk_engineright is writer-only for a caller create or PATCH (403), with an ArchTest pin on the creator sites. Editing it in the model-driven app stays K until 700 §8.
   (B) ipmember stays untrusted for recalculation until 037b's run row lands; follow-up issue to be filed.
   (C) Recalculation and completion take the right from the Task's sprk_engineright (K3-checked), with no fallback to another lookup. A mismatch is refused, and a test covers it.
+- #4311 pass 1 (501e6e0ed8): CHANGES. No path writes a communication below its own narrowing, and no record write goes out as the caller. Findings:
+  - F2-1: a thread join inside the step after a re-file isn't refreshed (#4331 path).
+  - F2-2: a reply or forward drops the source's hand-set narrowing.
+  - F4-1: inbound filing of an existing row writes the value after the regarding, not in the same update.
+  - F3: tests missing.
+  - K: raise-only where the column is absent, so run the schema script before each environment's BFF deploy; the refresh has no re-read (the existing document pattern); a document's record is caller-writable (pre-existing, by design D1; it can only remove an own narrowing).
+  Ruling on F2-2 (main session, consistent with round 87 and fail-closed): a reply or forward carries the source's stricter value as its own narrowing (an unreadable source counts as Restricted); the result is max(own, parents). Fixes are being implemented in C:\wt4311.
