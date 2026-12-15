@@ -2060,3 +2060,6 @@ The implementer escalated before coding. Adding sprk_communication to RecordTabl
 
 ## 2026-12-15 — #4311: column added on DEV (owner go)
 Owner (this session, verbatim): "Yes add the column and continue". Ran Set-AccessInheritanceSchema.ps1 with sprk_communication added to $Tables (the same one-line change piece C commits; self-test 29/29). Dry run clean, then -Apply: created sprk_communication.sprk_accessinheritance SECURED in SpaarkeCore, granted the BFF writer profile read/create/update, published; checks PASS (no other profile; both BFF app users can read). No row holds a record yet: re-run -Verify after the first BFF with #4311 runs its job. The live build 88 does not read the column.
+
+## 2026-12-15 — IP 037b3a pass 1 (ccb84ea618): CHANGES (tests only)
+No F1/F2. Creator ruling verified as built; IsTrustedForAccess leaves every other table unchanged (no cache bump needed); requester field-secured, app-only re-read. Fix: F3 guard counts only `IsStamped(` (method group / direct StampedChildTables read slip past) — count tokens, pin the sets to RecordCreatorPerson.cs, must-fire controls; F4 pin "refused before any read". K: K6 wording (plain membership mode lists link ids by creator — ids only); no-requester run stays Completing (logged); Readers 4/0/0 accepted. Pass 2 (full) on the fixed head.
