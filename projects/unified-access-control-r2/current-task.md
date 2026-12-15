@@ -2,7 +2,7 @@
 
 > **Format:** CURRENT state only; rewrite at each checkpoint, keep ≤ 10 KB. Standing rules: project `CLAUDE.md`. Every ruling: `notes/decisions.md`.
 
-> **Last Updated**: 2026-12-15 ~17:10Z (uac-r2). **LIVE 89 884d3aa147** (a merge on work/specialist-legal-agents-contracts-r2: 88 7ec14b022b + master 098dd79cd6 = #4307, #4327, #4320/#3880, #4328/156), started 16:51:09Z, /healthz 200. **GATE pending**: background `Start-Sleep 1700` + `notes/gate-bff-dev.ps1 -Start 2026-12-15T16:51:09Z` → scratchpad `gate89.log`. Rollback = 88 (C:/wtdep88). BEFORE and LIVE sent to 11; GATE goes to 12 (adds provisioning).
+> **Last Updated**: 2026-12-15 ~17:10Z (uac-r2). **LIVE 89 884d3aa147** (a merge on work/specialist-legal-agents-contracts-r2: 88 7ec14b022b + master 098dd79cd6 = #4307, #4327, #4320/#3880, #4328/156), started 16:51:09Z, /healthz 200. **GATE PASS** (gate89.log; sent to 12). Rollback = 88 (C:/wtdep88). BEFORE and LIVE sent to 11; GATE goes to 12 (adds provisioning).
 >
 > **Environment:** az device-code sign-in, subscription 484bc857 (dev). Prepend `C:\nvm\v22.18.0` to PATH for every commit (husky). Never `--no-verify`.
 
@@ -11,7 +11,7 @@
 | Field | Value |
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go. Agents never change app settings or Key Vault. At most 2 agents; Opus; two passes for auth. Don't merge other sessions' PRs. |
-| **NEXT ACTION** | When gate89.log arrives: compare with the baseline (below), send GATE to 12, record in decisions.md. Then start queued reviews as agent slots free. |
+| **NEXT ACTION** | #4311 fixes are being implemented in C:\wt4311 (pass-1 findings F2-1, F2-2 with the carry ruling, F4-1, F3). Then a scoped check, pass 2 and the PR. Start #4335 pass 2 when a slot frees. |
 | **Owner questions (open)** | None from uac-r2. |
 
 ## In flight (agents: max 2)
