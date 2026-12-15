@@ -14,6 +14,8 @@ namespace Spaarke.Rules.Migration;
 ///             implies assemble), regression (step 10: regression-2020-10-02.json, golden case-051 read from --golden,
 ///             default content/docketing/golden/date-edge-cases), migrate (task 203: every jurisdiction, drafts under
 ///             --full-drafts, default content/docketing/drafts, and coverage-full.json; implies coverage). counts.md is written on every run.
+///             backfill-stage (task 606b: sets the rule-level stage on the migrated rules from classification.json and writes stage-backfill.json;
+///             file-only, needs no legacy data; own options, see <see cref="Stage.StageBackfillCommand"/>).
 /// </code>
 /// Exit codes are in <see cref="ExitCodes"/>. The tool refuses any argument that names a forbidden legacy
 /// file (credentials or personal data) before it touches the file system.
@@ -39,7 +41,7 @@ public static class Program
     public static readonly string[] FullDraftGeneratedFolders = ["catalog", "signal-map", "rules", "_deferred"];
 
     private const string Usage =
-        "Usage: Spaarke.Rules.Migration <freeze|classify|vocabulary|all|assemble|coverage|regression|migrate>... [--legacy <folder>] [--out <folder>] [--drafts <folder>] [--full-drafts <folder>] [--golden <folder>] [--expect-rules <n>] [--expect-changes <conditions,outcomes,offsets>]";
+        "Usage: Spaarke.Rules.Migration <freeze|classify|vocabulary|all|assemble|coverage|regression|migrate>... | backfill-stage [options] [--legacy <folder>] [--out <folder>] [--drafts <folder>] [--full-drafts <folder>] [--golden <folder>] [--expect-rules <n>] [--expect-changes <conditions,outcomes,offsets>]";
 
     public static int Main(string[] args) => Run(args, Console.Out, Console.Error);
 
@@ -53,6 +55,12 @@ public static class Program
                 stderr.WriteLine(new ForbiddenTableException(ForbiddenTables.FinalSegment(argument)).Message);
                 return ExitCodes.ForbiddenRefused;
             }
+        }
+
+        // Task 606b: a file-only command (no legacy data), with its own options.
+        if (args.Length > 0 && args[0] == "backfill-stage")
+        {
+            return Stage.StageBackfillCommand.Run(args[1..], stdout, stderr);
         }
 
         string? legacy = null;
