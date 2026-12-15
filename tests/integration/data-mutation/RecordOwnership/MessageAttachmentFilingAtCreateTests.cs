@@ -198,22 +198,19 @@ public sealed class MessageAttachmentFilingAtCreateTests
     [Fact]
     public async Task F1_AMessageRegardingOnlyAContact_KeepsTheMessagesOwnerAndAudience_NoBusinessUnitTeam_AlsoAfterTheMarkerRetry()
     {
-        // uac-r2 F1: a Resolved group message (not Direct: it carries a typed regarding) regarding only a CONTACT, owned by its
-        // sender (a user). It has no ownership parent to give its attachment, so the create-time filing is not asked. The marker
-        // retry (the alignment job's entry point) then runs as the job would: the attachment keeps its owner, gets no team and no
-        // sharee. Without the check the resolver refuses the filing (it looks through the unfiled user-owned message, finds no
-        // filing, and the create-time question names no acting user: record_owner_no_source), so the attachment is created unfiled
-        // and marked, and the retry refuses again: the observable difference is the marker (and its refused retry), not the owner.
+        // uac-r2 F1: a Resolved group message (not Direct: it carries a typed regarding) regarding only a CONTACT, owned as the
+        // send creates it (no owner is named for an unfiled message, so its creating identity: ContactOnlyMessage). It has no
+        // ownership parent to give its attachment, so the create-time filing is not asked; the attachment holds only the
+        // message's contact link (item 2). The marker retry (the alignment job's entry point) then runs as the job would: the
+        // attachment keeps the message's owner, gets no team and no sharee. Without the check the create-time filing is asked and
+        // refused: the request names the sender (RequestedBy, as the send passes it), but the resolver's no-parent fallback asks
+        // for a caller identity (CallerSystemUserId / CallerObjectId), which the create-time question does not carry, and it
+        // looks through the unfiled user-owned message to no filing (record_owner_no_source). So the attachment is created
+        // unfiled and marked, and the retry refuses again: the observable difference is the marker (and its refused retry), not
+        // the owner.
         var contactId = Guid.Parse("38803880-0000-4000-8000-0000000000d1");
-        var sender = Guid.Parse("38803880-0000-4000-8000-0000000000d2");
-        var rig = new MessageAttachmentFilingRig(noRegarding: true, thread: GroupThread);
-        rig.World.Directory.Write("sprk_communication", CommunicationId, new Dictionary<string, object?>
-        {
-            ["sprk_regardingperson"] = new EntityReference("contact", contactId),
-            ["sprk_regardingrecordid"] = contactId.ToString(),
-            ["ownerid"] = new EntityReference("systemuser", sender),
-            ["owningteam"] = null,
-        });
+        var rig = ContactOnlyMessage(contactId);
+        var messageOwner = rig.World.CommunicationRow.GetAttributeValue<EntityReference>("ownerid");
 
         var result = await rig.Materializer().MaterializeAsync(rig.Send());
         result.Succeeded.Should().BeTrue(result.Problem?.Detail);
@@ -226,6 +223,7 @@ public sealed class MessageAttachmentFilingAtCreateTests
         (owner?.LogicalName).Should().NotBe("team",
             "no business unit team that could read the attachment but not the message (after the retry: {0})", owner?.Id);
         (owner?.Id).Should().Be(createdOwner?.Id ?? Creator, "it keeps the owner it was created with (the message's answer; none named: its creator)");
+        (owner?.LogicalName, owner?.Id).Should().Be((messageOwner?.LogicalName, messageOwner?.Id), "the attachment's owner is the message's");
         rig.World.Shares.OwnerWrites.Where(w => w.Id == NewAttachment).Should().BeEmpty("the reconciler re-owned it to no team");
         EmailDocumentFilingMap.OwnedColumns.Where(c => row.GetAttributeValue<EntityReference>(c) is not null)
             .Should().Equal(["sprk_relatedcontact"], "filed to no record: only the message's own contact link (item 2)");
