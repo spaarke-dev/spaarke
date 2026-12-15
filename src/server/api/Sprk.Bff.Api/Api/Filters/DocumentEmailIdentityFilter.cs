@@ -122,7 +122,12 @@ public sealed class DocumentEmailIdentityFilter : IEndpointFilter
         var answer = DocumentIdentityResponse.NoIdentity(DocumentUrlIdentityResolution.ReasonNotSaved);
         if (filing is { } communication)
         {
-            answer = answer with { CommunicationId = communication.Id, CommunicationRecord = communication.Record };
+            answer = answer with
+            {
+                CommunicationId = communication.Id,
+                CommunicationRecord = communication.Record,
+                CommunicationStatus = communication.Status,
+            };
         }
 
         return TypedResults.Ok(saved is { Names.Count: > 0 }
@@ -150,8 +155,10 @@ public sealed class DocumentEmailIdentityFilter : IEndpointFilter
     /// saved" and never as a filing. A caller with no Dataverse systemuser is a refusal (not a fault). The record check keeps its own rule
     /// (a fault is "no"), so it folds into the unchanged <c>not_saved</c>.</para>
     /// <para>Runs for both <c>not_saved</c> branches (no match, and a refused match) through this one call, so the two cannot be told apart.</para>
+    /// <para>Fix round 2b: <c>Status</c> is the communication's <c>sprk_associationstatus</c> from the same lookup, returned only with the
+    /// record (<see langword="null"/> when it has none).</para>
     /// </remarks>
-    private static async Task<(string Id, RelatedRecordIdentity Record)?> ReadCommunicationFilingAsync(
+    private static async Task<(string Id, RelatedRecordIdentity Record, int? Status)?> ReadCommunicationFilingAsync(
         DocumentUrlIdentityResolution.EmailKeys keys, HttpContext httpContext, ILogger logger, CancellationToken ct)
     {
         var services = httpContext.RequestServices;
@@ -184,7 +191,7 @@ public sealed class DocumentEmailIdentityFilter : IEndpointFilter
         }
 
         return await ReadableRecordAsync(record, dataverse, httpContext, logger, ct) is { } readableRecord
-            ? (communication.Id.ToString("D"), readableRecord)
+            ? (communication.Id.ToString("D"), readableRecord, communication.AssociationStatus)
             : null;
     }
 
@@ -218,9 +225,11 @@ public sealed class DocumentEmailIdentityFilter : IEndpointFilter
     /// ITSELF is filed to (<see cref="DocumentUrlIdentityResolution.CommunicationRecordOf"/>, the same rule as the communication-only
     /// answer), only when the caller may also read that record (<see cref="ReadableRecordAsync"/>) — the record Change and Clear act on,
     /// which can differ from the <c>.eml</c>'s own <c>relatedRecord</c>. <c>Record</c> is <see langword="null"/> when the communication
-    /// is unfiled, its record is not readable, or that read faulted; the id is still given.
+    /// is unfiled, its record is not readable, or that read faulted; the id is still given. Fix round 2b: <c>Status</c> is the
+    /// communication's <c>sprk_associationstatus</c> from the same read, given only with <c>Record</c> (<see langword="null"/> otherwise, and
+    /// when it has none).
     /// </summary>
-    internal static async Task<(string Id, RelatedRecordIdentity? Record)?> ReadableCommunicationAsync(
+    internal static async Task<(string Id, RelatedRecordIdentity? Record, int? Status)?> ReadableCommunicationAsync(
         Microsoft.Xrm.Sdk.EntityReference? communication,
         IGenericEntityService dataverse,
         HttpContext httpContext,
@@ -235,7 +244,10 @@ public sealed class DocumentEmailIdentityFilter : IEndpointFilter
         // One app-only read of the communication, shared by the Restricted veto (read only for a caller who is not internal) and, after
         // the check passed, the record it is filed to.
         Microsoft.Xrm.Sdk.Entity? row = null;
-        var columns = DocumentUrlIdentityResolution.CommunicationRecordColumns.Append(InheritedAccessPermission.Column).ToArray();
+        var columns = DocumentUrlIdentityResolution.CommunicationRecordColumns
+            .Append(InheritedAccessPermission.Column)
+            .Append(DocumentUrlIdentityResolution.CommunicationAssociationStatusAttribute)
+            .ToArray();
         async Task<Microsoft.Xrm.Sdk.Entity?> RowAsync(CancellationToken token) =>
             row ??= await dataverse.RetrieveAsync(communication.LogicalName, communication.Id, columns, token);
 
@@ -262,16 +274,25 @@ public sealed class DocumentEmailIdentityFilter : IEndpointFilter
         var id = communication.Id.ToString("D");
         try
         {
-            return await RowAsync(ct) is { } read && DocumentUrlIdentityResolution.CommunicationRecordOf(read) is { } record
-                ? (id, await ReadableRecordAsync(record, dataverse, httpContext, logger, ct))
-                : (id, null);
+            if (await RowAsync(ct) is not { } read || DocumentUrlIdentityResolution.CommunicationRecordOf(read) is not { } record)
+            {
+                return (id, null, null);
+            }
+
+            // Fix round 2b: the status only with a readable record, so it is given exactly where communicationRecord is.
+            var readableRecord = await ReadableRecordAsync(record, dataverse, httpContext, logger, ct);
+            return readableRecord is null
+                ? (id, null, null)
+                : (id, readableRecord,
+                    read.GetAttributeValue<Microsoft.Xrm.Sdk.OptionSetValue>(
+                        DocumentUrlIdentityResolution.CommunicationAssociationStatusAttribute)?.Value);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             logger.LogWarning(ex,
                 "Email identity: the record communication {CommunicationId} is filed to could not be read; it is omitted.",
                 communication.Id);
-            return (id, null);
+            return (id, null, null);
         }
     }
 

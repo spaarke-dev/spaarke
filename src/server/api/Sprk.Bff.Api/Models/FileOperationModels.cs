@@ -124,7 +124,16 @@ public record DocumentIdentityResponse(
     /// </summary>
     [property: System.Text.Json.Serialization.JsonIgnore(
         Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    IReadOnlyList<SavedAttachmentFile>? SavedAttachmentFiles = null
+    IReadOnlyList<SavedAttachmentFile>? SavedAttachmentFiles = null,
+    /// <summary>
+    /// Task 157 fix round 2b: the raw <c>sprk_associationstatus</c> option value of the email's communication, given ONLY with
+    /// <see cref="CommunicationRecord"/> (the same answers, after the same checks), so the refile dialog can put C's status back when a
+    /// Clear fails after its confirm was saved. Omitted when C has no status, and everywhere <see cref="CommunicationRecord"/> is omitted:
+    /// every <c>not_saved</c> refusal stays byte for byte as before.
+    /// </summary>
+    [property: System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    int? CommunicationStatus = null
 )
 {
     public static DocumentIdentityResponse NoIdentity(string reason) => new(false, null, null, null, null, reason);
