@@ -489,6 +489,12 @@ internal static partial class RecordTableRules
         {
             Table = "sprk_communication",
             Kind = RecordTableKind.Child,
+            // #4311: a communication records its own narrowing (InheritedAccessPermission.RecordTables), so its access record is the
+            // BFF's alone, as a document's is: never written by a field-mapping rule, and refused in a caller's payload. The BFF
+            // binds it into the app-only create itself (RecordCreationService.BindInCreateAccessPermission). The column is
+            // field-secured to the BFF's writer profile (scripts/Set-AccessInheritanceSchema.ps1).
+            MappingProtectedColumns = Columns(Sprk.Bff.Api.Services.Access.AccessInheritance.Column),
+            TableServerOwnedColumns = Columns(Sprk.Bff.Api.Services.Access.AccessInheritance.Column),
             ForPerson = new ForPersonLookup("sprk_sentby", "systemuser"),
             ServerDefaults = [ChatCallerIsTheForPerson("sprk_sentby")],
             OwnershipException = new NamedRule(

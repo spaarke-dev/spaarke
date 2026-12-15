@@ -651,6 +651,14 @@ internal static class InheritedAccessPermission
     /// communications: a filed communication a user set stricter by hand keeps that level when it is re-filed under a looser
     /// parent, as a document does. On these tables the stored value is max(own, inherited) (<see cref="DecideDocument"/>), and
     /// the BFF never lowers it below the own narrowing. On To Do and Event it stays equal to the inherited value, as before.
+    /// <para>Known limit (#4311, accepted 2026-12-15, as task 189's): a communication created before its record column existed
+    /// has no record, so the first decision reads a stored value stricter than its parents as the communication's OWN
+    /// (<see cref="AccessInheritance.OwnPermissionOf"/>), including one that was only inherited from a stricter parent it
+    /// has since left. It then stays at that level until someone lowers it by hand. Fail closed: too strict, never too open.</para>
+    /// <para>The record column is field-secured to the BFF's writer profile on communications (scripts/Set-AccessInheritanceSchema.ps1),
+    /// so it is written only as the app: the app-only creates (RecordCreationService, CommunicationService, the inbound create
+    /// fields of IncomingAssociationResolver) and the refresh and reconcile writers. A caller's payload naming it is refused
+    /// (RecordTableRules, the sprk_communication entry).</para>
     /// </summary>
     internal static readonly IReadOnlySet<string> RecordTables = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
