@@ -206,6 +206,28 @@ public partial class ChildAccessPermissionReconcileTests
         Holds(job, "sprk_communication", message, InternalUser).Should().BeTrue();
     }
 
+    [Fact(DisplayName = "#4311 fail closed: where communications lack the record column, a FILED message above its Standard matter is never lowered, one below a Restricted matter is raised, and no record is asked for or written")]
+    public async Task Run_WhenCommunicationsLackTheRecordColumn_AMessageIsOnlyRaised()
+    {
+        // Before #4311 the first message was written Standard. The world refuses any read or write of a communication that names
+        // the missing column (CommunicationsHaveAccessRecordColumn is off, as on DEV today).
+        var job = new Harness();
+        var open = job.Root("sprk_matter", Standard);
+        var closed = job.Root("sprk_matter", Restricted);
+        var above = job.Child("sprk_communication", Restricted, ("sprk_regardingmatter", "sprk_matter", open));
+        var below = job.Child("sprk_communication", Standard, ("sprk_regardingmatter", "sprk_matter", closed));
+
+        var report = (await job.RunAsync()).GetProperty("accessPermission");
+
+        report.TryGetProperty("failure", out var failure).Should().BeTrue();
+        failure.ValueKind.Should().Be(System.Text.Json.JsonValueKind.Null, "the run never asks for the missing column");
+        job.World.AccessPermissionWrites.Should().BeEquivalentTo(new[] { ("sprk_communication", below, Restricted) });
+        job.World.AccessRecordWrites.Should().BeEmpty();
+        job.World.ValueOf<OptionSetValue>("sprk_communication", above, Column)!.Value.Should().Be(Restricted);
+        report.GetProperty("raisedOnly").GetInt32().Should().Be(1);
+        report.GetProperty("tablesWithoutColumn").EnumerateArray().Select(t => t.GetString()).Should().Contain("sprk_communication");
+    }
+
     [Fact(DisplayName = "#4311 fail closed: a FILED message whose stored value is no known level under a Standard matter is undetermined, not written, and barred")]
     public async Task Run_AFiledMessageHoldingAnUnknownLevel_IsNotWritten_AndIsBarred()
     {
