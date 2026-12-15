@@ -141,7 +141,7 @@ function OutlookPane({
 }: {
   initial: DocumentIdentityState | undefined;
   attachments?: AttachmentInfo[];
-  emailCommunication?: { communicationId: string; record: ResolvedRelatedRecord };
+  emailCommunication?: { communicationId: string; record: ResolvedRelatedRecord; status?: number };
 }) {
   const [identity, setIdentity] = useState<DocumentIdentityState | undefined>(initial);
   setIdentityFromTest = setIdentity;
@@ -541,6 +541,42 @@ describe('fix round 2, finding 2: an unfinished move re-reads the filing', () =>
     identitySettles(savedEmail(MOVED));
     expect(screen.getByText('Delta v. Echo')).toBeInTheDocument();
     expect(screen.queryByText('Acme v. Beta')).toBeNull();
+  });
+});
+
+describe('fix round 2b: the dialog is given C’s status, so a failed Clear can put it back', () => {
+  it('a saved email: the identity answer’s communicationStatus is passed as currentStatus', async () => {
+    const identity = { ...(savedEmail(FILED) as object), communicationStatus: 100000003 } as DocumentIdentityState;
+    render(<OutlookPane initial={identity} />);
+    await changeComesBackWith({ kind: 'cancelled' });
+    expect(mockOpen).toHaveBeenCalledWith(
+      expect.objectContaining({ communicationId: COMM_ID, currentRecord: FILED, currentStatus: 100000003 })
+    );
+  });
+
+  it('a saved email whose C has no status: currentStatus null', async () => {
+    render(<OutlookPane initial={savedEmail(FILED)} />);
+    await changeComesBackWith({ kind: 'cancelled' });
+    expect(mockOpen).toHaveBeenCalledWith(expect.objectContaining({ currentRecord: FILED, currentStatus: null }));
+  });
+
+  it('the C-only answer: its status is passed', async () => {
+    render(
+      <OutlookPane
+        initial={undefined}
+        emailCommunication={{ communicationId: COMM_ID, record: FILED, status: 100000000 }}
+      />
+    );
+    await changeComesBackWith({ kind: 'cancelled' });
+    expect(mockOpen).toHaveBeenCalledWith(
+      expect.objectContaining({ communicationId: COMM_ID, currentRecord: FILED, currentStatus: 100000000 })
+    );
+  });
+
+  it('the C-only answer without a status: currentStatus null', async () => {
+    render(<OutlookPane initial={undefined} emailCommunication={{ communicationId: COMM_ID, record: FILED }} />);
+    await changeComesBackWith({ kind: 'cancelled' });
+    expect(mockOpen).toHaveBeenCalledWith(expect.objectContaining({ currentStatus: null }));
   });
 });
 

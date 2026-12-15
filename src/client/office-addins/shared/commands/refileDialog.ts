@@ -27,9 +27,11 @@ import type { EntitySearchResult, EntityType } from '@shared/taskpane/hooks/useE
 import type { ResolvedRelatedRecord } from '@shared/taskpane/services/documentIdentityService';
 import { readHostThemeKind } from '@shared/taskpane/services/hostThemeKind';
 import {
+  ASSOCIATION_STATUS_RESOLVED,
   changeCommunicationFiling,
   clearCommunicationFiling,
   confirmCommunicationFiling,
+  restoreCommunicationStatus,
   type CommunicationFilingOutcome,
 } from '@shared/taskpane/services/communicationFilingService';
 import { DIALOG_OPTIONS } from './quickSaveDialog';
@@ -73,6 +75,11 @@ export interface RefileDialogRequest {
   communicationId: string;
   /** Where C is filed now; `null` → not filed (the dialog offers no Clear). */
   currentRecord: ResolvedRelatedRecord | null;
+  /**
+   * Fix round 2b: C's association status now (`communicationStatus` on the identity answer); `null` or absent → C has no
+   * status. Clear skips its confirm when C is already Resolved, and puts this back when the clear fails after the confirm.
+   */
+  currentStatus?: number | null;
   /** {@link REFILE_DIALOG_PAGE_PATHS} for this host. */
   pagePath: string;
   apiBaseUrl: string;
@@ -236,15 +243,32 @@ export function openRefileDialog(request: RefileDialogRequest): Promise<RefileOu
         } else {
           // Fix round 1 (D-R2): Clear confirms C first (status-only), then clears — the review panel Undo's order, so the
           // filing is cleared while C is confirmed and its documents are unfiled with it. A failed confirm changed nothing
-          // and is reported as it is; a clear that fails after the confirm was saved is unfinished, never success.
-          const confirmed = await confirmCommunicationFiling(filing);
-          if (confirmed.ok) {
-            const cleared = await run();
-            answer = cleared.ok
-              ? { ok: true, documentsLeftBehind: Math.max(confirmed.documentsLeftBehind, cleared.documentsLeftBehind) }
-              : { ok: false, reason: 'unfinished' };
+          // and is reported as it is.
+          // Fix round 2b: a C already Resolved needs no confirm (the clear alone). A clear that fails after the confirm was
+          // saved puts C's prior status back (one status-only PATCH; null when C had none), and the outcome is then the
+          // clear's own (refused on a 403, error otherwise); a restore that fails leaves C confirmed → unfinished. A clear
+          // answered refile_unfinished WAS saved (C is unfiled; some documents did not follow): nothing to put back.
+          const prior = request.currentStatus ?? null;
+          if (prior === ASSOCIATION_STATUS_RESOLVED) {
+            answer = await run();
           } else {
-            answer = confirmed;
+            const confirmed = await confirmCommunicationFiling(filing);
+            if (!confirmed.ok) {
+              answer = confirmed;
+            } else {
+              const cleared = await run();
+              if (cleared.ok) {
+                answer = {
+                  ok: true,
+                  documentsLeftBehind: Math.max(confirmed.documentsLeftBehind, cleared.documentsLeftBehind),
+                };
+              } else if (cleared.reason === 'unfinished') {
+                answer = cleared;
+              } else {
+                const restored = await restoreCommunicationStatus(filing, prior);
+                answer = restored.ok ? cleared : { ok: false, reason: 'unfinished' };
+              }
+            }
           }
         }
       } finally {

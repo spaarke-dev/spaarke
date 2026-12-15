@@ -479,6 +479,11 @@ interface SavedBarModel {
 interface ChangeFilingTarget {
   communicationId: string;
   currentRecord: ResolvedRelatedRecord;
+  /**
+   * Fix round 2b: C's association status from the identity answer (`null` = none). Clear skips its confirm on Resolved and
+   * puts this back when the clear fails after the confirm.
+   */
+  currentStatus: number | null;
   /** What the pane does once the dialog changed or cleared the filing: re-read it and show the new state. */
   refresh: () => void;
 }
@@ -885,9 +890,10 @@ export interface SaveFlowProps {
   standaloneSavedAttachmentFiles?: SavedAttachmentFile[];
   /**
    * Task 157c (157a, R11): the C-only answer — the email has no readable `.eml`, but its Communication exists, is filed and
-   * readable. Shown as "This email is in Spaarke, filed to {record}" with Change; Save is still offered.
+   * readable. Shown as "This email is in Spaarke, filed to {record}" with Change; Save is still offered. Fix round 2b:
+   * `status` is C's association status (absent → none), handed to the Change / Clear dialog.
    */
-  emailCommunication?: { communicationId: string; record: ResolvedRelatedRecord };
+  emailCommunication?: { communicationId: string; record: ResolvedRelatedRecord; status?: number };
   /**
    * Task 157 fix round 1 (D-R3): the host's attachment-content read (the one the save uses), so the "already saved" skip
    * compares an attachment's decoded content length with the stored size. Absent → the name rule only.
@@ -2617,6 +2623,7 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
         const outcome = await openRefileDialog({
           communicationId: target.communicationId,
           currentRecord: target.currentRecord,
+          currentStatus: target.currentStatus,
           pagePath: hostType === 'word' ? REFILE_DIALOG_PAGE_PATHS.word : REFILE_DIALOG_PAGE_PATHS.outlook,
           apiBaseUrl,
           getAccessToken,
@@ -2659,17 +2666,22 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
     );
 
   // Task 157c: the C id the identity answer gave for THIS saved document (only when the caller may read C), with (fix round
-  // 1, D-R1) the record C itself is filed to — what Change and Clear act on. `undefined` unless both came.
+  // 1, D-R1) the record C itself is filed to — what Change and Clear act on. `undefined` unless both came. Fix round 2b:
+  // with C's status (`null` when the answer gave none).
   const communicationFilingOf = (
     documentId: string
-  ): { communicationId: string; record: ResolvedRelatedRecord } | undefined =>
+  ): { communicationId: string; record: ResolvedRelatedRecord; status: number | null } | undefined =>
     documentIdentity !== undefined &&
     documentIdentity !== 'checking' &&
     documentIdentity.kind === 'resolved' &&
     cleanGuid(documentIdentity.documentId) === cleanGuid(documentId) &&
     documentIdentity.communicationId &&
     documentIdentity.communicationRecord
-      ? { communicationId: documentIdentity.communicationId, record: documentIdentity.communicationRecord }
+      ? {
+          communicationId: documentIdentity.communicationId,
+          record: documentIdentity.communicationRecord,
+          status: documentIdentity.communicationStatus ?? null,
+        }
       : undefined;
 
   // Task 157c: after a Change / Clear on the email this pane saved, re-read its filing (the attachments re-read path
@@ -3231,6 +3243,7 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
     return {
       communicationId: communication.communicationId,
       currentRecord: communication.record,
+      currentStatus: communication.status,
       refresh: () => refreshSavedFiling(saved.documentId),
     };
   };
@@ -3263,6 +3276,7 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
               change: {
                 communicationId: communication.communicationId,
                 currentRecord: communication.record,
+                currentStatus: communication.status,
                 refresh: refreshIdentity,
               },
             }
@@ -3576,6 +3590,7 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
               {renderChangeFiling({
                 communicationId: emailCommunication.communicationId,
                 currentRecord: emailCommunication.record,
+                currentStatus: emailCommunication.status ?? null,
                 refresh: refreshIdentity,
               })}
             </MessageBarBody>

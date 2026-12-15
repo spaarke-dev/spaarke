@@ -104,6 +104,12 @@ export type DocumentIdentityOutcome =
        * differ). Absent → C is unfiled, or its record is not readable: no Change.
        */
       communicationRecord?: ResolvedRelatedRecord;
+      /**
+       * Task 157 fix round 2b: with `communicationRecord` only, C's association status (the raw `sprk_associationstatus`
+       * value). Absent beside a record → C has no status. The Clear dialog skips its confirm on Resolved and puts this back
+       * when a clear fails after the confirm.
+       */
+      communicationStatus?: number;
     }
   | {
       /**
@@ -179,6 +185,8 @@ interface BffDocumentIdentityResponse {
   communicationId?: string | null;
   /** Task 157c (157a): the record C is filed to, when C and the record are readable (S16); fix round 1 (D-R1): on a resolved answer too. */
   communicationRecord?: BffRelatedRecord | null;
+  /** Task 157 fix round 2b: C's `sprk_associationstatus`, sent only with `communicationRecord`; omitted when C has none. */
+  communicationStatus?: unknown;
 }
 
 /** @internal The one ProblemDetails extension this service reads off a 403 (not in the shared `ApiError` type). */
@@ -208,8 +216,11 @@ function toResolvedOutcome(response: BffDocumentIdentityResponse): DocumentIdent
   const recordWithheld = response.relatedRecordWithheld === true && !response.relatedRecord;
   const files = Array.isArray(response.savedAttachmentNames) ? savedAttachmentFilesOf(response) : undefined;
   const communicationId = communicationIdOf(response);
-  // Fix round 1 (D-R1): C's own record only beside C's id (both valid, as on the C-only answer).
-  const communicationRecord = communicationOnlyOf(response)?.communicationRecord;
+  // Fix round 1 (D-R1): C's own record only beside C's id (both valid, as on the C-only answer). Fix round 2b: its status
+  // only with that record.
+  const communication = communicationOnlyOf(response);
+  const communicationRecord = communication?.communicationRecord;
+  const communicationStatus = communication?.communicationStatus;
   return {
     kind: 'resolved',
     documentId: cleanGuid(response.documentId),
@@ -229,6 +240,7 @@ function toResolvedOutcome(response: BffDocumentIdentityResponse): DocumentIdent
     ...(files ? { savedAttachmentFiles: files } : {}),
     ...(communicationId ? { communicationId } : {}),
     ...(communicationRecord ? { communicationRecord } : {}),
+    ...(communicationStatus !== undefined ? { communicationStatus } : {}),
   };
 }
 
@@ -271,15 +283,21 @@ function savedAttachmentFilesOf(response: BffDocumentIdentityResponse): SavedAtt
 
 /**
  * Task 157c: the C-only answer of a `not_saved` response — C's id AND the record it is filed to, or `undefined` unless
- * both came (157a sends both or neither; the byte-identical refusal sends neither).
+ * both came (157a sends both or neither; the byte-identical refusal sends neither). Fix round 2b: with them, C's status
+ * when the answer carries an integer one (absent → C has no status).
  */
 function communicationOnlyOf(
   response: BffDocumentIdentityResponse
-): { communicationId: string; communicationRecord: ResolvedRelatedRecord } | undefined {
+): { communicationId: string; communicationRecord: ResolvedRelatedRecord; communicationStatus?: number } | undefined {
   const communicationId = communicationIdOf(response);
   const record = response.communicationRecord;
   if (!communicationId || !record || typeof record.entityType !== 'string' || !cleanGuid(record.id)) return undefined;
-  return { communicationId, communicationRecord: relatedRecordOf(record) };
+  const status = response.communicationStatus;
+  return {
+    communicationId,
+    communicationRecord: relatedRecordOf(record),
+    ...(typeof status === 'number' && Number.isInteger(status) ? { communicationStatus: status } : {}),
+  };
 }
 
 function isAbsoluteUrl(url: string): boolean {
@@ -461,7 +479,12 @@ export async function resolveEmailIdentity(
   const extras: UnsavedEmailAnswerExtras = {
     ...(answer.savedAttachmentFiles ? { savedAttachmentFiles: answer.savedAttachmentFiles } : {}),
     ...(answer.communicationId && answer.communicationRecord
-      ? { communicationId: answer.communicationId, communicationRecord: answer.communicationRecord }
+      ? {
+          communicationId: answer.communicationId,
+          communicationRecord: answer.communicationRecord,
+          // Fix round 2b: C's status, only with its record.
+          ...(answer.communicationStatus !== undefined ? { communicationStatus: answer.communicationStatus } : {}),
+        }
       : {}),
   };
   const hasExtras = Object.keys(extras).length > 0;
@@ -483,6 +506,8 @@ export interface UnsavedEmailAnswerExtras {
   /** With `communicationRecord`: the C-only answer ("This email is in Spaarke, filed to {record}"). */
   communicationId?: string;
   communicationRecord?: ResolvedRelatedRecord;
+  /** Fix round 2b: with `communicationRecord` only, C's association status; absent → C has no status. */
+  communicationStatus?: number;
 }
 
 /**
@@ -504,6 +529,8 @@ export interface EmailIdentityAnswer {
    */
   communicationId?: string;
   communicationRecord?: ResolvedRelatedRecord;
+  /** Fix round 2b: with `communicationRecord` only, C's association status; absent → C has no status. */
+  communicationStatus?: number;
 }
 
 /** The `savedAttachmentNames` list of a response, the same filter as {@link toResolvedOutcome}; undefined when absent. */

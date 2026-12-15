@@ -3,7 +3,8 @@
  *
  * - **D-R2 Clear confirms first, then clears.** The status-only PATCH `{ sprk_associationstatus: 100000000 }`, then the
  *   clear PATCH (the review panel Undo's order). A confirm that succeeds followed by a clear that fails → `unfinished`
- *   ("The move did not finish; try again"). A confirm that fails sends no clear.
+ *   ("The move did not finish; try again") when C's prior status cannot be put back (fix round 2b: otherwise the clear's
+ *   own outcome, refileDialog.restoreStatus.test.ts). A confirm that fails sends no clear.
  * - **Finding 4: X-close during apply.** A dialog closed (the host's X, or the page's close) while a Change / Clear is in
  *   flight settles with that operation's real outcome, never `cancelled`.
  * - **K3.** A Change to a record type the dialog does not offer (`refileTargetTypesFor`) is refused without a request; a
@@ -141,15 +142,19 @@ describe('D-R2: Clear confirms first, then clears', () => {
     await expect(outcome.value).resolves.toMatchObject({ kind: 'cleared' });
   });
 
+  // Fix round 2b (updated deliberately): a 403 / 500 clear after the saved confirm now puts C's prior status back, and is
+  // unfinished only when that restore fails too (refileDialog.restoreStatus.test.ts covers the restore that succeeds).
+  // A 409 refile_unfinished clear was saved: nothing is restored.
   it.each([
-    ['409 refile_unfinished', answer(409, { status: 409, reasonCode: 'refile_unfinished' })],
-    ['403', answer(403, { status: 403, detail: 'No.' })],
-    ['500', answer(500)],
-  ])('confirm saved, then the clear fails (%s) → unfinished, never cleared', async (_label, failure) => {
-    mockFetch.mockResolvedValueOnce(answer(204)).mockResolvedValueOnce(failure);
+    ['409 refile_unfinished', answer(409, { status: 409, reasonCode: 'refile_unfinished' }), 2],
+    ['403, restore fails', answer(403, { status: 403, detail: 'No.' }), 3],
+    ['500, restore fails', answer(500), 3],
+  ])('confirm saved, then the clear fails (%s) → unfinished, never cleared', async (_label, failure, patches) => {
+    mockFetch.mockResolvedValueOnce(answer(204)).mockResolvedValueOnce(failure).mockResolvedValueOnce(answer(500));
     const outcome = track(open());
     await fromPage({ type: 'clear', requestId: 3 });
 
+    expect(mockFetch).toHaveBeenCalledTimes(patches);
     expect(sentToPage()).toContainEqual({ type: 'apply-result', requestId: 3, result: { status: 'unfinished' } });
     expect(outcome.settled()).toBe(false);
     handlers.dialogEventReceived!({ error: 12006 });

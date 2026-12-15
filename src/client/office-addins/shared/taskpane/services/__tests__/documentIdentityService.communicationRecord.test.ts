@@ -74,3 +74,65 @@ describe('resolved answer: communicationRecord (C’s own filing)', () => {
     expect(outcome).not.toHaveProperty('communicationRecord');
   });
 });
+
+// ── Task 157 fix round 2b: communicationStatus, C's association status, read only with communicationRecord ─────────
+
+describe('fix round 2b: communicationStatus', () => {
+  it('resolved answer: carried beside C’s record', async () => {
+    mockPost.mockResolvedValue({
+      ...resolvedAnswer,
+      communicationId: COMM_ID,
+      communicationRecord: C_RECORD,
+      communicationStatus: 100000003,
+    });
+    const outcome = await resolveEmailIdentity(KEYS);
+    expect(outcome).toMatchObject({ communicationId: COMM_ID, communicationStatus: 100000003 });
+  });
+
+  it('C-only answer: handed to the pane with C’s id and record', async () => {
+    mockPost.mockResolvedValue({
+      resolved: false,
+      reason: 'not_saved',
+      communicationId: COMM_ID,
+      communicationRecord: C_RECORD,
+      communicationStatus: 100000000,
+    });
+    const onUnsaved = jest.fn();
+    const outcome = await resolveEmailIdentity(KEYS, onUnsaved);
+    expect(outcome).toBeNull();
+    expect(onUnsaved).toHaveBeenCalledWith(
+      undefined,
+      undefined,
+      expect.objectContaining({ communicationId: COMM_ID, communicationStatus: 100000000 })
+    );
+  });
+
+  it('absent: no status on the outcome (the pane reads that as "no status")', async () => {
+    mockPost.mockResolvedValue({ ...resolvedAnswer, communicationId: COMM_ID, communicationRecord: C_RECORD });
+    const outcome = await resolveEmailIdentity(KEYS);
+    expect(outcome).toHaveProperty('communicationRecord');
+    expect(outcome).not.toHaveProperty('communicationStatus');
+  });
+
+  it('must not fire: a status without C’s record is not used', async () => {
+    mockPost.mockResolvedValue({ ...resolvedAnswer, communicationId: COMM_ID, communicationStatus: 100000003 });
+    const outcome = await resolveEmailIdentity(KEYS);
+    expect(outcome).not.toHaveProperty('communicationStatus');
+  });
+
+  it.each([
+    ['a string', '100000003'],
+    ['a fraction', 1.5],
+    ['NaN', Number.NaN],
+  ])('must not fire: a status that is not an integer (%s) is not used', async (_label, status) => {
+    mockPost.mockResolvedValue({
+      ...resolvedAnswer,
+      communicationId: COMM_ID,
+      communicationRecord: C_RECORD,
+      communicationStatus: status,
+    });
+    const outcome = await resolveEmailIdentity(KEYS);
+    expect(outcome).toHaveProperty('communicationRecord');
+    expect(outcome).not.toHaveProperty('communicationStatus');
+  });
+});
