@@ -125,10 +125,28 @@ public static class AnalysisChatContextEndpoints
             return FinanceAuthorizationFilter.UniformRecordNotFound(httpContext);
         }
 
+        // The resolver reads the analysis's playbook app-only and caches one response for every reader of the analysis.
+        // Its identity (id, name, description) goes only to a caller who may use that playbook, by the same decision as
+        // GET /api/ai/playbooks/{id} and the chat session's playbook (GitHub #4309); otherwise the response carries the
+        // default name and no playbook. The inline actions stay: they are the chat surface's capability chips.
+        if (Guid.TryParse(result.DefaultPlaybookId, out var playbookId) && playbookId != Guid.Empty
+            && !await PlaybookAuthorizationFilter.IsPlaybookUseAllowedForCallerAsync(httpContext, playbookId, "analysisContext.playbook"))
+        {
+            logger.LogInformation(
+                "Analysis chat context for {AnalysisId}: playbook {PlaybookId} not usable by the caller; playbook identity withheld",
+                analysisId, playbookId);
+            result = result with
+            {
+                DefaultPlaybookId = string.Empty,
+                DefaultPlaybookName = AnalysisChatContextResolver.DefaultPlaybookName,
+                AvailablePlaybooks = [],
+            };
+        }
+
         logger.LogDebug(
-            "Analysis chat context resolved for {AnalysisId}: Playbook={PlaybookName}, Actions={ActionCount}, Commands={CommandCount}",
+            "Analysis chat context resolved for {AnalysisId}: PlaybookId={PlaybookId}, Actions={ActionCount}, Commands={CommandCount}",
             analysisId,
-            result.DefaultPlaybookName,
+            result.DefaultPlaybookId,
             result.InlineActions.Count,
             result.Commands?.Count ?? 0);
 

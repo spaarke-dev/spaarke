@@ -1470,7 +1470,8 @@ public class AnalysisEndpointsAuthorizationContractTests
     /// An analysis on a document the caller may Read, with a playbook (search + selection_revise) and a container, so
     /// the resolver has something of its own to return.
     /// </summary>
-    private static (Guid AnalysisId, Guid DocumentId, Guid PlaybookId) SeedChatContextAnalysis(AnalysisAuthHost host, bool grantRead = true)
+    private static (Guid AnalysisId, Guid DocumentId, Guid PlaybookId) SeedChatContextAnalysis(
+        AnalysisAuthHost host, bool grantRead = true, bool playbookUsable = true)
     {
         var analysisId = Guid.NewGuid();
         var documentId = Guid.NewGuid();
@@ -1488,6 +1489,8 @@ public class AnalysisEndpointsAuthorizationContractTests
         host.EntityService
             .Setup(e => e.RetrieveAsync("sprk_analysisplaybook", playbookId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(playbook);
+        // The playbook-use decision: a public playbook is usable by any caller; a private one with no rights on its row is not.
+        host.SetPlaybook(playbookId, new PlaybookResponse { Id = playbookId, IsPublic = playbookUsable });
         if (grantRead)
         {
             host.Access.Grant(Documents, documentId, AccessRights.Read);
@@ -1570,6 +1573,47 @@ public class AnalysisEndpointsAuthorizationContractTests
 
         await AssertUniform404Async(response, analysisId);
         VerifyChatContextResolverRead(host, Times.Never());
+    }
+
+    /// <summary>The playbook's identity is withheld: default name, no id, no available playbooks; the capability chips stay.</summary>
+    private static async Task AssertPlaybookWithheldAsync(HttpResponseMessage response)
+    {
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var text = await response.Content.ReadAsStringAsync();
+        text.Should().NotContain(ChatContextPlaybookName);
+        var body = JsonNode.Parse(text)!;
+        body["defaultPlaybookId"]!.GetValue<string>().Should().BeEmpty();
+        body["defaultPlaybookName"]!.GetValue<string>().Should().Be(AnalysisChatContextResolver.DefaultPlaybookName);
+        body["availablePlaybooks"]!.AsArray().Should().BeEmpty();
+        body["inlineActions"]!.AsArray().Select(a => a!["id"]!.GetValue<string>())
+            .Should().BeEquivalentTo(PlaybookCapabilities.Search, PlaybookCapabilities.SelectionRevise);
+    }
+
+    [Fact(DisplayName = "#4309 chat context: a reader of the analysis who may not use its playbook gets 200 without the playbook's id, name or description")]
+    public async Task ChatContext_PlaybookNotUsableByCaller_WithholdsThePlaybookIdentity()
+    {
+        await using var host = await AnalysisAuthHost.StartAsync();
+        var (analysisId, _, _) = SeedChatContextAnalysis(host, playbookUsable: false);
+
+        var response = await host.SendAsync(ChatContext(analysisId));
+
+        await AssertPlaybookWithheldAsync(response);
+    }
+
+    [Fact(DisplayName = "#4309 chat context: a context cached for a caller who may use the playbook is served without the playbook to one who may not")]
+    public async Task ChatContext_CachedWithPlaybook_IsWithheldForACallerWhoMayNotUseIt()
+    {
+        await using var host = await AnalysisAuthHost.StartAsync();
+        var (analysisId, _, playbookId) = SeedChatContextAnalysis(host);
+        var first = await host.SendAsync(ChatContext(analysisId));
+        JsonNode.Parse(await first.Content.ReadAsStringAsync())!["defaultPlaybookName"]!.GetValue<string>()
+            .Should().Be(ChatContextPlaybookName);
+
+        host.SetPlaybook(playbookId, new PlaybookResponse { Id = playbookId, IsPublic = false });
+        var second = await host.SendAsync(ChatContext(analysisId));
+
+        await AssertPlaybookWithheldAsync(second);
+        VerifyChatContextResolverRead(host, Times.Once());
     }
 
     [Fact(DisplayName = "#4309 chat context: a reader whose token has no tenant id gets the SAME uniform 404 as a refusal; the resolver is never consulted")]

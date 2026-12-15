@@ -136,6 +136,12 @@ public class AnalysisChatContextResolver
                 "Summarize content"),
         };
 
+    /// <summary>
+    /// The playbook name the response carries when the analysis has no playbook, or when the caller may not use the
+    /// analysis's playbook (GitHub #4309: the handler then withholds the playbook's identity).
+    /// </summary>
+    internal const string DefaultPlaybookName = "Default Analysis Playbook";
+
     private readonly IGenericEntityService _entityService;
     private readonly ITenantCache _cache;
     private readonly ILogger<AnalysisChatContextResolver> _logger;
@@ -269,7 +275,7 @@ public class AnalysisChatContextResolver
             // Step 2: Query sprk_analysisplaybook for capabilities and metadata
             // =================================================================
             string playbookId = string.Empty;
-            string playbookName = "Default Analysis Playbook";
+            string playbookName = DefaultPlaybookName;
             string? playbookDescription = null;
             var inlineActions = new List<InlineActionInfo>();
 
@@ -375,8 +381,8 @@ public class AnalysisChatContextResolver
                 Commands: commands);
 
             _logger.LogInformation(
-                "Analysis context resolved for {AnalysisId}: playbook={PlaybookName}, actions={ActionCount}, commands={CommandCount}",
-                analysisId, playbookName, inlineActions.Count,
+                "Analysis context resolved for {AnalysisId}: playbookId={PlaybookId}, actions={ActionCount}, commands={CommandCount}",
+                analysisId, playbookId, inlineActions.Count,
                 commands?.Count ?? 0);
 
             return response;
