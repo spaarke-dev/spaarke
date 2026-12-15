@@ -449,8 +449,8 @@ public sealed record IpFamilyWizardRefusedMember(int Index, string? MemberKey, s
 
 /// <summary>
 /// spaarke-ip-module-r1 task 037a (owner 2026-12-11, decision 1), changed in task 037b slice b3b (uac-r2): ONE family wizard run that reached a
-/// final status, for <see cref="DecisionRecordWriter.WriteIpFamilyWizardDecisionAsync"/>. Its one caller is the run-completion job
-/// (<c>IpWizardRunCompletionJobHandler</c>), which builds it from the run row it re-read as the application. It has NO Signal, NO policy version
+/// final status, for <see cref="DecisionRecordWriter.WriteIpFamilyWizardDecisionAsync"/>. Its one builder is the shared recorder
+/// (<c>IpWizardDecisionRecorder</c>, for the run-completion job and the commit's Failed record), from a run row read as the application. It has NO Signal, NO policy version
 /// and NO privilege flag: the record's parents are exactly the family. Codes, counts and ids only (ADR-015): never a title, a name or a number.
 /// Internal, like the writer entry, because it carries the run's internal status type.
 /// </summary>
@@ -2839,7 +2839,7 @@ public sealed class DecisionRecordWriter
     /// A retry that names another family for the same run cannot write a second record: its create meets the taken id, its lookup under the other
     /// family finds nothing, and the id's holder is read: this writer's wizard record is refused as permanent
     /// (<see cref="DecisionRecordRefusalReason.ReviewInvalid"/>), any other holder as <see cref="DecisionRecordRefusalReason.IpFamilyWizardLookupFailed"/>.</para>
-    /// <para><b>The run id is the caller's to vouch for.</b> The one caller, the run-completion job (<c>IpWizardRunCompletionJobHandler</c>),
+    /// <para><b>The run id is the caller's to vouch for.</b> The one caller, the shared recorder (<c>IpWizardDecisionRecorder</c>),
     /// passes only a server-recorded run (the run row, bound to its family and run key, re-read as the application with its inputs hash checked)
     /// that is Completed or Failed, and builds every value from that row; nothing comes from a message or a request body.</para>
     /// <para><b>Attribution.</b> <see cref="IpFamilyWizardDecisionRecordRequest.ConfirmedByUserId"/> is <c>sprk_confirmedby</c> (the decider: the
@@ -2849,8 +2849,9 @@ public sealed class DecisionRecordWriter
     /// run-binding item 5).</para>
     /// <para><b>Not listed with Signal decisions.</b> The record resolves no Signal (<c>resolvedSignalIds: []</c>), is filed under no communication
     /// and its code is in no <c>SignalReadService.SignalLessKinds</c> read (pinned by <c>SignalReadRouteTests.IpFamilyWizard</c>).</para>
-    /// <para><b>One caller.</b> Internal and IL-pinned (<c>IpFamilyWizardDecisionCallSiteGuardTests</c>): the run-completion job's
-    /// <c>RecordDecisionAsync</c>, signed off by uac-r2 (task 037b b3b).</para>
+    /// <para><b>One caller.</b> Internal and IL-pinned (<c>IpFamilyWizardDecisionCallSiteGuardTests</c>): the shared recorder
+    /// <c>IpWizardDecisionRecorder.RecordAsync</c>, signed off by uac-r2 (task 037b b3b; its two callers, the job and the commit's Failed record,
+    /// per pass-1 pre-review ruling 2, 2026-12-15).</para>
     /// </remarks>
     /// <exception cref="DecisionRecordRefusedException">The only exception type (besides cancellation): the request is invalid, the lookup faulted
     /// (<see cref="DecisionRecordRefusalReason.IpFamilyWizardLookupFailed"/>), the family cannot be filed, the owner was refused, or the create

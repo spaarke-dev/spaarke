@@ -1,5 +1,6 @@
 using System.Reflection;
 using Mono.Cecil;
+using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Signals;
 using Xunit;
 using static Spaarke.ArchTests.IpCloseWriterCallSiteGuardTests;
@@ -16,8 +17,12 @@ namespace Spaarke.ArchTests;
 /// signature (an overload or a same-named nested method is a second entry point and fails).</item>
 /// <item><b>Its callers.</b> Every reference to it (a call, a method group <c>ldftn</c>, an expression tree <c>ldtoken</c>, a lambda attributed to
 /// the method it was written in) comes from a method in <see cref="AllowedCallers"/>, by full signature. The set was empty in 037a; task 037b
-/// slice b3b added the run-completion job's one method, <c>IpWizardRunCompletionJobHandler.RecordDecisionAsync</c>, with uac-r2's sign-off
-/// (037a-accepted condition 2).</item>
+/// slice b3b added one method with uac-r2's sign-off (037a-accepted condition 2): first the run-completion job's
+/// <c>IpWizardRunCompletionJobHandler.RecordDecisionAsync</c>, then (uac-r2 b3b pass-1 pre-review ruling 2, 2026-12-15) the shared recorder
+/// <c>IpWizardDecisionRecorder.RecordAsync</c> that both the job and the commit's Failed record go through.</item>
+/// <item><b>The recorder's callers.</b> <c>IpWizardDecisionRecorder.RecordAsync</c> is declared once and referenced by exactly the two methods in
+/// <see cref="AllowedRecorderCallers"/> (ruling 2): the job's <c>RecordDecisionAsync</c> and the commit's <c>RecordFailedAsync</c>. A third caller
+/// fails (must-fire control <see cref="IpFamilyWizardGuardControlFixtures.ThirdRecorderCaller"/>).</item>
 /// <item><b>Not public.</b> The entry stays <c>internal</c>, so no other assembly reaches it (reflection).</item>
 /// </list>
 /// The one <c>CreateRequest</c> rule (in <c>CommitIpCloseAsync</c> only) is <see cref="IpCloseWriterCallSiteGuardTests"/>'s and still holds: this
@@ -34,17 +39,36 @@ public class IpFamilyWizardDecisionCallSiteGuardTests
     /// <summary>The pinned entry, by full signature.</summary>
     internal static readonly MemberSig WizardEntry = Sig(RecordsWriter, EntryName, WizardRequest, Ct);
 
-    /// <summary>The run-completion job's one method that writes the run's Decision Record.</summary>
+    private const string Row = "Sprk.Bff.Api.Services.Ip.IpWizardRunRow";
+
+    /// <summary>The shared recorder: the writer's one caller, building the record from a run row only (b3b).</summary>
+    internal static readonly MemberSig Recorder = Sig(
+        "Sprk.Bff.Api.Services.Ip.IpWizardDecisionRecorder", "RecordAsync", "System.Guid", Row, RecordsWriter,
+        "Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer", "Microsoft.Extensions.Logging.ILogger", Ct);
+
+    /// <summary>The run-completion job's one method that writes the run's Decision Record (Completed, and the job's Failed).</summary>
     internal static readonly MemberSig JobRecordDecision = Sig(
-        "Sprk.Bff.Api.Services.Ip.IpWizardRunCompletionJobHandler", "RecordDecisionAsync", "System.Guid", "Sprk.Bff.Api.Services.Ip.IpWizardRunRow", Ct);
+        "Sprk.Bff.Api.Services.Ip.IpWizardRunCompletionJobHandler", "RecordDecisionAsync", "System.Guid", Row, Ct);
+
+    /// <summary>The commit's one method that writes the Decision Record of a run it wrote Failed (a member create faulted).</summary>
+    internal static readonly MemberSig CommitRecordFailed = Sig("Sprk.Bff.Api.Services.Ip.IpFamilyWizardService", "RecordFailedAsync", "System.Guid", Row, Ct);
 
     /// <summary>The methods (full signature) allowed to reference <see cref="WizardEntry"/>.</summary>
     internal static readonly IReadOnlySet<MemberSig> AllowedCallers = new HashSet<MemberSig>
     {
-        // Task 037b b3b, uac-r2 sign-off (037a-accepted condition 2): the run-completion job is the one caller. It passes only a server-recorded
-        // run, re-read as the application with its run key and inputs hash checked, Completed or Failed, with the row's requester as the decider and
-        // a Completed row's completer only; every value comes from the row, none from the job message.
+        // Task 037b b3b, uac-r2 sign-off (037a-accepted condition 2), moved into the shared recorder by uac-r2 b3b pass-1 pre-review ruling 2,
+        // 2026-12-15: the one caller. It is handed only a server-recorded run row read as the application (its run key and inputs hash checked),
+        // Completed or Failed, takes the row's requester as the decider and a Completed row's completer only; every value comes from the row.
+        Recorder,
+    };
+
+    /// <summary>The methods (full signature) allowed to reference <see cref="Recorder"/>: exactly two.</summary>
+    internal static readonly IReadOnlySet<MemberSig> AllowedRecorderCallers = new HashSet<MemberSig>
+    {
+        // uac-r2 b3b pass-1 pre-review ruling 2, 2026-12-15: the job (re-reads the row from the run key its message carries) and the commit's
+        // Failed record (the row the run writer read as the application, with the Failed progress it then wrote). A third caller needs uac-r2.
         JobRecordDecision,
+        CommitRecordFailed,
     };
 
     private static ModuleDefinition Bff() => ModuleDefinition.ReadModule(typeof(Program).Assembly.Location);
@@ -90,7 +114,7 @@ public class IpFamilyWizardDecisionCallSiteGuardTests
         Assert.True(problems.Count == 0, "The family wizard's Decision Record entry must stay ONE method (task 037a):\n  " + string.Join("\n  ", problems));
     }
 
-    [Fact(DisplayName = "IP family wizard: only an allowed caller references the Decision Record entry (the run-completion job, b3b)")]
+    [Fact(DisplayName = "IP family wizard: only an allowed caller references the Decision Record entry (the shared recorder, b3b)")]
     public void OnlyAnAllowedCallerReferencesTheEntry()
     {
         using var module = Bff();
@@ -100,6 +124,20 @@ public class IpFamilyWizardDecisionCallSiteGuardTests
         Assert.True(problems.Count == 0,
             "The family wizard's Decision Record entry names the person it is handed as decider and requester, so its callers are pinned "
             + "(task 037a; uac-r2 reviews a new caller):\n  " + string.Join("\n  ", problems));
+    }
+
+    [Fact(DisplayName = "IP family wizard: the shared recorder is declared once and referenced by exactly its two callers (the job and the commit's Failed record)")]
+    public void OnlyTheTwoAllowedCallersReferenceTheRecorder()
+    {
+        using var module = Bff();
+
+        var problems = DeclarationProblems(module, Recorder, "pinned target")
+            .Concat(CallerProblems(References(module), Recorder, AllowedRecorderCallers, callers: module)).ToList();
+
+        Assert.True(AllowedRecorderCallers.Count == 2, "uac-r2 b3b pass-1 pre-review ruling 2: exactly two callers of the recorder");
+        Assert.True(problems.Count == 0,
+            "The wizard's Decision Record recorder is called by the run-completion job and the commit's Failed record only "
+            + "(uac-r2 b3b pass-1 pre-review ruling 2, 2026-12-15):\n  " + string.Join("\n  ", problems));
     }
 
     /// <summary>Review finding 8: the entry's own building blocks (its validation, which makes the plan, and its review shape) are referenced only
@@ -152,8 +190,8 @@ public class IpFamilyWizardDecisionCallSiteGuardTests
                                        && p.Contains($"::{EntryName}(", StringComparison.Ordinal) && p.Contains($"({opcode})", StringComparison.Ordinal));
     }
 
-    [Fact(DisplayName = "IP family wizard guard control (must fire): a second caller beside the run-completion job fails the real pin")]
-    public void ASecondCallerBesideTheJob_FailsTheRealPin()
+    [Fact(DisplayName = "IP family wizard guard control (must fire): a second caller beside the shared recorder fails the real pin")]
+    public void ASecondCallerBesideTheRecorder_FailsTheRealPin()
     {
         using var bff = Bff();
         using var controls = Controls();
@@ -162,7 +200,23 @@ public class IpFamilyWizardDecisionCallSiteGuardTests
         var problems = CallerProblems(references, WizardEntry, AllowedCallers, callers: bff);
 
         Assert.Contains(problems, p => p.StartsWith($"{Fixtures}::{nameof(IpFamilyWizardGuardControlFixtures.DirectCaller)}(", StringComparison.Ordinal));
+        Assert.DoesNotContain(problems, p => p.StartsWith(Recorder.ToString(), StringComparison.Ordinal));
+        Assert.DoesNotContain(problems, p => p.Contains("never references it", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "IP family wizard guard control (must fire): a third caller of the shared recorder fails the real two-caller pin")]
+    public void AThirdRecorderCaller_FailsTheRealPin()
+    {
+        using var bff = Bff();
+        using var controls = Controls();
+        var references = References(bff).Concat(References(controls).Where(r => r.Outer == Fixtures)).ToList();
+
+        var problems = CallerProblems(references, Recorder, AllowedRecorderCallers, callers: bff);
+
+        Assert.Contains(problems, p => p.StartsWith($"{Fixtures}::{nameof(IpFamilyWizardGuardControlFixtures.ThirdRecorderCaller)}(", StringComparison.Ordinal)
+                                       && p.Contains("::RecordAsync(", StringComparison.Ordinal));
         Assert.DoesNotContain(problems, p => p.StartsWith(JobRecordDecision.ToString(), StringComparison.Ordinal));
+        Assert.DoesNotContain(problems, p => p.StartsWith(CommitRecordFailed.ToString(), StringComparison.Ordinal));
         Assert.DoesNotContain(problems, p => p.Contains("never references it", StringComparison.Ordinal));
     }
 
@@ -221,6 +275,11 @@ internal static class IpFamilyWizardGuardControlFixtures
     internal static System.Linq.Expressions.Expression<Func<DecisionRecordWriter, Task<DecisionRecordWriteResult>>> ExpressionTree(
         IpFamilyWizardDecisionRecordRequest request) =>
         records => records.WriteIpFamilyWizardDecisionAsync(request, CancellationToken.None);
+
+    /// <summary>A third caller of the shared recorder (uac-r2 b3b pass-1 pre-review ruling 2 allows two).</summary>
+    internal static Task<string?> ThirdRecorderCaller(
+        IpWizardRunRow run, DecisionRecordWriter records, Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer shares) =>
+        IpWizardDecisionRecorder.RecordAsync(run.RunId, run, records, shares, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, CancellationToken.None);
 
     internal static void Unrelated()
     {

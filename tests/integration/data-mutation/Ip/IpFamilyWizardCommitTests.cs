@@ -166,7 +166,7 @@ public sealed partial class IpFamilyWizardCommitTests
                 return _failSubmit ? Task.FromException(new InvalidOperationException("The queue is unavailable.")) : Task.CompletedTask;
             });
         return new IpFamilyWizardService(_user, _app.Object, mappings.Object, new NoEngineTasksPreview(), _tokens, binding, runs, _members,
-            jobs.Object, Log<IpFamilyWizardService>());
+            jobs.Object, _records.Writer, Shares(), Log<IpFamilyWizardService>());
     }
 
     private static IpFamilyWizardRequest Request(string? token, params IpFamilyWizardMemberRequest[] members) =>

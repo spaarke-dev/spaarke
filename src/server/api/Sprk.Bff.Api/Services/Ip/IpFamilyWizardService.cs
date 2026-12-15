@@ -83,12 +83,15 @@ internal sealed class IpFamilyWizardService
     private readonly IpWizardRunWriter _runs;
     private readonly IpWizardMemberWriter _members;
     private readonly Sprk.Bff.Api.Services.Jobs.JobSubmissionService _jobs;
+    private readonly Sprk.Bff.Api.Services.Signals.DecisionRecordWriter _records;
+    private readonly Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer _shares;
     private readonly ILogger<IpFamilyWizardService> _logger;
 
     public IpFamilyWizardService(
         IDataverseUserClient user, IGenericEntityService app, IFieldMappingDataverseService mappings, IIpEngineTasksPreview engine,
         IpWizardRunTokenProtector runTokens, IpWizardRunBinding binding, IpWizardRunWriter runs, IpWizardMemberWriter members,
-        Sprk.Bff.Api.Services.Jobs.JobSubmissionService jobs, ILogger<IpFamilyWizardService> logger)
+        Sprk.Bff.Api.Services.Jobs.JobSubmissionService jobs, Sprk.Bff.Api.Services.Signals.DecisionRecordWriter records,
+        Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer shares, ILogger<IpFamilyWizardService> logger)
     {
         _user = user;
         _app = app;
@@ -99,6 +102,8 @@ internal sealed class IpFamilyWizardService
         _runs = runs;
         _members = members;
         _jobs = jobs;
+        _records = records;
+        _shares = shares;
         _logger = logger;
     }
 
@@ -645,9 +650,11 @@ internal sealed class IpFamilyWizardService
                 // the first one on the row as the pending completer and stamps it only when the run reaches Completed (the b3 job). The
                 // starter's own progress names none.
                 CompletedBy: completion ? callerId : null);
+            var failedWritten = false;
             try
             {
                 await _runs.UpdateProgressAsync(run, progress, ct).ConfigureAwait(false);
+                failedWritten = status == IpWizardRunStatus.Failed;
             }
             catch (System.Data.DBConcurrencyException)
             {
@@ -675,6 +682,25 @@ internal sealed class IpFamilyWizardService
                 _logger.LogWarning(ex, "[IP-WIZARD] commit: the run's progress could not be recorded | Run: {RunRef} | traceId: {TraceId}",
                     IpWizardRunTokenProtector.RunReference(bound.RunId), traceId);
                 jobState = IpWizardJobState.Failed;
+            }
+
+            // uac-r2 b3b pass-1 pre-review ruling 2 (2026-12-15): this commit wrote the run Failed, so the Failed run's Decision Record follows,
+            // best effort, as the job writes its own. The row is the one the run writer read as the application (StartAsync: its requester is
+            // the decider, never this caller's claim) with the progress written over it, which succeeded only against that row's version; a
+            // Failed progress names no completer. Nothing here changes the commit's outcome or answer.
+            if (failedWritten)
+            {
+                var failed = run with
+                {
+                    Status = progress.Status,
+                    MembersJson = progress.MembersJson ?? run.MembersJson,
+                    CreatedCount = progress.CreatedCount,
+                    StatusReason = progress.StatusReason,
+                    LinksPending = progress.LinksPending,
+                    Attempts = progress.Attempts,
+                    RowVersion = null,
+                };
+                await RecordFailedAsync(bound.RunId, failed, ct).ConfigureAwait(false);
             }
         }
 
@@ -900,6 +926,29 @@ internal sealed class IpFamilyWizardService
             code = r.ErrorCode,
             linksPending = r.RightId is not null,
         }));
+
+    /// <summary>
+    /// Task 037b b3b (uac-r2 b3b pass-1 pre-review ruling 2, 2026-12-15): the Decision Record of a run this commit wrote Failed (a member create
+    /// faulted), through <see cref="IpWizardDecisionRecorder.RecordAsync"/> (the writer's one caller; this is one of its two pinned callers),
+    /// keyed on (run, Failed) with no completer; the share follows Written and AlreadyRecorded. Best effort: a refusal or a fault is logged as
+    /// <see cref="IpWizardRunCompletionJobHandler.FailedRecordNotWrittenCode"/> with the run reference only and never reaches the caller; the
+    /// starter's re-drive and the stalled-run sweep (DEF-26 #4278 item 2) go on through the same writer.
+    /// </summary>
+    private async Task RecordFailedAsync(Guid runId, IpWizardRunRow failed, CancellationToken ct)
+    {
+        try
+        {
+            if (await IpWizardDecisionRecorder.RecordAsync(runId, failed, _records, _shares, _logger, ct).ConfigureAwait(false) is null)
+                return;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // Falls through to the one log line below: the code and the run reference only.
+        }
+
+        _logger.LogWarning("[IP-WIZARD] commit: the Failed run's Decision Record was not written | Run: {RunRef} | Code: {Code}",
+            IpWizardRunTokenProtector.RunReference(runId), IpWizardRunCompletionJobHandler.FailedRecordNotWrittenCode);
+    }
 
     /// <summary>
     /// Task 037b b3a: submits the run's ADR-004 completion job (<see cref="IpWizardRunCompletionJobHandler"/>: the priority links, each member's

@@ -466,7 +466,7 @@ public class IpFamilyWizardEndpointsContractTests
 
     private static IpFamilyWizardService Service(IDataverseUserClient user, IFieldMappingDataverseService mappings, IIpEngineTasksPreview? engine = null) =>
         new(user, ((IpWizardDataverse)user).AsApp(), mappings, engine ?? new NoEngineTasksPreview(), RunTokens, null!, null!, null!,
-            null!, NullLogger<IpFamilyWizardService>.Instance);
+            null!, null!, null!, NullLogger<IpFamilyWizardService>.Instance);
 
     /// <summary>One run-token protector over one in-memory key ring for the class (task 037b b2a).</summary>
     private static readonly IpWizardRunTokenProtector RunTokens =
