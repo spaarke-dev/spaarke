@@ -461,11 +461,12 @@ internal sealed class RecalculationService
         if (read.RightId is { } right)
             return new TaskEngineRight(right, null, null);
 
-        // A row failing K3 is refused with the writer's own code for that rule (EngineEventWriter.NotEngineTaskCode), so the item reads the same
-        // whichever check meets it first; a trusted Task with no stamp is TaskEngineRightUntrusted.
-        var code = read.ReasonCode == EngineEventColumns.EngineRightNotEngineRowCode
-            ? EngineEventWriter.NotEngineTaskCode
-            : RecalculationCodes.TaskEngineRightUntrusted;
+        // A row failing K3 is refused with the writer's own code for the rule it fails (an unstamped row NotEngineEventCode, a row the app did
+        // not create for nobody NotEngineTaskCode), so the item reads the same whichever check meets it first; a trusted Task with no engine
+        // right is TaskEngineRightUntrusted.
+        var code = read.ReasonCode != EngineEventColumns.EngineRightNotEngineRowCode ? RecalculationCodes.TaskEngineRightUntrusted
+            : !EngineEventColumns.IsEngineStamped(row) ? EngineEventWriter.NotEngineEventCode
+            : EngineEventWriter.NotEngineTaskCode;
         logger.LogWarning("[RULES-RECALC] run {RunId}: Task {TaskId} has no trusted engine right ({Code}: {Reason}); nothing is written or created for it.",
             route.RunId, taskId, code, read.ReasonCode);
         return new TaskEngineRight(Guid.Empty, RecalculationItemState.Refused, code);

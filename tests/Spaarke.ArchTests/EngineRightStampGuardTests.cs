@@ -20,9 +20,10 @@ namespace Spaarke.ArchTests;
 /// <see cref="EngineEventCreate.EngineRightId"/> the creator binds): <see cref="PlanExecutor"/> (the job-verified right),
 /// <see cref="ClaimOnlyRow"/> and <see cref="HeldFieldChange"/> (recalculation's matched Task's own right) and
 /// <see cref="CompletionActionEnqueuer"/> (the completed Task's own right). No code re-points a create's right with a <c>with</c>.</item>
-/// <item><b>Where the column is named (source).</b> <c>sprk_engineright</c> (any casing, its constant and its bind) appears in
-/// <c>src/server</c> only under <c>Services/Rules/</c>, and never in <c>EngineEventWriter.cs</c> (no update path writes it). So no family
-/// edge, ownership map, membership allow-list or filing map names it.</item>
+/// <item><b>Where the column is named (source).</b> <c>sprk_engineright</c> (any casing, its constant, its bind and every helper named
+/// after it) appears in <c>src/server</c> only in the reviewed rules-engine files (<see cref="NamingFiles"/>), never in
+/// <c>EngineEventWriter.cs</c> (no update path writes it) or any other Rules file (a direct update elsewhere would re-write the stamp). So
+/// no family edge, ownership map, membership allow-list or filing map names it.</item>
 /// <item><b>What it files (runtime).</b> The bind the creator sends is no filing lookup, no family edge, no lineage or core-ancestor lookup,
 /// and <c>sprk_ipright</c> is no ownership parent (a lookup to one would file the engine row under the right).</item>
 /// </list>
@@ -132,7 +133,24 @@ public class EngineRightStampGuardTests
 
     // ── 2. Where the column is named ──
 
-    [Fact(DisplayName = "411c condition 4: sprk_engineright is named in src/server only under Services/Rules/, and never by the engine writer")]
+    /// <summary>
+    /// The only files in <c>src/server</c> that may name the engine right (review pass 2: a file list, not the Rules folder). Each reads it or
+    /// hands a verified one to the creator; only <c>EngineEventCreator.cs</c> binds it. A new file here is a uac-r2 review item.
+    /// </summary>
+    private static readonly string[] NamingFiles =
+    [
+        "Services/Rules/Evaluation/EvaluateActionJobHandler.cs",
+        "Services/Rules/Execution/ClaimOnlyRow.cs",
+        "Services/Rules/Execution/EngineEventColumns.cs",
+        "Services/Rules/Execution/EngineEventCreator.cs",
+        "Services/Rules/Execution/Outcomes/Events/CompletionActionEnqueuer.cs",
+        "Services/Rules/Execution/Outcomes/Fields/HeldFieldChange.cs",
+        "Services/Rules/Execution/Outcomes/Fields/UpdateFieldHandler.cs",
+        "Services/Rules/Recalculation/RecalculationService.cs",
+        "Services/Rules/Recalculation/RollbackService.cs",
+    ];
+
+    [Fact(DisplayName = "411c condition 4: sprk_engineright is named in src/server only by the reviewed rules-engine files, never by the engine writer")]
     public void TheColumn_IsNamedOnlyByTheRulesEngine()
     {
         var files = SourceScan.ServerSourceFiles().Select(f => (SourceScan.Relative(f), SourceScan.ReadText(f))).ToArray();
@@ -142,11 +160,12 @@ public class EngineRightStampGuardTests
             "sprk_engineright is the engine's own lookup: no family edge, ownership map, membership allow-list or filing map may name it, and " +
             "no update path writes it. Named outside Services/Rules/ (or by EngineEventWriter.cs):\n" + string.Join("\n", outside));
 
-        // Armed: the creator and the column constants are found.
-        Assert.Contains(files, f => f.Item1.Replace('\\', '/').EndsWith("Services/Rules/Execution/EngineEventCreator.cs", StringComparison.Ordinal) && Names(f.Item2));
+        // Armed, and not stale: every reviewed file is found naming it.
+        foreach (var allowed in NamingFiles)
+            Assert.Contains(files, f => f.Item1.Replace('\\', '/').EndsWith("/Sprk.Bff.Api/" + allowed, StringComparison.Ordinal) && Names(f.Item2));
     }
 
-    [Fact(DisplayName = "411c condition 4 controls: the name outside Services/Rules/ or in the engine writer fires, in any casing; elsewhere in Services/Rules/ it does not")]
+    [Fact(DisplayName = "411c condition 4 controls: the name outside the reviewed files fires (another Rules file, the engine writer, outside Rules), in any casing; in a reviewed file it does not")]
     public void WhereTheColumnIsNamed_MustFireAndMustNotFire()
     {
         (string, string)[] fire =
@@ -155,6 +174,8 @@ public class EngineRightStampGuardTests
             ("src/server/api/Sprk.Bff.Api/Services/Ai/Membership/Allow.cs", "[\"sprk_EngineRight@odata.bind\"]"),
             ("src/server/shared/Spaarke.Dataverse/Columns.cs", "const string X = \"SPRK_ENGINERIGHT\";"),
             ("src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventWriter.cs", "fields[EngineEventColumns.EngineRight] = right;"),
+            ("src/server/api/Sprk.Bff.Api/Services/Rules/Closures/ClosureService.cs", "fields[EngineEventColumns.EngineRight] = right;"),
+            ("src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventCreator.cs.bak/Other.cs", "EngineRight"),
         ];
         foreach (var file in fire)
             Assert.True(NamedOutsideTheEngine([file]).Length == 1, file.Item1 + " must fire");
@@ -172,7 +193,7 @@ public class EngineRightStampGuardTests
     private static string[] NamedOutsideTheEngine(IEnumerable<(string Path, string Text)> files) =>
         files.Where(f => Names(f.Text))
             .Select(f => f.Path.Replace('\\', '/'))
-            .Where(p => !p.Contains("/Services/Rules/", StringComparison.Ordinal) || p.EndsWith("/EngineEventWriter.cs", StringComparison.Ordinal))
+            .Where(p => !NamingFiles.Any(allowed => p.EndsWith("/Sprk.Bff.Api/" + allowed, StringComparison.Ordinal)))
             .Order(StringComparer.Ordinal)
             .ToArray();
 

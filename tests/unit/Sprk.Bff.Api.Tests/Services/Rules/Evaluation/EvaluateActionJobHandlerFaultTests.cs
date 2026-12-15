@@ -163,6 +163,26 @@ public class EvaluateActionJobHandlerFaultTests
         rig.StoredState(EvaluationRig.RunId(payload)).ErrorCode.Should().Be(EvaluateActionJobHandler.RightMismatchCode);
     }
 
+    [Fact(DisplayName = "411c review pass 2: a refused redelivery whose Failed mark cannot be written fails retryably; the next delivery writes the mark")]
+    public async Task Action_right_refused_with_the_mark_unwritable_is_retried_until_the_run_is_Failed()
+    {
+        var rig = await EvaluationRig.CreateAsync(importRelease: false);
+        rig.Rows.AddAction(EvaluationRig.ActionId, UnknownTrigger, BaseDate);
+        var payload = Payload();
+        (await rig.RunAsync(payload)).Status.Should().Be(JobStatus.Failed);
+        rig.Rows.Rows[EvaluationRig.ActionId][Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.RightColumn] = null;
+        rig.Rows.BeforeConditionalUpdate = () => throw new IOException("dataverse down");
+
+        var outcome = await rig.RunAsync(payload, deliveryCount: 2);
+
+        outcome.Status.Should().Be(JobStatus.Failed, "the run must not be left open: the delivery is retried");
+        StatusOf(rig).Should().Be((int)ProcessingJobStatus.InProgress);
+
+        (await rig.RunAsync(payload, deliveryCount: 3)).Status.Should().Be(JobStatus.Poisoned);
+        StatusOf(rig).Should().Be((int)ProcessingJobStatus.Failed);
+        rig.StoredState(EvaluationRig.RunId(payload)).ErrorCode.Should().Be(EvaluateActionJobHandler.RightAbsentCode);
+    }
+
     [Fact(DisplayName = "411c condition 5 must-not-fire: a redelivery of a completed run whose Action's right changed since leaves the completed run alone")]
     public async Task Action_right_changed_after_the_run_completed_leaves_the_completed_run_alone()
     {

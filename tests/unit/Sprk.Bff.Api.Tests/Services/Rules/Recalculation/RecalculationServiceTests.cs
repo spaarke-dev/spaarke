@@ -503,6 +503,20 @@ public class RecalculationServiceTests
         world.Creator.Creates.Where(c => c.Route.Kind == EngineRunKind.Recalculation).Should().BeEmpty();
     }
 
+    [Fact(DisplayName = "411c review pass 2: a matched Task whose stamp was cleared since compute is refused the writer's not_engine_event, as before; nothing written or created")]
+    public async Task Apply_OfATaskWhoseStampWasCleared_IsRefusedNotEngineEvent()
+    {
+        var world = await DocketAsync();
+        var set = await world.ComputeAsync(RecalcRun, V2(), W.Release2);
+        world.TaskOf("m1").Attributes.Remove(EngineEventColumns.RuleKey);
+
+        var result = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+
+        result.Items.Should().NotBeEmpty().And.OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == EngineEventWriter.NotEngineEventCode);
+        world.Updates.Should().BeEmpty();
+        world.Creator.Creates.Where(c => c.Route.Kind == EngineRunKind.Recalculation).Should().BeEmpty();
+    }
+
     [Fact(DisplayName = "411c condition 6 must-fire: rollback of a Task with no engine right writes nothing and raises no held change")]
     public async Task Rollback_OfATaskWithNoEngineRight_IsRefused_AndNothingIsCreated()
     {

@@ -826,8 +826,9 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     /// <summary>
     /// A delivery that cannot evaluate (the Action is gone, or its right is refused, task 411c R3) closes the run an earlier delivery left
     /// open: written Failed with <paramref name="code"/>. Returns the delivery's outcome when it is decided here (the run was already
-    /// complete: done; the stored row is not trusted or not the payload's run: <see cref="RefusedAsync"/>), else <see langword="null"/> and
-    /// the caller poisons the job with its own code.
+    /// complete, or another delivery completed it first: done; the stored row is not trusted or not the payload's run:
+    /// <see cref="RefusedAsync"/>; the Failed mark could not be written: a retryable failure, so the next delivery writes it and a run is
+    /// never left open), else <see langword="null"/> and the caller poisons the job with its own code.
     /// </summary>
     private async Task<JobOutcome?> FailOpenRunAsync(
         JobContract job, RunRecorder recorder, EvaluateActionPayload payload, string passKey, LocalDate? asOfDate, Guid runId, string code, Stopwatch stopwatch, CancellationToken ct)
@@ -846,7 +847,12 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
                 }
 
                 var state = stored.State ?? new RulesRunState { RunId = runId, ActionEventId = payload.ActionEventId, RightId = payload.RightId, FamilyId = payload.FamilyId, PassKey = passKey };
-                await FinishFailedAsync(recorder, state, code, ct).ConfigureAwait(false);
+                if (await FinishFailedAsync(recorder, state, code, ct).ConfigureAwait(false) == RunWriteOutcome.Superseded)
+                {
+                    _logger.LogInformation(RulesEvaluationEvents.RunSuperseded,
+                        "[RULES-EVAL] run {RunId}: the failure ({Code}) was not written; another delivery already completed the run.", runId, code);
+                    return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
+                }
             }
         }
         catch (RulesRunRefusedException refused)
@@ -855,10 +861,11 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         }
         catch (Exception ex) when (!IsCancellationOf(ex, ct))
         {
-            // Best effort: the delivery is poisoned either way; the run row, if any, is reported in the log.
+            // The open run must not stay open: the delivery fails retryably, and the next one refuses again and writes the mark (as RefusedAsync).
             _logger.LogWarning(RulesEvaluationEvents.RunRetry,
-                "[RULES-EVAL] run {RunId}: Action {ActionEventId} cannot be evaluated ({Code}) and the run could not be marked failed ({ExceptionType}).",
+                "[RULES-EVAL] run {RunId}: Action {ActionEventId} cannot be evaluated ({Code}) and the run could not be marked failed ({ExceptionType}); the delivery will be retried.",
                 runId, payload.ActionEventId, code, ex.GetType().Name);
+            return JobOutcome.Failure(job.JobId, JobType, code, job.Attempt, stopwatch.Elapsed);
         }
 
         return null;
