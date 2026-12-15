@@ -4,6 +4,8 @@ Worktree `C:\wt3880`, branch `task/wai-3880-message-attachment-filing`, from ori
 
 Status: **map + plan done; waiting on owner (schema value, Direct messages) and uac-r2 (conditions). No code yet.**
 
+**Owner answers 2026-12-14:** schema "Yes, add it": 659490007 "Message Attachment" goes in the SpaarkeMaster solution file in the PR and is added on dev before the dev deploy. Direct messages "Don't file them": attachments of Direct/private (1:1) messages keep the message's own owner and audience and are not filed to a record; confirmed group/thread messages are filed.
+
 ## 1. Master today (537e6849ae, under `src/server/api/Sprk.Bff.Api/Services/Communication/`)
 
 - `MessageAttachmentMaterializer.cs`:
