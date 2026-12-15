@@ -2169,3 +2169,8 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   - F4: the writer guard misses constants that alias InheritedAccessPermission.Column, plus #4344.
   Known limits: K-1, the read-to-update window in inbound filing (same class as the accepted refresh race); K-2, a reply carries the source's stored level (as ruled, fails closed); K-3, a person can lower their own reply by hand (no new ability).
   Fixes being implemented; then a scoped check (the approach is unchanged).
+- Rules #4333 pass 2 (c7451e1aec, full): CHANGES, small. No F1 or F2. Findings:
+  - F3: the lookup-over-code label is untested (A2 survives).
+  - F3: own right wins over the Action's right is untested (A4 survives).
+  - F4: the label falls back to the code when the lookup is set with no kind; the fake needs a null kind, and a filter inside a link should throw.
+  Scoped check next.
