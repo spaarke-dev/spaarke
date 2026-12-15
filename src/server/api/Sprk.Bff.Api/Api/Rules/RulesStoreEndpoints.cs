@@ -13,7 +13,7 @@ namespace Sprk.Bff.Api.Api.Rules;
 //   GET  /api/rules/releases/current/rules                 one page of the applied release's rules (slim items, filters, facets); administrators (task 606a, FR-39).
 //   GET  /api/rules/releases/{releaseId}/rules/{ruleKey}   one rule version in controlled English with its sources; administrators (task 606a, FR-39).
 // Authorization is the existing administrator policy "SystemAdmin" (Admin or SystemAdmin app role; ADR-028): a non-admin is 403 and an
-// anonymous caller 401. Task 418 adds the docketing administrator marker on both routes (RequireDocketingAdministrator: the caller's own
+// anonymous caller 401. Task 418 adds the docketing administrator marker on every route (RequireDocketingAdministrator: the caller's own
 // prvReadsprk_RuleSimulation, asked of Dataverse as the caller; not held is 403, a fault is 403 system_failure). Errors are ProblemDetails with a stable errorCode (ADR-019); logs
 // carry ids only (ADR-044, ADR-015).
 // Task 606a placement (bff-extensions.md): in the BFF, beside the release routes, because the release content is read through the BFF's own rules store

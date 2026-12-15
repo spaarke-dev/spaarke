@@ -65,3 +65,10 @@ Both routes: `RequireAuthorization("SystemAdmin")` then `RequireDocketingAdminis
 - adr-check: no violations. ADR-051 led to the default page size of 50.
 
 rework: fix-round-1 task 606a
+
+## uac-r2 pass 1 (a2c89dbbb2): AGREE, no F1-F3
+- F4 fixed: RulesStoreEndpoints.cs header says "every route" (was "both routes").
+- K1: a retired release that still has AppliedOn is served with no retired flag. When task 413 lands, add a retired field or refuse it in ReadRuleAsync only; provenance must keep explaining Tasks created under a retired release.
+- K2: ReleaseRulesReader.cs:140 - a fault loading the current index makes a healthy older release answer 503. Follow-up: catch it and fall through to the read by id.
+- K3: VerifiedReleaseCache (Capacity 4) is now shared with the browser, so admin browsing can evict provenance entries.
+- K4: no test over a release whose scan is pending (expected 503 store_unavailable). Add a fixture test when cheap.
