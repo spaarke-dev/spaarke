@@ -2045,3 +2045,6 @@ Two Opus passes (gate; inheritance). Build clean; targeted tests pass. Fix in PR
 - B3 fallback accepted: no mark held → no confirm, answer Unfinished; PATCH /filing 400 contract kept.
 - A2 side effect accepted: no mapping (create or push) sets sprk_sourcetype on any document. word-add-in counts dev rules targeting it (read-only) and states it in the PR body.
 - Filed by word-add-in: #4329 (B5), #4330 (A4).
+
+## 2026-12-15 — #4311: owner go to build
+Owner (this session, verbatim): "Yes my build it". A filed communication set stricter by hand keeps that level when re-filed under a looser parent (max(own, inherited), as documents); replaces D7's "a filed communication equals its roots" for communications. Building on fix/4311-communication-own-narrowing (C:\wt4311, from master 97fbe1ce58) via an Opus implementer; then two Opus passes; PR. DEV has no sprk_accessinheritance on sprk_communication: code must fail closed (raise only) until the schema exists; the dev schema step needs the owner's go here. #4328's CommunicationRefileAccessFloorTests pins the old rule: the second PR to merge updates it.
