@@ -51,7 +51,6 @@ public sealed partial class SecureChildOwnershipAiToolTests
     }
 
     [Theory(DisplayName = "036a finding D (must not fire): a row filed under the batch still needs AppendTo on it to be moved there")]
-    [InlineData("sprk_processingjob", "sprk_processingjobs")]
     [InlineData("sprk_storedfile", "sprk_storedfiles")]
     public async Task RefileCore_ARowFiledUnderTheBatch_StillNeedsAppendToOnIt(string table, string entitySet)
     {
@@ -62,6 +61,22 @@ public sealed partial class SecureChildOwnershipAiToolTests
             BatchLookupItem("sprk_importbatch"), callerObjectId: null, CancellationToken.None);
 
         outcome.Denied.Should().NotBeNull($"{table}.sprk_importbatch files the row under the batch");
+        _user.Patches.Should().BeEmpty();
+    }
+
+    // Since the 2026-12-13 master merge, sprk_processingjob is changed only by its writers (RecordTableRule.CreatedOnlyByItsWriter),
+    // so the re-file core refuses it on the table alone, before the AppendTo check is asked. That refusal is stronger than the
+    // AppendTo denial this case used to assert: the row is still never re-filed under the batch by a caller.
+    [Fact(DisplayName = "036a finding D (must not fire): a processing job is never re-filed under the batch by a caller (writer-only table)")]
+    public async Task RefileCore_AProcessingJob_IsRefusedAsWriterOnly_BeforeAnyAppendToCheck()
+    {
+        _user.NoAppendTo.Add(StampBatch);
+
+        var outcome = await OwnedChildWrite.RefileAsync(
+            _user, _world.Resolver(), "sprk_processingjob", StampRow, "sprk_processingjobs", "sprk_processingjobid",
+            BatchLookupItem("sprk_importbatch"), callerObjectId: null, CancellationToken.None);
+
+        outcome.Invalid.Should().NotBeNull("sprk_processingjob is changed only by its writers");
         _user.Patches.Should().BeEmpty();
     }
 
