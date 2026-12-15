@@ -2233,3 +2233,7 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   - Fixes: F3 producer pin in IL; F3 type-bind pin for the SDK forms; F3 fault-not-cached test; F4 one right per Action; K-b a kind check at bind.
   - F2-1 (held-change rows counted as rule Tasks in the by-version report) is a product decision for rules-engine, not access.
   - Then a scoped check.
+- PR #4347 conflicted with master (CoreAncestorResolver: #4315's staged-record helper next to #4311's update decision). Resolved by keeping both, as 1eb31c21f3.
+  - Build passed. Unit: 66,420 passed, 2 failed; the 2 known flakes (streaming timing; #4252 ProvisionProject) pass alone. ArchTests 3,511/0.
+  - Auto-merge is switched off, because the head moved after the owner's go. Re-asking the owner for 1eb31c21f3.
+  - With #4315 merged, its staged-record rule now also covers sprk_communication through #4311's table list; the follow-up PR adds that test.
