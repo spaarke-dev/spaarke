@@ -223,10 +223,12 @@ public sealed class EmailDocumentRefileDelegationPutTests : IClassFixture<EmailD
     }
 
     [Fact]
-    public async Task D1_ADocumentFiledApartFromAnUnconfirmedCommunication_ThatDoesNotFollowTheConfirm_Is409RefileUnfinished()
+    public async Task D1_DocumentsFiledToAnUnconfirmedCommunicationsEarlierRecord_FollowTheConfirm_AndTheMarkerIsCleared()
     {
-        // Known limit (reported): the move runs while C is unconfirmed, then the confirm; a document already filed to C's OLD
-        // record is not within C's filing as the confirm reads it (rule A), so the mirror leaves it. The PUT never claims it moved.
+        // Must fire (task 156 review F1): the move runs while C is unconfirmed (its pass moves nothing), then the confirm. Before
+        // the fix a document already filed to C's OLD record was not within C's filing as the confirm read it, so the mirror left
+        // it there for good and the PUT answered 409. Now C's earlier filing is marked before the confirm, the confirm alone moves
+        // every email document (no retry), and the marker is cleared.
         World.EmailCommunication(
             ("sprk_regardingmatter", MatterRef(OldMatter)),
             ("sprk_associationstatus", new OptionSetValue(AssociationStatusCodes.Suggested)));
@@ -234,11 +236,30 @@ public sealed class EmailDocumentRefileDelegationPutTests : IClassFixture<EmailD
 
         var answer = await PutAsync(Eml, new { matterLookup = NewMatter });
 
-        answer.Status.Should().Be(HttpStatusCode.Conflict, answer.Body);
-        answer.ReasonCode.Should().Be(EmailDocumentFilingMirror.UnfinishedReasonCode);
-        NamesNoCommunication(answer);
-        Held(World.CommunicationRow, "sprk_regardingmatter").Should().Be(NewMatter, "the move is never undone");
+        answer.Status.Should().Be(HttpStatusCode.OK, answer.Body);
+        Held(World.CommunicationRow, "sprk_regardingmatter").Should().Be(NewMatter);
         World.CommunicationRow.GetAttributeValue<OptionSetValue>("sprk_associationstatus").Value.Should().Be(AssociationStatusCodes.Resolved);
+        EveryEmailDocumentIsOn(NewMatter);
+        Held(World.Row(HandLinked), "sprk_matter").Should().Be(OldMatter, "a hand-linked document is not the email's");
+        World.MarkerWrites.Should().NotBeEmpty("the earlier filing was marked before the confirm");
+        World.CommunicationRow.GetAttributeValue<string>(EmailDocumentFilingMirror.PendingMarkerColumn)
+            .Should().BeNullOrEmpty("the confirm's pass cleared the marker once nothing was pending");
+    }
+
+    [Fact]
+    public async Task D1_ARefusedMoveOfAnUnconfirmedCommunication_WritesNoMarker()
+    {
+        World.EmailCommunication(
+            ("sprk_regardingmatter", MatterRef(OldMatter)),
+            ("sprk_associationstatus", new OptionSetValue(AssociationStatusCodes.Suggested)));
+        World.StandardDocuments();
+        _fixture.User.NoAppendTo.Add(NewMatter);
+
+        var answer = await PutAsync(Eml, new { matterLookup = NewMatter });
+
+        answer.Status.Should().NotBe(HttpStatusCode.OK, answer.Body);
+        World.MarkerWrites.Should().BeEmpty("a refused move writes nothing, the marker included");
+        Held(World.CommunicationRow, "sprk_regardingmatter").Should().Be(OldMatter);
     }
 
     /// <summary>C suggested to the old matter (its regarding written, not confirmed), its email documents filed to nothing.</summary>

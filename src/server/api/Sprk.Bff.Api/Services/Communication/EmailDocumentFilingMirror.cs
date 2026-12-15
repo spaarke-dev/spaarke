@@ -461,6 +461,96 @@ public sealed partial class EmailDocumentFilingMirror
     /// <summary>Task 158 part 3f, defect a: a plain writer's own change was refused inside a routed pair move; nothing was written.</summary>
     internal sealed class PlainWriteNotWrittenException() : Exception("The plain writer's own change was not written.");
 
+    /// <summary>The columns <see cref="MarkUnconfirmedMoveAsync"/> reads on C: its filing, type and status, marker and row version.</summary>
+    private static readonly string[] UnconfirmedMoveColumns =
+        CommunicationColumns.Append(PendingMarkerColumn).Append(VersionNumberColumn).ToArray();
+
+    /// <summary>
+    /// Spaarkeai-word-add-in-r1 task 156 (review F1, owner answer D1): after a re-file of C that was written while C was
+    /// unconfirmed (its own pass parked: an unconfirmed filing moves no document), marks C as a pending re-file whose <c>prior</c>
+    /// is <paramref name="priorFiling"/>, C's filing as held BEFORE that move. A pass's prior is C's filing before ITS write
+    /// unioned with a valid marker's prior (<see cref="PriorFiling"/>), so the confirm that follows — or any later re-file of C —
+    /// moves the email documents still on that earlier filing. Without it the confirm starts from the filing the move left, a
+    /// document on C's earlier record no longer follows C, and nothing ever moves it.
+    /// </summary>
+    /// <remarks>
+    /// Set through THE marker set (<see cref="SetMarkerAsync(IGenericEntityService, ILogger, Guid, PassState)"/>: conditional on
+    /// C's row version, its F-4 merge with a marker C holds, its K-1 rule), as the create helper's <c>MarkIfReFiledMeanwhileAsync</c>
+    /// sets it; no new marker shape: <c>prior</c> the earlier filing unioned with a valid marker's, <c>pending</c> C's email documents
+    /// as listed now unioned with a valid marker's (not known → the capped overflow marker), <c>since</c> and the "unfiled at create"
+    /// entries kept. A marker on a parked C is never retried and never cleared by a parked pass; the confirm's pass clears it once
+    /// nothing is pending (<see cref="SettleMarkerAsync"/>). Nothing is written when the prior is empty, when C is no email or is
+    /// confirmed now (its own pass used that prior), or over a marker this mirror cannot read. Never throws.
+    /// </remarks>
+    /// <returns><see langword="true"/> when C's marker now carries the prior (written, or already held).</returns>
+    internal async Task<bool> MarkUnconfirmedMoveAsync(Guid communicationId, IReadOnlyList<EntityReference> priorFiling)
+    {
+        ArgumentNullException.ThrowIfNull(priorFiling);
+        if (priorFiling.Count == 0)
+            return false;
+
+        try
+        {
+            var now = await _appOnly
+                .RetrieveAsync(CommunicationTable, communicationId, UnconfirmedMoveColumns, CancellationToken.None)
+                .ConfigureAwait(false);
+            if (now is null || !IsEmail(now) || IsConfirmed(now))
+                return false;
+
+            var held = EmailDocumentFilingPendingMarker.Parse(now.GetAttributeValue<string>(PendingMarkerColumn));
+            if (held.State == EmailDocumentFilingPendingMarker.MarkerState.Invalid)
+            {
+                _logger.LogCritical(
+                    "Email-document mirror: communication {CommunicationId} was re-filed while unconfirmed, and it carries a retry "
+                    + "marker this mirror cannot read; the marker is not overwritten, and its documents on the earlier filing are "
+                    + "not marked.", communicationId);
+                return false;
+            }
+
+            IReadOnlyList<Guid>? pending;
+            try
+            {
+                pending = Narrow(await ReadEmailDocumentsAsync(communicationId, CancellationToken.None).ConfigureAwait(false),
+                    communicationId).Movable.Select(d => d.Id).ToArray();
+            }
+            catch (ListingTooLargeException)
+            {
+                pending = null;
+            }
+
+            if (held.State == EmailDocumentFilingPendingMarker.MarkerState.Valid)
+                pending = held.Overflow || pending is null ? null : held.Pending.Union(pending).ToArray();
+
+            var filingNow = EmailDocumentFilingMap.FilingOf(now, RegardingFieldMap.All);
+            var pass = new PassState
+            {
+                MarkerRead = true,
+                Marker = held,
+                Version = VersionOf(now),
+                Prior = PriorFiling.Of(false, priorFiling, PriorOfMarker(held)),
+                Pending = pending,
+                TargetedFiling = filingNow,
+                FilingOfThisWrite = filingNow,
+            };
+            await SetMarkerAsync(_appOnly, _logger, communicationId, pass).ConfigureAwait(false);
+            if (pass.MarkerWritten)
+            {
+                _logger.LogInformation(
+                    "Email-document mirror: communication {CommunicationId} was re-filed while unconfirmed; its earlier filing is "
+                    + "marked, so its email documents still on it follow the confirm.", communicationId);
+            }
+
+            return pass.MarkerWritten;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex,
+                "Email-document mirror: communication {CommunicationId} was re-filed while unconfirmed, and its earlier filing could "
+                + "not be marked.", communicationId);
+            return false;
+        }
+    }
+
     /// <summary>How <see cref="RetryMarkedAsync"/> ended.</summary>
     public enum MarkerRetryOutcome
     {

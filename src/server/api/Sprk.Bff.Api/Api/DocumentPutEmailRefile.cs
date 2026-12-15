@@ -339,6 +339,24 @@ internal static class DocumentPutEmailRefile
         // route's status-only core — covered by the same Write on C asked above. A failure now, after the move: G4.
         if (!confirmed)
         {
+            // Task 156 review (F1, D1): the move ran while C was unconfirmed, so its own pass moved no document, and the confirm
+            // below starts from the filing the move left: a document still on C's EARLIER filing would no longer follow C, and
+            // nothing would ever move it. C's earlier filing (as held before the move) is marked first through the mirror's
+            // marker, so the confirm's pass — or any later re-file of C — moves those documents. Marked only after a written move
+            // (a refused move writes nothing, the marker included). A marker that cannot be set is not fatal here: the re-read
+            // below answers unfinished when the document did not follow.
+            if (services.GetService<EmailDocumentFilingMirror>() is { } mirror)
+            {
+                await mirror.MarkUnconfirmedMoveAsync(
+                    communicationId, EmailDocumentFilingMap.FilingOf(held, RegardingFieldMap.All)).ConfigureAwait(false);
+            }
+            else
+            {
+                logger.LogError(
+                    "Document {DocumentId} re-file: no email-document mirror is registered, so the earlier filing of communication " +
+                    "{CommunicationId} was not marked before its confirm", documentId, communicationId);
+            }
+
             IResult status;
             try
             {
