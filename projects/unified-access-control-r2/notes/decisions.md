@@ -2152,3 +2152,4 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   - Live check adds: the tc link on a non-relationship column, and the oracle case (an unreadable Action must give 200 without the Task, not 503).
 - IP b3b pass 1 started on dd01bc8f9a.
 - PR #4314 merged to master as fdddc903f8 (messaging-r4, owner's go there); #4211 and #4212 closed. It goes to dev in the next BFF candidate.
+- #4343 (DI-068) filed by field-mapping on the owner's yes: area-only wording checked, neutral; the mechanism stays in the private note. Design with uac-r2 after #4335 merges.
