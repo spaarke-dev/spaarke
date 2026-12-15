@@ -2051,3 +2051,9 @@ Owner (this session, verbatim): "Yes my build it". A filed communication set str
 
 ## 2026-12-15 — #4320 merged; its prerequisite verified
 #4320 squash-merged on the owner's go (in word-add-in's session) as 396ea25d18. Read back on DEV: sprk_document.sprk_sourcetype option 659490007 "Message Attachment" is present. The next BFF candidate from master may carry #3880. It still also carries 563592fb7c (rules-engine docketing content), so it waits on the owner's ruling on contracts-r2's scan hit, as 89 does. #4328: 0 dev field-mapping rules target sourcetype (word-add-in's read-only check).
+
+## 2026-12-15 — #4311 build rulings (uac-r2, under the owner's go)
+The implementer escalated before coding. Adding sprk_communication to RecordTables fences the stamp-path writers, so the reconcile job's communication rules and several writers must move to the document decision. Rulings:
+1. RestrictedFilingShareBar decides a filed communication on max(own, inherited), reusing the one decision. This follows from the owner's choice, matches the unfiled rule, and only removes access.
+2. sprk_accessinheritance on sprk_communication is secured, in Set-AccessInheritanceSchema.ps1 with the same writer profile. This holds only if the audit shows every read and write of the record runs as the app; otherwise stop and report.
+3. The work is split into A (core and writers), B (readers, incl. the share removal) and C (schema and gates); each is reviewed, then two Opus passes on the whole.
