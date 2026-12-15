@@ -195,6 +195,37 @@ public sealed class MessageAttachmentFilingAtCreateTests
         Held(rig.CreatedDocument, "ownerid").Should().Be((await rig.DocumentOwnerAsync()).OwningTeamId);
     }
 
+    [Fact]
+    public async Task F1_AMessageRegardingOnlyAContact_KeepsTheMessagesOwnerAndAudience_NoBusinessUnitTeam()
+    {
+        // uac-r2 F1: a Resolved group message (not Direct: it carries a typed regarding) regarding only a CONTACT, owned by its
+        // sender (a user). It has no ownership parent to give its attachment: through the create-time filing the attachment's only
+        // parent would be the message, and an unfiled user-owned parent hands a child its business unit's team.
+        var contactId = Guid.Parse("38803880-0000-4000-8000-0000000000d1");
+        var sender = Guid.Parse("38803880-0000-4000-8000-0000000000d2");
+        var rig = new MessageAttachmentFilingRig(noRegarding: true, thread: GroupThread);
+        rig.World.Directory.Write("sprk_communication", CommunicationId, new Dictionary<string, object?>
+        {
+            ["sprk_regardingperson"] = new EntityReference("contact", contactId),
+            ["sprk_regardingrecordid"] = contactId.ToString(),
+            ["ownerid"] = new EntityReference("systemuser", sender),
+            ["owningteam"] = null,
+        });
+
+        var result = await rig.Materializer().MaterializeAsync(rig.Send());
+
+        result.Succeeded.Should().BeTrue(result.Problem?.Detail);
+        var created = rig.CreatedDocument;
+        created.Attributes.Keys.Intersect(EmailDocumentFilingMap.OwnedColumns).Should().BeEmpty("filed to no record");
+        var messageOwner = await rig.MessageOwnerAsync();
+        Held(created, "ownerid").Should().Be(messageOwner.IsOwned ? messageOwner.OwningTeamId : null,
+            "it keeps the message's own owner answer (the attachment as content of the message)");
+        created.GetAttributeValue<EntityReference>("ownerid")?.LogicalName.Should().NotBe("team",
+            "no business unit team that could read the attachment but not the message");
+        created.Attributes.Should().NotContainKey(InheritedAccessPermission.Column, "the create-time filing was not asked");
+        rig.World.MarkerWrites.Should().BeEmpty();
+    }
+
     private static void AssertKeptTheMessagesAudience(MessageAttachmentFilingRig rig, RecordOwnerResolution messageOwner)
     {
         var created = rig.CreatedDocument;

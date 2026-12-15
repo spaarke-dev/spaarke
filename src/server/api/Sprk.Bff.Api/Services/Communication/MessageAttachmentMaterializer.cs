@@ -403,7 +403,8 @@ public sealed class MessageAttachmentMaterializer
     /// (<see cref="IsDirectAsync"/>, uac-r2 F1): the row's thread, else the thread the send names
     /// (<see cref="MaterializeAttachmentRequest.ThreadId"/> — the row names no thread yet, the send's thread join runs after the
     /// materialize step). A reply in a 1:1 thread that also names a record is Direct. A thread that is missing or cannot be
-    /// read keeps the narrower audience (fail closed: not filed). Every other message goes through the create-time
+    /// read keeps the narrower audience (fail closed: not filed). A message filed under no ownership parent (one regarding only a
+    /// contact, account or organization; uac-r2 F1) keeps its audience too. Every other message goes through the create-time
     /// filing (<see cref="AttachmentFiling.FileLikeMessage"/>), which files it only while the message is Resolved. With no filing
     /// composed, a Resolved message's attachment is <see cref="AttachmentFiling.Refused"/> (never created unfiled) and any other
     /// is created as built. A read fault (a missing row included: the read throws) propagates: nothing is uploaded, and the caller
@@ -427,6 +428,18 @@ public sealed class MessageAttachmentMaterializer
             _logger.LogInformation(
                 "Message {CommunicationId} is a Direct message; its attachment keeps the message's owner and audience and is not "
                 + "filed. CorrelationId: {CorrelationId}", communicationId, correlationId);
+            return AttachmentFiling.KeepMessageAudience;
+        }
+
+        // uac-r2 F1 (#3880): only a message filed under an ownership parent (a matter, project, ...) has a filing to give its
+        // attachment. One that regards only a contact, account or organization has none: through the create-time filing its
+        // attachment's only parent would be the message, and an unfiled user-owned parent hands a child its business unit's
+        // team, which could then read the attachment but not the message. It keeps the message's owner and audience.
+        if (Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.ParentsOf(message).Count == 0)
+        {
+            _logger.LogInformation(
+                "Message {CommunicationId} is filed under no ownership parent; its attachment keeps the message's owner and "
+                + "audience and is not filed. CorrelationId: {CorrelationId}", communicationId, correlationId);
             return AttachmentFiling.KeepMessageAudience;
         }
 
