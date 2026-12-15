@@ -7,10 +7,14 @@
 //     (no change to it); task 156's later parts rely on it.
 //
 // The REAL resolver, mirror and restamper run over EmailFilingMirrorWorld (Dataverse, the index queue and the caller's rights are
-// the only doubles, ADR-038 §4). The steps are the ones the communication re-file route runs after the write
-// (ChildRecordEndpoints.UpdateAsync): the reparent, the core-ancestor re-stamp, then the inherited Access Permission refresh.
+// the only doubles, ADR-038 §4). After the reparent the test runs THE step the communication re-file route runs after the write
+// (RefileCompletionStep.AfterWriteAsync, called by ChildRecordEndpoints.UpdateAsync), not a hand copy of its parts. Note: for an
+// email C the mirror's session already refreshes C's Access Permission inside the reparent (review R1-K3,
+// EmailDocumentFilingMirror AlignAsync), so the value asserted here is decided there; the step's own refresh repeats it (task 156
+// review: with the step skipped for C these assertions still hold).
 
 using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse;
@@ -38,17 +42,29 @@ public sealed class CommunicationRefileAccessFloorTests
         return world;
     }
 
-    /// <summary>The communication re-file route's steps for C: the reparent, then (as <c>ChildRecordEndpoints.UpdateAsync</c>) the
-    /// core-ancestor re-stamp and the inherited Access Permission refresh.</summary>
+    /// <summary>The communication re-file route's steps for C: the reparent, then THE step the route runs after a committed write
+    /// (<see cref="RefileCompletionStep.AfterWriteAsync"/>, as <c>ChildRecordEndpoints.UpdateAsync</c> calls it): the core-ancestor
+    /// re-stamp, the inherited Access Permission refresh and the secure-child follow-up.</summary>
     private static async Task<RecordOwnerResolution> RefileCAsync(EmailFilingMirrorWorld world, RecordReparent request)
     {
+        // Whether C was isolated is read BEFORE the write, from its owning team (as the route reads it from the row it fetched).
+        var teamBefore = world.CommunicationRow.GetAttributeValue<EntityReference>("owningteam")?.Id;
+
         var answer = await world.RefileAsync(request);
         if (answer.IsRefused)
             return answer;
 
-        await world.Restamper.AfterWriteAsync(
-            "sprk_communication", CommunicationId, request.ParentChanges.Keys.ToArray(), CancellationToken.None);
-        await world.Restamper.RefreshInheritedAccessPermissionAsync("sprk_communication", CommunicationId, CancellationToken.None);
+        var outcome = new OwnedChildWrite.RefileOutcome
+        {
+            Written = true,
+            ParentsUnchanged = answer.ParentsUnchanged,
+            SecureExitCaller = request.SecureExitCaller,
+            Resolution = answer,
+        };
+        await RefileCompletionStep.AfterWriteAsync(
+            "sprk_communication", CommunicationId, request.ParentChanges.Keys.ToArray(), outcome,
+            async () => teamBefore is { } team && await world.Children.IsSecureOwnerTeamAsync(team, CancellationToken.None),
+            world.Restamper, world.Children, NullLogger.Instance);
         return answer;
     }
 

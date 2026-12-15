@@ -466,34 +466,57 @@ public sealed class EmailDocumentRefileDelegationPutTests : IClassFixture<EmailD
         { StatusCodes.Status500InternalServerError, "child_record.no_decision" },
     };
 
+    private static IResult CommunicationSide(int status, string? reasonCode, string subject) => Results.Problem(
+        statusCode: status, title: "Not permitted",
+        detail: $"The communication {CommunicationId} was not saved: communication '{subject}' refused.",
+        extensions: new Dictionary<string, object?> { ["reasonCode"] = reasonCode, ["communicationId"] = CommunicationId });
+
+    /// <summary>The REAL route's answer for an ordinary document in the same situation, where the route has a fixed body for it:
+    /// 403 (no AppendTo on the target), 404 (the document is not found; a C-side 409 secure refusal reads as it), 500 (the write
+    /// faulted). A 400 or 503 of the ordinary route carries its own exception message or refusal reason, so it has no fixed body
+    /// to compare with: null.</summary>
+    private async Task<PutAnswer?> OrdinaryDocumentAnswerAsync(int status)
+    {
+        World.StandardDocuments();
+        switch (status)
+        {
+            case StatusCodes.Status403Forbidden:
+                return await PutAsync(HandLinked, new { matterLookup = NewMatter }, NoAppendTo);
+            case StatusCodes.Status404NotFound or StatusCodes.Status409Conflict:
+                _fixture.MissingDocuments[Eml] = true;
+                return await PutAsync(Eml, new { matterLookup = NewMatter });
+            case StatusCodes.Status500InternalServerError:
+                _fixture.FailingUpdates[HandLinked] = true;
+                return await PutAsync(HandLinked, new { matterLookup = NewMatter });
+            default:
+                return null;
+        }
+    }
+
     [Theory]
     [MemberData(nameof(CommunicationSideKinds))]
-    public async Task Q3_EveryCommunicationSideKind_MapsToTheRoutesOwnBody_ByteForByte_NamingNoCommunication(int status, string? reasonCode)
+    public async Task Q3_EveryCommunicationSideKind_MapsToTheOrdinaryDocumentsAnswer_ByteForByte_NamingNoCommunication(int status, string? reasonCode)
     {
-        var routeId = Eml.ToString();
-        var communicationSide = Results.Problem(
-            statusCode: status, title: "Not permitted",
-            detail: $"The communication {CommunicationId} was not saved: communication 'Re: Smith v Jones' refused.",
-            extensions: new Dictionary<string, object?> { ["reasonCode"] = reasonCode, ["communicationId"] = CommunicationId });
-        var expected = status switch
-        {
-            StatusCodes.Status403Forbidden => Sprk.Bff.Api.Infrastructure.Errors.ProblemDetailsHelper.Forbidden(
-                Sprk.Bff.Api.Api.Filters.FinanceAuthorizationFilter.InsufficientRightsReasonCode,
-                "You do not have permission to file this document under that record.", Trace),
-            StatusCodes.Status404NotFound or StatusCodes.Status409Conflict => DataverseDocumentsEndpoints.DocumentNotFound(routeId, Trace),
-            StatusCodes.Status400BadRequest => Sprk.Bff.Api.Infrastructure.Errors.ProblemDetailsHelper.ValidationError(
-                DocumentPutEmailRefile.InvalidRefileDetail),
-            StatusCodes.Status503ServiceUnavailable => Results.Problem(
-                statusCode: 503, title: "Service Unavailable", detail: "The document could not be filed now. Nothing was saved; try again.",
-                extensions: new Dictionary<string, object?> { ["traceId"] = Trace }),
-            _ => DataverseDocumentsEndpoints.UpdateFailed(Trace),
-        };
+        var mapped = await PutAnswer.ExecuteAsync(
+            DocumentPutEmailRefile.Map(CommunicationSide(status, reasonCode, "Re: Smith v Jones"), Eml.ToString(), Trace));
 
-        var mapped = await PutAnswer.ExecuteAsync(DocumentPutEmailRefile.Map(communicationSide, routeId, Trace));
-
-        mapped.ShouldBeIdenticalTo(await PutAnswer.ExecuteAsync(expected));
         mapped.Status.Should().Be((HttpStatusCode)status == HttpStatusCode.Conflict ? HttpStatusCode.NotFound : (HttpStatusCode)status);
         NamesNoCommunication(mapped);
+
+        // Condition 4: nothing of C's answer (its reason, its detail, its subject) tells two refusals apart.
+        var otherRefusal = await PutAnswer.ExecuteAsync(
+            DocumentPutEmailRefile.Map(CommunicationSide(status, "another.reason", "Privileged: board minutes"), Eml.ToString(), Trace));
+        mapped.ShouldBeIdenticalTo(otherRefusal);
+
+        // And it is the ordinary document's own answer, taken from the real route (not rebuilt here), where the route has one:
+        // the same status, body bytes and content type (the host's middleware headers are not part of Map's result; the route-level
+        // Q3 tests above compare those too).
+        if (await OrdinaryDocumentAnswerAsync(status) is { } ordinary)
+        {
+            ordinary.Status.Should().Be(mapped.Status, ordinary.Body);
+            mapped.Body.Should().Be(ordinary.Body);
+            mapped.Headers["Content-Type"].Should().Be(ordinary.Headers["Content-Type"]);
+        }
     }
 
     [Theory]
@@ -832,6 +855,9 @@ public sealed class EmailDocumentRefileDelegationPutFixture : DocumentDestroyAut
     /// <summary>Every document the route wrote through the document service.</summary>
     internal ConcurrentQueue<Guid> DocumentUpdates { get; } = new();
 
+    /// <summary>Document ids whose write through the document service faults (Dataverse down).</summary>
+    internal ConcurrentDictionary<Guid, bool> FailingUpdates { get; } = new();
+
     internal void Fresh()
     {
         Reset();
@@ -846,6 +872,7 @@ public sealed class EmailDocumentRefileDelegationPutFixture : DocumentDestroyAut
         RouteReparents.Clear();
         MissingDocuments.Clear();
         DocumentUpdates.Clear();
+        FailingUpdates.Clear();
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -882,6 +909,8 @@ public sealed class EmailDocumentRefileDelegationPutFixture : DocumentDestroyAut
                 .Returns((string id, UpdateDocumentRequest request, CancellationToken _) =>
                 {
                     var documentId = Guid.Parse(id);
+                    if (FailingUpdates.ContainsKey(documentId))
+                        throw new InvalidOperationException("Test: the document write faulted.");
                     DocumentUpdates.Enqueue(documentId);
                     var fields = DocumentPutEmailRefile.LinkChangesOf(request).ToDictionary(c => c.Key, c => (object?)c.Value);
                     if (request.Name is { } name)
