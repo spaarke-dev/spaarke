@@ -28,6 +28,7 @@ import { readHostThemeKind } from '@shared/taskpane/services/hostThemeKind';
 import {
   changeCommunicationFiling,
   clearCommunicationFiling,
+  confirmCommunicationFiling,
   type CommunicationFilingOutcome,
 } from '@shared/taskpane/services/communicationFilingService';
 import { DIALOG_OPTIONS } from './quickSaveDialog';
@@ -208,6 +209,15 @@ export function openRefileDialog(request: RefileDialogRequest): Promise<RefileOu
       let answer: CommunicationFilingOutcome;
       try {
         answer = await run();
+        // Task 157c (157-brief, "Change confirms the email"): a successful move is followed by the status-only PATCH,
+        // and only then is it a change. A status step that fails after the saved move is unfinished, never success.
+        if (answer.ok && message.type === 'change') {
+          const moved = answer;
+          const confirmed = await confirmCommunicationFiling(filing);
+          answer = confirmed.ok
+            ? { ok: true, documentsLeftBehind: Math.max(moved.documentsLeftBehind, confirmed.documentsLeftBehind) }
+            : { ok: false, reason: 'unfinished' };
+        }
       } finally {
         applying = false;
       }

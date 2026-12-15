@@ -221,7 +221,8 @@ describe('Change', () => {
     const outcome = open();
     await fromPage({ type: 'change', requestId: 1, record: PROJECT_ROW });
 
-    expect(mockFetch).toHaveBeenCalledTimes(1);
+    // Task 157c: the move, then the status-only confirm (refileDialog.confirm.test.tsx pins the second body).
+    expect(mockFetch).toHaveBeenCalledTimes(2);
     const [url, init] = mockFetch.mock.calls[0]!;
     expect(url).toBe(`https://bff/api/communications/${COMM}/filing`);
     expect(JSON.parse(init.body as string)).toEqual({
@@ -337,6 +338,7 @@ describe('Cancel and close', () => {
     void open();
     await fromPage({ type: 'change', requestId: 1, record: PROJECT_ROW });
     await fromPage({ type: 'clear', requestId: 2 });
-    expect(mockFetch).toHaveBeenCalledTimes(1);
+    // The change's move + its status confirm (task 157c); the clear sends nothing.
+    expect(mockFetch).toHaveBeenCalledTimes(2);
   });
 });

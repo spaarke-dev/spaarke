@@ -13,8 +13,25 @@
 import type { EntitySearchResult, EntityType } from '@shared/taskpane/hooks/useEntitySearch';
 import type { ResolvedRelatedRecord } from '@shared/taskpane/services/documentIdentityService';
 
-/** The record types the dialog's picker offers (as the save picker: `SAVE_TARGET_TYPES`). */
+/** The record types the dialog's picker can ever offer (as the save picker: `SAVE_TARGET_TYPES`). */
 export const REFILE_TARGET_TYPES: readonly EntityType[] = ['Matter', 'Project'];
+
+const TARGET_TYPE_BY_LOGICAL_NAME: Readonly<Record<string, EntityType>> = {
+  sprk_matter: 'Matter',
+  sprk_project: 'Project',
+};
+
+/**
+ * Task 157c: the types the picker offers for an email filed to `current` — ONLY the type it is filed to now. Cross-type
+ * Change is an OPEN owner question (157-brief, decision after 157b: the server keeps the ADR-024 pair in step only for a
+ * same-type move, and the add-in has no `sprk_recordtype_ref` ids to send). Not filed, or filed to a type the picker
+ * cannot offer → none (the dialog then offers Clear only). Widening to both types is this one line:
+ * `return REFILE_TARGET_TYPES;`.
+ */
+export function refileTargetTypesFor(current: ResolvedRelatedRecord | null | undefined): readonly EntityType[] {
+  const type = current ? TARGET_TYPE_BY_LOGICAL_NAME[current.entityType.trim().toLowerCase()] : undefined;
+  return type && REFILE_TARGET_TYPES.includes(type) ? [type] : [];
+}
 
 // ── Words (pinned by the tests; owner and review copy) ─────────────────────────────────────────────────────────────
 

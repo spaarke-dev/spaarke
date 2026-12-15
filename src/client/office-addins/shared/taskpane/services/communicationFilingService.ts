@@ -72,6 +72,9 @@ export function buildMoveBody(
   }
   const body: Record<string, string | null> = { [`${lookup.navigation}@odata.bind`]: `/${lookup.entitySet}(${id})` };
   const old = current ? lookupOf(current.entityType) : undefined;
+  // Task 157c: unreachable from the dialog for now — its picker offers only the type C is filed to
+  // (`refileTargetTypesFor`), because cross-type Change is an OPEN owner question (157-brief, decision after 157b: the
+  // server keeps the ADR-024 pair in step only for a same-type move). Kept so widening the picker stays a one-line change.
   if (old && old.navigation !== lookup.navigation) {
     body[`${old.navigation}@odata.bind`] = null;
   }
@@ -89,6 +92,21 @@ export function buildClearBody(current: FilingRecordRef): Record<string, null> |
     sprk_regardingrecordname: null,
     [`${lookup.navigation}@odata.bind`]: null,
   };
+}
+
+/**
+ * `sprk_associationstatus` = Resolved — the value the shared Communication components send
+ * (`ASSOCIATION_STATUS_RESOLVED` in `EmailConnectionsReview.helpers.tsx`, through `changeCommunicationStatusViaBff`).
+ */
+export const ASSOCIATION_STATUS_RESOLVED = 100000000;
+
+/**
+ * Task 157c (157-brief, decision after 157b — "Change confirms the email"): the status-only body sent to the same route
+ * after a successful Change. The user's pick is a human confirmation (task 140), and only a Resolved email's documents
+ * follow it (task 158). Clear never sends it.
+ */
+export function buildConfirmBody(): Record<string, number> {
+  return { sprk_associationstatus: ASSOCIATION_STATUS_RESOLVED };
 }
 
 /** What a filing PATCH came to. Never thrown. */
@@ -123,7 +141,7 @@ function textOf(body: Record<string, unknown> | null, field: 'detail' | 'title')
 /** Sends one filing body and maps the answer. */
 export async function patchCommunicationFiling(
   request: CommunicationFilingRequest,
-  body: Record<string, string | null>
+  body: Record<string, string | number | null>
 ): Promise<CommunicationFilingOutcome> {
   const { apiBaseUrl, getAccessToken, communicationId } = request;
   const id = guidOf(communicationId);
@@ -191,6 +209,11 @@ export function changeCommunicationFiling(
     });
   }
   return patchCommunicationFiling(request, body);
+}
+
+/** Task 157c: confirm C (status Resolved) after a successful Change — the same route, the status-only body. */
+export function confirmCommunicationFiling(request: CommunicationFilingRequest): Promise<CommunicationFilingOutcome> {
+  return patchCommunicationFiling(request, buildConfirmBody());
 }
 
 /** Clear: unfile C (and its email documents) from `current`. */

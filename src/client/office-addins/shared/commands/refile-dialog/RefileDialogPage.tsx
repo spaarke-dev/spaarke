@@ -4,10 +4,10 @@ import { RelatedToPicker } from '@shared/taskpane/components/RelatedToPicker';
 import type { EntitySearchResult, EntityType } from '@shared/taskpane/hooks/useEntitySearch';
 import {
   DOCUMENTS_LEFT_BEHIND_TEXT,
-  REFILE_TARGET_TYPES,
   REFILE_UNFINISHED_TEXT,
   clearConfirmText,
   recordLabel,
+  refileTargetTypesFor,
   type RefileApplyResult,
   type RefileDialogInit,
 } from '../refileDialogProtocol';
@@ -17,7 +17,9 @@ import type { RefileDialogBridge } from './refileDialogBridge';
  * The Change / Clear filing dialog's page (task 157b). UI only: every search and the filing PATCH are the pane's,
  * through {@link RefileDialogBridge}.
  *
- * - The picker is the pane's own `RelatedToPicker` (Matter and Project, as the save picker), no "+ New".
+ * - The picker is the pane's own `RelatedToPicker`, no "+ New". Task 157c: it offers only the type the email is filed to
+ *   now (`refileTargetTypesFor` — cross-type Change is an open owner question); with none to offer there is no picker
+ *   and no Change, only Clear.
  * - **Change** is enabled once a record other than the current one is picked.
  * - **Clear** shows only when the email is filed; it asks "Remove this email and its saved files from {record}?" first.
  * - **Cancel** closes; nothing is sent.
@@ -73,6 +75,7 @@ export const RefileDialogPage: React.FC<RefileDialogPageProps> = ({ init, bridge
   const styles = useStyles();
   const current = init.currentRecord;
   const currentName = recordLabel(current);
+  const targetTypes = refileTargetTypesFor(current);
   const [picked, setPicked] = useState<EntitySearchResult | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: 'pick' });
   const [notice, setNotice] = useState<Notice>(null);
@@ -165,18 +168,20 @@ export const RefileDialogPage: React.FC<RefileDialogPageProps> = ({ init, bridge
         Change where this email is filed
       </Text>
       <Text className={styles.current}>{current ? `Filed to ${currentName}` : 'Not filed to a record'}</Text>
-      <RelatedToPicker
-        value={picked}
-        onChange={record => {
-          setPicked(record);
-          setNotice(null);
-        }}
-        candidates={[]}
-        onSearch={bridge.search}
-        allowedTypes={[...REFILE_TARGET_TYPES]}
-        defaultType={entityTypeOf(current?.entityType)}
-        disabled={working}
-      />
+      {targetTypes.length > 0 && (
+        <RelatedToPicker
+          value={picked}
+          onChange={record => {
+            setPicked(record);
+            setNotice(null);
+          }}
+          candidates={[]}
+          onSearch={bridge.search}
+          allowedTypes={[...targetTypes]}
+          defaultType={entityTypeOf(current?.entityType)}
+          disabled={working}
+        />
+      )}
       {notice && (
         <MessageBar intent={notice.intent}>
           <MessageBarBody>
@@ -185,9 +190,11 @@ export const RefileDialogPage: React.FC<RefileDialogPageProps> = ({ init, bridge
         </MessageBar>
       )}
       <div className={styles.actions}>
-        <Button appearance="primary" disabled={!canChange} onClick={() => void handleChange()}>
-          Change
-        </Button>
+        {targetTypes.length > 0 && (
+          <Button appearance="primary" disabled={!canChange} onClick={() => void handleChange()}>
+            Change
+          </Button>
+        )}
         {current && (
           <Button
             disabled={working}

@@ -121,10 +121,12 @@ describe('Change / Clear protocol, page ↔ pane', () => {
       record: { id: MATTER_ROW.id },
       documentsLeftBehind: 0,
     });
-    expect(mockFetch).toHaveBeenCalledTimes(1);
+    // Task 157c: the move, then the status-only confirm (Change confirms the email).
+    expect(mockFetch).toHaveBeenCalledTimes(2);
     expect(JSON.parse(mockFetch.mock.calls[0]![1].body as string)).toEqual({
       'sprk_RegardingMatter@odata.bind': `/sprk_matters(${MATTER_ROW.id})`,
     });
+    expect(JSON.parse(mockFetch.mock.calls[1]![1].body as string)).toEqual({ sprk_associationstatus: 100000000 });
     expect(closed).toHaveBeenCalled();
   });
 

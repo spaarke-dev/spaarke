@@ -62,11 +62,12 @@ async function pick(name: string): Promise<void> {
 const changeButton = () => screen.getByRole('button', { name: 'Change' });
 
 describe('RefileDialogPage', () => {
-  it('shows where the email is filed, a Matter/Project picker, and Change disabled until a record is picked', () => {
+  it('shows where the email is filed, a picker of its own type, and Change disabled until a record is picked', () => {
     renderPage();
     expect(screen.getByText('Filed to Acme v. Beta')).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: 'Matter' })).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: 'Project' })).toBeInTheDocument();
+    // Task 157c: same-type only while cross-type Change is an open owner question (refileDialog.confirm.test.tsx).
+    expect(screen.queryByRole('radio', { name: 'Project' })).toBeNull();
     expect(screen.queryByRole('radio', { name: 'Invoice' })).toBeNull();
     expect(screen.queryByRole('button', { name: /new/i })).toBeNull();
     expect(changeButton()).toBeDisabled();
