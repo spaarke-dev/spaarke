@@ -44,3 +44,7 @@ asserts the links' type, columns and attribute. Mutants that now fail tests: act
 3. The join's security: the caller's read applies to the linked Action rows, and an unreadable Action reads as a null link.
 4. The key spelling of a linked column in the answer (`act.sprk_regardingipright`, or the escaped / `_value` forms the reader also accepts).
 5. The paging cookie: the single page of `MaxRows`; a full page is refused (422), not paged.
+
+## uac-r2 (2026-12-15): AGREE at 08d2b89210 after two full passes and a scoped check
+- Live check (vi), added: the response key for the type lookup value (`_sprk_eventtype_ref_value`). If it is spelled differently live, hasLookup reads false and the label falls back to the code (label only, not what is returned).
+- Live checks (i)-(vi) must be recorded here before the timeline is shown to non-admin users beyond DEV.
