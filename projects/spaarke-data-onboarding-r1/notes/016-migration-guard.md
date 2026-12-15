@@ -182,3 +182,8 @@ the `$select`, the JSON parse of the batch lookup and "content not migrated in a
 - **E-3 Rule 2 Budget Alert after release.** It fires on a released imported matter even when that matter is baselined or Don't
   Monitor. Tasks 041 and 045 own the fix (the baseline / monitoring policy); no code here.
 - **062 resync scope** (from E-5): resync the batch's projects, contacts and invoices as well as its matters.
+
+## Publish size (BFF, NFR-01)
+
+Measured 2026-12-15 from fresh worktrees, Release publish, Compress-Archive Optimal: 3d0f9aa56f (before 016) 45,164,717 B; 165372061d (016 merged) 45,186,957 B. Delta +22,240 B; 185 files each side. Total 43.1 MB, under the 55 MB review line. No new package.
+
