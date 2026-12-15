@@ -181,7 +181,7 @@ The build gets a full ontology-r1 review.
 
 ## Adversarial review (2026-12-15) and ontology-r1's follow-up
 
-**F1 (security).** `MatterSummaryWorkflow` gave the narrator the caller's alert type and severity. The narrative is saved onto the matter as the card's summary (the matter-summary consumer row says so), and the card is a shared store. So a user who cannot see a Signal could learn of it from the card. This breaks conditions 4 and 6. Owner decision pending.
+**F1 (security).** `MatterSummaryWorkflow` gave the narrator the caller's alert type and severity. The narrative is saved onto the matter as the card's summary (the matter-summary consumer row says so), and the card is a shared store. So a user who cannot see a Signal could learn of it from the card. This breaks conditions 4 and 6. **Owner decided 2026-12-15: leave alerts out of the matter summary entirely**; Copilot's finance answer keeps its per-caller list.
 
 ontology-r1 agrees to the fix with these conditions:
 - (a) The workflow reads no alerts and passes `ActiveSignals = null`, with or without a user. The reader call and the reader's injection are removed.
