@@ -327,15 +327,18 @@ public static class FileAccessEndpoints
                 identity.DocumentId, excludedDocumentId: null, keys, context, logger, ct);
 
             // Task 157a (S16): the .eml's communication id, so the pane can call the filing PATCH — only when the caller may read that
-            // communication (DocumentEmailIdentityFilter.ReadableCommunicationIdAsync); omitted otherwise, the rest of the answer unchanged.
-            var communicationId = await DocumentEmailIdentityFilter.ReadableCommunicationIdAsync(
+            // communication (DocumentEmailIdentityFilter.ReadableCommunicationAsync); omitted otherwise, the rest of the answer unchanged.
+            // Fix round 1 (D-R1): with it, the communication's OWN record when the caller may also read that record, the filing Change
+            // and Clear act on.
+            var communication = await DocumentEmailIdentityFilter.ReadableCommunicationAsync(
                 identity.RelatedCommunication, dataverse, context, logger, ct);
             return TypedResults.Ok(response with
             {
                 SavedAttachmentNames = savedAttachments?.Names,
                 SavedAttachmentCounts = savedAttachments?.Counts,
                 SavedAttachmentFiles = savedAttachments?.Files,
-                CommunicationId = communicationId,
+                CommunicationId = communication?.Id,
+                CommunicationRecord = communication?.Record,
             });
         }
 

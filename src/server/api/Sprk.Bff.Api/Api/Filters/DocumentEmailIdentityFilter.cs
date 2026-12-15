@@ -129,6 +129,9 @@ public sealed class DocumentEmailIdentityFilter : IEndpointFilter
     /// <summary>The fixed label of the communication check's log lines (no ids).</summary>
     private const string CommunicationSurface = "email-identity:communication";
 
+    /// <summary>The table whose missing Read privilege is a "cannot read" decision (<see cref="CallerMayReadCommunicationAsync"/>).</summary>
+    private const string CommunicationTable = "sprk_communication";
+
     /// <summary>
     /// Task 157a (R11 / uac-r2 review S16): when only the email's communication exists (no <c>.eml</c> the caller may read), its id and
     /// the record it is filed to — or <see langword="null"/>, which leaves the <c>not_saved</c> answer byte for byte as it is without a
@@ -171,24 +174,49 @@ public sealed class DocumentEmailIdentityFilter : IEndpointFilter
             throw DocumentUrlIdentityResolution.EmailLookupUnavailable();
         }
 
-        if (!readable
-            || !await FileAccessEndpoints.CallerMayReadDerivedRecordAsync(
-                record, services.GetRequiredService<CallerRecordAccessProbe>(), httpContext, logger, ct))
+        if (!readable)
+        {
+            return null;
+        }
+
+        return await ReadableRecordAsync(record, dataverse, httpContext, logger, ct) is { } readableRecord
+            ? (communication.Id.ToString("D"), readableRecord)
+            : null;
+    }
+
+    /// <summary>
+    /// The record a communication is filed to, as the answer names it, when the caller may read it
+    /// (<see cref="FileAccessEndpoints.CallerMayReadDerivedRecordAsync"/>, task 132's derived-record check: a fault is "no"); else
+    /// <see langword="null"/>. The display read runs only after the check passed.
+    /// </summary>
+    private static async Task<RelatedRecordIdentity?> ReadableRecordAsync(
+        Microsoft.Xrm.Sdk.EntityReference record,
+        IGenericEntityService dataverse,
+        HttpContext httpContext,
+        ILogger logger,
+        CancellationToken ct)
+    {
+        if (!await FileAccessEndpoints.CallerMayReadDerivedRecordAsync(
+                record, httpContext.RequestServices.GetRequiredService<CallerRecordAccessProbe>(), httpContext, logger, ct))
         {
             return null;
         }
 
         var display = await DocumentUrlIdentityResolution.ResolveRelatedRecordDisplayAsync(record, dataverse, logger, ct);
-        return (communication.Id.ToString("D"), new RelatedRecordIdentity(
-            record.LogicalName, record.Id.ToString("D"), record.Name, display.DisplayName, display.Number));
+        return new RelatedRecordIdentity(
+            record.LogicalName, record.Id.ToString("D"), record.Name, display.DisplayName, display.Number);
     }
 
     /// <summary>
     /// Task 157a (S16): the id of a resolved <c>.eml</c>'s communication when the caller may read it
     /// (<see cref="CallerMayReadCommunicationAsync"/>), else <see langword="null"/> (no communication, not readable, or a check that faulted:
-    /// the field is omitted and the resolved answer is otherwise unchanged).
+    /// the field is omitted and the resolved answer is otherwise unchanged). Fix round 1 (D-R1): with it, the record the communication
+    /// ITSELF is filed to (<see cref="DocumentUrlIdentityResolution.CommunicationRecordOf"/>, the same rule as the communication-only
+    /// answer), only when the caller may also read that record (<see cref="ReadableRecordAsync"/>) — the record Change and Clear act on,
+    /// which can differ from the <c>.eml</c>'s own <c>relatedRecord</c>. <c>Record</c> is <see langword="null"/> when the communication
+    /// is unfiled, its record is not readable, or that read faulted; the id is still given.
     /// </summary>
-    internal static async Task<string?> ReadableCommunicationIdAsync(
+    internal static async Task<(string Id, RelatedRecordIdentity? Record)?> ReadableCommunicationAsync(
         Microsoft.Xrm.Sdk.EntityReference? communication,
         IGenericEntityService dataverse,
         HttpContext httpContext,
@@ -200,15 +228,24 @@ public sealed class DocumentEmailIdentityFilter : IEndpointFilter
             return null;
         }
 
+        // One app-only read of the communication, shared by the Restricted veto (read only for a caller who is not internal) and, after
+        // the check passed, the record it is filed to.
+        Microsoft.Xrm.Sdk.Entity? row = null;
+        var columns = DocumentUrlIdentityResolution.CommunicationRecordColumns.Append(InheritedAccessPermission.Column).ToArray();
+        async Task<Microsoft.Xrm.Sdk.Entity?> RowAsync(CancellationToken token) =>
+            row ??= await dataverse.RetrieveAsync(communication.LogicalName, communication.Id, columns, token);
+
         try
         {
             var readable = await CallerMayReadCommunicationAsync(
                 communication.Id,
-                async token => (await dataverse.RetrieveAsync(
-                        communication.LogicalName, communication.Id, new[] { InheritedAccessPermission.Column }, token))
+                async token => (await RowAsync(token))
                     ?.GetAttributeValue<Microsoft.Xrm.Sdk.OptionSetValue>(InheritedAccessPermission.Column)?.Value,
                 httpContext, logger, ct);
-            return readable ? communication.Id.ToString("D") : null;
+            if (!readable)
+            {
+                return null;
+            }
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -216,6 +253,21 @@ public sealed class DocumentEmailIdentityFilter : IEndpointFilter
                 "Email identity: the caller's access to communication {CommunicationId} could not be checked; its id is omitted.",
                 communication.Id);
             return null;
+        }
+
+        var id = communication.Id.ToString("D");
+        try
+        {
+            return await RowAsync(ct) is { } read && DocumentUrlIdentityResolution.CommunicationRecordOf(read) is { } record
+                ? (id, await ReadableRecordAsync(record, dataverse, httpContext, logger, ct))
+                : (id, null);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex,
+                "Email identity: the record communication {CommunicationId} is filed to could not be read; it is omitted.",
+                communication.Id);
+            return (id, null);
         }
     }
 
@@ -255,6 +307,14 @@ public sealed class DocumentEmailIdentityFilter : IEndpointFilter
         catch (SdapProblemException ex) when (ex.StatusCode == StatusCodes.Status403Forbidden)
         {
             // The caller has no Dataverse systemuser: the read service refuses (THREAD_READ_FORBIDDEN). A decision, not a fault.
+            return false;
+        }
+        catch (DataverseForbiddenException ex) when (ex.IsMissingReadPrivilegeOn(CommunicationTable))
+        {
+            // Fix round 1 (S16 503 oracle): the caller's roles hold no Read privilege on sprk_communication, so Dataverse refuses the
+            // caller's own read. That depends only on the caller, so it is a decision ("cannot read"), answered as the byte-identical
+            // not_saved; as a 503 it answered only when a filed communication matched. Every other 403 (the application user's
+            // impersonation privilege, ADR-028; another table; another code) stays a fault.
             return false;
         }
 

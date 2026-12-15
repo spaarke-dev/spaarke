@@ -97,7 +97,7 @@ public sealed class DocumentEmailIdentityCommunicationOnlyContractTests
     }
 
     [Fact]
-    public async Task ResolvedEml_WhoseCommunicationTheCallerMayRead_CarriesTheCommunicationId()
+    public async Task ResolvedEml_WhoseCommunicationTheCallerMayRead_CarriesTheCommunicationIdAndItsRecord()
     {
         var world = World.Create();
         world.EmlId = Guid.NewGuid();
@@ -106,7 +106,95 @@ public sealed class DocumentEmailIdentityCommunicationOnlyContractTests
 
         body.GetProperty("resolved").GetBoolean().Should().BeTrue();
         body.GetProperty("communicationId").GetString().Should().Be(world.CommunicationId.ToString("D"));
-        body.TryGetProperty("communicationRecord", out _).Should().BeFalse("a resolved answer names its record in relatedRecord");
+
+        // Fix round 1, D-R1: the resolved answer also names C's OWN filing, the record Change and Clear act on.
+        var record = body.GetProperty("communicationRecord");
+        record.GetProperty("entityType").GetString().Should().Be("sprk_matter");
+        record.GetProperty("id").GetString().Should().Be(world.MatterId.ToString("D"));
+        record.GetProperty("displayName").GetString().Should().Be("Acme v. Widget");
+    }
+
+    [Fact]
+    public async Task ScenarioA_ResolvedEmlFiledElsewhereThanItsCommunication_ReportsTheCommunicationsOwnRecord()
+    {
+        // Fix round 1, D-R1 (review scenario A): the .eml's own slot names one matter, C is filed to another. Change and Clear act on C, so
+        // communicationRecord must be C's record, never the .eml's relatedRecord.
+        var world = World.Create();
+        world.EmlId = Guid.NewGuid();
+        world.EmlMatterId = Guid.NewGuid();
+
+        var body = JsonDocument.Parse(await RawResolve(world)).RootElement;
+
+        body.GetProperty("relatedRecord").GetProperty("id").GetString().Should().Be(world.EmlMatterId.Value.ToString("D"));
+        body.GetProperty("communicationRecord").GetProperty("id").GetString().Should().Be(world.MatterId.ToString("D"));
+    }
+
+    [Fact]
+    public async Task ScenarioB_ResolvedEmlFiled_ButItsCommunicationUnfiled_CarriesNoCommunicationRecord()
+    {
+        // Fix round 1, D-R1 (review scenario B): the .eml names a record, C is filed to none. No communicationRecord, so the pane offers no
+        // Change (it would otherwise move or clear a filing C does not have).
+        var world = World.Create();
+        world.EmlId = Guid.NewGuid();
+        world.EmlMatterId = Guid.NewGuid();
+        world.Filed = false;
+
+        var raw = await RawResolve(world);
+
+        JsonDocument.Parse(raw).RootElement.GetProperty("communicationId").GetString().Should().Be(world.CommunicationId.ToString("D"));
+        raw.Should().NotContain("communicationRecord");
+    }
+
+    [Fact]
+    public async Task ResolvedEml_WhoseCommunicationsRecordTheCallerMayNotRead_OmitsTheCommunicationRecord()
+    {
+        var world = World.Create();
+        world.EmlId = Guid.NewGuid();
+        world.EmlMatterId = Guid.NewGuid();
+        world.MatterReadable = false;
+
+        var raw = await RawResolve(world);
+
+        raw.Should().NotContain("communicationRecord").And.NotContain(world.MatterId.ToString("D"));
+    }
+
+    [Fact]
+    public async Task InternalCaller_OnARestrictedCommunication_IsReported()
+    {
+        // Fix round 1 (F3), must-not-fire control of the Restricted veto: it applies to a caller who is not internal only.
+        var world = World.Create(external: false, accessPermission: Restricted);
+
+        var body = JsonDocument.Parse(await RawResolve(world)).RootElement;
+
+        body.GetProperty("communicationId").GetString().Should().Be(world.CommunicationId.ToString("D"));
+        body.GetProperty("communicationRecord").GetProperty("id").GetString().Should().Be(world.MatterId.ToString("D"));
+    }
+
+    [Fact]
+    public async Task ResolvedEml_ExternalCaller_OnAStandardCommunication_CarriesTheCommunicationIdAndRecord()
+    {
+        // Must-not-fire control of the resolved Restricted veto below: the same external caller and world, C not Restricted.
+        var world = World.Create(external: true, accessPermission: Standard);
+        world.EmlId = Guid.NewGuid();
+
+        var body = JsonDocument.Parse(await RawResolve(world)).RootElement;
+
+        body.GetProperty("resolved").GetBoolean().Should().BeTrue();
+        body.GetProperty("communicationId").GetString().Should().Be(world.CommunicationId.ToString("D"));
+        body.GetProperty("communicationRecord").GetProperty("id").GetString().Should().Be(world.MatterId.ToString("D"));
+    }
+
+    [Fact]
+    public async Task ResolvedEml_ExternalCaller_OnARestrictedCommunication_OmitsTheCommunicationIdAndRecord()
+    {
+        // Fix round 1 (F3): the Restricted veto on the resolved answer.
+        var world = World.Create(external: true, accessPermission: Restricted);
+        world.EmlId = Guid.NewGuid();
+
+        var raw = await RawResolve(world);
+
+        JsonDocument.Parse(raw).RootElement.GetProperty("resolved").GetBoolean().Should().BeTrue();
+        raw.Should().NotContain("communicationId").And.NotContain("communicationRecord");
     }
 
     [Fact]
@@ -120,15 +208,51 @@ public sealed class DocumentEmailIdentityCommunicationOnlyContractTests
         response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable, "a system fault keeps today's 503 rule");
     }
 
-    [Fact]
-    public async Task TheCallersCommunicationReadFaults_AnswersUnavailable_NeverNotSaved()
+    /// <summary>A Dataverse message naming the caller's missing table privilege (the shape of a live 0x80040220).</summary>
+    private static string MissingPrivilegeText(string privilege) =>
+        $"Principal user (Id=15715715-7157-1571-5715-715715715715, type=8, roleCount=1, privilegeCount=402, accessMode=0), is missing " +
+        $"{privilege} privilege (Id=0b3e3c4d-1d8b-4f2c-9a6e-157157157157) on OTC=10157 for entity 'sprk_communication'.";
+
+    public static TheoryData<string> ReadFaults => new()
     {
+        "plain-fault", "impersonation-privilege-403", "other-table-privilege-403", "other-code-403",
+    };
+
+    [Theory]
+    [MemberData(nameof(ReadFaults))]
+    public async Task TheCallersCommunicationReadFaults_AnswersUnavailable_NeverNotSaved(string fault)
+    {
+        // Every fault of the caller's C read that is NOT the caller's own missing Read privilege on sprk_communication stays 503 (fix round 1
+        // keeps that rule; only the missing-privilege 403 below is a decision).
         var world = World.Create();
-        world.ImpersonatedReadFaults = true;
+        world.ImpersonatedReadThrows = fault switch
+        {
+            "plain-fault" => new HttpRequestException("impersonated read faulted"),
+            "impersonation-privilege-403" => new DataverseForbiddenException("0x80040220", MissingPrivilegeText("prvActOnBehalfOfAnotherUser")),
+            "other-table-privilege-403" => new DataverseForbiddenException("0x80040220", MissingPrivilegeText("prvReadsprk_communicationthread")),
+            "other-code-403" => new DataverseForbiddenException("0x80040313", MissingPrivilegeText("prvReadsprk_communication")),
+            _ => throw new ArgumentOutOfRangeException(nameof(fault)),
+        };
 
         var response = await Send(world);
 
         response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+    }
+
+    [Fact]
+    public async Task CallerWithoutReadPrivilegeOnCommunication_IsByteIdentical_ToTheAnswerWithNoCommunication()
+    {
+        // Fix round 1 (F1, S16 503 oracle): a caller who holds no Read privilege on sprk_communication made the C read throw a 403, which
+        // answered 503 only when a filed C matched. It is the caller's own role, a decision: the byte-identical not_saved.
+        var world = World.Create();
+        world.ImpersonatedReadThrows = new DataverseForbiddenException("0x80040220", MissingPrivilegeText("prvReadsprk_communication"));
+
+        var refused = await RawResolve(world);
+        world.CommunicationExists = false;
+        var none = await RawResolve(world);
+
+        refused.Should().Be(none, "a missing Read privilege must not tell a caller that a filed communication exists");
+        JsonDocument.Parse(refused).RootElement.GetProperty("reason").GetString().Should().Be("not_saved");
     }
 
     [Fact]
@@ -243,6 +367,13 @@ public sealed class DocumentEmailIdentityCommunicationOnlyContractTests
         public bool EmlReadable { get; set; } = true;
         public bool CommunicationLookupFaults { get; set; }
         public bool ImpersonatedReadFaults { get; set; }
+
+        /// <summary>When set, the caller's impersonated C read throws this (fix round 1: a 403 of a given shape).</summary>
+        public Exception? ImpersonatedReadThrows { get; set; }
+
+        /// <summary>When set, the saved .eml's own matter slot (fix round 1, scenario A: filed elsewhere than C).</summary>
+        public Guid? EmlMatterId { get; set; }
+
         public List<QueryExpression> CommunicationQueries { get; } = new();
 
         public static World Create(bool external = false, int? accessPermission = null) =>
@@ -270,11 +401,7 @@ public sealed class DocumentEmailIdentityCommunicationOnlyContractTests
         entities
             .Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => IsArchiveLookup(q)), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => new EntityCollection(world.EmlId is { } emlId
-                ? new List<Entity>
-                {
-                    DocumentEmailIdentityResolutionTests.Row(
-                        emlId, ("sprk_relatedcommunication", new EntityReference("sprk_communication", world.CommunicationId))),
-                }
+                ? new List<Entity> { EmlRow(world, emlId) }
                 : new List<Entity>()));
         entities
             .Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => IsStandaloneLookup(q)), It.IsAny<CancellationToken>()))
@@ -314,6 +441,8 @@ public sealed class DocumentEmailIdentityCommunicationOnlyContractTests
         var probe = new RecordingProbe();
         if (world.MatterReadable)
             probe.Grant("sprk_matters", world.MatterId, AccessRights.Read);
+        if (world.EmlMatterId is { } emlMatterId)
+            probe.Grant("sprk_matters", emlMatterId, AccessRights.Read);
         Fixture.Probe.Set(probe);
 
         var query = new FakeImpersonatedQuery();
@@ -334,7 +463,9 @@ public sealed class DocumentEmailIdentityCommunicationOnlyContractTests
             ["sprk_communicationthreadid"] = world.ThreadId,
             ["sprk_privacystate"] = 100000000,
         }));
-        Fixture.Query.Set(query);
+        Fixture.Query.Set(world.ImpersonatedReadThrows is { } thrown
+            ? new ThrowingCommunicationQuery(query, thrown)
+            : query);
 
         var callers = new Mock<ICallerSystemUserResolver>();
         callers.Setup(c => c.ResolveAsync(It.IsAny<ClaimsPrincipal?>(), It.IsAny<CancellationToken>()))
@@ -354,6 +485,25 @@ public sealed class DocumentEmailIdentityCommunicationOnlyContractTests
             DocumentUrlIdentityResolutionTests.Spe(DocumentUrlIdentityResolutionTests.ResolvedFor("unused-drive", "unused-item")),
             entities,
             access);
+    }
+
+    private static Entity EmlRow(World world, Guid emlId)
+    {
+        var row = DocumentEmailIdentityResolutionTests.Row(
+            emlId, ("sprk_relatedcommunication", new EntityReference("sprk_communication", world.CommunicationId)));
+        if (world.EmlMatterId is { } matterId)
+            row["sprk_matter"] = new EntityReference("sprk_matter", matterId) { Name = "MAT-OTHER" };
+        return row;
+    }
+
+    /// <summary>The caller's C read (<c>sprk_communications</c>) throws a given exception; every other read is the inner fake's.</summary>
+    private sealed class ThrowingCommunicationQuery(FakeImpersonatedQuery inner, Exception thrown) : IImpersonatedCommunicationQuery
+    {
+        public Task<IReadOnlyList<Dictionary<string, JsonElement>>> QueryAsync(
+            string entitySetName, string? odataQuery, Guid callerSystemUserId, CancellationToken ct) =>
+            entitySetName == "sprk_communications"
+                ? throw thrown
+                : inner.QueryAsync(entitySetName, odataQuery, callerSystemUserId, ct);
     }
 
     private static Entity CommunicationRow(World world)

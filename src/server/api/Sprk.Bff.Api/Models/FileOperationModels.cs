@@ -109,7 +109,10 @@ public record DocumentIdentityResponse(
     /// <summary>
     /// Task 157a (R11): on a <c>not_saved</c> answer of <c>resolve-email-identity</c> only, the record the email's communication is filed
     /// to, when only the communication exists (no <c>.eml</c> the caller may read) and the caller may read both the communication and
-    /// that record. The pane shows "This email is in Spaarke, filed to {record}" and still offers Save. Omitted in every other case.
+    /// that record. The pane shows "This email is in Spaarke, filed to {record}" and still offers Save. Task 157 fix round 1 (D-R1): also
+    /// on a resolved answer, next to <see cref="CommunicationId"/>, when the communication is filed and the caller may read that record:
+    /// the communication's OWN filing (which may differ from <see cref="RelatedRecord"/>), the record Change and Clear act on. Omitted in
+    /// every other case.
     /// </summary>
     [property: System.Text.Json.Serialization.JsonIgnore(
         Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
