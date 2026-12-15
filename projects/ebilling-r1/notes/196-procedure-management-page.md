@@ -190,3 +190,16 @@ The adversarial review found that the page showed writes to anyone with ReadProc
 - **The list** gets `canCreate` from an existing route if one exists. Otherwise it comes from `GET /api/finance/procedures/permissions`.
 - **Page:** each button shows only on its flag. The flags are UX only; the routes still decide.
 - **Review:** uac-r2 has been told and reviews the PR before merge.
+
+### uac-r2 on the flags: no objection, with conditions (2026-12-14)
+
+1. **One source of truth.** Each flag calls the same check as its route, including any record-level check. Tests cover:
+   - one flag per write route;
+   - flag and route agree across the role matrix;
+   - a caller with Read only gets all false.
+2. **A fault gives false.**
+3. **A Procedure the caller can't read** stays the uniform 404, with no flags.
+4. **The permissions route** declares its authorization (RouteAuthorizationGuardTests) and returns `{canCreate}` only.
+5. **ISS-076 (Rule Review) is fixed the same way, as its own follow-up PR right after 196.** This keeps 196 to one reviewable change, per POML escalation trigger 3. The fix uses the rule set routes' own declarations.
+
+**Review:** the PR gets one Opus pass covering B1, ISS-074 and the flags.
