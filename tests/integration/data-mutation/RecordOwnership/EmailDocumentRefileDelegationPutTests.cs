@@ -276,6 +276,28 @@ public sealed class EmailDocumentRefileDelegationPutTests : IClassFixture<EmailD
     }
 
     [Fact]
+    public async Task B3_AMarkThatDoesNotHold_LeavesTheCommunicationUnconfirmed_AndIs409RefileUnfinished()
+    {
+        // Uac-r2 review B3 (2026-12-15): C carries a marker this mirror cannot read, so the earlier filing cannot be marked.
+        // Confirming C then would lose that filing for good; instead C stays unconfirmed and the re-file is unfinished.
+        World.EmailCommunication(
+            ("sprk_regardingmatter", MatterRef(OldMatter)),
+            ("sprk_associationstatus", new OptionSetValue(AssociationStatusCodes.Suggested)),
+            (EmailDocumentFilingMirror.PendingMarkerColumn, "not a marker"));
+        World.StandardDocuments();
+
+        var answer = await PutAsync(Eml, new { matterLookup = NewMatter });
+
+        answer.Status.Should().Be(HttpStatusCode.Conflict, answer.Body);
+        answer.ReasonCode.Should().Be(EmailDocumentFilingMirror.UnfinishedReasonCode);
+        NamesNoCommunication(answer);
+        Held(World.CommunicationRow, "sprk_regardingmatter").Should().Be(NewMatter, "the move is never undone");
+        World.CommunicationRow.GetAttributeValue<OptionSetValue>("sprk_associationstatus").Value
+            .Should().Be(AssociationStatusCodes.Suggested, "a mark that does not hold is never followed by the confirm");
+        _fixture.User.Patches.Should().HaveCount(1, "the move only");
+    }
+
+    [Fact]
     public async Task D1_ARefusedMoveOfAnUnconfirmedCommunication_WritesNoMarker()
     {
         World.EmailCommunication(

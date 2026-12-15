@@ -355,18 +355,34 @@ internal static class DocumentPutEmailRefile
             // below starts from the filing the move left: a document still on C's EARLIER filing would no longer follow C, and
             // nothing would ever move it. C's earlier filing (as held before the move) is marked first through the mirror's
             // marker, so the confirm's pass — or any later re-file of C — moves those documents. Marked only after a written move
-            // (a refused move writes nothing, the marker included). A marker that cannot be set is not fatal here: the re-read
-            // below answers unfinished when the document did not follow.
-            if (services.GetService<EmailDocumentFilingMirror>() is { } mirror)
+            // (a refused move writes nothing, the marker included).
+            // Uac-r2 review B3 (2026-12-15): a mark that does not hold (a confirm raced it, its merge attempts were used up, C
+            // carries a marker this mirror cannot read, or no mirror is registered) would lose the earlier filing for good once C
+            // is confirmed. Then C is NOT confirmed and the re-file is unfinished (409): a later re-file of C, or its confirm, still
+            // starts from a filing that holds those documents. (One write of C carrying the move and the status would need the
+            // filing route to accept a mixed body, which it refuses by contract; not done here.)
+            var priorFiling = EmailDocumentFilingMap.FilingOf(held, RegardingFieldMap.All);
+            if (priorFiling.Count > 0)
             {
-                await mirror.MarkUnconfirmedMoveAsync(
-                    communicationId, EmailDocumentFilingMap.FilingOf(held, RegardingFieldMap.All)).ConfigureAwait(false);
-            }
-            else
-            {
-                logger.LogError(
-                    "Document {DocumentId} re-file: no email-document mirror is registered, so the earlier filing of communication " +
-                    "{CommunicationId} was not marked before its confirm", documentId, communicationId);
+                var marked = false;
+                if (services.GetService<EmailDocumentFilingMirror>() is { } mirror)
+                {
+                    marked = await mirror.MarkUnconfirmedMoveAsync(communicationId, priorFiling).ConfigureAwait(false);
+                }
+                else
+                {
+                    logger.LogError(
+                        "Document {DocumentId} re-file: no email-document mirror is registered, so the earlier filing of communication " +
+                        "{CommunicationId} cannot be marked before its confirm", documentId, communicationId);
+                }
+
+                if (!marked)
+                {
+                    logger.LogWarning(
+                        "Document {DocumentId} re-file: communication {CommunicationId} moved, but its earlier filing could not be marked; " +
+                        "it is not confirmed, and the re-file is unfinished", documentId, communicationId);
+                    return new Delegation(DelegationKind.Unfinished);
+                }
             }
 
             IResult status;
