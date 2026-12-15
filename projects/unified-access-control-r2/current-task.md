@@ -27,7 +27,7 @@
 6. **#4309** (intake): two passes when ready.
 
 ## Build 90 candidate (not built yet)
-- 89 (884d3aa147) + master at or after 010ff3754e: #4341 (ai-consolidation; check after the deploy: a chat turn logs no FR-10 InvalidOperationException and no GetDocumentAsync FormatException), #4314 fdddc903f8. Add #4311, #4335 and #4333 if merged first. The deploy needs the owner's go in this session for the exact SHA.
+- 89 (884d3aa147) + master at or after 010ff3754e: #4341 (ai-consolidation; check after the deploy: a chat turn logs no FR-10 InvalidOperationException and no GetDocumentAsync FormatException), #4314 fdddc903f8. Also #4306 02cf5ef66a (ebilling) with the web resource sprk_procedurespage (src/solutions/ProceduresPage, npm run build → dist/sprk_procedurespage.html; Deploy-WebResourceInline → hash read-back → AddSolutionComponent SpaarkeMaster type 61 → publish), and #4312/#4336 (field-mapping). Add #4311, #4335 and #4333 if merged first. Pending setting: ContractAgents__EngineOperations__Enabled=true (contracts-r2), only on the owner's go here once intake says the engine is ready; the deploy script never resets it. The deploy needs the owner's go in this session for the exact SHA.
 
 ## Recently closed today (details in decisions.md)
 - #4320 (#3880) merged 396ea25d18; option 659490007 verified on DEV. #4328 (156) merged 098dd79cd6. IP 037b3a AGREE (merged into the IP branch). Rules 510: no access surface, straight to PR.
