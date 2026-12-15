@@ -39,7 +39,10 @@ The record: `FileAccessEndpoints.CallerMayReadDerivedRecordAsync` (task 132's de
 - `tests/integration/contract/Api/Documents/DocumentEmailIdentityCommunicationOnlyContractTests.cs` (16) with host `DocumentEmailCommunicationIdentityHost` (same file: slots for the impersonated communication query, caller resolver, externality, document service).
 - `tests/integration/contract/Api/Documents/DocumentEmailIdentitySavedAttachmentSizesContractTests.cs` (6).
 - Failing first on unmodified code: 7 of 16 and 4 of 6 (the must-fire tests). The negative tests (byte-identical refusals, omitted id or sizes) pass before and after by construction: before the change nothing was ever reported.
-- Existing strict doubles needed a setup for the new communication query (it finds none): `DocumentEmailIdentityContractTests.SavedCopy`, `DocumentEmailIdentityStandaloneAttachmentsContractTests.Host`, `DocumentEmailIdentityFilterTests` constructor. No assertion changed.
+- Existing strict doubles needed a setup for the new communication query (it finds none): `DocumentEmailIdentityContractTests.SavedCopy`, `DocumentEmailIdentityStandaloneAttachmentsContractTests.Host`, `DocumentEmailIdentityFilterTests` constructor,
+  `OfficeAttachmentSaveNamingTests.IdentityHost`. No assertion changed.
+- The C lookup reads `sprk_accesspermission` through `InheritedAccessPermission.Column`: a new constant holding that column fails the
+  task 189 ArchTest (`DocumentAccessPermissionWriterGuardTests`).
 
 ### Known limits
 
