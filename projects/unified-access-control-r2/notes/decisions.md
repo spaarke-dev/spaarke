@@ -2228,3 +2228,8 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   - F3: the page wiring is untested.
   Also F4: the banner wording, and the unused 'admin'. Known limit: about 8 Dataverse calls per GET, bounded.
 - R3 S2 pass 2 (full) running on 2f5e97ee1c. The carried actionRight is not accepted until the reviewer confirms whether a stored report can be altered.
+- R3 S2 pass 2 (2f5e97ee1c): CHANGES. No F1.
+  - The carried actionRight is ACCEPTED: the report is a writer-only blob verified by SHA-256. Condition for S6: re-derive the right per Action at apply.
+  - Fixes: F3 producer pin in IL; F3 type-bind pin for the SDK forms; F3 fault-not-cached test; F4 one right per Action; K-b a kind check at bind.
+  - F2-1 (held-change rows counted as rule Tasks in the by-version report) is a product decision for rules-engine, not access.
+  - Then a scoped check.
