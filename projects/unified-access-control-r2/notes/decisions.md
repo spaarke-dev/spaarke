@@ -2076,3 +2076,6 @@ No product defect. Confirmed: other tables unchanged; no other access reader can
 
 ## 2026-12-15 — IP 037b3a: AGREE at 9937792eef
 Scoped check of the pass-2 test fixes (aa9977bc2b, notes 9937792eef): no src change; file-level creator-column ratchet (33 files, 82 references) with must-fire/must-not-fire; real-reader link tests (ReparentAsync refuses NotFullAccessOrCreator; people query has no creator term; controls admitted). Fresh export: guard 12/12, link reader tests 4/4. K: CodeLines strips from the first // on a line. Two passes done; merge needs the owner's go in ip-module's session.
+
+## 2026-12-15 — 411c early access view (rules-engine)
+R1 (open blocks read by sprk_blockid, app-only, K3 rows only, right from the source Action's trusted run) + W1 (hold watch emission until Q-404-1): no objection, with conditions: (1) the app-only read decides engine behaviour only; anything shown to a person is filtered by their own read; unknown and denied blocks answer the same; (2) non-K3 rows are ignored and logged and never change the result (must-fire); (3) sprk_blockid on an engine Task must be field-secured or refused on every generic writer, confirmed before code. R2 rejected (a re-file carries blocks). Timeline gap (420 reads by sprk_regardingipright, which the engine never sets) to be confirmed and filed by rules-engine.
