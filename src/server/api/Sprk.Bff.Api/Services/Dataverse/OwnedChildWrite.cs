@@ -496,12 +496,16 @@ internal static class OwnedChildWrite
     /// <summary>The reads the planner asks: each path passes the reader it already has (the caller's client, or the app-only
     /// reader of the playbook and push paths), so no path gains a reader (design §2.2, item 4). <c>MovedRecord</c>, when set,
     /// is the reader of the display values of a pair the update itself moves (rule 3) only; rules 2 and 4 keep
-    /// <c>Record</c>, and without it rule 3 uses <c>Record</c> too.</summary>
+    /// <c>Record</c>, and without it rule 3 uses <c>Record</c> too. <c>TypesOfTable</c> (rule 5, task 157) reads the catalog
+    /// the other way, by table: the ids of the active <c>sprk_recordtype_ref</c> rows whose <c>sprk_recordlogicalname</c>
+    /// names the table (at most two are asked; more than one is no answer), with the same reader as <c>Type</c>; without it
+    /// rule 5 never fills.</summary>
     internal sealed record RegardingPairReaders(
         Func<CancellationToken, Task<RegardingPairRead<RegardingPairRow>>> Row,
         Func<Guid, CancellationToken, Task<RegardingPairRead<RegardingPairType>>> Type,
         Func<string, Guid, IReadOnlyList<string>, CancellationToken, Task<RegardingPairRead<IReadOnlyDictionary<string, string?>>>> Record,
-        Func<string, Guid, IReadOnlyList<string>, CancellationToken, Task<RegardingPairRead<IReadOnlyDictionary<string, string?>>>>? MovedRecord = null);
+        Func<string, Guid, IReadOnlyList<string>, CancellationToken, Task<RegardingPairRead<IReadOnlyDictionary<string, string?>>>>? MovedRecord = null,
+        Func<string, CancellationToken, Task<RegardingPairRead<IReadOnlyList<Guid>>>>? TypesOfTable = null);
 
     /// <summary>The planner's answer: the columns to write over the update's own (the id as text or <c>null</c>, the type as a
     /// catalog row id or <c>null</c>, each display column as text or <c>null</c>), what it did, or the read that failed.</summary>
@@ -896,7 +900,43 @@ internal static class OwnedChildWrite
                     : null;
             return RegardingPairRead<RegardingPairType>.Ok(new RegardingPairType(pairTable, number));
         },
-        CallerRecordDisplay(user));
+        CallerRecordDisplay(user),
+        TypesOfTable: CallerTypesOfTable(user));
+
+    /// <summary>
+    /// Rule 5's catalog read AS THE CALLER (task 157): the ids of the active <c>sprk_recordtype_ref</c> rows whose
+    /// <c>sprk_recordlogicalname</c> names the table (at most two asked), or the caller's failed
+    /// read (403, 404 or any other status), or 500 for an answer that is not a list of rows with ids. The table is one the
+    /// planner names from <see cref="PairAgreementColumns"/>, never text from the request.
+    /// </summary>
+    private static Func<string, CancellationToken, Task<RegardingPairRead<IReadOnlyList<Guid>>>> CallerTypesOfTable(IDataverseUserClient user) =>
+        async (pairTable, ct) =>
+        {
+            var response = await user.GetAsync(
+                $"{RecordTypeEntitySet}?$select={RecordTypeTable}id" +
+                $"&$filter={RecordTypeLogicalNameColumn} eq '{pairTable}' and statecode eq 0&$top=2", ct).ConfigureAwait(false);
+            if (!response.IsSuccess)
+                return new RegardingPairRead<IReadOnlyList<Guid>>(null, response.StatusCode, response);
+            if (response.Body is not { ValueKind: JsonValueKind.Object } body
+                || !body.TryGetProperty("value", out var rows) || rows.ValueKind != JsonValueKind.Array)
+            {
+                return new RegardingPairRead<IReadOnlyList<Guid>>(null, 500, null);
+            }
+
+            var ids = new List<Guid>();
+            foreach (var found in rows.EnumerateArray())
+            {
+                if (!found.TryGetProperty($"{RecordTypeTable}id", out var idValue) || idValue.ValueKind != JsonValueKind.String
+                    || !Guid.TryParse(idValue.GetString(), out var typeId) || typeId == Guid.Empty)
+                {
+                    return new RegardingPairRead<IReadOnlyList<Guid>>(null, 500, null);
+                }
+
+                ids.Add(typeId);
+            }
+
+            return RegardingPairRead<IReadOnlyList<Guid>>.Ok(ids.Distinct().ToArray());
+        };
 
     /// <summary>
     /// A record's display columns read AS THE CALLER (<paramref name="user"/>'s own client): the record, or the caller's failed
@@ -967,6 +1007,27 @@ internal static class OwnedChildWrite
                 ? RegardingPairRead<IReadOnlyDictionary<string, string?>>.Ok(
                     asked.ToDictionary(c => c, c => (string?)row.GetAttributeValue<string>(c), StringComparer.OrdinalIgnoreCase))
                 : new RegardingPairRead<IReadOnlyDictionary<string, string?>>(null, read.Status, null);
+        },
+        TypesOfTable: async (pairTable, ct) =>
+        {
+            // Rule 5 (task 157): the active catalog rows naming the table, at most two; any fault answers 500.
+            try
+            {
+                var query = new Microsoft.Xrm.Sdk.Query.QueryExpression(RecordTypeTable)
+                {
+                    ColumnSet = new Microsoft.Xrm.Sdk.Query.ColumnSet($"{RecordTypeTable}id"),
+                    TopCount = 2,
+                };
+                query.Criteria.AddCondition(RecordTypeLogicalNameColumn, Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal, pairTable);
+                query.Criteria.AddCondition("statecode", Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal, 0);
+                var rows = await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+                return RegardingPairRead<IReadOnlyList<Guid>>.Ok(
+                    rows.Entities.Select(e => e.Id).Where(id => id != Guid.Empty).Distinct().ToArray());
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                return new RegardingPairRead<IReadOnlyList<Guid>>(null, 500, null);
+            }
         });
 
     /// <summary>
