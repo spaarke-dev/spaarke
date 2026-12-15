@@ -2174,3 +2174,4 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   - F3: own right wins over the Action's right is untested (A4 survives).
   - F4: the label falls back to the code when the lookup is set with no kind; the fake needs a null kind, and a filter inside a link should throw.
   Scoped check next.
+- Rules #4333 scoped check of c7451e1aec..08d2b89210: AGREE (two full passes plus this check). The live checks to record before non-admin use beyond DEV gain the lookup-value key spelling. Merge on the owner's go in rules-engine's session.
