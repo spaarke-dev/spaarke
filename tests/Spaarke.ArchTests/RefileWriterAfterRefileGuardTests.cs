@@ -214,7 +214,9 @@ public class RefileWriterAfterRefileGuardTests
             if (hook)
             {
                 use.CallsHook = true;
-                use.PassesResolution |= target.GetParameters().Any(p => p.ParameterType == typeof(RecordOwnerResolution));
+                // The completion step takes the whole re-file outcome, whose Resolution it passes on (task 156).
+                use.PassesResolution |= target.GetParameters().Any(p =>
+                    p.ParameterType == typeof(RecordOwnerResolution) || p.ParameterType == typeof(OwnedChildWrite.RefileOutcome));
             }
         }
 
@@ -279,8 +281,12 @@ public class RefileWriterAfterRefileGuardTests
             || (declaring == typeof(ThreadResolver) && method.Name == nameof(ThreadResolver.AssignToThreadReconcilingOwnerAsync))
             || DelegatingWriters.Any(d => d.Type == declaring && d.DelegatedSeams.Contains(method.Name, StringComparer.Ordinal)));
 
+    /// <summary>The hook itself, or THE re-file completion step that runs it (task 156, uac-r2 Q4: the step moved out of
+    /// <c>ChildRecordEndpoints.UpdateAsync</c> into <see cref="RefileCompletionStep.AfterWriteAsync"/>, which passes the
+    /// re-file's outcome, and with it the reparent's answer, to <see cref="SecureChildReconciler.AfterRefileAsync"/>).</summary>
     private static bool IsTheHook(MethodBase method) =>
-        method.DeclaringType == typeof(SecureChildReconciler) && method.Name == nameof(SecureChildReconciler.AfterRefileAsync);
+        (method.DeclaringType == typeof(SecureChildReconciler) && method.Name == nameof(SecureChildReconciler.AfterRefileAsync))
+        || (method.DeclaringType == typeof(RefileCompletionStep) && method.Name == nameof(RefileCompletionStep.AfterWriteAsync));
 }
 
 // Compiled control fixtures for RefileWriterAfterRefileGuardTests.Detector_MustFireAndMustNotFire. Top-level types (the scan
