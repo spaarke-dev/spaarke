@@ -15,7 +15,7 @@
 | **Owner questions (open)** | None from uac-r2. |
 
 ## In flight (agents: max 2)
-- **#4311** (own build, owner go "Yes my build it"): branch `fix/4311-communication-own-narrowing` at 501e6e0ed8, pushed, NO PR yet. Worktree C:\wt4311. Pieces A/B/C + #4331 folded + PATCH writer-only. DEV column `sprk_communication.sprk_accessinheritance` ADDED (secured, owner go, Verify PASS). Pass 1 (Opus) RUNNING on export r4311. Then pass 2, then open the PR (Placement Justification, CVE, conflict-check). After merge and deploy: re-run `Set-AccessInheritanceSchema.ps1 -Verify` (read probe).
+- **#4311**: PR #4347 open, head 6b67c65fba, CI running. Two passes plus scoped checks done. Waits for the owner's merge go; then build 90. After it is live on DEV and the job has run: Set-AccessInheritanceSchema.ps1 -Verify.
 - **#4314** (messaging-r4) head 47905edf61 (owner option 1: pair recheck before enrichment): full Opus pass RUNNING on export r4314d. After it: AGREE or CHANGES to messaging-r4.
 
 ## Queued reviews (start when a slot frees)

@@ -2197,3 +2197,4 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   - K7: the writer already accepts Completed-with-drops (ca1e6d44c3); confirm the sweep path, with a test.
   - F4: a member the link writer drops is still listed as created.
   K8 kept, but move the existence check into the writer (its identity filter), because a forged row (admin only) blocks the real record. Next: a scoped check.
+- #4311: PR #4347 opened from fix/4311-communication-own-narrowing at 6b67c65fba (master 010ff3754e merged). Unit tests 66,173/0, ArchTests 3,510/0, publish delta about 0. Two full passes plus scoped checks; no F1 remains. The merge needs the owner's go. Each environment other than DEV needs Set-AccessInheritanceSchema.ps1 -Apply before it gets this BFF.
