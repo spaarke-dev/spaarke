@@ -8,8 +8,8 @@
 | Field | Value |
 |-------|-------|
 | **Branch** | `work/spaarke-data-onboarding-r1`. Master was merged 2026-12-13 at 9ec6ae2537 (31 conflicts, both sides kept). 063 was merged at ce159bc7db and pushed. 016 was merged at 165372061d and pushed (head 48c7ea250d). |
-| **Active** | 015 step 2 (mapping core): PR #4336 is open, waiting for field-mapping-r1's review (asked 2026-12-15), then the owner's go to merge. Worktree C:\code_files\spaarke-wt-onboarding-015-mapping. |
-| **Next action** | Answer field-mapping-r1's review of #4336. Then 015 step 3 (the ApplyStamps pure core) as its own small PR off master; keep CoreAncestorResolverTests' taxonomy pins (condition 5). |
+| **Active** | 015 step 2 (mapping core) is DONE: PR #4336 merged to master at aff009ce51 on 2026-12-15 (owner go via field-mapping-r1). Step 3 not started. |
+| **Next action** | 015 step 3 (the ApplyStamps pure core) as its own small PR off master, after the owner says go; field-mapping-r1 reviews; keep CoreAncestorResolverTests' taxonomy pins (condition 5). Remove worktrees spaarke-wt-onboarding-015-mapping and spaarke-wt-onboarding-column-sets with Remove-WorktreeSafe.ps1. |
 
 ## Tasks
 
@@ -30,7 +30,7 @@
 - **015**: step 3b part 1 is merged (PR #4220, 432693bf2f). Steps 2 and 3 are next, each a PR off master.
 
 ## Open PRs / owner gates
-- **PR #4312** (ADR-002 WP-1/3/7 amendment to master): field-mapping-r1 AGREES (history row fixed, 04b5294670). Needs the owner's go to merge.
+- **PR #4312** (ADR-002 WP-1/3/7 amendment): merged to master at dbbe6ea0d4 (2026-12-15).
 - Owner-gated:
   - the 002 push to SPAARKE-DATA-CLI;
   - the 003/004 DEV runs;
