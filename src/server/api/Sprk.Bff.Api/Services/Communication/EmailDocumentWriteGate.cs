@@ -66,6 +66,37 @@ public enum EmailDocumentWriteRefusal
     /// <summary>The change set names one column twice under two spellings (a plain key beside its <c>@odata.bind</c>, two cases):
     /// which value the write sends is not known, so the gate cannot decide on it (task 156 review).</summary>
     DuplicateColumn,
+
+    /// <summary>A <c>sprk_sourcetype</c> change (task 156 review) on an email document (Archive, ArchiveChild or EmailAttachment, as
+    /// stored), or one setting an email source type (Email Archive, Email Attachment) on any other document: it would reclassify
+    /// the document, and the next write would re-file it away from its communication, or move it with one.</summary>
+    SourceTypeChange,
+
+    /// <summary>A <c>sprk_sourcetype</c> change whose document could not be read app-only, or whose new value the writer did not give
+    /// or the gate cannot read: refused, failing toward "email document".</summary>
+    SourceTypeUnclassified,
+}
+
+/// <summary>
+/// The value a pending write sends to <c>sprk_sourcetype</c>, for <see cref="EmailDocumentWriteGate.DecideAsync"/> (task 156
+/// review). <see langword="default"/> means NOT GIVEN: a change set naming <c>sprk_sourcetype</c> without its value is refused
+/// (fail closed), so a writer cannot let a new email source type through by forgetting to pass it.
+/// </summary>
+public readonly record struct EmailDocumentSourceTypeWrite
+{
+    /// <param name="value">The value as the writer holds it (see <see cref="EmailDocumentWriteGate.TryReadSourceType"/>);
+    /// <see langword="null"/> is a clear.</param>
+    public EmailDocumentSourceTypeWrite(object? value)
+    {
+        Value = value;
+        Given = true;
+    }
+
+    /// <summary>The value the write sends.</summary>
+    public object? Value { get; }
+
+    /// <summary>Whether the writer gave the value (false for <see langword="default"/>).</summary>
+    public bool Given { get; }
 }
 
 /// <summary>Where C goes when a write on one of its email documents is delegated to it (task 156, notes §3 and Q8).</summary>
@@ -206,11 +237,64 @@ public sealed class EmailDocumentWriteGate
         .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>THE set of document columns whose write makes the gate look (defined once): the identity links, every column the
-    /// mapping owns (<see cref="EmailDocumentFilingMap.OwnedColumns"/>) and the non-mappable links.</summary>
+    /// mapping owns (<see cref="EmailDocumentFilingMap.OwnedColumns"/>), the non-mappable links, and <c>sprk_sourcetype</c> (task 156
+    /// review: it decides whether a linked document is an email attachment, so changing it reclassifies the document).</summary>
     public static readonly IReadOnlySet<string> TriggerColumns = IdentityLinkColumns
         .Concat(EmailDocumentFilingMap.OwnedColumns)
         .Concat(NonMappableColumns)
+        .Append(EmailDocumentClassifier.SourceTypeColumn)
         .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The <c>sprk_sourcetype</c> values that make a document linked to a communication one of its email documents
+    /// (<see cref="EmailDocumentClassifier"/>: Email Archive, Email Attachment).</summary>
+    private static readonly IReadOnlySet<int> EmailSourceTypes = new HashSet<int>
+    {
+        EmailDocumentClassifier.SourceTypeEmailArchive,
+        EmailDocumentClassifier.SourceTypeEmailAttachment,
+    };
+
+    /// <summary>
+    /// The <c>sprk_sourcetype</c> value a pending write sends, as a writer read it (task 156 review): <see langword="null"/> (a
+    /// clear), an <see cref="int"/>, an <see cref="OptionSetValue"/>, a numeric string or a <see cref="System.Text.Json.JsonElement"/>
+    /// holding one of those. <see langword="false"/> for any other shape (refused).
+    /// </summary>
+    internal static bool TryReadSourceType(object? value, out int? sourceType)
+    {
+        sourceType = null;
+        switch (value)
+        {
+            case null:
+                return true;
+            case int number:
+                sourceType = number;
+                return true;
+            case long number when number is >= int.MinValue and <= int.MaxValue:
+                sourceType = (int)number;
+                return true;
+            case decimal number when number == decimal.Truncate(number) && number is >= int.MinValue and <= int.MaxValue:
+                sourceType = (int)number;
+                return true;
+            case double number when number == Math.Truncate(number) && number is >= int.MinValue and <= int.MaxValue:
+                sourceType = (int)number;
+                return true;
+            case OptionSetValue option:
+                sourceType = option.Value;
+                return true;
+            case string text when int.TryParse(text.Trim(), System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out var parsed):
+                sourceType = parsed;
+                return true;
+            case System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.Null }:
+                return true;
+            case System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.Number } json when json.TryGetInt32(out var n):
+                sourceType = n;
+                return true;
+            case System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.String } json:
+                return TryReadSourceType(json.GetString(), out sourceType);
+            default:
+                return false;
+        }
+    }
 
     private static readonly string[] CommunicationColumns = [CommunicationTypeColumn, AssociationStatusColumn];
 
@@ -266,8 +350,11 @@ public sealed class EmailDocumentWriteGate
     /// record it names, or <see langword="null"/> (or an empty id) for a clear. For any other column (<c>sprk_isemailarchive</c>, a
     /// name, a description) the value is not read: pass <see langword="null"/>.</param>
     /// <param name="ct">The writer's token; every read takes it.</param>
+    /// <param name="sourceType">The value the write sends to <c>sprk_sourcetype</c> when <paramref name="changes"/> names it (task
+    /// 156 review); <see langword="default"/> (not given) refuses such a change.</param>
     public async Task<EmailDocumentWriteGateResult> DecideAsync(
-        Guid documentId, IReadOnlyDictionary<string, EntityReference?> changes, CancellationToken ct)
+        Guid documentId, IReadOnlyDictionary<string, EntityReference?> changes, CancellationToken ct,
+        EmailDocumentSourceTypeWrite sourceType = default)
     {
         ArgumentNullException.ThrowIfNull(changes);
 
@@ -299,6 +386,14 @@ public sealed class EmailDocumentWriteGate
                 Decision = EmailDocumentWriteDecision.RefuseIdentityLink,
                 Column = identityColumn,
             };
+        }
+
+        // Task 156 review: the source type decides whether a linked document is an email attachment. An email document's is never
+        // a generic writer's to change, and no writer may make an ordinary document one.
+        if (linkChanges.Any(c => string.Equals(c.Column, EmailDocumentClassifier.SourceTypeColumn, StringComparison.OrdinalIgnoreCase))
+            && await RefuseSourceTypeChangeAsync(documentId, sourceType, ct).ConfigureAwait(false) is { } sourceTypeRefused)
+        {
+            return sourceTypeRefused;
         }
 
         // The narrowed parent-document rule: an email document's parent, or a parent that would make one, is refused.
@@ -417,6 +512,63 @@ public sealed class EmailDocumentWriteGate
         }
     }
 
+    /// <summary>
+    /// The source-type rule (task 156 review): <see langword="null"/> when the change may go on; otherwise the refusal
+    /// (<see cref="EmailDocumentWriteDecision.RefuseIdentityLink"/> on <c>sprk_sourcetype</c>). Refused when (i) the document as
+    /// stored is an email document (<see cref="EmailDocumentClassifier.EmailClassOf"/>: Archive, ArchiveChild or EmailAttachment;
+    /// any change, a clear included), or (ii) the new value is an email source type (Email Archive, Email Attachment). A value the
+    /// writer did not give or that cannot be read, a fault and a missing row refuse
+    /// (<see cref="EmailDocumentWriteRefusal.SourceTypeUnclassified"/>), never fall through.
+    /// </summary>
+    private async Task<EmailDocumentWriteGateResult?> RefuseSourceTypeChangeAsync(
+        Guid documentId, EmailDocumentSourceTypeWrite sourceType, CancellationToken ct)
+    {
+        try
+        {
+            var (row, storedParent) = await ReadForParentRuleAsync(documentId, ct).ConfigureAwait(false);
+            if (EmailDocumentClassifier.EmailClassOf(row, storedParent) is { } documentClass)
+            {
+                _logger.LogWarning(
+                    "Email document write gate: document {DocumentId} is an email document ({Class}); its source type is not a generic "
+                    + "writer's to change; refused", documentId, documentClass);
+                return SourceTypeRefused(EmailDocumentWriteRefusal.SourceTypeChange, documentClass);
+            }
+
+            if (!sourceType.Given || !TryReadSourceType(sourceType.Value, out var value))
+            {
+                _logger.LogWarning(
+                    "Email document write gate: document {DocumentId}: the new source type was not given or cannot be read; refused "
+                    + "(fail closed)", documentId);
+                return SourceTypeRefused(EmailDocumentWriteRefusal.SourceTypeUnclassified, null);
+            }
+
+            if (value is { } type && EmailSourceTypes.Contains(type))
+            {
+                _logger.LogWarning(
+                    "Email document write gate: document {DocumentId}: the write would give it an email source type ({SourceType}); "
+                    + "refused", documentId, type);
+                return SourceTypeRefused(EmailDocumentWriteRefusal.SourceTypeChange, null);
+            }
+
+            return null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex,
+                "Email document write gate: document {DocumentId} could not be read; its source-type change is refused (fail closed)",
+                documentId);
+            return SourceTypeRefused(EmailDocumentWriteRefusal.SourceTypeUnclassified, null);
+        }
+    }
+
+    private static EmailDocumentWriteGateResult SourceTypeRefused(EmailDocumentWriteRefusal refusal, EmailDocumentClass? documentClass) => new()
+    {
+        Decision = EmailDocumentWriteDecision.RefuseIdentityLink,
+        Refusal = refusal,
+        Column = EmailDocumentClassifier.SourceTypeColumn,
+        DocumentClass = documentClass,
+    };
+
     /// <summary>A document as stored, and the document its stored <c>sprk_parentdocument</c> names (app-only). A missing row throws.</summary>
     private async Task<(Entity Row, Entity? Parent)> ReadForParentRuleAsync(Guid documentId, CancellationToken ct)
     {
@@ -454,6 +606,10 @@ public sealed class EmailDocumentWriteGate
         EntityReference? named = null;
         foreach (var (column, target) in linkChanges)
         {
+            // The source type is no filing link (its rule refused it on every email document above).
+            if (string.Equals(column, EmailDocumentClassifier.SourceTypeColumn, StringComparison.OrdinalIgnoreCase))
+                continue;
+
             if (target is null || target.Id == Guid.Empty)
             {
                 cleared.Add(column);

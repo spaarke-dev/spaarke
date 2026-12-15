@@ -131,7 +131,106 @@ public class EmailDocumentWriteGateTests
         EmailDocumentWriteGate.TriggerColumns.Should().BeEquivalentTo(
             EmailDocumentWriteGate.IdentityLinkColumns
                 .Concat(EmailDocumentFilingMap.OwnedColumns)
-                .Concat(EmailDocumentWriteGate.NonMappableColumns));
+                .Concat(EmailDocumentWriteGate.NonMappableColumns)
+                .Append("sprk_sourcetype"));
+    }
+
+    // ── Task 156 review: the source type reclassifies a document ────────────────────────────────────────────
+
+    private const int UserUpload = 659490000;
+    private const int EmailArchiveType = 659490003;
+    private const int EmailAttachmentType = 659490004;
+
+    private Task<EmailDocumentWriteGateResult> DecideSourceTypeAsync(Guid document, EmailDocumentSourceTypeWrite sourceType) =>
+        Gate.DecideAsync(document, new Dictionary<string, EntityReference?> { ["sprk_sourcetype"] = null }, CancellationToken.None,
+            sourceType);
+
+    private static void SourceTypeRefused(EmailDocumentWriteGateResult result, EmailDocumentWriteRefusal refusal)
+    {
+        result.Decision.Should().Be(EmailDocumentWriteDecision.RefuseIdentityLink);
+        result.Refusal.Should().Be(refusal);
+        result.Column.Should().Be("sprk_sourcetype");
+    }
+
+    [Theory]
+    [InlineData("eml", UserUpload)]
+    [InlineData("attachment", UserUpload)]
+    [InlineData("attachment", null)]
+    [InlineData("saved", EmailAttachmentType)]
+    public async Task SourceType_AnyChangeOnAnEmailDocument_IsRefused(string which, int? value)
+    {
+        // Must fire: before the review fix sprk_sourcetype was no trigger column, so the write was Unchanged; the attachment then
+        // classed LinkedOnly and its next re-file was its own, away from its communication.
+        var document = which switch { "eml" => Eml, "attachment" => Attachment, _ => SavedAttachment };
+
+        SourceTypeRefused(await DecideSourceTypeAsync(document, new EmailDocumentSourceTypeWrite(value)),
+            EmailDocumentWriteRefusal.SourceTypeChange);
+    }
+
+    [Theory]
+    [InlineData("hand-linked", EmailAttachmentType)]
+    [InlineData("hand-linked", EmailArchiveType)]
+    [InlineData("standalone", EmailAttachmentType)]
+    public async Task SourceType_AnEmailTypeOnAnOrdinaryDocument_IsRefused(string which, int value)
+    {
+        // Must fire: a hand-linked document given the Email Attachment type would move with its communication from then on.
+        Document(Standalone, ("sprk_matter", Ref("sprk_matter", Matter)));
+
+        SourceTypeRefused(await DecideSourceTypeAsync(which == "hand-linked" ? HandLinked : Standalone,
+            new EmailDocumentSourceTypeWrite(new OptionSetValue(value))), EmailDocumentWriteRefusal.SourceTypeChange);
+    }
+
+    [Theory]
+    [InlineData("hand-linked")]
+    [InlineData("standalone")]
+    public async Task SourceType_ANonEmailTypeOnAnOrdinaryDocument_GoesOn(string which)
+    {
+        Document(Standalone, ("sprk_matter", Ref("sprk_matter", Matter)));
+
+        var result = await DecideSourceTypeAsync(which == "hand-linked" ? HandLinked : Standalone,
+            new EmailDocumentSourceTypeWrite(UserUpload));
+
+        result.Decision.Should().Be(EmailDocumentWriteDecision.OwnRefile);
+        result.Move.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("not-given")]
+    [InlineData("unreadable")]
+    [InlineData("fault")]
+    public async Task SourceType_AValueNotGivenOrUnreadable_OrAReadFault_IsRefused_FailingClosed(string which)
+    {
+        Document(Standalone, ("sprk_matter", Ref("sprk_matter", Matter)));
+        if (which == "fault")
+            _faulting.Add(Standalone);
+
+        var result = await DecideSourceTypeAsync(Standalone, which switch
+        {
+            "not-given" => default,
+            "unreadable" => new EmailDocumentSourceTypeWrite("email attachment"),
+            _ => new EmailDocumentSourceTypeWrite(UserUpload),
+        });
+
+        SourceTypeRefused(result, EmailDocumentWriteRefusal.SourceTypeUnclassified);
+    }
+
+    [Fact]
+    public void TryReadSourceType_ReadsEveryShapeAWriterHolds()
+    {
+        foreach (var value in new object?[]
+                 {
+                     EmailAttachmentType, (long)EmailAttachmentType, new OptionSetValue(EmailAttachmentType), "659490004",
+                     System.Text.Json.JsonSerializer.SerializeToElement(EmailAttachmentType),
+                     System.Text.Json.JsonSerializer.SerializeToElement("659490004"),
+                 })
+        {
+            EmailDocumentWriteGate.TryReadSourceType(value, out var read).Should().BeTrue(value?.ToString());
+            read.Should().Be(EmailAttachmentType);
+        }
+
+        EmailDocumentWriteGate.TryReadSourceType(null, out var cleared).Should().BeTrue();
+        cleared.Should().BeNull();
+        EmailDocumentWriteGate.TryReadSourceType(new { }, out _).Should().BeFalse();
     }
 
     // ── Task 156 review: one value per column ──────────────────────────────────────────────────────────────

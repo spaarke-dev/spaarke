@@ -480,11 +480,16 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
         var changes = new Dictionary<string, Microsoft.Xrm.Sdk.EntityReference?>(StringComparer.OrdinalIgnoreCase);
         var unreadable = false;
         var duplicate = false;
+        var sourceType = default(Sprk.Bff.Api.Services.Communication.EmailDocumentSourceTypeWrite);
         foreach (var (key, value) in fields)
         {
             var column = Sprk.Bff.Api.Services.Access.SecureRootInheritance.NormalizeColumn(key);
             if (!Sprk.Bff.Api.Services.Communication.EmailDocumentWriteGate.TriggerColumns.Contains(column))
                 continue;
+
+            // Task 156 review: the source type's new value goes to the gate (which refuses one not given).
+            if (string.Equals(column, Sprk.Bff.Api.Services.Communication.EmailDocumentClassifier.SourceTypeColumn, StringComparison.Ordinal))
+                sourceType = new Sprk.Bff.Api.Services.Communication.EmailDocumentSourceTypeWrite(value);
 
             var target = DocumentLinkFields.All
                 .FirstOrDefault(f => string.Equals(f.LogicalName, column, StringComparison.OrdinalIgnoreCase))?.TargetEntityLogicalName;
@@ -534,7 +539,7 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
         {
             try
             {
-                decision = (await _emailDocumentGate.DecideAsync(recordId, changes, ct).ConfigureAwait(false)).Decision;
+                decision = (await _emailDocumentGate.DecideAsync(recordId, changes, ct, sourceType).ConfigureAwait(false)).Decision;
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {

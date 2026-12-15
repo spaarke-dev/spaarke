@@ -941,7 +941,16 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
                 DataverseUserClientErrorCodes.AccessDenied, startedAt);
         }
 
-        var decision = await gate.DecideAsync(documentId, changes, ct).ConfigureAwait(false);
+        // Task 156 review: the source type's new value, as the body the tool sends carries it (the gate refuses one not given).
+        var sourceType = default(Sprk.Bff.Api.Services.Communication.EmailDocumentSourceTypeWrite);
+        if (changes.ContainsKey(Sprk.Bff.Api.Services.Communication.EmailDocumentClassifier.SourceTypeColumn))
+        {
+            using var body = System.Text.Json.JsonDocument.Parse(item.JsonBody);
+            if (body.RootElement.TryGetProperty(Sprk.Bff.Api.Services.Communication.EmailDocumentClassifier.SourceTypeColumn, out var sent))
+                sourceType = new Sprk.Bff.Api.Services.Communication.EmailDocumentSourceTypeWrite(sent.Clone());
+        }
+
+        var decision = await gate.DecideAsync(documentId, changes, ct, sourceType).ConfigureAwait(false);
         switch (decision.Decision)
         {
             case Sprk.Bff.Api.Services.Communication.EmailDocumentWriteDecision.Unchanged:

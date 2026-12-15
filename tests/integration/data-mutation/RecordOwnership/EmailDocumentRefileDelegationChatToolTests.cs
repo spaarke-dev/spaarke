@@ -440,6 +440,39 @@ public sealed class EmailDocumentRefileDelegationChatToolTests : IClassFixture<E
         World.Directory.Version("sprk_communication", CommunicationId).Should().Be(version);
     }
 
+    [Theory]
+    [InlineData("attachment-to-user-upload")]
+    [InlineData("hand-linked-to-email-attachment")]
+    public async Task ASourceTypeChange_ThatWouldReclassifyADocument_IsRefused_AndNothingIsWritten(string which)
+    {
+        // Must fire (task 156 review): before the fix sprk_sourcetype was no trigger column. Re-typing the attachment made it
+        // linked-only, so its next re-file was its own, away from its communication; typing the hand-linked document an email
+        // attachment made it move with the communication from then on.
+        World.StandardDocuments();
+        var (document, value) = which.StartsWith("attachment", StringComparison.Ordinal)
+            ? (Attachment, 659490000)
+            : (HandLinked, EmailDocumentClassifier.SourceTypeEmailAttachment);
+
+        var result = await UpdateAsync(document, FullRights, Value("sprk_sourcetype", value));
+
+        result.Success.Should().BeFalse();
+        result.ErrorCode.Should().Be(Sprk.Bff.Api.Api.DocumentPutEmailRefile.IdentityLinkRefusedReasonCode, result.ErrorMessage);
+        result.ErrorMessage.Should().Contain("sprk_sourcetype");
+        NamesNoCommunication(result);
+        _fixture.User.Patches.Should().BeEmpty("nothing is written");
+    }
+
+    [Fact]
+    public async Task ASourceTypeChange_ThatKeepsAnOrdinaryDocumentOrdinary_IsWritten()
+    {
+        World.StandardDocuments();
+
+        var result = await UpdateAsync(HandLinked, FullRights, Value("sprk_sourcetype", 659490000));
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        _fixture.User.Patches.Should().ContainSingle().Which.Path.Should().Contain(HandLinked.ToString("D"));
+    }
+
     // ── Task 156c: the tool's own re-file of an ordinary document refreshes its inherited Access Permission ─────────
 
     /// <summary>An ordinary document on <see cref="OldMatter"/>, both matters at the given levels in the stamp world, the document
