@@ -1,5 +1,6 @@
 using System.Globalization;
 using NodaTime;
+using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 
@@ -66,15 +67,18 @@ internal static class DualPathPlanComparer
     /// <summary>The plan as intent key to dates, in plan order, or null when it does not parse.</summary>
     private static Dictionary<string, SortedDictionary<string, string>>? Read(ProposedPlan proposed)
     {
-        if (!PlanJson.TryParse(proposed.PlanJson, out var plan, out _) || plan is null)
+        // A plan with no text is unreadable, not an error: the verdict is red and says so.
+        if (string.IsNullOrWhiteSpace(proposed.PlanJson)
+            || !PlanJson.TryParse(proposed.PlanJson, out var plan, out _) || plan is null)
             return null;
 
         var intents = new Dictionary<string, SortedDictionary<string, string>>(StringComparer.Ordinal);
         foreach (var intent in plan.Intents)
         {
-            var key = intent.Kind + ":" + intent.Rule.RuleKey + ":" + LocalMember(intent.MemberKey);
+            var member = LocalMember(intent.MemberKey, plan.Source.ActionId, intent.Rule);
+            var key = intent.Kind + ":" + intent.Rule.RuleKey + ":" + member;
             for (var n = 2; intents.ContainsKey(key); n++)
-                key = intent.Kind + ":" + intent.Rule.RuleKey + ":" + LocalMember(intent.MemberKey) + "#" + n.ToString(CultureInfo.InvariantCulture);
+                key = intent.Kind + ":" + intent.Rule.RuleKey + ":" + member + "#" + n.ToString(CultureInfo.InvariantCulture);
 
             intents[key] = DatesOf(intent);
         }
@@ -82,17 +86,31 @@ internal static class DualPathPlanComparer
         return intents;
     }
 
-    /// <summary>A remedy's or a close's member key starts with its block id, which depends on the Action id: drop it.</summary>
-    private static string LocalMember(string memberKey)
+    /// <summary>
+    /// A close's member key (and a remedy's, for a block this Action opened) starts with the id of the block this plan's own Action opens, which
+    /// depends on the Action id: drop exactly that prefix. A remedy added to an open block of an earlier Action starts with that block's id, which
+    /// is the same in both plans and says which block the remedy goes to: it stays, so two plans aimed at different open blocks differ.
+    /// </summary>
+    private static string LocalMember(string memberKey, string actionId, PlanRuleReference rule)
     {
-        if (memberKey.StartsWith(BlockPrefix, StringComparison.Ordinal))
+        if (!memberKey.StartsWith(BlockPrefix, StringComparison.Ordinal))
+            return memberKey;
+
+        string ownBlock;
+        try
         {
-            var slash = memberKey.IndexOf('/', StringComparison.Ordinal);
-            if (slash > 0 && slash < memberKey.Length - 1)
-                return memberKey[(slash + 1)..];
+            ownBlock = BlockKeys.BlockId(actionId, rule.RuleKey, rule.Version);
+        }
+        catch (ArgumentException)
+        {
+            return memberKey; // No own block id can be built: keep the whole key (a difference, the safe direction).
         }
 
-        return memberKey;
+        return memberKey.Length > ownBlock.Length + 1
+               && memberKey.StartsWith(ownBlock, StringComparison.Ordinal)
+               && memberKey[ownBlock.Length] == '/'
+            ? memberKey[(ownBlock.Length + 1)..]
+            : memberKey;
     }
 
     private static SortedDictionary<string, string> DatesOf(PlanIntent intent)

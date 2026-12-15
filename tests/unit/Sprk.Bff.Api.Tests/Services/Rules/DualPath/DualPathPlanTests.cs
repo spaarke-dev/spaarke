@@ -70,10 +70,54 @@ public sealed class DualPathPlanTests
         var forward = _verifier.Verify(Dp.Feed(plan: with), Dp.Email(plan: without));
         var backward = _verifier.Verify(Dp.Feed(plan: without), Dp.Email(plan: with));
 
-        forward.Differences.Should().ContainSingle().Which.Should().Be(new DualPathDifference("plan:CreateTask:US-PAT-OA-NONFINAL:ext1", "present", "absent"));
-        backward.Differences.Should().ContainSingle().Which.Should().Be(new DualPathDifference("plan:CreateTask:US-PAT-OA-NONFINAL:ext1", "absent", "present"));
+        var field = "plan:CreateTask:US-PAT-OA-NONFINAL:" + Dp.OpenBlockB1 + "/ext1";
+        forward.Differences.Should().ContainSingle().Which.Should().Be(new DualPathDifference(field, "present", "absent"));
+        backward.Differences.Should().ContainSingle().Which.Should().Be(new DualPathDifference(field, "absent", "present"));
         forward.Candidate.Band.Should().Be(ConfidenceBand.Red);
         backward.Candidate.Band.Should().Be(ConfidenceBand.Red);
+    }
+
+    [Fact(DisplayName = "510: two plans whose remedies go to different open blocks (B1 and B2) disagree, though the remedy and its dates are the same")]
+    public void Remedies_InDifferentOpenBlocks_Disagree()
+    {
+        var verdict = _verifier.Verify(
+            Dp.Feed(plan: Dp.Plan(FeedAction, new LocalDate(2027, 3, 1), remedy: true, openBlock: Dp.OpenBlockB1)),
+            Dp.Email(plan: Dp.Plan(MailAction, new LocalDate(2027, 3, 1), remedy: true, openBlock: Dp.OpenBlockB2)));
+
+        verdict.Outcome.Should().Be(DualPathOutcome.PlanDiffers);
+        verdict.Differences.Should().BeEquivalentTo(
+        [
+            new DualPathDifference("plan:CreateTask:US-PAT-OA-NONFINAL:" + Dp.OpenBlockB1 + "/ext1", "present", "absent"),
+            new DualPathDifference("plan:CreateTask:US-PAT-OA-NONFINAL:" + Dp.OpenBlockB2 + "/ext1", "absent", "present"),
+        ]);
+        verdict.Candidate.Band.Should().Be(ConfidenceBand.Red);
+    }
+
+    [Fact(DisplayName = "510: remedies to the same open block agree, and a member prefixed with each plan's own block id is compared without that prefix")]
+    public void SameOpenBlock_AndOwnBlockMembers_Agree()
+    {
+        var verdict = _verifier.Verify(
+            Dp.Feed(plan: Dp.Plan(FeedAction, new LocalDate(2027, 3, 1), remedy: true, openBlock: Dp.OpenBlockB2, ownBlockMember: true)),
+            Dp.Email(plan: Dp.Plan(MailAction, new LocalDate(2027, 3, 1), remedy: true, openBlock: Dp.OpenBlockB2, ownBlockMember: true)));
+
+        verdict.Outcome.Should().Be(DualPathOutcome.Agreed);
+        verdict.PlanCompared.Should().BeTrue();
+    }
+
+    [Theory(DisplayName = "510: a plan with no text is unreadable (red), not an exception")]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void ABlankPlan_IsUnreadable_NotAnException(string? text)
+    {
+        var good = Dp.Plan(FeedAction, new LocalDate(2027, 3, 1));
+        var blank = new ProposedPlan(text!, "sha256:" + new string('a', 64), "2027.Q1");
+
+        var verdict = _verifier.Verify(Dp.Feed(plan: good), Dp.Email(plan: blank));
+
+        verdict.Outcome.Should().Be(DualPathOutcome.PlanDiffers);
+        verdict.Differences.Should().ContainSingle().Which.Should().Be(new DualPathDifference("plan", DualPathPlanComparer.Readable, DualPathPlanComparer.Unreadable));
+        verdict.Candidate.Band.Should().Be(ConfidenceBand.Red);
     }
 
     [Fact(DisplayName = "510: a plan that cannot be read is red, never skipped")]
