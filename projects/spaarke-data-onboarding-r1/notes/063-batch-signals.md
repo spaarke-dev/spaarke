@@ -137,3 +137,8 @@ Skipped on the owner's rule: `infrastructure/bicep/modules/onboarding-job.bicep`
 - `ImportBatchStore.ReadAsync` always reads `sprk_triggerpolicy` (up to 100 KB of text) with the core columns, so each signal send reads it though it needs only the hash. Pre-existing, not changed.
 - The correlation id of the job's own sends is the stage run's `--correlation-id`; the BFF's is the caller's trace id. Neither is a column on the batch.
 - Test count: see the task report; no test touches live Service Bus or Dataverse.
+
+## Publish size (BFF, NFR-01)
+
+Measured 2026-12-14 from fresh worktrees, Release publish, Compress-Archive Optimal: 9ec6ae2537 (before 063) 45,140,233 B; ce159bc7db (063 merged) 45,164,729 B. Delta +24,496 B; 185 files each side. Total 43.1 MB, under the 55 MB review line. `dotnet list package --vulnerable`: the only new package is Azure.Messaging.ServiceBus 7.20.2, in the job (not the BFF).
+
