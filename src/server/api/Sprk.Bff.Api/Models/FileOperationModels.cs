@@ -94,7 +94,26 @@ public record DocumentIdentityResponse(
     /// </summary>
     [property: System.Text.Json.Serialization.JsonIgnore(
         Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    IReadOnlyDictionary<string, int>? SavedAttachmentCounts = null
+    IReadOnlyDictionary<string, int>? SavedAttachmentCounts = null,
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 157a (uac-r2 review S16): on <c>resolve-email-identity</c> only, the id (bare lowercase, ADR-044) of
+    /// the email's <c>sprk_communication</c>, present only when the caller may read it (the communication routes' visibility check and,
+    /// for a caller who is not internal, the Restricted veto), so the pane can call <c>PATCH /api/communications/{id}/filing</c>. On a
+    /// resolved answer it is the <c>.eml</c>'s own communication; on a <c>not_saved</c> answer it comes with
+    /// <see cref="CommunicationRecord"/> (both or neither). Omitted otherwise: an unreadable, unfiled or absent communication answers
+    /// byte for byte as before.
+    /// </summary>
+    [property: System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? CommunicationId = null,
+    /// <summary>
+    /// Task 157a (R11): on a <c>not_saved</c> answer of <c>resolve-email-identity</c> only, the record the email's communication is filed
+    /// to, when only the communication exists (no <c>.eml</c> the caller may read) and the caller may read both the communication and
+    /// that record. The pane shows "This email is in Spaarke, filed to {record}" and still offers Save. Omitted in every other case.
+    /// </summary>
+    [property: System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    RelatedRecordIdentity? CommunicationRecord = null
 )
 {
     public static DocumentIdentityResponse NoIdentity(string reason) => new(false, null, null, null, null, reason);

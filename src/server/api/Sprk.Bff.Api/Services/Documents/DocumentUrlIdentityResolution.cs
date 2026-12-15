@@ -79,6 +79,10 @@ public static class DocumentUrlIdentityResolution
     private const string CommunicationIdAttribute = "sprk_communicationid";
     private const string CommunicationInternetMessageIdAttribute = "sprk_internetmessageid";
 
+    // Task 157a: the communication's own Access Permission (InheritedAccessPermission.Column) and its state.
+    private const string AccessPermissionAttribute = "sprk_accesspermission";
+    private const string StateCodeAttribute = "statecode";
+
     /// <summary>The alias of the communication joined by <see cref="ResolveByEmailMessageIdAsync"/>.</summary>
     internal const string CommunicationLinkAlias = "relatedcommunication";
 
@@ -497,6 +501,63 @@ public static class DocumentUrlIdentityResolution
         var row = rows?.Entities.FirstOrDefault();
         return row is null ? null : ToResolution(row);
     }
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 157a (R11): the email's <c>sprk_communication</c>, found app-only by the key the archive lookup already
+    /// matches communications on (<c>sprk_internetmessageid</c> = the email's RFC Message-ID): the record it is filed to
+    /// (<see cref="CommunicationRecordOf"/>, the one rule the derived card uses) and its own <c>sprk_accesspermission</c>. One query, Active
+    /// rows only; when several match, the newest by <c>createdon</c> wins, <c>sprk_communicationid</c> breaking a tie, as on the archive
+    /// lookup. <see langword="null"/> when none matches. Throws 503 (<c>identity_resolution_unavailable</c>) when Dataverse cannot answer.
+    /// </summary>
+    /// <remarks>App-only, like every read in this type: nothing read here reaches a response until the caller's own checks on the
+    /// communication and on its record have passed (<c>DocumentEmailIdentityFilter</c>). The Access Permission is read here, app-only, so a
+    /// value that field security masks for the caller is still seen by the Restricted veto.</remarks>
+    public static async Task<EmailCommunication?> FindEmailCommunicationAsync(
+        string internetMessageId,
+        IGenericEntityService dataverse,
+        ILogger logger,
+        CancellationToken ct)
+    {
+        var query = new QueryExpression(CommunicationLogicalName)
+        {
+            ColumnSet = new ColumnSet(CommunicationRegardingAttributes.Append(AccessPermissionAttribute).ToArray()),
+            TopCount = 1,
+        };
+        query.Criteria.AddCondition(CommunicationInternetMessageIdAttribute, ConditionOperator.Equal, internetMessageId);
+        query.Criteria.AddCondition(StateCodeAttribute, ConditionOperator.Equal, 0);
+        query.AddOrder(CreatedOnAttribute, OrderType.Descending);
+        query.AddOrder(CommunicationIdAttribute, OrderType.Descending);
+
+        EntityCollection rows;
+        try
+        {
+            rows = await dataverse.RetrieveMultipleAsync(query, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            // The message id is not logged: it identifies a message in the caller's mailbox.
+            logger.LogWarning(ex,
+                "Email identity: Dataverse could not answer the email's communication lookup; reporting unavailable, NOT " +
+                "\"not saved\".");
+            throw EmailLookupUnavailable();
+        }
+
+        var row = rows?.Entities.FirstOrDefault(r => r.Id != Guid.Empty);
+        return row is null
+            ? null
+            : new EmailCommunication(
+                row.Id, CommunicationRecordOf(row), row.GetAttributeValue<OptionSetValue>(AccessPermissionAttribute)?.Value);
+    }
+
+    /// <summary>
+    /// Task 157a: the email's communication as <see cref="FindEmailCommunicationAsync"/> read it, app-only.
+    /// </summary>
+    /// <param name="Id">The <c>sprk_communicationid</c>.</param>
+    /// <param name="Record">The record it is filed to, or <see langword="null"/> when it is filed to none of the four types.</param>
+    /// <param name="AccessPermission">Its own <c>sprk_accesspermission</c> value; <see langword="null"/> when not set (Standard).</param>
+    public sealed record EmailCommunication(Guid Id, EntityReference? Record, int? AccessPermission);
 
     /// <summary>
     /// spaarkeai-word-add-in-r1 task 143: the email's STANDALONE attachment documents — saved on their own, without the email
