@@ -2199,3 +2199,11 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   K8 kept, but move the existence check into the writer (its identity filter), because a forged row (admin only) blocks the real record. Next: a scoped check.
 - #4311: PR #4347 opened from fix/4311-communication-own-narrowing at 6b67c65fba (master 010ff3754e merged). Unit tests 66,173/0, ArchTests 3,510/0, publish delta about 0. Two full passes plus scoped checks; no F1 remains. The merge needs the owner's go. Each environment other than DEV needs Set-AccessInheritanceSchema.ps1 -Apply before it gets this BFF.
 - #4347: the owner said "Yes, merge when green" in this session. GitHub auto-merge (squash) is enabled, pinned to head 6b67c65fba; it merges when the required checks (Router and Client lint) pass. It goes into build 90.
+- #4335 merged to master as 09b837427c (field-mapping; the owner's go there; pinned to 953a47e844). Follow-up after #4347 lands: a small PR adding a communication case of the #4315 rule.
+- ADR-024 planner rule 5 (word-add-in task 157; owner's option "Server fills the type"): agreed from the access side for all pair tables. Conditions:
+  (a) The type comes only from the catalog row for the one bound lookup.
+  (b) A body-sent type means rule 5 doesn't apply (today's mismatch refusal).
+  (c) Must-not-fire tests for two lookups, none, and a catalog 403/404.
+  (d) Must-fire tests per family.
+  (e) A cross-type communication re-file keeps its own narrowing (#4311).
+  OwnedChildWrite is field-mapping's; the 157 diff gets two uac-r2 passes.
