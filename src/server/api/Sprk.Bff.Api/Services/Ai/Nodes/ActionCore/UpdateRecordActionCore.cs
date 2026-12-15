@@ -246,6 +246,16 @@ internal sealed class UpdateRecordActionCore
             throw new RecordOwnerUnresolvedException(input.EntityLogicalName, writerOnly.RefusalCode!, writerOnly.Reason!);
         }
 
+        // spaarkeai-word-add-in-r1 task 156c (invariant E-1; access reviewer ruling "(a)"): a change to a document's link columns is
+        // asked THE email-document write gate before anything else is read or written. Only a write that changes no link
+        // (Unchanged) and a document that keeps its own re-file (OwnRefile) go on; every other decision, a gate fault and a host
+        // without the gate are refused with the chat tool's code and words, which name no communication. On a run AS a person the
+        // document is read as that person first, so one they cannot see gets this core's not-found before the gate reads app-only.
+        if (await RefuseEmailDocumentLinkChangeAsync(input, updatePayload, cancellationToken).ConfigureAwait(false) is { } linkRefusal)
+        {
+            throw linkRefusal;
+        }
+
         // ebilling-r1 DEF-022 (#2056): an invoice or invoice line names exactly one core record, a line regards its invoice's,
         // and an invoice re-file keeps its lines (D-96) — decided BEFORE the PATCH on the stored lookups (read as the app)
         // overlaid with this payload. A refusal writes nothing and throws the guard's stable code (as an owner refusal does).
@@ -617,6 +627,150 @@ internal sealed class UpdateRecordActionCore
         }
 
         return updatePayload.Keys.ToArray();
+    }
+
+    /// <summary>
+    /// Task 156c (access reviewer ruling "(a)"): the refusal of a <c>sprk_document</c> link change the email-document write gate does
+    /// not leave to this core, or <see langword="null"/> when the write goes on (another table; no link column; a document that is
+    /// no email document). The change set is the chat tool's (<c>DataverseUpdateRecordHandler</c>): a lookup names the record it
+    /// binds, any other column is passed as a clear; a bind this core cannot read is refused.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Order.</b> On a run AS a person the document is read AS that person first (<see cref="DocumentVisibleToPersonAsync"/>):
+    /// a document they cannot see, and one whose visibility cannot be told, get this core's update-only not-found
+    /// (<see cref="DataverseUpdateHandler.RecordNotFoundRefusal"/>), so the answer never tells an email document from an ordinary
+    /// one. A run with no person goes straight to the gate, which reads app-only.</para>
+    /// <para><b>Refusals.</b> Delegate (a move or an unfile of the communication), an identity link, Refuse, a gate fault and a host
+    /// without the gate all answer <c>DataverseUserClientErrorCodes.AccessDenied</c> with
+    /// <see cref="RecordCreationService.NotAvailableToFileUnder"/>, the chat tool's refusal; nothing is written.</para>
+    /// </remarks>
+    private async Task<RecordOwnerUnresolvedException?> RefuseEmailDocumentLinkChangeAsync(
+        UpdateRecordActionInput input, IReadOnlyDictionary<string, object?> updatePayload, CancellationToken ct)
+    {
+        if (!string.Equals(input.EntityLogicalName.Trim(), "sprk_document", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        var changes = new Dictionary<string, Microsoft.Xrm.Sdk.EntityReference?>(StringComparer.OrdinalIgnoreCase);
+        var unreadable = false;
+        foreach (var (key, value) in updatePayload)
+        {
+            var column = Sprk.Bff.Api.Services.Access.SecureRootInheritance.NormalizeColumn(key);
+            if (!Sprk.Bff.Api.Services.Communication.EmailDocumentWriteGate.TriggerColumns.Contains(column))
+                continue;
+
+            if (!key.EndsWith("@odata.bind", StringComparison.OrdinalIgnoreCase))
+            {
+                changes[key] = null;
+                continue;
+            }
+
+            var target = input.Lookups?.LastOrDefault(l => string.Equals(
+                    Sprk.Bff.Api.Services.Access.SecureRootInheritance.NormalizeColumn(l.Field), column, StringComparison.OrdinalIgnoreCase))
+                    ?.TargetEntity
+                ?? DocumentLinkFields.All
+                    .FirstOrDefault(f => string.Equals(f.LogicalName, column, StringComparison.OrdinalIgnoreCase))?.TargetEntityLogicalName;
+            if (target is not null
+                && value is string bind && bind.LastIndexOf('(') is var open and >= 0 && bind.EndsWith(')')
+                && Guid.TryParse(bind.AsSpan(open + 1, bind.Length - open - 2), out var id))
+            {
+                changes[key] = new Microsoft.Xrm.Sdk.EntityReference(target, id);
+            }
+            else
+            {
+                changes[key] = null;
+                unreadable = true;
+            }
+        }
+
+        if (changes.Count == 0)
+            return null;
+
+        if (input.ImpersonateSystemUserId is { } person
+            && !await DocumentVisibleToPersonAsync(input.RecordId, person, ct).ConfigureAwait(false))
+        {
+            _logger.LogWarning(
+                "UpdateRecord: a link change on document {DocumentId} was refused: the person the write runs as cannot see it",
+                input.RecordId);
+            return DataverseUpdateHandler.RecordNotFoundRefusal(
+                input.EntityLogicalName, input.ImpersonateSystemUserId, DataverseUpdateHandler.CarriesLookupBind(updatePayload.Keys));
+        }
+
+        Sprk.Bff.Api.Services.Communication.EmailDocumentWriteDecision decision;
+        using (var gateScope = _scopeFactory.CreateScope())
+        {
+            var gate = gateScope.ServiceProvider.GetService<Sprk.Bff.Api.Services.Communication.EmailDocumentWriteGate>();
+            if (unreadable || gate is null)
+            {
+                if (gate is null)
+                {
+                    _logger.LogError(
+                        "UpdateRecord: no email-document write gate is registered: a change to the links of document {DocumentId} is "
+                        + "refused (fail closed)", input.RecordId);
+                }
+
+                decision = Sprk.Bff.Api.Services.Communication.EmailDocumentWriteDecision.Refuse;
+            }
+            else
+            {
+                try
+                {
+                    decision = (await gate.DecideAsync(input.RecordId, changes, ct).ConfigureAwait(false)).Decision;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    _logger.LogWarning(ex,
+                        "UpdateRecord: the email-document write gate faulted for document {DocumentId}; the link change was refused",
+                        input.RecordId);
+                    decision = Sprk.Bff.Api.Services.Communication.EmailDocumentWriteDecision.Refuse;
+                }
+            }
+        }
+
+        if (decision is Sprk.Bff.Api.Services.Communication.EmailDocumentWriteDecision.Unchanged
+            or Sprk.Bff.Api.Services.Communication.EmailDocumentWriteDecision.OwnRefile)
+        {
+            return null;
+        }
+
+        _logger.LogWarning(
+            "UpdateRecord: a link change on document {DocumentId} was refused by the email-document write gate ({Decision})",
+            input.RecordId, decision);
+        return new RecordOwnerUnresolvedException(
+            input.EntityLogicalName,
+            Sprk.Bff.Api.Infrastructure.Dataverse.DataverseUserClientErrorCodes.AccessDenied,
+            RecordCreationService.NotAvailableToFileUnder);
+    }
+
+    /// <summary>
+    /// Task 156c: whether <paramref name="person"/> can see document <paramref name="documentId"/>, read AS them through the
+    /// impersonated read (<see cref="Sprk.Bff.Api.Services.Communication.IImpersonatedCommunicationQuery"/>), as
+    /// <c>DataverseUpdateHandler</c> reads it. Fail closed: an empty person, no reader, a 403/404 and any fault are "not visible".
+    /// Only the caller's own cancellation is rethrown.
+    /// </summary>
+    private async Task<bool> DocumentVisibleToPersonAsync(Guid documentId, Guid person, CancellationToken ct)
+    {
+        if (person == Guid.Empty)
+            return false;
+
+        using var scope = _scopeFactory.CreateScope();
+        var readAsPerson = scope.ServiceProvider.GetService<Sprk.Bff.Api.Services.Communication.IImpersonatedCommunicationQuery>();
+        var entities = scope.ServiceProvider.GetService<IGenericEntityService>();
+        if (readAsPerson is null || entities is null)
+            return false;
+
+        try
+        {
+            var entitySet = await entities.GetEntitySetNameAsync("sprk_document", ct).ConfigureAwait(false);
+            var rows = await readAsPerson.QueryAsync(
+                entitySet, $"$select=sprk_documentid&$filter=sprk_documentid eq {documentId:D}", person, ct).ConfigureAwait(false);
+            return rows.Count > 0;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("UpdateRecord: whether the person can see document {DocumentId} could not be read ({ErrorType})",
+                documentId, ex.GetType().Name);
+            return false;
+        }
     }
 
     /// <summary>

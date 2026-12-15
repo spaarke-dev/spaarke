@@ -670,6 +670,9 @@ public class SecureChildOwnershipTests
             .AddSingleton(Sprk.Bff.Api.Tests.TestInfrastructure.EntitySetNameFixtures.Service())
             // Batch 4 integration (task 156): a re-file re-stamps after the write — an in-memory restamper, empty world.
             .AddSingleton(new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().Restamper)
+            // Task 156c: a document link change is read as the person, then asked the email-document write gate (none is one here).
+            .AddSingleton(Sprk.Bff.Api.Tests.TestInfrastructure.EmailDocumentWriteGateFixtures.SeesEveryDocument())
+            .AddScoped(_ => Sprk.Bff.Api.Tests.TestInfrastructure.EmailDocumentWriteGateFixtures.NoEmailDocuments())
             .BuildServiceProvider();
         var scopes = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions
             .GetRequiredService<Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>(services);

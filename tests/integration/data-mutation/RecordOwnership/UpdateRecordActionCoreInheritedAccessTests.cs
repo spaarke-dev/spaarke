@@ -78,7 +78,10 @@ public sealed class UpdateRecordActionCoreInheritedAccessTests
             .AddSingleton<IRecordOwnershipResolver>(_world.Resolver)
             .AddSingleton(_world.AppOnly.Object)
             .AddSingleton(_world.RightsOf(ReadAndAppendTo))
-            .AddScoped(_ => _world.NewMirror());
+            .AddScoped(_ => _world.NewMirror())
+            // Task 156c: a document's link change is read as the person, then asked the email-document write gate.
+            .AddSingleton(EmailDocumentWriteGateFixtures.SeesEveryDocument())
+            .AddScoped(_ => new EmailDocumentWriteGate(_world.AppOnly.Object, NullLogger<EmailDocumentWriteGate>.Instance));
         services.AddSingleton(_world.Restamper);
         return new UpdateRecordActionCore(
             FieldWrites(), services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(), NullLogger.Instance);

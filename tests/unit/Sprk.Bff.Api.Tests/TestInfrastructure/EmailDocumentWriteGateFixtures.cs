@@ -22,4 +22,19 @@ internal static class EmailDocumentWriteGateFixtures
             .ReturnsAsync((string table, Guid id, string[] _, CancellationToken _) => new Entity(table, id));
         return new EmailDocumentWriteGate(unlinked.Object, NullLogger<EmailDocumentWriteGate>.Instance);
     }
+
+    /// <summary>
+    /// The impersonated read a writer test passes when visibility is NOT what it is about (task 156c: a person's document link
+    /// change is read as that person before the gate): every document is visible. Strict: any other read throws.
+    /// </summary>
+    internal static IImpersonatedCommunicationQuery SeesEveryDocument()
+    {
+        var query = new Mock<IImpersonatedCommunicationQuery>(MockBehavior.Strict);
+        query
+            .Setup(q => q.QueryAsync(
+                It.Is<string>(s => s == "sprk_documents"), It.Is<string?>(o => o != null && o.Contains("sprk_documentid eq")),
+                It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new Dictionary<string, System.Text.Json.JsonElement>()]);
+        return query.Object;
+    }
 }

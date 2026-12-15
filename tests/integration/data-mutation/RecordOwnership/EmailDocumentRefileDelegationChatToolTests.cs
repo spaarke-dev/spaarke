@@ -359,6 +359,8 @@ public sealed class EmailDocumentRefileDelegationChatToolTests : IClassFixture<E
         var result = await UpdateAsync(Eml, FullRights, Value("sprk_matter", null));
 
         NamesNoCommunication(result);
+        result.ErrorCode.Should().Be(Sprk.Bff.Api.Infrastructure.Dataverse.DataverseUserClientErrorCodes.AccessDenied);
+        result.ErrorMessage.Should().Be(Sprk.Bff.Api.Services.RecordCreation.RecordCreationService.NotAvailableToFileUnder);
         NothingWritten(version);
     }
 
