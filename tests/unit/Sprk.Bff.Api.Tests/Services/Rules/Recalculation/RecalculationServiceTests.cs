@@ -276,7 +276,7 @@ public class RecalculationServiceTests
     public void D9_TheClaimOnlyCreate_WritesNoneOfTheColumnsTheShapeForbids()
     {
         var body = EngineEventCreator.BodyOf(new EngineRunRoute(EngineRunKind.Recalculation, RecalcRun),
-            ClaimOnlyRow.Create(W.Action, W.TaskIntent("m1", 2, NewDue).IntentId, new EngineEventStamp(W.RuleKey, "2", W.Release2, W.Hash2)));
+            ClaimOnlyRow.Create(W.Action, Guid.NewGuid(), W.TaskIntent("m1", 2, NewDue).IntentId, new EngineEventStamp(W.RuleKey, "2", W.Release2, W.Hash2)));
 
         body.Keys.Should().NotIntersectWith(ClaimOnlyRow.AbsentColumns);
         body[PlanExecutor.NameColumn].Should().Be(ClaimOnlyRow.NameOf(W.RuleKey));
@@ -462,6 +462,69 @@ public class RecalculationServiceTests
         held.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction).Id.Should().Be(W.Action, "K3: filed under the Task's own source Action");
         result.Claims.Should().ContainSingle("the Task stays the new version's Task, so its claim is written");
     }
+
+    // ── Task 411c R3, uac-r2 ruling C (condition 6): apply and rollback stamp what they create with the matched Task's own engine right ──
+
+    [Fact(DisplayName = "411c ruling C must-not-fire: apply's held change and claim row carry the matched Task's own engine right")]
+    public async Task Apply_StampsTheHeldChangeAndTheClaim_WithTheTasksEngineRight()
+    {
+        var world = await DocketAsync();
+        var task = world.TaskOf("m1");
+        task.GetAttributeValue<EntityReference>(EngineEventColumns.EngineRight).Id.Should().Be(W.Right, "the evaluation stamped the job-verified right");
+        world.PersonEdits(task.Id, EventStateColumns.DueDate, new DateOnly(2027, 3, 8));
+        var set = await world.ComputeAsync(RecalcRun, V2(), W.Release2);
+
+        var result = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+
+        result.Items.Should().Contain(i => i.State == RecalculationItemState.Held);
+        world.Creator.Creates.Where(c => c.Route.Kind == EngineRunKind.Recalculation).Should().HaveCount(2, "one held change and one claim row")
+            .And.OnlyContain(c => c.Create.EngineRightId == W.Right);
+    }
+
+    [Fact(DisplayName = "411c condition 6 must-fire: a matched Task with no engine right is written nothing and gets no held change and no claim (no other lookup)")]
+    public async Task Apply_OfATaskWithNoEngineRight_IsRefused_AndNothingIsCreated()
+    {
+        var world = await DocketAsync("m1", "m2");
+        var plan = W.Plan(W.Release2, W.TaskIntent("m1", 2, NewDue, NewFinal), W.TaskIntent("m2", 2, Due, Final));
+        var set = await world.ComputeAsync(RecalcRun, plan, W.Release2);
+        foreach (var member in new[] { "m1", "m2" })
+        {
+            var row = world.TaskOf(member);
+            row.Attributes.Remove(EngineEventColumns.EngineRight);
+            row[EngineEventRegardingLock.RightColumn] = new EntityReference(EngineEventColumns.EngineRightTable, W.Right); // never read in its place
+        }
+
+        var result = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+
+        result.Items.Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == RecalculationCodes.TaskEngineRightUntrusted);
+        result.Claims.Should().ContainSingle("the claim-only Task m2 is refused too").Which.Should()
+            .Be(new RecalculationClaimOutcome(world.TaskOf("m2").Id, EngineEventCreateOutcome.Refused, null, RecalculationCodes.TaskEngineRightUntrusted));
+        world.Updates.Should().BeEmpty();
+        world.Creator.Creates.Where(c => c.Route.Kind == EngineRunKind.Recalculation).Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "411c condition 6 must-fire: rollback of a Task with no engine right writes nothing and raises no held change")]
+    public async Task Rollback_OfATaskWithNoEngineRight_IsRefused_AndNothingIsCreated()
+    {
+        var world = await DocketAsync();
+        var task = world.TaskOf("m1");
+        var set = await world.ComputeAsync(RecalcRun, V2(), W.Release2);
+        await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        world.PersonEdits(task.Id, EventStateColumns.DueDate, new DateOnly(2027, 3, 22)); // would be held
+        world.Rows[task.Id].Attributes.Remove(EngineEventColumns.EngineRight);
+        var updates = world.Updates.Count;
+        var creates = world.Creator.Creates.Count;
+
+        var result = await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+
+        result.Items.Should().OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == RecalculationCodes.TaskEngineRightUntrusted);
+        world.Updates.Should().HaveCount(updates);
+        world.Creator.Creates.Should().HaveCount(creates);
+    }
+
+    [Fact(DisplayName = "411c: the recalculation codes fit sprk_errorcode (50)")]
+    public void TheRecalculationCodes_FitTheErrorCodeColumn() =>
+        RecalculationCodes.All.Should().OnlyContain(c => c.Length <= 50).And.OnlyHaveUniqueItems();
 
     [Fact]
     public async Task Apply_ExpectsTheBeforeValue_AValueChangedSinceComputeIsHeld_NotOverwritten()

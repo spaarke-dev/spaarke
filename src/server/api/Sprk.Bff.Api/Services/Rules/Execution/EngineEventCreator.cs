@@ -41,12 +41,16 @@ internal enum EngineConfidenceBand
 /// <param name="SourceActionId">The run's source Action: the row is filed under it (<c>sprk_regardingevent</c>), so it is that Action's
 /// child and is owned and walled as the Action is (uac-r2 absent-record rule 2; condition C4: the one parent a system run may file under,
 /// because the run is the evaluation of that Action).</param>
+/// <param name="EngineRightId">Task 411c R3 (uac-r2 ruling C): the right the row is about, stamped once as <c>sprk_engineright</c>. Required
+/// (<see cref="EngineEventCreator.BodyOf"/> throws on an empty one): the executor passes the job-verified right; recalculation's claim row and
+/// held change, and a completion Action, pass the matched or completed Task's own stamp (<see cref="EngineEventColumns.ReadEngineRight"/>).
+/// Never <c>sprk_regardingipright</c> or any other lookup. Its four construction sites are pinned (ArchTest <c>EngineRightStampGuardTests</c>).</param>
 /// <param name="IntentKey">The intent id (task 106): the alternate key <c>sprk_event_intentkey</c>, the atomic claim.</param>
 /// <param name="Stamp">The provenance stamps (rule key, version, release, content hash; engine and calendar versions when known).</param>
 /// <param name="Confirmation">Where the row stands at the gate.</param>
 /// <param name="Band">The gate colour.</param>
 internal sealed record EngineEventCreate(
-    Guid SourceActionId, string IntentKey, EngineEventStamp Stamp, EngineConfirmationState Confirmation, EngineConfidenceBand Band)
+    Guid SourceActionId, Guid EngineRightId, string IntentKey, EngineEventStamp Stamp, EngineConfirmationState Confirmation, EngineConfidenceBand Band)
 {
     /// <summary>
     /// The row's ordinary columns (Web API names and JSON values: a name, a type code, a date as <c>yyyy-MM-dd</c>, a choice as its number).
@@ -174,6 +178,16 @@ internal sealed class EngineEventCreator : IEngineEventCreator
     internal const string SourceActionBind = "sprk_SourceAction@odata.bind";
 
     /// <summary>
+    /// Task 411c R3: the navigation property of the identity stamp <c>sprk_engineright</c> (task 411c S1 script: schema
+    /// <c>sprk_EngineRight</c>, a lookup to <c>sprk_ipright</c>). Writer-only: set here, once, to <see cref="EngineEventCreate.EngineRightId"/>
+    /// on every engine row; the only place in the BFF that writes the column (ArchTest <c>EngineRightStampGuardTests</c>).
+    /// </summary>
+    internal const string EngineRightBind = "sprk_EngineRight@odata.bind";
+
+    /// <summary>The entity set of <see cref="EngineEventColumns.EngineRightTable"/>.</summary>
+    internal const string EngineRightEntitySet = "sprk_iprights";
+
+    /// <summary>
     /// Task 404: the navigation property of <c>sprk_event.sprk_assignedto</c> (a contact lookup). Set here only, to the contact
     /// <see cref="DecideAssigneesAsync"/> names, never from an outcome's columns. Task 421: the three slots and their binds are
     /// <see cref="TaskAssigneeRoles.Slots"/> (this is the first).
@@ -208,6 +222,10 @@ internal sealed class EngineEventCreator : IEngineEventCreator
         ArgumentNullException.ThrowIfNull(create);
         if (create.SourceActionId == Guid.Empty)
             throw new ArgumentException("An engine row is filed under its run's source Action: the id is required.", nameof(create));
+
+        // Task 411c R3 (uac-r2 ruling C): never a bare engine row, so every create path (the 415/417 bulk path included) stamps its right.
+        if (create.EngineRightId == Guid.Empty)
+            throw new ArgumentException("An engine row names the right it is about (sprk_engineright): the id is required.", nameof(create));
         if (string.IsNullOrWhiteSpace(create.IntentKey) || create.IntentKey.Length > IntentKeyMaxLength)
             throw new ArgumentException($"The intent key is required, at most {IntentKeyMaxLength} characters.", nameof(create));
         if (!Enum.IsDefined(create.Confirmation) || !Enum.IsDefined(create.Band))
@@ -246,6 +264,10 @@ internal sealed class EngineEventCreator : IEngineEventCreator
         // Task 403 (402 hand-off): the provenance stamp names the Action whose evaluation made the row, so undo and the docket can find
         // what an Action (a completion Action included) created.
         body[SourceActionBind] = $"/sprk_events({create.SourceActionId:D})";
+
+        // Task 411c R3: the right, set once here and never by an update (an identity stamp). Not a filing: the row stays filed under its source
+        // Action, and the one server create never treats this lookup as a parent (it is in no filing, ownership or family registry).
+        body[EngineRightBind] = $"/{EngineRightEntitySet}({create.EngineRightId:D})";
         return body;
     }
 
@@ -255,7 +277,10 @@ internal sealed class EngineEventCreator : IEngineEventCreator
         // The body first: it throws for a row that would be bare, unfiled or name what the creator owns, before anything is read.
         var body = BodyOf(route, create);
         List<DataverseWriteItemMapper.MappedLookup> lookups =
-            [new DataverseWriteItemMapper.MappedLookup(RegardingEventColumn, EngineEventColumns.Table, "sprk_events", create.SourceActionId)];
+        [
+            new DataverseWriteItemMapper.MappedLookup(RegardingEventColumn, EngineEventColumns.Table, "sprk_events", create.SourceActionId),
+            new DataverseWriteItemMapper.MappedLookup(EngineEventColumns.EngineRight, EngineEventColumns.EngineRightTable, EngineRightEntitySet, create.EngineRightId),
+        ];
 
         // Task 404 (owner 2026-12-10, uac-r2 conditions): a Task's assignee, decided once from the source Action the row is filed under.
         // Task 421: a Task with a role map also fills its slots from the record it is about (DecideAssigneesAsync). Any other engine row
@@ -287,8 +312,8 @@ internal sealed class EngineEventCreator : IEngineEventCreator
         };
 
         _logger.LogInformation(
-            "[RULES-EXEC] Engine create for run {RunId} ({Kind}): filed under its source Action {ActionId} (the Action the run evaluates; system run, no person); assigned: {Assigned}; assignee slots filled: {AssignedSlots}.",
-            route.RunId, route.Kind, create.SourceActionId, assignees.ContainsKey(TaskAssigneeSlot.AssignedTo), assignees.Count);
+            "[RULES-EXEC] Engine create for run {RunId} ({Kind}): filed under its source Action {ActionId} (the Action the run evaluates; system run, no person), right {RightId}; assigned: {Assigned}; assignee slots filled: {AssignedSlots}.",
+            route.RunId, route.Kind, create.SourceActionId, create.EngineRightId, assignees.ContainsKey(TaskAssigneeSlot.AssignedTo), assignees.Count);
         var outcome = await _records.CreateAsync(request, RecordCreationPrincipal.ForSystem(), ct).ConfigureAwait(false);
         if (outcome.CreatedId is { } created)
             return new EngineEventCreateResult(EngineEventCreateOutcome.Created, created);

@@ -48,8 +48,16 @@ internal static class RecalculationCodes
     /// </summary>
     internal const string ActionUnevaluated = "rules.recalc.action_unevaluated";
 
+    /// <summary>
+    /// Task 411c R3 (uac-r2 ruling C): the matched Task is an engine row this application created for nobody (K3) but has no
+    /// <c>sprk_engineright</c>, so apply and rollback write nothing to it and create nothing for it (no held change, no claim row). Never stamped
+    /// from another lookup. A Task failing K3 itself is refused with the writer's code for that rule, <see cref="EngineEventWriter.NotEngineTaskCode"/>.
+    /// </summary>
+    internal const string TaskEngineRightUntrusted = "rules.recalc.task_engine_right_untrusted";
+
     internal static readonly IReadOnlyList<string> All =
-        [RollbackEmptyBefore, ClaimUnavailable, StillChanging, RollbackSuperseded, RowNotSelected, RollbackNotApplied, ActionUnevaluated];
+        [RollbackEmptyBefore, ClaimUnavailable, StillChanging, RollbackSuperseded, RowNotSelected, RollbackNotApplied, ActionUnevaluated,
+            TaskEngineRightUntrusted];
 }
 
 /// <summary>One Action's already-evaluated input to <see cref="RecalculationService.ComputeAsync"/> (D-413 compute seam: 413a-4's job evaluates).</summary>
@@ -88,6 +96,13 @@ internal sealed record RecalculationItemOutcome(Guid TaskId, string Column, Reca
 
 /// <summary>The new-version claim apply wrote for a matched Task (D7): the create outcome and the row holding the claim.</summary>
 internal sealed record RecalculationClaimOutcome(Guid TaskId, EngineEventCreateOutcome Outcome, Guid? ClaimEventId, string? Code = null);
+
+/// <summary>
+/// Task 411c R3: a matched Task's engine right (<see cref="RecalculationService.TaskEngineRightAsync"/>): the right, or the state every item of
+/// the Task ends in when there is none to trust (with its code). Exactly one of a non-empty <paramref name="RightId"/> and
+/// <paramref name="Unwritten"/> is set.
+/// </summary>
+internal sealed record TaskEngineRight(Guid RightId, RecalculationItemState? Unwritten, string? Code);
 
 /// <summary>An apply or a rollback: refused whole (<see cref="RefusedCode"/>), or each item's outcome and, for an apply, each claim.</summary>
 internal sealed record RecalculationWriteResult(
@@ -338,6 +353,7 @@ internal sealed class RecalculationService
         var outcomes = new List<RecalculationItemOutcome>();
         var claims = new List<RecalculationClaimOutcome>();
         var secureActions = await SecureSourceActionsAsync(_fields, changeSet.Items, ct).ConfigureAwait(false);
+        var app = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
         foreach (var task in changeSet.Items.Where(i => i.Kind == ChangeSetItemKind.Changed).GroupBy(i => i.TaskId!.Value))
         {
             // uac-r2 pass 2 K1: an Action that became secure since compute (compute asks the Action, so apply asks it again): its Tasks are
@@ -356,6 +372,15 @@ internal sealed class RecalculationService
                 continue;
             }
 
+            // Task 411c R3 (uac-r2 ruling C): the Task's own engine right, K3-checked, stamps its held change and its claim row. None trusted:
+            // nothing is written to it and nothing created for it (never another lookup).
+            var right = await TaskEngineRightAsync(_dataverse, route, task.Key, app, _logger, ct).ConfigureAwait(false);
+            if (right.Unwritten is not null)
+            {
+                outcomes.AddRange(Unwritten(task, right));
+                continue;
+            }
+
             var mine = new List<RecalculationItemOutcome>();
             foreach (var item in task)
             {
@@ -367,7 +392,7 @@ internal sealed class RecalculationService
                 }
 
                 mine.Add(await WriteAsync(_fields, route, item, value: item.After!.Value, expected: item.Before, item.NewStamp(changeSet.ReleaseId),
-                    derivation, correlationId, expectedRunId: null, ct).ConfigureAwait(false));
+                    derivation, correlationId, expectedRunId: null, right.RightId, ct).ConfigureAwait(false));
             }
 
             outcomes.AddRange(mine);
@@ -376,12 +401,18 @@ internal sealed class RecalculationService
             // it. Never for a Task refused for its key or as not an engine Task, and never for a secure one (it returned above).
             if (mine.All(o => o.State is RecalculationItemState.Written or RecalculationItemState.Held or RecalculationItemState.HeldSecureWaiting
                               || (o.State == RecalculationItemState.Refused && o.Code == EngineEventWriter.NotOpenWorkCode)))
-                claims.Add(await ClaimAsync(route, task.First(), changeSet.ReleaseId, correlationId, ct).ConfigureAwait(false));
+                claims.Add(await ClaimAsync(route, task.First(), right.RightId, changeSet.ReleaseId, correlationId, ct).ConfigureAwait(false));
         }
 
-        // D10: a Task whose dates do not move under the new version gets its new-version claim only.
+        // D10: a Task whose dates do not move under the new version gets its new-version claim only (task 411c: stamped with that Task's own
+        // engine right, K3-checked; none trusted, no claim).
         foreach (var item in changeSet.Items.Where(i => i.Kind == ChangeSetItemKind.ClaimOnly && !secureActions.Contains(i.Key.SourceActionId)))
-            claims.Add(await ClaimAsync(route, item, changeSet.ReleaseId, correlationId, ct).ConfigureAwait(false));
+        {
+            var right = await TaskEngineRightAsync(_dataverse, route, item.TaskId!.Value, app, _logger, ct).ConfigureAwait(false);
+            claims.Add(right.Unwritten is null
+                ? await ClaimAsync(route, item, right.RightId, changeSet.ReleaseId, correlationId, ct).ConfigureAwait(false)
+                : new RecalculationClaimOutcome(item.TaskId!.Value, EngineEventCreateOutcome.Refused, null, right.Code ?? RecalculationCodes.TaskEngineRightUntrusted));
+        }
 
         _logger.LogInformation(
             "[RULES-RECALC] run {RunId}: applied {Written} written, {Held} held, {Waiting} held secure, {Other} not written; {Claims} claim(s).",
@@ -403,6 +434,40 @@ internal sealed class RecalculationService
             return null;
         return Waiting(task);
     }
+
+    /// <summary>
+    /// Task 411c R3 (uac-r2 ruling C), shared by apply and rollback: the Task's own engine right, read app-only by its id and K3-checked
+    /// (<see cref="EngineEventColumns.ReadEngineRight"/>). <see cref="TaskEngineRight.Unwritten"/> is null when it is trusted; otherwise every
+    /// item of the Task ends in that state (NotFound for a Task that is gone, as the writer would answer; Refused
+    /// <see cref="RecalculationCodes.TaskEngineRightUntrusted"/> for a Task with no trusted stamp, logged with the read's code, ids only) and
+    /// nothing is written or created for it. Never another lookup in its place. A read that throws propagates (the run is retried).
+    /// </summary>
+    internal static async Task<TaskEngineRight> TaskEngineRightAsync(
+        IGenericEntityService dataverse, EngineRunRoute route, Guid taskId, Guid app, ILogger logger, CancellationToken ct)
+    {
+        var query = new QueryExpression(EngineEventColumns.Table) { ColumnSet = new ColumnSet(EngineEventColumns.EngineRightReadColumns), TopCount = 1 };
+        query.Criteria.AddCondition($"{EngineEventColumns.Table}id", ConditionOperator.Equal, taskId);
+        var row = (await dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
+        if (row is null)
+            return new TaskEngineRight(Guid.Empty, RecalculationItemState.NotFound, null);
+
+        var read = EngineEventColumns.ReadEngineRight(row, app);
+        if (read.RightId is { } right)
+            return new TaskEngineRight(right, null, null);
+
+        // A row failing K3 is refused with the writer's own code for that rule (EngineEventWriter.NotEngineTaskCode), so the item reads the same
+        // whichever check meets it first; a trusted Task with no stamp is TaskEngineRightUntrusted.
+        var code = read.ReasonCode == EngineEventColumns.EngineRightNotEngineRowCode
+            ? EngineEventWriter.NotEngineTaskCode
+            : RecalculationCodes.TaskEngineRightUntrusted;
+        logger.LogWarning("[RULES-RECALC] run {RunId}: Task {TaskId} has no trusted engine right ({Code}: {Reason}); nothing is written or created for it.",
+            route.RunId, taskId, code, read.ReasonCode);
+        return new TaskEngineRight(Guid.Empty, RecalculationItemState.Refused, code);
+    }
+
+    /// <summary>Every item of <paramref name="task"/> in the state <paramref name="right"/> gives it (nothing written to it).</summary>
+    internal static IReadOnlyList<RecalculationItemOutcome> Unwritten(IGrouping<Guid, ChangeSetItem> task, TaskEngineRight right) =>
+        task.Select(i => new RecalculationItemOutcome(task.Key, i.Column!, right.Unwritten!.Value, right.Code)).ToList();
 
     /// <summary>Every item of <paramref name="task"/> as <see cref="RecalculationItemState.HeldSecureWaiting"/> (nothing written to it).</summary>
     internal static IReadOnlyList<RecalculationItemOutcome> Waiting(IGrouping<Guid, ChangeSetItem> task) =>
@@ -429,11 +494,12 @@ internal sealed class RecalculationService
     /// One field write through the engine field-write path, retried while the row changed between its read and its update. Shared by apply
     /// and rollback (<see cref="RollbackService"/>). The writer re-checks, in the read its conditional update is bound to, that the Task is
     /// still open work (F1-1), still carries the item's source Action and member key (F1-2) and, for a rollback, was last written by
-    /// <paramref name="expectedRunId"/> (F1-3); otherwise nothing is written and the item is Refused with the writer's code.
+    /// <paramref name="expectedRunId"/> (F1-3); otherwise nothing is written and the item is Refused with the writer's code. Task 411c R3:
+    /// <paramref name="engineRightId"/> is the Task's own trusted engine right (<see cref="TaskEngineRightAsync"/>), the stamp of a held change.
     /// </summary>
     internal static async Task<RecalculationItemOutcome> WriteAsync(
         UpdateFieldHandler fields, EngineRunRoute route, ChangeSetItem item, DateOnly value, DateOnly? expected, EngineEventStamp stamp,
-        string derivation, string? correlationId, Guid? expectedRunId, CancellationToken ct)
+        string derivation, string? correlationId, Guid? expectedRunId, Guid engineRightId, CancellationToken ct)
     {
         var taskId = item.TaskId!.Value;
         var column = item.Column!;
@@ -445,6 +511,7 @@ internal sealed class RecalculationService
             ExpectedMatch = (item.Key.SourceActionId, item.Key.MemberKey),
             ExpectedRunId = expectedRunId,
             SourceActionId = item.Key.SourceActionId,
+            EngineRightId = engineRightId,
             Derivation = derivation,
             CorrelationId = correlationId,
         };
@@ -480,10 +547,12 @@ internal sealed class RecalculationService
     /// itself when the version did not change, or an earlier delivery) is fine; a refusal is reported; a faulted check throws, so the run is
     /// retried.
     /// </summary>
-    private async Task<RecalculationClaimOutcome> ClaimAsync(EngineRunRoute route, ChangeSetItem item, string releaseId, string? correlationId, CancellationToken ct)
+    private async Task<RecalculationClaimOutcome> ClaimAsync(
+        EngineRunRoute route, ChangeSetItem item, Guid engineRightId, string releaseId, string? correlationId, CancellationToken ct)
     {
-        // The shape is ClaimOnlyRow's, which undo also recognises (D9), so the create and the undo exclusion cannot drift apart.
-        var create = ClaimOnlyRow.Create(item.Key.SourceActionId, item.NewIntentId!, item.NewStamp(releaseId));
+        // The shape is ClaimOnlyRow's, which undo also recognises (D9), so the create and the undo exclusion cannot drift apart. Task 411c R3:
+        // stamped with the matched Task's own trusted engine right.
+        var create = ClaimOnlyRow.Create(item.Key.SourceActionId, engineRightId, item.NewIntentId!, item.NewStamp(releaseId));
         var created = await _claims.CreateAsync(route, create, correlationId, ct).ConfigureAwait(false);
         if (created.Outcome == EngineEventCreateOutcome.Unavailable)
         {

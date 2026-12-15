@@ -102,7 +102,7 @@ public sealed class EngineEventCreatorAssignedToTests
         var act = () => EngineEventCreator.DecideAssigneeAsync(_dataverse.Object, Guid.Empty, _logger, CancellationToken.None);
 
         await act.Should().ThrowAsync<ArgumentException>();
-        var body = () => EngineEventCreator.BodyOf(Route, new EngineEventCreate(Guid.Empty, "intent-1", Stamp, EngineConfirmationState.Pending, EngineConfidenceBand.Yellow));
+        var body = () => EngineEventCreator.BodyOf(Route, new EngineEventCreate(Guid.Empty, Guid.NewGuid(), "intent-1", Stamp, EngineConfirmationState.Pending, EngineConfidenceBand.Yellow));
         body.Should().Throw<ArgumentException>();
         _dataverse.VerifyNoOtherCalls();
     }
@@ -115,7 +115,7 @@ public sealed class EngineEventCreatorAssignedToTests
     public void AnOutcomeNamingTheAssignee_IsRefused_AsTheCreatorsToDecide(string key)
     {
         // uac-r2 condition 4 (F4, must fire): OutcomeColumns stays lookup-free; the assignee is the creator's, from the source Action.
-        var act = () => EngineEventCreator.BodyOf(Route, new EngineEventCreate(Action, "intent-1", Stamp, EngineConfirmationState.Pending, EngineConfidenceBand.Yellow)
+        var act = () => EngineEventCreator.BodyOf(Route, new EngineEventCreate(Action, Guid.NewGuid(), "intent-1", Stamp, EngineConfirmationState.Pending, EngineConfidenceBand.Yellow)
         {
             Columns = new Dictionary<string, object?> { ["sprk_eventname"] = "Respond", [key] = $"/contacts({Internal:D})" },
         });
