@@ -93,7 +93,9 @@ internal sealed class RollbackService
             }
 
             // Task 411c R3 (uac-r2 ruling C): as apply, the Task's own engine right stamps any held change; none trusted, nothing written.
-            var right = await RecalculationService.TaskEngineRightAsync(_dataverse, route, task.Key, app, _logger, ct).ConfigureAwait(false);
+            // Task 411c S2 (uac-r2 F2 of ruling C): and it must be the right of the Action's trusted run the change set carried, as in apply.
+            var right = await RecalculationService.TaskEngineRightAsync(_dataverse, route, task.Key, task.First().ActionRightId, app, _logger, ct)
+                .ConfigureAwait(false);
             if (right.Unwritten is not null)
             {
                 outcomes.AddRange(RecalculationService.Unwritten(task, right));

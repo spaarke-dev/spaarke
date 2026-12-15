@@ -122,10 +122,19 @@ internal sealed record ChangeSetItem
     /// <summary><see cref="ChangeSetItemKind.Changed"/> only (D8): the Task's stamp before the change, read at compute; rollback writes it back.</summary>
     public ChangeSetStamp? BeforeStamp { get; private init; }
 
+    /// <summary>
+    /// <see cref="ChangeSetItemKind.Changed"/> and <see cref="ChangeSetItemKind.ClaimOnly"/> (task 411c S2, uac-r2 F2 of ruling C): the right of the
+    /// source Action's own trusted evaluate run at compute (<c>ActionTrustedRight.RightId</c>). Apply and rollback write nothing to, and create
+    /// nothing for, a Task whose own K3-checked engine right (a Task's own, the one its stamps name) is another right. <see langword="null"/> (a set that did not carry it) is
+    /// refused there, never trusted. An id only.
+    /// </summary>
+    public Guid? ActionRightId { get; private init; }
+
     /// <summary>A date change of <paramref name="column"/> on the matched Task <paramref name="taskId"/>.</summary>
     internal static ChangeSetItem Changed(
         Guid taskId, string column, DateOnly? before, DateOnly after, ChangeSetMatchKey key, string newIntentId,
-        string newRuleVersion, string newContentHash, ChangeSetStamp beforeStamp, string? newEngineVersion = null, string? newCalendarVersion = null) =>
+        string newRuleVersion, string newContentHash, ChangeSetStamp beforeStamp, string? newEngineVersion = null, string? newCalendarVersion = null,
+        Guid? actionRightId = null) =>
         new(ChangeSetItemKind.Changed, key)
         {
             TaskId = taskId,
@@ -138,6 +147,7 @@ internal sealed record ChangeSetItem
             BeforeStamp = beforeStamp,
             NewEngineVersion = newEngineVersion,
             NewCalendarVersion = newCalendarVersion,
+            ActionRightId = actionRightId,
         };
 
     /// <summary>The stamp apply writes (<see cref="ChangeSetItemKind.Changed"/> and <see cref="ChangeSetItemKind.ClaimOnly"/>): the new rule
@@ -159,7 +169,7 @@ internal sealed record ChangeSetItem
     /// <summary>D10: the new-version claim for the matched Task <paramref name="taskId"/>, whose dates do not move.</summary>
     internal static ChangeSetItem ClaimOnly(
         Guid taskId, ChangeSetMatchKey key, string newIntentId, string newRuleVersion, string newContentHash, string? newEngineVersion,
-        string? newCalendarVersion) =>
+        string? newCalendarVersion, Guid? actionRightId = null) =>
         new(ChangeSetItemKind.ClaimOnly, key)
         {
             TaskId = taskId,
@@ -168,7 +178,11 @@ internal sealed record ChangeSetItem
             NewContentHash = newContentHash,
             NewEngineVersion = newEngineVersion,
             NewCalendarVersion = newCalendarVersion,
+            ActionRightId = actionRightId,
         };
+
+    /// <summary>The same item, naming <paramref name="actionRightId"/> as its source Action's right (a test of a set that carries another).</summary>
+    internal ChangeSetItem WithActionRight(Guid? actionRightId) => this with { ActionRightId = actionRightId };
 
     /// <summary>Why the item cannot be stored or applied, or <see langword="null"/> when it can.</summary>
     internal string? Problem()
@@ -185,6 +199,8 @@ internal sealed record ChangeSetItem
                     return "a changed item names its Task";
                 if (Column is null || !DateColumns.Contains(Column))
                     return "a changed item moves one of the engine's date columns";
+                if (ActionRightId == Guid.Empty)
+                    return "a changed item names its Action's right, or none";
                 if (After is null)
                     return "a changed item has a new date";
                 if (Before == After)
@@ -199,19 +215,21 @@ internal sealed record ChangeSetItem
             case ChangeSetItemKind.ClaimOnly:
                 if (TaskId is not { } claimed || claimed == Guid.Empty)
                     return "a claim-only item names its Task";
+                if (ActionRightId == Guid.Empty)
+                    return "a claim-only item names its Action's right, or none";
                 if (Column is not null || Before is not null || After is not null || BeforeStamp is not null)
                     return "a claim-only item moves no date and carries no earlier stamp";
                 if (!ContentHash.IsWellFormed(NewIntentId))
                     return "a claim-only item carries the new version's intent id";
                 return NewStampProblem() is null ? null : "a claim-only item carries the new rule version and content hash";
             case ChangeSetItemKind.Created:
-                if (TaskId is not null || Column is not null || Before is not null || HasStamps())
+                if (TaskId is not null || Column is not null || Before is not null || HasStamps() || ActionRightId is not null)
                     return "a created item names no Task, column, earlier date or stamp";
                 return ContentHash.IsWellFormed(NewIntentId) ? null : "a created item carries its intent id";
             case ChangeSetItemKind.Superseded:
                 if (TaskId is not { } superseded || superseded == Guid.Empty)
                     return "a superseded item names its Task";
-                return Column is null && Before is null && After is null && NewIntentId is null && !HasStamps()
+                return Column is null && Before is null && After is null && NewIntentId is null && !HasStamps() && ActionRightId is null
                     ? null
                     : "a superseded item carries no column, date, intent id or stamp";
             default:
@@ -328,7 +346,7 @@ internal sealed record RecalculationChangeSet(Guid RunId, IReadOnlyList<ChangeSe
 
         // D8: one row has one stamp, so every changed item of a Task carries the same key, intent, new stamp and earlier stamp.
         if (Items.Where(i => i.Kind == ChangeSetItemKind.Changed).GroupBy(i => i.TaskId)
-            .Any(g => g.Select(i => (i.Key, i.NewIntentId, i.NewRuleVersion, i.NewContentHash, i.NewEngineVersion, i.NewCalendarVersion, i.BeforeStamp)).Distinct().Count() > 1))
+            .Any(g => g.Select(i => (i.Key, i.NewIntentId, i.NewRuleVersion, i.NewContentHash, i.NewEngineVersion, i.NewCalendarVersion, i.BeforeStamp, i.ActionRightId)).Distinct().Count() > 1))
             return "the changed items of one Task disagree on its key, intent or stamps";
         if (Items.Any(i => (i.Kind is ChangeSetItemKind.Changed or ChangeSetItemKind.ClaimOnly) && i.NewStamp(ReleaseId).Problem() is not null))
             return "an item's new stamp is not a writable engine stamp";

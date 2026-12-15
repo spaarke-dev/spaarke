@@ -62,16 +62,26 @@ internal static class RecalculationCodes
     /// </summary>
     internal const string TaskNotFound = "rules.recalc.task_not_found";
 
+    /// <summary>
+    /// Task 411c S2 (uac-r2 pass 1 F2 of ruling C): a matched Task's own K3-checked <c>sprk_engineright</c> is not the right of its source Action's
+    /// trusted evaluate run (a person changed it natively from R to X). Compute leaves the Task out of every item and counts it in the error
+    /// count; apply and rollback write nothing to it and create nothing for it (no held change, no claim row), also for a change set that carries
+    /// no Action right. Logged with ids only.
+    /// </summary>
+    internal const string TaskEngineRightMismatch = "rules.recalc.task_engine_right_mismatch";
+
     internal static readonly IReadOnlyList<string> All =
         [RollbackEmptyBefore, ClaimUnavailable, StillChanging, RollbackSuperseded, RowNotSelected, RollbackNotApplied, ActionUnevaluated,
-            TaskEngineRightUntrusted, TaskNotFound];
+            TaskEngineRightUntrusted, TaskNotFound, TaskEngineRightMismatch];
 }
 
 /// <summary>One Action's already-evaluated input to <see cref="RecalculationService.ComputeAsync"/> (D-413 compute seam: 413a-4's job evaluates).</summary>
 /// <param name="ActionId">The source Action whose Tasks are recalculated.</param>
 /// <param name="Plan">Its plan under the current release and facts (anchor change) or the new release (release change).</param>
 /// <param name="ReleaseId">The release the plan was evaluated under; one release per change set.</param>
-internal sealed record RecalculationInput(Guid ActionId, OutcomePlan Plan, string ReleaseId);
+/// <param name="ActionRightId">The right of the Action's own trusted evaluate run (<c>ActionTrustedRight.RightId</c>): the only right its Tasks may
+/// carry as their <c>sprk_engineright</c> (task 411c S2, uac-r2 F2 of ruling C).</param>
+internal sealed record RecalculationInput(Guid ActionId, OutcomePlan Plan, string ReleaseId, Guid ActionRightId);
 
 /// <summary>Where one change-set item ended in an apply or a rollback.</summary>
 internal enum RecalculationItemState
@@ -195,8 +205,8 @@ internal sealed class RecalculationService
         ArgumentNullException.ThrowIfNull(unevaluated);
         if (runId == Guid.Empty)
             throw new ArgumentException("A change set names its run.", nameof(runId));
-        if ((inputs.Count == 0 && unevaluated.Count == 0) || inputs.Any(i => i is null || i.ActionId == Guid.Empty || i.Plan is null))
-            throw new ArgumentException("Each input names its Action and its plan.", nameof(inputs));
+        if ((inputs.Count == 0 && unevaluated.Count == 0) || inputs.Any(i => i is null || i.ActionId == Guid.Empty || i.Plan is null || i.ActionRightId == Guid.Empty))
+            throw new ArgumentException("Each input names its Action, its plan and the right of its trusted run.", nameof(inputs));
         var actionIds = inputs.Select(i => i.ActionId).Concat(unevaluated).ToList();
         if (actionIds.Contains(Guid.Empty) || actionIds.Distinct().Count() != actionIds.Count)
             throw new ArgumentException("An Action is recalculated once per change set.", nameof(inputs));
@@ -215,14 +225,15 @@ internal sealed class RecalculationService
         foreach (var input in inputs.OrderBy(i => i.ActionId))
         {
             var action = await ComputeActionAsync(input, app, ct).ConfigureAwait(false);
-            if (action.Items.Count == 0 && action.Unchanged.Count == 0 && action.Errors == 0 && action.ErrorTasks.Count == 0 && action.Unselected.Count == 0)
+            if (action.Items.Count == 0 && action.Unchanged.Count == 0 && action.Errors == 0 && action.ErrorTasks.Count == 0 && action.Unselected.Count == 0
+                && action.RightMismatch.Count == 0)
                 continue;
 
             // uac-r2 D2 / K3 / U-22: a secure Action's Tasks are left out of every item and count; only counted as waiting.
             var actionAnswer = await _fields.HeldSecureAsync(input.ActionId, ct).ConfigureAwait(false);
             if (actionAnswer.Reason is not null)
             {
-                var count = action.Items.Count + action.ErrorTasks.Count + action.Unselected.Count;
+                var count = action.Items.Count + action.ErrorTasks.Count + action.Unselected.Count + action.RightMismatch.Count;
                 if (count > 0)
                 {
                     secureItems += count;
@@ -277,6 +288,29 @@ internal sealed class RecalculationService
             {
                 _logger.LogWarning("[RULES-RECALC] run {RunId}: Action {ActionId} has engine Task rows that are not selected ({Code}); counted, never written.",
                     runId, input.ActionId, RecalculationCodes.RowNotSelected);
+            }
+
+            // Task 411c S2 (uac-r2 F2 of ruling C): a Task whose own engine right is not its Action's trusted run right is counted in the error count
+            // (same F4-1 rule: a secure one only as waiting) and never written; it is in no item, so apply and rollback never see it.
+            var mismatchedHere = 0;
+            foreach (var row in action.RightMismatch)
+            {
+                var answer = await _fields.HeldSecureAsync(row, ct).ConfigureAwait(false);
+                if (answer.Reason is not null)
+                {
+                    secureItems++;
+                    AddPartitions(partitions, answer, input.ActionId);
+                    continue;
+                }
+
+                errors++;
+                mismatchedHere++;
+            }
+
+            if (mismatchedHere > 0)
+            {
+                _logger.LogWarning("[RULES-RECALC] run {RunId}: Action {ActionId} has {Count} Task(s) whose engine right is not the Action's ({Code}); counted, never written.",
+                    runId, input.ActionId, mismatchedHere, RecalculationCodes.TaskEngineRightMismatch);
             }
 
             items.AddRange(action.Items.Where(i => i.Kind == ChangeSetItemKind.Created));
@@ -381,7 +415,7 @@ internal sealed class RecalculationService
 
             // Task 411c R3 (uac-r2 ruling C): the Task's own engine right, K3-checked, stamps its held change and its claim row. None trusted:
             // nothing is written to it and nothing created for it (never another lookup).
-            var right = await TaskEngineRightAsync(_dataverse, route, task.Key, app, _logger, ct).ConfigureAwait(false);
+            var right = await TaskEngineRightAsync(_dataverse, route, task.Key, task.First().ActionRightId, app, _logger, ct).ConfigureAwait(false);
             if (right.Unwritten is not null)
             {
                 outcomes.AddRange(Unwritten(task, right));
@@ -415,7 +449,7 @@ internal sealed class RecalculationService
         // engine right, K3-checked; none trusted, no claim).
         foreach (var item in changeSet.Items.Where(i => i.Kind == ChangeSetItemKind.ClaimOnly && !secureActions.Contains(i.Key.SourceActionId)))
         {
-            var right = await TaskEngineRightAsync(_dataverse, route, item.TaskId!.Value, app, _logger, ct).ConfigureAwait(false);
+            var right = await TaskEngineRightAsync(_dataverse, route, item.TaskId!.Value, item.ActionRightId, app, _logger, ct).ConfigureAwait(false);
             claims.Add(right.Unwritten is null
                 ? await ClaimAsync(route, item, right.RightId, changeSet.ReleaseId, correlationId, ct).ConfigureAwait(false)
                 : new RecalculationClaimOutcome(item.TaskId!.Value, EngineEventCreateOutcome.Refused, null, right.Code ?? RecalculationCodes.TaskNotFound));
@@ -449,9 +483,12 @@ internal sealed class RecalculationService
     /// a Task failing K3, or <see cref="RecalculationCodes.TaskEngineRightUntrusted"/> for a trusted Task with no engine right; logged with the
     /// read's code, ids only) and
     /// nothing is written or created for it. Never another lookup in its place. A read that throws propagates (the run is retried).
+    /// Task 411c S2 (uac-r2 F2 of ruling C): a trusted right that is not <paramref name="actionRightId"/>, the right of the Task's source Action's
+    /// trusted run the change set carried, is Refused with <see cref="RecalculationCodes.TaskEngineRightMismatch"/> (so is a change set that carried
+    /// none): the right a held change or claim row is stamped with is the Action's, never one a person wrote.
     /// </summary>
     internal static async Task<TaskEngineRight> TaskEngineRightAsync(
-        IGenericEntityService dataverse, EngineRunRoute route, Guid taskId, Guid app, ILogger logger, CancellationToken ct)
+        IGenericEntityService dataverse, EngineRunRoute route, Guid taskId, Guid? actionRightId, Guid app, ILogger logger, CancellationToken ct)
     {
         var query = new QueryExpression(EngineEventColumns.Table) { ColumnSet = new ColumnSet(EngineEventColumns.EngineRightReadColumns), TopCount = 1 };
         query.Criteria.AddCondition($"{EngineEventColumns.Table}id", ConditionOperator.Equal, taskId);
@@ -461,7 +498,14 @@ internal sealed class RecalculationService
 
         var read = EngineEventColumns.ReadEngineRight(row, app);
         if (read.RightId is { } right)
-            return new TaskEngineRight(right, null, null);
+        {
+            if (actionRightId == right)
+                return new TaskEngineRight(right, null, null);
+
+            logger.LogWarning("[RULES-RECALC] run {RunId}: Task {TaskId}'s engine right is not its Action's ({Code}); nothing is written or created for it.",
+                route.RunId, taskId, RecalculationCodes.TaskEngineRightMismatch);
+            return new TaskEngineRight(Guid.Empty, RecalculationItemState.Refused, RecalculationCodes.TaskEngineRightMismatch);
+        }
 
         // A row failing K3 is refused with the writer's own code for the rule it fails (an unstamped row NotEngineEventCode, a row the app did
         // not create for nobody NotEngineTaskCode), so the item reads the same whichever check meets it first; a trusted Task with no engine
@@ -590,11 +634,12 @@ internal sealed class RecalculationService
     /// read, the plan); each entry of <see cref="ErrorTasks"/> is one error about the Tasks it names, K3-checked by the caller (F4-1).
     /// </summary>
     /// <remarks><see cref="Unselected"/>: typed engine rows under the Action that are not a plan's Task this application created (uac-r2 K3 ruling).</remarks>
-    private sealed record ActionDiff(List<ChangeSetItem> Items, HashSet<Guid> Unchanged, int Errors, List<IReadOnlyList<Guid>> ErrorTasks, List<Guid> Unselected);
+    private sealed record ActionDiff(
+        List<ChangeSetItem> Items, HashSet<Guid> Unchanged, int Errors, List<IReadOnlyList<Guid>> ErrorTasks, List<Guid> Unselected, List<Guid> RightMismatch);
 
     private async Task<ActionDiff> ComputeActionAsync(RecalculationInput input, Guid app, CancellationToken ct)
     {
-        var diff = new ActionDiff([], [], 0, [], []);
+        var diff = new ActionDiff([], [], 0, [], [], []);
         var errors = 0;
         var rows = await ReadTasksAsync(input.ActionId, ct).ConfigureAwait(false);
         if (rows.Count > RecalculationChangeSet.MaxItems)
@@ -636,6 +681,17 @@ internal sealed class RecalculationService
             }
 
             var row = group[0];
+
+            // Task 411c S2 (uac-r2 F2 of ruling C): the Task's own K3-checked engine right must be the right of its Action's trusted run. A
+            // Task with another (a person changed it natively) is left out of every item, and its intent is not planned Created under it either.
+            // A Task with no trusted right is not decided here: apply refuses it with its own code (TaskEngineRightUntrusted).
+            if (EngineEventColumns.ReadEngineRight(row, app).RightId is { } taskRight && taskRight != input.ActionRightId)
+            {
+                diff.RightMismatch.Add(row.Id);
+                byKey.Remove(key);
+                continue;
+            }
+
             if (!byKey.Remove(key, out var intent))
             {
                 if (IsMovable(row))
@@ -645,7 +701,7 @@ internal sealed class RecalculationService
 
             // D12: a closed, completed or Pending Task is never moved, but its new-version intent id is still claimed, so a rule version change
             // never brings back an obligation already completed, closed or awaiting confirmation.
-            var changes = IsMovable(row) ? Changes(row, intent, matchKey, engineVersion, calendarVersion) : [];
+            var changes = IsMovable(row) ? Changes(row, intent, matchKey, engineVersion, calendarVersion, input.ActionRightId) : [];
             if (changes is null)
             {
                 diff.ErrorTasks.Add([row.Id]);
@@ -658,7 +714,7 @@ internal sealed class RecalculationService
             {
                 // D10 / D12: a new version that moves no date (or may not move one) still claims its intent id, or the next evaluate
                 // creates a duplicate. Dates and status are never touched.
-                var claim = ChangeSetItem.ClaimOnly(row.Id, matchKey, intent.IntentId, Version(intent), intent.Rule.ContentHash, engineVersion, calendarVersion);
+                var claim = ChangeSetItem.ClaimOnly(row.Id, matchKey, intent.IntentId, Version(intent), intent.Rule.ContentHash, engineVersion, calendarVersion, input.ActionRightId);
                 if (claim.Problem() is null)
                     diff.Items.Add(claim);
                 else
@@ -687,7 +743,7 @@ internal sealed class RecalculationService
 
     /// <summary>The Changed items of a matched Task (one per moved column), or <see langword="null"/> when its stamps cannot be carried.</summary>
     private static List<ChangeSetItem>? Changes(
-        Entity row, CreateTaskIntent intent, ChangeSetMatchKey key, string? engineVersion, string? calendarVersion)
+        Entity row, CreateTaskIntent intent, ChangeSetMatchKey key, string? engineVersion, string? calendarVersion, Guid actionRightId)
     {
         var before = new ChangeSetStamp(
             row.GetAttributeValue<string>(EngineEventColumns.RuleVersion),
@@ -714,7 +770,7 @@ internal sealed class RecalculationService
                 continue;
 
             var item = ChangeSetItem.Changed(
-                row.Id, column, current, after, key, intent.IntentId, newVersion, intent.Rule.ContentHash, before, engineVersion, calendarVersion);
+                row.Id, column, current, after, key, intent.IntentId, newVersion, intent.Rule.ContentHash, before, engineVersion, calendarVersion, actionRightId);
             if (item.Problem() is not null)
                 return null;
             items.Add(item);
@@ -751,7 +807,9 @@ internal sealed class RecalculationService
                 EngineEventColumns.FinalDueDate, EngineEventColumns.BaseDate,
                 // uac-r2 K3 ruling: who created the row, and whether it is a typed (Task) row, for the selection and the not-selected count.
                 Evaluation.RunRecorder.CreatedByColumn, Evaluation.RunRecorder.CreatedOnBehalfByColumn, RecordCreatorPersonColumn.LogicalName,
-                CreateTaskHandler.TypeCodeColumn),
+                CreateTaskHandler.TypeCodeColumn,
+                // Task 411c S2: the Task's own engine right (read through ReadEngineRight, K3-checked), compared with its Action's.
+                EngineEventColumns.EngineRight),
             TopCount = RecalculationChangeSet.MaxItems + 1,
         };
         query.Criteria.AddCondition(EngineEventColumns.SourceAction, ConditionOperator.Equal, actionId);

@@ -202,7 +202,7 @@ internal sealed class RecalculationWorld
     }
 
     public Task<RecalculationChangeSet> ComputeAsync(Guid run, OutcomePlan plan, string release) =>
-        Service().ComputeAsync(run, [new RecalculationInput(Action, plan, release)], CancellationToken.None);
+        Service().ComputeAsync(run, [new RecalculationInput(Action, plan, release, Right)], CancellationToken.None);
 
     // ── Reading and editing ──
 

@@ -67,8 +67,11 @@ internal static class EngineEventColumns
     /// source Action and the right is read, never followed (ArchTest <c>EngineRightStampGuardTests</c>). Never <c>sprk_regardingipright</c>,
     /// which people write and which follows a re-file. Read only through <see cref="ReadEngineRight"/>, which trusts it only on an
     /// engine-stamped row this application created for nobody. Known limit (K, task 700 §8): the column is not field-secured yet, so a person
-    /// with write access can change it natively, as they can the other stamps; the K3 check bounds it, it affects engine decisions only, and
-    /// a forged value fails toward alerting (a refused run or a held item).
+    /// with write access can change it natively, as they can the other stamps; the K3 check bounds it (it is the BFF application identity that
+    /// created the row, not the engine; a person's Write on another row the application created can still add the stamps and this right), it
+    /// affects engine decisions only, and a changed value fails toward alerting: recalculation refuses a Task whose right is not its Action's
+    /// trusted run right (<c>rules.recalc.task_engine_right_mismatch</c>), as the completion enqueuer and the evaluate job refuse a right that
+    /// differs from the Task's or the Action's; a refused write is logged and counted, never silently made under another right.
     /// </summary>
     internal const string EngineRight = "sprk_engineright";
 

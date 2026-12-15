@@ -46,6 +46,7 @@ public class ActionPlanEvaluatorTests
 
         result.Code.Should().BeNull();
         result.Plan.Should().NotBeNull();
+        result.RightId.Should().Be(Right, "task 411c S2: the evaluation carries the trusted run's right, which recalculation compares each Task's own right with");
         result.ReleaseId.Should().Be(RulesReleaseFiles.ReleaseId);
         result.Plan!.Source.ActionId.Should().Be(EvaluationRig.ActionId.ToString("D"));
         result.Plan.AsOf.Should().Be(new LocalDate(2026, 11, 2), "the plan is evaluated as of the trusted run's own as-of, not the clock (F3)");

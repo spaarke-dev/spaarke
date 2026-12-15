@@ -157,7 +157,7 @@ public class ChangeSetModelTests
         typeof(ChangeSetItem).GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
             .Select(p => p.Name).Where(n => n != "EqualityContract")
             .Should().BeEquivalentTo("Kind", "Key", "TaskId", "Column", "Before", "After", "NewIntentId", "NewRuleVersion", "NewContentHash", "NewEngineVersion",
-                "NewCalendarVersion", "BeforeStamp");
+                "NewCalendarVersion", "BeforeStamp", "ActionRightId");
         typeof(ChangeSetStamp).GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
             .Select(p => p.Name).Where(n => n != "EqualityContract")
             .Should().BeEquivalentTo(["RuleVersion", "ReleaseId", "ContentHash", "EngineVersion", "CalendarVersion"], "D8: the earlier stamp is ids and hashes only");

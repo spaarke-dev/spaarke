@@ -85,10 +85,13 @@ internal sealed record ActionTrustedRight(Guid? RightId, Guid? FamilyId, LocalDa
     public static ActionTrustedRight None(string code) => new(null, null, null, null, code);
 }
 
-/// <summary>The plan of one Action and the release it was evaluated under, or the final code saying why it was not evaluated.</summary>
-internal sealed record ActionPlanEvaluation(OutcomePlan? Plan, string? ReleaseId, string? Code)
+/// <summary>
+/// The plan of one Action, the release it was evaluated under and the right of the Action's trusted evaluate run (<see cref="RightId"/>; task 411c
+/// S2: recalculation compares each Task's own engine right with it), or the final code saying why it was not evaluated.
+/// </summary>
+internal sealed record ActionPlanEvaluation(OutcomePlan? Plan, string? ReleaseId, string? Code, Guid? RightId = null)
 {
-    public static ActionPlanEvaluation Evaluated(OutcomePlan plan, string releaseId) => new(plan, releaseId, null);
+    public static ActionPlanEvaluation Evaluated(OutcomePlan plan, string releaseId, Guid rightId) => new(plan, releaseId, null, rightId);
 
     public static ActionPlanEvaluation Unevaluated(string code) => new(null, null, code);
 }
@@ -295,7 +298,7 @@ internal sealed class ActionPlanEvaluator
             return ActionPlanEvaluation.Unevaluated(ActionEvaluationCodes.EvaluationFault);
         }
 
-        return ActionPlanEvaluation.Evaluated(plan, content.ReleaseId);
+        return ActionPlanEvaluation.Evaluated(plan, content.ReleaseId, right);
     }
 
     private async Task<Entity?> ReadActionAsync(Guid actionId, CancellationToken ct)

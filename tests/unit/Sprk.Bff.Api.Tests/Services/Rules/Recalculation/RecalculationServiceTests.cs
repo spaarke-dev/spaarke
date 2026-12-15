@@ -729,8 +729,8 @@ public class RecalculationServiceTests
         await world.EvaluateAsync(W.PlanFor(W.OtherAction, W.Release1, W.TaskIntent("m9", 1, Due, Final, W.OtherAction)), EvaluationV1, W.Release1, W.OtherAction);
         RecalculationInput[] inputs =
         [
-            new(W.Action, W.Plan(W.Release2, W.TaskIntent("m1", 2, NewDue, NewFinal), W.TaskIntent("m3", 2, NewDue), W.TaskIntent("m4", 2, NewDue)), W.Release2),
-            new(W.OtherAction, W.PlanFor(W.OtherAction, W.Release2, W.TaskIntent("m9", 2, NewDue, NewFinal, W.OtherAction)), W.Release2),
+            new(W.Action, W.Plan(W.Release2, W.TaskIntent("m1", 2, NewDue, NewFinal), W.TaskIntent("m3", 2, NewDue), W.TaskIntent("m4", 2, NewDue)), W.Release2, W.Right),
+            new(W.OtherAction, W.PlanFor(W.OtherAction, W.Release2, W.TaskIntent("m9", 2, NewDue, NewFinal, W.OtherAction)), W.Release2, W.Right),
         ];
 
         var first = ChangeSetReport.Write(await world.Service().ComputeAsync(RecalcRun, inputs, CancellationToken.None));
@@ -796,14 +796,14 @@ public class RecalculationServiceTests
         var plan = V2();
         var service = world.Service();
 
-        await service.Invoking(s => s.ComputeAsync(Guid.Empty, [new(W.Action, plan, W.Release2)], CancellationToken.None)).Should().ThrowAsync<ArgumentException>();
+        await service.Invoking(s => s.ComputeAsync(Guid.Empty, [new(W.Action, plan, W.Release2, W.Right)], CancellationToken.None)).Should().ThrowAsync<ArgumentException>();
         await service.Invoking(s => s.ComputeAsync(RecalcRun, [], CancellationToken.None)).Should().ThrowAsync<ArgumentException>();
-        await service.Invoking(s => s.ComputeAsync(RecalcRun, [new(W.Action, plan, W.Release2), new(W.Action, plan, W.Release2)], CancellationToken.None))
+        await service.Invoking(s => s.ComputeAsync(RecalcRun, [new(W.Action, plan, W.Release2, W.Right), new(W.Action, plan, W.Release2, W.Right)], CancellationToken.None))
             .Should().ThrowAsync<ArgumentException>();
         await service.Invoking(s => s.ComputeAsync(RecalcRun,
-                [new(W.Action, plan, W.Release2), new(W.OtherAction, W.PlanFor(W.OtherAction, W.Release1), W.Release1)], CancellationToken.None))
+                [new(W.Action, plan, W.Release2, W.Right), new(W.OtherAction, W.PlanFor(W.OtherAction, W.Release1), W.Release1, W.Right)], CancellationToken.None))
             .Should().ThrowAsync<ArgumentException>();
-        await service.Invoking(s => s.ComputeAsync(RecalcRun, [new(W.OtherAction, plan, W.Release2)], CancellationToken.None))
+        await service.Invoking(s => s.ComputeAsync(RecalcRun, [new(W.OtherAction, plan, W.Release2, W.Right)], CancellationToken.None))
             .Should().ThrowAsync<ArgumentException>("the plan is another Action's");
     }
 
