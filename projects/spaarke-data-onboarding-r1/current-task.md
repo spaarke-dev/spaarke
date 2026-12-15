@@ -1,24 +1,53 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-12 (task 015 step 3b part 1: PR #4220 open for uac-r2 and field-mapping-r1 review)
+> **Last Updated**: 2026-12-15 (tasks 063 and 016 merged into the branch; 015 steps 2 and 3 next)
 > **Format**: CURRENT state only; rewritten at each checkpoint.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Task** | **015 in progress** (FULL, opus/high), `tasks/015-invariant-registry-extraction.poml`. Owner OK 2026-12-10: "Yes, start 015", beginning with a types-only PR to master for ip-module task 029. **Gate:** MET. (a) field-mapping #3922 and #3917 merged; (b) owner approved Q-O1–Q-O5 and Q-F3 "all recommended" 2026-12-10 (774e91caf1: ADR-002 amended, contract AGREED, task 010 ✅, Q-O5 removal in tasks 012/021/030). **Step 1 DONE:** contract types in [PR #4078](https://github.com/spaarke-dev/spaarke/pull/4078) (branch `work/onboarding-invariant-types`, worktree `C:\code_files\spaarke-wt-onboarding-invariant-types`; 7c7e09d19d + review fixes dab9d383ea; CI was pending at open). The same files are on this branch (328c1c2bd9, 89a0f21384), and `BulkRecordWriter` builds a Migration principal. Decisions, review and publish delta (+13,799 B): `notes/015-invariant-registry.md`. **Step 2 IN PROGRESS (owner "Yes, start step 2"):** master merged at 1fd8e84e28 (conflicts kept both sides; green: unit 6123/6123, ArchTests 3354/3354; 1cf9e2560e ProcessingJobWriters still not on master). The inventory is in `notes/invariant-extraction.md`: the code-vs-contract differences, a PROPOSED classification of contract rows 1-17, and the raw facts. **Step 2 DONE:** the owner approved the classification 2026-12-11 ("Approve as proposed", including NEW-4 and NEW-5). The rows 1 and 2 system-principal gaps are uac-r2's \#4107 (not on a live path). **Step 3 status 2026-12-11:** 3a DONE (9c566863f3, organization registered unmapped). 3b REVISED: `notes/015-step3b-boundary.md` proposes shared `RecordColumnSets` plus two pure cores, NOT moving the whole RecordTableRules; it waits on field-mapping-r1 (session `field-mapping-r1`) and uac-r2 agreement (asked 2026-12-11). `RecordInvariantRegistry` DONE (dd4fba9d5c; 15 tests; writer and contract tests 268/268; full ArchTests 3354/3354 on dd4fba9d5c). **3b step 1 PR OPEN 2026-12-12:** [PR #4220](https://github.com/spaarke-dev/spaarke/pull/4220) (branch `work/onboarding-record-column-sets`, worktree `C:\code_files\spaarke-wt-onboarding-column-sets`, 5c0137f1e5 off master 94e9c68488): `RecordColumnSets` (common/root server-owned, doc access, autonumbers, owner, creator, contact/org access, BFF-owned communication, regarding pair names), snapshot + pin tests, OverriddenCreatedOn guard moved, fm-056 `PrivateContextColumnGuardTests` allow-list entry moved ParentLineage → RecordColumnSets (needs field-mapping-r1 agreement). Targeted 3015/3015, ArchTests 3396/3396; full unit 70 fails under machine load, 12 sampled classes 330/330 alone. Publish +1,062 B, no vulnerable packages. Review requests sent to uac-r2 and field-mapping-r1; merge needs both reviews and the owner's go. **Then:** step 2 (mapping core) PR off master for field-mapping-r1 (conditions 3a-3d, 4 in the boundary note). **Earlier plan:** BOTH owners AGREED the 3b boundary 2026-12-11 with conditions (`notes/015-step3b-boundary.md`, two agreement sections; build to them literally). Do 3b step 1 as ITS OWN PR, on a fresh branch off master (`RecordColumnSets` plus the snapshot tests, the `OverriddenCreatedOnWriteGuardTests` file and baseline move, and the pair-column pin test against `SecureRootInheritance`); reviewers: uac-r2 and field-mapping-r1. Then step 2 (mapping core) and step 3 (stamp core) as separate PRs; then the E checks from `notes/invariant-extraction.md` (row 10 platform-shape check first: it is bulk-only and touches no other file). Re-run the full ArchTests before any PR. Standing owner rules: project CLAUDE.md §3 (no dead-end blockers; access alignment; automation inventory) and `notes/import-staging-plan.md` (approved; uac-r2 §D binding). **Original plan:** (3a) add the `sprk_organization` RecordTableRules entry (Q-F5; runs `RecordOwnerAssignmentCensusTests` and `noClientRegistryCreate.test.ts`); (3b) move the `RecordTableRules` data and the `CreateTimeFieldMapping` pure core to `Spaarke.Dataverse` (Q-F6: in the same change update the `REGISTRY_SOURCE` in `noClientRegistryCreate.test.ts`, the ArchTest client-list and census file-list pins, and the docs naming those paths; the gate's caller-probe half stays in the BFF); (3c) `RecordInvariantRegistry` plus the E checks and derivations from `notes/invariant-extraction.md`, with BFF owners calling the shared cores and the copies deleted; (3d) the uac-r2 Migration-producer ArchTest plus its must-fire test; then step 4 (DI), step 5 (parity tests), step 6 (all tests, publish size), one adversarial review, and the producer diff to uac-r2 before merge. Row 10 (Q-F3) check = non-empty, unique in batch, reject the `MAT-`/`PRJ-`/`EVT-` + 6-digit shape. #4078 merged as 338384f220. Task 048 is ✅. |
-| **Owner decisions open** | 0. PR #4078 MERGED 2026-12-10 (338384f220, owner OK; Tier 2 annotations all "passed on first run"); ip-module-r1 told; types worktree removed. Task 010 questions answered 2026-12-10. <br>1. Merging PR #3963. <br>2. The master PR for this branch. It must say that pre-column batches get 409 STAGER_UNKNOWN at approval with four-eyes on, and that a backfill needs its own OK. <br>3. At the next master merge, add `OnboardingStageRunCreator` (and `ImportBatchStageRuns` if scanned) to rules-engine's `ProcessingJobWriters` guard (project CLAUDE.md gotcha, 2026-12-09). Other environments need the SpaarkeMaster import plus `-VerifyOnly` before the 048 BFF reaches them; the ACME hold stays. |
-| **IP import (#4043, task 070), converging with ip-module-r1** | Log: `notes/coordination-log.md` (2026-12-10 entries). <br>**Agreed:** option A (IP rule cores and numbering move to `Spaarke.Dataverse` as pure Check/Derive over a snapshot); no historical Decision Records; closed-on-create only via the Migration principal, all landing columns and a Released batch; ownership through the BFF owner route, failing closed; secure families refused. <br>**Required-link rule:** one pure core whose snapshot holds the right's links; our job fills it from Dataverse plus the batch's STAGED link rows (same Released batch only). No bypass. <br>**Write:** needed only for second-pass `sprk_ipfamily.sprk_firstfilingrightid` (family ↔ right cycle) and `sprk_ipright.sprk_parentrightid` (self-reference, unless rights load parent-first). ip-module sent uac-r2 a two-column-pinned updater with an IL guard and no ownerid; uac-r2 rules. No IP delta in R1. <br>**Our follow-up (ip-module asked us to take it):** `BulkRecordWriter` skips the Update when the stored row is this batch's and its `sprk_sourceetag` equals the sent etag, giving fewer writes on resume. It is not started; it touches task 014's done code in `src/server/shared/Spaarke.Dataverse/Bulk/BulkRecordWriter.cs`, needs FULL rigor with tests, and should get the owner's OK as a scoped follow-up. |
-| **Owned elsewhere** | K3 is CLOSED (#4025, DEV verified here). |
+| **Branch** | `work/spaarke-data-onboarding-r1`. Master was merged 2026-12-13 at 9ec6ae2537 (31 conflicts, both sides kept). 063 was merged at ce159bc7db and pushed. 016 was merged at 165372061d, locally, NOT pushed yet. |
+| **Active** | Verifying the 016 merge. Background run: build, full ArchTests, filtered BFF tests and job tests. Uncommitted: the 036a test fix in `tests/integration/data-mutation/RecordOwnership/SecureChildOwnershipAiToolTests.ImportBatchStampCitation.cs` (processingjob is now writer-only, so the refile answer is Invalid, not Denied; it failed at 9ec6ae2537 too). |
+| **Next action** | 1. When the run is green: commit the 036a test fix, measure the 016 publish delta (fresh worktrees of 165372061d~1 and HEAD under C:\tmp\pubsize; remove them with Remove-WorktreeSafe.ps1), write it in notes/016-migration-guard.md, push. 2. Then start 015 step 2 (mapping core) as a PR off master, which has 407b (e0af18050e) and #4220 (432693bf2f); field-mapping-r1 reviews. |
 
-## Decisions in force
+## Tasks
 
-- Four-eyes bars: the creator, the request author (`sprk_triggerpolicyrequestedby`), the current stager, and every type-8 run's person. Any unknown person fails closed.
-- K1: task 034 needs a binding test for its Staged→Validated row-version guard (tracked in 034's POML).
+- **063 batch signals**: built and merged (branch work/onboarding-063-batch-signals, head 595523e7c8).
+  - Lease-based claim, agreed with rules-engine-r1: Claimed/Done/Held, Complete/Renew → LeaseLost, 30-min lease.
+  - uac-r2 conditions: createdby AND modifiedby must be the app user, else ONBOARDING_SIGNAL_CLAIM_FOREIGN_ROW. Census waiver accepted.
+  - Loaded is sent while Verified or Baselining (owner).
+  - Size +24,496 B; no CVEs.
+  - TASK-INDEX row 063 is wip ONLY for the deferred queue Bicep. provisioning-r1 has not answered about #3514 and #2638 touching customer.bicep; messaging-r4's #4181 is already merged.
+- **016 MigrationGuard**: built, reviewed (opus) and re-checked (sonnet); fix commits 6e4a335ef3, 41d33de462, 52fd7aa552, 80241cf508. Owner decisions 2026-12-14:
+  - RolledBack is not suppressed;
+  - interactive reads are tolerant (LandingColumnProbe), so the BFF may deploy before 012;
+  - E-2: access reconcilers unguarded;
+  - E-3: follow-up for 041/045;
+  - E-4: sprk_invoice gets a lookup-only landing spec; Rule 4 and EligibleApproverRefresh are guarded;
+  - E-5: RecordSyncJob is guarded, and 062 resyncs on release (POML note).
+  - Row 016 is wip ONLY for E-1 (the Signals/rules test waits for 041 and PR #4263).
+- **015**: step 3b part 1 is merged (PR #4220, 432693bf2f). Steps 2 and 3 are next, each a PR off master.
 
-## Standing (unchanged)
+## Open PRs / owner gates
+- **PR #4312** (ADR-002 WP-1/3/7 amendment to master): field-mapping-r1 AGREES (history row fixed, 04b5294670). Needs the owner's go to merge.
+- Owner-gated:
+  - the 002 push to SPAARKE-DATA-CLI;
+  - the 003/004 DEV runs;
+  - PR #3963;
+  - the 036 approver role on DEV;
+  - field-security profile grants for five sprk_importbatch columns before ship (tasks 022, 036).
 
-- The owner gates every live step. DEV BFF deploys go through uac-r2. ACME hold.
-- rules-engine-r1 waits for 040 and 012 on master.
-- The `DataverseEntitySchemaTests` reds clear with the next master merge (#2060).
+## Follow-ups to report
+- #4266 (filed): the duplicate-id create fault is logged as Error.
+- scripts/README.md (in PR #3963) still says eight landing tables.
+- The 030 POML still names sprk_externalidentifier.
+- TASK-INDEX row 012 note is stale (the removal is done).
+- The 062 resync must cover the batch's projects, contacts and invoices too.
+- The InvoiceAttachmentClassification producer (intake task 042) must not queue batch rows.
+- The ADR-002 PR #4312 cites the contract note, which arrives with this branch.
+
+## Standing rules (from the owner)
+- Agents never commit, stash, checkout or create worktrees; the main session commits. Every live change needs the owner's OK. No merge to master without the owner's go.
+- Use Remove-WorktreeSafe.ps1 only.
+- Agents' break-and-restore test proofs once left a broken edit in THIS worktree (2026-12-15, RagIndexingJobHandlerTests.cs; restored). Check `git status` here before merging.
