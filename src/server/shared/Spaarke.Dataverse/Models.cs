@@ -1277,6 +1277,18 @@ public class DocumentEntity
     /// During dual-write transition, set alongside the legacy <see cref="SearchIndexed"/> = true.
     /// </summary>
     public DateTime? SearchIndexCompletedOn { get; set; }
+
+    /// <summary>
+    /// The landing batch lookup (sprk_importbatch): the onboarding batch that last wrote the row; null for a native row
+    /// (data onboarding task 016, FR-19; read by <c>GetDocumentAsync</c> for <c>MigrationGuard</c>).
+    /// </summary>
+    public Guid? ImportBatchId { get; set; }
+
+    /// <summary>
+    /// sprk_contentnotmigrated: true when the record was migrated without its file, so no job profiles, indexes or opens it
+    /// (data onboarding task 012/016, design §9.3).
+    /// </summary>
+    public bool ContentNotMigrated { get; set; }
 }
 
 /// <summary>
@@ -1567,8 +1579,11 @@ public class EventEntity
     /// <summary>Priority (sprk_priority) — live <see cref="EventPriority"/> value: Low 100000000 … Urgent 100000003.</summary>
     public int? Priority { get; set; }
 
-    /// <summary>Source: User (0), System (1), Workflow (2), External (3)</summary>
+    /// <summary>Source: User (0), System (1), Workflow (2), External (3), Migration (4, data onboarding task 012)</summary>
     public int? Source { get; set; }
+
+    /// <summary>The landing batch lookup (sprk_importbatch): the onboarding batch that last wrote the row; null for a native row.</summary>
+    public Guid? ImportBatchId { get; set; }
 
     /// <summary>Remind at (sprk_remindat)</summary>
     public DateTime? RemindAt { get; set; }

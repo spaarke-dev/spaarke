@@ -22,6 +22,7 @@ using Azure.Search.Documents.Models;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
+using Spaarke.Dataverse.Onboarding;
 using Spaarke.Scheduling;
 
 namespace Sprk.Bff.Api.Services.Jobs;
@@ -195,6 +196,10 @@ public sealed class IndexedRecordRow
 /// a missing row succeed, so a re-run converges. Rule 4, retry: it THROWS when no type could be synced (no progress was possible) and
 /// otherwise counts the faults and completes, because the next run revisits them.</para>
 /// <para>ADR-017: exponential backoff on HTTP 429 from AI Search (3 tries).</para>
+/// <para><b>MigrationGuard (data onboarding task 016, owner decision E-5, 2026-12-14).</b> A record of an unreleased import batch is not
+/// indexed. The watermark still passes it, so the scheduled sync does not revisit it after release: task 062 queues a resync of the
+/// batch's matters on Released. The batch lookup is selected only where it exists (tolerant read). A batch whose status cannot be read
+/// holds the watermark just before that record (the guard fails closed; a transient fault must not drop a record for good).</para>
 /// </remarks>
 public class RecordSyncJob : IScheduledJob
 {
@@ -323,6 +328,7 @@ public class RecordSyncJob : IScheduledJob
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<RecordSyncJob> _logger;
     private readonly RecordSyncOptions _options;
+    private readonly MigrationGuard _migrationGuard;
 
     private SearchClient? _searchClient;
 
@@ -339,8 +345,10 @@ public class RecordSyncJob : IScheduledJob
         IOptions<RecordSyncOptions> options,
         TokenCredential credential,
         TimeProvider timeProvider,
-        ILogger<RecordSyncJob> logger)
+        ILogger<RecordSyncJob> logger,
+        MigrationGuard migrationGuard)
     {
+        _migrationGuard = migrationGuard ?? throw new ArgumentNullException(nameof(migrationGuard));
         _cache = cache ?? throw new ArgumentNullException(nameof(cache));
         _httpClientFactory = httpClientFactory ?? throw new ArgumentNullException(nameof(httpClientFactory));
         _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
@@ -429,12 +437,30 @@ public class RecordSyncJob : IScheduledJob
         LogHeartbeat(context, counts);
         return new JobRunResult(
             true,
-            counts.EntityFaults + counts.SweepFaults > 0
-                ? $"{counts.EntityFaults} record types failed to sync and {counts.SweepFaults} failed the deleted-record pass; the next run revisits them."
-                : null,
+            RunMessage(counts),
             counts.Indexed + counts.Removed,
             _timeProvider.GetElapsedTime(started),
             Serialize(counts));
+    }
+
+    /// <summary>
+    /// The run's message: the faults of the run (a record type that failed to sync or to remove deleted rows), then, when any, the
+    /// records left out because their import batch's status could not be read (data onboarding task 016: not a fault of the run, but
+    /// those records are not indexed until the next run reads them again). Null when there is nothing to say.
+    /// </summary>
+    private static string? RunMessage(RecordSyncCounts counts)
+    {
+        var message = counts.EntityFaults + counts.SweepFaults > 0
+            ? $"{counts.EntityFaults} record types failed to sync and {counts.SweepFaults} failed the deleted-record pass; the next run revisits them."
+            : null;
+
+        if (counts.UnreadableBatch > 0)
+        {
+            var unreadable = $"{counts.UnreadableBatch} records were not indexed because the status of their import batch could not be read; the next run reads them again.";
+            message = message is null ? unreadable : $"{message} {unreadable}";
+        }
+
+        return message;
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -449,7 +475,7 @@ public class RecordSyncJob : IScheduledJob
 
             try
             {
-                var count = await SyncEntityAsync(entity, ct);
+                var count = await SyncEntityAsync(entity, counts, ct);
                 counts.Indexed += count;
 
                 _logger.LogInformation(
@@ -496,7 +522,10 @@ public class RecordSyncJob : IScheduledJob
     // Sync a single entity type
     // ─────────────────────────────────────────────────────────────────────────
 
-    public virtual async Task<int> SyncEntityAsync(EntityConfig entity, CancellationToken ct)
+    public virtual Task<int> SyncEntityAsync(EntityConfig entity, CancellationToken ct) => SyncEntityAsync(entity, null, ct);
+
+    /// <summary>The sync of one type; <paramref name="counts"/> (when a run is counting) receives what the guard left out.</summary>
+    internal async Task<int> SyncEntityAsync(EntityConfig entity, RecordSyncCounts? counts, CancellationToken ct)
     {
         var watermark = await ReadWatermarkAsync(entity.EntityLogicalName, ct);
 
@@ -504,7 +533,11 @@ public class RecordSyncJob : IScheduledJob
             "RecordSyncJob querying {EntitySetName} modified after {Watermark:O}",
             entity.EntitySetName, watermark);
 
-        var records = await QueryDataverseAsync(entity, watermark, ct);
+        // Data onboarding task 016 (owner decision E-5, 2026-12-14): the batch lookup on the record types that carry it, selected only
+        // where this environment has it (one remembered metadata read), so the sync keeps working before task 012 is applied.
+        var query = await WithGuardColumnsAsync(_migrationGuard, entity, ct);
+
+        var records = await QueryDataverseAsync(query, watermark, ct);
 
         if (records.Count == 0)
         {
@@ -523,6 +556,28 @@ public class RecordSyncJob : IScheduledJob
         var newWatermark = records
             .Select(r => r.GetProperty("modifiedon").GetDateTimeOffset())
             .Max();
+
+        // Data onboarding task 016 (E-5): a record of an unreleased import batch is not indexed. The watermark still passes it, so the
+        // scheduled sync does NOT revisit it after release: task 062 queues a resync of the batch's matters on Released (owner decision
+        // E-5). Only a batch whose status could not be read (the guard fails closed) holds the watermark back, to just before that
+        // record, so a transient read fault cannot leave a released or native record out of the index for good.
+        var guarded = await DropSuppressedAsync(_migrationGuard, _logger, nameof(RecordSyncJob), entity, records, ct);
+        if (counts is not null)
+        {
+            counts.UnreadableBatch += guarded.Unreadable;
+        }
+
+        if (guarded.HoldAt is { } hold)
+        {
+            var before = records
+                .Select(r => r.GetProperty("modifiedon").GetDateTimeOffset())
+                .Where(m => m < hold)
+                .DefaultIfEmpty(watermark)
+                .Max();
+            newWatermark = before;
+        }
+
+        records = guarded.Kept;
 
         // FR-12: resolve tenantId once per entity batch from Azure AD tenant context.
         // The BFF runs against a single Azure AD tenant; AzureAd:TenantId is the canonical
@@ -550,6 +605,94 @@ public class RecordSyncJob : IScheduledJob
         await WriteWatermarkAsync(entity.EntityLogicalName, newWatermark, ct);
 
         return indexed;
+    }
+
+    /// <summary>The Web API select form of the batch lookup (<c>_sprk_importbatch_value</c>).</summary>
+    internal const string ImportBatchSelect = "_" + MigrationGuard.ImportBatchColumn + "_value";
+
+    // ── MigrationGuard, shared by every writer of the records index (data onboarding task 016, E-5) ─────────────────
+    //
+    // Component Justification (CLAUDE.md §11): (1) Existing — these two helpers were RecordSyncJob's own (tolerant column selection and
+    // the suppression drop); the admin re-sync (DataverseIndexSyncService) writes the same index and had no guard. (2) Extension — they
+    // move here, still on RecordSyncJob beside WriteBatchAsync (the other thing both writers share), and both writers call them;
+    // nothing new is exposed (internal). (3) Cost of doing nothing — an admin bulk, incremental or single-record sync indexes the
+    // records of an unreleased import batch, which the scheduled job refuses to.
+
+    /// <summary>
+    /// <paramref name="entity"/> with the batch lookup added to its select, when this environment has the lookup on the type (one
+    /// remembered metadata read: <see cref="MigrationGuard.PresentColumnsForAsync"/>); otherwise <paramref name="entity"/> unchanged,
+    /// so a read keeps working where task 012's column is not applied (the record then reads as "no batch" and is not suppressed).
+    /// </summary>
+    internal static async Task<EntityConfig> WithGuardColumnsAsync(MigrationGuard guard, EntityConfig entity, CancellationToken ct)
+    {
+        var guardColumns = await guard.PresentColumnsForAsync(entity.EntityLogicalName, ct);
+        return guardColumns.Contains(MigrationGuard.ImportBatchColumn, StringComparer.OrdinalIgnoreCase)
+            ? entity with { SelectFields = entity.SelectFields + "," + ImportBatchSelect }
+            : entity;
+    }
+
+    /// <summary>What <see cref="DropSuppressedAsync"/> kept and what it left out.</summary>
+    /// <param name="Kept">The records MigrationGuard does not suppress, in their order.</param>
+    /// <param name="HoldAt">The <c>modifiedon</c> of the first record whose batch status could not be read; null when none. A watermark
+    /// writer holds the watermark there.</param>
+    /// <param name="Unreleased">Records left out because their batch is not Released (or rolled back).</param>
+    /// <param name="Unreadable">Records left out because their batch status could not be read (the guard fails closed).</param>
+    internal readonly record struct GuardedRecords(List<JsonElement> Kept, DateTimeOffset? HoldAt, int Unreleased, int Unreadable);
+
+    private const string SkippedRecordTemplate = "{Writer}: {EntityType} {RecordId} not indexed, suppressed ({ReasonCode})";
+
+    /// <summary>
+    /// Data onboarding task 016 (E-5): the records MigrationGuard does not suppress (the unreleased ones are not indexed), with the
+    /// <c>modifiedon</c> of the first record whose batch status could not be read, at which a watermark writer holds its watermark.
+    /// Each skip is logged at <paramref name="skipLevel"/> with the record's id and the reason code only; one information line per
+    /// reason follows with the counts. <paramref name="writer"/> names the caller in the log (the scheduled job or the admin re-sync).
+    /// </summary>
+    internal static async Task<GuardedRecords> DropSuppressedAsync(
+        MigrationGuard guard, ILogger logger, string writer, EntityConfig entity, IEnumerable<JsonElement> records, CancellationToken ct,
+        LogLevel skipLevel = LogLevel.Debug)
+    {
+        var kept = new List<JsonElement>();
+        DateTimeOffset? holdAt = null;
+        var unreleased = 0;
+        var unreadable = 0;
+        foreach (var record in records)
+        {
+            Guid? batch = Guid.TryParse(GetString(record, ImportBatchSelect), out var id) ? id : null;
+            var suppression = await guard.GetSuppressionAsync(new MigrationGuardRow(entity.EntityLogicalName, batch), null, ct);
+            if (!suppression.IsSuppressed)
+            {
+                kept.Add(record);
+                continue;
+            }
+
+            logger.Log(skipLevel, SkippedRecordTemplate, writer, entity.EntityLogicalName, GetString(record, entity.IdField), suppression.ReasonCode);
+            if (suppression.ReasonCode == MigrationGuard.ReasonBatchUnreadable)
+            {
+                unreadable++;
+                var modified = record.GetProperty("modifiedon").GetDateTimeOffset();
+                holdAt = holdAt is { } earlier && earlier <= modified ? earlier : modified;
+            }
+            else
+            {
+                unreleased++;
+            }
+        }
+
+        if (unreleased > 0)
+        {
+            logger.LogInformation(
+                "{Writer}: {Count} {EntityType} records of unreleased import batches were not indexed (MigrationGuard); task 062's release resync indexes them",
+                writer, unreleased, entity.EntityLogicalName);
+        }
+
+        if (unreadable > 0)
+        {
+            logger.LogInformation(
+                "{Writer}: {Count} {EntityType} records were not indexed because the status of their import batch could not be read (MigrationGuard); the next sync reads them again",
+                writer, unreadable, entity.EntityLogicalName);
+        }
+
+        return new GuardedRecords(kept, holdAt, unreleased, unreadable);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -1211,4 +1354,10 @@ internal sealed class RecordSyncCounts
     public string? SkippedReason { get; set; }
 
     public bool Failed { get; set; }
+
+    /// <summary>
+    /// Data onboarding task 016: records not indexed because the status of their import batch could not be read. Counted apart from the
+    /// faults: the guard failed closed, and the next run reads these records again.
+    /// </summary>
+    public int UnreadableBatch { get; set; }
 }

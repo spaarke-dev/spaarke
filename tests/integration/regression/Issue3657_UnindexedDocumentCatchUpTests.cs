@@ -51,6 +51,9 @@ public sealed class Issue3657_UnindexedDocumentCatchUpTests
     private readonly PostUploadIndexingOptions _indexingOptions = new();
     private readonly CapturingLogger<UnindexedDocumentCatchUpJob> _log = new();
 
+    /// <summary>Data onboarding task 016: the guard the run asks; default, native rows only.</summary>
+    private Spaarke.Dataverse.Onboarding.MigrationGuard? _guard;
+
     public Issue3657_UnindexedDocumentCatchUpTests()
     {
         var sbOptions = Options.Create(new ServiceBusOptions
@@ -80,6 +83,7 @@ public sealed class Issue3657_UnindexedDocumentCatchUpTests
     {
         var services = new ServiceCollection();
         services.AddSingleton(_dataverse.Service);
+        services.AddSingleton(_guard ?? TestMigrationGuard.Native());
         services.AddSingleton<IOptions<PostUploadIndexingOptions>>(Options.Create(_indexingOptions));
         services.AddSingleton<IPostUploadIndexingEnqueuer>(new PostUploadIndexingEnqueuer(
             Mock.Of<IFileIndexingService>(MockBehavior.Strict),
@@ -186,6 +190,35 @@ public sealed class Issue3657_UnindexedDocumentCatchUpTests
         await CreateJob().ExecuteAsync(Run(), CancellationToken.None);
 
         QueuedDocuments.Should().Equal(Doc(1));
+    }
+
+    // Data onboarding task 016 (FR-19, design §9.3): a document of an unreleased import batch, or one migrated without its content,
+    // is not queued and not stamped; a native document and one of a released batch are queued as before.
+    [Fact]
+    public async Task ExecuteAsync_SuppressedDocuments_AreNotQueuedOrStamped_AndAreCountedUnderTheGuardsReason()
+    {
+        var unreleased = Guid.NewGuid();
+        var released = Guid.NewGuid();
+        var batches = new Mock<IGenericEntityService>()
+            .WithBatch(unreleased, Spaarke.Dataverse.Onboarding.ImportBatchStatus.Loaded)
+            .WithBatch(released, Spaarke.Dataverse.Onboarding.ImportBatchStatus.Released);
+        _guard = TestMigrationGuard.Over(batches.Object);
+        _dataverse.Add(Doc(1));
+        _dataverse.Row(Doc(1))["sprk_importbatch"] = new EntityReference("sprk_importbatch", unreleased);
+        _dataverse.Add(Doc(2));
+        _dataverse.Row(Doc(2))["sprk_importbatch"] = new EntityReference("sprk_importbatch", released);
+        _dataverse.Row(Doc(2))["sprk_contentnotmigrated"] = true;
+        _dataverse.Add(Doc(3));
+        _dataverse.Row(Doc(3))["sprk_importbatch"] = new EntityReference("sprk_importbatch", released);
+        _dataverse.Add(Doc(4));
+
+        var result = await CreateJob().ExecuteAsync(Run(), CancellationToken.None);
+
+        QueuedDocuments.Should().Equal(Doc(3), Doc(4));
+        _dataverse.Updated.Should().Equal([Doc(3), Doc(4)], "a suppressed document is not stamped queued");
+        var reasons = JsonDocument.Parse(result.ResultJson!).RootElement.GetProperty("notQueuedReasons");
+        reasons.GetProperty(Spaarke.Dataverse.Onboarding.MigrationGuard.ReasonUnreleasedBatch).GetInt32().Should().Be(1);
+        reasons.GetProperty(Spaarke.Dataverse.Onboarding.MigrationGuard.ReasonContentNotMigrated).GetInt32().Should().Be(1);
     }
 
     [Fact]
@@ -648,7 +681,8 @@ public sealed class Issue3657_UnindexedDocumentCatchUpTests
             var entity = new Entity("sprk_document", id);
             foreach (var column in columns.Columns)
             {
-                if (row[column] is { } value)
+                // A column the row never had is absent, as in Dataverse (task 016's guard columns on a native row).
+                if (row.TryGetValue(column, out var stored) && stored is { } value)
                 {
                     entity[column] = value;
                 }

@@ -175,6 +175,7 @@ public class EmailArchiveCommunicationLinkSweepJobTests
 
         var services = new ServiceCollection();
         services.AddScoped(_ => _entity.Object);
+        services.AddSingleton(TestMigrationGuard.Over(_entity.Object));
         var provider = services.BuildServiceProvider();
 
         return new EmailArchiveCommunicationLinkSweepJob(

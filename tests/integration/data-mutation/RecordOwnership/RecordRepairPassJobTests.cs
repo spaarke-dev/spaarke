@@ -63,6 +63,37 @@ public sealed partial class RecordRepairPassJobTests
         PassWorld.Count(result, "scanned").Should().Be(1);
     }
 
+    // Data onboarding task 016 (2026-12-15, K2): the scan selects only the MigrationGuard columns this environment has, so the pass keeps
+    // repairing the landing tables before task 012 is applied instead of reporting a failed scan on every run.
+
+    [Fact]
+    public async Task WhereTask012sColumnsAreAbsent_TheScanOmitsThem_AndTheRowIsStillRepaired()
+    {
+        _pass.MigrationGuard = TestMigrationGuard.Over(new Mock<IGenericEntityService>().WithColumns("sprk_event").Object);
+        var id = _pass.NativeEvent();
+
+        var result = await _pass.RunAsync();
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        _pass.ScanQueries.First(q => q.EntityName == "sprk_event").ColumnSet.Columns
+            .Should().NotContain(["sprk_importbatch", "sprk_source"], "a column the table lacks fails the whole scan");
+        PassWorld.Count(result, "scanFailures").Should().Be(0);
+        World.Writes.Should().ContainSingle("the row is repaired as before task 016").Which.Id.Should().Be(id);
+    }
+
+    [Fact]
+    public async Task WhereTask012sColumnsArePresent_TheScanSelectsThem()
+    {
+        _pass.MigrationGuard = TestMigrationGuard.Over(new Mock<IGenericEntityService>().WithColumns("sprk_event", "sprk_importbatch", "sprk_source").Object);
+        _pass.NativeEvent();
+
+        var result = await _pass.RunAsync();
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        _pass.ScanQueries.First(q => q.EntityName == "sprk_event").ColumnSet.Columns.Should().Contain(["sprk_importbatch", "sprk_source"]);
+        World.Writes.Should().ContainSingle();
+    }
+
     [Fact]
     public async Task ASystemUserOwnedContact_IsReOwnedToTheCustomerTeam_WithNothingMapped()
     {
@@ -860,6 +891,9 @@ public sealed partial class RecordRepairPassJobTests
         /// <summary>Review F2-b: the customer-team lookup the job's gate asks, when it differs from the resolver's.</summary>
         public ContactIdentityBinder? GateLookup { get; set; }
 
+        /// <summary>Data onboarding task 016: the guard the pass asks; default, native rows only.</summary>
+        public Spaarke.Dataverse.Onboarding.MigrationGuard? MigrationGuard { get; set; }
+
         /// <summary>Review K6: the application users by <c>applicationid</c> (the Web API client's managed identity).</summary>
         public Dictionary<Guid, List<Guid>> ApplicationUsers { get; } = [];
 
@@ -943,6 +977,7 @@ public sealed partial class RecordRepairPassJobTests
                 .AddSingleton(entities.Object)
                 .AddSingleton<IIdempotencyService>(Claims)
                 .AddSingleton<IDistributedCache>(_cache)
+                .AddSingleton(MigrationGuard ?? TestMigrationGuard.Native())
                 .AddScoped(_ => World.ServiceForAPass());
             if ((GateLookup ?? World.CustomerContactOwner) is { } lookup)
                 collection.AddSingleton(lookup);

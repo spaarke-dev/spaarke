@@ -133,7 +133,7 @@ Until the decision, the live apply skips `sprk_budgetrevision` and reports it as
     <criterion testable="true">Negative (amendment): `sprk_billingevent`, `sprk_memo` and every table outside the 10 are untouched; the stamp profile has no Update permission; without the switch no flag table is read or written (Pester against the fake).</criterion>
   </acceptance-criteria>
 
-  <notes>No automated tests: schema script verified by dry run, live run and re-run. The pre-load "key is Active" check in code is task 014's (FR-13 acceptance 2), as is the writer's reserved-character refusal. Whether multiple rows with null key columns coexist under the new keys on populated tables is confirmed by the live run (existing rows have nulls); record what Dataverse did.</notes>
+  <notes>No automated tests: schema script verified by dry run, live run and re-run. The pre-load "key is Active" check in code is task 014's (FR-13 acceptance 2), as is the writer's reserved-character refusal. Whether multiple rows with null key columns coexist under the new keys on populated tables is confirmed by the live run (existing rows have nulls); record what Dataverse did. Amendment (task 016 part C, 2026-12-15): sprk_invoice gets the sprk_importbatch lookup only, no source-key columns or key (owner decision E-4), and sprk_externalidentifier is no longer a target (Q-O5); see notes/012-landing-schema.md "Amendment".</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

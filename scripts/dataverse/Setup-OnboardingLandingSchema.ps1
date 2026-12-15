@@ -1,19 +1,23 @@
 <#
 .SYNOPSIS
-    spaarke-data-onboarding-r1, task 012 (FR-13, FR-17, FR-19, FR-23) - the landing contract on the eight R1 target tables:
+    spaarke-data-onboarding-r1, task 012 (FR-13, FR-17, FR-19, FR-23) - the landing contract on the seven R1 source-key tables:
     sprk_sourcesystem / sprk_sourceid / sprk_sourceetag / sprk_sourceasof, an sprk_importbatch lookup and the source-key alternate key;
-    plus "Migration" on sprk_event.sprk_source, sprk_event.sprk_legacytypelabel and sprk_document.sprk_contentnotmigrated.
+    the sprk_importbatch lookup ONLY on sprk_invoice (owner decision E-4, 2026-12-14); plus "Migration" on sprk_event.sprk_source,
+    sprk_event.sprk_legacytypelabel and sprk_document.sprk_contentnotmigrated.
 
 .DESCRIPTION
     Idempotent, additive Dataverse Web API script (DEV only). Every item is check-then-create; a second run reports every item as
     skipped, publishes nothing and exits 0. RUN -DryRun FIRST: it makes only read calls and prints a WOULD line for every column,
     lookup, key and option. The live run needs the owner's OK in chat (project CLAUDE.md section 5); never run it from an agent session.
 
-    Tables, in design section 6.2 order (parents get their key first): sprk_organization, contact, sprk_matter, sprk_project,
-    sprk_externalidentifier, sprk_event, sprk_communication, sprk_document. Not touched: IP tables (task 070, after
-    spaarke-ip-module-r1's schema), _ref reference tables (loaded by the reference-pack seeder by natural key), account (a chat-platform table).
+    Source-key tables, in design section 6.2 order (parents get their key first): sprk_organization, contact, sprk_matter, sprk_project,
+    sprk_event, sprk_communication, sprk_document. Lookup-only table: sprk_invoice (owner decision E-4: MigrationGuard suppresses the
+    invoice readers of an unreleased batch; R1 loads no invoice by source key, so no source-key columns and no alternate key).
+    Not touched: sprk_externalidentifier (owner decision Q-O5, 2026-12-10: identifiers are derived by the writer, not loaded by
+    source key), IP tables (task 070, after spaarke-ip-module-r1's schema), _ref reference tables (loaded by the reference-pack seeder
+    by natural key), account (a chat-platform table).
 
-    Added to EACH of the eight tables, and nothing else:
+    Added to EACH of the seven source-key tables, and nothing else (sprk_invoice gets only the sprk_importbatch lookup):
       sprk_sourcesystem  text 50      registered source system id
       sprk_sourceid      text 100     the row's id in that system, URL-safe; never an official number or a name (ADR-015)
       sprk_sourceetag    text 100     hash of the source row's mapped content
@@ -102,7 +106,11 @@ $Batch = 'sprk_importbatch'
 $KeyAttributes = @('sprk_sourcesystem', 'sprk_sourceid')
 
 # design section 6.2 order: organisations then contacts, core records, children, history, document records.
-$Targets = @('sprk_organization', 'contact', 'sprk_matter', 'sprk_project', 'sprk_externalidentifier', 'sprk_event', 'sprk_communication', 'sprk_document')
+# Per-table spec: a source-key table gets the four landing columns, the lookup and the key; a lookup-only table gets the lookup alone
+# (owner decision E-4, 2026-12-14: sprk_invoice). sprk_externalidentifier is not a target (owner decision Q-O5).
+$SourceKeyTargets = @('sprk_organization', 'contact', 'sprk_matter', 'sprk_project', 'sprk_event', 'sprk_communication', 'sprk_document')
+$LookupOnlyTargets = @('sprk_invoice')
+$Targets = @($SourceKeyTargets) + @($LookupOnlyTargets)
 
 $EventTable = 'sprk_event'
 $SourceColumn = 'sprk_source'
@@ -134,7 +142,9 @@ $DocumentExtra = @(
 function Get-ShortName([string]$Table) { return ($Table -replace '^sprk_', '') }
 function Get-KeySchemaName([string]$Table) { return "sprk_$(Get-ShortName $Table)_sourcekey" }
 function Get-LookupRelName([string]$Table) { return "sprk_$(Get-ShortName $Table)_importbatch_importbatch" }
+function Test-LookupOnly([string]$Table) { return $LookupOnlyTargets -contains $Table }
 function Get-ColumnSpecs([string]$Table) {
+    if (Test-LookupOnly $Table) { return @() }
     $x = @()
     if ($Table -eq $EventTable) { $x = $EventExtra } elseif ($Table -eq 'sprk_document') { $x = $DocumentExtra }
     return @($LandingColumns) + @($x)
@@ -317,7 +327,7 @@ function Add-LandingKey([string]$Table) {
 # KeyWaitException (exit 4). A Pending or InProgress key is only ever waited for, never dropped or recreated.
 function Wait-LandingKeys {
     $pending = [System.Collections.Generic.List[string]]::new()
-    foreach ($t in $Targets) { $pending.Add($t) }
+    foreach ($t in $SourceKeyTargets) { $pending.Add($t) }
     $limitSeconds = $KeyWaitMinutes * 60
     $overall = [System.Diagnostics.Stopwatch]::StartNew()
     $polls = 0
@@ -365,7 +375,7 @@ function Publish-Changes {
 # ---------------------------------------------------------------------------------------------------------------
 
 Write-Host ''
-Write-Host 'Onboarding landing schema - landing columns, sprk_importbatch lookup and source-key alternate key on 8 tables (task 012)' -ForegroundColor Cyan
+Write-Host 'Onboarding landing schema - landing columns, sprk_importbatch lookup and source-key alternate key on 7 tables, lookup only on sprk_invoice (task 012)' -ForegroundColor Cyan
 Write-Host "Environment : $DataverseUrl   Solution: $SolutionUniqueName"
 Write-Host "Mode        : $(if ($DryRun) { 'DRY-RUN (read calls only; nothing is written or published)' } else { 'LIVE' })"
 Write-Host "Key wait    : up to $KeyWaitMinutes min, polling every $KeyPollSeconds s"
@@ -419,7 +429,8 @@ try {
         if ($problems.Count -gt 0) {
             throw [EscalationException]::new("Existing items conflict on $t (nothing written, nothing changed; the table is not skipped or renamed):`n    - " + ($problems -join "`n    - "))
         }
-        # The key: free slot, no clashing name; a key that already FAILED stops the run before any write.
+        # The key: free slot, no clashing name; a key that already FAILED stops the run before any write. A lookup-only table has no key.
+        if (Test-LookupOnly $t) { continue }
         $d = Get-KeyDecision $keys $t (Get-KeySchemaName $t) $KeyAttributes
         if ($d.Action -eq 'Exists' -and [string]$d.Key.EntityKeyIndexStatus -eq 'Failed') {
             throw [KeyFailedException]::new("The alternate key $($d.Key.SchemaName) on table $t is already FAILED (rows: $rows). Nothing was changed; the key and the rows were NOT touched.")
@@ -439,11 +450,11 @@ try {
     Write-Host "  option $SourceValue '$SourceLabel': $(if ($sourceDecision -eq 'Skip') { 'present' } else { 'free (will be inserted)' })"
     Write-Host '  no existing item conflicts' -ForegroundColor Green
 
-    if ($DryRun) { Write-Host '' ; Write-Host '  (dry run: each table below lists its four landing columns, the lookup and the key)' -ForegroundColor Cyan }
+    if ($DryRun) { Write-Host '' ; Write-Host '  (dry run: each source-key table below lists its four landing columns, the lookup and the key; sprk_invoice only the lookup)' -ForegroundColor Cyan }
 
     # --- 1. Columns, lookups, the option --------------------------------------------------------------------------------------
     foreach ($t in $Targets) {
-        Write-Section "1. $t : landing columns, lookup $Batch (RemoveLink)$(if ($t -eq $EventTable) { ", option $SourceValue '$SourceLabel', legacy type label" } elseif ($t -eq 'sprk_document') { ', content-not-migrated flag' })"
+        Write-Section "1. $t : $(if (Test-LookupOnly $t) { 'lookup only (E-4):' } else { 'landing columns,' }) lookup $Batch (RemoveLink)$(if ($t -eq $EventTable) { ", option $SourceValue '$SourceLabel', legacy type label" } elseif ($t -eq 'sprk_document') { ', content-not-migrated flag' })"
         Set-EbEntity $t
         foreach ($spec in (Get-ColumnSpecs $t)) { Add-Spec $t $spec }
         Add-Lookup -Column $Batch -SchemaName 'sprk_ImportBatch' -RelSchema (Get-LookupRelName $t) -Target $Batch -Display 'Import Batch' `
@@ -464,7 +475,7 @@ try {
 
     # --- 2. Keys -------------------------------------------------------------------------------------------------------------
     Write-Section '2. Alternate keys (parents first; created while the tables are small, confirmed Active before any load)'
-    foreach ($t in $Targets) {
+    foreach ($t in $SourceKeyTargets) {
         Write-Host "  $t" -ForegroundColor White
         Add-LandingKey $t
     }
@@ -495,6 +506,8 @@ try {
         $planned = @($script:Expect | Where-Object { $_.Type -ne 'Lookup' }).Count
         $expectedPlanned = 0; foreach ($t in $Targets) { $expectedPlanned += @(Get-ColumnSpecs $t).Count }
         if ($planned -ne $expectedPlanned) { $bad.Add("the run planned $planned non-lookup columns, expected $expectedPlanned") }
+        $lookups = @($script:Expect | Where-Object { $_.Type -eq 'Lookup' -and $_.Column -eq $Batch } | ForEach-Object { $_.Table } | Sort-Object -Unique)
+        foreach ($t in $Targets) { if ($lookups -notcontains $t) { $bad.Add("$t.$Batch was not planned (every target, lookup-only included, carries the lookup)") } }
         # (b) the exact shape: lengths, DateTimeBehavior of every sprk_sourceasof, the default of the flag
         foreach ($t in $Targets) {
             foreach ($spec in (Get-ColumnSpecs $t)) {
@@ -510,7 +523,7 @@ try {
         if (-not $have.StartsWith($want)) { $bad.Add("$EventTable.$SourceColumn options are [$have], expected to start with [$want]") }
         # (d) every key present on the two columns and Active; (e) the empty-pair check
         Write-Host '  empty-pair check (rows with BOTH sprk_sourcesystem and sprk_sourceid empty must not collide on the key):'
-        foreach ($t in $Targets) {
+        foreach ($t in $SourceKeyTargets) {
             $k = Get-TableKey $t
             if (-not $k) { $bad.Add("$t has no key on ($($KeyAttributes -join ', '))"); continue }
             if ([string]$k.EntityKeyIndexStatus -ne 'Active') { $bad.Add("key $($k.SchemaName) on $t is $($k.EntityKeyIndexStatus), expected Active"); continue }

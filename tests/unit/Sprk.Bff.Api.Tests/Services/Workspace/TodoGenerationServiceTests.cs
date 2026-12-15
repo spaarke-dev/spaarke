@@ -779,6 +779,73 @@ public class TodoGenerationServiceTests
             Times.Exactly(2), "both Rule 1 and Rule 3 exclude Completed and Cancelled in the query");
     }
 
+    // Data onboarding task 016 (FR-19): MigrationGuard. A migrated history event never makes a to-do, even once its batch is
+    // released; an event of an unreleased batch makes none; a native event and an imported event of a released batch are as before.
+    [Fact]
+    public async Task RunGenerationPass_Rule1_SuppressedEvents_CreateNoToDo_AndReleasedOnesAreAsBefore()
+    {
+        var unreleased = Guid.NewGuid();
+        var released = Guid.NewGuid();
+        _dataverseMock.WithBatch(unreleased, Spaarke.Dataverse.Onboarding.ImportBatchStatus.Verified);
+        _dataverseMock.WithBatch(released, Spaarke.Dataverse.Onboarding.ImportBatchStatus.Released);
+        var service = CreateService(_eventSourcedEnabledOptions);
+        var due = DateTime.UtcNow.Date.AddDays(-7);
+
+        var migrated = BuildEvent(name: "Migrated history", dueDate: due);
+        migrated.ImportBatchId = released;
+        migrated.Source = 4; // Migration
+        var inUnreleasedBatch = BuildEvent(name: "Unreleased import", dueDate: due);
+        inUnreleasedBatch.ImportBatchId = unreleased;
+        var importedReleased = BuildEvent(name: "Released import", dueDate: due);
+        importedReleased.ImportBatchId = released;
+        var native = BuildEvent(name: "Native", dueDate: due);
+
+        _eventsMock
+            .Setup(d => d.QueryEventsAsync(It.IsAny<int?>(), It.IsAny<Guid?>(), It.IsAny<Guid?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.Is<DateTime?>(d => d == null), It.Is<DateTime?>(d => d != null), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<Guid?>(), It.IsAny<IReadOnlyCollection<int>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((new[] { migrated, inUnreleasedBatch, importedReleased, native }, 4));
+        _eventsMock
+            .Setup(d => d.QueryEventsAsync(It.IsAny<int?>(), It.IsAny<Guid?>(), It.IsAny<Guid?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.Is<DateTime?>(d => d != null), It.Is<DateTime?>(d => d != null), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<Guid?>(), It.IsAny<IReadOnlyCollection<int>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Array.Empty<EventEntity>(), 0));
+        SetupIdempotencyQueryEmpty();
+        _dataverseMock
+            .Setup(d => d.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Guid.NewGuid());
+
+        await service.RunGenerationPassAsync(CancellationToken.None);
+
+        var created = _dataverseMock.Invocations
+            .Where(i => i.Method.Name == nameof(IDataverseService.CreateAsync))
+            .Select(i => (Entity)i.Arguments[0])
+            .Where(e => e.LogicalName == "sprk_todo")
+            .Select(e => (string)e["sprk_name"])
+            .ToList();
+        created.Should().BeEquivalentTo("Overdue: Released import", "Overdue: Native");
+    }
+
+    // Data onboarding task 016 (review F2): Rules 2 and 5 build their own queries inside the rule, so the nearest seam is the
+    // QueryExpression each hands to the Dataverse service. A query without the guard's columns would read every row as native.
+    [Fact]
+    public async Task RunGenerationPass_Rule2AndRule5Queries_SelectTheGuardsColumns()
+    {
+        var service = CreateService(_eventSourcedEnabledOptions);
+        var queries = new List<QueryExpression>();
+        _dataverseMock
+            .Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .Callback<QueryExpression, CancellationToken>((q, _) => queries.Add(q))
+            .ReturnsAsync(new EntityCollection());
+        _eventsMock
+            .Setup(d => d.QueryEventsAsync(It.IsAny<int?>(), It.IsAny<Guid?>(), It.IsAny<Guid?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<DateTime?>(), It.IsAny<DateTime?>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<Guid?>(), It.IsAny<IReadOnlyCollection<int>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Array.Empty<EventEntity>(), 0));
+
+        await service.RunGenerationPassAsync(CancellationToken.None);
+
+        var rule2 = queries.Single(q => q.EntityName == "sprk_matter");
+        rule2.ColumnSet.Columns.Should().Contain(Spaarke.Dataverse.Onboarding.MigrationGuard.ColumnsFor("sprk_matter"));
+        var rule5 = queries.Single(q => q.EntityName == "sprk_event");
+        rule5.ColumnSet.Columns.Should().Contain(Spaarke.Dataverse.Onboarding.MigrationGuard.ColumnsFor("sprk_event"));
+        Spaarke.Dataverse.Onboarding.MigrationGuard.ColumnsFor("sprk_event").Should().Contain("sprk_importbatch").And.Contain("sprk_source");
+    }
+
     // ──────────────────────────────────────────────────────────────────────────
     // INBOUND fix (smart-todo-r5, 2026-08-17): event-sourced reroute + dry-run gate
     // ──────────────────────────────────────────────────────────────────────────

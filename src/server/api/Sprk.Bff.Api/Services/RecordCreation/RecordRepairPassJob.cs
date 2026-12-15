@@ -4,6 +4,7 @@ using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Onboarding;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Dataverse;
@@ -263,6 +264,7 @@ public sealed class RecordRepairPassJob : IScheduledJob
             var idempotency = services.GetRequiredService<IIdempotencyService>();
             var state = services.GetService<IDistributedCache>();
             var repair = services.GetRequiredService<RecordCreationService>();
+            var guard = services.GetRequiredService<MigrationGuard>();
             var pass = new RecordRepairPassContext(goLive, principals);
             var until = runStart - SettleTime;
 
@@ -277,7 +279,7 @@ public sealed class RecordRepairPassJob : IScheduledJob
                 }
                 else
                 {
-                    await RunOnDemandTableAsync(onDemand, entities, idempotency, repair, pass, until, counts, problems, context, cancellationToken)
+                    await RunOnDemandTableAsync(onDemand, entities, idempotency, repair, guard, pass, until, counts, problems, context, cancellationToken)
                         .ConfigureAwait(false);
                 }
             }
@@ -301,7 +303,7 @@ public sealed class RecordRepairPassJob : IScheduledJob
                         continue;
                     }
 
-                    await RunTableAsync(table, entities, idempotency, state, repair, pass, until, counts, problems, context, cancellationToken)
+                    await RunTableAsync(table, entities, idempotency, state, repair, guard, pass, until, counts, problems, context, cancellationToken)
                         .ConfigureAwait(false);
                 }
 
@@ -498,6 +500,7 @@ public sealed class RecordRepairPassJob : IScheduledJob
         IIdempotencyService idempotency,
         IDistributedCache store,
         RecordCreationService repair,
+        MigrationGuard guard,
         RecordRepairPassContext pass,
         DateTimeOffset until,
         RunCounts counts,
@@ -562,7 +565,7 @@ public sealed class RecordRepairPassJob : IScheduledJob
             // WindowOverlap before the watermark (review K5), never before go-live.
             var since = Max(pass.GoLive, state.Watermark is { } mark && mark <= until ? mark - WindowOverlap : pass.GoLive);
             var windowEnd = state.SweepUntil ?? until;
-            var scan = await ScanAsync(entities, table, since, windowEnd, pass.ProductPrincipals, state.SweepAfter, MaxRowsPerTable, ct)
+            var scan = await ScanAsync(entities, guard, table, since, windowEnd, pass.ProductPrincipals, state.SweepAfter, MaxRowsPerTable, ct)
                 .ConfigureAwait(false);
 
             if (scan is null)
@@ -585,6 +588,14 @@ public sealed class RecordRepairPassJob : IScheduledJob
                         counts.OutsidePass++;
                         _logger.LogWarning("{Prefix} {Table} {Id}: the scan returned a row outside the pass ({Reason}); not repaired. correlationId={CorrelationId}",
                             LogPrefix, table, row.Id, outside, context.CorrelationId);
+                        continue;
+                    }
+
+                    // Data onboarding task 016 (FR-19): a row of an unreleased import batch, or a migrated event, is not repaired
+                    // (the bulk load applies the create-time rules itself). Asked from the scanned row; batch reads are cached.
+                    if (await IsSuppressedAsync(guard, table, row, ct).ConfigureAwait(false))
+                    {
+                        counts.Suppressed++;
                         continue;
                     }
 
@@ -654,6 +665,7 @@ public sealed class RecordRepairPassJob : IScheduledJob
         IGenericEntityService entities,
         IIdempotencyService idempotency,
         RecordCreationService repair,
+        MigrationGuard guard,
         RecordRepairPassContext pass,
         DateTimeOffset settledUntil,
         RunCounts counts,
@@ -701,7 +713,7 @@ public sealed class RecordRepairPassJob : IScheduledJob
             while (true)
             {
                 var page = Math.Min(pageSize, budget - counts.Scanned);
-                var scan = await ScanAsync(entities, table, run.CreatedFrom, scanUntil, pass.ProductPrincipals, after, page, ct)
+                var scan = await ScanAsync(entities, guard, table, run.CreatedFrom, scanUntil, pass.ProductPrincipals, after, page, ct)
                     .ConfigureAwait(false);
                 if (scan is null)
                 {
@@ -720,6 +732,14 @@ public sealed class RecordRepairPassJob : IScheduledJob
                         counts.OutsidePass++;
                         _logger.LogWarning("{Prefix} {Table} {Id}: the scan returned a row outside the pass ({Reason}); not repaired. correlationId={CorrelationId}",
                             LogPrefix, table, row.Id, outside, context.CorrelationId);
+                        continue;
+                    }
+
+                    // Data onboarding task 016 (FR-19): a row of an unreleased import batch, or a migrated event, is not repaired
+                    // (the bulk load applies the create-time rules itself). Asked from the scanned row; batch reads are cached.
+                    if (await IsSuppressedAsync(guard, table, row, ct).ConfigureAwait(false))
+                    {
+                        counts.Suppressed++;
                         continue;
                     }
 
@@ -769,9 +789,12 @@ public sealed class RecordRepairPassJob : IScheduledJob
     /// <summary>
     /// One table's window: rows with <c>createdon</c> in [<paramref name="since"/>, <paramref name="until"/>), created by no product
     /// principal, after <paramref name="after"/>, ordered by id, at most <paramref name="cap"/>. <c>null</c> when the read faulted.
+    /// The guard's columns are selected only where this environment has them (<see cref="MigrationGuard.PresentColumnsForAsync"/>, one
+    /// remembered metadata read per table), so the pass keeps repairing the landing tables before task 012 is applied.
     /// </summary>
     private async Task<ScanResult?> ScanAsync(
         IGenericEntityService entities,
+        MigrationGuard guard,
         string table,
         DateTimeOffset since,
         DateTimeOffset until,
@@ -782,7 +805,8 @@ public sealed class RecordRepairPassJob : IScheduledJob
     {
         try
         {
-            var result = await entities.RetrieveMultipleAsync(BuildScanQuery(table, since, until, principals, after, cap), ct)
+            var guardColumns = await guard.PresentColumnsForAsync(table, ct).ConfigureAwait(false);
+            var result = await entities.RetrieveMultipleAsync(BuildScanQuery(table, since, until, principals, after, cap, guardColumns), ct)
                 .ConfigureAwait(false);
             var rows = result.Entities.Take(cap).ToList();
             return new ScanResult(rows, Truncated: rows.Count > 0 && (result.MoreRecords || result.Entities.Count > cap));
@@ -794,9 +818,17 @@ public sealed class RecordRepairPassJob : IScheduledJob
         }
     }
 
-    /// <summary>The scan query of one table (see <see cref="ScanAsync"/>).</summary>
+    /// <summary>Data onboarding task 016: whether <see cref="MigrationGuard"/> suppresses a scanned row.</summary>
+    private static async Task<bool> IsSuppressedAsync(MigrationGuard guard, string table, Entity row, CancellationToken ct) =>
+        (await guard.GetSuppressionAsync(MigrationGuardRow.From(row) with { Table = table }, ct: ct).ConfigureAwait(false)).IsSuppressed;
+
+    /// <summary>
+    /// The scan query of one table (see <see cref="ScanAsync"/>). <paramref name="guardColumns"/> are the MigrationGuard columns the
+    /// table has in this environment (<see cref="MigrationGuard.PresentColumnsForAsync"/>); none is selected when task 012 is not applied.
+    /// </summary>
     internal static QueryExpression BuildScanQuery(
-        string table, DateTimeOffset since, DateTimeOffset until, IReadOnlySet<Guid> principals, Guid? after, int cap)
+        string table, DateTimeOffset since, DateTimeOffset until, IReadOnlySet<Guid> principals, Guid? after, int cap,
+        IEnumerable<string> guardColumns)
     {
         var idColumn = table + "id";
         var query = new QueryExpression(table)
@@ -805,6 +837,10 @@ public sealed class RecordRepairPassJob : IScheduledJob
             NoLock = true,
             PageInfo = new PagingInfo { Count = cap, PageNumber = 1 },
         };
+
+        // Data onboarding task 016: the MigrationGuard facts of a landing table (none for any other table), only the columns the
+        // environment has: selecting one it lacks fails the scan, and a failed scan repairs nothing.
+        query.ColumnSet.AddColumns([.. guardColumns]);
 
         query.Criteria.AddCondition(RecordRepairPassContext.CreatedOnColumn, ConditionOperator.GreaterEqual, since.UtcDateTime);
         query.Criteria.AddCondition(RecordRepairPassContext.CreatedOnColumn, ConditionOperator.LessThan, until.UtcDateTime);
@@ -1044,6 +1080,7 @@ public sealed class RecordRepairPassJob : IScheduledJob
                     counts.OwnerIsolationUnknown,
                     counts.TablesWaiting,
                     counts.OutsidePass,
+                    counts.Suppressed,
                     counts.Retried,
                     counts.PendingRetry,
                     counts.NeedsRetry,
@@ -1118,6 +1155,9 @@ public sealed class RecordRepairPassJob : IScheduledJob
         public int OwnerIsolationUnknown;
         public int TablesWaiting;
         public int OutsidePass;
+
+        /// <summary>Data onboarding task 016: scanned rows MigrationGuard suppressed (an unreleased import batch, or a migrated event).</summary>
+        public int Suppressed;
         public int Retried;
         public int PendingRetry;
 

@@ -63,7 +63,8 @@ public class RecordSyncJobTests
             opts,
             new DefaultAzureCredential(),
             TimeProvider.System,
-            loggerMock.Object);
+            loggerMock.Object,
+            TestMigrationGuard.Native());
 
         return (job, cacheMock, factoryMock);
     }
@@ -651,6 +652,155 @@ public class RecordSyncJobTests
         logger.Messages.Should().NotContain(m => m.Contains("Secret Attorney Name") || m.Contains("Secret Firm Name"));
     }
 
+    // ─────────────────────────────────────────────────────────────────────────
+    // Data onboarding task 016, owner decision E-5 (2026-12-14): MigrationGuard
+    // ─────────────────────────────────────────────────────────────────────────
+
+    private static readonly Guid UnreleasedBatch = Guid.Parse("01600000-0000-4000-8000-0000000e5001");
+    private static readonly Guid ReleasedBatch = Guid.Parse("01600000-0000-4000-8000-0000000e5002");
+    private static readonly Guid UnreadableBatch = Guid.Parse("01600000-0000-4000-8000-0000000e5003");
+
+    private static JsonElement MatterRow(string id, string modifiedOn, Guid? batch) => JsonDocument.Parse(
+        $$"""{ "sprk_matterid": "{{id}}", "sprk_mattername": "Matter {{id}}", "modifiedon": "{{modifiedOn}}"{{(batch is { } b ? $", \"_sprk_importbatch_value\": \"{b}\"" : "")}} }""")
+        .RootElement.Clone();
+
+    private static (TestableRecordSyncJob Job, Func<DateTimeOffset?> Watermark) GuardedJob(params string[] matterColumns)
+    {
+        var entities = new Mock<Spaarke.Dataverse.IGenericEntityService>();
+        entities.WithBatch(UnreleasedBatch, Spaarke.Dataverse.Onboarding.ImportBatchStatus.Loaded);
+        entities.WithBatch(ReleasedBatch, Spaarke.Dataverse.Onboarding.ImportBatchStatus.Released);
+        entities
+            .Setup(e => e.RetrieveAsync(Spaarke.Dataverse.Onboarding.ImportBatchStore.EntityName, UnreadableBatch, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("dataverse is slow"));
+        entities.WithColumns("sprk_matter", matterColumns);
+
+        var cache = new Mock<IDistributedCache>();
+        byte[]? written = null;
+        cache.Setup(c => c.GetAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync((byte[]?)null);
+        cache.Setup(c => c.SetAsync(It.IsAny<string>(), It.IsAny<byte[]>(), It.IsAny<DistributedCacheEntryOptions>(), It.IsAny<CancellationToken>()))
+             .Callback<string, byte[], DistributedCacheEntryOptions, CancellationToken>((_, data, _, _) => written = data)
+             .Returns(Task.CompletedTask);
+
+        var job = new TestableRecordSyncJob(
+            cache.Object, Mock.Of<IHttpClientFactory>(), Options.Create(DefaultOptions()), Mock.Of<ILogger<RecordSyncJob>>(),
+            TestMigrationGuard.Over(entities.Object));
+        return (job, () => written is null ? null : DateTimeOffset.Parse(Encoding.UTF8.GetString(written)));
+    }
+
+    [Fact]
+    public async Task SyncEntityAsync_ARecordOfAnUnreleasedBatch_IsNotIndexed_AndTheWatermarkStillPassesIt()
+    {
+        var (job, watermark) = GuardedJob("sprk_importbatch");
+        job.DataverseRecordsToReturn =
+        [
+            MatterRow("m-unreleased", "2026-12-01T09:00:00Z", UnreleasedBatch),
+            MatterRow("m-released", "2026-12-02T09:00:00Z", ReleasedBatch),
+            MatterRow("m-native", "2026-12-03T09:00:00Z", null),
+        ];
+
+        var indexed = await job.SyncEntityAsync(Catalogue("sprk_matter"), CancellationToken.None);
+
+        indexed.Should().Be(2);
+        job.UploadedIds.Should().BeEquivalentTo(new[] { "m-released", "m-native" });
+        job.QueriedSelects.Should().ContainSingle().Which.Should().EndWith(",_sprk_importbatch_value", "the batch is read with the record");
+        watermark().Should().Be(DateTimeOffset.Parse("2026-12-03T09:00:00Z"),
+            "E-5: the watermark passes the skipped record; task 062's release resync indexes it, the scheduled sync does not revisit it");
+    }
+
+    [Fact]
+    public async Task SyncEntityAsync_WhereTheBatchLookupIsAbsent_ItIsNotSelected_AndEveryRecordIsIndexed()
+    {
+        var (job, _) = GuardedJob(); // task 012 not applied
+        job.DataverseRecordsToReturn = [MatterRow("m-1", "2026-12-01T09:00:00Z", null), MatterRow("m-2", "2026-12-02T09:00:00Z", null)];
+
+        var indexed = await job.SyncEntityAsync(Catalogue("sprk_matter"), CancellationToken.None);
+
+        indexed.Should().Be(2);
+        job.QueriedSelects.Should().ContainSingle().Which.Should().NotContain("_sprk_importbatch_value",
+            "selecting a column the table lacks fails the whole page");
+    }
+
+    [Fact]
+    public async Task SyncEntityAsync_ARecordWhoseBatchStatusCannotBeRead_IsNotIndexed_AndHoldsTheWatermarkBeforeIt()
+    {
+        var (job, watermark) = GuardedJob("sprk_importbatch");
+        job.DataverseRecordsToReturn =
+        [
+            MatterRow("m-1", "2026-12-01T09:00:00Z", null),
+            MatterRow("m-unreadable", "2026-12-02T09:00:00Z", UnreadableBatch),
+            MatterRow("m-3", "2026-12-03T09:00:00Z", null),
+        ];
+
+        await job.SyncEntityAsync(Catalogue("sprk_matter"), CancellationToken.None);
+
+        job.UploadedIds.Should().BeEquivalentTo(new[] { "m-1", "m-3" }, "the guard fails closed");
+        watermark().Should().Be(DateTimeOffset.Parse("2026-12-01T09:00:00Z"),
+            "the next run reads the unreadable record again instead of passing it for good");
+    }
+
+    [Fact]
+    public async Task SyncEntityAsync_ATypeThatCarriesNoBatchLookup_IsNotGuarded()
+    {
+        var (job, _) = GuardedJob("sprk_importbatch");
+        job.DataverseRecordsToReturn = [JsonDocument.Parse("""{ "accountid": "a-1", "name": "A", "modifiedon": "2026-12-01T09:00:00Z" }""").RootElement.Clone()];
+
+        var indexed = await job.SyncEntityAsync(Catalogue("account"), CancellationToken.None);
+
+        indexed.Should().Be(1);
+        job.QueriedSelects.Should().ContainSingle().Which.Should().NotContain("_sprk_importbatch_value", "account is not a landing table");
+    }
+
+    // K2 (2026-12-15): a record whose batch status cannot be read is retried by the next run, so the run reports it apart from the
+    // records of unreleased batches (which are indexed by 062's release resync, not by the next run).
+
+    [Fact]
+    public async Task SyncEntityAsync_CountsTheRecordsWhoseBatchStatusCannotBeRead_ApartFromTheUnreleasedOnes()
+    {
+        var (job, _) = GuardedJob("sprk_importbatch");
+        job.DataverseRecordsToReturn =
+        [
+            MatterRow("m-unreadable-1", "2026-12-01T09:00:00Z", UnreadableBatch),
+            MatterRow("m-unreadable-2", "2026-12-02T09:00:00Z", UnreadableBatch),
+            MatterRow("m-unreleased", "2026-12-03T09:00:00Z", UnreleasedBatch),
+            MatterRow("m-released", "2026-12-04T09:00:00Z", ReleasedBatch),
+        ];
+        var counts = new RecordSyncCounts();
+
+        var indexed = await job.SyncEntityAsync(Catalogue("sprk_matter"), counts, CancellationToken.None);
+
+        indexed.Should().Be(1);
+        counts.UnreadableBatch.Should().Be(2, "only the unreadable-status records are counted: the unreleased one is not");
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ReportsTheRecordsWhoseBatchStatusCannotBeRead_InTheMessageAndTheResult()
+    {
+        var (job, _) = GuardedJob("sprk_importbatch");
+        job.DataverseRecordsToReturn = [MatterRow("m-unreadable", "2026-12-01T09:00:00Z", UnreadableBatch)];
+
+        var result = await job.ExecuteAsync(
+            new Spaarke.Scheduling.JobRunContext(Guid.NewGuid(), "corr", Spaarke.Scheduling.JobRunTrigger.Scheduled, new Dictionary<string, object>()),
+            CancellationToken.None);
+
+        result.Success.Should().BeTrue("the guard failing closed is not a fault of the run");
+        result.ErrorMessage.Should().Contain("import batch could not be read").And.Contain("the next run reads them again");
+        JsonDocument.Parse(result.ResultJson!).RootElement.GetProperty("unreadableBatch").GetInt32().Should().BeGreaterThan(0);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_WhenEveryBatchStatusIsReadable_HasNoMessage()
+    {
+        var (job, _) = GuardedJob("sprk_importbatch");
+        job.DataverseRecordsToReturn = [MatterRow("m-unreleased", "2026-12-01T09:00:00Z", UnreleasedBatch), MatterRow("m-released", "2026-12-02T09:00:00Z", ReleasedBatch)];
+
+        var result = await job.ExecuteAsync(
+            new Spaarke.Scheduling.JobRunContext(Guid.NewGuid(), "corr", Spaarke.Scheduling.JobRunTrigger.Scheduled, new Dictionary<string, object>()),
+            CancellationToken.None);
+
+        result.ErrorMessage.Should().BeNull("unreleased records are expected and the next run does not revisit them");
+        JsonDocument.Parse(result.ResultJson!).RootElement.GetProperty("unreadableBatch").GetInt32().Should().Be(0);
+    }
+
     private sealed class CapturingLogger : ILogger<RecordSyncJob>
     {
         public List<string> Messages { get; } = [];
@@ -829,6 +979,7 @@ internal sealed class TestableRecordSyncJob : RecordSyncJob
 
     // ── Test outputs ─────────────────────────────────────────────────────────
     public List<int> UploadCallBatchSizes { get; } = new();
+    public List<string> UploadedIds { get; } = new();
     public int UploadAttempts { get; private set; }
 
     private int _consecutiveUploadFailures = 0;
@@ -837,16 +988,22 @@ internal sealed class TestableRecordSyncJob : RecordSyncJob
         IDistributedCache cache,
         IHttpClientFactory factory,
         IOptions<RecordSyncOptions> options,
-        ILogger<RecordSyncJob> logger)
-        : base(cache, factory, new ConfigurationBuilder().Build(), options, new DefaultAzureCredential(), TimeProvider.System, logger)
+        ILogger<RecordSyncJob> logger,
+        Spaarke.Dataverse.Onboarding.MigrationGuard? migrationGuard = null)
+        : base(cache, factory, new ConfigurationBuilder().Build(), options, new DefaultAzureCredential(), TimeProvider.System, logger,
+            migrationGuard ?? TestMigrationGuard.Native())
     {
     }
+
+    /// <summary>The select of each Dataverse query the job made (data onboarding task 016: the batch lookup is added where it exists).</summary>
+    public List<string> QueriedSelects { get; } = new();
 
     public override Task<List<JsonElement>> QueryDataverseAsync(
         EntityConfig entity,
         DateTimeOffset watermark,
         CancellationToken ct)
     {
+        QueriedSelects.Add(entity.SelectFields);
         return Task.FromResult(DataverseRecordsToReturn);
     }
 
@@ -861,6 +1018,7 @@ internal sealed class TestableRecordSyncJob : RecordSyncJob
     {
         UploadAttempts++;
         UploadCallBatchSizes.Add(batch.Count);
+        UploadedIds.AddRange(batch.Select(d => d.DataverseRecordId));
 
         if (UploadShouldThrow)
         {

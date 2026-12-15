@@ -1,4 +1,6 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Onboarding;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Infrastructure.Graph;
@@ -153,6 +155,11 @@ public static class GraphModule
         services.AddSingleton<IKpiDataverseService>(sp => sp.GetRequiredService<IDataverseService>());
         services.AddSingleton<ICommunicationDataverseService>(sp => sp.GetRequiredService<IDataverseService>());
         services.AddSingleton<IDataverseHealthService>(sp => sp.GetRequiredService<IDataverseService>());
+
+        // FR-19 (data onboarding task 016): the one "is this row suppressed?" answer for every reactive consumer. Singleton: it
+        // caches batch statuses (Released for the process lifetime, others for 60 s) and reads them through IGenericEntityService.
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<MigrationGuard>();
 
         return services;
     }

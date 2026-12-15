@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.PowerPlatform.Dataverse.Client;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
+using Spaarke.Dataverse.Onboarding;
 
 namespace Spaarke.Dataverse;
 
@@ -54,6 +55,24 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
     internal IOrganizationServiceAsync2? OrganizationServiceOverride { get; init; }
 
     private IOrganizationServiceAsync2 DocumentCalls => OrganizationServiceOverride ?? _serviceClient;
+
+    private LandingColumnProbe? _landingProbe;
+
+    /// <summary>
+    /// Whether task 012's landing columns exist in this environment, asked of metadata once (data onboarding task 016):
+    /// a read that selects one leaves it out where it is absent, so this BFF can deploy before task 012 is applied.
+    /// </summary>
+    internal LandingColumnProbe LandingProbe =>
+        LazyInitializer.EnsureInitialized(ref _landingProbe, () => new LandingColumnProbe(LandingColumnExistsAsync, _logger))!;
+
+    /// <summary>The metadata read behind <see cref="LandingProbe"/>: one <c>RetrieveEntityRequest</c> for the table's attributes
+    /// (the <see cref="GetColumnMetadataAsync"/> read). A fault propagates; the probe treats it as "present" (fail closed).
+    /// The seam a test answers from memory and counts.</summary>
+    protected virtual async Task<bool> LandingColumnExistsAsync(string table, string column, CancellationToken ct)
+    {
+        var columns = await GetColumnMetadataAsync(table, ct).ConfigureAwait(false);
+        return columns.ContainsKey(column);
+    }
 
     /// <summary>
     /// Exposes the underlying ServiceClient for direct SDK operations (QueryExpression, UpsertRequest, etc.)
@@ -677,6 +696,39 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
     // sprk_accesspermission "Restricted" (InheritedAccessPermission.Restricted in the BFF; docs/data-model/child-access-permission.md).
     private const int RestrictedAccessPermission = 100000002;
 
+    /// <summary>
+    /// The columns <see cref="GetDocumentAsync"/> selects: the document fields below, then <paramref name="guardColumns"/> (the
+    /// MigrationGuard columns this environment has: <see cref="LandingColumnProbe"/>). Internal so a test pins the set.
+    /// </summary>
+    internal static string[] DocumentReadColumns(IEnumerable<string> guardColumns) =>
+    [
+        // Base document fields (MapToDocumentEntity)
+        "sprk_documentname", "sprk_documentdescription", "sprk_containerid",
+        "sprk_hasfile", "sprk_filename", "sprk_filesize", "sprk_mimetype",
+        "sprk_graphitemid", "sprk_graphdriveid", "statuscode", "createdon", "modifiedon",
+        // Document Profile fields (task 021 / FR-07) — populated by AI via
+        // DocumentProfileFieldMapper + written by CreateDocumentAsync below. Previously
+        // selected nowhere: DocumentEntity already modeled Summary/Tldr/Keywords/
+        // DocumentType as properties, but no caller of GetDocumentAsync ever selected or
+        // mapped the underlying columns, so the pane-facing GET this task extends
+        // (/api/v1/documents/{id}) always returned them null. sprk_filesummarystatus is
+        // new (DocumentEntity.SummaryStatus, added task 021).
+        "sprk_filesummary", "sprk_filetldr", "sprk_filekeywords", "sprk_filesummarystatus",
+        "sprk_documenttype",
+        // Email fields (MapToDocumentEntityWithEmailFields)
+        "sprk_emailsubject", "sprk_emailfrom", "sprk_emailto", "sprk_emailcc",
+        "sprk_emaildate", "sprk_emailbody", "sprk_isemailarchive", "sprk_parentdocument",
+        // Lookup fields (MapToDocumentEntityWithLookups)
+        "sprk_matter", "sprk_project", "sprk_invoice", "sprk_emailconversationindex",
+        // Search index tracking (multi-container-multi-index-r1 + R3 FR-3H3.2 dual-write) — required by
+        // VisualizationService to bind the correct SearchClient for Find Similar.
+        // Legacy sprk_searchindexed + sprk_searchindexedon preserved per spec line 366; new
+        // sprk_searchindex{queued,completed}on are the canonical lifecycle markers post-R3.
+        "sprk_searchindexed", "sprk_searchindexname", "sprk_searchindexedon",
+        "sprk_searchindexqueuedon", "sprk_searchindexcompletedon",
+        .. guardColumns,
+    ];
+
     public async Task<DocumentEntity?> GetDocumentAsync(string id, CancellationToken ct = default)
     {
         _logger.LogDebug("GetDocumentAsync called for ID: {Id}", id);
@@ -685,34 +737,16 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         {
             // Explicit column selection: only retrieve fields used by MapToDocumentEntityWithLookups
             // This reduces payload by 60-80% compared to ColumnSet(true) which returns 30-60+ columns
-            var entity = await _serviceClient.RetrieveAsync(
+            // Data onboarding task 016 (FR-19): the landing batch and "content not migrated" (task 012's columns), so the
+            // document profile and index pipeline asks MigrationGuard from the row it already reads. Selected only where the
+            // environment has them (a one-time metadata probe): where task 012 is not applied the read still works and the
+            // guard sees "no batch".
+            var guardColumns = await LandingProbe.PresentAsync(
+                MigrationGuard.DocumentTable, MigrationGuard.ColumnsFor(MigrationGuard.DocumentTable), ct);
+            var entity = await DocumentCalls.RetrieveAsync(
                 "sprk_document",
                 Guid.Parse(id),
-                new ColumnSet(
-                    // Base document fields (MapToDocumentEntity)
-                    "sprk_documentname", "sprk_documentdescription", "sprk_containerid",
-                    "sprk_hasfile", "sprk_filename", "sprk_filesize", "sprk_mimetype",
-                    "sprk_graphitemid", "sprk_graphdriveid", "statuscode", "createdon", "modifiedon",
-                    // Document Profile fields (task 021 / FR-07) — populated by AI via
-                    // DocumentProfileFieldMapper + written by CreateDocumentAsync below. Previously
-                    // selected nowhere: DocumentEntity already modeled Summary/Tldr/Keywords/
-                    // DocumentType as properties, but no caller of GetDocumentAsync ever selected or
-                    // mapped the underlying columns, so the pane-facing GET this task extends
-                    // (/api/v1/documents/{id}) always returned them null. sprk_filesummarystatus is
-                    // new (DocumentEntity.SummaryStatus, added task 021).
-                    "sprk_filesummary", "sprk_filetldr", "sprk_filekeywords", "sprk_filesummarystatus",
-                    "sprk_documenttype",
-                    // Email fields (MapToDocumentEntityWithEmailFields)
-                    "sprk_emailsubject", "sprk_emailfrom", "sprk_emailto", "sprk_emailcc",
-                    "sprk_emaildate", "sprk_emailbody", "sprk_isemailarchive", "sprk_parentdocument",
-                    // Lookup fields (MapToDocumentEntityWithLookups)
-                    "sprk_matter", "sprk_project", "sprk_invoice", "sprk_emailconversationindex",
-                    // Search index tracking (multi-container-multi-index-r1 + R3 FR-3H3.2 dual-write) — required by
-                    // VisualizationService to bind the correct SearchClient for Find Similar.
-                    // Legacy sprk_searchindexed + sprk_searchindexedon preserved per spec line 366; new
-                    // sprk_searchindex{queued,completed}on are the canonical lifecycle markers post-R3.
-                    "sprk_searchindexed", "sprk_searchindexname", "sprk_searchindexedon",
-                    "sprk_searchindexqueuedon", "sprk_searchindexcompletedon"),
+                new ColumnSet(DocumentReadColumns(guardColumns)),
                 ct);
 
             if (entity == null)
@@ -1913,6 +1947,10 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         }
 
         doc.EmailConversationIndex = entity.GetAttributeValue<string>("sprk_emailconversationindex");
+
+        // Data onboarding task 016: the guard's facts (absent columns read as a native row).
+        doc.ImportBatchId = entity.GetAttributeValue<EntityReference>("sprk_importbatch")?.Id;
+        doc.ContentNotMigrated = entity.GetAttributeValue<bool?>("sprk_contentnotmigrated") ?? false;
 
         return doc;
     }

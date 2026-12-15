@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Onboarding;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Office;
 
@@ -223,8 +224,9 @@ public sealed class EmailArchiveCommunicationLinkSweepJob : IScheduledJob
             var entityService = scope.ServiceProvider.GetRequiredService<IGenericEntityService>();
             // Task 155d: the mirror a linked archive is handed to (Scoped, the registration CommunicationModule makes).
             var filingMirror = apply ? scope.ServiceProvider.GetService<EmailDocumentFilingMirror>() : null;
+            var guard = scope.ServiceProvider.GetRequiredService<MigrationGuard>();
 
-            await SweepAsync(entityService, filingMirror, apply, maxDocuments, report, problems, context, cancellationToken)
+            await SweepAsync(entityService, filingMirror, guard, apply, maxDocuments, report, problems, context, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -288,7 +290,7 @@ public sealed class EmailArchiveCommunicationLinkSweepJob : IScheduledJob
     }
 
     private async Task SweepAsync(
-        IGenericEntityService entityService, EmailDocumentFilingMirror? filingMirror, bool apply, int maxDocuments, LinkReport report, List<string> problems,
+        IGenericEntityService entityService, EmailDocumentFilingMirror? filingMirror, MigrationGuard guard, bool apply, int maxDocuments, LinkReport report, List<string> problems,
         JobRunContext context, CancellationToken ct)
     {
         report.StartAfter = _cursor;
@@ -322,6 +324,17 @@ public sealed class EmailArchiveCommunicationLinkSweepJob : IScheduledJob
                 ct.ThrowIfCancellationRequested();
                 last = document.Id;
                 report.Examined++;
+
+                // Data onboarding task 016 (FR-19): an email archive of an unreleased import batch is not linked. The cursor moves
+                // on; the next full pass after the batch's release examines it again. Batch status reads are cached.
+                var suppression = await guard
+                    .GetSuppressionAsync(MigrationGuardRow.From(document) with { Table = DocumentTable }, ct: ct)
+                    .ConfigureAwait(false);
+                if (suppression.IsSuppressed)
+                {
+                    report.Suppressed++;
+                    continue;
+                }
 
                 var (reason, communicationId) = await ClassifyAsync(entityService, document, context, ct).ConfigureAwait(false);
                 if (reason == LinkReason.Failed)
@@ -399,6 +412,7 @@ public sealed class EmailArchiveCommunicationLinkSweepJob : IScheduledJob
             ColumnSet = new ColumnSet(CrossPathLink.EmailMessageIdAttribute, ParentDocumentField, VersionNumberField),
             TopCount = take,
         };
+        query.ColumnSet.AddColumn(MigrationGuard.ImportBatchColumn); // data onboarding task 016: the guard's fact
         query.Criteria.AddCondition(CrossPathLink.IsEmailArchiveAttribute, ConditionOperator.Equal, true);
         query.Criteria.AddCondition(CrossPathLink.LinkedCommunicationAttribute, ConditionOperator.Null);
         if (after is { } cursor)
@@ -684,6 +698,9 @@ public sealed class EmailArchiveCommunicationLinkSweepJob : IScheduledJob
         public bool AlreadyArchivedCheckFailed { get; set; }
         public CountedIds CommunicationAlreadyArchived { get; } = new();
         public int Examined { get; set; }
+
+        /// <summary>Data onboarding task 016: archives MigrationGuard suppressed (an unreleased import batch).</summary>
+        public int Suppressed { get; set; }
         public int Matched { get; set; }
         public int Linked { get; set; }
         public int ChangedSinceRead { get; set; }
@@ -727,6 +744,7 @@ public sealed class EmailArchiveCommunicationLinkSweepJob : IScheduledJob
             passComplete = PassComplete,
             enumerationFailed = EnumerationFailed,
             examined = Examined,
+            suppressed = Suppressed,
             linked = apply ? Linked : 0,
             wouldLink = apply ? 0 : Matched,
             hasParent = HasParent.Count,

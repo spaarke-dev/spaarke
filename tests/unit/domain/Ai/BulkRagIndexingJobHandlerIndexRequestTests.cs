@@ -98,7 +98,8 @@ public sealed class BulkRagIndexingJobHandlerIndexRequestTests
             ILogger<BulkRagIndexingJobHandler>? logger = null,
             Mock<IDocumentDataverseService>? documentService = null,
             string? odataJson = null,
-            DocumentIndexParentResolver? parentResolver = null)
+            DocumentIndexParentResolver? parentResolver = null,
+            Spaarke.Dataverse.Onboarding.MigrationGuard? migrationGuard = null)
     {
         var fileIndexingMock = new Mock<IFileIndexingService>();
         fileIndexingMock
@@ -141,7 +142,8 @@ public sealed class BulkRagIndexingJobHandlerIndexRequestTests
             configuration,
             httpClientFactoryMock.Object,
             credentialMock.Object,
-            logger ?? NullLogger<BulkRagIndexingJobHandler>.Instance);
+            logger ?? NullLogger<BulkRagIndexingJobHandler>.Instance,
+            migrationGuard ?? TestMigrationGuard.Native());
 
         return (handler, fileIndexingMock, httpHandler);
     }
@@ -362,6 +364,93 @@ public sealed class BulkRagIndexingJobHandlerIndexRequestTests
         logger.Completion.Should().NotBeNull();
         logger.Completion!["Errors"].Should().Be(1);
         logger.Completion["Processed"].Should().Be(0);
+    }
+
+    // ── Data onboarding task 016 (FR-19, design §9.3): MigrationGuard ───────────────────────────────────────────────────
+
+    private static readonly Guid GuardBatch = Guid.Parse("01600000-0000-4000-8000-000000000b03");
+
+    private static string GuardedRowJson(bool contentNotMigrated) => JsonSerializer.Serialize(new
+    {
+        value = new[]
+        {
+            new Dictionary<string, object?>
+            {
+                ["sprk_documentid"] = DocumentId,
+                ["sprk_filename"] = "migrated.docx",
+                ["sprk_graphdriveid"] = "drive-bulk-016",
+                ["sprk_graphitemid"] = "item-bulk-016",
+                ["_sprk_importbatch_value"] = GuardBatch.ToString(),
+                ["sprk_contentnotmigrated"] = contentNotMigrated,
+            }
+        }
+    });
+
+    private static Spaarke.Dataverse.Onboarding.MigrationGuard GuardWhereBatchIs(Spaarke.Dataverse.Onboarding.ImportBatchStatus status)
+    {
+        var entities = new Mock<IGenericEntityService>();
+        entities.WithBatch(GuardBatch, status);
+        return TestMigrationGuard.Over(entities.Object);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_AContentNotMigratedDocument_InAReleasedBatch_IsNotIndexed_AndIsCountedAsSkipped()
+    {
+        var logger = new CompletionCapturingLogger();
+        var documentService = new Mock<IDocumentDataverseService>();
+        var (handler, fileIndexingMock, _) = CreateSut(
+            logger, documentService, GuardedRowJson(contentNotMigrated: true),
+            migrationGuard: GuardWhereBatchIs(Spaarke.Dataverse.Onboarding.ImportBatchStatus.Released));
+
+        var outcome = await handler.ProcessAsync(MakeJob(forceReindex: true), CancellationToken.None); // not even on ForceReindex
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        fileIndexingMock.Verify(f => f.IndexFileAppOnlyAsync(It.IsAny<FileIndexRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+        documentService.Verify(
+            d => d.UpdateDocumentAsync(It.IsAny<string>(), It.IsAny<UpdateDocumentRequest>(), It.IsAny<CancellationToken>()), Times.Never,
+            "a suppressed document is not stamped as indexed");
+        logger.Completion!["Skipped"].Should().Be(1);
+        logger.Completion["Processed"].Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_ADocumentOfAnUnreleasedBatch_IsNotIndexed()
+    {
+        var logger = new CompletionCapturingLogger();
+        var (handler, fileIndexingMock, _) = CreateSut(
+            logger, odataJson: GuardedRowJson(contentNotMigrated: false),
+            migrationGuard: GuardWhereBatchIs(Spaarke.Dataverse.Onboarding.ImportBatchStatus.Verified));
+
+        await handler.ProcessAsync(MakeJob(forceReindex: false), CancellationToken.None);
+
+        fileIndexingMock.Verify(f => f.IndexFileAppOnlyAsync(It.IsAny<FileIndexRequest>(), It.IsAny<CancellationToken>()), Times.Never,
+            "the batch lookup is parsed from _sprk_importbatch_value and asked of the guard");
+        logger.Completion!["Skipped"].Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_ADocumentOfAReleasedBatch_WithItsContent_IsIndexedAsBefore()
+    {
+        var logger = new CompletionCapturingLogger();
+        var (handler, fileIndexingMock, _) = CreateSut(
+            logger, odataJson: GuardedRowJson(contentNotMigrated: false),
+            migrationGuard: GuardWhereBatchIs(Spaarke.Dataverse.Onboarding.ImportBatchStatus.Released));
+
+        await handler.ProcessAsync(MakeJob(forceReindex: false), CancellationToken.None);
+
+        fileIndexingMock.Verify(f => f.IndexFileAppOnlyAsync(It.IsAny<FileIndexRequest>(), It.IsAny<CancellationToken>()), Times.Once);
+        logger.Completion!["Processed"].Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_TheSweepQuery_SelectsTheGuardsColumns()
+    {
+        var (handler, _, httpHandler) = CreateSut(migrationGuard: GuardWhereBatchIs(Spaarke.Dataverse.Onboarding.ImportBatchStatus.Released));
+
+        await handler.ProcessAsync(MakeJob(forceReindex: false), CancellationToken.None);
+
+        var select = httpHandler.RequestedUrls.Single(u => u.Contains("sprk_documents?", StringComparison.Ordinal));
+        select.Should().Contain("_sprk_importbatch_value").And.Contain("sprk_contentnotmigrated");
     }
 
     private sealed class CompletionCapturingLogger : ILogger<BulkRagIndexingJobHandler>

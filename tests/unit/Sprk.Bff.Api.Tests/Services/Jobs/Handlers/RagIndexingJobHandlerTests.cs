@@ -67,7 +67,8 @@ public class RagIndexingJobHandlerTests
             TestDocumentIndexParentResolver.Over(_dataverseServiceMock.Object),
             telemetry,
             new global::Sprk.Bff.Api.Services.NotificationService(_bellEntitiesMock.Object, Microsoft.Extensions.Logging.Abstractions.NullLogger<global::Sprk.Bff.Api.Services.NotificationService>.Instance),
-            _loggerMock.Object);
+            _loggerMock.Object,
+            TestMigrationGuard.Over(_dataverseServiceMock.Object));
     }
 
     // bff-performance-r1 FR-02: the Dataverse calls of the index-failed bell (the uploader's systemuser lookup, the appnotification).
@@ -174,6 +175,75 @@ public class RagIndexingJobHandlerTests
                     r.FileName == TestFileName),
                 It.IsAny<CancellationToken>()),
             Times.Once);
+    }
+
+    // Data onboarding task 016 (FR-19, design §9.3): the payload's document is read for its guard columns first. A document of an
+    // unreleased batch, or one migrated without its content, is not indexed; the job completes without a processed marker.
+    [Theory]
+    [InlineData(Spaarke.Dataverse.Onboarding.ImportBatchStatus.Loaded, false, false)]
+    [InlineData(Spaarke.Dataverse.Onboarding.ImportBatchStatus.Released, true, false)]
+    [InlineData(Spaarke.Dataverse.Onboarding.ImportBatchStatus.Released, false, true)]
+    public async Task ProcessAsync_MigrationGuard_IndexesOnlyAReleasedDocumentWithItsContent(
+        Spaarke.Dataverse.Onboarding.ImportBatchStatus status, bool contentNotMigrated, bool indexed)
+    {
+        var documentId = Guid.NewGuid();
+        var batch = Guid.NewGuid();
+        _dataverseServiceMock.WithBatch(batch, status);
+        _dataverseServiceMock.WithColumns("sprk_document", "sprk_importbatch", "sprk_contentnotmigrated"); // task 012 applied
+        _dataverseServiceMock
+            .Setup(d => d.RetrieveAsync("sprk_document", documentId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Microsoft.Xrm.Sdk.Entity("sprk_document", documentId)
+            {
+                ["sprk_importbatch"] = new Microsoft.Xrm.Sdk.EntityReference("sprk_importbatch", batch),
+                ["sprk_contentnotmigrated"] = contentNotMigrated,
+            });
+        SetupSuccessfulIdempotencyFlow();
+        _fileIndexingServiceMock
+            .Setup(x => x.IndexFileAppOnlyAsync(It.IsAny<FileIndexRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(FileIndexingResult.Succeeded(chunksIndexed: 1, duration: TimeSpan.FromSeconds(1)));
+
+        var result = await _handler.ProcessAsync(CreateJobContract(documentId: documentId.ToString()), CancellationToken.None);
+
+        result.Status.Should().Be(JobStatus.Completed);
+        _fileIndexingServiceMock.Verify(
+            x => x.IndexFileAppOnlyAsync(It.IsAny<FileIndexRequest>(), It.IsAny<CancellationToken>()),
+            indexed ? Times.Once() : Times.Never());
+        if (!indexed)
+        {
+            _idempotencyServiceMock.Verify(
+                x => x.MarkEventAsProcessedAsync(It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+    }
+
+    // Owner decision 2026-12-14 (tolerant reads; the BFF may deploy before task 012): where the document table has neither guard
+    // column, the guard reads no row and the job indexes as it did before task 016. Before, the guard's retrieve named both columns,
+    // faulted, and every per-document index job failed, was retried and was dead-lettered.
+    [Fact]
+    public async Task ProcessAsync_MigrationGuard_WhereTask012sColumnsAreAbsent_IndexesAsBefore()
+    {
+        var documentId = Guid.NewGuid();
+        _dataverseServiceMock.WithColumns("sprk_document"); // task 012 not applied: neither column exists
+        _dataverseServiceMock // the handler's own document reads (parent decision) answer as for a native document
+            .Setup(d => d.RetrieveAsync("sprk_document", documentId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Microsoft.Xrm.Sdk.Entity("sprk_document", documentId));
+        _dataverseServiceMock // a read that names a guard column faults, as Dataverse does where the column is absent
+            .Setup(d => d.RetrieveAsync("sprk_document", documentId, It.Is<string[]>(c => c.Contains("sprk_importbatch")), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new System.ServiceModel.FaultException<Microsoft.Xrm.Sdk.OrganizationServiceFault>(
+                new Microsoft.Xrm.Sdk.OrganizationServiceFault { ErrorCode = unchecked((int)0x80041103), Message = "'sprk_document' entity doesn't contain attribute with Name = 'sprk_importbatch'" },
+                "'sprk_document' entity doesn't contain attribute with Name = 'sprk_importbatch'"));
+        SetupSuccessfulIdempotencyFlow();
+        _fileIndexingServiceMock
+            .Setup(x => x.IndexFileAppOnlyAsync(It.IsAny<FileIndexRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(FileIndexingResult.Succeeded(chunksIndexed: 1, duration: TimeSpan.FromSeconds(1)));
+
+        var result = await _handler.ProcessAsync(CreateJobContract(documentId: documentId.ToString()), CancellationToken.None);
+
+        result.Status.Should().Be(JobStatus.Completed, result.ErrorMessage);
+        _fileIndexingServiceMock.Verify(
+            x => x.IndexFileAppOnlyAsync(It.IsAny<FileIndexRequest>(), It.IsAny<CancellationToken>()), Times.Once);
+        _dataverseServiceMock.Verify(
+            d => d.RetrieveAsync("sprk_document", documentId, It.Is<string[]>(c => c.Contains("sprk_importbatch")), It.IsAny<CancellationToken>()), Times.Never,
+            "no guard column exists, so the guard reads no row");
     }
 
     [Fact]
@@ -948,6 +1018,53 @@ public class RagIndexingJobHandlerTests
         result.Status.Should().Be(JobStatus.Failed);
         _bellEntitiesMock.Verify(x => x.CreateAsync(It.IsAny<Microsoft.Xrm.Sdk.Entity>(), It.IsAny<CancellationToken>()), Times.Never);
         steps.Should().BeEmpty("no bell, so no bell marker");
+    }
+
+    private static System.ServiceModel.FaultException<Microsoft.Xrm.Sdk.OrganizationServiceFault> DataverseFault(int errorCode) =>
+        new(new Microsoft.Xrm.Sdk.OrganizationServiceFault { ErrorCode = errorCode, Message = "dataverse said no" }, "dataverse said no");
+
+    /// <summary>
+    /// Data onboarding task 016 review: the guard's row read throws a Dataverse fault (not a transient exception type, so the
+    /// outer catch would poison the job: dead-letter it and ring the index-failed bell on a native document). It is a retryable
+    /// failure instead: failed, never poisoned, nothing indexed, no bell on a delivery that will be retried.
+    /// </summary>
+    [Fact]
+    public async Task MigrationGuard_RowReadFault_FailsRetryably_NotPoisoned_AndSendsNoBell()
+    {
+        ArrangeFailingIndexWithBellRecorder(); // the bell path is armed: a poisoned job would ring it
+        _dataverseServiceMock
+            .Setup(x => x.RetrieveAsync("sprk_document", AttachedDocument, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(DataverseFault(unchecked((int)0x80040216))); // not ObjectDoesNotExist
+
+        var result = await _handler.ProcessAsync(AttachQueuedJob(1, UploaderObjectId.ToString("D")), CancellationToken.None);
+
+        result.Status.Should().Be(JobStatus.Failed);
+        _fileIndexingServiceMock.Verify(
+            x => x.IndexFileAppOnlyAsync(It.IsAny<FileIndexRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+        _bellEntitiesMock.Verify(x => x.CreateAsync(It.IsAny<Microsoft.Xrm.Sdk.Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    /// <summary>
+    /// Data onboarding task 016 review: the document row is gone (Dataverse "Does Not Exist" on the guard's read), so there is
+    /// nothing to index. The job completes quietly: not retried, not poisoned, no index call, no bell, even on the final delivery
+    /// of a job that names an uploader.
+    /// </summary>
+    [Fact]
+    public async Task MigrationGuard_MissingRow_CompletesQuietly_NoIndex_NoBell()
+    {
+        ArrangeFailingIndexWithBellRecorder(); // the bell path is armed: a poisoned job would ring it
+        _dataverseServiceMock
+            .Setup(x => x.RetrieveAsync("sprk_document", AttachedDocument, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("wrapped", DataverseFault(-2147220969))); // 0x80040217 ObjectDoesNotExist
+
+        var result = await _handler.ProcessAsync(AttachQueuedJob(5, UploaderObjectId.ToString("D")), CancellationToken.None);
+
+        result.Status.Should().Be(JobStatus.Completed);
+        _fileIndexingServiceMock.Verify(
+            x => x.IndexFileAppOnlyAsync(It.IsAny<FileIndexRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+        _bellEntitiesMock.Verify(x => x.CreateAsync(It.IsAny<Microsoft.Xrm.Sdk.Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+        _idempotencyServiceMock.Verify(
+            x => x.MarkEventAsProcessedAsync(It.IsAny<string>(), It.IsAny<TimeSpan?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     /// <summary>

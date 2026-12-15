@@ -3,6 +3,8 @@
 # spaarke-data-onboarding-r1 task 012: scripts/dataverse/Setup-OnboardingLandingSchema.ps1 against a STATEFUL fake Dataverse
 # (tests/scripts/fixtures/Invoke-OnboardingLandingSchemaAgainstFake.ps1, a child process, no network). They prove:
 #   - -DryRun writes nothing and lists, per table, the columns, lookup and key plus the event option, label column and document flag;
+#   - sprk_invoice gets the sprk_importbatch lookup ONLY (owner decision E-4), and Verify reads that lookup back;
+#   - sprk_externalidentifier is never touched (owner decision Q-O5);
 #   - a live run creates everything, waits for every key, verifies, and a SECOND run changes nothing (exit 0, no write);
 #   - sprk_sourceasof is created with an explicit DateTimeBehavior, and Verify fails when it reads back otherwise;
 #   - the empty-pair check runs after the keys are Active and says PROVEN or NOT PROVABLE per table;
@@ -28,7 +30,9 @@ function Invoke-AgainstFake([string]$Scenario, [int]$Runs = 1, [switch]$DryRun, 
     return [pscustomobject]@{ Text = $text; Exits = $exits; Writes = $writes; WriteLines = $writeLines }
 }
 
-$targets = 'sprk_organization', 'contact', 'sprk_matter', 'sprk_project', 'sprk_externalidentifier', 'sprk_event', 'sprk_communication', 'sprk_document'
+# The seven source-key tables (Q-O5: sprk_externalidentifier is not one) and the lookup-only table (E-4).
+$keyTargets = 'sprk_organization', 'contact', 'sprk_matter', 'sprk_project', 'sprk_event', 'sprk_communication', 'sprk_document'
+$targets = @($keyTargets) + 'sprk_invoice'
 
 Describe 'the script text' {
     $text = Get-Content -LiteralPath $script:ScriptPath -Raw
@@ -36,8 +40,9 @@ Describe 'the script text' {
     It 'copies Expect from the shared state, as the sibling schema scripts do' {
         $text | Should Match '\$script:Expect\s*=\s*\$State\.Expect'
     }
-    It 'names no table outside the eight R1 targets (no IP table, no _ref table, no account)' {
+    It 'names no table outside the R1 targets (no IP table, no _ref table, no account, no sprk_externalidentifier)' {
         $text | Should Not Match "'account'"
+        $text | Should Not Match "'sprk_externalidentifier'"
         $text | Should Not Match "'sprk_ip\w*'"
         $text | Should Not Match "'sprk_\w+_ref'"
     }
@@ -50,17 +55,28 @@ Describe '-DryRun' {
         $r.Writes[0] | Should Be '0'
         $r.Text | Should Match 'DRY-RUN'
     }
-    It 'lists, per table, the four landing columns, the lookup and the key' {
-        foreach ($t in $targets) {
+    It 'lists, per source-key table, the four landing columns, the lookup and the key' {
+        foreach ($t in $keyTargets) {
             $short = $t -replace '^sprk_', ''
             $r.Text | Should Match "WOULD CREATE alternate key sprk_${short}_sourcekey"
             $r.Text | Should Match "1\. $t : landing columns"
         }
-        ([regex]::Matches($r.Text, 'WOULD CREATE sprk_sourcesystem \(String\)')).Count | Should Be 8
-        ([regex]::Matches($r.Text, 'WOULD CREATE sprk_sourceid \(String\)')).Count | Should Be 8
-        ([regex]::Matches($r.Text, 'WOULD CREATE sprk_sourceetag \(String\)')).Count | Should Be 8
-        ([regex]::Matches($r.Text, 'WOULD CREATE sprk_sourceasof \(DateTime\)')).Count | Should Be 8
+        ([regex]::Matches($r.Text, 'WOULD CREATE sprk_sourcesystem \(String\)')).Count | Should Be 7
+        ([regex]::Matches($r.Text, 'WOULD CREATE sprk_sourceid \(String\)')).Count | Should Be 7
+        ([regex]::Matches($r.Text, 'WOULD CREATE sprk_sourceetag \(String\)')).Count | Should Be 7
+        ([regex]::Matches($r.Text, 'WOULD CREATE sprk_sourceasof \(DateTime\)')).Count | Should Be 7
         ([regex]::Matches($r.Text, 'WOULD CREATE sprk_importbatch \(Lookup -> sprk_importbatch')).Count | Should Be 8
+        ([regex]::Matches($r.Text, 'WOULD CREATE alternate key')).Count | Should Be 7
+    }
+    It 'lists sprk_invoice with the lookup only: no landing column and no key (E-4)' {
+        $r.Text | Should Match '1\. sprk_invoice : lookup only \(E-4\): lookup sprk_importbatch'
+        $section = [regex]::Match($r.Text, '(?s)1\. sprk_invoice :.*?(?=Publish)').Value
+        ([regex]::Matches($section, 'WOULD CREATE sprk_importbatch \(Lookup')).Count | Should Be 1
+        $section | Should Not Match 'sprk_source(system|id|etag|asof)'
+        $r.Text | Should Not Match 'sprk_invoice_sourcekey'
+    }
+    It 'never reads or plans sprk_externalidentifier (Q-O5)' {
+        $r.Text | Should Not Match 'externalidentifier'
     }
     It 'lists the event option and label column and the document flag' {
         $r.Text | Should Match "WOULD INSERT option 4 'Migration' on sprk_event\.sprk_source"
@@ -69,7 +85,7 @@ Describe '-DryRun' {
     }
     It 'plans the keys in design 6.2 order (parents first)' {
         $order = @([regex]::Matches($r.Text, 'WOULD CREATE alternate key sprk_(\w+?)_sourcekey') | ForEach-Object { $_.Groups[1].Value })
-        ($order -join ',') | Should Be 'organization,contact,matter,project,externalidentifier,event,communication,document'
+        ($order -join ',') | Should Be 'organization,contact,matter,project,event,communication,document'
     }
     It 'notes that sprk_importbatch is not yet there instead of failing' {
         $r = Invoke-AgainstFake 'BatchAbsent' -DryRun
@@ -89,8 +105,8 @@ Describe 'the live run against a fresh world' {
         $r.Writes[1] | Should Be '0'
         $r.Text | Should Match 'Nothing to create or change'
     }
-    It 'creates the eight keys, each on sprk_sourcesystem + sprk_sourceid, and waits for each to be Active' {
-        foreach ($t in $targets) {
+    It 'creates the seven keys, each on sprk_sourcesystem + sprk_sourceid, and waits for each to be Active' {
+        foreach ($t in $keyTargets) {
             $short = $t -replace '^sprk_', ''
             $r.Text | Should Match "CREATED  alternate key sprk_${short}_sourcekey"
             $r.Text | Should Match "${t}: key sprk_${short}_sourcekey Active after"
@@ -99,14 +115,19 @@ Describe 'the live run against a fresh world' {
     }
     It 'creates sprk_sourceasof with an explicit DateTimeBehavior (read back as UserLocal by Verify)' {
         $r.Text | Should Match 'all columns, lengths, DateTimeBehavior, options, lookups and keys read back as planned'
-        ([regex]::Matches($r.Text, 'CREATED  sprk_sourceasof \(DateTime\)')).Count | Should Be 8
+        ([regex]::Matches($r.Text, 'CREATED  sprk_sourceasof \(DateTime\)')).Count | Should Be 7
     }
     It 'inserts option 4 Migration and creates the label column and the flag once' {
         $r.Text | Should Match "INSERTED option 4 'Migration' on sprk_event\.sprk_source"
         ([regex]::Matches($r.Text, 'CREATED  sprk_legacytypelabel')).Count | Should Be 1
         ([regex]::Matches($r.Text, 'CREATED  sprk_contentnotmigrated')).Count | Should Be 1
     }
-    It 'writes only to the eight targets (+ the entity-scoped publish and the option insert)' {
+    It 'creates the sprk_invoice lookup and writes nothing else to sprk_invoice (E-4)' {
+        ([regex]::Matches($r.Text, 'CREATED  sprk_importbatch \(Lookup')).Count | Should Be 8
+        ($r.WriteLines | Where-Object { $_ -like "*LogicalName='sprk_invoice'*" }).Count | Should Be 0
+        $r.Text | Should Not Match 'sprk_invoice: key'
+    }
+    It 'writes only to the targets (+ the entity-scoped publish and the option insert)' {
         foreach ($w in $r.WriteLines) {
             $w | Should Match "^(POST EntityDefinitions\(LogicalName='($($targets -join '|'))'\)/(Attributes|Keys)|POST RelationshipDefinitions|POST InsertOptionValue|POST PublishXml)$"
         }
@@ -116,7 +137,7 @@ Describe 'the live run against a fresh world' {
         $r.Text | Should Match 'contact : 28 of 28 rows have both empty; key sprk_contact_sourcekey Active; PROVEN'
     }
     It 'reports NOT PROVABLE for a table with fewer than two rows' {
-        $r.Text | Should Match 'sprk_externalidentifier : 0 of 0 rows have both empty;.*NOT PROVABLE'
+        $r.Text | Should Match 'sprk_organization : 1 of 1 rows have both empty;.*NOT PROVABLE'
     }
 }
 
@@ -127,7 +148,7 @@ Describe 'a complete world' {
         $r.Writes[0] | Should Be '0'
         $r.Text | Should Match 'Nothing to create or change'
         $r.Text | Should Match 'read back as planned'
-        foreach ($t in $targets) { $r.Text | Should Match "${t}: key sprk_\w+_sourcekey already Active before this run" }
+        foreach ($t in $keyTargets) { $r.Text | Should Match "${t}: key sprk_\w+_sourcekey already Active before this run" }
     }
 }
 
@@ -206,5 +227,11 @@ Describe 'the Verify step' {
         $r.Exits[0] | Should Be '1'
         $r.Text | Should Match 'Verification failed'
         $r.Text | Should Match "sprk_\w+\.sprk_sourceasof has DateTimeBehavior 'TimeZoneIndependent', expected 'UserLocal'"
+    }
+    It 'fails (exit 1) when the created sprk_invoice lookup reads back with another delete behaviour (E-4)' {
+        $r = Invoke-AgainstFake 'InvoiceLookupReadsBackWrong'
+        $r.Exits[0] | Should Be '1'
+        $r.Text | Should Match 'Verification failed'
+        $r.Text | Should Match "sprk_invoice\.sprk_importbatch delete behaviour is 'Cascade', expected RemoveLink"
     }
 }
