@@ -15,7 +15,9 @@ namespace Spaarke.ArchTests;
 /// <para><b>The signal.</b> A source scan of <c>src/server/**</c> for every WRITE of the column. That means an indexer
 /// assignment, an <c>Add</c>/<c>TryAdd</c>/<c>SetAttributeValue</c> with the column as its key, a dictionary-initializer entry
 /// (on one line, or on its own line in a multi-line initializer), a JSON writer call, or a member assignment (an anonymous payload). The column is matched by its literal and by the
-/// constants that hold it (<see cref="KnownAliases"/>; a new constant fails until it is listed). Each write is attributed to
+/// constants that hold it (<see cref="KnownAliases"/>; a new constant fails until it is listed). #4344: a constant assigned
+/// <c>InheritedAccessPermission.Column</c> counts as one, and a constant a file declares (a field, or a local <c>const</c> inside
+/// its member) is also matched there by its bare name. Each write is attributed to
 /// its enclosing member (a method or a local function), and every member that writes must be listed:</para>
 /// <list type="bullet">
 /// <item><see cref="DocumentWriters"/>: the approved document writers.</item>
@@ -32,7 +34,7 @@ namespace Spaarke.ArchTests;
 /// <para><b>Why text, not IL.</b> The table a write targets is a runtime value, and IL cannot tell a read of the column's
 /// constant from a write. The key at the write site is in the text.</para>
 /// <para><b>Limits (accepted, task 189).</b> The scan works per member, as the #2091 guard works per type. A key held in a
-/// local variable, a payload a caller hands in (the generic update writers, a playbook) and a write outside
+/// local variable that is not a <c>const</c> (#4344 resolves local and field constants), a payload a caller hands in (the generic update writers, a playbook) and a write outside
 /// <c>src/server</c> are not seen. For the app-only generic writers that take a caller's payload (a playbook's Update Record
 /// node and output mapping), a run-time refusal covers it instead: <c>InheritedAccessPermission.RefuseAppOnlyWrite</c>
 /// (fix round C, K5), pinned by <c>DocumentAccessPermissionAppOnlyWriterTests</c>.
@@ -41,7 +43,9 @@ namespace Spaarke.ArchTests;
 /// <para><b>Controls.</b> <see cref="Detector_MustFireAndMustNotFire"/> runs the same detector over inline sources: each write
 /// shape is found and attributed to the right member (including the outer method after a local function). A read, a
 /// comparison, a column list, a set (on one line or several), a comment, another column's constant, a log message and a one-argument <c>Add</c> are
-/// not found. A new constant holding the column is reported.</para>
+/// not found. A new constant holding the column is reported. #4344: a write through a field constant assigned
+/// <c>InheritedAccessPermission.Column</c> and through a local <c>const</c> (also from a nested local function) is found; a read
+/// through either, and a name another member's local <c>const</c> holds, are not.</para>
 /// </remarks>
 public class DocumentAccessPermissionWriterGuardTests
 {
@@ -149,6 +153,11 @@ public class DocumentAccessPermissionWriterGuardTests
         // provisioning-r1 P2 (H11b freshness probe): read-only — a metadata discovery filter and messages; never a write key.
         ("src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/GuestExternalFlag/DataverseWebApiExternalAccessSwitchReader.cs",
             "AccessPermissionColumn"),
+        // #4344: constants assigned InheritedAccessPermission.Column. Read-only today (column lists and row reads); a write
+        // through any of them is found by Key (and by its bare name in its own file).
+        ("src/server/api/Sprk.Bff.Api/Infrastructure/ExternalAccess/ExternalDocumentNarrowing.cs", "AccessPermissionField"),
+        ("src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationOpenThreadGate.cs", "AccessPermissionField"),
+        ("src/server/api/Sprk.Bff.Api/Services/Finance/Submission/InvoiceSubmissionService.cs", "DocumentAccessPermission"),
     };
 
     [Fact(DisplayName = "Task 189: only the approved writers write a document's sprk_accesspermission (every writer is listed)")]
@@ -214,15 +223,22 @@ public class DocumentAccessPermissionWriterGuardTests
         Assert.Equal(
             new[]
             {
-                ("AddStyle", 0), ("AliasWrite", 0), ("AnonymousPayload", 0), ("ExpressionBodied", 0), ("GenericTuple", 0),
-                ("Initializer", 0), ("JsonWriter", 0), ("LocalFunction", 0), ("MultiLineInitializer", 0),
-                ("MultiLineInitializer", 1), ("Outer", 0), ("Outer", 1), ("QualifiedAlias", 0), ("Tuple", 0),
+                ("AddStyle", 0), ("AliasWrite", 0), ("AnonymousPayload", 0), ("ExpressionBodied", 0),
+                ("FieldAliasWrite", 0), // #4344: through a field constant assigned InheritedAccessPermission.Column
+                ("GenericTuple", 0), ("Initializer", 0), ("JsonWriter", 0),
+                ("LocalConstWrite", 0), // #4344: through a local const
+                ("LocalFunction", 0), ("MultiLineInitializer", 0), ("MultiLineInitializer", 1),
+                ("Nested", 0), // #4344: through the enclosing member's local const, in a nested local function
+                ("Outer", 0), ("Outer", 1), ("QualifiedAlias", 0), ("Tuple", 0),
             },
             sites.GroupBy(s => s.Member).SelectMany(g => g.Select((_, i) => (g.Key, i)))
                 .OrderBy(x => x.Key, StringComparer.Ordinal).ThenBy(x => x.i).ToArray());
 
+        // Must not fire: reads (through an alias and a local const too), and a name a local const holds in ANOTHER member.
         Assert.DoesNotContain(sites, s => s.Member is "Reads" or "NotWrites");
-        Assert.Equal(new[] { "AccessPermissionKey" }, AliasesIn(ControlSource.Split('\n')).ToArray());
+        // #4344: a field constant assigned InheritedAccessPermission.Column is inventoried; a local const is not (it is resolved
+        // in its member).
+        Assert.Equal(new[] { "AccessPermissionKey", "NarrowingKey" }, AliasesIn(ControlSource.Split('\n')).ToArray());
     }
 
     [Fact(DisplayName = "Task 189 guard control: an alias Key does not match is reported; the listed forms are matched")]
@@ -233,6 +249,10 @@ public class DocumentAccessPermissionWriterGuardTests
         Assert.True(KeyMatches("AccessPermissionColumn"));
         Assert.True(KeyMatches("DocumentAccessPermissionColumn"), "a prefixed name is matched (must not fire)");
         Assert.True(KeyMatches("SecureRootInheritance.AccessPermissionColumn"));
+        // #4344: the constants assigned InheritedAccessPermission.Column.
+        Assert.True(KeyMatches("ExternalDocumentNarrowing.AccessPermissionField"));
+        Assert.True(KeyMatches("DocumentAccessPermission"));
+        Assert.False(KeyMatches("DocumentAccessPermissionReason"), "a longer name is not the column constant");
     }
 
     /// <summary>True when an indexer write through <paramref name="name"/> is one the scan finds.</summary>
@@ -244,7 +264,8 @@ public class DocumentAccessPermissionWriterGuardTests
 
     /// <summary>The column as a key: its literal, or a constant that holds it (<see cref="KnownAliases"/>).</summary>
     private const string Key =
-        @"(?:""sprk_accesspermission""|(?:\w+\.)*InheritedAccessPermission\.Column|(?:\w+\.)*\w*AccessPermissionColumn\b)";
+        @"(?:""sprk_accesspermission""|(?:\w+\.)*InheritedAccessPermission\.Column|(?:\w+\.)*\w*AccessPermissionColumn\b" +
+        @"|(?:\w+\.)*(?:AccessPermissionField|DocumentAccessPermission)\b)";
 
     private static readonly Regex[] KeyedWrites =
     {
@@ -259,11 +280,29 @@ public class DocumentAccessPermissionWriterGuardTests
     private static readonly Regex MemberWrite =
         new(@"(?<![\w""])sprk_accesspermission\s*=(?![=>])", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
-    /// <summary>The bare constant inside the file that declares it (InheritedAccessPermission's own code).</summary>
-    private static readonly Regex BareColumnWrite = new(@"\[\s*Column\s*\]\s*=(?![=>])", RegexOptions.Compiled);
-
+    /// <summary>
+    /// A constant that holds the column: assigned its literal or (#4344) <c>InheritedAccessPermission.Column</c>. A field or a
+    /// local <c>const</c>; group 1 is its name.
+    /// </summary>
     private static readonly Regex Alias = new(
-        @"\b(?:const|static\s+readonly)\s+string\s+(\w+)\s*=\s*""sprk_accesspermission""\s*;", RegexOptions.Compiled);
+        @"\b(?:const|static\s+readonly)\s+string\s+(\w+)\s*=\s*(?:""sprk_accesspermission""|(?:\w+\.)*InheritedAccessPermission\.Column)\s*;",
+        RegexOptions.Compiled);
+
+    /// <summary>
+    /// #4344: the write forms of <see cref="KeyedWrites"/> for a constant by its bare name, in the file that declares it (a
+    /// field: the whole file; a local <c>const</c>: its member, nested local functions included). Matched with strings blanked.
+    /// </summary>
+    private static Regex[] BareAliasWrites(string name)
+    {
+        var bareName = @"(?<![\w.])" + Regex.Escape(name) + @"\b";
+        return new Regex[]
+        {
+            new(@"\[\s*" + bareName + @"\s*\]\s*=(?![=>])"),
+            new(@"\.(?:Add|TryAdd|SetAttributeValue)\(\s*" + bareName + @"\s*,"),
+            new(@"(?:^|[{,])\s*\{\s*" + bareName + @"\s*,"),
+            new(@"\.Write\w*\(\s*" + bareName),
+        };
+    }
 
     /// <summary>A method, constructor or local function declaration: modifiers, a type, a name, an open parenthesis.</summary>
     private static readonly Regex Declaration = new(
@@ -280,37 +319,60 @@ public class DocumentAccessPermissionWriterGuardTests
     {
         var code = lines.Select(SourceScan.StripLineComment).ToList();
         var bare = code.Select(l => StringLiteral.Replace(l, "\"\"")).ToList();
-        var members = MembersByLine(bare);
-        var declaresColumn = lines.Any(l => Regex.IsMatch(l, @"\bconst\s+string\s+Column\s*=\s*""sprk_accesspermission"""));
+        var (members, frames) = MembersByLine(bare);
+        // #4344: each constant this file declares that holds the column, by its bare name, where it is in scope (InheritedAccessPermission's
+        // own "Column" included).
+        var declared = DeclaredAliases(code, frames)
+            .Select(a => (a.Frame, Writes: BareAliasWrites(a.Name)))
+            .ToList();
 
         for (var i = 0; i < code.Count; i++)
         {
-            var write = KeyedWrites.Any(r => r.IsMatch(code[i])) || MemberWrite.IsMatch(bare[i])
-                || (declaresColumn && BareColumnWrite.IsMatch(bare[i]));
+            var line = i;
+            var write = KeyedWrites.Any(r => r.IsMatch(code[line])) || MemberWrite.IsMatch(bare[line])
+                || declared.Any(a => (a.Frame is not { } frame || frames[line].Contains(frame))
+                                     && a.Writes.Any(r => r.IsMatch(bare[line])));
             if (write)
                 yield return new Site(file, members[i], i + 1, code[i].Trim());
         }
     }
 
-    private static IEnumerable<string> AliasesIn(IReadOnlyList<string> lines) =>
-        lines.Select(SourceScan.StripLineComment).SelectMany(l => Alias.Matches(l).Select(m => m.Groups[1].Value));
+    /// <summary>
+    /// The constants a file declares that hold the column: each name, and the member frame it is scoped to (<c>null</c> for a
+    /// field, which the whole file sees; a local <c>const</c>'s innermost member).
+    /// </summary>
+    private static IEnumerable<(string Name, int? Frame)> DeclaredAliases(IReadOnlyList<string> code, int[][] frames) =>
+        code.SelectMany((line, i) => Alias.Matches(line)
+            .Select(m => (m.Groups[1].Value, frames[i].Length == 0 ? (int?)null : frames[i][^1])));
+
+    /// <summary>The FIELD constants a file declares that hold the column (a local <c>const</c> is resolved in its member).</summary>
+    private static IEnumerable<string> AliasesIn(IReadOnlyList<string> lines)
+    {
+        var code = lines.Select(SourceScan.StripLineComment).ToList();
+        var (_, frames) = MembersByLine(code.Select(l => StringLiteral.Replace(l, "\"\"")).ToList());
+        return DeclaredAliases(code, frames).Where(a => a.Frame is null).Select(a => a.Name);
+    }
 
     /// <summary>
     /// The member each line belongs to: a declaration pushes its name; its body ends when the brace depth returns to where it
     /// was declared (or at its <c>;</c>, for an expression-bodied or abstract member). <paramref name="bare"/> has comments
-    /// removed and strings blanked, so their braces do not count.
+    /// removed and strings blanked, so their braces do not count. #4344: also each line's open members, outermost first, by an
+    /// id unique in the file (empty at type level), so a local <c>const</c> is resolved only inside the member that declares it.
     /// </summary>
-    private static string[] MembersByLine(IReadOnlyList<string> bare)
+    private static (string[] Members, int[][] Frames) MembersByLine(IReadOnlyList<string> bare)
     {
         var result = new string[bare.Count];
-        var stack = new List<(string Name, int Depth, bool Opened)>();
+        var frames = new int[bare.Count][];
+        var stack = new List<(string Name, int Depth, bool Opened, int Id)>();
         var depth = 0;
+        var nextId = 0;
         for (var i = 0; i < bare.Count; i++)
         {
             var line = bare[i];
             if (Declaration.Match(line) is { Success: true } declared)
-                stack.Add((declared.Groups["name"].Value, depth, false));
+                stack.Add((declared.Groups["name"].Value, depth, false, nextId++));
             result[i] = stack.Count > 0 ? stack[^1].Name : "(type level)";
+            frames[i] = stack.Select(f => f.Id).ToArray();
 
             foreach (var c in line)
             {
@@ -334,7 +396,7 @@ public class DocumentAccessPermissionWriterGuardTests
             }
         }
 
-        return result;
+        return (result, frames);
     }
 
     // The control source. It is never compiled; only the detector reads it.
@@ -395,9 +457,26 @@ public class DocumentAccessPermissionWriterGuardTests
 
             internal int ExpressionBodied(Entity e) => (e[InheritedAccessPermission.Column] = new OptionSetValue(1)) is null ? 0 : 1;
 
+            private const string NarrowingKey = Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column;
+
+            internal void FieldAliasWrite(Dictionary<string, object> update) { update[NarrowingKey] = 1; }
+
+            internal void LocalConstWrite(Dictionary<string, object> fields, Entity row)
+            {
+                const string column = "sprk_accesspermission";
+                fields[column] = new OptionSetValue(1);
+                const string key = InheritedAccessPermission.Column;
+                void Nested() => row.Attributes.Add(key, new OptionSetValue(2));
+                Nested();
+            }
+
             internal void Reads(Entity row, Dictionary<string, object> fields, List<string> columns)
             {
                 var stored = row["sprk_accesspermission"];
+                var viaAlias = row[NarrowingKey];
+                const string localKey = "sprk_accesspermission";
+                if (fields[localKey] == null) { }
+                columns.Add(localKey);
                 if (fields[InheritedAccessPermission.Column] == null) { }
                 var set = new ColumnSet("sprk_name", "sprk_accesspermission");
                 var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "sprk_accesspermission", "sprk_issecure" };
@@ -415,10 +494,12 @@ public class DocumentAccessPermissionWriterGuardTests
                 _logger.LogInformation("{Table}: sprk_accesspermission = {Value} {", table, value);
             }
 
-            internal void NotWrites(Dictionary<string, object> fields, AccessInheritance record)
+            internal void NotWrites(Dictionary<string, object> fields, AccessInheritance record, string column)
             {
                 fields[AccessInheritance.Column] = record.Serialize();
                 fields["sprk_accesspermissionreason"] = "x";
+                fields[column] = "x"; // another member's local const of this name is not in scope here
+                fields.Add(localKey, "x");
             }
         }
         """;
