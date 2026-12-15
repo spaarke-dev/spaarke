@@ -355,7 +355,8 @@ public sealed class Issue3655_RecordsIndexOneWriterTests
             Options.Create(new RecordSyncOptions { Enabled = true, AiSearchEndpoint = SearchEndpoint, DataverseEnvironmentUrl = DataverseUrl }),
             new StaticTokenCredential(),
             TimeProvider.System,
-            NullLogger<RecordSyncJob>.Instance)
+            NullLogger<RecordSyncJob>.Instance,
+            TestMigrationGuard.Native())
     {
         protected override SearchClient BuildSearchClient() => SearchClientOver(index);
     }

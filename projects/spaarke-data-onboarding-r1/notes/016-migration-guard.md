@@ -66,8 +66,8 @@
 - **Publish-size delta and the PR's Placement Justification:** not measured (the brief forbade it here). The main session measures
   it at PR time. Placement: the guard is in `Spaarke.Dataverse/Onboarding` beside the batch model it reads (shared by the BFF and the
   onboarding job), and the BFF consumers ask it; no new package or endpoint.
-- **Owner decisions E-2 to E-5** (access reconcilers, Rule 2 after release, invoices, RecordSyncJob) and the two watermark/starvation
-  notes: see the consumer note.
+- **Owner decisions E-2 to E-5** (access reconcilers, Rule 2 after release, invoices, RecordSyncJob): decided 2026-12-14 and applied
+  in part C (below). The two watermark/starvation notes: see the consumer note.
 - **Pending coordination:** EvaluateActionJobHandler (#4263), MembershipReconciliationJob and PlaybookSchedulerJob (#1507, #4196).
   Guard them after those PRs merge; PR #4263's new `RecalculationJobHandler` will fail rule 2 on merge until classified.
 - Full BFF unit suite not run (brief).
@@ -118,3 +118,42 @@
 reads, probe-once), `LandingColumnProbeTests`, `TodoGenerationServiceTests.RunGenerationPass_Rule2AndRule5Queries_SelectTheGuardsColumns`
 (through the `RetrieveMultipleAsync` seam: the queries are built inside the rules), and in `BulkRagIndexingJobHandlerIndexRequestTests`
 the `$select`, the JSON parse of the batch lookup and "content not migrated in a Released batch is not indexed (even on ForceReindex)".
+
+## Review amendments (2026-12-15, part C: owner decisions and reconciliation)
+
+- **RAG per-document read is tolerant (closes part B's open question).** `GetRowSuppressionAsync` asks `LandingColumnProbe` (through the
+  new `PresentColumnsForAsync`) and retrieves only the guard columns the table has; none present means "not suppressed" and no row is
+  read. So before task 012 every RAG index job proceeds as it did before task 016 (no retry, no dead-letter). With the columns present
+  the behaviour is unchanged. Tests: `MigrationGuardTests` (absent, partly present, present; one metadata read per table) and
+  `RagIndexingJobHandlerTests.ProcessAsync_MigrationGuard_WhereTask012sColumnsAreAbsent_IndexesAsBefore`.
+- **E-4 invoices (2026-12-14).** `sprk_invoice` gets the `sprk_importbatch` lookup only (task 012's script, per-table spec; no source
+  key). `MigrationGuard.LandingTables` includes `sprk_invoice` with that one column. Guarded: TodoGenerationService **Rule 4** (the
+  invoice query adds the lookup where present; a suppressed invoice is skipped before the approver read and any to-do) and
+  **EligibleApproverRefreshJob** (the portion query's invoice link adds the lookup where present; a suppressed approval is skipped
+  before any resolve, stored-approver read or write; count `suppressed`; log: approval id and reason code). Both reads are tolerant.
+- **E-5 RecordSyncJob (2026-12-14).** Guarded: for matter, project, contact and invoice the sync selects `_sprk_importbatch_value`
+  where present and does not index a suppressed record (debug log: type, id and code; an info line with the count). **Watermark
+  consequence:** the watermark still passes a skipped record, so the scheduled sync never revisits it after release; task 062 queues a
+  resync of the batch's matters on Released (added to 062's POML notes). Exception: a record whose batch status cannot be read (the
+  guard fails closed, `onboarding.migration_guard.batch_unreadable`) holds the watermark just before it, so a transient fault never drops a record for good.
+  The resync in 062 should also cover the batch's projects, contacts and invoices (the sync skips them too); recorded for 062.
+- **E-2 access reconcilers (2026-12-14).** Stay unguarded. Verdict `not-guarded (owner decision E-2: access must be correct from
+  landing; sends nothing)` in the baseline and the consumer note. The ArchTest accepts `not-guarded (owner decision ` only as a
+  prefix, so a bare "not-guarded" fails (controls: must-fire and must-not-fire).
+- **Q-O5.** `sprk_externalidentifier` removed from the script's `$Targets`; data-model docs and notes/012 fixed.
+
+**Reads changed in part C and their verdicts** (as part B's table)
+
+| Read | Path | Verdict |
+|---|---|---|
+| `MigrationGuard.GetRowSuppressionAsync` (RAG index job) | Service Bus per-document index job | **Made tolerant** (above). |
+| TodoGenerationService Rule 4 invoice query | scheduled job | **Made tolerant** (`PresentColumnsForAsync`). |
+| `EligibleApproverRefreshJob` portion query (invoice link) | scheduled job | **Made tolerant** (`PresentColumnsForAsync`). |
+| `RecordSyncJob` Web API `$select` (matter, project, contact, invoice) | scheduled job | **Made tolerant** (`PresentColumnsForAsync`). |
+| `RecordRepairPassJob.BuildScanQuery` on `sprk_invoice` (new: `ColumnsFor` now returns the lookup) | scheduled job | **Fails visibly and is retried; acceptable** (as part B's row for the other landing tables): until the E-4 lookup is applied the invoice scan logs "The scan of sprk_invoice failed" and the next run rescans; no invoice is repaired meanwhile. |
+
+## Follow-ups
+
+- **E-3 Rule 2 Budget Alert after release.** It fires on a released imported matter even when that matter is baselined or Don't
+  Monitor. Tasks 041 and 045 own the fix (the baseline / monitoring policy); no code here.
+- **062 resync scope** (from E-5): resync the batch's projects, contacts and invoices as well as its matters.

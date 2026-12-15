@@ -35,9 +35,15 @@ public sealed class MigrationGuardConsumerGuardTests
 
     internal const string SignalsVerdict = "guarded-by-compiler-term (task 041)";
 
+    /// <summary>
+    /// A consumer the owner decided to leave unguarded (E-2, 2026-12-14: the access and ownership reconcilers). Accepted only with the
+    /// owner decision named in the verdict itself, so "not-guarded" can never be a bare opt-out.
+    /// </summary>
+    internal const string OwnerDecisionVerdict = "not-guarded (owner decision ";
+
     internal static readonly string[] Verdicts =
     [
-        "not-a-consumer", SignalsVerdict, "pending-coordination", "escalated",
+        "not-a-consumer", SignalsVerdict, "pending-coordination", "escalated", OwnerDecisionVerdict,
     ];
 
     internal sealed record GuardedConsumer(string Path, Regex Call, int MinimumCalls, string What);
@@ -45,9 +51,10 @@ public sealed class MigrationGuardConsumerGuardTests
     /// <summary>The guarded consumers, by type name: where the guard is asked, and how many times at least.</summary>
     internal static readonly Dictionary<string, GuardedConsumer> Guarded = new(StringComparer.Ordinal)
     {
-        // To Do and reminders: Rules 1, 2, 3 and 5 each ask through the service's own helper (Rule 4 reads sprk_invoice, not a landing table).
+        // To Do and reminders: Rules 1 to 5 each ask through the service's own helper (Rule 4 since owner decision E-4: sprk_invoice
+        // carries the batch lookup).
         ["TodoGenerationService"] = new(Bff + "Services/Workspace/TodoGenerationService.cs",
-            new Regex(@"await IsSuppressedAsync\(\s*""Rule [1235]""", RegexOptions.CultureInvariant), 4, "Rules 1, 2, 3 and 5"),
+            new Regex(@"await IsSuppressedAsync\(\s*""Rule [1-5]""", RegexOptions.CultureInvariant), 5, "Rules 1, 2, 3, 4 and 5"),
         // Profile: the app-only profile asks before any side effect; its job handler completes a suppressed result without retry.
         ["AppOnlyAnalysisService"] = new(Bff + "Services/Ai/AppOnlyAnalysisService.cs", GuardCall, 1, "the document profile"),
         ["AppOnlyDocumentAnalysisJobHandler"] = new(Bff + "Services/Ai/Jobs/AppOnlyDocumentAnalysisJobHandler.cs",
@@ -66,6 +73,11 @@ public sealed class MigrationGuardConsumerGuardTests
             "each filed email"),
         ["EmailArchiveCommunicationLinkSweepJob"] = new(Bff + "Services/Communication/EmailArchiveCommunicationLinkSweepJob.cs", GuardCall, 1,
             "each unlinked archive"),
+        // Invoices (owner decision E-4, 2026-12-14: sprk_invoice carries the batch lookup).
+        ["EligibleApproverRefreshJob"] = new(Bff + "Services/Finance/EligibleApproverRefreshJob.cs", GuardCall, 1,
+            "each pending approval's invoice"),
+        // Records index (owner decision E-5, 2026-12-14; task 062 queues the release resync).
+        ["RecordSyncJob"] = new(Bff + "Services/Jobs/RecordSyncJob.cs", GuardCall, 1, "each changed record"),
     };
 
     internal sealed record BaselineEntry(string Type, string Verdict, string Reason, int Line);
@@ -246,14 +258,15 @@ public sealed class MigrationGuardConsumerGuardTests
     public void Control_ACountedConsumerWithACallRemoved_Fires()
     {
         var todo = Guarded["TodoGenerationService"];
-        var three = """
+        var four = """
             if (await IsSuppressedAsync("Rule 1", a, id, ct))
             if (await IsSuppressedAsync("Rule 2", b, id, ct))
             if (await IsSuppressedAsync("Rule 3", c, id, ct))
+            if (await IsSuppressedAsync("Rule 5", e, id, ct))
             """;
 
-        Assert.NotNull(CheckGuardCalls("TodoGenerationService", todo, three));
-        Assert.Null(CheckGuardCalls("TodoGenerationService", todo, three + "\nif (await IsSuppressedAsync(\"Rule 5\", d, id, ct))"));
+        Assert.NotNull(CheckGuardCalls("TodoGenerationService", todo, four)); // Rule 4 (owner decision E-4) removed
+        Assert.Null(CheckGuardCalls("TodoGenerationService", todo, four + "\nif (await IsSuppressedAsync(\"Rule 4\", d, id, ct))"));
     }
 
     private static readonly JobType[] SampleJobs =
@@ -307,6 +320,25 @@ public sealed class MigrationGuardConsumerGuardTests
             Baseline("GuardedJob | not-a-consumer | r", "ListedJob | maybe |", $"SignalJob | {SignalsVerdict} | e"));
 
         Assert.Contains(problems, p => p.Contains("GuardedJob is guarded now", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.Contains("ListedJob needs a verdict", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Control_ANotGuardedVerdictNamingTheOwnerDecision_DoesNotFire()
+    {
+        var problems = CheckVerdicts(SampleJobs, ["GuardedJob"],
+            Baseline("ListedJob | not-guarded (owner decision E-2: access must be correct from landing; sends nothing) | reconciles access",
+                $"SignalJob | {SignalsVerdict} | e"));
+
+        Assert.Empty(problems);
+    }
+
+    [Fact]
+    public void Control_ABareNotGuardedVerdict_Fires()
+    {
+        var problems = CheckVerdicts(SampleJobs, ["GuardedJob"],
+            Baseline("ListedJob | not-guarded | reconciles access", $"SignalJob | {SignalsVerdict} | e"));
+
         Assert.Contains(problems, p => p.Contains("ListedJob needs a verdict", StringComparison.Ordinal));
     }
 }

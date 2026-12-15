@@ -1,7 +1,7 @@
 # Onboarding landing contract (source key and batch on every migrated row)
 
 > **Project**: spaarke-data-onboarding-r1, task 012 (FR-13, FR-17, FR-19, FR-23; closes the ontology landing-contract defer ISS-007 / #1381 for these tables)
-> **Last Updated**: 2026-12-08
+> **Last Updated**: 2026-12-15 (owner decisions Q-O5: no `sprk_externalidentifier`; E-4: the lookup only on `sprk_invoice`)
 > **Status**: Draft. The script is written and dry-run tested; the live DEV apply waits for the owner's OK (and for task 011, which creates `sprk_importbatch`). This page describes the schema the script creates, not yet tables read back from DEV.
 > **Script**: [`scripts/dataverse/Setup-OnboardingLandingSchema.ps1`](../../scripts/dataverse/Setup-OnboardingLandingSchema.ps1) (idempotent, `-DryRun`, DEV only, unmanaged solution `SpaarkeMaster`, entity-scoped publish).
 > **Design**: `projects/spaarke-data-onboarding-r1/design.md` section 7.1. **Batch table**: [`sprk_importbatch.md`](sprk_importbatch.md).
@@ -10,7 +10,7 @@
 
 Every table that receives migrated (or later fed) rows carries the same five columns and one alternate key, so one loader, one rollback and one lookup path serve every source. It is **one landing contract, not one per integration**: Spaarke Connect and any later feed reuse these columns.
 
-## The columns (each of the eight tables)
+## The columns (each of the seven source-key tables)
 
 | Logical name | Type | Purpose |
 |---|---|---|
@@ -21,7 +21,7 @@ Every table that receives migrated (or later fed) rows carries the same five col
 | `sprk_importbatch` | Lookup to [`sprk_importbatch`](sprk_importbatch.md), delete behaviour **RemoveLink**, no Related-menu entry | The batch that last wrote the row. Rollback and suppression find a batch's rows through it. |
 | alternate key `sprk_{table}_sourcekey` | Key on `sprk_sourcesystem` + `sprk_sourceid` | Idempotent upsert and lookup binding. For `contact` the key is `sprk_contact_sourcekey`. |
 
-`sprk_sourceasof` sets `DateTimeBehavior` explicitly because omitting it broke filtered-view generation and every later relationship on the table in ontology-r1's experience (coordination, 2026-12-07). The script creates it as UserLocal, refuses (exit 2) an existing column with another behaviour, and its Verify step reads the behaviour back on all eight tables.
+`sprk_sourceasof` sets `DateTimeBehavior` explicitly because omitting it broke filtered-view generation and every later relationship on the table in ontology-r1's experience (coordination, 2026-12-07). The script creates it as UserLocal, refuses (exit 2) an existing column with another behaviour, and its Verify step reads the behaviour back on all seven source-key tables.
 
 Dataverse lists a key's attributes alphabetically (`sprk_sourceid`, `sprk_sourcesystem`); the order in the key definition does not matter for addressing by name.
 
@@ -35,12 +35,17 @@ In design section 6.2 order, so parents get their key first:
 | 2 | `contact` | `sprk_contact_sourcekey` | Already holds `sprk_ExternalObjectIdUniqueKey`; the key count stays far below Dataverse's 10 per table. |
 | 3 | `sprk_matter` | `sprk_matter_sourcekey` | |
 | 4 | `sprk_project` | `sprk_project_sourcekey` | |
-| 5 | `sprk_externalidentifier` | `sprk_externalidentifier_sourcekey` | A second key beside the D-68 key; see [`sprk_externalidentifier.md`](sprk_externalidentifier.md). |
-| 6 | `sprk_event` | `sprk_event_sourcekey` | History and the old docket. Also the two additions below. |
-| 7 | `sprk_communication` | `sprk_communication_sourcekey` | Communications metadata. |
-| 8 | `sprk_document` | `sprk_document_sourcekey` | Records only; no file content in R1. Also the flag below. |
+| 5 | `sprk_event` | `sprk_event_sourcekey` | History and the old docket. Also the two additions below. |
+| 6 | `sprk_communication` | `sprk_communication_sourcekey` | Communications metadata. |
+| 7 | `sprk_document` | `sprk_document_sourcekey` | Records only; no file content in R1. Also the flag below. |
 
-**Not touched:** the IP tables (task 070, after `spaarke-ip-module-r1`'s schema), the `_ref` reference tables (loaded by the reference-pack seeder by natural key), and `account` (a chat-platform table, `RecordTableRules.cs:489`; the Spaarke organisation table is `sprk_organization`).
+### Lookup-only table (owner decision E-4, 2026-12-14)
+
+| Table | Added | Notes |
+|---|---|---|
+| `sprk_invoice` | The `sprk_importbatch` lookup only (RemoveLink, no Related-menu entry; relationship `sprk_invoice_importbatch_importbatch`) | No source-key columns and no alternate key: R1 loads no invoice by source key. The lookup lets MigrationGuard suppress the invoice readers (to-do Rule 4, the eligible-approver refresh, the records index sync) for an invoice of an unreleased batch. Created, dry-run listed and read back by Verify like every other lookup. See [`sprk_invoice.md`](sprk_invoice.md). |
+
+**Not touched:** `sprk_externalidentifier` (owner decision Q-O5, 2026-12-10: identifiers are derived by the writer from the migrated rows, not loaded by source key),  the IP tables (task 070, after `spaarke-ip-module-r1`'s schema), the `_ref` reference tables (loaded by the reference-pack seeder by natural key), and `account` (a chat-platform table, `RecordTableRules.cs:489`; the Spaarke organisation table is `sprk_organization`).
 
 ## Additions on two tables
 
@@ -76,7 +81,7 @@ Every column here is written **only by the onboarding writer** (task 014) and la
 Native rows leave both key columns empty. Dataverse covers a row with a key only when **all** the key columns hold a value; the same behaviour was checked live on `sprk_externalidentifier` (two rows with an empty key column were both accepted; see that page). The script does not rely on that statement alone: after every key is Active, its Verify step counts, per table, the rows with **both** columns empty (`$filter=sprk_sourcesystem eq null and sprk_sourceid eq null`) and reports the result:
 
 - **PROVEN**: two or more rows have the empty pair and the key reads Active. The index built over them, so they do not collide.
-- **NOT PROVABLE here**: fewer than two such rows (for example the empty `sprk_externalidentifier`); the notes record it and the check is re-run when the table holds more rows (a second run of the script repeats it).
+- **NOT PROVABLE here**: fewer than two such rows (for example a table that is still empty); the notes record it and the check is re-run when the table holds more rows (a second run of the script repeats it).
 
 The result per table is recorded in `projects/spaarke-data-onboarding-r1/notes/012-landing-schema.md` after the live run.
 
@@ -88,5 +93,5 @@ The columns are the ontology landing contract (ISS-007 / #1381, `projects/spaark
 
 - [`sprk_importbatch.md`](sprk_importbatch.md): the batch table the lookups point to.
 - [`schema-additions-alternate-keys.md`](schema-additions-alternate-keys.md): one row per key.
-- [`sprk_event-related-tables.md`](sprk_event-related-tables.md), [`sprk_externalidentifier.md`](sprk_externalidentifier.md).
+- [`sprk_event-related-tables.md`](sprk_event-related-tables.md), [`sprk_invoice.md`](sprk_invoice.md) (lookup only).
 - Research: `projects/spaarke-data-onboarding-r1/notes/research-dataverse-bulk-load-2026-12.md` section 5 (alternate keys).

@@ -2,18 +2,18 @@
 # One line per BFF background job (IJobHandler, IScheduledJob, hosted Service Bus processor) that does NOT ask MigrationGuard, with
 # its verdict and the reason:
 #   <type name> | <verdict> | <reason>
-# Verdicts: not-a-consumer; guarded-by-compiler-term (task 041) (Signals readers only); pending-coordination (PR #n); escalated.
+# Verdicts: not-a-consumer; guarded-by-compiler-term (task 041) (Signals readers only); pending-coordination (PR #n); escalated;
+# not-guarded (owner decision <id>: <decision>) (the owner decided to leave it unguarded; the decision is named in the verdict).
 # Guarded consumers are listed in the test (Guarded), not here. The full table: projects/spaarke-data-onboarding-r1/notes/migration-guard-consumers.md.
 # The list only shrinks: a line whose type is gone, or that is guarded now, fails until it is deleted.
 
-# Access and ownership reconcilers: escalated to the owner (notes/migration-guard-consumers.md, E-2). Access must fail closed; skipping
-# an imported row would leave it wrongly owned or shared, so these stay unguarded until the owner decides.
-SecureChildReconciliationJob | escalated | Access reconciler over secure children; skipping an imported row could leave it wrongly owned (fail-closed access), owner decision E-2
-SecureChildShareReconciliationJob | escalated | Share reconciler for secure children; skipping could leave an imported row shared wrongly, owner decision E-2
-SecureRootInheritanceJob | escalated | Secure-root inheritance over child rows; skipping leaves imported children un-inherited, owner decision E-2
-AssignedAccessReconciliationJob | escalated | Assigned-access grants; same access concern as above, owner decision E-2
-IdentityLinkReconciliationJob | escalated | Links contacts to identities; an imported contact skipped stays unlinked, owner decision E-2
-EligibleApproverRefreshJob | escalated | Reads sprk_invoice (not a landing table); after release an imported In Review invoice gets Pending approval portions regardless of baseline or Don't Monitor, owner decision E-4
+# Access and ownership reconcilers: unguarded by owner decision E-2 (2026-12-14). Access must be correct from the moment a row lands;
+# they send nothing, so reconciling an unreleased row is correct, and skipping it would leave it wrongly owned or shared.
+SecureChildReconciliationJob | not-guarded (owner decision E-2: access must be correct from landing; sends nothing) | Access reconciler over secure children; skipping an imported row could leave it wrongly owned
+SecureChildShareReconciliationJob | not-guarded (owner decision E-2: access must be correct from landing; sends nothing) | Share reconciler for secure children; skipping could leave an imported row shared wrongly
+SecureRootInheritanceJob | not-guarded (owner decision E-2: access must be correct from landing; sends nothing) | Secure-root inheritance over child rows; skipping leaves imported children un-inherited
+AssignedAccessReconciliationJob | not-guarded (owner decision E-2: access must be correct from landing; sends nothing) | Assigned-access grants; same access concern as above
+IdentityLinkReconciliationJob | not-guarded (owner decision E-2: access must be correct from landing; sends nothing) | Links contacts to identities; an imported contact skipped stays unlinked
 
 # Open PRs of other active projects touch these files (checked 2026-12-13 with gh api pulls/<n>/files); guarded after they merge.
 EvaluateActionJobHandler | pending-coordination (PR #4263) | Rules engine evaluation; file in spaarke-rules-engine-r1 PR #4263
@@ -31,7 +31,7 @@ TodoAssigneeOwnerReconciliationJob | not-a-consumer | Reconciles sprk_todo owner
 # Not consumers: they read no landing row as a trigger, or act only on rows the product itself created or marked.
 SpeContainerMembershipSyncJob | not-a-consumer | Syncs SPE container membership from users and teams; no landing row
 DeletedDocumentIndexSweepJob | not-a-consumer | Removes chunks of deleted documents; never indexes, and an unreleased row has no chunks
-InvoiceSubmissionRerunJobHandler | not-a-consumer | Finance invoice submission rerun; sprk_invoice is not a landing table
+InvoiceSubmissionRerunJobHandler | not-a-consumer | Finance invoice submission rerun; queued only by a product action on an invoice (submission, review or a product write), never by an import load; owner decision E-4 guards the scheduled invoice readers
 MatterTypeIndexSyncJob | not-a-consumer | Updates matter-type metadata on existing chunks only; a suppressed document has no chunks
 StaleIndexNameReindexJob | not-a-consumer | Re-indexes rows the product stamped with an old index name; an imported row carries no product index stamp
 MembershipJunctionUpdaterHost | not-a-consumer | Service Bus host for membership junction updates raised by product writes
@@ -56,14 +56,13 @@ IntakeEngineTimeoutJobHandler | not-a-consumer | Intake engine timeouts for a us
 IntakeRunJobHandler | not-a-consumer | Runs a user's intake
 AssignedAccessCreateGrantJobHandler | not-a-consumer | Creates a grant a user requested
 BillingRuleDraftJobHandler | not-a-consumer | Finance billing-rule drafts; no landing table
-EbillingNotificationJobHandler | not-a-consumer | Finance e-billing notifications; sprk_invoice is not a landing table
+EbillingNotificationJobHandler | not-a-consumer | Finance e-billing notifications; queued only by a product action on an invoice (submission, review or a product write), never by an import load; owner decision E-4 guards the scheduled invoice readers
 IncomingCommunicationJobHandler | not-a-consumer | Processes new inbound Graph mail; creates new rows
-InvoiceAttachmentClassificationJobHandler | not-a-consumer | Classifies invoice attachments; sprk_invoice is not a landing table
-InvoiceIndexingJobHandler | not-a-consumer | Indexes invoices; sprk_invoice is not a landing table
-InvoiceParentRollupJobHandler | not-a-consumer | Invoice parent rollups; sprk_invoice is not a landing table
-InvoiceSubmissionProcessingJobHandler | not-a-consumer | Invoice submission processing; sprk_invoice is not a landing table
+InvoiceAttachmentClassificationJobHandler | not-a-consumer | Classifies invoice attachments; queued only by a product action on an invoice (submission, review or a product write), never by an import load; owner decision E-4 guards the scheduled invoice readers
+InvoiceIndexingJobHandler | not-a-consumer | Indexes invoices; queued only by a product action on an invoice (submission, review or a product write), never by an import load; owner decision E-4 guards the scheduled invoice readers
+InvoiceParentRollupJobHandler | not-a-consumer | Invoice parent rollups; queued only by a product action on an invoice (submission, review or a product write), never by an import load; owner decision E-4 guards the scheduled invoice readers
+InvoiceSubmissionProcessingJobHandler | not-a-consumer | Invoice submission processing; queued only by a product action on an invoice (submission, review or a product write), never by an import load; owner decision E-4 guards the scheduled invoice readers
 InsightsIngestJobHandler | not-a-consumer | Ingests insights data; no landing table
-RecordSyncJob | escalated | Records index sync by watermark: it would index an unreleased imported matter, but a skip would lose released rows past the watermark for good; owner decision E-5
 ServiceBusJobProcessor | not-a-consumer | Dispatcher: hands each job to its handler, which carries the verdict
 DemoExpirationJob | not-a-consumer | Expires demo registrations; no landing row
 SpeDashboardSyncService | not-a-consumer | SPE admin dashboard sync; no landing row

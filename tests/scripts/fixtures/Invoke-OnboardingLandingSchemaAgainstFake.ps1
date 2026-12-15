@@ -5,7 +5,7 @@
 
 .DESCRIPTION
     Invoke-RestMethod (and `az`, Start-Sleep) are replaced by global functions, so the module's own Invoke-Dv reaches the fake. The fake
-    holds a small world (the eight target tables with row counts and their existing keys, sprk_importbatch, the sprk_event.sprk_source
+    holds a small world (the seven source-key tables and sprk_invoice with row counts and their existing keys, sprk_importbatch, the sprk_event.sprk_source
     options) that GETs read and POSTs change: a created column, lookup, key or option exists afterwards, so a second run sees what the
     first created. A new key reads Pending for two reads, then Active (or Failed / InProgress forever in the failure scenarios). Any GET
     the fake does not know throws, so a new read in the script fails the test loudly instead of being answered with a guess.
@@ -14,7 +14,8 @@
     then one "RUNNER-WRITE: METHOD uri" line per non-GET over all runs.
 
 .PARAMETER Scenario
-    Fresh               the DEV world today: no landing column, no new key (organisation and event have no key at all), batch table present.
+    Fresh               the DEV world today: no landing column, no new key (organisation and event have no key at all), batch table present;
+                        one organisation row (so its empty-pair check is NOT PROVABLE).
     Complete            the world after a successful live run: nothing to do (exit 0, no write, empty-pair check reads the counts).
     BatchAbsent         Fresh, but sprk_importbatch does not exist (task 011 not applied).
     OptionTaken         Fresh, but sprk_event.sprk_source value 4 is already 'Other'.
@@ -27,10 +28,11 @@
     FullKeyTable        Fresh, but sprk_event already has ten alternate keys.
     NameTaken           Fresh, but sprk_matter already has a key named sprk_matter_sourcekey on other columns.
     CreatedWithWrongBehavior  Fresh, but a created sprk_sourceasof reads back with TimeZoneIndependent.
+    InvoiceLookupReadsBackWrong  Fresh, but the created sprk_invoice.sprk_importbatch lookup reads back with delete Cascade (E-4).
 #>
 param(
     [Parameter(Mandatory)][string]$ScriptPath,
-    [ValidateSet('Fresh', 'Complete', 'BatchAbsent', 'OptionTaken', 'LabelElsewhere', 'WrongBehavior', 'WrongLength', 'KeyFailedAfterCreate', 'KeyAlreadyFailed', 'KeyStuck', 'FullKeyTable', 'NameTaken', 'CreatedWithWrongBehavior')][string]$Scenario = 'Fresh',
+    [ValidateSet('Fresh', 'Complete', 'BatchAbsent', 'OptionTaken', 'LabelElsewhere', 'WrongBehavior', 'WrongLength', 'KeyFailedAfterCreate', 'KeyAlreadyFailed', 'KeyStuck', 'FullKeyTable', 'NameTaken', 'CreatedWithWrongBehavior', 'InvoiceLookupReadsBackWrong')][string]$Scenario = 'Fresh',
     [int]$Runs = 1,
     [switch]$DryRun,
     [int]$KeyWaitMinutes = 180
@@ -42,13 +44,14 @@ $global:KeyReads = @{}
 function global:az { $global:LASTEXITCODE = 0; 'fake-token' }
 function global:Start-Sleep { }
 
-$targets = 'sprk_organization', 'contact', 'sprk_matter', 'sprk_project', 'sprk_externalidentifier', 'sprk_event', 'sprk_communication', 'sprk_document'
-$rows = @{ sprk_organization = 6; contact = 28; sprk_matter = 60; sprk_project = 34; sprk_externalidentifier = 0; sprk_event = 143; sprk_communication = 425; sprk_document = 744; sprk_importbatch = 0 }
+# sprk_externalidentifier is not a target (owner decision Q-O5); sprk_invoice is lookup-only (owner decision E-4).
+$keyTargets = 'sprk_organization', 'contact', 'sprk_matter', 'sprk_project', 'sprk_event', 'sprk_communication', 'sprk_document'
+$targets = @($keyTargets) + 'sprk_invoice'
+$rows = @{ sprk_organization = 1; contact = 28; sprk_matter = 60; sprk_project = 34; sprk_event = 143; sprk_communication = 425; sprk_document = 744; sprk_invoice = 12; sprk_importbatch = 0 }
 $existingKeys = @{
     contact                 = @(@{ SchemaName = 'sprk_ExternalObjectIdUniqueKey'; KeyAttributes = @('sprk_externalobjectidkey') })
     sprk_matter             = @(@{ SchemaName = 'sprk_MatterNumber'; KeyAttributes = @('sprk_matternumber') })
     sprk_project            = @(@{ SchemaName = 'sprk_ProjectNumber'; KeyAttributes = @('sprk_projectnumber') })
-    sprk_externalidentifier = @(@{ SchemaName = 'sprk_externalidentifier_firm_type_value_record'; KeyAttributes = @('sprk_identifiertype', 'sprk_normalizedvalue', 'sprk_regardingrecordid', 'sprk_issuingorganization') })
     sprk_communication      = @(@{ SchemaName = 'sprk_InternetMessageIdKey'; KeyAttributes = @('sprk_internetmessageid') })
     sprk_document           = @(@{ SchemaName = 'sprk_ComposeTransientKey'; KeyAttributes = @('sprk_composetransientkey') }, @{ SchemaName = 'sprk_EmailActivityKey'; KeyAttributes = @('sprk_email') }, @{ SchemaName = 'sprk_graphitemid_uk'; KeyAttributes = @('sprk_graphitemid') })
 }
@@ -73,18 +76,22 @@ $global:Options = @{ 'sprk_event.sprk_source' = @(@{ Value = 0; Label = 'User' }
 $global:Scenario = $Scenario
 
 function global:Add-WorldColumn([string]$Table, [string]$Column, [hashtable]$Props) { $global:Attrs["$Table.$Column"] = $Props }
+function global:Add-WorldLookup([string]$Table) {
+    $rel = "sprk_$($Table -replace '^sprk_', '')_importbatch_importbatch"
+    Add-WorldColumn $Table 'sprk_importbatch' @{ Type = 'Lookup'; Target = 'sprk_importbatch'; Delete = 'RemoveLink'; Rel = $rel }
+    $global:Rels[$rel] = $Table
+}
 function global:Add-WorldLanding([string]$Table) {
     Add-WorldColumn $Table 'sprk_sourcesystem' @{ Type = 'String'; MaxLength = 50 }
     Add-WorldColumn $Table 'sprk_sourceid' @{ Type = 'String'; MaxLength = 100 }
     Add-WorldColumn $Table 'sprk_sourceetag' @{ Type = 'String'; MaxLength = 100 }
     Add-WorldColumn $Table 'sprk_sourceasof' @{ Type = 'DateTime'; Behavior = 'UserLocal' }
-    $rel = "sprk_$($Table -replace '^sprk_', '')_importbatch_importbatch"
-    Add-WorldColumn $Table 'sprk_importbatch' @{ Type = 'Lookup'; Target = 'sprk_importbatch'; Delete = 'RemoveLink'; Rel = $rel }
-    $global:Rels[$rel] = $Table
+    Add-WorldLookup $Table
 }
 
 if ($Scenario -in 'Complete', 'KeyAlreadyFailed') {
-    foreach ($t in $targets) {
+    Add-WorldLookup 'sprk_invoice'
+    foreach ($t in $keyTargets) {
         Add-WorldLanding $t
         $global:Keys[$t].Add(@{ SchemaName = "sprk_$($t -replace '^sprk_', '')_sourcekey"; KeyAttributes = @('sprk_sourceid', 'sprk_sourcesystem'); Mode = 'Active'; Reads = 0 })
     }
@@ -140,7 +147,8 @@ function global:Invoke-RestMethod {
         }
         elseif ($p -eq 'RelationshipDefinitions') {
             $t = [string]$b.ReferencingEntity; $c = ([string]$b.Lookup.SchemaName).ToLowerInvariant()
-            $global:Attrs["$t.$c"] = @{ Type = 'Lookup'; Target = [string]$b.ReferencedEntity; Delete = [string]$b.CascadeConfiguration.Delete; Rel = [string]$b.SchemaName }
+            $delete = if ($global:Scenario -eq 'InvoiceLookupReadsBackWrong' -and $t -eq 'sprk_invoice') { 'Cascade' } else { [string]$b.CascadeConfiguration.Delete }
+            $global:Attrs["$t.$c"] = @{ Type = 'Lookup'; Target = [string]$b.ReferencedEntity; Delete = $delete; Rel = [string]$b.SchemaName }
             $global:Rels[[string]$b.SchemaName] = $t
         }
         elseif ($p -match "^EntityDefinitions\(LogicalName='(\w+)'\)/Keys$") {

@@ -91,8 +91,12 @@ public readonly record struct MigrationSuppression(bool IsSuppressed, string? Re
 /// Rows of every other batch are answered as usual.</para>
 /// <para><b>Logging.</b> The guard logs only an unreadable status (ids and the code). Each consumer logs its own skips with ids
 /// and <see cref="MigrationSuppression.ReasonCode"/>, never a column value.</para>
-/// <para><b>Deployment order.</b> A consumer that selects the landing columns (<see cref="ColumnsFor"/>) fails where task 012's
-/// columns are absent, so a BFF carrying the guard deploys only after tasks 011 and 012 are applied (task 022).</para>
+/// <para><b>Deployment order (owner decision 2026-12-14: reads are tolerant).</b> A BFF carrying the guard may deploy before task
+/// 012's columns exist. <see cref="GetRowSuppressionAsync"/> and <see cref="PresentColumnsForAsync"/> ask a metadata probe
+/// (<see cref="LandingColumnProbe"/>) and leave an absent column out, so a row whose table lacks the batch lookup reads as "no batch"
+/// and is not suppressed: the guard is inert there until the schema lands, and the consumer behaves as it did before task 016. A
+/// consumer that adds <see cref="ColumnsFor"/> to its select without asking the probe fails visibly where a column is absent and is
+/// retried (the per-read verdicts: <c>projects/spaarke-data-onboarding-r1/notes/016-migration-guard.md</c>).</para>
 /// </remarks>
 public class MigrationGuard
 {
@@ -110,6 +114,9 @@ public class MigrationGuard
 
     /// <summary>The document table.</summary>
     public const string DocumentTable = "sprk_document";
+
+    /// <summary>The invoice table: it carries the batch lookup only (owner decision E-4, 2026-12-14).</summary>
+    public const string InvoiceTable = "sprk_invoice";
 
     /// <summary>The batch's status is neither Released nor Rolled back.</summary>
     public const string ReasonUnreleasedBatch = "onboarding.migration_guard.unreleased_batch";
@@ -129,50 +136,76 @@ public class MigrationGuard
     /// <summary>How long a status other than Released or Rolled back is cached.</summary>
     public static readonly TimeSpan UnreleasedCacheDuration = TimeSpan.FromSeconds(60);
 
+    // The guard's columns per table (task 012, docs/data-model/onboarding-landing-contract.md): the batch lookup on every table that
+    // carries it, plus sprk_source on events and sprk_contentnotmigrated on documents. sprk_invoice carries the batch lookup ONLY
+    // (owner decision E-4, 2026-12-14: no source columns, no source key), so nothing else is ever asked of it.
+    // sprk_externalidentifier is not here: the owner dropped it from R1 (Q-O5, 2026-12-10).
+    private static readonly Dictionary<string, string[]> GuardColumnsByTable = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["sprk_organization"] = [ImportBatchColumn],
+        ["contact"] = [ImportBatchColumn],
+        ["sprk_matter"] = [ImportBatchColumn],
+        ["sprk_project"] = [ImportBatchColumn],
+        [EventTable] = [ImportBatchColumn, EventSourceColumn],
+        ["sprk_communication"] = [ImportBatchColumn],
+        [DocumentTable] = [ImportBatchColumn, ContentNotMigratedColumn],
+        [InvoiceTable] = [ImportBatchColumn],
+    };
+
     /// <summary>
-    /// The tables that carry the landing columns (task 012, <c>docs/data-model/onboarding-landing-contract.md</c>).
+    /// The tables that carry the <c>sprk_importbatch</c> lookup (task 012, <c>docs/data-model/onboarding-landing-contract.md</c>): the
+    /// seven landing tables, and <c>sprk_invoice</c> with the lookup only (owner decision E-4, 2026-12-14).
     /// <c>sprk_externalidentifier</c> is not one: the owner dropped it from R1 (Q-O5, 2026-12-10).
     /// </summary>
-    public static IReadOnlySet<string> LandingTables { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-    {
-        "sprk_organization", "contact", "sprk_matter", "sprk_project", EventTable, "sprk_communication", DocumentTable,
-    };
+    public static IReadOnlySet<string> LandingTables { get; } =
+        new HashSet<string>(GuardColumnsByTable.Keys, StringComparer.OrdinalIgnoreCase);
 
     private static readonly string[] BatchStatusColumns = [ImportBatchStore.StatusColumn];
 
     private readonly IGenericEntityService _entities;
     private readonly ILogger<MigrationGuard> _logger;
     private readonly TimeProvider _time;
+    private readonly LandingColumnProbe _columns;
     private readonly ConcurrentDictionary<Guid, CachedStatus> _cache = new();
 
-    /// <summary>Creates the guard over the entity service the batch status is read through.</summary>
+    /// <summary>Creates the guard over the entity service the batch status (and the column metadata) is read through.</summary>
     public MigrationGuard(IGenericEntityService entities, ILogger<MigrationGuard> logger, TimeProvider time)
     {
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _time = time ?? throw new ArgumentNullException(nameof(time));
+        _columns = new LandingColumnProbe(ColumnExistsAsync, logger, time);
     }
 
     /// <summary>
     /// The columns a consumer adds to its select for <paramref name="table"/> so the guard can answer from the row it already reads:
-    /// the batch lookup on a landing table, plus <c>sprk_source</c> on events and <c>sprk_contentnotmigrated</c> on documents. Empty
-    /// for any other table (selecting a column a table lacks fails the read).
+    /// the batch lookup on a table that carries it, plus <c>sprk_source</c> on events and <c>sprk_contentnotmigrated</c> on documents.
+    /// Only the batch lookup on <c>sprk_invoice</c>. Empty for any other table (selecting a column a table lacks fails the read).
+    /// This is what task 012 creates, not what this environment has: a read that must work before task 012 is applied selects
+    /// <see cref="PresentColumnsForAsync"/> instead.
     /// </summary>
-    public static string[] ColumnsFor(string table)
+    public static string[] ColumnsFor(string table) =>
+        !string.IsNullOrEmpty(table) && GuardColumnsByTable.TryGetValue(table, out var columns) ? [.. columns] : [];
+
+    /// <summary>
+    /// The members of <see cref="ColumnsFor"/> that exist in this environment (one metadata read per table, remembered:
+    /// <see cref="LandingColumnProbe"/>). A read that selects these answers where task 012 is not applied, and the row then reads as
+    /// "no batch" (not suppressed). A metadata read that fails answers "present" (fail closed: the column is selected, as before).
+    /// </summary>
+    public async Task<string[]> PresentColumnsForAsync(string table, CancellationToken ct = default)
     {
-        if (string.IsNullOrEmpty(table) || !LandingTables.Contains(table))
-        {
-            return [];
-        }
+        var columns = ColumnsFor(table);
+        return columns.Length == 0
+            ? columns
+            : [.. await _columns.PresentAsync(table, columns, ct).ConfigureAwait(false)];
+    }
 
-        if (string.Equals(table, EventTable, StringComparison.OrdinalIgnoreCase))
-        {
-            return [ImportBatchColumn, EventSourceColumn];
-        }
-
-        return string.Equals(table, DocumentTable, StringComparison.OrdinalIgnoreCase)
-            ? [ImportBatchColumn, ContentNotMigratedColumn]
-            : [ImportBatchColumn];
+    // The probe's metadata read: the table's columns through the entity service (one RetrieveEntityRequest). A fault propagates to
+    // the probe, which answers "present" and does not cache it.
+    private async Task<bool> ColumnExistsAsync(string table, string column, CancellationToken ct)
+    {
+        var columns = await _entities.GetColumnMetadataAsync(table, ct).ConfigureAwait(false);
+        return columns.ContainsKey(column);
     }
 
     /// <summary>True when <paramref name="row"/> is suppressed (an unreleased batch, or a migrated history event).</summary>
@@ -228,16 +261,23 @@ public class MigrationGuard
     /// For a consumer that holds only a row's id (a queued job whose payload names the row): reads the row's guard columns
     /// (<see cref="ColumnsFor"/>, one retrieve) through the entity service and answers as <see cref="GetSuppressionAsync"/>, or
     /// as <see cref="GetContentSuppressionAsync"/> when <paramref name="forContent"/> (the profile and index pipeline). A table
-    /// that carries no landing columns is never suppressed and is not read. A failure of this row read is the consumer's own
-    /// read failure and propagates (only the batch-status read fails closed).
+    /// that carries no landing columns is never suppressed and is not read. Tolerant (owner decision 2026-12-14): only the
+    /// columns this environment has are selected (<see cref="PresentColumnsForAsync"/>), so where task 012 is not applied the row
+    /// is not read at all and is not suppressed, instead of the read faulting on every job. A failure of this row read is the
+    /// consumer's own read failure and propagates (only the batch-status read fails closed).
     /// </summary>
     public async Task<MigrationSuppression> GetRowSuppressionAsync(
         string table, Guid id, bool forContent, CancellationToken ct = default)
     {
-        var columns = ColumnsFor(table);
-        if (columns.Length == 0 || id == Guid.Empty)
+        if (id == Guid.Empty || ColumnsFor(table).Length == 0)
         {
             return MigrationSuppression.None;
+        }
+
+        var columns = await PresentColumnsForAsync(table, ct).ConfigureAwait(false);
+        if (columns.Length == 0)
+        {
+            return MigrationSuppression.None; // task 012 not applied here: no batch to read, so nothing is suppressed
         }
 
         var row = await _entities.RetrieveAsync(table, id, columns, ct).ConfigureAwait(false);

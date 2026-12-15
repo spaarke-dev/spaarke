@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
@@ -33,6 +35,22 @@ internal static class TestMigrationGuard
             {
                 [ImportBatchStore.StatusColumn] = new OptionSetValue((int)status),
             });
+        return entities;
+    }
+
+    /// <summary>
+    /// Answers the guard's column probe (<see cref="IGenericEntityService.GetColumnMetadataAsync"/>) for <paramref name="table"/>:
+    /// the table has exactly <paramref name="columns"/> (pass none for "task 012 is not applied here"). Without this setup the
+    /// probe's read does not answer and the probe fails closed ("present"), as before the probe existed.
+    /// </summary>
+    public static Mock<T> WithColumns<T>(this Mock<T> entities, string table, params string[] columns)
+        where T : class, IGenericEntityService
+    {
+        IReadOnlyDictionary<string, ColumnMetadata> metadata = columns.ToDictionary(
+            c => c, c => new ColumnMetadata(c, null, null, null, null), StringComparer.OrdinalIgnoreCase);
+        entities
+            .Setup(e => e.GetColumnMetadataAsync(table, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(metadata);
         return entities;
     }
 }

@@ -189,6 +189,7 @@ public class RagIndexingJobHandlerTests
         var documentId = Guid.NewGuid();
         var batch = Guid.NewGuid();
         _dataverseServiceMock.WithBatch(batch, status);
+        _dataverseServiceMock.WithColumns("sprk_document", "sprk_importbatch", "sprk_contentnotmigrated"); // task 012 applied
         _dataverseServiceMock
             .Setup(d => d.RetrieveAsync("sprk_document", documentId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Microsoft.Xrm.Sdk.Entity("sprk_document", documentId)
@@ -212,6 +213,37 @@ public class RagIndexingJobHandlerTests
             _idempotencyServiceMock.Verify(
                 x => x.MarkEventAsProcessedAsync(It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Never);
         }
+    }
+
+    // Owner decision 2026-12-14 (tolerant reads; the BFF may deploy before task 012): where the document table has neither guard
+    // column, the guard reads no row and the job indexes as it did before task 016. Before, the guard's retrieve named both columns,
+    // faulted, and every per-document index job failed, was retried and was dead-lettered.
+    [Fact]
+    public async Task ProcessAsync_MigrationGuard_WhereTask012sColumnsAreAbsent_IndexesAsBefore()
+    {
+        var documentId = Guid.NewGuid();
+        _dataverseServiceMock.WithColumns("sprk_document"); // task 012 not applied: neither column exists
+        _dataverseServiceMock // the handler's own document reads (parent decision) answer as for a native document
+            .Setup(d => d.RetrieveAsync("sprk_document", documentId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Microsoft.Xrm.Sdk.Entity("sprk_document", documentId));
+        _dataverseServiceMock // a read that names a guard column faults, as Dataverse does where the column is absent
+            .Setup(d => d.RetrieveAsync("sprk_document", documentId, It.Is<string[]>(c => c.Contains("sprk_importbatch")), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new System.ServiceModel.FaultException<Microsoft.Xrm.Sdk.OrganizationServiceFault>(
+                new Microsoft.Xrm.Sdk.OrganizationServiceFault { ErrorCode = unchecked((int)0x80041103), Message = "'sprk_document' entity doesn't contain attribute with Name = 'sprk_importbatch'" },
+                "'sprk_document' entity doesn't contain attribute with Name = 'sprk_importbatch'"));
+        SetupSuccessfulIdempotencyFlow();
+        _fileIndexingServiceMock
+            .Setup(x => x.IndexFileAppOnlyAsync(It.IsAny<FileIndexRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(FileIndexingResult.Succeeded(chunksIndexed: 1, duration: TimeSpan.FromSeconds(1)));
+
+        var result = await _handler.ProcessAsync(CreateJobContract(documentId: documentId.ToString()), CancellationToken.None);
+
+        result.Status.Should().Be(JobStatus.Completed, result.ErrorMessage);
+        _fileIndexingServiceMock.Verify(
+            x => x.IndexFileAppOnlyAsync(It.IsAny<FileIndexRequest>(), It.IsAny<CancellationToken>()), Times.Once);
+        _dataverseServiceMock.Verify(
+            d => d.RetrieveAsync("sprk_document", documentId, It.Is<string[]>(c => c.Contains("sprk_importbatch")), It.IsAny<CancellationToken>()), Times.Never,
+            "no guard column exists, so the guard reads no row");
     }
 
     [Fact]

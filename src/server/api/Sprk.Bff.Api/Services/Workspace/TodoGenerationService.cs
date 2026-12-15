@@ -78,6 +78,9 @@ internal sealed class InvoiceScanRecord
 {
     public Guid Id { get; init; }
     public string Name { get; init; } = string.Empty;
+
+    /// <summary>Data onboarding task 016 (E-4): the batch lookup, for <see cref="MigrationGuard"/>; null where the column is absent.</summary>
+    public Guid? ImportBatchId { get; init; }
 }
 
 /// <summary>
@@ -865,9 +868,6 @@ public sealed class TodoGenerationService : IScheduledJob
         if (closed > 0)
             _logger.LogInformation("TodoGeneration Rule 4: closed {Count} to-do(s) of invoices no longer in review", closed);
 
-        // Data onboarding task 016: no MigrationGuard call here. sprk_invoice is not a landing table (task 012 has no batch
-        // lookup on it), and invoice history is imported inactive or Approved / Sent to AP, never In Review
-        // (notes/trigger-policy-and-importer-identity.md). Its post-release verdict is escalated in notes/migration-guard-consumers.md.
         _logger.LogDebug("TodoGeneration Rule 4: scanning invoices under review");
 
         IReadOnlyList<InvoiceScanRecord> invoices;
@@ -880,6 +880,23 @@ public sealed class TodoGenerationService : IScheduledJob
             _logger.LogError(ex, "TodoGeneration Rule 4: failed to query invoices under review");
             return (0, 0, failed + 1);
         }
+
+        // Data onboarding task 016, owner decision E-4 (2026-12-14): sprk_invoice carries the batch lookup, so an invoice of an
+        // unreleased batch is skipped here, before the approver read and before any to-do. Where the lookup does not exist yet
+        // the query leaves it out and every invoice reads as native (not suppressed).
+        var guarded = new List<InvoiceScanRecord>(invoices.Count);
+        foreach (var invoice in invoices)
+        {
+            if (await IsSuppressedAsync("Rule 4", new MigrationGuardRow(MigrationGuard.InvoiceTable, invoice.ImportBatchId), invoice.Id, ct))
+            {
+                skipped++;
+                continue;
+            }
+
+            guarded.Add(invoice);
+        }
+
+        invoices = guarded;
 
         for (var start = 0; start < invoices.Count; start += ApproverReadBatchSize)
         {
@@ -1426,6 +1443,10 @@ public sealed class TodoGenerationService : IScheduledJob
         // IGenericEntityService surface rather than an unwrapped ServiceClient — same query, and Rules 2/4/5 become
         // testable at the module boundary (their Assigned-To precedence is pinned by TodoGenerationServiceTests).
 
+        // Task 016 (E-4): the batch lookup, only where this environment has it (one remembered metadata read), so the
+        // read still answers before task 012's invoice lookup is applied.
+        var guardColumns = await _guard!.PresentColumnsForAsync(MigrationGuard.InvoiceTable, ct);
+
         // Round 11: paged (ReadAllPagesAsync), not TopCount = 100. Oldest first, so a capped run handles the longest
         // pending; the id ends the order so pages neither overlap nor skip.
         return await ReadAllPagesAsync("Rule 4", QueryPages(
@@ -1435,6 +1456,7 @@ public sealed class TodoGenerationService : IScheduledJob
                 {
                     ColumnSet = new ColumnSet("sprk_invoiceid", "sprk_name"),
                 };
+                query.ColumnSet.AddColumns(guardColumns);
                 query.Criteria.AddCondition("statecode", ConditionOperator.Equal, Finance.InvoiceStatusCodes.StateActive);
                 query.Criteria.AddCondition("statuscode", ConditionOperator.Equal, Finance.InvoiceStatusCodes.InReview);
                 query.AddOrder("createdon", OrderType.Ascending);
@@ -1444,7 +1466,8 @@ public sealed class TodoGenerationService : IScheduledJob
             e => new InvoiceScanRecord
             {
                 Id = e.Id,
-                Name = e.GetAttributeValue<string>("sprk_name") ?? string.Empty
+                Name = e.GetAttributeValue<string>("sprk_name") ?? string.Empty,
+                ImportBatchId = MigrationGuardRow.From(e).ImportBatchId,
             }), ct);
     }
 

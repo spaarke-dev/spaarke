@@ -278,10 +278,84 @@ public sealed class MigrationGuardTests
     [Fact]
     public async Task GetRowSuppression_ReadsNothingForATableWithoutLandingColumns()
     {
-        var answer = await Guard().GetRowSuppressionAsync("sprk_invoice", Guid.NewGuid(), forContent: false);
+        var answer = await Guard().GetRowSuppressionAsync("sprk_billingevent", Guid.NewGuid(), forContent: false);
 
         answer.IsSuppressed.Should().BeFalse();
         BatchReads.Should().Be(0);
+    }
+
+    // Owner decision 2026-12-14 (reads are tolerant, so the BFF may deploy before task 012): where task 012's columns are absent the
+    // guard reads no row and suppresses nothing. Before this, the retrieve named both columns and faulted on every RAG index job.
+    [Fact]
+    public async Task GetRowSuppression_WhereTask012sColumnsAreAbsent_ReadsNoRow_AndIsNotSuppressed()
+    {
+        var documentId = Guid.NewGuid();
+        BatchIs(ImportBatchStatus.Loaded);
+        _entities.WithColumns("sprk_document"); // the table has neither column
+        _entities
+            .Setup(e => e.RetrieveAsync("sprk_document", documentId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("'sprk_document' entity doesn't contain attribute with Name = 'sprk_importbatch'"));
+
+        var answer = await Guard().GetRowSuppressionAsync("sprk_document", documentId, forContent: true);
+
+        answer.Should().Be(MigrationSuppression.None);
+        BatchReads.Should().Be(0, "no column to read, so neither the row nor a batch is read");
+    }
+
+    [Fact]
+    public async Task GetRowSuppression_SelectsOnlyTheGuardColumnsThatExist()
+    {
+        var documentId = Guid.NewGuid();
+        BatchIs(ImportBatchStatus.Loaded);
+        _entities.WithColumns("sprk_document", MigrationGuard.ImportBatchColumn); // the flag is absent, the lookup present
+        _entities
+            .Setup(e => e.RetrieveAsync("sprk_document", documentId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Entity("sprk_document", documentId) { [MigrationGuard.ImportBatchColumn] = new EntityReference(ImportBatchStore.EntityName, Batch) });
+
+        var answer = await Guard().GetRowSuppressionAsync("sprk_document", documentId, forContent: true);
+
+        answer.ReasonCode.Should().Be(MigrationGuard.ReasonUnreleasedBatch);
+        _entities.Verify(e => e.RetrieveAsync("sprk_document", documentId,
+            It.Is<string[]>(c => c.SequenceEqual(new[] { MigrationGuard.ImportBatchColumn })), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task GetRowSuppression_WhenTheColumnsExist_ReadsBoth_Unchanged()
+    {
+        var documentId = Guid.NewGuid();
+        BatchIs(ImportBatchStatus.Loaded);
+        _entities.WithColumns("sprk_document", MigrationGuard.ImportBatchColumn, MigrationGuard.ContentNotMigratedColumn);
+        _entities
+            .Setup(e => e.RetrieveAsync("sprk_document", documentId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Entity("sprk_document", documentId) { [MigrationGuard.ImportBatchColumn] = new EntityReference(ImportBatchStore.EntityName, Batch) });
+        var guard = Guard();
+
+        (await guard.GetRowSuppressionAsync("sprk_document", documentId, forContent: true)).ReasonCode.Should().Be(MigrationGuard.ReasonUnreleasedBatch);
+        await guard.GetRowSuppressionAsync("sprk_document", documentId, forContent: true);
+
+        _entities.Verify(e => e.RetrieveAsync("sprk_document", documentId,
+            It.Is<string[]>(c => c.SequenceEqual(MigrationGuard.ColumnsFor("sprk_document"))), It.IsAny<CancellationToken>()), Times.Exactly(2));
+        _entities.Verify(e => e.GetColumnMetadataAsync("sprk_document", It.IsAny<CancellationToken>()), Times.Exactly(2),
+            "one metadata read per column, then remembered for the process (a present column is not removed)");
+    }
+
+    // E-4 (owner decision 2026-12-14): sprk_invoice carries the batch lookup only. The guard never asks an invoice for sprk_source or
+    // sprk_contentnotmigrated, which task 012 does not create there.
+    [Fact]
+    public async Task AnInvoice_IsGuardedOnItsBatchLookupOnly()
+    {
+        var invoiceId = Guid.NewGuid();
+        BatchIs(ImportBatchStatus.Verified);
+        _entities.WithColumns(MigrationGuard.InvoiceTable, MigrationGuard.ImportBatchColumn);
+        _entities
+            .Setup(e => e.RetrieveAsync(MigrationGuard.InvoiceTable, invoiceId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Entity(MigrationGuard.InvoiceTable, invoiceId) { [MigrationGuard.ImportBatchColumn] = new EntityReference(ImportBatchStore.EntityName, Batch) });
+
+        var answer = await Guard().GetRowSuppressionAsync(MigrationGuard.InvoiceTable, invoiceId, forContent: false);
+
+        answer.ReasonCode.Should().Be(MigrationGuard.ReasonUnreleasedBatch);
+        _entities.Verify(e => e.RetrieveAsync(MigrationGuard.InvoiceTable, invoiceId,
+            It.Is<string[]>(c => c.SequenceEqual(new[] { MigrationGuard.ImportBatchColumn })), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -290,7 +364,8 @@ public sealed class MigrationGuardTests
         MigrationGuard.ColumnsFor("sprk_matter").Should().Equal("sprk_importbatch");
         MigrationGuard.ColumnsFor("sprk_event").Should().Equal("sprk_importbatch", "sprk_source");
         MigrationGuard.ColumnsFor("sprk_document").Should().Equal("sprk_importbatch", "sprk_contentnotmigrated");
-        MigrationGuard.ColumnsFor("sprk_invoice").Should().BeEmpty();
+        MigrationGuard.ColumnsFor("sprk_invoice").Should().Equal(new[] { "sprk_importbatch" }, "E-4: the batch lookup only, no source or content columns");
+        MigrationGuard.LandingTables.Should().Contain("sprk_invoice");
         MigrationGuard.ColumnsFor("sprk_externalidentifier").Should().BeEmpty("the owner dropped it from R1 (Q-O5)");
         MigrationGuard.LandingTables.Should().NotContain("sprk_externalidentifier");
         MigrationGuard.ColumnsFor("sprk_todo").Should().BeEmpty();
