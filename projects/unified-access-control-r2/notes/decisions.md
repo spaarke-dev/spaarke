@@ -2162,3 +2162,4 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   - F4: dropped rights are counted as created → exclude them.
   - F4: record_not_written is reported on an already-recorded run.
   Ruling on the completer after a re-drive: it stays as b2c ruled (B, the person who completed; A's re-drive is a retry), pinned by a test.
+- Rules #4333 pass-1 fixes at c7451e1aec (the fake models the links; must-fire tests for the asked-for check; arm 2 agrees with the label; the linked row must be an Action). Pass 2 (full) started. Ruling: keep the join on sprk_regardingevent (Tasks people file under an Action belong on the timeline); the missing lock stays K for 700 §8.
