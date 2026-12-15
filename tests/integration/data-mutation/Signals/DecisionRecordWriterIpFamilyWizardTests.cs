@@ -5,6 +5,7 @@ using Microsoft.Extensions.Time.Testing;
 using Microsoft.Xrm.Sdk;
 using Moq;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Services.Signals.Actions;
 using Sprk.Bff.Api.Tests.Services.Signals;
@@ -34,7 +35,9 @@ public sealed class DecisionRecordWriterIpFamilyWizardTests
     // A member key as IpFamilyWizardService builds it: parent (N format), purpose, office.
     private static readonly string RefusedKey = $"{BasisId:N}|pct-national-entry|JP";
 
-    private static (DecisionRecordWriterTests.Harness H, DecisionRecordWriter Writer) World()
+    /// <summary>The writer over the harness, with the family in the record-type catalog. Also used by the run-completion job's tests (task 037b
+    /// b3b), which call the writer through the job.</summary>
+    internal static (DecisionRecordWriterTests.Harness H, DecisionRecordWriter Writer) World()
     {
         var h = DecisionRecordWriterTests.WithBillingLookups(new DecisionRecordWriterTests.Harness());
         // The real resolver stamps the person who asked (RecordOwnershipResolver: context.RequestedBy -> CreatedByPerson, written as
@@ -60,14 +63,21 @@ public sealed class DecisionRecordWriterIpFamilyWizardTests
 
     private static IpFamilyWizardDecisionRecordRequest Run(
         Guid? family = null, Guid? basis = null, string action = "pct-national-phase", Guid? caller = null,
-        IReadOnlyList<Guid>? created = null, IReadOnlyList<IpFamilyWizardRefusedMember>? refused = null) =>
+        IReadOnlyList<Guid>? created = null, IReadOnlyList<IpFamilyWizardRefusedMember>? refused = null,
+        IpWizardRunStatus status = IpWizardRunStatus.Completed, Guid? completer = null) =>
         new(RunId, family ?? FamilyId, basis ?? BasisId, action, caller ?? Caller,
             created ?? [CreatedA, CreatedB],
-            refused ?? [new IpFamilyWizardRefusedMember(2, RefusedKey, "ip_member_duplicate_open"), new IpFamilyWizardRefusedMember(3, null, "ip_record_not_found")]);
+            refused ?? [new IpFamilyWizardRefusedMember(2, RefusedKey, "ip_member_duplicate_open"), new IpFamilyWizardRefusedMember(3, null, "ip_record_not_found")],
+            status, completer);
 
     private static JsonElement Steps(Entity row) => JsonDocument.Parse(row.GetAttributeValue<string>("sprk_steps")).RootElement;
 
-    private static Guid ExpectedId() => DecisionRecordWriter.DecisionRecordIdOf(IpFamilyWizardDecisionKey.IdOf(RunId));
+    private static JsonElement Facts(Entity row) => JsonDocument.Parse(row.GetAttributeValue<string>("sprk_factsnapshot")).RootElement.GetProperty("facts");
+
+    private static Guid ExpectedId(IpWizardRunStatus status = IpWizardRunStatus.Completed) =>
+        DecisionRecordWriter.DecisionRecordIdOf(IpFamilyWizardDecisionKey.IdOf(RunId, status));
+
+    private static readonly Guid Completer = Guid.Parse("037a0000-0000-4000-8000-0000000000e2");
 
     // ── The record: filed under the family, its own core, attributed, keyed by the run, listing created and refused ─────────────────
 
@@ -102,7 +112,7 @@ public sealed class DecisionRecordWriterIpFamilyWizardTests
         ask.Parents.Should().NotBeEmpty().And.OnlyContain(p => p.EntityLogicalName == "sprk_ipfamily" && p.RecordId == FamilyId);
 
         var steps = Steps(row);
-        steps.GetProperty("reviewId").GetGuid().Should().Be(IpFamilyWizardDecisionKey.IdOf(RunId));
+        steps.GetProperty("reviewId").GetGuid().Should().Be(IpFamilyWizardDecisionKey.IdOf(RunId, IpWizardRunStatus.Completed));
         steps.GetProperty("resolvedSignalIds").GetArrayLength().Should().Be(0, "a wizard run resolves no Signal");
         var step = steps.GetProperty("steps").EnumerateArray().Single();
         step.GetProperty("code").GetString().Should().Be(DecisionActionCatalog.IpFamilyWizardCommitCode);
@@ -163,7 +173,7 @@ public sealed class DecisionRecordWriterIpFamilyWizardTests
         h.Created.Should().ContainSingle();
     }
 
-    public static TheoryData<string> OtherContent() => new() { "basis", "action", "caller" };
+    public static TheoryData<string> OtherContent() => new() { "basis", "action", "caller", "completer" };
 
     [Theory]
     [MemberData(nameof(OtherContent))]
@@ -175,6 +185,7 @@ public sealed class DecisionRecordWriterIpFamilyWizardTests
         {
             "basis" => Run(basis: Guid.NewGuid()),
             "action" => Run(action: "ep-validation"),
+            "completer" => Run(completer: Completer),
             _ => Run(caller: Guid.NewGuid()),
         };
 
@@ -258,7 +269,7 @@ public sealed class DecisionRecordWriterIpFamilyWizardTests
         lookup.Criteria.Conditions.Should().Contain(c => c.AttributeName == "sprk_actioncode"
             && c.Values.Cast<string>().SequenceEqual(new[] { DecisionActionCatalog.IpFamilyWizardCommitCode }));
         lookup.Criteria.Conditions.Should().Contain(c => c.AttributeName == "sprk_steps"
-            && ((string)c.Values.Single()).Contains(IpFamilyWizardDecisionKey.IdOf(RunId).ToString("D"), StringComparison.Ordinal));
+            && ((string)c.Values.Single()).Contains(IpFamilyWizardDecisionKey.IdOf(RunId, IpWizardRunStatus.Completed).ToString("D"), StringComparison.Ordinal));
     }
 
     // ── Refused before any read ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -267,6 +278,9 @@ public sealed class DecisionRecordWriterIpFamilyWizardTests
     {
         "no-run", "no-family", "no-basis", "no-caller", "unknown-action", "action-case", "no-lists", "no-members", "too-many", "empty-created",
         "duplicate-created", "basis-created", "free-text-key", "bad-code", "negative-index", "duplicate-index",
+        // Task 037b b3b: only a final run is recorded; a Failed run names no completer; a completer is another person.
+        "status-unknown", "status-started", "status-completing", "status-undefined", "failed-completer", "empty-completer", "completer-is-decider",
+        "negative-drops",
     };
 
     [Theory]
@@ -292,6 +306,14 @@ public sealed class DecisionRecordWriterIpFamilyWizardTests
             "free-text-key" => valid with { RefusedMembers = [new(0, "-|paris-filing|Smith widget patent", "ip_record_not_found")] },
             "bad-code" => valid with { RefusedMembers = [new(0, null, "Office rejected the Smith filing")] },
             "negative-index" => valid with { RefusedMembers = [new(-1, null, "ip_record_not_found")] },
+            "status-unknown" => valid with { FinalStatus = IpWizardRunStatus.Unknown },
+            "status-started" => valid with { FinalStatus = IpWizardRunStatus.Started },
+            "status-completing" => valid with { FinalStatus = IpWizardRunStatus.Completing },
+            "status-undefined" => valid with { FinalStatus = (IpWizardRunStatus)7 },
+            "failed-completer" => valid with { FinalStatus = IpWizardRunStatus.Failed, CompletedByUserId = Completer },
+            "empty-completer" => valid with { CompletedByUserId = Guid.Empty },
+            "completer-is-decider" => valid with { CompletedByUserId = Caller },
+            "negative-drops" => valid with { LinkDropCount = -1 },
             _ => valid with { RefusedMembers = [new(1, null, "ip_record_not_found"), new(1, null, "ip_record_not_found")] },
         };
 
@@ -377,6 +399,108 @@ public sealed class DecisionRecordWriterIpFamilyWizardTests
             .ThrowAsync<DecisionRecordRefusedException>()).Which.Reason.Should().Be(DecisionRecordRefusalReason.ReviewInvalid);
         h.Lookups.Should().BeEmpty();
         h.Created.Should().BeEmpty();
+    }
+
+    // ── Task 037b b3b: keyed on the run and its final status; the completer apart from the decider ─────────────────────────────────────
+
+    [Fact]
+    public async Task ACompletedRecord_NamesTheCompleterApartFromTheDecider_AsThePersonWhoCompletedTheRun()
+    {
+        var (h, writer) = World();
+
+        var result = await writer.WriteIpFamilyWizardDecisionAsync(Run(completer: Completer), default);
+
+        var row = h.Row;
+        row.Id.Should().Be(ExpectedId(IpWizardRunStatus.Completed));
+        result.ConfirmedByUserId.Should().Be(Caller, "the decider stays the run's requester (A)");
+        row.GetAttributeValue<EntityReference>("sprk_confirmedby").Id.Should().Be(Caller);
+        row.GetAttributeValue<EntityReference>("sprk_createdbyperson").Id.Should().Be(Caller, "the requester column is the decider, never the completer");
+        h.OwnerAsks.Should().ContainSingle().Which.RequestedBy!.SystemUserId.Should().Be(Caller);
+        var facts = Facts(row);
+        facts.GetProperty(DecisionRecordWriter.IpFamilyWizardCompletedTheRunFact).GetString().Should().Be(Completer.ToString("D"));
+        facts.GetProperty(DecisionRecordWriter.IpFamilyWizardFinalStatusFact).GetString().Should().Be("completed");
+        row.Attributes.Where(a => a.Key != "sprk_factsnapshot")
+            .Where(a => (a.Value is EntityReference r && r.Id == Completer) || (a.Value is string t && t.Contains(Completer.ToString("D"), StringComparison.OrdinalIgnoreCase)))
+            .Should().BeEmpty("the completer is recorded only as the fact, in no column");
+    }
+
+    [Fact]
+    public async Task AStartersOwnCompletion_GivesARecordWithNoSeparateCompleter()
+    {
+        var (h, writer) = World();
+
+        await writer.WriteIpFamilyWizardDecisionAsync(Run(), default);
+
+        Facts(h.Row).GetProperty(DecisionRecordWriter.IpFamilyWizardCompletedTheRunFact).ValueKind.Should().Be(JsonValueKind.Null);
+        h.Row.GetAttributeValue<EntityReference>("sprk_confirmedby").Id.Should().Be(Caller);
+    }
+
+    [Fact]
+    public async Task AFailedRecord_IsKeyedOnFailed_AndNamesNoCompleter()
+    {
+        var (h, writer) = World();
+
+        var result = await writer.WriteIpFamilyWizardDecisionAsync(Run(status: IpWizardRunStatus.Failed), default);
+
+        result.RecordId.Should().Be(ExpectedId(IpWizardRunStatus.Failed));
+        var facts = Facts(h.Row);
+        facts.GetProperty(DecisionRecordWriter.IpFamilyWizardFinalStatusFact).GetString().Should().Be("failed");
+        facts.GetProperty(DecisionRecordWriter.IpFamilyWizardCompletedTheRunFact).ValueKind.Should().Be(JsonValueKind.Null);
+        Steps(h.Row).GetProperty("reviewId").GetGuid().Should().Be(IpFamilyWizardDecisionKey.IdOf(RunId, IpWizardRunStatus.Failed));
+    }
+
+    [Fact]
+    public async Task AFailedRunReDrivenToCompleted_HoldsTwoRecords_TheFailedOneAndTheCompletedOne()
+    {
+        var (h, writer) = World();
+
+        var failed = await writer.WriteIpFamilyWizardDecisionAsync(Run(status: IpWizardRunStatus.Failed), default);
+        var completed = await writer.WriteIpFamilyWizardDecisionAsync(Run(completer: Completer), default);
+        var again = await writer.WriteIpFamilyWizardDecisionAsync(Run(completer: Completer), default);
+
+        failed.AlreadyRecorded.Should().BeFalse();
+        completed.AlreadyRecorded.Should().BeFalse("records are append-only: the Completed record is a second record");
+        again.AlreadyRecorded.Should().BeTrue();
+        h.Created.Select(c => c.Id).Should().Equal(ExpectedId(IpWizardRunStatus.Failed), ExpectedId(IpWizardRunStatus.Completed));
+    }
+
+    [Fact]
+    public async Task ARecordCannotBeCreatedUnderAnotherStatussId()
+    {
+        // The ids differ by status, and no other status has one.
+        IpFamilyWizardDecisionKey.IdOf(RunId, IpWizardRunStatus.Failed).Should().NotBe(IpFamilyWizardDecisionKey.IdOf(RunId, IpWizardRunStatus.Completed));
+        foreach (var other in new[] { IpWizardRunStatus.Unknown, IpWizardRunStatus.Started, IpWizardRunStatus.Completing })
+            FluentActions.Invoking(() => IpFamilyWizardDecisionKey.IdOf(RunId, other)).Should().Throw<ArgumentOutOfRangeException>();
+
+        // A writer row at the Completed id (and key) that holds the Failed decision is never answered as the Completed record.
+        var (source, sourceWriter) = World();
+        await sourceWriter.WriteIpFamilyWizardDecisionAsync(Run(status: IpWizardRunStatus.Failed), default);
+        var (h, writer) = World();
+        var planted = new Entity("sprk_decisionrecord", ExpectedId(IpWizardRunStatus.Completed));
+        foreach (var a in source.Row.Attributes)
+            planted[a.Key] = a.Value;
+        planted["sprk_steps"] = source.Row.GetAttributeValue<string>("sprk_steps").Replace(
+            IpFamilyWizardDecisionKey.IdOf(RunId, IpWizardRunStatus.Failed).ToString("D"), IpFamilyWizardDecisionKey.IdOf(RunId, IpWizardRunStatus.Completed).ToString("D"),
+            StringComparison.Ordinal);
+        planted["createdby"] = new EntityReference("systemuser", DecisionRecordWriterTests.WriterUser);
+        h.Seeded.Add(planted);
+
+        var ex = (await writer.Invoking(w => w.WriteIpFamilyWizardDecisionAsync(Run(), default)).Should()
+            .ThrowAsync<DecisionRecordRefusedException>()).Which;
+
+        ex.Reason.Should().Be(DecisionRecordRefusalReason.ReviewInvalid);
+        ex.Message.Should().Be(DecisionRecordWriter.IpFamilyWizardOtherContentRefusal, "the final status is in the hash");
+        h.Created.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void TheHash_CoversTheFinalStatusAndTheCompleter()
+    {
+        var completed = DecisionRecordWriter.IpFamilyWizardDecisionHash(Run());
+
+        DecisionRecordWriter.IpFamilyWizardDecisionHash(Run(status: IpWizardRunStatus.Failed)).Should().NotBe(completed);
+        DecisionRecordWriter.IpFamilyWizardDecisionHash(Run(completer: Completer)).Should().NotBe(completed);
+        DecisionRecordWriter.IpFamilyWizardDecisionHash(Run() with { LinkDropCount = 3 }).Should().Be(completed, "the drop count is a list detail, not the decision");
     }
 
     // ── The catalog: a closed set of its own ─────────────────────────────────────────────────────────────────────────────────────────

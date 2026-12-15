@@ -412,19 +412,32 @@ public sealed class IpCloseDecisionRecord
 }
 
 /// <summary>
-/// spaarke-ip-module-r1 task 037a (owner 2026-12-11): the ONE idempotency key of a family wizard run's Decision Record, deterministic from the
-/// run id alone (issued by the preview; task 037b records it on the server, bound to the family and the caller, before the commit), so one run
-/// is one record whatever else a retry names.
+/// spaarke-ip-module-r1 task 037a (owner 2026-12-11), changed in task 037b slice b3b (uac-r2): the ONE idempotency key of a family wizard run's
+/// Decision Record, deterministic from the run id AND the run's final status (Completed or Failed). Records are append-only, so a run that is
+/// written Failed and later re-driven to Completed holds two records, one under each status's key; a retry of either finds its own record.
 /// Its prefix (<c>ip-family-wizard-dr-</c>) differs from every other key's. The record's primary id is
 /// <c>DecisionRecordWriter.DecisionRecordIdOf</c> of it.
 /// </summary>
-public static class IpFamilyWizardDecisionKey
+internal static class IpFamilyWizardDecisionKey
 {
-    /// <summary>The key as the log carries it: <c>ip-family-wizard-dr-{runId}</c>.</summary>
-    public static string Of(Guid runId) => $"ip-family-wizard-dr-{runId.ToString("D", CultureInfo.InvariantCulture)}";
+    /// <summary>The key as text: <c>ip-family-wizard-dr-{runId}-{completed|failed}</c>.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="finalStatus"/> is not Completed or Failed: no other status has a record.</exception>
+    public static string Of(Guid runId, Ip.IpWizardRunStatus finalStatus) =>
+        $"ip-family-wizard-dr-{runId.ToString("D", CultureInfo.InvariantCulture)}-{StatusText(finalStatus)}";
 
     /// <summary>The key as a <see cref="Guid"/> (the first 16 bytes of its SHA-256), the form <c>sprk_steps</c> keeps a review id in.</summary>
-    public static Guid IdOf(Guid runId) => new(SHA256.HashData(Encoding.UTF8.GetBytes(Of(runId))).AsSpan(0, 16));
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="finalStatus"/> is not Completed or Failed.</exception>
+    public static Guid IdOf(Guid runId, Ip.IpWizardRunStatus finalStatus) =>
+        new(SHA256.HashData(Encoding.UTF8.GetBytes(Of(runId, finalStatus))).AsSpan(0, 16));
+
+    /// <summary>The final status as the key, the hash and the record's facts spell it: <c>completed</c> or <c>failed</c>.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="finalStatus"/> is not Completed or Failed.</exception>
+    public static string StatusText(Ip.IpWizardRunStatus finalStatus) => finalStatus switch
+    {
+        Ip.IpWizardRunStatus.Completed => "completed",
+        Ip.IpWizardRunStatus.Failed => "failed",
+        _ => throw new ArgumentOutOfRangeException(nameof(finalStatus), finalStatus, "Only a Completed or Failed run has a Decision Record."),
+    };
 }
 
 /// <summary>Task 037a: one member of a family wizard run that was refused, by its position in the run, its member key when it has one (parent,
@@ -435,21 +448,29 @@ public static class IpFamilyWizardDecisionKey
 public sealed record IpFamilyWizardRefusedMember(int Index, string? MemberKey, string Code);
 
 /// <summary>
-/// spaarke-ip-module-r1 task 037a (owner 2026-12-11, decision 1): ONE committed family wizard run, for
-/// <see cref="DecisionRecordWriter.WriteIpFamilyWizardDecisionAsync"/>. It has NO Signal, NO policy version and NO privilege flag: the record's
-/// parents are exactly the family. Codes and ids only (ADR-015): never a title, a name or a number.
+/// spaarke-ip-module-r1 task 037a (owner 2026-12-11, decision 1), changed in task 037b slice b3b (uac-r2): ONE family wizard run that reached a
+/// final status, for <see cref="DecisionRecordWriter.WriteIpFamilyWizardDecisionAsync"/>. Its one caller is the run-completion job
+/// (<c>IpWizardRunCompletionJobHandler</c>), which builds it from the run row it re-read as the application. It has NO Signal, NO policy version
+/// and NO privilege flag: the record's parents are exactly the family. Codes, counts and ids only (ADR-015): never a title, a name or a number.
+/// Internal, like the writer entry, because it carries the run's internal status type.
 /// </summary>
-/// <param name="RunId">The wizard run id; the record's idempotency key (<see cref="IpFamilyWizardDecisionKey"/>).</param>
+/// <param name="RunId">The wizard run id; with <paramref name="FinalStatus"/>, the record's idempotency key (<see cref="IpFamilyWizardDecisionKey"/>).</param>
 /// <param name="FamilyId">The family the run created members of: the record's subject and core.</param>
 /// <param name="BasisRightId">The basis right the members were derived from.</param>
 /// <param name="WizardAction">The wizard action code (<c>IpWizardActionMap</c>: <c>paris-filing</c>, <c>pct-national-phase</c>, ...).</param>
-/// <param name="ConfirmedByUserId">The caller who committed the run (<c>systemuserid</c>), resolved by the server; never from a body. Written to
-/// <c>sprk_confirmedby</c> and, as the requester, to <c>sprk_createdbyperson</c>.</param>
-/// <param name="CreatedRightIds">The rights the run created (the step's written rows).</param>
-/// <param name="RefusedMembers">The members the run refused.</param>
-/// <param name="DeciderContactId">The caller's linked internal contact (D-129), written to <c>sprk_assignedtointernal</c>.</param>
-/// <param name="DecidedOn">When committed; the writer's clock when null.</param>
-public sealed record IpFamilyWizardDecisionRecordRequest(
+/// <param name="ConfirmedByUserId">The decider: the person who started the run (the run row's requester, A), resolved by the server; never from a
+/// body, never the completer. Written to <c>sprk_confirmedby</c> and, as the requester, to <c>sprk_createdbyperson</c>.</param>
+/// <param name="CreatedRightIds">The rights the run created (the step's written rows), from the run row's members.</param>
+/// <param name="RefusedMembers">The members the run refused, from the run row's members.</param>
+/// <param name="FinalStatus">The run's final status: Completed or Failed only; any other status is refused.</param>
+/// <param name="CompletedByUserId">The person who completed the run when that is not the decider (the Completed run row's completer, B);
+/// <c>null</c> when the starter completed it. Recorded apart from the decider, in the facts, as the person who "completed the run". A Failed
+/// record names none (refused).</param>
+/// <param name="LinkDropCount">How many coded drops the run's completion recorded (members not adopted or not linked, links not written):
+/// a count, never an id.</param>
+/// <param name="DeciderContactId">The decider's linked internal contact (D-129), written to <c>sprk_assignedtointernal</c>.</param>
+/// <param name="DecidedOn">When decided; the writer's clock when null.</param>
+internal sealed record IpFamilyWizardDecisionRecordRequest(
     Guid RunId,
     Guid FamilyId,
     Guid BasisRightId,
@@ -457,6 +478,9 @@ public sealed record IpFamilyWizardDecisionRecordRequest(
     Guid ConfirmedByUserId,
     IReadOnlyList<Guid> CreatedRightIds,
     IReadOnlyList<IpFamilyWizardRefusedMember> RefusedMembers,
+    Ip.IpWizardRunStatus FinalStatus,
+    Guid? CompletedByUserId = null,
+    int LinkDropCount = 0,
     Guid? DeciderContactId = null,
     DateTimeOffset? DecidedOn = null);
 
@@ -2723,6 +2747,18 @@ public sealed class DecisionRecordWriter
     /// <summary>The <c>Values</c> key of the refused members (undeclared, as the Procedure entry's extra ids are).</summary>
     internal const string IpFamilyWizardRefusedKey = "refusedMembers";
 
+    /// <summary>Task 037b b3b: the fact (in <c>sprk_factsnapshot</c>'s <c>facts</c>) holding the run's final status, <c>completed</c> or
+    /// <c>failed</c>.</summary>
+    internal const string IpFamilyWizardFinalStatusFact = "finalStatus";
+
+    /// <summary>Task 037b b3b (uac-r2 run-binding item 5): the fact holding the person who COMPLETED THE RUN, when that is not the decider (the
+    /// Completed run row's completer, B, as a <c>systemuserid</c>); <c>null</c> when the starter completed it, and always on a Failed record. It is
+    /// attribution of the completion only: the decider stays <c>sprk_confirmedby</c> (A). No column holds it (no new schema).</summary>
+    internal const string IpFamilyWizardCompletedTheRunFact = "completedTheRunBy";
+
+    /// <summary>Task 037b b3b: the fact holding how many coded drops the run's completion recorded (a count, never an id).</summary>
+    internal const string IpFamilyWizardLinkDropsFact = "linkDrops";
+
     /// <summary>A wizard member key (<c>IpFamilyWizardService</c>: parent <c>N</c>-format id or <c>-</c>, purpose, office code, ordinal above 1;
     /// task 053 adds class and design parts): three to six <c>|</c>-separated identifier segments, never free text (ADR-015). The shape is checked,
     /// not the segment meanings, so a new key part does not make a run unrecordable.</summary>
@@ -2773,19 +2809,22 @@ public sealed class DecisionRecordWriter
     }.ToFrozenSet(StringComparer.Ordinal);
 
     internal const string IpFamilyWizardOtherContentRefusal =
-        "This wizard run is already recorded on its family with other content (another basis, action or person); nothing was written.";
+        "This wizard run is already recorded on its family with other content (another basis, action, person, completer or final status); nothing was written.";
 
     internal const string IpFamilyWizardContentUnreadableRefusal =
         "This wizard run is already recorded on its family, but the recorded content cannot be read; nothing was written.";
 
     /// <summary>
-    /// Writes the ONE Decision Record of a committed family wizard run (owner 2026-12-11, decision 1: a wizard kind with no Signal, as the
-    /// non-routine IP close), filed under the FAMILY, exactly once per run: a second call for the same run with the same basis, action and person
-    /// (<see cref="IpFamilyWizardDecisionHash"/>) returns the first record (AlreadyRecorded); the same run with another basis, action or person is
-    /// refused (<see cref="DecisionRecordRefusalReason.ReviewInvalid"/>). Below the request it is the SAME code as every other entry:
+    /// Writes the ONE Decision Record of a family wizard run in one final status (owner 2026-12-11, decision 1: a wizard kind with no Signal, as
+    /// the non-routine IP close; task 037b b3b: keyed on the run AND its final status), filed under the FAMILY, exactly once per run and status: a
+    /// second call for the same run and status with the same basis, action, decider and completer (<see cref="IpFamilyWizardDecisionHash"/>)
+    /// returns the first record (AlreadyRecorded); the same run and status with other content is refused
+    /// (<see cref="DecisionRecordRefusalReason.ReviewInvalid"/>). Records are append-only: a run written Failed and later re-driven to Completed
+    /// holds two records, the Failed one and the Completed one. Below the request it is the SAME code as every other entry:
     /// <see cref="Content"/>, <see cref="FiledAndOwnedAsync"/> (the family filed through the shared regarding builder on
     /// <c>sprk_regardingipfamily</c>, owned by uac-r2's answer, so a secure family makes the record secure) and the one shared
-    /// <see cref="CreateAsync"/> with the primary id derived from the run (<see cref="DecisionRecordIdOf"/> of <see cref="IpFamilyWizardDecisionKey"/>).
+    /// <see cref="CreateAsync"/> with the primary id derived from the run and its final status (<see cref="DecisionRecordIdOf"/> of
+    /// <see cref="IpFamilyWizardDecisionKey"/>).
     /// </summary>
     /// <remarks>
     /// <para><b>Order</b> (the Procedure entry's, <see cref="WriteRecordProcedureDecisionAsync(RecordProcedureDecisionRecordRequest, Func{CancellationToken, Task{Guid?}}?, CancellationToken)"/>):
@@ -2800,15 +2839,18 @@ public sealed class DecisionRecordWriter
     /// A retry that names another family for the same run cannot write a second record: its create meets the taken id, its lookup under the other
     /// family finds nothing, and the id's holder is read: this writer's wizard record is refused as permanent
     /// (<see cref="DecisionRecordRefusalReason.ReviewInvalid"/>), any other holder as <see cref="DecisionRecordRefusalReason.IpFamilyWizardLookupFailed"/>.</para>
-    /// <para><b>The run id is the caller's to vouch for.</b> The preview issues it, but today a request may name any GUID
-    /// (<c>IpFamilyWizardService</c>). Task 037b must record each run on the server, bound to its family and its caller, and pass only a recorded
-    /// run here; otherwise another person who knows a run id could take its record id first.</para>
-    /// <para><b>Attribution.</b> <see cref="IpFamilyWizardDecisionRecordRequest.ConfirmedByUserId"/> is <c>sprk_confirmedby</c> (the decider) and,
-    /// through <see cref="OwnershipContextOf"/>, the requester <c>sprk_createdbyperson</c>.</para>
+    /// <para><b>The run id is the caller's to vouch for.</b> The one caller, the run-completion job (<c>IpWizardRunCompletionJobHandler</c>),
+    /// passes only a server-recorded run (the run row, bound to its family and run key, re-read as the application with its inputs hash checked)
+    /// that is Completed or Failed, and builds every value from that row; nothing comes from a message or a request body.</para>
+    /// <para><b>Attribution.</b> <see cref="IpFamilyWizardDecisionRecordRequest.ConfirmedByUserId"/> is <c>sprk_confirmedby</c> (the decider: the
+    /// run's requester, A) and, through <see cref="OwnershipContextOf"/>, the requester <c>sprk_createdbyperson</c>. The completer (B, a person other
+    /// than A, from a Completed run only) is recorded apart from the decider, as the fact <see cref="IpFamilyWizardCompletedTheRunFact"/> in
+    /// <c>sprk_factsnapshot</c>: the person who completed the run, never the decider and never the requester column. No new column (uac-r2
+    /// run-binding item 5).</para>
     /// <para><b>Not listed with Signal decisions.</b> The record resolves no Signal (<c>resolvedSignalIds: []</c>), is filed under no communication
     /// and its code is in no <c>SignalReadService.SignalLessKinds</c> read (pinned by <c>SignalReadRouteTests.IpFamilyWizard</c>).</para>
-    /// <para><b>One caller.</b> Internal and IL-pinned (<c>IpFamilyWizardDecisionCallSiteGuardTests</c>): no caller today; task 037b's background
-    /// job becomes the one, with uac-r2's sign-off.</para>
+    /// <para><b>One caller.</b> Internal and IL-pinned (<c>IpFamilyWizardDecisionCallSiteGuardTests</c>): the run-completion job's
+    /// <c>RecordDecisionAsync</c>, signed off by uac-r2 (task 037b b3b).</para>
     /// </remarks>
     /// <exception cref="DecisionRecordRefusedException">The only exception type (besides cancellation): the request is invalid, the lookup faulted
     /// (<see cref="DecisionRecordRefusalReason.IpFamilyWizardLookupFailed"/>), the family cannot be filed, the owner was refused, or the create
@@ -2821,7 +2863,7 @@ public sealed class DecisionRecordWriter
         try
         {
             var plan = ValidateIpFamilyWizard(request);
-            var key = IpFamilyWizardDecisionKey.IdOf(request.RunId);
+            var key = IpFamilyWizardDecisionKey.IdOf(request.RunId, request.FinalStatus);
             var subject = new DecisionRecordRef(IpFamilyTable, request.FamilyId);
             var recorded = await FindIpFamilyWizardRecordsAsync(subject, key, ct).ConfigureAwait(false);
             // One code only, so "another code under this key" cannot arise from this entry's own rows; the rule is kept as the Procedure entry's.
@@ -2909,8 +2951,9 @@ public sealed class DecisionRecordWriter
 
     /// <summary>
     /// A stable hash of what the wizard run's decision IS, stored in <c>sprk_steps</c> beside the key (the Procedure hash's shape). Covered: the
-    /// code, the family, the run, the basis right, the action and the person. Not covered, because a retry of the same run may differ in them:
-    /// the created and refused lists (the first record stands), the decision time and the deciding contact.
+    /// code, the family, the run, the basis right, the action, the decider, the final status and the completer (task 037b b3b). Not covered,
+    /// because a retry of the same run may differ in them: the created and refused lists and the drop count (the first record stands), the
+    /// decision time and the deciding contact.
     /// </summary>
     internal static string IpFamilyWizardDecisionHash(IpFamilyWizardDecisionRecordRequest r)
     {
@@ -2923,6 +2966,8 @@ public sealed class DecisionRecordWriter
             basisRightId = r.BasisRightId,
             action = r.WizardAction,
             confirmedBy = NoneIfEmpty(r.ConfirmedByUserId),
+            finalStatus = r.FinalStatus.ToString(),
+            completedBy = r.CompletedByUserId,
         };
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(canonical))));
     }
@@ -2975,6 +3020,17 @@ public sealed class DecisionRecordWriter
         if (r.FamilyId == Guid.Empty) throw Invalid("FamilyId is required.");
         if (r.BasisRightId == Guid.Empty) throw Invalid("BasisRightId is required.");
         if (r.ConfirmedByUserId == Guid.Empty) throw Invalid("ConfirmedByUserId is required: a wizard commit is always a person's decision.");
+        // Task 037b b3b: a record is written only for a final run, and a completer is a person other than the decider, of a Completed run only.
+        if (r.FinalStatus is not (Ip.IpWizardRunStatus.Completed or Ip.IpWizardRunStatus.Failed))
+            throw Invalid("FinalStatus is Completed or Failed: only a final run is recorded.");
+        if (r.CompletedByUserId is { } completer)
+        {
+            if (r.FinalStatus != Ip.IpWizardRunStatus.Completed) throw Invalid("A Failed run names no completer.");
+            if (completer == Guid.Empty) throw Invalid("A completer is a person (a non-empty systemuserid).");
+            if (completer == r.ConfirmedByUserId) throw Invalid("The completer is a person other than the decider; a starter's own run names none.");
+        }
+
+        if (r.LinkDropCount < 0) throw Invalid("The drop count is not negative.");
         if (r.WizardAction is null || !Ip.IpWizardActionMap.Actions.ContainsKey(r.WizardAction)) throw Invalid("WizardAction is not a wizard action.");
         if (r.CreatedRightIds is null || r.RefusedMembers is null) throw Invalid("The created rights and the refused members are required (empty when none).");
 
@@ -3040,6 +3096,9 @@ public sealed class DecisionRecordWriter
             ["action"] = r.WizardAction,
             ["created"] = r.CreatedRightIds.Count,
             ["refused"] = r.RefusedMembers.Count,
+            [IpFamilyWizardFinalStatusFact] = IpFamilyWizardDecisionKey.StatusText(r.FinalStatus),
+            [IpFamilyWizardCompletedTheRunFact] = r.CompletedByUserId?.ToString("D", CultureInfo.InvariantCulture),
+            [IpFamilyWizardLinkDropsFact] = r.LinkDropCount,
         },
         DeciderRole: IpFamilyWizardDeciderRole,
         Because: null,
