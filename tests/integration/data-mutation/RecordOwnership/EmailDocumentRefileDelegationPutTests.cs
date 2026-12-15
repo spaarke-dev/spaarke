@@ -247,6 +247,35 @@ public sealed class EmailDocumentRefileDelegationPutTests : IClassFixture<EmailD
     }
 
     [Fact]
+    public async Task B1_AFailedConfirm_LeavesAMarkerWhosePendingDocumentsAreOnlyOnesTheCallerMayWrite()
+    {
+        // Uac-r2 review B1 (2026-12-15): a later no-person pass moves the marker's pending documents on trust. The person was asked
+        // Write on the document they named (and C), never on its siblings, so the mark made before the confirm adds no sibling.
+        World.EmailCommunication(
+            ("sprk_regardingmatter", MatterRef(OldMatter)),
+            ("sprk_associationstatus", new OptionSetValue(AssociationStatusCodes.Suggested)));
+        World.StandardDocuments();
+        _fixture.Probe.Rights[Attachment] = AccessRights.Read;
+        _fixture.Probe.Rights[SavedAttachment] = AccessRights.Read;
+        _fixture.User.OnPatch = (path, body) =>
+        {
+            World.Directory.ApplyPatch(path, body);
+            _fixture.User.PatchStatus = StatusCodes.Status500InternalServerError; // the confirm after the move fails
+        };
+
+        var answer = await PutAsync(Eml, new { matterLookup = NewMatter });
+
+        answer.Status.Should().Be(HttpStatusCode.Conflict, answer.Body);
+        World.MarkerWrites.Should().NotBeEmpty("the earlier filing was marked before the confirm");
+        var marker = EmailDocumentFilingPendingMarker.Parse(
+            World.CommunicationRow.GetAttributeValue<string>(EmailDocumentFilingMirror.PendingMarkerColumn));
+        marker.State.Should().Be(EmailDocumentFilingPendingMarker.MarkerState.Valid);
+        marker.Prior.Should().Contain(r => r.Id == OldMatter, "the confirm still needs C's earlier filing");
+        marker.Overflow.Should().BeFalse();
+        marker.Pending.Should().BeSubsetOf(new[] { Eml }, "only a document the caller may write is ever pending");
+    }
+
+    [Fact]
     public async Task D1_ARefusedMoveOfAnUnconfirmedCommunication_WritesNoMarker()
     {
         World.EmailCommunication(

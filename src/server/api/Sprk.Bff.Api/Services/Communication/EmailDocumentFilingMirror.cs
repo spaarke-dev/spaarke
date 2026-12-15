@@ -476,9 +476,9 @@ public sealed partial class EmailDocumentFilingMirror
     /// <remarks>
     /// Set through THE marker set (<see cref="SetMarkerAsync(IGenericEntityService, ILogger, Guid, PassState)"/>: conditional on
     /// C's row version, its F-4 merge with a marker C holds, its K-1 rule), as the create helper's <c>MarkIfReFiledMeanwhileAsync</c>
-    /// sets it; no new marker shape: <c>prior</c> the earlier filing unioned with a valid marker's, <c>pending</c> C's email documents
-    /// as listed now unioned with a valid marker's (not known → the capped overflow marker), <c>since</c> and the "unfiled at create"
-    /// entries kept. A marker on a parked C is never retried and never cleared by a parked pass; the confirm's pass clears it once
+    /// sets it; no new marker shape: <c>prior</c> the earlier filing unioned with a valid marker's, <c>pending</c> a valid marker's
+    /// as it is (overflow kept), otherwise empty (uac-r2 review B1: no document is added to the list a no-person pass trusts),
+    /// <c>since</c> and the "unfiled at create" entries kept. A marker on a parked C is never retried and never cleared by a parked pass; the confirm's pass clears it once
     /// nothing is pending (<see cref="SettleMarkerAsync"/>). Nothing is written when the prior is empty, when C is no email or is
     /// confirmed now (its own pass used that prior), or over a marker this mirror cannot read. Never throws.
     /// </remarks>
@@ -507,19 +507,14 @@ public sealed partial class EmailDocumentFilingMirror
                 return false;
             }
 
-            IReadOnlyList<Guid>? pending;
-            try
-            {
-                pending = Narrow(await ReadEmailDocumentsAsync(communicationId, CancellationToken.None).ConfigureAwait(false),
-                    communicationId).Movable.Select(d => d.Id).ToArray();
-            }
-            catch (ListingTooLargeException)
-            {
-                pending = null;
-            }
-
-            if (held.State == EmailDocumentFilingPendingMarker.MarkerState.Valid)
-                pending = held.Overflow || pending is null ? null : held.Pending.Union(pending).ToArray();
+            // Uac-r2 review B1 (2026-12-15): the pending list is what a later NO-PERSON pass moves on trust
+            // (NoPersonScope.DocumentsVouchedFor), so this mark adds no document to it: the person who re-filed C was asked Write
+            // on the document they named only, never on its siblings. A valid marker's pending list (and overflow) is kept as it
+            // is; otherwise nothing is pending. The earlier filing (the prior) is what the confirm needs: its pass runs as the
+            // person and moves the documents still on that filing with their rights asked.
+            IReadOnlyList<Guid>? pending = held.State == EmailDocumentFilingPendingMarker.MarkerState.Valid
+                ? held.Overflow ? null : held.Pending
+                : [];
 
             var filingNow = EmailDocumentFilingMap.FilingOf(now, RegardingFieldMap.All);
             var pass = new PassState
