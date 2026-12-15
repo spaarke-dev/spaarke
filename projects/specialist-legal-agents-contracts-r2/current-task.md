@@ -11,10 +11,10 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | 043 🔲 Golden sets for two profiles, ratchet probes, document checks (tasks/043-*.poml). 042 ✅ 2026-12-15. |
+| **Task** | 043 🔄 Golden sets for two profiles, ratchet probes, document checks (tasks/043-golden-sets-and-probes*.poml). Started 2026-12-15 (owner "Start 043"). STANDARD; 9.5 gates mandatory (testing tags). |
 | **Step** | Task 042: page on DEV and loads in Matter Management; plugin 1.4.0 built and handed to the owner, R4 row recorded (#4292). Open: owner decision on seeding the dev Firm-layer profile (now, or as 043's first step); owner uploads the plugin after #4292 merges. Dev baseline build 88 = `7ec14b022b` (rollback 87 = `394e825df6`). |
 | **Status** | 001, 002, 003, 010–014, 020, 021 ✅; 022, 023, 025 🔄 [wip] (portable parts built; rest waits for the shared runner); 030 ✅; 031 🔄 (built; live checks at 041/042); 032 ✅; 024, 033 🔲; 040 ✅ |
-| **Next Action** | Begin Step 1 of task 043 when the owner says go (task-execute). The DEV firm profile is seeded (row 44eaac23-39f8-f111-a2d0-000d3a9c9c16, v1 3aa55624-39f8-f111-a2d0-7c1e528151de); 043 adds test-profile rows (owner go per DEV write). Owner steps outside Claude: upload plugin 1.4.0 after #4292 merges. Dev baseline build 88 = 7ec14b022b; candidate 89 = 884d3aa147 with uac-r2. |
+| **Next Action** | Waiting on owner decisions (asked 2026-12-15): (1) scope: run golden sets + ratchet probes now and leave doc checks (needs 024, engines undelivered) and Run Review (needs 025 export delivery, shared runner) open; (2) two attorney profiles = owner account with two Person-layer versions vs a second test user; (3) test documents = owner uploads the synthetic corpus docx (src/accelerators/practices/*/evals/corpus) to one dev test matter vs a script; (4) ratchet lock probe needs a firm v2 with some locked positions. Findings: no dev golden runner exists; az CLI token for api://1e40baad... carries scp user_impersonation (passes the MCP A10 rule); review = spaarke_review_agreement(practice, side, documentId, idempotencyKey) at /mcp/legal-operations, needs a sprk_document the caller can read. Local: accelerator build suite 174 OK; golden 18 OK. |
 
 ### Task 030 state
 - Built: 1e620e0434. First-review fixes: 4c2de74c33 (merged 9da9bade70). Both Opus passes (auth-relevant, so two) found no auth or ratchet hole.
