@@ -78,40 +78,30 @@ public sealed class MatterSummaryFinanceAuthorizationTests
         finance.TryGetProperty("currentSpend", out _).Should().BeFalse("no finance figure reaches the narrator");
     }
 
-    // ---- ebilling-r1 task 201 (design D5): the caller's alerts reach the narrator as type and severity only, and only from a successful read ----
+    // ---- ebilling-r1 task 201 (owner decision 2026-12-15): the matter summary is saved to the matter for every reader, so it never carries alerts ----
 
-    [Fact(DisplayName = "201: a signed-in caller's alerts are read for the matter, as that caller, and the narrator gets each alert's type and severity only")]
-    public async Task ExecuteAsync_SignedInCaller_PassesTheCallersAlerts_TypeAndSeverityOnly()
+    [Fact(DisplayName = "201: a signed-in caller with finance rights still gets a summary with no alerts: the narrator is told nothing about them, even when the finance summary holds some")]
+    public async Task ExecuteAsync_SignedInCaller_NarratorIsToldNothingAboutAlerts()
     {
         var world = new SignedInWorld();
         world.Access.Grant(FinanceAuthorizationFilter.MatterEntitySet, MatterId, AccessRights.Read);
         world.Finance.Setup(f => f.GetSummaryAsync(MatterId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new FinanceSummaryDto { MatterId = MatterId, CurrentSpend = 1500m, Budget = 1000m, BudgetVariance = -500m });
-        world.Alerts.Setup(a => a.ReadAsync(MatterId, world.User, It.IsAny<CancellationToken>())).ReturnsAsync(new MatterFinanceAlerts(
-            MatterFinanceAlertOutcome.Ok,
-            [new SpendSignalDto { SignalType = "Spend", Severity = "Critical", Message = "SECRET sentence", GeneratedAt = DateTime.UtcNow }]));
-
-        await world.RunAsync();
-
-        world.Alerts.Verify(a => a.ReadAsync(MatterId, world.User, It.IsAny<CancellationToken>()), Times.Once());
-        var signals = world.NarratorInput.GetProperty("finance").GetProperty("activeSignals");
-        signals.GetRawText().Should().Be("""[{"type":"Spend","severity":"Critical"}]""");
-        world.NarratorInput.GetRawText().Should().NotContain("SECRET", "the narrator never gets the sentence");
-    }
-
-    [Fact(DisplayName = "201: alerts that could not be read are passed as nothing, so the narrator says nothing about alerts")]
-    public async Task ExecuteAsync_AlertsNotAvailable_PassesNoAlertList()
-    {
-        var world = new SignedInWorld();
-        world.Access.Grant(FinanceAuthorizationFilter.MatterEntitySet, MatterId, AccessRights.Read);
-        world.Finance.Setup(f => f.GetSummaryAsync(MatterId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new FinanceSummaryDto { MatterId = MatterId, CurrentSpend = 1500m, Budget = 1000m, BudgetVariance = -500m });
+            .ReturnsAsync(new FinanceSummaryDto
+            {
+                MatterId = MatterId,
+                CurrentSpend = 1500m,
+                Budget = 1000m,
+                BudgetVariance = -500m,
+                ActiveSignals = [new SpendSignalDto { SignalType = "Spend", Severity = "Critical", Message = "SECRET sentence", GeneratedAt = DateTime.UtcNow }],
+            });
 
         await world.RunAsync();
 
         var finance = world.NarratorInput.GetProperty("finance");
         finance.GetProperty("available").GetBoolean().Should().BeTrue("the figures are still there");
-        finance.TryGetProperty("activeSignals", out _).Should().BeFalse("not available is never \"no alerts\"");
+        finance.GetProperty("budgetVariance").GetDecimal().Should().Be(-500m);
+        finance.TryGetProperty("activeSignals", out _).Should().BeFalse("alerts are per caller and the narrative is saved for every reader; nothing, never \"no alerts\"");
+        world.NarratorInput.GetRawText().Should().NotContain("SECRET").And.NotContainEquivalentOf("alert").And.NotContainEquivalentOf("signal");
     }
 
     /// <summary>
@@ -182,20 +172,15 @@ public sealed class MatterSummaryFinanceAuthorizationTests
                     return doc.RootElement.Clone();
                 });
 
-            Alerts.Setup(a => a.ReadAsync(It.IsAny<Guid>(), It.IsAny<ClaimsPrincipal?>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(MatterFinanceAlerts.NotAvailable);
             User = http.User;
             _workflow = new MatterSummaryWorkflow(
-                _userClient.Object, _actions.Object, _runner.Object, Finance.Object, Alerts.Object,
+                _userClient.Object, _actions.Object, _runner.Object, Finance.Object,
                 new HttpContextAccessor { HttpContext = http }, NullLogger<MatterSummaryWorkflow>.Instance);
         }
 
         public RecordingAccessDataSource Access { get; }
 
         public Mock<IFinanceSummaryService> Finance { get; } = new(MockBehavior.Strict);
-
-        /// <summary>ebilling-r1 task 201: the caller's alerts; "not available" unless a case states otherwise.</summary>
-        public Mock<IMatterFinanceAlertReader> Alerts { get; } = new(MockBehavior.Strict);
 
         /// <summary>The signed-in caller of the request.</summary>
         public ClaimsPrincipal User { get; }

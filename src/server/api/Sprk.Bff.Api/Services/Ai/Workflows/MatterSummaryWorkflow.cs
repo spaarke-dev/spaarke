@@ -8,7 +8,6 @@ using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Ai.LinearConsumers;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Finance;
-using Sprk.Bff.Api.Services.Signals;
 
 namespace Sprk.Bff.Api.Services.Ai.Workflows;
 
@@ -47,8 +46,11 @@ namespace Sprk.Bff.Api.Services.Ai.Workflows;
 /// The document rows are then trimmed by <see cref="InternalPlaneDocumentNarrowing.ForCallerAsync"/>, as every internal-plane
 /// document list is. Finance is read only when THE matter finance rule allows the caller
 /// (<see cref="FinanceAuthorizationFilter.AuthorizeMatterFinanceReadAsync"/>, the rule of the REST summary route and of
-/// <c>spaarke_get_matter_finance</c>); then <see cref="IFinanceSummaryService"/> is called as those callers call it, and, only when the
-/// request has a signed-in caller, <see cref="IMatterFinanceAlertReader"/> reads the alerts the caller can see (ebilling-r1 task 201). A matter
+/// <c>spaarke_get_matter_finance</c>); then <see cref="IFinanceSummaryService"/> is called as those callers call it. <b>The summary never
+/// carries spend, budget or utilization alerts</b> (ebilling-r1 task 201, owner decision 2026-12-15): the narrative is saved onto the matter as
+/// the card's summary, a store every reader of the matter shares, and alerts are per caller (what one caller may see another may not), so the
+/// workflow reads none and the narrator is told nothing about them (never "no alerts"). Per-caller alerts are offered only by
+/// <c>spaarke_get_matter_finance</c>, which never saves them. A matter
 /// the caller cannot read and one that does not exist fail alike. A secondary section that cannot be read is marked
 /// unavailable in the input (the prompt says not to infer from it) rather than failing the whole summary, EXCEPT when the
 /// caller's token could not be exchanged (<see cref="DataverseUserClientErrorCodes.OboExchangeFailed"/>) on any caller read:
@@ -93,7 +95,6 @@ public class MatterSummaryWorkflow : ICodedWorkflow
     // breaks the bound fails the test suite rather than a run.
     internal const int MaxEvents = 20;
     internal const int MaxDocuments = 20;
-    internal const int MaxSignals = 10;
     internal const int MaxPeoplePerRole = 2;
     internal const int MaxNameChars = 160;
     internal const int MaxCodeChars = 60;
@@ -152,7 +153,6 @@ public class MatterSummaryWorkflow : ICodedWorkflow
     private readonly AnalysisActionService _actions;
     private readonly IActionRunner _actionRunner;
     private readonly IFinanceSummaryService _finance;
-    private readonly IMatterFinanceAlertReader _alerts;
     private readonly IHttpContextAccessor _httpContextAccessor;
     private readonly ILogger<MatterSummaryWorkflow> _logger;
 
@@ -161,7 +161,6 @@ public class MatterSummaryWorkflow : ICodedWorkflow
         AnalysisActionService actions,
         IActionRunner actionRunner,
         IFinanceSummaryService finance,
-        IMatterFinanceAlertReader alerts,
         IHttpContextAccessor httpContextAccessor,
         ILogger<MatterSummaryWorkflow> logger)
     {
@@ -169,7 +168,6 @@ public class MatterSummaryWorkflow : ICodedWorkflow
         _actions = actions ?? throw new ArgumentNullException(nameof(actions));
         _actionRunner = actionRunner ?? throw new ArgumentNullException(nameof(actionRunner));
         _finance = finance ?? throw new ArgumentNullException(nameof(finance));
-        _alerts = alerts ?? throw new ArgumentNullException(nameof(alerts));
         _httpContextAccessor = httpContextAccessor ?? throw new ArgumentNullException(nameof(httpContextAccessor));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
@@ -184,7 +182,6 @@ public class MatterSummaryWorkflow : ICodedWorkflow
         _actions = null!;
         _actionRunner = null!;
         _finance = null!;
-        _alerts = null!;
         _httpContextAccessor = null!;
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
@@ -416,39 +413,13 @@ public class MatterSummaryWorkflow : ICodedWorkflow
         try
         {
             var summary = await _finance.GetSummaryAsync(matterId, ct).ConfigureAwait(false);
-            return BuildFinance(summary, summary is null ? null : await ReadAlertsAsync(matterId, ct).ConfigureAwait(false));
+            return BuildFinance(summary);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // The exception type only (ADR-015: a Dataverse message can carry ids and amounts).
             LogSectionUnavailable("finance", ex.GetType().Name);
             return FinanceSection.Unavailable;
-        }
-    }
-
-    /// <summary>
-    /// ebilling-r1 task 201 (design D5): the matter's open spend and budget alerts the caller can see, read AS THE CALLER through
-    /// <see cref="IMatterFinanceAlertReader"/>, and only when the request has a signed-in caller. With no caller (a background run) nothing is
-    /// read, and with any answer but a successful read the alerts are null: the narrator is told nothing about alerts (ontology-r1
-    /// condition 6: no app-only fallback). The reader answers its own faults as "not available"; a fault it lets through is the same.
-    /// </summary>
-    private async Task<MatterFinanceAlerts?> ReadAlertsAsync(Guid matterId, CancellationToken ct)
-    {
-        var user = _httpContextAccessor.HttpContext?.User;
-        if (!DecisionCapability.HasSignedInCaller(user))
-        {
-            return null;
-        }
-
-        try
-        {
-            var read = await _alerts.ReadAsync(matterId, user, ct).ConfigureAwait(false);
-            return read.Outcome == MatterFinanceAlertOutcome.Ok ? read : null;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            LogSectionUnavailable("finance-alerts", ex.GetType().Name);
-            return null;
         }
     }
 
@@ -562,13 +533,12 @@ public class MatterSummaryWorkflow : ICodedWorkflow
     };
 
     /// <summary>
-    /// The finance totals the model may see: spend, budget, variance, velocity, and the caller's alerts' type and severity. The alert
-    /// sentence and the recent invoice rows are left out (ADR-015). The alerts come from <paramref name="alerts"/> (ebilling-r1 task 201),
-    /// never from the cached summary's own list (EB-D-277: it is always empty). Null <paramref name="alerts"/> (no caller, or the read did not
-    /// succeed) is passed as nothing (null, omitted from the operand), so the narrator says nothing about alerts; a successful read with none
-    /// is <c>[]</c>.
+    /// The finance totals the model may see: spend, budget, variance and velocity. Never alerts, and never the summary's own
+    /// <see cref="FinanceSummaryDto.ActiveSignals"/> (not read at all): the narrative is saved to the matter for every reader, and alerts are
+    /// per caller (ebilling-r1 task 201, owner decision 2026-12-15). So the facts and the operand have no alert member, and the narrator says
+    /// nothing about alerts. The recent invoice rows are left out too (ADR-015).
     /// </summary>
-    internal static FinanceSection BuildFinance(FinanceSummaryDto? summary, MatterFinanceAlerts? alerts = null) =>
+    internal static FinanceSection BuildFinance(FinanceSummaryDto? summary) =>
         summary is null
             ? FinanceSection.Unavailable
             : new FinanceSection(
@@ -576,13 +546,7 @@ public class MatterSummaryWorkflow : ICodedWorkflow
                 summary.CurrentSpend,
                 summary.Budget,
                 summary.BudgetVariance,
-                summary.VelocityPct,
-                alerts is not { Outcome: MatterFinanceAlertOutcome.Ok }
-                    ? null
-                    : alerts.Alerts
-                        .Take(MaxSignals)
-                        .Select(s => new SignalFact(Clip(s.SignalType, MaxCodeChars) ?? "", Clip(s.Severity, MaxCodeChars) ?? ""))
-                        .ToList());
+                summary.VelocityPct);
 
     /// <summary>The prompt operand: the collected facts as camelCase JSON, nulls omitted.</summary>
     internal static JsonElement ToOperand(MatterSummaryInput input) =>
@@ -770,8 +734,7 @@ public class MatterSummaryWorkflow : ICodedWorkflow
         decimal? CurrentSpend = null,
         decimal? Budget = null,
         decimal? BudgetVariance = null,
-        decimal? VelocityPct = null,
-        IReadOnlyList<SignalFact>? ActiveSignals = null)
+        decimal? VelocityPct = null)
     {
         /// <summary>What <see cref="VelocityPct"/> measures, passed beside it to the narrator (ebilling-r1 task 198). The summary's velocity is
         /// month to date, so early in a month it reads low (a "fall" that is only the month not being over yet). The narrator's prompt does
@@ -783,8 +746,6 @@ public class MatterSummaryWorkflow : ICodedWorkflow
         /// <summary>The basis of <see cref="VelocityPct"/>: present exactly when the velocity is (null is omitted from the operand).</summary>
         public string? VelocityBasis => VelocityPct is null ? null : VelocityBasisText;
     }
-
-    internal sealed record SignalFact(string Type, string Severity);
 
     internal sealed record EventsSection(bool Available, IReadOnlyList<EventFact> Items)
     {

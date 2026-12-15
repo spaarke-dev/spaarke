@@ -650,7 +650,6 @@ internal sealed class BindingRunWorld : IAsyncDisposable
                     """{"tldr":["Point A"],"summary":"Fresh summary","keywords":"k","entities":{"organizations":[],"persons":[]}}""").RootElement.Clone());
             services.AddSingleton<ICodedWorkflow>(sp => new MatterSummaryWorkflow(
                 sp.GetRequiredService<IDataverseUserClient>(), Actions.Object, ActionRunner.Object, new Mock<IFinanceSummaryService>().Object,
-                new Mock<IMatterFinanceAlertReader>().Object,
                 sp.GetRequiredService<IHttpContextAccessor>(), sp.GetRequiredService<ILogger<MatterSummaryWorkflow>>()));
         }
 

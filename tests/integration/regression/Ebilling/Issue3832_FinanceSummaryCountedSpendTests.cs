@@ -264,7 +264,13 @@ public sealed class Issue3832_FinanceSummaryCountedSpendTests
         var text = GetMatterFinanceTool.BuildText(summary, alertsRead: false);
         text.Should().Contain("(over budget)").And.Contain("Spend and budget alerts: not available here.")
             .And.NotContain("Active spend signals").And.NotMatchRegex(@"\b0\s+alerts?\b").And.NotContain("alerts: 0").And.NotContain("alerts: none");
-        Sprk.Bff.Api.Services.Ai.Workflows.MatterSummaryWorkflow.BuildFinance(summary).ActiveSignals
-            .Should().BeNull("the narrator gets no alert list, so it says nothing about alerts");
+        var narrator = Sprk.Bff.Api.Services.Ai.Workflows.MatterSummaryWorkflow.ToOperand(new Sprk.Bff.Api.Services.Ai.Workflows.MatterSummaryWorkflow.MatterSummaryInput(
+            new Sprk.Bff.Api.Services.Ai.Workflows.MatterSummaryWorkflow.MatterFacts(),
+            Sprk.Bff.Api.Services.Ai.Workflows.MatterSummaryWorkflow.HealthSection.Unavailable,
+            Sprk.Bff.Api.Services.Ai.Workflows.MatterSummaryWorkflow.BuildFinance(summary),
+            Sprk.Bff.Api.Services.Ai.Workflows.MatterSummaryWorkflow.EventsSection.Unavailable,
+            Sprk.Bff.Api.Services.Ai.Workflows.MatterSummaryWorkflow.DocumentsSection.Unavailable));
+        narrator.GetProperty("finance").TryGetProperty("activeSignals", out _)
+            .Should().BeFalse("the narrator gets no alert list, so it says nothing about alerts");
     }
 }

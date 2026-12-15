@@ -245,8 +245,7 @@ public sealed class MatterSummaryWorkflowTests
                 InternalAssignee = Full(MaxNameChars),
             },
             new HealthSection(true, Full(MaxHealthChars)),
-            new FinanceSection(true, decimal.MaxValue, decimal.MaxValue, decimal.MinValue, decimal.MaxValue,
-                Enumerable.Repeat(new SignalFact(Full(MaxCodeChars), Full(MaxCodeChars)), MaxSignals).ToList()),
+            new FinanceSection(true, decimal.MaxValue, decimal.MaxValue, decimal.MinValue, decimal.MaxValue),
             new EventsSection(true, Enumerable.Repeat(new EventFact
             {
                 Name = Full(MaxNameChars),
@@ -305,20 +304,21 @@ public sealed class MatterSummaryWorkflowTests
         documents.GetProperty("items").GetArrayLength().Should().Be(0);
     }
 
-    // ebilling-r1 task 201 (D5; ontology-r1 condition 6): a run with no signed-in user (a background run) reads no alerts and passes none.
-    // THE matter finance rule already refuses such a run, so the workflow's own no-user guard on the alert read is a second line; the
-    // reader's NoUser answer is proved on the real reader (SignalReadRouteTests.Task201_NoUser_IsNoUser_AndNothingIsRead).
+    // ebilling-r1 task 201 (owner decision 2026-12-15): the matter summary is saved to the matter for every reader, so it never carries per-caller
+    // alerts. The workflow has no alert reader at all (its constructor takes none), and the narrator's operand has no alert member, whether or not
+    // there is a user. The allowed-finance path is proved in MatterSummaryFinanceAuthorizationTests.
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task ExecuteAsync_NoSignedInUser_ReadsNoAlerts_AndPassesNone(bool hasRequestContext)
+    public async Task ExecuteAsync_NeverCarriesAlerts_WithOrWithoutAUser(bool hasRequestContext)
     {
         var world = new World { HasRequestContext = hasRequestContext };
 
         await world.RunAsync();
 
-        world.Alerts.Invocations.Should().BeEmpty("no user, no alert read: never an app-only fallback");
-        world.CapturedInput!.Value.GetProperty("finance").TryGetProperty("activeSignals", out _).Should().BeFalse();
+        var operand = world.CapturedInput!.Value;
+        operand.GetProperty("finance").TryGetProperty("activeSignals", out _).Should().BeFalse();
+        operand.GetRawText().Should().NotContainEquivalentOf("alert").And.NotContainEquivalentOf("signal");
     }
 
     // ── Output: passed through, normalized to sum-chat-v1 ────────────────────────────────────────────────────────────────
@@ -416,9 +416,10 @@ public sealed class MatterSummaryWorkflowTests
         BuildHealth(column).Available.Should().BeFalse();
 
     [Fact]
-    public void BuildFinance_CarriesTotalsAndSignalKinds_NotSignalMessagesOrInvoices()
+    public void BuildFinance_CarriesTotals_NotAlertsOrInvoices_EvenWhenTheSummaryHoldsSignals()
     {
-        // ebilling-r1 task 201: the alerts come from the caller's read, never from the cached summary's own list.
+        // Owner decision 2026-12-15: the narrative is saved to the matter for every reader, so alerts never reach it. The summary's own
+        // ActiveSignals is not read at all: a summary that holds some still gives facts and an operand with no alert member or line.
         var finance = BuildFinance(
             new FinanceSummaryDto
             {
@@ -428,16 +429,19 @@ public sealed class MatterSummaryWorkflowTests
                 VelocityPct = 12.5m,
                 ActiveSignals = [new SpendSignalDto { SignalType = "CachedList", Severity = "Warning", Message = "SECRET-CACHED" }],
                 RecentInvoices = [new RecentInvoiceDto()],
-            },
-            new MatterFinanceAlerts(MatterFinanceAlertOutcome.Ok, Enumerable.Range(0, 15)
-                .Select(i => new SpendSignalDto { SignalType = "Budget", Severity = "Warning", Message = "SECRET-MESSAGE" }).ToList()));
+            });
 
         var json = ToOperand(new MatterSummaryInput(new MatterFacts(), HealthSection.Unavailable, finance,
-            EventsSection.Unavailable, DocumentsSection.Unavailable)).GetRawText();
+            EventsSection.Unavailable, DocumentsSection.Unavailable));
 
         finance.Available.Should().BeTrue();
-        finance.ActiveSignals.Should().HaveCount(MaxSignals).And.OnlyContain(s => s.Type == "Budget");
-        json.Should().NotContain("SECRET-MESSAGE").And.NotContain("SECRET-CACHED").And.NotContain("CachedList").And.NotContain("recentInvoices");
+        typeof(FinanceSection).GetProperties().Select(p => p.Name).Should().NotContain(
+            n => n.Contains("Signal", StringComparison.OrdinalIgnoreCase) || n.Contains("Alert", StringComparison.OrdinalIgnoreCase),
+            "the facts have no alert member at all");
+        json.GetProperty("finance").EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(
+            ["available", "currentSpend", "budget", "budgetVariance", "velocityPct", "velocityBasis"]);
+        json.GetRawText().Should().NotContain("SECRET-CACHED").And.NotContain("CachedList").And.NotContain("recentInvoices")
+            .And.NotContainEquivalentOf("signal").And.NotContainEquivalentOf("alert");
         BuildFinance(null).Available.Should().BeFalse();
     }
 
@@ -488,27 +492,26 @@ public sealed class MatterSummaryWorkflowTests
         }
     }
 
-    // EB-D-277 (owner, 2026-12-07) and ebilling-r1 task 201: alerts that were not read (no user) or could not be read are passed as nothing,
-    // so the narrator cannot report an over-budget matter as having "no alerts". Only a successful read with none passes [].
-    [Fact]
-    public void BuildFinance_OverBudgetWithNoSignals_PassesNoAlertListToTheNarrator()
+    // EB-D-277 (owner, 2026-12-07) and the owner decision of 2026-12-15: an over-budget matter's narrative is told nothing about alerts, so it
+    // cannot report "no alerts" or "none open" (nor list any). That holds whether the summary's own list is empty or not.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BuildFinance_OverBudget_SaysNothingAboutAlerts(bool summaryHoldsSignals)
     {
-        var summary = new FinanceSummaryDto { CurrentSpend = 1500m, Budget = 1000m, BudgetVariance = -500m, ActiveSignals = [] };
-
-        foreach (var alerts in new MatterFinanceAlerts?[] { null, MatterFinanceAlerts.NotAvailable, MatterFinanceAlerts.NoUser })
+        var summary = new FinanceSummaryDto
         {
-            var finance = BuildFinance(summary, alerts);
-            var json = ToOperand(new MatterSummaryInput(new MatterFacts(), HealthSection.Unavailable, finance,
-                EventsSection.Unavailable, DocumentsSection.Unavailable)).GetProperty("finance");
+            CurrentSpend = 1500m,
+            Budget = 1000m,
+            BudgetVariance = -500m,
+            ActiveSignals = summaryHoldsSignals ? [new SpendSignalDto { SignalType = "Budget", Severity = "Critical", Message = "m" }] : [],
+        };
 
-            finance.ActiveSignals.Should().BeNull();
-            json.GetProperty("budgetVariance").GetDecimal().Should().Be(-500m);
-            json.TryGetProperty("activeSignals", out _).Should().BeFalse("an empty list would read as \"no alerts\"; alerts are not known here");
-        }
+        var json = ToOperand(new MatterSummaryInput(new MatterFacts(), HealthSection.Unavailable, BuildFinance(summary),
+            EventsSection.Unavailable, DocumentsSection.Unavailable)).GetProperty("finance");
 
-        var none = ToOperand(new MatterSummaryInput(new MatterFacts(), HealthSection.Unavailable,
-            BuildFinance(summary, new MatterFinanceAlerts(MatterFinanceAlertOutcome.Ok, [])), EventsSection.Unavailable, DocumentsSection.Unavailable));
-        none.GetProperty("finance").GetProperty("activeSignals").GetRawText().Should().Be("[]", "a successful read with none is known to be none");
+        json.GetProperty("budgetVariance").GetDecimal().Should().Be(-500m);
+        json.TryGetProperty("activeSignals", out _).Should().BeFalse("an empty list would read as \"no alerts\"; alerts are never part of the summary");
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -580,8 +583,6 @@ public sealed class MatterSummaryWorkflowTests
         public Mock<IActionRunner> Runner { get; } = new(MockBehavior.Strict);
         public Mock<IFinanceSummaryService> Finance { get; } = new(MockBehavior.Strict);
 
-        /// <summary>ebilling-r1 task 201: strict, so a read of the alerts this world does not expect fails the case.</summary>
-        public Mock<IMatterFinanceAlertReader> Alerts { get; } = new(MockBehavior.Strict);
         public Mock<AnalysisActionService> Actions { get; }
         public List<string> Paths { get; } = [];
         public HashSet<Guid> HiddenDocuments { get; } = [];
@@ -661,7 +662,7 @@ public sealed class MatterSummaryWorkflowTests
                     accessor.HttpContext = new DefaultHttpContext { RequestServices = services.BuildServiceProvider(), TraceIdentifier = "trace-032b" };
                 }
 
-                return new MatterSummaryWorkflow(UserClient.Object, Actions.Object, Runner.Object, Finance.Object, Alerts.Object, accessor,
+                return new MatterSummaryWorkflow(UserClient.Object, Actions.Object, Runner.Object, Finance.Object, accessor,
                     NullLogger<MatterSummaryWorkflow>.Instance);
             }
         }

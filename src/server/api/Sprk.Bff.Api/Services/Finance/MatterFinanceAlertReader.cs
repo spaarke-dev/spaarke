@@ -9,7 +9,8 @@ namespace Sprk.Bff.Api.Services.Finance;
 //
 // PLACEMENT JUSTIFICATION (CLAUDE.md section 10; .claude/constraints/bff-extensions.md). A scoped service in the existing Finance area
 // of the BFF, registered in FinanceModule beside IFinanceSummaryService: no package, no endpoint, no background work, no AI-internal type.
-// Its callers are GetMatterFinanceTool (per request) and MatterSummaryWorkflow (only when a user is present).
+// Its one caller is GetMatterFinanceTool (per request). MatterSummaryWorkflow does NOT call it: the matter summary is saved to the matter for
+// every reader, so it never carries per-caller alerts (owner decision 2026-12-15).
 //
 // COMPONENT JUSTIFICATION (CLAUDE.md section 11).
 //   Existing: SignalReadService.ReadAsync (every Signal read a user sees, as the caller), FinanceSignalPolicies (which policies are finance
