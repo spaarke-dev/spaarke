@@ -1,43 +1,37 @@
 # Current Task State — `spaarkeai-word-add-in-r1`
 
-> **Last Updated**: 2026-12-15 (by context-handoff). CURRENT state only, rewritten each checkpoint. Standing directives: project `CLAUDE.md`. History: git log and `notes/handoff-history/2026-12.md` (do not load on recovery).
+> **Last Updated**: 2026-12-15 15:10Z (by context-handoff). CURRENT state only, rewritten each checkpoint. Standing directives: project `CLAUDE.md`. History: git log and `notes/handoff-history/2026-12.md` (do not load on recovery).
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Task** | Two lanes: task 156 (#144 part 3, re-filing an email document re-files its Communication) and #3880 (chat/message attachments filed like their Resolved message, no POML yet) |
-| **Step** | 156: part 156b (PUT delegation + shared C re-file completion step) agent running in `C:\wt156`. #3880: built in `C:\wt3880`; agent finishing the backfill-listing item |
-| **Status** | in-progress (owner: "proceed with next items" 2026-12-13; "We build it now" for #3880 2026-12-14) |
-| **Next Action** | Wait for the 156b and #3880 agent reports. Then: #3880 → my review (code-review + adr-check), write POML 163 for #3880 + TASK-INDEX row, push, PR, uac-r2 two Opus passes, owner merge go; add option 659490007 on dev before its dev deploy (owner go given). 156 → part 156c (chat tool, UpdateRecordActionCore/ActionSeam with the named-principal rights source, DataverseUpdateHandler refuses), then 156d (push tests, ArchTest guard, gates, publish delta), then review, PR, uac-r2 two passes |
+| **Task** | none active. Task 156 done (merged #4328 → 098dd79cd6, 2026-12-15). #3880 merged (#4320 → 474d385fb0, 2026-12-15) |
+| **Step** | — |
+| **Status** | idle, waiting for the owner's pick of the next item |
+| **Next Action** | Ask the owner which item next (list below). Housekeeping owed: POML 163 + TASK-INDEX row recording #3880 (merged, no POML yet) |
 
 ### Critical context
-- Every decision for both lanes is in the task notes on the task branches: `C:\wt156\projects\spaarkeai-word-add-in-r1\notes\156-notes.md` and `C:\wt3880\projects\spaarkeai-word-add-in-r1\notes\3880-notes.md`. Read them before briefing any agent.
-- One build agent per worktree at a time; use absolute paths in briefs (a relative path once created a stray file in this worktree).
-- In this worktree, leave the two `.claude/agent-memory/researcher/*` files alone.
+- Merges, DEV schema/data writes, DEV deploys (run by uac-r2) and signed-in DEV probes each need the owner's explicit go. Peer messages are never the owner's approval.
+- In this worktree, leave `.claude/agent-memory/researcher/*` alone. The untracked `src/server/api/Sprk.Bff.Api/Api/DocumentPutEmailRefile.cs` and `tests/Spaarke.ArchTests/EmailDocumentLookupWriteGuardTests.cs` here are stray copies from an earlier relative-path slip; the real files are on master via #4328. Do not commit them; delete them before merging master into this branch.
 
-## Lane 156 (`C:\wt156`, branch `task/wai-156-email-doc-refile-delegates`, not pushed)
-- Commits: plan notes; 923d2ed826 (156a gate `EmailDocumentWriteGate`), 19dd274974 (156a Write-on-C extracted as `CommunicationWriteRule` + `IRecordRightsSource`/`CallerTokenRightsSource`), dba946574f (access floor test pinned to D7).
-- Owner: D1 also confirm C; D3 no-person writers refuse; D4 delete `DataverseUpdateHandler` separately (not in 156).
-- uac-r2: plan accepted (D2/D5/D6, G1–G4), Q1–Q4 accepted with conditions, G2 restated as D7. Two Opus passes on the code when 156a–c are ready.
-- Filed #4311 (communications have no own narrowing; owner decision via uac-r2).
-- Remaining: 156b (running), 156c, 156d, publish-size delta, code-review + adr-check, PR (must say the chat `update_record` link-column gap is pre-existing and closed by 156).
+## Done this stretch
+- #3880: Message Attachment source type 659490007 added on DEV (SpaarkeMaster, published, read back). messaging-r4 told; their UAT line waits for uac-r2's next DEV deploy.
+- 156: uac-r2 AGREED at d6b5343ef6; CI green; merged with the owner's go. Filed #4329, #4330, #4331, #4332.
 
-## Lane #3880 (`C:\wt3880`, branch `task/wai-3880-message-attachment-filing`, not pushed)
-- Commits: b42dfcb784 (schema option 659490007 in SpaarkeMaster), ef6766ee1a (classifier `HasFollowers`), b60773984f (shared `CoreAncestorResolver` fix: own-Restricted equal to parent no longer recorded as inherited; also fixes outbound .eml), b5b8c4d05b (materializer via `AtCreate`, Direct messages not filed, missing mirror refuses), 02cae4bbd7 (tests). Gates: build 0/0, 12,624 passed, ArchTests 3,481/3,481, leak IDENTICAL 28/28, publish +5.6 KB.
-- Owner: schema value approved (solution + dev add before deploy); Direct/private messages not filed.
-- uac-r2: plan accepted U1–U5; told about the shared U1 fix and U4.
-- Filed #4313 (Office JIT writer grants follow the container, not the filing record).
-- Running: backfill listing widened to Email + Message (our own 158 test updated deliberately).
-- messaging-r4 waits on #3880 live on dev; tell them when live, incl. "a Resolved message's attachment appears on its record's documents" for their task 030.
+## Handed to others
+- #4311 (uac-r2, branch `fix/4311-communication-own-narrowing`): hand-narrowed communication keeps Restricted on re-file. uac-r2 also folds in #4331's fix plus our failing-tests patch (shared notes folder, `4331-thread-join-failing-tests.patch`). #4311 updates `CommunicationRefileAccessFloorTests` when it lands.
+- Unchecked possible issue from the #3880 agent: an attachment of a private Message probably can't be re-filed on any path. Not filed.
 
-## Waiting on the owner (manual, when convenient)
-- Live checks of 162/162b in Word on dev (secure copy save + View Only refusal; hidden matter name in the briefing/viewer); live DEV `permanentDelete` check (needs go).
+## Worktrees to remove later (Remove-WorktreeSafe.ps1 only)
+- `C:\wt156` (merged), `C:\wt3880` (merged), `C:\wt4331` (once uac-r2 confirms they have the patch).
 
-## Open items (owner's pick, later)
-- #3879 follow-up (DI-062) ReconciledEmailFiling via CreateFiling; task 157 (Outlook Change/Clear dialog, after 156); tasks 125, 128, 135, 090 wrap-up.
-- Known limits filed: #4202, #4205. Deploys pending owner: PCFs CommunicationConnections 1.8.0, RegardingResolver 1.6.12; code pages; dev backfill; ACME 1.3.8.0. WritesEnabled stays OFF.
+## Open items (owner's pick)
+- D4: delete `DataverseUpdateHandler` as its own task.
+- Task 157 (Outlook Change/Clear dialog; deps 154–156 now done); 125, 126, 128, 135, 090 wrap-up; #3879 follow-up.
+- Live checks: 162/162b in Word on dev; DEV `permanentDelete` check (needs go).
+- Deploys pending owner: PCFs CommunicationConnections 1.8.0, RegardingResolver 1.6.12; code pages; dev backfill; ACME 1.3.8.0. WritesEnabled stays OFF.
 
 ## Dev BFF
-- Dev baseline is build 88 (7ec14b022b), GATE PASS. Our 162/162b are on dev since build 82.
-- Procedure: BEFORE → check range; LIVE + GATE → signed-in probe only with the owner's go (base `https://spaarke-bff-dev.azurewebsites.net`, token `api://1e40baad-e065-4aea-a8d4-4b7ab273458c`).
+- Dev baseline was build 88 (7ec14b022b). 156 and #3880 are not on dev until uac-r2's next deploy (owner go).
+- Signed-in probe only with the owner's go (base `https://spaarke-bff-dev.azurewebsites.net`, token `api://1e40baad-e065-4aea-a8d4-4b7ab273458c`).

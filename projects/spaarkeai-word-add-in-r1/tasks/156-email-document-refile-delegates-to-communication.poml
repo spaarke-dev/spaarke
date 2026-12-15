@@ -4,7 +4,7 @@
     <title>Task 144 part 3: re-filing an email document re-files its Communication (every BFF document write path), with a guard</title>
     <phase>Phase 7: email filing alignment (task 144, owner 2026-12-04)</phase>
     <gate>after 154 and 159; done only with field-mapping-r1 task 080 merged</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies BFF endpoints and AI write nodes on an authorization path; adds an ArchTest guard; tags bff-api, auth.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -111,6 +111,13 @@
     <criterion testable="true">The field-mapping batch push reports an unfinished outcome (not success) when the delegated C re-file cannot finish.</criterion>
   </acceptance-criteria>
 
+  <notes>
+    Done 2026-12-15: merged PR #4328 (squash 098dd79cd6) with owner's go; uac-r2 AGREED at d6b5343ef6. Full decision record: notes/156-notes.md on the task branch (now on master).
+    Every BFF document write path decides through EmailDocumentWriteGate: PUT and child-records delegate to the Communication re-file when the email document follows C as stored; AI update node and chat tool use the same gate; DataverseUpdateHandler refuses; field-mapping push keeps 080's refusal (D5). ArchTest guards EmailDocumentLookupWriteGuardTests (Rules A-C) and RefileWriterAfterRefileGuard. #3880's Message Attachment source type (659490007) is treated as email class.
+    Checks at d6b5343ef6: BFF Release build 0/0, ArchTests 3,505/3,505, filtered BFF tests 9,721/9,721, CI all green.
+    Out-of-scope defects filed: #4329 (field-mapping push re-files without the inherited refresh), #4330 (Rule C does not resolve constants), #4331 (thread join keeps old inherited Access Permission; fix folds into #4311), #4332 (SourceType comment lacks 659490007).
+    rework: fix-round-2 task 156
+  </notes>
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
