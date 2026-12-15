@@ -21,7 +21,10 @@ namespace Sprk.Bff.Api.Tests.Services.Ai.Chat;
 ///   (Dataverse resolver is NOT called).
 /// - <see cref="AnalysisChatContextResolver.ResolveAsync"/> calls Dataverse resolution on cache miss
 ///   and caches the result with a 30-minute absolute TTL (ADR-009).
-/// - Cache key format: <c>chat-context:{tenantId}:{analysisId}</c>.
+/// - Cache key format: <c>tenant:{tenantId}:analysis-chat-context:{analysisId}:{entityType|none}:v2</c>
+///   (GitHub #4309: the cached command catalog depends on the host entity type).
+/// - The resolver reads <c>sprk_analysis</c> with exactly <see cref="AnalysisChatContextResolver.AnalysisContextColumns"/>
+///   and never reads the record a host context names (GitHub #4309).
 /// - Capability 100000004 (selection_revise) → <see cref="InlineActionInfo"/> with actionType='diff'.
 /// - All 7 capabilities in <see cref="AnalysisChatContextResolver.CapabilityToActionMap"/> map to
 ///   the correct <see cref="PlaybookCapabilities"/> string and actionType.
@@ -31,9 +34,10 @@ public class AnalysisChatContextResolverTests
 {
     private const string AnalysisId = "11111111-2222-3333-4444-555555555555";
     private const string TenantId = "tenant-test-001";
-    // Post-FR-05 cache key format: tenant:{tenantId}:analysis-chat-context:{analysisId}:v1
+    // Post-#4309 cache key format: tenant:{tenantId}:analysis-chat-context:{analysisId}:{entityType|none}:v2
     private const string CacheKeyPrefix = "tenant:";
     private const string CacheResource = "analysis-chat-context";
+    private static readonly string NoEntityCacheId = $"{AnalysisId}:none";
 
     private readonly Mock<IGenericEntityService> _entityServiceMock;
     private readonly InMemoryTenantCache _cache;
@@ -46,12 +50,12 @@ public class AnalysisChatContextResolverTests
         _cache = new InMemoryTenantCache();
         _loggerMock = new Mock<ILogger<AnalysisChatContextResolver>>();
 
-        // Default entity service mock: return a minimal sprk_analysisoutput record
+        // Default entity service mock: return a minimal sprk_analysis record
         // with no playbook reference (falls back to all-capabilities stub behaviour)
-        var analysisEntity = new Entity("sprk_analysisoutput", Guid.Parse(AnalysisId));
+        var analysisEntity = new Entity("sprk_analysis", Guid.Parse(AnalysisId));
         _entityServiceMock
             .Setup(e => e.RetrieveAsync(
-                "sprk_analysisoutput",
+                "sprk_analysis",
                 Guid.Parse(AnalysisId),
                 It.IsAny<string[]>(),
                 It.IsAny<CancellationToken>()))
@@ -77,8 +81,44 @@ public class AnalysisChatContextResolverTests
         // Act
         var key = AnalysisChatContextResolver.BuildCacheKey(TenantId, AnalysisId);
 
-        // Assert — FR-05 on-wire format
-        key.Should().Be($"tenant:{TenantId}:{CacheResource}:{AnalysisId}:v1");
+        // Assert — FR-05 on-wire format; no host entity type → the fixed "none" token (#4309)
+        key.Should().Be($"tenant:{TenantId}:{CacheResource}:{AnalysisId}:none:v2");
+    }
+
+    [Theory]
+    [InlineData("sprk_matter", "matter")]
+    [InlineData("matter", "matter")]
+    [InlineData("MATTER", "matter")]
+    [InlineData("sprk_project", "project")]
+    [InlineData("sprk_servicerequest", "sprk_servicerequest")]
+    [InlineData(null, "none")]
+    [InlineData("", "none")]
+    [InlineData("   ", "none")]
+    public void BuildCacheKey_CarriesTheNormalizedEntityType(string? entityType, string expectedToken)
+    {
+        // Act
+        var key = AnalysisChatContextResolver.BuildCacheKey(TenantId, AnalysisId, entityType);
+
+        // Assert — #4309: the cached command catalog depends on the host entity type
+        key.Should().Be($"tenant:{TenantId}:{CacheResource}:{AnalysisId}:{expectedToken}:v2");
+    }
+
+    [Fact]
+    public void BuildCacheKey_DiffersByEntityType()
+    {
+        var none = AnalysisChatContextResolver.BuildCacheKey(TenantId, AnalysisId);
+        var matter = AnalysisChatContextResolver.BuildCacheKey(TenantId, AnalysisId, "sprk_matter");
+        var project = AnalysisChatContextResolver.BuildCacheKey(TenantId, AnalysisId, "sprk_project");
+
+        new[] { none, matter, project }.Should().OnlyHaveUniqueItems(
+            "a response resolved for one host entity type must never be served for another");
+    }
+
+    [Fact]
+    public void CacheVersion_IsBumpedForTheEntityTypeKey()
+    {
+        // #4309: v1 entries were keyed by analysis id alone; v2 keys carry the entity type.
+        AnalysisChatContextResolver.CacheVersion.Should().Be(2);
     }
 
     [Theory]
@@ -90,10 +130,10 @@ public class AnalysisChatContextResolverTests
         // Act
         var key = AnalysisChatContextResolver.BuildCacheKey(TenantId, id);
 
-        // Assert — FR-05 key: tenant:{tid}:{resource}:{id}:v1
+        // Assert — FR-05 key: tenant:{tid}:{resource}:{id}:{entityType|none}:v2
         key.Should().StartWith(CacheKeyPrefix);
         key.Should().Contain(id);
-        key.Should().EndWith(":v1");
+        key.Should().EndWith(":v2");
     }
 
     [Fact]
@@ -113,7 +153,7 @@ public class AnalysisChatContextResolverTests
         // Arrange — seed the FR-05 in-memory tenant cache with a known response
         var cachedResponse = BuildStubResponse(AnalysisId);
         await _cache.SetAsync<AnalysisChatContextResponse>(
-            TenantId, CacheResource, AnalysisId, 1, cachedResponse);
+            TenantId, CacheResource, NoEntityCacheId, AnalysisChatContextResolver.CacheVersion, cachedResponse);
 
         // Act
         var result = await _sut.ResolveAsync(AnalysisId, TenantId);
@@ -130,7 +170,7 @@ public class AnalysisChatContextResolverTests
         // Arrange — seed cache; Dataverse mock would have been invoked on miss
         var cachedResponse = BuildStubResponse(AnalysisId);
         await _cache.SetAsync<AnalysisChatContextResponse>(
-            TenantId, CacheResource, AnalysisId, 1, cachedResponse);
+            TenantId, CacheResource, NoEntityCacheId, AnalysisChatContextResolver.CacheVersion, cachedResponse);
 
         // Act
         await _sut.ResolveAsync(AnalysisId, TenantId);
@@ -157,7 +197,7 @@ public class AnalysisChatContextResolverTests
 
         // Assert — entry was written to the FR-05 cache slot
         var cached = await _cache.GetAsync<AnalysisChatContextResponse>(
-            TenantId, CacheResource, AnalysisId, 1);
+            TenantId, CacheResource, NoEntityCacheId, AnalysisChatContextResolver.CacheVersion);
         cached.Should().NotBeNull("the resolver must write the resolved context back to the cache");
         cached!.AnalysisContext.AnalysisId.Should().Be(AnalysisId);
     }
@@ -190,9 +230,112 @@ public class AnalysisChatContextResolverTests
 
         // Assert — cached entry round-trips the AnalysisId
         var cached = await _cache.GetAsync<AnalysisChatContextResponse>(
-            TenantId, CacheResource, AnalysisId, 1);
+            TenantId, CacheResource, NoEntityCacheId, AnalysisChatContextResolver.CacheVersion);
         cached.Should().NotBeNull();
         cached!.AnalysisContext.AnalysisId.Should().Be(AnalysisId);
+    }
+
+    // =========================================================================
+    // GitHub #4309 — what the resolver reads
+    // =========================================================================
+
+    [Fact]
+    public async Task ResolveAsync_RetrievesSprkAnalysis_WithExactlyTheThreeLiveColumns()
+    {
+        // Act
+        await _sut.ResolveAsync(AnalysisId, TenantId);
+
+        // Assert — the client sends the sprk_analysis id; the columns exist on sprk_analysis (spaarkedev1, 2026-12-15)
+        _entityServiceMock.Verify(
+            e => e.RetrieveAsync(
+                "sprk_analysis",
+                Guid.Parse(AnalysisId),
+                It.Is<string[]>(c => c.SequenceEqual(new[] { "sprk_playbook", "sprk_documentid", "sprk_containerid" })),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+        _entityServiceMock.Verify(
+            e => e.RetrieveAsync("sprk_analysisoutput", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_MapsThePlaybookDocumentAndContainer_FromTheAnalysisRow()
+    {
+        // Arrange
+        var playbookId = Guid.NewGuid();
+        var documentId = Guid.NewGuid();
+        var analysis = new Entity("sprk_analysis", Guid.Parse(AnalysisId))
+        {
+            ["sprk_playbook"] = new EntityReference("sprk_analysisplaybook", playbookId),
+            ["sprk_documentid"] = new EntityReference("sprk_document", documentId),
+            ["sprk_containerid"] = "container-4309",
+        };
+        _entityServiceMock
+            .Setup(e => e.RetrieveAsync("sprk_analysis", Guid.Parse(AnalysisId), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(analysis);
+        _entityServiceMock
+            .Setup(e => e.RetrieveAsync("sprk_analysisplaybook", playbookId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Entity("sprk_analysisplaybook", playbookId)
+            {
+                ["sprk_name"] = "Clause Review",
+                ["sprk_playbookcapabilities"] = new OptionSetValueCollection(new List<OptionSetValue> { new(100000004) }),
+            });
+
+        // Act
+        var result = await _sut.ResolveAsync(AnalysisId, TenantId);
+
+        // Assert
+        result.Should().NotBeNull();
+        result!.DefaultPlaybookId.Should().Be(playbookId.ToString());
+        result.DefaultPlaybookName.Should().Be("Clause Review");
+        result.InlineActions.Should().ContainSingle(a => a.Id == PlaybookCapabilities.SelectionRevise);
+        result.AnalysisContext.SourceFileId.Should().Be(documentId.ToString());
+        result.AnalysisContext.SourceContainerId.Should().Be("container-4309");
+        result.AnalysisContext.AnalysisType.Should().BeNull("sprk_analysis has no string analysis-type column");
+    }
+
+    [Theory]
+    [InlineData("sprk_matter")]
+    [InlineData("matter")]
+    [InlineData("sprk_project")]
+    [InlineData("sprk_invoice")]
+    public async Task ResolveAsync_HostContextWithEntityId_RetrievesNoEntityRecord(string entityType)
+    {
+        // Arrange — a record the old Step 3 would have read app-only and returned
+        var entityId = Guid.NewGuid();
+        _entityServiceMock
+            .Setup(e => e.RetrieveAsync(It.IsNotIn("sprk_analysis"), entityId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Entity(entityType, entityId) { ["sprk_mattertype"] = "secret-type", ["sprk_practicearea"] = "secret-area" });
+
+        // Act
+        var result = await _sut.ResolveAsync(AnalysisId, TenantId, new ChatHostContext(entityType, entityId.ToString()));
+
+        // Assert — #4309: no record named by the host context is read; MatterType/PracticeArea stay null
+        result.Should().NotBeNull();
+        result!.AnalysisContext.MatterType.Should().BeNull();
+        result.AnalysisContext.PracticeArea.Should().BeNull();
+        _entityServiceMock.Verify(
+            e => e.RetrieveAsync(It.IsAny<string>(), entityId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_CachesPerEntityType_AndDoesNotServeAnotherEntityTypesEntry()
+    {
+        // Act — resolve for a matter host, then for a project host
+        await _sut.ResolveAsync(AnalysisId, TenantId, new ChatHostContext("sprk_matter", Guid.NewGuid().ToString()));
+        await _sut.ResolveAsync(AnalysisId, TenantId, new ChatHostContext("sprk_project", Guid.NewGuid().ToString()));
+
+        // Assert — two cache entries, and each host type went to Dataverse (no cross-type cache hit)
+        (await _cache.GetAsync<AnalysisChatContextResponse>(TenantId, CacheResource, $"{AnalysisId}:matter",
+            AnalysisChatContextResolver.CacheVersion)).Should().NotBeNull();
+        (await _cache.GetAsync<AnalysisChatContextResponse>(TenantId, CacheResource, $"{AnalysisId}:project",
+            AnalysisChatContextResolver.CacheVersion)).Should().NotBeNull();
+        (await _cache.GetAsync<AnalysisChatContextResponse>(TenantId, CacheResource, NoEntityCacheId,
+            AnalysisChatContextResolver.CacheVersion)).Should().BeNull();
+        _entityServiceMock.Verify(
+            e => e.RetrieveAsync("sprk_analysis", Guid.Parse(AnalysisId), It.IsAny<string[]>(), It.IsAny<CancellationToken>()),
+            Times.Exactly(2));
     }
 
     // =========================================================================

@@ -2,6 +2,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Models.Ai.Chat;
 
@@ -11,17 +12,23 @@ namespace Sprk.Bff.Api.Services.Ai.Chat;
 /// Resolves the analysis-scoped SprkChat context for a given <c>analysisId</c>.
 ///
 /// Resolution steps (R2-020 — replaces the stub from R1):
-///   1. Check Redis cache (ADR-009 — cache key: <c>chat-context:{tenantId}:{analysisId}</c>).
-///   2. On cache miss: query Dataverse for the <c>sprk_analysisoutput</c> record,
-///      the related <c>sprk_analysisplaybook</c>, and entity record.
+///   1. Check Redis cache (ADR-009 — see <see cref="BuildCacheKey"/>).
+///   2. On cache miss: read the <c>sprk_analysis</c> record (app-only, ids only) and the related
+///      <c>sprk_analysisplaybook</c>.
 ///   3. Map <c>sprk_playbookcapabilities</c> integers to <see cref="InlineActionInfo"/>
 ///      using the static <see cref="CapabilityToActionMap"/> dictionary.
 ///   4. Resolve commands via <see cref="DynamicCommandResolver"/>.
 ///   5. Build <see cref="AnalysisChatContextResponse"/> and store in Redis with a
 ///      30-minute absolute TTL before returning.
 ///
-/// Caching (ADR-009, ADR-014): Redis-first with 30-minute absolute TTL.
-/// Cache key pattern: <c>chat-context:{tenantId}:{analysisId}</c> (tenant-scoped per ADR-014).
+/// Authorization is NOT decided here: the only route that calls this resolver
+/// (<c>GET /api/ai/chat/context-mappings/analysis/{analysisId:guid}</c>) runs the analysis-read rule first
+/// (GitHub #4309). The resolver reads no record named by the optional host context: the host entity TYPE only
+/// selects the command catalog, and <see cref="AnalysisContextInfo.MatterType"/> /
+/// <see cref="AnalysisContextInfo.PracticeArea"/> are always null.
+///
+/// Caching (ADR-009, ADR-014): Redis-first with 30-minute absolute TTL, keyed by tenant, analysis id and the
+/// normalized host entity type (the cached command catalog depends on it).
 ///
 /// Lifetime: Scoped — depends on <see cref="IGenericEntityService"/> (singleton).
 /// Scoped limits per-request visibility and aligns with ChatContextMappingService lifetime.
@@ -34,18 +41,43 @@ public class AnalysisChatContextResolver
     /// <summary>Tenant-cache resource name for analysis-context payloads (FR-05).</summary>
     internal const string CacheResource = "analysis-chat-context";
 
-    /// <summary>Tenant-cache schema version for analysis-context payloads.</summary>
-    internal const int CacheVersion = 1;
+    /// <summary>
+    /// Tenant-cache schema version for analysis-context payloads. v2 (GitHub #4309): the cache id carries the host
+    /// entity type, so v1 entries (keyed by analysis id alone) are never read again and expire through their TTL.
+    /// </summary>
+    internal const int CacheVersion = 2;
 
     /// <summary>Legacy alias retained for tests that referenced the pre-FR-05 prefix constant.</summary>
     internal const string CacheKeyPrefix = "tenant:";
 
+    /// <summary>The cache-id token for a request with no host entity type.</summary>
+    internal const string NoEntityTypeToken = "none";
+
+    /// <summary>
+    /// The <c>sprk_analysis</c> columns the resolver reads (live spaarkedev1 metadata, 2026-12-15): the playbook lookup
+    /// (to <c>sprk_analysisplaybook</c>), the source document lookup (to <c>sprk_document</c>) and the SPE container id.
+    /// There is no string analysis-type column, so <see cref="AnalysisContextInfo.AnalysisType"/> is always null.
+    /// </summary>
+    internal static readonly string[] AnalysisContextColumns = ["sprk_playbook", "sprk_documentid", "sprk_containerid"];
+
+    /// <summary>
+    /// The tenant-cache <c>id</c> component: <c>{analysisId}:{entityType}</c>, where the entity type is the host
+    /// entity type normalized by <see cref="EntityTypeNormalizer"/> and lower-cased, or
+    /// <see cref="NoEntityTypeToken"/> when there is none. The cached response carries the host-entity command
+    /// catalog, so a response built for one entity type is never served for another.
+    /// </summary>
+    internal static string BuildCacheId(string analysisId, string? entityType)
+    {
+        var normalized = EntityTypeNormalizer.Normalize(entityType)?.Trim().ToLowerInvariant();
+        return $"{analysisId}:{(string.IsNullOrEmpty(normalized) ? NoEntityTypeToken : normalized)}";
+    }
+
     /// <summary>
     /// Reproduces the on-wire cache key produced by <see cref="ITenantCache"/> for legacy
-    /// test consumers. Format: <c>tenant:{tenantId}:analysis-chat-context:{analysisId}:v1</c>.
+    /// test consumers. Format: <c>tenant:{tenantId}:analysis-chat-context:{analysisId}:{entityType|none}:v2</c>.
     /// </summary>
-    internal static string BuildCacheKey(string tenantId, string analysisId)
-        => $"tenant:{tenantId}:{CacheResource}:{analysisId}:v{CacheVersion}";
+    internal static string BuildCacheKey(string tenantId, string analysisId, string? entityType = null)
+        => $"tenant:{tenantId}:{CacheResource}:{BuildCacheId(analysisId, entityType)}:v{CacheVersion}";
 
     /// <summary>
     /// Static mapping from <c>sprk_playbookcapabilities</c> Dataverse option set integer values
@@ -119,6 +151,9 @@ public class AnalysisChatContextResolver
     ///   * This is a TEST SEAM — it does not disable the resolver in production; it provides
     ///     an alternate response only for non-GUID IDs in the in-process test factory.
     ///   * Production GUIDs always traverse the Dataverse path unchanged.
+    ///
+    /// Since GitHub #4309 the route is <c>{analysisId:guid}</c>, so a non-GUID id never reaches the resolver through
+    /// HTTP; the seam is only reachable by direct construction.
     /// </summary>
     internal const string TestStubConfigKey = "Analysis:UseStubResolver";
 
@@ -154,7 +189,7 @@ public class AnalysisChatContextResolver
     /// caches the result with a 30-minute absolute TTL, and returns.
     /// Returns <c>null</c> when the analysis record cannot be found or resolution fails.
     /// </summary>
-    /// <param name="analysisId">The <c>sprk_analysisoutput</c> record ID (GUID string or alternate key).</param>
+    /// <param name="analysisId">The <c>sprk_analysis</c> record ID (GUID string).</param>
     /// <param name="tenantId">Tenant ID for cache key scoping (ADR-014).</param>
     /// <param name="hostContext">Optional host context for entity-scoped queries (ADR-013).</param>
     /// <param name="ct">Cancellation token.</param>
@@ -188,11 +223,13 @@ public class AnalysisChatContextResolver
             return BuildCannedTestStubResponse(analysisId);
         }
 
-        // Hot path: Redis cache (ADR-009 — Redis first). Tenant-scoped via ITenantCache (FR-05).
+        // Hot path: Redis cache (ADR-009 — Redis first). Tenant-scoped via ITenantCache (FR-05); the id carries the
+        // host entity type because the cached command catalog depends on it (GitHub #4309).
+        var cacheId = BuildCacheId(analysisId, hostContext?.EntityType);
         try
         {
             var cached = await _cache.GetAsync<AnalysisChatContextResponse>(
-                tenantId, CacheResource, analysisId, CacheVersion, ct: ct);
+                tenantId, CacheResource, cacheId, CacheVersion, ct: ct);
             if (cached is not null)
             {
                 _logger.LogDebug(
@@ -221,20 +258,20 @@ public class AnalysisChatContextResolver
         }
 
         // Cache the result with a 30-minute absolute TTL (ADR-009)
-        await CacheContextAsync(tenantId, analysisId, response, ct);
+        await CacheContextAsync(tenantId, analysisId, cacheId, response, ct);
 
         return response;
     }
 
     /// <summary>
-    /// Queries Dataverse for the <c>sprk_analysisoutput</c> record and related entities
+    /// Queries Dataverse for the <c>sprk_analysis</c> record and its playbook
     /// to build the full <see cref="AnalysisChatContextResponse"/>.
     ///
-    /// Resolution pipeline (R2-020):
-    ///   Step 1: Query <c>sprk_analysisoutput</c> → get playbook lookup + source file + container
+    /// Resolution pipeline (R2-020; GitHub #4309):
+    ///   Step 1: Query <c>sprk_analysis</c> (<see cref="AnalysisContextColumns"/>) → playbook lookup, source document, container
     ///   Step 2: Query <c>sprk_analysisplaybook</c> → get capabilities, name, description
-    ///   Step 3: Query entity/matter record for entity-specific context
-    ///   Step 4: Resolve dynamic command catalog via DynamicCommandResolver
+    ///   Step 3: (removed, GitHub #4309) — no record named by the host context is read; MatterType and PracticeArea are null
+    ///   Step 4: Resolve dynamic command catalog via DynamicCommandResolver (host entity TYPE only)
     ///   Step 5: Assemble the full AnalysisChatContextResponse
     /// </summary>
     private async Task<AnalysisChatContextResponse?> ResolveFromDataverseAsync(
@@ -251,7 +288,7 @@ public class AnalysisChatContextResolver
                 analysisId, tenantId);
 
             // =================================================================
-            // Step 1: Query sprk_analysisoutput to get the playbook lookup
+            // Step 1: Query sprk_analysis (the id the route names) for the playbook lookup
             // =================================================================
             if (!Guid.TryParse(analysisId, out var analysisGuid))
             {
@@ -260,33 +297,28 @@ public class AnalysisChatContextResolver
                 return null;
             }
 
-            Entity analysisOutput;
+            Entity analysis;
             try
             {
-                analysisOutput = await _entityService.RetrieveAsync(
-                    "sprk_analysisoutput",
+                analysis = await _entityService.RetrieveAsync(
+                    AnalysisAuthorizationFilter.AnalysisEntityLogicalName,
                     analysisGuid,
-                    new[]
-                    {
-                        "sprk_analysisplaybookid",  // Lookup to sprk_analysisplaybook
-                        "sprk_analysistype",        // Analysis type (option set or string)
-                        "sprk_spefileid",           // Source file lookup
-                        "sprk_containerid",         // SPE container ID
-                    },
+                    AnalysisContextColumns,
                     ct);
             }
             catch (Exception ex)
             {
                 _logger.LogWarning(ex,
-                    "Failed to retrieve sprk_analysisoutput record {AnalysisId}", analysisId);
+                    "Failed to retrieve sprk_analysis record {AnalysisId}", analysisId);
                 return null;
             }
 
-            // Extract playbook reference from the analysis output
-            var playbookRef = analysisOutput.GetAttributeValue<EntityReference>("sprk_analysisplaybookid");
-            var analysisType = analysisOutput.GetAttributeValue<string>("sprk_analysistype");
-            var sourceFileRef = analysisOutput.GetAttributeValue<EntityReference>("sprk_spefileid");
-            var sourceContainerId = analysisOutput.GetAttributeValue<string>("sprk_containerid");
+            // sprk_playbook → sprk_analysisplaybook; sprk_documentid → sprk_document; sprk_containerid is a string.
+            // sprk_analysis has no string analysis-type column, so AnalysisType stays null.
+            var playbookRef = analysis.GetAttributeValue<EntityReference>("sprk_playbook");
+            string? analysisType = null;
+            var sourceFileRef = analysis.GetAttributeValue<EntityReference>("sprk_documentid");
+            var sourceContainerId = analysis.GetAttributeValue<string>("sprk_containerid");
 
             // =================================================================
             // Step 2: Query sprk_analysisplaybook for capabilities and metadata
@@ -343,52 +375,11 @@ public class AnalysisChatContextResolver
             }
 
             // =================================================================
-            // Step 3: Query entity/matter record for entity-specific context
+            // Step 3 (removed, GitHub #4309): the record the optional host context names is NOT read. It was read
+            // app-only and unchecked, and its fields reached a response cached for every caller of the analysis.
             // =================================================================
             string? matterType = null;
             string? practiceArea = null;
-
-            if (hostContext is not null &&
-                !string.IsNullOrWhiteSpace(hostContext.EntityType) &&
-                !string.IsNullOrWhiteSpace(hostContext.EntityId) &&
-                Guid.TryParse(hostContext.EntityId, out var entityGuid))
-            {
-                try
-                {
-                    // Query the entity record for context-specific fields
-                    // For matters: sprk_mattertype, sprk_practicearea
-                    // Entity type determines which columns to query
-                    var entityColumns = GetEntityContextColumns(hostContext.EntityType);
-
-                    if (entityColumns.Length > 0)
-                    {
-                        // R7 Wave 12 task 150 (audit 120 Gap A): hostContext.EntityType is now
-                        // BFF-boundary-normalized to canonical short form (e.g. "matter"); map
-                        // back to the raw Dataverse logical name (e.g. "sprk_matter") for
-                        // IDataverseEntityService.RetrieveAsync.
-                        var dataverseLogicalName = ToDataverseLogicalName(hostContext.EntityType);
-                        var entityRecord = await _entityService.RetrieveAsync(
-                            dataverseLogicalName,
-                            entityGuid,
-                            entityColumns,
-                            ct);
-
-                        matterType = entityRecord.GetAttributeValue<string>("sprk_mattertype");
-                        practiceArea = entityRecord.GetAttributeValue<string>("sprk_practicearea");
-
-                        _logger.LogDebug(
-                            "Resolved entity context for {EntityType}/{EntityId} on analysis {AnalysisId}",
-                            hostContext.EntityType, hostContext.EntityId, analysisId);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    // Soft failure — entity context is enhancing, not required
-                    _logger.LogWarning(ex,
-                        "Failed to retrieve entity context ({EntityType}/{EntityId}) for analysis {AnalysisId}; continuing without entity metadata",
-                        hostContext.EntityType, hostContext.EntityId, analysisId);
-                }
-            }
 
             // =================================================================
             // Step 4: Resolve dynamic command catalog
@@ -522,47 +513,6 @@ public class AnalysisChatContextResolver
     }
 
     // =========================================================================
-    // Private: Entity Context Helpers
-    // =========================================================================
-
-    /// <summary>
-    /// Returns the Dataverse columns to query for entity-specific context
-    /// based on the entity type. Uses <see cref="ChatHostContext.EntityType"/>
-    /// to determine which fields are relevant (ADR-013 — no hardcoded entity names).
-    /// <para>
-    /// R7 Wave 12 task 150 (audit 120 Gap A): <see cref="ChatHostContext.EntityType"/>
-    /// is now BFF-boundary-normalized to the canonical short form (<c>matter</c>),
-    /// so this switch accepts BOTH the canonical and raw Dataverse logical-name forms.
-    /// </para>
-    /// </summary>
-    private static string[] GetEntityContextColumns(string entityType)
-    {
-        return entityType.ToLowerInvariant() switch
-        {
-            "sprk_matter" or "matter" => new[] { "sprk_mattertype", "sprk_practicearea" },
-            "sprk_project" or "project" => new[] { "sprk_projecttype" },
-            "sprk_invoice" or "invoice" => new[] { "sprk_invoicetype" },
-            _ => [] // Unknown entity type — no context columns to query
-        };
-    }
-
-    /// <summary>
-    /// Maps a normalized canonical entity type (post-R7 Wave 12 task 150 normalization)
-    /// to the raw Dataverse logical name used by <see cref="IDataverseEntityService.RetrieveAsync"/>.
-    /// Raw inputs are passed through unchanged for defensive forward-compat.
-    /// </summary>
-    private static string ToDataverseLogicalName(string entityType)
-    {
-        return entityType.ToLowerInvariant() switch
-        {
-            "matter" => "sprk_matter",
-            "project" => "sprk_project",
-            "invoice" => "sprk_invoice",
-            _ => entityType
-        };
-    }
-
-    // =========================================================================
     // Private: Caching
     // =========================================================================
 
@@ -606,6 +556,7 @@ public class AnalysisChatContextResolver
     private async Task CacheContextAsync(
         string tenantId,
         string analysisId,
+        string cacheId,
         AnalysisChatContextResponse response,
         CancellationToken ct)
     {
@@ -614,7 +565,7 @@ public class AnalysisChatContextResolver
             await _cache.SetAsync(
                 tenantId,
                 CacheResource,
-                analysisId,
+                cacheId,
                 CacheVersion,
                 response,
                 ContextCacheTtl,

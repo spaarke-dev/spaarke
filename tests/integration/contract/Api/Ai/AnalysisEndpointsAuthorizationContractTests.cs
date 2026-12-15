@@ -1457,6 +1457,220 @@ public class AnalysisEndpointsAuthorizationContractTests
     }
 
     // =============================================================================================
+    // GET /api/ai/chat/context-mappings/analysis/{analysisId:guid} — GitHub #4309: the analysis-read rule of GET above
+    // =============================================================================================
+
+    private const string ChatContextPlaybookName = "Clause Review";
+    private const string ChatContextContainerId = "container-4309";
+
+    private static HttpRequestMessage ChatContext(Guid analysisId, string query = "") =>
+        Request(HttpMethod.Get, $"/api/ai/chat/context-mappings/analysis/{analysisId}{query}", body: null, withToken: true);
+
+    /// <summary>
+    /// An analysis on a document the caller may Read, with a playbook (search + selection_revise) and a container, so
+    /// the resolver has something of its own to return.
+    /// </summary>
+    private static (Guid AnalysisId, Guid DocumentId, Guid PlaybookId) SeedChatContextAnalysis(AnalysisAuthHost host, bool grantRead = true)
+    {
+        var analysisId = Guid.NewGuid();
+        var documentId = Guid.NewGuid();
+        var playbookId = Guid.NewGuid();
+        host.SeedAnalysis(analysisId, new() { ["sprk_documentid"] = ("sprk_document", documentId) }, e =>
+        {
+            e["sprk_playbook"] = new EntityReference("sprk_analysisplaybook", playbookId);
+            e["sprk_containerid"] = ChatContextContainerId;
+        });
+        var playbook = new Entity("sprk_analysisplaybook", playbookId)
+        {
+            ["sprk_name"] = ChatContextPlaybookName,
+            ["sprk_playbookcapabilities"] = new OptionSetValueCollection(new List<OptionSetValue> { new(100000000), new(100000004) }),
+        };
+        host.EntityService
+            .Setup(e => e.RetrieveAsync("sprk_analysisplaybook", playbookId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(playbook);
+        if (grantRead)
+        {
+            host.Access.Grant(Documents, documentId, AccessRights.Read);
+        }
+        return (analysisId, documentId, playbookId);
+    }
+
+    /// <summary>How many times the chat-context resolver read the analysis (its own column set, distinct from the rule's).</summary>
+    private static void VerifyChatContextResolverRead(AnalysisAuthHost host, Times times) =>
+        host.EntityService.Verify(
+            e => e.RetrieveAsync("sprk_analysis", It.IsAny<Guid>(),
+                It.Is<string[]>(c => c.SequenceEqual(AnalysisChatContextResolver.AnalysisContextColumns)), It.IsAny<CancellationToken>()),
+            times);
+
+    [Fact(DisplayName = "#4309 chat context: a reader of every anchor gets 200 with the context resolved from the sprk_analysis row and its playbook")]
+    public async Task ChatContext_ReaderOfEveryAnchor_Returns200WithTheResolvedContext()
+    {
+        await using var host = await AnalysisAuthHost.StartAsync();
+        var (analysisId, documentId, playbookId) = SeedChatContextAnalysis(host);
+
+        var response = await host.SendAsync(ChatContext(analysisId));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+        body["defaultPlaybookId"]!.GetValue<string>().Should().Be(playbookId.ToString());
+        body["defaultPlaybookName"]!.GetValue<string>().Should().Be(ChatContextPlaybookName);
+        body["inlineActions"]!.AsArray().Select(a => a!["id"]!.GetValue<string>())
+            .Should().BeEquivalentTo(PlaybookCapabilities.Search, PlaybookCapabilities.SelectionRevise);
+        var context = body["analysisContext"]!;
+        context["analysisId"]!.GetValue<string>().Should().Be(analysisId.ToString());
+        context["sourceFileId"]!.GetValue<string>().Should().Be(documentId.ToString());
+        context["sourceContainerId"]!.GetValue<string>().Should().Be(ChatContextContainerId);
+        context["analysisType"].Should().BeNull("sprk_analysis has no string analysis-type column");
+        host.Access.Calls.Should().BeEquivalentTo(new[]
+        {
+            new FinanceAuthz.AccessCall(FinanceAuthz.AccessPath.Document, Documents, documentId, true),
+        });
+        VerifyChatContextResolverRead(host, Times.Once());
+        host.EntityService.Verify(
+            e => e.RetrieveAsync("sprk_analysisoutput", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()),
+            Times.Never, "the client sends the sprk_analysis id; there is no sprk_analysisoutput read");
+    }
+
+    public static TheoryData<string> ChatContextDenyCases => new()
+    {
+        "no-rights", "unknown-id", "rights-read-faults", "rights-read-throws", "no-bearer-token",
+    };
+
+    [Theory(DisplayName = "#4309 chat context: no rights, an unknown id, a faulting or throwing rights read and a token-less request are ONE uniform 404; the resolver is never consulted")]
+    [MemberData(nameof(ChatContextDenyCases))]
+    public async Task ChatContext_DenyCases_AreTheSameUniform404_ResolverNeverConsulted(string denyCase)
+    {
+        await using var host = await AnalysisAuthHost.StartAsync();
+        var (analysisId, documentId, _) = SeedChatContextAnalysis(host, grantRead: false);
+        var request = ChatContext(analysisId);
+        switch (denyCase)
+        {
+            case "unknown-id":
+                analysisId = Guid.NewGuid();
+                host.EntityService
+                    .Setup(e => e.RetrieveAsync("sprk_analysis", analysisId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+                    .ThrowsAsync(new FaultException<OrganizationServiceFault>(
+                        new OrganizationServiceFault { ErrorCode = -2147220969 }, new FaultReason("does not exist")));
+                request = ChatContext(analysisId);
+                break;
+            case "rights-read-faults":
+                host.Access.Fault(Documents, documentId);
+                break;
+            case "rights-read-throws":
+                host.Access.Grant(Documents, documentId, AccessRights.Read);
+                host.Access.ThrowOnEveryCall = new TimeoutException("Dataverse unavailable");
+                break;
+            case "no-bearer-token":
+                host.Access.Grant(Documents, documentId, FullRights);
+                request = Request(HttpMethod.Get, $"/api/ai/chat/context-mappings/analysis/{analysisId}", body: null, withToken: false);
+                break;
+        }
+
+        var response = await host.SendAsync(request);
+
+        await AssertUniform404Async(response, analysisId);
+        VerifyChatContextResolverRead(host, Times.Never());
+    }
+
+    [Fact(DisplayName = "#4309 chat context: an allowed analysis the resolver cannot read (deleted after the check) is the SAME uniform 404 as a refusal")]
+    public async Task ChatContext_ResolverReturnsNull_IsTheSameUniform404()
+    {
+        await using var host = await AnalysisAuthHost.StartAsync();
+        var (analysisId, _, _) = SeedChatContextAnalysis(host);
+        host.EntityService
+            .Setup(e => e.RetrieveAsync("sprk_analysis", analysisId,
+                It.Is<string[]>(c => c.SequenceEqual(AnalysisChatContextResolver.AnalysisContextColumns)), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new FaultException<OrganizationServiceFault>(
+                new OrganizationServiceFault { ErrorCode = -2147220969 }, new FaultReason("does not exist")));
+
+        var response = await host.SendAsync(ChatContext(analysisId));
+
+        await AssertUniform404Async(response, analysisId);
+        VerifyChatContextResolverRead(host, Times.Once());
+    }
+
+    [Fact(DisplayName = "#4309 chat context: a cached context is not served to a caller the rule refuses — the cache is consulted only after the check")]
+    public async Task ChatContext_CachedForAReader_IsNotServedToARefusedCaller()
+    {
+        await using var host = await AnalysisAuthHost.StartAsync();
+        var (analysisId, documentId, _) = SeedChatContextAnalysis(host);
+        (await host.SendAsync(ChatContext(analysisId))).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        host.Access.Grant(Documents, documentId, AccessRights.None);
+        var response = await host.SendAsync(ChatContext(analysisId));
+
+        await AssertUniform404Async(response, analysisId);
+        VerifyChatContextResolverRead(host, Times.Once());
+    }
+
+    [Fact(DisplayName = "#4309 chat context: an analysis on a service request is the uniform 404 for a caller who is not an internal systemuser, even with Read; a control analysis is 200")]
+    public async Task ChatContext_ServiceRequestAnchor_ExternalCallerWithRead_IsUniform404()
+    {
+        await using var host = await AnalysisAuthHost.StartAsync();
+        host.CallerMode = Sprk.Bff.Api.Tests.AccessControl.NarrowingCallerMode.External;
+        var analysisId = Guid.NewGuid();
+        var requestId = Guid.NewGuid();
+        var documentId = host.World.Document(Guid.NewGuid());
+        host.SeedAnalysis(analysisId, new()
+        {
+            ["sprk_documentid"] = ("sprk_document", documentId),
+            ["sprk_regardingservicerequest"] = ("sprk_servicerequest", requestId),
+        });
+        host.Access.Grant(Documents, documentId, FullRights);
+        host.Access.Grant(ServiceRequests, requestId, FullRights);
+
+        var response = await host.SendAsync(ChatContext(analysisId));
+
+        await AssertUniform404Async(response, analysisId);
+        VerifyChatContextResolverRead(host, Times.Never());
+
+        // Control: the SAME caller and the SAME document without the service-request anchor is readable.
+        var control = Guid.NewGuid();
+        host.SeedAnalysis(control, new() { ["sprk_documentid"] = ("sprk_document", documentId) });
+        (await host.SendAsync(ChatContext(control))).StatusCode.Should().Be(HttpStatusCode.OK);
+        VerifyChatContextResolverRead(host, Times.Once());
+    }
+
+    [Fact(DisplayName = "#4309 chat context: the record named by entityType/entityId is never read and none of its fields are returned")]
+    public async Task ChatContext_HostEntityQuery_ReadsNoEntityRecord()
+    {
+        await using var host = await AnalysisAuthHost.StartAsync();
+        var (analysisId, _, _) = SeedChatContextAnalysis(host);
+        var matterId = Guid.NewGuid();
+        var matter = new Entity("sprk_matter", matterId) { ["sprk_mattertype"] = "secret-type", ["sprk_practicearea"] = "secret-area" };
+        host.EntityService
+            .Setup(e => e.RetrieveAsync("sprk_matter", matterId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(matter);
+
+        var response = await host.SendAsync(ChatContext(analysisId, $"?entityType=sprk_matter&entityId={matterId}"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var raw = await response.Content.ReadAsStringAsync();
+        raw.Should().NotContain("secret-type").And.NotContain("secret-area");
+        var context = JsonNode.Parse(raw)!["analysisContext"]!;
+        context["matterType"].Should().BeNull();
+        context["practiceArea"].Should().BeNull();
+        host.EntityService.Verify(
+            e => e.RetrieveAsync(It.IsAny<string>(), matterId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()),
+            Times.Never, "no record named by the query is read");
+    }
+
+    [Theory(DisplayName = "#4309 chat context: a non-GUID id does not match the route — 404 with no record read and the resolver never called")]
+    [InlineData("analysis-001")]
+    [InlineData("not-a-guid")]
+    public async Task ChatContext_NonGuidId_Is404_NothingRead(string id)
+    {
+        await using var host = await AnalysisAuthHost.StartAsync();
+
+        var response = await host.SendAsync(
+            Request(HttpMethod.Get, $"/api/ai/chat/context-mappings/analysis/{id}", body: null, withToken: true));
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        host.EntityService.Invocations.Should().BeEmpty("neither the read rule nor the resolver runs for an id the route does not match");
+        host.Access.Calls.Should().BeEmpty();
+    }
+
+    // =============================================================================================
     // Completeness — every route the group maps has a deny case, and each one denies a caller with no rights
     // =============================================================================================
 

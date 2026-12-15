@@ -3684,10 +3684,9 @@ public partial class RouteAuthorizationGuardTests
         // CommunicationRecordAuthorizationFilter), POST /api/compose/active-document (166 r1, HandlerDecision) and
         // refresh-profile (166 r1 re-keyed it to {documentId:guid} behind DocumentAuthorizationFilter("write")). None is
         // UNOWNED-NEW any more (ExpectedUnownedNewCount = 0).
-        Pending("GET /api/ai/chat/context-mappings/analysis/{analysisId}", "164", Gap.NoDecision,
-            "[medium] Refuted by ACCIDENT, not by a decision: the app-only Retrieve asks for attributes that do "
-            + "not exist (AnalysisChatContextResolver.cs:267-277). AiAuthorizationFilter does not decide here. "
-            + "Fix the attributes and it reads any analysis's chat context."),
+        // GET /api/ai/chat/context-mappings/analysis/{analysisId:guid} — RESOLVED by GitHub #4309 and its waiver deleted:
+        // re-keyed to {analysisId:guid} behind AddAnalysisRecordAuthorizationFilter (the same analysis-read rule as
+        // GET /api/ai/analysis/{analysisId:guid}), so it is credited per resource by that form (CreditedForms above).
         Pending("GET /api/ai/chat/sessions/by-analysis/{analysisId:guid}", "164", Gap.NoDecision,
             "[medium] The handler returns the most recent session bound to ANY analysis with no owner check "
             + "(ChatEndpoints.cs:2278-2303). Safe today only because AiAuthorizationFilter authorizes the "

@@ -89,8 +89,8 @@ public class ContextResolverIntegrationTests
         // Arrange — populate the cache with a pre-built response (warm cache scenario)
         var warmResponse = BuildContractReviewResponse();
         await _cache.SetAsync<AnalysisChatContextResponse>(
-            TenantA, ContextResource, AnalysisIdA.ToString(), 1,
-            warmResponse, AnalysisChatContextResolver.ContextCacheTtl);
+            TenantA, ContextResource, AnalysisChatContextResolver.BuildCacheId(AnalysisIdA.ToString(), null),
+            AnalysisChatContextResolver.CacheVersion, warmResponse, AnalysisChatContextResolver.ContextCacheTtl);
 
         // Act — time the resolution
         var stopwatch = Stopwatch.StartNew();
@@ -182,7 +182,7 @@ public class ContextResolverIntegrationTests
         // (the second call was served from cache)
         _entityServiceMock.Verify(
             e => e.RetrieveAsync(
-                "sprk_analysisoutput",
+                "sprk_analysis",
                 AnalysisIdA,
                 It.IsAny<string[]>(),
                 It.IsAny<CancellationToken>()),
@@ -209,7 +209,8 @@ public class ContextResolverIntegrationTests
         firstResult!.DefaultPlaybookName.Should().Be("Contract Review");
 
         // Simulate cache invalidation: remove the cached entry
-        await _cache.RemoveAsync(TenantA, ContextResource, AnalysisIdA.ToString(), 1);
+        await _cache.RemoveAsync(TenantA, ContextResource,
+            AnalysisChatContextResolver.BuildCacheId(AnalysisIdA.ToString(), null), AnalysisChatContextResolver.CacheVersion);
 
         // Reconfigure Dataverse to return Patent Claims playbook instead
         _entityServiceMock.Reset();
@@ -229,7 +230,7 @@ public class ContextResolverIntegrationTests
         // Dataverse was queried again for the analysis output
         _entityServiceMock.Verify(
             e => e.RetrieveAsync(
-                "sprk_analysisoutput",
+                "sprk_analysis",
                 AnalysisIdA,
                 It.IsAny<string[]>(),
                 It.IsAny<CancellationToken>()),
@@ -272,7 +273,7 @@ public class ContextResolverIntegrationTests
         // Verify Dataverse was called twice (once per tenant, separate cache entries)
         _entityServiceMock.Verify(
             e => e.RetrieveAsync(
-                "sprk_analysisoutput",
+                "sprk_analysis",
                 AnalysisIdA,
                 It.IsAny<string[]>(),
                 It.IsAny<CancellationToken>()),
@@ -339,7 +340,7 @@ public class ContextResolverIntegrationTests
         cache.LastSetTtl.Should().Be(TimeSpan.FromMinutes(30),
             "ADR-009: resolver must cache with 30-minute absolute TTL");
         cache.LastSetResource.Should().Be(ContextResource);
-        cache.LastSetId.Should().Be(analysisId);
+        cache.LastSetId.Should().Be($"{analysisId}:none", "the cache id carries the host entity type (GitHub #4309)");
     }
 
     // =========================================================================
@@ -424,6 +425,9 @@ public class ContextResolverIntegrationTests
         result.InlineActions.Should().HaveCount(ContractReviewCapabilities.Length);
         result.AnalysisContext.Should().NotBeNull();
         result.AnalysisContext.AnalysisId.Should().Be(AnalysisIdA.ToString());
+        result.AnalysisContext.SourceFileId.Should().Be(SourceFileId.ToString());
+        result.AnalysisContext.SourceContainerId.Should().Be("container-001");
+        result.AnalysisContext.MatterType.Should().BeNull("no record named by the host context is read (GitHub #4309)");
         result.SearchGuidance.Should().BeNull("no scope source exists; the member is retained for contract shape only");
         result.ScopeMetadata.Should().BeNull("no scope source exists; the member is retained for contract shape only");
     }
@@ -442,20 +446,19 @@ public class ContextResolverIntegrationTests
         string playbookName,
         int[] capabilityValues)
     {
-        // Step 1: sprk_analysisoutput retrieval
-        var analysisOutput = new Entity("sprk_analysisoutput", analysisId);
-        analysisOutput["sprk_analysisplaybookid"] = new EntityReference("sprk_analysisplaybook", playbookId);
-        analysisOutput["sprk_analysistype"] = "contract_review";
-        analysisOutput["sprk_spefileid"] = new EntityReference("sprk_spefile", SourceFileId);
-        analysisOutput["sprk_containerid"] = "container-001";
+        // Step 1: sprk_analysis retrieval (GitHub #4309: the live columns of the row the route names)
+        var analysis = new Entity("sprk_analysis", analysisId);
+        analysis["sprk_playbook"] = new EntityReference("sprk_analysisplaybook", playbookId);
+        analysis["sprk_documentid"] = new EntityReference("sprk_document", SourceFileId);
+        analysis["sprk_containerid"] = "container-001";
 
         _entityServiceMock
             .Setup(e => e.RetrieveAsync(
-                "sprk_analysisoutput",
+                "sprk_analysis",
                 analysisId,
                 It.IsAny<string[]>(),
                 It.IsAny<CancellationToken>()))
-            .ReturnsAsync(analysisOutput);
+            .ReturnsAsync(analysis);
 
         // Step 2: sprk_analysisplaybook retrieval
         var playbookEntity = new Entity("sprk_analysisplaybook", playbookId);

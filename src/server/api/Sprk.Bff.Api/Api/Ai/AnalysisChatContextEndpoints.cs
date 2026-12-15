@@ -1,24 +1,27 @@
-using Microsoft.AspNetCore.Http.HttpResults;
 using Sprk.Bff.Api.Api.Filters;
+using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Chat;
-using Sprk.Bff.Api.Infrastructure.Authentication;
 
 namespace Sprk.Bff.Api.Api.Ai;
 
 /// <summary>
 /// Endpoint for resolving analysis-scoped SprkChat context.
 ///
-/// Provides <c>GET /api/ai/chat/context-mappings/analysis/{analysisId}</c> which
-/// returns the full <see cref="AnalysisChatContextResponse"/> for the given analysis record.
+/// Provides <c>GET /api/ai/chat/context-mappings/analysis/{analysisId:guid}</c> which
+/// returns the full <see cref="AnalysisChatContextResponse"/> for the given <c>sprk_analysis</c> record.
 ///
 /// Used by the AnalysisWorkspace Code Page to populate QuickActionChips, the
 /// slash command menu, and the initial playbook selection when SprkChat is
-/// opened alongside an analysis output.
+/// opened alongside an analysis.
 ///
-/// Follows ADR-001 (Minimal API) and ADR-008 (endpoint filters for authorization).
+/// Follows ADR-001 (Minimal API) and ADR-008 (endpoint filters for authorization): the route carries the
+/// same analysis-read rule as <c>GET /api/ai/analysis/{analysisId:guid}</c>
+/// (<see cref="AnalysisAuthorizationFilterExtensions.AddAnalysisRecordAuthorizationFilter{TBuilder}"/>), which also
+/// applies the external document withholding. A refused, unknown or unresolvable analysis answers the uniform 404.
 /// Caching is handled by <see cref="AnalysisChatContextResolver"/> (ADR-009 — Redis-first,
-/// 30-minute absolute TTL; cache key: <c>chat-context:{tenantId}:{analysisId}</c>).
+/// 30-minute absolute TTL; keyed by tenant, analysis id and host entity type), and is consulted only after the
+/// read rule allowed the caller.
 /// </summary>
 public static class AnalysisChatContextEndpoints
 {
@@ -33,24 +36,25 @@ public static class AnalysisChatContextEndpoints
             .RequireAuthorization()
             .WithTags("AI", "Chat");
 
-        // GET /api/ai/chat/context-mappings/analysis/{analysisId}
-        group.MapGet("/context-mappings/analysis/{analysisId}", GetAnalysisChatContextAsync)
-            .AddAiAuthorizationFilter()
+        // GET /api/ai/chat/context-mappings/analysis/{analysisId:guid}
+        // GitHub #4309: the analysis-read rule of GET /api/ai/analysis/{analysisId:guid} (then the external document
+        // withholding), with one uniform 404 for refused and unknown ids, before the resolver or its cache is consulted.
+        group.MapGet("/context-mappings/analysis/{analysisId:guid}", GetAnalysisChatContextAsync)
+            .AddAnalysisRecordAuthorizationFilter()
             .RequireRateLimiting("ai-context")
             .WithName("GetAnalysisChatContext")
             .WithSummary("Resolve analysis-scoped SprkChat context")
             .WithDescription(
                 "Returns the full chat context for an analysis record: default playbook, available playbooks, " +
                 "inline action chips derived from sprk_playbookcapabilities, knowledge sources, commands, " +
-                "and analysis metadata. " +
-                "Results are Redis-cached for 30 minutes (cache key: chat-context:{tenantId}:{analysisId}). " +
-                "Returns 404 when the analysis record cannot be resolved. " +
-                "Optional query parameters: entityType, entityId for entity-scoped context (ADR-013).")
+                "and analysis metadata. The caller must be allowed to read the analysis (the same rule as " +
+                "GET /api/ai/analysis/{analysisId}); a refused, unknown or unresolvable analysis returns 404. " +
+                "Results are Redis-cached for 30 minutes per tenant, analysis and host entity type. " +
+                "Optional query parameters: entityType, entityId for the host-entity command catalog (ADR-013).")
             .Produces<AnalysisChatContextResponse>(200)
             .ProducesProblem(400)
             .ProducesProblem(401)
-            .ProducesProblem(403)
-            .Produces(404)
+            .ProducesProblem(404)
             .ProducesProblem(429);
 
         return app;
@@ -63,18 +67,23 @@ public static class AnalysisChatContextEndpoints
     /// <summary>
     /// Resolve the analysis chat context for the given <paramref name="analysisId"/>.
     ///
-    /// GET /api/ai/chat/context-mappings/analysis/{analysisId}
+    /// GET /api/ai/chat/context-mappings/analysis/{analysisId:guid}
+    ///
+    /// Runs only after <see cref="AnalysisAuthorizationFilterExtensions.AddAnalysisRecordAuthorizationFilter{TBuilder}"/>
+    /// allowed the caller to read the <c>sprk_analysis</c> record (the analysis-read rule, then the external document
+    /// withholding); every refusal is answered by the filter with the uniform 404.
     ///
     /// Extracts tenantId from the caller's JWT claims (ADR-014 — tenant-scoped cache keys).
-    /// Optionally accepts <c>entityType</c> and <c>entityId</c> query parameters for entity-scoped
-    /// context resolution (ADR-013 — ChatHostContext flows through pipeline).
+    /// Optionally accepts <c>entityType</c> and <c>entityId</c> query parameters: they flow into the
+    /// <see cref="ChatHostContext"/> for the host-entity command catalog (ADR-013). No record they name is read.
     ///
     /// Resolution is delegated to <see cref="AnalysisChatContextResolver"/> which applies
-    /// Redis caching (ADR-009) and Dataverse fallback resolution. Returns 404 when
-    /// the resolver returns null (record not found or resolution failure).
+    /// Redis caching (ADR-009) and Dataverse fallback resolution. When the resolver returns null
+    /// (record not found or resolution failure) the route answers the SAME uniform 404 as a refusal, so an
+    /// unknown id and a refused id cannot be told apart.
     /// </summary>
-    private static async Task<Results<Ok<AnalysisChatContextResponse>, NotFound, ProblemHttpResult>> GetAnalysisChatContextAsync(
-        string analysisId,
+    private static async Task<IResult> GetAnalysisChatContextAsync(
+        Guid analysisId,
         HttpContext httpContext,
         AnalysisChatContextResolver resolver,
         ILogger<AnalysisChatContextResolver> logger,
@@ -82,27 +91,18 @@ public static class AnalysisChatContextEndpoints
         string? entityId = null,
         CancellationToken cancellationToken = default)
     {
-        // Extract tenantId from JWT claims or X-Tenant-Id header (ADR-014)
+        // Extract tenantId from JWT claims (ADR-014)
         var tenantId = ExtractTenantId(httpContext);
         if (string.IsNullOrEmpty(tenantId))
         {
             logger.LogWarning(
-                "Tenant ID not found in claims or headers for analysis context request {AnalysisId}",
+                "Tenant ID not found in claims for analysis context request {AnalysisId}",
                 analysisId);
 
             return TypedResults.Problem(
                 statusCode: 400,
                 title: "Bad Request",
                 detail: "Tenant ID not found in token claims (tid).");
-        }
-
-        // Task 188 round 4a (F1-3): an analysis whose source document or output file the external document narrowing
-        // hides answers the route's existing 404 for a caller who is not an internal systemuser — before the resolver (and
-        // its cache) is consulted. The id is decided as the sprk_analysis id the route names.
-        if (Guid.TryParse(analysisId, out var analysisGuid)
-            && await AnalysisAuthorizationFilter.IsAnalysisDocumentHiddenFromCallerAsync(httpContext, analysisGuid, logger))
-        {
-            return TypedResults.NotFound();
         }
 
         logger.LogDebug(
@@ -116,7 +116,7 @@ public static class AnalysisChatContextEndpoints
             hostContext = new ChatHostContext(entityType, entityId);
         }
 
-        var result = await resolver.ResolveAsync(analysisId, tenantId, hostContext, cancellationToken);
+        var result = await resolver.ResolveAsync(analysisId.ToString(), tenantId, hostContext, cancellationToken);
 
         if (result is null)
         {
@@ -124,7 +124,7 @@ public static class AnalysisChatContextEndpoints
                 "Analysis chat context not found for {AnalysisId} (tenant={TenantId})",
                 analysisId, tenantId);
 
-            return TypedResults.NotFound();
+            return FinanceAuthorizationFilter.UniformRecordNotFound(httpContext);
         }
 
         logger.LogDebug(
