@@ -446,6 +446,32 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     }
 
     [Fact]
+    public async Task CreateAsync_ACallersCommunicationUnderARestrictedMatter_CarriesTheDecidedAccessRecord_InItsAppOnlyCreate()
+    {
+        // #4311 F3-1 (must fire): a communication records its own narrowing, so its create carries the decided value AND its
+        // sprk_accessinheritance record in the one app-only create body (InCreateAccessPermissionAsync -> BindInCreateAccessPermission).
+        _stamps.Set("sprk_matter", OrdinaryMatter, InheritedAccessPermission.Column, new OptionSetValue(InheritedAccessPermission.Restricted));
+        _communicationsHaveAccessRecordColumn = true; // the schema script has added the record column
+
+        var outcome = await Service().CreateAsync(
+            WebApiRequest("sprk_communication", new { sprk_subject = "Hello", sprk_RegardingMatter_bind = $"/sprk_matters({OrdinaryMatter:D})" }),
+            AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        var (table, _, fields) = _creates.Should().ContainSingle("one create, app-only").Subject;
+        table.Should().Be("sprk_communication");
+        fields.Should().ContainKey(InheritedAccessPermission.Column).WhoseValue.Should().Be(InheritedAccessPermission.Restricted);
+        fields.Should().ContainKey(AccessInheritance.Column, "the decided record rides the same create");
+        var (record, unreadable) = AccessInheritance.Parse(fields[AccessInheritance.Column] as string);
+        unreadable.Should().BeFalse();
+        record!.OwnPermission.Should().BeNull("a new row's inherited value is not its own");
+        record.FloorPermission.Should().Be(InheritedAccessPermission.Restricted);
+        record.Parents.Should().Contain($"sprk_matter:{OrdinaryMatter:D}");
+        _scripted.Posts.Should().BeEmpty("the record is never written as the caller");
+        _scripted.Patches.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task CreateAsync_AnUnfiledCommunication_IsRefusedByItsOwnershipException_AndCreatesNothing()
     {
         var outcome = await Service().CreateAsync(
