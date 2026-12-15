@@ -2136,3 +2136,4 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   - Join security: the base row is read as the caller, so no new access, only attribution. The live check as a restricted user is required before non-admin use beyond DEV.
   - The response key spelling: fails closed (503).
   - The paging cookie: covered by the full-page refusal.
+- 2026-12-15: PublicConfig__FeatureFlags__messageAttachments=true set on spaarke-bff-dev at 17:48:31Z on the owner's go in this session ("Yes, set it"), for messaging-r4 task 030. Restart 17:49:10Z, same instance; /api/config featureFlags {"messageAttachments":true}; /healthz 200. 10-minute check PASS: 0 5xx, 0 exceptions, no failed dependencies, no sev>=3; 401s baseline; 422 ×3 PUT /api/agent-profile/person and 400 ×1 document upload are validation answers, unrelated. Build 89 unchanged.

@@ -11,7 +11,7 @@
 | Field | Value |
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go. Agents never change app settings or Key Vault. At most 2 agents; Opus; two passes for auth. Don't merge other sessions' PRs. |
-| **NEXT ACTION** | #4311 fixes are being implemented in C:\wt4311 (pass-1 findings F2-1, F2-2 with the carry ruling, F4-1, F3). Then a scoped check, pass 2 and the PR. #4335 pass 2 running. Flag messageAttachments=true set 17:48:31Z (owner go); 10-minute check running (gateflag.log). Queue order: #4333, then IP b3b. |
+| **NEXT ACTION** | #4311 fixes are being implemented in C:\wt4311 (pass-1 findings F2-1, F2-2 with the carry ruling, F4-1, F3). Then a scoped check, pass 2 and the PR. #4335 pass 2 running. Flag messageAttachments=true set 17:48:31Z (owner go); 10-minute check PASS. Queue order: #4333, then IP b3b. |
 | **Owner questions (open)** | None from uac-r2. |
 
 ## In flight (agents: max 2)
