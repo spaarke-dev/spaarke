@@ -326,7 +326,7 @@ public sealed class IpWizardRunCompletionJobTests
         _created.Should().BeEmpty("no link is written with another person, or with nobody");
         Snapshot().Should().Be(before, "the run is not touched");
         _world.Queried.Should().NotContain([IpFamilyInvariant.RightTable, IpLinks.LinkTypeTable],
-            "refused before any read: the requester check comes before the run key rights and the link types are read");
+            "refused after reading the run row and before any other read or write: the requester check comes before the run key rights and the link types are read");
     }
 
     [Fact]

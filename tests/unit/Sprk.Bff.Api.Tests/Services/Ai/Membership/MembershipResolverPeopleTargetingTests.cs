@@ -252,6 +252,23 @@ public class MembershipResolverPeopleTargetingTests
     }
 
     [Fact]
+    public async Task People_AnIpRightLink_HasNoCreatorPersonTerm_ItsColumnIsProvenanceOnly()
+    {
+        // uac-r2 pass 2 (b3a) F3: the link is stamped by the BFF, but sprk_createdbyperson on it is provenance only (condition c), so
+        // the real people query for it names no sprk_createdbyperson condition even where discovery finds the column. The to-do case
+        // above is the must-not-fire control (a stamped table that does bind it); a human createdby still binds on the link.
+        var link = Spaarke.Dataverse.Ip.IpLinks.LinkTable;
+        Sprk.Bff.Api.Services.Dataverse.RecordCreatorPerson.IsStamped(link).Should().BeTrue("the BFF stamps the link's creator person");
+        var harness = new Harness(TodoShapesWithCreatorPerson, FullIdentity(), human: true, cache: null, logger: null, entity: link, callerId: CallerId);
+
+        await harness.Sut.ResolveAsync(CallerId, link, MembershipResolveOptions.People, CancellationToken.None);
+
+        var fetch = harness.CapturedFetch.Should().ContainSingle().Subject;
+        fetch.Should().NotContain("sprk_createdbyperson", "a link's creator person decides nobody's briefing");
+        fetch.Should().Contain(Condition("createdby", CallerId), "a human createdby still binds on the link");
+    }
+
+    [Fact]
     public void CacheVersion_IsBumpedForTheStampedOnlyCreatorTerm()
     {
         // #2273 changed what the people query answers under an unchanged options hash — the "bump REQUIRED" case — so a

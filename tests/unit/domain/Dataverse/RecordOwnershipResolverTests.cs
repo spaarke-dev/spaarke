@@ -3751,6 +3751,76 @@ public class RecordOwnershipResolverTests
         directory.Assignments.Should().Equal((UnstampedChildTable, rowId, ChildTeam));
     }
 
+    // uac-r2 pass 2 (b3a) F3: the IP right link IS stamped (the BFF writes its creator person), but the column is PROVENANCE ONLY there
+    // (RecordCreatorPerson.ProvenanceOnlyTables, uac-r2 condition c): the real F3 reader must not take it as evidence. These run the
+    // real resolver on a link row, not only IsTrustedForAccess on the static list.
+
+    /// <summary>An IP right link filed under the secure project, owned by the named team, with <paramref name="columns"/> set.</summary>
+    private static (FakeDirectory Directory, Guid RowId) SecureLinkWorld(Dictionary<string, object> columns)
+    {
+        var rowId = Guid.NewGuid();
+        var all = new Dictionary<string, object> { ["sprk_project"] = new EntityReference("sprk_project", SecureProjectId) };
+        foreach (var (column, value) in columns)
+            all[column] = value;
+
+        var directory = Directory().WithIpOwnerTeams()
+            .WithRecord("sprk_project", SecureProjectId, SecureBu, isSecure: true, owningTeam: SecureNamedTeam)
+            .WithRecord("sprk_matter", MatterId, ChildBu, owningTeam: ChildTeam)
+            .WithRecord(Spaarke.Dataverse.Ip.IpLinks.LinkTable, rowId, SecureBu, owningTeam: SecureNamedTeam, extra: all);
+        return (directory, rowId);
+    }
+
+    private static RecordReparent MoveLinkToOrdinaryMatter(Guid rowId) => MoveToOrdinaryMatter(rowId, CallerHolding(Collaborate))
+        with
+    { EntityLogicalName = Spaarke.Dataverse.Ip.IpLinks.LinkTable };
+
+    [Fact]
+    public async Task Reparent_OutOfASecureRoot_OnAnIpRightLink_TheCallerNamedInItsCreatorPerson_IsNotAdmitted()
+    {
+        // uac-r2 pass 2 F3 must-fire: a link the BFF created app-only (createdby is the application user) whose provenance column names
+        // the caller. On a stamped CHILD table that is the creator (the control below); on the link it is provenance only, so the
+        // caller is neither the creator nor a Full Access holder: refused before anything is written.
+        Spaarke.Dataverse.Ip.IpLinks.LinkTable.Should().Be("sprk_iprightlink");
+        RecordCreatorPerson.IsStamped(Spaarke.Dataverse.Ip.IpLinks.LinkTable).Should().BeTrue("the BFF stamps it");
+        var (directory, rowId) = SecureLinkWorld(new()
+        {
+            ["createdby"] = new EntityReference("systemuser", ApplicationUser),
+            ["sprk_createdbyperson"] = new EntityReference("systemuser", CallerUserId),
+        });
+        var applied = false;
+
+        var resolution = await Build(directory).ReparentAsync(
+            MoveLinkToOrdinaryMatter(rowId), _ => { applied = true; return Task.CompletedTask; }, CancellationToken.None);
+
+        resolution.IsRefused.Should().BeTrue("a link's creator person is provenance only and admits nobody");
+        resolution.RefusalCode.Should().Be(Sprk.Bff.Api.Services.Access.SecureDesignationRemoval.NotPermittedReasonCode);
+        resolution.SecureRemovalRefusal!.Basis.Should().Be(Sprk.Bff.Api.Services.Access.SecureRemovalBasis.NotFullAccessOrCreator);
+        applied.Should().BeFalse();
+        directory.Assignments.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Reparent_OutOfASecureRoot_OnAnIpRightLink_ItsCreatedByCreatorAndAFullAccessHolder_AreStillAdmitted()
+    {
+        // The controls: provenance-only removes only the creator-person evidence. A human createdby is still the creator, and Full Access
+        // on the secure root still admits, so the link is not made un-movable.
+        var (byCreator, creatorRowId) = SecureLinkWorld(new() { ["createdby"] = new EntityReference("systemuser", CallerUserId) });
+        var creatorRequest = MoveLinkToOrdinaryMatter(creatorRowId);
+        var resolution = await Build(byCreator).ReparentAsync(creatorRequest, Applies(byCreator, creatorRequest), CancellationToken.None);
+        resolution.IsRefused.Should().BeFalse(resolution.Reason);
+        byCreator.Assignments.Should().Equal((Spaarke.Dataverse.Ip.IpLinks.LinkTable, creatorRowId, FakeDirectory.IpOwnerTeam));
+
+        var (byHolder, holderRowId) = SecureLinkWorld(new()
+        {
+            ["createdby"] = new EntityReference("systemuser", ApplicationUser),
+            ["sprk_createdbyperson"] = new EntityReference("systemuser", SomeoneElse),
+        });
+        var holderRequest = MoveToOrdinaryMatter(holderRowId, CallerHolding(FullAccess)) with { EntityLogicalName = Spaarke.Dataverse.Ip.IpLinks.LinkTable };
+        resolution = await Build(byHolder).ReparentAsync(holderRequest, Applies(byHolder, holderRequest), CancellationToken.None);
+        resolution.IsRefused.Should().BeFalse(resolution.Reason);
+        byHolder.Assignments.Should().Equal((Spaarke.Dataverse.Ip.IpLinks.LinkTable, holderRowId, FakeDirectory.IpOwnerTeam));
+    }
+
     [Fact]
     public async Task Reparent_OutOfIsolation_OnATableTheBffDoesNotStamp_WithNoNamedSecureRoot_AForgedCreatorPerson_IsNotAdmitted()
     {
