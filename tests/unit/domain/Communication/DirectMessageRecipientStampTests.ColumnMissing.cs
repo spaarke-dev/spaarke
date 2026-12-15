@@ -89,14 +89,14 @@ public partial class DirectMessageRecipientStampTests
 
     [Theory]
     [MemberData(nameof(OtherFaultsOnEachPath))]
-    public async Task AnyOtherFaultOnTheCombinedWrite_IsNotRetried_AndLeavesTheMessageUnthreaded(string fault, bool respond)
+    public async Task AnyOtherFaultOnTheCombinedWrite_IsNotRetried_AndFailsTheSend(string fault, bool respond)
     {
         _messageUpdateFault = FaultWhileCarrying(RecipientColumn, OtherFault(fault));
 
         await SendLeavingTheMessageUnthreaded(respond);
 
         _messageUpdateAttempts.Should().ContainSingle().Which.Should().ContainKey(RecipientColumn);
-        _messageUpdates.Should().BeEmpty("the fault leaves the message unthreaded, as before");
+        _messageUpdates.Should().BeEmpty("the fault leaves the message unthreaded, so the send fails");
         AllLogEntries().Should().NotContain(e => e.EventId.Name == ColumnMissingCode);
         var log = respond ? _serviceLog.Entries : _resolverLog.Entries;
         log.Should().Contain(e => e.Level == LogLevel.Warning
@@ -106,7 +106,7 @@ public partial class DirectMessageRecipientStampTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task AFilingWriteWithoutStampColumns_ThatFaultsOnAMissingAttribute_IsNotRetried(bool respond)
+    public async Task AFilingWriteWithoutStampColumns_ThatFaultsOnAMissingAttribute_IsNotRetried_AndFailsTheSend(bool respond)
     {
         _threadShares = new() { UserShare(Other, 0) }; // no pair, so the write carries the thread lookup alone
         _messageUpdateFault = _ => MissingColumnFault("sdk-typed-fault-wrapped", ThreadLookup);
@@ -139,18 +139,12 @@ public partial class DirectMessageRecipientStampTests
         : Service(Join(DirectThread)).SendAsync(MessageRequest(), Caller(), CancellationToken.None);
 
     /// <summary>
-    /// A send whose filing write faults stays unthreaded. On the respond path (a named ThreadId) that is non-fatal. A send that
-    /// names no ThreadId is filed under no record, so with no thread nobody could read it: it fails with the 503 (#4114).
+    /// A send whose filing write faults joins no thread. It is filed under no record, so nobody could read it: it fails with the
+    /// 503, whether it named no ThreadId (#4114) or named one (the respond path, #4212).
     /// </summary>
     private async Task SendLeavingTheMessageUnthreaded(bool respond)
     {
-        if (respond)
-        {
-            await Send(respond: true);
-            return;
-        }
-
-        var act = () => Send(respond: false);
+        var act = () => Send(respond);
         var problem = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
         problem.StatusCode.Should().Be(503);
         problem.Code.Should().Be(CommunicationService.MessageNotSavedCode);
