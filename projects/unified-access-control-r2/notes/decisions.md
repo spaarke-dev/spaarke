@@ -2218,3 +2218,4 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   - F4: remove the stale UseStubResolver settings and fix the route name;
   - F4 tests: drop the constant test; add a case where the playbook-use read faults.
   Known limits: #4346 must land before or with any #3005 fix and before Create-PlaybookTriggerFields.ps1 runs anywhere; cached anchors up to 30 minutes stale. Pass 2 on the new head.
+- Rules 606b (299fa013c9): AGREE on a scoped check. A stage filter and facet on the docketing-admin-gated rules list (validated after the gate); the IL ArchTest shows evaluation never reads Stage; the backfill is an offline tool (any live run needs the owner's go in rules-engine's session).
