@@ -14,8 +14,15 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Notify;
 /// <param name="OutcomeKind">The envelope's outcome kind (<see cref="RulesNoticeEnvelope.NotifyOutcomeKind"/> or <see cref="RulesNoticeEnvelope.TaskMissedOutcomeKind"/>).</param>
 /// <param name="RunId">The run the log lines name.</param>
 /// <param name="FinalDelivery">True on the last attempt: a fault is then a counted drop, not a retry.</param>
+/// <param name="ExternalFaultIsTransient">
+/// Opt-in (uac-r2 411e ruling b; the miss notice sets it): a read of whether the recipient is external that THROWS is a fault, not an answer:
+/// before the final delivery it throws <see cref="NotifyTransientFaultException"/> (<see cref="NotifyHandler.Codes.RecipientExternalUnverified"/>),
+/// on it the recipient is skipped (fail closed) with that code, which is not a settled refusal. False (the default, the Notify handler): the
+/// fault counts as external, as before.
+/// </param>
 internal sealed record RulesNoticeRequest(
-    Guid RowId, Guid Recipient, (string Table, Guid Id) Record, string RuleKey, string OutcomeKind, Guid RunId, bool FinalDelivery);
+    Guid RowId, Guid Recipient, (string Table, Guid Id) Record, string RuleKey, string OutcomeKind, Guid RunId, bool FinalDelivery,
+    bool ExternalFaultIsTransient = false);
 
 /// <summary>
 /// THE per-recipient delivery of a rules notice (task 407a's pipeline, extracted unchanged by task 411d; ADR-047: one notification path): the
@@ -53,6 +60,51 @@ internal sealed class RulesNoticeDelivery
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
+    /// <summary>
+    /// The external check for a request with <see cref="RulesNoticeRequest.ExternalFaultIsTransient"/>: null when the recipient is not external
+    /// (go on), <see cref="NotifyHandler.Codes.RecipientExternal"/> when it is, and, when the read throws, a retry before the final delivery or
+    /// <see cref="NotifyHandler.Codes.RecipientExternalUnverified"/> on it. Every skip is the same fail-closed skip as the default path.
+    /// </summary>
+    private async Task<string?> ExternalFaultAsync(RulesNoticeRequest request, RulesNoticeCounts? pending, CancellationToken ct)
+    {
+        var user = request.Recipient;
+        bool external;
+        try
+        {
+            external = await _identities.IsExternalAsync(user, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            if (!request.FinalDelivery)
+            {
+                _logger.LogWarning(
+                    "[{Producer}] notice not written ({Code}): whether recipient {RecipientId} is external could not be read ({ExceptionType}); the run is retried (rule {RuleKey}).",
+                    Producer, NotifyHandler.Codes.RecipientExternalUnverified, user, ex.GetType().Name, request.RuleKey);
+                throw new NotifyTransientFaultException(NotifyHandler.Codes.RecipientExternalUnverified, ex);
+            }
+
+            _logger.LogWarning(
+                "[{Producer}] notice not written ({Code}): whether recipient {RecipientId} is external could not be read ({ExceptionType}) on the final delivery; skipped (fail closed, rule {RuleKey}).",
+                Producer, NotifyHandler.Codes.RecipientExternalUnverified, user, ex.GetType().Name, request.RuleKey);
+            Skip();
+            return NotifyHandler.Codes.RecipientExternalUnverified;
+        }
+
+        if (!external)
+            return null;
+
+        Skip();
+        return NotifyHandler.Codes.RecipientExternal;
+
+        void Skip()
+        {
+            NotificationOwnerRefusal.ReportRecipientSkipped(
+                _logger, Producer, user, NotificationKind.RulesNotice, NotificationOwnerRefusal.ExternalRecipientCode,
+                NotificationOwnerTelemetry.ReasonExternalRecipient, count: pending is null);
+            pending?.Skipped(NotificationOwnerTelemetry.ReasonExternalRecipient);
+        }
+    }
+
     /// <summary>Delivers one notice to one recipient; see the class remarks for the result.</summary>
     internal async Task<string?> DeliverAsync(RulesNoticeRequest request, RulesNoticeCounts? pending, CancellationToken ct)
     {
@@ -63,8 +115,15 @@ internal sealed class RulesNoticeDelivery
         if (await AlreadyDeliveredAsync(rowId, user, request.RunId, ruleKey, ct).ConfigureAwait(false))
             return null;
 
-        // 2) External skip: no notices to external users this release; a read that throws counts as external.
-        if (await NotificationOwnerRefusal.IsExternalOrUnresolvableAsync(_identities, _logger, Producer, user, ct).ConfigureAwait(false))
+        // 2) External skip: no notices to external users this release; a read that throws counts as external (fail closed). With
+        // ExternalFaultIsTransient the throwing read is a fault: retried before the final delivery, a non-settled code on it.
+        if (request.ExternalFaultIsTransient)
+        {
+            var faultCode = await ExternalFaultAsync(request, pending, ct).ConfigureAwait(false);
+            if (faultCode is not null)
+                return faultCode;
+        }
+        else if (await NotificationOwnerRefusal.IsExternalOrUnresolvableAsync(_identities, _logger, Producer, user, ct).ConfigureAwait(false))
         {
             NotificationOwnerRefusal.ReportRecipientSkipped(
                 _logger, Producer, user, NotificationKind.RulesNotice, NotificationOwnerRefusal.ExternalRecipientCode,

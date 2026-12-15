@@ -224,7 +224,7 @@ internal sealed class MissSweepService
         try
         {
             notice = await _notifier.NotifyAsync(
-                row, due, MissRunId.For(row.Id, due), verdict.LocalToday!.Value >= due.AddDays(NoticeRetryDays), ct).ConfigureAwait(false);
+                row, due, MissRunId.For(row.Id, due), app, verdict.LocalToday!.Value >= due.AddDays(NoticeRetryDays), ct).ConfigureAwait(false);
         }
         catch (NotifyTransientFaultException ex)
         {

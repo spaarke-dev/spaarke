@@ -148,7 +148,7 @@ public sealed class MissNoticeTests
         _world.Status(task.Id).Should().Be(EventStatusCode.Closed);
     }
 
-    [Theory(DisplayName = "411d (must fire): no eligible assignee is a coded, counted drop; no fallback; the Task is still marked")]
+    [Theory(DisplayName = "411d (must fire): no eligible assignee and no paralegal to fall back to is a coded, counted drop; the Task is still marked")]
     [InlineData("no-slots")]
     [InlineData("no-user")]
     [InlineData("non-contact")]
@@ -163,14 +163,18 @@ public sealed class MissNoticeTests
 
         var run = await _world.Sweep(Now).RunAsync("corr-1", CancellationToken.None);
 
-        var expected = new Dictionary<string, int> { [MissNotifier.NoAssigneeCode] = 1 };
+        var expected = new Dictionary<string, int>
+        {
+            [MissNotifier.NoAssigneeCode] = 1,
+            [MissNotifier.FallbackCode] = 1,
+            [MissNotifier.FallbackUnresolvedCode] = 1,
+        };
         if (@case == "no-user")
             expected[MissNotifier.AssigneeUnresolvedCode] = 1;
         run.Counts.Should().Equal(expected);
         _world.Outbox.Should().BeEmpty();
         _world.AccessAsked.Should().BeEmpty();
         _world.Status(task.Id).Should().Be(EventStatusCode.Closed);
-        MissNotifier.FallbackRecipients(task).Should().BeEmpty("R1 has no fallback recipient (owner to decide)");
     }
 
     [Fact(DisplayName = "411d (must fire): a re-run after a mark that did not land never notifies twice")]

@@ -32,12 +32,15 @@ internal static class MissQuery
     /// <summary>The Task's assignee slots (task 421: <c>sprk_assignedto</c>, <c>sprk_assignedto1</c>, <c>sprk_assignedto2</c>), read for the notice (task 411d).</summary>
     internal static IReadOnlyList<string> SlotColumns { get; } = TaskAssigneeRoles.Slots.Select(s => s.Column).ToArray();
 
-    /// <summary>Every column a row is decided and noticed on: the stamps, the K3 creator columns, the zone, the state, the due date, the member key and the slots.</summary>
+    /// <summary>
+    /// Every column a row is decided and noticed on: the stamps, the K3 creator columns, the zone, the state, the due date, the member key, the
+    /// slots, and the source Action and intent key the notice's fallback checks the Task's link with (<see cref="MissNotifier.FallbackRecipientsAsync"/>).
+    /// </summary>
     internal static IReadOnlyList<string> Columns { get; } =
     [
         EngineEventColumns.Source, .. EngineEventColumns.RequiredStamps, .. EngineTaskRow.CreatorColumns, EngineEventColumns.OfficeTimeZone,
         EventStateColumns.StatusCode, EventStateColumns.StateCode, EventStateColumns.DueDate, EngineEventColumns.ConfirmationState,
-        EngineEventColumns.MemberKey, .. SlotColumns,
+        EngineEventColumns.MemberKey, .. SlotColumns, EngineEventColumns.SourceAction, EngineEventColumns.IntentKey,
     ];
 
     /// <summary>

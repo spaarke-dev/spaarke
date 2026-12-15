@@ -1636,7 +1636,7 @@
               <displayname description="Completion Outcome" languagecode="1033" />
             </displaynames>
             <Descriptions>
-              <Description description="How a Task was closed: Completed, Extended, Waived, Abandoned, Missed, Closed by block (a sibling completed) or Not applicable (FR-05, design 5.2)." languagecode="1033" />
+              <Description description="How a Task was closed: Completed, Extended, Waived, Abandoned, Date passed, Closed by block (a sibling completed) or Not applicable (FR-05, design 5.2)." languagecode="1033" />
             </Descriptions>
             <options>
               <option value="100000000" ExternalValue="" IsHidden="0">
@@ -1661,7 +1661,7 @@
               </option>
               <option value="100000004" ExternalValue="" IsHidden="0">
                 <labels>
-                  <label description="Missed" languagecode="1033" />
+                  <label description="Date passed" languagecode="1033" />
                 </labels>
               </option>
               <option value="100000005" ExternalValue="" IsHidden="0">
@@ -1680,7 +1680,7 @@
             <displayname description="Completion Outcome" languagecode="1033" />
           </displaynames>
           <Descriptions>
-            <Description description="How a Task was closed: Completed, Extended, Waived, Abandoned, Missed, Closed by block (a sibling completed) or Not applicable (FR-05, design 5.2)." languagecode="1033" />
+            <Description description="How a Task was closed: Completed, Extended, Waived, Abandoned, Date passed, Closed by block (a sibling completed) or Not applicable (FR-05, design 5.2)." languagecode="1033" />
           </Descriptions>
         </attribute>
         <attribute PhysicalName="sprk_ConfidenceBand">

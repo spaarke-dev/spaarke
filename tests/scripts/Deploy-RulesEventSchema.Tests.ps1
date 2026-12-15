@@ -422,3 +422,31 @@ Describe 'column list' {
         $script:Text | Should -Match 'sprk_blockid'
     }
 }
+
+Describe 'the completion outcome a user sees never says missed (owner decision 2026-12-14, task 411e)' {
+    It 'plans 100000004 as Date passed and no label says missed (must fire on the old label)' {
+        New-Fake
+        $r = Invoke-Script @{ Apply = $true }
+        $r.Exit | Should -Be 0
+        $options = @($global:Fake.Attrs['sprk_event.sprk_completionoutcome'].Options)
+        ($options | Where-Object { [int]$_.Value -eq 100000004 }).Label | Should -Be 'Date passed' -Because 'the value stays 100000004; only its label changed'
+        ($options | ForEach-Object { $_.Label }) | Should -Be @('Completed', 'Extended', 'Waived', 'Abandoned', 'Date passed', 'Closed by block', 'Not applicable')
+        @($options | Where-Object { $_.Label -match 'missed' }).Count | Should -Be 0
+        $script:Text | Should -Not -Match "'Missed'" -Because 'the script plans no label Missed'
+    }
+
+    It 'an environment still labelled Missed is reported by -Verify and stops -Apply with exit 2 (the script never relabels; DEV needs the owner''s go)' {
+        New-Fake
+        $null = Invoke-Script @{ Apply = $true }
+        $global:Fake.Attrs['sprk_event.sprk_completionoutcome'].Options = @(
+            @($global:Fake.Attrs['sprk_event.sprk_completionoutcome'].Options) | ForEach-Object {
+                if ([int]$_.Value -eq 100000004) { @{ Value = 100000004; Label = 'Missed' } } else { $_ } })
+        $verify = Invoke-Script @{ Verify = $true }
+        $verify.Exit | Should -Be 1
+        $verify.Out | Should -Match 'sprk_completionoutcome has options'
+        $writes = $global:Fake.Writes.Count
+        $apply = Invoke-Script @{ Apply = $true }
+        $apply.Exit | Should -Be 2
+        $global:Fake.Writes.Count | Should -Be $writes
+    }
+}
