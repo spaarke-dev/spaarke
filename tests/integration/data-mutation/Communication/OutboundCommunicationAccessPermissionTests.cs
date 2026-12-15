@@ -76,6 +76,86 @@ public sealed class OutboundCommunicationAccessPermissionTests
         AccessInheritance.Parse(row.GetAttributeValue<string>(AccessInheritance.Column)).Value!.OwnPermission.Should().BeNull();
     }
 
+    // ── #4311 F2-2: a reply or forward carries its source's narrowing as its own ───────────────────────────────────────
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    public async Task AReplyOrForwardOfARestrictedSource_UnderAStandardMatter_IsCreatedRestricted_WithItsOwnRecord(bool reply, bool recordColumn)
+    {
+        // Must fire: the source was set Restricted by hand under a Standard matter; the reply/forward quotes it.
+        var matter = Root(InheritedAccessPermission.Standard);
+
+        var row = await SendAsync(matter, recordColumn, new Source(InheritedAccessPermission.Restricted), reply);
+
+        row.GetAttributeValue<OptionSetValue>(Column)!.Value.Should().Be(InheritedAccessPermission.Restricted,
+            "a reply/forward carries its source's narrowing (owner ruling, #4311 F2-2)");
+        if (recordColumn)
+        {
+            var (record, unreadable) = AccessInheritance.Parse(row.GetAttributeValue<string>(AccessInheritance.Column));
+            unreadable.Should().BeFalse();
+            record!.OwnPermission.Should().Be(InheritedAccessPermission.Restricted, "the carried narrowing is recorded as its own");
+            record.Parents.Should().Contain($"sprk_matter:{matter:D}", "the decision ran over the copied regarding");
+        }
+        else
+        {
+            row.Contains(AccessInheritance.Column).Should().BeFalse("raise-only: this environment has no record column");
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AReplyOrForwardOfAStandardSource_RecordsNoOwnNarrowing(bool reply)
+    {
+        // Must not fire: nothing to carry.
+        var matter = Root(InheritedAccessPermission.Standard);
+
+        var row = await SendAsync(matter, recordColumn: true, new Source(InheritedAccessPermission.Standard), reply);
+
+        row.GetAttributeValue<OptionSetValue>(Column)!.Value.Should().Be(InheritedAccessPermission.Standard);
+        AccessInheritance.Parse(row.GetAttributeValue<string>(AccessInheritance.Column)).Value!.OwnPermission.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task AForwardOfASourceThatCannotBeRead_IsCreatedRestricted_AndLogsTheCode()
+    {
+        // Fail closed: the source's Access Permission is unknown.
+        var matter = Root(InheritedAccessPermission.Standard);
+
+        var row = await SendAsync(matter, recordColumn: true, new Source(null, Unreadable: true), reply: false);
+
+        row.GetAttributeValue<OptionSetValue>(Column)!.Value.Should().Be(InheritedAccessPermission.Restricted);
+        AccessInheritance.Parse(row.GetAttributeValue<string>(AccessInheritance.Column)).Value!.OwnPermission
+            .Should().Be(InheritedAccessPermission.Restricted);
+        _log.Entries.Should().Contain(e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning
+                                           && e.Message.Contains(CommunicationService.ReplySourceAccessPermissionUnreadableCode, StringComparison.Ordinal)
+                                           && e.Message.Contains(_sourceId.ToString(), StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task AForwardOfARestrictedSource_TheCallersNotInternalOnlyFlag_DoesNotLowerIt()
+    {
+        var matter = Root(InheritedAccessPermission.Standard);
+
+        var row = await SendAsync(matter, recordColumn: true, new Source(InheritedAccessPermission.Restricted), reply: false, isInternalOnly: false);
+
+        row.GetAttributeValue<bool>("sprk_isinternalonly").Should().BeFalse("the caller's explicit flag still sets the flag");
+        row.GetAttributeValue<OptionSetValue>(Column)!.Value.Should().Be(InheritedAccessPermission.Restricted,
+            "the flag never lowers the carried narrowing");
+        AccessInheritance.Parse(row.GetAttributeValue<string>(AccessInheritance.Column)).Value!.OwnPermission
+            .Should().Be(InheritedAccessPermission.Restricted);
+    }
+
+    /// <summary>The source communication a reply/forward names: its stored Access Permission, or a read that faults.</summary>
+    private sealed record Source(int? Level, bool Unreadable = false);
+
+    private readonly Guid _sourceId = Guid.NewGuid();
+
+    private readonly CapturingLogger<CommunicationService> _log = new();
+
     private Guid Root(int value)
     {
         var id = Guid.NewGuid();
@@ -84,7 +164,8 @@ public sealed class OutboundCommunicationAccessPermissionTests
         return id;
     }
 
-    private async Task<Entity> SendAsync(Guid matter, bool recordColumn)
+    private async Task<Entity> SendAsync(
+        Guid matter, bool recordColumn, Source? source = null, bool reply = false, bool? isInternalOnly = null)
     {
         Entity? written = null;
         var entityService = new Mock<IGenericEntityService>();
@@ -96,6 +177,27 @@ public sealed class OutboundCommunicationAccessPermissionTests
                     written = entity;
             })
             .ReturnsAsync(Guid.NewGuid());
+        if (source is not null)
+        {
+            // #4311 F2-2: the reply/forward's source, filed under the same matter, read app-only (the service's own reader).
+            var read = entityService.Setup(s => s.RetrieveAsync(
+                "sprk_communication", _sourceId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()));
+            if (source.Unreadable)
+            {
+                read.ThrowsAsync(new InvalidOperationException("Test: the source read faulted."));
+            }
+            else
+            {
+                var row = new Entity("sprk_communication", _sourceId)
+                {
+                    ["sprk_regardingmatter"] = new EntityReference("sprk_matter", matter),
+                    ["sprk_isinternalonly"] = false,
+                };
+                if (source.Level is { } level)
+                    row[Column] = new OptionSetValue(level);
+                read.ReturnsAsync(row);
+            }
+        }
 
         var graph = new Mock<IGraphClientFactory>();
         graph.Setup(f => f.ForApp()).Returns(new GraphServiceClient(new HttpClient(new AcceptedHandler())));
@@ -137,7 +239,7 @@ public sealed class OutboundCommunicationAccessPermissionTests
             Options.Create(options),
             coreAncestors,
             new RecordOwnershipResolverDouble(),
-            NullLogger<CommunicationService>.Instance);
+            _log);
 
         await service.SendAsync(new SendCommunicationRequest
         {
@@ -146,16 +248,39 @@ public sealed class OutboundCommunicationAccessPermissionTests
             Body = "<p>body</p>",
             BodyFormat = BodyFormat.HTML,
             CommunicationType = CommunicationType.Email,
-            Associations = [new CommunicationAssociation { EntityType = "sprk_matter", EntityId = matter, EntityName = "Primary" }],
+            // A reply/forward files under what it copies from its source; a plain send names its matter.
+            Associations = source is null
+                ? [new CommunicationAssociation { EntityType = "sprk_matter", EntityId = matter, EntityName = "Primary" }]
+                : null,
+            InheritRegardingFromCommunicationId = source is null ? null : _sourceId,
+            InReplyToMessageId = reply ? "<source-4311@contoso.com>" : null,
+            ReplyParentSetByServer = reply, // the reply-parent access check (task 006) is not what this test is about
+            IsInternalOnly = isInternalOnly,
             CorrelationId = "issue-4311",
         });
 
         return written ?? throw new InvalidOperationException("The outbound sender wrote no sprk_communication row.");
     }
 
+    /// <summary>
+    /// Graph: accepts every send. #4311 F2-2: a threaded reply first finds its parent in the mailbox by Internet-Message-Id and
+    /// drafts a createReply on it, so those two calls answer a parent and a draft.
+    /// </summary>
     private sealed class AcceptedHandler : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-            => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Accepted));
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (request.Method == HttpMethod.Get && path.EndsWith("/messages", StringComparison.OrdinalIgnoreCase))
+                return Json("""{"value":[{"id":"parent-4311"}]}""");
+            if (request.Method == HttpMethod.Post && path.EndsWith("/createReply", StringComparison.OrdinalIgnoreCase))
+                return Json("""{"id":"draft-4311"}""");
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Accepted));
+        }
+
+        private static Task<HttpResponseMessage> Json(string body) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json"),
+        });
     }
 }

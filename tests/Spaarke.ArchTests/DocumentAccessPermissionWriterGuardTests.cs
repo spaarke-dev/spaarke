@@ -100,6 +100,12 @@ public class DocumentAccessPermissionWriterGuardTests
             "calls it for a Message attachment copy whose source the pre-flight found Restricted for copy, with Restricted only " +
             "(the same value + NON-provisional record pair, in the copy's one create). #3880: a group Message's attachment is then " +
             "created through EmailDocumentFilingMirror.CreateFiling, whose decision keeps max(that own value, inherited)."),
+        new Writer("src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs", "StageReplySourceNarrowingAsync",
+            "#4311 F2-2 (owner ruling): a NEW reply/forward carries its source's narrowing (Limited or Restricted; unreadable = " +
+            "Restricted) as its OWN value, staged before ApplyNewCommunicationAccessPermissionAsync decides it (max(own, " +
+            "parents)). With the record column it goes through StageEmbeddedAttachmentNarrowing (value + OwnNarrowing record in " +
+            "the one create); it writes the value alone only where communications lack the record column or their column set " +
+            "cannot be read, so the decision's raise-only fallback keeps it. It only raises: never below a value already on the row."),
         new Writer("src/server/api/Sprk.Bff.Api/Services/Communication/EmailDocumentFilingMirror.CreateFiling.cs", "DecideAsync",
             "spaarkeai-word-add-in-r1 task 158 round 4a (uac-r2 create-path condition 4): an email's .eml and attachment documents " +
             "created filed like their Resolved email (#3880: and a group Message's attachment documents, like their Resolved " +

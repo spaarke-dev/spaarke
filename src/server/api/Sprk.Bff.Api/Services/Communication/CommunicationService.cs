@@ -3647,16 +3647,22 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         // Reply/Reply All/Forward regarding inheritance (UAT R4 D12-1 / task 124) — copy the parent's regarding BEFORE
         // mapping any explicit association, so an explicitly-supplied association still wins on its field
         // (CopyRegardingFromSourceAsync skips already-set fields).
+        int? sourceNarrowing = null;
         if (request.InheritRegardingFromCommunicationId is { } srcCommId)
         {
-            var sourceExplicitlyNotInternal = await CopyRegardingFromSourceAsync(communication, srcCommId, correlationId, ct);
+            var source = await CopyRegardingFromSourceAsync(communication, srcCommId, correlationId, ct);
 
             // Task 065 fix round 1 (F1): a reply/forward quotes the parent's body, so with no explicit choice it is
             // internal-only unless the parent is EXPLICITLY not internal-only. A true, null or unreadable parent flag, or
             // a failed source read, gives true (fail closed). An explicit request value always wins. Raise-only: the
             // target-thread rule below can only raise it too.
-            if (request.IsInternalOnly is null && !sourceExplicitlyNotInternal)
+            if (request.IsInternalOnly is null && !source.ExplicitlyNotInternal)
                 communication["sprk_isinternalonly"] = true;
+
+            // #4311 F2-2 (owner ruling): the reply/forward quotes the source, so it carries the source's narrowing as its OWN
+            // (staged below, before the decision). Independent of the internal-only flag: a caller's "not internal-only" never
+            // lowers it.
+            sourceNarrowing = source.Narrowing;
         }
 
         // Task 065 fix round 2: a send into a target thread takes its privacy floor and, when the request files nothing of
@@ -3669,7 +3675,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         // Map primary association (regarding lookup + FR-26 stamp + denormalized fields)
         await MapAssociationFieldsAsync(communication, request.Associations, correlationId, ct);
 
-        // #4311: the new communication's Access Permission from everything it is filed under now, by the one decision.
+        // #4311: the new communication's Access Permission from everything it is filed under now, by the one decision. F2-2: a
+        // reply/forward's carried narrowing is staged first as its own, so the decision keeps it (max(own, parents)).
+        if (sourceNarrowing is { } carried)
+            await StageReplySourceNarrowingAsync(communication, carried, correlationId, ct);
         await ApplyNewCommunicationAccessPermissionAsync(communication, ct);
 
         // Ebilling-r1 task 151c-1a: a server-only send names the record its communication's owner follows (the AP export batch), asked as
@@ -3975,6 +3984,50 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     }
 
     /// <summary>
+    /// #4311 F2-2: the stable code logged when a reply/forward's source Access Permission cannot be read or is no known level, so
+    /// the reply/forward is created Restricted (fail closed).
+    /// </summary>
+    internal const string ReplySourceAccessPermissionUnreadableCode = "sdap.access.reply_source_access_unreadable";
+
+    /// <summary>
+    /// #4311 F2-2 (owner ruling): stages a reply/forward's narrowing carried from its source (<paramref name="level"/>, Limited
+    /// or Restricted) as the new row's OWN value, with its <see cref="Sprk.Bff.Api.Services.Access.AccessInheritance.OwnNarrowing"/>
+    /// record, before <see cref="ApplyNewCommunicationAccessPermissionAsync"/> — as the #3880 staging does for an archived
+    /// document (<see cref="StageEmbeddedAttachmentNarrowing"/>) — so the decision keeps it: max(own, parents). Never lowers a
+    /// value already on the row. Where this environment has no record column, the value alone is staged (the decision's
+    /// raise-only fallback still raises to it); where the column set cannot be read, the value alone too (fail closed). Never
+    /// throws (cancellation aside).
+    /// </summary>
+    private async Task StageReplySourceNarrowingAsync(
+        DataverseEntity communication, int level, string correlationId, CancellationToken ct)
+    {
+        var own = Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.MostRestrictive(
+                [communication.GetAttributeValue<OptionSetValue>(Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column)?.Value, level])
+            ?? Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Restricted;
+
+        IReadOnlySet<string>? columns;
+        try
+        {
+            columns = await _coreAncestors.ProbeColumnsAsync(communication.LogicalName, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex,
+                "A reply/forward's carried Access Permission is staged without its record: the communication's columns could " +
+                "not be read | CorrelationId: {CorrelationId}", correlationId);
+            columns = null;
+        }
+
+        if (columns is not null && !columns.Contains(Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column))
+            return; // no Access Permission column on communications in this environment: nothing to carry it in
+
+        if (columns?.Contains(Sprk.Bff.Api.Services.Access.AccessInheritance.Column) == true)
+            StageEmbeddedAttachmentNarrowing(communication, own);
+        else
+            communication[Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column] = new OptionSetValue(own);
+    }
+
+    /// <summary>
     /// The FR-26 core-ancestor stamp for a communication whose typed regarding lookup is already bound (task 052), shared
     /// by an explicit association (<see cref="MapAssociationFieldsAsync"/>) and a thread-inherited regarding
     /// (<see cref="ApplyTargetThreadAsync"/>, task 065 fix round 2).
@@ -4018,21 +4071,39 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// non-fatal — an inheritance-read failure MUST NOT fail the send (NFR-02).
     /// </summary>
     /// <returns>
-    /// <c>true</c> only when the source row was read AND its <c>sprk_isinternalonly</c> is explicitly <c>false</c>
-    /// (task 065 fix round 1: the flag rides on the one source read, no second read). A true or null flag, a null row or
-    /// a failed read returns <c>false</c> so the caller fails closed.
+    /// <see cref="SourceCopy.ExplicitlyNotInternal"/>: <c>true</c> only when the source row was read AND its
+    /// <c>sprk_isinternalonly</c> is explicitly <c>false</c> (task 065 fix round 1: the flag rides on the one source read, no
+    /// second read). A true or null flag, a null row or a failed read gives <c>false</c> so the caller fails closed.
+    /// <see cref="SourceCopy.Narrowing"/> (#4311 F2-2): the source's stored Access Permission when it is stricter than Standard
+    /// (Limited or Restricted), read app-only on the same read; Restricted when it cannot be read or is no known level (fail
+    /// closed, logged with <see cref="ReplySourceAccessPermissionUnreadableCode"/>); <c>null</c> for Standard or no value.
     /// </returns>
-    private async Task<bool> CopyRegardingFromSourceAsync(
+    private async Task<SourceCopy> CopyRegardingFromSourceAsync(
         DataverseEntity communication, Guid sourceCommunicationId, string correlationId, CancellationToken ct)
     {
         try
         {
+            // #4311 F2-2: the source's Access Permission rides on the same read where this environment has the column. A column
+            // set that cannot be read leaves it unread (the regarding copy still runs) and counts as unreadable (fail closed).
+            bool? readsAccess;
+            try
+            {
+                readsAccess = (await _coreAncestors.ProbeColumnsAsync(communication.LogicalName, ct).ConfigureAwait(false))
+                    .Contains(Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column);
+            }
+            catch (Exception probeFault) when (probeFault is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                readsAccess = null;
+            }
+
             var columns = new List<string>
             {
                 "sprk_regardingrecordid", "sprk_regardingrecordtype", "sprk_regardingrecordname",
                 "sprk_regardingrecordurl", "sprk_regardingrecordnumber", "sprk_associationcount", "sprk_isinternalonly",
                 "sprk_associationstatus",
             };
+            if (readsAccess == true)
+                columns.Add(Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column);
             columns.AddRange(Engine.RegardingFieldMap.AllRegardingFields);
 
             var source = await _genericEntityService.RetrieveAsync(
@@ -4092,7 +4163,18 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 "Inherited {Count} regarding lookup(s) from source communication {SourceId} onto new draft | CorrelationId: {CorrelationId}",
                 copied, sourceCommunicationId, correlationId);
 
-            return source.GetAttributeValue<bool?>("sprk_isinternalonly") == false;
+            var sourceLevel = readsAccess == true ? source.GetAttributeValue<OptionSetValue>(Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column)?.Value : null;
+            int? narrowing = readsAccess is null
+                ? SourceAccessPermissionUnreadable(sourceCommunicationId, correlationId)
+                : sourceLevel switch
+                {
+                    null or Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Standard => null,
+                    Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Limited
+                        or Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Restricted => sourceLevel,
+                    _ => SourceAccessPermissionUnreadable(sourceCommunicationId, correlationId),
+                };
+
+            return new SourceCopy(source.GetAttributeValue<bool?>("sprk_isinternalonly") == false, narrowing);
         }
         catch (Exception ex)
         {
@@ -4101,9 +4183,25 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 "Regarding inheritance from source communication {SourceId} failed (non-fatal) | CorrelationId: {CorrelationId}",
                 sourceCommunicationId, correlationId);
 
-            // Fail closed (task 065 fix round 1): the parent's flag is unknown, so the reply is not shareable.
-            return false;
+            // Fail closed (task 065 fix round 1): the parent's flag is unknown, so the reply is not shareable. #4311 F2-2: its
+            // Access Permission is unknown too, so the reply/forward is Restricted.
+            return new SourceCopy(false, SourceAccessPermissionUnreadable(sourceCommunicationId, correlationId));
         }
+    }
+
+    /// <summary>#4311 F2-2: what <see cref="CopyRegardingFromSourceAsync"/> read from a reply/forward's source.</summary>
+    /// <param name="ExplicitlyNotInternal">The source's <c>sprk_isinternalonly</c> is explicitly <c>false</c>.</param>
+    /// <param name="Narrowing">The narrowing the reply/forward carries as its own (Limited or Restricted), or <c>null</c>.</param>
+    private readonly record struct SourceCopy(bool ExplicitlyNotInternal, int? Narrowing);
+
+    /// <summary>#4311 F2-2: logs (ids only) that a source's Access Permission is unknown, and answers Restricted (fail closed).</summary>
+    private int SourceAccessPermissionUnreadable(Guid sourceCommunicationId, string correlationId)
+    {
+        _logger.LogWarning(
+            "[{Code}] The Access Permission of source communication {SourceId} could not be read or is no known level; the " +
+            "reply/forward is created Restricted | CorrelationId: {CorrelationId}",
+            ReplySourceAccessPermissionUnreadableCode, sourceCommunicationId, correlationId);
+        return Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Restricted;
     }
 
     /// <summary>
