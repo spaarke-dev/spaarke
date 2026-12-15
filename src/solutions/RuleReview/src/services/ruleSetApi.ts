@@ -213,7 +213,7 @@ export const REASON_INSUFFICIENT_PRIVILEGE = 'sdap.access.deny.insufficient_priv
 export const isBillingAdminRefusal = (f: ApiFailure): boolean => f.status === 403 && f.reasonCode === REASON_INSUFFICIENT_PRIVILEGE;
 
 /** What the page knows of the caller's right: decided by the server's answers, never guessed. */
-export type PageAccess = 'unknown' | 'admin' | 'readOnly';
+export type PageAccess = 'unknown' | 'readOnly';
 
 /** The page's access after a failed call: read-only only on the billing-admin refusal; any other failure leaves it as it was. */
 export const accessAfterFailure = (prev: PageAccess, f: ApiFailure): PageAccess => (isBillingAdminRefusal(f) ? 'readOnly' : prev);
@@ -247,7 +247,9 @@ export const hasAnyWrite = (p: RuleSetPermissions): boolean => Object.values(p).
 
 /**
  * Which read-only banner the page shows: `notAdmin` after a billing-admin 403; `noRights` when the open rule set's flags (known) are all
- * false; none otherwise (no rule set open, or its flags not known yet).
+ * false; none otherwise (no rule set open, or its flags not known yet). The rule set read itself requires the billing-admin right, so a
+ * caller who reaches it with every flag false is one whose permission checks faulted: the `noRights` banner says the permissions could
+ * not be checked, not that the caller lacks them.
  */
 export function readOnlyBanner(access: PageAccess, openPermissions: RuleSetPermissions | null): 'notAdmin' | 'noRights' | null {
   if (access === 'readOnly') return 'notAdmin';

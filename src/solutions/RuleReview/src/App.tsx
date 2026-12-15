@@ -123,11 +123,11 @@ export const App: React.FC<AppProps> = ({ api, firmLookup, initialRuleSetId }) =
           <NoticeBar
             notice={{
               intent: 'warning',
-              title: 'Read only',
+              title: banner === 'notAdmin' ? 'Read only' : 'Permissions could not be checked',
               text:
                 banner === 'notAdmin'
                   ? 'You do not have the billing administrator right, so changes are not available. You can still look at the rules.'
-                  : 'You do not have the rights to change this rule set, so changes are not available. You can still look at the rules.',
+                  : 'Your permissions for this rule set could not be checked. Reload to try again.',
             }}
           />
         </div>

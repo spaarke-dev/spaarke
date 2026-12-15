@@ -88,19 +88,21 @@ export interface RuleSetDetailViewProps {
   onListChanged: () => void;
   /** The open rule set's write flags as last read, or null while they are not known (loading, a failed read): the page's banner. */
   onPermissions?: (permissions: RuleSetPermissions | null) => void;
+  /** Test seam: the rule set as already read, so a render without effects (server rendering) shows the loaded view. The page never sets it. */
+  initialDetail?: RuleSetDetail;
 }
 
 export const RuleSetDetailView: React.FC<RuleSetDetailViewProps> = ({
-  api, firmLookup, ruleSetId, access, onBack, onFailure, onListChanged, onPermissions,
+  api, firmLookup, ruleSetId, access, onBack, onFailure, onListChanged, onPermissions, initialDetail,
 }) => {
   const s = useStyles();
   const layout = useTwoPanelLayout({ defaultDetailWidth: 640, minPrimaryWidth: 360, minDetailWidth: 420, storageKey: 'ebilling-rulereview-panels' });
 
-  const [detail, setDetail] = React.useState<RuleSetDetail | null>(null);
-  const [loading, setLoading] = React.useState(true);
+  const [detail, setDetail] = React.useState<RuleSetDetail | null>(initialDetail ?? null);
+  const [loading, setLoading] = React.useState(initialDetail === undefined);
   // The last read of the rule set failed: what is shown is from before, so its flags are not trusted and no write is offered.
   const [readFailed, setReadFailed] = React.useState(false);
-  const [selected, setSelected] = React.useState<string | null>(null);
+  const [selected, setSelected] = React.useState<string | null>(initialDetail?.proposals[0]?.policyId ?? null);
   const [notice, setNotice] = React.useState<Notice | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [publishOpen, setPublishOpen] = React.useState(false);

@@ -154,6 +154,84 @@ public sealed partial class RuleSetEndpointsTests
         }
     }
 
+    // ═══════════════════════════════════════════════════════════════════════════
+    // The drift guard: every privilege a rule sets route can declare, one at a time
+    // ═══════════════════════════════════════════════════════════════════════════
+
+    /// <summary>Every privilege name <see cref="BillingAdminAuthorization"/> declares (its public <c>*Privilege</c> constants, by reflection),
+    /// so a privilege added to ANY route declaration is covered without editing this test.</summary>
+    private static readonly string[] DeclarableRuleSetPrivileges =
+        typeof(BillingAdminAuthorization)
+            .GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
+            .Where(f => f is { IsLiteral: true, IsInitOnly: false } && f.FieldType == typeof(string) && f.Name.EndsWith("Privilege", StringComparison.Ordinal))
+            .Select(f => (string)f.GetRawConstantValue()!)
+            .OrderBy(p => p, StringComparer.Ordinal)
+            .ToArray();
+
+    public static TheoryData<string, bool> EveryPrivilegeAloneRoles
+    {
+        get
+        {
+            var data = new TheoryData<string, bool>();
+            foreach (var privilege in DeclarableRuleSetPrivileges)
+            {
+                data.Add(privilege, false); // the caller holds everything but this one
+                data.Add(privilege, true); // the caller holds everything, but this one's probe faults
+            }
+
+            return data;
+        }
+    }
+
+    [Fact(DisplayName = "ISS-076 drift guard: the reflected privileges cover the ones the flagged routes declare (not vacuous)")]
+    public void TheReflectedPrivileges_CoverEveryOneTheFlaggedRoutesDeclare()
+    {
+        DeclarableRuleSetPrivileges.Should().HaveCountGreaterThanOrEqualTo(7);
+        var declared = new[]
+        {
+            BillingAdminAuthorization.Admin(), BillingAdminAuthorization.EditRule(), BillingAdminAuthorization.DecideRule(),
+            BillingAdminAuthorization.Publish(), BillingAdminAuthorization.CreateRuleSet(), BillingAdminAuthorization.DraftRules(),
+        }.SelectMany(t => t.Checks).Select(c => c.Operation).Distinct();
+
+        DeclarableRuleSetPrivileges.Should().Contain(declared);
+    }
+
+    [Theory(DisplayName = "ISS-076 drift guard must-fire: for each privilege, a caller lacking only it (or whose probe for it faults) gets, on every flag, exactly its route's answer")]
+    [MemberData(nameof(EveryPrivilegeAloneRoles))]
+    public async Task EachFlag_EqualsItsRoutesAnswer_ForACallerWhoseOnlyDifference_IsOnePrivilege(string privilege, bool faults)
+    {
+        await using var host = await StartForPermissionsAsync(AccessRights.Read | AccessRights.Write);
+        Holds(host, DeclarableRuleSetPrivileges);
+        if (faults)
+        {
+            host.Probe.FaultFor.Add(privilege);
+        }
+        else
+        {
+            host.Probe.Release(privilege);
+        }
+
+        var who = $"a caller {(faults ? "whose probe for" : "lacking only")} {privilege}{(faults ? " faults" : string.Empty)}";
+        var get = await host.Client.SendAsync(Req("GET", $"{Base}/{SetId}"));
+        if (get.StatusCode == HttpStatusCode.Forbidden)
+        {
+            // The GET is itself behind the billing-admin declaration (Admin()): without that privilege there are no flags, and no write route lets the caller through.
+            foreach (var route in RuleSetEndpoints.FlagOfWriteRoute.Keys)
+            {
+                (await RouteAllowsAsync(host, route)).Should().BeFalse($"the GET refused {who}, so {route} must refuse too");
+            }
+
+            return;
+        }
+
+        var flags = await FlagsAsync(host);
+
+        foreach (var (route, flag) in RuleSetEndpoints.FlagOfWriteRoute)
+        {
+            (await RouteAllowsAsync(host, route)).Should().Be(flags[flag], $"{flag} stands for {route}, for {who}");
+        }
+    }
+
     [Fact(DisplayName = "ISS-076: the GET keeps its existing members and adds permissions (additive)")]
     public async Task TheGet_KeepsItsMembers_AndAddsPermissions()
     {
@@ -221,6 +299,56 @@ public sealed partial class RuleSetEndpointsTests
                 Microsoft.Extensions.Logging.LogLevel.Error, It.IsAny<Microsoft.Extensions.Logging.EventId>(), It.IsAny<It.IsAnyType>(),
                 It.IsAny<Exception?>(), It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             times);
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // The outer catch of WithCallerPermissionsAsync: a fault gives every flag false; a cancelled request propagates
+    // ═══════════════════════════════════════════════════════════════════════════
+
+    private sealed class ThrowingServiceProvider(Exception toThrow) : IServiceProvider
+    {
+        public object? GetService(Type serviceType) => throw toThrow;
+    }
+
+    private static void VerifyWarningsLogged(Mock<Microsoft.Extensions.Logging.ILogger> logger, Times times) =>
+        logger.Verify(
+            l => l.Log(
+                Microsoft.Extensions.Logging.LogLevel.Warning, It.IsAny<Microsoft.Extensions.Logging.EventId>(), It.IsAny<It.IsAnyType>(),
+                It.IsAny<Exception?>(), It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            times);
+
+    [Theory(DisplayName = "ISS-076 must-fire: a fault computing the flags (the first dependency resolved throws, or an OperationCanceledException the request did not ask for) gives every flag false and the detail back unchanged (the GET answers 200), logged at Warning")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFaultComputingTheFlags_GivesEveryFlagFalse_ReturnsTheDetail_AndLogsAWarning(bool cancellation)
+    {
+        await using var host = await Host.StartAsync();
+        var detail = new RuleSetDetail(Summary(), null, new[] { Proposal() });
+        Exception fault = cancellation ? new OperationCanceledException("simulated HttpClient timeout") : new InvalidOperationException("simulated");
+        var http = new DefaultHttpContext { RequestServices = new ThrowingServiceProvider(fault) };
+        var logger = new Mock<Microsoft.Extensions.Logging.ILogger>();
+
+        var result = await RuleSetEndpoints.WithCallerPermissionsAsync(detail, SetId, host.Service.Object, null!, http, logger.Object, CancellationToken.None);
+
+        result.Permissions.Should().Be(RuleSetPermissions.None);
+        result.Should().BeEquivalentTo(detail with { Permissions = RuleSetPermissions.None }, "only the flags change; the set is returned as read");
+        VerifyWarningsLogged(logger, Times.Once());
+    }
+
+    [Fact(DisplayName = "ISS-076 must-fire: a cancelled request propagates out of the flags (no detail answered, no Warning logged)")]
+    public async Task ACancelledRequest_PropagatesOutOfTheFlags_AndIsNotLogged()
+    {
+        await using var host = await Host.StartAsync();
+        using var aborted = new CancellationTokenSource();
+        aborted.Cancel();
+        var http = new DefaultHttpContext { RequestServices = new ThrowingServiceProvider(new OperationCanceledException(aborted.Token)) };
+        var logger = new Mock<Microsoft.Extensions.Logging.ILogger>();
+
+        var act = () => RuleSetEndpoints.WithCallerPermissionsAsync(
+            new RuleSetDetail(Summary(), null, new[] { Proposal() }), SetId, host.Service.Object, null!, http, logger.Object, aborted.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        VerifyWarningsLogged(logger, Times.Never());
+    }
 
     [Fact(DisplayName = "ISS-076 must-not-fire: the Procedure Write check is not asked when no flag needs it (no edit or decision privilege)")]
     public async Task TheProcedureWriteCheck_IsNotAsked_WhenNoFlagNeedsIt()

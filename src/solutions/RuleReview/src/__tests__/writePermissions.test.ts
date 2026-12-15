@@ -132,7 +132,6 @@ describe('parsePermissions and the rule set read (ISS-076)', () => {
 describe('writeControls and the read-only banner (ISS-076)', () => {
   it('must-fire: flags not known yet (loading, a failed read, a list that merely succeeded) show no write control', () => {
     expect(writeControls('unknown', null)).toEqual(NO_PERMISSIONS);
-    expect(writeControls('admin', null)).toEqual(NO_PERMISSIONS);
     expect(writeControls('unknown', undefined)).toEqual(NO_PERMISSIONS);
   });
 
@@ -223,18 +222,18 @@ describe('which flags the page trusts (effectivePermissions, ISS-076 review F2)'
   it('must-fire: no detail yet (before the first read) gives no flags, so no write control shows', () => {
     expect(effectivePermissions(null, false)).toBeNull();
     expect(effectivePermissions(undefined, false)).toBeNull();
-    expect(writeControls('admin', effectivePermissions(null, false))).toEqual(NO_PERMISSIONS);
+    expect(writeControls('unknown', effectivePermissions(null, false))).toEqual(NO_PERMISSIONS);
     expect(writeControls('unknown', effectivePermissions(null, false))).toEqual(NO_PERMISSIONS);
   });
 
   it('must-fire: a failed read hides the earlier flags, even though the earlier detail is still shown', () => {
     expect(effectivePermissions(read, true)).toBeNull();
-    expect(writeControls('admin', effectivePermissions(read, true))).toEqual(NO_PERMISSIONS);
+    expect(writeControls('unknown', effectivePermissions(read, true))).toEqual(NO_PERMISSIONS);
   });
 
   it('must-not-fire: a successful read (or a reload in flight, which keeps the last read) keeps the server flags', () => {
     expect(effectivePermissions(read, false)).toBe(ALL);
-    expect(writeControls('admin', effectivePermissions(read, false))).toEqual(ALL);
+    expect(writeControls('unknown', effectivePermissions(read, false))).toEqual(ALL);
     expect(effectivePermissions(detail(), false)).toEqual(NO_PERMISSIONS);
   });
 });
@@ -253,12 +252,12 @@ describe('the Publish button (publishButtonShown, ISS-076 review F2)', () => {
 
   it('must-fire: hidden after a billing-admin 403 (writeControls clears canPublish) and before the flags are known', () => {
     expect(publishButtonShown(writeControls('readOnly', ALL), false)).toBe(false);
-    expect(publishButtonShown(writeControls('admin', effectivePermissions(null, false)), false)).toBe(false);
+    expect(publishButtonShown(writeControls('unknown', effectivePermissions(null, false)), false)).toBe(false);
   });
 
   it('must-not-fire: shown with canPublish on a rule set that is not retired', () => {
     expect(publishButtonShown(only('canPublish'), false)).toBe(true);
-    expect(publishButtonShown(writeControls('admin', only('canPublish')), false)).toBe(true);
+    expect(publishButtonShown(writeControls('unknown', only('canPublish')), false)).toBe(true);
   });
 });
 
@@ -270,7 +269,6 @@ describe('the page access after a successful list (accessAfterList, ISS-076 revi
 
   it('must-not-fire: a successful list does not lift a billing-admin 403 either', () => {
     expect(accessAfterList('readOnly')).toBe('readOnly');
-    expect(accessAfterList('admin')).toBe('admin');
   });
 
   it('the test kit detail carries no flags by default (a fixture never grants writes by accident)', () => {
