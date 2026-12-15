@@ -80,8 +80,8 @@ public static class DocumentUrlIdentityResolution
     private const string CommunicationIdAttribute = "sprk_communicationid";
     private const string CommunicationInternetMessageIdAttribute = "sprk_internetmessageid";
 
-    // Task 157a: the communication's own Access Permission (InheritedAccessPermission.Column) and its state.
-    private const string AccessPermissionAttribute = "sprk_accesspermission";
+    // Task 157a: the communication's state. Its Access Permission is read through InheritedAccessPermission.Column, the one
+    // constant for that column (ArchTest DocumentAccessPermissionWriterGuardTests).
     private const string StateCodeAttribute = "statecode";
 
     /// <summary>The alias of the communication joined by <see cref="ResolveByEmailMessageIdAsync"/>.</summary>
@@ -521,7 +521,9 @@ public static class DocumentUrlIdentityResolution
     {
         var query = new QueryExpression(CommunicationLogicalName)
         {
-            ColumnSet = new ColumnSet(CommunicationRegardingAttributes.Append(AccessPermissionAttribute).ToArray()),
+            ColumnSet = new ColumnSet(CommunicationRegardingAttributes
+                .Append(Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column)
+                .ToArray()),
             TopCount = 1,
         };
         query.Criteria.AddCondition(CommunicationInternetMessageIdAttribute, ConditionOperator.Equal, internetMessageId);
@@ -549,7 +551,9 @@ public static class DocumentUrlIdentityResolution
         return row is null
             ? null
             : new EmailCommunication(
-                row.Id, CommunicationRecordOf(row), row.GetAttributeValue<OptionSetValue>(AccessPermissionAttribute)?.Value);
+                row.Id,
+                CommunicationRecordOf(row),
+                row.GetAttributeValue<OptionSetValue>(Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column)?.Value);
     }
 
     /// <summary>
