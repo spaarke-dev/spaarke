@@ -75,6 +75,15 @@ Source scan modelled on `DocumentReparentSingleCoreGuardTests` (closer than the 
 - D1 ("also confirm"): the Resolved status write is covered by the same Write-on-C check the move needs (no separate weaker path); a status write failing after the move → M5 like any post-write failure.
 - Guard (Rule A + Rule B source scan, no baseline): accepted. The PR must state that the chat tool `update_record` link-column gap (`DataverseUpdateRecordHandler.cs:216-219`, re-files an email document's link columns without moving C) is pre-existing and closed by 156.
 
+**uac-r2 build rulings 2026-12-14 (Q1–Q4 all OK, with conditions):**
+- Q1: two forms of the extracted Write-on-C check (token: routes + chat; named principal: playbook paths) from ONE rule set (one function taking a rights source), not two copies. Named principal: (a) the person the run is recorded as acting for, read from the run/source, never from playbook input or model output; (b) one enabled systemuser, not flagged external (`sprk_isexternal` = true → refuse as D3); (c) Guid.Empty / unresolved → D3 refuse, nothing written; (d) tests run the SAME rights matrix (Write doc, Write C, AppendTo target, F3) through both forms and assert identical decisions.
+- Q2: Resolved status written impersonated as that same named person (existing impersonation helper, which refuses Guid.Empty), only after the same principal check as the move; failure after the move → M5/409; no app-only status write on that path.
+- Q3: PUT mapping table accepted (403 → PUT's document 403; 404 and M5 → not-found; 409 refile_unfinished → 409 no names; 400 → PUT generic 400; 503 → 503). Map by result KIND, not by parsing bodies; a test asserts every C-side result maps to a body byte-identical to the ordinary-document case (no C noun/id/name, no extra header).
+- Q4: one shared "C re-file completion" step (Signal trigger, core-ancestor re-stamp, SecureChildReconciler follow-up) called by PATCH /filing, PUT and the AI paths. PATCH /filing behaviour unchanged (existing tests unedited and passing); runs only after a committed move; its failures follow each route's existing post-write handling (M5 where it applies), never silently undoing the move.
+- Reviews: two Opus passes when 156a–c are ready (or per part).
+
+**G2 conflict (2026-12-14, 156a):** the existing core lowers a filed C's own stricter Access Permission when C moves to a looser target (`CoreAncestorResolver.RefreshInheritedAccessPermissionAsync` :1377-1396 overwrites non-document rows; only `sprk_document` records its own narrowing, `ParentLineage.cs:653-656`). Master behaviour on PATCH /filing today. Test `CommunicationRefileAccessFloorTests` (uncommitted): 4 pass, 1 fails. Sent to uac-r2: (a) restate G2 as inherited-follows + unfile-keeps (recommended), or (b) separate core change. Waiting.
+
 ## 6. POML drift
 
 - child-records PATCH does not reach documents; the chat tool (`DataverseUpdateRecordHandler`) and `ActionSeam` are the missing paths. "`UpdateRecordActionCore` = chat tool" is wrong.
