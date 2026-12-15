@@ -111,7 +111,7 @@ The Phase column follows spec scope. The date library and calendars (100, 103, 1
 | 507 | `DOCKET-INTERPRET` JPS Action and Binding definitions | 2 | ✅ [done] | 013, 209 | W08c | true | sonnet / high | STANDARD | ai, azure-openai | FR-33 | rows deployed in 710 |
 | 508 | AI signal interpreter facade and deterministic checks | 2 | 🔲 [open] | 114, 500, 506, 507 | W10d | true | opus / high | FULL | bff-api, ai | FR-33 | startable after deps |
 | 509 | Interpreter calibration and eval gate | 2 | 🔲 [open] | 012, 508 | W11c | true | opus / high | STANDARD | ai, testing | FR-32, FR-33, NFR-08 | thresholds per U-11 |
-| 510 | Dual-path verification | 2 | 🔲 [open] | 107, 500 | W10c | true | sonnet / high | FULL | bff-api | FR-34 | startable after deps |
+| 510 | Dual-path verification | 2 | ✅ [done] | 107, 500 | W10c | true | sonnet / high | FULL | bff-api | FR-34 | startable after deps |
 | 511 | Docketing intake harness | 2 | 🔲 [open] | 409, 500 | W12a | true | sonnet / high | FULL | bff-api | FR-35 | intake-pipeline-r1 (harness only) |
 | 512 | Top-10 jurisdiction signal-map coverage (draft content) | 2 | ✅ [done] | 203, 209 | W08b | true | sonnet / xhigh | STANDARD | migration, testing | FR-29 | startable after deps |
 | 513 | Intake coverage and KPI reporting | 2 | 🔲 [open] | 501, 509 | W13b | true | sonnet / high | FULL | bff-api, endpoints | FR-29, FR-33 | startable after deps |
