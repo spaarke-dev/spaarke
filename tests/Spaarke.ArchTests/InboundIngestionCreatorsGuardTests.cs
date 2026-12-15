@@ -109,7 +109,10 @@ public class InboundIngestionCreatorsGuardTests
         (UploadCaptureFile, "race-proof creates", RaceProofCall, 1),
         (ChatAttachmentFile, "sprk_document rows", DocumentLiteral, 1),
         (ChatAttachmentFile, "sprk_communicationattachment rows", AttachmentRowLiteral, 1),
-        (ChatAttachmentFile, "generic creates", GenericCreateCall, 2),
+        // #3880: the document's create is either the create-filing helper's (AtCreate.CreateAsync: a group message's attachment,
+        // filed like its Resolved message, the helper creating through the app-only service itself) or the plain create (a Direct
+        // message's attachment, as built); then the link row's create. The same owner rule (C7) runs before all of them.
+        (ChatAttachmentFile, "generic creates", GenericCreateCall, 3),
     ];
 
     /// <summary>An owner on a row is written in exactly one shape: the resolver's team, and only when the resolver owned it.</summary>

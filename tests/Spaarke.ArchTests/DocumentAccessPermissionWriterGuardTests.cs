@@ -98,10 +98,12 @@ public class DocumentAccessPermissionWriterGuardTests
             "own narrowing the reconciler's DecideDocument keeps as max(own, inherited) and never widens. " +
             "messaging-communication-app-r4 task 005 FR-09 (c) (owner 2026-12-08): MessageAttachmentMaterializer.MaterializeAsync " +
             "calls it for a Message attachment copy whose source the pre-flight found Restricted for copy, with Restricted only " +
-            "(the same value + NON-provisional record pair, in the copy's one create)."),
+            "(the same value + NON-provisional record pair, in the copy's one create). #3880: a group Message's attachment is then " +
+            "created through EmailDocumentFilingMirror.CreateFiling, whose decision keeps max(that own value, inherited)."),
         new Writer("src/server/api/Sprk.Bff.Api/Services/Communication/EmailDocumentFilingMirror.CreateFiling.cs", "DecideAsync",
             "spaarkeai-word-add-in-r1 task 158 round 4a (uac-r2 create-path condition 4): an email's .eml and attachment documents " +
-            "created filed like their Resolved email. The value comes only from CoreAncestorResolver." +
+            "created filed like their Resolved email (#3880: and a group Message's attachment documents, like their Resolved " +
+            "message). The value comes only from CoreAncestorResolver." +
             "DecideNewDocumentAccessPermissionAsync (as BindInCreateAccessPermission), over the document's own staged value and its " +
             "staged parents, and is written with that decision's record in the same create; an undecided value leaves the document " +
             "unfiled with none of it written (condition 5)."),

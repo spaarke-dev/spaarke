@@ -1233,9 +1233,14 @@ public sealed class CoreAncestorResolver
             var parents = ParentLineage.ParentsIn(table, column =>
                 fields.TryGetValue(column, out var value) ? value as EntityReference : null);
             var walk = new ParentLineageWalk(_entityService, _columnProbe, [InheritedAccessPermission.Column]);
+            // spaarkeai-word-add-in-r1 #3880 (U1, round 87): an own narrowing the server staged on the payload with its record
+            // (CommunicationService.StageEmbeddedAttachmentNarrowing; caller-supplied records are refused before this, task 175
+            // F1-1) is the row's stored record, so an own Restricted equal to what the parents give is still recorded as its own
+            // and stays the floor when a parent later loosens. Without it the decision read that value as inherited.
+            var stagedRecord = fields.TryGetValue(AccessInheritance.Column, out var staged) ? staged as string : null;
             var decision = await DecideDocumentAsync(
                     table, NewDocumentForLog, await DocumentRecordColumnAsync(table, NewDocumentForLog, ct).ConfigureAwait(false),
-                    walk, parents, own, storedRecord: null, self: null, ct)
+                    walk, parents, own, storedRecord: stagedRecord, self: null, ct)
                 .ConfigureAwait(false);
             return decision is null
                 ? NewDocumentAccessPermission.Undecided
