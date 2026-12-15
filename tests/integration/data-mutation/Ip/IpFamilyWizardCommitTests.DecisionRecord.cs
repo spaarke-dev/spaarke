@@ -122,6 +122,38 @@ public sealed partial class IpFamilyWizardCommitTests
             _logs.Should().NotContain(l => l.Contains(IpWizardRunCompletionJobHandler.FailedRecordNotWrittenCode, StringComparison.Ordinal));
     }
 
+    [Theory(DisplayName = "037b b3b pass 2 (F3) must-not-fire: a Failed progress this commit did not write writes no record and logs no failed-record line")]
+    [InlineData("the progress write faults")]
+    [InlineData("another submit moved the row (version conflict)")]
+    public async Task DecisionRecord_AFailedProgressThisCommitDidNotWrite_WritesNoRecord_AndLogsNoFailedRecordLine(string because)
+    {
+        var (request, _, preview) = await PreviewedAsync();
+        _members.Failing.Add(preview.Members[1].MemberKey!);
+        if (because == "the progress write faults")
+        {
+            _failProgress = true;
+        }
+        else
+        {
+            // Another submit of this run records its progress (Completing) between this call's start and its own Failed progress write.
+            _members.BeforeCreate = () =>
+            {
+                var row = _runs.Single();
+                row["sprk_status"] = new OptionSetValue((int)IpWizardRunStatus.Completing);
+                row.RowVersion = (++_version).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            };
+        }
+
+        var result = await CommitAsync(request);
+
+        result.Failure.Should().BeNull(because);
+        ((OptionSetValue)_runs.Single()["sprk_status"]).Value.Should().NotBe((int)IpWizardRunStatus.Failed, "the precondition: this commit's Failed progress was not written");
+        Records.Should().BeEmpty("only a Failed progress this commit wrote is recorded");
+        ShareCalls.Should().Be(0);
+        lock (_gate)
+            _logs.Should().NotContain(l => l.Contains(IpWizardRunCompletionJobHandler.FailedRecordNotWrittenCode, StringComparison.Ordinal), because);
+    }
+
     [Fact]
     public async Task DecisionRecord_ALaterReDriveThatReachesCompleted_AddsTheCompletedRecord_TwoRecords()
     {
