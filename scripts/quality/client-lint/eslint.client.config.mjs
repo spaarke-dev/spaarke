@@ -50,6 +50,7 @@ export const PACKAGES = [
   { id: "invoice-review", dir: "src/solutions/InvoiceReview", extraDirs: EBILLING_SHARED },
   { id: "create-invoice-wizard", dir: "src/solutions/CreateInvoiceWizard" },
   { id: "rule-review", dir: "src/solutions/RuleReview", extraDirs: EBILLING_SHARED },
+  { id: "procedures-page", dir: "src/solutions/ProceduresPage", extraDirs: EBILLING_SHARED },
   { id: "record-procedures", dir: "src/solutions/RecordProcedures", extraDirs: EBILLING_SHARED },
   { id: "document-upload-wizard", dir: "src/solutions/DocumentUploadWizard" },
   { id: "spe-admin-app", dir: "src/solutions/SpeAdminApp" },

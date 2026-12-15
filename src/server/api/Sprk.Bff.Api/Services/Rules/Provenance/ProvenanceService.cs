@@ -47,14 +47,12 @@ public sealed class ProvenanceService
     ];
 
     private readonly IGenericEntityService _entities;
-    private readonly RuleStore _store;
-    private readonly VerifiedReleaseCache _releases;
+    private readonly ReleaseRulesReader _releases;
     private readonly ILogger<ProvenanceService> _logger;
 
-    public ProvenanceService(IGenericEntityService entities, RuleStore store, VerifiedReleaseCache releases, ILogger<ProvenanceService> logger)
+    public ProvenanceService(IGenericEntityService entities, ReleaseRulesReader releases, ILogger<ProvenanceService> logger)
     {
         _entities = entities;
-        _store = store;
         _releases = releases;
         _logger = logger;
     }
@@ -140,55 +138,23 @@ public sealed class ProvenanceService
 
     private async Task<(CompiledRule? Rule, ProvenanceResult? Failure)> FindRuleAsync(ProvenanceStamp stamp, CancellationToken ct)
     {
-        Guid ruleSetId;
-        try
-        {
-            ruleSetId = ReleaseManifestRow.RuleSetIdFor(RuleDomains.PolicyDomainDocketing, stamp.ReleaseId);
-        }
-        catch (ArgumentException)
-        {
-            // A release id that cannot name a release row (blank, padded, over-long): no release of that id was ever stored.
-            return (null, Fault(ProvenanceErrors.ReleaseMissing));
-        }
-
         // Review F3: the stamp's release is usually the applied one, whose compiled index the evaluator already holds (CompiledIndexCache):
-        // answered from it, the bundle is not read again. LoadCurrentAsync verifies the bundle when it builds, exactly as below.
-        var current = await _store.LoadCurrentAsync(EvaluateActionJobHandler.TenantKey, EvaluateActionJobHandler.UnversionedSettings, ct).ConfigureAwait(false);
-        ReleaseBundleContent content;
-        if (current is { State: RuleStoreLoadState.Loaded, Index: { } index, Release: { } applied }
-            && applied.RuleSetId == ruleSetId && string.Equals(applied.ReleaseId, stamp.ReleaseId, StringComparison.Ordinal))
+        // answered from it, the bundle is not read again. Otherwise it is read by the stamp's own release id: a superseded release is history,
+        // not gone; a row that was never applied is not a release a Task can have been created under (ReleaseRulesReader, shared with the
+        // rules browser, task 606a).
+        var read = await _releases.ReadReleaseContentAsync(stamp.ReleaseId, ct).ConfigureAwait(false);
+        switch (read.State)
         {
-            content = index.Content;
-        }
-        else
-        {
-            // Read by the stamp's own release id: a superseded release is history, not gone. A row that was never applied is not a release a
-            // Task can have been created under. The row is read on every call, so a release row that is gone is ReleaseMissing at once.
-            var release = await _store.ReadReleaseRowAsync(ruleSetId, ct).ConfigureAwait(false);
-            if (release is null || release.AppliedOn is null || release.ContentHash is null || string.IsNullOrEmpty(release.ReleaseId))
-            {
+            case ReleaseContentState.Found:
+                break;
+            case ReleaseContentState.Pending:
+                return (null, new ProvenanceResult(ProvenanceOutcome.Unavailable, ErrorCode: ProvenanceErrors.ReleaseUnavailable));
+            default:
+                // Not stored, or missing, quarantined, changed or unloadable: the stored release cannot stand behind the stamp.
                 return (null, Fault(ProvenanceErrors.ReleaseMissing));
-            }
-
-            if (!_releases.TryGet(release.ReleaseId, release.ContentHash, out content))
-            {
-                var verified = await _store.ReadVerifiedBundleAsync(release, ct).ConfigureAwait(false);
-                switch (verified.Outcome)
-                {
-                    case VerifiedBundleOutcome.Ok:
-                        break;
-                    case VerifiedBundleOutcome.Pending:
-                        return (null, new ProvenanceResult(ProvenanceOutcome.Unavailable, ErrorCode: ProvenanceErrors.ReleaseUnavailable));
-                    default:
-                        // Missing, quarantined, changed or unloadable: the stored release cannot stand behind the stamp (never cached).
-                        return (null, Fault(ProvenanceErrors.ReleaseMissing));
-                }
-
-                content = verified.Content!;
-                _releases.Add(release.ReleaseId, release.ContentHash, content);
-            }
         }
 
+        var content = read.Content!;
         var rule = content.Rules.FirstOrDefault(r =>
             string.Equals(r.Document.RuleKey, stamp.RuleKey, StringComparison.Ordinal) && r.Document.Version == stamp.RuleVersion);
         if (rule is null)
