@@ -495,6 +495,11 @@ internal static partial class RecordTableRules
             // field-secured to the BFF's writer profile (scripts/Set-AccessInheritanceSchema.ps1).
             MappingProtectedColumns = Columns(Sprk.Bff.Api.Services.Access.AccessInheritance.Column),
             TableServerOwnedColumns = Columns(Sprk.Bff.Api.Services.Access.AccessInheritance.Column),
+            // And refused in every UPDATE payload, the writers that write AS the person included (the child-records update and
+            // re-file cores, the chat update tool, the persister): the column is field-secured, so without this a caller's
+            // PATCH naming it failed in Dataverse instead of with the BFF's refusal. sprk_accesspermission is NOT here: a
+            // person sets it by hand, and that is the narrowing the record keeps (as on a document).
+            WriterOnlyColumns = Columns(Sprk.Bff.Api.Services.Access.AccessInheritance.Column),
             ForPerson = new ForPersonLookup("sprk_sentby", "systemuser"),
             ServerDefaults = [ChatCallerIsTheForPerson("sprk_sentby")],
             OwnershipException = new NamedRule(
