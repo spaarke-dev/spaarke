@@ -285,6 +285,62 @@ public sealed class IpWizardRunCompletionJobTests
             .And.OnlyContain(r => r.Parents.Contains(new RecordOwnershipParent("sprk_ipfamily", Family)));
     }
 
+    // =====================================================================================
+    // Who each link was made for: the run row's requester (owner-approved column; uac-r2 ruling (a)-(c))
+    // =====================================================================================
+
+    [Fact]
+    public async Task EveryLink_RecordsTheRunRowsRequester_NeverTheCompleterOrTheBffIdentity()
+    {
+        AddMemberRight(M0, 0);
+        AddMemberRight(M1, 1);
+        AddRun(pendingCompleter: PersonB);
+
+        var outcome = await Handler().ProcessAsync(Job(), default);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        Links.Should().HaveCount(4).And.OnlyContain(l =>
+            l.GetAttributeValue<EntityReference>(RecordCreatorPerson.Column).LogicalName == "systemuser"
+            && l.GetAttributeValue<EntityReference>(RecordCreatorPerson.Column).Id == PersonA,
+            "the run's requester (A), read from the run row the job re-read; never B (the completer) or the BFF identity");
+        _resolver.Requests.Where(r => r.ChildEntityLogicalName == IpLinks.LinkTable).Should().HaveCount(4)
+            .And.OnlyContain(r => r.RequestedBy == RecordRequester.Of(PersonA, null), "the owner question carries the requester; it decides nothing about the owner");
+        RecordCreatorPerson.IsTrustedForAccess(IpLinks.LinkTable).Should().BeFalse("the column on a link is provenance only (uac-r2 condition c)");
+    }
+
+    [Theory(DisplayName = "037b b3a (b) must-fire: a run row with no requester, or one that is not a systemuser, is refused coded; nothing is written")]
+    [InlineData("none")]
+    [InlineData("contact")]
+    public async Task ARunRowWithNoSystemUserRequester_IsRefusedCoded_AndNothingIsWritten(string requester)
+    {
+        AddMemberRight(M0, 0);
+        AddMemberRight(M1, 1);
+        AddRun(pendingCompleter: PersonB);
+        Run[IpWizardRunWriter.RequestedByColumn] = requester == "contact" ? InMemoryEntityWorld.Ref("contact", PersonA) : null;
+        var before = Snapshot();
+
+        var outcome = await Handler().ProcessAsync(Job(), default);
+
+        outcome.Status.Should().Be(JobStatus.Poisoned);
+        outcome.ErrorMessage.Should().Be(IpWizardLinkWriter.NoRequesterCode);
+        _created.Should().BeEmpty("no link is written with another person, or with nobody");
+        Snapshot().Should().Be(before, "the run is not touched");
+    }
+
+    [Fact]
+    public async Task TheLinkWriter_HandedARunWithNoRequester_Throws_AndWritesNothing()
+    {
+        AddMemberRight(M0, 0);
+        AddRun("paris-filing", inputs: Inputs("paris-filing"));
+        Run[IpWizardRunWriter.RequestedByColumn] = null;
+        var run = await Services().GetRequiredService<IpWizardRunWriter>().FindAsync(RunId, default);
+
+        var act = () => Services().GetRequiredService<IpWizardLinkWriter>().WriteAsync(run!, [M0], default);
+
+        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain(IpWizardLinkWriter.NoRequesterCode);
+        _created.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task TheJob_NamesNoCompleter_ThePendingCompleterIsStampedByTheRunWriter_AndAStartersRunHasNone()
     {

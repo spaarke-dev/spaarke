@@ -803,6 +803,9 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
             // task 035 (uac-r2 review F3): the party rows an edit marks local, driven through the child-records update.
             ["sprk_ipinventorlink"] = "sprk_ipinventorlinks",
             ["sprk_ipownership"] = "sprk_ipownerships",
+            // task 037b b3a: a caller-made right link and the organization-owned link type it names (the creator-person seam test).
+            ["sprk_iprightlink"] = "sprk_iprightlinks",
+            ["sprk_iplinktype_ref"] = "sprk_iplinktype_refs",
         };
 
         /// <summary>
@@ -811,7 +814,8 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
         /// refuses RetrievePrincipalAccess on these (400 0x80040800); appending to one costs the table's AppendTo PRIVILEGE.
         /// </summary>
         private static readonly HashSet<string> OrganizationOwned = new() { "sprk_mattertype_ref", "sprk_recordtype_ref", "sprk_practicearea_ref", "transactioncurrency",
-            "sprk_countryregion_ref", "sprk_ipfilingtype_ref", "sprk_ipstage_ref", "sprk_ipclosedreason_ref" }; // IP task 021: docs/data-model (organization-owned)
+            "sprk_countryregion_ref", "sprk_ipfilingtype_ref", "sprk_ipstage_ref", "sprk_ipclosedreason_ref", // IP task 021: docs/data-model (organization-owned)
+            "sprk_iplinktype_ref" }; // IP task 037b b3a: docs/data-model/sprk_iplinktype_ref.md (organization-owned)
 
         /// <summary>
         /// Ontology task 126 (#1399): the tables whose metadata declares BUSINESS ownership — live, spaarkedev1 2026-10-08 and
@@ -859,6 +863,16 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
                 ("sprk_regardingipfamily", "sprk_ipfamily", "sprk_RegardingIPFamily"),
                 // task 037b: the family wizard member's matter (FR-28), bound by IpWizardMemberWriter (Set-IpRecordSchema.ps1's navigation property).
                 ("sprk_matterid", "sprk_matter", "sprk_MatterId"),
+            },
+            // task 037b b3a: a right link's lookups (scripts/Set-IpLinkSchema.ps1's navigation properties), its creator person included.
+            ["sprk_iprightlink"] = new[]
+            {
+                ("sprk_fromrightid", "sprk_ipright", "sprk_FromRightId"),
+                ("sprk_torightid", "sprk_ipright", "sprk_ToRightId"),
+                ("sprk_linktypeid", "sprk_iplinktype_ref", "sprk_LinkTypeId"),
+                ("sprk_outsideofficeid", "sprk_countryregion_ref", "sprk_OutsideOfficeId"),
+                ("sprk_regardingipfamily", "sprk_ipfamily", "sprk_RegardingIPFamily"),
+                ("sprk_createdbyperson", "systemuser", "sprk_CreatedByPerson"),
             },
             ["sprk_todo"] = new[]
             {

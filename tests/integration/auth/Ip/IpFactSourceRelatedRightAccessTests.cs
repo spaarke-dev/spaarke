@@ -331,6 +331,8 @@ public class IpFactSourceRelatedRightAccessTests
             (IpWizardRunWriter.FamilyColumn, InMemoryEntityWorld.Ref("sprk_ipfamily", IpFactsScenario.FamilyId)),
             (IpWizardRunWriter.BasisRightColumn, InMemoryEntityWorld.Ref("sprk_ipright", IpFactsScenario.ReadableTarget)),
             (IpWizardRunWriter.ActionColumn, "pct-national-phase"), (IpWizardRunWriter.InputsColumn, inputs),
+            // The run's requester (follow-up: every job-written link records it; a row without one writes nothing).
+            (IpWizardRunWriter.RequestedByColumn, InMemoryEntityWorld.Ref("systemuser", Guid.Parse("037b3a00-0000-4000-8000-00000000000a"))),
             (IpWizardRunWriter.InputsHashColumn, IpWizardRunWriter.InputsHashOf(inputs)),
             (IpWizardRunWriter.StatusColumn, InMemoryEntityWorld.Opt((int)IpWizardRunStatus.Completing)), ("versionnumber", 7L));
         var run = await new IpWizardRunWriter(s.World.Entities.Object, new RecordOwnershipResolverDouble(), TimeProvider.System,
