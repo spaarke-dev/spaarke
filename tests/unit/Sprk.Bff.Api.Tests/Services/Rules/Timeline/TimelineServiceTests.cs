@@ -438,18 +438,50 @@ public class TimelineServiceTests(Xunit.Abstractions.ITestOutputHelper output)
         read.Events.Should().OnlyContain(e => e.RightId == RightA);
     }
 
-    [Fact(DisplayName = "4333: an event that is not a Task (catalog kind Action or none) regarding an Action of the right is NOT pulled in through the join")]
-    public async Task NonTaskEvent_RegardingAnAction_IsNotPulledIn()
+    [Theory(DisplayName = "4333: an event whose type is not a Task type (an Action type's code, or a code no type row holds) regarding an Action of the right is NOT pulled in through the join")]
+    [InlineData("US.PAT.GRANTED")]
+    [InlineData("NO.SUCH.TYPE")]
+    public async Task NonTaskEvent_RegardingAnAction_IsNotPulledIn(string typeCode)
     {
         using var fixtures = new GrantedPatentFixtures((RightA, "2026-06-01"));
         var (h, store) = await StoreAsync(fixtures);
-        var note = TaskNoRight(RightA, EngineTaskId, GrantAction);
-        note["et.sprk_catalogkind"] = 100000000;
-        store.Add(TimelineHarness.Action(RightA, GrantAction, GrantedPatentFixtures.GrantedCode, "2026-06-01")).Add(note, regardingEvent: GrantAction);
+        var other = TaskNoRight(RightA, EngineTaskId, GrantAction);
+        other["sprk_eventtypecode"] = typeCode;
+        store.Add(TimelineHarness.Action(RightA, GrantAction, GrantedPatentFixtures.GrantedCode, "2026-06-01")).Add(other, regardingEvent: GrantAction);
 
         var timeline = (await h.Service().GetRightAsync(RightA, false, TimelineHarness.Caller, CancellationToken.None)).Value!;
 
         timeline.Entries.Should().NotContain(e => e.EventId == EngineTaskId);
+    }
+
+    [Fact(DisplayName = "4333: a Task made by a person (its type lookup set, no type code row needed) with no right of its own is found through its Action too")]
+    public async Task TaskWithTheTypeLookup_UnderAnAction_IsFound()
+    {
+        using var fixtures = new GrantedPatentFixtures((RightA, "2026-06-01"));
+        var (h, store) = await StoreAsync(fixtures);
+        var task = TaskNoRight(RightA, EngineTaskId, GrantAction);
+        task["sprk_eventtypecode"] = "NOT.IN.THE.TYPE.TABLE";
+        task["et.sprk_catalogkind"] = 100000001;
+        store.Add(TimelineHarness.Action(RightA, GrantAction, GrantedPatentFixtures.GrantedCode, "2026-06-01")).Add(task, regardingEvent: GrantAction);
+
+        var read = await new ActualEventReader(h.User, Microsoft.Extensions.Logging.Abstractions.NullLogger<ActualEventReader>.Instance)
+            .ReadAsync([RightA], CancellationToken.None);
+
+        read.Events.Should().ContainSingle(e => e.EventId == EngineTaskId).Which.Kind.Should().Be(ActualEventKind.Task);
+    }
+
+    [Fact(DisplayName = "4333: an answer that fills the page (MaxRows rows) is a 422, because a full page may have a next page")]
+    public async Task Events_AFullPage_Is422()
+    {
+        using var fixtures = new GrantedPatentFixtures((RightA, "2026-06-01"));
+        var h = await GrantedAsync(fixtures, RightA);
+        h.User.OnGet = _ => UserClientFake.Page(Enumerable.Range(0, ActualEventReader.MaxRows)
+            .Select(_ => TimelineHarness.Action(RightA, Guid.NewGuid(), "US.PAT.OA.NONFINAL.MAILED", "2026-08-01")));
+
+        var result = await h.Service().GetRightAsync(RightA, false, TimelineHarness.Caller, CancellationToken.None);
+
+        result.Refusal!.Status.Should().Be(422);
+        result.Refusal.ErrorCode.Should().Be(TimelineCodes.ActualTooLarge);
     }
 
     [Fact(DisplayName = "4333: a family is one request whose single or-filter holds every readable member right on both arms, and no unreadable member's")]
@@ -470,6 +502,7 @@ public class TimelineServiceTests(Xunit.Abstractions.ITestOutputHelper output)
         ((string?)filter.Attribute("type")).Should().Be("or");
         var own = filter.Elements("condition").Should().ContainSingle().Subject;
         var viaAction = filter.Element("filter")!.Elements("condition").Single(c => (string?)c.Attribute("entityname") == "act");
+        filter.Element("filter")!.Element("filter")!.Elements("condition").Select(c => (string?)c.Attribute("entityname")).Should().BeEquivalentTo(["et", "tc"], "the kind is read through the lookup or the type code");
         foreach (var arm in new[] { own, viaAction })
         {
             arm.Elements("value").Select(v => v.Value).Should().BeEquivalentTo(new[] { RightA.ToString(), RightB.ToString() });

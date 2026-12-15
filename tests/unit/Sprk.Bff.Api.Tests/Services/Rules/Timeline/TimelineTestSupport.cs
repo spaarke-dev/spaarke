@@ -63,12 +63,15 @@ internal sealed class UserClientFake : IDataverseUserClient
 /// A small Dataverse that ANSWERS THE EVENTS FETCHXML (issue #4333): it parses the request's FetchXML and evaluates its filter, its outer links
 /// and the columns it asks for over the events it is given, as the caller who can read only the events not marked <see cref="Unreadable"/>. A
 /// link to an event the caller cannot read is null, as Dataverse's caller-scoped join does. It models only what the reader's query uses
-/// (<c>or</c>/<c>and</c> filters; <c>in</c>, <c>eq</c> and <c>not-null</c> conditions on the event, on the type link <c>et</c> and on the Action link <c>act</c>), so
+/// (<c>or</c>/<c>and</c> filters; <c>in</c>, <c>eq</c> and <c>not-null</c> conditions on the event, on the type links <c>et</c> (by lookup) and <c>tc</c> (by type code) and on the Action link <c>act</c>), so
 /// a query that drops an arm, asks for the wrong right or reads another link answers differently and a test about it fails.
 /// </summary>
 internal sealed class FetchXmlEventStore
 {
     private readonly Dictionary<Guid, (JsonObject Row, Guid? RegardingEvent)> _events = [];
+
+    /// <summary>The catalog kind of each type row, by the code the row holds (the type table: <c>sprk_eventtypecode</c> is its alternate key).</summary>
+    public Dictionary<string, int> KindByTypeCode { get; } = new() { ["PAT.MAINT.FEE"] = 100000001, [GrantedPatentFixtures.GrantedCode] = 100000000 };
 
     /// <summary>Events the caller's own security hides (they are in no answer and in no join).</summary>
     public HashSet<Guid> Unreadable { get; } = [];
@@ -113,6 +116,11 @@ internal sealed class FetchXmlEventStore
                 }
             }
 
+            if (row["sprk_eventtypecode"]?.GetValue<string>() is { } code && KindByTypeCode.TryGetValue(code, out var kindOfCode))
+            {
+                answer["tc.sprk_catalogkind"] = kindOfCode;
+            }
+
             if (action?["_sprk_regardingipright_value"] is { } actionRight)
             {
                 answer["act.sprk_regardingipright"] = actionRight.DeepClone();
@@ -124,14 +132,14 @@ internal sealed class FetchXmlEventStore
         return UserClientFake.Page(rows);
     }
 
-    private static bool Matches(System.Xml.Linq.XElement filter, JsonObject row, JsonObject? action)
+    private bool Matches(System.Xml.Linq.XElement filter, JsonObject row, JsonObject? action)
     {
         var parts = filter.Elements("condition").Select(c => Holds(c, row, action))
             .Concat(filter.Elements("filter").Select(f => Matches(f, row, action))).ToList();
         return (string?)filter.Attribute("type") == "or" ? parts.Any(p => p) : parts.All(p => p);
     }
 
-    private static bool Holds(System.Xml.Linq.XElement condition, JsonObject row, JsonObject? action)
+    private bool Holds(System.Xml.Linq.XElement condition, JsonObject row, JsonObject? action)
     {
         var attribute = (string)condition.Attribute("attribute")!;
         var actual = (string?)condition.Attribute("entityname") switch
@@ -139,6 +147,7 @@ internal sealed class FetchXmlEventStore
             null => row["_" + attribute + "_value"] ?? row[attribute],
             "act" => action?["_" + attribute + "_value"],
             "et" => row["et." + attribute],
+            "tc" => row["sprk_eventtypecode"]?.GetValue<string>() is { } code && KindByTypeCode.TryGetValue(code, out var kind) ? JsonValue.Create(kind) : null,
             var other => throw new InvalidOperationException("the store does not model the link " + other),
         };
         if (actual is null)
@@ -237,6 +246,7 @@ internal sealed class TimelineHarness
     {
         var row = EngineTask(actionRight, eventId, typeCode, ruleKey, ruleVersion, memberKey, blockId, due, sourceAction: sourceAction);
         row.Remove("_sprk_regardingipright_value");
+        row.Remove("et.sprk_catalogkind"); // the engine writes the type CODE only, never the type lookup: the kind is found through the code
         row["act.sprk_regardingipright"] = actionRight.ToString();
         return row;
     }

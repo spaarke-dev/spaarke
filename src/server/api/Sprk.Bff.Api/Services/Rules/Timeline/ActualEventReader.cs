@@ -78,7 +78,8 @@ public sealed record ActualEventsResult(ActualEventsOutcome Outcome, IReadOnlyLi
 /// <para><b>One query for a family.</b> The rights are one <c>or</c> filter of two arms, read in ONE FetchXML request: the event's own typed lookup
 /// <c>sprk_regardingipright</c> (the IP module's column, <see cref="EngineEventRegardingLock.RightColumn"/>), OR a Task (catalog kind Task) whose
 /// <c>sprk_regardingevent</c> is an Action whose <c>sprk_regardingipright</c> is one of the rights (an engine Task carries no right of its own;
-/// issue #4333). A family of 30 members costs one round trip, not 30 (the NFR-02 budget). Both links are outer many-to-one, so an event is one
+/// issue #4333). An event's catalog kind is read from its type lookup AND from the type row that holds its <c>sprk_eventtypecode</c> (an alternate
+/// key): the engine writes the code and never the lookup, so the lookup alone would make an engine Task an Event. A family of 30 members costs one round trip, not 30 (the NFR-02 budget). Both links are outer many-to-one, so an event is one
 /// row however many ways it matches; the reader still keeps one event per id. The ids are <see cref="Guid"/>s formatted by this class, so no
 /// request text reaches the query.</para>
 /// <para><b>The join is the caller's too.</b> The read stays caller-scoped: Dataverse applies the caller's read to the linked Action rows as well,
@@ -86,7 +87,8 @@ public sealed record ActualEventsResult(ActualEventsOutcome Outcome, IReadOnlyLi
 /// the Action's current right); that is for display only, never an input to an engine decision, which uses the trusted run's right.</para>
 /// <para><b>Whole or nothing.</b> A read that faults, is throttled, answers a shape that is not a value list, has a row it cannot attribute to a
 /// right, or has more than <see cref="MaxRows"/> rows is refused as a whole: a timeline with silently missing rows would read as a right with no
-/// history. The one page asked for holds <see cref="MaxRows"/> rows; a fuller answer (Dataverse says there are more records) is refused.</para>
+/// history. The one page asked for holds <see cref="MaxRows"/> rows; an answer that fills it, or that says there are more records, is refused (a
+/// full page may have a next page, and the signal for one is not relied on alone).</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <c>ReportByVersionService</c> reads engine Tasks as the caller
 /// and aggregates them; <c>GET /api/v1/events</c> lists events but filters by none of the IP lookup or the engine stamps. (2) Extension:
 /// the report returns counts and no rows; widening the events list would put engine columns on a person's list route. This reader is the one
@@ -105,12 +107,13 @@ public sealed class ActualEventReader
     private const string CatalogKindColumn = "sprk_catalogkind";
     private const string RegardingEventColumn = "sprk_regardingevent";
     private const string TypeAlias = "et";
+    private const string TypeByCodeAlias = "tc";
+    private const string TypeCodeColumn = "sprk_eventtypecode";
     private const string ActionAlias = "act";
     private const string RightValueColumn = "_" + EngineEventRegardingLock.RightColumn + "_value";
     private const string SourceActionValueColumn = "_" + EngineEventColumns.SourceAction + "_value";
     private const string EventIdColumn = "sprk_eventid";
     private const string NameColumn = "sprk_eventname";
-    private const string TypeCodeColumn = "sprk_eventtypecode";
     private const string StatusColumn = EventStateColumns.StatusCode;
 
     /// <summary>The event columns asked for (logical names; a lookup comes back as <c>_name_value</c>).</summary>
@@ -173,7 +176,7 @@ public sealed class ActualEventReader
             return ActualEventsResult.Refused(ActualEventsOutcome.Unavailable);
         }
 
-        if (SignalReadService.HasMoreRecords(body) || value.GetArrayLength() > MaxRows)
+        if (SignalReadService.HasMoreRecords(body) || value.GetArrayLength() >= MaxRows)
         {
             _logger.LogWarning("[RULES-TIMELINE] more than {MaxRows} events are readable; nothing returned", MaxRows);
             return ActualEventsResult.Refused(ActualEventsOutcome.TooLarge);
@@ -202,13 +205,18 @@ public sealed class ActualEventReader
 
     /// <summary>
     /// The FetchXML of one read: the events whose own right is one of <paramref name="rights"/>, OR whose catalog kind is Task and whose
-    /// regarding Action's right is one of them. The type and the Action are OUTER links, many-to-one, so a row is never doubled; an Action the
-    /// caller cannot read is a null link and fails the second arm.
+    /// regarding Action's right is one of them. The kind is the type lookup's or, when the row has none (an engine Task: the engine writes only the
+    /// type code), the type row's with the same code. The type links and the Action are OUTER links, many-to-one, so a row is never doubled; an
+    /// Action the caller cannot read is a null link and fails the second arm.
     /// </summary>
     internal static string FetchXmlOf(IReadOnlyList<Guid> rights)
     {
         static IEnumerable<XElement> RightValues(IReadOnlyList<Guid> ids) =>
             ids.Select(id => new XElement("value", id.ToString("D", CultureInfo.InvariantCulture)));
+
+        static XElement KindIsTask(string alias) =>
+            new("condition", new XAttribute("entityname", alias), new XAttribute("attribute", CatalogKindColumn), new XAttribute("operator", "eq"),
+                new XAttribute("value", (int)EventTypeCatalogKind.Task));
 
         return new XElement(
             "fetch",
@@ -222,6 +230,11 @@ public sealed class ActualEventReader
                     "link-entity",
                     new XAttribute("name", EventTypeTable), new XAttribute("from", EventTypeTable + "id"), new XAttribute("to", EventTypeLookup),
                     new XAttribute("link-type", "outer"), new XAttribute("alias", TypeAlias),
+                    new XElement("attribute", new XAttribute("name", CatalogKindColumn))),
+                new XElement(
+                    "link-entity",
+                    new XAttribute("name", EventTypeTable), new XAttribute("from", TypeCodeColumn), new XAttribute("to", TypeCodeColumn),
+                    new XAttribute("link-type", "outer"), new XAttribute("alias", TypeByCodeAlias),
                     new XElement("attribute", new XAttribute("name", CatalogKindColumn))),
                 new XElement(
                     "link-entity",
@@ -239,9 +252,10 @@ public sealed class ActualEventReader
                         "filter",
                         new XAttribute("type", "and"),
                         new XElement(
-                            "condition",
-                            new XAttribute("entityname", TypeAlias), new XAttribute("attribute", CatalogKindColumn), new XAttribute("operator", "eq"),
-                            new XAttribute("value", (int)EventTypeCatalogKind.Task)),
+                            "filter",
+                            new XAttribute("type", "or"),
+                            KindIsTask(TypeAlias),
+                            KindIsTask(TypeByCodeAlias)),
                         new XElement(
                             "condition",
                             new XAttribute("entityname", ActionAlias), new XAttribute("attribute", EngineEventRegardingLock.RightColumn), new XAttribute("operator", "in"),
@@ -265,7 +279,7 @@ public sealed class ActualEventReader
         }
 
         var kind = ActualEventKind.Event;
-        if (LinkedIntOf(row, TypeAlias, CatalogKindColumn) is { } catalogKind)
+        if ((LinkedIntOf(row, TypeAlias, CatalogKindColumn) ?? LinkedIntOf(row, TypeByCodeAlias, CatalogKindColumn)) is { } catalogKind)
         {
             kind = catalogKind == (int)EventTypeCatalogKind.Action ? ActualEventKind.Action
                 : catalogKind == (int)EventTypeCatalogKind.Task ? ActualEventKind.Task
