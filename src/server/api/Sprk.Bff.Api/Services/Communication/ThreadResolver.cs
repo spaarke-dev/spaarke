@@ -508,6 +508,23 @@ public sealed class ThreadResolver : IThreadResolver
             if (!refiled || !runsStep)
                 return assignment;
 
+            // #4311 / #4331: the join re-filed the message under the thread's record, so its Access Permission now shows what its
+            // parents give it, decided with its own narrowing (a message set stricter by hand keeps that level). The refresh every
+            // other re-file writer runs (ChildRecordEndpoints, EmailDocumentFilingMirror), before the step after the re-file, so
+            // that step reads the refreshed value. The write has landed: never cancelled.
+            if (scope?.ServiceProvider.GetService<Sprk.Bff.Api.Services.Dataverse.CoreAncestorRestamper>() is { } restamper)
+            {
+                await restamper.RefreshInheritedAccessPermissionAsync(CommunicationTable, communicationId, CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                logger.LogError(
+                    "Communication {CommunicationId} joined thread {ThreadId} and was filed under its record, but no " +
+                    "CoreAncestorRestamper is registered: its Access Permission was NOT refreshed after the move; the reconcile " +
+                    "job decides it (#4331)", communicationId, threadId);
+            }
+
             if (children is null || wasIsolated is null)
             {
                 logger.LogError(
