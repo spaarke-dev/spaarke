@@ -113,6 +113,18 @@ public class EmailDocumentMappingTargetsTests
         warning.Should().Contain("\"sprk_matter\"").And.Contain(EmailDocumentMappingTargets.ReasonCode);
     }
 
+    /// <summary>The source type is refused on every document, so its warning does not talk about email links; a link column's does.</summary>
+    [Theory]
+    [InlineData("sprk_sourcetype")]
+    [InlineData(" SPRK_SourceType ")]
+    public void TheSourceTypeWarning_SaysAMappingCannotSetIt_NotAnEmailLink(string column)
+    {
+        var warning = EmailDocumentMappingTargets.SkipWarning(column);
+        warning.Should().Contain("can't set a document's source type").And.Contain(EmailDocumentMappingTargets.ReasonCode);
+        warning.Should().NotContain("email document", "an ordinary document's skip must not read as an email-document skip");
+        EmailDocumentMappingTargets.SkipWarning("sprk_parentdocument").Should().Contain("record links follow its email", "must not fire: a link column keeps its wording");
+    }
+
     // ── the batched app-only read the push asks ──────────────────────────────────────────────────────────────
 
     private static readonly Guid Plain = Guid.Parse("a0800000-0000-4000-8000-000000000001");

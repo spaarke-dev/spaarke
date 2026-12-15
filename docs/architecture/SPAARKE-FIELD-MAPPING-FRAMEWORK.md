@@ -165,6 +165,7 @@ The **secondary path** — refreshing already-existing child records — is `POS
 - The same rule still writes every child that is not an email document. On an email-document child only that rule's value is skipped. The skip is a `Skipped` field result carrying the child's `recordId` and the code `field_mapping.email_document_link_not_mapped`, on the apply and in a preview's `fieldResults`. A preview does not list the value in `changes`. `skippedRuleCount` is unchanged, and each column is named once in `warnings`.
 - The create drops each value such a rule would have filled, with a `record_creation.mapping_rule_skipped` warning naming the column. A lookup the caller supplied is the caller's own and is kept.
 - Repair reports the column with `record_repair.mapped_value_email_document_link`.
+- `sprk_sourcetype` is refused on every document (it decides whether a linked document is an email attachment). It uses the same reason codes, with its own warning text: "a mapping can't set a document's source type".
 - Warnings name the column and the code only, never a value.
 - This rule is for field-mapping writes only. It is not part of `InheritedAccessPermission.RefuseAppOnlyWrite`, so the writers that set these lookups legitimately (the inbound email processor, the Office save, the email-document mirror and the archive link sweep) are unaffected.
 

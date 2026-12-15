@@ -184,8 +184,18 @@ internal static class EmailDocumentMappingTargets
     /// <summary>The warning naming a rule (or its value) skipped under this rule: the target column and the code, never a
     /// value. The same words on every surface.</summary>
     internal static string SkipWarning(string column) =>
-        $"Field-mapping rule targeting \"{column}\" was skipped for an email document: an email document's record links follow " +
-        $"its email and are not set by a field-mapping rule ({ReasonCode}).";
+        IsSourceType(column)
+            // The source type is refused on every document, not only an email document, so the words are not about email links.
+            ? $"Field-mapping rule targeting \"{column}\" was skipped: a mapping can't set a document's source type ({ReasonCode})."
+            : $"Field-mapping rule targeting \"{column}\" was skipped for an email document: an email document's record links follow " +
+              $"its email and are not set by a field-mapping rule ({ReasonCode}).";
+
+    private static bool IsSourceType(string? column) =>
+        !string.IsNullOrWhiteSpace(column) &&
+        string.Equals(
+            Sprk.Bff.Api.Services.Access.SecureRootInheritance.NormalizeColumn(column.Trim()),
+            Sprk.Bff.Api.Services.Communication.EmailDocumentClassifier.SourceTypeColumn,
+            StringComparison.OrdinalIgnoreCase);
 
     private static bool IsDocumentTable(string? table) =>
         string.Equals(table?.Trim(), DocumentTable, StringComparison.OrdinalIgnoreCase);

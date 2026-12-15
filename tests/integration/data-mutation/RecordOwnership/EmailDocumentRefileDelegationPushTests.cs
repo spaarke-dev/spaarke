@@ -82,7 +82,10 @@ public class EmailDocumentRefileDelegationPushTests
             "sprk_document", Child,
             It.Is<Dictionary<string, object?>>(f => f.Count == 1 && f.ContainsKey("sprk_documentdescription")),
             Caller, It.IsAny<CancellationToken>()), Times.Once);
-        results.Should().ContainSingle(r => r.TargetField == target).Which.Status.Should().Be(FieldMappingStatus.Skipped);
+        var skip = results.Should().ContainSingle(r => r.TargetField == target).Which;
+        skip.Status.Should().Be(FieldMappingStatus.Skipped);
+        // The skip reads right for an ordinary document: the column is not settable by a mapping, nothing about email links.
+        skip.ErrorMessage.Should().Contain("can't set a document's source type").And.NotContain("email document");
     }
 
     private static FieldMappingRuleDto Rule(string source, string target, string type) =>

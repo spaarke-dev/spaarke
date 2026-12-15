@@ -2052,7 +2052,8 @@ internal static class RecordRepairReason
     internal const string MappedValueIsDisplayCopy = "record_repair.mapped_value_display_copy";
 
     /// <summary>Task 080: a record lookup of an email document (<see cref="EmailDocumentMappingTargets"/>) — it follows the
-    /// document's email and has one writer, so Repair's mapping never fills it.</summary>
+    /// document's email and has one writer, so Repair's mapping never fills it. Also the code for a document's source type
+    /// (<c>sprk_sourcetype</c>), refused on every document; the code is stable, it carries no user-visible text.</summary>
     internal const string MappedValueEmailDocumentLink = "record_repair.mapped_value_email_document_link";
 
     internal const string OwnerUnknown = "record_repair.owner_unknown";
