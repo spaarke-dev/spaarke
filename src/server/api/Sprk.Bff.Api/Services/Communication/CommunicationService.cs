@@ -1210,7 +1210,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             if (recheckAfterOwnerStep)
             {
                 await FailUnlessPairSenderCanReadAsync(
-                    communicationId, senderParticipant.RecordId, storedAttachments, correlationId);
+                    communicationId, senderParticipant.RecordId, storedAttachments, correlationId,
+                    emptyThreadId: sent.PairRouted ? sent.ThreadId : null);
             }
 
             // Direction-symmetric enrichment (ADR-045 / FR-08) — best-effort, non-fatal (NFR-02).
@@ -6252,8 +6253,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     TopCount = 500,
                 };
                 query.Criteria.AddCondition("sprk_communication", ConditionOperator.Equal, communicationId);
-                var rows = await _genericEntityService.RetrieveMultipleAsync(query, CancellationToken.None);
-                foreach (var row in rows?.Entities.ToList() ?? [])
+                var rows = await _genericEntityService.RetrieveMultipleAsync(query, CancellationToken.None)
+                    ?? throw new InvalidOperationException("The participant row read returned no result.");
+                foreach (var row in rows.Entities.ToList())
                 {
                     try
                     {
@@ -6306,12 +6308,15 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// #4211 (owner, 2026-12-15): the check of a Direct pair send after the owner step and before enrichment, so a failed send has
     /// written nothing it cannot take back. Runs for a send routed to its pair's thread, and for a reply into a strict pair whose
     /// sender could not read it before the step. The sender reads it: sent. The sender does not (or it could not be checked) but
-    /// the Direct message owner team owns it: sent, with a Warning; the step moved it, so the share job adds a share its second
+    /// the Direct message owner team owns it: sent, with a Warning; the step moved it, so the share job may add a share its second
     /// grant missed. Otherwise the send fails with the 503 and the undo removes its attachments, its participant rows and the
-    /// message. The pair's thread is kept: it is the pair's conversation, and a retry finds it (as #4212 keeps it).
+    /// message. A routed send passes its pair's thread as <paramref name="emptyThreadId"/>: it is deleted only when no other message
+    /// is filed into it, so a first send's new pair thread does not stay behind empty and shared with the recipient, while a pair
+    /// conversation that has messages is kept (find-or-create makes the thread again on a retry). A reply's thread is kept.
     /// </summary>
     private async Task FailUnlessPairSenderCanReadAsync(
-        Guid communicationId, Guid senderSystemUserId, IReadOnlyList<MessageAttachmentReference> storedAttachments, string correlationId)
+        Guid communicationId, Guid senderSystemUserId, IReadOnlyList<MessageAttachmentReference> storedAttachments, string correlationId,
+        Guid? emptyThreadId = null)
     {
         var senderRead = await CheckSenderCanReadAsync(communicationId, senderSystemUserId, correlationId);
         if (senderRead == SenderReadCheck.CanRead)
@@ -6321,7 +6326,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         {
             _logger.LogWarning(
                 "Direct pair message {CommunicationId} is owned by the Direct message owner team, but whether its sender can read it "
-                + "is {SenderRead}; it is sent, and the share job adds the sender's share | CorrelationId: {CorrelationId}",
+                + "is {SenderRead}; it is sent, and the share job may add the sender's share | CorrelationId: {CorrelationId}",
                 communicationId, senderRead, correlationId);
             return;
         }
@@ -6331,7 +6336,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             senderRead == SenderReadCheck.Unknown
                 ? "is a Direct pair message the Direct team does not own, and whether its sender can read it could not be checked"
                 : "is a Direct pair message the Direct team does not own, and its sender cannot read it",
-            participantIndexWritten: true);
+            emptyThreadId: emptyThreadId, participantIndexWritten: true);
     }
 
     /// <summary>
@@ -6472,8 +6477,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     }
 
     /// <summary>
-    /// #4211: deletes the new Direct thread a failed sender-only send created, once its message is deleted, only when no other message
-    /// is filed into it (so a thread the send joined rather than created is never removed). Never throws: a read or delete that fails
+    /// #4211: deletes the Direct thread of a failed sender-only send, or of a failed send routed to its pair's thread, once its
+    /// message is deleted, only when no other message is filed into it (so a conversation that has messages is never removed). Never throws: a read or delete that fails
     /// is logged as a Warning naming the thread for cleanup.
     /// </summary>
     private async Task DeleteThreadIfEmptyAsync(Guid threadId, Guid communicationId, string correlationId)
