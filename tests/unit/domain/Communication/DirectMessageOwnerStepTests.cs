@@ -37,6 +37,7 @@ public partial class DirectMessageOwnerStepTests
     private static readonly Guid ReviewLog = Guid.Parse("a1a1a1a1-0000-0000-0000-000000000013");
     private static readonly Guid OwnDocument = Guid.Parse("a1a1a1a1-0000-0000-0000-000000000014");
     private static readonly Guid FiledDocument = Guid.Parse("a1a1a1a1-0000-0000-0000-000000000015");
+    private static readonly Guid MessageAttachmentDocument = Guid.Parse("a1a1a1a1-0000-0000-0000-000000000031");
 
     private readonly Mock<IGenericEntityService> _dataverse = new();
     private readonly Mock<IDirectThreadAccessService> _access = new();
@@ -698,6 +699,31 @@ public partial class DirectMessageOwnerStepTests
     }
 
     [Fact]
+    public async Task AfterReparent_AMessageAttachmentStillFiledUnderTheMatterItLeft_FollowsTheMessage_AHandLinkedDocumentStays()
+    {
+        // #3880 (uac-r2 F1): a Direct message filed to a matter, its attachment filed with it (matter, matter team), then unfiled
+        // back to Direct with the mirror not yet finished: the attachment still holds the matter. It is the message's content and
+        // follows the message to the Direct team (the mirror's later re-file keeps the owner it finds). A hand-linked document
+        // filed under the same matter with the same owner is the matter's and stays.
+        UnfiledFromRecordTeam();
+        var matter = new EntityReference("sprk_matter", Guid.NewGuid());
+        var attachment = Content("sprk_document", MessageAttachmentDocument, "sprk_relatedcommunication", new EntityReference("team", RecordTeam));
+        attachment["sprk_matter"] = matter;
+        attachment["sprk_sourcetype"] = new OptionSetValue(Sprk.Bff.Api.Services.Communication.EmailDocumentClassifier.SourceTypeMessageAttachment);
+        Store(attachment);
+        var handLinked = Content("sprk_document", FiledDocument, "sprk_relatedcommunication", new EntityReference("team", RecordTeam));
+        handLinked["sprk_matter"] = matter;
+        Store(handLinked);
+
+        await Step(Resolved()).AfterReparentAsync(MessageId, Due(leavesSecureOwner: false), CancellationToken.None);
+
+        OwningTeam("sprk_communication", MessageId).Should().Be(DirectTeam);
+        OwningTeam("sprk_document", MessageAttachmentDocument).Should().Be(DirectTeam, "the message's attachment has the message's audience");
+        OwningTeam("sprk_document", FiledDocument).Should().Be(RecordTeam, "a hand-linked document filed under the matter is the matter's");
+        _log.Errors.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task AfterReparent_WithNoMoveDue_DoesNothing()
     {
         UnfiledFromRecordTeam();
@@ -915,7 +941,21 @@ public partial class DirectMessageOwnerStepTests
             ? _rows.Values.Where(r => r.LogicalName == q.EntityName && r.Id == value)
             : _rows.Values.Where(r => r.LogicalName == q.EntityName
                                       && r.GetAttributeValue<EntityReference>(condition.AttributeName)?.Id == value);
-        return new EntityCollection(rows.ToList());
+        // As Dataverse does: a row comes back with the columns the query asks for only.
+        return new EntityCollection(rows.Select(r => Project(r, q.ColumnSet)).ToList());
+    }
+
+    private static Entity Project(Entity row, ColumnSet columns)
+    {
+        if (columns.AllColumns)
+            return row;
+        var projected = new Entity(row.LogicalName, row.Id) { RowVersion = row.RowVersion };
+        foreach (var column in columns.Columns)
+        {
+            if (row.Attributes.TryGetValue(column, out var value))
+                projected[column] = value;
+        }
+        return projected;
     }
 
     private Task Write(string table, Guid id, string version, Dictionary<string, object> fields)

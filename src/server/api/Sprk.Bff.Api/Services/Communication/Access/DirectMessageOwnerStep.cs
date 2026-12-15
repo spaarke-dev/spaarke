@@ -36,7 +36,8 @@ namespace Sprk.Bff.Api.Services.Communication.Access;
 /// keeps the owner, with an Error. There is no default-team fallback, and the message is never dropped. (6) The owner write, conditional
 /// on the version read in (4), evicted and read back. (7) Each content row (<see cref="RestrictedFilingShareBar.ContentRows"/>) that
 /// had the message's previous owner and is not itself filed under a record follows it, in its own conditional write; a row that is
-/// filed under a record, refused or faults stays where it is.
+/// filed under a record, refused or faults stays where it is. A Message Attachment (#3880) follows whatever it is filed to: its filing
+/// is the message's, so a mirror not yet finished may leave it holding the record the message just left.
 /// (8) The grant again: the message is now Direct-team owned, so the grant takes its participant branch (uac-r2 task 198) and its
 /// gate Decision Records follow the message to the Direct team as <see cref="Sprk.Bff.Api.Services.Signals.GateDecisionRecordSharing"/>
 /// defines it (D-215). No owner is ever rolled back.</para>
@@ -76,6 +77,8 @@ public sealed class DirectMessageOwnerStep
     private const string OwningTeamColumn = "owningteam";
     private const string OwningBusinessUnitColumn = "owningbusinessunit";
     private const string VersionColumn = "versionnumber";
+    private const string DocumentTable = "sprk_document";
+    private const string SourceTypeColumn = "sprk_sourcetype";
     private const string EvictionReason = "direct-message-owner-step";
 
     /// <summary>
@@ -927,7 +930,9 @@ public sealed class DirectMessageOwnerStep
             {
                 var query = new QueryExpression(table)
                 {
-                    ColumnSet = new ColumnSet(new[] { OwnerColumn, VersionColumn }.Concat(RecordLookupsOf(table)).ToArray()),
+                    ColumnSet = new ColumnSet(new[] { OwnerColumn, VersionColumn }.Concat(RecordLookupsOf(table))
+                        .Concat(string.Equals(table, DocumentTable, StringComparison.OrdinalIgnoreCase) ? [SourceTypeColumn] : [])
+                        .ToArray()),
                     TopCount = RestrictedFilingShareBar.MaxRowsPerTable,
                 };
                 query.Criteria.AddCondition(lookup, ConditionOperator.Equal, communicationId);
@@ -958,8 +963,10 @@ public sealed class DirectMessageOwnerStep
                     continue;
                 }
 
-                // A row filed under a record is that record's, not the message's: it keeps its owner.
-                if (IsFiledUnderARecord(row))
+                // A row filed under a record is that record's, not the message's: it keeps its owner. #3880 (uac-r2 F1): except
+                // the message's own attachment, which follows the message's filing (the mirror clears the record it left later, and
+                // that re-file keeps the owner it finds), so it moves whatever it still holds.
+                if (IsFiledUnderARecord(row) && !IsMessageAttachment(table, row))
                 {
                     _logger.LogInformation(
                         "Message {CommunicationId} moved to team {TeamId}; its {Table} row {RowId} is filed under a record and keeps its owner.",
@@ -1004,6 +1011,16 @@ public sealed class DirectMessageOwnerStep
                         && Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.IsOwnershipParent(l.Target))
             .Select(l => l.Column)
             .Distinct(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// #3880 (uac-r2 F1): whether <paramref name="row"/> is a Message Attachment document
+    /// (<see cref="Sprk.Bff.Api.Services.Communication.EmailDocumentClassifier.SourceTypeMessageAttachment"/>). The content query
+    /// reads documents by <c>sprk_relatedcommunication</c> equal to the message, so such a row is this message's attachment.
+    /// </summary>
+    private static bool IsMessageAttachment(string table, Entity row) =>
+        string.Equals(table, DocumentTable, StringComparison.OrdinalIgnoreCase)
+        && row.GetAttributeValue<OptionSetValue>(SourceTypeColumn)?.Value
+            == Sprk.Bff.Api.Services.Communication.EmailDocumentClassifier.SourceTypeMessageAttachment;
 
     /// <summary><c>true</c> when the content row names a record it is filed under (any ownership parent that is not content).</summary>
     private static bool IsFiledUnderARecord(Entity row) =>
