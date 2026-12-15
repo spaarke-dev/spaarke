@@ -6,6 +6,7 @@
   "title": "US final rejection: response block",
   "description": "Draft - not counsel-verified. Task 004 spike block promoted by task 205 with its sources; codes are proposals and every roll is new content. Final rejection: 3-month shortened period, extendable under 37 CFR 1.136(a) to the 6-month bar; the advisory member is the 2-month reply date of MPEP 706.07(f).",
   "ruleType": "DeadlineFamily",
+  "stage": "PROSECUTION",
   "assurance": "migrated-draft",
   "migratedFrom": [71, 72, 73, 93, 499, 545, 741, 1133],
   "migrationConfidence": "low",

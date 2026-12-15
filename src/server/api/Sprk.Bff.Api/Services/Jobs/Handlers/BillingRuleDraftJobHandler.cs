@@ -33,6 +33,9 @@ namespace Sprk.Bff.Api.Services.Jobs.Handlers;
 /// lock keyed on the Procedure Version (ADR-004); a delivery that cannot take it fails and is retried, finds the marker, and ends as a no-op.
 /// The model's clause quotes are checked against the document text before anything is stored. A payload without <c>procedureVersionId</c>
 /// (a message queued before task 116, keyed on a rule set) is Poisoned.</para>
+/// <para><b>Pending key (ISS-074, #4284).</b> The <c>/draft</c> route takes <see cref="PendingKeyFor"/> under this job's owner before it
+/// queues the job; publish refuses while it (or the run lock) is held. This handler releases it on a terminal outcome only (Success, the
+/// already-drafted no-op included, or Poisoned), owner-checked and never on the job's token; a transient outcome or a cancellation keeps it.</para>
 /// <para><b>Failures.</b> Transient ones (the model or a write failed, the Binding read failed, a store fault, the file's malware scan has
 /// no verdict yet, another delivery holds the lock) return <see cref="JobOutcome.Failure"/> until <see cref="JobContract.IsFinalDelivery"/>,
 /// then <see cref="JobOutcome.Poisoned"/>; permanent ones (no such version, not a Draft, not Billing, no single source file, a Malicious
@@ -64,6 +67,36 @@ public class BillingRuleDraftJobHandler : IJobHandler
 
     /// <summary>Longer than the worst run (eight Standard-tier calls plus the writes), so a live run is never overtaken; a dead run's lock expires.</summary>
     internal static readonly TimeSpan LockDuration = TimeSpan.FromMinutes(20);
+
+    /// <summary>
+    /// ISS-074 (#4284): the pending-key prefix. The <c>/draft</c> route takes <see cref="PendingKeyFor"/> (owner
+    /// <see cref="PendingOwnerFor"/> of the queued job) BEFORE it queues the job, and this handler releases it when the job reaches a
+    /// terminal outcome (Success, the already-drafted no-op included, or Poisoned); a transient outcome keeps it. Publish refuses while it is
+    /// held, so a version is never put in force between the 202 and the run's first written proposal.
+    /// </summary>
+    internal const string PendingKeyPrefix = "billing-rule-draft-pending:";
+
+    /// <summary>ISS-074: the pending key of one Procedure Version (a queued, unfinished drafting run).</summary>
+    internal static string PendingKeyFor(Guid procedureVersionId) => PendingKeyPrefix + procedureVersionId.ToString("N");
+
+    /// <summary>ISS-074: the pending key's owner, the queued job's id: only that job (any delivery of it) or the route that queued it releases it.</summary>
+    internal static string PendingOwnerFor(Guid jobId) => $"draft-pending:{jobId:N}";
+
+    /// <summary>
+    /// ISS-074: how long a pending key lives if the job never reaches a terminal outcome (a lost message). Above the longest a job can take
+    /// from queueing to its last delivery: <see cref="JobContract.MaxDeliveryCount"/> (5) deliveries of up to <see cref="LockDuration"/>
+    /// (20 min) each, plus the back-off between them (<see cref="JobContract.RetryWindow"/>, 15 min), is 115 minutes; the rest (about two
+    /// hours) is the allowance for queue wait. A backlog longer than that reopens the publish window (a known limit, ISS-074); a dead job's key
+    /// blocks publish and redraft of its version until it expires.
+    /// </summary>
+    internal static readonly TimeSpan PendingKeyDuration = TimeSpan.FromHours(4);
+
+    /// <summary>
+    /// ISS-074 (ontology-r1 condition D): the stable reason code of the Warning logged when a run is refused because its version is no longer a
+    /// Draft (published or retired after the run was queued, e.g. once the pending key outlived <see cref="PendingKeyDuration"/>): the run is
+    /// lost and nothing was drafted.
+    /// </summary>
+    internal const string RunLostReasonCode = "billing_rule_draft.run_lost";
 
     public BillingRuleDraftJobHandler(
         RuleSetService ruleSets,
@@ -110,6 +143,33 @@ public class BillingRuleDraftJobHandler : IJobHandler
         }
 
         var versionId = payload.ProcedureVersionId;
+        var outcome = await DraftAsync(job, payload, versionId, stopwatch, ct);
+
+        // ISS-074: a terminal outcome ends this job's queued-run claim on the version, so publish may proceed. A transient one keeps it (the job
+        // is retried); a cancellation throws past this point and keeps it too (the message is redelivered). Released only by this job's owner.
+        if (outcome.Status is JobStatus.Completed or JobStatus.Poisoned)
+        {
+            await ReleasePendingKeyAsync(job, versionId);
+        }
+
+        return outcome;
+    }
+
+    /// <summary>ISS-074: releases the version's pending key if this job still holds it (owner-checked), never on the job's token. A failure is logged; the key expires.</summary>
+    private async Task ReleasePendingKeyAsync(JobContract job, Guid versionId)
+    {
+        try
+        {
+            await _idempotency.ReleaseProcessingLockAsync(PendingKeyFor(versionId), PendingOwnerFor(job.JobId), CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Billing rule draft job {JobId}: the pending key of Procedure Version {ProcedureVersionId} could not be released; it expires", job.JobId, versionId);
+        }
+    }
+
+    private async Task<JobOutcome> DraftAsync(JobContract job, BillingRuleDraftPayload payload, Guid versionId, Stopwatch stopwatch, CancellationToken ct)
+    {
         var lockKey = LockKeyFor(versionId);
         // Fix round 6 (K-4): this delivery's own owner id, unique per delivery (never the job id: a still-running duplicate delivery must not
         // take the lock over). It releases only while it still holds the lock, so a run that outlived the lock's TTL never removes a lock the
@@ -136,7 +196,7 @@ public class BillingRuleDraftJobHandler : IJobHandler
             var found = await _ruleSets.GetDraftSourceAsync(versionId, ct);
             if (found.Kind != RuleSetOutcomeKind.Done)
             {
-                return Refused(job, found.ErrorCode, found.StatusCode, stopwatch);
+                return Refused(job, versionId, found.ErrorCode, found.StatusCode, stopwatch);
             }
 
             var source = found.Value!;
@@ -160,7 +220,7 @@ public class BillingRuleDraftJobHandler : IJobHandler
                     return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
                 }
 
-                return Refused(job, compensated.ErrorCode, compensated.StatusCode, stopwatch);
+                return Refused(job, versionId, compensated.ErrorCode, compensated.StatusCode, stopwatch);
             }
 
             if (compensated.Value!.Removed > 0)
@@ -241,7 +301,7 @@ public class BillingRuleDraftJobHandler : IJobHandler
                 return JobOutcome.Poisoned(job.JobId, JobType, $"The drafted rules have no owner ({reason})", job.Attempt, stopwatch.Elapsed);
             }
 
-            return Refused(job, added.ErrorCode, added.StatusCode, stopwatch);
+            return Refused(job, versionId, added.ErrorCode, added.StatusCode, stopwatch);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -290,7 +350,7 @@ public class BillingRuleDraftJobHandler : IJobHandler
                 break;
             default:
                 _logger.LogError("Billing rule draft job {JobId}: source file {FileId} is no longer servable", job.JobId, source.FileId);
-                return (null, Refused(job, RuleSetService.CodeSourceMissing, StatusCodes.Status422UnprocessableEntity, stopwatch));
+                return (null, Refused(job, source.ProcedureVersionId, RuleSetService.CodeSourceMissing, StatusCodes.Status422UnprocessableEntity, stopwatch));
         }
 
         try
@@ -325,9 +385,17 @@ public class BillingRuleDraftJobHandler : IJobHandler
             : ex.ReasonCode, stopwatch);
     }
 
-    private JobOutcome Refused(JobContract job, string? errorCode, int statusCode, Stopwatch stopwatch)
+    private JobOutcome Refused(JobContract job, Guid versionId, string? errorCode, int statusCode, Stopwatch stopwatch)
     {
         _logger.LogWarning("Billing rule draft job {JobId}: refused with {ErrorCode} ({StatusCode})", job.JobId, errorCode, statusCode);
+        if (errorCode == RuleSetService.CodeVersionNotDraft)
+        {
+            // ISS-074 (ontology-r1 condition D): the version was published or retired after this run was queued, so the run is lost. Never silent.
+            _logger.LogWarning(
+                "Billing rule draft job {JobId}: {ReasonCode}: Procedure Version {ProcedureVersionId} is no longer a Draft; this drafting run is lost and nothing was drafted",
+                job.JobId, RunLostReasonCode, versionId);
+        }
+
         // A write that failed (5xx) or a read that was cut short may work again; not found, not a Draft, not Billing, no source and the like cannot.
         return statusCode >= 500
             ? Transient(job, errorCode ?? "write failed", stopwatch)

@@ -6,6 +6,7 @@
   "title": "File Response to Notification of Reexamination (migrated legacy rule 2407)",
   "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
   "ruleType": "DeadlineFamily",
+  "stage": "APPEALS",
   "assurance": "migrated-draft",
   "migratedFrom": [
     2407

@@ -460,6 +460,91 @@ public sealed partial class EmailDocumentFilingMirror
     /// <summary>Task 158 part 3f, defect a: a plain writer's own change was refused inside a routed pair move; nothing was written.</summary>
     internal sealed class PlainWriteNotWrittenException() : Exception("The plain writer's own change was not written.");
 
+    /// <summary>The columns <see cref="MarkUnconfirmedMoveAsync"/> reads on C: its filing, type and status, marker and row version.</summary>
+    private static readonly string[] UnconfirmedMoveColumns =
+        CommunicationColumns.Append(PendingMarkerColumn).Append(VersionNumberColumn).ToArray();
+
+    /// <summary>
+    /// Spaarkeai-word-add-in-r1 task 156 (review F1, owner answer D1): after a re-file of C that was written while C was
+    /// unconfirmed (its own pass parked: an unconfirmed filing moves no document), marks C as a pending re-file whose <c>prior</c>
+    /// is <paramref name="priorFiling"/>, C's filing as held BEFORE that move. A pass's prior is C's filing before ITS write
+    /// unioned with a valid marker's prior (<see cref="PriorFiling"/>), so the confirm that follows — or any later re-file of C —
+    /// moves the email documents still on that earlier filing. Without it the confirm starts from the filing the move left, a
+    /// document on C's earlier record no longer follows C, and nothing ever moves it.
+    /// </summary>
+    /// <remarks>
+    /// Set through THE marker set (<see cref="SetMarkerAsync(IGenericEntityService, ILogger, Guid, PassState)"/>: conditional on
+    /// C's row version, its F-4 merge with a marker C holds, its K-1 rule), as the create helper's <c>MarkIfReFiledMeanwhileAsync</c>
+    /// sets it; no new marker shape: <c>prior</c> the earlier filing unioned with a valid marker's, <c>pending</c> a valid marker's
+    /// as it is (overflow kept), otherwise empty (uac-r2 review B1: no document is added to the list a no-person pass trusts),
+    /// <c>since</c> and the "unfiled at create" entries kept. A marker on a parked C is never retried and never cleared by a parked pass; the confirm's pass clears it once
+    /// nothing is pending (<see cref="SettleMarkerAsync"/>). Nothing is written when the prior is empty, when C is no email or is
+    /// confirmed now (its own pass used that prior), or over a marker this mirror cannot read. Never throws.
+    /// </remarks>
+    /// <returns><see langword="true"/> when C's marker now carries the prior (written, or already held).</returns>
+    internal async Task<bool> MarkUnconfirmedMoveAsync(Guid communicationId, IReadOnlyList<EntityReference> priorFiling)
+    {
+        ArgumentNullException.ThrowIfNull(priorFiling);
+        if (priorFiling.Count == 0)
+            return false;
+
+        try
+        {
+            var now = await _appOnly
+                .RetrieveAsync(CommunicationTable, communicationId, UnconfirmedMoveColumns, CancellationToken.None)
+                .ConfigureAwait(false);
+            if (now is null || !IsEmail(now) || IsConfirmed(now))
+                return false;
+
+            var held = EmailDocumentFilingPendingMarker.Parse(now.GetAttributeValue<string>(PendingMarkerColumn));
+            if (held.State == EmailDocumentFilingPendingMarker.MarkerState.Invalid)
+            {
+                _logger.LogCritical(
+                    "Email-document mirror: communication {CommunicationId} was re-filed while unconfirmed, and it carries a retry "
+                    + "marker this mirror cannot read; the marker is not overwritten, and its documents on the earlier filing are "
+                    + "not marked.", communicationId);
+                return false;
+            }
+
+            // Uac-r2 review B1 (2026-12-15): the pending list is what a later NO-PERSON pass moves on trust
+            // (NoPersonScope.DocumentsVouchedFor), so this mark adds no document to it: the person who re-filed C was asked Write
+            // on the document they named only, never on its siblings. A valid marker's pending list (and overflow) is kept as it
+            // is; otherwise nothing is pending. The earlier filing (the prior) is what the confirm needs: its pass runs as the
+            // person and moves the documents still on that filing with their rights asked.
+            IReadOnlyList<Guid>? pending = held.State == EmailDocumentFilingPendingMarker.MarkerState.Valid
+                ? held.Overflow ? null : held.Pending
+                : [];
+
+            var filingNow = EmailDocumentFilingMap.FilingOf(now, RegardingFieldMap.All);
+            var pass = new PassState
+            {
+                MarkerRead = true,
+                Marker = held,
+                Version = VersionOf(now),
+                Prior = PriorFiling.Of(false, priorFiling, PriorOfMarker(held)),
+                Pending = pending,
+                TargetedFiling = filingNow,
+                FilingOfThisWrite = filingNow,
+            };
+            await SetMarkerAsync(_appOnly, _logger, communicationId, pass).ConfigureAwait(false);
+            if (pass.MarkerWritten)
+            {
+                _logger.LogInformation(
+                    "Email-document mirror: communication {CommunicationId} was re-filed while unconfirmed; its earlier filing is "
+                    + "marked, so its email documents still on it follow the confirm.", communicationId);
+            }
+
+            return pass.MarkerWritten;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex,
+                "Email-document mirror: communication {CommunicationId} was re-filed while unconfirmed, and its earlier filing could "
+                + "not be marked.", communicationId);
+            return false;
+        }
+    }
+
     /// <summary>How <see cref="RetryMarkedAsync"/> ended.</summary>
     public enum MarkerRetryOutcome
     {
@@ -1121,11 +1206,37 @@ public sealed partial class EmailDocumentFilingMirror
     private static IEnumerable<EntityReference> PriorOfMarker(EmailDocumentFilingPendingMarker.ParsedMarker marker) =>
         marker.State == EmailDocumentFilingPendingMarker.MarkerState.Valid ? marker.Prior : [];
 
-    /// <summary>#3880: a communication whose documents follow it — an Email or a Message (<see cref="EmailDocumentClassifier.HasFollowers"/>,
-    /// the one rule). The name is kept so every gate that asks it reads as before.</summary>
-    private static bool IsEmail(Entity communication) => EmailDocumentClassifier.HasFollowers(communication);
+    /// <summary>The columns of C <see cref="FollowsAsStored"/> reads: its type and status, every regarding column and the retry
+    /// marker.</summary>
+    internal static IReadOnlyList<string> FollowsAsStoredColumns { get; } = CommunicationColumns
+        .Concat(RegardingFieldMap.AllRegardingFields)
+        .Append(PendingMarkerColumn)
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToArray();
 
-    private static bool IsSubmissionDocument(Entity document) =>
+    /// <summary>
+    /// Task 156 (uac-r2 review B4): whether <paramref name="document"/> (a row of <see cref="ReadEmailDocumentsAsync"/>) follows
+    /// <paramref name="communication"/> as both are stored NOW, before a writer moves C: rule B (<see cref="Follows(Entity, PriorFiling)"/>)
+    /// against C's filing as read and a valid marker's earlier filing (<c>prior</c>), Suggested as C's status says. A document filed
+    /// on its own does not follow: a re-file of it is its own, and never moves C.
+    /// </summary>
+    internal static bool FollowsAsStored(Entity document, Entity communication)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(communication);
+        return Follows(document, PriorFiling.Of(
+            TargetsOf(communication) is null,
+            EmailDocumentFilingMap.FilingOf(communication, RegardingFieldMap.All),
+            PriorOfMarker(EmailDocumentFilingPendingMarker.Parse(communication.GetAttributeValue<string>(PendingMarkerColumn)))));
+    }
+
+    /// <summary>#3880: a communication whose documents follow it: an Email or a Message (<see cref="EmailDocumentClassifier.HasFollowers"/>,
+    /// the one rule). The name is kept so every gate that asks it reads as before. Task 156: the email-document write gate asks it too.</summary>
+    internal static bool IsEmail(Entity communication) => EmailDocumentClassifier.HasFollowers(communication);
+
+    /// <summary>Whether <paramref name="document"/> carries the invoice-submission marker. Task 156: the email-document write gate
+    /// decides "invoice submission" with it over C's whole listing, as the mirror does.</summary>
+    internal static bool IsSubmissionDocument(Entity document) =>
         document.GetAttributeValue<bool?>(InheritedAccessPermission.SubmissionMarkerColumn) == true;
 
     /// <summary>
@@ -1153,7 +1264,15 @@ public sealed partial class EmailDocumentFilingMirror
     /// Every email document of <paramref name="communicationId"/> (see the class remarks), read app-only, its .eml archives first.
     /// More than <see cref="MaxEmailDocuments"/> in one listing throws (the caller answers unfinished): never a silent prefix.
     /// </summary>
-    private async Task<IReadOnlyList<Entity>> ReadEmailDocumentsAsync(Guid communicationId, CancellationToken ct)
+    private Task<IReadOnlyList<Entity>> ReadEmailDocumentsAsync(Guid communicationId, CancellationToken ct) =>
+        ReadEmailDocumentsAsync(_appOnly, communicationId, ct);
+
+    /// <summary>
+    /// <see cref="ReadEmailDocumentsAsync(Guid, CancellationToken)"/> through <paramref name="appOnly"/> (THE app-only entity service):
+    /// the one listing of C's email documents, which task 156's email-document write gate classifies too (no second copy of the query).
+    /// </summary>
+    internal static async Task<IReadOnlyList<Entity>> ReadEmailDocumentsAsync(
+        IGenericEntityService appOnly, Guid communicationId, CancellationToken ct)
     {
         var own = new QueryExpression(DocumentTable)
         {
@@ -1161,7 +1280,7 @@ public sealed partial class EmailDocumentFilingMirror
             PageInfo = new PagingInfo { Count = MaxEmailDocuments, PageNumber = 1 },
         };
         own.Criteria.AddCondition(RelatedCommunicationColumn, ConditionOperator.Equal, communicationId);
-        var linked = await _appOnly.RetrieveMultipleAsync(own, ct).ConfigureAwait(false);
+        var linked = await appOnly.RetrieveMultipleAsync(own, ct).ConfigureAwait(false);
         if (linked.MoreRecords)
             throw new ListingTooLargeException($"More than {MaxEmailDocuments} documents link to the communication.");
 
@@ -1178,7 +1297,7 @@ public sealed partial class EmailDocumentFilingMirror
                 PageInfo = new PagingInfo { Count = MaxEmailDocuments, PageNumber = 1 },
             };
             children.Criteria.AddCondition(ParentDocumentColumn, ConditionOperator.In, archives);
-            var saved = await _appOnly.RetrieveMultipleAsync(children, ct).ConfigureAwait(false);
+            var saved = await appOnly.RetrieveMultipleAsync(children, ct).ConfigureAwait(false);
             if (saved.MoreRecords)
                 throw new ListingTooLargeException($"More than {MaxEmailDocuments} documents are saved under the communication's archives.");
 
@@ -1196,7 +1315,7 @@ public sealed partial class EmailDocumentFilingMirror
 
     /// <summary>More than <see cref="MaxEmailDocuments"/> documents in one listing (task 158 part 2C: the backfill reports it as
     /// unfinished for that communication, never a partly applied prefix).</summary>
-    private sealed class ListingTooLargeException(string message) : InvalidOperationException(message);
+    internal sealed class ListingTooLargeException(string message) : InvalidOperationException(message);
 
     /// <summary>
     /// The passes (see the class remarks). <see langword="true"/> when every document that follows C (<see cref="Follows"/>,

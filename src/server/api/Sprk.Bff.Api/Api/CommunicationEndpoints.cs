@@ -83,8 +83,9 @@ public static class CommunicationEndpoints
         // The matter BEFORE the write (a bounded app-only read, skipped without a trigger; never throws), so the trigger fires
         // only when the filing changed and also re-evaluates the matter it left. Read before UpdateAsync can refuse: a refused
         // PATCH costs one small read, and nothing else.
-        var before = await Sprk.Bff.Api.Services.Signals.FiledCommunicationSignalTrigger
-            .ReadMatterAsync(entities, signalTrigger, id, logger).ConfigureAwait(false);
+        // Task 156 (uac-r2 Q4): through THE re-file completion step (RefileCompletionStep), unchanged.
+        var before = await Sprk.Bff.Api.Services.Dataverse.RefileCompletionStep
+            .ReadBeforeAsync(entities, signalTrigger, id, logger).ConfigureAwait(false);
 
         var result = await ChildRecordEndpoints.UpdateAsync(
             "sprk_communication", id, body, user, ownership, restamper, children, httpContext, logger, ct,
@@ -96,8 +97,8 @@ public static class CommunicationEndpoints
         // behind, marked for task 158's pass), so the filing changed exactly as on a 204.
         if (result is Microsoft.AspNetCore.Http.HttpResults.NoContent || IsRefileUnfinished(result))
         {
-            await Sprk.Bff.Api.Services.Signals.FiledCommunicationSignalTrigger
-                .EnqueueIfClassifiedOnMatterAsync(entities, signalTrigger, id, logger, before)
+            await Sprk.Bff.Api.Services.Dataverse.RefileCompletionStep
+                .SignalAsync(entities, signalTrigger, id, before, logger)
                 .ConfigureAwait(false);
         }
 
