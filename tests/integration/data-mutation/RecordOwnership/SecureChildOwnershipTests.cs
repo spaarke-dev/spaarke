@@ -628,7 +628,8 @@ public class SecureChildOwnershipTests
         var handler = new DataverseUpdateHandler(
             fields.Object, Mock.Of<IGenericEntityService>(), new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().Restamper, ownership,
             Sprk.Bff.Api.Tests.TestInfrastructure.SecureRootFilingGateFixtures.NothingSecure(),
-            NullLogger<DataverseUpdateHandler>.Instance, Sprk.Bff.Api.Tests.TestInfrastructure.SecureChildReconcilerFixtures.OverEmptyWorld());
+            NullLogger<DataverseUpdateHandler>.Instance, Sprk.Bff.Api.Tests.TestInfrastructure.SecureChildReconcilerFixtures.OverEmptyWorld(),
+            emailDocumentGate: Sprk.Bff.Api.Tests.TestInfrastructure.EmailDocumentWriteGateFixtures.NoEmailDocuments());
         return (handler, writes);
     }
 
