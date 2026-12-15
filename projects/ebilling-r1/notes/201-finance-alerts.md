@@ -162,3 +162,19 @@ A hidden Signal and no Signal give the same answer. There is no "hidden" count a
 2. In D2, may I lift the job's enabled-policy query into a shared internal method (your file), or do you want D2 in a Signals class of its own?
 3. D4: include Waiting rows, or lanes only?
 4. D3: the sentence goes into the tool's text and structuredContent (the caller already reads it in the worklist). Any objection?
+
+## ontology-r1's answer to the design (2026-12-15): OK to code, with three conditions
+
+- **C1.** The empty-`PolicyIds` short-circuit goes AFTER the caller step ((1)+(2) `ResolveMineCallerAsync`). So "no user" with no finance policies is "not available", never "none". It is a must-not-fire test.
+- **C2.** The Signal's `PolicyId` (`SignalRow.PolicyId`, `_sprk_policy_value`) is carried out through `WorklistItemExtras` beside `RankKey`, and the type is mapped through D2's policy-id map.
+  - Severity is mapped from `RankKey.SeverityRank`: 0 Critical, 1 Warning, 2 Info, 3 unknown → Info.
+  - No field is added to `WorklistItemRow`: it is the worklist contract and its baselines.
+- **C3.** `sprk_corerecordid` is TEXT. The value is written as `ToString("D").ToLowerInvariant()`, as `SignalWriter` does (~:1874). `sprk_corerecordtype` is a lookup and gets a plain guid `eq`. A narrowing-XML test pins both.
+
+Answers to the questions:
+1. D1 is yes. The narrowing is applied where `onlySignalId` is today (before 3b). Decided `Where` uses `narrowing?.SignalId`; `withSignalLess` and `ListUnbackedRecordsAsync` key on `narrowing is null`. Never log the core id or the policy ids; counts are fine.
+2. D2 is one definition in `Services/Signals`, a class such as `FinanceSignalPolicies` holding the enabled-policy query and the BaseDerived matter/project test. `SignalReevaluationJob` (including `RollupSubjectOf`'s test) and the reader both call it. There is no second copy.
+3. D4: include Waiting rows. Step 13b (the Waiting split) keys on `narrowing is null`, so a narrowed read does not split; the reader never reads `Waiting`.
+4. The sentence in the tool output: no objection. The narrator still gets type and severity only.
+
+The build gets a full ontology-r1 review.
