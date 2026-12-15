@@ -2190,3 +2190,10 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   - #4334 (602) client UI only;
   - #4337 (510).
   All go into build 90. Also merged: #4306 (ebilling 02cf5ef66a, plus the web resource sprk_procedurespage), #4312 and #4336 (field-mapping).
+- IP b3b pass 2 (a62c557f37, full): CHANGES, small. No security defect; the rulings hold. Findings:
+  - F4: FailAsync reads again instead of using the written row, so a Failed record can be lost → record from the returned row.
+  - F3: mutant MB (record on a Failed status the call didn't write) survives → tests.
+  - F3: mutant MA (no action-code check) survives → test.
+  - K7: the writer already accepts Completed-with-drops (ca1e6d44c3); confirm the sweep path, with a test.
+  - F4: a member the link writer drops is still listed as created.
+  K8 kept, but move the existence check into the writer (its identity filter), because a forged row (admin only) blocks the real record. Next: a scoped check.
