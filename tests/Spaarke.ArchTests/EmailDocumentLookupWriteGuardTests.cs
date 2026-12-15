@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Dataverse;
@@ -21,8 +22,11 @@ namespace Spaarke.ArchTests;
 /// (S4) and <c>.UpdateChildAsync(</c> (<see cref="DecisionRouteCores.UpdateChildAsync"/>) whose table argument is not one (S5). Each such SITE must be gated: the method it is in (the outermost method block; lambdas and local functions closed
 /// before the site do not count) calls a GATE ASKER before the site, or the method is private and every call to it is itself
 /// gated. A gate asker is a method that calls <c>.DecideAsync(</c> in a file that names <see cref="EmailDocumentWriteGate"/> (confirmed
-/// against the COMPILED BFF: its IL references <see cref="EmailDocumentWriteGate.DecideAsync"/>), or a method that calls a gate
-/// asker (same class by bare name, another class as <c>Type.Method(</c>).</para>
+/// against the COMPILED BFF: its IL references <see cref="EmailDocumentWriteGate.DecideAsync"/>) AND USES ITS ANSWER, or a method
+/// that calls a gate asker (same class by bare name, another class as <c>Type.Method(</c>). The answer is not used when the call is
+/// a bare statement (<c>await gate.DecideAsync(…);</c>), a discard (<c>_ = …;</c>), or assigned to a name that is not read again
+/// before the site (in an asker: before its end); anything else (<c>is</c>, <c>switch</c>, a member read, <c>return</c>, an
+/// argument, a name read later) uses it.</para>
 /// <para><b>The allow-list is bound, never a name.</b> An ungated site passes only when its (file, class, method) is in
 /// <see cref="AllowedWriters"/> with that exact site count AND the entry's evidence holds: a LAYER entry is the method a signal
 /// names (S2-S5), so every caller of it is itself a site this rule checks; a TOKENS entry needs the named refusals written
@@ -33,6 +37,13 @@ namespace Spaarke.ArchTests;
 /// <c>EmailDocumentFilingMap.TryApply(</c> happens only in <see cref="ApprovedTypedWriters"/>, each with its exact count: the
 /// create paths of tasks 155 and 130 (creates are out of this rule's scope; tasks 155 and 080 own them). A declaration
 /// (<c>string InvoiceLookup =</c>) and a read are not writes.</para>
+/// <para><b>Rule C (keyed link writes; task 156 review).</b> Inside a method whose code names <c>sprk_document</c> or
+/// <c>sprk_documents</c> in a string, a link column (<see cref="EmailDocumentWriteGate.TriggerColumns"/> and every
+/// <see cref="DocumentLinkFields.All"/> logical name; compared lower case with <c>@odata.bind</c> and <c>_x_value</c> removed)
+/// written as a string-literal key (<c>x["k"] = …</c>, an initializer <c>["k"] = …</c>, <c>Entity["k"] = …</c>,
+/// <c>.Add("k", …)</c>, <c>.TryAdd(</c>, <c>TryAddChange(changes, "k", …)</c>) is gated by the same gate-before-site rule, or is
+/// in <see cref="KeyedWriteBaseline"/>: a RATCHET of today's ungated methods with their exact counts (all of them creates or
+/// unwritten in-memory rows). A new method, a changed count and a stale entry fail.</para>
 /// <para><b>Compiled companion.</b> A text scan reads no types. <see cref="EveryCompiledSignalReference_IsACallTheSourceScanSees"/>
 /// reads the compiled BFF (<see cref="IlCallScan"/>): every type whose IL references one of the five signal methods must be a
 /// class in which the text saw a call of it (a method group or a stored <c>DocumentRefileCore</c> has no shape the text
@@ -42,12 +53,21 @@ namespace Spaarke.ArchTests;
 /// a gate asked after the write, one inside an uncalled lambda, a private helper with an ungated caller; an allow-list entry
 /// whose evidence is gone, a moved site, a stale entry; a new typed write; a method group. Must not fire: the gate asked first
 /// (directly, through a helper, through another class, through a private helper's only caller), a non-document literal table, a
-/// comment, a string, declarations, an approved create, <c>UpdateDocumentRequest { SearchIndexed = … }</c>. Seeding proofs on
-/// the production source: removing any allow-list entry, and removing the chat tool's gate call, make the scan fire.</para>
-/// <para><b>Limits (known).</b> (K1) A plain dictionary write of a related-only link column (<c>sprk_relatedcontact</c> …) that
-/// calls none of the four signals is invisible; today every such writer is one of the gated generic writers (the gate is asked
-/// before their reparent/plain branch). (K2) Creates are not scanned (tasks 155, 080). (K3) Asker names resolve by (class, method
-/// name): an overload or a same-named class elsewhere is not told apart. (K4) A method chosen at run time is beyond both scans.
+/// comment, a string, declarations, an approved create, <c>UpdateDocumentRequest { SearchIndexed = … }</c>. A gate whose answer is
+/// ignored (bare call, discard, a name never read before the write) does not gate (must fire). Rule C must fire: a plain
+/// dictionary write of <c>sprk_matter</c>, an <c>Entity["sprk_relatedcontact"]</c> write, an <c>.Add("sprk_Matter@odata.bind",</c>,
+/// a write after an ignored answer, a new/recounted/stale baseline entry; must not fire: a gated write (answer tested, or assigned
+/// and read), a non-document method, a field initializer, reads, <c>==</c>, a comment, strings, a non-link column. Seeding proofs on
+/// the production source: removing any allow-list or baseline entry, removing the chat tool's gate call, and ignoring its answer,
+/// make the scan fire.</para>
+/// <para><b>Limits (known).</b> (K1) A link-column write the text cannot read is invisible to Rules A-C: a key that is not a string
+/// literal (a variable, a constant, an interpolation, a loop over a column list), a pair initializer <c>{ "k", v }</c>, or a write in
+/// a method whose code never names <c>sprk_document</c>/<c>sprk_documents</c> in a string (the table arrives as a parameter, or the
+/// row is built elsewhere) and that calls none of the five signals. Today the generic writers of that shape (the chat tool, the
+/// Update Record core, the output-mapping handler, PUT) ask the gate before their write; that is reviewed, not proved. (K2) Creates
+/// are not scanned by Rules A and B and are baselined in Rule C (tasks 155, 158, 080). (K3) Asker names resolve by (class, method
+/// name): an overload or a same-named class elsewhere is not told apart. (K4) A method chosen at run time is beyond every scan. (K5)
+/// "Answer used" is textual: a name read in any way counts, even when the read does not decide the write.
 /// Enforced by: ArchTests (CI and the Stop hook), root CLAUDE.md §16.</para>
 /// </remarks>
 public class EmailDocumentLookupWriteGuardTests
@@ -113,6 +133,30 @@ public class EmailDocumentLookupWriteGuardTests
             "Task 130: the upload job's payload (RelatedCommunicationId) the worker's CREATE of the children carries."),
     };
 
+    // ── the ratchet baseline (Rule C) ────────────────────────────────────────────────────────────────────────────────
+
+    // Today's ungated keyed link writes (2026-12-15): each is a CREATE of a new sprk_document (new DataverseEntity("sprk_document")
+    // { … }) or an in-memory row that is never written. Creates are out of Rules A-C (K2; tasks 155, 158, 080 own them).
+    private static readonly IReadOnlyList<KeyedWriter> KeyedWriteBaseline = new KeyedWriter[]
+    {
+        new(BffPrefix + "Services/Communication/CommunicationService.cs", "CommunicationService", "ArchiveExistingAttachmentsAsync", 2,
+            "The on-demand attachment archive's CREATE of each attachment's document (source type, link to C)."),
+        new(BffPrefix + "Services/Communication/CommunicationService.cs", "CommunicationService", "ArchiveToSpeAsync", 3,
+            "The .eml archive's CREATE (source type, link to C, IsEmailArchive)."),
+        new(BffPrefix + "Services/Communication/CommunicationService.cs", "CommunicationService", "ArchiveOutboundAttachmentsAsync", 2,
+            "The send's outbound attachment CREATE (source type, link to C)."),
+        new(BffPrefix + "Services/Communication/IncomingCommunicationProcessor.cs", "IncomingCommunicationProcessor",
+            "ProcessIncomingAttachmentsAsync", 2, "The inbound attachment CREATE (source type, link to C)."),
+        new(BffPrefix + "Services/Communication/IncomingCommunicationProcessor.cs", "IncomingCommunicationProcessor",
+            "ArchivedEmlDocument", 3, "The inbound .eml archive's row for its CREATE (source type, link to C, IsEmailArchive)."),
+        new(BffPrefix + "Services/Communication/MessageAttachmentMaterializer.cs", "MessageAttachmentMaterializer", "MaterializeAsync", 1,
+            "A chat/message attachment's CREATE (link to its message's communication)."),
+        new(BffPrefix + "Services/Office/OfficeService.cs", "OfficeService", "DecideEmailSaveFilingAsync", 1,
+            "Task 155b-2: an in-memory probe row the save's filing plan is decided from; never written."),
+        new(BffPrefix + "Services/Office/OfficeService.cs", "OfficeService", "KeepThePickAsync", 1,
+            "Task 155b-2 (owner D3): the staged input row the Access Permission is decided from; never written."),
+    };
+
     // ── the scan ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact(DisplayName = "Task 156: every update path to a document's links asks the email-document write gate first (Rule A)")]
@@ -156,6 +200,22 @@ public class EmailDocumentLookupWriteGuardTests
         Assert.True(problems.Count == 0,
             "A document's typed filing lookups are set only on the approved CREATE paths (task 156 Rule B; tasks 155/130). An "
             + "update sends them through the email-document write gate:\n" + string.Join("\n", problems));
+    }
+
+    [Fact(DisplayName = "Task 156: keyed link-column writes in document methods ask the gate first, or are in the ratchet baseline (Rule C)")]
+    public void KeyedDocumentLinkWrites_AskTheGateFirst_OrAreInTheBaseline()
+    {
+        var (writes, problems) = KeyedWrites(ProductionFiles(), KeyedWriteBaseline);
+
+        Assert.True(problems.Count == 0,
+            "A method that names a document table and writes a link column by key (dictionary, indexer, Entity[…]) asks THE "
+            + "email-document write gate first and uses its answer (task 156 Rule C). The baseline is a ratchet: new sites fail, "
+            + "and a site that goes away must leave it.\nProblems:\n" + string.Join("\n", problems)
+            + "\nWrites: " + string.Join("; ", writes.Select(w => $"{w.File}:{w.Line} {w.Class}.{w.Method} \"{w.Key}\" gated={w.Gated}")));
+
+        // Non-vacuity: the scan still sees every baselined write (a stale entry already fails above; this states the floor).
+        Assert.True(writes.Count >= KeyedWriteBaseline.Sum(b => b.Sites),
+            "the scan saw fewer keyed link writes than the baseline lists - it lost its signal.");
     }
 
     [Fact(DisplayName = "Task 156: each gate asker the text sees is confirmed in the compiled BFF")]
@@ -241,6 +301,87 @@ public class EmailDocumentLookupWriteGuardTests
             + "whose only caller asks first, a non-document literal table, a comment, a string and declarations. Got: "
             + string.Join(" | ", scan.Problems) + "\nSites: " + Describe(scan.Sites));
         Assert.Equal(4, scan.Sites.Count);
+    }
+
+    [Fact(DisplayName = "Task 156 control: a gate whose answer is ignored (a bare call, a discard, a name never read) does not gate the write")]
+    public void Guard_MustFire_GateResultIgnored()
+    {
+        var scan = Scan(Parse(("Services/Seeded/SeededIgnoredGate.cs", SeededIgnoredGate)), []);
+
+        Assert.True(scan.Problems.Count == 3 && scan.Problems.All(p => p.StartsWith("UNGATED", StringComparison.Ordinal)),
+            "must fire: await gate.DecideAsync(...); / _ = await gate.DecideAsync(...); / var unread = await gate.DecideAsync(...); "
+            + "before the write. Got: " + string.Join(" | ", scan.Problems));
+        Assert.DoesNotContain(scan.DirectAskers, a => a.Class == "SeededIgnoredGate" && a.Method is "BareCallAsync" or "DiscardAsync");
+    }
+
+    [Fact(DisplayName = "Task 156 control: Rule C flags ungated keyed link writes in a document method")]
+    public void KeyedWrites_MustFire_UngatedKeyedWrites()
+    {
+        var (writes, problems) = KeyedWrites(Parse(("Services/Seeded/SeededKeyed.cs", SeededKeyedWrites)), []);
+
+        Assert.True(problems.Count == 4 && problems.All(p => p.StartsWith("UNGATED keyed", StringComparison.Ordinal)),
+            "must fire: a plain dictionary write of sprk_matter, an Entity indexer write of sprk_relatedcontact, an Add of "
+            + "sprk_Matter@odata.bind, and a write after a DecideAsync whose answer is ignored. Got: " + string.Join(" | ", problems));
+        Assert.Equal(4, writes.Count);
+    }
+
+    [Fact(DisplayName = "Task 156 control: Rule C's baseline is a ratchet (a new site, a changed count and a stale entry fail)")]
+    public void KeyedWrites_MustFire_TheRatchet()
+    {
+        var files = Parse(("Services/Seeded/SeededKeyed.cs", SeededKeyedWrites));
+        const string file = BffPrefix + "Services/Seeded/SeededKeyed.cs";
+        var (_, problems) = KeyedWrites(files,
+        [
+            new KeyedWriter(file, "SeededKeyed", "PlainDictionaryAsync", 1, "r"),
+            new KeyedWriter(file, "SeededKeyed", "EntityIndexerAsync", 2, "r"),
+            new KeyedWriter(file, "SeededKeyed", "AddAsync", 1, "r"),
+            new KeyedWriter(file, "SeededKeyed", "Gone", 1, "r"),
+        ]);
+
+        Assert.Equal(3, problems.Count);
+        Assert.Contains(problems, p => p.StartsWith("UNGATED keyed", StringComparison.Ordinal) && p.Contains("IgnoredResultAsync"));
+        Assert.Contains(problems, p => p.StartsWith("Baseline entry", StringComparison.Ordinal) && p.Contains("EntityIndexerAsync"));
+        Assert.Contains(problems, p => p.StartsWith("STALE baseline", StringComparison.Ordinal) && p.Contains("Gone"));
+    }
+
+    [Fact(DisplayName = "Task 156 control: Rule C passes a gated write, a non-document method, reads, comments, strings and other columns")]
+    public void KeyedWrites_MustNotFire_SanctionedShapes()
+    {
+        var (writes, problems) = KeyedWrites(Parse(("Services/Seeded/SeededKeyedSafe.cs", SeededKeyedSafe)), []);
+
+        Assert.True(problems.Count == 0, "must not fire. Got: " + string.Join(" | ", problems));
+        Assert.Equal(new[] { true, true, true }, writes.Select(w => w.Gated).ToArray());
+    }
+
+    [Fact(DisplayName = "Task 156 seeding proof: removing any Rule C baseline entry makes the production scan fire")]
+    public void SeedingProof_RemovingABaselineEntry_Fires()
+    {
+        var files = ProductionFiles();
+        foreach (var entry in KeyedWriteBaseline)
+        {
+            var (_, problems) = KeyedWrites(files, KeyedWriteBaseline.Where(b => b != entry).ToList());
+            Assert.True(problems.Count == 1 && problems[0].StartsWith("UNGATED keyed", StringComparison.Ordinal)
+                                            && problems[0].Contains(entry.File) && problems[0].Contains(entry.Method),
+                $"without the entry for {entry.File} {entry.Method}, its writes must be reported. Got: " + string.Join(" | ", problems));
+        }
+    }
+
+    [Fact(DisplayName = "Task 156 seeding proof: ignoring the chat tool's gate answer makes the production scan fire")]
+    public void SeedingProof_IgnoringTheChatToolGateAnswer_Fires()
+    {
+        const string chat = BffPrefix + "Services/Ai/Handlers/DataverseUpdateRecordHandler.cs";
+        const string asked = "var decision = await gate.DecideAsync(";
+        Assert.Contains(asked, ProductionFiles().Single(f => f.File == chat).Original, StringComparison.Ordinal);
+
+        var files = ProductionFiles()
+            .Select(f => f.File != chat ? f : ParseOne(f.File, f.Original.Replace(asked, "await gate.DecideAsync(", StringComparison.Ordinal)))
+            .ToList();
+
+        var scan = Scan(files, AllowedWriters);
+        Assert.True(scan.Problems.Count == 1 && scan.Problems[0].StartsWith("UNGATED", StringComparison.Ordinal)
+                                             && scan.Problems[0].Contains(chat) && scan.Problems[0].Contains("RefileIfFiledAsync"),
+            "with the gate's answer ignored, the chat tool's OwnedChildWrite.RefileAsync must be reported. Got: "
+            + string.Join(" | ", scan.Problems));
     }
 
     [Fact(DisplayName = "Task 156 control: Rule B flags a new typed lookup write and not a declaration, a read or another column")]
@@ -563,7 +704,7 @@ public class EmailDocumentLookupWriteGuardTests
     {
         var methods = files.SelectMany(f => f.Methods).ToList();
         var direct = methods
-            .Where(m => m.Owner.NamesTheGate && GateDecide.IsMatch(Body(m)))
+            .Where(m => m.Owner.NamesTheGate && UsesGateResult(Body(m), Body(m).Length))
             .Select(m => (m.Class, m.Name))
             .Distinct()
             .ToList();
@@ -629,7 +770,7 @@ public class EmailDocumentLookupWriteGuardTests
     private static bool GatedAt(MethodText m, int index, IReadOnlyList<ParsedFile> files, HashSet<(string, string)> askers, HashSet<string> visiting)
     {
         var region = Region(m, index);
-        if ((m.Owner.NamesTheGate && GateDecide.IsMatch(region)) || CallsIn(m, region).Any(askers.Contains))
+        if ((m.Owner.NamesTheGate && UsesGateResult(region, region.Length)) || CallsIn(m, region).Any(askers.Contains))
             return true;
         if (!m.IsPrivate || !visiting.Add($"{m.Owner.File}:{m.Open}"))
             return false;
@@ -657,6 +798,52 @@ public class EmailDocumentLookupWriteGuardTests
         }
 
         return references > 0;
+    }
+
+    private static readonly Regex ConfigureAwaitTail = new(@"^\s*\.\s*ConfigureAwait\s*\([^()]*\)", RegexOptions.Compiled);
+    private static readonly Regex DiscardedCall = new(@"^(?:_\s*=\s*)?(?:await\s+)?(?!(?:return|yield|throw)\b)[^=;]+$", RegexOptions.Compiled);
+    private static readonly Regex AssignedCall = new(
+        @"^(?:[\w<>?,.\[\]\s]+\s)?(?<name>[A-Za-z_]\w*)\s*=\s*\(?\s*(?:await\s+)?[^=;]*$", RegexOptions.Compiled);
+
+    /// <summary>
+    /// Task 156 review: whether <paramref name="text"/> (blanked code) calls <c>.DecideAsync(</c> before <paramref name="limit"/> AND
+    /// uses its result there. Not used: the call as a bare statement (<c>await gate.DecideAsync(…);</c>), a discard
+    /// (<c>_ = await …;</c>), or a result assigned to a name never read again before <paramref name="limit"/>. Used: anything else
+    /// (a name read later, <c>is</c>, <c>switch</c>, a member read, <c>return</c>, an argument). Text-level: a name read in an
+    /// unrelated way counts as used (a known limit, stated in the class remarks).
+    /// </summary>
+    private static bool UsesGateResult(string text, int limit)
+    {
+        foreach (Match call in GateDecide.Matches(text[..Math.Min(limit, text.Length)]))
+        {
+            var close = CloseOf(text, call.Index + call.Length - 1);
+            if (close >= limit)
+                continue;
+
+            var start = text.LastIndexOfAny([';', '{', '}'], call.Index) + 1;
+            var prefix = text[start..call.Index].Trim();
+            var rest = text[(close + 1)..];
+            var next = rest[ConfigureAwaitTail.Match(rest).Length..].TrimStart();
+            if (DiscardedCall.IsMatch(prefix) && next.StartsWith(';'))
+                continue;
+
+            if (AssignedCall.Match(prefix) is { Success: true } assigned)
+            {
+                var name = assigned.Groups["name"].Value;
+                var end = text.IndexOf(';', close);
+                if (name != "_" && end >= 0 && end < limit
+                    && new Regex(@"(?<![\w.])" + Regex.Escape(name) + @"\b").IsMatch(text[(end + 1)..limit]))
+                {
+                    return true;
+                }
+
+                continue;
+            }
+
+            return true;
+        }
+
+        return false;
     }
 
     // ── Rule B ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -712,6 +899,91 @@ public class EmailDocumentLookupWriteGuardTests
             problems.Add($"STALE approved typed writer {entry.File}: it no longer writes a typed document lookup. Remove it.");
 
         return problems;
+    }
+
+    // ── Rule C ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>A keyed link-column write in a method that names a document table.</summary>
+    private sealed record KeyedWrite(string File, int Line, string Key, string Class, string Method)
+    {
+        public bool Gated { get; set; }
+    }
+
+    /// <summary>A reviewed ungated keyed-write method of today: where, how many, and why it cannot reach a document's links.</summary>
+    private sealed record KeyedWriter(string File, string Class, string Method, int Sites, string Reason);
+
+    /// <summary>The link columns a keyed write is checked for: the gate's trigger columns and every document link column.</summary>
+    private static readonly Lazy<IReadOnlySet<string>> LinkColumns = new(() =>
+        EmailDocumentWriteGate.TriggerColumns
+            .Concat(DocumentLinkFields.All.Select(f => f.LogicalName))
+            .Select(c => c.ToLowerInvariant())
+            .ToHashSet(StringComparer.Ordinal));
+
+    // A literal key written: an indexer or initializer assignment (["k"] = …), or Add / TryAdd / TryAddChange("k", …) with an
+    // optional first argument (EmailDocumentWriteGate.TryAddChange(changes, "k", …)).
+    private static readonly Regex KeyedIndexerWrite = new(@"\[\s*\$?@?""(?<key>[^""\\]+)""\s*\]\s*=(?![=>])", RegexOptions.Compiled);
+    private static readonly Regex KeyedAddWrite = new(
+        @"\b(?:Add|TryAdd|TryAddChange)\s*\(\s*(?:[A-Za-z_][\w.]*\s*,\s*)?\$?@?""(?<key>[^""\\]+)""\s*,", RegexOptions.Compiled);
+    private static readonly Regex NamesADocumentTable = new(@"""[^""\r\n]*\bsprk_documents?\b", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    /// <summary>A key as a column: lower case, <c>@odata.bind</c> and the <c>_x_value</c> wrapping removed.</summary>
+    private static string KeyColumn(string key)
+    {
+        var column = key.Trim().ToLowerInvariant();
+        if (column.EndsWith("@odata.bind", StringComparison.Ordinal))
+            column = column[..^"@odata.bind".Length];
+        if (column.StartsWith('_') && column.EndsWith("_value", StringComparison.Ordinal))
+            column = column[1..^"_value".Length];
+        return column;
+    }
+
+    /// <summary>Every keyed link-column write inside a method whose code names <c>sprk_document</c> or <c>sprk_documents</c>
+    /// (in a string), with whether the gate is asked (and its result used) before it; and the problems against
+    /// <paramref name="baseline"/> (a ratchet: a new method, a changed count, and a stale entry all fail).</summary>
+    private static (List<KeyedWrite> Writes, List<string> Problems) KeyedWrites(
+        IReadOnlyList<ParsedFile> files, IReadOnlyList<KeyedWriter> baseline)
+    {
+        var (askers, _) = Askers(files);
+        var writes = new List<KeyedWrite>();
+        foreach (var file in files)
+        {
+            foreach (var match in KeyedIndexerWrite.Matches(file.Code).Concat(KeyedAddWrite.Matches(file.Code)))
+            {
+                // Code only: the match must start outside a string (Blank keeps code, blanks string contents).
+                if (file.Blank[match.Index] != file.Code[match.Index] || !LinkColumns.Value.Contains(KeyColumn(match.Groups["key"].Value)))
+                    continue;
+                if (file.MethodAt(match.Index) is not { } method
+                    || !NamesADocumentTable.IsMatch(file.Code[(method.Open + 1)..method.Close]))
+                {
+                    continue;
+                }
+
+                writes.Add(new KeyedWrite(file.File, SourceScan.LineOf(file.Blank, match.Index), match.Groups["key"].Value,
+                    method.Class, method.Name)
+                {
+                    Gated = GatedAt(method, match.Index, files, askers, new HashSet<string>()),
+                });
+            }
+        }
+
+        var problems = new List<string>();
+        foreach (var group in writes.Where(w => !w.Gated).GroupBy(w => (w.File, w.Class, w.Method)))
+        {
+            var entry = baseline.FirstOrDefault(b => (b.File, b.Class, b.Method) == group.Key);
+            var lines = string.Join(", ", group.Select(w => $"{w.Line} \"{w.Key}\""));
+            if (entry is null)
+                problems.Add($"UNGATED keyed link write: {group.Key.File} {group.Key.Class}.{group.Key.Method} (line {lines}). A method that "
+                             + "names a document table writes a link column by key: ask the email-document write gate (and use its "
+                             + "result) before it.");
+            else if (group.Count() != entry.Sites)
+                problems.Add($"Baseline entry {entry.File} {entry.Class}.{entry.Method} now has {group.Count()} ungated keyed writes "
+                             + $"(line {lines}); it lists {entry.Sites}. A new one is gated; a removed one lowers the count.");
+        }
+
+        foreach (var entry in baseline.Where(b => !writes.Any(w => !w.Gated && (w.File, w.Class, w.Method) == (b.File, b.Class, b.Method))))
+            problems.Add($"STALE baseline entry {entry.File} {entry.Class}.{entry.Method}: no ungated keyed write matches it. Remove it.");
+
+        return (writes.OrderBy(w => w.File, StringComparer.Ordinal).ThenBy(w => w.Line).ToList(), problems);
     }
 
     // ── the compiled companion ────────────────────────────────────────────────────────────────────────────────────────
@@ -1151,7 +1423,8 @@ public class EmailDocumentLookupWriteGuardTests
             private async Task AskGateAsync(Guid id)
             {
                 var gate = _services.GetRequiredService<EmailDocumentWriteGate>();
-                await gate.DecideAsync(id, changes, ct);
+                if ((await gate.DecideAsync(id, changes, ct)).Decision != EmailDocumentWriteDecision.Unchanged)
+                    throw new InvalidOperationException();
             }
         }
         """;
@@ -1249,6 +1522,114 @@ public class EmailDocumentLookupWriteGuardTests
             {
                 var gate = context.RequestServices.GetRequiredService<EmailDocumentWriteGate>();
                 return (await gate.DecideAsync(id, changes, ct)).Decision == EmailDocumentWriteDecision.Unchanged;
+            }
+        }
+        """;
+
+    private const string SeededIgnoredGate = """
+        namespace Seeded;
+        internal sealed class SeededIgnoredGate
+        {
+            private readonly EmailDocumentWriteGate _gate;
+
+            internal async Task BareCallAsync(string table, Guid id)
+            {
+                await _gate.DecideAsync(id, changes, ct).ConfigureAwait(false);
+                await _ownership.ReparentAsync(new RecordReparent { EntityLogicalName = table, RecordId = id }, Write, ct);
+            }
+
+            internal async Task DiscardAsync(string table, Guid id)
+            {
+                _ = await _gate.DecideAsync(id, changes, ct);
+                await OwnedChildWrite.RefileAsync(_dataverse, _ownership, table, id, set, key, item, oid, ct);
+            }
+
+            internal async Task UnreadAsync(string table, Guid id)
+            {
+                var decision = await _gate.DecideAsync(id, changes, ct);
+                await ChildRecordEndpoints.UpdateAsync(table, id, body, user, ownership, restamper, children, httpContext, logger, ct);
+                Log(decision);
+            }
+        }
+        """;
+
+    private const string SeededKeyedWrites = """
+        namespace Seeded;
+        internal sealed class SeededKeyed
+        {
+            private readonly EmailDocumentWriteGate _gate;
+
+            internal async Task PlainDictionaryAsync(Guid id, Guid matter)
+            {
+                var changes = new Dictionary<string, object?>();
+                changes["sprk_matter"] = matter;
+                await _client.UpdateAsync("sprk_documents", id, changes, ct);
+            }
+
+            internal async Task EntityIndexerAsync(Guid id, Guid contact)
+            {
+                var row = new Entity("sprk_document", id);
+                row["sprk_relatedcontact"] = new EntityReference("contact", contact);
+                await _service.UpdateAsync(row, ct);
+            }
+
+            internal async Task AddAsync(Guid id, Guid matter)
+            {
+                var payload = new Dictionary<string, object?>();
+                payload.Add("sprk_Matter@odata.bind", $"/sprk_matters({matter})");
+                await _http.PatchAsync($"sprk_documents({id})", payload, ct);
+            }
+
+            internal async Task IgnoredResultAsync(Guid id, Guid project)
+            {
+                await _gate.DecideAsync(id, changes, ct);
+                changes["sprk_project"] = project;
+                await _client.UpdateAsync("sprk_documents", id, changes, ct);
+            }
+        }
+        """;
+
+    private const string SeededKeyedSafe = """
+        namespace Seeded;
+        internal sealed class SeededKeyedSafe
+        {
+            private readonly EmailDocumentWriteGate _gate;
+            private static readonly Dictionary<string, string> Map = new() { ["sprk_matter"] = "sprk_documents" };
+
+            internal async Task GatedAsync(Guid id, Guid matter)
+            {
+                if (await _gate.DecideAsync(id, changes, ct) is { Decision: not EmailDocumentWriteDecision.Unchanged })
+                    return;
+                changes["sprk_matter"] = matter;
+                await _client.UpdateAsync("sprk_documents", id, changes, ct);
+            }
+
+            internal async Task AssignedAndReadAsync(Guid id, Guid matter)
+            {
+                var decision = await _gate.DecideAsync(id, changes, ct).ConfigureAwait(false);
+                if (decision.Decision != EmailDocumentWriteDecision.OwnRefile)
+                    return;
+                var row = new Entity("sprk_document", id);
+                row["sprk_matter"] = new EntityReference("sprk_matter", matter);
+                EmailDocumentWriteGate.TryAddChange(changes, "sprk_relatedmatter", null);
+            }
+
+            internal void NotADocument(Guid id, Guid matter)
+            {
+                var row = new Entity("sprk_event", id);
+                row["sprk_matter"] = new EntityReference("sprk_matter", matter);
+            }
+
+            internal void ReadsCommentsAndStrings(Entity row)
+            {
+                var table = "sprk_document";
+                var matter = row["sprk_matter"];
+                if (row["sprk_matter"] == null)
+                    return;
+                changes["sprk_name"] = "x";
+                // row["sprk_matter"] = id;
+                var verbatim = @"row[""sprk_matter""] = id";
+                var escaped = "changes[\"sprk_project\"] = id";
             }
         }
         """;
