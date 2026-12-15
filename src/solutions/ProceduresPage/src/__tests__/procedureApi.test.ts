@@ -29,6 +29,7 @@ describe('every action is one call: method, path and body', () => {
 
   const cases: [string, (api: ReturnType<typeof createProcedureApi>) => Promise<unknown>, string, unknown][] = [
     ['read', api => api.get(PROC_ID), P, { method: 'GET' }],
+    ['create permissions', api => api.createPermissions(), `https://bff.example.test/api/finance/procedures/permissions`, { method: 'GET' }],
     ['create', api => api.create(createRequest), 'https://bff.example.test/api/finance/procedures', jsonInit('POST', createRequest)],
     ['edit', api => api.update(PROC_ID, { ...createRequest, clearFirm: true }), P, jsonInit('PATCH', { ...createRequest, clearFirm: true })],
     ['add version', api => api.createVersion(PROC_ID, { effectiveFrom: '2026-01-01', effectiveTo: null }), `${P}/versions`,

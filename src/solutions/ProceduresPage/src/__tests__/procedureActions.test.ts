@@ -3,21 +3,24 @@
  * condition 1 and points 2-5. The views call these functions; nothing in a view decides access, reload or wording on its own.
  */
 
-import { describeFailure, toFailure } from '../services/procedureApi';
+import { describeFailure, toFailure, type ApiResult, type ProcedureCreatePermissions, type ProcedureView } from '../services/procedureApi';
 import {
   BILLING_ADMIN_ONLY_TITLE,
+  BUTTON_FLAGS,
   accessAfterWriteFailure,
   afterWriteFailure,
   canCreateProcedure,
   groupPublishErrors,
+  readCanCreate,
   overlapLine,
   procedureControls,
   publishResultNotice,
   retireVersionMessage,
   versionControls,
+  type WriteButton,
   type WriteKind,
 } from '../services/procedureActions';
-import { V1, V2, problem, version, view } from './testKit';
+import { ALL_PERMITTED, V1, V2, failed, ok, problem, version, view } from './testKit';
 
 const f = (status: number, code: string | null, extra: Record<string, unknown> = {}) => toFailure(problem(status, code, extra));
 const network = () => toFailure(new TypeError('Failed to fetch'));
@@ -31,7 +34,7 @@ describe('403: billing administrators only, every write button hidden', () => {
       expect(d.notice.title).toBe(BILLING_ADMIN_ONLY_TITLE);
       expect(d.notice.intent).not.toBe('success');
     }
-    expect(accessAfterWriteFailure('admin', f(403, null, { reasonCode: 'sdap.access.deny.insufficient_privilege' }))).toBe('readOnly');
+    expect(accessAfterWriteFailure('byFlags', f(403, null, { reasonCode: 'sdap.access.deny.insufficient_privilege' }))).toBe('readOnly');
   });
 
   it('must-not-fire: any other 403 shows the server message with Retry and keeps the page as it was', () => {
@@ -45,14 +48,14 @@ describe('403: billing administrators only, every write button hidden', () => {
       expect(d.notice.failure).toBe(failure);
       expect(describeFailure(d.notice.failure!)).toContain('The access check could not be completed.');
       expect(d.notice.retry).toBe(true);
-      expect(accessAfterWriteFailure('admin', failure)).toBe('admin');
+      expect(accessAfterWriteFailure('byFlags', failure)).toBe('byFlags');
     }
   });
 
   it('must-not-fire: the privilege reason on a non-403, a 409 or a 400 leaves the access as it was', () => {
-    expect(accessAfterWriteFailure('admin', f(500, null, { reasonCode: 'sdap.access.deny.insufficient_privilege' }))).toBe('admin');
-    expect(accessAfterWriteFailure('admin', f(409, 'procedure.concurrent_edit'))).toBe('admin');
-    expect(accessAfterWriteFailure('admin', f(400, 'procedure.invalid'))).toBe('admin');
+    expect(accessAfterWriteFailure('byFlags', f(500, null, { reasonCode: 'sdap.access.deny.insufficient_privilege' }))).toBe('byFlags');
+    expect(accessAfterWriteFailure('byFlags', f(409, 'procedure.concurrent_edit'))).toBe('byFlags');
+    expect(accessAfterWriteFailure('byFlags', f(400, 'procedure.invalid'))).toBe('byFlags');
   });
 
   it('read-only: no Procedure button and no version button, on any version', () => {
@@ -64,32 +67,102 @@ describe('403: billing administrators only, every write button hidden', () => {
   });
 
   it('before the Procedure\'s own read succeeded nothing is offered (a list row never enables a write)', () => {
-    expect(procedureControls('admin', null)).toEqual({ edit: false, addVersion: false, retire: false });
-    expect(Object.values(versionControls('unknown', null, version(), 'none')).some(Boolean)).toBe(false);
+    expect(procedureControls('byFlags', null)).toEqual({ edit: false, addVersion: false, retire: false });
+    expect(Object.values(versionControls('byFlags', null, version(), 'none')).some(Boolean)).toBe(false);
   });
 
   it('after the read, a billing administrator gets the writes the version\'s state allows', () => {
     const v = view([version({ status: 'Draft' })]);
-    expect(procedureControls('admin', v)).toEqual({ edit: true, addVersion: false, retire: true });
-    expect(versionControls('admin', v, v.versions[0], 'none')).toEqual({
+    expect(procedureControls('byFlags', v)).toEqual({ edit: true, addVersion: false, retire: true });
+    expect(versionControls('byFlags', v, v.versions[0], 'none')).toEqual({
       changeDates: true, upload: true, startDrafting: true, publish: true, publishEnabled: true, retire: true,
     });
   });
 });
 
-describe('writes show only on a positive billing-admin signal (review finding 1)', () => {
+describe('each write button follows its own permission flag (owner option A)', () => {
   const v = view([version({ status: 'Draft' })]);
+  const NO_VERSION_FLAGS = { canUploadFile: undefined, canDraft: undefined };
 
-  it('unknown (a successful read is not the signal): no Procedure button, no version button, no New Procedure', () => {
-    expect(procedureControls('unknown', v)).toEqual({ edit: false, addVersion: false, retire: false });
-    expect(Object.values(versionControls('unknown', v, v.versions[0], 'none')).some(Boolean)).toBe(false);
-    expect(canCreateProcedure('unknown')).toBe(false);
-    expect(canCreateProcedure('readOnly')).toBe(false);
+  /** The view with one button's flag set to `value` at the level BUTTON_FLAGS names (so the test follows a flag that moves). */
+  function withFlag(base: ProcedureView, button: WriteButton, value: boolean | null | undefined): ProcedureView {
+    const source = BUTTON_FLAGS[button];
+    if (source.level === 'procedure') return view(base.versions, { permissions: { ...base.permissions, [source.flag]: value } });
+    return view(base.versions.map(ver => ({ ...ver, [source.flag]: value })), { permissions: base.permissions });
+  }
+
+  const buttons = (pv: ProcedureView): Record<WriteButton, boolean> => {
+    const p = procedureControls('byFlags', pv);
+    const c = versionControls('byFlags', pv, pv.versions[0], 'none');
+    return { edit: p.edit, addVersion: p.addVersion, retire: p.retire, changeDates: c.changeDates, upload: c.upload,
+      startDrafting: c.startDrafting, publish: c.publish, retireVersion: c.retire };
+  };
+
+  it('each flag false, null or missing hides exactly its own button', () => {
+    // addVersion needs no existing Draft: test it on an Active-only Procedure.
+    const active = view([version({ status: 'Active' })]);
+    for (const button of Object.keys(BUTTON_FLAGS) as WriteButton[]) {
+      const base = button === 'addVersion' ? active : v;
+      const before = buttons(base);
+      expect([button, before[button]]).toEqual([button, true]);
+      for (const value of [false, null, undefined]) {
+        const after = buttons(withFlag(base, button, value));
+        expect([button, value, after[button]]).toEqual([button, value, false]);
+        for (const other of Object.keys(before) as WriteButton[]) {
+          if (other !== button) expect([button, other, after[other]]).toEqual([button, other, before[other]]);
+        }
+      }
+    }
   });
 
-  it('must-fire: only admin shows them', () => {
-    expect(canCreateProcedure('admin')).toBe(true);
-    expect(procedureControls('admin', v).edit).toBe(true);
+  it('upload and drafting read the version\'s own flags, per version', () => {
+    expect(BUTTON_FLAGS.upload).toEqual({ level: 'version', flag: 'canUploadFile' });
+    expect(BUTTON_FLAGS.startDrafting).toEqual({ level: 'version', flag: 'canDraft' });
+    const two = view([version({ id: V1, canUploadFile: true, canDraft: true }), version({ id: V2, versionNumber: 2, canUploadFile: false, canDraft: undefined })]);
+    expect(versionControls('byFlags', two, two.versions[0], 'none')).toMatchObject({ upload: true, startDrafting: true });
+    expect(versionControls('byFlags', two, two.versions[1], 'none')).toMatchObject({ upload: false, startDrafting: false });
+  });
+
+  it('Publish needs its flag AND the state: a Draft that is not drafting (state rules on top of the flag)', () => {
+    expect(versionControls('byFlags', withFlag(v, 'publish', false), v.versions[0], 'none').publishEnabled).toBe(false);
+    const pending = versionControls('byFlags', v, v.versions[0], 'pending');
+    expect([pending.publish, pending.publishEnabled]).toEqual([true, false]);
+    const activeVersion = view([version({ status: 'Active' })]);
+    expect(versionControls('byFlags', activeVersion, activeVersion.versions[0], 'none').publish).toBe(false);
+  });
+
+  it('missing or null permissions, and missing version flags, hide everything', () => {
+    const nulls = Object.fromEntries(Object.keys(ALL_PERMITTED).map(k => [k, null]));
+    for (const permissions of [undefined, null, {}, nulls]) {
+      const pv = view([version({ status: 'Draft', ...NO_VERSION_FLAGS })], { permissions });
+      expect(procedureControls('byFlags', pv)).toEqual({ edit: false, addVersion: false, retire: false });
+      expect(Object.values(versionControls('byFlags', pv, pv.versions[0], 'none')).some(Boolean)).toBe(false);
+    }
+  });
+
+  it('the billing-admin 403 still hides every button whatever the flags say (the second safety net)', () => {
+    expect(procedureControls('readOnly', v)).toEqual({ edit: false, addVersion: false, retire: false });
+    expect(Object.values(versionControls('readOnly', v, v.versions[0], 'none')).some(Boolean)).toBe(false);
+  });
+});
+
+describe('New Procedure follows canCreate', () => {
+  const api = (result: Promise<ApiResult<ProcedureCreatePermissions>>) => ({ createPermissions: jest.fn(() => result) });
+
+  it('true shows it; false, null, missing, a failed read and a 403 hide it', async () => {
+    expect(await readCanCreate(api(Promise.resolve(ok({ canCreate: true }))))).toBe(true);
+    expect(await readCanCreate(api(Promise.resolve(ok({ canCreate: false }))))).toBe(false);
+    expect(await readCanCreate(api(Promise.resolve(ok({ canCreate: null }))))).toBe(false);
+    expect(await readCanCreate(api(Promise.resolve(ok({}))))).toBe(false);
+    expect(await readCanCreate(api(Promise.resolve(failed<ProcedureCreatePermissions>(500, null))))).toBe(false);
+    expect(await readCanCreate(api(Promise.resolve(failed<ProcedureCreatePermissions>(403, null))))).toBe(false);
+    expect(await readCanCreate(api(Promise.reject(new Error('lost'))))).toBe(false);
+  });
+
+  it('canCreateProcedure: only an answered true, and never after the billing-admin 403', () => {
+    expect(canCreateProcedure('byFlags', true)).toBe(true);
+    for (const answer of [false, null, undefined]) expect(canCreateProcedure('byFlags', answer)).toBe(false);
+    expect(canCreateProcedure('readOnly', true)).toBe(false);
   });
 });
 
@@ -122,7 +195,7 @@ describe('drafting (ontology-r1 condition 1, ISS-074)', () => {
   const v = view([version({ status: 'Draft' })]);
 
   it('while drafting is pending Publish shows but is disabled, and upload / start drafting are hidden', () => {
-    const c = versionControls('admin', v, v.versions[0], 'pending');
+    const c = versionControls('byFlags', v, v.versions[0], 'pending');
     expect(c.publish).toBe(true);
     expect(c.publishEnabled).toBe(false);
     expect(c.upload).toBe(false);
@@ -130,24 +203,24 @@ describe('drafting (ontology-r1 condition 1, ISS-074)', () => {
   });
 
   it('once drafted Publish is enabled and drafting is not offered again', () => {
-    const c = versionControls('admin', v, v.versions[0], 'drafted');
+    const c = versionControls('byFlags', v, v.versions[0], 'drafted');
     expect(c.publishEnabled).toBe(true);
     expect(c.startDrafting).toBe(false);
   });
 
   it('when the poll ran out, Start drafting is offered again (the server gate still decides publish)', () => {
-    expect(versionControls('admin', v, v.versions[0], 'notFinished').startDrafting).toBe(true);
+    expect(versionControls('byFlags', v, v.versions[0], 'notFinished').startDrafting).toBe(true);
   });
 
   it('when the run did not finish (no run pending, no marker), Start drafting is offered again', () => {
-    const c = versionControls('admin', v, v.versions[0], 'didNotFinish');
+    const c = versionControls('byFlags', v, v.versions[0], 'didNotFinish');
     expect(c.startDrafting).toBe(true);
     expect(c.publishEnabled).toBe(true);
   });
 
   it('no document, no drafting', () => {
     const noFile = view([version({ fileId: null, fileName: null })]);
-    expect(versionControls('admin', noFile, noFile.versions[0], 'none').startDrafting).toBe(false);
+    expect(versionControls('byFlags', noFile, noFile.versions[0], 'none').startDrafting).toBe(false);
   });
 
   it('a 409 ruleset.drafting_in_progress on publish shows the server\'s message, says why, and reloads', () => {

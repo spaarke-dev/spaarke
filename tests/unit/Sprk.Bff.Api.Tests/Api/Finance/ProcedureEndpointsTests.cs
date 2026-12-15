@@ -41,8 +41,8 @@ namespace Sprk.Bff.Api.Tests.Api.Finance;
 public sealed class ProcedureEndpointsTests
 {
     private const string Base = "/api/finance/procedures";
-    private static readonly Guid ProcedureId = Guid.NewGuid();
-    private static readonly Guid VersionId = Guid.NewGuid();
+    internal static readonly Guid ProcedureId = Guid.NewGuid();
+    internal static readonly Guid VersionId = Guid.NewGuid();
     private const string ProcedureSet = "sprk_procedures";
 
     public static TheoryData<string, string> AllRoutes => new()
@@ -641,7 +641,7 @@ public sealed class ProcedureEndpointsTests
     // Task 116 (model 5.3, 7.2, 3.2, 4.2): POST …/versions/{v}/draft and PUT …/versions/{v}/file
     // ═══════════════════════════════════════════════════════════════════════════
 
-    private static readonly Guid SetId = Guid.NewGuid();
+    internal static readonly Guid SetId = Guid.NewGuid();
     private static readonly Guid SourceFileId = Guid.NewGuid();
     private static string DraftUrl => $"{Base}/{ProcedureId}/versions/{VersionId}/draft";
     private static string FileUrl => $"{Base}/{ProcedureId}/versions/{VersionId}/file";

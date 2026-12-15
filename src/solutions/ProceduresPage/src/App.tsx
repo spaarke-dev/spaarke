@@ -22,6 +22,7 @@ import {
   BILLING_ADMIN_ONLY_TITLE,
   afterWriteFailure,
   canCreateProcedure,
+  readCanCreate,
   type Notice,
   type PageAccess,
 } from './services/procedureActions';
@@ -51,7 +52,10 @@ export interface AppProps {
 
 export const App: React.FC<AppProps> = ({ api, lookups, listData, fileDeps, openRuleReview, initialProcedureId }) => {
   const s = useStyles();
-  const [access, setAccess] = React.useState<PageAccess>('unknown');
+  const [access, setAccess] = React.useState<PageAccess>('byFlags');
+  // GET /procedures/permissions, read once on the first list load; false until it answers true (UX only: POST /procedures decides).
+  const [canCreate, setCanCreate] = React.useState(false);
+  const canCreateAsked = React.useRef(false);
   const [disabled, setDisabled] = React.useState(false);
   const [openId, setOpenId] = React.useState<string | null>(initialProcedureId ?? null);
   const [openNotice, setOpenNotice] = React.useState<Notice | null>(null);
@@ -80,6 +84,12 @@ export const App: React.FC<AppProps> = ({ api, lookups, listData, fileDeps, open
     if (!openId) void loadList(filters);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openId, filters]);
+
+  React.useEffect(() => {
+    if (openId || canCreateAsked.current) return;
+    canCreateAsked.current = true;
+    void readCanCreate(api).then(setCanCreate);
+  }, [openId, api]);
 
   const readOnly = React.useCallback(() => setAccess('readOnly'), []);
   const disable = React.useCallback(() => setDisabled(true), []);
@@ -163,7 +173,7 @@ export const App: React.FC<AppProps> = ({ api, lookups, listData, fileDeps, open
             filters={filters}
             firm={firm}
             lookups={lookups}
-            canCreate={canCreateProcedure(access)}
+            canCreate={canCreateProcedure(access, canCreate)}
             onFilters={(f, item) => {
               setFirm(item);
               setFilters(f);

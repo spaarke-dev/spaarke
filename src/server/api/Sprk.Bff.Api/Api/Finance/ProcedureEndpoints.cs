@@ -258,10 +258,12 @@ public static class ProcedureEndpoints
     /// per-version read (<see cref="StoredFileService.ReadRowsForProcedureVersionAsync"/>, task 116), which re-checks the parent on every row.
     /// One read per version (that read takes one version id; a Procedure has few versions). A read fault fails the GET, as a Procedure read
     /// fault does: a null file would wrongly say the version has no document. ISS-074 (ontology-r1 point C): each Draft version also says
-    /// whether drafting is queued or running (<see cref="DraftingInProgressAsync"/>, a read that takes no lock).
+    /// whether drafting is queued or running (<see cref="DraftingInProgressAsync"/>, a read that takes no lock). Task 196 (owner option A): the
+    /// answer carries the caller's write flags (<see cref="WithCallerPermissionsAsync"/>), only on a 200; a refusal carries none.
     /// </summary>
     private static async Task<IResult> GetProcedure(
-        Guid procedureId, ProcedureService service, StoredFileService files, IIdempotencyService locks, HttpContext http, CancellationToken ct)
+        Guid procedureId, ProcedureService service, StoredFileService files, IIdempotencyService locks, RuleSetService ruleSets,
+        AuthorizationService authorization, HttpContext http, ILogger<ProcedureService> logger, CancellationToken ct)
     {
         var outcome = await service.GetAsync(procedureId, ct);
         if (outcome.Kind != RuleSetOutcomeKind.Done)
@@ -277,8 +279,135 @@ public static class ProcedureEndpoints
             versions.Add(WithSourceFile(version, rows) with { DraftingInProgress = drafting });
         }
 
-        return Results.Ok(outcome.Value with { Versions = versions });
+        return Results.Ok(await WithCallerPermissionsAsync(
+            outcome.Value with { Versions = versions }, procedureId, files, ruleSets, authorization, http, logger, ct));
     }
+
+    /// <summary>The write flags of a Procedure, by the name of the route each stands for (<c>WithName</c>); the guard test holds this table
+    /// to the mapped write routes, so a new write route without a flag fails. <c>CreateProcedure</c>'s flag is the list's <c>canCreate</c>.</summary>
+    internal static readonly IReadOnlyDictionary<string, string> FlagOfWriteRoute = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["CreateProcedure"] = "canCreate",
+        ["UpdateProcedure"] = nameof(ProcedurePermissions.CanEdit),
+        ["CreateProcedureVersion"] = nameof(ProcedurePermissions.CanAddVersion),
+        ["ChangeProcedureVersionDates"] = nameof(ProcedurePermissions.CanChangeVersion),
+        ["PublishProcedureVersion"] = nameof(ProcedurePermissions.CanPublish),
+        ["DraftProcedureVersionRules"] = nameof(ProcedureVersionView.CanDraft),
+        ["PutProcedureVersionFile"] = nameof(ProcedureVersionView.CanUploadFile),
+        ["RetireProcedureVersion"] = nameof(ProcedurePermissions.CanRetireVersion),
+        ["PreviewRetireProcedure"] = nameof(ProcedurePermissions.CanRetire), // a subset of the retire's checks (WriteProcedure)
+        ["RetireProcedure"] = nameof(ProcedurePermissions.CanRetire),
+    };
+
+    /// <summary>
+    /// Task 196 (owner option A; uac-r2 conditions 1-3): <paramref name="view"/> with the caller's write flags. Each flag is the route's OWN
+    /// declaration (<see cref="BillingAdminAuthorization"/>), built over this GET's own request (the <c>procedureId</c> route value is the same)
+    /// and asked as the caller through <see cref="FinanceAuthorizationFilter.EvaluateCheckForCallerAsync"/>, plus the record-level checks the
+    /// route itself makes: the rate card privileges (<see cref="BillingAdminAuthorization.RateCardCopyForwardChecks"/>) on a Rate card
+    /// Procedure's add-version; <see cref="CallerVersionRightsAsync"/> on each Draft version's upload and draft; and, for draft,
+    /// <see cref="CallerRejectRightsRefusalAsync"/> (per Procedure, asked once). Two rounds, as
+    /// <see cref="ProcedureAssignmentEndpoints.WritePermissionsForCallerAsync"/>: first the Record check on the Procedure, which every
+    /// declaration starts with, so a caller who may not write it is asked nothing more; then every other distinct check once. Fail closed: a
+    /// check denied, faulted or not answered gives false, and any fault here gives every flag false (the GET still answers 200), logged at
+    /// Warning. A non-Draft version's two flags are false. Never throws except on a cancelled request.
+    /// </summary>
+    /// <remarks>§11: <i>Existing</i> — <see cref="ProcedureAssignmentEndpoints.WritePermissionsForCallerAsync"/> (task 084g), the flags of the
+    /// core record writes. <i>Extension</i> — its flags are the assignment routes' declarations on a core record; these are the Procedure
+    /// routes' own declarations and their in-handler version and rule set checks, so it is followed, not widened. <i>Cost of doing nothing</i> —
+    /// the Procedures page shows writes to callers the routes refuse (owner option A, task 196).</remarks>
+    internal static async Task<ProcedureView> WithCallerPermissionsAsync(
+        ProcedureView view, Guid procedureId, StoredFileService files, RuleSetService ruleSets, AuthorizationService authorization,
+        HttpContext http, ILogger logger, CancellationToken ct)
+    {
+        try
+        {
+            var context = new DefaultEndpointFilterInvocationContext(http);
+            var write = Declared(BillingAdminAuthorization.WriteProcedure(context));
+            var addVersion = Declared(BillingAdminAuthorization.CreateProcedureVersion(context));
+            if (addVersion is not null && view.Type == nameof(ProcedureType.RateCard))
+            {
+                addVersion = addVersion.Concat(BillingAdminAuthorization.RateCardCopyForwardChecks()).ToArray();
+            }
+
+            var publish = Declared(BillingAdminAuthorization.PublishProcedureVersion(context));
+            var retire = Declared(BillingAdminAuthorization.RetireProcedure(context));
+            var draft = Declared(BillingAdminAuthorization.DraftProcedureVersion(context));
+            var all = new[] { write, addVersion, publish, retire, draft };
+
+            var filterLogger = http.RequestServices.GetService<ILogger<FinanceAuthorizationFilter>>();
+            var verdicts = new Dictionary<FinanceAuthorizationCheck, FinanceCheckVerdict>();
+            var records = all.OfType<IReadOnlyList<FinanceAuthorizationCheck>>().SelectMany(c => c).Where(c => c.Path == FinanceCheckPath.Record).Distinct().ToArray();
+            foreach (var record in records)
+            {
+                verdicts[record] = await FinanceAuthorizationFilter.EvaluateCheckForCallerAsync(http, record, filterLogger, ct);
+            }
+
+            if (records.Length == 0 || verdicts.Values.Any(v => v != FinanceCheckVerdict.Allowed))
+            {
+                return NoPermissions(view);
+            }
+
+            var rest = all.OfType<IReadOnlyList<FinanceAuthorizationCheck>>().SelectMany(c => c).Where(c => !verdicts.ContainsKey(c)).Distinct().ToArray();
+            // Known limit (as WritePermissionsForCallerAsync, uac-r2 084g fix round 1): these checks run concurrently on ONE HttpContext and its
+            // request scope, safe only while every scoped service on the path stays safe for concurrent use and nothing writes HttpContext.Items.
+            var answers = await Task.WhenAll(rest.Select(c => FinanceAuthorizationFilter.EvaluateCheckForCallerAsync(http, c, filterLogger, ct)));
+            foreach (var (check, answer) in rest.Zip(answers))
+            {
+                verdicts[check] = answer;
+            }
+
+            bool Holds(IReadOnlyList<FinanceAuthorizationCheck>? checks) =>
+                checks is { Count: > 0 } && checks.All(c => verdicts[c] == FinanceCheckVerdict.Allowed);
+
+            var canUpload = Holds(write);
+            var canDraft = Holds(draft);
+            bool? rejectRights = null;
+            var versions = new List<ProcedureVersionView>(view.Versions.Count);
+            foreach (var version in view.Versions)
+            {
+                if (version.Status != "Draft" || !(canUpload || canDraft))
+                {
+                    versions.Add(version with { CanUploadFile = false, CanDraft = false });
+                    continue;
+                }
+
+                var versionRights = (await CallerVersionRightsAsync(files, version.Id, VersionNotFoundForFile, http, logger, ct)).Refusal is null;
+                if (versionRights && canDraft && rejectRights is null)
+                {
+                    rejectRights = (await CallerRejectRightsRefusalAsync(procedureId, ruleSets, authorization, http, logger, ct)).Refusal is null;
+                }
+
+                versions.Add(version with
+                {
+                    CanUploadFile = canUpload && versionRights,
+                    CanDraft = canDraft && versionRights && rejectRights == true,
+                });
+            }
+
+            return view with
+            {
+                Versions = versions,
+                Permissions = new ProcedurePermissions(
+                    CanEdit: Holds(write), CanChangeVersion: Holds(write), CanRetireVersion: Holds(write), CanAddVersion: Holds(addVersion),
+                    CanPublish: Holds(publish), CanRetire: Holds(retire)),
+            };
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Procedure {ProcedureId}: the caller's write permissions could not be computed; every flag is false", procedureId);
+            return NoPermissions(view);
+        }
+    }
+
+    /// <summary>A declaration's checks, or null when it rejects or names none (the filter would refuse: the flag is false).</summary>
+    private static IReadOnlyList<FinanceAuthorizationCheck>? Declared(FinanceAuthorizationTargets targets) =>
+        targets.Rejection is null && targets.Checks.Count > 0 ? targets.Checks : null;
+
+    private static ProcedureView NoPermissions(ProcedureView view) => view with
+    {
+        Versions = view.Versions.Select(v => v with { CanUploadFile = false, CanDraft = false }).ToArray(),
+        Permissions = ProcedurePermissions.None,
+    };
 
     /// <summary>
     /// ISS-074 (ontology-r1 point C): the state publish refuses on, read without taking anything (<see cref="IIdempotencyService.IsProcessingLockHeldAsync"/>):

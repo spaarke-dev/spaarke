@@ -3,7 +3,7 @@
  */
 
 import { ApiError, AuthError } from '@spaarke/auth';
-import type { ApiResult, ProcedureVersionView, ProcedureView, RuleSetRead } from '../services/procedureApi';
+import type { ApiResult, ProcedurePermissions, ProcedureVersionView, ProcedureView, RuleSetRead, VersionPermissionFlag } from '../services/procedureApi';
 import { toFailure } from '../services/procedureApi';
 
 export const PROC_ID = '11111111-1111-1111-1111-111111111111';
@@ -22,9 +22,16 @@ export function version(overrides: Partial<ProcedureVersionView> = {}): Procedur
     previousVersionId: null,
     fileId: FILE_ID,
     fileName: 'guidelines.pdf',
+    ...VERSION_PERMITTED,
     ...overrides,
   };
 }
+
+/** Every write permitted: the state tests start from these and the permission tests take flags away. */
+export const ALL_PERMITTED: Required<ProcedurePermissions> = {
+  canEdit: true, canAddVersion: true, canChangeVersion: true, canPublish: true, canRetireVersion: true, canRetire: true,
+};
+export const VERSION_PERMITTED: Required<Pick<ProcedureVersionView, VersionPermissionFlag>> = { canUploadFile: true, canDraft: true };
 
 export function view(versions: ProcedureVersionView[] = [version()], overrides: Partial<ProcedureView> = {}): ProcedureView {
   return {
@@ -41,6 +48,7 @@ export function view(versions: ProcedureVersionView[] = [version()], overrides: 
     notes: null,
     ruleSetId: RULESET_ID,
     versions,
+    permissions: { ...ALL_PERMITTED },
     ...overrides,
   };
 }

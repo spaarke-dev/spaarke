@@ -23,6 +23,9 @@ import {
   isEbillingDisabled,
   type ApiFailure,
   type FieldError,
+  type ProcedureApi,
+  type ProcedurePermissions,
+  type VersionPermissionFlag,
   type ProcedureVersionPublished,
   type ProcedureVersionView,
   type ProcedureView,
@@ -52,18 +55,32 @@ export interface Notice {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * What the page knows of the caller's right to write. Showing a write button is UX only: every write route decides for itself
- * (`BillingAdminAuthorization`), and the page shows its refusal.
+ * Whether the server's permission flags decide the write buttons (`byFlags`), or a write was refused with the billing-admin 403 and every
+ * write button is hidden whatever the flags say (`readOnly`, the second safety net). A successful read never grants anything: the buttons
+ * come only from the flags (owner option A, review of task 196 finding 1).
  *
- * Write buttons (New Procedure included) show only on a POSITIVE signal, `admin`; `unknown` and `readOnly` hide them. A successful read is
- * not that signal: `GET /procedures/{id}` needs only Read on the Procedure (`BillingAdminAuthorization.ReadProcedure`), which a Billing Rule
- * Reader holds, and the list is an `Xrm.WebApi` read. No existing route tells the page the caller is a billing administrator (review of
- * task 196, finding 1), so nothing sets `admin` today and the page is read-only for everyone until the server offers one.
+ * The flags are UX only. Every write route decides for itself (`BillingAdminAuthorization`), and the page shows its refusal.
  */
-export type PageAccess = 'unknown' | 'admin' | 'readOnly';
+export type PageAccess = 'byFlags' | 'readOnly';
 
-/** New Procedure: only on the positive signal. */
-export const canCreateProcedure = (access: PageAccess): boolean => access === 'admin';
+/**
+ * New Procedure: only when `GET /procedures/permissions` answered `canCreate: true`. Not read yet, a failed or 403 read, or a missing,
+ * null or false flag hides it.
+ */
+export const canCreateProcedure = (access: PageAccess, canCreate: boolean | null | undefined): boolean =>
+  access !== 'readOnly' && canCreate === true;
+
+/** Reads `canCreate` once (on the first list load). Any failed read, a 403 included, is false; so is a missing or null flag. */
+export async function readCanCreate(api: Pick<ProcedureApi, 'createPermissions'>): Promise<boolean> {
+  try {
+    const result = await api.createPermissions();
+    return result.ok && result.value.canCreate === true;
+  } catch (error: unknown) {
+    // The client returns failures as values; anything thrown still means "not shown" (fail closed), and the route decides anyway.
+    console.warn('[ProceduresPage] The create permission could not be read; New Procedure is hidden.', error);
+    return false;
+  }
+}
 
 /**
  * The page's access after a failed call: read-only only on the billing-admin refusal (`isBillingAdminRefusal`, reasonCode
@@ -351,15 +368,50 @@ export interface VersionControls {
   retire: boolean;
 }
 
-/** Whether the page may show write buttons for this Procedure: only after its own read succeeded, and never after a 403. */
-export const canShowWrites = (access: PageAccess, loaded: ProcedureView | null): boolean => access === 'admin' && loaded !== null;
+export type WriteButton = 'edit' | 'addVersion' | 'retire' | 'changeDates' | 'upload' | 'startDrafting' | 'publish' | 'retireVersion';
+
+/** Where a button's flag is read: the Procedure's `permissions`, or the version's own field. */
+export type FlagSource =
+  | { level: 'procedure'; flag: keyof ProcedurePermissions }
+  | { level: 'version'; flag: VersionPermissionFlag };
+
+/**
+ * Each write button's permission flag, and the level the server sets it on. To move a flag between the Procedure and the version, change
+ * its field in `procedureApi.ts` (`ProcedurePermissions` / `ProcedureVersionView` + `VersionPermissionFlag`) and its line here.
+ */
+export const BUTTON_FLAGS: Readonly<Record<WriteButton, FlagSource>> = {
+  edit: { level: 'procedure', flag: 'canEdit' },
+  addVersion: { level: 'procedure', flag: 'canAddVersion' },
+  retire: { level: 'procedure', flag: 'canRetire' },
+  changeDates: { level: 'procedure', flag: 'canChangeVersion' },
+  upload: { level: 'version', flag: 'canUploadFile' },
+  startDrafting: { level: 'version', flag: 'canDraft' },
+  publish: { level: 'procedure', flag: 'canPublish' },
+  retireVersion: { level: 'procedure', flag: 'canRetireVersion' },
+};
+
+/**
+ * One write button's permission: true only when the Procedure's own read succeeded, no billing-admin 403 has been seen, and the server's
+ * flag (at the level {@link BUTTON_FLAGS} names) is exactly true; missing, null or false hides the button. UX only: the route decides.
+ */
+export function permitted(
+  access: PageAccess,
+  view: ProcedureView | null,
+  version: ProcedureVersionView | null,
+  button: WriteButton
+): boolean {
+  if (access === 'readOnly' || view === null) return false;
+  const source = BUTTON_FLAGS[button];
+  if (source.level === 'procedure') return view.permissions?.[source.flag] === true;
+  return version !== null && version[source.flag] === true;
+}
 
 export function procedureControls(access: PageAccess, view: ProcedureView | null): ProcedureControls {
-  const on = canShowWrites(access, view) && view!.status !== 'Retired';
+  const active = view !== null && view.status !== 'Retired';
   return {
-    edit: on,
-    addVersion: on && !view!.versions.some(v => v.status === 'Draft'),
-    retire: on,
+    edit: active && permitted(access, view, null, 'edit'),
+    addVersion: active && permitted(access, view, null, 'addVersion') && !view.versions.some(v => v.status === 'Draft'),
+    retire: active && permitted(access, view, null, 'retire'),
   };
 }
 
@@ -376,18 +428,19 @@ export function versionControls(
   version: ProcedureVersionView,
   drafting: DraftingState
 ): VersionControls {
-  const none: VersionControls = { changeDates: false, upload: false, startDrafting: false, publish: false, publishEnabled: false, retire: false };
-  if (!canShowWrites(access, view)) return none;
-  const procedureActive = view!.status !== 'Retired';
+  // Each button needs its own flag (permitted) and the version's state; the state rules are unchanged.
+  const may = (button: WriteButton) => permitted(access, view, version, button);
+  const procedureActive = view !== null && view.status !== 'Retired';
   const draft = version.status === 'Draft';
   const pending = drafting === 'pending';
+  const publish = may('publish') && procedureActive && draft;
   return {
-    changeDates: procedureActive && (draft || version.status === 'Active'),
-    upload: procedureActive && draft && !pending,
-    startDrafting: procedureActive && draft && !pending && drafting !== 'drafted' && !!version.fileId,
-    publish: procedureActive && draft,
-    publishEnabled: procedureActive && draft && !pending,
-    retire: version.status !== 'Retired',
+    changeDates: may('changeDates') && procedureActive && (draft || version.status === 'Active'),
+    upload: may('upload') && procedureActive && draft && !pending,
+    startDrafting: may('startDrafting') && procedureActive && draft && !pending && drafting !== 'drafted' && !!version.fileId,
+    publish,
+    publishEnabled: publish && !pending,
+    retire: may('retireVersion') && version.status !== 'Retired',
   };
 }
 

@@ -56,7 +56,14 @@ export interface ProcedureVersionView {
    * Optional: a server without it reads as unknown (the page falls back to the drafted marker).
    */
   draftingInProgress?: boolean | null;
+  /** May the caller upload this version's document. Set on Draft versions only; missing, null or false hides the button (a hint: the route decides). */
+  canUploadFile?: boolean | null;
+  /** May the caller start drafting this version's rules. Set on Draft versions only; missing, null or false hides the button. */
+  canDraft?: boolean | null;
 }
+
+/** The permission flags a version carries itself (the rest are on the Procedure, {@link ProcedurePermissions}). */
+export type VersionPermissionFlag = 'canUploadFile' | 'canDraft';
 
 export interface ProcedureView {
   id: string;
@@ -73,6 +80,26 @@ export interface ProcedureView {
   notes: string | null;
   ruleSetId: string | null;
   versions: ProcedureVersionView[];
+  /** The caller's write permissions on this Procedure (owner option A). May be null or missing: then every write button is hidden. */
+  permissions?: ProcedurePermissions | null;
+}
+
+/**
+ * Which writes the caller may make on one Procedure, each flag for its write route. A hint for the page only: every route still decides
+ * (`BillingAdminAuthorization`). A flag that is missing, null or false hides its button.
+ */
+export interface ProcedurePermissions {
+  canEdit?: boolean | null;
+  canAddVersion?: boolean | null;
+  canChangeVersion?: boolean | null;
+  canPublish?: boolean | null;
+  canRetireVersion?: boolean | null;
+  canRetire?: boolean | null;
+}
+
+/** `GET /api/finance/procedures/permissions`: whether the caller may create a Procedure (a hint; `POST /procedures` decides). */
+export interface ProcedureCreatePermissions {
+  canCreate?: boolean | null;
 }
 
 /** `ProcedureCreateRequest`. Every id member is optional. */
@@ -284,6 +311,8 @@ export const isNotAvailable = (f: ApiFailure): boolean => f.status === 403 || f.
 
 export interface ProcedureApi {
   get(procedureId: string): Promise<ApiResult<ProcedureView>>;
+  /** `GET /procedures/permissions`: may the caller create a Procedure. */
+  createPermissions(): Promise<ApiResult<ProcedureCreatePermissions>>;
   create(request: ProcedureCreateRequest): Promise<ApiResult<ProcedureView>>;
   update(procedureId: string, request: ProcedureUpdateRequest): Promise<ApiResult<ProcedureView>>;
   createVersion(procedureId: string, dates: VersionDates): Promise<ApiResult<ProcedureVersionCreated>>;
@@ -331,6 +360,7 @@ export function createProcedureApi(fetchFn: AuthenticatedFetchFn, bffBaseUrl: st
 
   return {
     get: id => json<ProcedureView>(`${base}/${enc(id)}`, GET),
+    createPermissions: () => json<ProcedureCreatePermissions>(`${base}/permissions`, GET),
     create: request => json<ProcedureView>(base, body('POST', request)),
     update: (id, request) => json<ProcedureView>(`${base}/${enc(id)}`, body('PATCH', request)),
     createVersion: (id, dates) => json<ProcedureVersionCreated>(`${base}/${enc(id)}/versions`, body('POST', dates)),

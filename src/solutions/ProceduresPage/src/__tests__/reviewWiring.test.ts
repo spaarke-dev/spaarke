@@ -25,7 +25,7 @@ const missingRetry = (els: string[]): string[] => els.filter(e => !/\bonRetry=/.
 describe('review finding 1: writes need a positive signal', () => {
   it('no view sets access to admin, and New Procedure uses canCreateProcedure', () => {
     for (const f of ['App.tsx', 'components/ProcedureDetailView.tsx', 'components/ProcedureListView.tsx']) expect(promotesToAdmin(read(f))).toBe(false);
-    expect(read('App.tsx')).toMatch(/canCreate=\{canCreateProcedure\(access\)\}/);
+    expect(read('App.tsx')).toMatch(/canCreate=\{canCreateProcedure\(access, canCreate\)\}/);
   });
 
   it('must-fire control', () => {
