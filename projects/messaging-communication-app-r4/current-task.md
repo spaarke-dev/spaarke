@@ -1,17 +1,17 @@
 # Current Task State — messaging-communication-app-r4
 
-> **Last Updated**: 2026-12-13 (task 031 complete: dev ACS deleted; 16/18 tasks done; 030 and 090 blocked)
+> **Last Updated**: 2026-12-15 (#4314 option 1 pushed, in uac-r2 review; 16/18 tasks done; 030 and 090 blocked)
 > **Recovery**: self-contained; read this, then project `CLAUDE.md`, `tasks/TASK-INDEX.md`, `spec.md`.
 
 ## Quick Recovery
 
 | Field | Value |
 |---|---|
-| **Active task** | **PR #4314 (#4211 + #4212), uac-r2 review fixes in progress.** Pushed head 7bd9b730d1; local commit 7dec7d2b9c (gate fix: check runs for SenderOnly or JoinedDirect regardless of Join; strict-pair reply kept for owner-step repair via `IsStrictDirectPairAsync`; null emptiness read = keep; owner-step-composed tests in `tests/unit/domain/Communication/DirectMessageRecipientStampTests.Issue4211.cs`; K1/K4 filed #4318/#4319 = D11/D12). UNCOMMITTED on top (uac-r2 pass 2): `CheckSenderCanReadAsync` three-way (CanRead/CannotRead/Unknown) via `GetPrincipalRightsOrUnknownAsync`, re-asks "no access" on `CallerRecordAccessProbe.NotFoundRetryDelay` (test seam `SenderReadReaskDelay`, rigs use `attempt < 3 ? Zero : null`); Unknown logged separately; undo doc comment states the two-fault limit; test doubles switched to OrUnknown; 3 new stamp-rig tests (Unknown, asked 3 times, 404-then-Read). NEXT: rerun communication suites (a stale test run held DLLs), format verify, commit, push, send uac-r2 the fix diff (it will run a full pass). Compose test failures here = un-pulled LFS fixtures (129-byte pointers), not this change. |
+| **Active task** | **PR #4314 (#4211 + #4212), uac-r2 review of the owner's option 1 (2026-12-15).** Head 47905edf61 pushed (commit 4e15772572 + a master merge). The Direct pair send is rechecked after the owner step and BEFORE enrichment (new order: index → owner step → recheck → enrich → grant again → arrived); the undo deletes participant rows, then the message, and keeps the pair thread. Full tests 63283 pass (1 load-flaky ExternalAccess test, passes alone); ArchTests 3481; publish −29.7 KB; no CVE. #4319 narrowed. PR body updated. Review request sent to uac-r2 2026-12-15; fix its findings, then merge when green. |
 | **Previously** | None runnable. Task 031 done 2026-12-13 (spaarke-acs-dev deleted with the owner's go, verified; owner confirmed sends before and after; notes/task-031-notes.md). Remaining: **030** (UAT of attach/open, blocked on #3880, word-add-in-r1) and **090** wrap-up (after 030; run /test-diet). |
 | **Branch / worktree** | `work/messaging-communication-app-r4` in `C:/code_files/spaarke-worktrees/demo-w2-ai-content-c381ab`. PR #4219 merged (447c149ce8), #4114 closed; dev runs candidate 81 (e919ae9070, gate PASS). |
 | **Portfolio** | Project Issue #3887, Board #2, Epic #431. Board says Tasks Completed = 12 (synced 2026-12-10); actual 16/18. Sync failed 2026-12-13: the gh token lacks `read:project`/`project` scope (`gh auth refresh -s project`). |
-| **Next action** | Wait for #3880 (030): #3880 has had no PR or activity since 2026-12-07. The owner chose "Ask word-add-in-r1"; 2026-12-14: word-add-in-r1 is building it now (owner: "We build it now"), same split; it will send the PR number and the dev-live notice. Nothing of r4's is unmerged on the materializer (checked 2026-12-14). Open with the owner: fix #4211/#4212 here while #3880 is built? Open follow-ups: #4211, #4212 (D8/D9), #4236 (D10, SPA threads); #3902 close after an ACME deploy. Dev runs candidate 82 (6f3618bc63); no ACS setting is left on spaarke-bff-dev. |
+| **Next action** | Wait for uac-r2's review of #4314; fix any F-class findings. **#3880 merged 2026-12-15 (PR #4320, 396ea25d18)**; it reaches the DEV BFF with uac-r2's next DEV deploy, after which task 030 UAT can run. Open follow-ups: #4236 (D10, SPA threads); #4318/#4319; close #3902 after an ACME deploy. |
 
 ## Open with the owner / others
 
