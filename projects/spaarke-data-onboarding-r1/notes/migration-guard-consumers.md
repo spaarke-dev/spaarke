@@ -8,7 +8,7 @@
 
 ## Discovery result
 
-- 12 guarded consumers (under the POML's 25-consumer stop line).
+- 12 guarded consumers the ArchTest discovers (under the POML's 25-consumer stop line), and one it does not (DataverseIndexSyncService, section "Guarded, not discovered by the ArchTest").
 - Every FR-19 subsystem has a consumer: Communication (the two sweeps), notifications and reminders (TodoGenerationService Rules 1
   and 3; PlaybookSchedulerJob pending), To Do (TodoGenerationService), document profile and index (AppOnly, RAG, bulk, catch-up),
   reconcile (CoreAncestor, RecordRepairPass; MembershipReconciliationJob pending), Signals and rules evaluation (Signals through
@@ -39,15 +39,23 @@
 | BulkRagIndexingJobHandler | `Services/Ai/Jobs/BulkRagIndexingJobHandler.cs` | `ProcessSingleDocumentAsync` | sprk_document | OData `$select` gains `_sprk_importbatch_value,sprk_contentnotmigrated` | Counted skipped (also under ForceReindex) |
 | UnindexedDocumentCatchUpJob | `Services/Ai/Jobs/UnindexedDocumentCatchUpJob.cs` | `HandleAsync` | sprk_document | Query column set | Not queued, not stamped; counted in `notQueuedReasons` under the reason code |
 | CoreAncestorStampReconciliationJob | `Services/Dataverse/CoreAncestorStampReconciliationJob.cs` | `FindStaleAsync` (from `ExecuteAsync`) | landing children it stamps (sprk_event, sprk_communication) | Scan columns gain the guard columns the host has | Not reported or repaired; `suppressed` count. Seam: `ExecuteAsync(context, checkOnlyBatchId, ct)` for task 061 |
-| RecordRepairPassJob | `Services/RecordCreation/RecordRepairPassJob.cs` | `RunTableAsync`, `RunOnDemandTableAsync` | every landing table it sweeps | `BuildScanQuery` adds `ColumnsFor(table)` | Not repaired; `suppressed` count |
+| RecordRepairPassJob | `Services/RecordCreation/RecordRepairPassJob.cs` | `RunTableAsync`, `RunOnDemandTableAsync` | every landing table it sweeps | `BuildScanQuery` adds `PresentColumnsForAsync(table)` (tolerant: before task 012 the scan omits the columns and the pass keeps repairing) | Not repaired; `suppressed` count |
 | CommunicationThreadFilingSweepJob | `Services/Communication/CommunicationThreadFilingSweepJob.cs` | `SweepFilingAsync` | sprk_communication | `BuildEmailQuery` columns | Not reconciled; `filing.suppressed` |
 | EmailArchiveCommunicationLinkSweepJob | `Services/Communication/EmailArchiveCommunicationLinkSweepJob.cs` | `SweepAsync` | sprk_document (email archives) | `BuildCandidateQuery` adds `sprk_importbatch` | Not linked; `archives.suppressed` |
 | EligibleApproverRefreshJob | `Services/Finance/EligibleApproverRefreshJob.cs` | `RefreshOneAsync` (from `ExecuteAsync`) | sprk_invoice (through the approval's invoice link) | The invoice link gains `PresentColumnsForAsync("sprk_invoice")` (tolerant; aliased `inv.sprk_importbatch`) | Skipped before any resolve or write; `suppressed` count; logged with approval id and reason code (E-4) |
-| RecordSyncJob | `Services/Jobs/RecordSyncJob.cs` | `SyncEntityAsync` | sprk_matter, sprk_project, contact, sprk_invoice | `$select` gains `_sprk_importbatch_value` where `PresentColumnsForAsync` reports it (tolerant) | Not indexed; the watermark passes it (task 062 resyncs on Released); an unreadable batch holds the watermark before the record (E-5) |
+| RecordSyncJob | `Services/Jobs/RecordSyncJob.cs` | `SyncEntityAsync` | sprk_matter, sprk_project, contact, sprk_invoice | `$select` gains `_sprk_importbatch_value` where `PresentColumnsForAsync` reports it (tolerant; `WithGuardColumnsAsync`) | Not indexed (`DropSuppressedAsync`); the watermark passes it (task 062 resyncs on Released); an unreadable batch holds the watermark before the record and is counted apart (`unreadableBatch` in the result, and in the run's message) (E-5) |
 
 Batch status reads are cached (Released and RolledBack for the process, other statuses 60 s), so a sweep adds at most one read per
 batch per minute. A rolled-back batch does not suppress (owner decision 2026-12-14); a migrated event stays suppressed.
-No guarded consumer is on a hot interactive path: all are jobs or the app-only profile service called from jobs.
+No guarded consumer is on a hot interactive path: all are jobs or the app-only profile service called from jobs (and the admin records-index sync below, an on-demand admin call).
+
+## Guarded, not discovered by the ArchTest
+
+`MigrationGuardConsumerGuardTests` discovers `IJobHandler`, `IScheduledJob` and Service Bus processors only, so a guarded consumer that is none of them has no row in `Guarded` or in the baseline. It is listed here, and its tests are its proof.
+
+| Type | File | Entry methods | Table(s) | How the facts arrive | On suppression |
+|---|---|---|---|---|---|
+| DataverseIndexSyncService | `Services/RecordMatching/DataverseIndexSyncService.cs` (reached from `Api/Admin/RecordMatchingAdminEndpoints.cs`) | `BulkSyncAsync`, `IncrementalSyncAsync`, `SyncRecordAsync` (all through `FetchAndTransformRecordsAsync` or the single read) | sprk_matter, sprk_project, contact, sprk_invoice (the records index's types that carry the lookup) | The same two helpers `RecordSyncJob` uses, so there is one copy: `RecordSyncJob.WithGuardColumnsAsync` adds `_sprk_importbatch_value` where `PresentColumnsForAsync` reports it (tolerant), and `RecordSyncJob.DropSuppressedAsync` drops the suppressed records of each page | Not indexed. The single-record sync logs the record id and the reason code (Information) and returns; a batch whose status cannot be read is skipped too (fail closed; run it again). No watermark on this path. After release an admin sync indexes the record as before: task 062's release resync can call this path (a bulk or incremental sync of the batch's types) as well as the job. Tests: `Issue3655_RecordsIndexOneWriterTests` (bulk, incremental, single; released, unreleased, unreadable, absent column) |
 
 ## TodoGenerationService rules, post-release verdicts
 

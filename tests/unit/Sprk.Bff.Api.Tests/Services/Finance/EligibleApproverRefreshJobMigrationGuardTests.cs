@@ -113,6 +113,29 @@ public sealed class EligibleApproverRefreshJobMigrationGuardTests
     }
 
     [Fact]
+    public async Task AnApprovalWhoseInvoiceIsInAReleasedBatch_IsReadAndProcessed_NothingIsSuppressed()
+    {
+        // Positive control: only a released approval exists, so a guard that suppressed everything would fail here.
+        _entities.WithColumns("sprk_invoice", MigrationGuard.ImportBatchColumn);
+        _entities
+            .Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .Callback<QueryExpression, CancellationToken>((q, _) => _queries.Add(q))
+            .ReturnsAsync((QueryExpression q, CancellationToken _) => q.EntityName == EligibleApproverResolver.ApprovalEntity
+                ? new EntityCollection(new List<Entity> { Portion(ReleasedApproval, ReleasedMatter, ReleasedBatch) })
+                : new EntityCollection());
+
+        var result = await Job().ExecuteAsync(Context(), CancellationToken.None);
+
+        result.Success.Should().BeTrue();
+        ReadsFor(ReleasedMatter).Should().BeTrue("the released approval's core record is resolved");
+        WritesFor(ReleasedApproval).Should().BeTrue("its never-stamped portion is stamped");
+        var counts = JsonDocument.Parse(result.ResultJson!).RootElement;
+        counts.GetProperty("examined").GetInt32().Should().Be(1);
+        counts.GetProperty("suppressed").GetInt32().Should().Be(0);
+        _log.Entries.Should().NotContain(e => e.Message.Contains(ReleasedApproval.ToString()), "nothing is logged as skipped for it");
+    }
+
+    [Fact]
     public async Task WhereTheInvoiceBatchLookupIsAbsent_ThePortionQueryLeavesItOut()
     {
         _entities.WithColumns("sprk_invoice"); // E-4's lookup not applied in this environment

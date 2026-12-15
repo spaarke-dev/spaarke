@@ -19,8 +19,12 @@ using FluentAssertions;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Moq;
+using Spaarke.Dataverse;
+using Spaarke.Dataverse.Onboarding;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.RecordMatching;
@@ -235,6 +239,138 @@ public sealed class Issue3655_RecordsIndexOneWriterTests
             .Should().Contain("odata.include-annotations=OData.Community.Display.V1.FormattedValue").And.Contain("odata.maxpagesize=200");
     }
 
+    // ── MigrationGuard (data onboarding task 016, owner decision E-5): the admin re-sync writes the same index as the job ─────────────
+
+    private static readonly Guid UnreleasedBatch = Guid.Parse("01600000-0000-4000-8000-0000000e5101");
+    private static readonly Guid ReleasedBatch = Guid.Parse("01600000-0000-4000-8000-0000000e5102");
+    private static readonly Guid UnreadableBatch = Guid.Parse("01600000-0000-4000-8000-0000000e5103");
+    private static readonly Guid UnreleasedRecord = RecordId;
+    private static readonly Guid ReleasedRecord = Guid.Parse("36550000-0000-4000-8000-000000000002");
+    private static readonly Guid UnreadableRecord = Guid.Parse("36550000-0000-4000-8000-000000000003");
+
+    /// <summary>A guard over a Dataverse where <paramref name="matterColumns"/> are the guard columns <c>sprk_matter</c> has.</summary>
+    private static MigrationGuard GuardOver(params string[] matterColumns)
+    {
+        var entities = new Mock<IGenericEntityService>();
+        entities.WithBatch(UnreleasedBatch, ImportBatchStatus.Loaded);
+        entities.WithBatch(ReleasedBatch, ImportBatchStatus.Released);
+        entities
+            .Setup(e => e.RetrieveAsync(ImportBatchStore.EntityName, UnreadableBatch, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("dataverse is slow"));
+        entities.WithColumns("sprk_matter", matterColumns);
+        return TestMigrationGuard.Over(entities.Object);
+    }
+
+    /// <summary>The matter of <paramref name="recordId"/>, in <paramref name="batch"/> (none for a native record).</summary>
+    private static JsonObject MatterOf(Guid recordId, Guid? batch)
+    {
+        var record = FullRecord(Entity("sprk_matter"));
+        record["sprk_matterid"] = recordId.ToString();
+        if (batch is { } id)
+        {
+            record["_sprk_importbatch_value"] = id.ToString();
+        }
+
+        return record;
+    }
+
+    private static InMemoryDataverse MattersOf(params (Guid Id, Guid? Batch)[] matters)
+    {
+        var dataverse = new InMemoryDataverse(MatterOf(matters[0].Id, matters[0].Batch));
+        dataverse.ExtraRecords.AddRange(matters.Skip(1).Select(m => MatterOf(m.Id, m.Batch)));
+        return dataverse;
+    }
+
+    private static string[] IndexedMatterIds(CapturingIndex index) =>
+        [.. index.Documents.Select(d => d["dataverseRecordId"]!.GetValue<string>())];
+
+    [Fact]
+    public async Task BulkSync_SkipsARecordOfAnUnreleasedBatch_AndIndexesAReleasedOne()
+    {
+        var dataverse = MattersOf((UnreleasedRecord, UnreleasedBatch), (ReleasedRecord, ReleasedBatch));
+        var index = new CapturingIndex();
+
+        var result = await AdminService(dataverse, index, GuardOver("sprk_importbatch")).BulkSyncAsync(["sprk_matter"]);
+
+        result.Success.Should().BeTrue();
+        result.RecordsIndexed.Should().Be(1);
+        IndexedMatterIds(index).Should().Equal(ReleasedRecord.ToString());
+        Uri.UnescapeDataString(dataverse.Requests.Single().Query).Should().Contain("_sprk_importbatch_value", "the batch is read with the record");
+    }
+
+    [Fact]
+    public async Task IncrementalSync_SkipsARecordOfAnUnreleasedBatch_AndIndexesAReleasedOne()
+    {
+        var dataverse = MattersOf((UnreleasedRecord, UnreleasedBatch), (ReleasedRecord, ReleasedBatch));
+        var index = new CapturingIndex();
+
+        var result = await AdminService(dataverse, index, GuardOver("sprk_importbatch"))
+            .IncrementalSyncAsync(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero), ["sprk_matter"]);
+
+        result.Success.Should().BeTrue();
+        IndexedMatterIds(index).Should().Equal(ReleasedRecord.ToString());
+    }
+
+    [Fact]
+    public async Task BulkSync_ARecordWhoseBatchStatusCannotBeRead_IsNotIndexed_FailClosed()
+    {
+        var dataverse = MattersOf((UnreadableRecord, UnreadableBatch), (ReleasedRecord, ReleasedBatch), (Guid.NewGuid(), null));
+        var index = new CapturingIndex();
+
+        await AdminService(dataverse, index, GuardOver("sprk_importbatch")).BulkSyncAsync(["sprk_matter"]);
+
+        IndexedMatterIds(index).Should().HaveCount(2).And.NotContain(UnreadableRecord.ToString());
+    }
+
+    [Fact]
+    public async Task SingleRecordSync_OfARecordOfAnUnreleasedBatch_IsSkipped_AndLoggedWithItsIdAndTheReasonCode()
+    {
+        var index = new CapturingIndex();
+        var logger = new CapturingLogger();
+
+        await AdminService(MattersOf((UnreleasedRecord, UnreleasedBatch)), index, GuardOver("sprk_importbatch"), logger)
+            .SyncRecordAsync("sprk_matter", UnreleasedRecord);
+
+        index.Documents.Should().BeEmpty();
+        logger.Messages.Should().Contain(m => m.Contains(UnreleasedRecord.ToString()) && m.Contains(MigrationGuard.ReasonUnreleasedBatch));
+    }
+
+    [Fact]
+    public async Task SingleRecordSync_OfARecordOfAReleasedBatch_IsIndexed()
+    {
+        var index = new CapturingIndex();
+
+        await AdminService(MattersOf((ReleasedRecord, ReleasedBatch)), index, GuardOver("sprk_importbatch"))
+            .SyncRecordAsync("sprk_matter", ReleasedRecord);
+
+        IndexedMatterIds(index).Should().Equal(ReleasedRecord.ToString());
+    }
+
+    [Fact]
+    public async Task AdminSync_WhereTheBatchLookupIsAbsent_DoesNotSelectIt_AndIndexesEveryRecord()
+    {
+        var dataverse = MattersOf((UnreleasedRecord, null), (ReleasedRecord, null)); // task 012 not applied: no record carries the lookup
+        var index = new CapturingIndex();
+
+        await AdminService(dataverse, index, GuardOver()).BulkSyncAsync(["sprk_matter"]);
+
+        IndexedMatterIds(index).Should().HaveCount(2);
+        Uri.UnescapeDataString(dataverse.Requests.Single().Query).Should().NotContain("_sprk_importbatch_value",
+            "selecting a column the table lacks fails the whole page");
+    }
+
+    private sealed class CapturingLogger : ILogger<DataverseIndexSyncService>
+    {
+        public List<string> Messages { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Messages.Add(formatter(state, exception));
+    }
+
     // ── the paths, run ──────────────────────────────────────────────────────────────────────────────────────────────
 
     private sealed record Writes(List<JsonObject> JobSync, Dictionary<string, List<JsonObject>> AdminPaths);
@@ -268,12 +404,14 @@ public sealed class Issue3655_RecordsIndexOneWriterTests
         return new Writes(jobIndex.Documents, admin);
     }
 
-    private static DataverseIndexSyncService AdminService(InMemoryDataverse dataverse, CapturingIndex index) => new(
+    private static DataverseIndexSyncService AdminService(
+        InMemoryDataverse dataverse, CapturingIndex index, MigrationGuard? guard = null, ILogger<DataverseIndexSyncService>? logger = null) => new(
         new HttpClient(dataverse, disposeHandler: false),
         new DocumentIntelligenceOptions { AiSearchEndpoint = SearchEndpoint, AiSearchKey = "test-key", AiSearchIndexName = "spaarke-records-index" },
         Configuration(),
         new StaticTokenCredential(),
-        NullLogger<DataverseIndexSyncService>.Instance,
+        logger ?? NullLogger<DataverseIndexSyncService>.Instance,
+        guard ?? TestMigrationGuard.Native(),
         (SearchClientOver(index), new SearchIndexClient(new Uri(SearchEndpoint), new AzureKeyCredential("test-key"))));
 
     private static IConfiguration Configuration() => new ConfigurationBuilder()

@@ -379,7 +379,8 @@ public sealed class MigrationGuardTests
     public void TheRepairPassScanQuery_SelectsTheImportBatchColumn_OnlyOnLandingTables(string table, bool selected)
     {
         var query = RecordRepairPassJob.BuildScanQuery(
-            table, _time.GetUtcNow().AddDays(-1), _time.GetUtcNow(), new HashSet<Guid>(), after: null, cap: 100);
+            table, _time.GetUtcNow().AddDays(-1), _time.GetUtcNow(), new HashSet<Guid>(), after: null, cap: 100,
+            guardColumns: MigrationGuard.ColumnsFor(table));
 
         query.ColumnSet.Columns.Contains("sprk_importbatch").Should().Be(selected);
     }

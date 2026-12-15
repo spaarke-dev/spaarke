@@ -750,6 +750,57 @@ public class RecordSyncJobTests
         job.QueriedSelects.Should().ContainSingle().Which.Should().NotContain("_sprk_importbatch_value", "account is not a landing table");
     }
 
+    // K2 (2026-12-15): a record whose batch status cannot be read is retried by the next run, so the run reports it apart from the
+    // records of unreleased batches (which are indexed by 062's release resync, not by the next run).
+
+    [Fact]
+    public async Task SyncEntityAsync_CountsTheRecordsWhoseBatchStatusCannotBeRead_ApartFromTheUnreleasedOnes()
+    {
+        var (job, _) = GuardedJob("sprk_importbatch");
+        job.DataverseRecordsToReturn =
+        [
+            MatterRow("m-unreadable-1", "2026-12-01T09:00:00Z", UnreadableBatch),
+            MatterRow("m-unreadable-2", "2026-12-02T09:00:00Z", UnreadableBatch),
+            MatterRow("m-unreleased", "2026-12-03T09:00:00Z", UnreleasedBatch),
+            MatterRow("m-released", "2026-12-04T09:00:00Z", ReleasedBatch),
+        ];
+        var counts = new RecordSyncCounts();
+
+        var indexed = await job.SyncEntityAsync(Catalogue("sprk_matter"), counts, CancellationToken.None);
+
+        indexed.Should().Be(1);
+        counts.UnreadableBatch.Should().Be(2, "only the unreadable-status records are counted: the unreleased one is not");
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ReportsTheRecordsWhoseBatchStatusCannotBeRead_InTheMessageAndTheResult()
+    {
+        var (job, _) = GuardedJob("sprk_importbatch");
+        job.DataverseRecordsToReturn = [MatterRow("m-unreadable", "2026-12-01T09:00:00Z", UnreadableBatch)];
+
+        var result = await job.ExecuteAsync(
+            new Spaarke.Scheduling.JobRunContext(Guid.NewGuid(), "corr", Spaarke.Scheduling.JobRunTrigger.Scheduled, new Dictionary<string, object>()),
+            CancellationToken.None);
+
+        result.Success.Should().BeTrue("the guard failing closed is not a fault of the run");
+        result.ErrorMessage.Should().Contain("import batch could not be read").And.Contain("the next run reads them again");
+        JsonDocument.Parse(result.ResultJson!).RootElement.GetProperty("unreadableBatch").GetInt32().Should().BeGreaterThan(0);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_WhenEveryBatchStatusIsReadable_HasNoMessage()
+    {
+        var (job, _) = GuardedJob("sprk_importbatch");
+        job.DataverseRecordsToReturn = [MatterRow("m-unreleased", "2026-12-01T09:00:00Z", UnreleasedBatch), MatterRow("m-released", "2026-12-02T09:00:00Z", ReleasedBatch)];
+
+        var result = await job.ExecuteAsync(
+            new Spaarke.Scheduling.JobRunContext(Guid.NewGuid(), "corr", Spaarke.Scheduling.JobRunTrigger.Scheduled, new Dictionary<string, object>()),
+            CancellationToken.None);
+
+        result.ErrorMessage.Should().BeNull("unreleased records are expected and the next run does not revisit them");
+        JsonDocument.Parse(result.ResultJson!).RootElement.GetProperty("unreadableBatch").GetInt32().Should().Be(0);
+    }
+
     private sealed class CapturingLogger : ILogger<RecordSyncJob>
     {
         public List<string> Messages { get; } = [];

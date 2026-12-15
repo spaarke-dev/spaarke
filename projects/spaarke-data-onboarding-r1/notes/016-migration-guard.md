@@ -7,14 +7,14 @@
 
 - `Spaarke.Dataverse/Onboarding/MigrationGuard.cs`: `MigrationGuard`, `MigrationGuardRow`, `MigrationSuppression`. Registered as a
   singleton in `GraphModule.cs` (with `TryAddSingleton(TimeProvider.System)`).
-- Ten guarded consumers (table in the consumer note), with the facts read from the row each consumer already reads.
+- Twelve guarded consumers (10 at the first pass; EligibleApproverRefreshJob and RecordSyncJob joined in part C; table in the consumer note), with the facts read from the row each consumer already reads. The admin records-index sync (`DataverseIndexSyncService`) is guarded too, but the ArchTest does not discover it (it is no job); see the consumer note.
 - `EventEntity.ImportBatchId` (event list select and mapper), `DocumentEntity.ImportBatchId` / `ContentNotMigrated`
   (`GetDocumentAsync` column set and mapper).
 - `AppOnlyDocumentAnalysisResult.Suppressed` and `SuppressedReasonCode`; the job handler completes a suppressed result.
 - `GetRowSuppressionAsync` for a job that holds only a row id (RagIndexingJobHandler): one retrieve of the guard columns.
 - Task 061 seam: `CoreAncestorStampReconciliationJob.ExecuteAsync(context, checkOnlyBatchId, ct)` (internal). A check-only run is
   report-only for the whole run.
-- ArchTest `MigrationGuardConsumerGuardTests` + `MigrationGuardConsumers.baseline.txt` (53 baselined jobs, 10 guarded).
+- ArchTest `MigrationGuardConsumerGuardTests` + `MigrationGuardConsumers.baseline.txt` (51 baselined jobs, 12 guarded).
 - Test helper `tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/TestMigrationGuard.cs`.
 
 ## Decisions and deviations
@@ -108,7 +108,7 @@
 | `TodoGenerationService` Rule 2 (`sprk_matter` batch lookup) and Rule 5 (`sprk_event` batch lookup) | scheduled job | **Background job; fails visibly and is retried; acceptable.** Each rule's query is in its own try/catch (logged error, rule's candidates not read), so Rules 1, 3 and 4 still run; the next run (default 24 h) retries. Effect before task 012: no budget-alert or assigned-task to-dos are generated. |
 | `BulkRagIndexingJobHandler` `$select` | Service Bus bulk sweep (admin / scheduled) | **Background job; fails visibly and is retried; acceptable.** A 400 throws `HttpRequestException` for the job; the job is retried and then dead-lettered; nothing is written. |
 | `UnindexedDocumentCatchUpJob` query | scheduled job | **Background job; fails visibly and is retried; acceptable.** The page read throws; the job reports failed and the next scheduled pass retries. No index or stamp is written meanwhile. |
-| `RecordRepairPassJob.BuildScanQuery` (landing tables) | scheduled job | **Background job; fails visibly and is retried; acceptable.** `ScanAsync` catches, logs "The scan of {Table} failed", and returns null for the table; the run reports it and the next run rescans. |
+| `RecordRepairPassJob.BuildScanQuery` (landing tables) | scheduled job | **Made tolerant (part D, 2026-12-15; was "fails visibly, acceptable").** `ScanAsync` asks `guard.PresentColumnsForAsync(table)` and hands it to `BuildScanQuery`, so before task 012 the scan omits the guard columns and the pass keeps repairing the landing tables instead of reporting a failed scan (Error) on every run. Present columns: unchanged. |
 | `CommunicationThreadFilingSweepJob` email columns | scheduled job | **Background job; fails visibly and is retried; acceptable.** The sweep reports a problem and the cursor does not move. |
 | `EmailArchiveCommunicationLinkSweepJob.BuildCandidateQuery` | scheduled job | **Background job; fails visibly and is retried; acceptable.** The sweep reports a problem and the cursor does not move. |
 | `RagIndexingJobHandler` via `MigrationGuard.GetRowSuppressionAsync` (retrieves the two guard columns of the document) | Service Bus per-document index job | **Background job; fails visibly and is retried; acceptable, but the widest effect: OPEN QUESTION for the owner.** A fault is a retryable `JobOutcome.Failure` (part A), so until task 012 is applied every per-document RAG index job fails, is retried, then dead-lettered. Not made tolerant here (it is in `MigrationGuard`, outside part B's list). A one-line follow-up makes it tolerant: treat a `DataverseSchemaFaults.IsMissingColumnFault` for either column as "no batch". |
@@ -150,7 +150,32 @@ the `$select`, the JSON parse of the batch lookup and "content not migrated in a
 | TodoGenerationService Rule 4 invoice query | scheduled job | **Made tolerant** (`PresentColumnsForAsync`). |
 | `EligibleApproverRefreshJob` portion query (invoice link) | scheduled job | **Made tolerant** (`PresentColumnsForAsync`). |
 | `RecordSyncJob` Web API `$select` (matter, project, contact, invoice) | scheduled job | **Made tolerant** (`PresentColumnsForAsync`). |
-| `RecordRepairPassJob.BuildScanQuery` on `sprk_invoice` (new: `ColumnsFor` now returns the lookup) | scheduled job | **Fails visibly and is retried; acceptable** (as part B's row for the other landing tables): until the E-4 lookup is applied the invoice scan logs "The scan of sprk_invoice failed" and the next run rescans; no invoice is repaired meanwhile. |
+| `RecordRepairPassJob.BuildScanQuery` on `sprk_invoice` (new: `ColumnsFor` now returns the lookup) | scheduled job | **Made tolerant in part D** (as part B's row for the other landing tables): until the E-4 lookup is applied the invoice scan omits it and invoices are repaired as before. |
+
+## Review amendments (2026-12-15, part D: re-check findings)
+
+- **F1 (tests did not build their service).** `EligibleApproverResolverTests.Job()` now registers `TestMigrationGuard.Native()`; the five "103 ..." tests build again.
+  No other hand-built or DI-built consumer lacked the guard (the other `TodoGenerationService` tests resolve it through `SetDataverseForTest`
+  paths that do not reach it; every constructor site was checked, the unit project builds and the affected suites are green).
+- **F2 (the admin records-index sync bypassed E-5).** `DataverseIndexSyncService` (bulk, incremental, single record; reachable from
+  `RecordMatchingAdminEndpoints`) writes the same index as `RecordSyncJob` and now asks the guard through the two helpers `RecordSyncJob`
+  uses: `RecordSyncJob.WithGuardColumnsAsync` (tolerant batch-lookup select) and `RecordSyncJob.DropSuppressedAsync` (suppression drop; one
+  copy, internal, beside `WriteBatchAsync`, the other thing both writers share). A record of an unreleased batch is not indexed by any
+  admin sync; a single-record sync of one logs the id and the reason code at Information. A batch whose status cannot be read is not
+  indexed either (fail closed). There is no watermark on the admin path, so `HoldAt` is unused there; after release an admin re-sync (task
+  062's resync can use it) indexes the record as before. `DataverseIndexSyncService` takes `MigrationGuard` in both constructors.
+- **K2 (RecordSync unreadable visibility).** `RecordSyncCounts.UnreadableBatch` counts records left out because their batch status could
+  not be read, apart from the unreleased ones (which 062's release resync indexes); it is in the run's result JSON and in
+  `JobRunResult.ErrorMessage` (the run's message field; the run still succeeds). The info log is split: the unreleased line is unchanged,
+  the unreadable line says the next sync reads those records again (the old line said 062's resync indexes them, which is wrong for them).
+  `SyncEntityAsync(entity, ct)` (public virtual) now delegates to an internal overload that takes the run's counts; `RunSyncCycleAsync` calls
+  the overload. Nothing overrides `SyncEntityAsync`.
+- **K2 (RecordRepairPassJob scan tolerant).** See the part B and part C rows above: `BuildScanQuery` takes the present guard columns.
+- **K4 test gaps.** `BuildScanQuery` for `sprk_invoice` (lookup only); a released approval is read and processed in
+  `EligibleApproverRefreshJobMigrationGuardTests`.
+- **Pre-existing failure, not this task's.** `SecureChildOwnershipAiToolTests.RefileCore_ARowFiledUnderTheBatch_StillNeedsAppendToOnIt`
+  (`036a finding D (must not fire) ... sprk_processingjob`) fails the same way at 9ec6ae2537 (the base of this branch) and here: "Expected
+  outcome.Denied not to be <null> because sprk_processingjob.sprk_importbatch files the row under the batch." It lies in task 036a's files; not fixed.
 
 ## Follow-ups
 
