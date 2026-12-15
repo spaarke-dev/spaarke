@@ -684,3 +684,15 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **Failure** | `UpdateRelatedButtonApp.tsx` (~150-190) and `sprk_updaterelated_commands.js` send no `targetEntity` (400) and no bearer token, read `updatedRecords`/`failedRecords` (not in the response) and ignore `notAttemptedChildIds`. |
 | **Fix** | Owner choice: delete both as superseded by the Record Family panel (recommended; removing the dev registration is a deletion and needs the owner's OK), or rewire to `authenticatedFetch` and the real response. |
 | **Status** | Filed 2026-12-11; reported to the owner. |
+
+## DI-068 — Restricted-source mapping rule after create
+
+| Field | Value |
+|---|---|
+| **Urgency** | next-round |
+| **Filed** | 2026-12-15 |
+| **Source** | unified-access-control-r2's pass 1 on PR #4335 (#4315); predates #4335 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4343 |
+| **Rule** | Values a create copies from a mapping source whose Access Permission is Restricted are kept only on a row that ends Restricted (task 022b, `RecordCreationService.EnforceMappingSourceRestrictedAsync`). The rule should hold over the row's life, not only at create. Details are kept outside the repo (public-repo rule); owner chose an area-only public issue, 2026-12-15. |
+| **Owner** | field-mapping-server-write-path-r1 with unified-access-control-r2. |
+| **Status** | Open. |
