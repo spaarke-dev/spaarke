@@ -1183,6 +1183,37 @@ public sealed class IpWizardRunCompletionJobTests
         Records.Select(r => Facts(r).GetProperty(DecisionRecordWriter.IpFamilyWizardFinalStatusFact).GetString()).Should().Equal("failed", "completed");
     }
 
+    [Fact(DisplayName = "037b b3b pass 1 ruling pin: B completes, the final delivery fails, A re-drives: the record's completer is B, A decides")]
+    public async Task BCompletes_TheFinalDeliveryFails_ARedrives_TheCompletedRecordNamesBAsCompleter_AndAAsDecider()
+    {
+        AddMemberRight(M0, 0);
+        AddMemberRight(M1, 1);
+        AddRun("paris-filing", inputs: Inputs("paris-filing"), status: IpWizardRunStatus.Started);
+        var runs = Services().GetRequiredService<IpWizardRunWriter>();
+        // B completes A's run: the commit's completion progress names B (the server-resolved caller), so the row keeps B as pending completer.
+        await runs.UpdateProgressAsync((await runs.FindAsync(RunId, default))!,
+            new IpWizardRunProgress(IpWizardRunStatus.Completing, 2, null, LinksPending: true, 2, CompletedBy: PersonB), default);
+        // The job's final delivery fails: the run is Failed, with its Failed record.
+        _failCreate = true;
+        await Handler().ProcessAsync(Job(delivery: JobContract.MaxDeliveryCount), default);
+        Status.Should().Be(IpWizardRunStatus.Failed);
+        // A re-drives: the starter's commit progress names no completer (a retry, not a completion).
+        await runs.UpdateProgressAsync((await runs.FindAsync(RunId, default))!,
+            new IpWizardRunProgress(IpWizardRunStatus.Completing, 2, null, LinksPending: true, 3, CompletedBy: null), default);
+        _failCreate = false;
+
+        var outcome = await Handler().ProcessAsync(Job(), default);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        Records.Select(r => r.Id).Should().Equal(RecordIdOf(IpWizardRunStatus.Failed), RecordIdOf(IpWizardRunStatus.Completed));
+        var completed = Records[1];
+        Facts(completed).GetProperty(DecisionRecordWriter.IpFamilyWizardCompletedTheRunFact).GetString().Should().Be(PersonB.ToString("D"),
+            "the completer is the person whose Complete action was stamped (B); A's re-drive is a retry");
+        completed.GetAttributeValue<EntityReference>("sprk_confirmedby").Id.Should().Be(PersonA, "A decides");
+        completed.GetAttributeValue<EntityReference>("sprk_createdbyperson").Id.Should().Be(PersonA);
+        Facts(Records[0]).GetProperty(DecisionRecordWriter.IpFamilyWizardCompletedTheRunFact).ValueKind.Should().Be(JsonValueKind.Null, "a Failed record names no completer");
+    }
+
     [Fact]
     public async Task TheStarterCompletingTheirOwnRun_GivesARecordWithNoSeparateCompleter()
     {
