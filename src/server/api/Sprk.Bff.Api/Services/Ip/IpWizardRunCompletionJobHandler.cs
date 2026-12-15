@@ -9,6 +9,7 @@ using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Signals;
+using Sprk.Bff.Api.Services.Signals.Actions;
 
 namespace Sprk.Bff.Api.Services.Ip;
 
@@ -123,6 +124,9 @@ internal sealed class IpWizardRunCompletionJobHandler : IJobHandler
     private const string RightIdColumn = "sprk_iprightid";
     private const string FilingBatchColumn = "sprk_filingbatchid";
     private const string MemberKeyColumn = "sprk_wizardmemberkey";
+    private const string DecisionRecordTable = "sprk_decisionrecord";
+    private const string DecisionRecordIdColumn = "sprk_decisionrecordid";
+    private const string DecisionRecordActionCodeColumn = "sprk_actioncode";
 
     private readonly IServiceProvider _services;
     private readonly ILogger<IpWizardRunCompletionJobHandler> _logger;
@@ -192,6 +196,15 @@ internal sealed class IpWizardRunCompletionJobHandler : IJobHandler
             // uac-r2 b3b ruling 3: a run already Completed failed only its Decision Record (its links are written); the final outcome says so.
             if (await FailAsync(runId, runs, ct).ConfigureAwait(false))
             {
+                // uac-r2 b3b pass 1 (F5): a duplicate delivery of a run whose Completed record already exists faulted; nothing is missing, so this
+                // delivery ends with the ordinary fault code, never record_not_written.
+                if (await CompletedRecordExistsAsync(runId, ct).ConfigureAwait(false))
+                {
+                    _logger.LogWarning("[IP-WIZARD-JOB] run {RunRef} (job {JobId}) Completed and its Decision Record exists; this delivery faulted | Code: {Code}",
+                        IpWizardRunTokenProtector.RunReference(runId), job.JobId, FaultCode);
+                    return JobOutcome.Failure(job.JobId, JobType, FaultCode, job.Attempt, clock.Elapsed);
+                }
+
                 _logger.LogWarning("[IP-WIZARD-JOB] run {RunRef} (job {JobId}) Completed; its Decision Record was not written on any delivery | Code: {Code}",
                     IpWizardRunTokenProtector.RunReference(runId), job.JobId, RecordNotWrittenCode);
                 return JobOutcome.Failure(job.JobId, JobType, RecordNotWrittenCode, job.Attempt, clock.Elapsed);
@@ -389,6 +402,28 @@ internal sealed class IpWizardRunCompletionJobHandler : IJobHandler
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// b3b (uac-r2 b3b pass 1, F5): whether the run's Completed Decision Record exists: a read, as the application, of the record at its
+    /// deterministic id (<see cref="IpFamilyWizardDecisionKey.IdOf"/> of the run and Completed) carrying the wizard's action code. A read that
+    /// faults answers <c>false</c> (not known to exist), so the final outcome stays <see cref="RecordNotWrittenCode"/>.
+    /// </summary>
+    private async Task<bool> CompletedRecordExistsAsync(Guid runId, CancellationToken ct)
+    {
+        var recordId = DecisionRecordWriter.DecisionRecordIdOf(IpFamilyWizardDecisionKey.IdOf(runId, IpWizardRunStatus.Completed));
+        try
+        {
+            var query = new QueryExpression(DecisionRecordTable) { ColumnSet = new ColumnSet(DecisionRecordActionCodeColumn), TopCount = 1 };
+            query.Criteria.AddCondition(DecisionRecordIdColumn, ConditionOperator.Equal, recordId);
+            var rows = await _services.GetRequiredService<IGenericEntityService>().RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+            return (rows?.Entities ?? Enumerable.Empty<Microsoft.Xrm.Sdk.Entity>()).Any(r => r.Id == recordId
+                && DecisionActionCatalog.TryGetIpFamilyWizard(r.GetAttributeValue<string>(DecisionRecordActionCodeColumn), out _));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return false;
+        }
     }
 
     /// <summary>

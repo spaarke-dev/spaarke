@@ -117,6 +117,14 @@ public sealed class IpWizardRunCompletionJobTests
                     after();
                 }
             });
+        // b3b pass 1 (F5): the job's own read of a Decision Record by its id sees the records the writer created (one Dataverse in production).
+        _world.Entities.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_decisionrecord"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryExpression q, CancellationToken _) =>
+            {
+                var id = (Guid)q.Criteria.Conditions.Single(c => c.AttributeName == "sprk_decisionrecordid").Values.Single();
+                lock (_records.H.Created)
+                    return new EntityCollection(_records.H.Created.Where(r => r.Id == id).ToList());
+            });
     }
 
     // =====================================================================================
@@ -809,6 +817,28 @@ public sealed class IpWizardRunCompletionJobTests
         Records.Should().BeEmpty();
         _log.Messages.Should().ContainSingle(m => m.Contains(IpWizardRunCompletionJobHandler.RecordNotWrittenCode, StringComparison.Ordinal))
             .Which.Should().Contain(IpWizardRunTokenProtector.RunReference(RunId));
+    }
+
+    [Fact(DisplayName = "037b b3b pass 1 (F5) must-not-fire: a duplicate final delivery of a run already recorded Completed ends with the fault code, not record_not_written")]
+    public async Task ADuplicateFinalDeliveryOfARunAlreadyRecorded_EndsWithTheFaultCode_NotRecordNotWritten()
+    {
+        AddMemberRight(M0, 0);
+        AddMemberRight(M1, 1);
+        AddRun("paris-filing", inputs: Inputs("paris-filing"));
+        (await Handler().ProcessAsync(Job(delivery: 1), default)).Status.Should().Be(JobStatus.Completed);
+        Records.Should().ContainSingle("the precondition: the run is Completed and recorded");
+        // The duplicate's record-only pass faults (the writer's lookup does not answer) on its final delivery.
+        _records.H.LookupFault = new HttpRequestException("Dataverse did not answer.");
+
+        var duplicate = await Handler().ProcessAsync(Job(delivery: JobContract.MaxDeliveryCount), default);
+
+        duplicate.Status.Should().Be(JobStatus.Failed);
+        duplicate.ErrorMessage.Should().Be(IpWizardRunCompletionJobHandler.FaultCode, "the record exists: nothing is missing");
+        Status.Should().Be(IpWizardRunStatus.Completed);
+        Records.Should().ContainSingle();
+        _log.Messages.Should().NotContain(m => m.Contains(IpWizardRunCompletionJobHandler.RecordNotWrittenCode, StringComparison.Ordinal));
+        _log.Messages.Should().ContainSingle(m => m.Contains("its Decision Record exists", StringComparison.Ordinal))
+            .Which.Should().Contain(IpWizardRunTokenProtector.RunReference(RunId)).And.Contain(IpWizardRunCompletionJobHandler.FaultCode);
     }
 
     [Fact(DisplayName = "037b b3b ruling 3 must-not-fire: a links fault on the final delivery keeps links_failed")]
