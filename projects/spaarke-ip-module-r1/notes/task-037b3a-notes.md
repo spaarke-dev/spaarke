@@ -222,3 +222,9 @@ Verdict CHANGES, tests only: no product code changed.
 - **F3 behavioural tests on the real readers with a link row.** Copied from the two existing "unstamped table" tests, in their own files and harness: `RecordOwnershipResolverTests.Reparent_OutOfASecureRoot_OnAnIpRightLink_TheCallerNamedInItsCreatorPerson_IsNotAdmitted` (a link in a secure family, `sprk_createdbyperson` = the caller, `createdby` = the application user: refused `NotFullAccessOrCreator`) with its control (a human `createdby`, and a Full Access holder, are still admitted), and `MembershipResolverPeopleTargetingTests.People_AnIpRightLink_HasNoCreatorPersonTerm_ItsColumnIsProvenanceOnly` (the people query for `sprk_iprightlink` has no `sprk_createdbyperson` condition). Mutation proof: with `RecordCreatorPerson.IsTrustedForAccess` changed to also trust `sprk_iprightlink`, both new must-fire tests fail; the source was then restored exactly (`git checkout`).
 - **F4 "refused before any read" was wrong.** The handler reads the run row first (`IpWizardRunCompletionJobHandler.ProcessAsync`, the requester check is after the status check, near :170). Reworded here, and in the test's `because` text, to "refused after reading the run row and before any other read or write".
 - **Counts.** ArchTests 3617 passed, 0 failed (D7-1 did not fail here). Filtered suite (`RecordOwnershipResolver|MembershipResolver|IpWizardRunCompletionJob|CreatorPerson|RecordCreationServicePipelineSeam`) 806 passed, 0 failed.
+
+## uac-r2 AGREE (2026-12-15) at 9937792eef
+
+Two passes are complete.
+
+- **K (recorded):** the shared `CodeLines` comment stripper cuts each line at its first `//`. A `//` inside a string literal (a URL, say) earlier on the same line as a creator-column reference hides that reference from the file ratchet. This is shared with the existing guards, so it is left unchanged.
