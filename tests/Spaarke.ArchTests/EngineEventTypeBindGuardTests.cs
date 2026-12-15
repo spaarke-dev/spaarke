@@ -40,6 +40,16 @@ public sealed class EngineEventTypeBindGuardTests
         "(?i:EventTypeBind\\b|TypeLookupColumn\\b|eventtype_ref@odata\\.bind|_sprk_eventtype_ref_value)|(?-i:\"sprk_eventtype_ref\")",
         RegexOptions.CultureInvariant);
 
+    /// <summary>
+    /// Caller-scoped READERS that name the lookup only to read it (a FetchXML link and attribute), never to write it: the #4333 timeline reader
+    /// (<c>Timeline/ActualEventReader.cs</c>, read as the caller through IDataverseUserClient, labels a row by its type). Reviewed by uac-r2 in #4345.
+    /// A new reader joins this list only with a review.
+    /// </summary>
+    private static readonly string[] ReaderFiles =
+    [
+        "Services/Rules/Timeline/ActualEventReader.cs",
+    ];
+
     /// <summary>The catalog files use the name as a TABLE (the type rows themselves), never as a lookup on <c>sprk_event</c>.</summary>
     private const string CatalogFolder = "/Sprk.Bff.Api/Services/Rules/Catalog/";
 
@@ -47,7 +57,7 @@ public sealed class EngineEventTypeBindGuardTests
         files.Select(f => (Path: f.Path.Replace('\\', '/'), f.Text))
             .Where(f => f.Path.Contains("/Sprk.Bff.Api/Services/Rules/", StringComparison.Ordinal) && !f.Path.Contains(CatalogFolder, StringComparison.Ordinal)
                         && Binds.IsMatch(f.Text))
-            .Where(f => !BindingFiles.Any(allowed => f.Path.EndsWith("/Sprk.Bff.Api/" + allowed, StringComparison.Ordinal)))
+            .Where(f => !BindingFiles.Concat(ReaderFiles).Any(allowed => f.Path.EndsWith("/Sprk.Bff.Api/" + allowed, StringComparison.Ordinal)))
             .Select(f => f.Path)
             .Order(StringComparer.Ordinal)
             .ToArray();
