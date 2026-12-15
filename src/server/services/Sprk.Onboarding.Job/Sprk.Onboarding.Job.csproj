@@ -32,12 +32,18 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Azure.Identity" Version="1.21.0" />
+    <PackageReference Include="Azure.Messaging.ServiceBus" Version="7.20.2" />
     <PackageReference Include="Azure.Monitor.OpenTelemetry.AspNetCore" Version="1.6.0" />
     <PackageReference Include="Azure.Storage.Blobs" Version="12.29.1" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\shared\Spaarke.Dataverse\Spaarke.Dataverse.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Task 063: the batch signal envelope, ONE source compiled into this job (Loaded and RolledBack senders) and into the BFF (Released). No reference to Sprk.Bff.Api (ADR-052). -->
+    <Compile Include="..\..\shared\Contracts\ImportBatchSignalContract.cs" Link="Shared\ImportBatchSignalContract.cs" />
   </ItemGroup>
 
   <ItemGroup>

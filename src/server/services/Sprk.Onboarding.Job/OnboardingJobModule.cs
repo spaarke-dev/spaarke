@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Spaarke.Dataverse;
+using Sprk.Onboarding.Job.Signals;
 using Sprk.Onboarding.Job.Stages;
 using Sprk.Onboarding.Job.Staging;
 
@@ -88,6 +89,7 @@ public static class OnboardingJobModule
         services.AddOnboardingStage<NoopStage>(StageNames.Noop);
         services.AddStagingStore(configuration); // task 019: IStagingStore, selected by Staging:Kind
         services.AddSingleton<StageDispatcher>();
+        services.AddOnboardingSignals(configuration); // task 063: the batch signal sender (Loaded, RolledBack); built lazily
 
         return services;
     }

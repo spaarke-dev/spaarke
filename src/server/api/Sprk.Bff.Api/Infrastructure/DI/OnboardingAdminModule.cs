@@ -1,5 +1,7 @@
+using Microsoft.Extensions.Options;
 using Spaarke.Dataverse.Onboarding;
 using Sprk.Bff.Api.Services.Onboarding;
+using Sprk.Bff.Api.Services.Onboarding.Signals;
 
 namespace Sprk.Bff.Api.Infrastructure.DI;
 
@@ -38,6 +40,14 @@ public static class OnboardingAdminModule
 
         // Task 048: the one creator of import batches and writer of their trigger policy request (scoped: the resolver it takes is).
         services.AddScoped<OnboardingBatchCreateService>();
+
+        // Task 063: the batch signal sender (Released; task 062 calls it). A concrete (ADR-010); the queue name is the one setting, validated at
+        // start. It sends through the existing JobSubmissionService, so there is no new package and no new background work.
+        services.AddOptions<OnboardingSignalOptions>()
+            .Bind(configuration.GetSection(OnboardingSignalOptions.SectionName))
+            .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<OnboardingSignalOptions>, OnboardingSignalOptionsValidator>();
+        services.AddTransient<ImportBatchSignalPublisher>();
         return services;
     }
 }
