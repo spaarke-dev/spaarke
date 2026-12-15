@@ -2132,3 +2132,7 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   Scoped check after the fixes.
 - PR #4335 pass 2 (full) started on 797c6147ad.
 - Message attachments flag (PublicConfig__FeatureFlags__messageAttachments=true on spaarke-bff-dev, a restart): uac-r2 makes the change on the owner's go in this session; asked.
+- Rules #4333 timeline (work/spaarke-rules-engine-r1-t4333, dc724204c3): queued for two uac-r2 passes; rules-engine's own Opus pass doesn't count. Three known limits:
+  - Join security: the base row is read as the caller, so no new access, only attribution. The live check as a restricted user is required before non-admin use beyond DEV.
+  - The response key spelling: fails closed (503).
+  - The paging cookie: covered by the full-page refusal.
