@@ -3569,4 +3569,4 @@ Our pages affected: ApExport, InvoiceFiles, InvoiceReview, RecordProcedures and 
 
 The Finance filter maps a privilege fault to the same 403 `insufficient_privilege` as a denial. The page then turns read-only for every rule set until it is reloaded.
 
-**Fix:** either the server answers a 503 on a probe fault (uac-r2's view needed), or the page re-reads the open rule set's flags instead of going read-only page-wide.
+**Fix (uac-r2 2026-12-15):** a probe fault in the Finance filter's Forbidden mode answers 503 (same problem shape and code as other store faults, no detail; a test for each mode); a real denial stays 403. In its own PR, with uac-r2's two review passes.
