@@ -2212,3 +2212,4 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   - F2: a person's Action isn't user-checked. Not live; pin the CreateJob callers with an ArchTest, and any future producer checks as the user.
   - F4: notes and comments.
   Known limits for the PR: K-1 (app-created means the BFF identity, not the engine, until 700 §8), K-2 (bounds after a native edit), K-3 (a refused redelivery leaves earlier effects).
+- IP b3b scoped check of 126e8eb799..9d166c0f42: AGREE (after two full passes). FailAsync uses the written row; MB and MA are pinned; the all-dropped record-only pass is tested; a link-writer drop is never listed as created; the existence check is in the writer with its identity filter (K8 resolved). The future sweep (DEF-26 #4278) must reuse the recorder. Merge on the owner's go in ip-module's session.
