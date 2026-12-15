@@ -293,7 +293,12 @@ internal sealed class IpWizardRunCompletionJobHandler : IJobHandler
         foreach (var (index, rightId) in linked)
         {
             if (unlinked.Contains(rightId))
+            {
+                // uac-r2 b3b pass 2 (F4): the link writer dropped the right as not a run member; a listed right is dropped, never created.
+                if (rowMembers.FirstOrDefault(m => (int?)m["index"] == index)?["rightId"] is JsonValue held && Guid.TryParse((string?)held, out var heldId) && heldId == rightId)
+                    droppedListed.Add(index);
                 continue;
+            }
             var entry = rowMembers.FirstOrDefault(m => (int?)m["index"] == index);
             if (entry is null)
             {

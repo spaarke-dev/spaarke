@@ -1050,6 +1050,33 @@ public sealed class IpWizardRunCompletionJobTests
             .Should().BeEmpty("the dropped member's right id appears nowhere in the record");
     }
 
+    [Fact(DisplayName = "037b b3b pass 2 (F4): a listed right the link writer drops as not a run member is never listed as created")]
+    public async Task AListedRightTheLinkWriterDropsAsNotARunMember_IsNeverListedAsCreated()
+    {
+        AddMemberRight(M0, 0);
+        AddMemberRight(M1, 1);
+        AddRun("paris-filing", inputs: Inputs("paris-filing"), members: MemberList(M0, M1));
+        // M1 leaves the run key between the job's member read and the link writer's own read of the run's rights.
+        _world.Entities.Setup(e => e.RetrieveMultipleAsync(
+                It.Is<QueryExpression>(q => q.EntityName == IpFamilyInvariant.RightTable && q.ColumnSet.Columns.Count == 1
+                                            && q.Criteria.Conditions.Any(c => c.AttributeName == "sprk_filingbatchid")),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection([new Entity(IpFamilyInvariant.RightTable, M0)]));
+
+        var outcome = await Handler().ProcessAsync(Job(), default);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        _log.Messages.Should().Contain(m => m.Contains(IpWizardLinkWriter.NotARunMemberCode, StringComparison.Ordinal), "the precondition: the link writer dropped M1");
+        var dropped = RowMembers.Single(m => m.GetProperty("index").GetInt32() == 1);
+        dropped.GetProperty("rightId").GetString().Should().Be(M1.ToString("D"));
+        dropped.GetProperty(IpWizardRunCompletionJobHandler.MemberDroppedProperty).GetBoolean().Should().BeTrue();
+        var record = Records.Should().ContainSingle().Subject;
+        RecordStep(record).GetProperty("written").EnumerateArray().Select(w => w.GetProperty("id").GetGuid()).Should().Equal([M0], "only the linked member is created");
+        RecordStep(record).GetProperty("values").GetProperty("refusedMembers").EnumerateArray().Should().BeEmpty("a drop is not a refusal");
+        Facts(record).GetProperty(DecisionRecordWriter.IpFamilyWizardLinkDropsFact).GetInt32().Should().BeGreaterThan(0);
+        record.GetAttributeValue<string>("sprk_steps").Should().NotContain(M1.ToString("D"));
+    }
+
     [Fact(DisplayName = "037b b3b K7 ruling: a run whose every member was dropped gets exactly one Completed record, nothing created, the drops counted")]
     public async Task ARunWhoseEveryMemberWasDropped_GetsOneCompletedRecord_NothingCreated_TheDropsCounted()
     {
