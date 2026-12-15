@@ -2183,3 +2183,10 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   (a) ActionPlanEvaluator uses the K3 check in S3/S6, with no fallback.
   (b) Binding sprk_eventtype_ref at create: no access objection (a catalog lookup, not an access parent); bind when the type row exists, otherwise log, never block; test that the lookup and the code agree on kind.
   Deploy order: S1's DEV apply before S2, each on the owner's go.
+- Rules: S1's DEV apply is done (sprk_event.sprk_engineright created and published, -Verify PASS) on the owner's go in rules-engine's session.
+  Merged:
+  - #4339 (606a) = the agreed 9844d0fbe8;
+  - #4345 (#4333) e8f20d6365 = the agreed 08d2b89210 plus notes;
+  - #4334 (602) client UI only;
+  - #4337 (510).
+  All go into build 90. Also merged: #4306 (ebilling 02cf5ef66a, plus the web resource sprk_procedurespage), #4312 and #4336 (field-mapping).
