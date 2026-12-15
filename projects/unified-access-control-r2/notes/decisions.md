@@ -2048,3 +2048,6 @@ Two Opus passes (gate; inheritance). Build clean; targeted tests pass. Fix in PR
 
 ## 2026-12-15 — #4311: owner go to build
 Owner (this session, verbatim): "Yes my build it". A filed communication set stricter by hand keeps that level when re-filed under a looser parent (max(own, inherited), as documents); replaces D7's "a filed communication equals its roots" for communications. Building on fix/4311-communication-own-narrowing (C:\wt4311, from master 97fbe1ce58) via an Opus implementer; then two Opus passes; PR. DEV has no sprk_accessinheritance on sprk_communication: code must fail closed (raise only) until the schema exists; the dev schema step needs the owner's go here. #4328's CommunicationRefileAccessFloorTests pins the old rule: the second PR to merge updates it.
+
+## 2026-12-15 — #4320 merged; its prerequisite verified
+#4320 squash-merged on the owner's go (in word-add-in's session) as 396ea25d18. Read back on DEV: sprk_document.sprk_sourcetype option 659490007 "Message Attachment" is present. The next BFF candidate from master may carry #3880. It still also carries 563592fb7c (rules-engine docketing content), so it waits on the owner's ruling on contracts-r2's scan hit, as 89 does. #4328: 0 dev field-mapping rules target sourcetype (word-add-in's read-only check).
