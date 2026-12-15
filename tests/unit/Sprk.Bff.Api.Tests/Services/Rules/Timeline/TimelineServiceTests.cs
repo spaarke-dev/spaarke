@@ -264,22 +264,18 @@ public class TimelineServiceTests(Xunit.Abstractions.ITestOutputHelper output)
         result.Value.Should().BeNull();
     }
 
-    [Fact(DisplayName = "420: events are read over every page, the next link made relative, and rows of every page are on the timeline")]
-    public async Task Events_AreReadOverAllPages()
+    [Fact(DisplayName = "420: the events are read in ONE request, and a row seen twice is one event")]
+    public async Task Events_AreReadInOneRequest_AndOnceEach()
     {
         using var fixtures = new GrantedPatentFixtures((RightA, "2026-06-01"));
         var h = await GrantedAsync(fixtures, RightA);
-        var page2 = TimelineHarness.Action(RightA, Guid.NewGuid(), "US.PAT.OA.NONFINAL.MAILED", "2026-08-01");
-        h.User.OnGet = path => path.Contains("$skiptoken", StringComparison.Ordinal)
-            ? UserClientFake.Page([page2])
-            : UserClientFake.Page([TimelineHarness.Action(RightA, GrantAction, GrantedPatentFixtures.GrantedCode, "2026-06-01")],
-                "https://org.crm.dynamics.com/api/data/v9.2/sprk_events?$skiptoken=abc");
+        var action = TimelineHarness.Action(RightA, GrantAction, GrantedPatentFixtures.GrantedCode, "2026-06-01");
+        h.User.OnGet = _ => UserClientFake.Page([action, action]);
 
         var timeline = (await h.Service().GetRightAsync(RightA, false, TimelineHarness.Caller, CancellationToken.None)).Value!;
 
-        timeline.Entries.Select(e => e.TypeCode).Should().Equal(GrantedPatentFixtures.GrantedCode, "US.PAT.OA.NONFINAL.MAILED");
-        h.User.Gets.Should().HaveCount(2);
-        h.User.Gets[1].Should().Be("sprk_events?$skiptoken=abc");
+        timeline.Entries.Should().ContainSingle().Which.EventId.Should().Be(GrantAction);
+        h.User.Gets.Should().ContainSingle().Which.Should().StartWith("sprk_events?fetchXml=");
     }
 
     [Fact(DisplayName = "420: more events than one timeline covers is a 422, not a cut-off list")]
@@ -298,7 +294,7 @@ public class TimelineServiceTests(Xunit.Abstractions.ITestOutputHelper output)
 
     [Theory(DisplayName = "420: an answer that is not a page of rows, or a next link outside the Web API, is a 503")]
     [InlineData("{\"nope\":1}")]
-    [InlineData("{\"value\":[],\"@odata.nextLink\":\"https://elsewhere.example/other\"}")]
+    [InlineData("{\"value\":{}}")]
     public async Task Events_UnexpectedShape_Is503(string body)
     {
         using var fixtures = new GrantedPatentFixtures((RightA, "2026-06-01"));
@@ -309,6 +305,178 @@ public class TimelineServiceTests(Xunit.Abstractions.ITestOutputHelper output)
 
         result.Refusal!.Status.Should().Be(503);
         result.Refusal.ErrorCode.Should().Be(TimelineCodes.ActualUnavailable);
+    }
+
+    [Fact(DisplayName = "420: an answer that says more records exist is a 422, however few rows it holds")]
+    public async Task Events_MoreRecords_Is422()
+    {
+        using var fixtures = new GrantedPatentFixtures((RightA, "2026-06-01"));
+        var h = await GrantedAsync(fixtures, RightA);
+        h.User.OnGet = _ => DataverseUserResponse.Ok(200, JsonDocument.Parse(
+            "{\"value\":[],\"@Microsoft.Dynamics.CRM.morerecords\":true}").RootElement.Clone());
+
+        var result = await h.Service().GetRightAsync(RightA, false, TimelineHarness.Caller, CancellationToken.None);
+
+        result.Refusal!.Status.Should().Be(422);
+        result.Refusal.ErrorCode.Should().Be(TimelineCodes.ActualTooLarge);
+    }
+
+    [Fact(DisplayName = "420: a row the reader cannot attribute to a right (neither its own nor its Action's) is a 503, not a dropped row")]
+    public async Task Events_RowWithNoRight_Is503()
+    {
+        using var fixtures = new GrantedPatentFixtures((RightA, "2026-06-01"));
+        var h = await GrantedAsync(fixtures, RightA);
+        var orphan = TimelineHarness.EngineTask(RightA, Guid.NewGuid(), "PAT.MAINT.FEE", "US-PAT-MAINT-FEE", 1, "period:1/due", "open", "2029-12-03");
+        orphan.Remove("_sprk_regardingipright_value");
+        h.User.OnGet = _ => UserClientFake.Page([orphan]);
+
+        var result = await h.Service().GetRightAsync(RightA, false, TimelineHarness.Caller, CancellationToken.None);
+
+        result.Refusal!.Status.Should().Be(503);
+        result.Refusal.ErrorCode.Should().Be(TimelineCodes.ActualUnavailable);
+    }
+
+    // ── an engine Task is on the timeline through its Action (issue #4333) ──────────────────────────────────────────
+
+    private static readonly Guid OtherAction = Guid.Parse("a0000000-0000-4000-8000-000000000a02");
+    private static readonly Guid EngineTaskId = Guid.Parse("7a5c0000-0000-4000-8000-000000000b01");
+
+    private static JsonObject TaskNoRight(Guid right, Guid id, Guid sourceAction, string member = "period:1/due") =>
+        TimelineHarness.EngineTaskUnderAction(right, id, "PAT.MAINT.FEE", "US-PAT-MAINT-FEE", 1, member, "open", "2029-12-03", sourceAction);
+
+    private static async Task<(TimelineHarness H, FetchXmlEventStore Store)> StoreAsync(GrantedPatentFixtures fixtures)
+    {
+        var h = await TimelineHarness.CreateAsync();
+        h.Inner = fixtures.Reader;
+        var store = new FetchXmlEventStore();
+        h.User.OnGet = store.Answer;
+        return (h, store);
+    }
+
+    [Fact(DisplayName = "4333: an engine Task that carries no right of its own, filed under an Action on the right, is on the right's timeline under that right, and it suppresses its projected twin")]
+    public async Task EngineTask_UnderAnActionOnTheRight_Appears()
+    {
+        using var fixtures = new GrantedPatentFixtures((RightA, "2026-06-01"));
+        var (h, store) = await StoreAsync(fixtures);
+        store.Add(TimelineHarness.Action(RightA, GrantAction, GrantedPatentFixtures.GrantedCode, "2026-06-01"))
+            .Add(TaskNoRight(RightA, EngineTaskId, GrantAction), regardingEvent: GrantAction);
+
+        var timeline = (await h.Service().GetRightAsync(RightA, true, TimelineHarness.Caller, CancellationToken.None)).Value!;
+
+        var task = timeline.Entries.Should().ContainSingle(e => e.Source == TimelineSources.Actual && e.Kind == "Task").Subject;
+        task.EventId.Should().Be(EngineTaskId);
+        task.RightId.Should().Be(RightA);
+        task.Date.Should().Be("2029-12-03");
+        timeline.Entries.Should().ContainSingle(e => e.Source == TimelineSources.Actual && e.Kind == "Action" && e.EventId == GrantAction);
+        timeline.SuppressedProjected.Should().BeGreaterThan(0, "the real Task now suppresses its projected twin, as a Task carrying the right does");
+        h.User.Gets.Should().ContainSingle("the join does not cost a second request");
+    }
+
+    [Fact(DisplayName = "4333: a Task under an Action on ANOTHER right is not on this right's timeline, and the other right's own timeline has it")]
+    public async Task EngineTask_UnderAnActionOnAnotherRight_DoesNotAppear()
+    {
+        using var fixtures = new GrantedPatentFixtures((RightA, "2026-06-01"), (RightB, "2026-03-01"));
+        var (h, store) = await StoreAsync(fixtures);
+        store.Add(TimelineHarness.Action(RightA, GrantAction, GrantedPatentFixtures.GrantedCode, "2026-06-01"))
+            .Add(TimelineHarness.Action(RightB, OtherAction, GrantedPatentFixtures.GrantedCode, "2026-03-01"))
+            .Add(TaskNoRight(RightB, EngineTaskId, OtherAction), regardingEvent: OtherAction);
+
+        var forA = (await h.Service().GetRightAsync(RightA, false, TimelineHarness.Caller, CancellationToken.None)).Value!;
+        var forB = (await h.Service().GetRightAsync(RightB, false, TimelineHarness.Caller, CancellationToken.None)).Value!;
+
+        forA.Entries.Should().NotContain(e => e.EventId == EngineTaskId || e.EventId == OtherAction);
+        // The service also filters by right, so prove the QUERY itself: the reader's answer for RightA holds nothing of RightB's.
+        var read = await new ActualEventReader(h.User, Microsoft.Extensions.Logging.Abstractions.NullLogger<ActualEventReader>.Instance)
+            .ReadAsync([RightA], CancellationToken.None);
+        read.Events.Select(e => e.EventId).Should().Equal(GrantAction);
+        forB.Entries.Should().Contain(e => e.EventId == EngineTaskId && e.RightId == RightB);
+    }
+
+    [Fact(DisplayName = "4333 (uac-r2): a caller who cannot read the Action does not get its Tasks through the join; one who can, does")]
+    public async Task EngineTask_WhoseActionTheCallerCannotRead_IsNotReturnedThroughTheJoin()
+    {
+        using var fixtures = new GrantedPatentFixtures((RightA, "2026-06-01"));
+        var (h, store) = await StoreAsync(fixtures);
+        store.Add(TimelineHarness.Action(RightA, GrantAction, GrantedPatentFixtures.GrantedCode, "2026-06-01"))
+            .Add(TaskNoRight(RightA, EngineTaskId, GrantAction), regardingEvent: GrantAction);
+
+        var allowed = (await h.Service().GetRightAsync(RightA, false, TimelineHarness.Caller, CancellationToken.None)).Value!;
+        allowed.Entries.Should().Contain(e => e.EventId == EngineTaskId, "the control: the same data is returned when the caller can read the Action");
+
+        store.Unreadable.Add(GrantAction);
+        var denied = (await h.Service().GetRightAsync(RightA, false, TimelineHarness.Caller, CancellationToken.None)).Value!;
+        denied.Entries.Should().NotContain(e => e.EventId == EngineTaskId || e.EventId == GrantAction, "the Task is readable but its Action is not: the join returns nothing");
+    }
+
+    [Fact(DisplayName = "4333: a Task that matches both ways (its own right and its Action's) is on the timeline once, and the right is its own")]
+    public async Task EngineTask_MatchingBothWays_IsOneEntry()
+    {
+        using var fixtures = new GrantedPatentFixtures((RightA, "2026-06-01"));
+        var (h, store) = await StoreAsync(fixtures);
+        store.Add(TimelineHarness.Action(RightA, GrantAction, GrantedPatentFixtures.GrantedCode, "2026-06-01"))
+            .Add(TimelineHarness.EngineTask(RightA, EngineTaskId, "PAT.MAINT.FEE", "US-PAT-MAINT-FEE", 1, "period:1/due", "open", "2029-12-03", sourceAction: GrantAction),
+                regardingEvent: GrantAction);
+
+        var timeline = (await h.Service().GetRightAsync(RightA, true, TimelineHarness.Caller, CancellationToken.None)).Value!;
+
+        timeline.Entries.Where(e => e.EventId == EngineTaskId).Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "4333: a Task whose own right is one the caller did not ask about, under an Action on one they did, is shown under the asked right only")]
+    public async Task EngineTask_WithADifferentOwnRight_IsShownUnderTheAskedRight()
+    {
+        using var fixtures = new GrantedPatentFixtures((RightA, "2026-06-01"));
+        var (h, store) = await StoreAsync(fixtures);
+        store.Add(TimelineHarness.Action(RightA, GrantAction, GrantedPatentFixtures.GrantedCode, "2026-06-01"))
+            .Add(TimelineHarness.EngineTask(Hidden, EngineTaskId, "PAT.MAINT.FEE", "US-PAT-MAINT-FEE", 1, "period:1/due", "open", "2029-12-03", sourceAction: GrantAction),
+                regardingEvent: GrantAction);
+
+        var read = await new ActualEventReader(h.User, Microsoft.Extensions.Logging.Abstractions.NullLogger<ActualEventReader>.Instance)
+            .ReadAsync([RightA], CancellationToken.None);
+
+        read.Events.Should().ContainSingle(e => e.EventId == EngineTaskId).Which.RightId.Should().Be(RightA);
+        read.Events.Should().OnlyContain(e => e.RightId == RightA);
+    }
+
+    [Fact(DisplayName = "4333: an event that is not a Task (catalog kind Action or none) regarding an Action of the right is NOT pulled in through the join")]
+    public async Task NonTaskEvent_RegardingAnAction_IsNotPulledIn()
+    {
+        using var fixtures = new GrantedPatentFixtures((RightA, "2026-06-01"));
+        var (h, store) = await StoreAsync(fixtures);
+        var note = TaskNoRight(RightA, EngineTaskId, GrantAction);
+        note["et.sprk_catalogkind"] = 100000000;
+        store.Add(TimelineHarness.Action(RightA, GrantAction, GrantedPatentFixtures.GrantedCode, "2026-06-01")).Add(note, regardingEvent: GrantAction);
+
+        var timeline = (await h.Service().GetRightAsync(RightA, false, TimelineHarness.Caller, CancellationToken.None)).Value!;
+
+        timeline.Entries.Should().NotContain(e => e.EventId == EngineTaskId);
+    }
+
+    [Fact(DisplayName = "4333: a family is one request whose single or-filter holds every readable member right on both arms, and no unreadable member's")]
+    public async Task Family_IsOneOrFilter_OverBothArms()
+    {
+        using var fixtures = new GrantedPatentFixtures((RightA, "2026-06-01"), (RightB, "2026-03-01"));
+        var (h, store) = await StoreAsync(fixtures);
+        h.Families = new FamilySourceFake(FamilyMembersResult.Found([RightA, RightB, Hidden]));
+        store.Add(TimelineHarness.Action(RightA, GrantAction, GrantedPatentFixtures.GrantedCode, "2026-06-01"))
+            .Add(TimelineHarness.Action(RightB, OtherAction, GrantedPatentFixtures.GrantedCode, "2026-03-01"))
+            .Add(TaskNoRight(RightB, EngineTaskId, OtherAction), regardingEvent: OtherAction);
+
+        var timeline = (await h.Service().GetFamilyAsync(Family, false, TimelineHarness.Caller, CancellationToken.None)).Value!;
+
+        h.User.Gets.Should().ContainSingle("a family is one events read, not one per member");
+        var fetch = System.Xml.Linq.XElement.Parse(Uri.UnescapeDataString(h.User.Gets[0][(h.User.Gets[0].IndexOf("fetchXml=", StringComparison.Ordinal) + 9)..]));
+        var filter = fetch.Element("entity")!.Elements("filter").Should().ContainSingle().Subject;
+        ((string?)filter.Attribute("type")).Should().Be("or");
+        var own = filter.Elements("condition").Should().ContainSingle().Subject;
+        var viaAction = filter.Element("filter")!.Elements("condition").Single(c => (string?)c.Attribute("entityname") == "act");
+        foreach (var arm in new[] { own, viaAction })
+        {
+            arm.Elements("value").Select(v => v.Value).Should().BeEquivalentTo(new[] { RightA.ToString(), RightB.ToString() });
+        }
+
+        timeline.Entries.Where(e => e.Kind == "Task").Should().ContainSingle().Which.RightId.Should().Be(RightB);
+        timeline.Entries.Select(e => e.RightId).Should().OnlyContain(r => r == RightA || r == RightB);
     }
 
     [Fact(DisplayName = "420: open blocks are the blocks with an engine Task that is not completed, closed, cancelled or transferred, with the Action's base date")]

@@ -1,11 +1,13 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Xml.Linq;
 using NodaTime;
 using NodaTime.Text;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Catalog;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Signals;
 
 namespace Sprk.Bff.Api.Services.Rules.Timeline;
 
@@ -73,12 +75,18 @@ public sealed record ActualEventsResult(ActualEventsOutcome Outcome, IReadOnlyLi
 /// in the answer, in no count and in no error text. Nothing is cached or shared between callers, and nothing is written.
 /// </summary>
 /// <remarks>
-/// <para><b>One query for a family.</b> The rights are one <c>or</c> filter over the typed lookup <c>sprk_regardingipright</c> (the IP module's
-/// column, <see cref="EngineEventRegardingLock.RightColumn"/>), paged by Dataverse; a family of 30 members costs one round trip, not 30
-/// (the NFR-02 budget). The ids are <see cref="Guid"/>s formatted by this class, so no request text reaches the query.</para>
-/// <para><b>Whole or nothing.</b> A read that faults, is throttled, answers a shape that is not a value list, has a next page that cannot be
-/// addressed, or returns more than <see cref="MaxRows"/> rows is refused as a whole: a timeline with silently missing rows would read as a
-/// right with no history.</para>
+/// <para><b>One query for a family.</b> The rights are one <c>or</c> filter of two arms, read in ONE FetchXML request: the event's own typed lookup
+/// <c>sprk_regardingipright</c> (the IP module's column, <see cref="EngineEventRegardingLock.RightColumn"/>), OR a Task (catalog kind Task) whose
+/// <c>sprk_regardingevent</c> is an Action whose <c>sprk_regardingipright</c> is one of the rights (an engine Task carries no right of its own;
+/// issue #4333). A family of 30 members costs one round trip, not 30 (the NFR-02 budget). Both links are outer many-to-one, so an event is one
+/// row however many ways it matches; the reader still keeps one event per id. The ids are <see cref="Guid"/>s formatted by this class, so no
+/// request text reaches the query.</para>
+/// <para><b>The join is the caller's too.</b> The read stays caller-scoped: Dataverse applies the caller's read to the linked Action rows as well,
+/// so a Task whose Action the caller cannot read is not returned through the join. The join follows a re-file of the Action (the Task shows under
+/// the Action's current right); that is for display only, never an input to an engine decision, which uses the trusted run's right.</para>
+/// <para><b>Whole or nothing.</b> A read that faults, is throttled, answers a shape that is not a value list, has a row it cannot attribute to a
+/// right, or has more than <see cref="MaxRows"/> rows is refused as a whole: a timeline with silently missing rows would read as a right with no
+/// history. The one page asked for holds <see cref="MaxRows"/> rows; a fuller answer (Dataverse says there are more records) is refused.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <c>ReportByVersionService</c> reads engine Tasks as the caller
 /// and aggregates them; <c>GET /api/v1/events</c> lists events but filters by none of the IP lookup or the engine stamps. (2) Extension:
 /// the report returns counts and no rows; widening the events list would put engine columns on a person's list route. This reader is the one
@@ -90,9 +98,14 @@ public sealed class ActualEventReader
     /// <summary>The most rows one read returns (a right's events are in the tens; a family's in the hundreds).</summary>
     public const int MaxRows = 5_000;
 
-    private const string ApiPrefix = "/api/data/v9.2/";
     private const string EventSet = "sprk_events";
-    private const string EventTypeNavigation = "sprk_EventType_Ref";
+    private const string EventTable = "sprk_event";
+    private const string EventTypeTable = "sprk_eventtype_ref";
+    private const string EventTypeLookup = "sprk_eventtype_ref";
+    private const string CatalogKindColumn = "sprk_catalogkind";
+    private const string RegardingEventColumn = "sprk_regardingevent";
+    private const string TypeAlias = "et";
+    private const string ActionAlias = "act";
     private const string RightValueColumn = "_" + EngineEventRegardingLock.RightColumn + "_value";
     private const string SourceActionValueColumn = "_" + EngineEventColumns.SourceAction + "_value";
     private const string EventIdColumn = "sprk_eventid";
@@ -100,12 +113,14 @@ public sealed class ActualEventReader
     private const string TypeCodeColumn = "sprk_eventtypecode";
     private const string StatusColumn = EventStateColumns.StatusCode;
 
-    private static readonly string Select = string.Join(
-        ',',
+    /// <summary>The event columns asked for (logical names; a lookup comes back as <c>_name_value</c>).</summary>
+    private static readonly string[] Select =
+    [
         EventIdColumn, NameColumn, TypeCodeColumn, StatusColumn, "sprk_basedate", EventStateColumns.DueDate, EngineEventColumns.FinalDueDate,
         EventStateColumns.CompletedDate, EngineEventColumns.Source, EngineEventColumns.RuleKey, EngineEventColumns.RuleVersion,
         EngineEventColumns.ReleaseId, EngineEventColumns.ContentHash, EngineEventColumns.MemberKey, EngineEventColumns.BlockId,
-        SourceActionValueColumn, RightValueColumn);
+        EngineEventColumns.SourceAction, EngineEventRegardingLock.RightColumn,
+    ];
 
     private readonly IDataverseUserClient _user;
     private readonly ILogger<ActualEventReader> _logger;
@@ -126,82 +141,131 @@ public sealed class ActualEventReader
             return new ActualEventsResult(ActualEventsOutcome.Ok, []);
         }
 
-        var filter = string.Join(" or ", rightIds.Distinct().Select(id => $"{RightValueColumn} eq {id.ToString("D", CultureInfo.InvariantCulture)}"));
-        string? next = $"{EventSet}?$select={Select}&$expand={EventTypeNavigation}($select=sprk_catalogkind)&$filter=({filter})";
+        var rights = rightIds.Distinct().ToList();
+        var path = $"{EventSet}?fetchXml={Uri.EscapeDataString(FetchXmlOf(rights))}";
 
-        var events = new List<ActualEvent>();
-        var rows = 0;
-        var pages = 0;
-        while (next is not null)
+        DataverseUserResponse response;
+        try
         {
-            DataverseUserResponse response;
-            try
+            response = await _user.GetAsync(path, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[RULES-TIMELINE] the caller-scoped events read faulted ({ExceptionType}); nothing returned", ex.GetType().Name);
+            return ActualEventsResult.Refused(ActualEventsOutcome.Unavailable);
+        }
+
+        if (!response.IsSuccess)
+        {
+            _logger.LogWarning("[RULES-TIMELINE] the caller-scoped events read failed ({Code}, status {Status}); nothing returned", response.ErrorCode, response.StatusCode);
+            return ActualEventsResult.Refused(response.ErrorCode switch
             {
-                response = await _user.GetAsync(next, ct).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                DataverseUserClientErrorCodes.UserContextRequired => ActualEventsOutcome.UserContextRequired,
+                DataverseUserClientErrorCodes.AccessDenied => ActualEventsOutcome.Forbidden,
+                _ => ActualEventsOutcome.Unavailable,
+            });
+        }
+
+        if (response.Body is not { ValueKind: JsonValueKind.Object } body
+            || !body.TryGetProperty("value", out var value) || value.ValueKind != JsonValueKind.Array)
+        {
+            _logger.LogWarning("[RULES-TIMELINE] the caller-scoped events read answered an unexpected shape; nothing returned");
+            return ActualEventsResult.Refused(ActualEventsOutcome.Unavailable);
+        }
+
+        if (SignalReadService.HasMoreRecords(body) || value.GetArrayLength() > MaxRows)
+        {
+            _logger.LogWarning("[RULES-TIMELINE] more than {MaxRows} events are readable; nothing returned", MaxRows);
+            return ActualEventsResult.Refused(ActualEventsOutcome.TooLarge);
+        }
+
+        var requested = rights.ToHashSet();
+        var events = new List<ActualEvent>();
+        var seen = new HashSet<Guid>();
+        foreach (var row in value.EnumerateArray())
+        {
+            if (EventOf(row, requested) is not { } parsed)
             {
-                _logger.LogWarning("[RULES-TIMELINE] the caller-scoped events read faulted ({ExceptionType}); nothing returned", ex.GetType().Name);
+                _logger.LogWarning("[RULES-TIMELINE] an event row named no event id or right it could be attributed to; nothing returned");
                 return ActualEventsResult.Refused(ActualEventsOutcome.Unavailable);
             }
 
-            if (!response.IsSuccess)
+            if (seen.Add(parsed.EventId))
             {
-                _logger.LogWarning("[RULES-TIMELINE] the caller-scoped events read failed ({Code}, status {Status}); nothing returned", response.ErrorCode, response.StatusCode);
-                return ActualEventsResult.Refused(response.ErrorCode switch
-                {
-                    DataverseUserClientErrorCodes.UserContextRequired => ActualEventsOutcome.UserContextRequired,
-                    DataverseUserClientErrorCodes.AccessDenied => ActualEventsOutcome.Forbidden,
-                    _ => ActualEventsOutcome.Unavailable,
-                });
-            }
-
-            if (response.Body is not { ValueKind: JsonValueKind.Object } body
-                || !body.TryGetProperty("value", out var value) || value.ValueKind != JsonValueKind.Array)
-            {
-                _logger.LogWarning("[RULES-TIMELINE] the caller-scoped events read answered an unexpected shape; nothing returned");
-                return ActualEventsResult.Refused(ActualEventsOutcome.Unavailable);
-            }
-
-            pages++;
-            foreach (var row in value.EnumerateArray())
-            {
-                if (++rows > MaxRows)
-                {
-                    _logger.LogWarning("[RULES-TIMELINE] more than {MaxRows} events are readable; nothing returned", MaxRows);
-                    return ActualEventsResult.Refused(ActualEventsOutcome.TooLarge);
-                }
-
-                if (EventOf(row) is { } parsed)
-                {
-                    events.Add(parsed);
-                }
-            }
-
-            var hasNext = body.TryGetProperty("@odata.nextLink", out var link) && link.ValueKind == JsonValueKind.String;
-            next = hasNext ? RelativeOf(link.GetString()) : null;
-            if (hasNext && next is null)
-            {
-                _logger.LogWarning("[RULES-TIMELINE] a next page of events could not be addressed; nothing returned");
-                return ActualEventsResult.Refused(ActualEventsOutcome.Unavailable);
+                events.Add(parsed);
             }
         }
 
-        _logger.LogInformation("[RULES-TIMELINE] read {Rows} event row(s) in {Pages} page(s) for {Rights} right(s)", rows, pages, rightIds.Count);
+        _logger.LogInformation("[RULES-TIMELINE] read {Rows} event row(s) in one request for {Rights} right(s)", value.GetArrayLength(), rights.Count);
         return new ActualEventsResult(ActualEventsOutcome.Ok, events);
     }
 
-    /// <summary>One row, or null when it names no event id or no right (a row the filter cannot have returned).</summary>
-    private static ActualEvent? EventOf(JsonElement row)
+    /// <summary>
+    /// The FetchXML of one read: the events whose own right is one of <paramref name="rights"/>, OR whose catalog kind is Task and whose
+    /// regarding Action's right is one of them. The type and the Action are OUTER links, many-to-one, so a row is never doubled; an Action the
+    /// caller cannot read is a null link and fails the second arm.
+    /// </summary>
+    internal static string FetchXmlOf(IReadOnlyList<Guid> rights)
     {
-        if (GuidOf(row, EventIdColumn) is not { } eventId || GuidOf(row, RightValueColumn) is not { } rightId)
+        static IEnumerable<XElement> RightValues(IReadOnlyList<Guid> ids) =>
+            ids.Select(id => new XElement("value", id.ToString("D", CultureInfo.InvariantCulture)));
+
+        return new XElement(
+            "fetch",
+            new XAttribute("count", MaxRows),
+            new XAttribute("page", 1),
+            new XElement(
+                "entity",
+                new XAttribute("name", EventTable),
+                Select.Select(c => new XElement("attribute", new XAttribute("name", c))),
+                new XElement(
+                    "link-entity",
+                    new XAttribute("name", EventTypeTable), new XAttribute("from", EventTypeTable + "id"), new XAttribute("to", EventTypeLookup),
+                    new XAttribute("link-type", "outer"), new XAttribute("alias", TypeAlias),
+                    new XElement("attribute", new XAttribute("name", CatalogKindColumn))),
+                new XElement(
+                    "link-entity",
+                    new XAttribute("name", EventTable), new XAttribute("from", EventIdColumn), new XAttribute("to", RegardingEventColumn),
+                    new XAttribute("link-type", "outer"), new XAttribute("alias", ActionAlias),
+                    new XElement("attribute", new XAttribute("name", EngineEventRegardingLock.RightColumn))),
+                new XElement(
+                    "filter",
+                    new XAttribute("type", "or"),
+                    new XElement(
+                        "condition",
+                        new XAttribute("attribute", EngineEventRegardingLock.RightColumn), new XAttribute("operator", "in"),
+                        RightValues(rights)),
+                    new XElement(
+                        "filter",
+                        new XAttribute("type", "and"),
+                        new XElement(
+                            "condition",
+                            new XAttribute("entityname", TypeAlias), new XAttribute("attribute", CatalogKindColumn), new XAttribute("operator", "eq"),
+                            new XAttribute("value", (int)EventTypeCatalogKind.Task)),
+                        new XElement(
+                            "condition",
+                            new XAttribute("entityname", ActionAlias), new XAttribute("attribute", EngineEventRegardingLock.RightColumn), new XAttribute("operator", "in"),
+                            RightValues(rights))))))
+            .ToString(SaveOptions.DisableFormatting);
+    }
+
+    /// <summary>
+    /// One row, or null when it names no event id or none of the <paramref name="requested"/> rights (a row the filter cannot have returned).
+    /// An event's right is its own lookup, or, for a Task found through its Action, that Action's right; whichever of the two was asked for
+    /// (a Task whose own right and whose Action's right differ is shown under the one the caller asked about, never under a right they did not).
+    /// </summary>
+    private static ActualEvent? EventOf(JsonElement row, IReadOnlySet<Guid> requested)
+    {
+        var own = GuidOf(row, RightValueColumn);
+        var viaAction = LinkedGuidOf(row, ActionAlias, EngineEventRegardingLock.RightColumn);
+        if (GuidOf(row, EventIdColumn) is not { } eventId
+            || (own is { } o && requested.Contains(o) ? o : viaAction is { } a && requested.Contains(a) ? a : (Guid?)null) is not { } rightId)
         {
             return null;
         }
 
         var kind = ActualEventKind.Event;
-        if (row.TryGetProperty(EventTypeNavigation, out var type) && type.ValueKind == JsonValueKind.Object
-            && IntOf(type, "sprk_catalogkind") is { } catalogKind)
+        if (LinkedIntOf(row, TypeAlias, CatalogKindColumn) is { } catalogKind)
         {
             kind = catalogKind == (int)EventTypeCatalogKind.Action ? ActualEventKind.Action
                 : catalogKind == (int)EventTypeCatalogKind.Task ? ActualEventKind.Task
@@ -222,6 +286,29 @@ public sealed class ActualEventReader
             DateOf(row, "sprk_basedate"), DateOf(row, EventStateColumns.DueDate), DateOf(row, EngineEventColumns.FinalDueDate), DateOf(row, EventStateColumns.CompletedDate),
             stamped, ruleKey, ruleVersion, TextOf(row, EngineEventColumns.MemberKey), TextOf(row, EngineEventColumns.BlockId), GuidOf(row, SourceActionValueColumn));
     }
+
+    /// <summary>
+    /// A linked row's column as a FetchXML answer carries it: <c>alias.column</c> (the Web API's spelling; <c>alias_x002e_column</c> where the dot is
+    /// escaped; a lookup also as <c>alias._column_value</c>).
+    /// </summary>
+    private static JsonElement? LinkedOf(JsonElement row, string alias, string column)
+    {
+        foreach (var key in new[] { $"{alias}.{column}", $"{alias}_x002e_{column}", $"{alias}._{column}_value" })
+        {
+            if (row.TryGetProperty(key, out var element))
+            {
+                return element;
+            }
+        }
+
+        return null;
+    }
+
+    private static int? LinkedIntOf(JsonElement row, string alias, string column) =>
+        LinkedOf(row, alias, column) is { ValueKind: JsonValueKind.Number } element && element.TryGetInt32(out var value) ? value : null;
+
+    private static Guid? LinkedGuidOf(JsonElement row, string alias, string column) =>
+        LinkedOf(row, alias, column) is { ValueKind: JsonValueKind.String } element && System.Guid.TryParse(element.GetString(), out var id) && id != System.Guid.Empty ? id : null;
 
     private static Guid? GuidOf(JsonElement row, string column) =>
         TextOf(row, column) is { } text && System.Guid.TryParse(text, out var id) && id != System.Guid.Empty ? id : null;
@@ -244,17 +331,5 @@ public sealed class ActualEventReader
 
         var parsed = LocalDatePattern.Iso.Parse(text[..10]);
         return parsed.Success ? parsed.Value : null;
-    }
-
-    /// <summary>The part of a next-page link after the Web API root, which is what <see cref="IDataverseUserClient.GetAsync"/> takes; null when it is not a link into this API.</summary>
-    private static string? RelativeOf(string? link)
-    {
-        if (link is null)
-        {
-            return null;
-        }
-
-        var at = link.IndexOf(ApiPrefix, StringComparison.OrdinalIgnoreCase);
-        return at < 0 ? null : link[(at + ApiPrefix.Length)..];
     }
 }

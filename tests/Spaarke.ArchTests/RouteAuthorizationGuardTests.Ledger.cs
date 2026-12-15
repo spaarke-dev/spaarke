@@ -2406,11 +2406,11 @@ public partial class RouteAuthorizationGuardTests
             + "forbidden, and neither is written. The body's rightId is checked by the service against the Task's own Action (ActionRightSource; refused today)."),
         new HandlerDecision("GET /api/rules/rights/{id:guid}/timeline", "GetRightTimeline", "IDataverseUserClient", new[] { "TimelineService.GetRightAsync", "ActualEventReader.ReadAsync" },
             "spaarke-rules-engine-r1 task 420: the route names one IP right. The right is first read as the caller (TimelineService.cs:179, FactCaller.ForUser: an unreadable right is the uniform 404, "
-            + "before any event is read), then its recorded events through IDataverseUserClient as the caller (ActualEventReader.cs:140, row security decides: an event the "
+            + "before any event is read), then its recorded events through IDataverseUserClient as the caller (ActualEventReader.cs:150, row security decides: an event the "
             + "caller cannot read is in no entry; their refusal is 403). Nothing is written. 401/403/404 are proven by TimelineAuthTests."),
         new HandlerDecision("GET /api/rules/families/{id:guid}/timeline", "GetFamilyTimeline", "IDataverseUserClient", new[] { "TimelineService.GetFamilyAsync", "ActualEventReader.ReadAsync" },
             "spaarke-rules-engine-r1 task 420: the route names a family; its members are listed as the caller (IFamilyMemberSource) and each member right is read as the caller, so a member the caller cannot read is omitted. The right is first read as the caller (TimelineService.cs:179, FactCaller.ForUser: an unreadable right is the uniform 404, "
-            + "before any event is read), then its recorded events through IDataverseUserClient as the caller (ActualEventReader.cs:140, row security decides: an event the "
+            + "before any event is read), then its recorded events through IDataverseUserClient as the caller (ActualEventReader.cs:150, row security decides: an event the "
             + "caller cannot read is in no entry; their refusal is 403). Nothing is written. 401/403/404 are proven by TimelineAuthTests."),
         new HandlerDecision("POST /api/ai/rag/send-to-index", "SendToIndex", "AuthorizationService", Array.Empty<string>(),
             "Every body DocumentId is authorized as the caller "

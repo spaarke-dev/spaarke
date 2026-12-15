@@ -59,6 +59,103 @@ internal sealed class UserClientFake : IDataverseUserClient
     }
 }
 
+/// <summary>
+/// A small Dataverse that ANSWERS THE EVENTS FETCHXML (issue #4333): it parses the request's FetchXML and evaluates its filter, its outer links
+/// and the columns it asks for over the events it is given, as the caller who can read only the events not marked <see cref="Unreadable"/>. A
+/// link to an event the caller cannot read is null, as Dataverse's caller-scoped join does. It models only what the reader's query uses
+/// (<c>or</c>/<c>and</c> filters; <c>in</c>, <c>eq</c> and <c>not-null</c> conditions on the event, on the type link <c>et</c> and on the Action link <c>act</c>), so
+/// a query that drops an arm, asks for the wrong right or reads another link answers differently and a test about it fails.
+/// </summary>
+internal sealed class FetchXmlEventStore
+{
+    private readonly Dictionary<Guid, (JsonObject Row, Guid? RegardingEvent)> _events = [];
+
+    /// <summary>Events the caller's own security hides (they are in no answer and in no join).</summary>
+    public HashSet<Guid> Unreadable { get; } = [];
+
+    /// <summary>Adds an event. <paramref name="regardingEvent"/> is its <c>sprk_regardingevent</c> lookup (null for none).</summary>
+    public FetchXmlEventStore Add(JsonObject row, Guid? regardingEvent = null)
+    {
+        var copy = (JsonObject)row.DeepClone();
+        foreach (var key in copy.Select(p => p.Key).Where(k => k.StartsWith("act.", StringComparison.Ordinal)).ToList())
+        {
+            copy.Remove(key); // the Action link is computed by the store, never seeded
+        }
+
+        _events[Guid.Parse(row["sprk_eventid"]!.GetValue<string>())] = (copy, regardingEvent);
+        return this;
+    }
+
+    /// <summary>The answer to one GET of the events set.</summary>
+    public DataverseUserResponse Answer(string path)
+    {
+        var query = path[(path.IndexOf("fetchXml=", StringComparison.Ordinal) + "fetchXml=".Length)..];
+        var fetch = System.Xml.Linq.XElement.Parse(Uri.UnescapeDataString(query));
+        var entity = fetch.Element("entity")!;
+        var filter = entity.Element("filter")!;
+        var asked = entity.Elements("attribute").Select(a => (string)a.Attribute("name")!).ToHashSet(StringComparer.Ordinal);
+        var rows = new List<JsonObject>();
+        foreach (var (id, (row, regarding)) in _events.Where(e => !Unreadable.Contains(e.Key)))
+        {
+            var action = regarding is { } a && !Unreadable.Contains(a) && _events.TryGetValue(a, out var found) ? found.Row : null;
+            if (!Matches(filter, row, action))
+            {
+                continue;
+            }
+
+            var answer = new JsonObject();
+            foreach (var (key, value) in row)
+            {
+                var column = key.StartsWith('_') ? key[1..^"_value".Length] : key;
+                if (key == "et.sprk_catalogkind" || asked.Contains(column))
+                {
+                    answer[key] = value?.DeepClone();
+                }
+            }
+
+            if (action?["_sprk_regardingipright_value"] is { } actionRight)
+            {
+                answer["act.sprk_regardingipright"] = actionRight.DeepClone();
+            }
+
+            rows.Add(answer);
+        }
+
+        return UserClientFake.Page(rows);
+    }
+
+    private static bool Matches(System.Xml.Linq.XElement filter, JsonObject row, JsonObject? action)
+    {
+        var parts = filter.Elements("condition").Select(c => Holds(c, row, action))
+            .Concat(filter.Elements("filter").Select(f => Matches(f, row, action))).ToList();
+        return (string?)filter.Attribute("type") == "or" ? parts.Any(p => p) : parts.All(p => p);
+    }
+
+    private static bool Holds(System.Xml.Linq.XElement condition, JsonObject row, JsonObject? action)
+    {
+        var attribute = (string)condition.Attribute("attribute")!;
+        var actual = (string?)condition.Attribute("entityname") switch
+        {
+            null => row["_" + attribute + "_value"] ?? row[attribute],
+            "act" => action?["_" + attribute + "_value"],
+            "et" => row["et." + attribute],
+            var other => throw new InvalidOperationException("the store does not model the link " + other),
+        };
+        if (actual is null)
+        {
+            return false;
+        }
+
+        if ((string?)condition.Attribute("operator") == "not-null")
+        {
+            return true; // actual is not null here
+        }
+
+        var values = condition.Elements("value").Select(v => v.Value).Concat(condition.Attribute("value") is { } one ? [one.Value] : []).ToList();
+        return values.Any(v => string.Equals(v, actual.ToString(), StringComparison.OrdinalIgnoreCase));
+    }
+}
+
 /// <summary>A family source that answers a fixed result and records the caller it was asked for.</summary>
 internal sealed class FamilySourceFake(FamilyMembersResult result) : IFamilyMemberSource
 {
@@ -128,8 +225,21 @@ internal sealed class TimelineHarness
             ["sprk_blockid"] = blockId,
             ["_sprk_sourceaction_value"] = sourceAction?.ToString(),
             ["_sprk_regardingipright_value"] = right.ToString(),
-            ["sprk_EventType_Ref"] = new JsonObject { ["sprk_catalogkind"] = 100000001 },
+            ["et.sprk_catalogkind"] = 100000001,
         };
+
+    /// <summary>
+    /// A recorded engine Task as the FetchXML read answers it when the Task carries NO right of its own and is found through its Action: the right
+    /// is the Action's, under the link alias (issue #4333).
+    /// </summary>
+    public static JsonObject EngineTaskUnderAction(
+        Guid actionRight, Guid eventId, string typeCode, string ruleKey, int ruleVersion, string memberKey, string blockId, string due, Guid sourceAction)
+    {
+        var row = EngineTask(actionRight, eventId, typeCode, ruleKey, ruleVersion, memberKey, blockId, due, sourceAction: sourceAction);
+        row.Remove("_sprk_regardingipright_value");
+        row["act.sprk_regardingipright"] = actionRight.ToString();
+        return row;
+    }
 
     /// <summary>A recorded Action row.</summary>
     public static JsonObject Action(Guid right, Guid eventId, string typeCode, string baseDate) => new()
@@ -140,7 +250,7 @@ internal sealed class TimelineHarness
         ["statuscode"] = 659490002,
         ["sprk_basedate"] = baseDate + "T00:00:00Z",
         ["_sprk_regardingipright_value"] = right.ToString(),
-        ["sprk_EventType_Ref"] = new JsonObject { ["sprk_catalogkind"] = 100000000 },
+        ["et.sprk_catalogkind"] = 100000000,
     };
 }
 
