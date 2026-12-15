@@ -1013,7 +1013,9 @@ internal sealed partial class RecordCreationService
         if (source is MappingSourceAccess.NoColumn or MappingSourceAccess.NotRestricted)
             return (null, item, mappedValues, defaultColumns, null);
 
-        var access = await InCreateAccessPermissionAsync(table, item, stampPlan, rootFloor, ct).ConfigureAwait(false);
+        var access = await InCreateAccessPermissionAsync(
+                table, item, stampPlan, rootFloor, OwnAccessPermissionMapped(item, mappedValues, defaultColumns), ct)
+            .ConfigureAwait(false);
         if (access.EndsRestricted)
             return (null, item, mappedValues, defaultColumns, access);
 
