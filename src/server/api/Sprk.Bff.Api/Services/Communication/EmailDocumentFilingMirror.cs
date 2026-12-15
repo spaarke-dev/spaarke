@@ -4,7 +4,6 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Communication.Engine;
-using Sprk.Bff.Api.Services.Communication.Models;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Documents;
 
@@ -1122,8 +1121,9 @@ public sealed partial class EmailDocumentFilingMirror
     private static IEnumerable<EntityReference> PriorOfMarker(EmailDocumentFilingPendingMarker.ParsedMarker marker) =>
         marker.State == EmailDocumentFilingPendingMarker.MarkerState.Valid ? marker.Prior : [];
 
-    private static bool IsEmail(Entity communication) =>
-        communication.GetAttributeValue<OptionSetValue>(CommunicationTypeColumn)?.Value == (int)CommunicationType.Email;
+    /// <summary>#3880: a communication whose documents follow it — an Email or a Message (<see cref="EmailDocumentClassifier.HasFollowers"/>,
+    /// the one rule). The name is kept so every gate that asks it reads as before.</summary>
+    private static bool IsEmail(Entity communication) => EmailDocumentClassifier.HasFollowers(communication);
 
     private static bool IsSubmissionDocument(Entity document) =>
         document.GetAttributeValue<bool?>(InheritedAccessPermission.SubmissionMarkerColumn) == true;
