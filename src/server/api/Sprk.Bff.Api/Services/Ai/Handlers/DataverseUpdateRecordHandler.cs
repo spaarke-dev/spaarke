@@ -899,15 +899,26 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
         AnalysisTool tool, Guid documentId, string entitySetName, string? primaryIdAttribute, DataverseWriteItemMapper.MappedItem item,
         DateTimeOffset startedAt, CancellationToken ct)
     {
+        // Keyed by the NORMALIZED column (task 156 review). The mapper already refuses a column named twice (MapCoreAsync); a
+        // duplicate that reached here anyway is refused, never decided on one of its two values.
         var changes = new Dictionary<string, Microsoft.Xrm.Sdk.EntityReference?>(StringComparer.OrdinalIgnoreCase);
+        var duplicate = false;
         foreach (var column in item.Columns)
-            changes[column] = null;
+            duplicate |= !Sprk.Bff.Api.Services.Communication.EmailDocumentWriteGate.TryAddChange(changes, column, null);
         foreach (var lookup in item.Lookups)
-            changes[lookup.Column] = new Microsoft.Xrm.Sdk.EntityReference(lookup.RelatedTable, lookup.RecordId);
-        if (!changes.Keys.Any(c => Sprk.Bff.Api.Services.Communication.EmailDocumentWriteGate.TriggerColumns.Contains(
-                Sprk.Bff.Api.Services.Access.SecureRootInheritance.NormalizeColumn(c))))
         {
+            changes[Sprk.Bff.Api.Services.Access.SecureRootInheritance.NormalizeColumn(lookup.Column)] =
+                new Microsoft.Xrm.Sdk.EntityReference(lookup.RelatedTable, lookup.RecordId);
+        }
+
+        if (!changes.Keys.Any(Sprk.Bff.Api.Services.Communication.EmailDocumentWriteGate.TriggerColumns.Contains))
             return null;
+
+        if (duplicate)
+        {
+            _logger.LogWarning("[dataverse.update_record] document {DocumentId}: the item names a column twice; refused", documentId);
+            return Error(tool, Sprk.Bff.Api.Services.RecordCreation.RecordCreationService.NotAvailableToFileUnder,
+                DataverseUserClientErrorCodes.AccessDenied, startedAt);
         }
 
         // The row is read AS THE CALLER before the gate reads anything app-only: a document the caller cannot see gets the error a

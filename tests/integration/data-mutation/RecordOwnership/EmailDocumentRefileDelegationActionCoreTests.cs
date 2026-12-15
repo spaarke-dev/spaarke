@@ -213,6 +213,54 @@ public sealed class EmailDocumentRefileDelegationActionCoreTests
         RefusedLikeTheChatTool(refusal, version, document);
     }
 
+    // ── Task 156 review: a playbook never re-parents a document; one value per column ─────────────────────────────
+
+    /// <summary>A document the person cannot see, linked to no communication.</summary>
+    private static readonly Guid HiddenOrdinary = Guid.Parse("15615615-0000-4000-8000-000000000c22");
+
+    /// <summary>A document id no row has.</summary>
+    private static readonly Guid MissingDocument = Guid.Parse("15615615-0000-4000-8000-000000000c23");
+
+    [Fact]
+    public async Task AParentDocumentBind_ToAHiddenEmailArchive_AHiddenOrdinaryDocument_OrAMissingRow_GetsByteIdenticalRefusals()
+    {
+        // Must fire: before the review fix a confirmed proposal written AS its person reached the gate's parent-document rule,
+        // which reads the new parent app-only: an email archive (or a missing row) was refused there, an ordinary document went
+        // on to the core's own path, so the answer told the kinds apart (uac-r2 condition 4).
+        _world.Document(HiddenOrdinary, ("sprk_matter", MatterRef(OldMatter)));
+        _invisible.Add(Eml);
+        _invisible.Add(HiddenOrdinary);
+        var version = _world.Directory.Version("sprk_communication", CommunicationId);
+        var reader = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        var gate = new EmailDocumentWriteGate(reader.Object, NullLogger<EmailDocumentWriteGate>.Instance);
+
+        var refusals = new List<RecordOwnerUnresolvedException>();
+        foreach (var parent in new[] { Eml, HiddenOrdinary, MissingDocument })
+        {
+            refusals.Add(await Refused(Core(gate: gate), Input(Ordinary, Person,
+                lookups: [new RenderedLookup("sprk_ParentDocument", "sprk_document", parent.ToString("D"))])));
+        }
+
+        refusals.Select(r => (r.RefusalCode, r.Message, r.GetType())).Distinct().Should().ContainSingle("no answer tells the kinds apart");
+        RefusedLikeTheChatTool(refusals[0], version, Ordinary);
+        reader.Invocations.Should().BeEmpty("the new parent is never read: the change is refused before the gate");
+        Held(_world.Row(Ordinary), "sprk_parentdocument").Should().BeNull();
+    }
+
+    [Fact]
+    public async Task AColumnNamedTwice_APlainKeyBesideItsBind_IsRefused_AndNothingIsWritten()
+    {
+        // Must fire: before the review fix the change set held both spellings; the gate decided on the ordinary document's own
+        // path and the core wrote a payload that both clears and binds sprk_matter.
+        var version = _world.Directory.Version("sprk_communication", CommunicationId);
+
+        var refusal = await Refused(Core(), Input(Ordinary, Person,
+            lookups: [new RenderedLookup("sprk_Matter", "sprk_matter", NewMatter.ToString("D"))],
+            fields: new() { ["sprk_matter"] = null }));
+
+        RefusedLikeTheChatTool(refusal, version, Ordinary);
+    }
+
     [Fact]
     public async Task AHostWithoutTheGate_RefusesADocumentLinkChange()
     {

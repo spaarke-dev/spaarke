@@ -376,6 +376,29 @@ public sealed class EmailDocumentRefileDelegationChatToolTests : IClassFixture<E
         NothingWritten(version);
     }
 
+    [Theory]
+    [InlineData("eml")]
+    [InlineData("ordinary")]
+    public async Task AColumnNamedTwice_IsRefused_AndNothingIsWritten(string which)
+    {
+        // Task 156 review: one value per column. The tool's mapper refuses a column named twice (two spellings of one key) before
+        // the gate is asked; a plain key beside an @odata.bind never reaches it (the mapper accepts no annotation).
+        World.StandardDocuments();
+        var version = World.Directory.Version("sprk_communication", CommunicationId);
+
+        foreach (var second in new[] { "SPRK_MATTER", "sprk_matter@odata.bind" })
+        {
+            var result = await UpdateAsync(which == "eml" ? Eml : HandLinked, FullRights,
+                Lookup("sprk_matter", "sprk_matter", NewMatter), Value(second, $"/sprk_matters({NewMatter:D})"));
+
+            result.Success.Should().BeFalse();
+            result.ErrorCode.Should().Be(ToolErrorCodes.ValidationFailed, result.ErrorMessage);
+        }
+
+        NothingWritten(version);
+        Held(World.Row(HandLinked), "sprk_matter").Should().Be(OldMatter);
+    }
+
     [Fact]
     public async Task AnUnfileOfAnEmailDocument_IsRefused_AndNothingIsWritten()
     {

@@ -475,8 +475,11 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
         if (!string.Equals(entityLogicalName.Trim(), "sprk_document", StringComparison.OrdinalIgnoreCase))
             return null;
 
+        // Keyed by the NORMALIZED column (task 156 review); a column the mapping names twice (a plain key beside its bind) is
+        // refused, as the gate refuses it, never decided on one of its two values.
         var changes = new Dictionary<string, Microsoft.Xrm.Sdk.EntityReference?>(StringComparer.OrdinalIgnoreCase);
         var unreadable = false;
+        var duplicate = false;
         foreach (var (key, value) in fields)
         {
             var column = Sprk.Bff.Api.Services.Access.SecureRootInheritance.NormalizeColumn(key);
@@ -485,25 +488,28 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
 
             var target = DocumentLinkFields.All
                 .FirstOrDefault(f => string.Equals(f.LogicalName, column, StringComparison.OrdinalIgnoreCase))?.TargetEntityLogicalName;
+            Microsoft.Xrm.Sdk.EntityReference? change;
             switch (value)
             {
                 case null:
-                    changes[column] = null;
+                    change = null;
                     break;
                 case Microsoft.Xrm.Sdk.EntityReference reference:
-                    changes[column] = reference;
+                    change = reference;
                     break;
                 case string bind when target is not null
                     && bind.LastIndexOf('(') is var open and >= 0 && bind.EndsWith(')')
                     && Guid.TryParse(bind.AsSpan(open + 1, bind.Length - open - 2), out var id):
-                    changes[column] = new Microsoft.Xrm.Sdk.EntityReference(target, id);
+                    change = new Microsoft.Xrm.Sdk.EntityReference(target, id);
                     break;
                 default:
                     // sprk_isemailarchive (a flag) or a value of a shape no lookup has: the gate does not read it.
-                    changes[column] = null;
+                    change = null;
                     unreadable |= target is not null;
                     break;
             }
+
+            duplicate |= !Sprk.Bff.Api.Services.Communication.EmailDocumentWriteGate.TryAddChange(changes, key, change);
         }
 
         if (changes.Count == 0)
@@ -520,7 +526,7 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
         }
 
         Sprk.Bff.Api.Services.Communication.EmailDocumentWriteDecision decision;
-        if (unreadable || _emailDocumentGate is null)
+        if (unreadable || duplicate || _emailDocumentGate is null)
         {
             decision = Sprk.Bff.Api.Services.Communication.EmailDocumentWriteDecision.Refuse;
         }

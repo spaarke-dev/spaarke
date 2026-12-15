@@ -134,6 +134,38 @@ public class EmailDocumentWriteGateTests
                 .Concat(EmailDocumentWriteGate.NonMappableColumns));
     }
 
+    // ── Task 156 review: one value per column ──────────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("eml")]
+    [InlineData("ordinary")]
+    public async Task ADuplicateColumn_APlainKeyBesideItsBind_IsRefused_WithNothingRead(string which)
+    {
+        // Must fire: before the review fix the gate decided on one of the two values (a move to Target here) while the write
+        // could send the other (a clear).
+        _appOnly.Invocations.Clear();
+
+        var result = await DecideAsync(which == "eml" ? Eml : Standalone,
+            ("sprk_matter", null), ("sprk_Matter@odata.bind", Ref("sprk_matter", Target)));
+
+        result.Decision.Should().Be(EmailDocumentWriteDecision.Refuse);
+        result.Refusal.Should().Be(EmailDocumentWriteRefusal.DuplicateColumn);
+        result.Column.Should().Be("sprk_matter");
+        _appOnly.Invocations.Should().BeEmpty("a duplicate is refused before anything is read");
+    }
+
+    [Fact]
+    public void TryAddChange_KeysByTheNormalizedColumn_AndRefusesASecondSpelling()
+    {
+        var changes = new Dictionary<string, EntityReference?>(StringComparer.OrdinalIgnoreCase);
+
+        EmailDocumentWriteGate.TryAddChange(changes, "sprk_Matter@odata.bind", Ref("sprk_matter", Target)).Should().BeTrue();
+        EmailDocumentWriteGate.TryAddChange(changes, "sprk_matter", null).Should().BeFalse();
+
+        changes.Should().ContainSingle().Which.Key.Should().Be("sprk_matter");
+        changes["sprk_matter"]!.Id.Should().Be(Target, "the refused second spelling changed nothing");
+    }
+
     [Theory]
     [InlineData("eml")]
     [InlineData("attachment")]

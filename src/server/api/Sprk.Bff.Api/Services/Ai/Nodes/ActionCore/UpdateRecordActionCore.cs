@@ -640,8 +640,9 @@ internal sealed class UpdateRecordActionCore
     /// a document they cannot see, and one whose visibility cannot be told, get this core's update-only not-found
     /// (<see cref="DataverseUpdateHandler.RecordNotFoundRefusal"/>), so the answer never tells an email document from an ordinary
     /// one. A run with no person goes straight to the gate, which reads app-only.</para>
-    /// <para><b>Refusals.</b> Delegate (a move or an unfile of the communication), an identity link, Refuse, a gate fault and a host
-    /// without the gate all answer <c>DataverseUserClientErrorCodes.AccessDenied</c> with
+    /// <para><b>Refusals.</b> Any <c>sprk_parentdocument</c> change (refused first, nothing read: a playbook never re-parents a
+    /// document), a link column named twice, Delegate (a move or an unfile of the communication), an identity link, Refuse, a gate
+    /// fault and a host without the gate all answer <c>DataverseUserClientErrorCodes.AccessDenied</c> with
     /// <see cref="RecordCreationService.NotAvailableToFileUnder"/>, the chat tool's refusal; nothing is written.</para>
     /// </remarks>
     private async Task<RecordOwnerUnresolvedException?> RefuseEmailDocumentLinkChangeAsync(
@@ -650,8 +651,11 @@ internal sealed class UpdateRecordActionCore
         if (!string.Equals(input.EntityLogicalName.Trim(), "sprk_document", StringComparison.OrdinalIgnoreCase))
             return null;
 
+        // Keyed by the NORMALIZED column (task 156 review): a column the payload names twice (a plain key beside its bind) is
+        // refused below, as the gate refuses it, never decided on one of its two values.
         var changes = new Dictionary<string, Microsoft.Xrm.Sdk.EntityReference?>(StringComparer.OrdinalIgnoreCase);
         var unreadable = false;
+        var duplicate = false;
         foreach (var (key, value) in updatePayload)
         {
             var column = Sprk.Bff.Api.Services.Access.SecureRootInheritance.NormalizeColumn(key);
@@ -660,7 +664,7 @@ internal sealed class UpdateRecordActionCore
 
             if (!key.EndsWith("@odata.bind", StringComparison.OrdinalIgnoreCase))
             {
-                changes[key] = null;
+                duplicate |= !Sprk.Bff.Api.Services.Communication.EmailDocumentWriteGate.TryAddChange(changes, key, null);
                 continue;
             }
 
@@ -673,17 +677,32 @@ internal sealed class UpdateRecordActionCore
                 && value is string bind && bind.LastIndexOf('(') is var open and >= 0 && bind.EndsWith(')')
                 && Guid.TryParse(bind.AsSpan(open + 1, bind.Length - open - 2), out var id))
             {
-                changes[key] = new Microsoft.Xrm.Sdk.EntityReference(target, id);
+                duplicate |= !Sprk.Bff.Api.Services.Communication.EmailDocumentWriteGate.TryAddChange(
+                    changes, key, new Microsoft.Xrm.Sdk.EntityReference(target, id));
             }
             else
             {
-                changes[key] = null;
+                duplicate |= !Sprk.Bff.Api.Services.Communication.EmailDocumentWriteGate.TryAddChange(changes, key, null);
                 unreadable = true;
             }
         }
 
         if (changes.Count == 0)
             return null;
+
+        // Task 156 review: a playbook never re-parents a document. Any sprk_parentdocument change (set, cleared or bound) is refused
+        // here, with nothing read: the gate's parent-document rule reads the new parent app-only, with no AppendTo asked of the
+        // person, so an answer that depended on it would tell an email archive (or a missing row) from an ordinary document the
+        // person cannot see (uac-r2 condition 4). Same code and words as every other refusal here.
+        if (changes.ContainsKey(Sprk.Bff.Api.Services.Communication.EmailDocumentCommunicationLink.ParentDocumentColumn))
+        {
+            _logger.LogWarning("UpdateRecord: a parent-document change on document {DocumentId} was refused (a playbook never "
+                + "re-parents a document)", input.RecordId);
+            return new RecordOwnerUnresolvedException(
+                input.EntityLogicalName,
+                Sprk.Bff.Api.Infrastructure.Dataverse.DataverseUserClientErrorCodes.AccessDenied,
+                RecordCreationService.NotAvailableToFileUnder);
+        }
 
         bool visibleToPerson;
         if (input.ImpersonateSystemUserId is not { } person)
@@ -713,9 +732,14 @@ internal sealed class UpdateRecordActionCore
         using (var gateScope = _scopeFactory.CreateScope())
         {
             var gate = gateScope.ServiceProvider.GetService<Sprk.Bff.Api.Services.Communication.EmailDocumentWriteGate>();
-            if (unreadable || gate is null)
+            if (unreadable || duplicate || gate is null)
             {
-                if (gate is null)
+                if (duplicate)
+                {
+                    _logger.LogWarning(
+                        "UpdateRecord: the payload names a link column of document {DocumentId} twice; refused", input.RecordId);
+                }
+                else if (gate is null)
                 {
                     _logger.LogError(
                         "UpdateRecord: no email-document write gate is registered: a change to the links of document {DocumentId} is "

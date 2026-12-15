@@ -62,6 +62,10 @@ public enum EmailDocumentWriteRefusal
     /// <summary>A <c>sprk_parentdocument</c> change whose document or new parent could not be read app-only (a fault, a missing row,
     /// a target that is no document): refused, failing toward "email document".</summary>
     ParentUnclassified,
+
+    /// <summary>The change set names one column twice under two spellings (a plain key beside its <c>@odata.bind</c>, two cases):
+    /// which value the write sends is not known, so the gate cannot decide on it (task 156 review).</summary>
+    DuplicateColumn,
 }
 
 /// <summary>Where C goes when a write on one of its email documents is delegated to it (task 156, notes §3 and Q8).</summary>
@@ -236,6 +240,24 @@ public sealed class EmailDocumentWriteGate
     }
 
     /// <summary>
+    /// Adds one change to a writer's change set keyed by its NORMALIZED column (<c>SecureRootInheritance.NormalizeColumn</c>:
+    /// <c>sprk_Matter@odata.bind</c> → <c>sprk_matter</c>), so every reader of the set downstream sees logical names (task 156
+    /// review). <see langword="false"/>, and the set unchanged, when the set already names that column: the write names it twice
+    /// (a plain key beside its bind), and the writer refuses it as the gate refuses a duplicate
+    /// (<see cref="EmailDocumentWriteRefusal.DuplicateColumn"/>).
+    /// </summary>
+    public static bool TryAddChange(IDictionary<string, EntityReference?> changes, string key, EntityReference? target)
+    {
+        ArgumentNullException.ThrowIfNull(changes);
+        var column = SecureRootInheritance.NormalizeColumn(key);
+        if (changes.ContainsKey(column))
+            return false;
+
+        changes[column] = target;
+        return true;
+    }
+
+    /// <summary>
     /// Decides one pending write on document <paramref name="documentId"/> (see the class remarks).
     /// </summary>
     /// <param name="documentId">The document the write changes.</param>
@@ -255,6 +277,16 @@ public sealed class EmailDocumentWriteGate
             .ToArray();
         if (linkChanges.Length == 0)
             return EmailDocumentWriteGateResult.Of(EmailDocumentWriteDecision.Unchanged);
+
+        // One value per column (task 156 review): a change set naming the same column twice under two spellings (a plain key
+        // beside its bind) leaves the write to send one of them, and the gate would decide on the other. Refused, nothing read.
+        if (changes.Keys.GroupBy(SecureRootInheritance.NormalizeColumn, StringComparer.OrdinalIgnoreCase)
+                .FirstOrDefault(g => g.Count() > 1)?.Key is { } twice)
+        {
+            _logger.LogWarning(
+                "Email document write gate: document {DocumentId}: the write names column {Column} twice; refused", documentId, twice);
+            return Refused(EmailDocumentWriteRefusal.DuplicateColumn, twice, null);
+        }
 
         // Every document, before anything is read: these identity links are never a generic writer's to change.
         if (linkChanges.FirstOrDefault(c => AlwaysRefusedColumns.Contains(c.Column)).Column is { } identityColumn)
@@ -468,7 +500,8 @@ public sealed class EmailDocumentWriteGate
     private EmailDocumentWriteGateResult Refused(
         EmailDocumentWriteRefusal refusal, string? column, Guid? communicationId, EmailDocumentClass? documentClass = null)
     {
-        if (refusal is not (EmailDocumentWriteRefusal.CommunicationAmbiguous or EmailDocumentWriteRefusal.ListingTooLarge))
+        if (refusal is not (EmailDocumentWriteRefusal.CommunicationAmbiguous or EmailDocumentWriteRefusal.ListingTooLarge
+            or EmailDocumentWriteRefusal.DuplicateColumn))
         {
             _logger.LogWarning(
                 "Email document write gate: a write on an email document of communication {CommunicationId} cannot be read as " +
