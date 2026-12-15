@@ -841,6 +841,34 @@ public sealed class EmailDocumentRefileDelegationPutTests : IClassFixture<EmailD
         _fixture.User.Patches.Should().BeEmpty();
         Held(World.Row(Standalone), "sprk_parentdocument").Should().BeNull();
     }
+
+    [Fact]
+    public async Task A3_AParentTheCallerCannotFileUnder_Is403ByteForByte_AndTheGateIsNeverAsked()
+    {
+        // Uac-r2 review A3 (2026-12-15): the caller's AppendTo on the new parent answers BEFORE the gate, so the gate's app-only
+        // reads (which differ for a hidden email archive, a hidden ordinary document and a missing row) never happen.
+        OrdinaryDocuments();
+        var missing = Guid.Parse("15615615-0000-4000-8000-000000000306");
+        var answers = new List<PutAnswer>();
+        foreach (var parent in new[] { Eml, OrdinaryParent, missing })
+        {
+            World.AppOnly.Invocations.Clear();
+
+            answers.Add(await PutAsync(Standalone, new { parentDocumentLookup = parent }, NoAppendTo));
+
+            World.AppOnly.Invocations
+                .Where(i => i.Method.Name == nameof(IGenericEntityService.RetrieveAsync)
+                            && i.Arguments.OfType<Guid>().Any(id => id == Standalone || id == parent))
+                .Should().BeEmpty($"the gate is never asked about the document or its new parent ({parent})");
+        }
+
+        answers[0].Status.Should().Be(HttpStatusCode.Forbidden, answers[0].Body);
+        answers[1].ShouldBeIdenticalTo(answers[0]);
+        answers[2].ShouldBeIdenticalTo(answers[0]);
+        NamesNoCommunication(answers[0]);
+        _fixture.DocumentUpdates.Should().BeEmpty();
+        _fixture.User.Patches.Should().BeEmpty();
+    }
 }
 
 /// <summary>One answer of the route: status, body text and every header (response and content).</summary>

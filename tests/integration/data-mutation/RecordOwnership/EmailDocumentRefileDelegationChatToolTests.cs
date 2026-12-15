@@ -588,4 +588,31 @@ public sealed class EmailDocumentRefileDelegationChatToolTests : IClassFixture<E
         result.ErrorMessage.Should().Be("You do not have permission to file this record under the sprk_document it names.");
         _fixture.User.Patches.Should().BeEmpty();
     }
+    [Fact]
+    public async Task A3_AParentTheCallerMayNotFileUnder_IsTheToolsAppendToDenial_AndTheGateIsNeverAsked()
+    {
+        // Uac-r2 review A3 (2026-12-15): the caller's AppendTo on the new parent answers BEFORE the gate, so the gate's app-only
+        // reads (which differ for a hidden email archive, a hidden ordinary document and a missing row) never happen.
+        OrdinaryDocuments();
+        var missing = Guid.Parse("15615615-0000-4000-8000-000000000406");
+        var messages = new List<string?>();
+        foreach (var parent in new[] { Eml, OrdinaryParent, missing })
+        {
+            _fixture.User.NoAppendTo.Add(parent);
+            World.AppOnly.Invocations.Clear();
+
+            var result = await UpdateAsync(Standalone, FullRights, Lookup("sprk_parentdocument", "sprk_document", parent));
+
+            result.Success.Should().BeFalse();
+            result.ErrorCode.Should().Be(Sprk.Bff.Api.Infrastructure.Dataverse.DataverseUserClientErrorCodes.AccessDenied);
+            messages.Add(result.ErrorMessage);
+            World.AppOnly.Invocations
+                .Where(i => i.Method.Name == nameof(IGenericEntityService.RetrieveAsync)
+                            && i.Arguments.OfType<Guid>().Any(id => id == Standalone || id == parent))
+                .Should().BeEmpty($"the gate is never asked about the document or its new parent ({parent})");
+        }
+
+        messages.Should().OnlyContain(m => m == "You do not have permission to file this record under the sprk_document it names.");
+        _fixture.User.Patches.Should().BeEmpty();
+    }
 }

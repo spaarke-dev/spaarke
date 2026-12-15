@@ -941,6 +941,24 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
                 DataverseUserClientErrorCodes.AccessDenied, startedAt);
         }
 
+        // Uac-r2 condition 4 (and review A3, 2026-12-15): a parent-document change asks the caller's AppendTo on the new parent
+        // FIRST, before the gate reads anything app-only. A parent the caller may not file under answers with the denial an ordinary
+        // re-file under it gets, and the gate is never asked: its reads differ for an email archive, an ordinary document and a
+        // missing row, so asking it would tell them apart.
+        if (item.Lookups.FirstOrDefault(l => string.Equals(
+                Sprk.Bff.Api.Services.Access.SecureRootInheritance.NormalizeColumn(l.Column),
+                Sprk.Bff.Api.Services.Communication.EmailDocumentCommunicationLink.ParentDocumentColumn,
+                StringComparison.OrdinalIgnoreCase)) is { } parent)
+        {
+            var me = await CallerWriteAuthorization.WhoAmIAsync(_dataverse, ct).ConfigureAwait(false);
+            if (me.Failure is { } whoAmIFailure)
+                return MapClientError(tool, whoAmIFailure, startedAt);
+            var appendTo = await CallerWriteAuthorization.CheckCallerMayAppendToAsync(_dataverse, me.SystemUserId, [parent], ct)
+                .ConfigureAwait(false);
+            if (appendTo.Denied is { } hidden)
+                return Error(tool, hidden, DataverseUserClientErrorCodes.AccessDenied, startedAt);
+        }
+
         // Task 156 review: the source type's new value, as the body the tool sends carries it (the gate refuses one not given).
         var sourceType = default(Sprk.Bff.Api.Services.Communication.EmailDocumentSourceTypeWrite);
         if (changes.ContainsKey(Sprk.Bff.Api.Services.Communication.EmailDocumentClassifier.SourceTypeColumn))
@@ -958,20 +976,7 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
                 return null;
 
             case Sprk.Bff.Api.Services.Communication.EmailDocumentWriteDecision.RefuseIdentityLink:
-                // Uac-r2 condition 4: a parent-document refusal depends on what the new parent IS, so a parent the caller may not
-                // file under answers first, with the denial an ordinary re-file under it gets.
-                if (item.Lookups.FirstOrDefault(l => string.Equals(
-                        l.Column, decision.Column, StringComparison.OrdinalIgnoreCase)) is { } parent)
-                {
-                    var me = await CallerWriteAuthorization.WhoAmIAsync(_dataverse, ct).ConfigureAwait(false);
-                    if (me.Failure is { } whoAmIFailure)
-                        return MapClientError(tool, whoAmIFailure, startedAt);
-                    var appendTo = await CallerWriteAuthorization.CheckCallerMayAppendToAsync(_dataverse, me.SystemUserId, [parent], ct)
-                        .ConfigureAwait(false);
-                    if (appendTo.Denied is { } hidden)
-                        return Error(tool, hidden, DataverseUserClientErrorCodes.AccessDenied, startedAt);
-                }
-
+                // A parent document the caller may not file under was answered above, before the gate.
                 _logger.LogWarning("[dataverse.update_record] document {DocumentId}: the item names the identity link {Column} ({Refusal}); refused",
                     documentId, decision.Column, decision.Refusal);
                 return Error(tool, IdentityLinkMessage(decision.Column!),

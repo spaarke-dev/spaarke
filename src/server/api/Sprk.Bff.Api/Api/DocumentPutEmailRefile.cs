@@ -30,8 +30,8 @@ namespace Sprk.Bff.Api.Api;
 /// <para><b>Decisions.</b> Unchanged and OwnRefile → the route's existing path. RefuseIdentityLink → 400, nothing written:
 /// <c>IsEmailArchive</c>, <c>EmailLookup</c> and <c>EmailMessageId</c> on EVERY document; <c>ParentDocumentLookup</c> only by the gate's narrowed
 /// parent-document rule (an email document, or a new parent that would make it one; a read fault refuses), and only after the
-/// route's own question about the new parent (uac-r2 condition 4: a parent the caller cannot see answers as it always did, never
-/// the 400). Any other parent change keeps the route's existing path (task 188 r4d). Refuse → the route's not-found body.
+/// route's own question about the new parent, asked before the gate (uac-r2 condition 4 and review A3: a parent the caller cannot
+/// see answers as it always did, never the 400, and the gate reads nothing for it). Any other parent change keeps the route's existing path (task 188 r4d). Refuse → the route's not-found body.
 /// DelegateToCommunication → refused when the request also changes anything else (400) or names a <see cref="Guid.Empty"/> lookup
 /// (PUT cannot express a clear: the write path writes every set lookup as a reference, so it never unfiles C — not-found);
 /// otherwise uac-r2 G1, then the move, then (owner answer D1) C's Resolved status.</para>
@@ -162,6 +162,23 @@ internal static class DocumentPutEmailRefile
         if (!changes.Keys.Any(EmailDocumentWriteGate.TriggerColumns.Contains))
             return Outcome.Continue;
 
+        // Uac-r2 condition 4 (and review A3, 2026-12-15): a parent-document change asks the route's own question about the new
+        // parent (AppendTo, then THE external document narrowing, task 188 r4d) FIRST, before the gate reads anything app-only. A
+        // parent the caller cannot file under answers as a hidden or unappendable target always does, and the gate is never asked:
+        // its reads differ for an email archive, an ordinary document and a missing row, so asking it would tell them apart.
+        if (changes.TryGetValue(EmailDocumentCommunicationLink.ParentDocumentColumn, out var parent) && parent is not null
+            && await new DocumentRefileCore(ownership, restamper, children, logger)
+                .AuthorizeTargetsAsync(
+                    DocumentRefileCaller.ForRequest(context, authorization, probe), documentId,
+                    new Dictionary<string, EntityReference?> { [EmailDocumentCommunicationLink.ParentDocumentColumn] = parent }, ct)
+                .ConfigureAwait(false) is { } hidden)
+        {
+            logger.LogWarning(
+                "Document update {DocumentId} refused: the new parent document is not the caller's to file under ({Reason})",
+                documentId, hidden);
+            return Answer(Forbidden(hidden, traceId));
+        }
+
         var gate = context.RequestServices.GetRequiredService<EmailDocumentWriteGate>();
         var decision = await gate.DecideAsync(documentId, changes, ct).ConfigureAwait(false);
         switch (decision.Decision)
@@ -171,23 +188,6 @@ internal static class DocumentPutEmailRefile
                 return Outcome.Continue;
 
             case EmailDocumentWriteDecision.RefuseIdentityLink:
-                // Uac-r2 condition 4: a parent-document refusal depends on what the new parent IS, so it must not answer for a
-                // parent the caller cannot see. The route's own question about the target (AppendTo, then THE external document
-                // narrowing, task 188 r4d) answers first, with the answer a hidden or unappendable target always gets.
-                if (string.Equals(decision.Column, EmailDocumentCommunicationLink.ParentDocumentColumn, StringComparison.OrdinalIgnoreCase)
-                    && changes.TryGetValue(EmailDocumentCommunicationLink.ParentDocumentColumn, out var parent) && parent is not null
-                    && await new DocumentRefileCore(ownership, restamper, children, logger)
-                        .AuthorizeTargetsAsync(
-                            DocumentRefileCaller.ForRequest(context, authorization, probe), documentId,
-                            new Dictionary<string, EntityReference?> { [EmailDocumentCommunicationLink.ParentDocumentColumn] = parent }, ct)
-                        .ConfigureAwait(false) is { } hidden)
-                {
-                    logger.LogWarning(
-                        "Document update {DocumentId} refused: the new parent document is not the caller's to file under ({Reason})",
-                        documentId, hidden);
-                    return Answer(Forbidden(hidden, traceId));
-                }
-
                 logger.LogWarning("Document update {DocumentId} refused: the body names the identity link {Column} ({Refusal})",
                     documentId, decision.Column, decision.Refusal);
                 return Answer(IdentityLinkRefused(
