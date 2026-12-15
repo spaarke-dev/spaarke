@@ -1,0 +1,435 @@
+using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Services.Communication.Engine;
+using Sprk.Bff.Api.Services.Communication.Models;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Services.Communication;
+
+/// <summary>
+/// spaarkeai-word-add-in-r1 task 156 (part 156a): <see cref="EmailDocumentWriteGate"/> decides, for a pending write on one
+/// document, Unchanged / RefuseIdentityLink / OwnRefile / DelegateToCommunication / Refuse. The movable set is the mirror's
+/// (classifier Archive, ArchiveChild or EmailAttachment; C an email; no invoice submission in C's listing); the inverse map is
+/// notes §3, row by row. Doubles: the app-only entity service only (an in-memory row store, strict).
+/// </summary>
+public class EmailDocumentWriteGateTests
+{
+    private static readonly Guid C = Guid.Parse("15615615-0000-4000-8000-000000000001");
+    private static readonly Guid OtherC = Guid.Parse("15615615-0000-4000-8000-000000000002");
+    private static readonly Guid Eml = Guid.Parse("15615615-0000-4000-8000-000000000011");
+    private static readonly Guid Attachment = Guid.Parse("15615615-0000-4000-8000-000000000012");
+    private static readonly Guid SavedAttachment = Guid.Parse("15615615-0000-4000-8000-000000000013");
+    private static readonly Guid HandLinked = Guid.Parse("15615615-0000-4000-8000-000000000014");
+    private static readonly Guid Standalone = Guid.Parse("15615615-0000-4000-8000-000000000015");
+    private static readonly Guid Matter = Guid.Parse("15615615-0000-4000-8000-000000000021");
+    private static readonly Guid OtherMatter = Guid.Parse("15615615-0000-4000-8000-000000000022");
+    private static readonly Guid Project = Guid.Parse("15615615-0000-4000-8000-000000000023");
+    private static readonly Guid Target = Guid.Parse("15615615-0000-4000-8000-000000000031");
+
+    private readonly Mock<IGenericEntityService> _appOnly = new(MockBehavior.Strict);
+    private readonly Dictionary<(string Table, Guid Id), Entity> _rows = new();
+    private bool _listingTooLarge;
+
+    public EmailDocumentWriteGateTests()
+    {
+        _appOnly
+            .Setup(e => e.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns((string table, Guid id, string[] columns, CancellationToken _) =>
+            {
+                var row = _rows[(table, id)];
+                var copy = new Entity(table, id);
+                foreach (var column in columns.Where(row.Contains))
+                    copy[column] = row[column];
+                return Task.FromResult(copy);
+            });
+        _appOnly
+            .Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .Returns((QueryExpression query, CancellationToken _) => Task.FromResult(Answer(query)));
+
+        // The standard world: an email communication C filed to Matter (Resolved); its .eml, an attachment linked to C, one saved
+        // under the .eml, each on the direct matter lookup; a document hand-linked to C (no email source type).
+        Communication(C, CommunicationType.Email, AssociationStatusCodes.Resolved);
+        Document(Eml, ("sprk_relatedcommunication", Ref("sprk_communication", C)), ("sprk_isemailarchive", true),
+            ("sprk_matter", Ref("sprk_matter", Matter)));
+        Document(Attachment, ("sprk_relatedcommunication", Ref("sprk_communication", C)), EmailAttachmentSource,
+            ("sprk_matter", Ref("sprk_matter", Matter)));
+        Document(SavedAttachment, ("sprk_parentdocument", Ref("sprk_document", Eml)), ("sprk_matter", Ref("sprk_matter", Matter)));
+        Document(HandLinked, ("sprk_relatedcommunication", Ref("sprk_communication", C)), ("sprk_matter", Ref("sprk_matter", Matter)));
+    }
+
+    private EmailDocumentWriteGate Gate => new(_appOnly.Object, NullLogger<EmailDocumentWriteGate>.Instance);
+
+    private Task<EmailDocumentWriteGateResult> DecideAsync(Guid document, params (string Column, EntityReference? Target)[] changes) =>
+        Gate.DecideAsync(document, changes.ToDictionary(c => c.Column, c => c.Target), CancellationToken.None);
+
+    // ── §3 inverse map, row by row ───────────────────────────────────────────────────────────────
+
+    public static TheoryData<string, string, string> InverseMap => new()
+    {
+        { "sprk_matter", "sprk_matter", "sprk_regardingmatter" },
+        { "sprk_relatedmatter", "sprk_matter", "sprk_regardingmatter" },
+        { "sprk_project", "sprk_project", "sprk_regardingproject" },
+        { "sprk_relatedproject", "sprk_project", "sprk_regardingproject" },
+        { "sprk_invoice", "sprk_invoice", "sprk_regardinginvoice" },
+        { "sprk_relatedinvoice", "sprk_invoice", "sprk_regardinginvoice" },
+        { "sprk_workassignment", "sprk_workassignment", "sprk_regardingworkassignment" },
+        { "sprk_relatedworkassignment", "sprk_workassignment", "sprk_regardingworkassignment" },
+        { "sprk_relatedservicerequest", "sprk_servicerequest", "sprk_regardingservicerequest" },
+        { "sprk_relatedevent", "sprk_event", "sprk_regardingevent" },
+        { "sprk_relatedorganization", "sprk_organization", "sprk_regardingorganization" },
+        { "sprk_relatedcontact", "contact", "sprk_regardingperson" },
+    };
+
+    [Theory]
+    [MemberData(nameof(InverseMap))]
+    public async Task InverseMap_OneRecordNamed_DelegatesMovingCToThatRecord(string documentColumn, string table, string communicationColumn)
+    {
+        EmailDocumentWriteGate.CommunicationColumnFor(documentColumn).Should().Be(communicationColumn);
+
+        var result = await DecideAsync(Attachment, (documentColumn, Ref(table, Target)));
+
+        result.Decision.Should().Be(EmailDocumentWriteDecision.DelegateToCommunication);
+        result.CommunicationId.Should().Be(C);
+        result.DocumentClass.Should().Be(EmailDocumentClass.EmailAttachment);
+        result.Move!.Unfiles.Should().BeFalse();
+        result.Move.Target!.LogicalName.Should().Be(table);
+        result.Move.Target.Id.Should().Be(Target);
+        result.Move.CommunicationColumn.Should().Be(communicationColumn);
+        // Re-filing means moving: C's other regarding columns are cleared.
+        result.Move.CommunicationChanges.Should().HaveCount(RegardingFieldMap.All.Count);
+        result.Move.CommunicationChanges.Where(c => c.Value is not null).Should().ContainSingle()
+            .Which.Key.Should().Be(communicationColumn);
+    }
+
+    [Fact]
+    public void InverseMap_CoversEveryOwnedColumnAndNothingElse()
+    {
+        var rows = InverseMap.Select(r => (string)r[0]).ToArray();
+        rows.Should().BeEquivalentTo(EmailDocumentFilingMap.OwnedColumns);
+        EmailDocumentWriteGate.CommunicationColumnFor("sprk_relatedagreement").Should().BeNull();
+        EmailDocumentWriteGate.CommunicationColumnFor("sprk_relatedcommunication").Should().BeNull();
+    }
+
+    [Fact]
+    public void TriggerColumns_AreTheIdentityLinksTheOwnedColumnsAndTheNonMappableOnes()
+    {
+        EmailDocumentWriteGate.IdentityLinkColumns.Should().BeEquivalentTo(
+            "sprk_relatedcommunication", "sprk_parentdocument", "sprk_email", "sprk_isemailarchive");
+        EmailDocumentWriteGate.NonMappableColumns.Should().BeEquivalentTo(
+            "sprk_relatedagreement", "sprk_relatedtodo", "sprk_relatedvendororg", "sprk_canonicaldocument");
+        EmailDocumentWriteGate.TriggerColumns.Should().BeEquivalentTo(
+            EmailDocumentWriteGate.IdentityLinkColumns
+                .Concat(EmailDocumentFilingMap.OwnedColumns)
+                .Concat(EmailDocumentWriteGate.NonMappableColumns));
+    }
+
+    [Theory]
+    [InlineData("eml")]
+    [InlineData("attachment")]
+    [InlineData("saved")]
+    public async Task MovableSet_ArchiveArchiveChildAndEmailAttachment_AllDelegate(string which)
+    {
+        var (document, expected) = which switch
+        {
+            "eml" => (Eml, EmailDocumentClass.Archive),
+            "attachment" => (Attachment, EmailDocumentClass.EmailAttachment),
+            _ => (SavedAttachment, EmailDocumentClass.ArchiveChild),
+        };
+
+        var result = await DecideAsync(document, ("sprk_matter", Ref("sprk_matter", OtherMatter)));
+
+        result.Decision.Should().Be(EmailDocumentWriteDecision.DelegateToCommunication);
+        result.CommunicationId.Should().Be(C);
+        result.DocumentClass.Should().Be(expected);
+        result.CommunicationConfirmed.Should().BeTrue();
+        result.Move!.Target!.Id.Should().Be(OtherMatter);
+    }
+
+    [Fact]
+    public async Task RelatedOnlyColumn_TriggersDetection()
+    {
+        // A write of only a related column skips the writer's reparent; the gate still sees a re-file.
+        var result = await DecideAsync(Attachment, ("sprk_relatedorganization", Ref("sprk_organization", Target)));
+
+        result.Decision.Should().Be(EmailDocumentWriteDecision.DelegateToCommunication);
+        result.Move!.CommunicationColumn.Should().Be("sprk_regardingorganization");
+    }
+
+    [Fact]
+    public async Task ColumnSpellings_AreNormalized()
+    {
+        var result = await DecideAsync(Attachment, ("sprk_Matter@odata.bind", Ref("sprk_matter", OtherMatter)));
+
+        result.Decision.Should().Be(EmailDocumentWriteDecision.DelegateToCommunication);
+        result.Move!.CommunicationColumn.Should().Be("sprk_regardingmatter");
+    }
+
+    [Fact]
+    public async Task SameRecordInDirectAndRelatedColumns_IsOneRecord()
+    {
+        var result = await DecideAsync(Attachment,
+            ("sprk_matter", Ref("sprk_matter", OtherMatter)), ("sprk_relatedmatter", Ref("sprk_matter", OtherMatter)));
+
+        result.Decision.Should().Be(EmailDocumentWriteDecision.DelegateToCommunication);
+        result.Move!.Target!.Id.Should().Be(OtherMatter);
+    }
+
+    [Fact]
+    public async Task UnconfirmedC_StillDelegates_AndSaysSo()
+    {
+        Communication(C, CommunicationType.Email, AssociationStatusCodes.Suggested);
+
+        var result = await DecideAsync(Attachment, ("sprk_matter", Ref("sprk_matter", OtherMatter)));
+
+        result.Decision.Should().Be(EmailDocumentWriteDecision.DelegateToCommunication);
+        result.CommunicationConfirmed.Should().BeFalse();
+    }
+
+    // ── Unfile / refusals ────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task EveryFilingLookupCleared_DelegatesUnfilingC()
+    {
+        Document(Attachment, ("sprk_relatedcommunication", Ref("sprk_communication", C)), EmailAttachmentSource,
+            ("sprk_matter", Ref("sprk_matter", Matter)), ("sprk_relatedproject", Ref("sprk_project", Project)));
+
+        var result = await DecideAsync(Attachment, ("sprk_matter", null), ("sprk_relatedproject", new EntityReference("sprk_project", Guid.Empty)));
+
+        result.Decision.Should().Be(EmailDocumentWriteDecision.DelegateToCommunication);
+        result.Move!.Unfiles.Should().BeTrue();
+        result.Move.Target.Should().BeNull();
+        result.Move.CommunicationChanges.Values.Should().OnlyContain(v => v == null);
+    }
+
+    [Fact]
+    public async Task PartialClear_IsRefused()
+    {
+        Document(Attachment, ("sprk_relatedcommunication", Ref("sprk_communication", C)), EmailAttachmentSource,
+            ("sprk_matter", Ref("sprk_matter", Matter)), ("sprk_relatedproject", Ref("sprk_project", Project)));
+
+        var result = await DecideAsync(Attachment, ("sprk_relatedproject", null));
+
+        result.Decision.Should().Be(EmailDocumentWriteDecision.Refuse);
+        result.Refusal.Should().Be(EmailDocumentWriteRefusal.PartialClear);
+        result.Move.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task SeveralRecords_AreRefused()
+    {
+        var result = await DecideAsync(Attachment,
+            ("sprk_matter", Ref("sprk_matter", OtherMatter)), ("sprk_relatedproject", Ref("sprk_project", Project)));
+
+        result.Decision.Should().Be(EmailDocumentWriteDecision.Refuse);
+        result.Refusal.Should().Be(EmailDocumentWriteRefusal.SeveralRecords);
+        result.Move.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("sprk_relatedagreement", "sprk_agreement")]
+    [InlineData("sprk_relatedtodo", "sprk_todo")]
+    [InlineData("sprk_relatedvendororg", "sprk_organization")]
+    [InlineData("sprk_canonicaldocument", "sprk_document")]
+    public async Task NonMappableColumn_IsRefused(string column, string table)
+    {
+        var result = await DecideAsync(Attachment, (column, Ref(table, Target)));
+
+        result.Decision.Should().Be(EmailDocumentWriteDecision.Refuse);
+        result.Refusal.Should().Be(EmailDocumentWriteRefusal.NonMappable);
+        result.Column.Should().Be(column);
+    }
+
+    [Fact]
+    public async Task LookupNamingAnotherTable_IsRefusedAsNonMappable()
+    {
+        var result = await DecideAsync(Attachment, ("sprk_matter", Ref("sprk_project", Project)));
+
+        result.Decision.Should().Be(EmailDocumentWriteDecision.Refuse);
+        result.Refusal.Should().Be(EmailDocumentWriteRefusal.NonMappable);
+        result.Column.Should().Be("sprk_matter");
+    }
+
+    public static TheoryData<string, string> IdentityLinksOnEveryKindOfDocument()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (var column in new[] { "sprk_relatedcommunication", "sprk_parentdocument", "sprk_email", "sprk_isemailarchive" })
+        {
+            data.Add(column, "email");
+            data.Add(column, "non-email");
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(IdentityLinksOnEveryKindOfDocument))]
+    public async Task IdentityLink_IsRefusedOnEveryDocument_BeforeAnythingIsRead(string column, string kind)
+    {
+        var document = kind == "email" ? Attachment : Standalone;
+        Document(Standalone, ("sprk_matter", Ref("sprk_matter", Matter)));
+        _appOnly.Invocations.Clear();
+
+        var result = await DecideAsync(document,
+            ("sprk_matter", Ref("sprk_matter", OtherMatter)), (column, column == "sprk_isemailarchive" ? null : Ref("sprk_document", Target)));
+
+        result.Decision.Should().Be(EmailDocumentWriteDecision.RefuseIdentityLink);
+        result.Column.Should().Be(column);
+        _appOnly.Invocations.Should().BeEmpty("an identity link is refused on every document, with nothing read");
+    }
+
+    [Fact]
+    public async Task IdentityLink_ClearedInBindSpelling_IsRefused()
+    {
+        var result = await DecideAsync(SavedAttachment, ("sprk_ParentDocument@odata.bind", null));
+
+        result.Decision.Should().Be(EmailDocumentWriteDecision.RefuseIdentityLink);
+        result.Column.Should().Be("sprk_parentdocument");
+    }
+
+    // ── Own re-file (not in the mirror's movable set) ────────────────────────────────────────────
+
+    [Fact]
+    public async Task LinkedOnlyDocument_KeepsItsOwnRefile()
+    {
+        var result = await DecideAsync(HandLinked, ("sprk_matter", Ref("sprk_matter", OtherMatter)));
+
+        result.Decision.Should().Be(EmailDocumentWriteDecision.OwnRefile);
+        result.DocumentClass.Should().Be(EmailDocumentClass.LinkedOnly);
+        result.Move.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task InvoiceSubmission_AnyDocumentOfC_KeepsItsOwnRefile()
+    {
+        // The marker is on ANOTHER document of C: "invoice submission" is decided over C's whole listing.
+        _rows[("sprk_document", Eml)]["sprk_restrictedbysubmission"] = true;
+
+        var result = await DecideAsync(Attachment, ("sprk_matter", Ref("sprk_matter", OtherMatter)));
+
+        result.Decision.Should().Be(EmailDocumentWriteDecision.OwnRefile);
+        result.CommunicationId.Should().Be(C);
+        result.Move.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ChatCommunication_KeepsItsOwnRefile()
+    {
+        Communication(C, CommunicationType.TeamsMessage, AssociationStatusCodes.Resolved);
+
+        var result = await DecideAsync(Attachment, ("sprk_matter", Ref("sprk_matter", OtherMatter)));
+
+        result.Decision.Should().Be(EmailDocumentWriteDecision.OwnRefile);
+        result.Move.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task StandaloneAttachmentWithNoCommunication_KeepsItsOwnRefile()
+    {
+        // Q9: an email-attachment source type, but linked to no communication and saved under no .eml.
+        Document(Standalone, EmailAttachmentSource, ("sprk_matter", Ref("sprk_matter", Matter)));
+
+        var result = await DecideAsync(Standalone, ("sprk_matter", Ref("sprk_matter", OtherMatter)));
+
+        result.Decision.Should().Be(EmailDocumentWriteDecision.OwnRefile);
+        result.CommunicationId.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task DocumentUnderANonArchiveParent_KeepsItsOwnRefile()
+    {
+        Document(Standalone, ("sprk_parentdocument", Ref("sprk_document", HandLinked)));
+
+        var result = await DecideAsync(Standalone, ("sprk_matter", Ref("sprk_matter", OtherMatter)));
+
+        result.Decision.Should().Be(EmailDocumentWriteDecision.OwnRefile);
+        result.CommunicationId.Should().BeNull();
+    }
+
+    // ── Unchanged / fail closed ──────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task NonLinkEdit_IsUnchanged_AndReadsNothing()
+    {
+        var result = await Gate.DecideAsync(
+            Attachment,
+            new Dictionary<string, EntityReference?> { ["sprk_documentname"] = null, ["sprk_documentdescription"] = null },
+            CancellationToken.None);
+
+        result.Decision.Should().Be(EmailDocumentWriteDecision.Unchanged);
+        _appOnly.Invocations.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task DocumentOfTwoCommunications_IsRefused()
+    {
+        Communication(OtherC, CommunicationType.Email, AssociationStatusCodes.Resolved);
+        Document(SavedAttachment, ("sprk_parentdocument", Ref("sprk_document", Eml)),
+            ("sprk_relatedcommunication", Ref("sprk_communication", OtherC)), EmailAttachmentSource);
+
+        var result = await DecideAsync(SavedAttachment, ("sprk_matter", Ref("sprk_matter", OtherMatter)));
+
+        result.Decision.Should().Be(EmailDocumentWriteDecision.Refuse);
+        result.Refusal.Should().Be(EmailDocumentWriteRefusal.CommunicationAmbiguous);
+    }
+
+    [Fact]
+    public async Task ListingTooLargeToClassify_IsRefused()
+    {
+        _listingTooLarge = true;
+
+        var result = await DecideAsync(Attachment, ("sprk_matter", Ref("sprk_matter", OtherMatter)));
+
+        result.Decision.Should().Be(EmailDocumentWriteDecision.Refuse);
+        result.Refusal.Should().Be(EmailDocumentWriteRefusal.ListingTooLarge);
+    }
+
+    // ── The in-memory app-only store ─────────────────────────────────────────────────────────────
+
+    private static (string Column, object Value) EmailAttachmentSource =>
+        ("sprk_sourcetype", new OptionSetValue(EmailDocumentClassifier.SourceTypeEmailAttachment));
+
+    private static EntityReference Ref(string table, Guid id) => new(table, id);
+
+    private void Communication(Guid id, CommunicationType type, int status)
+    {
+        var row = new Entity("sprk_communication", id)
+        {
+            ["sprk_communicationtype"] = new OptionSetValue((int)type),
+            ["sprk_associationstatus"] = new OptionSetValue(status),
+        };
+        _rows[("sprk_communication", id)] = row;
+    }
+
+    private void Document(Guid id, params (string Column, object Value)[] columns)
+    {
+        var row = new Entity("sprk_document", id);
+        foreach (var (column, value) in columns)
+            row[column] = value;
+        _rows[("sprk_document", id)] = row;
+    }
+
+    private EntityCollection Answer(QueryExpression query)
+    {
+        var condition = query.Criteria.Conditions.Single();
+        var matches = _rows.Values
+            .Where(r => r.LogicalName == query.EntityName)
+            .Where(r => r.GetAttributeValue<EntityReference>(condition.AttributeName) is { } link
+                        && condition.Values.Select(v => (Guid)v).Contains(link.Id))
+            .Select(Copy)
+            .ToList();
+        return new EntityCollection(matches) { MoreRecords = _listingTooLarge };
+    }
+
+    private static Entity Copy(Entity row)
+    {
+        var copy = new Entity(row.LogicalName, row.Id);
+        foreach (var attribute in row.Attributes)
+            copy[attribute.Key] = attribute.Value;
+        return copy;
+    }
+}

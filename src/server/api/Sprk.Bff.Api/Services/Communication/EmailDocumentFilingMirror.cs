@@ -1122,10 +1122,14 @@ public sealed partial class EmailDocumentFilingMirror
     private static IEnumerable<EntityReference> PriorOfMarker(EmailDocumentFilingPendingMarker.ParsedMarker marker) =>
         marker.State == EmailDocumentFilingPendingMarker.MarkerState.Valid ? marker.Prior : [];
 
-    private static bool IsEmail(Entity communication) =>
+    /// <summary>Whether <paramref name="communication"/> is an email (its <c>sprk_communicationtype</c> is Email). Task 156: the
+    /// email-document write gate asks it too.</summary>
+    internal static bool IsEmail(Entity communication) =>
         communication.GetAttributeValue<OptionSetValue>(CommunicationTypeColumn)?.Value == (int)CommunicationType.Email;
 
-    private static bool IsSubmissionDocument(Entity document) =>
+    /// <summary>Whether <paramref name="document"/> carries the invoice-submission marker. Task 156: the email-document write gate
+    /// decides "invoice submission" with it over C's whole listing, as the mirror does.</summary>
+    internal static bool IsSubmissionDocument(Entity document) =>
         document.GetAttributeValue<bool?>(InheritedAccessPermission.SubmissionMarkerColumn) == true;
 
     /// <summary>
@@ -1153,7 +1157,15 @@ public sealed partial class EmailDocumentFilingMirror
     /// Every email document of <paramref name="communicationId"/> (see the class remarks), read app-only, its .eml archives first.
     /// More than <see cref="MaxEmailDocuments"/> in one listing throws (the caller answers unfinished): never a silent prefix.
     /// </summary>
-    private async Task<IReadOnlyList<Entity>> ReadEmailDocumentsAsync(Guid communicationId, CancellationToken ct)
+    private Task<IReadOnlyList<Entity>> ReadEmailDocumentsAsync(Guid communicationId, CancellationToken ct) =>
+        ReadEmailDocumentsAsync(_appOnly, communicationId, ct);
+
+    /// <summary>
+    /// <see cref="ReadEmailDocumentsAsync(Guid, CancellationToken)"/> through <paramref name="appOnly"/> (THE app-only entity service):
+    /// the one listing of C's email documents, which task 156's email-document write gate classifies too (no second copy of the query).
+    /// </summary>
+    internal static async Task<IReadOnlyList<Entity>> ReadEmailDocumentsAsync(
+        IGenericEntityService appOnly, Guid communicationId, CancellationToken ct)
     {
         var own = new QueryExpression(DocumentTable)
         {
@@ -1161,7 +1173,7 @@ public sealed partial class EmailDocumentFilingMirror
             PageInfo = new PagingInfo { Count = MaxEmailDocuments, PageNumber = 1 },
         };
         own.Criteria.AddCondition(RelatedCommunicationColumn, ConditionOperator.Equal, communicationId);
-        var linked = await _appOnly.RetrieveMultipleAsync(own, ct).ConfigureAwait(false);
+        var linked = await appOnly.RetrieveMultipleAsync(own, ct).ConfigureAwait(false);
         if (linked.MoreRecords)
             throw new ListingTooLargeException($"More than {MaxEmailDocuments} documents link to the communication.");
 
@@ -1178,7 +1190,7 @@ public sealed partial class EmailDocumentFilingMirror
                 PageInfo = new PagingInfo { Count = MaxEmailDocuments, PageNumber = 1 },
             };
             children.Criteria.AddCondition(ParentDocumentColumn, ConditionOperator.In, archives);
-            var saved = await _appOnly.RetrieveMultipleAsync(children, ct).ConfigureAwait(false);
+            var saved = await appOnly.RetrieveMultipleAsync(children, ct).ConfigureAwait(false);
             if (saved.MoreRecords)
                 throw new ListingTooLargeException($"More than {MaxEmailDocuments} documents are saved under the communication's archives.");
 
@@ -1196,7 +1208,7 @@ public sealed partial class EmailDocumentFilingMirror
 
     /// <summary>More than <see cref="MaxEmailDocuments"/> documents in one listing (task 158 part 2C: the backfill reports it as
     /// unfinished for that communication, never a partly applied prefix).</summary>
-    private sealed class ListingTooLargeException(string message) : InvalidOperationException(message);
+    internal sealed class ListingTooLargeException(string message) : InvalidOperationException(message);
 
     /// <summary>
     /// The passes (see the class remarks). <see langword="true"/> when every document that follows C (<see cref="Follows"/>,

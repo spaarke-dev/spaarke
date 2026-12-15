@@ -4,6 +4,7 @@ using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Access;
+using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Dataverse;
 
@@ -43,9 +44,7 @@ public sealed class DocumentRefileCore
 
     private const string DocumentTable = "sprk_document";
     private const string CommunicationTable = "sprk_communication";
-    private const string RelatedCommunicationColumn = "sprk_relatedcommunication";
     private const string ParentDocumentColumn = "sprk_parentdocument";
-    private const string EmailArchiveColumn = "sprk_isemailarchive";
 
     private readonly IRecordOwnershipResolver _ownership;
     private readonly CoreAncestorRestamper _restamper;
@@ -337,14 +336,15 @@ public sealed class DocumentRefileCore
         var dataverse = caller.AppOnlyDataverse!;
         try
         {
+            // Task 156: THE reading of a document's communication, shared with the email-document write gate.
             var document = await dataverse.RetrieveAsync(
-                DocumentTable, documentId, [RelatedCommunicationColumn, ParentDocumentColumn], ct);
-            var belongs = LinksTo(document, communicationId);
-            if (!belongs && document.GetAttributeValue<EntityReference>(ParentDocumentColumn) is { } parent && parent.Id != Guid.Empty)
+                DocumentTable, documentId, EmailDocumentCommunicationLink.DocumentColumns, ct);
+            var belongs = EmailDocumentCommunicationLink.LinksTo(document, communicationId);
+            if (!belongs && EmailDocumentCommunicationLink.ParentDocumentOf(document) is { } parentId)
             {
                 var eml = await dataverse.RetrieveAsync(
-                    DocumentTable, parent.Id, [RelatedCommunicationColumn, EmailArchiveColumn], ct);
-                belongs = eml.GetAttributeValue<bool?>(EmailArchiveColumn) == true && LinksTo(eml, communicationId);
+                    DocumentTable, parentId, EmailDocumentCommunicationLink.ArchiveColumns, ct);
+                belongs = EmailDocumentCommunicationLink.ArchiveCommunicationOf(eml) == communicationId;
             }
 
             if (!belongs)
@@ -370,9 +370,6 @@ public sealed class DocumentRefileCore
             return (Array.Empty<EntityReference>(), null, FinanceAuthorizationFilter.SystemFailureReasonCode);
         }
     }
-
-    private static bool LinksTo(Entity document, Guid communicationId) =>
-        document.GetAttributeValue<EntityReference>(RelatedCommunicationColumn)?.Id == communicationId;
 
     /// <summary>
     /// K1 (uac-r2 review of #3708, binding on task 154): the first change <paramref name="caller"/> may not make, or

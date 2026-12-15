@@ -1,0 +1,425 @@
+using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Access;
+using Sprk.Bff.Api.Services.Communication.Engine;
+
+namespace Sprk.Bff.Api.Services.Communication;
+
+/// <summary>What <see cref="EmailDocumentWriteGate"/> decided for one pending document write (task 156).</summary>
+public enum EmailDocumentWriteDecision
+{
+    /// <summary>The write names no document link column: it is no re-file, and the writer goes on as before.</summary>
+    Unchanged,
+
+    /// <summary>The write names an identity link (<see cref="EmailDocumentWriteGate.IdentityLinkColumns"/>): refused on EVERY
+    /// document, whatever it is. Nothing is read.</summary>
+    RefuseIdentityLink,
+
+    /// <summary>The document is not one the email-document mirror moves with a communication (a hand-linked document, one of
+    /// an invoice submission, one of a communication that is no email, or one linked to no communication at all): it keeps its
+    /// own re-file through the writer's existing path.</summary>
+    OwnRefile,
+
+    /// <summary>The document moves with its email communication C: the writer re-files C instead
+    /// (<see cref="EmailDocumentWriteGateResult.Move"/>), and the mirror moves C's documents.</summary>
+    DelegateToCommunication,
+
+    /// <summary>The document moves with C, but the write cannot be read as one re-file of C
+    /// (<see cref="EmailDocumentWriteGateResult.Refusal"/>): refused, nothing written.</summary>
+    Refuse,
+}
+
+/// <summary>Why <see cref="EmailDocumentWriteDecision.Refuse"/> was decided (for logs and tests; never shown to a caller).</summary>
+public enum EmailDocumentWriteRefusal
+{
+    /// <summary>Not refused.</summary>
+    None,
+
+    /// <summary>The write names more than one record: C moves to one record (Q8, "re-filing means moving").</summary>
+    SeveralRecords,
+
+    /// <summary>The write clears some of the document's filing lookups and names no record: neither a move nor an unfile.</summary>
+    PartialClear,
+
+    /// <summary>The write names a link column with no communication column (<see cref="EmailDocumentWriteGate.NonMappableColumns"/>),
+    /// or a lookup whose target is not the column's table.</summary>
+    NonMappable,
+
+    /// <summary>The document is linked to one communication and saved under the .eml of another: which C moves is not known.</summary>
+    CommunicationAmbiguous,
+
+    /// <summary>C's document listing is larger than the mirror reads (<see cref="EmailDocumentFilingMirror.MaxEmailDocuments"/>),
+    /// so the document's class cannot be decided (fail closed).</summary>
+    ListingTooLarge,
+}
+
+/// <summary>Where C goes when a write on one of its email documents is delegated to it (task 156, notes §3 and Q8).</summary>
+public sealed class EmailDocumentCommunicationMove
+{
+    private EmailDocumentCommunicationMove(EntityReference? target, string? communicationColumn)
+    {
+        Target = target;
+        CommunicationColumn = communicationColumn;
+        CommunicationChanges = RegardingFieldMap.All.ToDictionary(
+            m => m.RegardingField,
+            m => string.Equals(m.RegardingField, communicationColumn, StringComparison.OrdinalIgnoreCase) ? target : null,
+            StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>The one record C moves to; <see langword="null"/> when C is unfiled.</summary>
+    public EntityReference? Target { get; }
+
+    /// <summary>Whether C is unfiled (every filing lookup of the document was cleared).</summary>
+    public bool Unfiles => Target is null;
+
+    /// <summary>The C regarding column <see cref="Target"/> goes to (<c>sprk_regardingmatter</c>, …); <see langword="null"/> when
+    /// C is unfiled.</summary>
+    public string? CommunicationColumn { get; }
+
+    /// <summary>Every typed regarding lookup of C (<see cref="RegardingFieldMap.All"/>): <see cref="CommunicationColumn"/> set to
+    /// <see cref="Target"/>, every other one cleared ("re-filing means moving"). All cleared when C is unfiled. The regarding
+    /// pair (<c>sprk_regardingrecordid</c> / type) is the C re-file path's own business.</summary>
+    public IReadOnlyDictionary<string, EntityReference?> CommunicationChanges { get; }
+
+    internal static EmailDocumentCommunicationMove MoveTo(EntityReference target, string communicationColumn) =>
+        new(target, communicationColumn);
+
+    internal static EmailDocumentCommunicationMove Unfile() => new(null, null);
+}
+
+/// <summary>The answer of <see cref="EmailDocumentWriteGate.DecideAsync"/>.</summary>
+public sealed record EmailDocumentWriteGateResult
+{
+    public required EmailDocumentWriteDecision Decision { get; init; }
+
+    /// <summary>Why the write is refused, for <see cref="EmailDocumentWriteDecision.Refuse"/>; otherwise
+    /// <see cref="EmailDocumentWriteRefusal.None"/>.</summary>
+    public EmailDocumentWriteRefusal Refusal { get; init; }
+
+    /// <summary>The column that decided a refusal (the identity link, or the non-mappable column), as a logical name.</summary>
+    public string? Column { get; init; }
+
+    /// <summary>The document's communication C when one was found (set for <see cref="EmailDocumentWriteDecision.DelegateToCommunication"/>).</summary>
+    public Guid? CommunicationId { get; init; }
+
+    /// <summary>The document's class within C's listing (<see cref="EmailDocumentClassifier.Classify"/>), when it was classified.</summary>
+    public EmailDocumentClass? DocumentClass { get; init; }
+
+    /// <summary>Whether C's filing was confirmed (Resolved) when read. A delegated re-file of an unconfirmed C also confirms it
+    /// (owner answer D1, 2026-12-13).</summary>
+    public bool CommunicationConfirmed { get; init; }
+
+    /// <summary>Where C goes, for <see cref="EmailDocumentWriteDecision.DelegateToCommunication"/>.</summary>
+    public EmailDocumentCommunicationMove? Move { get; init; }
+
+    internal static EmailDocumentWriteGateResult Of(EmailDocumentWriteDecision decision) => new() { Decision = decision };
+}
+
+/// <summary>
+/// THE decision, for a PENDING write on one <c>sprk_document</c>, whether it re-files an email document that moves with its
+/// communication C (spaarkeai-word-add-in-r1 task 156, invariant E-1). Every generic document writer (PUT, the chat tool, the
+/// playbook update node) asks it before it writes; the writer then refuses, writes as before, or re-files C instead.
+/// </summary>
+/// <remarks>
+/// <para><b>Detection</b> keys on "any document link column touched" (<see cref="TriggerColumns"/>), never on the writer's own
+/// parent changes: a write of only a related column (<c>sprk_relatedcontact</c>, …) skips the reparent, and is still a re-file.</para>
+/// <para><b>Order.</b> (1) No trigger column → <see cref="EmailDocumentWriteDecision.Unchanged"/>, nothing read. (2) An identity link
+/// (<see cref="IdentityLinkColumns"/>) → <see cref="EmailDocumentWriteDecision.RefuseIdentityLink"/> on every document, nothing read.
+/// (3) The document's C, read app-only: its own <c>sprk_relatedcommunication</c>, or the C of the .eml it is saved under
+/// (<see cref="EmailDocumentCommunicationLink"/>, the reading <c>DocumentRefileCore</c> also uses). (4) The movable set, exactly the
+/// mirror's: C is an email, no document of C's whole listing is an invoice submission, and
+/// <see cref="EmailDocumentClassifier.Classify"/> calls the document Archive, ArchiveChild or EmailAttachment; anything else →
+/// <see cref="EmailDocumentWriteDecision.OwnRefile"/>. (5) The inverse map (notes §3, <see cref="CommunicationColumnFor"/>): one
+/// record named → move C there; every filing lookup cleared → unfile C; several records, a partial clear or a non-mappable column
+/// → <see cref="EmailDocumentWriteDecision.Refuse"/>.</para>
+/// <para><b>Reads only.</b> App-only, never as the caller: it classifies a row and plans; every right is asked by the writer, as
+/// the caller, before anything is written (uac-r2 G1). A Dataverse fault propagates to the writer, whose own fault handling
+/// applies; a listing too large to classify is refused (fail closed).</para>
+/// <para>Component Justification (CLAUDE.md §11): (1) Existing — <see cref="EmailDocumentClassifier"/> and
+/// <see cref="EmailDocumentFilingMirror"/> decide which of C's STORED documents move with C. (2) Extension — they decide for a stored
+/// row after C moved; this decides for a pending write on one document, before anything is written, and maps the document's
+/// columns back to C's (the mirror maps the other way); it calls the classifier, the mirror's listing and its email / submission
+/// tests rather than copying them. (3) Cost of doing nothing — a generic writer re-files an email document on its own, and the
+/// document ends up filed apart from its communication C (E-1 broken; the chat tool's link-column gap closes here).</para>
+/// <para>Registered SCOPED in <c>CommunicationModule</c> (ADR-010: concrete), beside the mirror: it composes the app-only
+/// <see cref="IGenericEntityService"/>.</para>
+/// </remarks>
+public sealed class EmailDocumentWriteGate
+{
+    private const string DocumentTable = "sprk_document";
+    private const string CommunicationTable = "sprk_communication";
+    private const string CommunicationTypeColumn = "sprk_communicationtype";
+    private const string AssociationStatusColumn = "sprk_associationstatus";
+    private const string CanonicalDocumentColumn = "sprk_canonicaldocument";
+
+    /// <summary>The links that make a row an email document of C, or name its email: never written by a generic writer, on any
+    /// document (notes §3).</summary>
+    public static readonly IReadOnlySet<string> IdentityLinkColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        EmailDocumentCommunicationLink.RelatedCommunicationColumn,
+        EmailDocumentCommunicationLink.ParentDocumentColumn,
+        "sprk_email",
+        EmailDocumentCommunicationLink.EmailArchiveColumn,
+    };
+
+    /// <summary>The filing links with no communication column (notes §3): every <see cref="DocumentLinkFields.All"/> column that is
+    /// neither one <see cref="EmailDocumentFilingMap.OwnedColumns"/> maps nor an identity link, plus <c>sprk_canonicaldocument</c>
+    /// (<c>sprk_relatedagreement</c>, <c>sprk_relatedtodo</c>, <c>sprk_relatedvendororg</c>, <c>sprk_canonicaldocument</c>).</summary>
+    public static readonly IReadOnlySet<string> NonMappableColumns = DocumentLinkFields.LogicalNames
+        .Where(c => !EmailDocumentFilingMap.OwnedColumns.Contains(c, StringComparer.OrdinalIgnoreCase) && !IdentityLinkColumns.Contains(c))
+        .Append(CanonicalDocumentColumn)
+        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>THE set of document columns whose write makes the gate look (defined once): the identity links, every column the
+    /// mapping owns (<see cref="EmailDocumentFilingMap.OwnedColumns"/>) and the non-mappable links.</summary>
+    public static readonly IReadOnlySet<string> TriggerColumns = IdentityLinkColumns
+        .Concat(EmailDocumentFilingMap.OwnedColumns)
+        .Concat(NonMappableColumns)
+        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    private static readonly string[] CommunicationColumns = [CommunicationTypeColumn, AssociationStatusColumn];
+
+    private readonly IGenericEntityService _appOnly;
+    private readonly ILogger<EmailDocumentWriteGate> _logger;
+
+    /// <param name="appOnly">THE app-only <see cref="IGenericEntityService"/> (the BFF's own identity, as registered), the one the
+    /// mirror lists C's documents through.</param>
+    public EmailDocumentWriteGate(IGenericEntityService appOnly, ILogger<EmailDocumentWriteGate> logger)
+    {
+        _appOnly = appOnly ?? throw new ArgumentNullException(nameof(appOnly));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
+    /// <summary>
+    /// The inverse map (notes §3): the C regarding column a document column's record goes to — <c>sprk_matter</c> and
+    /// <c>sprk_relatedmatter</c> → <c>sprk_regardingmatter</c>, …, <c>sprk_relatedcontact</c> → <c>sprk_regardingperson</c>.
+    /// Derived from <see cref="EmailDocumentFilingMap.OwnedColumns"/> and <see cref="RegardingFieldMap"/> (never a third table);
+    /// <see langword="null"/> for any column the mapping does not own.
+    /// </summary>
+    public static string? CommunicationColumnFor(string documentColumn)
+    {
+        var column = SecureRootInheritance.NormalizeColumn(documentColumn);
+        return EmailDocumentFilingMap.OwnedColumns.Contains(column, StringComparer.OrdinalIgnoreCase)
+            ? RegardingFieldMap.FieldFor(FieldOf(column).TargetEntityLogicalName)
+            : null;
+    }
+
+    /// <summary>
+    /// Decides one pending write on document <paramref name="documentId"/> (see the class remarks).
+    /// </summary>
+    /// <param name="documentId">The document the write changes.</param>
+    /// <param name="changes">Every column the write sets or clears, keyed by column (any spelling
+    /// <c>SecureRootInheritance.NormalizeColumn</c> reads: <c>sprk_Matter@odata.bind</c>, <c>_sprk_matter_value</c>). For a lookup, the
+    /// record it names, or <see langword="null"/> (or an empty id) for a clear. For any other column (<c>sprk_isemailarchive</c>, a
+    /// name, a description) the value is not read: pass <see langword="null"/>.</param>
+    /// <param name="ct">The writer's token; every read takes it.</param>
+    public async Task<EmailDocumentWriteGateResult> DecideAsync(
+        Guid documentId, IReadOnlyDictionary<string, EntityReference?> changes, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(changes);
+
+        var linkChanges = changes
+            .Select(c => (Column: SecureRootInheritance.NormalizeColumn(c.Key), Target: c.Value))
+            .Where(c => TriggerColumns.Contains(c.Column))
+            .ToArray();
+        if (linkChanges.Length == 0)
+            return EmailDocumentWriteGateResult.Of(EmailDocumentWriteDecision.Unchanged);
+
+        // Every document, before anything is read: an identity link is never a generic writer's to change.
+        if (linkChanges.FirstOrDefault(c => IdentityLinkColumns.Contains(c.Column)).Column is { } identityColumn)
+        {
+            _logger.LogWarning(
+                "Email document write gate: document {DocumentId}: the write names the identity link {Column}; refused",
+                documentId, identityColumn);
+            return new EmailDocumentWriteGateResult
+            {
+                Decision = EmailDocumentWriteDecision.RefuseIdentityLink,
+                Column = identityColumn,
+            };
+        }
+
+        // The document's C: its own link, and the C of the .eml it is saved under.
+        var document = await _appOnly.RetrieveAsync(
+            DocumentTable, documentId, EmailDocumentCommunicationLink.DocumentColumns, ct).ConfigureAwait(false);
+        var candidates = new HashSet<Guid>();
+        if (EmailDocumentCommunicationLink.CommunicationOf(document) is { } own)
+            candidates.Add(own);
+        if (EmailDocumentCommunicationLink.ParentDocumentOf(document) is { } parentId)
+        {
+            var eml = await _appOnly.RetrieveAsync(
+                DocumentTable, parentId, EmailDocumentCommunicationLink.ArchiveColumns, ct).ConfigureAwait(false);
+            if (EmailDocumentCommunicationLink.ArchiveCommunicationOf(eml) is { } viaArchive)
+                candidates.Add(viaArchive);
+        }
+
+        if (candidates.Count == 0)
+            return EmailDocumentWriteGateResult.Of(EmailDocumentWriteDecision.OwnRefile);
+
+        if (candidates.Count > 1)
+        {
+            _logger.LogWarning(
+                "Email document write gate: document {DocumentId} is linked to one communication and saved under the .eml of " +
+                "another; refused (fail closed)", documentId);
+            return Refused(EmailDocumentWriteRefusal.CommunicationAmbiguous, null, null);
+        }
+
+        var communicationId = candidates.Single();
+        var communication = await _appOnly.RetrieveAsync(
+            CommunicationTable, communicationId, CommunicationColumns, ct).ConfigureAwait(false);
+        if (!EmailDocumentFilingMirror.IsEmail(communication))
+            return OwnRefile(communicationId, null);
+
+        IReadOnlyList<Entity> listed;
+        try
+        {
+            listed = await EmailDocumentFilingMirror.ReadEmailDocumentsAsync(_appOnly, communicationId, ct).ConfigureAwait(false);
+        }
+        catch (EmailDocumentFilingMirror.ListingTooLargeException)
+        {
+            _logger.LogWarning(
+                "Email document write gate: document {DocumentId}: communication {CommunicationId} lists more documents than " +
+                "can be classified; refused (fail closed)", documentId, communicationId);
+            return Refused(EmailDocumentWriteRefusal.ListingTooLarge, null, communicationId);
+        }
+
+        // Invoice submission: decided over C's WHOLE listing, as the mirror decides it.
+        if (listed.Any(EmailDocumentFilingMirror.IsSubmissionDocument))
+            return OwnRefile(communicationId, null);
+
+        var classes = EmailDocumentClassifier.Classify(listed, communicationId);
+        var row = listed.FirstOrDefault(d => d.Id == documentId);
+        if (row is null)
+            return OwnRefile(communicationId, null);
+
+        var documentClass = classes[documentId];
+        if (documentClass == EmailDocumentClass.LinkedOnly)
+            return OwnRefile(communicationId, documentClass);
+
+        return Plan(row, linkChanges, communicationId, documentClass, EmailDocumentFilingMirror.IsConfirmed(communication));
+    }
+
+    /// <summary>The inverse map over a movable document's link changes (notes §3, Q8).</summary>
+    private EmailDocumentWriteGateResult Plan(
+        Entity row,
+        IReadOnlyList<(string Column, EntityReference? Target)> linkChanges,
+        Guid communicationId,
+        EmailDocumentClass documentClass,
+        bool confirmed)
+    {
+        if (linkChanges.FirstOrDefault(c => NonMappableColumns.Contains(c.Column)).Column is { } nonMappable)
+            return Refused(EmailDocumentWriteRefusal.NonMappable, nonMappable, communicationId, documentClass);
+
+        var records = new HashSet<(string Table, Guid Id)>();
+        var cleared = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        EntityReference? named = null;
+        foreach (var (column, target) in linkChanges)
+        {
+            if (target is null || target.Id == Guid.Empty)
+            {
+                cleared.Add(column);
+                continue;
+            }
+
+            var table = FieldOf(column).TargetEntityLogicalName;
+            if (!string.Equals(target.LogicalName?.Trim(), table, StringComparison.OrdinalIgnoreCase))
+                return Refused(EmailDocumentWriteRefusal.NonMappable, column, communicationId, documentClass);
+
+            if (records.Add((table.ToLowerInvariant(), target.Id)))
+                named = new EntityReference(table, target.Id);
+        }
+
+        if (records.Count > 1)
+            return Refused(EmailDocumentWriteRefusal.SeveralRecords, null, communicationId, documentClass);
+
+        EmailDocumentCommunicationMove move;
+        if (named is not null)
+        {
+            move = EmailDocumentCommunicationMove.MoveTo(named, RegardingFieldMap.FieldFor(named.LogicalName)!);
+        }
+        else
+        {
+            // Only clears: an unfile when the document is left filed under nothing the mapping owns; otherwise a partial clear.
+            var stillFiled = EmailDocumentFilingMap.OwnedColumns.FirstOrDefault(c =>
+                !cleared.Contains(c) && row.GetAttributeValue<EntityReference>(c) is { } held && held.Id != Guid.Empty);
+            if (stillFiled is not null)
+                return Refused(EmailDocumentWriteRefusal.PartialClear, null, communicationId, documentClass);
+
+            move = EmailDocumentCommunicationMove.Unfile();
+        }
+
+        return new EmailDocumentWriteGateResult
+        {
+            Decision = EmailDocumentWriteDecision.DelegateToCommunication,
+            CommunicationId = communicationId,
+            DocumentClass = documentClass,
+            CommunicationConfirmed = confirmed,
+            Move = move,
+        };
+    }
+
+    private EmailDocumentWriteGateResult Refused(
+        EmailDocumentWriteRefusal refusal, string? column, Guid? communicationId, EmailDocumentClass? documentClass = null)
+    {
+        if (refusal is not (EmailDocumentWriteRefusal.CommunicationAmbiguous or EmailDocumentWriteRefusal.ListingTooLarge))
+        {
+            _logger.LogWarning(
+                "Email document write gate: a write on an email document of communication {CommunicationId} cannot be read as " +
+                "one re-file of it ({Refusal}, column {Column}); refused", communicationId, refusal, column);
+        }
+
+        return new EmailDocumentWriteGateResult
+        {
+            Decision = EmailDocumentWriteDecision.Refuse,
+            Refusal = refusal,
+            Column = column,
+            CommunicationId = communicationId,
+            DocumentClass = documentClass,
+        };
+    }
+
+    private static EmailDocumentWriteGateResult OwnRefile(Guid communicationId, EmailDocumentClass? documentClass) => new()
+    {
+        Decision = EmailDocumentWriteDecision.OwnRefile,
+        CommunicationId = communicationId,
+        DocumentClass = documentClass,
+    };
+
+    private static DocumentLinkField FieldOf(string column) =>
+        DocumentLinkFields.All.Single(f => string.Equals(f.LogicalName, column, StringComparison.OrdinalIgnoreCase));
+}
+
+/// <summary>
+/// THE reading of which communication a document belongs to (task 156): its own <c>sprk_relatedcommunication</c>, or the
+/// <c>sprk_relatedcommunication</c> of the .eml archive (<c>sprk_isemailarchive</c>) its <c>sprk_parentdocument</c> names (review
+/// R2-S4). Shared by <c>DocumentRefileCore</c>'s no-caller read and <see cref="EmailDocumentWriteGate"/>: the columns each read and
+/// the tests on each row, never two copies.
+/// </summary>
+internal static class EmailDocumentCommunicationLink
+{
+    internal const string RelatedCommunicationColumn = "sprk_relatedcommunication";
+    internal const string ParentDocumentColumn = "sprk_parentdocument";
+    internal const string EmailArchiveColumn = "sprk_isemailarchive";
+
+    /// <summary>The columns read on the document itself.</summary>
+    internal static string[] DocumentColumns => [RelatedCommunicationColumn, ParentDocumentColumn];
+
+    /// <summary>The columns read on the document its <c>sprk_parentdocument</c> names.</summary>
+    internal static string[] ArchiveColumns => [RelatedCommunicationColumn, EmailArchiveColumn];
+
+    /// <summary>Whether <paramref name="document"/>'s own <c>sprk_relatedcommunication</c> is <paramref name="communicationId"/>.</summary>
+    internal static bool LinksTo(Entity document, Guid communicationId) =>
+        document.GetAttributeValue<EntityReference>(RelatedCommunicationColumn)?.Id == communicationId;
+
+    /// <summary>The communication <paramref name="document"/>'s own <c>sprk_relatedcommunication</c> names; <see langword="null"/> when none.</summary>
+    internal static Guid? CommunicationOf(Entity document) =>
+        document.GetAttributeValue<EntityReference>(RelatedCommunicationColumn) is { } link && link.Id != Guid.Empty ? link.Id : null;
+
+    /// <summary>The document <paramref name="document"/>'s <c>sprk_parentdocument</c> names; <see langword="null"/> when none.</summary>
+    internal static Guid? ParentDocumentOf(Entity document) =>
+        document.GetAttributeValue<EntityReference>(ParentDocumentColumn) is { } parent && parent.Id != Guid.Empty ? parent.Id : null;
+
+    /// <summary>The communication <paramref name="eml"/> is the .eml archive of; <see langword="null"/> when it is no archive or
+    /// is linked to none.</summary>
+    internal static Guid? ArchiveCommunicationOf(Entity eml) =>
+        eml.GetAttributeValue<bool?>(EmailArchiveColumn) == true ? CommunicationOf(eml) : null;
+}
