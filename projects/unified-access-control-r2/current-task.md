@@ -26,6 +26,9 @@
 5. **Rules #4333 timeline** dc724204c3 (work/spaarke-rules-engine-r1-t4333): two passes; next in the queue.
 6. **#4309** (intake): two passes when ready.
 
+## Build 90 candidate (not built yet)
+- 89 (884d3aa147) + master at or after 010ff3754e: #4341 (ai-consolidation; check after the deploy: a chat turn logs no FR-10 InvalidOperationException and no GetDocumentAsync FormatException), #4314 fdddc903f8. Add #4311, #4335 and #4333 if merged first. The deploy needs the owner's go in this session for the exact SHA.
+
 ## Recently closed today (details in decisions.md)
 - #4320 (#3880) merged 396ea25d18; option 659490007 verified on DEV. #4328 (156) merged 098dd79cd6. IP 037b3a AGREE (merged into the IP branch). Rules 510: no access surface, straight to PR.
 - Intake: asked to re-check RQST-0026 as Test User 1 on 89; result not yet received.
