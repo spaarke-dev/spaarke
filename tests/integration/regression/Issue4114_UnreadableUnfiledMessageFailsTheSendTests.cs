@@ -495,7 +495,11 @@ public partial class Issue4114_UnreadableUnfiledMessageFailsTheSendTests
             directThreadAccess: _directAccess.Object,
             arrivedProducer: ArrivedProducer(),
             recordShares: _shares.Object,
-            contactIdentities: Directory());
+            contactIdentities: Directory())
+        {
+            // #4211: the production re-ask count (two), with no wait.
+            SenderReadReaskDelay = attempt => attempt < 3 ? TimeSpan.Zero : null,
+        };
     }
 
     private static RecordContainerResolver SourceWorld()

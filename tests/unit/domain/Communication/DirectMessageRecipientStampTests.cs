@@ -437,7 +437,11 @@ public partial class DirectMessageRecipientStampTests
             recordShares: _shares.Object,
             contactIdentities: identities,
             directMessageOwnerStep: ownerStep,
-            participantIndexer: participantIndexer);
+            participantIndexer: participantIndexer)
+        {
+            // #4211: the production re-ask count (two), with no wait.
+            SenderReadReaskDelay = attempt => attempt < 3 ? TimeSpan.Zero : null,
+        };
     }
 
     private static SendCommunicationRequest MessageRequest() => new()

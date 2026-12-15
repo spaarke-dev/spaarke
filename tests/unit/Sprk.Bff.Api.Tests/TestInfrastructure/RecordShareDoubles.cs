@@ -17,8 +17,8 @@ internal static class RecordShareDoubles
     {
         var shares = new Mock<IDataverseRecordShareService>();
         shares
-            .Setup(s => s.GetPrincipalRightsAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(AccessRights.Read);
+            .Setup(s => s.GetPrincipalRightsOrUnknownAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((AccessRights?)AccessRights.Read);
         return shares;
     }
 }

@@ -1150,11 +1150,15 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             // can read the message; when not, a reply that is a strict pair is kept for that repair, and anything else fails. Only a
             // sender-only send's NEW thread is removed with it. A record thread's reply is filed under its record: not checked.
             if (sent.ThreadId is { } joinedThreadId && (sent.SenderOnly || sent.JoinedDirect)
-                && !await SenderCanReadAsync(communicationId, senderParticipant.RecordId, correlationId)
+                && await CheckSenderCanReadAsync(communicationId, senderParticipant.RecordId, correlationId) is var senderRead
+                && senderRead != SenderReadCheck.CanRead
                 && (sent.SenderOnly || !await IsStrictDirectPairAsync(communicationId, correlationId)))
             {
                 throw await UndoUnreadableMessageAsync(
-                    communicationId, storedAttachments, correlationId, "joined a thread but its sender cannot read it",
+                    communicationId, storedAttachments, correlationId,
+                    senderRead == SenderReadCheck.Unknown
+                        ? "joined a thread but whether its sender can read it could not be checked"
+                        : "joined a thread but its sender cannot read it",
                     emptyThreadId: sent.SenderOnly ? joinedThreadId : null);
             }
             var (directJoin, sentThreadId) = (sent.Join, sent.ThreadId);
@@ -6157,12 +6161,14 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
     /// <summary>
     /// #4114 (owner, 2026-12-12), #4211, #4212: fails a Message send that left its message where nobody can read it: filed under no
-    /// record and into no thread, or (sender-only) its sender cannot read it. Undoes what the send stored: each attachment
+    /// record and into no thread, or filed into a Direct thread its sender cannot read it through (a sender-only send, or a reply
+    /// into a Direct thread that is not a strict pair). Undoes what the send stored: each attachment
     /// (<see cref="MessageAttachmentMaterializer.UndoAsync"/>: link row, document, SPE item), then the <c>sprk_communication</c> row,
     /// then <paramref name="emptyThreadId"/> when no other message is filed into it (<see cref="DeleteThreadIfEmptyAsync"/>).
     /// Best-effort with <see cref="CancellationToken.None"/>: a delete that fails is logged as an Error naming what is left for manual
-    /// cleanup and never replaces the 503. A message row that cannot be deleted stays as unreadable as it was (fail closed). Returns
-    /// the 503 <see cref="MessageNotSavedCode"/> problem for the caller to throw.
+    /// cleanup and never replaces the 503. Known limit (two faults, logged): a message row that cannot be deleted keeps whatever its
+    /// join granted. For a reply into a Direct thread its other participants may already hold Read, so they can read a message its
+    /// sender was told was not saved; nobody else can. Returns the 503 <see cref="MessageNotSavedCode"/> problem for the caller to throw.
     /// </summary>
     /// <param name="why">What left it unreadable, for the log.</param>
     /// <param name="emptyThreadId">The new thread the message joined (#4211), deleted with it when it holds nothing else.</param>
@@ -6199,30 +6205,76 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         return MessageNotSavedProblem(correlationId);
     }
 
+    /// <summary>#4211: what <see cref="CheckSenderCanReadAsync"/> learned about the sender of a just-filed Message.</summary>
+    private enum SenderReadCheck
+    {
+        /// <summary>Dataverse answered that the sender holds Read.</summary>
+        CanRead,
+
+        /// <summary>Dataverse answered "no access", after the re-asks.</summary>
+        CannotRead,
+
+        /// <summary>Dataverse said nothing about the sender (a fault, a throttle, or a 403 that is not an access answer such as a
+        /// missing <c>prvActOnBehalfOfAnotherUser</c>). Fails closed, logged apart from <see cref="CannotRead"/>.</summary>
+        Unknown,
+    }
+
     /// <summary>
-    /// #4211: whether the sender of a sender-only Message send can read it, from Dataverse's effective rights (owner, team or share).
-    /// <c>false</c> when the read cannot be answered (fail closed: the send fails and is retried). <c>true</c> when the share seam is
-    /// not composed (production always composes it: <c>CommunicationModule</c>).
+    /// #4211: the wait before asking again whether the sender can read a message that answered "no access". Dataverse answers a
+    /// row created seconds earlier with a 404, read as no access, until it has replicated; the schedule is the probe's
+    /// (<see cref="Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe.NotFoundRetryDelay"/>, 0.4 s then 1.2 s).
+    /// <c>null</c> stops. A test seam.
     /// </summary>
-    private async Task<bool> SenderCanReadAsync(Guid communicationId, Guid senderSystemUserId, string correlationId)
+    internal Func<int, TimeSpan?> SenderReadReaskDelay { get; init; } =
+        Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe.NotFoundRetryDelay;
+
+    /// <summary>
+    /// #4211: whether the sender of a just-filed Message can read it, from Dataverse's effective rights (roles, teams, ownership
+    /// and shares; <c>RetrievePrincipalAccess</c> naming the sender). A "no access" answer is asked again on
+    /// <see cref="SenderReadReaskDelay"/>, because it is also what a not-yet-replicated new row answers. A fault or a non-access
+    /// 403 is <see cref="SenderReadCheck.Unknown"/>. <see cref="SenderReadCheck.CanRead"/> when the share seam is not composed
+    /// (production always composes it: <c>CommunicationModule</c>). Never throws.
+    /// </summary>
+    private async Task<SenderReadCheck> CheckSenderCanReadAsync(Guid communicationId, Guid senderSystemUserId, string correlationId)
     {
         if (_recordShares is null)
-            return true;
+            return SenderReadCheck.CanRead;
 
-        try
+        for (var attempt = 1; ; attempt++)
         {
-            var rights = await _recordShares.GetPrincipalRightsAsync(
-                senderSystemUserId, Sprk.Bff.Api.Api.Filters.CommunicationRecordAuthorizationFilter.CommunicationEntitySet,
-                communicationId, CancellationToken.None);
-            return rights.HasFlag(AccessRights.Read);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(
-                ex,
-                "Whether the sender can read message {CommunicationId} could not be checked; the send fails | CorrelationId: {CorrelationId}",
-                communicationId, correlationId);
-            return false;
+            AccessRights? rights;
+            try
+            {
+                rights = await _recordShares.GetPrincipalRightsOrUnknownAsync(
+                    senderSystemUserId, Sprk.Bff.Api.Api.Filters.CommunicationRecordAuthorizationFilter.CommunicationEntitySet,
+                    communicationId, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(
+                    ex,
+                    "Whether the sender can read message {CommunicationId} could not be checked (the rights read faulted); the send "
+                    + "fails | CorrelationId: {CorrelationId}",
+                    communicationId, correlationId);
+                return SenderReadCheck.Unknown;
+            }
+
+            if (rights is not { } answered)
+            {
+                _logger.LogWarning(
+                    "Whether the sender can read message {CommunicationId} could not be checked (Dataverse gave no access answer, e.g. "
+                    + "the application user lacks prvActOnBehalfOfAnotherUser); the send fails | CorrelationId: {CorrelationId}",
+                    communicationId, correlationId);
+                return SenderReadCheck.Unknown;
+            }
+
+            if (answered.HasFlag(AccessRights.Read))
+                return SenderReadCheck.CanRead;
+
+            if (SenderReadReaskDelay(attempt) is not { } delay)
+                return SenderReadCheck.CannotRead;
+
+            await Task.Delay(delay, CancellationToken.None);
         }
     }
 

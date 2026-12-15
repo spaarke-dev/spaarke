@@ -25,8 +25,8 @@ public partial class DirectMessageRecipientStampTests
 
     private void SenderReadsTheMessage(AccessRights rights) =>
         _shares
-            .Setup(s => s.GetPrincipalRightsAsync(Sender, "sprk_communications", MessageId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(rights);
+            .Setup(s => s.GetPrincipalRightsOrUnknownAsync(Sender, "sprk_communications", MessageId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((AccessRights?)rights);
 
     private void NoOtherMessageIsInTheThread() =>
         _entities
@@ -61,7 +61,7 @@ public partial class DirectMessageRecipientStampTests
     public async Task SenderOnlySend_WithTheOwnerStepComposed_WhoseReadCheckFaults_FailsClosed_Is503()
     {
         _shares
-            .Setup(s => s.GetPrincipalRightsAsync(Sender, "sprk_communications", MessageId, It.IsAny<CancellationToken>()))
+            .Setup(s => s.GetPrincipalRightsOrUnknownAsync(Sender, "sprk_communications", MessageId, It.IsAny<CancellationToken>()))
             .ThrowsAsync(new HttpRequestException("simulated 429 on the rights read"));
         NoOtherMessageIsInTheThread();
 
@@ -100,7 +100,53 @@ public partial class DirectMessageRecipientStampTests
         _entities.Verify(e => e.DeleteAsync("sprk_communicationthread", It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    [Fact]
+    public async Task SenderOnlySend_WhoseRightsReadGivesNoAccessAnswer_IsUnknown_Is503_AndLogsItCouldNotBeChecked()
+    {
+        // A 403 that is not an access answer (e.g. the application user lacks prvActOnBehalfOfAnotherUser) reads as null.
+        _shares
+            .Setup(s => s.GetPrincipalRightsOrUnknownAsync(Sender, "sprk_communications", MessageId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((AccessRights?)null);
+        NoOtherMessageIsInTheThread();
+
+        var act = SenderOnlySend;
+
+        (await act.Should().ThrowAsync<SdapProblemException>()).Which.Code.Should().Be(CommunicationService.MessageNotSavedCode);
+        _serviceLog.Entries.Should().Contain(e => e.Message.Contains("could not be checked", StringComparison.Ordinal));
+        _shares.Verify(
+            s => s.GetPrincipalRightsOrUnknownAsync(Sender, "sprk_communications", MessageId, It.IsAny<CancellationToken>()),
+            Times.Once, "an unanswered question is not re-asked");
+    }
+
+    [Fact]
+    public async Task SenderOnlySend_WhoseSenderStaysWithoutAccess_IsAskedThreeTimes_ThenIs503()
+    {
+        SenderReadsTheMessage(AccessRights.None);
+        NoOtherMessageIsInTheThread();
+
+        var act = SenderOnlySend;
+
+        await act.Should().ThrowAsync<SdapProblemException>();
+        _shares.Verify(
+            s => s.GetPrincipalRightsOrUnknownAsync(Sender, "sprk_communications", MessageId, It.IsAny<CancellationToken>()),
+            Times.Exactly(3), "a no-access answer is asked again twice, on the probe's not-found schedule");
+    }
+
     // ── Must not fire ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task SenderOnlySend_WhoseNewRowFirstAnswersNotFound_ThenRead_IsSent_AndDeletesNothing()
+    {
+        // uac-r2 pass 2: Dataverse answers a just-created row with a 404 (no access) until it replicates.
+        _shares
+            .SetupSequence(s => s.GetPrincipalRightsOrUnknownAsync(Sender, "sprk_communications", MessageId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((AccessRights?)AccessRights.None)
+            .ReturnsAsync((AccessRights?)AccessRights.Read);
+
+        await SenderOnlySend();
+
+        _entities.Verify(e => e.DeleteAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
 
     [Fact]
     public async Task ReplyIntoAStrictPair_WhoseSenderCannotReadYet_IsSent_AndLeftToTheOwnerStepsRepair()

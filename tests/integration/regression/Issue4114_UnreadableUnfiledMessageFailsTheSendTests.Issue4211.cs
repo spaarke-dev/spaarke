@@ -27,8 +27,8 @@ public partial class Issue4114_UnreadableUnfiledMessageFailsTheSendTests
 
     private void SenderRights(AccessRights rights) =>
         _shares
-            .Setup(s => s.GetPrincipalRightsAsync(Sender, "sprk_communications", MessageId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(rights);
+            .Setup(s => s.GetPrincipalRightsOrUnknownAsync(Sender, "sprk_communications", MessageId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((AccessRights?)rights);
 
     private void ThreadHoldsNoOtherMessage() =>
         _entities
@@ -77,7 +77,7 @@ public partial class Issue4114_UnreadableUnfiledMessageFailsTheSendTests
     {
         ResolverCreatesTheSendersThread();
         _shares
-            .Setup(s => s.GetPrincipalRightsAsync(Sender, "sprk_communications", MessageId, It.IsAny<CancellationToken>()))
+            .Setup(s => s.GetPrincipalRightsOrUnknownAsync(Sender, "sprk_communications", MessageId, It.IsAny<CancellationToken>()))
             .ThrowsAsync(new HttpRequestException("simulated Dataverse fault on the rights read"));
 
         var act = () => Service().SendAsync(MessageTo(OtherAddress, ThirdAddress), Caller(), CancellationToken.None);

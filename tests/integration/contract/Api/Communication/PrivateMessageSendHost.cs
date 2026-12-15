@@ -97,8 +97,8 @@ public sealed class PrivateMessageSendHost : IDisposable
         // #4211: the send asks whether its sender can read a Message filed under no record in a Direct thread. This host does not
         // model that grant, so the sender reads it, as a grant that worked would allow.
         Shares
-            .Setup(s => s.GetPrincipalRightsAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(AccessRights.Read);
+            .Setup(s => s.GetPrincipalRightsOrUnknownAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((AccessRights?)AccessRights.Read);
     }
 
     /// <summary>
