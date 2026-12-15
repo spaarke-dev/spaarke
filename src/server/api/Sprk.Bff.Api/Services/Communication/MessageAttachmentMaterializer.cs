@@ -259,7 +259,8 @@ public sealed class MessageAttachmentMaterializer
         }
 
         // ── Filing (#3880) — decided BEFORE the upload, so a refusal leaves neither bytes nor rows ──
-        var filing = await DecideFilingAsync(request.CommunicationId, request.ThreadId, request.CorrelationId, cancellationToken);
+        var (filing, messageLinks) = await DecideFilingAsync(
+            request.CommunicationId, request.ThreadId, request.CorrelationId, cancellationToken);
         if (filing == AttachmentFiling.Refused)
         {
             return MaterializeAttachmentResult.Rejected(Problem(
@@ -324,6 +325,12 @@ public sealed class MessageAttachmentMaterializer
             owner.ApplyTo(document); // task 146
             CommunicationService.StageEmbeddedAttachmentNarrowing(document, request.OwnAccessPermission); // r4 task 005 FR-09 (c)
 
+            // #3880 (uac-r2 F1): a message filed under no ownership parent hands its attachment the same contact, account or
+            // organization links it holds (no ownership parent, so the owner above stands), so the attachment holds the message's
+            // filing and follows a later re-file of it (EmailDocumentFilingMirror.Follows).
+            foreach (var (column, record) in messageLinks)
+                document[column] = record;
+
             // #3880: a group Message's attachment is created through THE create-time filing (as the outbound .eml is,
             // CommunicationService): filed like a Resolved message — its lookups, the owner for the document and its Access
             // Permission (max of its own narrowing staged above and what its parents give) in the one create — or, while the message
@@ -376,7 +383,8 @@ public sealed class MessageAttachmentMaterializer
     /// <summary>How the attachment document of one message is created (#3880, <see cref="DecideFilingAsync"/>).</summary>
     private enum AttachmentFiling
     {
-        /// <summary>Created as built: the message's own owner and audience, no filing of the message's records.</summary>
+        /// <summary>Created as built: the message's own owner and audience, no filing of the message's records (for a message filed
+        /// under no ownership parent, only its own contact or organization links, <see cref="MessageLinksOf"/>).</summary>
         KeepMessageAudience,
 
         /// <summary>Created through THE create-time filing (<see cref="EmailDocumentFilingMirror.AtCreate"/>).</summary>
@@ -404,13 +412,14 @@ public sealed class MessageAttachmentMaterializer
     /// (<see cref="MaterializeAttachmentRequest.ThreadId"/> — the row names no thread yet, the send's thread join runs after the
     /// materialize step). A reply in a 1:1 thread that also names a record is Direct. A thread that is missing or cannot be
     /// read keeps the narrower audience (fail closed: not filed). A message filed under no ownership parent (one regarding only a
-    /// contact, account or organization; uac-r2 F1) keeps its audience too. Every other message goes through the create-time
-    /// filing (<see cref="AttachmentFiling.FileLikeMessage"/>), which files it only while the message is Resolved. With no filing
+    /// contact, account or organization; uac-r2 F1) keeps its audience too, and its attachment holds the message's own links
+    /// (<see cref="MessageLinksOf"/>). Every other message goes through the create-time filing
+    /// (<see cref="AttachmentFiling.FileLikeMessage"/>), which files it only while the message is Resolved. With no filing
     /// composed, a Resolved message's attachment is <see cref="AttachmentFiling.Refused"/> (never created unfiled) and any other
     /// is created as built. A read fault (a missing row included: the read throws) propagates: nothing is uploaded, and the caller
     /// reports the file as not stored.
     /// </summary>
-    private async Task<AttachmentFiling> DecideFilingAsync(
+    private async Task<(AttachmentFiling Filing, IReadOnlyList<(string Column, EntityReference Record)> Links)> DecideFilingAsync(
         Guid communicationId, Guid? requestThreadId, string? correlationId, CancellationToken ct)
     {
         var message = await _genericEntityService
@@ -420,7 +429,7 @@ public sealed class MessageAttachmentMaterializer
             _logger.LogWarning(
                 "Message {CommunicationId} was not found when its attachment's filing was decided; the attachment is created as "
                 + "built, not filed. CorrelationId: {CorrelationId}", communicationId, correlationId);
-            return AttachmentFiling.KeepMessageAudience;
+            return (AttachmentFiling.KeepMessageAudience, []);
         }
 
         if (await IsDirectAsync(message, requestThreadId, communicationId, correlationId, ct))
@@ -428,23 +437,24 @@ public sealed class MessageAttachmentMaterializer
             _logger.LogInformation(
                 "Message {CommunicationId} is a Direct message; its attachment keeps the message's owner and audience and is not "
                 + "filed. CorrelationId: {CorrelationId}", communicationId, correlationId);
-            return AttachmentFiling.KeepMessageAudience;
+            return (AttachmentFiling.KeepMessageAudience, []);
         }
 
         // uac-r2 F1 (#3880): only a message filed under an ownership parent (a matter, project, ...) has a filing to give its
         // attachment. One that regards only a contact, account or organization has none: through the create-time filing its
         // attachment's only parent would be the message, and an unfiled user-owned parent hands a child its business unit's
-        // team, which could then read the attachment but not the message. It keeps the message's owner and audience.
+        // team, which could then read the attachment but not the message. It keeps the message's owner and audience, and holds
+        // the message's own links (MessageLinksOf) so it follows a later re-file of the message.
         if (Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.ParentsOf(message).Count == 0)
         {
             _logger.LogInformation(
                 "Message {CommunicationId} is filed under no ownership parent; its attachment keeps the message's owner and "
-                + "audience and is not filed. CorrelationId: {CorrelationId}", communicationId, correlationId);
-            return AttachmentFiling.KeepMessageAudience;
+                + "audience and holds the message's links. CorrelationId: {CorrelationId}", communicationId, correlationId);
+            return (AttachmentFiling.KeepMessageAudience, MessageLinksOf(message));
         }
 
         if (_filingMirror is not null)
-            return AttachmentFiling.FileLikeMessage;
+            return (AttachmentFiling.FileLikeMessage, []);
 
         if (EmailDocumentFilingMirror.IsConfirmed(message))
         {
@@ -452,11 +462,24 @@ public sealed class MessageAttachmentMaterializer
                 "Refused message attachment for communication {CommunicationId}: the message is Resolved and the create-time filing "
                 + "is not composed here, so its attachment cannot be filed with it; nothing was stored. CorrelationId: {CorrelationId}",
                 communicationId, correlationId);
-            return AttachmentFiling.Refused;
+            return (AttachmentFiling.Refused, []);
         }
 
-        return AttachmentFiling.KeepMessageAudience;
+        return (AttachmentFiling.KeepMessageAudience, []);
     }
+
+    /// <summary>
+    /// #3880 (uac-r2 F1): the document links that hold <paramref name="message"/>'s filing when it is filed under no ownership
+    /// parent: the columns the mirror itself places it in (<c>EmailDocumentFilingMap.TargetsFor</c>: a contact to
+    /// <c>sprk_relatedcontact</c>, an organization to <c>sprk_relatedorganization</c>; an account has no document column). Only a
+    /// link to a table that is no ownership parent, so writing it never changes the attachment's owner.
+    /// </summary>
+    private static IReadOnlyList<(string Column, EntityReference Record)> MessageLinksOf(DataverseEntity message) =>
+        EmailDocumentFilingMap.TargetsFor(message, Engine.RegardingFieldMap.All)
+            .Where(t => t.Value is { } record && record.Id != Guid.Empty
+                        && !Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.IsOwnershipParent(record.LogicalName))
+            .Select(t => (t.Key, t.Value!))
+            .ToArray();
 
     /// <summary>
     /// Whether <paramref name="message"/> is a Direct message (<see cref="DecideFilingAsync"/>): no typed regarding, or posted

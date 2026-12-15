@@ -228,11 +228,58 @@ public sealed class MessageAttachmentFilingAtCreateTests
         (owner?.Id).Should().Be(createdOwner?.Id ?? Creator, "it keeps the owner it was created with (the message's answer; none named: its creator)");
         rig.World.Shares.OwnerWrites.Where(w => w.Id == NewAttachment).Should().BeEmpty("the reconciler re-owned it to no team");
         EmailDocumentFilingMap.OwnedColumns.Where(c => row.GetAttributeValue<EntityReference>(c) is not null)
-            .Should().BeEmpty("filed to no record");
+            .Should().Equal(["sprk_relatedcontact"], "filed to no record: only the message's own contact link (item 2)");
+        Held(row, "sprk_relatedcontact").Should().Be(contactId);
         rig.World.ShareTable.WriteLog.Where(w => w.RecordId == NewAttachment).Should().BeEmpty("no sharee is mirrored onto it");
         row.Attributes.Should().NotContainKey(InheritedAccessPermission.Column, "the create-time filing was not asked");
         rig.World.MarkerWrites.Should().BeEmpty("no filing of it was started, so none is left for the retry");
     }
+
+    [Fact]
+    public async Task F1_AContactOnlyMessagesAttachment_HoldsTheContactLinkAndTheMessagesOwner_AndFollowsARefileOfTheMessageToAMatter()
+    {
+        // uac-r2 F1 (item 2): a Resolved group message regarding only a contact keeps its owner and audience for its attachment,
+        // which now also holds the message's contact link (no ownership parent, so not its owner). When the message is later
+        // re-filed to a matter, the REAL mirror's prior filing (the contact) is all the attachment holds, so it follows to the
+        // matter, and the matter team that can read the message can read its attachment.
+        var contactId = Guid.Parse("38803880-0000-4000-8000-0000000000d1");
+        var rig = ContactOnlyMessage(contactId);
+        var messageOwner = rig.World.CommunicationRow.GetAttributeValue<EntityReference>("ownerid");
+
+        var result = await rig.Materializer().MaterializeAsync(rig.Send());
+
+        result.Succeeded.Should().BeTrue(result.Problem?.Detail);
+        var created = rig.CreatedDocument;
+        Held(created, "sprk_relatedcontact").Should().Be(contactId, "the message's contact link, at create");
+        created.Attributes.Keys.Intersect(EmailDocumentFilingMap.OwnedColumns).Should().Equal(["sprk_relatedcontact"]);
+        Held(rig.World.Row(NewAttachment), "ownerid").Should().Be(messageOwner?.Id, "the message's owner: the link is no ownership parent");
+        rig.World.MarkerWrites.Should().BeEmpty();
+
+        var answer = await rig.World.RefileAsync(MoveTo(NewMatter, rig.World.Caller(AccessRights.Read | AccessRights.AppendTo)));
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        // The message's pair still names the contact, so the mirror places the matter in its related column (TargetsFor).
+        Held(rig.World.Row(NewAttachment), "sprk_relatedmatter").Should().Be(NewMatter, "it held only the message's prior filing, so it follows");
+        Held(rig.World.Row(NewAttachment), "sprk_relatedcontact").Should().Be(contactId);
+        Held(rig.World.Row(NewAttachment), "ownerid").Should().Be(Held(rig.World.CommunicationRow, "ownerid"),
+            "the team that now owns the message owns its attachment too");
+    }
+
+    /// <summary>A Resolved group message regarding only <paramref name="contactId"/>, owned as the send creates it: no owner is
+    /// named for an unfiled message (KeepCreator), so its creating identity, <see cref="Creator"/>.</summary>
+    private static MessageAttachmentFilingRig ContactOnlyMessage(Guid contactId)
+    {
+        var rig = new MessageAttachmentFilingRig(noRegarding: true, thread: GroupThread);
+        rig.World.Directory.Write("sprk_communication", CommunicationId, new Dictionary<string, object?>
+        {
+            ["sprk_regardingperson"] = new EntityReference("contact", contactId),
+            ["sprk_regardingrecordid"] = contactId.ToString(),
+            ["ownerid"] = new EntityReference("systemuser", Creator),
+            ["owningteam"] = null,
+        });
+        return rig;
+    }
+
     private static void AssertKeptTheMessagesAudience(MessageAttachmentFilingRig rig, RecordOwnerResolution messageOwner)
     {
         var created = rig.CreatedDocument;
