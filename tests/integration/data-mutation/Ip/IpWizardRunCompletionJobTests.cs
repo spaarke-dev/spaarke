@@ -992,6 +992,34 @@ public sealed class IpWizardRunCompletionJobTests
         record.GetAttributeValue<string>("sprk_steps").Should().NotContain(Carried.ToString("D"));
     }
 
+    [Theory(DisplayName = "037b b3b pass 1 (F4): a member dropped with its listed right is never in the record's created rights; it is a drop count only")]
+    [InlineData("listed_right_missing")]
+    [InlineData("run_key_right_mismatch")]
+    public async Task AMemberDroppedWithItsListedRight_IsNeverListedAsCreated_OnlyCountedAsADrop(string drop)
+    {
+        AddMemberRight(M0, 0);
+        if (drop == "run_key_right_mismatch")
+            AddMemberRight(M1, 1, office: OutsideOffice);
+        AddRun("paris-filing", inputs: Inputs("paris-filing"), members: MemberList(M0, M1));
+
+        var first = await Handler().ProcessAsync(Job(delivery: 1), default);
+        var again = await Handler().ProcessAsync(Job(delivery: 2), default);
+
+        first.Status.Should().Be(JobStatus.Completed);
+        again.Status.Should().Be(JobStatus.Completed, "the record-only pass re-derives the same lists from the row");
+        _log.Messages.Should().Contain(m => m.Contains("ip_wizard_job." + drop, StringComparison.Ordinal), "the precondition: the member was dropped as " + drop);
+        var dropped = RowMembers.Single(m => m.GetProperty("index").GetInt32() == 1);
+        dropped.GetProperty("rightId").GetString().Should().Be(M1.ToString("D"), "the row keeps the listed right id");
+        dropped.GetProperty(IpWizardRunCompletionJobHandler.MemberDroppedProperty).GetBoolean().Should().BeTrue();
+        var record = Records.Should().ContainSingle().Subject;
+        RecordStep(record).GetProperty("written").EnumerateArray().Select(w => w.GetProperty("id").GetGuid()).Should().Equal([M0], "only the linked member is created");
+        RecordStep(record).GetProperty("values").GetProperty("refusedMembers").EnumerateArray().Should().BeEmpty("a drop is not a refusal");
+        Facts(record).GetProperty(DecisionRecordWriter.IpFamilyWizardLinkDropsFact).GetInt32().Should().Be(1, "it appears in the drop count");
+        record.Attributes.Where(a => (a.Value is EntityReference r && r.Id == M1)
+                                     || (a.Value is string t && t.Contains(M1.ToString("D"), StringComparison.OrdinalIgnoreCase)))
+            .Should().BeEmpty("the dropped member's right id appears nowhere in the record");
+    }
+
     // uac-r2 b3b pass 1 (F3): the recorder's own refusals --------------------------------------------------------------
 
     /// <summary>The shared recorder called directly with the run row as the run writer reads it, as the application.</summary>

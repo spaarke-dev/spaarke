@@ -113,6 +113,11 @@ internal sealed class IpWizardRunCompletionJobHandler : IJobHandler
     /// their sum (a count, never an id).</summary>
     internal const string MemberLinkDropsProperty = "linkDrops";
 
+    /// <summary>b3b (uac-r2 b3b pass 1, F4): set (<c>true</c>) on a member entry whose listed right the job dropped as a member
+    /// (<see cref="ListedRightMissingCode"/>, <see cref="RunKeyRightMismatchCode"/>): the entry keeps its right id, but the record leaves it out
+    /// of the created rights; it appears in the drop count only.</summary>
+    internal const string MemberDroppedProperty = "dropped";
+
 
     private const string RightTable = IpFamilyInvariant.RightTable;
     private const string RightIdColumn = "sprk_iprightid";
@@ -230,6 +235,8 @@ internal sealed class IpWizardRunCompletionJobHandler : IJobHandler
         var drops = new List<string>();
         // b3b: each coded drop counted on its member's entry (by index), so the record's drop count is re-derived from the row.
         var dropsByIndex = new Dictionary<int, int>();
+        // uac-r2 b3b pass 1 (F4): a member whose listed right was dropped is marked, so the record never lists that right as created.
+        var droppedListed = new HashSet<int>();
         foreach (var member in inputs.Members)
         {
             var listed = rowMembers.FirstOrDefault(m => (int?)m["index"] == member.Index)?["rightId"] is JsonValue v && Guid.TryParse((string?)v, out var l) ? l : (Guid?)null;
@@ -239,6 +246,7 @@ internal sealed class IpWizardRunCompletionJobHandler : IJobHandler
                 {
                     drops.Add(ListedRightMissingCode);
                     dropsByIndex[member.Index] = dropsByIndex.GetValueOrDefault(member.Index) + 1;
+                    droppedListed.Add(member.Index);
                 }
 
                 continue;
@@ -251,6 +259,8 @@ internal sealed class IpWizardRunCompletionJobHandler : IJobHandler
             {
                 drops.Add(inputs.Version < 2 && listed is null ? UnlistedNotAdoptableCode : RunKeyRightMismatchCode);
                 dropsByIndex[member.Index] = dropsByIndex.GetValueOrDefault(member.Index) + 1;
+                if (listed is not null)
+                    droppedListed.Add(member.Index);
                 continue;
             }
 
@@ -292,6 +302,12 @@ internal sealed class IpWizardRunCompletionJobHandler : IJobHandler
         {
             if (rowMembers.FirstOrDefault(m => (int?)m["index"] == index) is { } entry)
                 entry[MemberLinkDropsProperty] = count;
+        }
+
+        foreach (var index in droppedListed)
+        {
+            if (rowMembers.FirstOrDefault(m => (int?)m["index"] == index) is { } entry)
+                entry[MemberDroppedProperty] = true;
         }
 
         var ordered = new JsonArray(rowMembers.OrderBy(m => (int?)m["index"] ?? int.MaxValue).Select(m => (JsonNode)m.DeepClone()).ToArray());

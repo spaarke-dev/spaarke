@@ -30,7 +30,8 @@ internal static class IpWizardDecisionRecorder
     /// inputs that are not the inputs the hash names; a run that is not Completed or Failed; a row with no systemuser requester (the decider,
     /// A); a member list that cannot be read; the writer's permanent refusal (<see cref="IpWizardRunCompletionJobHandler.RecordRefusedCode"/>).
     /// Every value comes from the row: the created rights and the refused members from its member list (a code off the allow-list is stored as
-    /// <see cref="IpRefusalCodes.CheckFailed"/>; no other row's id), the drop count from its member entries, the completer only from
+    /// <see cref="IpRefusalCodes.CheckFailed"/>; no other row's id; a member the job dropped, marked
+    /// <see cref="IpWizardRunCompletionJobHandler.MemberDroppedProperty"/>, in neither list), the drop count from its member entries, the completer only from
     /// <see cref="IpWizardRunRow.CompletedBy"/> (a Completed row's; never the stored pending completer). Then
     /// <see cref="SecureChildShareSynchronizer.SyncChildAsync(string, Guid, CancellationToken)"/> on the record, written or already recorded.
     /// A writer fault, or a writer refusal that a retry may clear, throws for the caller.
@@ -65,7 +66,10 @@ internal static class IpWizardDecisionRecorder
                 linkDrops += count;
             if (member["rightId"] is JsonValue r && r.TryGetValue<string>(out var rightText) && Guid.TryParse(rightText, out var rightId))
             {
-                created.Add(rightId);
+                // uac-r2 b3b pass 1 (F4): a member the job dropped keeps its right id on the row but is not one of the run's created rights:
+                // it is in the drop count only, never listed as created.
+                if (member[IpWizardRunCompletionJobHandler.MemberDroppedProperty] is not JsonValue x || !x.TryGetValue<bool>(out var dropped) || !dropped)
+                    created.Add(rightId);
                 continue;
             }
 
