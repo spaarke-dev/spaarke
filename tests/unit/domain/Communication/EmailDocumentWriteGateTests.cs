@@ -730,6 +730,78 @@ public class EmailDocumentWriteGateTests
         result.Refusal.Should().Be(EmailDocumentWriteRefusal.ListingTooLarge);
     }
 
+    // ── #3880: a Message's attachments follow it as an email's do ─────────────────────────────────
+
+    private const int MessageAttachmentType = 659490007;
+
+    private static readonly Guid MessageAttachment = Guid.Parse("15615615-0000-4000-8000-000000000016");
+
+    /// <summary>C is a Message filed to Matter (Resolved), with one Message Attachment linked to it on the same matter.</summary>
+    private void MessageWorld()
+    {
+        Communication(C, CommunicationType.Message, AssociationStatusCodes.Resolved);
+        _rows[("sprk_communication", C)]["sprk_regardingmatter"] = Ref("sprk_matter", Matter);
+        Document(MessageAttachment, ("sprk_relatedcommunication", Ref("sprk_communication", C)),
+            ("sprk_sourcetype", new OptionSetValue(MessageAttachmentType)), ("sprk_matter", Ref("sprk_matter", Matter)));
+    }
+
+    [Fact]
+    public void Message3880_TheSourceTypeValue_IsTheClassifiers()
+    {
+        EmailDocumentClassifier.SourceTypeMessageAttachment.Should().Be(MessageAttachmentType);
+    }
+
+    [Fact]
+    public async Task Message3880_AMessageAttachmentsReFile_DelegatesMovingTheMessage()
+    {
+        MessageWorld();
+
+        var result = await DecideAsync(MessageAttachment, ("sprk_matter", Ref("sprk_matter", OtherMatter)));
+
+        result.Decision.Should().Be(EmailDocumentWriteDecision.DelegateToCommunication);
+        result.CommunicationId.Should().Be(C);
+        result.DocumentClass.Should().Be(EmailDocumentClass.EmailAttachment);
+        result.Move!.Target!.Id.Should().Be(OtherMatter);
+    }
+
+    [Theory]
+    [InlineData(UserUpload)]
+    [InlineData(EmailAttachmentType)]
+    [InlineData(null)]
+    public async Task Message3880_AnyChangeOfAMessageAttachmentsSourceType_IsRefused(int? value)
+    {
+        // Must fire: before the #3880 integration EmailClassOf did not know the Message Attachment type, so the change went on (a
+        // clear or a non-email value) and the attachment would class LinkedOnly from then on, re-filed apart from its Message.
+        MessageWorld();
+
+        SourceTypeRefused(await DecideSourceTypeAsync(MessageAttachment, new EmailDocumentSourceTypeWrite(value)),
+            EmailDocumentWriteRefusal.SourceTypeChange);
+    }
+
+    [Theory]
+    [InlineData("hand-linked")]
+    [InlineData("standalone")]
+    public async Task Message3880_TheMessageAttachmentTypeOnAnOrdinaryDocument_IsRefused(string which)
+    {
+        // Must fire: a hand-linked document given the Message Attachment type would move with its communication from then on.
+        Document(Standalone, ("sprk_matter", Ref("sprk_matter", Matter)));
+
+        SourceTypeRefused(await DecideSourceTypeAsync(which == "hand-linked" ? HandLinked : Standalone,
+            new EmailDocumentSourceTypeWrite(new OptionSetValue(MessageAttachmentType))), EmailDocumentWriteRefusal.SourceTypeChange);
+    }
+
+    [Fact]
+    public async Task Message3880_AMessageAttachmentsParentDocument_IsRefused()
+    {
+        // Must fire: the narrowed parent-document rule refuses an email document's parent change; a Message Attachment is one.
+        MessageWorld();
+
+        var result = await DecideAsync(MessageAttachment, ("sprk_parentdocument", Ref("sprk_document", HandLinked)));
+
+        ShouldBeParentRefused(result, EmailDocumentWriteRefusal.EmailDocumentParent);
+        result.DocumentClass.Should().Be(EmailDocumentClass.EmailAttachment);
+    }
+
     // ── The in-memory app-only store ─────────────────────────────────────────────────────────────
 
     private static (string Column, object Value) EmailAttachmentSource =>

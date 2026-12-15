@@ -29,6 +29,7 @@ Fixed on the branch (one commit each, each with a test that fails on the old sou
 - **B3** fallback taken: a held filing whose mark does not hold is not confirmed; Unfinished. One write (move + Resolved) would need the filing route to accept a mixed body, which it refuses by contract.
 - **B4** the gate delegates only a document that follows C as stored (`FollowsAsStored`: C's filing + a valid marker's prior); otherwise OwnRefile. The delegated re-read requires the record in the named column (a related column also counts the direct one).
 - **B6** (floor and must-not-loosen tests, guard extension): not done in this round; split out.
+- **#3880 integration** (after merging master 396ea25d18): a Message C and its Message Attachments (source type 659490007) are treated as an email C and its email attachments. `EmailClassOf` and the gate's `sprk_sourcetype` set now include Message Attachment (parent-document and source-type rules); the movable-set check already used `HasFollowers` (via the mirror's `IsEmail`) and `Classify`. Tests `Message3880_*` (gate, PUT, chat tool, action core).
 
 Accepted known limits (uac-r2):
 - `NormalizeColumn` assumes a navigation property name equals its column name.

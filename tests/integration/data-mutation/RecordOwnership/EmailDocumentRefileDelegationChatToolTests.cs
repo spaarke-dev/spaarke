@@ -467,6 +467,46 @@ public sealed class EmailDocumentRefileDelegationChatToolTests : IClassFixture<E
     }
 
     [Fact]
+    public async Task Message3880_AMessageAttachmentsReFile_ReFilesItsMessage_AndTheAttachmentFollows()
+    {
+        World.MessageWithAttachment();
+
+        var result = await MoveAsync(MessageAttachment);
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        Held(World.CommunicationRow, "sprk_regardingmatter").Should().Be(NewMatter, "the Message was re-filed");
+        Held(World.Row(MessageAttachment), "sprk_matter").Should().Be(NewMatter, "the mirror moved the Message's attachment");
+        _fixture.User.Patches.Should().ContainSingle().Which.Path.Should().Contain(CommunicationId.ToString("D"));
+        _fixture.RouteReparents.Should().OnlyContain(r => r.Table == "sprk_communication");
+    }
+
+    [Theory]
+    [InlineData("message-attachment-to-user-upload")]
+    [InlineData("message-attachment-cleared")]
+    [InlineData("hand-linked-to-message-attachment")]
+    public async Task Message3880_ASourceTypeChangeToOrFromMessageAttachment_IsRefused_AndNothingIsWritten(string which)
+    {
+        // Must fire (#3880 integration): before it the gate's source-type rule knew only Email Archive and Email Attachment, so
+        // re-typing a Message Attachment made it linked-only (its next re-file its own, away from its Message), and typing a
+        // hand-linked document a Message Attachment made it move with its communication from then on.
+        World.StandardDocuments().MessageWithAttachment();
+        var (document, value) = which switch
+        {
+            "message-attachment-to-user-upload" => (MessageAttachment, (int?)659490000),
+            "message-attachment-cleared" => (MessageAttachment, null),
+            _ => (HandLinked, EmailDocumentClassifier.SourceTypeMessageAttachment),
+        };
+
+        var result = await UpdateAsync(document, FullRights, Value("sprk_sourcetype", value));
+
+        result.Success.Should().BeFalse();
+        result.ErrorCode.Should().Be(Sprk.Bff.Api.Api.DocumentPutEmailRefile.IdentityLinkRefusedReasonCode, result.ErrorMessage);
+        result.ErrorMessage.Should().Contain("sprk_sourcetype");
+        NamesNoCommunication(result);
+        _fixture.User.Patches.Should().BeEmpty("nothing is written");
+    }
+
+    [Fact]
     public async Task ASourceTypeChange_ThatKeepsAnOrdinaryDocumentOrdinary_IsWritten()
     {
         World.StandardDocuments();

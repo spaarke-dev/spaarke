@@ -46,6 +46,7 @@ internal sealed class EmailFilingMirrorWorld
     public static readonly Guid Attachment = Guid.Parse("15415415-0000-4000-8000-000000000212");
     public static readonly Guid SavedAttachment = Guid.Parse("15415415-0000-4000-8000-000000000213");
     public static readonly Guid HandLinked = Guid.Parse("15415415-0000-4000-8000-000000000214");
+    public static readonly Guid MessageAttachment = Guid.Parse("15415415-0000-4000-8000-000000000215");
 
     public const string Marker = EmailDocumentFilingMirror.PendingMarkerColumn;
     public const int Standard = InheritedAccessPermission.Standard;
@@ -217,6 +218,18 @@ internal sealed class EmailFilingMirrorWorld
             ("sprk_matter", MatterRef(OldMatter)));
         Document(HandLinked, ("sprk_matter", MatterRef(OldMatter)));
         return this;
+    }
+
+    /// <summary>#3880 (task 156 integration): the communication as a Message (<c>sprk_communicationtype</c> Message) with one Message
+    /// Attachment (<see cref="EmailDocumentClassifier.SourceTypeMessageAttachment"/>) linked to it on its matter, as
+    /// <c>MessageAttachmentMaterializer</c> files it.</summary>
+    public EmailFilingMirrorWorld MessageWithAttachment()
+    {
+        CommunicationRow["sprk_communicationtype"] = new OptionSetValue((int)Sprk.Bff.Api.Services.Communication.Models.CommunicationType.Message);
+        return Document(MessageAttachment,
+            ("sprk_relatedcommunication", new EntityReference("sprk_communication", CommunicationId)),
+            ("sprk_sourcetype", new OptionSetValue(EmailDocumentClassifier.SourceTypeMessageAttachment)),
+            ("sprk_matter", MatterRef(OldMatter)));
     }
 
     /// <summary>Task 158 (owner ruling 2026-12-06): the source type every inbound and outbound attachment carries (Email Attachment),

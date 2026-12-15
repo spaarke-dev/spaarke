@@ -152,6 +152,44 @@ public sealed class EmailDocumentRefileDelegationActionCoreTests
             _personReads.Should().Be(0, "a run with no person reads no visibility; the gate reads app-only");
     }
 
+    [Theory]
+    [InlineData("person")]
+    [InlineData("app-only")]
+    public async Task Message3880_AMessageAttachmentsDelegatedMove_IsRefused_AndNothingIsWritten(string identity)
+    {
+        // #3880: a Message's attachment moves with its Message as an email attachment does, so a playbook's re-file of it is the
+        // same delegation, refused on this path.
+        _world.MessageWithAttachment();
+        var version = _world.Directory.Version("sprk_communication", CommunicationId);
+
+        var refusal = await Refused(Core(), MoveToNewMatter(MessageAttachment, identity == "person" ? Person : null));
+
+        _log.Decided(EmailDocumentWriteDecision.DelegateToCommunication).Should().BeTrue();
+        RefusedLikeTheChatTool(refusal, version, MessageAttachment);
+    }
+
+    [Theory]
+    [InlineData("message-attachment-to-user-upload")]
+    [InlineData("message-attachment-cleared")]
+    [InlineData("ordinary-to-message-attachment")]
+    public async Task Message3880_ASourceTypeChangeToOrFromMessageAttachment_IsRefused_AndNothingIsWritten(string which)
+    {
+        // Must fire (#3880 integration): before it the gate's source-type rule knew only Email Archive and Email Attachment.
+        _world.MessageWithAttachment();
+        var version = _world.Directory.Version("sprk_communication", CommunicationId);
+        var (document, value) = which switch
+        {
+            "message-attachment-to-user-upload" => (MessageAttachment, "659490000"),
+            "message-attachment-cleared" => (MessageAttachment, (string?)null),
+            _ => (Ordinary, EmailDocumentClassifier.SourceTypeMessageAttachment.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+        };
+
+        var refusal = await Refused(Core(), Input(document, Person, fields: new() { [EmailDocumentClassifier.SourceTypeColumn] = value }));
+
+        _log.Decided(EmailDocumentWriteDecision.RefuseIdentityLink).Should().BeTrue();
+        RefusedLikeTheChatTool(refusal, version, document);
+    }
+
     [Fact]
     public async Task ADelegatedUnfile_IsRefused_AndNothingIsWritten()
     {

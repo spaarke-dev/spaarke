@@ -666,6 +666,23 @@ public sealed class EmailDocumentRefileDelegationPutTests : IClassFixture<EmailD
         Held(World.CommunicationRow, "sprk_regardingmatter").Should().Be(OldMatter);
     }
 
+    [Fact]
+    public async Task Message3880_AMessageAttachmentsReFile_ReFilesItsMessage_AndTheAttachmentFollows()
+    {
+        // #3880: a chat Message's attachment is filed like the Message, so re-filing it re-files the Message (delegated), exactly
+        // as an email attachment re-files its email.
+        World.MessageWithAttachment();
+
+        var answer = await PutAsync(MessageAttachment, new { matterLookup = NewMatter });
+
+        answer.Status.Should().Be(HttpStatusCode.OK, answer.Body);
+        Held(World.CommunicationRow, "sprk_regardingmatter").Should().Be(NewMatter, "the Message was re-filed");
+        Held(World.Row(MessageAttachment), "sprk_matter").Should().Be(NewMatter, "the mirror moved the Message's attachment");
+        _fixture.DocumentUpdates.Should().BeEmpty("the route never writes a Message Attachment on its own");
+        _fixture.User.Patches.Should().ContainSingle().Which.Path.Should().Contain(CommunicationId.ToString("D"));
+        _fixture.RouteReparents.Should().OnlyContain(r => r.Table == "sprk_communication");
+    }
+
     [Theory]
     [InlineData("sprk_matter", "sprk_matter", new[] { "sprk_matter" })]
     [InlineData("sprk_Matter@odata.bind", "sprk_matter", new[] { "sprk_matter" })]

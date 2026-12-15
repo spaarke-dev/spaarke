@@ -178,8 +178,8 @@ public sealed record EmailDocumentWriteGateResult
 /// own path (the PUT route's task 188 r4d checks).
 /// (3) The document's C, read app-only: its own <c>sprk_relatedcommunication</c>, or the C of the .eml it is saved under
 /// (<see cref="EmailDocumentCommunicationLink"/>, the reading <c>DocumentRefileCore</c> also uses). (4) The movable set, exactly the
-/// mirror's: C is an email, no document of C's whole listing is an invoice submission,
-/// <see cref="EmailDocumentClassifier.Classify"/> calls the document Archive, ArchiveChild or EmailAttachment, and it follows C as
+/// mirror's: C has followers (an Email or, #3880, a Message: <see cref="EmailDocumentClassifier.HasFollowers"/>), no document of
+/// C's whole listing is an invoice submission, <see cref="EmailDocumentClassifier.Classify"/> calls the document Archive, ArchiveChild or EmailAttachment, and it follows C as
 /// stored (<see cref="EmailDocumentFilingMirror.FollowsAsStored"/>, uac-r2 review B4); anything else →
 /// <see cref="EmailDocumentWriteDecision.OwnRefile"/>. (5) The inverse map (notes §3, <see cref="CommunicationColumnFor"/>): one
 /// record named → move C there; every filing lookup cleared → unfile C; several records, a partial clear or a non-mappable column
@@ -254,11 +254,13 @@ public sealed class EmailDocumentWriteGate
         .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The <c>sprk_sourcetype</c> values that make a document linked to a communication one of its email documents
-    /// (<see cref="EmailDocumentClassifier"/>: Email Archive, Email Attachment).</summary>
+    /// (<see cref="EmailDocumentClassifier"/>: Email Archive, Email Attachment, and (#3880) Message Attachment, which follows its
+    /// Message as an Email Attachment follows its email).</summary>
     private static readonly IReadOnlySet<int> EmailSourceTypes = new HashSet<int>
     {
         EmailDocumentClassifier.SourceTypeEmailArchive,
         EmailDocumentClassifier.SourceTypeEmailAttachment,
+        EmailDocumentClassifier.SourceTypeMessageAttachment,
     };
 
     /// <summary>
@@ -536,7 +538,8 @@ public sealed class EmailDocumentWriteGate
     /// The source-type rule (task 156 review): <see langword="null"/> when the change may go on; otherwise the refusal
     /// (<see cref="EmailDocumentWriteDecision.RefuseIdentityLink"/> on <c>sprk_sourcetype</c>). Refused when (i) the document as
     /// stored is an email document (<see cref="EmailDocumentClassifier.EmailClassOf"/>: Archive, ArchiveChild or EmailAttachment;
-    /// any change, a clear included), or (ii) the new value is an email source type (Email Archive, Email Attachment). A value the
+    /// any change, a clear included), or (ii) the new value is an email source type (Email Archive, Email Attachment, Message
+    /// Attachment). A value the
     /// writer did not give or that cannot be read, a fault and a missing row refuse
     /// (<see cref="EmailDocumentWriteRefusal.SourceTypeUnclassified"/>), never fall through.
     /// </summary>

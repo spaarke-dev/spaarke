@@ -103,7 +103,8 @@ internal static class EmailDocumentClassifier
     /// uac-r2's narrowed <c>sprk_parentdocument</c> rule in <c>EmailDocumentWriteGate</c>): <paramref name="document"/> is an
     /// <see cref="EmailDocumentClass.Archive"/> (<c>sprk_isemailarchive</c> true), an <see cref="EmailDocumentClass.ArchiveChild"/>
     /// (<paramref name="parent"/>, the document its stored <c>sprk_parentdocument</c> names, is one), or an
-    /// <see cref="EmailDocumentClass.EmailAttachment"/> (linked to a communication, with an email source type); otherwise
+    /// <see cref="EmailDocumentClass.EmailAttachment"/> (linked to a communication, with a follower source type: Email Archive, Email
+    /// Attachment or (#3880) Message Attachment, exactly <see cref="Classify"/>'s set); otherwise
     /// <see langword="null"/>. It asks no communication to match, so it is a superset of the classes <see cref="Classify"/> gives
     /// for any one C: it fails toward "email document".
     /// </summary>
@@ -115,7 +116,8 @@ internal static class EmailDocumentClassifier
         if (parent is not null && IsArchive(parent))
             return EmailDocumentClass.ArchiveChild;
         return document.GetAttributeValue<EntityReference>(RelatedCommunicationColumn) is { } link && link.Id != Guid.Empty
-               && document.GetAttributeValue<OptionSetValue>(SourceTypeColumn)?.Value is SourceTypeEmailArchive or SourceTypeEmailAttachment
+               && document.GetAttributeValue<OptionSetValue>(SourceTypeColumn)?.Value
+                   is SourceTypeEmailArchive or SourceTypeEmailAttachment or SourceTypeMessageAttachment
             ? EmailDocumentClass.EmailAttachment
             : null;
     }
