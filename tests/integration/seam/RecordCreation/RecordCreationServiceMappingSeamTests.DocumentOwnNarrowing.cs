@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Sprk.Bff.Api.Services.Access;
@@ -138,10 +140,119 @@ public sealed partial class RecordCreationServiceMappingSeamTests
 
         outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
         var fields = _creates.Should().ContainSingle().Subject.Fields;
-        fields.Should().ContainKey(InheritedAccessPermission.Column, "the rule filled the column (the case under test)");
+        // The rule's value is the item's (a JSON value); a value the create decided itself would be bound as a number instead.
+        ((JsonElement)fields[InheritedAccessPermission.Column]!).GetInt32().Should().Be(InheritedAccessPermission.Restricted,
+            "the rule filled the column (the case under test)");
         var record = TheCreatedRecord();
         record.OwnPermission.Should().BeNull("a value the server's own mapping filled is inherited, not the caller's choice");
         AfterTheParentLoosens(InheritedAccessPermission.Restricted, record).Should().Be(InheritedAccessPermission.Standard);
+    }
+
+    // ── uac-r2's ruling: only a Copy rule from the filing parent is inherited ───────────────────────────────────────────
+
+    [Fact]
+    public async Task OwnNarrowing_ARestrictedADefaultRuleSets_IsTheDocumentsOwn()
+    {
+        TheRestrictedMatter();
+        Profile("sprk_matter", "sprk_document",
+            Rule(null, "sprk_accesspermission", OptionSet, Default, InheritedAccessPermission.Restricted.ToString(CultureInfo.InvariantCulture)));
+
+        var outcome = await Service().CreateAsync(ADocumentUnderTheRestrictedMatter(null), AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        var fields = _creates.Should().ContainSingle().Subject.Fields;
+        ((JsonElement)fields[InheritedAccessPermission.Column]!).GetInt32().Should().Be(InheritedAccessPermission.Restricted,
+            "the Default rule filled the column (the case under test)");
+        TheCreatedRecord().OwnPermission.Should().Be(InheritedAccessPermission.Restricted,
+            "a constant is a choice, not what the parent gives, so it holds whatever the parent later becomes");
+    }
+
+    [Fact]
+    public async Task OwnNarrowing_ARestrictedCopiedFromASourceThatIsNotTheFilingParent_IsTheDocumentsOwn()
+    {
+        TheRestrictedMatter();
+        // The filing parent is Restricted too, so only where the value came from decides own vs inherited.
+        _stamps.Set("sprk_matter", OrdinaryMatter, InheritedAccessPermission.Column, new OptionSetValue(InheritedAccessPermission.Restricted));
+        Profile("sprk_matter", "sprk_document", Rule("sprk_accesspermission", "sprk_accesspermission", OptionSet));
+
+        var outcome = await Service().CreateAsync(
+            Request("sprk_document", new Dictionary<string, object?>
+            {
+                ["sprk_documentname"] = "Brief.docx",
+                ["sprk_Matter@odata.bind"] = $"/sprk_matters({OrdinaryMatter:D})",
+            }, mappingSource: ("sprk_matter", RestrictedMatter)), AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        var fields = _creates.Should().ContainSingle().Subject.Fields;
+        ((JsonElement)fields[InheritedAccessPermission.Column]!).GetInt32().Should().Be(InheritedAccessPermission.Restricted,
+            "the Copy rule filled the column from the named source (the case under test)");
+        TheCreatedRecord().OwnPermission.Should().Be(InheritedAccessPermission.Restricted,
+            "only the filing parent's value is inherited; one copied from any other record is the document's own");
+    }
+
+    [Fact]
+    public async Task OwnNarrowing_ARestrictedAnAdapterDefaultSets_IsTheDocumentsOwn()
+    {
+        TheRestrictedMatter();
+
+        var outcome = await Service().CreateAsync(
+            ADocumentUnderTheRestrictedMatter(null) with
+            {
+                PostMappingDefaults = new Dictionary<string, object?> { [InheritedAccessPermission.Column] = new OptionSetValue(InheritedAccessPermission.Restricted) },
+            }, AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        var fields = _creates.Should().ContainSingle().Subject.Fields;
+        fields[InheritedAccessPermission.Column].Should().BeOfType<JsonElement>(
+            "the adapter's default filled the column (the case under test); warnings: "
+            + string.Join(" | ", outcome.MappingWarnings.Select(w => $"{w.Code} {w.Column} {w.Detail}")));
+        TheCreatedRecord().OwnPermission.Should().Be(InheritedAccessPermission.Restricted, "an adapter's default is the server's choice for the row");
+    }
+
+    // ── uac-r2 review F1: a decision that cannot be made keeps the caller's own narrowing ───────────────────────────────
+
+    [Fact]
+    public async Task OwnNarrowing_WhenTheParentCannotBeRead_TheCallersRestrictedIsStillRecordedAsItsOwn()
+    {
+        TheRestrictedMatter();
+        _stamps.FailScan("sprk_matter");
+
+        var outcome = await Service().CreateAsync(
+            ADocumentUnderTheRestrictedMatter(InheritedAccessPermission.Restricted, mapping: false), AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        var fields = _creates.Should().ContainSingle().Subject.Fields;
+        ServerInt(fields, InheritedAccessPermission.Column).Should().BeNull("nothing was decided, so the create writes no value of its own");
+        TheCreatedRecord().OwnPermission.Should().Be(InheritedAccessPermission.Restricted,
+            "the staged record goes into the create, so the refresh and the reconciler keep the value as the document's own");
+    }
+
+    [Fact]
+    public async Task OwnNarrowing_Control_WhenTheParentCannotBeRead_NoOwnValue_WritesNoRecord()
+    {
+        TheRestrictedMatter();
+        _stamps.FailScan("sprk_matter");
+
+        var outcome = await Service().CreateAsync(
+            ADocumentUnderTheRestrictedMatter(null, mapping: false), AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        _creates.Should().ContainSingle().Subject.Fields.Should().NotContainKey(AccessInheritance.Column);
+    }
+
+    [Fact]
+    public async Task OwnNarrowing_WhereThisEnvironmentHasNoRecordColumn_NoRecordIsWritten()
+    {
+        TheRestrictedMatter();
+        _stamps.WithoutColumn("sprk_document", AccessInheritance.Column);
+        _stamps.FailScan("sprk_matter");
+
+        var outcome = await Service().CreateAsync(
+            ADocumentUnderTheRestrictedMatter(InheritedAccessPermission.Restricted, mapping: false), AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        _creates.Should().ContainSingle().Subject.Fields.Should().NotContainKey(AccessInheritance.Column,
+            "a column this environment does not have is never written");
     }
 
     // ── Unchanged: a parentless document, the caller's record, and stored rows ───────────────────────────────────────
@@ -216,6 +327,22 @@ public sealed partial class RecordCreationServiceMappingSeamTests
         }
 
         AccessInheritance.Parse(record).Value!.OwnPermission.Should().Be(own);
+    }
+
+    [Fact]
+    public void OwnNarrowing_CopiedOnly_LeavesOutAColumnAnyOtherKindOfRuleAlsoTargets()
+    {
+        var rules = new[]
+        {
+            Rule("sprk_accesspermission", " SPRK_AccessPermission ", OptionSet),
+            Rule("sprk_matterdescription", "sprk_documentdescription", Memo),
+            Rule(null, "sprk_documentdescription", Memo, Default, "x"),
+            Rule("sprk_location", "sprk_location", Text),
+        };
+
+        RecordCreationService.CopiedOnly(rules, ["sprk_accesspermission", "sprk_documentdescription", "sprk_other"])
+            .Should().BeEquivalentTo(["sprk_accesspermission"],
+                "a Copy-only target counts (any case and spacing); a column a Default rule also targets, or no rule targets, does not");
     }
 
     [Fact]
