@@ -721,6 +721,31 @@ public sealed class EmailDocumentRefileDelegationPutTests : IClassFixture<EmailD
         refused.ShouldBeIdenticalTo(ordinary);
         _fixture.DocumentUpdates.Should().BeEmpty();
     }
+
+    [Theory]
+    [InlineData("the-archive-itself")]
+    [InlineData("the-archive-and-a-matter")]
+    public async Task ParentRule_ARefusedParentChange_NamingATargetTheCallerCannotSee_IsTheOrdinaryInvisibleTarget403_ByteForByte(string which)
+    {
+        // Uac-r2 (156b extra test): a body that carries a refused field (sprk_parentdocument to an email archive) AND names a target
+        // the caller cannot see answers exactly as an ordinary document's re-file under a target it cannot see: the 403, never the
+        // 400 that would tell the caller what the target is.
+        const string CannotSee = "WriteAccess";
+        OrdinaryDocuments();
+        var ordinary = await PutAsync(Standalone, new { parentDocumentLookup = OrdinaryParent }, CannotSee);
+        object body = which == "the-archive-itself"
+            ? new { parentDocumentLookup = Eml }
+            : new { parentDocumentLookup = Eml, matterLookup = NewMatter };
+
+        var refused = await PutAsync(Standalone, body, CannotSee);
+
+        ordinary.Status.Should().Be(HttpStatusCode.Forbidden, ordinary.Body);
+        refused.ShouldBeIdenticalTo(ordinary);
+        NamesNoCommunication(refused);
+        _fixture.DocumentUpdates.Should().BeEmpty();
+        _fixture.User.Patches.Should().BeEmpty();
+        Held(World.Row(Standalone), "sprk_parentdocument").Should().BeNull();
+    }
 }
 
 /// <summary>One answer of the route: status, body text and every header (response and content).</summary>
