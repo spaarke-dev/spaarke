@@ -58,9 +58,38 @@ public sealed class EmailDocumentRefileDelegationUpdateHandlerTests
         return fields.Object;
     }
 
+    /// <summary>Documents the person cannot see (task 156c: the impersonated read finds no row).</summary>
+    private readonly HashSet<Guid> _invisible = new();
+
+    /// <summary>When set, the impersonated read faults.</summary>
+    private Exception? _readFault;
+
+    private int _personReads;
+
+    /// <summary>The impersonated read (MSCRMCallerID), as the person: a row for every document but the invisible ones.</summary>
+    private IImpersonatedCommunicationQuery ReadAsPerson()
+    {
+        var query = new Mock<IImpersonatedCommunicationQuery>(MockBehavior.Strict);
+        query
+            .Setup(q => q.QueryAsync("sprk_documents", It.IsAny<string?>(), Person, It.IsAny<CancellationToken>()))
+            .Returns((string _, string? odata, Guid _, CancellationToken _) =>
+            {
+                _personReads++;
+                if (_readFault is not null)
+                    throw _readFault;
+                var id = Guid.Parse(odata!.Split("eq ")[1].Trim());
+                IReadOnlyList<Dictionary<string, System.Text.Json.JsonElement>> rows = _invisible.Contains(id)
+                    ? []
+                    : [new() { ["sprk_documentid"] = System.Text.Json.JsonSerializer.SerializeToElement(id) }];
+                return Task.FromResult(rows);
+            });
+        return query.Object;
+    }
+
     private DataverseUpdateHandler Handler(bool withGate = true, EmailDocumentWriteGate? gate = null) => new(
         FieldWrites(), _world.AppOnly.Object, _world.Restamper, _world.Resolver, SecureRootFilingGateFixtures.NothingSecure(),
         NullLogger<DataverseUpdateHandler>.Instance, _world.Children, shares: _world.RightsOf(ReadAndAppendTo),
+        readAsPerson: ReadAsPerson(),
         mirror: _world.NewMirror(),
         emailDocumentGate: withGate
             ? gate ?? new EmailDocumentWriteGate(_world.AppOnly.Object, NullLogger<EmailDocumentWriteGate>.Instance)
@@ -160,5 +189,77 @@ public sealed class EmailDocumentRefileDelegationUpdateHandlerTests
 
         await act.Should().ThrowAsync<RecordOwnerUnresolvedException>();
         _writes.Should().BeEmpty();
+    }
+
+    // ── task 156c (uac-r2 ruling): visibility as the person comes before the gate's app-only read ─────────────────────────
+
+    /// <summary>A gate whose app-only reader has no setups: any question it asks is recorded (and faults).</summary>
+    private static (EmailDocumentWriteGate Gate, Mock<IGenericEntityService> Reader) WatchedGate()
+    {
+        var reader = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        return (new EmailDocumentWriteGate(reader.Object, NullLogger<EmailDocumentWriteGate>.Instance), reader);
+    }
+
+    [Fact]
+    public async Task AnInvisibleEmailDocument_AndAnInvisibleOrdinaryDocument_GetTheSameNotFound_AndTheGateIsNeverAsked()
+    {
+        _invisible.Add(Attachment);
+        _invisible.Add(Ordinary);
+        var (gate, reader) = WatchedGate();
+
+        var email = (await FluentActions.Awaiting(() => Update(Handler(gate: gate), Attachment, MoveToNewMatter()))
+            .Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which;
+        var ordinary = (await FluentActions.Awaiting(() => Update(Handler(gate: gate), Ordinary, MoveToNewMatter()))
+            .Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which;
+
+        email.RefusalCode.Should().Be(RecordOwnerRefusal.RecordMissing);
+        email.RefusalCode.Should().Be(ordinary.RefusalCode);
+        email.Message.Should().Be(ordinary.Message);
+        email.Message.Should().Be(DataverseUpdateHandler.RecordNotFoundRefusal(
+            "sprk_document", Person, DataverseUpdateHandler.CarriesLookupBind(MoveToNewMatter().Keys)).Message);
+        reader.Invocations.Should().BeEmpty("the gate reads app-only, so it is never asked about a document the person cannot see");
+        _writes.Should().BeEmpty();
+        _world.DocumentWrites.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("fault")]
+    [InlineData("no reader")]
+    public async Task AVisibilityThatCannotBeTold_IsTheSameNotFound_AndTheGateIsNeverAsked(string why)
+    {
+        var (gate, reader) = WatchedGate();
+        _readFault = why == "fault" ? new HttpRequestException("dataverse") : null;
+        var handler = why == "fault"
+            ? Handler(gate: gate)
+            : new DataverseUpdateHandler(
+                FieldWrites(), _world.AppOnly.Object, _world.Restamper, _world.Resolver, SecureRootFilingGateFixtures.NothingSecure(),
+                NullLogger<DataverseUpdateHandler>.Instance, _world.Children, shares: _world.RightsOf(ReadAndAppendTo),
+                mirror: _world.NewMirror(), emailDocumentGate: gate);
+
+        var refusal = (await FluentActions.Awaiting(() => Update(handler, Attachment, MoveToNewMatter()))
+            .Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which;
+
+        refusal.RefusalCode.Should().Be(RecordOwnerRefusal.RecordMissing);
+        reader.Invocations.Should().BeEmpty();
+        _writes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AVisibleDocument_IsReadAsThePersonOnce_ThenAskedTheGate()
+    {
+        await Update(Handler(), Ordinary, MoveToNewMatter());
+
+        _personReads.Should().Be(1);
+        Held(_world.Row(Ordinary), "sprk_matter").Should().Be(NewMatter);
+    }
+
+    [Fact]
+    public async Task AnAppOnlyRun_ReadsNoVisibility_AndKeepsTheGatesAnswer()
+    {
+        await Handler().UpdateAsync("sprk_document", Ordinary, MoveToNewMatter(), ConcurrencyMode.None, maxRetries: 1,
+            CancellationToken.None, impersonateSystemUserId: null);
+
+        _personReads.Should().Be(0);
+        Held(_world.Row(Ordinary), "sprk_matter").Should().Be(NewMatter);
     }
 }

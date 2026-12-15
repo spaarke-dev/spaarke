@@ -155,7 +155,8 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
         // a document is asked THE email-document write gate before anything else is read or written; only a document that is no
         // email document (OwnRefile) or a write that changes no link (Unchanged) goes on. Everything else is refused, with words
         // that name no communication. No gate in the host refuses too (fail closed).
-        if (await RefuseEmailDocumentLinkChangeAsync(entityLogicalName, recordId, fields, ct).ConfigureAwait(false) is { } linkRefusal)
+        if (await RefuseEmailDocumentLinkChangeAsync(entityLogicalName, recordId, fields, impersonateSystemUserId, ct)
+                .ConfigureAwait(false) is { } linkRefusal)
         {
             throw linkRefusal;
         }
@@ -462,9 +463,14 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
     /// handler, or <see langword="null"/> when the write goes on (another table; no link column; a document that is no email
     /// document). A value this handler cannot read as a clear, a record or a <c>/set(id)</c> bind is refused, as is a host
     /// without the gate and a gate fault. The words name no communication.
+    /// <para>Task 156c (uac-r2 ruling on the gate's app-only read): on a write AS a person, the document is first read AS that person
+    /// (<see cref="DocumentVisibleToPersonAsync"/>), before the gate reads anything app-only. A document they cannot see, and one
+    /// whose visibility cannot be told, get the update-only write's own not-found (<see cref="RecordNotFoundRefusal"/>), so the
+    /// answer never tells an email document from an ordinary one.</para>
     /// </summary>
     private async Task<RecordOwnerUnresolvedException?> RefuseEmailDocumentLinkChangeAsync(
-        string entityLogicalName, Guid recordId, IReadOnlyDictionary<string, object?> fields, CancellationToken ct)
+        string entityLogicalName, Guid recordId, IReadOnlyDictionary<string, object?> fields, Guid? impersonateSystemUserId,
+        CancellationToken ct)
     {
         if (!string.Equals(entityLogicalName.Trim(), "sprk_document", StringComparison.OrdinalIgnoreCase))
             return null;
@@ -503,6 +509,15 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
         if (changes.Count == 0)
             return null;
 
+        if (impersonateSystemUserId is { } person
+            && !await DocumentVisibleToPersonAsync(recordId, person, ct).ConfigureAwait(false))
+        {
+            _logger.LogWarning(
+                "OUTPUT-MAPPING: a link change on document {DocumentId} was refused: the person the write runs as cannot see it",
+                recordId);
+            return RecordNotFoundRefusal(entityLogicalName, impersonateSystemUserId, CarriesLookupBind(fields.Keys));
+        }
+
         Sprk.Bff.Api.Services.Communication.EmailDocumentWriteDecision decision;
         if (unreadable || _emailDocumentGate is null)
         {
@@ -535,6 +550,31 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
         return new RecordOwnerUnresolvedException(entityLogicalName, EmailDocumentLinkRefusedCode,
             "The update was NOT written: this document's filing can only be changed by re-filing it in Spaarke, "
             + $"not by a playbook output mapping ({EmailDocumentLinkRefusedCode}).");
+    }
+
+    /// <summary>
+    /// Task 156c: whether <paramref name="person"/> can see document <paramref name="documentId"/>, read AS them through the
+    /// impersonated read (<see cref="Sprk.Bff.Api.Services.Communication.IImpersonatedCommunicationQuery"/>). Fail closed: an empty
+    /// person, no reader, a 403/404 and any fault are "not visible". Only the caller's own cancellation is rethrown.
+    /// </summary>
+    private async Task<bool> DocumentVisibleToPersonAsync(Guid documentId, Guid person, CancellationToken ct)
+    {
+        if (person == Guid.Empty || _readAsPerson is null)
+            return false;
+
+        try
+        {
+            var entitySet = await _genericEntityService.GetEntitySetNameAsync("sprk_document", ct).ConfigureAwait(false);
+            var rows = await _readAsPerson.QueryAsync(
+                entitySet, $"$select=sprk_documentid&$filter=sprk_documentid eq {documentId:D}", person, ct).ConfigureAwait(false);
+            return rows.Count > 0;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("OUTPUT-MAPPING: whether the person can see document {DocumentId} could not be read ({ErrorType})",
+                documentId, ex.GetType().Name);
+            return false;
+        }
     }
 
     /// <summary>
