@@ -2144,3 +2144,10 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   No F1 or F2. It merges cleanly with #4311; #4311 adds a communication case. Scoped check of the new head next.
 - Rules #4333 pass 1 started on dc724204c3.
 - PR #4314 scoped check of 47905edf61..4a3c84815c: AGREE. The identity tests kill the `return true` mutant; the attachment undo order is pinned in a regression test; a null read is logged; a failed pair-routed send deletes its pair thread only when empty, after the message delete. K-c (a concurrent filing into the pair thread during the emptiness check) goes in the PR body. Merge on the owner's go in messaging-r4's session.
+- Rules #4333 pass 1 (dc724204c3): CHANGES. No F1; reads are caller-only and a denied row looks the same as an unknown one. Findings:
+  - F3: the fake ignores the link structure (the inner-link and missing-attribute mutants survive).
+  - F3: no must-fire test for the asked-for check (ActualEventReader.cs:276).
+  - F4: make arm 2 agree with the label; check that the linked row is an Action; test engine Actions labelled Action.
+  - K: sprk_regardingevent is not locked (display only).
+  - Live check adds: the tc link on a non-relationship column, and the oracle case (an unreadable Action must give 200 without the Task, not 503).
+- IP b3b pass 1 started on dd01bc8f9a.
