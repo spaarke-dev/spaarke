@@ -11,8 +11,10 @@ public enum EmailDocumentWriteDecision
     /// <summary>The write names no document link column: it is no re-file, and the writer goes on as before.</summary>
     Unchanged,
 
-    /// <summary>The write names an identity link (<see cref="EmailDocumentWriteGate.IdentityLinkColumns"/>): refused on EVERY
-    /// document, whatever it is. Nothing is read.</summary>
+    /// <summary>The write names an identity link (<see cref="EmailDocumentWriteGate.IdentityLinkColumns"/>) it may not change:
+    /// <see cref="EmailDocumentWriteGate.AlwaysRefusedColumns"/> on EVERY document, with nothing read; <c>sprk_parentdocument</c> by
+    /// the narrowed parent-document rule (<see cref="EmailDocumentWriteRefusal.EmailDocumentParent"/>,
+    /// <see cref="EmailDocumentWriteRefusal.ParentUnclassified"/>).</summary>
     RefuseIdentityLink,
 
     /// <summary>The document is not one the email-document mirror moves with a communication (a hand-linked document, one of
@@ -51,6 +53,15 @@ public enum EmailDocumentWriteRefusal
     /// <summary>C's document listing is larger than the mirror reads (<see cref="EmailDocumentFilingMirror.MaxEmailDocuments"/>),
     /// so the document's class cannot be decided (fail closed).</summary>
     ListingTooLarge,
+
+    /// <summary>A <c>sprk_parentdocument</c> change on an email document (Archive, ArchiveChild or EmailAttachment, as stored; moving
+    /// one away from its archive included), or one whose new parent is an email archive or an archive child (it would make the
+    /// document an email document).</summary>
+    EmailDocumentParent,
+
+    /// <summary>A <c>sprk_parentdocument</c> change whose document or new parent could not be read app-only (a fault, a missing row,
+    /// a target that is no document): refused, failing toward "email document".</summary>
+    ParentUnclassified,
 }
 
 /// <summary>Where C goes when a write on one of its email documents is delegated to it (task 156, notes §3 and Q8).</summary>
@@ -124,7 +135,12 @@ public sealed record EmailDocumentWriteGateResult
 /// <para><b>Detection</b> keys on "any document link column touched" (<see cref="TriggerColumns"/>), never on the writer's own
 /// parent changes: a write of only a related column (<c>sprk_relatedcontact</c>, …) skips the reparent, and is still a re-file.</para>
 /// <para><b>Order.</b> (1) No trigger column → <see cref="EmailDocumentWriteDecision.Unchanged"/>, nothing read. (2) An identity link
-/// (<see cref="IdentityLinkColumns"/>) → <see cref="EmailDocumentWriteDecision.RefuseIdentityLink"/> on every document, nothing read.
+/// of <see cref="AlwaysRefusedColumns"/> → <see cref="EmailDocumentWriteDecision.RefuseIdentityLink"/> on every document, nothing
+/// read. (2b) A <c>sprk_parentdocument</c> change → the narrowed parent-document rule (uac-r2, 2026-12-15): refused when the
+/// document as stored is an email document (<see cref="EmailDocumentClassifier.EmailClassOf"/>: Archive, ArchiveChild or
+/// EmailAttachment), or when the new parent is an email archive or an archive child; both read app-only before the write, and a
+/// fault or a missing row on either refuses (never falls through). Any other parent change goes on to (3) and keeps the writer's
+/// own path (the PUT route's task 188 r4d checks).
 /// (3) The document's C, read app-only: its own <c>sprk_relatedcommunication</c>, or the C of the .eml it is saved under
 /// (<see cref="EmailDocumentCommunicationLink"/>, the reading <c>DocumentRefileCore</c> also uses). (4) The movable set, exactly the
 /// mirror's: C is an email, no document of C's whole listing is an invoice submission, and
@@ -161,6 +177,21 @@ public sealed class EmailDocumentWriteGate
         "sprk_email",
         EmailDocumentCommunicationLink.EmailArchiveColumn,
     };
+
+    /// <summary>The identity links refused on EVERY document with nothing read (uac-r2, 2026-12-15): every
+    /// <see cref="IdentityLinkColumns"/> but <c>sprk_parentdocument</c>, which the narrowed parent-document rule decides.</summary>
+    public static readonly IReadOnlySet<string> AlwaysRefusedColumns = IdentityLinkColumns
+        .Where(c => !string.Equals(c, EmailDocumentCommunicationLink.ParentDocumentColumn, StringComparison.OrdinalIgnoreCase))
+        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The columns the parent-document rule reads on the document and on the new parent.</summary>
+    private static readonly string[] ParentRuleColumns =
+    [
+        EmailDocumentCommunicationLink.RelatedCommunicationColumn,
+        EmailDocumentCommunicationLink.ParentDocumentColumn,
+        EmailDocumentCommunicationLink.EmailArchiveColumn,
+        EmailDocumentClassifier.SourceTypeColumn,
+    ];
 
     /// <summary>The filing links with no communication column (notes §3): every <see cref="DocumentLinkFields.All"/> column that is
     /// neither one <see cref="EmailDocumentFilingMap.OwnedColumns"/> maps nor an identity link, plus <c>sprk_canonicaldocument</c>
@@ -225,8 +256,8 @@ public sealed class EmailDocumentWriteGate
         if (linkChanges.Length == 0)
             return EmailDocumentWriteGateResult.Of(EmailDocumentWriteDecision.Unchanged);
 
-        // Every document, before anything is read: an identity link is never a generic writer's to change.
-        if (linkChanges.FirstOrDefault(c => IdentityLinkColumns.Contains(c.Column)).Column is { } identityColumn)
+        // Every document, before anything is read: these identity links are never a generic writer's to change.
+        if (linkChanges.FirstOrDefault(c => AlwaysRefusedColumns.Contains(c.Column)).Column is { } identityColumn)
         {
             _logger.LogWarning(
                 "Email document write gate: document {DocumentId}: the write names the identity link {Column}; refused",
@@ -236,6 +267,16 @@ public sealed class EmailDocumentWriteGate
                 Decision = EmailDocumentWriteDecision.RefuseIdentityLink,
                 Column = identityColumn,
             };
+        }
+
+        // The narrowed parent-document rule: an email document's parent, or a parent that would make one, is refused.
+        if (linkChanges.Any(c => string.Equals(c.Column, EmailDocumentCommunicationLink.ParentDocumentColumn, StringComparison.OrdinalIgnoreCase))
+            && await RefuseParentChangeAsync(
+                documentId,
+                linkChanges.First(c => string.Equals(c.Column, EmailDocumentCommunicationLink.ParentDocumentColumn, StringComparison.OrdinalIgnoreCase)).Target,
+                ct).ConfigureAwait(false) is { } parentRefused)
+        {
+            return parentRefused;
         }
 
         // The document's C: its own link, and the C of the .eml it is saved under.
@@ -297,6 +338,73 @@ public sealed class EmailDocumentWriteGate
 
         return Plan(row, linkChanges, communicationId, documentClass, EmailDocumentFilingMirror.IsConfirmed(communication));
     }
+
+    /// <summary>
+    /// The narrowed parent-document rule (uac-r2, 2026-12-15): <see langword="null"/> when the change may go on to the writer's own
+    /// path; otherwise the refusal. Refused when (i) the document as stored is an email document
+    /// (<see cref="EmailDocumentClassifier.EmailClassOf"/>; moving one away from its archive included, and a clear too), or (ii) the
+    /// new parent is an email archive or an archive child. Reads app-only, before the write; a fault, a missing row or a target that
+    /// is no document refuses (<see cref="EmailDocumentWriteRefusal.ParentUnclassified"/>), never falls through.
+    /// </summary>
+    private async Task<EmailDocumentWriteGateResult?> RefuseParentChangeAsync(Guid documentId, EntityReference? newParent, CancellationToken ct)
+    {
+        try
+        {
+            var (row, storedParent) = await ReadForParentRuleAsync(documentId, ct).ConfigureAwait(false);
+            if (EmailDocumentClassifier.EmailClassOf(row, storedParent) is { } documentClass)
+            {
+                _logger.LogWarning(
+                    "Email document write gate: document {DocumentId} is an email document ({Class}); its parent document is not a " +
+                    "generic writer's to change; refused", documentId, documentClass);
+                return ParentRefused(EmailDocumentWriteRefusal.EmailDocumentParent, documentClass);
+            }
+
+            if (newParent is null || newParent.Id == Guid.Empty)
+                return null;
+
+            if (!string.Equals(newParent.LogicalName?.Trim(), DocumentTable, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException($"The new parent names table '{newParent.LogicalName}', not a document.");
+
+            var (parent, parentsParent) = await ReadForParentRuleAsync(newParent.Id, ct).ConfigureAwait(false);
+            if (EmailDocumentClassifier.EmailClassOf(parent, parentsParent) is EmailDocumentClass.Archive or EmailDocumentClass.ArchiveChild)
+            {
+                _logger.LogWarning(
+                    "Email document write gate: document {DocumentId}: the new parent document would make it an email document; refused",
+                    documentId);
+                return ParentRefused(EmailDocumentWriteRefusal.EmailDocumentParent, null);
+            }
+
+            return null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex,
+                "Email document write gate: document {DocumentId}: the document or its new parent could not be read; its parent " +
+                "change is refused (fail closed)", documentId);
+            return ParentRefused(EmailDocumentWriteRefusal.ParentUnclassified, null);
+        }
+    }
+
+    /// <summary>A document as stored, and the document its stored <c>sprk_parentdocument</c> names (app-only). A missing row throws.</summary>
+    private async Task<(Entity Row, Entity? Parent)> ReadForParentRuleAsync(Guid documentId, CancellationToken ct)
+    {
+        var row = await _appOnly.RetrieveAsync(DocumentTable, documentId, ParentRuleColumns, ct).ConfigureAwait(false)
+                  ?? throw new InvalidOperationException($"Document {documentId} was not found.");
+        if (EmailDocumentCommunicationLink.ParentDocumentOf(row) is not { } parentId)
+            return (row, null);
+
+        var parent = await _appOnly.RetrieveAsync(DocumentTable, parentId, ParentRuleColumns, ct).ConfigureAwait(false)
+                     ?? throw new InvalidOperationException($"Document {parentId} was not found.");
+        return (row, parent);
+    }
+
+    private static EmailDocumentWriteGateResult ParentRefused(EmailDocumentWriteRefusal refusal, EmailDocumentClass? documentClass) => new()
+    {
+        Decision = EmailDocumentWriteDecision.RefuseIdentityLink,
+        Refusal = refusal,
+        Column = EmailDocumentCommunicationLink.ParentDocumentColumn,
+        DocumentClass = documentClass,
+    };
 
     /// <summary>The inverse map over a movable document's link changes (notes §3, Q8).</summary>
     private EmailDocumentWriteGateResult Plan(

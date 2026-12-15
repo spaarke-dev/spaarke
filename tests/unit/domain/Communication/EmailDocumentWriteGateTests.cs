@@ -34,6 +34,8 @@ public class EmailDocumentWriteGateTests
     private readonly Mock<IGenericEntityService> _appOnly = new(MockBehavior.Strict);
     private readonly Dictionary<(string Table, Guid Id), Entity> _rows = new();
     private bool _listingTooLarge;
+    private readonly HashSet<Guid> _faulting = new();
+    private readonly HashSet<Guid> _answeredNull = new();
 
     public EmailDocumentWriteGateTests()
     {
@@ -41,6 +43,10 @@ public class EmailDocumentWriteGateTests
             .Setup(e => e.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .Returns((string table, Guid id, string[] columns, CancellationToken _) =>
             {
+                if (_faulting.Contains(id))
+                    throw new InvalidOperationException("Test: Dataverse faulted.");
+                if (_answeredNull.Contains(id))
+                    return Task.FromResult<Entity>(null!);
                 var row = _rows[(table, id)];
                 var copy = new Entity(table, id);
                 foreach (var column in columns.Where(row.Contains))
@@ -257,7 +263,7 @@ public class EmailDocumentWriteGateTests
     public static TheoryData<string, string> IdentityLinksOnEveryKindOfDocument()
     {
         var data = new TheoryData<string, string>();
-        foreach (var column in new[] { "sprk_relatedcommunication", "sprk_parentdocument", "sprk_email", "sprk_isemailarchive" })
+        foreach (var column in new[] { "sprk_relatedcommunication", "sprk_email", "sprk_isemailarchive" })
         {
             data.Add(column, "email");
             data.Add(column, "non-email");
@@ -289,6 +295,150 @@ public class EmailDocumentWriteGateTests
 
         result.Decision.Should().Be(EmailDocumentWriteDecision.RefuseIdentityLink);
         result.Column.Should().Be("sprk_parentdocument");
+    }
+
+    [Fact]
+    public void AlwaysRefusedColumns_AreEveryIdentityLinkButTheParentDocument()
+    {
+        EmailDocumentWriteGate.AlwaysRefusedColumns.Should().BeEquivalentTo("sprk_relatedcommunication", "sprk_email", "sprk_isemailarchive");
+    }
+
+    // ── The narrowed parent-document rule (uac-r2, 2026-12-15) ──────────────────────────────────
+
+    private static readonly Guid OrdinaryParent = Guid.Parse("15615615-0000-4000-8000-000000000041");
+
+    private void OrdinaryDocuments()
+    {
+        Document(Standalone, ("sprk_matter", Ref("sprk_matter", Matter)));
+        Document(OrdinaryParent, ("sprk_matter", Ref("sprk_matter", Matter)));
+    }
+
+    private static void ShouldBeParentRefused(EmailDocumentWriteGateResult result, EmailDocumentWriteRefusal refusal)
+    {
+        result.Decision.Should().Be(EmailDocumentWriteDecision.RefuseIdentityLink);
+        result.Column.Should().Be("sprk_parentdocument");
+        result.Refusal.Should().Be(refusal);
+    }
+
+    [Fact]
+    public async Task ParentRule_OrdinaryDocumentToAnOrdinaryParent_KeepsItsOwnPath()
+    {
+        OrdinaryDocuments();
+
+        var result = await DecideAsync(Standalone, ("sprk_parentdocument", Ref("sprk_document", OrdinaryParent)));
+
+        result.Decision.Should().Be(EmailDocumentWriteDecision.OwnRefile);
+    }
+
+    [Theory]
+    [InlineData("hand-linked")]
+    [InlineData("attachment")]
+    public async Task ParentRule_OrdinaryDocumentToANonArchiveDocumentOfC_KeepsItsOwnPath(string which)
+    {
+        // Must not fire: a hand-linked document of C, or an email attachment, is no archive and no archive child.
+        OrdinaryDocuments();
+
+        var result = await DecideAsync(Standalone, ("sprk_parentdocument", Ref("sprk_document", which == "attachment" ? Attachment : HandLinked)));
+
+        result.Decision.Should().Be(EmailDocumentWriteDecision.OwnRefile);
+    }
+
+    [Fact]
+    public async Task ParentRule_OrdinaryDocumentToAnEmailArchive_IsRefused()
+    {
+        OrdinaryDocuments();
+
+        var result = await DecideAsync(Standalone, ("sprk_parentdocument", Ref("sprk_document", Eml)));
+
+        ShouldBeParentRefused(result, EmailDocumentWriteRefusal.EmailDocumentParent);
+    }
+
+    [Fact]
+    public async Task ParentRule_OrdinaryDocumentToAnArchiveChild_IsRefused()
+    {
+        OrdinaryDocuments();
+
+        var result = await DecideAsync(Standalone, ("sprk_parentdocument", Ref("sprk_document", SavedAttachment)));
+
+        ShouldBeParentRefused(result, EmailDocumentWriteRefusal.EmailDocumentParent);
+    }
+
+    [Fact]
+    public async Task ParentRule_AnArchiveWithNoCommunication_StillCountsAsAnArchive()
+    {
+        // Fails toward "email document": the stored shape decides, no communication need match.
+        OrdinaryDocuments();
+        Document(Target, ("sprk_isemailarchive", true));
+
+        var result = await DecideAsync(Standalone, ("sprk_parentdocument", Ref("sprk_document", Target)));
+
+        ShouldBeParentRefused(result, EmailDocumentWriteRefusal.EmailDocumentParent);
+    }
+
+    [Theory]
+    [InlineData("eml", "Archive")]
+    [InlineData("attachment", "EmailAttachment")]
+    [InlineData("saved", "ArchiveChild")]
+    public async Task ParentRule_AnEmailDocumentToAnyParent_IsRefused(string which, string documentClass)
+    {
+        OrdinaryDocuments();
+        var document = which switch { "eml" => Eml, "attachment" => Attachment, _ => SavedAttachment };
+
+        var result = await DecideAsync(document, ("sprk_parentdocument", Ref("sprk_document", OrdinaryParent)));
+
+        ShouldBeParentRefused(result, EmailDocumentWriteRefusal.EmailDocumentParent);
+        result.DocumentClass.Should().Be(Enum.Parse<EmailDocumentClass>(documentClass));
+    }
+
+    [Fact]
+    public async Task ParentRule_AnArchiveChildMovedAwayFromItsArchive_IsRefused()
+    {
+        OrdinaryDocuments();
+
+        var moved = await DecideAsync(SavedAttachment, ("sprk_parentdocument", Ref("sprk_document", OrdinaryParent)));
+        var cleared = await DecideAsync(SavedAttachment, ("sprk_parentdocument", null));
+
+        ShouldBeParentRefused(moved, EmailDocumentWriteRefusal.EmailDocumentParent);
+        ShouldBeParentRefused(cleared, EmailDocumentWriteRefusal.EmailDocumentParent);
+    }
+
+    [Theory]
+    [InlineData("document-faults")]
+    [InlineData("document-null")]
+    [InlineData("document-missing")]
+    [InlineData("stored-parent-faults")]
+    [InlineData("new-parent-faults")]
+    [InlineData("new-parent-null")]
+    [InlineData("new-parent-missing")]
+    [InlineData("new-parents-parent-faults")]
+    [InlineData("new-parent-not-a-document")]
+    public async Task ParentRule_AReadThatCannotClassify_Refuses_NeverFallsThrough(string fault)
+    {
+        OrdinaryDocuments();
+        var document = Standalone;
+        var parent = Ref("sprk_document", OrdinaryParent);
+        switch (fault)
+        {
+            case "document-faults": _faulting.Add(Standalone); break;
+            case "document-null": _answeredNull.Add(Standalone); break;
+            case "document-missing": _rows.Remove(("sprk_document", Standalone)); break;
+            case "stored-parent-faults":
+                Document(Standalone, ("sprk_parentdocument", Ref("sprk_document", HandLinked)));
+                _faulting.Add(HandLinked);
+                break;
+            case "new-parent-faults": _faulting.Add(OrdinaryParent); break;
+            case "new-parent-null": _answeredNull.Add(OrdinaryParent); break;
+            case "new-parent-missing": parent = Ref("sprk_document", Target); break;
+            case "new-parents-parent-faults":
+                Document(OrdinaryParent, ("sprk_parentdocument", Ref("sprk_document", HandLinked)));
+                _faulting.Add(HandLinked);
+                break;
+            case "new-parent-not-a-document": parent = Ref("sprk_matter", Matter); break;
+        }
+
+        var result = await DecideAsync(document, ("sprk_parentdocument", parent));
+
+        ShouldBeParentRefused(result, EmailDocumentWriteRefusal.ParentUnclassified);
     }
 
     // ── Own re-file (not in the mirror's movable set) ────────────────────────────────────────────

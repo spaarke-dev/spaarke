@@ -80,6 +80,30 @@ internal static class EmailDocumentClassifier
         return classes;
     }
 
+    /// <summary>
+    /// The communication-free form of <see cref="Classify"/>'s three moving classes, for a PENDING parent-document change (task 156b,
+    /// uac-r2's narrowed <c>sprk_parentdocument</c> rule in <c>EmailDocumentWriteGate</c>): <paramref name="document"/> is an
+    /// <see cref="EmailDocumentClass.Archive"/> (<c>sprk_isemailarchive</c> true), an <see cref="EmailDocumentClass.ArchiveChild"/>
+    /// (<paramref name="parent"/>, the document its stored <c>sprk_parentdocument</c> names, is one), or an
+    /// <see cref="EmailDocumentClass.EmailAttachment"/> (linked to a communication, with an email source type); otherwise
+    /// <see langword="null"/>. It asks no communication to match, so it is a superset of the classes <see cref="Classify"/> gives
+    /// for any one C: it fails toward "email document".
+    /// </summary>
+    internal static EmailDocumentClass? EmailClassOf(Entity document, Entity? parent)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        if (IsArchive(document))
+            return EmailDocumentClass.Archive;
+        if (parent is not null && IsArchive(parent))
+            return EmailDocumentClass.ArchiveChild;
+        return document.GetAttributeValue<EntityReference>(RelatedCommunicationColumn) is { } link && link.Id != Guid.Empty
+               && document.GetAttributeValue<OptionSetValue>(SourceTypeColumn)?.Value is SourceTypeEmailArchive or SourceTypeEmailAttachment
+            ? EmailDocumentClass.EmailAttachment
+            : null;
+    }
+
+    private static bool IsArchive(Entity document) => document.GetAttributeValue<bool?>(EmailArchiveColumn) == true;
+
     private static bool IsArchiveOf(Entity document, Guid communicationId) =>
         document.GetAttributeValue<bool?>(EmailArchiveColumn) == true
         && document.GetAttributeValue<EntityReference>(RelatedCommunicationColumn)?.Id == communicationId;
