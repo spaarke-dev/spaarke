@@ -50,7 +50,7 @@ Placement (section 10; `bff-extensions.md`): the BFF, beside the intake the chan
 |---|---|
 | Build `Sprk.Bff.Api` (Release publish also built) | 0 warnings, 0 errors |
 | `dotnet format whitespace --folder --verify-no-changes` on the 8 changed `*.cs` | clean |
-| `FullyQualifiedName~Rules.DualPath` | 33 passed, 0 failed (19 verifier, 8 plan, 2 registration, plus theory rows) |
+| `FullyQualifiedName~Rules.DualPath` | 33 passed, 0 failed (23 verifier including 3 theory rows, 8 plan, 2 registration) |
 | Filter `Intake\|Candidate\|DualPath\|Verification` | 1874 passed, 0 failed, 4 skipped |
 | Seam `Sprk.Bff.Api.Tests.Seam.Rules` | 62 passed, 0 failed |
 | ArchTests | 3481 passed, 0 failed. The first run failed `ADR-038 B3: no DI-registration assertions`: my registration test resolved the verifier from a container and asserted non-null. Removed; the descriptor and constructor assertions remain. |
@@ -84,7 +84,7 @@ Each mutation was applied to the source alone, the `Rules.DualPath` suite run, a
 | same candidate accepted | 1 |
 | verifier not registered | 1 |
 
-Review (Step 9.5, FULL): the findings below were found by self-review against the contract and fixed in this task; the ADR check is clean (ADR-010 concrete registration, ADR-013 no AI call, ADR-015 no client data logged or in constant text, ADR-032 not applicable: no seam). No F-class finding remains. Known limits (K): Q-510-4 (exact-text fact comparison), a fact only one path has is not compared, an escalation note is the same constant sentence for every right difference.
+Review (Step 9.5, FULL): **self-review only**. The `/code-review` and `/adr-check` skills were not run as separate passes and no adversarial-reviewer agent was launched; uac-r2's review is the independent pass. Checked by hand against the ADRs: ADR-010 (concrete registration, no interface), ADR-013 (no AI call), ADR-015 (no client data logged; the escalation sentence is constant), ADR-032 (no seam, so not applicable). Known limits (K): Q-510-4 (exact-text fact comparison), a fact only one path has is not compared, the escalation note is the same constant sentence for every right difference. Defects found and fixed in this task:
 
 - F2 (fixed, e1574c1c10): the `dualPath.*` exclusion from the shared-fact comparison had no test.
 - F2 (fixed, d17052c93b): the registration test asserted non-null from a container (ADR-038 B3).
