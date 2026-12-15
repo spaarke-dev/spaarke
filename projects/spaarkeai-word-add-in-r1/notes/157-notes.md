@@ -285,9 +285,7 @@ Brief: `notes/157-rule5-brief.md`. Commits: `7f2ef6899a` (the catalog read by ta
 - **Unchanged.** A body that sends a type is left to rules 1–4 ((b)). Columns the update itself sends are never overwritten. `BffManagedPairTables` (the project) still returns early. The planner summary's numbered list gains item 5.
 - **Checks see the filled type.** On caller paths the planner's columns merge into the body before `RefileAsync` / `CheckCallerMayRefileByPairAsync` / `PairTargetAsync`. A filled type on a catalog row the caller cannot read is therefore the same uniform 404 (`child_record.not_found`) as a sent one.
 
-### Finding: AppendTo on the catalog row
-
-The brief expected the sent-type control to be refused when `prvAppendTosprk_recordtype_ref` is removed. On update it is not. The BFF asks AppendTo on the catalog row only on create, and on a planner clear of a sent type. On update, the caller's own PATCH carries Dataverse's native check. The "filled is checked like sent" test therefore uses a catalog row the caller cannot read (`PairTargetAsync` → uniform 404). The filled and sent cases give the same answer and write nothing.
+K (uac-r2, 2026-12-15): the filled-type control uses a catalog row the caller cannot read (same 404 as a sent type); ruled harmless and pre-existing, no issue.
 
 ### Tests (failing first: the reader committed, the rule absent)
 
@@ -320,3 +318,27 @@ The brief expected the sent-type control to be refused when `prvAppendTosprk_rec
 - Full `Sprk.Bff.Api.Tests` (single process): 66120 passed, 4 failed, 47 skipped. Three were the `DataverseUpdateRecordHandlerTests` above, fixed (35/35 after). The fourth is `ProvisionProjectIdempotencyTests.ProvisionProject_WhenRecordingTheContainerTimesOut_…` (1 m 23 s, a timeout test in external access, which rule 5 does not touch). Re-run alone: the class passes 55/55, so this was a timing flake under the full single-process run.
 - `dotnet format --verify-no-changes` on the changed C# files: clean.
 - office-addins: full jest 207 suites, 2618 tests, all pass. `npm run typecheck`: 68 errors, the same pre-existing set (`shared/__mocks__/office-js.ts` and five test files), none in changed files. `npm run build` (production, workflow env): exit 0, `dist/outlook/refile-dialog.html` emitted.
+
+## Fix round 2 (uac-r2 access review pass 1, 2026-12-15)
+
+Brief: `notes/157-fix-round-2.md`, at `175a6e9016`.
+
+### Finding → fix → test
+
+| # | Finding | Fix | Test (failing first at `175a6e9016`) |
+|---|---|---|---|
+| 1 | F2: Clear failing after a saved confirm leaves C confirmed under the old record | **Not done: blocked.** The restore needs C's status from BEFORE the confirm, and the client does not have it. The identity answer has no status field (`DocumentIdentityResponse`, `documentIdentityService`), and no BFF route the pane calls returns `sprk_associationstatus`. "Skip the confirm when C is already Resolved" needs the same value. Carrying it from the identity answer is a server change to the identity answer: `FindEmailCommunicationAsync` / `ReadableCommunicationAsync` columns, both answer branches, and the byte-identical contract tests. The brief's gates assume a comment-only BFF change, so this is returned to the main session for a decision | — |
+| 2 | F2: the pane kept the old filing after `unfinished`, but C had already moved (409 `refile_unfinished`, or a saved move whose confirm failed) | `SaveFlow.handleChangeFiling`: `unfinished` also calls `target.refresh()`. `refused` / `error` / `cancelled` / `unavailable` are unchanged | `SaveFlow.changeFiling.test.tsx` "fix round 2, finding 2" (red: `retry` called 0 times). `unfinished (M3)` is removed from the "old filing stays" table, which pinned the old behaviour |
+| 3 | F4: known limit (b) did not cover the communication path | Comment only, `DocumentEmailIdentityFilter` remarks (b): the status and body are identical, but an absent or unfiled C returns before the caller's check, so the timing and the `[THREAD-READ]` warning differ | — (comment) |
+| 4 | Notes | The "Finding: AppendTo on the catalog row" section is now the one-line K above. This section was added | — |
+
+### Known limits (fix round 2)
+
+- An external caller with no Read on `sprk_communicationthread` gets a 503 on `not_saved` (the caller's read faults; the fix round 1 catch covers only `sprk_communication`). This is reachable only after C was found visible, so it is not an oracle.
+- `FindEmailCommunicationAsync` offers only the newest active C for the Message-ID. An older C the caller may read is not searched (fails closed: `not_saved`).
+
+### Gates (fix round 2)
+
+- office-addins: full jest 207 suites, 2618 tests, all pass. `npm run typecheck`: 68 errors, the same pre-existing set (`shared/__mocks__/office-js.ts` and five test files), none in changed files. `npm run build` (NODE_ENV=production, the deploy workflow env): exit 0, `dist/outlook/refile-dialog.html` emitted.
+- `dotnet build src/server/api/Sprk.Bff.Api/ -c Release`: 0 warnings, 0 errors (comment change).
+- No new suite, so `ci-gated-suites.txt` is unchanged.
