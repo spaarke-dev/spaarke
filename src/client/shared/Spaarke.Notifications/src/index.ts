@@ -4,6 +4,7 @@ export type {
   NotificationEnvelope,
   CommunicationEnvelope,
   SuggestionEnvelope,
+  RulesNoticeEnvelope,
   NotificationSignal,
   PendingNotificationItem,
   NotificationEvent,

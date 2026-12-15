@@ -2,12 +2,14 @@ using System.Security.Claims;
 using System.Text;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Ai;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Visualization;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Ai;
@@ -366,6 +368,126 @@ public sealed class VisualizationRowAuthorizationContractTests
 
     private static bool IsResultRow(DocumentNode node) =>
         node.Type != NodeTypes.Source && !NodeTypes.IsParentHub(node.Type);
+
+    // =====================================================================================
+    // spaarkeai-word-add-in-r1 task 162b: a surviving hub names a record the caller cannot read
+    // =====================================================================================
+
+    private const string UnreadableMatterName = "Secret Matter P";
+    private const string UnreadableMatterUrl = "https://org.example/main.aspx?etn=sprk_matter&id=44444444-0000-0000-0000-000000000001";
+
+    [Fact]
+    public async Task Related_AHubTheCallerCannotRead_KeepsItsPlaceButLosesTheNameAndTheLink()
+    {
+        var probe = new HubRightsProbe(AccessRights.None);
+
+        var body = OkBody(await InvokeRelatedWithProbeAsync(GraphWithASurvivingMatterHub(), probe));
+
+        var hub = body.Nodes.Should().ContainSingle(n => n.Id == $"matter-{MatterId}",
+            "a neighbour the caller may read still hangs off the hub, so the graph keeps its shape").Subject;
+        hub.Data.Label.Should().Be("Matter", "the generic type label, never the record's name");
+        hub.Data.RecordUrl.Should().BeEmpty("no link to a record the caller cannot open");
+        System.Text.Json.JsonSerializer.Serialize(body).Should().NotContain(UnreadableMatterName);
+        probe.Asked.Should().Equal([("sprk_matters", MatterId)], "one batched question, about the hub's own record");
+        probe.Tokens.Should().OnlyContain(t => t == "test-caller-token", "asked as the caller, never app-only");
+    }
+
+    [Fact]
+    public async Task Related_AHubTheCallerCanRead_KeepsItsNameAndLink()
+    {
+        var body = OkBody(await InvokeRelatedWithProbeAsync(GraphWithASurvivingMatterHub(), new HubRightsProbe(AccessRights.Read)));
+
+        var hub = body.Nodes.Single(n => n.Id == $"matter-{MatterId}");
+        hub.Data.Label.Should().Be(UnreadableMatterName);
+        hub.Data.RecordUrl.Should().Be(UnreadableMatterUrl);
+    }
+
+    [Fact]
+    public async Task Related_TheHubRightsAreUnknown_TheNameIsWithheld()
+    {
+        var body = OkBody(await InvokeRelatedWithProbeAsync(GraphWithASurvivingMatterHub(), new HubRightsProbe(rights: null)));
+
+        var hub = body.Nodes.Single(n => n.Id == $"matter-{MatterId}");
+        hub.Data.Label.Should().Be("Matter", "an unanswered question withholds the name (fail closed)");
+        hub.Data.RecordUrl.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Related_NoRightsProbeIsAvailable_TheNameIsWithheld()
+    {
+        var access = new ProgrammableAccessDataSource();
+        access.GrantDocument(CallerOid, SourceDocument, AccessRights.Read);
+        access.GrantDocument(CallerOid, PermittedDocument, AccessRights.Read);
+
+        var body = OkBody((await InvokeRelatedAsync(GraphWithASurvivingMatterHub(), access)).Result);
+
+        body.Nodes.Single(n => n.Id == $"matter-{MatterId}").Data.Label.Should().Be("Matter");
+    }
+
+    /// <summary>
+    /// <see cref="GraphWithMatterHub"/> with one document the caller may read on the matter hub (a second copy of a secure document
+    /// filed to the same matter), so the hub survives the row trim, and the hub labelled with the matter's name and link.
+    /// </summary>
+    private static DocumentGraphResponse GraphWithASurvivingMatterHub()
+    {
+        var graph = GraphWithMatterHub();
+        var hubId = $"matter-{MatterId}";
+        return graph with
+        {
+            Nodes = graph.Nodes
+                .Select(n => n.Id == hubId
+                    ? n with { Data = n.Data with { Label = UnreadableMatterName, RecordUrl = UnreadableMatterUrl } }
+                    : n)
+                .ToList(),
+            Edges = graph.Edges
+                .Append(Edge($"{PermittedDocument}-{hubId}", PermittedDocument.ToString(), hubId))
+                .ToList(),
+        };
+    }
+
+    private static async Task<IResult> InvokeRelatedWithProbeAsync(DocumentGraphResponse graph, HubRightsProbe probe)
+    {
+        var access = new ProgrammableAccessDataSource();
+        access.GrantDocument(CallerOid, SourceDocument, AccessRights.Read);
+        access.GrantDocument(CallerOid, PermittedDocument, AccessRights.Read);
+
+        var httpContext = CallerContext(withRowObligation: true);
+        var world = new Sprk.Bff.Api.Tests.Services.Ai.Handlers.AppOnlyDocumentWorld();
+        httpContext.RequestServices = new Microsoft.Extensions.DependencyInjection.ServiceCollection()
+            .AddLogging()
+            .AddStatedNarrowingCaller(() => Sprk.Bff.Api.Tests.AccessControl.NarrowingCallerMode.Internal, () => world)
+            .AddSingleton<Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe>(probe)
+            .BuildServiceProvider();
+
+        return await VisualizationEndpoints.GetRelatedDocuments(
+            SourceDocument,
+            new VisualizationQueryParameters(),
+            httpContext,
+            new RecordingVisualizationService(graph),
+            BuildAuthorization(access),
+            NullLogger<Program>.Instance,
+            CancellationToken.None);
+    }
+
+    /// <summary>Answers every rights question with <paramref name="rights"/> (null = unknown) and records what was asked, as whom.</summary>
+    private sealed class HubRightsProbe(AccessRights? rights)
+        : Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe(
+            new HttpClient(),
+            new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build(),
+            NullLogger<Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe>.Instance)
+    {
+        public List<(string EntitySet, Guid RecordId)> Asked { get; } = new();
+
+        public List<string?> Tokens { get; } = new();
+
+        public override Task<IReadOnlyList<AccessRights?>> GetCallerRightsForRecordsOrUnknownAsync(
+            string? callerBearerToken, IReadOnlyList<(string EntitySet, Guid RecordId)> targets, CancellationToken ct = default)
+        {
+            Asked.AddRange(targets);
+            Tokens.Add(callerBearerToken);
+            return Task.FromResult<IReadOnlyList<AccessRights?>>(targets.Select(_ => rights).ToList());
+        }
+    }
 
     /// <summary>
     /// The shape <c>BuildGraphResponseWithHubTopology</c> produces: the source, a matter hub, the three

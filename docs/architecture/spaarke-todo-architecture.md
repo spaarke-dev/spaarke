@@ -66,7 +66,7 @@ Composition:
 
 Each parent record's main form has a **"To Dos"** subgrid querying `sprk_todo` filtered by the appropriate `sprk_regarding<X>` lookup. Subgrid uses `sprk_AssociatedTodos` view configured on the relationship.
 
-**Ribbon**: only Matter has a live "Create To Do" ribbon button as of R3 merge. Ten other entities have draft ribbon XML at `infrastructure/dataverse/ribbon/<Entity>Ribbons/createtodo-button.xml` (deploy deferred per user; consolidated under task 040).
+**Ribbon**: Matter has a live "Create To Do" ribbon button (SpaarkeMaster `sprk_Matter` RibbonDiff). Ten other entities define theirs in `infrastructure/dataverse/ribbon/<Entity>Ribbons/createtodo-button.xml`; the command-bar standard (`infrastructure/dataverse/ribbon/ThemeSwitch/command-bar-standard.json`, `add` rows, #3641) takes each file as the fragment it deploys from.
 
 ### Outlook add-in (Spaarke Outlook Add-in)
 

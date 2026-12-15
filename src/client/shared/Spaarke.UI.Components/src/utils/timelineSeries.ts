@@ -45,29 +45,82 @@ function nonBlank(value: string | undefined, fallback: string): string {
  * @returns The points, or `[]` when the value is empty or malformed.
  */
 export function parseTimelineSeries(raw: unknown, keys?: ITimelineSeriesKeys): ITimelinePoint[] {
-  const labelKey = nonBlank(keys?.labelKey, DEFAULT_TIMELINE_LABEL_KEY);
   const valueKey = nonBlank(keys?.valueKey, DEFAULT_TIMELINE_VALUE_KEY);
+  const parsed = parseTimelineStacks(raw, { labelKey: keys?.labelKey, seriesKeys: [valueKey] });
+  // A single series is required on every row: a missing value is malformed here.
+  if (!parsed.present[0] || parsed.points.some(p => p.missing[0])) return [];
+  return parsed.points.map(p => ({ label: p.label, value: p.values[0] }));
+}
+
+/** One stacked point: the bar label and one value per requested series key, in key order. */
+export interface ITimelineStackPoint {
+  label: string;
+  /** The value per series key; 0 where the row has no such key. */
+  values: number[];
+  /** Per series key: true when this row has no value for it (null or absent). */
+  missing: boolean[];
+}
+
+/** {@link parseTimelineStacks} result. */
+export interface ITimelineStacks {
+  points: ITimelineStackPoint[];
+  /** Per series key: true when at least one row has a value for it. */
+  present: boolean[];
+}
+
+/** Row keys for {@link parseTimelineStacks}: the label key (default `month`) and the series value keys, in stack order. */
+export interface ITimelineStackKeys {
+  labelKey?: string;
+  seriesKeys: readonly string[];
+}
+
+/**
+ * Parse a timeline value into stacked points (ebilling-r1 task 207): several
+ * value keys per row, for example `spend` and `pending`. A row with no value
+ * for a key (absent or null) reads it as 0 and is marked `missing`, so a value
+ * stored before a series existed still parses; `present` says whether any row
+ * has the key. Same malformed rule as {@link parseTimelineSeries}: a row that is
+ * not an object, has no string label, or holds a value that is not a finite
+ * number empties the whole result. Never throws.
+ */
+export function parseTimelineStacks(raw: unknown, keys: ITimelineStackKeys): ITimelineStacks {
+  const labelKey = nonBlank(keys.labelKey, DEFAULT_TIMELINE_LABEL_KEY);
+  const seriesKeys = keys.seriesKeys;
+  const empty: ITimelineStacks = { points: [], present: seriesKeys.map(() => false) };
 
   let rows: unknown = raw;
   if (typeof raw === 'string') {
-    if (raw.trim().length === 0) return [];
+    if (raw.trim().length === 0) return empty;
     try {
       rows = JSON.parse(raw);
     } catch {
-      return [];
+      return empty;
     }
   }
-  if (!Array.isArray(rows)) return [];
+  if (!Array.isArray(rows)) return empty;
 
-  const points: ITimelinePoint[] = [];
+  const points: ITimelineStackPoint[] = [];
+  const present = seriesKeys.map(() => false);
   for (const row of rows) {
-    if (row === null || typeof row !== 'object' || Array.isArray(row)) return [];
+    if (row === null || typeof row !== 'object' || Array.isArray(row)) return empty;
     const record = row as Record<string, unknown>;
     const label = record[labelKey];
-    const value = record[valueKey];
-    if (typeof label !== 'string' || label.length === 0) return [];
-    if (typeof value !== 'number' || !Number.isFinite(value)) return [];
-    points.push({ label, value });
+    if (typeof label !== 'string' || label.length === 0) return empty;
+    const values: number[] = [];
+    const missing: boolean[] = [];
+    for (let i = 0; i < seriesKeys.length; i++) {
+      const value = record[seriesKeys[i]];
+      if (value === undefined || value === null) {
+        values.push(0);
+        missing.push(true);
+        continue;
+      }
+      if (typeof value !== 'number' || !Number.isFinite(value)) return empty;
+      values.push(value);
+      missing.push(false);
+      present[i] = true;
+    }
+    points.push({ label, values, missing });
   }
-  return points;
+  return { points, present };
 }

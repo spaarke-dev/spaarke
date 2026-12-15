@@ -793,6 +793,9 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
             ["sprk_analysisplaybook"] = "sprk_analysisplaybooks",
             // Task 031 fix round 1 (F3): the typed event route's event-type lookup target (user-owned live: Deep Read grants).
             ["sprk_eventtype_ref"] = "sprk_eventtype_refs",
+            // rules-engine task 408b (uac-r2 pass 1, F3): the IP module's right and family an event is filed under (IP task 015).
+            ["sprk_ipright"] = "sprk_iprights",
+            ["sprk_ipfamily"] = "sprk_ipfamilies",
         };
 
         /// <summary>
@@ -1041,6 +1044,10 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
                 ("sprk_regardingrecordtype", "sprk_recordtype_ref", "sprk_RegardingRecordType"),
                 // A person the event is assigned to — not a column the pair's readers match the pair against.
                 ("sprk_assignedto", "contact", "sprk_AssignedTo"),
+                // spaarke-rules-engine-r1 task 421: the engine Task's other two assignee slots (docs/data-model/sprk_event-related-tables.md:
+                // schema names sprk_AssignedTo1 and sprk_AssignedTo2, contact lookups).
+                ("sprk_assignedto1", "contact", "sprk_AssignedTo1"),
+                ("sprk_assignedto2", "contact", "sprk_AssignedTo2"),
                 // Field mapping task 017 (Phase 2d-1): an event filed under another event, an intermediate, so its I-1 stamp
                 // is derived (live navigation property: Spaarke.Dataverse.Models GetEventNavigationProperty).
                 ("sprk_regardingevent", "sprk_event", "sprk_RegardingEvent"),
@@ -1056,6 +1063,10 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
                 ("sprk_regardingaccount", "account", "sprk_RegardingAccount"),
                 ("sprk_regardingcontact", "contact", "sprk_RegardingContact"),
                 ("sprk_eventtype_ref", "sprk_eventtype_ref", "sprk_EventType_Ref"),
+                // rules-engine task 408b (uac-r2 pass 1, F3): the IP right and family an event is filed under (IP task 015; the
+                // navigation names lower-case to the logical names, K7).
+                ("sprk_regardingipright", "sprk_ipright", "sprk_RegardingIPRight"),
+                ("sprk_regardingipfamily", "sprk_ipfamily", "sprk_RegardingIPFamily"),
             },
             // #2084 round 2: a Signal's core matter (sprk_signal.sprk_matter) and the rule it CITES (sprk_signal.sprk_policy).
             ["sprk_signal"] = new[]

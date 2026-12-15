@@ -163,9 +163,18 @@ internal sealed class PlanExecutor : IPlanExecutor
         {
             // Review F4-1 (ADR-041): a held gate's row is a confirmation or review item built here, never the handler's Task.
             var columns = mode is null ? HeldItemColumns(intent, gate) : handler.ClaimColumns(context);
-            claim = await _creator.CreateAsync(route, ClaimOf(request, intent, gate, mode, columns), request.CorrelationId, ct).ConfigureAwait(false);
+            var create = ClaimOf(request, intent, gate, mode, columns, _settings);
+            claim = await _creator.CreateAsync(route, create, request.CorrelationId, ct).ConfigureAwait(false);
             if (claim.Outcome == EngineEventCreateOutcome.ClaimHeld)
                 holder = await _creator.FindClaimAsync(intent.IntentId, ct).ConfigureAwait(false); // review F1-3: inside the try
+            else if (claim.Outcome == EngineEventCreateOutcome.Created && intent is CreateTaskIntent { EventKind: PlanEventKind.Task } task
+                     && create.Stamp.OfficeTimeZone is null)
+            {
+                // Task 411-pre: a Task (or held Task item) created with no office zone is never silent: counted once, by the delivery that created it.
+                _logger.LogWarning(RulesEvaluationEvents.OfficeZoneNotStamped,
+                    "[RULES-EXEC] run {RunId}: Task {EventId} (intent {IntentId}) was created with no office time zone ({Code}).",
+                    request.RunId, claim.EventId, intent.IntentId, OfficeZoneOf(request, task).Code);
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -286,10 +295,17 @@ internal sealed class PlanExecutor : IPlanExecutor
         _ => IntentState.AwaitingConfirmation,
     };
 
-    /// <summary>The claim row of an intent at its gate: the handler's columns, the rule tier's warning, the gate state and the stamps.</summary>
+    /// <summary>
+    /// The claim row of an intent at its gate: the handler's columns, the rule tier's warning, the gate state and the stamps. Task 421: a Task
+    /// also carries the assignee role map that applies to it (<paramref name="settings"/>' override by Task type or rule key, else the
+    /// rule's), which only the creator turns into people. <paramref name="settings"/> is required: a caller that left it out would drop a
+    /// customer override silently (the 409b confirmation path must pass the run's settings).
+    /// </summary>
     internal static EngineEventCreate ClaimOf(
-        PlanExecutionRequest request, PlanIntent intent, ContentGate gate, OutcomeApplyMode? mode, IReadOnlyDictionary<string, object?> handlerColumns)
+        PlanExecutionRequest request, PlanIntent intent, ContentGate gate, OutcomeApplyMode? mode, IReadOnlyDictionary<string, object?> handlerColumns,
+        GateSettings settings)
     {
+        ArgumentNullException.ThrowIfNull(settings);
         var columns = new Dictionary<string, object?>(handlerColumns, StringComparer.Ordinal);
         if (intent.Rule.Assurance is { } tier)
         {
@@ -307,6 +323,7 @@ internal sealed class PlanExecutor : IPlanExecutor
         };
 
         var plan = request.Plan;
+        var isTask = mode is not null && intent is CreateTaskIntent { EventKind: PlanEventKind.Task };
         return new EngineEventCreate(
             request.ActionEventId,
             intent.IntentId,
@@ -314,6 +331,8 @@ internal sealed class PlanExecutor : IPlanExecutor
             {
                 EngineVersion = plan.EngineVersion,
                 CalendarVersion = CalendarStampOf(plan.CalendarVersions),
+                // Task 411-pre: every rule Task's claim row, a held one included (whatever the gate or mode), so a 409b confirm keeps it.
+                OfficeTimeZone = intent is CreateTaskIntent { EventKind: PlanEventKind.Task } ruleTask ? OfficeZoneOf(request, ruleTask).ZoneId : null,
             },
             confirmation,
             band)
@@ -324,7 +343,11 @@ internal sealed class PlanExecutor : IPlanExecutor
             ClosureGroup = (intent as CreateTaskIntent)?.ClosureGroup,
             // Task 404 (owner 2026-12-10: Tasks follow Assigned To): only a rule Task the CreateTask handler applies is a Task. A SystemAction,
             // another kind's claim row and a held item (no Task exists until it is confirmed) stay unassigned.
-            IsTask = mode is not null && intent is CreateTaskIntent { EventKind: PlanEventKind.Task },
+            IsTask = isTask,
+            // Task 421: only such a Task carries a role map; a SystemAction, another kind's claim row and a held item carry none.
+            AssigneeRoles = isTask && intent is CreateTaskIntent task
+                ? TaskAssigneeRoles.Effective(task.TypeCode, task.Rule.RuleKey, task.Assignees, settings.Assignees)
+                : null,
         };
     }
 
@@ -340,6 +363,63 @@ internal sealed class PlanExecutor : IPlanExecutor
         return joined.Length <= EngineEventColumns.VersionMaxLength ? joined : null;
     }
 
+    /// <summary>Task 411-pre: no calendars were given for the run's release (<see cref="PlanExecutionRequest.OfficeZones"/> is null).</summary>
+    internal const string OfficeZoneCalendarsUnavailableCode = "office_zone.calendars_unavailable";
+
+    /// <summary>Task 411-pre: the Task's date was not rolled on a calendar and the plan used none.</summary>
+    internal const string OfficeZoneNoCalendarCode = "office_zone.no_calendar";
+
+    /// <summary>Task 411-pre: a calendar the Task's date (or the plan) used is not a calendar of the release.</summary>
+    internal const string OfficeZoneCalendarUnknownCode = "office_zone.calendar_unknown";
+
+    /// <summary>Task 411-pre: the calendars that apply name more than one zone, so none is the Task's.</summary>
+    internal const string OfficeZoneAmbiguousCode = "office_zone.ambiguous";
+
+    /// <summary>
+    /// Task 411-pre (main-session decision 2026-12-14; uac-r2 condition 2026-12-11): the office zone of a rule Task, from the calendars of the
+    /// release it was evaluated under (<see cref="PlanExecutionRequest.OfficeZones"/>). The calendars of the Task's own rolls decide it (each
+    /// <c>TraceStep.Roll.CalendarId</c> of its trace). The evaluator traces a roll only when it MOVED the date (or left coverage), so a Task whose
+    /// date no roll moved takes the plan's calendars (<see cref="OutcomePlan.CalendarVersions"/>, <c>ID VERSION</c>): in a plan of two zones it
+    /// gets none (uac-r2 K1-a, fails closed and counted). Exactly one zone id among them is the Task's; none, an unknown calendar or two zone
+    /// ids (an alias and its canonical id count as two: K-c) give no zone, and so does an id <see cref="EngineEventColumns.ZoneIdProblem"/> refuses. It NEVER gives UTC or the server's zone,
+    /// and never refuses the create: the code says why the zone is empty, for the count. Pure: the plan model is not changed (no plan hash change).
+    /// </summary>
+    internal static OfficeZoneDecision OfficeZoneOf(PlanExecutionRequest request, CreateTaskIntent intent)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(intent);
+        if (request.OfficeZones is not { } zones)
+            return new OfficeZoneDecision(null, OfficeZoneCalendarsUnavailableCode);
+
+        var rolled = intent.Trace.Steps.Select(step => step.Roll?.CalendarId).OfType<string>().Where(id => id.Length > 0)
+            .Distinct(StringComparer.Ordinal).ToList();
+        var calendars = rolled.Count > 0
+            ? rolled
+            : request.Plan.CalendarVersions.Select(CalendarIdOf).Distinct(StringComparer.Ordinal).ToList();
+        if (calendars.Count == 0)
+            return new OfficeZoneDecision(null, OfficeZoneNoCalendarCode);
+
+        var found = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var calendar in calendars)
+        {
+            if (!zones.TryGetValue(calendar, out var zone))
+                return new OfficeZoneDecision(null, OfficeZoneCalendarUnknownCode);
+            found.Add(zone);
+        }
+
+        if (found.Count != 1)
+            return new OfficeZoneDecision(null, OfficeZoneAmbiguousCode);
+        var id = found.Single();
+        return EngineEventColumns.ZoneIdProblem(id) is { } problem ? new OfficeZoneDecision(null, problem) : new OfficeZoneDecision(id, null);
+    }
+
+    /// <summary>The calendar id of a plan calendar entry (<c>USPTO 2027.1</c>: the text before the first space; the whole entry when there is none).</summary>
+    private static string CalendarIdOf(string entry)
+    {
+        var space = entry.IndexOf(' ', StringComparison.Ordinal);
+        return space < 0 ? entry : entry[..space];
+    }
+
     private PlanExecutionResult Stop(IReadOnlyList<PlanIntent> intents, int index, List<IntentOutcome> outcomes, string code)
     {
         for (var rest = index + 1; rest < intents.Count; rest++)
@@ -350,3 +430,9 @@ internal sealed class PlanExecutor : IPlanExecutor
     private static IntentOutcome Outcome(PlanIntent intent, ContentGate gate, IntentState state, string? code, Guid? eventId = null) =>
         new(intent.IntentId, intent.Kind.ToString(), gate.ToString(), state.ToString(), code, eventId);
 }
+
+/// <summary>
+/// Task 411-pre: a rule Task's office zone (<see cref="PlanExecutor.OfficeZoneOf"/>). Exactly one of <paramref name="ZoneId"/> (an exact
+/// pinned-TZDB id) and <paramref name="Code"/> (why there is none) is set.
+/// </summary>
+internal sealed record OfficeZoneDecision(string? ZoneId, string? Code);

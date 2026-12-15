@@ -93,6 +93,13 @@ export function parseSseEvent(line: string): IChatSseEvent | null {
 }
 
 /**
+ * Widget types the BFF's standard chat frame (`{"type":"output_pane","data":{"widgetType","widgetData"}}`) may open
+ * in the host's workspace (#4237). A closed list on purpose: the BFF also emits `output_pane` frames for widget types the
+ * Console has not decided to show (e.g. `ChartViewer`), which today are dropped; adding a type here is that decision.
+ */
+const WIRE_OUTPUT_PANE_WIDGET_TYPES: ReadonlySet<string> = new Set(['SearchResults']);
+
+/**
  * Parse a single SSE data line into an IAiPaneEvent.
  * Pane events use `event` as the discriminator (not `type`), so parseSseEvent()
  * returns null for them. This parser handles that alternate envelope shape.
@@ -101,6 +108,10 @@ export function parseSseEvent(line: string): IChatSseEvent | null {
  *   data: {"event":"output_pane","widgetType":"AnalysisEditor","payload":{...}}
  *   data: {"event":"source_pane","widgetType":"DocumentViewer","payload":{...}}
  *   data: {"event":"source_highlight","sourceRef":"doc-1","selectionRef":"cit-3"}
+ *
+ * The BFF writes its `output_pane` frame in the standard chat envelope (`ChatSseEvent`), not the shape above, so a
+ * frame `{"type":"output_pane","content":null,"data":{"widgetType":"SearchResults","widgetData":{...}}}` is mapped to
+ * the same `IAiPaneEvent` (`payload` = `widgetData`) when its widget type is in {@link WIRE_OUTPUT_PANE_WIDGET_TYPES}.
  */
 export function parsePaneEvent(line: string): IAiPaneEvent | null {
   const trimmed = line.trim();
@@ -118,6 +129,19 @@ export function parsePaneEvent(line: string): IAiPaneEvent | null {
     const event = parsed['event'];
     if (event === 'output_pane' || event === 'source_pane' || event === 'source_highlight') {
       return parsed as unknown as IAiPaneEvent;
+    }
+
+    if (parsed['type'] === 'output_pane') {
+      const data = parsed['data'] as { widgetType?: unknown; widgetData?: unknown } | null | undefined;
+      if (
+        data &&
+        typeof data.widgetType === 'string' &&
+        WIRE_OUTPUT_PANE_WIDGET_TYPES.has(data.widgetType) &&
+        data.widgetData !== null &&
+        typeof data.widgetData === 'object'
+      ) {
+        return { event: 'output_pane', widgetType: data.widgetType, payload: data.widgetData };
+      }
     }
     return null;
   } catch {

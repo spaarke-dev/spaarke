@@ -1,0 +1,15 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<WebResource xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <WebResourceId>{e0e0432b-2af5-f111-a5ee-000d3a9c9c16}</WebResourceId>
+  <Name>sprk_/icons/cmd/lock-closed.svg</Name>
+  <DisplayName>Lock Closed Icon</DisplayName>
+  <Description>Fluent UI icon: LockClosed20Regular - Check Out button on the Document command bar</Description>
+  <WebResourceType>11</WebResourceType>
+  <IntroducedVersion>1.0.0.0</IntroducedVersion>
+  <IsEnabledForMobileClient>1</IsEnabledForMobileClient>
+  <IsAvailableForMobileOffline>0</IsAvailableForMobileOffline>
+  <IsCustomizable>1</IsCustomizable>
+  <CanBeDeleted>1</CanBeDeleted>
+  <IsHidden>0</IsHidden>
+  <FileName>/WebResources/sprk_iconscmdlock-closedsvgE0E0432B-2AF5-F111-A5EE-000D3A9C9C16</FileName>
+</WebResource>

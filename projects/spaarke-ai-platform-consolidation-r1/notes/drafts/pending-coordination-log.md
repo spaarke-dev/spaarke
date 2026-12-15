@@ -134,3 +134,16 @@
   - then intake closes 008, 018 and 029
   Owner (2026-12-10): "Yes, tomorrow" for the sitting. Intake estimate: Phase 1 closes Fri 11 or Sat 12 Dec.
 - 2026-12-10, merged: #4069 (b11908fd85), #4074 030 + 061 (6f20dc6d60, uac-r2 scoped look accepted after merge), #4086 031 (baff617c56, uac-r2 two passes + F4/F1 fixes accepted). DEV: sprk_onbehalfofuser added (owner go). F1: Workforce role's AI-table Read removed on DEV (owner go; uac-r2 read-back confirmed). #4096 (062) open, uac-r2 two passes running.
+## 2026-12-11: optional knowledge-source filter on `SemanticSearchRequest` (follow-up to task 050, #4148)
+
+Task 050 left `DocumentSearchHandler.SearchDocuments` (scoped to a playbook's knowledge sources) on `IRagService`, because the shared request has no knowledge-source filter. Its FR-08 baseline entry stays until one exists.
+
+**mcp-r2 (2026-12-11) would consider an optional filter, on four conditions:**
+1. It's optional and defaults to no filter. A request without it behaves byte for byte as today.
+2. `spaarke_search_documents` neither sets nor exposes it. The search tests pass and the MCP ledger is unchanged.
+3. It only narrows what the caller can already see, never widens it. uac-r2 reviews it, because it sits inside `SearchDocumentsAsCallerAsync`.
+4. The other owners of `SemanticSearchRequest` agree, including the REST semantic search route.
+
+**Who to send it to:** mcp-r2 until its task 090; after that, mcp-r3 (spaarkeai-mcp-bff-api-r3), the next owner of `Api/Mcp`.
+
+No task owns this yet. Three other FR-08 baseline entries also name 050 as their remover, but no task covers them: `KnowledgeRetrievalHandler`, `RecallSessionFileHandler` and `DocumentClassifierHandler`. They need an owning task.

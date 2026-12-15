@@ -25,6 +25,37 @@ export const BarChart: React.FC<{ data: IStubPoint[]; height?: number }> = ({ da
   </div>
 );
 
+interface IStubStackSeries {
+  label: string;
+  color?: string;
+}
+
+interface IStubStackPoint {
+  label: string;
+  values: number[];
+}
+
+/** Task 207: the stacked chart's series and bars as data attributes (values joined with "|"). */
+export const StackedBarChart: React.FC<{ series: IStubStackSeries[]; points: IStubStackPoint[]; height?: number }> = ({
+  series,
+  points,
+  height,
+}) => (
+  <div data-testid="visuals-stacked-bar-chart" data-height={height}>
+    {series.map(s => (
+      <span key={s.label} data-testid="visuals-stack-series" data-label={s.label} data-color={s.color} />
+    ))}
+    {points.map(point => (
+      <span
+        key={point.label}
+        data-testid="visuals-stack"
+        data-label={point.label}
+        data-values={point.values.join('|')}
+      />
+    ))}
+  </div>
+);
+
 export const ChartThemeBridge: React.FC<{ children?: React.ReactNode }> = ({ children }) => (
   <div data-testid="visuals-chart-theme-bridge">{children}</div>
 );

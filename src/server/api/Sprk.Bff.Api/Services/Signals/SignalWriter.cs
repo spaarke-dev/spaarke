@@ -1621,9 +1621,12 @@ public sealed partial class SignalWriter
         return current is null || current.LogicalName != "team" || current.Id != owner.OwningTeamId;
     }
 
-    /// <summary>D-37: more than one stamp. The record the subject is DIRECTLY filed under (its regarding pair names one of
-    /// the stamps, the DirectRootLink case of <c>CoreAncestorResolver.ClassifyStampSource</c>) wins; then matter over
-    /// project; any other remaining tie stops the write.</summary>
+    /// <summary>D-37 as amended by D-243 (<see cref="CoreRecordTieBreak"/>): more than one stamp. The record the subject is
+    /// DIRECTLY filed under (its regarding pair names one of the stamps, the DirectRootLink case of
+    /// <c>CoreAncestorResolver.ClassifyStampSource</c>) wins; then matter over project; then a candidate filed under another
+    /// candidate yields to it; any other remaining tie stops the write. A fault reading the candidate rows refuses this item only,
+    /// as <c>CoreRecordUnresolved</c> wrapping the fault (as <see cref="CoreAncestorStatus.Error"/> does), so a retry can clear it
+    /// and the policy's other items are still written; it never picks a core record.</summary>
     private async Task<CoreAncestorStamp> PickStampAsync(
         string subjectEntity, Guid subjectId, IReadOnlyList<CoreAncestorStamp> stamps, CancellationToken ct)
     {
@@ -1635,27 +1638,31 @@ public sealed partial class SignalWriter
         var row = await _sysadminClient
             .RetrieveAsync(subjectEntity, subjectId, new[] { CoreAncestorResolver.RegardingRecordIdColumn }, ct)
             .ConfigureAwait(false);
-        if (Guid.TryParse(row.GetAttributeValue<string>(CoreAncestorResolver.RegardingRecordIdColumn)?.Trim(), out var pairId)
-            && stamps.Where(s => s.RecordId == pairId).ToList() is [var direct])
+        Guid? pairId = Guid.TryParse(row.GetAttributeValue<string>(CoreAncestorResolver.RegardingRecordIdColumn)?.Trim(), out var parsed)
+            ? parsed
+            : null;
+
+        CoreAncestorStamp? pick;
+        try
         {
-            return direct;
+            pick = await CoreRecordTieBreak.PickAsync(
+                    stamps, pairId, _coreAncestors.ProbeColumnsAsync,
+                    (table, id, columns, token) => _sysadminClient.RetrieveAsync(table, id, columns, token), ct)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            throw new SignalWriterEscalationException(
+                $"Cannot read the candidate core records of {subjectEntity} {subjectId:D} ({ex.GetType().Name}).",
+                OntologyWriterFailureReason.CoreRecordUnresolved, ex);
         }
 
-        var remaining = stamps.ToList();
-        if (remaining.Any(s => s.EntityType == "sprk_matter"))
-        {
-            remaining.RemoveAll(s => s.EntityType == "sprk_project");
-        }
-
-        if (remaining.Count == 1)
-        {
-            return remaining[0];
-        }
-
-        throw new SignalWriterEscalationException(
-            $"{subjectEntity} {subjectId:D} names {stamps.Count} core records ({string.Join(", ", stamps.Select(s => s.EntityType))}) " +
-            "and neither its direct filed-under record nor matter-over-project decides between them (D-37). Refusing to guess.",
-            OntologyWriterFailureReason.CoreRecordAmbiguous);
+        return pick
+            ?? throw new SignalWriterEscalationException(
+                $"{subjectEntity} {subjectId:D} names {stamps.Count} core records ({string.Join(", ", stamps.Select(s => s.EntityType))}) " +
+                "and neither its direct filed-under record, matter-over-project nor one filed under another decides between them " +
+                "(D-37, D-243). Refusing to guess.",
+                OntologyWriterFailureReason.CoreRecordAmbiguous);
     }
 
     /// <summary>D-35: no core record. Only a Do-lane item may have none; its owner is resolved by <see cref="ResolveOwnerAsync"/>.</summary>

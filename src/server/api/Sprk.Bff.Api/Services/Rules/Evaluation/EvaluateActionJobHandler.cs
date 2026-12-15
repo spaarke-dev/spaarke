@@ -11,7 +11,9 @@ using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Facts;
+using Sprk.Bff.Api.Services.Rules.Release;
 using Sprk.Bff.Api.Services.Rules.Store;
 
 namespace Sprk.Bff.Api.Services.Rules.Evaluation;
@@ -63,6 +65,18 @@ public static class RulesEvaluationEvents
 
     /// <summary>Information: a redelivery executes the plan an earlier delivery began executing (it is not evaluated again).</summary>
     public static readonly EventId PlanResumed = new(50510, nameof(PlanResumed));
+
+    /// <summary>
+    /// Warning (counted; task 411-pre): the executor created a rule Task, or a held Task item, with no office time zone. The code says why
+    /// (<c>PlanExecutor.OfficeZoneOf</c>); the miss sweep (task 411) skips such a Task with its own counted code. Ids only.
+    /// </summary>
+    public static readonly EventId OfficeZoneNotStamped = new(50511, nameof(OfficeZoneNotStamped));
+
+    /// <summary>
+    /// Warning (task 411-pre): a resumed delivery could not read the calendars of the release its plan was evaluated under (read by its id), so
+    /// the Tasks it creates carry no office zone. The current release is never used in its place.
+    /// </summary>
+    public static readonly EventId OfficeZonesUnavailable = new(50512, nameof(OfficeZonesUnavailable));
 }
 
 /// <summary>
@@ -122,10 +136,13 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     public const string TenantKey = "environment";
 
     /// <summary>
-    /// The settings version a run records until task 418's settings service supplies one. A run records <c>none</c> and the index is built
-    /// under it; when 418 lands it replaces this in <see cref="SettingsVersionOf"/>.
+    /// The settings version a run records when no docketing settings exist yet (no <c>DK-SETTINGS</c> policy; task 418,
+    /// <see cref="SettingsVersionOfAsync"/>). Equal to <see cref="CompiledIndexCache.UnversionedSettings"/>.
     /// </summary>
-    public const string UnversionedSettings = "none";
+    public const string UnversionedSettings = CompiledIndexCache.UnversionedSettings;
+
+    /// <summary>The run error code when the docketing settings cannot be read or used (task 418; retried).</summary>
+    internal const string SettingsUnavailableCode = "rules.settings.unavailable";
 
     private const int PassKeyMaxLength = 48;
 
@@ -416,7 +433,11 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         }
 
         // 4. The compiled index of the applied release.
-        var settingsVersion = SettingsVersionOf();
+        if (await SettingsVersionOfAsync(ct).ConfigureAwait(false) is not { } settingsVersion)
+        {
+            return await FailAsync(job, recorder, state, SettingsUnavailableCode, retryable: true, stopwatch, ct).ConfigureAwait(false);
+        }
+
         state.SettingsVersion = settingsVersion;
         var store = _services.GetRequiredService<RuleStore>();
         var load = await store.LoadCurrentAsync(TenantKey, settingsVersion, ct).ConfigureAwait(false);
@@ -495,7 +516,8 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         {
             state.Execution = new RunExecution(NothingToExecute);
         }
-        else if (await ExecuteAsync(job, recorder, state, payload, plan, content.ReleaseId, settingsVersion, correlationId, stopwatch, ct).ConfigureAwait(false) is { } ended)
+        else if (await ExecuteAsync(job, recorder, state, payload, plan, content.ReleaseId, settingsVersion, correlationId, stopwatch, ct,
+                     PlanExecutionRequest.OfficeZonesOf(content.Calendars)).ConfigureAwait(false) is { } ended)
         {
             return ended;
         }
@@ -532,7 +554,8 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
 
         // The stored diagnostics are capped review-first, so they hold every review item and decide the status as the full list did.
         var status = RunDiagnostics.StatusOf(state.Diagnostics ?? []);
-        if (await ExecuteAsync(job, recorder, state, payload, plan, releaseId, settingsVersion, correlationId, stopwatch, ct).ConfigureAwait(false) is { } ended)
+        var officeZones = await OfficeZonesOfReleaseAsync(state.RunId, releaseId, state.ReleaseContentHash, ct).ConfigureAwait(false);
+        if (await ExecuteAsync(job, recorder, state, payload, plan, releaseId, settingsVersion, correlationId, stopwatch, ct, officeZones).ConfigureAwait(false) is { } ended)
         {
             return ended;
         }
@@ -540,8 +563,62 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         return await CompleteAsync(job, recorder, state, status, stopwatch, ct).ConfigureAwait(false);
     }
 
-    /// <summary>The plan stored on the run when it is there, reads as a plan and hashes to the stored <see cref="RulesRunState.PlanHash"/>; otherwise null.</summary>
-    private static OutcomePlan? StoredPlanOf(RulesRunState state)
+    /// <summary>
+    /// Task 411-pre (main-session decision 2026-12-14): the office zones of the release a resumed plan was evaluated under, read BY ITS ID (the
+    /// release row <see cref="ReleaseManifestRow.RuleSetIdFor"/> names, then its verified bundle, as the provenance read does), never from the
+    /// release applied now. A release id that names no row, a run that recorded no content hash, a row with another content hash than the run
+    /// recorded, a bundle that is not verifiable, a store that is not registered or a read that faults all give null: the plan is still executed, its Tasks carry no zone, and
+    /// the executor counts each (<see cref="RulesEvaluationEvents.OfficeZoneNotStamped"/>). Ids only in the log.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<string, string>?> OfficeZonesOfReleaseAsync(Guid runId, string releaseId, string? contentHash, CancellationToken ct)
+    {
+        string reason;
+        try
+        {
+            var store = _services.GetService<RuleStore>();
+            var release = store is null
+                ? null
+                : await store.ReadReleaseRowAsync(ReleaseManifestRow.RuleSetIdFor(Sprk.Bff.Api.Services.Signals.RuleDomains.PolicyDomainDocketing, releaseId), ct).ConfigureAwait(false);
+            if (store is null || release is null || !string.Equals(release.ReleaseId, releaseId, StringComparison.Ordinal))
+            {
+                reason = "release-missing";
+            }
+            else if (contentHash is null)
+            {
+                reason = "content-hash-missing"; // uac-r2 pass 1 K-b: a run that recorded no content cannot say the row is its release
+            }
+            else if (!string.Equals(release.ContentHash, contentHash, StringComparison.Ordinal))
+            {
+                reason = "content-hash-changed";
+            }
+            else
+            {
+                var verified = await store.ReadVerifiedBundleAsync(release, ct).ConfigureAwait(false);
+                if (verified.Outcome == VerifiedBundleOutcome.Ok && verified.Content is { } content)
+                    return PlanExecutionRequest.OfficeZonesOf(content.Calendars);
+                reason = verified.Outcome.ToString();
+            }
+        }
+        catch (ArgumentException)
+        {
+            reason = "release-id-unusable"; // RuleSetIdFor: a release id that cannot name a release row
+        }
+        catch (Exception ex) when (!IsCancellationOf(ex, ct))
+        {
+            reason = ex.GetType().Name;
+        }
+
+        _logger.LogWarning(RulesEvaluationEvents.OfficeZonesUnavailable,
+            "[RULES-EVAL] run {RunId}: the calendars of release {ReleaseId} could not be read ({Reason}); the Tasks this delivery creates carry no office time zone.",
+            runId, releaseId, reason);
+        return null;
+    }
+
+    /// <summary>
+    /// The plan stored on the run when it is there, reads as a plan and hashes to the stored <see cref="RulesRunState.PlanHash"/>; otherwise null.
+    /// Internal for the closure's block check (uac-r2 409a K3), which reads the same plan the same way.
+    /// </summary>
+    internal static OutcomePlan? StoredPlanOf(RulesRunState state)
     {
         if (!state.PlanStored || state.Plan is not { } stored || state.PlanHash is not { } storedHash
             || !PlanJson.TryParse(stored.GetRawText(), out var plan, out _) || plan is null)
@@ -559,9 +636,17 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     /// </summary>
     private async Task<JobOutcome?> ExecuteAsync(
         JobContract job, RunRecorder recorder, RulesRunState state, EvaluateActionPayload payload, OutcomePlan plan, string releaseId, string settingsVersion,
-        string correlationId, Stopwatch stopwatch, CancellationToken ct)
+        string correlationId, Stopwatch stopwatch, CancellationToken ct, IReadOnlyDictionary<string, string>? officeZones)
     {
         var runId = state.RunId;
+
+        // Task 418: the gates of the settings version the run recorded, before anything is written (a redelivery executes under the version
+        // its first delivery recorded, never the one in force now). Not readable: nothing is executed and the delivery is retried.
+        if (!await LoadGatesAsync(settingsVersion, ct).ConfigureAwait(false))
+        {
+            return await FailAsync(job, recorder, state, SettingsUnavailableCode, retryable: true, stopwatch, ct).ConfigureAwait(false);
+        }
+
         state.Execution = new RunExecution(ExecutionStarted);
 
         // Serialize drops the plan (PlanStored false) when the document does not fit the column: such a plan is not executed.
@@ -588,7 +673,8 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         try
         {
             result = await executor.ExecuteAsync(new PlanExecutionRequest(
-                runId, payload.ActionEventId, payload.RightId, payload.FamilyId, releaseId, settingsVersion, correlationId, plan), ct).ConfigureAwait(false);
+                runId, payload.ActionEventId, payload.RightId, payload.FamilyId, releaseId, settingsVersion, correlationId, plan,
+                FinalDelivery: job.IsFinalDelivery, OfficeZones: officeZones), ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (!IsCancellationOf(ex, ct))
         {
@@ -709,11 +795,58 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         return JobOutcome.Poisoned(job.JobId, JobType, Code, job.Attempt, stopwatch.Elapsed);
     }
 
-    /// <summary>The settings version a run evaluates under (<see cref="UnversionedSettings"/> until task 418's settings service supplies one).</summary>
-    private static string SettingsVersionOf() => UnversionedSettings;
+    /// <summary>
+    /// The settings version a run evaluates under (task 418): the <c>DK-SETTINGS</c> version in force, read once per delivery through the
+    /// scope's <see cref="DocketingRunSettingsLoader"/>, which also keeps that version's gate snapshot for the executor resolved later in the
+    /// scope. No settings policy yet is <see cref="UnversionedSettings"/>, as before 418; so is a host that registers no settings service
+    /// (the evaluation unit rigs). Null when the settings rows exist but cannot be used or read: the run is not evaluated (fail closed, retried).
+    /// </summary>
+    private async Task<string?> SettingsVersionOfAsync(CancellationToken ct)
+    {
+        if (_services.GetService<DocketingRunSettingsLoader>() is not { } settings)
+        {
+            return UnversionedSettings;
+        }
+
+        try
+        {
+            return await settings.CurrentVersionAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!IsCancellationOf(ex, ct))
+        {
+            _logger.LogWarning(RulesEvaluationEvents.RunRetry,
+                "[RULES-EVAL] the docketing settings could not be read ({ExceptionType}); the run is not evaluated.", ex.GetType().Name);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Keeps the gate snapshot of <paramref name="settingsVersion"/> for the executor this scope resolves next (task 418): the version the
+    /// delivery just read, or, on a redelivery, the version the first delivery recorded. False when that version cannot be read or used.
+    /// </summary>
+    private async Task<bool> LoadGatesAsync(string settingsVersion, CancellationToken ct)
+    {
+        if (_services.GetService<DocketingRunSettingsLoader>() is not { } settings)
+        {
+            return true;
+        }
+
+        try
+        {
+            await settings.LoadGatesForAsync(settingsVersion, ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception ex) when (!IsCancellationOf(ex, ct))
+        {
+            _logger.LogWarning(RulesEvaluationEvents.RunRetry,
+                "[RULES-EVAL] the gates of docketing settings version {SettingsVersion} could not be read ({ExceptionType}); the plan is not executed.",
+                settingsVersion, ex.GetType().Name);
+            return false;
+        }
+    }
 
     /// <summary>The <c>Spaarke.Rules</c> assembly's informational version without its build metadata: the engine version a plan is stamped with.</summary>
-    private static string EngineVersion { get; } = EngineVersionOf(typeof(Evaluator).Assembly);
+    internal static string EngineVersion { get; } = EngineVersionOf(typeof(Evaluator).Assembly);
 
     private static string EngineVersionOf(Assembly assembly)
     {

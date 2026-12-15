@@ -435,7 +435,7 @@ public sealed class StoredFileService
             return StoredFileCreateResult.Refused(StoredFileRefusal.NoWriteOnParent);
         }
 
-        return await StageCreateFlipAsync(spec, content, RecordRequester.OfCaller(user), stepZero.SystemUserId, officialRulesRelease: false, ct).ConfigureAwait(false);
+        return await StageCreateFlipAsync(spec, content, RecordRequester.OfCaller(user), stepZero.SystemUserId, OwnerQuestionKind.Row, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -497,7 +497,7 @@ public sealed class StoredFileService
             return Task.FromResult(StoredFileCreateResult.Refused(StoredFileRefusal.InvalidRequest));
         }
 
-        return StageCreateFlipAsync(spec, content, RecordRequester.Of(systemUserId: requestedBy), requestedBy, officialRulesRelease: false, ct);
+        return StageCreateFlipAsync(spec, content, RecordRequester.Of(systemUserId: requestedBy), requestedBy, OwnerQuestionKind.Row, ct);
     }
 
     /// <summary>
@@ -529,13 +529,51 @@ public sealed class StoredFileService
             return Task.FromResult(StoredFileCreateResult.Refused(StoredFileRefusal.InvalidRequest));
         }
 
-        return StageCreateFlipAsync(spec, content, RecordRequester.Of(systemUserId: requestedBy), requestedBy, officialRulesRelease: true, ct);
+        return StageCreateFlipAsync(spec, content, RecordRequester.Of(systemUserId: requestedBy), requestedBy, OwnerQuestionKind.OfficialRulesRelease, ct);
     }
 
     /// <summary>Q-700-1: the owner question of an Official rules release bundle — kept apart from the create, as
     /// <see cref="OwnerQuestionOf"/> is, so the table name is loaded only here.</summary>
     private static RecordOwnershipContext OfficialRulesReleaseQuestionOf(RecordRequester? requester) =>
         RecordOwnershipContext.ForOfficialRulesRelease(StoredFileSchema.Entity) with { RequestedBy = requester };
+
+    /// <summary>
+    /// spaarke-rules-engine-r1 413a-2b (D6, uac-r2 ruling 2026-12-11): <see cref="CreateForAppAsync"/> for a recalculation change set's
+    /// report — owned by the customer's restricted-content owner team above the BFF application user's own business unit
+    /// (<see cref="RecordOwnershipContext.ForRulesChangeSet"/>) instead of the row's own question, which would follow the requester's
+    /// business unit. Called by <c>ChangeSetStore</c> only (<c>RulesChangeSetOwnerCallerGuardTests</c>). Refused
+    /// (<see cref="StoredFileRefusal.InvalidRequest"/>) before any read or write for any other file: a purpose other than
+    /// <see cref="StoredFilePurpose.RulesSimulationReport"/>, a parent other than a rule simulation, Firm-visible, or any source.
+    /// <paramref name="requestedBy"/> is recorded as the creator person; it decides nothing about the owner.
+    /// </summary>
+    /// <remarks>Component Justification (CLAUDE.md §11): (1) Existing — <see cref="CreateForAppAsync"/>, the same stage, row and flip, and
+    /// <see cref="CreateOfficialRulesReleaseFileAsync"/>, the same swap for another owner. (2) Extension — it is that path with the owner
+    /// question swapped; the question cannot be a parameter of the public create without letting any caller ask for the team. (3) Cost of
+    /// doing nothing — the report's own question gives the requester's customer unit (D6 forbids the requester deciding the owner), and a
+    /// job-started change set, which has no requester, would have no owner at all.</remarks>
+    internal Task<StoredFileCreateResult> CreateRulesChangeSetReportFileAsync(
+        StoredFileRowSpec spec, Stream content, Guid? requestedBy, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(spec);
+        ArgumentNullException.ThrowIfNull(content);
+        if (spec.Invalid() is { } reason
+            || spec.Purpose != StoredFilePurpose.RulesSimulationReport
+            || spec.Parent.Kind != StoredFileParentKind.RuleSimulation
+            || spec.FirmVisible
+            || spec.SourceDocumentId is not null || spec.SourceCommunicationId is not null || spec.SourceAttachmentIdentity is not null
+            || spec.SourceVersion is not null || spec.SourceSha256 is not null || spec.SubmissionId is not null)
+        {
+            _logger.LogWarning("Stored file {FileId} refused: not a rules change set report ({Code})", spec.FileId, StoredFileRefusal.InvalidRequest);
+            return Task.FromResult(StoredFileCreateResult.Refused(StoredFileRefusal.InvalidRequest));
+        }
+
+        return StageCreateFlipAsync(spec, content, RecordRequester.Of(systemUserId: requestedBy), requestedBy, OwnerQuestionKind.RulesChangeSet, ct);
+    }
+
+    /// <summary>413a-2b (D6): the owner question of a rules change set report — kept apart from the create, as
+    /// <see cref="OfficialRulesReleaseQuestionOf"/> is, so the table name is loaded only here.</summary>
+    private static RecordOwnershipContext RulesChangeSetQuestionOf(RecordRequester? requester) =>
+        RecordOwnershipContext.ForRulesChangeSet(StoredFileSchema.Entity) with { RequestedBy = requester };
 
     /// <summary>
     /// The owner question <see cref="CreateForAppAsync"/> will ask for <paramref name="spec"/> — and nothing else: no read of the content, no
@@ -564,8 +602,26 @@ public sealed class StoredFileService
     private Task<RecordOwnerResolution> AskOfficialRulesReleaseOwnerAsync(RecordRequester? requester, CancellationToken ct) =>
         _owners.ResolveOwnerAsync(OfficialRulesReleaseQuestionOf(requester), ct);
 
+    /// <summary>413a-2b (D6): the ONE place the rules change set question is put to the resolver for a file, as
+    /// <see cref="AskOfficialRulesReleaseOwnerAsync"/> is for the Official one (callers pinned by <c>RulesChangeSetOwnerCallerGuardTests</c>).</summary>
+    private Task<RecordOwnerResolution> AskRulesChangeSetOwnerAsync(RecordRequester? requester, CancellationToken ct) =>
+        _owners.ResolveOwnerAsync(RulesChangeSetQuestionOf(requester), ct);
+
+    /// <summary>Which owner question <see cref="StageCreateFlipAsync"/> asks: the row's own, or one of the two pinned special questions.</summary>
+    private enum OwnerQuestionKind
+    {
+        /// <summary>The row's own question (<see cref="OwnerQuestionOf"/>): every create but the two below.</summary>
+        Row,
+
+        /// <summary>Q-700-1: <see cref="CreateOfficialRulesReleaseFileAsync"/> only.</summary>
+        OfficialRulesRelease,
+
+        /// <summary>413a-2b (D6): <see cref="CreateRulesChangeSetReportFileAsync"/> only.</summary>
+        RulesChangeSet,
+    }
+
     private async Task<StoredFileCreateResult> StageCreateFlipAsync(
-        StoredFileRowSpec spec, Stream content, RecordRequester? requester, Guid? creatorPersonId, bool officialRulesRelease, CancellationToken ct)
+        StoredFileRowSpec spec, Stream content, RecordRequester? requester, Guid? creatorPersonId, OwnerQuestionKind question, CancellationToken ct)
     {
         // ebilling-r1 task 094 (uac-r2, the InvoicePdf writer guard): an invoice PDF is created ONLY in the commit that creates its
         // invoice (InvoiceSubmissionPersister). The external invoice predicate (task 098) reads a sourceless InvoicePdf as the
@@ -582,9 +638,13 @@ public sealed class StoredFileService
         // team, a Secure one the Secure team. A parent that files nothing (a billing export, a procedure version) leaves the row unfiled:
         // the acting user's business unit decides, through the same restricted-content exit; no acting user refuses.
         // Q-700-1: an Official rules release file (CreateOfficialRulesReleaseFileAsync only) asks the release question instead.
-        var owner = officialRulesRelease
-            ? await AskOfficialRulesReleaseOwnerAsync(requester, ct).ConfigureAwait(false)
-            : await AskOwnerAsync(spec, requester, creatorPersonId, ct).ConfigureAwait(false);
+        // 413a-2b (D6): a recalculation change set's report (CreateRulesChangeSetReportFileAsync only) asks the change-set question.
+        var owner = question switch
+        {
+            OwnerQuestionKind.OfficialRulesRelease => await AskOfficialRulesReleaseOwnerAsync(requester, ct).ConfigureAwait(false),
+            OwnerQuestionKind.RulesChangeSet => await AskRulesChangeSetOwnerAsync(requester, ct).ConfigureAwait(false),
+            _ => await AskOwnerAsync(spec, requester, creatorPersonId, ct).ConfigureAwait(false),
+        };
         if (owner.IsRefused)
         {
             _logger.LogWarning("Stored file {FileId} refused: no owner under {ParentTable} {ParentId} ({OwnerCode})",

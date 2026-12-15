@@ -90,3 +90,14 @@ Net change: 1 test deleted, 4 files moved (23 tests), 0 files deleted. The sweep
 `DocumentContainerRelocatorTests`, `RelocatedFileIndexingTests`, `RagIndexingJobHandlerTests`, `CommunicationServiceServerSendTests`,
 `DocumentModifiedByPersonWriteTests`) was mechanical (names, Mock count, reflection and wiring markers) and found nothing beyond the
 marker hits above.
+
+## Addendum 2026-12-13 — tests added after this report (task 023)
+
+Task 023 (PR #4166, merged `8599517c8b`) added three tests to `tests/unit/Sprk.Bff.Api.Tests/Services/Communication/CommunicationServiceTests.cs`,
+a file that existed before the project (the "pre-existing files the project modified" row above):
+`SendAsync_WithInvalidSenderAndAttachments_RefusesBeforeReadingAnyAttachment`, `SendAsync_WithSenderAtDailyLimitAndAttachments_RefusesBeforeReadingAnyAttachment`
+and `SendAsync_UserModeCallerNotEnabledWithAttachments_RefusesBeforeReadingAnyAttachment` (review fix `c80a029053`).
+
+| Verdict | Reason |
+|---|---|
+| MAINTAIN, kept in place | Behaviour tests of a rule the code must keep (a refused sender gets no attachment download); each failed on the old order and passes on the new one (`notes/task-023-notes.md`). No B1–B17 ban hit: real service under test, boundary fakes only, behavioural assertions. Same rule as the other project additions to pre-existing files: not moved. |

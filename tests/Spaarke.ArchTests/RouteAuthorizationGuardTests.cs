@@ -1921,6 +1921,22 @@ public partial class RouteAuthorizationGuardTests
                            && !ConsultsAny(body, PlaybookRecordDecisionCalls);
                 }
 
+            case "AddEndpointFilter(RequireInternalCallerAsync)":
+                {
+                    // spaarke-rules-engine-r1 task 422 (uac-r2 K1): an identity precondition by design. It asks the one externality
+                    // definition and passes an internal caller to next; it asks nothing about a record (the route's record decisions are
+                    // its two AddRecordRouteAccessAuthorizationFilter calls after it).
+                    // Task 604 (uac-r2 pass 1 K1): the classification lives in ONE method the filter calls, ClassifyInternalCallerAsync, which
+                    // the MCP rules tools reach too; both bodies are held to the same evidence.
+                    var body = MethodBody(code, "RequireInternalCallerAsync");
+                    var classify = MethodBody(code, "ClassifyInternalCallerAsync");
+                    return Regex.IsMatch(body, @"ClassifyInternalCallerAsync\s*\(")
+                           && Regex.IsMatch(classify, @"CallerExternality\s*\.\s*ClassifyCallerAsync\s*\(")
+                           && Regex.IsMatch(body, @"return\s+await\s+next\s*\(")
+                           && !ConsultsAny(body, RecordLevelTokens)
+                           && !ConsultsAny(classify, RecordLevelTokens);
+                }
+
             case "AddEndpointFilter<CommunicationAuthorizationFilter>":
             case "AddEndpointFilter<WorkspaceAuthorizationFilter>":
             case "AddCallerPrincipalAuthorizationFilter":
@@ -6873,6 +6889,9 @@ public partial class RouteAuthorizationGuardTests
         "AddPlaybookPublicFlagShareFilter" => Regex.Replace(raw,
             @"AuthorizeCallerTablePrivilegeAsync\s*\(\s*context\s*,\s*next\s*,\s*SharePlaybookPrivilege\s*\)",
             "AuthorizeRecordRightsAsync(context, next, GetCallerRecordAccessAsync)"),
+        "AddEndpointFilter(RequireInternalCallerAsync)" => Regex.Replace(raw,
+            @"(http\.Items\[InternalCallerItemKey\]\s*=\s*systemUserId\s*;\s*)",
+            "$1var rights = await http.RequestServices.GetRequiredService<CallerRecordAccessProbe>().GetCallerRightsAsync(token, set, id, ct);\n        "),
         _ => raw + "\ninternal sealed class SeededDecision { private readonly CallerRecordAccessProbe _probe = null!; "
                  + "private readonly AuthorizationService _authorizationService = null!; void M() { _ = RetrievePrincipalAccess; } }",
     };

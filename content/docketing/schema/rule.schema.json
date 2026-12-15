@@ -347,6 +347,32 @@
       "$ref": "#/$defs/hyphenCode",
       "description": "Reminder-set code defined in a parameter set (design 8.3)."
     },
+    "assigneeRole": {
+      "enum": [
+        "assignedAttorney1",
+        "assignedAttorney2",
+        "assignedParalegal1",
+        "assignedParalegal2",
+        "assignedToInternal",
+        "assignedToExternal"
+      ],
+      "description": "Shared. A Task assignee role code (task 421). Closed: each code is exactly one contact column of the record the Task is about (the server's TaskAssigneeRoles map), so content names a role, never a column or a contact. Law-firm roles are organizations and are not roles here."
+    },
+    "teamRole": {
+      "enum": ["ANNUITY_TEAM", "DOCKETING_TEAM"],
+      "description": "Shared. A notice TEAM role code (task 407c): a Notify outcome or a reminder may name one, and the docketing settings map it to the administrator-managed notice group (an Access team) whose members get the notice; with no group configured the notice falls back to assignedParalegal1. Closed: the same list the settings noticeGroups keys use (RuleNoticeTeamRole). Never a person; an Email draft never names one."
+    },
+    "taskAssignees": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "assignedTo": { "$ref": "#/$defs/assigneeRole", "description": "Role for Assigned To (sprk_assignedto)." },
+        "assignedTo1": { "$ref": "#/$defs/assigneeRole", "description": "Role for Assigned To 1 (sprk_assignedto1)." },
+        "assignedTo2": { "$ref": "#/$defs/assigneeRole", "description": "Role for Assigned To 2 (sprk_assignedto2)." }
+      },
+      "description": "Shared. Which role fills each of a Task's assignee slots (task 421, owner decision 2026-12-10). A slot left out stays blank; Assigned To then falls back to the record's responsible internal contact. The engine reads each role's contact from the record the Task is about when it creates the Task. A customer's docketing settings may replace the map by Task type or by rule (settings.schema.json taskAssignment)."
+    },
     "sourceCitation": {
       "type": "object",
       "additionalProperties": false,
@@ -815,7 +841,8 @@
           "$ref": "#/$defs/memberKey",
           "description": "Member whose date this Task shows as its final due date (sprk_finalduedate). Must be terminal in the same group (static check)."
         },
-        "reminders": { "$ref": "#/$defs/reminderSetCode" }
+        "reminders": { "$ref": "#/$defs/reminderSetCode" },
+        "assignees": { "$ref": "#/$defs/taskAssignees" }
       },
       "allOf": [
         {
@@ -918,7 +945,11 @@
           "$ref": "#/$defs/actionTypeCode",
           "description": "System Action recorded when the window lapses with no confirming Action. Absent: the watch closes as 'lapsed' and records nothing else."
         },
-        "reminders": { "$ref": "#/$defs/reminderSetCode" }
+        "reminders": { "$ref": "#/$defs/reminderSetCode" },
+        "assignees": {
+          "$ref": "#/$defs/taskAssignees",
+          "description": "Assignee roles of the watch Task (never of the lapse Action)."
+        }
       },
       "description": "Silent-close window (design 6.3): an 'expected by / lapses on' item that closes on a confirming Action or on lapse, and records which."
     },
@@ -1130,7 +1161,11 @@
           "$ref": "#/$defs/decisionFlow",
           "description": "Required when either close mode is decision."
         },
-        "reminders": { "$ref": "#/$defs/reminderSetCode" }
+        "reminders": { "$ref": "#/$defs/reminderSetCode" },
+        "assignees": {
+          "$ref": "#/$defs/taskAssignees",
+          "description": "Assignee roles of the cycle's Tasks: the due-date Task and the instruction Task alike."
+        }
       },
       "allOf": [
         { "oneOf": [{ "required": ["period"] }, { "required": ["instalments"] }] },
@@ -1219,7 +1254,7 @@
           }
         },
         "template": { "$ref": "#/$defs/hyphenCode" },
-        "recipientRole": { "$ref": "#/$defs/code" },
+        "recipientRole": { "anyOf": [{ "$ref": "#/$defs/assigneeRole" }, { "$ref": "#/$defs/teamRole" }], "description": "The notice recipient: a task assignee role code (the 421 set) or, for Notify only, a notice team role code (teamRole, task 407c); never a label. Notify reaches internal roles only; assignedToExternal is skipped by Notify in this release. An Email draft names an assignee role only. Validator RV074 refuses anything else." },
         "channel": { "enum": ["inApp", "digest"] },
         "external": { "type": "boolean" }
       },
@@ -1314,7 +1349,7 @@
           "then": {
             "required": ["template", "recipientRole", "external"],
             "propertyNames": { "enum": ["type", "gate", "template", "recipientRole", "external"] },
-            "properties": { "gate": { "const": "Draft" } }
+            "properties": { "gate": { "const": "Draft" }, "recipientRole": { "$ref": "#/$defs/assigneeRole" } }
           },
           "description": "R1: email is draft only (FR-18, D-DK-08)."
         }

@@ -29,6 +29,7 @@ import {
   type ChatUploadedFile,
 } from '../SubmitAsRequestAction';
 import { INTAKE_ERROR, NDA_REQUEST_TYPE } from '../../../services/intakeSubmitService';
+import { installLayout, uninstallLayout } from '../../../__tests__/helpers/jsdomLayout';
 
 const REQUEST_ID = '7a1c0000-0000-4000-8000-0000000000c1';
 const FILE_NAME = 'Acme NDA.docx';
@@ -76,9 +77,14 @@ function renderAction(
   return { ...result, rerenderWith: (id: string | null) => result.rerender(view(id)) };
 }
 
+/**
+ * Opens the dialog and waits for what a user (and a screen reader) gets: the dialog in the accessibility tree.
+ * The trigger is found with `findByRole` because, after a dialog closes, tabster lifts the page's `aria-hidden` one
+ * hidden-update later (up to 250 ms); see `jsdomLayout.ts`.
+ */
 async function openDialog(user: ReturnType<typeof userEvent.setup>): Promise<void> {
-  await user.click(screen.getByRole('button', { name: /submit as a request/i }));
-  await screen.findByText('Submit for legal review');
+  await user.click(await screen.findByRole('button', { name: /submit as a request/i }));
+  await screen.findByRole('dialog', { name: 'Submit for legal review' });
 }
 
 const submitButton = () => screen.getByTestId('submit-as-request-submit');
@@ -105,6 +111,13 @@ describe('SubmitAsRequestAction', () => {
 
   beforeEach(() => {
     fetchMock = jest.fn() as FetchMock;
+    // Without browser geometry the Dialog focuses its own surface, its modalizer never activates, and tabster hides the
+    // surface (aria-hidden) 250 ms after it opens: role queries inside it then pass only on a fast machine.
+    installLayout();
+  });
+
+  afterEach(() => {
+    uninstallLayout();
   });
 
   it('renders nothing without a session or a file', () => {
@@ -242,7 +255,8 @@ describe('SubmitAsRequestAction', () => {
 
     const bar = await screen.findByTestId('submit-as-request-success');
     expect(bar).toHaveTextContent('Request SR-0099 submitted');
-    const link = within(bar).getByRole('link', { name: 'Open request' });
+    // The bar appears as the dialog closes; tabster lifts the page's aria-hidden one hidden-update later (jsdomLayout.ts).
+    const link = await within(bar).findByRole('link', { name: 'Open request' });
     expect(link.getAttribute('href')).toContain('etn=sprk_servicerequest');
     expect(link.getAttribute('href')).toContain(`id=${REQUEST_ID}`);
     expect(screen.queryByText('Submit for legal review')).not.toBeInTheDocument();

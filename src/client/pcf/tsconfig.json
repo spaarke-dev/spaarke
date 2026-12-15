@@ -15,7 +15,6 @@
     "**/*.stories.tsx",
     "**/jest.setup.ts",
     "DocumentRelationshipViewer/**",
-    "ThemeEnforcer/**",
     "VisualHost/**"
   ]
 }

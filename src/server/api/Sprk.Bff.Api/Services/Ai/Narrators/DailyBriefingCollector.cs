@@ -340,6 +340,10 @@ public class DailyBriefingCollector : ICodedWorkflow
             QueryProjectsAsync(systemUserId, projects, w.RecencyHours, ct),
             QueryTodosAsync(systemUserId, todos, userDay, ct)).ConfigureAwait(false);
 
+        // ── Phase 3: a row the caller may read can name a matter the caller may NOT read (its regarding-matter
+        //    lookup's formatted name comes back regardless). Withhold that name and its link.
+        results = await WithholdUnreadableRegardingMattersAsync(systemUserId, results, ct).ConfigureAwait(false);
+
         var channelCodes = new[]
         {
             ChannelUpcomingTasks, ChannelOverdueTasks, ChannelDocuments, ChannelMatters, ChannelProjects, ChannelTodos,
@@ -845,6 +849,75 @@ public class DailyBriefingCollector : ICodedWorkflow
         }
 
         return new CallerRead(rows.Values.ToList(), Failed: false);
+    }
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 162b (owner decision 2026-12-12): withholds the regarding-matter name and id of every
+    /// item whose matter the caller cannot read. A row the caller may read (for example a copy of a secure document,
+    /// readable through the secure record's mirror) can be filed to a matter the caller may not read, and Dataverse
+    /// returns the lookup's formatted name regardless of the caller's rights on the matter. The name would otherwise
+    /// reach the widget and the narrator's prompt.
+    /// <para>
+    /// The check is one more read AS THE CALLER (<see cref="ReadAsCallerAsync"/>) of exactly the named matters; a matter
+    /// it does not return is unreadable. A read that fails withholds every name (fail closed; ADR-003). Matter and
+    /// project items are self-regarding (their own row, already read as the caller) and are left as they are.
+    /// </para>
+    /// </summary>
+    private async Task<ChannelResult[]> WithholdUnreadableRegardingMattersAsync(
+        Guid systemUserId,
+        ChannelResult[] results,
+        CancellationToken ct)
+    {
+        var named = results
+            .SelectMany(r => r.Items)
+            .Where(IsRegardingAnotherMatter)
+            .Select(i => Guid.TryParse(i.RegardingMatterId, out var id) ? id : Guid.Empty)
+            .Where(id => id != Guid.Empty)
+            .Distinct()
+            .ToList();
+        if (named.Count == 0)
+        {
+            return results;
+        }
+
+        var read = await ReadAsCallerAsync(
+            systemUserId,
+            "sprk_matters",
+            "sprk_matterid",
+            filters: [],
+            terms: [new IdTerm("sprk_matterid", new PeopleSet(named, Failed: false))],
+            columns: ["sprk_matterid"],
+            orderBy: null,
+            label: "regarding-matter-read-check",
+            ct).ConfigureAwait(false);
+
+        var readable = read.Failed
+            ? new HashSet<Guid>()
+            : read.Rows.Select(r => GetGuid(r, "sprk_matterid")).OfType<Guid>().ToHashSet();
+        var withheld = named.Count(id => !readable.Contains(id));
+        if (withheld == 0)
+        {
+            return results;
+        }
+
+        _logger.LogInformation(
+            "DailyBriefingCollector withheld {Withheld} of {Named} regarding-matter name(s) the caller cannot read (check failed: {Failed})",
+            withheld, named.Count, read.Failed);
+
+        return results
+            .Select(r => r with
+            {
+                Items = r.Items
+                    .Select(i => IsRegardingAnotherMatter(i)
+                                 && !(Guid.TryParse(i.RegardingMatterId, out var id) && readable.Contains(id))
+                        ? i with { RegardingMatterName = null, RegardingMatterId = null }
+                        : i)
+                    .ToArray(),
+            })
+            .ToArray();
+
+        static bool IsRegardingAnotherMatter(BriefingItem i) =>
+            i.EntityType is not (EntityMatter or EntityProject) && !string.IsNullOrEmpty(i.RegardingMatterId);
     }
 
     /// <summary>A channel's items, or the failure marker the collected payload carries.</summary>

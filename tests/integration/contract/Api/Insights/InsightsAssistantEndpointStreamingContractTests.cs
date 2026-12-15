@@ -12,6 +12,7 @@ using Moq;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Models.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Insights;
@@ -41,13 +42,17 @@ namespace Sprk.Bff.Api.Tests.Api.Insights;
 /// + DONE sentinel + error projection) is what these tests guarantee.
 /// </para>
 /// </remarks>
-public class InsightsAssistantEndpointStreamingContractTests : IClassFixture<InsightsAssistantEndpointTestFixture>
+public class InsightsAssistantEndpointStreamingContractTests : SharedHostTest<InsightsAssistantEndpointTestFixture>, IClassFixture<InsightsAssistantEndpointTestFixture>
 {
+    // bff-test-host-sharing-r1 task 030: one host for the class (the fixture, which InsightsAssistantEndpointContractTests defines).
+    // SharedHostTest resets the fixture's doubles before each test. Every test reads the whole response before it returns, so no
+    // stream is still open on the host when the next test begins.
     private readonly InsightsAssistantEndpointTestFixture _fixture;
     private readonly JsonSerializerOptions _jsonOptions = new(JsonSerializerDefaults.Web);
     private const string SampleMatterSubject = "matter:11111111-2222-3333-4444-555555555555";
 
     public InsightsAssistantEndpointStreamingContractTests(InsightsAssistantEndpointTestFixture fixture)
+        : base(fixture)
     {
         _fixture = fixture;
     }

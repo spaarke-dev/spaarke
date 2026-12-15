@@ -161,6 +161,15 @@
       "depth": "Global",
       "from": "Deep",
       "feature": "Event types readable on stamps (provisioning seeds them in the root unit; ISS-039). Office Add In User only: Core and Basic User get the same Read from config/product-configuration-read-role.json"
+    },
+    {
+      "gap": "NOTIFICATIONOUTBOX-4177",
+      "role": "Spaarke Basic User",
+      "table": "sprk_notificationoutbox",
+      "privilege": "prvReadsprk_notificationoutbox",
+      "depth": "Basic",
+      "from": "None",
+      "feature": "Notices to a Basic User (#4177, uac-r2 ruling 1): each outbox row is owned by its recipient, and Dataverse refuses an owner with no Read on the table (0x80040299), so every role that receives notices holds Read at Basic. Basic User receives them from all three producers: the Daily Briefing suggestion (DailyBriefingSuggestionProducer, the briefing's caller), communication-arrived (CommunicationArrivedProducer, each internal participant the fan-out returns) and the comms RI action (CommunicationRiActionService, the communication's owner). Spaarke Core User holds the same Read (NOTIFICATIONOUTBOX-4168). Basic only: a user reads no one else's notices, and Basic User stays read-only on Spaarke tables."
     }
   ],
   "removals": [

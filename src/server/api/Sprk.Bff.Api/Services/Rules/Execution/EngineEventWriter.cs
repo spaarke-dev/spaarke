@@ -2,6 +2,7 @@ using System.Data;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Dataverse;
 
 
 namespace Sprk.Bff.Api.Services.Rules.Execution;
@@ -28,7 +29,35 @@ internal enum EngineRunKind
     /// (<see cref="EngineEventUpdate.AcceptedBy"/> is required), recorded as an override in the field's provenance.
     /// </summary>
     HeldChangeAccept = 5,
+
+    /// <summary>
+    /// A person closing a Task (task 409a, design D1): the run id is <c>ClosureRunId.For</c>(Task, outcome), and the write is the person's
+    /// (<see cref="EngineEventUpdate.ClosedBy"/> is required). Only <see cref="EngineEventWriter.CloseAsync"/> takes this route;
+    /// <see cref="EngineEventWriter.UpdateAsync"/> refuses it.
+    /// </summary>
+    Closure = 6,
+
+    /// <summary>
+    /// A person confirming a held CreateTask item into its Task (task 409b, design D2): the run id is <c>ConfirmationRunId.For</c>(item), and the
+    /// write is the person's (<see cref="EngineEventConfirm.ConfirmedBy"/> is required). Only <see cref="EngineEventWriter.ConfirmAsync"/> takes
+    /// this route; <see cref="EngineEventWriter.UpdateAsync"/> and <see cref="EngineEventWriter.CloseAsync"/> refuse it.
+    /// </summary>
+    Confirmation = 7,
+
+    /// <summary>
+    /// The miss sweep marking an open engine Task missed (task 411a, design decision 2): the run id is <c>MissRunId.For</c>(Task, due date),
+    /// and the write is the application's own (the BFF's systemuser, recorded as the system actor; never a person). Only
+    /// <see cref="EngineEventWriter.MarkMissedAsync"/> takes this route; <see cref="EngineEventWriter.UpdateAsync"/>,
+    /// <see cref="EngineEventWriter.CloseAsync"/> and <see cref="EngineEventWriter.ConfirmAsync"/> refuse it.
+    /// </summary>
+    Miss = 8,
 }
+
+/// <summary>
+/// One miss (task 411a): the open engine Task <paramref name="EventId"/>, decided missed on its due date <paramref name="DueDate"/> (the value
+/// the sweep read; the write refuses a row whose due date is no longer it), on the office-local date <paramref name="MissedOn"/>.
+/// </summary>
+internal sealed record EngineEventMiss(Guid EventId, EngineEventStamp Stamp, DateOnly DueDate, DateOnly MissedOn);
 
 /// <summary>
 /// The engine route a write comes from: which run, of which kind. A write that cannot name both is refused (ADR-002: when the caller route
@@ -49,6 +78,14 @@ internal sealed record EngineEventStamp(string RuleKey, string RuleVersion, stri
     public string? EngineVersion { get; init; }
 
     public string? CalendarVersion { get; init; }
+
+    /// <summary>
+    /// Task 411-pre: the IANA zone of the office calendar a rule Task was evaluated under (<c>PlanExecutor.OfficeZoneOf</c>), or null when it
+    /// is not known. Written at CREATE only (<see cref="EngineEventWriter.CreateStampColumns"/>), and only when
+    /// <see cref="EngineEventColumns.ZoneIdProblem"/> accepts it; an update never writes it, so a 409b confirm keeps the claim row's zone. It is
+    /// never a reason to refuse a write (<see cref="Problem"/> ignores it): a Task with no zone is created, and the executor counts why.
+    /// </summary>
+    public string? OfficeTimeZone { get; init; }
 
     /// <summary>Why the stamp cannot be written, or <see langword="null"/> when it can. A missing or malformed required stamp fails.</summary>
     internal string? Problem()
@@ -74,10 +111,17 @@ internal sealed record EngineEventStamp(string RuleKey, string RuleVersion, stri
 }
 
 /// <summary>
+/// The value a caller expects a field to hold when its write is applied (<see cref="EngineEventUpdate.ExpectedCurrent"/>):
+/// <paramref name="Value"/> is the date, or <see langword="null"/> when the field is expected to be empty.
+/// </summary>
+internal sealed record ExpectedFieldValue(DateOnly? Value);
+
+/// <summary>
 /// One engine update of an existing event. Its field members ARE the <c>sprk_event</c> part of the <c>UpdateField</c> allow-list (task 404,
 /// as task 305 handed off: here, never in a second writer): <see cref="FinalDueDate"/> (Path A) and <see cref="BaseDate"/>
-/// (<c>notes/block-id-and-field-writes.md</c> section 4.1, the "yes" rows). No other non-stamp column can be named, so a field not on the
-/// list cannot reach the write. <c>Outcomes/Fields/FieldAllowList</c> maps a field path onto these members.
+/// (<c>notes/block-id-and-field-writes.md</c> section 4.1, the "yes" rows), and the engine-only <see cref="DueDate"/> (task 413a-1, which no
+/// rule can name). No other non-stamp column can be named, so a field not on the list cannot reach the write.
+/// <c>Outcomes/Fields/FieldAllowList</c> maps a field path onto these members (<c>FindForWrite</c>).
 /// </summary>
 internal sealed record EngineEventUpdate(Guid EventId, EngineEventStamp Stamp)
 {
@@ -86,6 +130,24 @@ internal sealed record EngineEventUpdate(Guid EventId, EngineEventStamp Stamp)
 
     /// <summary>The base date (Date Only; anchor-date recalculation, task 413). Null: not changed.</summary>
     public DateOnly? BaseDate { get; init; }
+
+    /// <summary>
+    /// The working due date <c>sprk_duedate</c> (Date Only; recalculation, task 413a-1, design escalation D1(a)). Null: not changed. Its one
+    /// update owner is <see cref="EventStateColumns"/> (#3933): the writer builds the column, with its reschedule stamp, through
+    /// <see cref="EventStateColumns.AddDueDate"/> and translates that Web API payload into SDK values. Engine-only: no rule can name it
+    /// (<c>FieldAllowList.Find</c> does not return it). Ladder Human &gt; Engine &gt; Default.
+    /// </summary>
+    public DateOnly? DueDate { get; init; }
+
+    /// <summary>
+    /// Any route but <see cref="EngineRunKind.HeldChangeAccept"/> (refused there, <see cref="EngineEventWriter.ExpectedOnAcceptCode"/>: an
+    /// acceptance has <see cref="RaisedOver"/>): the value the caller expects every field it names to hold (task 413a-1, design escalation
+    /// point 3: recalculation's apply expects the before-value, its rollback the after-value). <see langword="null"/>: no expectation. A field
+    /// holding neither the expected value nor already the proposal (a repeat) has changed since the caller read it: it is HELD
+    /// (<see cref="EngineEventWriter.ChangedSinceCode"/>), never written, so the caller's hold path (the K3 secure check, a held change) applies;
+    /// checked in the same read the conditional update is bound to.
+    /// </summary>
+    public ExpectedFieldValue? ExpectedCurrent { get; init; }
 
     /// <summary>
     /// The person (system user id) accepting a held change. Required when the route is <see cref="EngineRunKind.HeldChangeAccept"/>, and
@@ -101,6 +163,59 @@ internal sealed record EngineEventUpdate(Guid EventId, EngineEventStamp Stamp)
     /// </summary>
     public DateOnly? RaisedOver { get; init; }
 
+    /// <summary>
+    /// <see cref="EngineRunKind.Closure"/> only (task 409a, D1): the <c>sprk_completionoutcome</c> choice value the close records
+    /// (<c>CompletionOutcomeChoice</c>). Refused on any other route.
+    /// </summary>
+    public int? CompletionOutcome { get; init; }
+
+    /// <summary>
+    /// <see cref="EngineRunKind.Closure"/> only: the status the close moves the row to, which must be
+    /// <see cref="EngineEventWriter.ClosureStatusFor"/> of <see cref="CompletionOutcome"/> (Completed, or Closed for every other outcome). Built
+    /// by its one owner, <see cref="EventStateColumns.AddStatus"/>, with its statecode. Refused on any other route.
+    /// </summary>
+    public int? StatusCode { get; init; }
+
+    /// <summary><see cref="EngineRunKind.Closure"/> only: the completion date, given exactly when <see cref="StatusCode"/> is Completed.</summary>
+    public DateOnly? CompletedDate { get; init; }
+
+    /// <summary>
+    /// <see cref="EngineRunKind.Closure"/> only, and required there: the person (system user id) closing the Task, recorded in the outcome's
+    /// field provenance (no closed-by column, D1).
+    /// </summary>
+    public Guid? ClosedBy { get; init; }
+
+    /// <summary>
+    /// <see cref="EngineRunKind.Closure"/> only, and required there: the date of the close for every outcome (uac-r2 409a pass 2 F1), recorded in the
+    /// outcome's field provenance so a repeat close reads it back. With Completed it equals <see cref="CompletedDate"/>.
+    /// </summary>
+    public DateOnly? ClosedOn { get; init; }
+
+    /// <summary>Whether this update names any closure member (those are <see cref="EngineEventWriter.CloseAsync"/>'s alone).</summary>
+    internal bool NamesClosure =>
+        CompletionOutcome is not null || StatusCode is not null || CompletedDate is not null || ClosedBy is not null || ClosedOn is not null;
+
+    /// <summary>
+    /// Task 413a-3 (uac-r2 pass 1 F1-1): the row must still be open work (<see cref="EngineTaskRow.IsOpenWork"/>, the rule recalculation's
+    /// compute moves by) in the row this write reads, the same read the conditional update is bound to. A row that is not (completed, closed,
+    /// cancelled, Pending, or its status not read) is refused <see cref="EngineEventWriter.NotOpenWorkCode"/>: nothing is written.
+    /// </summary>
+    public bool RequireOpenWork { get; init; }
+
+    /// <summary>
+    /// Task 413a-3 (uac-r2 pass 1 F1-2): the source Action (<c>sprk_sourceaction</c>) and member key (<c>sprk_memberkey</c>) the caller matched
+    /// the row on. <see langword="null"/>: not checked. A row that no longer carries both is refused <see cref="EngineEventWriter.MatchKeyChangedCode"/>,
+    /// checked in the same read the conditional update is bound to.
+    /// </summary>
+    public (Guid SourceActionId, string MemberKey)? ExpectedMatch { get; init; }
+
+    /// <summary>
+    /// Task 413a-3 (uac-r2 pass 1 F1-3): the run that must have last written the row (<c>sprk_runid</c>). <see langword="null"/>: not checked.
+    /// The route's own run id is accepted too (a repeat, or the next column of the same row in the same run). Any other run, or none, is
+    /// refused <see cref="EngineEventWriter.RunSupersededCode"/>: a later run has taken the row, so nothing is written.
+    /// </summary>
+    public Guid? ExpectedRunId { get; init; }
+
     /// <summary>The allow-listed fields this update asks to change, in a fixed order (column, proposed value).</summary>
     internal IEnumerable<(string Column, DateOnly Value)> Fields()
     {
@@ -108,7 +223,37 @@ internal sealed record EngineEventUpdate(Guid EventId, EngineEventStamp Stamp)
             yield return (EngineEventColumns.FinalDueDate, finalDue);
         if (BaseDate is { } baseDate)
             yield return (EngineEventColumns.BaseDate, baseDate);
+        if (DueDate is { } dueDate)
+            yield return (EventStateColumns.DueDate, dueDate);
     }
+}
+
+/// <summary>
+/// One person's confirmation of a held CreateTask item (task 409b, design D2): the item (an engine row held at the Confirm gate, Pending and
+/// Yellow, carrying only its name) becomes the Task the plan's intent describes, in ONE conditional write. The values are the intent's own
+/// (<see cref="Outcomes.Events.CreateTaskHandler.EffectOf"/>); the person is recorded in the confirmation state's field provenance (no
+/// confirmed-by column).
+/// </summary>
+/// <param name="EventId">The held item.</param>
+/// <param name="Stamp">The item's own stamp (its rule key must be the row's: identity stamps never change).</param>
+/// <param name="SourceActionId">The Action the item is filed under; a Task's assignee is decided from it, once (task 404), as at create.</param>
+/// <param name="Effect">What the intent makes of the row.</param>
+/// <param name="ConfirmedBy">The person (system user id) confirming. Required.</param>
+internal sealed record EngineEventConfirm(Guid EventId, EngineEventStamp Stamp, Guid SourceActionId, Outcomes.Events.TaskEffect Effect, Guid ConfirmedBy)
+{
+    /// <summary>
+    /// Task 421 K3 (the hand-off to 409b): the role CODE named for each assignee slot, as the create would have applied it
+    /// (<see cref="TaskAssigneeRoles.Effective"/> over the intent's map and the run's own settings version); null when nothing maps a slot (then
+    /// only task 404's rule decides <c>sprk_assignedto</c>). Codes only, never a column or a person: the writer reads each role's contact from the
+    /// record the Task is about (<see cref="EngineEventCreator.DecideAssigneesAsync"/>).
+    /// </summary>
+    public TaskAssigneeCodes? AssigneeRoles { get; init; }
+
+    /// <summary>
+    /// Task 421 K3: set (a short code, never row content) when the run's settings version could not be read, so the map that applies is unknown.
+    /// Then no slot is filled (each blank slot is logged with this code), never one decided from a map the run did not use.
+    /// </summary>
+    public string? AssigneesUnavailable { get; init; }
 }
 
 /// <summary>How an engine write ended.</summary>
@@ -145,6 +290,13 @@ internal sealed record EngineEventWriteResult(
     /// </summary>
     public IReadOnlyDictionary<string, object?> HeldCurrentValues { get; init; } = NoValues;
 
+    /// <summary>
+    /// Task 421 K3 (uac-r2 pass 1 F2): on a <see cref="EngineEventWriteOutcome.Written"/> confirmation, why blank assignee slots were NOT filled, when a
+    /// fault decided it (<see cref="EngineEventConfirm.AssigneesUnavailable"/>, <see cref="EngineEventCreator.RoleReadFailedCode"/>,
+    /// <see cref="EngineEventCreator.ContactStateReadFailedCode"/>); null otherwise. A code, never a value.
+    /// </summary>
+    public string? AssigneesNotFilled { get; init; }
+
     internal static EngineEventWriteResult Refused(string code) => new(EngineEventWriteOutcome.Refused, code, [], []);
 }
 
@@ -166,11 +318,16 @@ internal sealed record EngineHeldField(string Column, string? ReasonCode);
 /// <see cref="AcceptWithoutPersonCode"/> (task 404); (2) the stamp carries the four required values, well formed, else <see cref="StampIncompleteCode"/>;
 /// (3) the row is read app-only with its row version; absent is <see cref="EngineEventWriteOutcome.NotFound"/>; (4) the row is an engine Task
 /// (<see cref="EngineEventColumns.IsEngineStamped"/>), else <see cref="NotEngineEventCode"/>: the final due date of a person's Task is never
-/// the engine's; (5) the stamp names the row's own rule key (identity stamps never change), else <see cref="RuleKeyMismatchCode"/>; (6) on an
+/// the engine's; (5) the stamp names the row's own rule key (identity stamps never change), else <see cref="RuleKeyMismatchCode"/>; (5a) task
+/// 413a-3: when the caller asks, the row is still open work (<see cref="NotOpenWorkCode"/>), still carries the source Action and member key it
+/// was matched on (<see cref="MatchKeyChangedCode"/>), and was last written by the expected run or this one (<see cref="RunSupersededCode"/>); (6) on an
 /// acceptance, each field still holds the value its held change was raised over (<see cref="EngineEventUpdate.RaisedOver"/>), else refused
-/// stale (task 404); then the manual-value guard decides each field (a hold is reported, never overwritten); (7) one conditional update of the
+/// stale (task 404); on any other route, a field that no longer holds the caller's expected value (<see cref="EngineEventUpdate.ExpectedCurrent"/>)
+/// is held <see cref="ChangedSinceCode"/> (task 413a-1); then the manual-value guard decides each field (a hold is reported, never
+/// overwritten); (7) one conditional update of the
 /// stamps (an acceptance stamps only its run id), the admitted
-/// fields and their provenance (<c>sprk_fieldprovenance</c>, task 404: only for a value that changes), applied only while the row version is the one read, so a person's edit in between is a <see cref="EngineEventWriteOutcome.Conflict"/>,
+/// fields (the working due date, task 413a-1, only when it changes, with its reschedule stamp through <see cref="EventStateColumns.AddDueDate"/>)
+/// and their provenance (<c>sprk_fieldprovenance</c>, task 404: only for a value that changes), applied only while the row version is the one read, so a person's edit in between is a <see cref="EngineEventWriteOutcome.Conflict"/>,
 /// never overwritten, and a row deleted in between (Dataverse <c>0x80040217</c>) is <see cref="EngineEventWriteOutcome.NotFound"/> (task 404).</para>
 /// <para><b>Creates.</b> The engine create (task 403) takes its stamp columns from <see cref="CreateStampColumns"/>, so the create and the
 /// update stamp one way. <b>DI.</b> Not registered by task 305 (it owns no <c>RulesModule</c> area); the executor area registers it with
@@ -191,6 +348,72 @@ internal sealed class EngineEventWriter
     internal const string RowChangedCode = "engine_write.row_changed";
     internal const string InvalidEventCode = "engine_write.invalid_event";
     internal const string AcceptWithoutPersonCode = "engine_write.accept_without_person";
+
+    /// <summary>
+    /// Task 413a-1: a field no longer holds the value the caller expected (<see cref="EngineEventUpdate.ExpectedCurrent"/>): it changed since the
+    /// caller read it, so the field is held, not written.
+    /// </summary>
+    internal const string ChangedSinceCode = "engine_write.changed_since";
+
+    /// <summary>Task 413a-1: an acceptance named an expected value; it has its raised-over value instead. Refused, nothing written.</summary>
+    internal const string ExpectedOnAcceptCode = "engine_write.expected_on_accept";
+
+    /// <summary>Task 409a: a close reached <see cref="UpdateAsync"/>, or a field update reached <see cref="CloseAsync"/>. Refused, nothing written.</summary>
+    internal const string CloseRouteCode = "engine_write.close_route";
+
+    /// <summary>Task 409a: a close is malformed (no person, no outcome, a status that is not the outcome's, a date with a non-Completed status, a repeated row). Refused, nothing written.</summary>
+    internal const string CloseShapeCode = "engine_write.close_shape";
+
+    /// <summary>Task 409a: a row the close names is not open work (<see cref="EventStatusCode.IsOpenWork"/>) in the read the write is bound to. Refused, nothing written.</summary>
+    internal const string NotOpenCode = "engine_write.not_open";
+
+    /// <summary>Task 409a (uac-r2 pass 2 F1): the form of <see cref="Outcomes.Fields.FieldProvenanceEntry.ClosedOn"/>.</summary>
+    internal const string ClosedOnFormat = "yyyy-MM-dd";
+
+    /// <summary>Task 409b: a confirmation reached <see cref="UpdateAsync"/> or <see cref="CloseAsync"/>, or another route reached <see cref="ConfirmAsync"/>. Refused, nothing written.</summary>
+    internal const string ConfirmRouteCode = "engine_write.confirm_route";
+
+    /// <summary>Task 409b: a confirmation is malformed (no person, no Task type, a Task with no due date, a system Action with no base date). Refused, nothing written.</summary>
+    internal const string ConfirmShapeCode = "engine_write.confirm_shape";
+
+    /// <summary>
+    /// Task 409b: the row is not a held item awaiting confirmation in the read the write is bound to (not Pending, not the Confirm gate's Yellow
+    /// band, not open, or already carrying what the confirmation would write). Refused, nothing written.
+    /// </summary>
+    internal const string NotHeldItemCode = "engine_write.not_held_item";
+
+    /// <summary>Task 413a-3 F1-1: <see cref="EngineEventUpdate.RequireOpenWork"/> and the row is not open work. Refused, nothing written.</summary>
+    internal const string NotOpenWorkCode = "engine_write.not_open_work";
+
+    /// <summary>Task 413a-3 F1-2: the row's source Action or member key is no longer <see cref="EngineEventUpdate.ExpectedMatch"/>. Refused.</summary>
+    internal const string MatchKeyChangedCode = "engine_write.match_key_changed";
+
+    /// <summary>Task 413a-3 F1-3: the row was last written by another run than <see cref="EngineEventUpdate.ExpectedRunId"/>. Refused.</summary>
+    internal const string RunSupersededCode = "engine_write.run_superseded";
+
+    /// <summary>
+    /// uac-r2 K3 ruling (413a-3): with <see cref="EngineEventUpdate.ExpectedMatch"/>, the row is not a plan's Task of that Action
+    /// (<see cref="EngineTaskRow.IsCreateTaskRowOf"/>) created by this application (<see cref="EngineTaskRow.IsAppCreated"/>). Refused, nothing written.
+    /// </summary>
+    internal const string NotEngineTaskCode = "engine_write.not_engine_task";
+
+    /// <summary>Task 411a: a miss reached another route method, or another route reached <see cref="MarkMissedAsync"/>. Refused, nothing written.</summary>
+    internal const string MissRouteCode = "engine_write.miss_route";
+
+    /// <summary>Task 411a: the application's own systemuser (the miss's actor) could not be read. Refused, nothing written.</summary>
+    internal const string MissActorUnknownCode = "engine_write.miss_actor_unknown";
+
+    /// <summary>Task 411a: the row's due date is no longer the one the miss was decided on (moved, or cleared). Refused, nothing written.</summary>
+    internal const string MissDueDateChangedCode = "engine_write.miss_due_date_changed";
+
+    /// <summary>Task 411a: the row is a watch item (member key <see cref="WatchMemberKey"/>): a watch lapses, it is never missed (task 108). Refused.</summary>
+    internal const string MissWatchItemCode = "engine_write.miss_watch_item";
+
+    /// <summary>
+    /// The member key of a watch item (<c>Spaarke.Rules.Evaluation.RuleTypes.WatchEvaluator.MemberKey</c>, internal to the core; a test pins the
+    /// two equal). A watch item past its date is a lapse, not a missed deadline (task 108; owner decides the watch rule in task 411c).
+    /// </summary>
+    internal const string WatchMemberKey = "watch";
 
     private const string VersionNumberColumn = "versionnumber";
 
@@ -220,6 +443,11 @@ internal sealed class EngineEventWriter
 
         var columns = StampColumns(route, stamp);
         columns[EngineEventColumns.Source] = new OptionSetValue(EngineEventColumns.EngineSourceValue);
+
+        // Task 411-pre: the office zone, beside the calendar version, only when it is an exact pinned-TZDB id. A zone that fails the check is
+        // left out (never UTC, never the server's zone, never a refusal); the executor decided it with the same check and counted any miss.
+        if (stamp.OfficeTimeZone is { } zone && EngineEventColumns.ZoneIdProblem(zone) is null)
+            columns[EngineEventColumns.OfficeTimeZone] = zone;
         return columns;
     }
 
@@ -237,6 +465,15 @@ internal sealed class EngineEventWriter
         if (update.EventId == Guid.Empty)
             return EngineEventWriteResult.Refused(InvalidEventCode);
 
+        // Task 409a: a close is CloseAsync's alone (one all-or-nothing write of the target and its siblings); never a field update. Task 411a:
+        // a miss is MarkMissedAsync's alone.
+        if (route.Kind is EngineRunKind.Closure or EngineRunKind.Miss || update.NamesClosure)
+            return EngineEventWriteResult.Refused(CloseRouteCode);
+
+        // Task 409b: a confirmation is ConfirmAsync's alone.
+        if (route.Kind == EngineRunKind.Confirmation)
+            return EngineEventWriteResult.Refused(ConfirmRouteCode);
+
         // Task 404: only an acceptance writes as a person, and it must name that person.
         if ((route.Kind == EngineRunKind.HeldChangeAccept) != (update.AcceptedBy is { } person && person != Guid.Empty))
         {
@@ -244,6 +481,10 @@ internal sealed class EngineEventWriter
                 update.EventId, route.RunId);
             return EngineEventWriteResult.Refused(AcceptWithoutPersonCode);
         }
+
+        // Task 413a-1: an acceptance is checked against its raised-over value; an expected value on it is a caller's mistake, fail closed.
+        if (route.Kind == EngineRunKind.HeldChangeAccept && update.ExpectedCurrent is not null)
+            return EngineEventWriteResult.Refused(ExpectedOnAcceptCode);
 
         if (update.Stamp is null || update.Stamp.Problem() is not null)
         {
@@ -270,6 +511,16 @@ internal sealed class EngineEventWriter
             return EngineEventWriteResult.Refused(RuleKeyMismatchCode);
         }
 
+        // Task 413a-3 (uac-r2 pass 1 F1-1..F1-3): what the caller decided on at compute must still hold in THIS read, the one the conditional
+        // update below is bound to; otherwise nothing is written.
+        var app = update.ExpectedMatch is null ? Guid.Empty : await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        if (RefusalOfCallerExpectations(route, update, row, app) is { } refusal)
+        {
+            _logger.LogInformation("[RULES-WRITE] Refused an engine write: the event is no longer what the caller decided on ({Code}): event {EventId}, run {RunId}.",
+                refusal, update.EventId, route.RunId);
+            return EngineEventWriteResult.Refused(refusal);
+        }
+
         var version = row.RowVersion
             ?? (row.GetAttributeValue<long?>(VersionNumberColumn) is { } number
                 ? number.ToString(System.Globalization.CultureInfo.InvariantCulture)
@@ -294,11 +545,31 @@ internal sealed class EngineEventWriter
                 return EngineEventWriteResult.Refused(Outcomes.Fields.AcceptHeldChangeService.HeldChangeStaleCode);
             }
 
+            // Task 413a-1 (design escalation point 3, modelled on RaisedOver): the caller expected the field to hold a value it no longer holds
+            // (nor already the proposal: a repeat), so it changed since the caller read it. Held, never written: the caller's hold path decides
+            // (the K3 secure check, then a held change). Same read as the conditional update below.
+            if (update.ExpectedCurrent is { } expected && current != expected.Value && current != proposed)
+            {
+                held.Add(new EngineHeldField(column, ChangedSinceCode));
+                heldValues[column] = current;
+                continue;
+            }
+
             var decision = await _manualValues.DecideAsync(
                 new EngineFieldWrite(update.EventId, column, current, proposed, row, route), ct).ConfigureAwait(false);
             if (decision.Kind == EngineFieldDecisionKind.Write)
             {
-                fields[column] = AsCalendarDate(proposed);
+                if (column == EventStateColumns.DueDate)
+                {
+                    // Task 413a-1: the working due date is EventStateColumns' (#3933), with its reschedule stamp; an unchanged due date is not
+                    // rescheduled, so nothing of it is written.
+                    if (current != proposed)
+                        AddDueDate(fields, proposed);
+                }
+                else
+                {
+                    fields[column] = AsCalendarDate(proposed);
+                }
 
                 // Task 404: an unchanged value keeps its provenance (re-stamping it would turn a person's value into the engine's).
                 if (current != proposed)
@@ -363,16 +634,490 @@ internal sealed class EngineEventWriter
     }
 
     /// <summary>
+    /// Task 409a (D1 status mapping): the status a close with <paramref name="completionOutcomeChoice"/> moves the row to. Completed is
+    /// <see cref="EventStatusCode.Completed"/> (with <c>sprk_completeddate</c>); every other outcome, Closed by block included, is
+    /// <see cref="EventStatusCode.Closed"/> with no completed date: the precise outcome stays in <c>sprk_completionoutcome</c>.
+    /// </summary>
+    internal static int ClosureStatusFor(int completionOutcomeChoice) =>
+        completionOutcomeChoice == Outcomes.Events.CompletionOutcomeChoice.Of(Spaarke.Rules.Model.ContentCompletionOutcome.Completed)
+            ? EventStatusCode.Completed
+            : EventStatusCode.Closed;
+
+    /// <summary>Every <c>sprk_completionoutcome</c> value a close may write: the catalog outcomes and Closed by block.</summary>
+    private static readonly IReadOnlySet<int> CloseOutcomeChoices = Enum.GetValues<Spaarke.Rules.Model.ContentCompletionOutcome>()
+        .Select(Outcomes.Events.CompletionOutcomeChoice.Of)
+        .Append(Outcomes.Events.CompletionOutcomeChoice.ClosedByBlock)
+        .ToHashSet();
+
+    /// <summary>
+    /// Task 409a (design D1, decision 3): closes <paramref name="closes"/> (the person's Task first, then the <c>firstCompletes</c> siblings it
+    /// closes by block) in ONE all-or-nothing conditional write (<see cref="IGenericEntityService.BulkUpdateIfRowVersionsMatchAsync"/>). Each row
+    /// gets its outcome (<c>sprk_completionoutcome</c>), its status triple built by the owner (<see cref="EventStateColumns.AddStatus"/>,
+    /// translated into SDK values; #3933's owner unchanged), the close's run id (<c>sprk_runid</c> only: no rule stamp, as an acceptance) and the
+    /// closing person in the outcome's field provenance.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Order of checks (each fails closed; nothing is written on a refusal).</b> (1) the route is a known <see cref="EngineRunKind.Closure"/>
+    /// route, else <see cref="RouteUnknownCode"/>; (2) every close names one distinct row, a person, a valid outcome and the outcome's own status
+    /// (<see cref="ClosureStatusFor"/>), a completed date exactly with Completed, and no field member, else <see cref="CloseShapeCode"/>; (3) each
+    /// stamp is complete, else <see cref="StampIncompleteCode"/>; (4) each row is read app-only with its row version: absent is
+    /// <see cref="EngineEventWriteOutcome.NotFound"/>, not an engine Task is <see cref="NotEngineEventCode"/>, another rule key is
+    /// <see cref="RuleKeyMismatchCode"/>, not open work is <see cref="NotOpenCode"/>; (5) one conditional write of every row, applied only while
+    /// every row is at the version read: a change in between is <see cref="EngineEventWriteOutcome.Conflict"/>, a row deleted in between is
+    /// <see cref="EngineEventWriteOutcome.NotFound"/>, and either way NO row is written.</para>
+    /// </remarks>
+    internal async Task<EngineEventWriteResult> CloseAsync(EngineRunRoute route, IReadOnlyList<EngineEventUpdate> closes, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(closes);
+
+        if (route is null || !route.IsKnown || route.Kind != EngineRunKind.Closure)
+        {
+            _logger.LogWarning("[RULES-WRITE] Refused a close with no known closure route.");
+            return EngineEventWriteResult.Refused(route is { IsKnown: true } ? CloseRouteCode : RouteUnknownCode);
+        }
+
+        if (closes.Count == 0 || closes.Any(c => c is null || !IsCloseShape(c)) || closes.Select(c => c.EventId).Distinct().Count() != closes.Count)
+        {
+            _logger.LogWarning("[RULES-WRITE] Refused a malformed close: run {RunId}.", route.RunId);
+            return EngineEventWriteResult.Refused(CloseShapeCode);
+        }
+
+        if (closes.Any(c => c.Stamp is null || c.Stamp.Problem() is not null))
+            return EngineEventWriteResult.Refused(StampIncompleteCode);
+
+        var updates = new List<(Guid id, Dictionary<string, object> fields, long rowVersion)>(closes.Count);
+        foreach (var close in closes)
+        {
+            var row = await ReadForCloseAsync(close.EventId, ct).ConfigureAwait(false);
+            if (row is null)
+                return new EngineEventWriteResult(EngineEventWriteOutcome.NotFound, null, [], []);
+
+            if (!EngineEventColumns.IsEngineStamped(row))
+            {
+                _logger.LogWarning("[RULES-WRITE] Refused a close of an event that is not an engine Task: event {EventId}, run {RunId}.", close.EventId, route.RunId);
+                return EngineEventWriteResult.Refused(NotEngineEventCode);
+            }
+
+            if (!string.Equals(row.GetAttributeValue<string>(EngineEventColumns.RuleKey), close.Stamp.RuleKey, StringComparison.Ordinal))
+                return EngineEventWriteResult.Refused(RuleKeyMismatchCode);
+
+            if (row.GetAttributeValue<OptionSetValue>(EventStateColumns.StatusCode)?.Value is not { } status || !EventStatusCode.IsOpenWork(status))
+            {
+                _logger.LogInformation("[RULES-WRITE] Refused a close of an event that is not open work: event {EventId}, run {RunId}.", close.EventId, route.RunId);
+                return EngineEventWriteResult.Refused(NotOpenCode);
+            }
+
+            if (!TryRowVersion(row, out var version))
+                return EngineEventWriteResult.Refused(RowVersionUnknownCode);
+
+            updates.Add((close.EventId, CloseFields(row, route, close, Outcomes.Fields.FieldValueSource.Human), version));
+        }
+
+        return await WriteClosesAsync(route, updates, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Task 411a (design decision 2): marks the open engine Task <see cref="EngineEventMiss.EventId"/> missed through the close's own write
+    /// (<see cref="CloseFields"/>, <see cref="WriteClosesAsync"/>): statuscode Closed (659490003) built by the status owner, outcome Missed
+    /// (100000004), the miss's run id, and in the outcome's provenance the application's own systemuser as the closer, source
+    /// <see cref="Outcomes.Fields.FieldValueSource.Engine"/> (the system actor; never a person). Only the miss sweep calls it
+    /// (<c>EngineEventWriterCallerGuardTests</c>).
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Order of checks (each fails closed; nothing is written on a refusal).</b> (1) the route is a known <see cref="EngineRunKind.Miss"/>
+    /// route, else <see cref="RouteUnknownCode"/> / <see cref="MissRouteCode"/>; (2) the miss names a row and a complete stamp, else
+    /// <see cref="InvalidEventCode"/> / <see cref="StampIncompleteCode"/>; (3) the application's systemuser is read, else <see cref="MissActorUnknownCode"/>;
+    /// (4) the row is read app-only with its row version: absent is <see cref="EngineEventWriteOutcome.NotFound"/>; not engine-stamped is
+    /// <see cref="NotEngineEventCode"/>; not created by this application for nobody (<see cref="EngineTaskRow.IsAppCreated"/>, the K3 trust rule
+    /// <c>ReadOfficeTimeZone</c> asks) is <see cref="NotEngineTaskCode"/>; another rule key is <see cref="RuleKeyMismatchCode"/>; not open work
+    /// (<see cref="EngineTaskRow.IsOpenWork"/>: Active, an open status, not Pending) is <see cref="NotOpenCode"/>; a watch item is
+    /// <see cref="MissWatchItemCode"/>; a due date other than <see cref="EngineEventMiss.DueDate"/> is <see cref="MissDueDateChangedCode"/>;
+    /// (5) one conditional write bound to the version read: a change in between is a <see cref="EngineEventWriteOutcome.Conflict"/>.</para>
+    /// <para><b>Idempotent.</b> A repeat finds the row Closed (not open work) and writes nothing; the run id is deterministic over (Task, due date).</para>
+    /// </remarks>
+    internal async Task<EngineEventWriteResult> MarkMissedAsync(EngineRunRoute route, EngineEventMiss miss, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(miss);
+
+        if (route is null || !route.IsKnown || route.Kind != EngineRunKind.Miss)
+        {
+            _logger.LogWarning("[RULES-WRITE] Refused a miss with no known miss route: event {EventId}.", miss.EventId);
+            return EngineEventWriteResult.Refused(route is { IsKnown: true } ? MissRouteCode : RouteUnknownCode);
+        }
+
+        if (miss.EventId == Guid.Empty)
+            return EngineEventWriteResult.Refused(InvalidEventCode);
+        if (miss.Stamp is null || miss.Stamp.Problem() is not null)
+            return EngineEventWriteResult.Refused(StampIncompleteCode);
+
+        var app = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        if (app == Guid.Empty)
+            return EngineEventWriteResult.Refused(MissActorUnknownCode);
+
+        var row = await ReadForCloseAsync(miss.EventId, ct).ConfigureAwait(false);
+        if (row is null)
+            return new EngineEventWriteResult(EngineEventWriteOutcome.NotFound, null, [], []);
+
+        var problem = !EngineEventColumns.IsEngineStamped(row) ? NotEngineEventCode
+            : !EngineTaskRow.IsAppCreated(row, app) ? NotEngineTaskCode
+            : !string.Equals(row.GetAttributeValue<string>(EngineEventColumns.RuleKey), miss.Stamp.RuleKey, StringComparison.Ordinal) ? RuleKeyMismatchCode
+            : !EngineTaskRow.IsOpenWork(row) ? NotOpenCode
+            : string.Equals(row.GetAttributeValue<string>(EngineEventColumns.MemberKey), WatchMemberKey, StringComparison.Ordinal) ? MissWatchItemCode
+            : (row.GetAttributeValue<DateTime?>(EventStateColumns.DueDate) is { } due ? DateOnly.FromDateTime(due) : (DateOnly?)null) != miss.DueDate ? MissDueDateChangedCode
+            : !TryRowVersion(row, out _) ? RowVersionUnknownCode
+            : null;
+        if (problem is not null)
+        {
+            _logger.LogInformation("[RULES-WRITE] Refused a miss ({Code}): event {EventId}, run {RunId}.", problem, miss.EventId, route.RunId);
+            return EngineEventWriteResult.Refused(problem);
+        }
+
+        TryRowVersion(row, out var version);
+        var missed = Outcomes.Events.CompletionOutcomeChoice.Of(Spaarke.Rules.Model.ContentCompletionOutcome.Missed);
+        var close = new EngineEventUpdate(miss.EventId, miss.Stamp)
+        {
+            CompletionOutcome = missed,
+            StatusCode = ClosureStatusFor(missed),
+            ClosedBy = app,
+            ClosedOn = miss.MissedOn,
+        };
+        return await WriteClosesAsync(route, [(miss.EventId, CloseFields(row, route, close, Outcomes.Fields.FieldValueSource.Engine), version)], ct)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The columns of one close (task 409a; task 411a reuses it for a miss): the owner-built status triple, the outcome, the run id, and the
+    /// outcome's provenance entry naming the closer as <paramref name="source"/> (a person's close: Human; a miss: Engine).
+    /// </summary>
+    private static Dictionary<string, object> CloseFields(Entity row, EngineRunRoute route, EngineEventUpdate close, Outcomes.Fields.FieldValueSource source)
+    {
+        var fields = new Dictionary<string, object>(StringComparer.Ordinal);
+        AddStatus(fields, close.StatusCode!.Value, close.CompletedDate);
+        var outcome = close.CompletionOutcome!.Value;
+        fields[EngineEventColumns.CompletionOutcome] = new OptionSetValue(outcome);
+        fields[EngineEventColumns.RunId] = route.RunId.ToString("D");
+        fields[EngineEventColumns.FieldProvenance] = Outcomes.Fields.FieldProvenance.With(
+            row.GetAttributeValue<string>(EngineEventColumns.FieldProvenance),
+            [(EngineEventColumns.CompletionOutcome,
+              Outcomes.Fields.FieldProvenanceEntry.For(source, outcome, route.RunId) with
+              {
+                  ClosedBy = close.ClosedBy!.Value.ToString("D"),
+                  ClosedOn = close.ClosedOn!.Value.ToString(ClosedOnFormat, System.Globalization.CultureInfo.InvariantCulture),
+              })]);
+        return fields;
+    }
+
+    /// <summary>The close's one all-or-nothing conditional write (task 409a; task 411a's miss takes it too).</summary>
+    private async Task<EngineEventWriteResult> WriteClosesAsync(
+        EngineRunRoute route, List<(Guid id, Dictionary<string, object> fields, long rowVersion)> updates, CancellationToken ct)
+    {
+        try
+        {
+            await _dataverse.BulkUpdateIfRowVersionsMatchAsync(EngineEventColumns.Table, updates, ct).ConfigureAwait(false);
+        }
+        catch (DBConcurrencyException)
+        {
+            _logger.LogInformation("[RULES-WRITE] A row changed between the read and the close; nothing written: run {RunId}, {Count} row(s).", route.RunId, updates.Count);
+            return new EngineEventWriteResult(EngineEventWriteOutcome.Conflict, RowChangedCode, [], []);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException && DataverseServiceClientImpl.IsRecordNotFound(ex))
+        {
+            _logger.LogInformation("[RULES-WRITE] A row was deleted between the read and the close; nothing written: run {RunId}.", route.RunId);
+            return new EngineEventWriteResult(EngineEventWriteOutcome.NotFound, null, [], []);
+        }
+
+        _logger.LogInformation("[RULES-WRITE] Close applied: run {RunId}, {Count} row(s).", route.RunId, updates.Count);
+        return new EngineEventWriteResult(EngineEventWriteOutcome.Written, null, updates[0].fields.Keys.Order(StringComparer.Ordinal).ToList(), []);
+    }
+
+    /// <summary>
+    /// Task 409b (design D2): turns the held item <see cref="EngineEventConfirm.EventId"/> into the Task its plan's intent describes, in ONE
+    /// conditional write (<see cref="IGenericEntityService.BulkUpdateIfRowVersionsMatchAsync"/> of one row, the close's own primitive): its name and
+    /// Task type, its dates, its assignee slots (tasks 404 and 421 K3: decided as at create, with the run's role map, and only for a slot still
+    /// blank, never over an assignee already there; <see cref="AddConfirmAssigneesAsync"/>), and
+    /// <c>sprk_confirmationstate</c> Confirmed. The row keeps its run id and every stamp (an update never rewrites the identity stamps, and the run id is
+    /// what a later close reads its block plan by); the dates are recorded in the field provenance as the engine's, and the confirming person in the
+    /// confirmation state's entry.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Order of checks (each fails closed; nothing is written on a refusal).</b> (1) the route is a known <see cref="EngineRunKind.Confirmation"/>
+    /// route, else <see cref="RouteUnknownCode"/> / <see cref="ConfirmRouteCode"/>; (2) the confirmation names a person, a Task type, and the dates its
+    /// kind needs, else <see cref="ConfirmShapeCode"/>; (3) the stamp is complete, else <see cref="StampIncompleteCode"/>; (4) the row is read app-only
+    /// with its row version: absent is <see cref="EngineEventWriteOutcome.NotFound"/>, not an engine row is <see cref="NotEngineEventCode"/>, another
+    /// rule key is <see cref="RuleKeyMismatchCode"/>; (5) the row is still a held item in this read, the one the write is bound to
+    /// (<see cref="NotHeldItemCode"/>): Pending, the Confirm gate's Yellow band, open work, and carrying none of the columns the confirmation writes
+    /// (a value a person entered is never overwritten, FR-17); (6) one conditional write, applied only while the row is at the version read: a change in
+    /// between is <see cref="EngineEventWriteOutcome.Conflict"/>, a deletion <see cref="EngineEventWriteOutcome.NotFound"/>.</para>
+    /// </remarks>
+    internal async Task<EngineEventWriteResult> ConfirmAsync(EngineRunRoute route, EngineEventConfirm confirm, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(confirm);
+
+        if (route is null || !route.IsKnown || route.Kind != EngineRunKind.Confirmation)
+        {
+            _logger.LogWarning("[RULES-WRITE] Refused a confirmation with no known confirmation route.");
+            return EngineEventWriteResult.Refused(route is { IsKnown: true } ? ConfirmRouteCode : RouteUnknownCode);
+        }
+
+        if (!IsConfirmShape(confirm))
+        {
+            _logger.LogWarning("[RULES-WRITE] Refused a malformed confirmation: event {EventId}, run {RunId}.", confirm.EventId, route.RunId);
+            return EngineEventWriteResult.Refused(ConfirmShapeCode);
+        }
+
+        if (confirm.Stamp is null || confirm.Stamp.Problem() is not null)
+            return EngineEventWriteResult.Refused(StampIncompleteCode);
+
+        var row = await ReadForConfirmAsync(confirm.EventId, ct).ConfigureAwait(false);
+        if (row is null)
+            return new EngineEventWriteResult(EngineEventWriteOutcome.NotFound, null, [], []);
+
+        if (!EngineEventColumns.IsEngineStamped(row))
+        {
+            _logger.LogWarning("[RULES-WRITE] Refused a confirmation of an event that is not an engine row: event {EventId}, run {RunId}.", confirm.EventId, route.RunId);
+            return EngineEventWriteResult.Refused(NotEngineEventCode);
+        }
+
+        if (!string.Equals(row.GetAttributeValue<string>(EngineEventColumns.RuleKey), confirm.Stamp.RuleKey, StringComparison.Ordinal))
+            return EngineEventWriteResult.Refused(RuleKeyMismatchCode);
+
+        if (!Outcomes.Events.EngineTaskOrigin.IsHeldItem(row))
+        {
+            _logger.LogInformation("[RULES-WRITE] Refused a confirmation: the event is not a held item awaiting one: event {EventId}, run {RunId}.", confirm.EventId, route.RunId);
+            return EngineEventWriteResult.Refused(NotHeldItemCode);
+        }
+
+        if (!TryRowVersion(row, out var version))
+            return EngineEventWriteResult.Refused(RowVersionUnknownCode);
+
+        var effect = confirm.Effect;
+        var fields = new Dictionary<string, object>(StringComparer.Ordinal)
+        {
+            [Outcomes.Events.CreateTaskHandler.NameColumn] = effect.Name,
+            [Outcomes.Events.CreateTaskHandler.TypeCodeColumn] = effect.TypeCode,
+            [EngineEventColumns.ConfirmationState] = new OptionSetValue((int)EngineConfirmationState.Confirmed),
+        };
+        var dates = new List<(string Column, DateOnly Value)>();
+        if (effect.BaseDate is { } baseDate)
+        {
+            fields[EngineEventColumns.BaseDate] = AsCalendarDate(baseDate);
+            dates.Add((EngineEventColumns.BaseDate, baseDate));
+        }
+
+        if (effect.DueDate is { } due)
+        {
+            // A new Task's first due date: the owner builds it, and no reschedule stamp is kept (a never-scheduled Task is not rescheduled).
+            AddDueDate(fields, due, initial: true);
+            dates.Add((EventStateColumns.DueDate, due));
+        }
+
+        if (effect.FinalDueDate is { } bar)
+        {
+            fields[EngineEventColumns.FinalDueDate] = AsCalendarDate(bar);
+            dates.Add((EngineEventColumns.FinalDueDate, bar));
+        }
+
+        // Task 404 (owner 2026-12-10): a Task follows Assigned To, decided once from the source Action, as at create. Task 421 K3: with the role map
+        // the create would have applied. A held item is made unassigned, so a Task confirmed from one is assigned here, slot by slot, only where a
+        // person has not already assigned the item while it waited (never overwritten).
+        var assigneesNotFilled = effect.IsTask ? await AddConfirmAssigneesAsync(fields, row, confirm, ct).ConfigureAwait(false) : null;
+
+        var entries = dates.Select(d => (d.Column, Outcomes.Fields.FieldProvenanceEntry.For(Outcomes.Fields.FieldValueSource.Engine, d.Value, route.RunId))).ToList();
+        entries.Add((EngineEventColumns.ConfirmationState,
+            Outcomes.Fields.FieldProvenanceEntry.For(Outcomes.Fields.FieldValueSource.Human, (int)EngineConfirmationState.Confirmed, route.RunId) with
+            {
+                ConfirmedBy = confirm.ConfirmedBy.ToString("D"),
+            }));
+        fields[EngineEventColumns.FieldProvenance] = Outcomes.Fields.FieldProvenance.With(row.GetAttributeValue<string>(EngineEventColumns.FieldProvenance), entries);
+
+        try
+        {
+            await _dataverse.BulkUpdateIfRowVersionsMatchAsync(EngineEventColumns.Table, [(confirm.EventId, fields, version)], ct).ConfigureAwait(false);
+        }
+        catch (DBConcurrencyException)
+        {
+            _logger.LogInformation("[RULES-WRITE] The event changed between the read and the confirmation; nothing written: event {EventId}, run {RunId}.", confirm.EventId, route.RunId);
+            return new EngineEventWriteResult(EngineEventWriteOutcome.Conflict, RowChangedCode, [], []);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException && DataverseServiceClientImpl.IsRecordNotFound(ex))
+        {
+            _logger.LogInformation("[RULES-WRITE] The event was deleted between the read and the confirmation; nothing written: event {EventId}, run {RunId}.", confirm.EventId, route.RunId);
+            return new EngineEventWriteResult(EngineEventWriteOutcome.NotFound, null, [], []);
+        }
+
+        _logger.LogInformation("[RULES-WRITE] Confirmation applied: event {EventId}, run {RunId}, {Count} column(s).", confirm.EventId, route.RunId, fields.Count);
+        return new EngineEventWriteResult(EngineEventWriteOutcome.Written, null, fields.Keys.Order(StringComparer.Ordinal).ToList(), [])
+        {
+            AssigneesNotFilled = assigneesNotFilled,
+        };
+    }
+
+    /// <summary>Task 409b: a confirmation names a person, a Task type, and what its kind needs (a Task its due date, a system Action its base date).</summary>
+    private static bool IsConfirmShape(EngineEventConfirm confirm) =>
+        confirm.EventId != Guid.Empty && confirm.SourceActionId != Guid.Empty && confirm.ConfirmedBy != Guid.Empty
+        && confirm.Effect is { } effect
+        && !string.IsNullOrWhiteSpace(effect.Name) && effect.Name.Length <= Outcomes.Events.CreateTaskHandler.NameMaxLength
+        && !string.IsNullOrWhiteSpace(effect.TypeCode)
+        && (effect.IsTask
+            ? effect.DueDate is not null && effect.BaseDate is null
+            : effect.BaseDate is not null && effect.DueDate is null && effect.FinalDueDate is null);
+
+    /// <summary>
+    /// Task 421 K3 (binding hand-off to 409b; notes/task-421-task-assignment.md 2.7 and 3.3): the assignee slots a confirmed Task gets, added to
+    /// <paramref name="fields"/>. Only a slot that is blank in <paramref name="row"/> (the read the conditional write is bound to) is asked for or
+    /// written: a person may have assigned the held item while it waited, and that is never overwritten (FR-17; a change after the read is a
+    /// conflict). The decision is the create's own (<see cref="EngineEventCreator.DecideAssigneesAsync"/>: the closed role map, the record the
+    /// Task is about, active contacts whose external access was not removed, task 404's fallback for <c>sprk_assignedto</c>), so create and
+    /// confirm cannot drift. A failed read leaves its slots blank with a coded warning (421 K2), and so does a run whose settings could not be
+    /// read (<see cref="EngineEventConfirm.AssigneesUnavailable"/>); the confirmation itself goes on. Returns the code of such a fault (uac-r2 pass 1
+    /// F2: carried out to the confirm's answer), or null when the decision ran (a slot may still be blank for a per-slot reason, logged).
+    /// </summary>
+    private async Task<string?> AddConfirmAssigneesAsync(Dictionary<string, object> fields, Entity row, EngineEventConfirm confirm, CancellationToken ct)
+    {
+        var blank = TaskAssigneeRoles.Slots.Where(s => row.GetAttributeValue<EntityReference>(s.Column) is null).ToList();
+        if (blank.Count == 0)
+            return null;
+
+        if (confirm.AssigneesUnavailable is { } reason)
+        {
+            foreach (var (slot, _, _) in blank)
+            {
+                _logger.LogWarning("task_assignee_blank: item={EventId} sourceAction={ActionId} slot={Slot} reason={Reason}",
+                    confirm.EventId, confirm.SourceActionId, slot, reason);
+            }
+
+            return reason;
+        }
+
+        // The map, for the blank slots only: a slot a person filled is not read for. With Assigned To filled and no blank slot mapped, nothing is decided.
+        string? CodeIfBlank(TaskAssigneeSlot slot) => blank.Any(b => b.Slot == slot) ? confirm.AssigneeRoles?.CodeOf(slot) : null;
+        var roles = new TaskAssigneeCodes(CodeIfBlank(TaskAssigneeSlot.AssignedTo), CodeIfBlank(TaskAssigneeSlot.AssignedTo1), CodeIfBlank(TaskAssigneeSlot.AssignedTo2));
+        var mapsABlankSlot = TaskAssigneeRoles.Slots.Any(s => roles.CodeOf(s.Slot) is not null);
+        if (!mapsABlankSlot && blank.All(b => b.Slot != TaskAssigneeSlot.AssignedTo))
+            return null;
+
+        // A filled Assigned To is not decided at all (uac-r2 pass 1 F1, 421 K3-b): no fallback is computed for it, its contact id is not in the state
+        // query, and no blank warning names it.
+        var decided = await EngineEventCreator.DecideAssigneesReportingAsync(_dataverse, confirm.SourceActionId, mapsABlankSlot ? roles : null, _logger, ct,
+                assignedToTaken: blank.All(b => b.Slot != TaskAssigneeSlot.AssignedTo))
+            .ConfigureAwait(false);
+        foreach (var (slot, column, _) in blank)
+        {
+            if (decided.Assignees.TryGetValue(slot, out var contact))
+                fields[column] = new EntityReference("contact", contact);
+        }
+
+        return decided.NotFilled;
+    }
+
+    /// <summary>The row a confirmation checks, with its gate state and the columns it would write; <see langword="null"/> when it does not exist.</summary>
+    private async Task<Entity?> ReadForConfirmAsync(Guid eventId, CancellationToken ct)
+    {
+        var query = new QueryExpression(EngineEventColumns.Table)
+        {
+            ColumnSet = new ColumnSet(
+            [
+                EngineEventColumns.Source, EngineEventColumns.RuleKey, EngineEventColumns.RuleVersion, EngineEventColumns.ReleaseId,
+                EngineEventColumns.ContentHash, EngineEventColumns.FieldProvenance, EngineEventColumns.ConfirmationState, EngineEventColumns.ConfidenceBand,
+                EventStateColumns.StatusCode, EventStateColumns.StateCode, Outcomes.Events.CreateTaskHandler.TypeCodeColumn, EventStateColumns.DueDate,
+                EngineEventColumns.FinalDueDate, EngineEventColumns.BaseDate, VersionNumberColumn,
+                // The three assignee slots (task 421 K3): an unread slot would look blank and be overwritten.
+                .. TaskAssigneeRoles.Slots.Select(s => s.Column),
+            ]),
+            TopCount = 1,
+            NoLock = false,
+        };
+        query.Criteria.AddCondition($"{EngineEventColumns.Table}id", ConditionOperator.Equal, eventId);
+        return (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
+    }
+
+    /// <summary>Task 409a: a close names a person, a valid outcome with its own status, a date exactly with Completed, and no field member.</summary>
+    private static bool IsCloseShape(EngineEventUpdate close) =>
+        close.EventId != Guid.Empty
+        && close.ClosedBy is { } person && person != Guid.Empty
+        && close.CompletionOutcome is { } outcome && CloseOutcomeChoices.Contains(outcome)
+        && close.StatusCode == ClosureStatusFor(outcome)
+        && (close.CompletedDate is not null) == (close.StatusCode == EventStatusCode.Completed)
+        && close.ClosedOn is { } closedOn && (close.CompletedDate is null || close.CompletedDate == closedOn)
+        && close.FinalDueDate is null && close.BaseDate is null && close.DueDate is null
+        && close.ExpectedCurrent is null && close.AcceptedBy is null && close.RaisedOver is null;
+
+    /// <summary>The row version as a number (the bulk conditional write's form), from the SDK row version or <c>versionnumber</c>.</summary>
+    private static bool TryRowVersion(Entity row, out long version)
+    {
+        if (row.RowVersion is { } text && long.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out version))
+            return true;
+        if (row.GetAttributeValue<long?>(VersionNumberColumn) is { } number)
+        {
+            version = number;
+            return true;
+        }
+
+        version = 0;
+        return false;
+    }
+
+    /// <summary>The row a close checks, with its status and provenance; <see langword="null"/> when it does not exist.</summary>
+    private async Task<Entity?> ReadForCloseAsync(Guid eventId, CancellationToken ct)
+    {
+        var query = new QueryExpression(EngineEventColumns.Table)
+        {
+            ColumnSet = new ColumnSet(
+            [
+                EngineEventColumns.Source, EngineEventColumns.RuleKey, EngineEventColumns.RuleVersion, EngineEventColumns.ReleaseId,
+                EngineEventColumns.ContentHash, EngineEventColumns.FieldProvenance, EngineEventColumns.CompletionOutcome,
+                EventStateColumns.StatusCode, EventStateColumns.StateCode, VersionNumberColumn,
+                // Task 411a: what a miss also checks in this read (the K3 trust rule, Pending, the watch member, the decided due date).
+                EngineEventColumns.ConfirmationState, EngineEventColumns.MemberKey, EventStateColumns.DueDate, .. EngineTaskRow.CreatorColumns,
+            ]),
+            TopCount = 1,
+            NoLock = false,
+        };
+        query.Criteria.AddCondition($"{EngineEventColumns.Table}id", ConditionOperator.Equal, eventId);
+        return (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
+    }
+
+    /// <summary>
+    /// Task 409a (D1, Q-404-2's "SDK form of AddStatus"): the status triple, built by its one owner (<see cref="EventStateColumns.AddStatus"/>,
+    /// #3933) and translated from its Web API shapes into the SDK values this conditional write sends: the status and state as option values,
+    /// the completed date's <c>yyyy-MM-dd</c> into a calendar date. A column the owner adds that is not translated here fails the close (fail
+    /// closed). This translation is a reviewed baseline site of the #3933 guard in this file (<c>EventStateWriteOwnerGuardTests</c>).
+    /// </summary>
+    private static void AddStatus(Dictionary<string, object> fields, int statusCode, DateOnly? completedDate)
+    {
+        var body = new Dictionary<string, object?>(StringComparer.Ordinal);
+        EventStateColumns.AddStatus(body, statusCode, completedDate);
+        foreach (var (column, value) in body)
+        {
+            switch (column)
+            {
+                case EventStateColumns.StatusCode when value is int status:
+                    fields[EventStateColumns.StatusCode] = new OptionSetValue(status);
+                    break;
+                case EventStateColumns.StateCode when value is int state:
+                    fields[EventStateColumns.StateCode] = new OptionSetValue(state);
+                    break;
+                case EventStateColumns.CompletedDate when value is string text:
+                    fields[EventStateColumns.CompletedDate] = AsCalendarDate(DataverseDateOnly.Parse(text));
+                    break;
+                default:
+                    throw new InvalidOperationException($"engine_write.status_shape: the status owner built {column}, which the engine writer does not translate.");
+            }
+        }
+    }
+
+    /// <summary>
     /// Task 404: the provenance column of an engine CREATE, for the allow-listed fields the create sets (<c>sprk_finalduedate</c>,
-    /// <c>sprk_basedate</c> as <c>yyyy-MM-dd</c> text): each is recorded as the engine's, so a later engine write may change its own value and a
-    /// person's edit after it reads as manual (the hash no longer matches). Empty when the create sets none of them.
+    /// <c>sprk_basedate</c> and, task 413a-1, the engine-only working due date <c>sprk_duedate</c>, as <c>yyyy-MM-dd</c> text): each is recorded
+    /// as the engine's, so a later engine write may change its own value and a person's edit after it reads as manual (the hash no longer
+    /// matches). Empty when the create sets none of them.
     /// </summary>
     internal static IReadOnlyDictionary<string, object> CreateProvenanceColumns(EngineRunRoute route, IReadOnlyDictionary<string, object?> columns)
     {
         ArgumentNullException.ThrowIfNull(route);
         ArgumentNullException.ThrowIfNull(columns);
         var entries = new List<(string Column, Outcomes.Fields.FieldProvenanceEntry Entry)>();
-        foreach (var column in (string[])[EngineEventColumns.FinalDueDate, EngineEventColumns.BaseDate])
+        foreach (var column in (string[])[EngineEventColumns.FinalDueDate, EngineEventColumns.BaseDate, EventStateColumns.DueDate])
         {
             if (columns.TryGetValue(column, out var value) && value is string text
                 && DateOnly.TryParseExact(text, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var date))
@@ -415,6 +1160,38 @@ internal sealed class EngineEventWriter
         return columns;
     }
 
+    /// <summary>The refusal code when the row no longer meets what the caller decided on (task 413a-3 F1-1..F1-3), or <see langword="null"/>.</summary>
+    /// <remarks>
+    /// Order (uac-r2 pass 2 F1): the row's identity first (matching key, then engine Task), open work after. Recalculation claims a Task refused
+    /// only as not open work, so a row that is BOTH re-pointed and completed must be refused for its key, never claimed for an Action it no
+    /// longer belongs to.
+    /// </remarks>
+    private static string? RefusalOfCallerExpectations(EngineRunRoute route, EngineEventUpdate update, Entity row, Guid app)
+    {
+        if (update.ExpectedMatch is { } match
+            && (row.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id != match.SourceActionId
+                || !string.Equals(row.GetAttributeValue<string>(EngineEventColumns.MemberKey), match.MemberKey, StringComparison.Ordinal)))
+        {
+            return MatchKeyChangedCode;
+        }
+
+        // uac-r2 K3 ruling: the row must still be a plan's Task of that Action (its intent key) that this application created.
+        if (update.ExpectedMatch is { } selected && (!EngineTaskRow.IsCreateTaskRowOf(row, selected.SourceActionId) || !EngineTaskRow.IsAppCreated(row, app)))
+            return NotEngineTaskCode;
+
+        if (update.RequireOpenWork && !EngineTaskRow.IsOpenWork(row))
+            return NotOpenWorkCode;
+
+        if (update.ExpectedRunId is { } expectedRun)
+        {
+            var lastRun = Guid.TryParse(row.GetAttributeValue<string>(EngineEventColumns.RunId), out var run) ? run : Guid.Empty;
+            if (lastRun == Guid.Empty || (lastRun != expectedRun && lastRun != route.RunId))
+                return RunSupersededCode;
+        }
+
+        return null;
+    }
+
     /// <summary>The row with the columns the checks read and its version; <see langword="null"/> when it does not exist.</summary>
     private async Task<Entity?> ReadAsync(Guid eventId, CancellationToken ct)
     {
@@ -423,13 +1200,60 @@ internal sealed class EngineEventWriter
             ColumnSet = new ColumnSet(
                 EngineEventColumns.Source, EngineEventColumns.RuleKey, EngineEventColumns.RuleVersion, EngineEventColumns.ReleaseId,
                 EngineEventColumns.ContentHash, EngineEventColumns.FieldProvenance, EngineEventColumns.FinalDueDate, EngineEventColumns.BaseDate,
-                VersionNumberColumn,
-                "modifiedby", "modifiedon"),
+                EventStateColumns.DueDate, VersionNumberColumn,
+                "modifiedby", "modifiedon",
+                // Task 413a-3 F1-1..F1-3: the caller's expectations, read in the same row-versioned read.
+                EventStateColumns.StateCode, EventStateColumns.StatusCode, EngineEventColumns.ConfirmationState,
+                EngineEventColumns.SourceAction, EngineEventColumns.MemberKey, EngineEventColumns.RunId,
+                // uac-r2 K3 ruling: the selection re-read (IsCreateTaskRowOf, IsAppCreated).
+                // uac-r2 pass 2 F1: and sprk_createdbyperson (a row the BFF created FOR a person is not an engine row).
+                EngineEventColumns.IntentKey, Evaluation.RunRecorder.CreatedByColumn, Evaluation.RunRecorder.CreatedOnBehalfByColumn,
+                RecordCreatorPersonColumn.LogicalName, Outcomes.Events.CreateTaskHandler.TypeCodeColumn),
             TopCount = 1,
             NoLock = false,
         };
         query.Criteria.AddCondition($"{EngineEventColumns.Table}id", ConditionOperator.Equal, eventId);
         return (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
+    }
+
+    /// <summary>
+    /// Task 413a-1 (design escalation D1(a), point 7): the working due date and its reschedule stamp, built by their one owner
+    /// (<see cref="EventStateColumns.AddDueDate"/>, #3933) and translated from its Web API shapes into the SDK values this conditional update
+    /// writes: the due date's <c>yyyy-MM-dd</c> into a calendar date, the reschedule time's UTC text into a UTC <see cref="DateTime"/>. No
+    /// reschedule contact: the engine is no contact, and a person accepting a held change is a system user, recorded in the field's provenance.
+    /// This translation is the #3933 guard's reviewed baseline site in this file (<c>EventStateWriteOwnerGuardTests</c>). A column the owner adds
+    /// that is not translated here fails the write (fail closed), never goes out in the wrong shape.
+    /// </summary>
+    /// <remarks>
+    /// Task 409b: <paramref name="initial"/> is a new Task's FIRST due date (a held item confirmed into its Task): the owner still builds the value,
+    /// and its reschedule stamp is left out, because a Task that never had a due date is not rescheduled.
+    /// </remarks>
+    private static void AddDueDate(Dictionary<string, object> fields, DateOnly due, bool initial = false)
+    {
+        var body = new Dictionary<string, object?>(StringComparer.Ordinal);
+        EventStateColumns.AddDueDate(body, due, rescheduledByContactId: null, DateTimeOffset.UtcNow);
+        if (initial)
+        {
+            body.Remove(EventStateColumns.RescheduledDate);
+            body.Remove(EventStateColumns.RescheduledByBind);
+        }
+
+        foreach (var (column, value) in body)
+        {
+            switch (column)
+            {
+                case EventStateColumns.DueDate when value is string text:
+                    fields[EventStateColumns.DueDate] = AsCalendarDate(DataverseDateOnly.Parse(text));
+                    break;
+                case EventStateColumns.RescheduledDate when value is string text:
+                    fields[EventStateColumns.RescheduledDate] = DateTime.ParseExact(text, "yyyy-MM-ddTHH:mm:ssZ",
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal);
+                    break;
+                default:
+                    throw new InvalidOperationException($"engine_write.due_date_shape: the due-date owner built {column}, which the engine writer does not translate.");
+            }
+        }
     }
 
     /// <summary>A Date Only value as the SDK stores it: midnight, Unspecified (task 098: a Local value would shift the date).</summary>

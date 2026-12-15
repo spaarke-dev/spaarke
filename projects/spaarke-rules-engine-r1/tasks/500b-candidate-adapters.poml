@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="500b" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Candidate Dataverse adapters: payload column, catalog entry, candidate create kind, store, recorder, resumer</title>
+    <phase>2 Phase 2 execution (intake)</phase>
+    <gate>the candidate create kind's diff goes to uac-r2 before merge</gate>
+    <status>in-progress</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api and auth: it widens the engine's reviewed create route and adds Dataverse adapters behind the candidate seams.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Security-sensitive extension of a uac-r2-reviewed write route (EngineEventCreator), with writer-only columns and exactly-once claims.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W12a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>500</deps>
+    <tags>bff-api, auth, dataverse, job, testing</tags>
+    <estimated-effort>2 runs of 4-6 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Replace task 500's fail-closed Null-Object candidate store and Action recorder with Dataverse adapters, so a docket candidate is stored as an sprk_event row and a confirmed candidate records its Action exactly once. Run in two slices: 500b-1 (payload column in the schema script, the SYS.DOCKET_CANDIDATE catalog entry, the candidate create kind on the engine route, the store adapter) and 500b-2 (the Action recorder adapter and the scheduled resumer).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the rules engine's execution route (EngineEventCreator, EngineEventWriter, the executor claims), the Dataverse write path and ADR-036 scheduled jobs.</role>
+  <goal>Candidates submitted through CandidateIntake persist on sprk_event under their right, through a uac-r2-reviewed candidate create kind with writer-only intake columns and the cand: claim; a confirm records one Action (intent key cand-action:{candidateId:N}) and enqueues rules.evaluate; a confirmed candidate with no Action id is finished by a scheduled resumer.</goal>
+
+  <context>
+    <background>Binding spec: notes/task-500-candidate-contract-gate.md sections 3, 4, 6 and "Main-session decisions (2026-12-11)". sprk_candidatepayload is Memo 100,000, not secured, ids and grounding spans only. The create kind lives in Services/Rules/Execution/Intake/ so the EngineEventCreator caller guard needs no change; ownership is resolved over the right; the row is filed under the right; the intake columns are writer-only (305). Reassign stays refused (no user-id reader). Unresolved items are not candidates (501/511).</background>
+    <relevant-files>
+      <file role="modify">scripts/rules/Deploy-RulesEventSchema.ps1 (sprk_candidatepayload)</file>
+      <file role="modify">content/docketing/catalog/GENERIC.json (SYS.DOCKET_CANDIDATE, as 404 added SYS.HELD_FIELD_CHANGE)</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Intake/ (candidate create kind, store adapter, recorder adapter)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventCreator.cs (the new kind only)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.Intake.cs</file>
+      <file role="canonical-reference">the SYS.HELD_FIELD_CHANGE create path from task 404 and its writer-only treatment</file>
+      <file role="canonical-reference">.claude/patterns/api/scheduled-jobs.md (IScheduledJob, for the resumer)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="500" status="complete">Candidate contract, gate, dedupe, dispositions, seams and Null Objects.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="main session 2026-12-11">Scope: storage. One payload column, sprk_candidatepayload (Memo 100,000, not secured, ids and grounding spans only); no other new column or table.</constraint>
+    <constraint source="uac-r2 (route owner)">Scope: the candidate create kind. No rule stamps; the intake columns; the cand: key as the claim; ownership resolved over the right; filed under the right; intake columns writer-only. The diff goes to uac-r2 before merge.</constraint>
+    <constraint source="task 500 K">Scope: exactly-once. The recorder's claim is the cand-action:{candidateId:N} intent key, proven end to end in a test.</constraint>
+    <constraint source="ADR-036">Scope: the resumer. An IScheduledJob, not a hand-rolled timer.</constraint>
+    <constraint source="ADR-010">Scope: DI. Register only what has a seam; raise the 1:1 ceiling only with a dated justification (sum increments on merge).</constraint>
+    <constraint source="ADR-015">Scope: logs and errors. Ids and codes only, never fact values.</constraint>
+    <constraint source="bff-extensions">Scope: notes and PR. Placement Justification, publish-size delta, a clean CVE scan.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/api/scheduled-jobs.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/task-500-candidate-contract-gate.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">500b-1: the payload column in the schema script; the SYS.DOCKET_CANDIDATE catalog entry with its content tests; the candidate create kind; the store adapter replacing the Null-Object store. Send the create-kind diff to uac-r2.</step>
+    <step order="2">The main session applies the column on DEV (task 700 path) and copies it into the SpaarkeMaster source.</step>
+    <step order="3">500b-2: the recorder adapter replacing the Null-Object recorder (exactly-once claim); the scheduled resumer for confirmed candidates with no Action id.</step>
+    <step order="4">Update TASK-INDEX.md to ✅ [done] and run the status drift check.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the candidate create kind cannot be placed under Services/Rules/Execution/ without widening the EngineEventCreator caller guard, STOP and report.</trigger>
+    <trigger>If uac-r2 objects to the create-kind diff, STOP and bring it to the owner before merging.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>Task 500's ICandidateStore / action-recorder seams with Null Objects; EngineEventCreator's reviewed create kinds; the SYS.HELD_FIELD_CHANGE path. CAPABILITY-INDEX: no row for a docket candidate store.</existing>
+    <extension>Yes: the adapters implement task 500's seams and the create kind extends EngineEventCreator; the only new schema is one column.</extension>
+    <cost-of-doing-nothing>Every candidate submit and confirm fails closed: no intake channel (502, 503, 505, 511) can file a candidate and the review queue (501) has nothing to show.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">Services/Rules/Execution/Intake/ adapters and create kind; RulesModule.Intake.cs registrations; the resumer</output>
+    <output type="content">content/docketing/catalog/GENERIC.json; scripts/rules/Deploy-RulesEventSchema.ps1</output>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/task-500b-candidate-adapters.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A submitted candidate is stored once as an sprk_event row under its right with the payload column, the intake columns and the cand: key; a re-submit of the same (channel, signal ref) writes nothing.</criterion>
+    <criterion testable="true">Negative: the intake columns are writer-only; a person's update path cannot set them (must-fire).</criterion>
+    <criterion testable="true">Negative: the candidate create kind writes no rule stamps and refuses a row not filed under a right.</criterion>
+    <criterion testable="true">Concurrent confirms of one candidate record exactly one Action (cand-action claim), end to end through the adapter.</criterion>
+    <criterion testable="true">The resumer finishes a Confirmed candidate with no Action id, and leaves Pending, Dismissed and finished candidates alone.</criterion>
+    <criterion testable="true">The catalog content tests and golden tests pass with SYS.DOCKET_CANDIDATE added.</criterion>
+    <criterion testable="true">BFF build, the Rules unit filter, the auth tests and the full ArchTests pass; uac-r2's answer is recorded in the notes.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in the task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Created 2026-12-11 from task 500's main-session decisions. Two slices, one run each.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -1,0 +1,384 @@
+using System.Collections.Concurrent;
+using System.Data;
+using System.Data.SqlTypes;
+using System.ServiceModel;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
+using Spaarke.Rules.Plans;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Services.Ai.Nodes;
+using Sprk.Bff.Api.Services.ExternalAccess;
+using Sprk.Bff.Api.Services.Identity;
+using Sprk.Bff.Api.Services.Notifications;
+using Sprk.Bff.Api.Services.Notifications.Envelopes;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Rules.Admin;
+using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Sweeps.Miss;
+using Sprk.Bff.Api.Tests.AccessControl;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
+
+namespace Sprk.Bff.Api.Tests.Services.Rules.Sweeps.Miss;
+
+/// <summary>
+/// spaarke-rules-engine-r1 task 411: an in-memory <c>sprk_event</c> store for the miss route (411a) and the miss sweep (411b): rows by id, the
+/// by-id close read, a query that applies the conditions, order and top count the sweep sends (keyset on the id, SQL order), and the
+/// all-or-nothing conditional write. Ids only; synthetic data.
+/// </summary>
+internal sealed class MissWorld
+{
+    internal static readonly Guid App = Guid.Parse("41100000-0000-4000-8000-0000000000ee");
+    internal static readonly Guid Person = Guid.Parse("41100000-0000-4000-8000-000000000001");
+    internal const string NewYork = "America/New_York";
+    internal const string Tokyo = "Asia/Tokyo";
+
+    // Task 411d: the assignees' contacts and the one enabled person each represents.
+    internal static readonly Guid ContactA = Guid.Parse("41100000-0000-4000-8000-0000000c0a00");
+    internal static readonly Guid ContactB = Guid.Parse("41100000-0000-4000-8000-0000000c0b00");
+    internal static readonly Guid ContactWithNoUser = Guid.Parse("41100000-0000-4000-8000-0000000c0c00");
+    internal static readonly Guid UserA = Guid.Parse("41100000-0000-4000-8000-0000000e0a00");
+    internal static readonly Guid UserB = Guid.Parse("41100000-0000-4000-8000-0000000e0b00");
+
+    // Owner decision 2026-12-14: the fallback. Every Task is filed under SourceAction (its engine link: sprk_sourceaction and a CreateTask intent
+    // key of that Action); the Action's core record is Matter, whose Assigned Paralegal 1 is Paralegal (when set) representing UserP.
+    internal static readonly Guid SourceAction = Guid.Parse("41100000-0000-4000-8000-0000000a0000");
+    internal static readonly Guid Matter = Guid.Parse("41100000-0000-4000-8000-0000000b0000");
+    internal static readonly Guid ParalegalContact = Guid.Parse("41100000-0000-4000-8000-0000000c0d00");
+    internal static readonly Guid UserP = Guid.Parse("41100000-0000-4000-8000-0000000e0d00");
+
+    private int _nextTask;
+
+    public MissWorld()
+    {
+        Dataverse.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => AppIdentity);
+        Dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .Returns<QueryExpression, CancellationToken>((query, _) => Task.FromResult(Query(query)));
+        Dataverse.Setup(d => d.CreateAsync(It.Is<Entity>(e => e.LogicalName == OutboxTable), It.IsAny<CancellationToken>()))
+            .Returns<Entity, CancellationToken>((row, _) => CreateOutbox(row));
+        Links.UsersByLink[ContactA] = [Candidate(UserA, ContactA)];
+        Links.UsersByLink[ContactB] = [Candidate(UserB, ContactB)];
+        Links.UsersByLink[ContactWithNoUser] = [];
+        Links.UsersByLink[ParalegalContact] = [Candidate(UserP, ParalegalContact)];
+        Rows[SourceAction] = new Entity(EngineEventColumns.Table, SourceAction);
+        Dataverse.Setup(d => d.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns<string, Guid, string[], CancellationToken>((table, id, columns, _) => RoleRead(table, id, columns));
+        ContactStore.Setup(s => s.GetContactAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid id, CancellationToken _) => ContactLookup.Of(new ContactBindingRow(id, 0, null, null)));
+        Identities.Setup(i => i.IsExternalAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Callback(() => Journal.Add("external"))
+            .ReturnsAsync((Guid user, CancellationToken _) => ExternalReadFaults.Contains(user)
+                ? throw new TimeoutException("Simulated identity read fault")
+                : ExternalUsers.Contains(user));
+        Dataverse.Setup(d => d.BulkUpdateIfRowVersionsMatchAsync(EngineEventColumns.Table, It.IsAny<List<(Guid id, Dictionary<string, object> fields, long rowVersion)>>(), It.IsAny<CancellationToken>()))
+            .Returns<string, List<(Guid id, Dictionary<string, object> fields, long rowVersion)>, CancellationToken>((_, updates, _) => BulkWrite(updates));
+    }
+
+    public Mock<IGenericEntityService> Dataverse { get; } = new();
+
+    public ConcurrentDictionary<Guid, Entity> Rows { get; } = new();
+
+    /// <summary>Every conditional write, in order (one list per write).</summary>
+    public List<List<(Guid Id, Dictionary<string, object> Fields)>> Writes { get; } = [];
+
+    /// <summary>The event queries the store answered (the sweep's pages and the writer's by-id reads).</summary>
+    public List<QueryExpression> Queries { get; } = [];
+
+    /// <summary>What <c>GetCurrentIdentityIdAsync</c> answers.</summary>
+    public Guid AppIdentity { get; set; } = App;
+
+    /// <summary>When set, this row's version is bumped just before the next write (a person's edit in between).</summary>
+    public Guid? ChangeBeforeWrite { get; set; }
+
+    public ILogger<EngineEventWriter> WriterLogger { get; set; } = NullLogger<EngineEventWriter>.Instance;
+
+    public EngineEventWriter Writer() => new(Dataverse.Object, FailClosedManualValueGuard.Instance, WriterLogger);
+
+    /// <summary>The deployment flag (task 411b). On by default here so a test states only the switch it is about.</summary>
+    public bool Enabled { get; set; } = true;
+
+    public int PageSize { get; set; } = 250;
+
+    public int MaxPages { get; set; } = 40;
+
+    /// <summary>The tenant settings in force: both kill switches on unless a test says otherwise.</summary>
+    public CurrentSettingsRead Settings { get; set; } = SettingsWith("""{"killSwitches":{"engine":true,"missSweep":true}}""");
+
+    public ILogger<MissSweepService> SweepLogger { get; set; } = NullLogger<MissSweepService>.Instance;
+
+    // ── Task 411d: the notice world (the NotifyHandlerTests pattern: the real OutboxService over this store, a recording access check and ping) ──
+
+    private const string OutboxTable = "sprk_notificationoutbox";
+
+    public AssignedAccessTestDoubles.FakeAssignedAccessStore Links { get; } = new();
+
+    public Mock<IContactIdentityStore> ContactStore { get; } = new();
+
+    public Mock<ISystemUserIdentityResolver> Identities { get; } = new();
+
+    public HashSet<Guid> ExternalUsers { get; } = [];
+
+    /// <summary>Users whose external read throws (an identity outage; uac-r2 411e ruling b).</summary>
+    public HashSet<Guid> ExternalReadFaults { get; } = [];
+
+    /// <summary>Users whose outbox row write throws a fault that is neither a duplicate nor an owner-read refusal (uac-r2 411e F2).</summary>
+    public HashSet<Guid> OutboxFaults { get; } = [];
+
+    /// <summary>The access check's answer per recipient (Allowed when not set).</summary>
+    public Dictionary<Guid, NotificationRecipientDecision> AccessOf { get; } = [];
+
+    public List<(Guid User, string Table, Guid Id)> AccessAsked { get; } = [];
+
+    public List<Entity> Outbox { get; } = [];
+
+    public List<(Guid Row, Guid User)> Pings { get; } = [];
+
+    /// <summary>The order the notice's gates and the mark ran in: lookup, external, access, outbox, ping, mark.</summary>
+    public List<string> Journal { get; } = [];
+
+    /// <summary>The source Action's matter's Assigned Paralegal 1 (null: the role is empty).</summary>
+    public Guid? Paralegal { get; set; }
+
+    /// <summary>When set, the fallback's role read (the source Action, then its matter) throws a fault.</summary>
+    public bool FailRoleRead { get; set; }
+
+    /// <summary>The fallback's role reads (table and id), in order.</summary>
+    public List<(string Table, Guid Id)> RoleReads { get; } = [];
+
+    private Task<Entity> RoleRead(string table, Guid id, string[] columns)
+    {
+        RoleReads.Add((table, id));
+        if (FailRoleRead)
+            return System.Threading.Tasks.Task.FromException<Entity>(new TimeoutException("Simulated role read fault"));
+
+        var row = new Entity(table, id);
+        if (table == EngineEventColumns.Table && id == SourceAction)
+            row["sprk_regardingmatter"] = new EntityReference("sprk_matter", Matter);
+        if (table == "sprk_matter" && id == Matter && Paralegal is { } paralegal && columns.Contains("sprk_assignedparalegal1"))
+            row["sprk_assignedparalegal1"] = new EntityReference("contact", paralegal);
+        return System.Threading.Tasks.Task.FromResult(row);
+    }
+
+    /// <summary>Puts <paramref name="contacts"/> in the Task's slots, in slot order (sprk_assignedto, 1, 2).</summary>
+    public void Assign(Entity task, params Guid[] contacts)
+    {
+        for (var i = 0; i < contacts.Length; i++)
+            task[MissQuery.SlotColumns[i]] = new EntityReference("contact", contacts[i]);
+    }
+
+    public MissNotifier Notifier()
+    {
+        var access = new RecordingAccess(this);
+        var scopes = new ServiceCollection().AddScoped<NotificationRecipientAccess>(_ => access).BuildServiceProvider()
+            .GetRequiredService<IServiceScopeFactory>();
+        return new MissNotifier(
+            Dataverse.Object, AssignedAccessTestDoubles.Representation(Links, ContactStore.Object), Identities.Object, scopes,
+            new OutboxService(Dataverse.Object, NullLogger<OutboxService>.Instance), new RecordingDelivery(this), NullLogger<MissNotifier>.Instance);
+    }
+
+    private static AssignedLinkCandidate Candidate(Guid user, Guid contact) => new(user, contact, null, false, 0, null, false);
+
+    private Task<Guid> CreateOutbox(Entity row)
+    {
+        Journal.Add("outbox");
+        if (row.GetAttributeValue<EntityReference>("ownerid") is { } owner && OutboxFaults.Contains(owner.Id))
+            return System.Threading.Tasks.Task.FromException<Guid>(new TimeoutException("Simulated outbox write fault"));
+        if (Outbox.Any(o => o.Id == row.Id))
+        {
+            return System.Threading.Tasks.Task.FromException<Guid>(new InvalidOperationException("Dataverse create failed", new FaultException<OrganizationServiceFault>(
+                new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040237) }, new FaultReason("Cannot insert duplicate key"))));
+        }
+
+        Outbox.Add(row);
+        return System.Threading.Tasks.Task.FromResult(row.Id);
+    }
+
+    private EntityCollection QueryOutbox(QueryExpression query)
+    {
+        Journal.Add("lookup");
+        var id = (Guid)query.Criteria.Conditions.Single(c => c.AttributeName == "sprk_notificationoutboxid").Values.Single();
+        var owner = (Guid)query.Criteria.Conditions.Single(c => c.AttributeName == "ownerid").Values.Single();
+        return new EntityCollection(Outbox.Where(o => o.Id == id && o.GetAttributeValue<EntityReference>("ownerid").Id == owner).ToList());
+    }
+
+    private sealed class RecordingAccess(MissWorld world)
+        : NotificationRecipientAccess(null!, null!, null!, null!, null!, null!, null!, NullLogger<NotificationRecipientAccess>.Instance)
+    {
+        public override Task<NotificationRecipientDecision> CheckAsync(Guid recipientId, string? recordTable, Guid recordId, CancellationToken ct)
+        {
+            world.Journal.Add("access");
+            world.AccessAsked.Add((recipientId, recordTable!, recordId));
+            return System.Threading.Tasks.Task.FromResult(world.AccessOf.GetValueOrDefault(recipientId, NotificationRecipientDecision.Allowed));
+        }
+    }
+
+    private sealed class RecordingDelivery(MissWorld world) : SignalRDeliveryService(null, NullLogger<SignalRDeliveryService>.Instance)
+    {
+        public override Task PingUserAsync(Guid outboxRowId, Guid recipientSystemUserId, NotificationKind kind, CancellationToken ct = default)
+        {
+            world.Journal.Add("ping");
+            world.Pings.Add((outboxRowId, recipientSystemUserId));
+            return System.Threading.Tasks.Task.CompletedTask;
+        }
+    }
+
+    /// <summary>The run cursor's store (uac-r2 411 pass 1 F1), shared by every run of this world, as Redis is across runs.</summary>
+    public Microsoft.Extensions.Caching.Distributed.IDistributedCache Cursor { get; set; } =
+        new Microsoft.Extensions.Caching.Distributed.MemoryDistributedCache(
+            Options.Create(new Microsoft.Extensions.Caching.Memory.MemoryDistributedCacheOptions()));
+
+    /// <summary>When set, a write that names this row throws a fault that is neither a conflict nor a not-found (uac-r2 411 pass 1 F2).</summary>
+    public Guid? FaultOnWrite { get; set; }
+
+    /// <summary>The miss sweep at <paramref name="now"/> (a fake clock), over this store.</summary>
+    public MissSweepService Sweep(DateTimeOffset now) => new(
+        Dataverse.Object, Writer(), Notifier(), new DocketingSettingsStore(Dataverse.Object),
+        Options.Create(new MissSweepOptions { Enabled = Enabled, PageSize = PageSize, MaxPagesPerRun = MaxPages }),
+        new FakeTimeProvider(now), Cursor, SweepLogger)
+    {
+        SettingsSource = _ => System.Threading.Tasks.Task.FromResult(Settings),
+    };
+
+    /// <summary>A found settings version with <paramref name="body"/>.</summary>
+    public static CurrentSettingsRead SettingsWith(string body) => new(
+        CurrentSettingsState.Found,
+        Version: new SettingsVersionRow(Guid.Parse("41100000-0000-4000-8000-00000000c0de"), null, 1, null, body, null, null, null, null));
+
+    /// <summary>
+    /// An open engine Task as the executor writes it (task 411-pre: with its office zone), created by the application for nobody, unless the
+    /// caller says otherwise. Added to the store and returned.
+    /// </summary>
+    public Entity AddTask(
+        DateOnly due, string? zone = NewYork, string member = "respond/final", int status = EventStatusCode.Open, Guid? creator = null,
+        bool onBehalf = false, bool forPerson = false, Guid? id = null)
+    {
+        var taskId = id ?? Guid.Parse($"41100000-0000-4000-8000-{++_nextTask:x12}");
+        var row = EventOutcomeTestData.EngineRow(taskId,
+            (EngineEventColumns.MemberKey, member),
+            (EventStateColumns.DueDate, due.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified)),
+            (EventStateColumns.StatusCode, new OptionSetValue(status)),
+            (EventStateColumns.StateCode, new OptionSetValue(EventStatusCode.GetStateCode(status))),
+            ("createdby", new EntityReference("systemuser", creator ?? App)),
+            (EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, SourceAction)),
+            (EngineEventColumns.IntentKey, IntentId.Compute(SourceAction.ToString("D"), EventOutcomeTestData.RuleKey, 3, IntentKind.CreateTask, member)),
+            ("versionnumber", 1L));
+        if (zone is not null)
+            row[EngineEventColumns.OfficeTimeZone] = zone;
+        if (onBehalf)
+            row["createdonbehalfby"] = new EntityReference("systemuser", Person);
+        if (forPerson)
+            row[RecordCreatorPersonColumn.LogicalName] = new EntityReference("systemuser", Person);
+        Rows[taskId] = row;
+        return row;
+    }
+
+    public int Status(Guid id) => Rows[id].GetAttributeValue<OptionSetValue>(EventStateColumns.StatusCode).Value;
+
+    public int? Outcome(Guid id) => Rows[id].GetAttributeValue<OptionSetValue>(EngineEventColumns.CompletionOutcome)?.Value;
+
+    /// <summary>A person's edit: the row's version moves on.</summary>
+    public void Bump(Guid id) => Rows[id]["versionnumber"] = Rows[id].GetAttributeValue<long>("versionnumber") + 1;
+
+    private EntityCollection Query(QueryExpression query)
+    {
+        if (query.EntityName == OutboxTable)
+            return QueryOutbox(query);
+        if (query.EntityName != EngineEventColumns.Table)
+            return new EntityCollection();
+
+        Queries.Add(query);
+        IEnumerable<Entity> found = Rows.Values;
+        found = found.Where(r => Matches(r, query.Criteria));
+
+        foreach (var order in query.Orders)
+        {
+            if (order.AttributeName != $"{EngineEventColumns.Table}id" || order.OrderType != OrderType.Ascending)
+                throw new InvalidOperationException("the store orders by id only");
+            found = found.OrderBy(r => new SqlGuid(r.Id));
+        }
+
+        // Dataverse returns only the requested columns (uac-r2 F3): a column the query drops is absent, never silently present.
+        var rows = found.Select(r => Project(Clone(r), query.ColumnSet)).ToList();
+        return new EntityCollection(query.TopCount is { } top ? rows.Take(top).ToList() : rows);
+    }
+
+    private static bool Matches(Entity row, FilterExpression filter)
+    {
+        var results = filter.Conditions.Select(c => Matches(row, c)).Concat(filter.Filters.Select(f => Matches(row, f)));
+        return filter.FilterOperator == LogicalOperator.Or ? results.Any(r => r) : results.All(r => r);
+    }
+
+    private static bool Matches(Entity row, Microsoft.Xrm.Sdk.Query.ConditionExpression condition)
+    {
+        var stored = condition.AttributeName == $"{EngineEventColumns.Table}id" ? row.Id : Plain(row.GetAttributeValue<object>(condition.AttributeName));
+        return condition.Operator switch
+        {
+            ConditionOperator.Equal => Equals(stored, Plain(condition.Values.Single())),
+            ConditionOperator.In => condition.Values.Select(Plain).Contains(stored),
+            ConditionOperator.NotNull => stored is not null,
+            // Dataverse: NotEqual never matches an empty column.
+            ConditionOperator.NotEqual => stored is not null && !Equals(stored, Plain(condition.Values.Single())),
+            ConditionOperator.Null => stored is null,
+            ConditionOperator.OnOrBefore => stored is DateTime date && date.Date <= ((DateTime)condition.Values.Single()).Date,
+            ConditionOperator.GreaterThan when stored is Guid id => new SqlGuid(id).CompareTo(new SqlGuid((Guid)condition.Values.Single())) > 0,
+            _ => throw new InvalidOperationException($"the store does not model {condition.Operator} on {condition.AttributeName}"),
+        };
+    }
+
+    private static object? Plain(object? value) => value switch
+    {
+        OptionSetValue option => option.Value,
+        EntityReference reference => reference.Id,
+        _ => value,
+    };
+
+    private Task BulkWrite(List<(Guid id, Dictionary<string, object> fields, long rowVersion)> updates)
+    {
+        if (FaultOnWrite is { } faulty && updates.Any(u => u.id == faulty))
+            return System.Threading.Tasks.Task.FromException(new TimeoutException("Simulated write fault"));
+
+        if (ChangeBeforeWrite is { } moved)
+        {
+            ChangeBeforeWrite = null;
+            Bump(moved);
+        }
+
+        if (updates.Any(u => !Rows.TryGetValue(u.id, out var row) || row.GetAttributeValue<long>("versionnumber") != u.rowVersion))
+            return System.Threading.Tasks.Task.FromException(new DBConcurrencyException("ConcurrencyVersionMismatch"));
+
+        Writes.Add(updates.Select(u => (u.id, u.fields)).ToList());
+        Journal.Add("mark");
+        foreach (var (id, fields, _) in updates)
+        {
+            foreach (var (column, value) in fields)
+                Rows[id][column] = value;
+            Bump(id);
+        }
+
+        return System.Threading.Tasks.Task.CompletedTask;
+    }
+
+    private static Entity Project(Entity row, ColumnSet columns)
+    {
+        if (columns.AllColumns)
+            return row;
+
+        foreach (var name in row.Attributes.Keys.Where(k => !columns.Columns.Contains(k)).ToList())
+            row.Attributes.Remove(name);
+        return row;
+    }
+
+    private static Entity Clone(Entity row)
+    {
+        var copy = new Entity(row.LogicalName, row.Id) { RowVersion = row.GetAttributeValue<long>("versionnumber").ToString() };
+        foreach (var attribute in row.Attributes)
+            copy[attribute.Key] = attribute.Value;
+        return copy;
+    }
+}

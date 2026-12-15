@@ -12,9 +12,12 @@ const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'sprk_event_r
 /**
  * @param {object} xrm   The Xrm double (WebApi / Navigation / App / Utility as the tested path needs).
  * @param {Date} [now]   Frozen "now" for `new Date()` with no arguments (local time of the process TZ).
+ * @param {object} [globals]  Extra globals for the BFF-calling commands: `fetch`, `sessionStorage` (also set on `window`)
+ *                            and `Spaarke` (pre-loaded helper namespaces such as BffAuth / AssignedAccess, which the script
+ *                            keeps because it starts with `var Spaarke = Spaarke || {}`).
  * @returns {{ Spaarke: any }}
  */
-export function loadRibbon(xrm, now) {
+export function loadRibbon(xrm, now, globals = {}) {
   const RealDate = Date;
   const FrozenDate = now
     ? class extends RealDate {
@@ -36,9 +39,10 @@ export function loadRibbon(xrm, now) {
     Number,
     Math,
     isNaN,
-    window: { Xrm: xrm, addEventListener() {}, removeEventListener() {} },
+    window: { Xrm: xrm, sessionStorage: globals.sessionStorage, addEventListener() {}, removeEventListener() {} },
     location: { reload() {} },
     prompt: xrm.__prompt ?? (() => null),
+    ...globals,
   });
   vm.runInContext(readFileSync(SCRIPT, 'utf8'), context, { filename: SCRIPT });
   return { Spaarke: context.Spaarke };

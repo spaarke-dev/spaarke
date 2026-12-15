@@ -34,6 +34,12 @@ public sealed class EnvelopeSerializationTests
         "Snippet", "ActionHint", "ExpiresAt",
     };
 
+    // spaarke-rules-engine-r1 task 407a (uac-r2 P4): identifiers only.
+    private static readonly string[] RulesNoticeEnvelopeFields =
+    {
+        "Kind", "RegardingRecordId", "RegardingRecordType", "RuleKey", "OutcomeKind",
+    };
+
     // Substrings that would signal a forbidden field slipped in (NFR-02/NFR-03):
     // a message body, a privileged-content excerpt beyond `Snippet`, or a
     // pre-authorized action token.
@@ -166,6 +172,7 @@ public sealed class EnvelopeSerializationTests
     [InlineData(NotificationKind.Share, "share")]
     [InlineData(NotificationKind.SystemAlert, "system-alert")]
     [InlineData(NotificationKind.DocumentIndexFailed, "document-index-failed")] // bff-performance-r1 FR-02 bell kind
+    [InlineData(NotificationKind.RulesNotice, "rules-notice")] // spaarke-rules-engine-r1 task 407a
     public void NotificationKind_RoundTrip_SerializesToLockedWireValueAndBack(NotificationKind kind, string expectedWireValue)
     {
         var json = JsonSerializer.Serialize(kind);
@@ -262,6 +269,37 @@ public sealed class EnvelopeSerializationTests
             "the suggestion envelope MUST contain exactly the design.md §5B.4 field list — no additions, no omissions");
     }
 
+    [Fact]
+    public void RulesNoticeEnvelope_PublicProperties_MatchClosedFieldListExactly()
+    {
+        var actual = PublicInstancePropertyNames(typeof(RulesNoticeEnvelope));
+
+        actual.Should().BeEquivalentTo(RulesNoticeEnvelopeFields,
+            "the rules notice envelope is identifiers only (task 407a, uac-r2 P4) - no additions, no omissions");
+    }
+
+    [Fact]
+    public void RulesNoticeEnvelope_SerializesCamelCaseIdsOnly_AndValidateRejectsAnotherKind()
+    {
+        var envelope = new RulesNoticeEnvelope
+        {
+            Kind = NotificationKind.RulesNotice,
+            RegardingRecordId = "7f1b8a0e-0000-4000-8000-000000000001",
+            RegardingRecordType = "sprk_matter",
+            RuleKey = "US-PAT-OA-NOTICE",
+            OutcomeKind = RulesNoticeEnvelope.NotifyOutcomeKind,
+        };
+
+        using var doc = JsonDocument.Parse(JsonSerializer.Serialize(envelope));
+        doc.RootElement.EnumerateObject().Select(p => p.Name).Should().Equal(
+            "kind", "regardingRecordId", "regardingRecordType", "ruleKey", "outcomeKind");
+        doc.RootElement.GetProperty("kind").GetString().Should().Be("rules-notice");
+        envelope.Validate().Should().BeSameAs(envelope);
+
+        var wrongKind = envelope with { Kind = NotificationKind.Suggestion };
+        wrongKind.Invoking(e => e.Validate()).Should().Throw<InvalidOperationException>();
+    }
+
     [Theory]
     [MemberData(nameof(EnvelopeTypes))]
     public void Envelope_PublicProperties_ContainNoForbiddenContentOrTokenField(Type envelopeType)
@@ -284,6 +322,7 @@ public sealed class EnvelopeSerializationTests
     {
         typeof(CommunicationEnvelope),
         typeof(SuggestionEnvelope),
+        typeof(RulesNoticeEnvelope),
     };
 
     private static List<string> PublicInstancePropertyNames(Type type) =>

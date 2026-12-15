@@ -1,4 +1,7 @@
 using Microsoft.Xrm.Sdk;
+using NodaTime;
+using NodaTime.TimeZones;
+using Spaarke.Rules;
 
 namespace Sprk.Bff.Api.Services.Rules.Execution;
 
@@ -46,6 +49,16 @@ internal static class EngineEventColumns
     internal const string RunId = "sprk_runid";
     internal const string FieldProvenance = "sprk_fieldprovenance";
 
+    /// <summary>
+    /// Task 411-pre (owner 2026-12-14; task 411 design decision 1): the IANA zone id of the office calendar an engine Task was created under
+    /// (text, <see cref="OfficeTimeZoneMaxLength"/>). Writer-only on BFF paths: only the engine stamps it at create. The miss sweep (task 411)
+    /// reads it only through <see cref="ReadOfficeTimeZone"/>, which trusts it only on an engine-stamped row this application created for
+    /// nobody, so a row a person created with the stamps and a zone of their own gets no zone. Known limit (uac-r2 K3-a, bounded by K3): the
+    /// column is not field-secured yet, so a native edit of the zone on an app-created engine Task is still trusted until field security
+    /// ships, as a native edit of <see cref="FinalDueDate"/> on the same row is (task-700-dev-apply-plan.md, K3 list).
+    /// </summary>
+    internal const string OfficeTimeZone = "sprk_officetimezone";
+
     // ── Block ──
     internal const string BlockId = "sprk_blockid";
     internal const string MemberKey = "sprk_memberkey";
@@ -61,6 +74,12 @@ internal static class EngineEventColumns
     internal const string SourceDocument = "sprk_sourcedocument";
     internal const string ConfirmationState = "sprk_confirmationstate";
 
+    /// <summary>
+    /// The docket candidate as JSON (task 500b-1; Memo, 100,000 = <c>CandidatePayload.MaxLength</c>; not field-secured): ids and grounding
+    /// spans only. Writer-only like the other intake columns (task 305): only the intake gate's store writes it.
+    /// </summary>
+    internal const string CandidatePayload = "sprk_candidatepayload";
+
     /// <summary>Text lengths of the stamp columns (task 300 script): a longer value would be refused by Dataverse after the read.</summary>
     internal const int RuleKeyMaxLength = 200;
     internal const int VersionMaxLength = 50;
@@ -68,15 +87,36 @@ internal static class EngineEventColumns
     internal const int ContentHashMaxLength = 100;
 
     /// <summary>
-    /// Every column only the engine route writes (task 300's list plus the three decided above). Lower case, as
-    /// <c>SecureRootInheritance.NormalizeColumn</c> compares them.
+    /// The width of <see cref="OfficeTimeZone"/> (task 411-pre script): the calendar loader's own limit on a calendar's <c>timeZone</c>
+    /// (<c>CalendarLoader.ReadTimeZone</c>, 1 to 64), so every zone a release can carry fits; the longest IANA id is 32 characters.
+    /// </summary>
+    internal const int OfficeTimeZoneMaxLength = 64;
+
+    /// <summary>
+    /// Task 411-pre: why <see cref="ReadOfficeTimeZone"/> gave no zone. Stable codes for a counted diagnostic; never the stored value. This one:
+    /// the row is not an engine Task this application created for nobody.
+    /// </summary>
+    internal const string OfficeZoneNotEngineTaskCode = "office_zone.not_engine_task";
+
+    /// <summary>The row is an engine Task and carries no zone (a Task created before the column, or one whose zone was unknown at create).</summary>
+    internal const string OfficeZoneMissingCode = "office_zone.missing";
+
+    /// <summary>The stored value is not shaped as a zone id: too long, padded, or holding a character no IANA id has.</summary>
+    internal const string OfficeZoneInvalidCode = "office_zone.invalid";
+
+    /// <summary>The stored value is shaped as a zone id but is not one of the pinned TZDB (<see cref="PinnedTimeZoneData"/>).</summary>
+    internal const string OfficeZoneUnknownCode = "office_zone.unknown";
+
+    /// <summary>
+    /// Every column only the engine route writes (task 300's list plus the three decided above, plus task 500b-1's candidate payload and task
+    /// 411-pre's office zone). Lower case, as <c>SecureRootInheritance.NormalizeColumn</c> compares them.
     /// </summary>
     internal static readonly IReadOnlyList<string> WriterOnly =
     [
-        RuleKey, RuleVersion, ReleaseId, ContentHash, EngineVersion, CalendarVersion, SourceAction, RunId, FieldProvenance,
+        RuleKey, RuleVersion, ReleaseId, ContentHash, EngineVersion, CalendarVersion, SourceAction, RunId, FieldProvenance, OfficeTimeZone,
         BlockId, MemberKey, ClosureGroup, FamilyStatus,
         IntentKey, CandidateId, SourceDocument, ConfirmationState,
-        CompletionOutcome, IntakeChannel, ConfidenceBand,
+        CompletionOutcome, IntakeChannel, ConfidenceBand, CandidatePayload,
     ];
 
     /// <summary>The stamps every engine write must carry (FR-14: "an engine write without rule key, rule version, release and content hash fails").</summary>
@@ -98,4 +138,62 @@ internal static class EngineEventColumns
         return row.GetAttributeValue<OptionSetValue>(Source)?.Value == EngineSourceValue
                && RequiredStamps.All(column => row.GetAttributeValue<string>(column) is { Length: > 0 } value && !string.IsNullOrWhiteSpace(value));
     }
+
+    /// <summary>
+    /// Task 411-pre (for the miss sweep, task 411; uac-r2 condition 2026-12-11): the office zone of a stored engine Task, or no zone and why.
+    /// Only an engine-stamped row (<see cref="IsEngineStamped"/>) that this application created for nobody
+    /// (<see cref="EngineTaskRow.IsAppCreated"/>; the read selects <see cref="EngineTaskRow.CreatorColumns"/>) is read: the stamps are not
+    /// field-secured, so a person can create a row carrying them, and <c>createdby</c> is what they cannot forge (uac-r2 pass 1 F). A native edit of
+    /// the zone on an app-created engine Task is still trusted until field security ships (uac-r2 K3-a, bounded by K3). The value is taken
+    /// exactly as stored (no trim, no case fold) and must be a zone id of the pinned TZDB. It fails closed: an empty, malformed
+    /// or unknown id gives no zone with a reason code, and NEVER UTC or the server's zone in its place; the caller skips the row and counts the
+    /// code.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="IsEngineStamped"/> (is this an engine Task) and
+    /// <c>CalendarLoader.ReadTimeZone</c> (a calendar file's zone, private to the content loader). (2) Extension: this sits beside
+    /// <see cref="IsEngineStamped"/> and asks it first; the loader reads content JSON, not a Dataverse row, and reports through a content
+    /// reader, so it cannot be reused for a row. (3) Cost of doing nothing: each reader of the column (task 411 first) would choose its own
+    /// fallback for a bad value, and the uac-r2 condition (no UTC or server-zone fallback) would rest on each of them.</para>
+    /// </remarks>
+    internal static OfficeZoneRead ReadOfficeTimeZone(Entity row, Guid app)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        if (!IsEngineStamped(row) || !EngineTaskRow.IsAppCreated(row, app))
+            return new OfficeZoneRead(null, OfficeZoneNotEngineTaskCode);
+
+        var id = row.GetAttributeValue<string>(OfficeTimeZone);
+        if (string.IsNullOrEmpty(id))
+            return new OfficeZoneRead(null, OfficeZoneMissingCode);
+        if (ZoneIdProblem(id) is { } problem)
+            return new OfficeZoneRead(null, problem);
+        return new OfficeZoneRead(PinnedTimeZoneData.Zones.GetZoneOrNull(id), null);
+    }
+
+    /// <summary>
+    /// Task 411-pre: the ONE check of an office zone id, asked by the engine before it writes <see cref="OfficeTimeZone"/>
+    /// (<c>EngineEventWriter.CreateStampColumns</c>, <c>PlanExecutor.OfficeZoneOf</c>) and by <see cref="ReadOfficeTimeZone"/> when it reads one:
+    /// <see langword="null"/> for an exact id of the pinned TZDB (canonical or alias), else <see cref="OfficeZoneInvalidCode"/> (empty, too long,
+    /// padded, a character no IANA id has) or <see cref="OfficeZoneUnknownCode"/> (well formed, not a pinned zone).
+    /// </summary>
+    internal static string? ZoneIdProblem(string? id)
+    {
+        if (string.IsNullOrEmpty(id) || id.Length > OfficeTimeZoneMaxLength || !id.All(IsZoneIdCharacter))
+            return OfficeZoneInvalidCode;
+
+        // An id of the pinned TZDB, canonical or alias. GetZoneOrNull alone would also accept a fixed-offset id ("UTC+01"), which is not an
+        // IANA zone and no calendar can carry.
+        return TzdbDateTimeZoneSource.Default.CanonicalIdMap.ContainsKey(id) && PinnedTimeZoneData.Zones.GetZoneOrNull(id) is not null
+            ? null
+            : OfficeZoneUnknownCode;
+    }
+
+    /// <summary>The characters of an IANA zone id: ASCII letters and digits, and <c>/ _ + -</c>.</summary>
+    private static bool IsZoneIdCharacter(char c) => char.IsAsciiLetterOrDigit(c) || c is '/' or '_' or '+' or '-';
 }
+
+/// <summary>
+/// Task 411-pre: what <see cref="EngineEventColumns.ReadOfficeTimeZone"/> read. Exactly one of <paramref name="Zone"/> and
+/// <paramref name="ReasonCode"/> is set: a zone, or the stable code of why there is none.
+/// </summary>
+internal sealed record OfficeZoneRead(DateTimeZone? Zone, string? ReasonCode);

@@ -176,3 +176,31 @@ public enum RuleNotifyChannel
     [JsonStringEnumMemberName("inApp")] InApp,
     [JsonStringEnumMemberName("digest")] Digest,
 }
+
+/// <summary>
+/// The role whose contact fills one of an engine Task's assignee slots (task 421; rule schema <c>$defs/assigneeRole</c>). A closed set
+/// of role CODES, never a column or a contact id: the BFF maps each code to exactly one contact column of the record the Task is about
+/// (<c>TaskAssigneeRoles</c>), so content can name a role and never a person. Law-firm roles are organizations, so they are not roles here.
+/// Spelled with <see cref="ContentSchemaNameAttribute"/> so <see cref="ContentEnumNames"/> reads and writes the code.
+/// </summary>
+public enum RuleAssigneeRole
+{
+    [ContentSchemaName("assignedAttorney1")] AssignedAttorney1,
+    [ContentSchemaName("assignedAttorney2")] AssignedAttorney2,
+    [ContentSchemaName("assignedParalegal1")] AssignedParalegal1,
+    [ContentSchemaName("assignedParalegal2")] AssignedParalegal2,
+    [ContentSchemaName("assignedToInternal")] AssignedToInternal,
+    [ContentSchemaName("assignedToExternal")] AssignedToExternal,
+}
+
+/// <summary>
+/// A notice TEAM role code (task 407c; rule schema <c>$defs/teamRole</c>): a Notify outcome or a reminder may name one instead of an assignee role,
+/// and the docketing settings map it (<c>noticeGroups</c>) to the administrator-managed notice group whose members get the notice. Closed: the one
+/// list RV074, the parameters loader, the settings schema and the settings service accept as a team role (no free text). Never a person; an Email
+/// draft never names one.
+/// </summary>
+public enum RuleNoticeTeamRole
+{
+    [ContentSchemaName("ANNUITY_TEAM")] AnnuityTeam,
+    [ContentSchemaName("DOCKETING_TEAM")] DocketingTeam,
+}

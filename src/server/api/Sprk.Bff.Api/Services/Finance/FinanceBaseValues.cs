@@ -326,20 +326,29 @@ public static class FinanceBaseValues
     public static async Task<IReadOnlyDictionary<Guid, PendingSpendReading>> ReadPendingAsync(
         IGenericEntityService entities, string parentEntity, IReadOnlyCollection<Guid> parentIds, CancellationToken ct, ILogger? logger = null)
     {
+        var open = await ReadPendingInvoicesAsync(entities, parentEntity, parentIds, ct, logger: logger).ConfigureAwait(false);
+        return SumPending(parentEntity, parentIds, open);
+    }
+
+    /// <summary>
+    /// The OPEN invoices of <paramref name="parentIds"/> (ebilling-r1 task 207): the rows <see cref="ReadPendingAsync"/> sums, In Review and not
+    /// held, each with the parent lookup, the two <see cref="SpendAmountColumns"/> and <paramref name="extraColumns"/> (the rollup adds the
+    /// invoice date to place pending spend by month). The one pending definition: <see cref="ReadPendingAsync"/> is <see cref="SumPending"/>
+    /// over these rows. Same remarks and failure behaviour as <see cref="ReadPendingSpendAsync"/>: call it only with an application identity.
+    /// </summary>
+    public static async Task<IReadOnlyList<Entity>> ReadPendingInvoicesAsync(
+        IGenericEntityService entities, string parentEntity, IReadOnlyCollection<Guid> parentIds, CancellationToken ct,
+        IReadOnlyCollection<string>? extraColumns = null, ILogger? logger = null)
+    {
         ArgumentNullException.ThrowIfNull(entities);
         ArgumentNullException.ThrowIfNull(parentIds);
-        var result = new Dictionary<Guid, PendingSpendReading>(parentIds.Count);
+        var open = new List<Entity>();
         var unlinked = 0;
         foreach (var chunk in parentIds.Distinct().Chunk(ParentChunkSize))
         {
-            foreach (var id in chunk)
-            {
-                result[id] = default;
-            }
-
             // Read 1: the snapshot of the In Review invoices. Read 2: their linked submissions, the hold decided in memory (InvoiceBlockedHold).
             var rows = Distinct(await InvoiceReviewReadService.ReadPagedAsync(
-                entities, InvoiceRowQuery(parentEntity, PendingInvoiceStatuses, chunk), ct).ConfigureAwait(false));
+                entities, InvoiceRowQuery(parentEntity, PendingInvoiceStatuses, chunk, extraColumns), ct).ConfigureAwait(false));
             if (rows.Count == 0)
             {
                 continue;
@@ -347,7 +356,6 @@ public static class FinanceBaseValues
 
             var verdicts = await InvoiceBlockedHold.CheckBatchAsync(
                 entities, parentEntity, chunk, PendingInvoiceStatuses, rows.Select(r => r.Id).ToList(), ct).ConfigureAwait(false);
-            var open = new List<Entity>(rows.Count);
             foreach (var row in rows)
             {
                 var verdict = verdicts[row.Id];
@@ -360,20 +368,6 @@ public static class FinanceBaseValues
                     unlinked++;
                 }
             }
-
-            var lookup = ParentLookup(parentEntity);
-            var openCount = open
-                .Select(r => r.GetAttributeValue<EntityReference>(lookup)?.Id)
-                .Where(parent => parent is { } id && id != Guid.Empty)
-                .GroupBy(parent => parent!.Value)
-                .ToDictionary(g => g.Key, g => g.Count());
-            foreach (var (parent, amount) in SumSpendByParent(parentEntity, open))
-            {
-                if (result.TryGetValue(parent, out var current))
-                {
-                    result[parent] = new PendingSpendReading(current.Amount + amount, current.InvoiceCount + openCount.GetValueOrDefault(parent));
-                }
-            }
         }
 
         if (unlinked > 0)
@@ -382,6 +376,29 @@ public static class FinanceBaseValues
             logger?.LogWarning(
                 "Pending spend left out {UnlinkedCount} In Review invoice(s) that have no linked originating submission ({ReasonCode}).",
                 unlinked, InvoiceBlockedHold.HeldOwnSubmissionUnlinked);
+        }
+
+        return open;
+    }
+
+    /// <summary>The pending figures per parent over <paramref name="open"/> (<see cref="ReadPendingInvoicesAsync"/>'s rows): every parent of
+    /// <paramref name="parentIds"/> appears, <c>(0, 0)</c> when it has no open invoice; a row of another parent, or of none, is not counted.</summary>
+    internal static IReadOnlyDictionary<Guid, PendingSpendReading> SumPending(string parentEntity, IReadOnlyCollection<Guid> parentIds, IEnumerable<Entity> open)
+    {
+        var result = parentIds.Distinct().ToDictionary(id => id, _ => default(PendingSpendReading));
+        var rows = open as IReadOnlyCollection<Entity> ?? open.ToList();
+        var lookup = ParentLookup(parentEntity);
+        var openCount = rows
+            .Select(r => r.GetAttributeValue<EntityReference>(lookup)?.Id)
+            .Where(parent => parent is { } id && id != Guid.Empty)
+            .GroupBy(parent => parent!.Value)
+            .ToDictionary(g => g.Key, g => g.Count());
+        foreach (var (parent, amount) in SumSpendByParent(parentEntity, rows))
+        {
+            if (result.ContainsKey(parent))
+            {
+                result[parent] = new PendingSpendReading(amount, openCount.GetValueOrDefault(parent));
+            }
         }
 
         return result;
