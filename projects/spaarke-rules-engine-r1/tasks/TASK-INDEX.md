@@ -121,7 +121,7 @@ The Phase column follows spec scope. The date library and calendars (100, 103, 1
 | 603 | Decision wizard flows (PCT national phase, pay-or-abandon) | 1 | 🔲 [open] | 406, 410 | W14 | true | sonnet / xhigh | FULL | frontend, react, fluent-ui | FR-19 | IP 043 overlap resolved 2026-12-13: the engine owns the Decide-lane wizard UI (ownership-split §1-2); waits on 406, 410 |
 | 604 | MCP read-only rules tools | 1 | ✅ [done] | 210, 408, 419 | W12c | true | sonnet / high | FULL | bff-api, endpoints | FR-38 | startable after deps |
 | 605 | MCP simulate tool and date echo check | 1 | 🔲 [open] | 414, 418, 604 | W13b | true | opus / high | FULL | bff-api, auth | FR-38 | echo-check placement (spec gap) |
-| 606 | Rules browser code page | 1 | 🔲 [open] | 112, 210, 419 | W12b | true | sonnet / high | FULL | frontend, react, fluent-ui | FR-39 | startable after deps |
+| 606 | Rules browser code page | 1 | ✅ [done] | 112, 210, 419 | W12b | true | sonnet / high | FULL | frontend, react, fluent-ui | FR-39 | startable after deps |
 | 607 | Docketing administration code page | 1 | 🔲 [open] | 414, 418 | W13a | true | sonnet / high | FULL | frontend, react, fluent-ui | FR-26, FR-39 | startable after deps |
 | 608 | Docket build review and apply UI | 1 | 🔲 [open] | 416, 607 | W14 | true | sonnet / high | FULL | frontend, react, fluent-ui | FR-25, FR-39 | startable after deps |
 | 700 | Deploy Phase 1 schema and seeders to DEV | 1 | 🔲 [open] | 300, 301, 302, 303, 304 | W09b | false | sonnet / high | STANDARD | deploy, dataverse, solution | FR-14, FR-15 | **owner OK** (live DEV change) |
