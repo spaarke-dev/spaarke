@@ -1,7 +1,7 @@
+using System.Collections.Frozen;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
-using System.Collections.Frozen;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse.Invariants;
 
@@ -20,8 +20,9 @@ namespace Spaarke.Dataverse.FieldMapping;
 ///
 /// <para>Extracted from the Office creation core (task 030 Step 9.5 review, CLAUDE.md §11.5; that core was deleted by
 /// field mapping task 018c): the rule engine changes when the Field Mapping Framework changes, the creation service
-/// changes when an entity's creation rules change — two reasons to change, so two files. Internal static, not a DI
-/// registration (ADR-010); public only so the BFF and the onboarding job can call it.</para>
+/// changes when an entity's creation rules change — two reasons to change, so two files. Static, not a DI
+/// registration (ADR-010). Public since task 015 step 2, so the BFF and the onboarding job can call it: no assembly boundary holds
+/// the entry points any more; every call under <c>src/server/**</c> is held by <c>MappingSourceCallerMaskGuardTests</c>.</para>
 ///
 /// <para><b>Semantics</b> mirror the former client engine (deleted in field-mapping-server-write-path-r1 task 035): rules in
 /// <c>ExecutionOrder</c>; Copy (scalar + lookup), Default (literal), Concat / Template (one <c>{field}</c> resolver);

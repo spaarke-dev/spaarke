@@ -92,7 +92,8 @@ public class MappingSourceCallerMaskGuardTests
                 "the source by a listed Filing edge only, the same one row is then read app-only for exactly its mapped columns " +
                 "except the access-model columns (RetrieveFilingParentValuesAppOnlyAsync), after the caller's Read probe and the " +
                 "caller's own read returned it; every other push has no app-only read to mask. The entry is " +
-                "ApplyCopyOverwrite, which is internal to the BFF and is called here only. The call may be made from this one member."),
+                "ApplyCopyOverwrite, public since onboarding task 015 step 2 (the engine is in Spaarke.Dataverse); outside this one member a " +
+                "call is held only by this src/server/** scan. The call may be made from this one member."),
         };
 
     /// <summary>
@@ -137,6 +138,20 @@ public class MappingSourceCallerMaskGuardTests
             "source is read app-only, which ignores field-level security; mask it first:\n" +
             "  source = await MappingSourceCallerMask.ApplyAsync(callerClient, table, id, appRead, sourceColumns, logger, ct);\n" +
             "and pass that local (or a literal null). " + string.Join("\n", offenders));
+    }
+
+    [Fact(DisplayName = "015 step 2: ApplyCopyOverwrite (public since the move) is called from the push's one member only")]
+    public void ApplyCopyOverwrite_IsCalledOnlyByThePush()
+    {
+        var callers = SourceScan.ServerSourceFiles()
+            .Select(f => (Path: SourceScan.Relative(f).Replace('\\', '/'), Text: SourceScan.ReadText(f)))
+            .Where(f => !Allowlist.ContainsKey(f.Path))
+            .SelectMany(f => System.Text.RegularExpressions.Regex.Matches(f.Text, @"\bApplyCopyOverwrite\s*\(", System.Text.RegularExpressions.RegexOptions.None).Select(_ => f.Path))
+            .ToArray();
+
+        Assert.True(callers.Length == 1 && callers[0] == "src/server/api/Sprk.Bff.Api/Api/FieldMappings/FieldMappingEndpoints.cs",
+            "ApplyCopyOverwrite is public since onboarding task 015 step 2; a new caller needs field-mapping-r1's review and an " +
+            "UnmaskedCallExemptions entry or the mask. Callers: " + string.Join(", ", callers));
     }
 
     [Fact(DisplayName = "#2188: every per-member unmasked-call exemption is still used, names a member that exists and gives a reason")]
@@ -343,7 +358,7 @@ public class MappingSourceCallerMaskGuardTests
     /// point would take a source the scan never looks at. Reflection, not text, so a rename or a formatting trick cannot hide it.
     /// Not covered: properties and fields holding a source, a method's return type, nested types, and calls made by reflection.
     /// </summary>
-    [Fact(DisplayName = "#2188: CreateTimeFieldMapping's only non-private methods that can take a source are ApplyFillOnly and the internal ApplyCopyOverwrite")]
+    [Fact(DisplayName = "#2188: CreateTimeFieldMapping's only non-private methods that can take a source are ApplyFillOnly and ApplyCopyOverwrite (public since 015 step 2; its calls are held by the scan)")]
     public void TheEngine_OffersNoOtherPathThatTakesASourceEntity()
     {
         var engine = typeof(global::Spaarke.Dataverse.FieldMapping.CreateTimeFieldMapping);
