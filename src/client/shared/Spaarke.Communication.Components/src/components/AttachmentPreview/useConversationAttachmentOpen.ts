@@ -8,6 +8,11 @@
  * previews the clicked one, and returns the props for `<RichFilePreviewDialog {...dialogProps} />`, which the host
  * renders exactly as `EmailReadingAttachments` does. An attachment without a `documentId` opens nothing.
  *
+ * It also owns the open-failure message, which the three hosts each kept as a copy (#2866): a failed "Open in desktop",
+ * "Open in web" or "Copy link" sets `openError` and closes the preview (the host shows the error in a bar behind the
+ * dialog), and every new open clears it first. The host renders the bar from `openError` and dismisses it with
+ * `dismissOpenError`.
+ *
  * Opening goes only through the existing `/api/documents/{id}/preview-url` and `/open-links` routes (via the
  * host's `apiService`), as the caller; nothing is cached across users.
  *
@@ -35,14 +40,24 @@ export interface IConversationAttachmentMessage {
   attachments: IConversationAttachment[];
 }
 
-/** Host inputs: everything `useAttachmentPreview` takes except `items`, which this hook owns. */
-export type IUseConversationAttachmentOpenOptions = Omit<IUseAttachmentPreviewOptions, 'items'>;
+/**
+ * Host inputs: everything `useAttachmentPreview` takes except `items` and the open-failure wiring
+ * (`onOpenDesktopError`, `onOpenError`, `closeOnOpenDesktopError`), which this hook owns.
+ */
+export type IUseConversationAttachmentOpenOptions = Omit<
+  IUseAttachmentPreviewOptions,
+  'items' | 'onOpenDesktopError' | 'onOpenError' | 'closeOnOpenDesktopError'
+>;
 
 export interface IUseConversationAttachmentOpenResult {
   /** Pass to `ConversationView.onOpenAttachment`. */
   onOpenAttachment: (attachment: IConversationAttachment, message: IConversationAttachmentMessage) => void;
   /** Props for `<RichFilePreviewDialog>`; `null` while nothing is previewed. */
   dialogProps: IAttachmentPreviewDialogProps | null;
+  /** The last open failure's plain message, for the host's error bar; `null` when there is none. */
+  openError: string | null;
+  /** Clears `openError` (the error bar's Dismiss). */
+  dismissOpenError: () => void;
 }
 
 /** Map a message attachment to the list item the preview hook reads. Exported for hosts that need the same mapping. */
@@ -61,10 +76,20 @@ export function useConversationAttachmentOpen(
   opts: IUseConversationAttachmentOpenOptions
 ): IUseConversationAttachmentOpenResult {
   const [items, setItems] = React.useState<IAttachmentItem[]>([]);
-  const { handleRowActivate, dialogProps } = useAttachmentPreview({ ...opts, items });
+  const [openError, setOpenError] = React.useState<string | null>(null);
+  const { handleRowActivate, dialogProps } = useAttachmentPreview({
+    ...opts,
+    items,
+    onOpenDesktopError: setOpenError,
+    onOpenError: setOpenError,
+    // The host's error bar renders behind the dialog; close the preview so the message is not hidden behind it.
+    closeOnOpenDesktopError: true,
+  });
 
   const onOpenAttachment = React.useCallback(
     (attachment: IConversationAttachment, message: IConversationAttachmentMessage): void => {
+      // A new open starts clean: the previous failure's bar is cleared before the next attempt.
+      setOpenError(null);
       if (!attachment.documentId) return;
       // Browse list = this message's attachments that resolve to a document (the chips that have an Open button).
       const documented = message.attachments.filter(a => !!a.documentId).map(toAttachmentItem);
@@ -77,5 +102,7 @@ export function useConversationAttachmentOpen(
     [handleRowActivate]
   );
 
-  return { onOpenAttachment, dialogProps };
+  const dismissOpenError = React.useCallback(() => setOpenError(null), []);
+
+  return { onOpenAttachment, dialogProps, openError, dismissOpenError };
 }
