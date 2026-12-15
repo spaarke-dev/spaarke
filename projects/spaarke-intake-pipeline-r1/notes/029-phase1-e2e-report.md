@@ -46,6 +46,14 @@ Test User 1 opened RQST-0026's approval in Record Decisions (no decision taken; 
 - Clause table opens the analysis record in one click (regarding RQST-0026), but its workspace stays empty and the assistant reports a 403 on session create: **#3498** (analysis surfaces refuse an analysis filed under a service request; fails closed). Not a #4120 defect, but #3498 is now visible on the approval path.
 - The fresh Front Door NDA (step 1) still covers evidence written at raise time rather than by a later fill.
 
+### Re-check on build 89 (884d3aa147, includes the #3498 fix #4307) — 2026-12-15 ~16:57Z, Test User 1: #3498 PASS; Workspace still empty from other defects
+Opened RQST-0026's analysis (`NDA review - Spaarke NDA – Mutual v1.3`, regarding RQST-0026) on its record form as Test User 1.
+- **#3498: PASS.** Chat session create now answers 201 (was 403 on build 84); the session's commands and history load (200). The assistant pane works.
+- Workspace pane still empty, from three causes unrelated to #3498:
+  - **#4338 (new, filed):** the Console's open-existing read expands the agreement-type lookup by its column name; Dataverse answers 400 on every analysis (the navigation-property name returns 200). The document never loads into the Workspace.
+  - **#2197 (known):** `sessions/by-analysis/{id}` answers 403 for every analysis (the id is read as a document id), so the analysis's earlier session is not found.
+  - Standalone chat context answers 400 for an analysis (entity type not on its allowlist); harmless, in the area of #4309.
+
 ## A5 status emails, RQST-0023 (approved 2026-12-11 05:25Z, pre-fix build)
 - Bell message posted on the request at 05:25:42Z: PASS.
 - One status email (Returned, 05:25:50Z): **PASS, as designed.** The request's audit history shows "send email updates" was off at submit (03:40:41Z) and switched on at 03:53:55Z, after the stage changes to In review (03:43:41Z) and Awaiting approval (03:47:27Z). Only the Returned change happened while it was on. The run's state records no status-email failure. (First read as a defect; corrected on 2026-12-14 from the audit rows.)
