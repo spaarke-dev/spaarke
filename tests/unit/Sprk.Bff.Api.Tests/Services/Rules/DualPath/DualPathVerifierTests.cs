@@ -143,13 +143,41 @@ public sealed class DualPathVerifierTests
     {
         var verdict = _verifier.Verify(
             Dp.Feed(facts: [Dp.Fact("responsePeriodDays", "90")]),
-            Dp.Email(facts: [Dp.Fact("responsePeriodDays", " 60 ")]));
+            Dp.Email(facts: [Dp.Fact("responsePeriodDays", "60")]));
 
         verdict.Outcome.Should().Be(DualPathOutcome.FactsDiffer);
         verdict.Differences.Should().ContainSingle().Which.Should().Be(new DualPathDifference("fact:responsePeriodDays", "90", "60"));
         verdict.Candidate.Band.Should().Be(ConfidenceBand.Red);
         verdict.Candidate.BandReasons.Should().Contain([DualPathCodes.FactsDiffer, GateCodes.FactsConflict]);
         verdict.Candidate.Facts.Where(f => f.Name == "responsePeriodDays").Should().HaveCount(2);
+    }
+
+    [Fact(DisplayName = "510: '90' against '90 ' is a disagreement (exact comparison, as the deduper's), never Agreed with a red candidate")]
+    public void ADifferenceInWhitespace_IsADisagreement_NotAgreedWithRed()
+    {
+        var feed = Dp.Feed(facts: [Dp.Fact("responsePeriodDays", "90")]);
+        var email = Dp.Email(facts: [Dp.Fact("responsePeriodDays", "90 ")]);
+
+        // The deduper itself calls these two values a conflict, so the verifier must not call them agreement.
+        CandidateDeduper.Merge(feed, email).Candidate.BandReasons.Should().Contain(GateCodes.FactsConflict);
+
+        var verdict = _verifier.Verify(feed, email);
+
+        verdict.Outcome.Should().Be(DualPathOutcome.FactsDiffer);
+        verdict.Marker.Should().BeNull();
+        verdict.Differences.Should().ContainSingle().Which.Should().Be(new DualPathDifference("fact:responsePeriodDays", "90", "90 "));
+        verdict.Candidate.Band.Should().Be(ConfidenceBand.Red);
+    }
+
+    [Fact(DisplayName = "510: a fact name that differs only in whitespace is not the same fact (exact, as the deduper's)")]
+    public void AFactName_DifferingInWhitespace_IsAnotherFact()
+    {
+        var verdict = _verifier.Verify(
+            Dp.Feed(facts: [Dp.Fact("responsePeriodDays", "90")]),
+            Dp.Email(facts: [Dp.Fact("responsePeriodDays ", "60")]));
+
+        verdict.Outcome.Should().Be(DualPathOutcome.Agreed);
+        verdict.Candidate.Band.Should().Be(ConfidenceBand.Yellow, "the deduper groups by exact name, so it sees no conflict either");
     }
 
     [Fact(DisplayName = "510: every difference is listed and the outcome is the first that applies (a date and a fact differing is a date difference)")]
@@ -222,21 +250,66 @@ public sealed class DualPathVerifierTests
 
     // ── A candidate a person already handled ───────────────────────────────────────────────────────────────────────────
 
-    [Theory(DisplayName = "510: a confirmed, corrected or dismissed candidate is never reopened or rewritten by a conflicting copy")]
+    [Theory(DisplayName = "510: a handled (confirmed, corrected, dismissed) feed candidate is left as it is, and the conflicting pending email copy is the red candidate")]
     [InlineData(100000001)] // Confirmed (CandidateState is internal, so the stored option value is the parameter)
     [InlineData(100000002)] // Corrected
     [InlineData(100000004)] // Dismissed
-    public void ATerminalCandidate_IsReturnedUnchanged_OnADisagreement(int stored)
+    public void AHandledAuthoritativeCandidate_IsUntouched_AndThePendingCopyIsRed(int stored)
     {
-        var state = (CandidateState)stored;
-        var handled = Dp.Feed(Dp.Dec1) with { State = state, ActionEventId = Guid.NewGuid() };
+        var handled = Dp.Feed(Dp.Dec1) with { State = (CandidateState)stored, ActionEventId = Guid.NewGuid() };
+        var snapshot = handled with { };
         var late = Dp.Email(Dp.Dec2);
 
-        var verdict = _verifier.Verify(late, handled);
+        foreach (var verdict in new[] { _verifier.Verify(late, handled), _verifier.Verify(handled, late) })
+        {
+            verdict.Outcome.Should().Be(DualPathOutcome.DateDiffers);
+            verdict.Differences.Should().ContainSingle().Which.Should().Be(new DualPathDifference("officeDate", "2026-12-01", "2026-12-02"));
+            verdict.Candidate.Id.Should().Be(late.Id, "the red candidate is the pending reading");
+            verdict.Candidate.State.Should().Be(CandidateState.Pending);
+            verdict.Candidate.ActionEventId.Should().BeNull();
+            verdict.Candidate.Band.Should().Be(ConfidenceBand.Red);
+            verdict.Candidate.BandReasons.Should().Contain([DualPathCodes.DateDiffers, GateCodes.FactsConflict]);
+            verdict.Candidate.Sources.Select(s => s.Channel).Should().BeEquivalentTo([CandidateChannel.Email, CandidateChannel.OfficeFeed], "it cites the handled reading's source too");
+            verdict.Candidate.Facts.Where(f => f.Name == "dualPath.officeDate").Select(f => f.Value).Should().BeEquivalentTo(["2026-12-01", "2026-12-02"]);
+            verdict.Candidate.OfficeDate.Should().Be(Dp.Dec2, "the pending reading's own key; the handled candidate keeps its own");
+            handled.Should().Be(snapshot, "a handled candidate is never rewritten");
+        }
+    }
+
+    [Theory(DisplayName = "510: a handled email candidate against a conflicting pending feed candidate: the feed one is the red candidate, the handled one is untouched")]
+    [InlineData(100000001)]
+    [InlineData(100000002)]
+    [InlineData(100000004)]
+    public void AHandledOtherCandidate_IsUntouched_AndThePendingAuthoritativeOneIsRed(int stored)
+    {
+        var handled = Dp.Email(Dp.Dec2) with { State = (CandidateState)stored, ActionEventId = Guid.NewGuid() };
+        var snapshot = handled with { };
+        var pending = Dp.Feed(Dp.Dec1, facts: [Dp.Fact("responsePeriodDays", "90")]);
+
+        var verdict = _verifier.Verify(pending, handled);
 
         verdict.Outcome.Should().Be(DualPathOutcome.DateDiffers);
-        verdict.Differences.Should().ContainSingle();
-        verdict.Candidate.Should().Be(handled);
+        verdict.Candidate.Id.Should().Be(pending.Id);
+        verdict.Candidate.State.Should().Be(CandidateState.Pending);
+        verdict.Candidate.Band.Should().Be(ConfidenceBand.Red);
+        verdict.Candidate.Sources.Should().HaveCount(2);
+        verdict.Candidate.Facts.Should().Contain(f => f.Name == "responsePeriodDays");
+        CandidateDeduper.HasConflict(verdict.Candidate.Facts).Should().BeTrue();
+        handled.Should().Be(snapshot);
+    }
+
+    [Fact(DisplayName = "510: when both candidates were already handled, the authoritative one is returned unchanged and the differences are on the verdict (known limit K)")]
+    public void WhenBothAreHandled_TheAuthoritativeOneIsReturnedUnchanged_WithTheDifferences()
+    {
+        var feed = Dp.Feed(Dp.Dec1) with { State = CandidateState.Confirmed, ActionEventId = Guid.NewGuid() };
+        var email = Dp.Email(Dp.Dec2) with { State = CandidateState.Dismissed };
+
+        var verdict = _verifier.Verify(email, feed);
+
+        verdict.Outcome.Should().Be(DualPathOutcome.DateDiffers);
+        verdict.Differences.Should().ContainSingle().Which.Should().Be(new DualPathDifference("officeDate", "2026-12-01", "2026-12-02"));
+        verdict.Candidate.Should().Be(feed);
+        verdict.Marker.Should().BeNull();
     }
 
     [Fact(DisplayName = "510: an agreeing copy of a handled candidate only adds its source")]
@@ -286,6 +359,7 @@ public sealed class DualPathVerifierTests
         var periods = new[] { "90", "60" };
         var checkedPairs = 0;
 
+        var handledStates = new[] { CandidateState.Confirmed, CandidateState.Corrected, CandidateState.Dismissed };
         var firsts = new List<DocketCandidate>();
         foreach (var channel in channels)
             foreach (var method in methods)
@@ -307,15 +381,39 @@ public sealed class DualPathVerifierTests
             {
                 var a = firsts[i];
                 var b = firsts[(i + (k * 37)) % firsts.Count];
+
+                // Spread the handled states over the pairs: neither handled, the first, the second, or both.
+                var aHandled = (i + k) % 4 is 1 or 3;
+                var bHandled = (i + k) % 4 is 2 or 3;
+                if (aHandled)
+                    a = a with { State = handledStates[(i + k) % handledStates.Length], ActionEventId = Guid.NewGuid() };
+                if (bHandled)
+                    b = b with { State = handledStates[(i + 2 * k) % handledStates.Length], ActionEventId = Guid.NewGuid() };
+
                 var verdict = _verifier.Verify(a, b);
                 checkedPairs++;
 
                 verdict.Candidate.Band.Should().BeOneOf(ConfidenceBand.Yellow, ConfidenceBand.Red);
                 ((int)verdict.Candidate.Band).Should().NotBe(100000000, "the stored Green option value is never used");
-                if (verdict.Outcome != DualPathOutcome.Agreed)
-                    verdict.Candidate.Band.Should().Be(ConfidenceBand.Red, "any disagreement is red");
-                else
+                if (verdict.Outcome == DualPathOutcome.Agreed)
+                {
                     verdict.Marker.Should().Be(DualPathCodes.AgreedMarker);
+                }
+                else if (aHandled && bHandled)
+                {
+                    // Known limit K: both were handled; the authoritative one stands unchanged and the differences are on the verdict.
+                    verdict.Candidate.IsTerminal.Should().BeTrue();
+                    verdict.Candidate.Should().Match<DocketCandidate>(c => c == a || c == b);
+                    verdict.Differences.Should().NotBeEmpty();
+                }
+                else
+                {
+                    // Any disagreement, with one reading handled or none: a red candidate exists, and it is a pending one (a handled one is never rewritten).
+                    verdict.Candidate.Band.Should().Be(ConfidenceBand.Red, "any disagreement is red");
+                    verdict.Candidate.IsTerminal.Should().BeFalse("the red candidate is never a handled one");
+                    verdict.Candidate.BandReasons.Should().Contain(GateCodes.FactsConflict);
+                    CandidateDeduper.HasConflict(verdict.Candidate.Facts).Should().BeTrue();
+                }
             }
 
         checkedPairs.Should().BeGreaterThan(10_000);

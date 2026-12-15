@@ -45,9 +45,10 @@ internal sealed record DualPathDifference(string Field, string AuthoritativeValu
 /// </summary>
 /// <param name="Outcome">How the comparison came out.</param>
 /// <param name="Candidate">The one candidate that stands for both readings: yellow (never green) with both sources when they agree, red with both values as conflicting facts when they do not.
-/// A candidate a person already handled (confirmed, corrected, dismissed) is returned as it is: a late or conflicting copy never reopens it.</param>
+/// A candidate a person already handled (confirmed, corrected, dismissed) is never reopened or rewritten: an agreeing copy only adds its source; on a disagreement
+/// this is the other, pending reading, red, with both values and the handled one's sources (when both were handled, the authoritative one, unchanged).</param>
 /// <param name="Differences">Everything that differs, with both values; empty when the paths agree.</param>
-/// <param name="AuthoritativeSide">The side whose reading stands on <paramref name="Candidate"/> (deterministic over AI, then feed over third-party data, email and request).</param>
+/// <param name="AuthoritativeSide">The side whose reading stands on <paramref name="Candidate"/> (deterministic over AI, then feed over third-party data, email and request); when the other reading was already handled, the candidate is built on the other, pending one.</param>
 /// <param name="OtherSide">The other side.</param>
 /// <param name="Marker"><see cref="DualPathCodes.AgreedMarker"/> when the paths agreed; null otherwise.</param>
 /// <param name="EscalationNote">A constant sentence for the review card when the paths disagree about the right itself; null otherwise.</param>

@@ -20,11 +20,13 @@ namespace Sprk.Bff.Api.Services.Rules.Intake.DualPath;
 /// (<see cref="GateCodes.FactsConflict"/> is recomputed from them on every later merge, so a third signal cannot lift the candidate back to
 /// yellow). The authoritative path's right, code and date stand on it: a deterministic reading over an AI reading, then the feed over third-party
 /// data, email and request (design 9.0 step 4: "the authenticated feed wins, and the mismatch is shown"). Disagreement about the right itself
-/// carries an escalation note.</para>
+/// carries an escalation note. When one reading was already handled (confirmed, corrected, dismissed) it is left as it is, never reopened or
+/// rewritten, and the red candidate is the other (pending) reading, citing the handled one's sources; when both were handled, the authoritative
+/// one is returned unchanged and the differences are on the verdict only.</para>
 /// <para><b>Deterministic.</b> Pure over the two candidates: no clock, no store, no AI model call, no logging (the values are client data,
 /// ADR-015). The same two candidates give the same verdict whichever is passed first.</para>
-/// <para><b>Known limits.</b> Fact values are compared as exact trimmed text, so two spellings of one date in an extracted fact read as a
-/// difference (red: the safe direction). A fact only one path extracted is not compared. The stated-period-versus-computed check of design 9.1
+/// <para><b>Known limits.</b> Fact names and values are compared as exact text (as the deduper does), so two spellings of one date, or a value with a stray
+/// space, read as a difference (red: the safe direction). A fact only one path extracted is not compared. The stated-period-versus-computed check of design 9.1
 /// step 5 is not here (it needs the Action type's stated-period fact and the response member of the plan; see the task notes).</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: the task 500 deduper (the merge on agreement is its merge), the
 /// candidate contract, <c>PlanJson</c> (the plan reader). (2) Extension: a comparison step on top of them, in its own folder; the deduper cannot do
@@ -51,19 +53,24 @@ internal sealed class DualPathVerifier
         var terminal = authoritative.IsTerminal ? authoritative : other.IsTerminal ? other : null;
 
         DocketCandidate candidate;
-        if (terminal is not null)
+        if (outcome == DualPathOutcome.Agreed)
         {
-            // A candidate a person already handled is never reopened or rewritten: an agreeing copy only adds its source (the deduper's rule),
-            // a conflicting one is reported in the verdict and changes nothing.
-            candidate = outcome == DualPathOutcome.Agreed
-                ? CandidateDeduper.Merge(terminal, ReferenceEquals(terminal, authoritative) ? other : authoritative).Candidate
-                : terminal;
+            // An agreeing copy of a candidate a person already handled only adds its source (the deduper's rule); otherwise the deduper's merge.
+            var (into, from) = terminal is not null && ReferenceEquals(terminal, other) ? (other, authoritative) : (authoritative, other);
+            candidate = CandidateDeduper.Merge(into, from).Candidate;
+        }
+        else if (authoritative.IsTerminal && other.IsTerminal)
+        {
+            // Known limit K: both readings were already handled (two people, or two sessions, decided one Action twice). Neither is reopened or
+            // rewritten; the authoritative one is returned as it is and the differences are on the verdict for whoever reads it.
+            candidate = authoritative;
         }
         else
         {
-            candidate = outcome == DualPathOutcome.Agreed
-                ? CandidateDeduper.Merge(authoritative, other).Candidate
-                : Disagreed(authoritative, other, found);
+            // A reading a person already handled is never reopened or rewritten, and a disagreement is never yellow with nothing red: the red
+            // candidate is the pending reading, carrying both values and citing the handled reading's sources. The handled one is left as it is.
+            var (pending, handled) = authoritative.IsTerminal ? (other, authoritative) : (authoritative, other);
+            candidate = Disagreed(pending, handled, found);
         }
 
         return new DualPathVerdict(
@@ -118,30 +125,31 @@ internal sealed class DualPathVerifier
     private static string Iso(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     private static IEnumerable<string> SharedFactNames(DocketCandidate a, DocketCandidate b) =>
-        a.Facts.Select(f => f.Name.Trim()).Where(IsExtracted)
-            .Intersect(b.Facts.Select(f => f.Name.Trim()).Where(IsExtracted), StringComparer.Ordinal)
+        a.Facts.Select(f => f.Name).Where(IsExtracted)
+            .Intersect(b.Facts.Select(f => f.Name).Where(IsExtracted), StringComparer.Ordinal)
             .Order(StringComparer.Ordinal);
 
     /// <summary>The verifier's own conflict facts are output, not extraction: they are never compared.</summary>
     private static bool IsExtracted(string name) => !name.StartsWith(DualPathCodes.FactPrefix, StringComparison.Ordinal);
 
+    /// <summary>Names and values are compared exactly, as the deduper's merge and <see cref="CandidateDeduper.HasConflict"/> do: a verdict of agreement must never sit on a merged candidate that the deduper makes red for a fact conflict.</summary>
     private static List<string> ValuesOf(DocketCandidate candidate, string name) =>
-        candidate.Facts.Where(f => string.Equals(f.Name.Trim(), name, StringComparison.Ordinal))
-            .Select(f => f.Value.Trim()).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        candidate.Facts.Where(f => string.Equals(f.Name, name, StringComparison.Ordinal))
+            .Select(f => f.Value).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
 
-    /// <summary>The red candidate for a disagreement: the authoritative reading's key, both sources, both values as conflicting facts.</summary>
+    /// <summary>The red candidate for a disagreement, built on <paramref name="basis"/> (the authoritative reading, or the pending one when the other was already handled): its key, both sources, both values as conflicting facts.</summary>
     private static DocketCandidate Disagreed(
-        DocketCandidate authoritative, DocketCandidate other, List<(DualPathOutcome Kind, DualPathDifference Difference)> found)
+        DocketCandidate basis, DocketCandidate counterpart, List<(DualPathOutcome Kind, DualPathDifference Difference)> found)
     {
-        var sources = authoritative.Sources.ToList();
-        foreach (var source in other.Sources)
+        var sources = basis.Sources.ToList();
+        foreach (var source in counterpart.Sources)
         {
             if (!sources.Any(s => s.Channel == source.Channel && string.Equals(s.SignalRef, source.SignalRef, StringComparison.Ordinal)))
                 sources.Add(source);
         }
 
-        var facts = authoritative.Facts.ToList();
-        foreach (var fact in other.Facts)
+        var facts = basis.Facts.ToList();
+        foreach (var fact in counterpart.Facts)
         {
             if (!facts.Any(f => string.Equals(f.Name, fact.Name, StringComparison.Ordinal) && string.Equals(f.Value, fact.Value, StringComparison.Ordinal)))
                 facts.Add(fact);
@@ -156,19 +164,19 @@ internal sealed class DualPathVerifier
             facts.Add(new ExtractedFact(name, difference.OtherValue));
         }
 
-        var reasons = authoritative.BandReasons.Concat(other.BandReasons)
+        var reasons = basis.BandReasons.Concat(counterpart.BandReasons)
             .Append(GateCodes.FactsConflict)
             .Concat(found.Select(f => f.Kind).Distinct().Order().Select(CodeOf))
             .Distinct(StringComparer.Ordinal)
             .ToList();
 
-        return authoritative with
+        return basis with
         {
             Sources = sources,
             Facts = facts,
             Band = ConfidenceBand.Red,
             BandReasons = reasons,
-            SourceDocumentId = authoritative.SourceDocumentId ?? other.SourceDocumentId,
+            SourceDocumentId = basis.SourceDocumentId ?? counterpart.SourceDocumentId,
         };
     }
 
