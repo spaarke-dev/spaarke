@@ -513,6 +513,42 @@ public sealed class EmailDocumentRefileDelegationChatToolTests : IClassFixture<E
         World.StampedAccess("sprk_document", Standalone).Should().Be(newLevel, "an inherited value follows the new parent");
     }
 
+    [Fact]
+    public async Task B6_ADocumentNarrowedByHand_ReFiledByTheTool_ToAStandardMatter_StaysRestricted()
+    {
+        // Must not loosen: the tool's own re-file refreshes through the step, which keeps the document's own narrowing.
+        OrdinaryDocumentBetween(Standard, Standard);
+        World.NarrowedByHand(Standalone, OldMatter);
+
+        var result = await MoveAsync(Standalone);
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        Held(World.Row(Standalone), "sprk_matter").Should().Be(NewMatter);
+        World.StampedAccess("sprk_document", Standalone).Should().Be(Restricted, "its own narrowing is never loosened");
+        World.OwnNarrowingRecorded(Standalone).Should().Be(Restricted, "the own narrowing is still recorded");
+        World.Stamps.AccessPermissionWrites.Should().NotContain(w => w.Table == "sprk_document" && w.Id == Standalone && w.Value != Restricted);
+    }
+
+    [Fact]
+    public async Task B6_AnEmailAttachmentNarrowedByHand_MovedWithItsCommunicationByTheTool_StaysRestricted()
+    {
+        World.StandardDocuments();
+        World.Stamps
+            .Add("sprk_matter", OldMatter, ("sprk_accesspermission", new OptionSetValue(Standard)))
+            .Add("sprk_matter", NewMatter, ("sprk_accesspermission", new OptionSetValue(Standard)));
+        World.NarrowedByHand(Attachment, OldMatter);
+
+        var result = await MoveAsync(Eml);
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        Held(World.CommunicationRow, "sprk_regardingmatter").Should().Be(NewMatter, "the communication was re-filed");
+        foreach (var document in EmailDocuments)
+            Held(World.Row(document), "sprk_matter").Should().Be(NewMatter);
+        World.StampedAccess("sprk_document", Attachment).Should().Be(Restricted, "its own narrowing is never loosened");
+        World.OwnNarrowingRecorded(Attachment).Should().Be(Restricted);
+        World.Stamps.AccessPermissionWrites.Should().NotContain(w => w.Table == "sprk_document" && w.Id == Attachment && w.Value != Restricted);
+    }
+
     private void OrdinaryDocuments()
     {
         World.StandardDocuments();

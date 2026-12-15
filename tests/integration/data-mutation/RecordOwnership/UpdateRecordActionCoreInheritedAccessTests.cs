@@ -108,6 +108,22 @@ public sealed class UpdateRecordActionCoreInheritedAccessTests
     }
 
     [Fact]
+    public async Task B6_ADocumentNarrowedByHand_ReFiledByTheCore_ToAStandardMatter_StaysRestricted()
+    {
+        // Must not loosen: the core's re-file refreshes through the step, which keeps the document's own narrowing.
+        OrdinaryDocumentBetween(Standard, Standard);
+        _world.NarrowedByHand(Ordinary, OldMatter);
+
+        await Core().UpdateAsync(MoveToNewMatter(Person), CancellationToken.None);
+
+        _writes.Should().ContainSingle(w => w.Table == "sprk_document" && w.Id == Ordinary);
+        Held(_world.Row(Ordinary), "sprk_matter").Should().Be(NewMatter);
+        _world.StampedAccess("sprk_document", Ordinary).Should().Be(Restricted, "its own narrowing is never loosened");
+        _world.OwnNarrowingRecorded(Ordinary).Should().Be(Restricted, "the own narrowing is still recorded");
+        _world.Stamps.AccessPermissionWrites.Should().NotContain(w => w.Table == "sprk_document" && w.Id == Ordinary && w.Value != Restricted);
+    }
+
+    [Fact]
     public async Task AWriteThatIsNoReFile_RefreshesNothing()
     {
         // Must-not-fire control: a plain column write reaches no reparent, so no Access Permission is written.

@@ -313,6 +313,23 @@ internal sealed class EmailFilingMirrorWorld
         SecureExitCaller = caller,
     };
 
+    /// <summary>
+    /// Task 156 review B6: <paramref name="document"/> (filed to <paramref name="matter"/>, Standard) was narrowed by hand to
+    /// Restricted: its stored value and its own record (<see cref="AccessInheritance.Column"/>, own Restricted over a Standard
+    /// floor) both say so. A re-file of it to a Standard record must never loosen it.
+    /// </summary>
+    public EmailFilingMirrorWorld NarrowedByHand(Guid document, Guid matter)
+    {
+        Stamps.Set("sprk_document", document, "sprk_accesspermission", new OptionSetValue(Restricted));
+        Stamps.Set("sprk_document", document, AccessInheritance.Column,
+            new AccessInheritance([$"sprk_matter:{matter:D}"], false, Standard, false, Restricted).Serialize());
+        return this;
+    }
+
+    /// <summary>The own narrowing <see cref="Stamps"/> records on <paramref name="document"/> now (null: none recorded).</summary>
+    public int? OwnNarrowingRecorded(Guid document) =>
+        AccessInheritance.Parse(Stamps.ValueOf<string>("sprk_document", document, AccessInheritance.Column)).Value?.OwnPermission;
+
     /// <summary>The Access Permission <see cref="Stamps"/> holds on a row now (null: none).</summary>
     public int? StampedAccess(string table, Guid id) =>
         Stamps.ValueOf<OptionSetValue>(table, id, "sprk_accesspermission")?.Value;
