@@ -114,15 +114,19 @@ internal static class DocumentPutEmailRefile
                 changes[column] = value == Guid.Empty ? null : new EntityReference(table, value);
         }
 
-        // The columns the write path sets (DataverseServiceClientImpl.UpdateDocumentAsync).
-        Set("sprk_matter", "sprk_matter", request.MatterLookup);
-        Set("sprk_project", "sprk_project", request.ProjectLookup);
-        Set("sprk_invoice", "sprk_invoice", request.InvoiceLookup);
-        Set("sprk_workassignment", "sprk_workassignment", request.WorkAssignmentLookup);
-        Set("sprk_relatedevent", "sprk_event", request.EventLookup);
-        Set("sprk_relatedtodo", "sprk_todo", request.TodoLookup);
-        Set("sprk_relatedcontact", "contact", request.ContactLookup);
-        Set("sprk_parentdocument", "sprk_document", request.ParentDocumentLookup);
+        // An association property's column, as the write path sets it (DataverseServiceClientImpl.UpdateDocumentAsync): THE
+        // association map (DocumentAssociationMap), never a second list of the link vocabulary.
+        void Associate(string table, Guid? id) =>
+            Set(DocumentAssociationMap.AssociationFieldFor(table)!.LogicalName, table, id);
+
+        Associate("sprk_matter", request.MatterLookup);
+        Associate("sprk_project", request.ProjectLookup);
+        Associate("sprk_invoice", request.InvoiceLookup);
+        Associate("sprk_workassignment", request.WorkAssignmentLookup);
+        Associate("sprk_event", request.EventLookup);
+        Associate("sprk_todo", request.TodoLookup);
+        Associate("contact", request.ContactLookup);
+        Set(EmailDocumentCommunicationLink.ParentDocumentColumn, "sprk_document", request.ParentDocumentLookup);
         Set("sprk_email", "email", request.EmailLookup);
         if (request.IsEmailArchive.HasValue)
             changes[EmailDocumentCommunicationLink.EmailArchiveColumn] = null;
