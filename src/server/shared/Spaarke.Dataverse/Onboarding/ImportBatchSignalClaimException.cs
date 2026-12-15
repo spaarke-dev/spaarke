@@ -1,9 +1,11 @@
 namespace Spaarke.Dataverse.Onboarding;
 
 /// <summary>
-/// A batch signal claim whose create was refused as a duplicate, but whose existing row is not provably this process's own (the creator
-/// is another identity, the row has no creator, or it could not be read): <see cref="ImportBatchSignalClaim.TryClaimAsync"/> fails
-/// closed. Never "already claimed". Carries the stable code (ADR-019) and the claim row's id; never the creator's id or a message from
+/// A batch signal claim whose existing row is not provably this process's own (the creator or the last modifier is another identity, the
+/// row has no creator or no modifier, or the duplicate could not be read): <see cref="ImportBatchSignalClaim.TryClaimAsync"/>,
+/// <see cref="ImportBatchSignalClaim.CompleteAsync"/> and <see cref="ImportBatchSignalClaim.RenewAsync"/> fail closed. A non-null
+/// <see cref="Exception.InnerException"/> is a read fault (retry); null is a foreign or creator-less row (an operator looks). Never
+/// "already claimed". Carries the stable code (ADR-019) and the claim row's id; never the creator's id or a message from
 /// Dataverse in its own message.
 /// </summary>
 /// <remarks>

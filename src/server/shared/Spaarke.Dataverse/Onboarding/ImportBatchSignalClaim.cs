@@ -28,7 +28,7 @@ public enum ImportBatchSignalCompleteOutcome
     /// <summary>The claim row is Completed: a later delivery answers <see cref="ImportBatchSignalClaimOutcome.Done"/>.</summary>
     Completed,
 
-    /// <summary>This holder no longer holds the lease (taken back, gone, or changed meanwhile): nothing was written.</summary>
+    /// <summary>This holder no longer holds the lease (taken back, gone, or changed by a taker or another writer on every attempt): nothing was written.</summary>
     LeaseLost,
 }
 
@@ -38,7 +38,7 @@ public enum ImportBatchSignalRenewOutcome
     /// <summary>The lease start was moved to now; the handle carries the row's new version.</summary>
     Renewed,
 
-    /// <summary>This holder no longer holds the lease (taken back, completed, gone, or changed meanwhile): nothing was written.</summary>
+    /// <summary>This holder no longer holds the lease (taken back, completed, gone, or changed by a taker or another writer on every attempt): nothing was written.</summary>
     LeaseLost,
 }
 
@@ -78,9 +78,12 @@ public readonly record struct ImportBatchSignalRenewResult(ImportBatchSignalRene
 /// <para><b>Duplicate: whose row (uac-r2, 2026-12-13).</b> A claim row's id is a pure function of public values, so a row with that id
 /// could have been created by anyone who may create <c>sprk_processingjob</c> rows. On the DuplicateRecord fault the claim reads the row
 /// by id and compares <c>createdby</c> with the <c>systemuserid</c> of the identity this service authenticates as
-/// (<see cref="IGenericEntityService.GetCurrentIdentityIdAsync"/>: WhoAmI, cached for the connection's life; never a name). A row created
-/// by anyone else, a row with no <c>createdby</c>, or any fault reading it throws <see cref="ImportBatchSignalClaimException"/> with
-/// <see cref="ForeignRowCode"/>: fail closed, never Claimed, Done or Held. If the BFF and the job ever claim for the SAME consumer, each
+/// (<see cref="IGenericEntityService.GetCurrentIdentityIdAsync"/>: WhoAmI, cached for the connection's life; never a name), and
+/// <c>modifiedby</c> with the same id (uac-r2, 2026-12-14: a row someone else edited may carry a status, lease or holder this identity
+/// never wrote). A row created or last modified by anyone else, a row with no <c>createdby</c> or no <c>modifiedby</c>, or any fault
+/// reading it throws <see cref="ImportBatchSignalClaimException"/> with <see cref="ForeignRowCode"/>: fail closed, never Claimed,
+/// Done or Held. The same check runs on the re-read after a lost take-back (a row deleted and recreated by someone else) and on the
+/// read of <see cref="CompleteAsync"/> and <see cref="RenewAsync"/> (a foreign row throws; it is not LeaseLost). If the BFF and the job ever claim for the SAME consumer, each
 /// sees the other's row as foreign (an explicit two-id set would be needed; not built, no consumer does it).</para>
 /// <para><b>Duplicate: the lease.</b> A row this identity created is then answered from its state. Completed (<c>sprk_status</c> 2) is
 /// <see cref="ImportBatchSignalClaimOutcome.Done"/>. This call's own nonce (the SDK resent this very create after the first reached
@@ -92,8 +95,10 @@ public readonly record struct ImportBatchSignalRenewResult(ImportBatchSignalRene
 /// with no second take-back: never a loop (a row that still looks expired answers Held, and a redelivery tries again).</para>
 /// <para><b>Fencing.</b> The holder nonce is the fence. <see cref="CompleteAsync"/> and <see cref="RenewAsync"/> read the row, answer
 /// LeaseLost unless it carries the handle's nonce and is In progress (a row already completed by this holder answers Completed to
-/// <see cref="CompleteAsync"/>), and write conditionally on the version they read, so a take-back between the read and the write also
-/// answers LeaseLost. After a take-back the old holder's Complete and Renew answer LeaseLost and write nothing. A lost lease never throws;
+/// <see cref="CompleteAsync"/>), and write conditionally on the version they read. If that write finds the version moved, they read
+/// and check again (at most 3 attempts, as <c>IntakeRunStore.WriteRunAsync</c>): a renewal racing a completion by the same holder
+/// leaves a row that is still this holder's. LeaseLost then means the row is no longer this holder's, or the version moved on every
+/// attempt (a taker or another writer). After a take-back the old holder's Complete and Renew answer LeaseLost and write nothing. A lost lease never throws;
 /// any other fault propagates.</para>
 /// <para><b>Lease columns.</b> The lease start is <c>sprk_starteddate</c> and the state is <c>sprk_status</c> (In progress 1, Completed 2),
 /// existing <c>sprk_processingjob</c> columns; completion also stamps <c>sprk_completeddate</c>. No column was added. The lease is
@@ -126,7 +131,7 @@ public partial class ImportBatchSignalClaim
     /// <summary>The key's prefix; the contract's <c>KeyPrefix</c>.</summary>
     internal const string KeyPrefix = ImportBatchStageRuns.SignalClaimKeyPrefix;
 
-    /// <summary>The stable code (ADR-019) of a claim whose existing row is not provably this process's own: a foreign creator, no creator, or a failed read.</summary>
+    /// <summary>The stable code (ADR-019) of a claim whose existing row is not provably this process's own: a foreign or missing creator or modifier, or a failed read of the duplicate.</summary>
     public const string ForeignRowCode = "ONBOARDING_SIGNAL_CLAIM_FOREIGN_ROW";
 
     /// <summary>The lease when the consumer passes none: 30 minutes.</summary>
@@ -136,15 +141,21 @@ public partial class ImportBatchSignalClaim
     private const string StartedColumn = "sprk_starteddate";
     private const string CompletedColumn = "sprk_completeddate";
     private const string CreatedByColumn = "createdby";
+    private const string ModifiedByColumn = "modifiedby";
     private const string RowVersionColumn = "versionnumber";
 
-    /// <summary>What a duplicate reads: the creator (whose row it is) and the lease.</summary>
-    private static readonly string[] DuplicateReadColumns =
-        [CreatedByColumn, ImportBatchStageRuns.CorrelationColumn, ImportBatchStageRuns.StatusColumn, StartedColumn, RowVersionColumn];
+    /// <summary>
+    /// How many times <see cref="CompleteAsync"/> and <see cref="RenewAsync"/> read, check and write before they answer LeaseLost on
+    /// conflicts alone (the same bound as <c>IntakeRunStore.MaxConcurrencyRetries</c>).
+    /// </summary>
+    private const int MaxConcurrencyAttempts = 3;
 
-    /// <summary>What a re-read, a complete and a renew read: the lease only (the creator was checked when the claim was taken).</summary>
-    private static readonly string[] LeaseReadColumns =
-        [ImportBatchStageRuns.CorrelationColumn, ImportBatchStageRuns.StatusColumn, StartedColumn, RowVersionColumn];
+    /// <summary>
+    /// What every read of a claim row takes (the duplicate, the re-read after a lost take-back, complete and renew): who created it and
+    /// who last modified it (whose row it is), and the lease.
+    /// </summary>
+    private static readonly string[] DuplicateReadColumns =
+        [CreatedByColumn, ModifiedByColumn, ImportBatchStageRuns.CorrelationColumn, ImportBatchStageRuns.StatusColumn, StartedColumn, RowVersionColumn];
 
     /// <summary>The signal names a consumer may claim: the contract's <c>signalType</c> values.</summary>
     internal static readonly IReadOnlyList<string> SignalTypes = ["Loaded", "Released", "RolledBack"];
@@ -262,76 +273,96 @@ public partial class ImportBatchSignalClaim
     /// Completes the claim <paramref name="claim"/> holds: one write, conditional on the row version read in this call and on the row
     /// still carrying the handle's nonce, that sets the status to Completed. <see cref="ImportBatchSignalCompleteOutcome.LeaseLost"/> when
     /// the lease was taken back, the row is gone, or it changed between the read and the write; nothing is written then. A row already
-    /// completed by this holder answers Completed again. Never throws for a lost lease; any other fault propagates.
+    /// completed by this holder answers Completed again. If the write finds the version moved, the row is read and checked again (3 attempts
+    /// at most): LeaseLost only when the row is no longer this holder's or the version moved every time. Never throws for a lost lease;
+    /// any other fault propagates.
     /// </summary>
+    /// <exception cref="ImportBatchSignalClaimException">The row was not created and last modified by this identity (<see cref="ForeignRowCode"/>).</exception>
     public virtual async Task<ImportBatchSignalCompleteOutcome> CompleteAsync(ImportBatchSignalClaimHandle claim, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(claim);
 
-        var row = await ReadLeaseAsync(claim.ClaimId, ct).ConfigureAwait(false);
-        if (row is not null && IsHeldBy(row, claim) && StatusOf(row) == ImportBatchStageRuns.StatusCompleted)
+        var self = await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        for (var attempt = 1; ; attempt++)
         {
-            return LogLease(claim, ImportBatchSignalCompleteOutcome.Completed);
-        }
+            var row = await ReadOwnRowAsync(claim.ClaimId, claim.BatchId, self, ct).ConfigureAwait(false);
+            if (row is not null && IsHeldBy(row, claim) && StatusOf(row) == ImportBatchStageRuns.StatusCompleted)
+            {
+                return LogLease(claim, ImportBatchSignalCompleteOutcome.Completed);
+            }
 
-        if (row is null || !IsHeldBy(row, claim) || StatusOf(row) != ImportBatchStageRuns.StatusRunning || RowVersionOf(row) is not { Length: > 0 } version)
-        {
-            return LogLease(claim, ImportBatchSignalCompleteOutcome.LeaseLost);
-        }
+            if (row is null || !IsHeldBy(row, claim) || StatusOf(row) != ImportBatchStageRuns.StatusRunning || RowVersionOf(row) is not { Length: > 0 } version)
+            {
+                return LogLease(claim, ImportBatchSignalCompleteOutcome.LeaseLost);
+            }
 
-        var write = new Dictionary<string, object>(StringComparer.Ordinal)
-        {
-            [ImportBatchStageRuns.StatusColumn] = new OptionSetValue(ImportBatchStageRuns.StatusCompleted),
-            [CompletedColumn] = _time.GetUtcNow().UtcDateTime,
-        };
+            var write = new Dictionary<string, object>(StringComparer.Ordinal)
+            {
+                [ImportBatchStageRuns.StatusColumn] = new OptionSetValue(ImportBatchStageRuns.StatusCompleted),
+                [CompletedColumn] = _time.GetUtcNow().UtcDateTime,
+            };
 
-        try
-        {
-            await _entities.UpdateIfRowVersionMatchesAsync(ImportBatchStageRuns.RunEntity, claim.ClaimId, version, write, ct).ConfigureAwait(false);
+            try
+            {
+                await _entities.UpdateIfRowVersionMatchesAsync(ImportBatchStageRuns.RunEntity, claim.ClaimId, version, write, ct).ConfigureAwait(false);
+                return LogLease(claim, ImportBatchSignalCompleteOutcome.Completed);
+            }
+            catch (DBConcurrencyException) when (attempt < MaxConcurrencyAttempts)
+            {
+                // The row's version moved between the read and the write. It may still be this holder's (a renewal): read and check again.
+            }
+            catch (DBConcurrencyException)
+            {
+                return LogLease(claim, ImportBatchSignalCompleteOutcome.LeaseLost); // conflicts every time: a taker or another writer
+            }
         }
-        catch (DBConcurrencyException)
-        {
-            return LogLease(claim, ImportBatchSignalCompleteOutcome.LeaseLost);
-        }
-
-        return LogLease(claim, ImportBatchSignalCompleteOutcome.Completed);
     }
 
     /// <summary>
     /// Renews the lease <paramref name="claim"/> holds: the same fenced, conditional write as <see cref="CompleteAsync"/>, moving the lease
     /// start to now; then one read for the row's new version, returned in the handle. <see cref="ImportBatchSignalRenewOutcome.LeaseLost"/>
     /// when the lease was taken back, the claim is completed or gone, or the row changed between the read and the write; nothing is
-    /// written then. Never throws for a lost lease; any other fault propagates.
+    /// written then. A moved version is retried as in <see cref="CompleteAsync"/> (3 attempts at most). Never throws for a lost lease;
+    /// any other fault propagates.
     /// </summary>
+    /// <exception cref="ImportBatchSignalClaimException">The row was not created and last modified by this identity (<see cref="ForeignRowCode"/>).</exception>
     public virtual async Task<ImportBatchSignalRenewResult> RenewAsync(ImportBatchSignalClaimHandle claim, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(claim);
 
-        var row = await ReadLeaseAsync(claim.ClaimId, ct).ConfigureAwait(false);
-        if (row is null || !IsHeldBy(row, claim) || StatusOf(row) != ImportBatchStageRuns.StatusRunning || RowVersionOf(row) is not { Length: > 0 } version)
+        var self = await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        for (var attempt = 1; ; attempt++)
         {
-            return new ImportBatchSignalRenewResult(LogLease(claim, ImportBatchSignalRenewOutcome.LeaseLost), null);
-        }
+            var row = await ReadOwnRowAsync(claim.ClaimId, claim.BatchId, self, ct).ConfigureAwait(false);
+            if (row is null || !IsHeldBy(row, claim) || StatusOf(row) != ImportBatchStageRuns.StatusRunning || RowVersionOf(row) is not { Length: > 0 } version)
+            {
+                return new ImportBatchSignalRenewResult(LogLease(claim, ImportBatchSignalRenewOutcome.LeaseLost), null);
+            }
 
-        var write = new Dictionary<string, object>(StringComparer.Ordinal) { [StartedColumn] = _time.GetUtcNow().UtcDateTime };
+            var write = new Dictionary<string, object>(StringComparer.Ordinal) { [StartedColumn] = _time.GetUtcNow().UtcDateTime };
 
-        try
-        {
-            await _entities.UpdateIfRowVersionMatchesAsync(ImportBatchStageRuns.RunEntity, claim.ClaimId, version, write, ct).ConfigureAwait(false);
-        }
-        catch (DBConcurrencyException)
-        {
-            return new ImportBatchSignalRenewResult(LogLease(claim, ImportBatchSignalRenewOutcome.LeaseLost), null);
-        }
+            try
+            {
+                await _entities.UpdateIfRowVersionMatchesAsync(ImportBatchStageRuns.RunEntity, claim.ClaimId, version, write, ct).ConfigureAwait(false);
+            }
+            catch (DBConcurrencyException) when (attempt < MaxConcurrencyAttempts)
+            {
+                continue; // The row's version moved between the read and the write; it may still be this holder's (a completion is not): read and check again.
+            }
+            catch (DBConcurrencyException)
+            {
+                return new ImportBatchSignalRenewResult(LogLease(claim, ImportBatchSignalRenewOutcome.LeaseLost), null); // a taker or another writer
+            }
 
-        // The conditional update returns no version, so the new one is read back (the fence stays the nonce).
-        var after = await ReadLeaseAsync(claim.ClaimId, ct).ConfigureAwait(false);
-        if (after is null || !IsHeldBy(after, claim))
-        {
-            return new ImportBatchSignalRenewResult(LogLease(claim, ImportBatchSignalRenewOutcome.LeaseLost), null);
-        }
+            // The conditional update returns no version, so the new one is read back (the fence stays the nonce).
+            var after = await ReadOwnRowAsync(claim.ClaimId, claim.BatchId, self, ct).ConfigureAwait(false);
+            if (after is null || !IsHeldBy(after, claim))
+            {
+                return new ImportBatchSignalRenewResult(LogLease(claim, ImportBatchSignalRenewOutcome.LeaseLost), null);
+            }
 
-        return new ImportBatchSignalRenewResult(LogLease(claim, ImportBatchSignalRenewOutcome.Renewed), claim with { RowVersion = RowVersionOf(after) });
+            return new ImportBatchSignalRenewResult(LogLease(claim, ImportBatchSignalRenewOutcome.Renewed), claim with { RowVersion = RowVersionOf(after) });
+        }
     }
 
     /// <summary>
@@ -354,13 +385,12 @@ public partial class ImportBatchSignalClaim
             throw new ImportBatchSignalClaimException(ForeignRowCode, claimId, ex);
         }
 
-        if (row is null || row.GetAttributeValue<EntityReference>(CreatedByColumn)?.Id is not { } creator || creator == Guid.Empty || creator != self)
+        if (row is null || !IsOwn(row, self))
         {
-            _logger.LogError("Import batch {BatchId}: claim {ClaimId} for signal {SignalType} exists and was not created by this identity: {Code}", batchId, claimId, signalType, ForeignRowCode);
-            throw new ImportBatchSignalClaimException(ForeignRowCode, claimId, null);
+            throw ForeignRow(claimId, batchId, signalType);
         }
 
-        return await AnswerFromRowAsync(row, claimId, batchId, signalType, consumer, nonce, mayTakeBack: true, ct).ConfigureAwait(false);
+        return await AnswerFromRowAsync(row, self, claimId, batchId, signalType, consumer, nonce, mayTakeBack: true, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -368,7 +398,7 @@ public partial class ImportBatchSignalClaim
     /// race the row is re-read once and answered with <paramref name="mayTakeBack"/> false: never a second update.
     /// </summary>
     private async Task<ImportBatchSignalClaimResult> AnswerFromRowAsync(
-        Entity row, Guid claimId, Guid batchId, string signalType, string consumer, string nonce, bool mayTakeBack, CancellationToken ct)
+        Entity row, Guid self, Guid claimId, Guid batchId, string signalType, string consumer, string nonce, bool mayTakeBack, CancellationToken ct)
     {
         var status = StatusOf(row);
         var since = LeaseStartOf(row);
@@ -407,14 +437,14 @@ public partial class ImportBatchSignalClaim
         catch (DBConcurrencyException)
         {
             _logger.LogInformation("Import batch {BatchId}: claim {ClaimId} for signal {SignalType}: the take-back lost the race; re-read once", batchId, claimId, signalType);
-            var again = await ReadLeaseAsync(claimId, ct).ConfigureAwait(false);
+            var again = await ReadOwnRowAsync(claimId, batchId, self, ct, signalType).ConfigureAwait(false); // the same creator and modifier check: the row may have been replaced
             if (again is null)
             {
                 // The row is gone: a redelivery creates it afresh.
                 return Answer(new ImportBatchSignalClaimResult(ImportBatchSignalClaimOutcome.Held, null, null), claimId, batchId, signalType, consumer);
             }
 
-            return await AnswerFromRowAsync(again, claimId, batchId, signalType, consumer, nonce, mayTakeBack: false, ct).ConfigureAwait(false);
+            return await AnswerFromRowAsync(again, self, claimId, batchId, signalType, consumer, nonce, mayTakeBack: false, ct).ConfigureAwait(false);
         }
 
         _logger.LogInformation("Import batch {BatchId}: claim {ClaimId} for signal {SignalType}: the lease had expired and was taken back", batchId, claimId, signalType);
@@ -434,17 +464,39 @@ public partial class ImportBatchSignalClaim
         return outcome;
     }
 
-    /// <summary>The claim row's lease columns, or null when it does not exist (ObjectDoesNotExist); any other fault propagates.</summary>
-    private async Task<Entity?> ReadLeaseAsync(Guid claimId, CancellationToken ct)
+    /// <summary>
+    /// The claim row (<see cref="DuplicateReadColumns"/>), or null when it does not exist (ObjectDoesNotExist); any other fault propagates.
+    /// A row that exists but was not created AND last modified by <paramref name="self"/> throws <see cref="ImportBatchSignalClaimException"/>
+    /// (<see cref="ForeignRowCode"/>): its status, lease and holder are never trusted.
+    /// </summary>
+    private async Task<Entity?> ReadOwnRowAsync(Guid claimId, Guid batchId, Guid self, CancellationToken ct, string? signalType = null)
     {
+        Entity row;
         try
         {
-            return await _entities.RetrieveAsync(ImportBatchStageRuns.RunEntity, claimId, LeaseReadColumns, ct).ConfigureAwait(false);
+            row = await _entities.RetrieveAsync(ImportBatchStageRuns.RunEntity, claimId, DuplicateReadColumns, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ImportBatchStore.IsRecordNotFound(ex))
         {
             return null;
         }
+
+        return IsOwn(row, self) ? row : throw ForeignRow(claimId, batchId, signalType);
+    }
+
+    /// <summary>True only when <c>createdby</c> AND <c>modifiedby</c> are both present and both are <paramref name="self"/> (a missing one is foreign).</summary>
+    private static bool IsOwn(Entity row, Guid self) =>
+        self != Guid.Empty && IdOf(row, CreatedByColumn) == self && IdOf(row, ModifiedByColumn) == self;
+
+    private static Guid? IdOf(Entity row, string column) =>
+        row.GetAttributeValue<EntityReference>(column)?.Id is { } id && id != Guid.Empty ? id : null;
+
+    /// <summary>Logs the foreign row (ids and the code only, never the other identity's id) and builds the exception to throw.</summary>
+    private ImportBatchSignalClaimException ForeignRow(Guid claimId, Guid batchId, string? signalType)
+    {
+        _logger.LogError("Import batch {BatchId}: claim {ClaimId} (signal {SignalType}) exists and was not created and last modified by this identity: {Code}",
+            batchId, claimId, signalType ?? "(unknown)", ForeignRowCode);
+        return new ImportBatchSignalClaimException(ForeignRowCode, claimId, null);
     }
 
     private static bool IsHeldBy(Entity row, ImportBatchSignalClaimHandle claim) =>

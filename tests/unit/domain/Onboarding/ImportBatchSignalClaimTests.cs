@@ -17,10 +17,10 @@ namespace Sprk.Bff.Api.Tests.Domain.Onboarding;
 /// The receive-side lease claim (spaarke-data-onboarding-r1 task 063, FR-18, ADR-004 A2 / Path C). <c>TryClaimAsync</c> is ONE create
 /// of a <c>sprk_processingjob</c> row whose primary id is derived from the consumer and the signal key; a second create of the same id is
 /// refused by Dataverse (DuplicateRecord, <c>0x80040237</c>). On the duplicate the claim checks <c>createdby</c> (a foreign row throws
-/// <c>ONBOARDING_SIGNAL_CLAIM_FOREIGN_ROW</c>, uac-r2) and then answers from the row's lease: Completed is Done, this call's nonce is
+/// <c>ONBOARDING_SIGNAL_CLAIM_FOREIGN_ROW</c>, uac-r2; so does a row last modified by anyone else, 2026-12-14) and then answers from the row's lease: Completed is Done, this call's nonce is
 /// Claimed, an unexpired lease is Held (with HeldSince), an expired one is taken back by ONE row-version-conditional update (a lost race
 /// re-reads once). <c>CompleteAsync</c> and <c>RenewAsync</c> are fenced by the holder nonce and conditional on the row version.
-/// The Dataverse seam is a fake that faults on a duplicate id and models row versions as Dataverse does; the live service is not
+/// <c>CompleteAsync</c> and <c>RenewAsync</c> re-read and re-check when the version moved (3 attempts). The Dataverse seam is a fake that faults on a duplicate id and models row versions as Dataverse does; the live service is not
 /// touched (ADR-038).
 ///
 /// KEEP path: tests/unit/domain/** (ADR-038).
@@ -59,6 +59,7 @@ public class ImportBatchSignalClaimTests
         public int WhoAmICalls;
         public int UpdateCalls;
         public Guid? Creator = AppUser;
+        public Guid? Modifier = AppUser;
         public List<string[]> ReadColumns { get; } = [];
 
         /// <summary>When true, the next create COMMITS and then throws a non-duplicate fault: the response was lost.</summary>
@@ -66,6 +67,9 @@ public class ImportBatchSignalClaimTests
 
         /// <summary>Runs once, inside the next conditional update, before its version check: a racing writer.</summary>
         public Action? BeforeNextUpdate;
+
+        /// <summary>Runs inside EVERY conditional update, before its version check: a writer that wins every race.</summary>
+        public Action? BeforeEachUpdate;
 
         public Mock<IGenericEntityService> Mock { get; } = new(MockBehavior.Strict);
 
@@ -91,6 +95,11 @@ public class ImportBatchSignalClaimTests
                         if (Creator is { } creator)
                         {
                             stored["createdby"] = new EntityReference("systemuser", creator);
+                        }
+
+                        if (Modifier is { } modifier)
+                        {
+                            stored["modifiedby"] = new EntityReference("systemuser", modifier);
                         }
 
                         stored["versionnumber"] = ++_version;
@@ -138,6 +147,7 @@ public class ImportBatchSignalClaimTests
                     var racer = BeforeNextUpdate;
                     BeforeNextUpdate = null;
                     racer?.Invoke();
+                    BeforeEachUpdate?.Invoke();
                     lock (_gate)
                     {
                         if (!Rows.TryGetValue(id, out var stored) || VersionOf(stored) != version)
@@ -150,6 +160,7 @@ public class ImportBatchSignalClaimTests
                             stored[column] = value;
                         }
 
+                        stored["modifiedby"] = new EntityReference("systemuser", AppUser); // this identity wrote it
                         stored["versionnumber"] = ++_version;
                         return Task.CompletedTask;
                     }
@@ -161,19 +172,23 @@ public class ImportBatchSignalClaimTests
         public static string VersionOf(Entity row) => Convert.ToString(row["versionnumber"], System.Globalization.CultureInfo.InvariantCulture)!;
 
         /// <summary>A claim row as this identity would have written it, placed directly (another delivery's claim).</summary>
-        public void Seed(Guid id, string nonce, DateTimeOffset started, int status = ImportBatchStageRuns.StatusRunning, Guid? creator = null)
+        public void Seed(Guid id, string nonce, DateTimeOffset? started, int status = ImportBatchStageRuns.StatusRunning, Guid? creator = null, Guid? modifier = null)
         {
             lock (_gate)
             {
                 Rows[id] = new Entity("sprk_processingjob", id)
                 {
                     ["sprk_correlationid"] = nonce,
-                    ["sprk_starteddate"] = started.UtcDateTime,
                     ["sprk_status"] = new OptionSetValue(status),
                     ["sprk_idempotencykey"] = ImportBatchSignalClaim.KeyFor(BatchId, "Loaded"),
                     ["createdby"] = new EntityReference("systemuser", creator ?? AppUser),
+                    ["modifiedby"] = new EntityReference("systemuser", modifier ?? AppUser),
                     ["versionnumber"] = ++_version,
                 };
+                if (started is { } at)
+                {
+                    Rows[id]["sprk_starteddate"] = at.UtcDateTime;
+                }
             }
         }
 
@@ -255,8 +270,8 @@ public class ImportBatchSignalClaimTests
         rows.Row(ClaimId).GetAttributeValue<string>("sprk_correlationid").Should().Be("another delivery");
         rows.ReadCalls.Should().Be(1);
         rows.WhoAmICalls.Should().Be(1);
-        rows.ReadColumns.Single().Should().BeEquivalentTo(["createdby", "sprk_correlationid", "sprk_status", "sprk_starteddate", "versionnumber"],
-            "the duplicate reads the creator and the lease only");
+        rows.ReadColumns.Single().Should().BeEquivalentTo(["createdby", "modifiedby", "sprk_correlationid", "sprk_status", "sprk_starteddate", "versionnumber"],
+            "the duplicate reads the creator, the last modifier and the lease only");
     }
 
     [Fact]
@@ -339,6 +354,63 @@ public class ImportBatchSignalClaimTests
         result.HeldSince.Should().Be(started);
         rows.UpdateCalls.Should().Be(1);
         rows.ReadCalls.Should().Be(2);
+    }
+
+    [Theory]
+    [InlineData(false, "a foreign creator")]
+    [InlineData(true, "a foreign last modifier")]
+    public async Task ATakeBackThatLosesTheRace_ToARowReplacedByAForeignIdentity_ThrowsTheForeignRowCode(bool modifierOnly, string name)
+    {
+        _ = name;
+        var rows = new LeaseRows();
+        var log = new CapturingLogger();
+        var claim = new ImportBatchSignalClaim(rows.Mock.Object, new FakeTimeProvider(Now), log);
+        rows.Seed(ClaimId, "a vanished holder", Now.AddMinutes(-45));
+        // The row is deleted and recreated by another identity between this call's read and its update: it looks Held-worthy (live lease).
+        rows.BeforeNextUpdate = () => rows.WriteAsAnother(ClaimId, r =>
+        {
+            r[modifierOnly ? "modifiedby" : "createdby"] = new EntityReference("systemuser", ForeignUser);
+            r["sprk_correlationid"] = "planted";
+            r["sprk_starteddate"] = Now.UtcDateTime;
+        });
+
+        var thrown = await FluentActions.Awaiting(() => Claim(claim)).Should().ThrowAsync<ImportBatchSignalClaimException>();
+
+        thrown.Which.Code.Should().Be(ImportBatchSignalClaim.ForeignRowCode);
+        rows.UpdateCalls.Should().Be(1, "never a second take-back");
+        rows.ReadCalls.Should().Be(2);
+        rows.ReadColumns.Last().Should().BeEquivalentTo(rows.ReadColumns.First(), "the re-read takes the same columns as the duplicate read");
+        string.Join("\n", log.Lines).Should().NotContain(ForeignUser.ToString());
+    }
+
+    [Fact]
+    public async Task ADuplicate_PastTheLease_WithNoLeaseStart_IsTakenBack_AndClaimed()
+    {
+        var rows = new LeaseRows();
+        rows.Seed(ClaimId, "a holder that never stamped a start", started: null);
+
+        var result = await Claim(ClaimOver(rows.Mock.Object));
+
+        result.Outcome.Should().Be(ImportBatchSignalClaimOutcome.Claimed);
+        rows.UpdateCalls.Should().Be(1);
+        rows.Row(ClaimId).GetAttributeValue<string>("sprk_correlationid").Should().Be(result.Claim!.HolderNonce);
+        rows.Row(ClaimId).GetAttributeValue<DateTime>("sprk_starteddate").Should().Be(Now.UtcDateTime);
+    }
+
+    [Theory]
+    [InlineData(ImportBatchStageRuns.StatusQueued)]
+    [InlineData(ImportBatchStageRuns.StatusFailed)]
+    public async Task ADuplicate_WithAStatusThatIsNotARunningLease_IsTakenBack_EvenInsideTheLeaseWindow(int status)
+    {
+        var rows = new LeaseRows();
+        rows.Seed(ClaimId, "an earlier holder", Now.AddMinutes(-1), status); // a start 1 minute ago would be live if the row were In progress
+
+        var result = await Claim(ClaimOver(rows.Mock.Object));
+
+        result.Outcome.Should().Be(ImportBatchSignalClaimOutcome.Claimed);
+        rows.UpdateCalls.Should().Be(1);
+        rows.Row(ClaimId).GetAttributeValue<OptionSetValue>("sprk_status").Value.Should().Be(ImportBatchStageRuns.StatusRunning);
+        rows.Row(ClaimId).GetAttributeValue<string>("sprk_correlationid").Should().Be(result.Claim!.HolderNonce);
     }
 
     [Fact]
@@ -424,6 +496,65 @@ public class ImportBatchSignalClaimTests
     }
 
     [Fact]
+    public async Task Complete_WithAStaleNonce_OnAnAlreadyCompletedRow_IsLeaseLost()
+    {
+        var rows = new LeaseRows();
+        var time = new FakeTimeProvider(Now);
+        var claim = ClaimOver(rows.Mock.Object, time);
+        var old = (await Claim(claim)).Claim!;
+        time.Advance(TimeSpan.FromMinutes(31));
+        var taker = (await Claim(claim)).Claim!;
+        (await claim.CompleteAsync(taker, CancellationToken.None)).Should().Be(ImportBatchSignalCompleteOutcome.Completed);
+        var updates = rows.UpdateCalls;
+
+        (await claim.CompleteAsync(old, CancellationToken.None)).Should().Be(ImportBatchSignalCompleteOutcome.LeaseLost, "the row is completed, but not by this holder");
+        rows.UpdateCalls.Should().Be(updates, "nothing was written");
+    }
+
+    [Fact]
+    public async Task Complete_WhenARenewalRacesIt_ReReadsTheRowStillTheHolders_AndIsCompleted()
+    {
+        var rows = new LeaseRows();
+        var claim = ClaimOver(rows.Mock.Object);
+        var handle = (await Claim(claim)).Claim!;
+        // The holder's own heartbeat renews between Complete's read and its write: only the row version moves.
+        rows.BeforeNextUpdate = () => rows.WriteAsAnother(ClaimId, r => r["sprk_starteddate"] = Now.AddMinutes(5).UtcDateTime);
+
+        (await claim.CompleteAsync(handle, CancellationToken.None)).Should().Be(ImportBatchSignalCompleteOutcome.Completed);
+
+        rows.Row(ClaimId).GetAttributeValue<OptionSetValue>("sprk_status").Value.Should().Be(ImportBatchStageRuns.StatusCompleted);
+        rows.UpdateCalls.Should().Be(2, "the first write lost the version race, the second won it");
+    }
+
+    [Fact]
+    public async Task Complete_WhenTheVersionMovesEveryTime_IsLeaseLost_AfterExactlyThreeAttempts()
+    {
+        var rows = new LeaseRows();
+        var claim = ClaimOver(rows.Mock.Object);
+        var handle = (await Claim(claim)).Claim!;
+        rows.BeforeEachUpdate = () => rows.WriteAsAnother(ClaimId, _ => { }); // still this holder's row, but a writer wins every race
+
+        (await claim.CompleteAsync(handle, CancellationToken.None)).Should().Be(ImportBatchSignalCompleteOutcome.LeaseLost);
+
+        rows.UpdateCalls.Should().Be(3);
+        rows.Row(ClaimId).GetAttributeValue<OptionSetValue>("sprk_status").Value.Should().Be(ImportBatchStageRuns.StatusRunning);
+    }
+
+    [Fact]
+    public async Task Complete_WhenATakeBackLandsBetweenReadAndWrite_ReReadsAnotherNonce_AndWritesOnce()
+    {
+        var rows = new LeaseRows();
+        var claim = ClaimOver(rows.Mock.Object);
+        var handle = (await Claim(claim)).Claim!;
+        rows.BeforeNextUpdate = () => rows.WriteAsAnother(ClaimId, r => r["sprk_correlationid"] = "the taker");
+
+        (await claim.CompleteAsync(handle, CancellationToken.None)).Should().Be(ImportBatchSignalCompleteOutcome.LeaseLost);
+
+        rows.UpdateCalls.Should().Be(1, "the re-read sees another nonce: no second write");
+        rows.Row(ClaimId).GetAttributeValue<string>("sprk_correlationid").Should().Be("the taker");
+    }
+
+    [Fact]
     public async Task Complete_PropagatesARealFault()
     {
         var rows = new LeaseRows();
@@ -473,6 +604,68 @@ public class ImportBatchSignalClaimTests
         renewed.Outcome.Should().Be(ImportBatchSignalRenewOutcome.LeaseLost);
         renewed.Claim.Should().BeNull();
         LeaseRows.VersionOf(rows.Row(ClaimId)).Should().Be(afterTakeBack);
+    }
+
+    [Fact]
+    public async Task Renew_WhenATakeBackLandsBetweenReadAndWrite_IsLeaseLost_ByTheRowVersion_AndWritesOnce()
+    {
+        var rows = new LeaseRows();
+        var claim = ClaimOver(rows.Mock.Object);
+        var handle = (await Claim(claim)).Claim!;
+        rows.BeforeNextUpdate = () => rows.WriteAsAnother(ClaimId, r => r["sprk_correlationid"] = "the taker");
+
+        var renewed = await claim.RenewAsync(handle, CancellationToken.None);
+
+        renewed.Outcome.Should().Be(ImportBatchSignalRenewOutcome.LeaseLost);
+        renewed.Claim.Should().BeNull();
+        rows.UpdateCalls.Should().Be(1);
+        rows.Row(ClaimId).GetAttributeValue<string>("sprk_correlationid").Should().Be("the taker");
+    }
+
+    [Fact]
+    public async Task Renew_WhenACompletionRacesIt_ReReadsACompletedRow_AndIsLeaseLost_WithoutASecondWrite()
+    {
+        var rows = new LeaseRows();
+        var claim = ClaimOver(rows.Mock.Object);
+        var handle = (await Claim(claim)).Claim!;
+        rows.BeforeNextUpdate = () => rows.WriteAsAnother(ClaimId, r => r["sprk_status"] = new OptionSetValue(ImportBatchStageRuns.StatusCompleted));
+
+        (await claim.RenewAsync(handle, CancellationToken.None)).Outcome.Should().Be(ImportBatchSignalRenewOutcome.LeaseLost);
+
+        rows.UpdateCalls.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Renew_WhenOnlyTheVersionMoves_ReReadsTheRowStillTheHolders_AndIsRenewed()
+    {
+        var rows = new LeaseRows();
+        var time = new FakeTimeProvider(Now);
+        var claim = ClaimOver(rows.Mock.Object, time);
+        var handle = (await Claim(claim)).Claim!;
+        time.Advance(TimeSpan.FromMinutes(10));
+        rows.BeforeNextUpdate = () => rows.WriteAsAnother(ClaimId, _ => { });
+
+        var renewed = await claim.RenewAsync(handle, CancellationToken.None);
+
+        renewed.Outcome.Should().Be(ImportBatchSignalRenewOutcome.Renewed);
+        rows.UpdateCalls.Should().Be(2);
+        rows.Row(ClaimId).GetAttributeValue<DateTime>("sprk_starteddate").Should().Be(Now.AddMinutes(10).UtcDateTime);
+        renewed.Claim!.RowVersion.Should().Be(LeaseRows.VersionOf(rows.Row(ClaimId)));
+    }
+
+    [Fact]
+    public async Task Renew_WhenTheVersionMovesEveryTime_IsLeaseLost_AfterExactlyThreeAttempts()
+    {
+        var rows = new LeaseRows();
+        var claim = ClaimOver(rows.Mock.Object);
+        var handle = (await Claim(claim)).Claim!;
+        rows.BeforeEachUpdate = () => rows.WriteAsAnother(ClaimId, _ => { });
+
+        var renewed = await claim.RenewAsync(handle, CancellationToken.None);
+
+        renewed.Outcome.Should().Be(ImportBatchSignalRenewOutcome.LeaseLost);
+        renewed.Claim.Should().BeNull();
+        rows.UpdateCalls.Should().Be(3);
     }
 
     [Fact]
@@ -533,6 +726,61 @@ public class ImportBatchSignalClaimTests
         logged.Should().Contain("ONBOARDING_SIGNAL_CLAIM_FOREIGN_ROW").And.Contain(BatchId.ToString("D"));
         logged.Should().NotContain(ForeignUser.ToString(), "the foreign creator's id is never logged");
         thrown.Which.Message.Should().NotContain(ForeignUser.ToString());
+    }
+
+    [Theory]
+    [InlineData(false)] // another identity last modified the row
+    [InlineData(true)]  // no modifiedby at all
+    public async Task ADuplicate_CreatedByThisIdentity_ButNotLastModifiedByIt_ThrowsTheForeignRowCode_NeverTrusted(bool missing)
+    {
+        var rows = new LeaseRows();
+        var log = new CapturingLogger();
+        var claim = new ImportBatchSignalClaim(rows.Mock.Object, new FakeTimeProvider(Now), log);
+        rows.Seed(ClaimId, "edited", Now.AddHours(-5), ImportBatchStageRuns.StatusCompleted, modifier: ForeignUser); // Completed would answer Done if trusted
+        if (missing)
+        {
+            rows.WriteAsAnother(ClaimId, r => r.Attributes.Remove("modifiedby"));
+        }
+
+        var thrown = await FluentActions.Awaiting(() => Claim(claim)).Should().ThrowAsync<ImportBatchSignalClaimException>();
+
+        thrown.Which.Code.Should().Be(ImportBatchSignalClaim.ForeignRowCode);
+        thrown.Which.InnerException.Should().BeNull("a foreign row is not a read fault");
+        rows.UpdateCalls.Should().Be(0);
+        string.Join("\n", log.Lines).Should().Contain(ImportBatchSignalClaim.ForeignRowCode).And.NotContain(ForeignUser.ToString());
+    }
+
+    [Theory]
+    [InlineData(false, false)] // Complete, modifier is another identity
+    [InlineData(true, false)]  // Renew, modifier is another identity
+    [InlineData(false, true)]  // Complete, no modifiedby
+    [InlineData(true, true)]   // Renew, no modifiedby
+    public async Task CompleteAndRenew_OnARowNotLastModifiedByThisIdentity_ThrowTheForeignRowCode_NotLeaseLost(bool renew, bool missing)
+    {
+        var rows = new LeaseRows();
+        var log = new CapturingLogger();
+        var claim = new ImportBatchSignalClaim(rows.Mock.Object, new FakeTimeProvider(Now), log);
+        var handle = (await Claim(claim)).Claim!;
+        rows.WriteAsAnother(ClaimId, r =>
+        {
+            if (missing)
+            {
+                r.Attributes.Remove("modifiedby");
+            }
+            else
+            {
+                r["modifiedby"] = new EntityReference("systemuser", ForeignUser);
+            }
+        });
+        var updatesBefore = rows.UpdateCalls;
+
+        Func<Task> call = renew
+            ? () => claim.RenewAsync(handle, CancellationToken.None)
+            : () => claim.CompleteAsync(handle, CancellationToken.None);
+
+        (await FluentActions.Awaiting(call).Should().ThrowAsync<ImportBatchSignalClaimException>()).Which.Code.Should().Be(ImportBatchSignalClaim.ForeignRowCode);
+        rows.UpdateCalls.Should().Be(updatesBefore, "nothing was written");
+        string.Join("\n", log.Lines).Should().Contain(ImportBatchSignalClaim.ForeignRowCode).And.NotContain(ForeignUser.ToString());
     }
 
     [Fact]
@@ -604,6 +852,7 @@ public class ImportBatchSignalClaimTests
             .Returns(() => Task.FromResult(new Entity("sprk_processingjob", sent!.Id)
             {
                 ["createdby"] = new EntityReference("systemuser", AppUser),
+                ["modifiedby"] = new EntityReference("systemuser", AppUser),
                 ["sprk_correlationid"] = sent.GetAttributeValue<string>("sprk_correlationid"),
                 ["sprk_status"] = new OptionSetValue(ImportBatchStageRuns.StatusRunning),
                 ["sprk_starteddate"] = Now.UtcDateTime,
@@ -667,6 +916,7 @@ public class ImportBatchSignalClaimTests
             .ReturnsAsync(new Entity("sprk_processingjob")
             {
                 ["createdby"] = new EntityReference("systemuser", AppUser),
+                ["modifiedby"] = new EntityReference("systemuser", AppUser),
                 ["sprk_correlationid"] = "an earlier call",
                 ["sprk_status"] = new OptionSetValue(ImportBatchStageRuns.StatusRunning),
                 ["sprk_starteddate"] = Now.UtcDateTime,
