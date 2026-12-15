@@ -2151,3 +2151,4 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   - K: sprk_regardingevent is not locked (display only).
   - Live check adds: the tc link on a non-relationship column, and the oracle case (an unreadable Action must give 200 without the Task, not 503).
 - IP b3b pass 1 started on dd01bc8f9a.
+- PR #4314 merged to master as fdddc903f8 (messaging-r4, owner's go there); #4211 and #4212 closed. It goes to dev in the next BFF candidate.
