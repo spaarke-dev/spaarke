@@ -479,7 +479,7 @@ internal sealed class ParentLineageWalk
 /// <remarks>
 /// <para><b>Display only on To Do and Event; on Communication, two readers.</b> No access decision reads a To Do's or an
 /// Event's value (round 2 Q6; round 81): enforcement keeps reading the roots. A COMMUNICATION's own value is read by exactly
-/// two decisions, and the communication itself is still decided by its roots: (1) <c>RestrictedFilingShareBar</c> (uac-r2
+/// two decisions: (1) <c>RestrictedFilingShareBar</c> (uac-r2
 /// task 198) withholds a share from a user flagged external when the message's own value is Restricted or no known level, and
 /// removes such shares on it only when the message is filed under nothing (#3707: a filed message's removal follows what it
 /// inherits); (2) THE external document narrowing
@@ -488,7 +488,8 @@ internal sealed class ParentLineageWalk
 /// column, a non-integer or an unknown option). A parentless child's own value is recorded only (owner, 2026-10-08: "This is fine
 /// (BUT in future we might need to revisit)"). A DOCUMENT may narrow: under D7 (#2126) its own Restricted hides it from
 /// partners, so its stored value is max(own, inherited) and is never lowered below its own narrowing (task 189,
-/// <see cref="DecideDocument"/>).</para>
+/// <see cref="DecideDocument"/>). Since #4311 (owner, 2026-12-15) a COMMUNICATION narrows the same way, by the same decision
+/// (<see cref="RecordTables"/>); this replaces D7's "a filed communication's value equals its roots'".</para>
 /// <para><b>The rule.</b> Restricted over Limited over Standard; a null value, or a top whose table has no such column,
 /// counts as Standard. A row with no non-null filing lookup has no inherited value: its own value is the user's and is
 /// never overwritten. Written by the shared stamp path (<see cref="CoreAncestorResolver"/>) and kept in step by
@@ -646,13 +647,14 @@ internal static class InheritedAccessPermission
 
     /// <summary>
     /// Task 189 (D7 T7a, #2126): the tables whose rows RECORD their own narrowing in <see cref="AccessInheritance.Column"/>.
-    /// Only documents do: under D7 a document's own Restricted hides it from partners. On these tables the stored value is
-    /// max(own, inherited) (<see cref="DecideDocument"/>), and the BFF never lowers it below the own narrowing. On the other
-    /// three tables it stays equal to the inherited value, as before.
+    /// Documents (under D7 a document's own Restricted hides it from partners) and, since #4311 (owner, 2026-12-15),
+    /// communications: a filed communication a user set stricter by hand keeps that level when it is re-filed under a looser
+    /// parent, as a document does. On these tables the stored value is max(own, inherited) (<see cref="DecideDocument"/>), and
+    /// the BFF never lowers it below the own narrowing. On To Do and Event it stays equal to the inherited value, as before.
     /// </summary>
     internal static readonly IReadOnlySet<string> RecordTables = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
-        "sprk_document",
+        "sprk_document", "sprk_communication",
     };
 
     /// <summary>True when rows of <paramref name="table"/> record their own narrowing (<see cref="RecordTables"/>).</summary>
@@ -661,7 +663,8 @@ internal static class InheritedAccessPermission
     /// <summary>
     /// Task 189 fix round C (K5): the reason code when an app-only generic writer names a document's Access Permission, its
     /// own-narrowing record, or (ebilling-r1 task 088) its invoice-submission marker <see cref="SubmissionMarkerColumn"/>
-    /// (<see cref="RefuseAppOnlyWrite"/>).
+    /// (<see cref="RefuseAppOnlyWrite"/>). #4311: also a communication's Access Permission or own-narrowing record (every
+    /// <see cref="RecordTables"/> table); the code is unchanged, so callers that map it keep working.
     /// </summary>
     internal const string AppOnlyDocumentWriteReasonCode = "sdap.access.document_access_server_only";
 
@@ -1393,8 +1396,8 @@ internal static class InheritedAccessPermission
         };
 
     /// <summary>
-    /// Task 189 fix round C (K5): an APP-ONLY generic writer never writes a document's <see cref="Column"/> or its
-    /// own-narrowing record (<see cref="AccessInheritance.Column"/>), nor its submission marker
+    /// Task 189 fix round C (K5): an APP-ONLY generic writer never writes a document's or (#4311) a communication's
+    /// <see cref="Column"/> or its own-narrowing record (<see cref="AccessInheritance.Column"/>), nor a document's submission marker
     /// (<see cref="SubmissionMarkerColumn"/>, ebilling-r1 task 088). These writers are the Update Record playbook node
     /// (<c>UpdateRecordActionCore</c>) and an AI output mapping (<c>DataverseUpdateHandler</c>) WHATEVER identity the run
     /// writes as (#2257 fix round 1: a person's run writes AS that person, and is still asked), and the action seam when it
@@ -1448,7 +1451,7 @@ internal static class InheritedAccessPermission
     /// <see cref="WriteIdentity.AppOnly"/> refusal and, last, a grant root's Assigned-To columns
     /// (<see cref="IsAssignedToGrantColumn"/>, refused with <see cref="PlaybookAssignedToWriteReasonCode"/>).</para>
     /// <para><b>Precedence</b> (the first match decides the code): a table that is not an identifier; then an access table;
-    /// then, on a document, its Access Permission or own-narrowing record, then its D7 links, then its BFF-owned columns;
+    /// then, on a document or a communication, its Access Permission or own-narrowing record, then a document's D7 links, then its BFF-owned columns;
     /// then a secure root's columns; then a non-root table's access columns; then, on every table and for every identity, a
     /// writer-only column (<c>RecordTableRule.WriterOnlyColumns</c>, task 165d); then, on a communication or its thread, its
     /// BFF-owned columns (fm task 054b, every identity); then, on every table, the owner, then the creator; then, for a
@@ -1485,11 +1488,14 @@ internal static class InheritedAccessPermission
         }
 
         var columns = keys.Select(SecureRootInheritance.NormalizeColumn).ToList();
-        if (narrows && columns.FirstOrDefault(k => k is Column or AccessInheritance.Column or SubmissionMarkerColumn) is { } named)
+        // #4311: a communication records its own narrowing too (RecordTables), so its value and record are refused the same way.
+        // The submission marker exists on a document only.
+        if (narrows && columns.FirstOrDefault(k => k is Column or AccessInheritance.Column || (links && k == SubmissionMarkerColumn)) is { } named)
         {
+            var noun = links ? "document" : "communication";
             return RecordOwnerResolution.Refused(AppOnlyDocumentWriteReasonCode, named == SubmissionMarkerColumn
                 ? $"{named} of a document is set by Spaarke (only the invoice submission writes it, with the narrowing), so it was not written"
-                : $"{named} of a document is set by Spaarke (it keeps the document's own narrowing), so it was not written");
+                : $"{named} of a {noun} is set by Spaarke (it keeps the {noun}'s own narrowing), so it was not written");
         }
 
         var link = links ? columns.FirstOrDefault(DocumentLinkColumns.Contains) : null;
@@ -1633,7 +1639,8 @@ internal static class InheritedAccessPermission
 
     /// <summary>
     /// Task 189 (D7 T7a): the ONE decision for a document's Access Permission, made by both of its BFF writers (the
-    /// reconcile job and the child-records create refresh). The stored value is max(own, inherited): inherited values follow
+    /// reconcile job and the child-records create refresh). #4311: the same decision, unchanged, for a communication (every
+    /// <see cref="RecordTables"/> table); "document" below reads as either. The stored value is max(own, inherited): inherited values follow
     /// the parents both ways, and an own narrowing is never widened.
     /// </summary>
     /// <remarks>

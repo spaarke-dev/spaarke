@@ -595,6 +595,14 @@ public sealed class IncomingAssociationResolver
             }
         }
 
+        // #4311: the communication's Access Permission after the write, by the one decision (max(own, inherited), its record in
+        // the same update): its own narrowing is never lowered by a filing. Never throws (the reconcile job corrects a failure).
+        if (decision.RegardingWrites.Count > 0)
+        {
+            await _coreAncestors.RefreshInheritedAccessPermissionAsync(CommunicationEntity, communicationId, CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+
         _logger.LogDebug(
             "Applied association to communication {CommunicationId} | Status: {Status}, AutoFiled: {AutoFiled}, FieldCount: {FieldCount}",
             communicationId, AssociationStatusCodes.Name(decision.Status), decision.AutoFiled, fields.Count);
@@ -777,15 +785,22 @@ public sealed class IncomingAssociationResolver
             fields[lookupAttribute] = stamp;
         }
 
-        // Task 173 (owner round 81): the Access Permission the communication takes from everything it is filed under after
-        // this write (the regarding this decision adds, its stamps, and the filing it already had), in the same update.
-        // Nothing when it is parentless or the parents cannot be read (never fails the association; the reconcile job
-        // corrects it within its cycle).
-        if (decision.RegardingWrites.Count > 0
-            && await _coreAncestors.ResolveInheritedAccessPermissionAsync(CommunicationEntity, fields, communicationId, ct)
-                .ConfigureAwait(false) is { } accessPermission)
+        // Task 173 (owner round 81) / #4311: a communication records its own narrowing, so it never takes a bare parents' value
+        // here (an existing row's own narrowing would be lowered). A row NOT yet created gets the one decision
+        // (InheritedAccessPermission.DecideDocument, max(own, inherited)) in its create: value and record. An existing row is
+        // refreshed by the same decision after its write (ApplyDecisionAsync). Nothing when it is parentless or the parents
+        // cannot be read (never fails the association; the reconcile job corrects it within its cycle).
+        if (decision.RegardingWrites.Count > 0 && communicationId == Guid.Empty)
         {
-            fields[Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column] = new OptionSetValue(accessPermission);
+            var own = fields.TryGetValue(Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column, out var stored)
+                ? (stored as OptionSetValue)?.Value
+                : null;
+            var decided = await _coreAncestors.DecideNewDocumentAccessPermissionAsync(CommunicationEntity, fields, own, ct)
+                .ConfigureAwait(false);
+            if (decided.Write is { } accessPermission)
+                fields[Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column] = new OptionSetValue(accessPermission);
+            if (decided.Record is { } record)
+                fields[Sprk.Bff.Api.Services.Access.AccessInheritance.Column] = record;
         }
     }
 

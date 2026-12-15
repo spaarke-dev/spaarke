@@ -1138,7 +1138,7 @@ public sealed class CoreAncestorResolver
         ArgumentNullException.ThrowIfNull(fields);
         if (!InheritedAccessPermission.AppliesTo(hostEntityLogicalName)
             || InheritedAccessPermission.RecordsOwnNarrowing(hostEntityLogicalName))
-            return null; // task 189's fence: no document value from here, and no read of the document
+            return null; // task 189's fence (#4311: communications too): no value from here, and no read of the row
 
         Entity? stored = null;
         if (existingRowId != Guid.Empty)
@@ -1666,13 +1666,13 @@ public sealed class CoreAncestorResolver
         if (!InheritedAccessPermission.AppliesTo(hostEntityLogicalName))
             return InheritedAccessPermission.Answer.Undetermined("the table takes no inherited Access Permission");
 
-        // Task 189 (D7 T7a): the fence. A document holds max(own narrowing, inherited), and only
-        // InheritedAccessPermission.DecideDocument's writers write it (the reconcile job and
-        // RefreshInheritedAccessPermissionAsync), with its record in the same update. This path gives a bare inherited
-        // value, so a document gets none: StampAsync, DeriveForHostAsync, ApplyInheritedAccessPermissionAsync and
-        // ResolveInheritedAccessPermissionAsync never write one, whoever calls them for a document.
+        // Task 189 (D7 T7a): the fence. A document — and since #4311 a communication (RecordTables) — holds
+        // max(own narrowing, inherited), and only InheritedAccessPermission.DecideDocument's writers write it (the reconcile
+        // job, RefreshInheritedAccessPermissionAsync and DecideNewDocumentAccessPermissionAsync), with its record in the same
+        // write. This path gives a bare inherited value, so such a row gets none: StampAsync, DeriveForHostAsync,
+        // ApplyInheritedAccessPermissionAsync and ResolveInheritedAccessPermissionAsync never write one, whoever calls them.
         if (InheritedAccessPermission.RecordsOwnNarrowing(hostEntityLogicalName))
-            return InheritedAccessPermission.Answer.Undetermined("a document's value is decided with its own narrowing");
+            return InheritedAccessPermission.Answer.Undetermined("the row's value is decided with its own narrowing");
 
         // The writer's target is a parent when the host can be filed under its table (a contact, an organization or a
         // service request is not: the lineage says so).

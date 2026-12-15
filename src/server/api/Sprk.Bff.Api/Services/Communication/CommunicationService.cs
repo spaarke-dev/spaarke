@@ -3668,6 +3668,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         // Map primary association (regarding lookup + FR-26 stamp + denormalized fields)
         await MapAssociationFieldsAsync(communication, request.Associations, correlationId, ct);
 
+        // #4311: the new communication's Access Permission from everything it is filed under now, by the one decision.
+        await ApplyNewCommunicationAccessPermissionAsync(communication, ct);
+
         // Ebilling-r1 task 151c-1a: a server-only send names the record its communication's owner follows (the AP export batch), asked as
         // a content row of it. The default owner is never kept: an answer that is not a team refuses, like any other refusal.
         var follows = request.ServerSend?.OwnerFollows;
@@ -3949,6 +3952,26 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// </summary>
     private static void MarkFiledBySender(DataverseEntity communication) =>
         communication["sprk_associationstatus"] = new OptionSetValue(Engine.AssociationStatusCodes.Resolved);
+
+    /// <summary>
+    /// #4311 (owner, 2026-12-15): a communication records its own narrowing (<c>InheritedAccessPermission.RecordTables</c>),
+    /// so the stamp gives it no bare inherited value (task 189's fence). A NEW communication's Access Permission and its record
+    /// are decided here, for its create, by the one decision (<c>CoreAncestorResolver.DecideNewDocumentAccessPermissionAsync</c>:
+    /// max(own, inherited), from every filing parent the payload names). The payload's own value, if any, is its own narrowing.
+    /// Nothing is written when it cannot be decided (the reconcile job looks at the row again). Never throws (cancellation aside).
+    /// </summary>
+    private async Task ApplyNewCommunicationAccessPermissionAsync(DataverseEntity communication, CancellationToken ct)
+    {
+        var own = communication.GetAttributeValue<OptionSetValue>(Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column)?.Value;
+        var fields = communication.Attributes.ToDictionary(a => a.Key, a => a.Value, StringComparer.OrdinalIgnoreCase);
+        var decided = await _coreAncestors
+            .DecideNewDocumentAccessPermissionAsync(communication.LogicalName, fields, own, ct)
+            .ConfigureAwait(false);
+        if (decided.Write is { } level)
+            communication[Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column] = new OptionSetValue(level);
+        if (decided.Record is { } record)
+            communication[Sprk.Bff.Api.Services.Access.AccessInheritance.Column] = record;
+    }
 
     /// <summary>
     /// The FR-26 core-ancestor stamp for a communication whose typed regarding lookup is already bound (task 052), shared
