@@ -2237,3 +2237,4 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   - Build passed. Unit: 66,420 passed, 2 failed; the 2 known flakes (streaming timing; #4252 ProvisionProject) pass alone. ArchTests 3,511/0.
   - Auto-merge is switched off, because the head moved after the owner's go. Re-asking the owner for 1eb31c21f3.
   - With #4315 merged, its staged-record rule now also covers sprk_communication through #4311's table list; the follow-up PR adds that test.
+- R3 S2 scoped check of 2f5e97ee1c..7ccde1d8e3: AGREE after two full passes. IL producer pin; type-bind pin for the SDK and _value forms; fault-not-cached test; one right per Action; kind check at bind (unknown or other kind stays unbound); SYS.* out of the report. The S6 condition (re-derive the right at apply) carries forward.
