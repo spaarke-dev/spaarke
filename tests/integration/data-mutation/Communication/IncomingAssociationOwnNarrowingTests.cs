@@ -75,6 +75,49 @@ public sealed class IncomingAssociationOwnNarrowingTests
     }
 
     [Fact]
+    public async Task FilingAnExistingStandardCommunication_UnderARestrictedMatter_CarriesTheValueAndRecord_InTheFilingUpdate()
+    {
+        // #4311 F4-1 must fire: the decided value and record ride the SAME update as the regarding (as on master), so a fault
+        // between the filing and the refresh after it never leaves the row lower than its parents.
+        var target = Root("sprk_matter", Restricted);
+        var communication = Guid.NewGuid();
+        _world.OrdinaryChild("sprk_communication", communication);
+        _world.Set("sprk_communication", communication, Column, new OptionSetValue(Standard));
+
+        await Resolver().ResolveAsync(communication, Message(), Regarding(target), CancellationToken.None);
+
+        var filing = _engineUpdates.Should().ContainSingle(u => u.Id == communication && u.Fields.ContainsKey("sprk_regardingmatter"),
+            "the engine files the communication in one update").Subject.Fields;
+        filing.Should().ContainKey(Column);
+        ((OptionSetValue)filing[Column]).Value.Should().Be(Restricted, "the value the filing gives travels with the regarding");
+        var (record, unreadable) = AccessInheritance.Parse(filing[AccessInheritance.Column] as string);
+        unreadable.Should().BeFalse();
+        record!.OwnPermission.Should().BeNull("an inherited value is not its own");
+        record.Parents.Should().Contain($"sprk_matter:{target:D}", "decided over the parents it has after this write");
+    }
+
+    [Fact]
+    public async Task FilingAnExistingCommunication_WhoseOwnRestrictedIsUnderAStandardProject_CarriesItsOwnRestricted_InTheFilingUpdate()
+    {
+        // #4311 F4-1: the same update keeps the own narrowing (never the parents' Standard).
+        var target = Root("sprk_matter", Standard);
+        var communication = Guid.NewGuid();
+        _world.OrdinaryChild("sprk_communication", communication, ("sprk_regardingproject", "sprk_project", Root("sprk_project", Standard)));
+        _world.Set("sprk_communication", communication, Column, new OptionSetValue(Restricted));
+        _world.Set("sprk_communication", communication, AccessInheritance.Column, AccessInheritance.OwnNarrowing(Restricted).Serialize());
+
+        await Resolver().ResolveAsync(communication, Message(), Regarding(target), CancellationToken.None);
+
+        var filing = _engineUpdates.Should().ContainSingle(u => u.Id == communication && u.Fields.ContainsKey("sprk_regardingmatter")).Subject.Fields;
+        if (filing.TryGetValue(Column, out var value))
+            ((OptionSetValue)value).Value.Should().Be(Restricted, "never the parents' Standard");
+        var (record, _) = AccessInheritance.Parse(filing[AccessInheritance.Column] as string);
+        record!.OwnPermission.Should().Be(Restricted);
+        record.Parents.Should().Contain($"sprk_matter:{target:D}").And.Contain(p => p.StartsWith("sprk_project:", StringComparison.Ordinal),
+            "the parents it already had count (the engine never clears one)");
+    }
+
+    [Fact]
     public async Task ANewCommunicationsFields_UnderARestrictedMatter_CarryTheDecidedValue_AndItsRecord()
     {
         // The create side: the fields an inbound create writes carry the value and the record of the one decision.
@@ -89,6 +132,9 @@ public sealed class IncomingAssociationOwnNarrowingTests
         record!.OwnPermission.Should().BeNull("a new row's inherited value is not its own");
         record.FloorPermission.Should().Be(Restricted);
     }
+
+    /// <summary>Every update the engine wrote through its own Dataverse (the filing write), as sent.</summary>
+    private readonly List<(Guid Id, Dictionary<string, object> Fields)> _engineUpdates = new();
 
     private Guid Root(string table, int value)
     {
@@ -120,6 +166,7 @@ public sealed class IncomingAssociationOwnNarrowingTests
                 It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
             .Callback((string table, Guid id, Dictionary<string, object> fields, CancellationToken _) =>
             {
+                _engineUpdates.Add((id, new Dictionary<string, object>(fields)));
                 // The engine's filing write lands on the row as Dataverse would apply it (the world's strict Update models the
                 // access writes only, which the refresh makes through the resolver).
                 foreach (var (column, value) in fields)

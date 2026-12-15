@@ -786,17 +786,22 @@ public sealed class IncomingAssociationResolver
         }
 
         // Task 173 (owner round 81) / #4311: a communication records its own narrowing, so it never takes a bare parents' value
-        // here (an existing row's own narrowing would be lowered). A row NOT yet created gets the one decision
-        // (InheritedAccessPermission.DecideDocument, max(own, inherited)) in its create: value and record. An existing row is
-        // refreshed by the same decision after its write (ApplyDecisionAsync). Nothing when it is parentless or the parents
-        // cannot be read (never fails the association; the reconcile job corrects it within its cycle).
-        if (decision.RegardingWrites.Count > 0 && communicationId == Guid.Empty)
+        // here (an existing row's own narrowing would be lowered). It gets the one decision (InheritedAccessPermission.DecideDocument,
+        // max(own, inherited)), value and record, in the same write as its filing: a row NOT yet created in its create; an
+        // existing row (#4311 F4-1) over the parents it holds after this update, with its stored value and record, so a fault
+        // after the filing never leaves it lower than its parents (ApplyDecisionAsync still refreshes it after the write, as a
+        // backstop). Nothing when it is parentless or cannot be decided (never fails the association; the refresh and the
+        // reconcile job look at it again).
+        if (decision.RegardingWrites.Count > 0)
         {
             var own = fields.TryGetValue(Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column, out var stored)
                 ? (stored as OptionSetValue)?.Value
                 : null;
-            var decided = await _coreAncestors.DecideNewDocumentAccessPermissionAsync(CommunicationEntity, fields, own, ct)
-                .ConfigureAwait(false);
+            var decided = communicationId == Guid.Empty
+                ? await _coreAncestors.DecideNewDocumentAccessPermissionAsync(CommunicationEntity, fields, own, ct)
+                    .ConfigureAwait(false)
+                : await _coreAncestors.DecideUpdatedDocumentAccessPermissionAsync(CommunicationEntity, communicationId, fields, ct)
+                    .ConfigureAwait(false);
             if (decided.Write is { } accessPermission)
                 fields[Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column] = new OptionSetValue(accessPermission);
             if (decided.Record is { } record)

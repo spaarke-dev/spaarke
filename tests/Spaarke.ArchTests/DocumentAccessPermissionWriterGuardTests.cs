@@ -88,9 +88,11 @@ public class DocumentAccessPermissionWriterGuardTests
             "DecideNewDocumentAccessPermissionAsync (DecideDocument, or DecideDocumentRaiseOnly where communications lack the " +
             "record column), with that decision's record in the same create."),
         new Writer("src/server/api/Sprk.Bff.Api/Services/Communication/IncomingAssociationResolver.cs", "ApplyCoreAncestorStampsAsync",
-            "#4311: only a communication NOT yet created (the inbound create's fields), from CoreAncestorResolver." +
-            "DecideNewDocumentAccessPermissionAsync with its record in the same create. An existing communication gets no value " +
-            "here; ApplyDecisionAsync refreshes it after its write (RefreshInheritedAccessPermissionAsync)."),
+            "#4311: a communication NOT yet created (the inbound create's fields), from CoreAncestorResolver." +
+            "DecideNewDocumentAccessPermissionAsync with its record in the same create; #4311 F4-1: an existing one, from " +
+            "CoreAncestorResolver.DecideUpdatedDocumentAccessPermissionAsync (the same DecideDocument over its stored value and " +
+            "record and the parents it holds after the update), with its record in the same filing update. ApplyDecisionAsync " +
+            "still refreshes it after its write (RefreshInheritedAccessPermissionAsync) as a backstop."),
         new Writer("src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs", "StageEmbeddedAttachmentNarrowing",
             "Ontology task 177 review F1b (uac-r2 binding addition): a sent .eml embeds its attachments' bytes, so it is created " +
             "with the most restrictive OWN value of their source documents (unreadable = Restricted), only Limited or " +
