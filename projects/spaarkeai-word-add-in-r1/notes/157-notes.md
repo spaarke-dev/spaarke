@@ -131,3 +131,10 @@ A second Change / Clear while one runs or after a success is answered `error` wi
 - A cross-type move clears C's ADR-024 display pair (planner rule 4) instead of moving it to the new record (read from the planner's doc comment, not run against Dataverse); the typed lookup is right and the identity answer reads the typed lookups. Same-type moves move the pair.
 - A page request the pane never answers (pane reloaded while the dialog is open) leaves the page waiting; the user closes the dialog.
 - The dialog is 20 × 20 % (Quick Save's size); search results scroll inside it.
+- The dialog bundle contains the pane's `AuthService` module (inert: its constructor does nothing; `initialize` is never called in the dialog, and MSAL itself is a lazy chunk that is never loaded). It comes in through the reused picker: `RelatedToPicker` → `CreateRecordForm` → `useCreateRecordFormData` (value import `REFERENCE_LIST_PLURAL`) → `referenceListService` → `authenticatedJsonFetch`. Dropping it needs a change to those pane files; not done here (scope). Dialog chunk `js/shared/refile-dialog.*.js` is 13 KB; the rest is the shared `vendors` chunk.
+
+### Gates (157b)
+
+- New suites 69 tests + `quickSaveDialog` (2 suites) + `RelatedToPicker` (4 suites): 10 suites, 152 tests, all pass.
+- `npm run typecheck`: 0 errors in production files, 0 in the new files (68 remaining, all in pre-existing test files).
+- `npm run build` with the workflow's env, including `NODE_ENV=production` (without it `webpack.config.js` asks `office-addin-dev-certs` for dev HTTPS certs, which tries to install a CA certificate and waits on a Windows prompt): succeeds; `dist/outlook/refile-dialog.html` and `dist/word/refile-dialog.html` emitted.
