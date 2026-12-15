@@ -2,7 +2,22 @@
 
 Worktree `C:\wt156`, branch `task/wai-156-email-doc-refile-delegates`, from origin/master 263989db3a (2026-12-13). Gate met: 154 (#3777), 159, 155, 158, 160 and field-mapping-r1 080 (#3685) are on master. No open PR touches the task's files (33 checked).
 
-Status: **map + plan done; waiting on owner decisions and uac-r2's plan review. No code yet.**
+Status (2026-12-15): **code built (156a–d), merged with master (f1940c75a6). Fixing the independent Opus review's findings; then PR and uac-r2's two passes.**
+
+### Rulings after the plan (uac-r2, 2026-12-15)
+- **Parent-document rule.** It is narrowed, and applies through one shared gate rule on every path. `sprk_relatedcommunication`, `sprk_email` and `sprk_isemailarchive` are refused on every document. `sprk_parentdocument` is refused only when:
+  - the document is an email document (including moving it away from its archive, and clearing it); or
+  - the new parent would make it one.
+
+  A fault, a missing row or a non-document parent → refuse. An ordinary → ordinary change keeps task 188 r4d's path.
+- **Condition 4.** PUT keeps the route's own 403 for a target the caller can't see, before the refused-field 400. That 403 is byte-identical for invisible and unwritable targets.
+- **Playbook paths refuse, they don't delegate.** UpdateRecordActionCore and DataverseUpdateHandler refuse every non-Unchanged / non-OwnRefile decision. Named-principal delegation (Q1's named form) is **not built**; it is follow-up #4325. The NamedPrincipalRightsSource was removed (no caller). Behaviour change: a playbook can no longer re-file an email document.
+- **Unfile through an email document is refused on the AI paths.** The user unfiles the Communication itself.
+- **DataverseUpdateHandler** survives 156 (D4 deletes it separately). It reads the document as the person first, so unknown and invisible get a uniform not-found before the gate.
+- **Inherited Access Permission refresh.** The chat tool and the action core never refreshed it after a re-file. This is a master defect, fixed in 156 through RefileCompletionStep.
+- **RefileCompletionStep guard edit.** Accepted, with must-fire controls for (a) a skipped hook, and (b)–(d) each missing call.
+
+Filed from 156: #4311 (D7 alternative), #4316 (Signal trigger on a partial move), #4325 (actor abstraction).
 
 ## 1. The paths today (master 263989db3a, under `src/server/api/Sprk.Bff.Api/`)
 
