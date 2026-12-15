@@ -40,7 +40,8 @@ namespace Sprk.Bff.Api.Api;
 /// question). F3 and the mirror's M5 pre-check are asked by the reused C re-file core before its first write
 /// (<c>OwnedChildWrite.RefileAsync</c>, <c>EmailDocumentFilingMirror.RefuseBeforeWriteAsync</c>). Any failure: nothing written.</para>
 /// <para><b>After the first write (G4).</b> The move written but not finished (409 <c>refile_unfinished</c>, an unsettled owner),
-/// a Resolved status that fails after the move, or a document that the mirror did not file where the request named (re-read
+/// a Resolved status that fails after the move, a move or confirm that left some of the email's documents behind (a 200 whose
+/// typed body counts them, uac-r2 review B2), or a document that the mirror did not file where the request named (re-read
 /// app-only after the move), is the route's 409 <c>refile_unfinished</c>; the move is never undone.</para>
 /// <para><b>Answers (uac-r2 Q3), by result KIND, never by reading a body.</b> 403 → the route's document 403; 404 (M5 included)
 /// and every other pre-write refusal → its not-found; 400 → its generic 400; 503 → 503; anything else → its 500. No answer names
@@ -260,8 +261,8 @@ internal static class DocumentPutEmailRefile
         /// decides the writer's answer (<see cref="Map"/>, or the chat tool's own map).</summary>
         CommunicationSide,
 
-        /// <summary>Written but not finished (G4): C's Resolved status failed after the move, or the document is not filed where
-        /// the request named.</summary>
+        /// <summary>Written but not finished (G4): C's Resolved status failed after the move, the move or the confirm left some of
+        /// the email's documents behind, or the document is not filed where the request named.</summary>
         Unfinished,
     }
 
@@ -341,6 +342,11 @@ internal static class DocumentPutEmailRefile
             return new Delegation(DelegationKind.CommunicationSide, CommunicationSide: moved);
         }
 
+        // Uac-r2 review B2 (2026-12-15): a 200 of the filing route can say that some of the email's documents were left behind
+        // (the person may not write them; CommunicationStatusChanged). That is no finished re-file: answered unfinished below,
+        // after the confirm (the move is written, so C is still confirmed when it was not).
+        var leftBehind = DocumentsLeftBehind(moved);
+
         // Owner answer D1: a re-file of a document whose C was not confirmed also confirms C (Resolved), through the filing
         // route's status-only core — covered by the same Write on C asked above. A failure now, after the move: G4.
         if (!confirmed)
@@ -388,6 +394,16 @@ internal static class DocumentPutEmailRefile
                     documentId, communicationId, StatusOf(status), ReasonCodeOf(status));
                 return new Delegation(DelegationKind.Unfinished);
             }
+
+            leftBehind += DocumentsLeftBehind(status);
+        }
+
+        if (leftBehind > 0)
+        {
+            logger.LogWarning(
+                "Document {DocumentId} re-file: communication {CommunicationId} moved, but {LeftBehind} of its email documents were left " +
+                "behind (the caller may not write them)", documentId, communicationId, leftBehind);
+            return new Delegation(DelegationKind.Unfinished);
         }
 
         // The answer is the document as filed now: a 200 only when the mirror filed THIS document under the record the request
@@ -492,6 +508,14 @@ internal static class DocumentPutEmailRefile
 
     private static bool Succeeded(IResult result) =>
         StatusOf(result) is StatusCodes.Status200OK or StatusCodes.Status204NoContent;
+
+    /// <summary>How many of the email's documents a successful filing-route answer says were left behind (its typed
+    /// <see cref="ChildRecordEndpoints.CommunicationStatusChanged"/> 200 body; 0 for a 204 or any other result). Read from the
+    /// typed value, never from a serialized body.</summary>
+    internal static int DocumentsLeftBehind(IResult result) =>
+        result is IValueHttpResult { Value: ChildRecordEndpoints.CommunicationStatusChanged { DocumentsLeftBehind: > 0 and var count } }
+            ? count
+            : 0;
 
     /// <summary>Whether a C-side result was written but not finished (the mirror's 409 <c>refile_unfinished</c>, or an owner that
     /// could not be settled): the writer's unfinished answer, never a refusal.</summary>

@@ -1120,6 +1120,9 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
 
         public HashSet<Guid> NoAppendTo { get; } = new();
 
+        /// <summary>Records the caller holds no Write on (RetrievePrincipalAccess leaves WriteAccess out; uac-r2 review B2).</summary>
+        public HashSet<Guid> NoWrite { get; } = new();
+
         /// <summary>
         /// Task 031 fix round 1 (F3): the caller's rights on EVERY row of a configuration table the typed routes bind, by entity
         /// set, as the SHIPPED roles grant them (<c>src/dataverse/solutions/SpaarkeMaster/Roles</c>), so a missing AppendTo is
@@ -1380,6 +1383,8 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
                     : TableRights.TryGetValue(targetSet, out var shipped)
                         ? shipped
                         : "ReadAccess,WriteAccess,AppendAccess,AppendToAccess";
+                if (NoWrite.Contains(id))
+                    rights = string.Join(",", rights.Split(',').Where(r => r != "WriteAccess"));
                 return Ok(new { AccessRights = FullAccessOn.Contains(id) ? rights + ",DeleteAccess" : rights });
             }
 

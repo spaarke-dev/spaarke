@@ -323,6 +323,32 @@ public sealed class EmailDocumentRefileDelegationPutTests : IClassFixture<EmailD
     // ── G1: every check, as the caller, before any write ──────────────────────────────────────────────────────────
 
     [Fact]
+    public async Task B2_AMoveThatLeftAnEmailDocumentBehind_Is409RefileUnfinished_NotDone()
+    {
+        // Uac-r2 review B2 (2026-12-15): the filing route answers 200 with a count of the email's documents the person may not
+        // write (left behind). The named document moved, but the re-file is not finished: never answered as done.
+        World.StandardDocuments();
+        _fixture.User.NoWrite.Add(Attachment); // the mirror asks the person's Write on each document it moves
+
+        var answer = await PutAsync(Eml, new { matterLookup = NewMatter });
+
+        answer.Status.Should().Be(HttpStatusCode.Conflict, answer.Body);
+        answer.ReasonCode.Should().Be(EmailDocumentFilingMirror.UnfinishedReasonCode);
+        NamesNoCommunication(answer);
+        Held(World.CommunicationRow, "sprk_regardingmatter").Should().Be(NewMatter, "the move is never undone");
+        Held(World.Row(Eml), "sprk_matter").Should().Be(NewMatter);
+        Held(World.Row(Attachment), "sprk_matter").Should().Be(OldMatter, "the caller may not write it, so it was left behind");
+    }
+
+    [Fact]
+    public void B2_DocumentsLeftBehind_IsReadFromTheTypedBody()
+    {
+        DocumentPutEmailRefile.DocumentsLeftBehind(Results.Ok(new ChildRecordEndpoints.CommunicationStatusChanged(2))).Should().Be(2);
+        DocumentPutEmailRefile.DocumentsLeftBehind(Results.Ok(new ChildRecordEndpoints.CommunicationStatusChanged(0))).Should().Be(0);
+        DocumentPutEmailRefile.DocumentsLeftBehind(Results.NoContent()).Should().Be(0);
+    }
+
+    [Fact]
     public async Task G1_NoWriteOnTheDocument_IsRefused_AndNothingIsWritten()
     {
         World.StandardDocuments();
