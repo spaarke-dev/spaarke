@@ -189,8 +189,8 @@ const REASON_MESSAGES: Readonly<Record<string, string>> = {
 
 /** The sentence for a failed answer: the code first, then the status. Never the server's own text. */
 export function messageForFailure(status: number | null, errorCode: string | null, reasonCode: string | null): string {
-  if (errorCode !== null && CODE_MESSAGES[errorCode] !== undefined) return CODE_MESSAGES[errorCode];
-  if (reasonCode !== null && REASON_MESSAGES[reasonCode] !== undefined) return REASON_MESSAGES[reasonCode];
+  if (errorCode !== null && Object.prototype.hasOwnProperty.call(CODE_MESSAGES, errorCode)) return CODE_MESSAGES[errorCode];
+  if (reasonCode !== null && Object.prototype.hasOwnProperty.call(REASON_MESSAGES, reasonCode)) return REASON_MESSAGES[reasonCode];
   switch (status) {
     case null:
       return NO_ANSWER_MESSAGE;
