@@ -259,7 +259,7 @@ public sealed class MessageAttachmentMaterializer
         }
 
         // ── Filing (#3880) — decided BEFORE the upload, so a refusal leaves neither bytes nor rows ──
-        var filing = await DecideFilingAsync(request.CommunicationId, request.CorrelationId, cancellationToken);
+        var filing = await DecideFilingAsync(request.CommunicationId, request.ThreadId, request.CorrelationId, cancellationToken);
         if (filing == AttachmentFiling.Refused)
         {
             return MaterializeAttachmentResult.Rejected(Problem(
@@ -398,16 +398,19 @@ public sealed class MessageAttachmentMaterializer
     /// A <b>Direct</b> (1:1, private) message's attachment keeps the message's own owner and audience and is never filed: it is
     /// created as built (<see cref="AttachmentFiling.KeepMessageAudience"/>), the create-time filing is not asked, so it gets no
     /// record team and no secure record's sharees. A message is Direct here when its row carries no typed regarding lookup
-    /// (<see cref="Access.DirectMessageRecipient.CarriesATypedRegarding"/>), the regarding leg of
-    /// <see cref="Access.DirectMessageOwnerStep.WhyFiledUnderARecord"/>: a Message filed under no record is the only kind that
-    /// can be Direct. The thread check in <see cref="IsDirectAsync"/> is defensive only: on the one caller the row names no
-    /// thread yet (the send's thread join runs after the materialize step). Every other message goes through the create-time
+    /// (<see cref="Access.DirectMessageRecipient.CarriesATypedRegarding"/>, the regarding leg of
+    /// <see cref="Access.DirectMessageOwnerStep.WhyFiledUnderARecord"/>), or when it is posted into a Direct thread
+    /// (<see cref="IsDirectAsync"/>, uac-r2 F1): the row's thread, else the thread the send names
+    /// (<see cref="MaterializeAttachmentRequest.ThreadId"/> — the row names no thread yet, the send's thread join runs after the
+    /// materialize step). A reply in a 1:1 thread that also names a record is Direct. A thread that is missing or cannot be
+    /// read keeps the narrower audience (fail closed: not filed). Every other message goes through the create-time
     /// filing (<see cref="AttachmentFiling.FileLikeMessage"/>), which files it only while the message is Resolved. With no filing
     /// composed, a Resolved message's attachment is <see cref="AttachmentFiling.Refused"/> (never created unfiled) and any other
     /// is created as built. A read fault (a missing row included: the read throws) propagates: nothing is uploaded, and the caller
     /// reports the file as not stored.
     /// </summary>
-    private async Task<AttachmentFiling> DecideFilingAsync(Guid communicationId, string? correlationId, CancellationToken ct)
+    private async Task<AttachmentFiling> DecideFilingAsync(
+        Guid communicationId, Guid? requestThreadId, string? correlationId, CancellationToken ct)
     {
         var message = await _genericEntityService
             .RetrieveAsync("sprk_communication", communicationId, FilingDecisionColumns, ct);
@@ -419,7 +422,7 @@ public sealed class MessageAttachmentMaterializer
             return AttachmentFiling.KeepMessageAudience;
         }
 
-        if (await IsDirectAsync(message, ct))
+        if (await IsDirectAsync(message, requestThreadId, communicationId, correlationId, ct))
         {
             _logger.LogInformation(
                 "Message {CommunicationId} is a Direct message; its attachment keeps the message's owner and audience and is not "
@@ -442,26 +445,42 @@ public sealed class MessageAttachmentMaterializer
         return AttachmentFiling.KeepMessageAudience;
     }
 
-    /// <summary>Whether <paramref name="message"/> is a Direct message (<see cref="DecideFilingAsync"/>).</summary>
-    private async Task<bool> IsDirectAsync(DataverseEntity message, CancellationToken ct)
+    /// <summary>
+    /// Whether <paramref name="message"/> is a Direct message (<see cref="DecideFilingAsync"/>): no typed regarding, or posted
+    /// into a Direct thread — the row's thread, else <paramref name="requestThreadId"/> (the send's; on the real path the row
+    /// names none yet). A thread that is not found or cannot be read counts as Direct (fail closed to the narrower audience).
+    /// </summary>
+    private async Task<bool> IsDirectAsync(
+        DataverseEntity message, Guid? requestThreadId, Guid communicationId, string? correlationId, CancellationToken ct)
     {
         if (!Access.DirectMessageRecipient.CarriesATypedRegarding(message))
             return true;
 
-        // Defensive only: at materialize time the row names no thread yet (the thread join runs after this step). A row that
-        // does name a Direct thread, or one that cannot be found, keeps the message's narrower audience.
-        if (message.GetAttributeValue<EntityReference>(Sprk.Bff.Api.Services.Access.DirectMessageParticipantShares.ThreadLookup)
-                ?.Id is not { } threadId
-            || threadId == Guid.Empty)
-        {
+        var threadId = message.GetAttributeValue<EntityReference>(
+            Sprk.Bff.Api.Services.Access.DirectMessageParticipantShares.ThreadLookup)?.Id is { } onRow && onRow != Guid.Empty
+            ? onRow
+            : requestThreadId;
+        if (threadId is not { } thread || thread == Guid.Empty)
             return false;
+
+        DataverseEntity? row;
+        try
+        {
+            row = await _genericEntityService.RetrieveAsync(
+                Sprk.Bff.Api.Services.Access.DirectMessageParticipantShares.ThreadLookup, thread,
+                [Sprk.Bff.Api.Services.Access.DirectMessageParticipantShares.ThreadTypeColumn], ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex,
+                "The thread {ThreadId} of message {CommunicationId} could not be read when its attachment's filing was decided; the "
+                + "attachment keeps the message's audience and is not filed. CorrelationId: {CorrelationId}",
+                thread, communicationId, correlationId);
+            return true;
         }
 
-        var thread = await _genericEntityService.RetrieveAsync(
-            Sprk.Bff.Api.Services.Access.DirectMessageParticipantShares.ThreadLookup, threadId,
-            [Sprk.Bff.Api.Services.Access.DirectMessageParticipantShares.ThreadTypeColumn], ct);
-        return thread is null
-            || thread.GetAttributeValue<OptionSetValue>(Sprk.Bff.Api.Services.Access.DirectMessageParticipantShares.ThreadTypeColumn)?.Value
+        return row is null
+            || row.GetAttributeValue<OptionSetValue>(Sprk.Bff.Api.Services.Access.DirectMessageParticipantShares.ThreadTypeColumn)?.Value
                 == Sprk.Bff.Api.Services.Access.DirectMessageParticipantShares.ThreadTypeDirect;
     }
 
@@ -723,6 +742,13 @@ public sealed record MaterializeAttachmentRequest
     /// Server-set; never bound from a body.
     /// </summary>
     public int? OwnAccessPermission { get; init; }
+
+    /// <summary>
+    /// #3880 (uac-r2 F1): the thread the send names (<c>SendCommunicationRequest.ThreadId</c>), or <see langword="null"/>. The
+    /// message row names no thread yet when its attachments are stored (the send's thread join runs after), so the Direct check
+    /// reads this one: an attachment of a message posted into a Direct thread is never filed. Server-set; never bound from a body.
+    /// </summary>
+    public Guid? ThreadId { get; init; }
 }
 
 /// <summary>
