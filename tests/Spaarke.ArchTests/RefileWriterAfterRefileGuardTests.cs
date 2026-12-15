@@ -1,5 +1,6 @@
 using System.Reflection;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Dataverse;
@@ -244,6 +245,66 @@ public class RefileWriterAfterRefileGuardTests
             "a writer that re-files nothing is not a re-file writer");
     }
 
+    [Fact(DisplayName = "Task 156 (uac-r2 Q4): control — a re-file writer that skips the completion step is found; one that runs it is not")]
+    public void CompletionStepWriterDetector_MustFireAndMustNotFire()
+    {
+        var fixtures = new[] { typeof(RefileGuardControlSkipsTheCompletionStepWriter), typeof(RefileGuardControlRunsTheCompletionStepWriter) };
+        var scan = Scan(fixtures.SelectMany(IlCallScan.WithNested), IsRefileSeam);
+
+        Assert.True(scan.GetValueOrDefault(typeof(RefileGuardControlSkipsTheCompletionStepWriter)) is { CallsHook: false, Seams.Count: > 0 },
+            "must fire (a): re-files through the re-file core and only names RefileCompletionStep.AfterWriteAsync");
+        Assert.True(scan.GetValueOrDefault(typeof(RefileGuardControlRunsTheCompletionStepWriter)) is { CallsHook: true, Seams.Count: > 0 },
+            "must not fire: re-files through the re-file core and runs RefileCompletionStep.AfterWriteAsync");
+    }
+
+    /// <summary>
+    /// What <see cref="RefileCompletionStep.AfterWriteAsync"/> must call for <see cref="IsTheHook"/> to accept it in place of
+    /// <see cref="SecureChildReconciler.AfterRefileAsync"/> (task 156, uac-r2 Q4): the core-ancestor re-stamp, the inherited
+    /// Access Permission refresh, and the secure-child step with the reparent's answer. Read from the IL of the method itself
+    /// (its async state machine and closures included), so a comment or a <c>nameof</c> does not count.
+    /// </summary>
+    private static readonly (string Step, Func<MethodBase, bool> Is)[] CompletionStepCalls =
+    [
+        ("the core-ancestor re-stamp (CoreAncestorRestamper.AfterWriteAsync)",
+            m => m.DeclaringType == typeof(CoreAncestorRestamper) && m.Name == nameof(CoreAncestorRestamper.AfterWriteAsync)),
+        ("the inherited Access Permission refresh (CoreAncestorRestamper.RefreshInheritedAccessPermissionAsync)",
+            m => m.DeclaringType == typeof(CoreAncestorRestamper) && m.Name == nameof(CoreAncestorRestamper.RefreshInheritedAccessPermissionAsync)),
+        ("SecureChildReconciler.AfterRefileAsync with the reparent's answer",
+            m => m.DeclaringType == typeof(SecureChildReconciler) && m.Name == nameof(SecureChildReconciler.AfterRefileAsync)
+                 && m.GetParameters().Any(p => p.ParameterType == typeof(RecordOwnerResolution))),
+    ];
+
+    /// <summary>The <see cref="CompletionStepCalls"/> that <paramref name="stepType"/>'s <c>AfterWriteAsync</c> does not make.</summary>
+    private static string[] MissingCompletionStepCalls(Type stepType)
+    {
+        var targets = IlCallScan.MethodReferences(IlCallScan.WithNested(stepType))
+            .Where(r => IlCallScan.SourceMethod(r.Caller, r.CallerMethod)?.Name == nameof(RefileCompletionStep.AfterWriteAsync)
+                        || (r.Caller != stepType && r.Caller.Name.Contains($"<{nameof(RefileCompletionStep.AfterWriteAsync)}>", StringComparison.Ordinal))
+                        || r.CallerMethod.Name.Contains($"<{nameof(RefileCompletionStep.AfterWriteAsync)}>", StringComparison.Ordinal))
+            .Select(r => r.Target)
+            .ToList();
+        return CompletionStepCalls.Where(c => !targets.Any(c.Is)).Select(c => c.Step).ToArray();
+    }
+
+    [Fact(DisplayName = "Task 156 (uac-r2 Q4): the re-file completion step the guard accepts as the hook runs the re-stamp, the inherited refresh and the secure-child step")]
+    public void TheCompletionStepRunsEveryStepAfterARefile()
+    {
+        var missing = MissingCompletionStepCalls(typeof(RefileCompletionStep));
+
+        Assert.True(missing.Length == 0,
+            "RefileCompletionStep.AfterWriteAsync stands in for SecureChildReconciler.AfterRefileAsync in this guard only while it " +
+            "runs every step after a re-file. Missing:\n" + string.Join("\n", missing));
+    }
+
+    [Fact(DisplayName = "Task 156 (uac-r2 Q4): control — a completion step that drops the re-stamp, the inherited refresh or the secure-child step is found")]
+    public void CompletionStepDetector_MustFireAndMustNotFire()
+    {
+        Assert.Equal(new[] { CompletionStepCalls[0].Step }, MissingCompletionStepCalls(typeof(RefileGuardControlStepWithoutTheRestamp)));
+        Assert.Equal(new[] { CompletionStepCalls[1].Step }, MissingCompletionStepCalls(typeof(RefileGuardControlStepWithoutTheInheritedRefresh)));
+        Assert.Equal(new[] { CompletionStepCalls[2].Step }, MissingCompletionStepCalls(typeof(RefileGuardControlStepWithoutTheReconciler)));
+        Assert.Empty(MissingCompletionStepCalls(typeof(RefileGuardControlCompleteStep)));
+    }
+
     // ── detector ─────────────────────────────────────────────────────────────────────────────────────────────────
 
     private sealed class Use
@@ -357,4 +418,70 @@ internal sealed class RefileGuardControlPlainWriter(IGenericEntityService entiti
 {
     internal Task WriteAsync(Guid id) =>
         entities.UpdateAsync("sprk_todo", id, new Dictionary<string, object> { ["sprk_name"] = "x" }, CancellationToken.None);
+}
+
+/// <summary>Task 156 MUST FIRE (a): re-files through the re-file core and only NAMES the completion step.</summary>
+internal sealed class RefileGuardControlSkipsTheCompletionStepWriter(IDataverseUserClient user, IRecordOwnershipResolver ownership)
+{
+    internal async Task<string> WriteAsync(Guid id)
+    {
+        await OwnedChildWrite.RefileAsync(user, ownership, "sprk_todo", id, "sprk_todos", null, default!, null, CancellationToken.None);
+        return nameof(RefileCompletionStep.AfterWriteAsync);
+    }
+}
+
+/// <summary>Task 156 MUST NOT FIRE: re-files through the re-file core, then runs the completion step.</summary>
+internal sealed class RefileGuardControlRunsTheCompletionStepWriter(
+    IDataverseUserClient user, IRecordOwnershipResolver ownership, CoreAncestorRestamper restamper, SecureChildReconciler children)
+{
+    internal async Task WriteAsync(Guid id)
+    {
+        var outcome = await OwnedChildWrite.RefileAsync(user, ownership, "sprk_todo", id, "sprk_todos", null, default!, null, CancellationToken.None);
+        await RefileCompletionStep.AfterWriteAsync(
+            "sprk_todo", id, Array.Empty<string>(), outcome, () => Task.FromResult(false), restamper, children,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+    }
+}
+
+/// <summary>Task 156 MUST FIRE (b): a completion step without the core-ancestor re-stamp.</summary>
+internal static class RefileGuardControlStepWithoutTheRestamp
+{
+    internal static async Task AfterWriteAsync(Guid id, CoreAncestorRestamper restamper, SecureChildReconciler children, RecordOwnerResolution? answer)
+    {
+        await restamper.RefreshInheritedAccessPermissionAsync("sprk_todo", id, CancellationToken.None);
+        await children.AfterRefileAsync("sprk_todo", id, () => Task.FromResult(false), answer, CancellationToken.None);
+    }
+}
+
+/// <summary>Task 156 MUST FIRE (c): a completion step without the inherited Access Permission refresh.</summary>
+internal static class RefileGuardControlStepWithoutTheInheritedRefresh
+{
+    internal static async Task AfterWriteAsync(Guid id, CoreAncestorRestamper restamper, SecureChildReconciler children, RecordOwnerResolution? answer)
+    {
+        await restamper.AfterWriteAsync("sprk_todo", id, Array.Empty<string>(), CancellationToken.None);
+        await children.AfterRefileAsync("sprk_todo", id, () => Task.FromResult(false), answer, CancellationToken.None);
+    }
+}
+
+/// <summary>Task 156 MUST FIRE (d): a completion step without SecureChildReconciler.AfterRefileAsync (it only names it).</summary>
+internal static class RefileGuardControlStepWithoutTheReconciler
+{
+    internal static async Task<string> AfterWriteAsync(Guid id, CoreAncestorRestamper restamper)
+    {
+        await restamper.AfterWriteAsync("sprk_todo", id, Array.Empty<string>(), CancellationToken.None);
+        await restamper.RefreshInheritedAccessPermissionAsync("sprk_todo", id, CancellationToken.None);
+        return nameof(SecureChildReconciler.AfterRefileAsync);
+    }
+}
+
+/// <summary>Task 156 MUST NOT FIRE: a completion step that runs all three, the secure-child step inside a lambda.</summary>
+internal static class RefileGuardControlCompleteStep
+{
+    internal static async Task AfterWriteAsync(Guid id, CoreAncestorRestamper restamper, SecureChildReconciler children, RecordOwnerResolution? answer)
+    {
+        await restamper.AfterWriteAsync("sprk_todo", id, Array.Empty<string>(), CancellationToken.None);
+        await restamper.RefreshInheritedAccessPermissionAsync("sprk_todo", id, CancellationToken.None);
+        Func<Task> after = () => children.AfterRefileAsync("sprk_todo", id, () => Task.FromResult(false), answer, CancellationToken.None);
+        await after();
+    }
 }
