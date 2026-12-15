@@ -303,10 +303,14 @@ internal sealed class IpWizardRunWriter
     /// the row changed since: <see cref="DBConcurrencyException"/>). A Completed run is final and never changes; a completer is set once
     /// and never replaced by another person.
     /// </summary>
+    /// <returns>Task 037b b3b (uac-r2 b3b pass 1, F3 row provenance): the row as written, built here from this writer's own read of the row and
+    /// the columns it wrote; its <see cref="IpWizardRunRow.RowVersion"/> is <c>null</c> (the version Dataverse gave the write is not read
+    /// back), so it cannot be handed back to this method. Every other value (the requester, the family, the run key, the inputs) is the
+    /// stored row's, never the caller's.</returns>
     /// <exception cref="ArgumentException">The progress is malformed.</exception>
     /// <exception cref="InvalidOperationException">The run is Completed.</exception>
     /// <exception cref="DBConcurrencyException">The row changed since <paramref name="run"/> was read.</exception>
-    internal async Task UpdateProgressAsync(IpWizardRunRow run, IpWizardRunProgress progress, CancellationToken ct)
+    internal async Task<IpWizardRunRow> UpdateProgressAsync(IpWizardRunRow run, IpWizardRunProgress progress, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(run);
         ArgumentNullException.ThrowIfNull(progress);
@@ -357,14 +361,30 @@ internal sealed class IpWizardRunWriter
         // Pass 1 rulings, round 2 (K2): a Failed progress never records a completer (the completer of a run it fails is nobody's to name).
         var completer = stored.StoredCompleter
                         ?? (progress.Status != IpWizardRunStatus.Failed && progress.CompletedBy is { } by && by != stored.RequestedBy ? by : null);
-        if (completer is { } person && (stored.StoredCompleter is null || progress.Status == IpWizardRunStatus.Completed))
-            fields[CompletedByColumn] = new EntityReference(SystemUserTable, person);
-        if (progress.Status == IpWizardRunStatus.Completed)
-            fields[CompletedOnColumn] = _time.GetUtcNow().UtcDateTime;
+        var writesCompleter = completer is not null && (stored.StoredCompleter is null || progress.Status == IpWizardRunStatus.Completed);
+        if (writesCompleter)
+            fields[CompletedByColumn] = new EntityReference(SystemUserTable, completer!.Value);
+        DateTime? completedOn = progress.Status == IpWizardRunStatus.Completed ? _time.GetUtcNow().UtcDateTime : null;
+        if (completedOn is { } on)
+            fields[CompletedOnColumn] = on;
 
         await _entities.UpdateIfRowVersionMatchesAsync(Table, stored.RowId, stored.RowVersion!, fields, ct).ConfigureAwait(false);
         _logger.LogInformation("IP wizard run progress | Run: {RunRef} | Status: {Status} | Created: {CreatedCount}/{MemberCount}",
             IpWizardRunTokenProtector.RunReference(stored.RunId), progress.Status, progress.CreatedCount, stored.MemberCount);
+
+        // The row as written: this writer's own read with exactly the columns above applied (the version is not read back).
+        return stored with
+        {
+            Status = progress.Status,
+            CreatedCount = progress.CreatedCount,
+            LinksPending = progress.LinksPending,
+            Attempts = progress.Attempts,
+            StatusReason = progress.StatusReason,
+            MembersJson = progress.MembersJson ?? stored.MembersJson,
+            StoredCompleter = writesCompleter ? completer : stored.StoredCompleter,
+            CompletedOn = completedOn ?? stored.CompletedOn,
+            RowVersion = null,
+        };
     }
 
     // =====================================================================================

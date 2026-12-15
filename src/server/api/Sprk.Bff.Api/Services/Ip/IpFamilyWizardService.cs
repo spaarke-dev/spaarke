@@ -650,11 +650,12 @@ internal sealed class IpFamilyWizardService
                 // the first one on the row as the pending completer and stamps it only when the run reaches Completed (the b3 job). The
                 // starter's own progress names none.
                 CompletedBy: completion ? callerId : null);
-            var failedWritten = false;
+            IpWizardRunRow? failedWritten = null;
             try
             {
-                await _runs.UpdateProgressAsync(run, progress, ct).ConfigureAwait(false);
-                failedWritten = status == IpWizardRunStatus.Failed;
+                var written = await _runs.UpdateProgressAsync(run, progress, ct).ConfigureAwait(false);
+                if (status == IpWizardRunStatus.Failed)
+                    failedWritten = written;
             }
             catch (System.Data.DBConcurrencyException)
             {
@@ -685,23 +686,11 @@ internal sealed class IpFamilyWizardService
             }
 
             // uac-r2 b3b pass-1 pre-review ruling 2 (2026-12-15): this commit wrote the run Failed, so the Failed run's Decision Record follows,
-            // best effort, as the job writes its own. The row is the one the run writer read as the application (StartAsync: its requester is
-            // the decider, never this caller's claim) with the progress written over it, which succeeded only against that row's version; a
-            // Failed progress names no completer. Nothing here changes the commit's outcome or answer.
-            if (failedWritten)
-            {
-                var failed = run with
-                {
-                    Status = progress.Status,
-                    MembersJson = progress.MembersJson ?? run.MembersJson,
-                    CreatedCount = progress.CreatedCount,
-                    StatusReason = progress.StatusReason,
-                    LinksPending = progress.LinksPending,
-                    Attempts = progress.Attempts,
-                    RowVersion = null,
-                };
-                await RecordFailedAsync(bound.RunId, failed, ct).ConfigureAwait(false);
-            }
+            // best effort, as the job writes its own. The row is the one the run writer answered (uac-r2 b3b pass 1, F3): built by the writer
+            // from its own read of the row with the columns it wrote, so its requester (the decider) is the stored one, never this caller's
+            // claim, and nothing here builds or edits it. A Failed progress names no completer. Nothing here changes the commit's outcome or answer.
+            if (failedWritten is not null)
+                await RecordFailedAsync(bound.RunId, failedWritten, ct).ConfigureAwait(false);
         }
 
         if (jobState == IpWizardJobState.LinksPending)

@@ -296,6 +296,49 @@ public sealed class IpWizardRunWriterTests
         row.GetAttributeValue<DateTime>("sprk_completedon").Should().Be(_time.GetUtcNow().UtcDateTime);
     }
 
+    [Theory(DisplayName = "037b b3b pass 1 (F3 row provenance): UpdateProgressAsync answers the row as written, the stored row's own values")]
+    [InlineData("a completer's Completing progress (pending completer kept)")]
+    [InlineData("a Failed progress that names a person (no completer recorded)")]
+    [InlineData("Completed over a pending completer (stamped, with the time)")]
+    [InlineData("a progress with no member list (the stored list kept)")]
+    public async Task Progress_AnswersTheRowAsWritten_EqualToTheRowReadBack_BuiltFromTheStoredRow(string because)
+    {
+        var run = (await Writer().StartRowAsync(Start(), CancellationToken.None)).Run!;
+        const string members = """[{"index":0,"rightId":"037b1000-0000-4000-8000-0000000000c1","status":"created","linksPending":true}]""";
+        IpWizardRunProgress progress;
+        switch (because)
+        {
+            case "a completer's Completing progress (pending completer kept)":
+                progress = new(IpWizardRunStatus.Completing, 1, members, true, 1, CompletedBy: UserB);
+                break;
+            case "a Failed progress that names a person (no completer recorded)":
+                progress = new(IpWizardRunStatus.Failed, 0, members, true, 1, "member_create_failed", CompletedBy: UserB);
+                break;
+            case "Completed over a pending completer (stamped, with the time)":
+                await Writer().UpdateProgressAsync(run, new IpWizardRunProgress(IpWizardRunStatus.Completing, 1, members, true, 1, CompletedBy: UserB), CancellationToken.None);
+                run = (await Writer().FindAsync(RunId, CancellationToken.None))!;
+                progress = new(IpWizardRunStatus.Completed, 1, null, false, 2, "ip_wizard_job.links_dropped");
+                break;
+            default:
+                await Writer().UpdateProgressAsync(run, new IpWizardRunProgress(IpWizardRunStatus.Completing, 1, members, true, 1), CancellationToken.None);
+                run = (await Writer().FindAsync(RunId, CancellationToken.None))!;
+                progress = new(IpWizardRunStatus.Failed, 1, null, true, 2, "member_create_failed");
+                break;
+        }
+
+        // A caller's row that differs from the stored one in what it may not set: the answer is the stored row's, never this one's.
+        var handed = run with { RequestedBy = UserC, FamilyId = OtherFamilyId, InputsJson = "{}", StoredCompleter = UserC };
+
+        var written = await Writer().UpdateProgressAsync(handed, progress, CancellationToken.None);
+
+        var readBack = (await Writer().FindAsync(RunId, CancellationToken.None))!;
+        written.Should().Be(readBack with { RowVersion = null }, because);
+        written.RowVersion.Should().BeNull("the version of the write is not read back, so the answer cannot be written through again");
+        written.RequestedBy.Should().Be(UserA, "the stored requester, never the handed row's");
+        written.FamilyId.Should().Be(FamilyId);
+        written.Status.Should().Be(progress.Status);
+    }
+
     [Fact]
     public async Task Progress_OnAStaleRead_WritesNothing()
     {
