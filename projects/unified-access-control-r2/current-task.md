@@ -11,7 +11,7 @@
 | Field | Value |
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go. Agents never change app settings or Key Vault. At most 2 agents; Opus; two passes for auth. Don't merge other sessions' PRs. |
-| **NEXT ACTION** | #4311 fixes are being implemented in C:\wt4311 (pass-1 findings F2-1, F2-2 with the carry ruling, F4-1, F3). Then a scoped check, pass 2 and the PR. Start #4335 pass 2 when a slot frees. |
+| **NEXT ACTION** | #4311 fixes are being implemented in C:\wt4311 (pass-1 findings F2-1, F2-2 with the carry ruling, F4-1, F3). Then a scoped check, pass 2 and the PR. #4335 pass 2 running. Flag messageAttachments=true set 17:48:31Z (owner go); 10-minute check running (gateflag.log). Queue order: #4333, then IP b3b. |
 | **Owner questions (open)** | None from uac-r2. |
 
 ## In flight (agents: max 2)
@@ -20,7 +20,7 @@
 
 ## Queued reviews (start when a slot frees)
 1. **PR #4335** (field-mapping, #4315) head 797c6147ad: pass 1 CHANGES → fixes checked OK (scoped). **Pass 2 (full)** next.
-2. **IP b3b** (ip-module, C:\wt\ip037, ip-r1/task-037b3b): waiting for a new head with ruling 2 (commit's own Failed write also writes the Failed record) and ruling 3 (own final code). Then pass 1, then pass 2.
+2. **IP b3b** (ip-module, C:\wt\ip037 local, ip-r1/task-037b3b) head **dd01bc8f9a**, range 737ca2a7c8..dd01bc8f9a: rulings 2 and 3 are in. Pass 1 after #4333 (export with git -C C:\wt\ip037 archive).
 3. **Rules 606a** (rules-engine, work/spaarke-rules-engine-r1-t606): pass 1 AGREE, pass 2 CHANGES (F3 unapplied-release test; F4 catch-all; optional gate-before-validation). Waiting for a fix head → scoped check → AGREE.
 4. **Rules R3 / 411c / #4333 timeline** (rules-engine): owner approved R3; building. Two passes each when ready. DEV schema needs the owner's go in rules-engine's session.
 5. **Rules #4333 timeline** dc724204c3 (work/spaarke-rules-engine-r1-t4333): two passes; next in the queue.
