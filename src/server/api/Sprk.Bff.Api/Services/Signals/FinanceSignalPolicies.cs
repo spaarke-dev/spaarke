@@ -15,8 +15,8 @@ namespace Sprk.Bff.Api.Services.Signals;
 //
 // COMPONENT JUSTIFICATION (CLAUDE.md section 11).
 //   Existing: SignalReevaluationJob.ReadEnabledPoliciesAsync (the enabled-policy query) and SignalReevaluationJob.RollupSubjectOf (the
-//     base-derived Threshold on a matter or project: the finance roll-up test, task 232); PolicyVersionValidator.TryPrepareForEvaluation
-//     (the one gate to a compiled predicate).
+//     base-derived Threshold on a matter or project: the finance roll-up test, task 232); PolicyVersionValidator.TryPrepareForRead
+//     (the read-side entry of the one gate to a compiled predicate: no log, no meter).
 //   Extension: the job's query and its roll-up test are MOVED here, and the job calls them (no second copy); the compile goes through the
 //     validator unchanged.
 //   Cost of doing nothing: a matter-scoped finance alert read has no way to know which Signals are spend, budget or utilization alerts
@@ -25,7 +25,7 @@ namespace Sprk.Bff.Api.Services.Signals;
 
 /// <summary>
 /// Which policies are finance alerts, found at read time (ontology-r1 condition 2): the enabled, active Ontology policies whose current
-/// version is in force, is a Threshold, and compiles (through <see cref="PolicyVersionValidator.TryPrepareForEvaluation"/>) to a
+/// version is in force, is a Threshold, and compiles (through <see cref="PolicyVersionValidator.TryPrepareForRead"/>) to a
 /// base-derived comparison (<see cref="ThresholdComparison.BaseDerived"/>) on a matter or project: spend, budget or utilization
 /// (<see cref="FinanceBaseValues.SpendColumn"/>, <see cref="FinanceBaseValues.BudgetColumn"/>, <see cref="FinanceBaseValues.UtilizationColumn"/>).
 /// No hard-coded ids and no config list.
@@ -76,7 +76,9 @@ internal static class FinanceSignalPolicies
     /// <see cref="FinanceBaseValues.BudgetColumn"/> or <see cref="FinanceBaseValues.UtilizationColumn"/>). Empty when there are none.
     /// Null when the enabled-policy read was incomplete (a page fault or the page bound): the caller must say "not available", never "none".
     /// A read fault throws. A version that is not in force (<c>sprk_inforceto</c> at or before now), not a Threshold, missing, or that the
-    /// validator refuses (it logs and meters the refusal) is skipped; the count skipped is logged, never an id.
+    /// validator refuses is skipped. This is the per-request read path (the Copilot tool), so it prepares through
+    /// <see cref="PolicyVersionValidator.TryPrepareForRead"/> (no <c>PolicyVersionInvalid</c> log, no <c>ontology.policy.invalid</c> meter: the
+    /// nightly job already logs and meters each refusal) and logs at most ONE aggregate line, at Debug: a count, never an id or a code.
     /// </summary>
     internal static async Task<IReadOnlyDictionary<Guid, string>?> ReadAsync(
         IGenericEntityService entities, PolicyVersionValidator validator, TimeProvider clock, ILogger logger, CancellationToken ct)
@@ -84,7 +86,7 @@ internal static class FinanceSignalPolicies
         var enabled = await ReadEnabledPoliciesAsync(entities, logger, ct).ConfigureAwait(false);
         if (!enabled.IsComplete)
         {
-            logger.LogWarning("Finance alert policies: the enabled-policy read was incomplete ({Read} read); not available.", enabled.Policies.Count);
+            logger.LogDebug("Finance alert policies: the enabled-policy read was incomplete ({Read} read); not available.", enabled.Policies.Count);
             return null;
         }
 
@@ -118,7 +120,7 @@ internal static class FinanceSignalPolicies
                 var snapshot = new PolicyVersionSnapshot(
                     version.Id, policy.Code, ruleType.Value.ToString(CultureInfo.InvariantCulture),
                     version.GetAttributeValue<string>("sprk_rulebody"), version.GetAttributeValue<string>("sprk_messagetemplate"));
-                if (!validator.TryPrepareForEvaluation(snapshot, subjectId: null, out var compiled))
+                if (!validator.TryPrepareForRead(snapshot, out var compiled))
                 {
                     skipped++;
                     continue;
@@ -134,7 +136,7 @@ internal static class FinanceSignalPolicies
 
         if (skipped > 0)
         {
-            logger.LogInformation("Finance alert policies: {Skipped} enabled policy version(s) not in force or refused were skipped.", skipped);
+            logger.LogDebug("Finance alert policies: {Skipped} enabled policy version(s) not in force or refused were skipped.", skipped);
         }
 
         return found;
