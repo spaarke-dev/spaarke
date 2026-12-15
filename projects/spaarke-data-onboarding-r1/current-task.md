@@ -7,9 +7,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Branch** | `work/spaarke-data-onboarding-r1`. Master was merged 2026-12-13 at 9ec6ae2537 (31 conflicts, both sides kept). 063 was merged at ce159bc7db and pushed. 016 was merged at 165372061d, locally, NOT pushed yet. |
-| **Active** | Verifying the 016 merge. Background run: build, full ArchTests, filtered BFF tests and job tests. Uncommitted: the 036a test fix in `tests/integration/data-mutation/RecordOwnership/SecureChildOwnershipAiToolTests.ImportBatchStampCitation.cs` (processingjob is now writer-only, so the refile answer is Invalid, not Denied; it failed at 9ec6ae2537 too). |
-| **Next action** | 1. When the run is green: commit the 036a test fix, measure the 016 publish delta (fresh worktrees of 165372061d~1 and HEAD under C:\tmp\pubsize; remove them with Remove-WorktreeSafe.ps1), write it in notes/016-migration-guard.md, push. 2. Then start 015 step 2 (mapping core) as a PR off master, which has 407b (e0af18050e) and #4220 (432693bf2f); field-mapping-r1 reviews. |
+| **Branch** | `work/spaarke-data-onboarding-r1`. Master was merged 2026-12-13 at 9ec6ae2537 (31 conflicts, both sides kept). 063 was merged at ce159bc7db and pushed. 016 was merged at 165372061d and pushed (head 48c7ea250d). |
+| **Active** | Nothing in flight. 063 and 016 are merged, verified (ArchTests 3441, filtered BFF 2686, job 238, SecureChildOwnershipAiTool 912) and pushed. Size deltas: 063 +24,496 B, 016 +22,240 B (43.1 MB total). The 036a test fix is committed (97b7a5a989). |
+| **Next action** | Start 015 step 2 (mapping core) as a PR off current master, which has 407b (e0af18050e) and #4220 (432693bf2f). Read notes/015-invariant-registry.md, notes/invariant-extraction.md and notes/015-step3b-boundary.md first. field-mapping-r1 reviews; step 3 (stamp core) follows as its own PR. |
 
 ## Tasks
 
