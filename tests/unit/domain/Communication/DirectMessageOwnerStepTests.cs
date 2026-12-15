@@ -765,6 +765,26 @@ public partial class DirectMessageOwnerStepTests
         _log.Errors.Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task AfterReparent_197a_TheCommunicationTypeReadFaults_AMessageAttachmentFiledOnlyToThePriorFiling_KeepsItsOwner()
+    {
+        // uac-r2 F1 (D): the type read that decides whether the communication is a Message fails closed. When the sprk_communication
+        // read throws, the attachment (filed to the message's prior filing only, the very row that follows when the read answers)
+        // is not moved, and the fault does not escape: the message's own move stands.
+        UnfiledFromRecordTeam();
+        var matterA = new EntityReference("sprk_matter", Guid.NewGuid());
+        Store(MessageAttachmentFiledTo(MessageAttachmentDocument, matterA));
+        _dataverse
+            .Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_communication"), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("simulated read fault"));
+
+        await Step(Resolved()).AfterReparentAsync(MessageId, ToCreatorsTeam(matterA), CancellationToken.None);
+
+        OwningTeam("sprk_document", MessageAttachmentDocument).Should().Be(RecordTeam, "the type could not be read, so it is not moved");
+        _calls.Should().NotContain(c => c.Contains(MessageAttachmentDocument.ToString()));
+        _log.Errors.Should().BeEmpty("a type read that fails is a warning with the narrower answer, not an error");
+    }
+
     [Theory]
     [InlineData("Direct return")]
     [InlineData("197a creator's team")]
@@ -778,6 +798,7 @@ public partial class DirectMessageOwnerStepTests
         var matterA = new EntityReference("sprk_matter", Guid.NewGuid());
         Store(MessageAttachmentFiledTo(MessageAttachmentDocument, matterA));
 
+        // The "Direct return" arm is a regression guard only: that path refuses a non-Message at its eligibility check (WhyNotAMessage), never reaching IsAMessageAsync.
         await Step(Resolved()).AfterReparentAsync(
             MessageId, path == "Direct return" ? Due(leavesSecureOwner: false, matterA) : ToCreatorsTeam(matterA), CancellationToken.None);
 
