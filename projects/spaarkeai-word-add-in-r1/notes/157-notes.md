@@ -52,3 +52,82 @@ The record: `FileAccessEndpoints.CallerMayReadDerivedRecordAsync` (task 132's de
 - When several active communications carry the same Message-ID, only the newest is checked (one candidate, one check, as the archive lookup). An older readable one is not searched.
 - Response time differs between "no C" and "C refused" (extra reads); bodies and status do not (same accepted limit (b) as the filter's remarks).
 - During an outage of the impersonated read, a key with a C answers 503 while a key without one answers `not_saved` (the filter's accepted limit (a), extended).
+
+## 157b — client dialog (Outlook Change / Clear filing)
+
+All under `src/client/office-addins`. Pane wiring (Change button, notices, refresh after success) is 157c.
+
+### Files
+
+| File | What |
+|---|---|
+| `shared/taskpane/services/communicationFilingService.ts` | `PATCH /api/communications/{id}/filing` client: `buildMoveBody`, `buildClearBody`, `patchCommunicationFiling`, `changeCommunicationFiling`, `clearCommunicationFiling`. Uses `authenticatedJsonFetch` (as `documentFilingService.ts`). Never throws. |
+| `shared/commands/refileDialogProtocol.ts` | The message protocol types, parsers and the pinned words. Pure, React-free; type-only imports from the pane, so the dialog bundle does not pull in auth or fetch. |
+| `shared/commands/refileDialog.ts` | Pane side: `openRefileDialog`, `canChangeFilingInDialog`, `REFILE_DIALOG_PAGE_PATHS`, `RefileOutcome`; re-exports the protocol module. Imports `DIALOG_OPTIONS` from `quickSaveDialog.ts` (not copied) and the theme from `readHostThemeKind()`. |
+| `shared/commands/refile-dialog/refileDialogBridge.ts` | Page side of the protocol: `connectRefileDialog(ui)` registers `dialogParentMessageReceived`, then posts `ready`, resolves with the pane's `init` and a `RefileDialogBridge` (`search`, `change`, `clear`, `close`). |
+| `shared/commands/refile-dialog/RefileDialogPage.tsx` | The UI: `RelatedToPicker` (exact path, Matter + Project, no "+ New"), Change / Clear (with confirm) / Cancel, outcome text. Fluent v9 tokens only. |
+| `shared/commands/refile-dialog/RefileDialogApp.tsx` | React root: `FluentProvider` with `dialogThemeFor(?theme=)` (light / dark / high-contrast; none → `prefers-color-scheme`), loading and "could not connect" states. |
+| `shared/commands/refile-dialog/index.tsx`, `refile-dialog.html` | Webpack entry `shared/refile-dialog`; the template loads office.js from the CDN and sets only `color-scheme` before paint (no colour literals). |
+| `webpack.config.js` | The entry plus two `HtmlWebpackPlugin` pages: `outlook/refile-dialog.html`, `word/refile-dialog.html` (same origin; no manifest change). |
+
+### Exported API for 157c
+
+```ts
+import { openRefileDialog, canChangeFilingInDialog, REFILE_DIALOG_PAGE_PATHS,
+         CHANGE_NEEDS_NEWER_OUTLOOK_TEXT, type RefileOutcome } from '@shared/commands/refileDialog';
+
+canChangeFilingInDialog(): boolean   // false → no Change button; show CHANGE_NEEDS_NEWER_OUTLOOK_TEXT
+openRefileDialog({
+  communicationId,                   // identity answer `communicationId`
+  currentRecord,                     // ResolvedRelatedRecord | null (relatedRecord / communicationRecord); null → no Clear
+  pagePath: REFILE_DIALOG_PAGE_PATHS.outlook,
+  apiBaseUrl, getAccessToken,
+  search: relatedSearch,             // SaveFlow's (query, type) => Promise<EntitySearchResult[]> (access=file)
+}): Promise<RefileOutcome>
+```
+
+`RefileOutcome` (settles exactly once, never rejects):
+
+| kind | When | Pane (157c) |
+|---|---|---|
+| `changed` `{ record: ResolvedRelatedRecord, documentsLeftBehind }` | 204 / 200 on Change; settles at once | re-read the identity, show the new filing |
+| `cleared` `{ documentsLeftBehind }` | 204 / 200 on Clear; settles at once | re-read the identity (saved, not filed) |
+| `refused` `{ detail }` | last attempt was a 403, then the dialog closed | keep the old filing |
+| `unfinished` | last attempt was a 409 `refile_unfinished`, then the dialog closed | keep the old filing (M3) |
+| `error` `{ message }` | last attempt failed otherwise, then the dialog closed | keep the old filing |
+| `cancelled` | closed (Cancel, the host's X) with no attempt | nothing |
+| `unavailable` | no DialogApi 1.2, the dialog could not open, or the page never said `ready` within `REFILE_READY_WAIT_MS` (20 s), or it failed to load | nothing (optionally a one-line notice) |
+
+On success with `documentsLeftBehind = 0` the pane closes the dialog; with `> 0` the dialog stays open showing success plus "Some of its saved files could not be moved." until the user closes it (the promise has already settled). A failure is shown in the dialog; the user may pick again or close.
+
+### Protocol (JSON strings)
+
+Dialog → pane (`messageParent`): `{type:'ready'}` · `{type:'search', requestId, query, entityType}` (Matter / Project only; others ignored) · `{type:'change', requestId, record: EntitySearchResult}` · `{type:'clear', requestId}` (sent only after the page's confirm) · `{type:'close'}`.
+
+Pane → dialog (`messageChild`): `{type:'init', currentRecord}` (after `ready`; nothing about the email goes in the URL, only `theme`) · `{type:'search-result', requestId, results}` · `{type:'search-error', requestId, message}` · `{type:'apply-result', requestId, result}` with `result.status` `changed` / `cleared` / `refused {detail}` / `unfinished` / `error {message}`.
+
+A second Change / Clear while one runs or after a success is answered `error` without a request.
+
+### Bodies (decisions)
+
+- **Change** = the move shape `EmailDocumentFilingMirrorRoutesTests.FileUnderMatter` pins, `{"sprk_Regarding{Type}@odata.bind": "/{set}({id})"}`. When the picked record's type differs from the current one, the current record's lookup is nulled in the same body (`"sprk_Regarding{OldType}@odata.bind": null`) so C is filed to the picked record only ("re-filing means moving", Q8). No ADR-024 pair column is sent: the server's update planner moves the pair with a same-type lookup move, and clears it when the lookup it repeated is cleared (`OwnedChildWrite.PlanRegardingPairAsync` rule 4).
+- **Clear** = the brief's pinned shape (`CommunicationStatusOnlyFilingPatchTests.ClearTheFilingAsync`): `sprk_regardingrecordid: null`, `sprk_regardingrecordname: null`, `"sprk_Regarding{Type}@odata.bind": null` for the current record. The review panel's Undo client (`ConnectionsWriteHandler.clearPrimaryRegarding`) also nulls `…recordnumber`, `…recordurl` and `sprk_RegardingRecordType@odata.bind`; those are left to the planner's rule 1 ("a cleared id: the type and the display columns go with it"), as the pinned test does.
+- Navigation names are static (`sprk_RegardingMatter`, `…Project`, `…Invoice`, `…WorkAssignment` → `sprk_matters`, `sprk_projects`, `sprk_invoices`, `sprk_workassignments`), the four types the identity answer reports C filed to. The panel discovers them from metadata; the add-in has no Xrm.
+- Answer mapping: 204 → ok; 200 → ok with `documentsLeftBehind` (missing / non-number → 0); 403 → refused with ProblemDetails `detail` (fallback text when none); 409 `reasonCode=refile_unfinished` → unfinished; other 409 → error with its detail; anything else → error via `describeFetchFailure`; network / token failure → error. A 404 (no AppendTo on a record C is already filed to: the core's uniform not-found) is an error, not refused.
+
+### Tests (new files)
+
+- `shared/taskpane/services/__tests__/communicationFilingService.test.ts` (23): both body shapes, each status mapping, no request for a non-filing type or a non-GUID id.
+- `shared/commands/__tests__/refileDialog.opener.test.ts` (23): DialogApi 1.2 gate, Quick Save options imported, theme in the URL (dark / light) and nothing else, init after ready, search round-trip and error, Change 204 / 200 / 403 / 409, Clear, cancel and the host's X send nothing, ready timeout, load failure.
+- `shared/commands/__tests__/refileDialog.roundTrip.test.ts` (9): the page bridge wired to the opener through a fake dialog channel.
+- `shared/commands/__tests__/RefileDialogPage.test.tsx` (14): picker types, Change enabled only for another record, refused / unfinished / left-behind words, Clear confirm (Back sends nothing), no Clear when unfiled, Cancel, light and dark FluentProvider themes.
+- Failing first: each suite failed on unmodified code (the modules did not exist).
+- Not added to `ci-gated-suites.txt` (brief); the four paths above are the new suites to gate.
+
+### Known limits
+
+- No DialogApi 1.2 → no Change at all (157-brief decision); no reopen fallback, no second sign-in path.
+- Clear and a cross-type move null only the ONE record lookup the identity answer reports. A C also filed to another of the four types (the identity reports the first of matter / project / invoice / work assignment) keeps that other filing; the next identity read then reports it.
+- A cross-type move clears C's ADR-024 display pair (planner rule 4) instead of moving it to the new record (read from the planner's doc comment, not run against Dataverse); the typed lookup is right and the identity answer reads the typed lookups. Same-type moves move the pair.
+- A page request the pane never answers (pane reloaded while the dialog is open) leaves the page waiting; the user closes the dialog.
+- The dialog is 20 × 20 % (Quick Save's size); search results scroll inside it.
