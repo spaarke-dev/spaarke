@@ -793,7 +793,7 @@ public class AnalysisAuthorizationFilter : IEndpointFilter
             if (!TryResolveAnchorEntitySet(column.TargetLogicalName, out var entitySet))
             {
                 logger?.LogWarning(
-                    "[ANALYSIS-AUTH] Analysis anchor {Column} targets {Target}, which has no entity set in EntityAccessFilter; uniform 404",
+                    "[ANALYSIS-AUTH] Analysis anchor {Column} targets {Target}, which has no entity set for the analysis-read rule; uniform 404",
                     column.Column, column.TargetLogicalName);
                 return FinanceAuthorizationTargets.Reject(FinanceAuthorizationFilter.UniformRecordNotFound(httpContext));
             }
