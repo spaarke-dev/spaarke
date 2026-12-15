@@ -130,14 +130,17 @@ describe('Change / Clear protocol, page ↔ pane', () => {
     expect(closed).toHaveBeenCalled();
   });
 
-  it('Clear (sent once the page confirmed): one PATCH with the clear shape, then cleared', async () => {
+  it('Clear (sent once the page confirmed): the status-only confirm, then the clear body, then cleared', async () => {
     respond(200, { documentsLeftBehind: 1 });
     const outcome = openPane();
     const { bridge } = await connectRefileDialog(pageUi);
 
     await expect(bridge.clear()).resolves.toEqual({ status: 'cleared', documentsLeftBehind: 1 });
     await expect(outcome).resolves.toEqual({ kind: 'cleared', documentsLeftBehind: 1 });
-    expect(JSON.parse(mockFetch.mock.calls[0]![1].body as string)).toEqual({
+    // Fix round 1 (D-R2): confirm first, then clear every filing of C.
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(mockFetch.mock.calls[0]![1].body as string)).toEqual({ sprk_associationstatus: 100000000 });
+    expect(JSON.parse(mockFetch.mock.calls[1]![1].body as string)).toMatchObject({
       sprk_regardingrecordid: null,
       sprk_regardingrecordname: null,
       'sprk_RegardingMatter@odata.bind': null,

@@ -19,7 +19,8 @@ import type { ResolvedRelatedRecord } from '@shared/taskpane/services/documentId
 
 const COMM = 'c0c0c0c0-0000-0000-0000-00000000000c';
 const CURRENT: ResolvedRelatedRecord = {
-  entityType: 'sprk_matter',
+  // Fix round 1 (K3): filed to a project, so the Change tests' Project row is a same-type move the pane allows.
+  entityType: 'sprk_project',
   id: 'aaaaaaaa-0000-0000-0000-00000000000a',
   name: 'Acme v. Beta',
   displayName: 'Acme v. Beta',
@@ -227,7 +228,6 @@ describe('Change', () => {
     expect(url).toBe(`https://bff/api/communications/${COMM}/filing`);
     expect(JSON.parse(init.body as string)).toEqual({
       'sprk_RegardingProject@odata.bind': `/sprk_projects(${PROJECT_ROW.id})`,
-      'sprk_RegardingMatter@odata.bind': null,
     });
     await expect(outcome).resolves.toEqual({
       kind: 'changed',
@@ -288,11 +288,10 @@ describe('Clear', () => {
     const outcome = open();
     await fromPage({ type: 'clear', requestId: 5 });
 
-    expect(JSON.parse(mockFetch.mock.calls[0]![1].body as string)).toEqual({
-      sprk_regardingrecordid: null,
-      sprk_regardingrecordname: null,
-      'sprk_RegardingMatter@odata.bind': null,
-    });
+    // Fix round 1 (D-R2): the status-only confirm first, then the clear body (every filing of C).
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(mockFetch.mock.calls[0]![1].body as string)).toEqual({ sprk_associationstatus: 100000000 });
+    expect(JSON.parse(mockFetch.mock.calls[1]![1].body as string)).toHaveProperty(['sprk_RegardingMatter@odata.bind'], null);
     await expect(outcome).resolves.toEqual({ kind: 'cleared', documentsLeftBehind: 0 });
     expect(dialog.close).toHaveBeenCalled();
   });

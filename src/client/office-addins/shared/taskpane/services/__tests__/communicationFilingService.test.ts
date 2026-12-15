@@ -81,14 +81,16 @@ describe('buildMoveBody (the pinned move shape)', () => {
   });
 });
 
-describe('buildClearBody (the review panel Undo shape)', () => {
+// Fix round 1 (finding 5): the body now nulls every filing of C; the whole body is pinned in
+// communicationFilingService.fullClear.test.ts. These keep the per-type part.
+describe('buildClearBody (every filing of C)', () => {
   it.each([
     ['sprk_matter', 'sprk_RegardingMatter'],
     ['sprk_project', 'sprk_RegardingProject'],
     ['sprk_invoice', 'sprk_RegardingInvoice'],
     ['sprk_workassignment', 'sprk_RegardingWorkAssignment'],
   ])('%s → pair id + name nulled and %s@odata.bind nulled', (entityType, navigation) => {
-    expect(buildClearBody({ entityType, id: OLD_MATTER.id })).toEqual({
+    expect(buildClearBody({ entityType, id: OLD_MATTER.id })).toMatchObject({
       sprk_regardingrecordid: null,
       sprk_regardingrecordname: null,
       [`${navigation}@odata.bind`]: null,
@@ -118,11 +120,7 @@ describe('patchCommunicationFiling: the request', () => {
   it('Clear sends the clear shape', async () => {
     respond(204);
     await clearCommunicationFiling(request, OLD_MATTER);
-    expect(sentBody()).toEqual({
-      sprk_regardingrecordid: null,
-      sprk_regardingrecordname: null,
-      'sprk_RegardingMatter@odata.bind': null,
-    });
+    expect(sentBody()).toEqual(buildClearBody(OLD_MATTER));
   });
 
   it('a target that cannot be filed to sends nothing and is an error', async () => {

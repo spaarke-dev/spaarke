@@ -33,7 +33,9 @@ import {
 } from '@shared/taskpane/services/communicationFilingService';
 import { DIALOG_OPTIONS } from './quickSaveDialog';
 import {
+  isRefileTargetAllowed,
   parseDialogMessage,
+  REFILE_TARGET_NOT_ALLOWED_TEXT,
   type DialogToPaneMessage,
   type PaneToDialogMessage,
   type RefileApplyResult,
@@ -136,6 +138,8 @@ export function openRefileDialog(request: RefileDialogRequest): Promise<RefileOu
     let ready = false;
     let settled = false;
     let applying = false;
+    /** Fix round 1 (finding 4): the dialog was closed while a Change / Clear ran; that run settles the promise. */
+    let closedWhileApplying = false;
     /** A successful change or clear has been made: the dialog only says so now. */
     let done = false;
     let lastFailure: RefileOutcome | null = null;
@@ -185,6 +189,15 @@ export function openRefileDialog(request: RefileDialogRequest): Promise<RefileOu
         communicationId: request.communicationId,
       };
       const current = request.currentRecord;
+      // Fix round 1 (K3): a Change only to a record type the dialog offers (`refileTargetTypesFor`), whatever the page sent.
+      if (message.type === 'change' && !isRefileTargetAllowed(current, message.record)) {
+        send({
+          type: 'apply-result',
+          requestId: message.requestId,
+          result: { status: 'error', message: REFILE_TARGET_NOT_ALLOWED_TEXT },
+        });
+        return;
+      }
       const run: (() => Promise<CommunicationFilingOutcome>) | null =
         message.type === 'change'
           ? () =>
@@ -208,15 +221,30 @@ export function openRefileDialog(request: RefileDialogRequest): Promise<RefileOu
       applying = true;
       let answer: CommunicationFilingOutcome;
       try {
-        answer = await run();
-        // Task 157c (157-brief, "Change confirms the email"): a successful move is followed by the status-only PATCH,
-        // and only then is it a change. A status step that fails after the saved move is unfinished, never success.
-        if (answer.ok && message.type === 'change') {
-          const moved = answer;
+        if (message.type === 'change') {
+          answer = await run();
+          // Task 157c (157-brief, "Change confirms the email"): a successful move is followed by the status-only PATCH,
+          // and only then is it a change. A status step that fails after the saved move is unfinished, never success.
+          if (answer.ok) {
+            const moved = answer;
+            const confirmed = await confirmCommunicationFiling(filing);
+            answer = confirmed.ok
+              ? { ok: true, documentsLeftBehind: Math.max(moved.documentsLeftBehind, confirmed.documentsLeftBehind) }
+              : { ok: false, reason: 'unfinished' };
+          }
+        } else {
+          // Fix round 1 (D-R2): Clear confirms C first (status-only), then clears — the review panel Undo's order, so the
+          // filing is cleared while C is confirmed and its documents are unfiled with it. A failed confirm changed nothing
+          // and is reported as it is; a clear that fails after the confirm was saved is unfinished, never success.
           const confirmed = await confirmCommunicationFiling(filing);
-          answer = confirmed.ok
-            ? { ok: true, documentsLeftBehind: Math.max(moved.documentsLeftBehind, confirmed.documentsLeftBehind) }
-            : { ok: false, reason: 'unfinished' };
+          if (confirmed.ok) {
+            const cleared = await run();
+            answer = cleared.ok
+              ? { ok: true, documentsLeftBehind: Math.max(confirmed.documentsLeftBehind, cleared.documentsLeftBehind) }
+              : { ok: false, reason: 'unfinished' };
+          } else {
+            answer = confirmed;
+          }
         }
       } finally {
         applying = false;
@@ -236,6 +264,9 @@ export function openRefileDialog(request: RefileDialogRequest): Promise<RefileOu
                 outcome: { kind: 'cleared', documentsLeftBehind: left },
               };
         settle(success.outcome);
+        if (closedWhileApplying) {
+          return;
+        }
         if (left > 0) {
           send({ type: 'apply-result', requestId: message.requestId, result: success.result });
         } else {
@@ -246,6 +277,11 @@ export function openRefileDialog(request: RefileDialogRequest): Promise<RefileOu
 
       const failure = failureOutcome(answer);
       lastFailure = failure.outcome;
+      if (closedWhileApplying) {
+        // Fix round 1 (finding 4): the dialog was closed while this ran; its close waited for this real outcome.
+        settle(failure.outcome);
+        return;
+      }
       send({ type: 'apply-result', requestId: message.requestId, result: failure.result });
     }
 
@@ -265,6 +301,11 @@ export function openRefileDialog(request: RefileDialogRequest): Promise<RefileOu
           break;
         case 'close':
           closeDialog();
+          if (applying) {
+            // Fix round 1 (finding 4): a Change / Clear is in flight — settle with its real outcome when it ends.
+            closedWhileApplying = true;
+            break;
+          }
           settle(lastFailure ?? { kind: 'cancelled' });
           break;
         case 'search':
@@ -315,6 +356,12 @@ export function openRefileDialog(request: RefileDialogRequest): Promise<RefileOu
           if (readyTimer) {
             clearTimeout(readyTimer);
             readyTimer = null;
+          }
+          if (applying) {
+            // Fix round 1 (finding 4): the host's X while a Change / Clear is in flight. The request still completes, so
+            // the promise settles with ITS outcome when it ends (a success re-reads the filing), never `cancelled`.
+            closedWhileApplying = true;
+            return;
           }
           const code = (arg as { error?: unknown } | undefined)?.error;
           // The user closed it → nothing more happens. The page failed to load before it ever listened → unavailable.

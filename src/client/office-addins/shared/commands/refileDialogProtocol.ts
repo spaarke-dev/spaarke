@@ -33,6 +33,21 @@ export function refileTargetTypesFor(current: ResolvedRelatedRecord | null | und
   return type && REFILE_TARGET_TYPES.includes(type) ? [type] : [];
 }
 
+/**
+ * Task 157 fix round 1 (K3): whether a Change to `record` is one the dialog may ask for — its type is among
+ * {@link refileTargetTypesFor}(`current`). The pane refuses any other Change without a request, whatever the page sent.
+ */
+export function isRefileTargetAllowed(
+  current: ResolvedRelatedRecord | null | undefined,
+  record: Pick<EntitySearchResult, 'logicalName'>
+): boolean {
+  const type = TARGET_TYPE_BY_LOGICAL_NAME[record.logicalName.trim().toLowerCase()];
+  return !!type && refileTargetTypesFor(current).includes(type);
+}
+
+/** Fix round 1 (K3): the pane's answer to a Change it refuses by type. */
+export const REFILE_TARGET_NOT_ALLOWED_TEXT = "This email can't be moved to that kind of record here.";
+
 // ── Words (pinned by the tests; owner and review copy) ─────────────────────────────────────────────────────────────
 
 /** M3: a 409 refile_unfinished. */

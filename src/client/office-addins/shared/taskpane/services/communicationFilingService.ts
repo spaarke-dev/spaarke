@@ -17,9 +17,9 @@ import { describeFetchFailure } from '../utils/errorMessages';
  *   record's lookup (`"sprk_Regarding{OldType}@odata.bind": null`), so C ends filed to the picked record only ("re-filing
  *   means moving", owner Q8). No ADR-024 pair column is sent: the server's update planner keeps the pair in step with
  *   the lookup it repeated (OwnedChildWrite.PlanRegardingPairAsync rule 4).
- * - **Clear** — the review panel's Undo shape, pinned by `CommunicationStatusOnlyFilingPatchTests.ClearTheFilingAsync`
- *   (client: `ConnectionsWriteHandler.clearPrimaryRegarding`): `sprk_regardingrecordid: null`,
- *   `sprk_regardingrecordname: null`, and `"sprk_Regarding{Type}@odata.bind": null` for the record C is filed to.
+ * - **Clear** — every filing of C (fix round 1): the four typed lookups and the five ADR-024 pair fields the review
+ *   panel's clear sends (`ConnectionsWriteHandler.clearPrimaryRegarding`), all null; pinned server-side by
+ *   `CommunicationFullClearFilingPatchTests`. The dialog confirms C (status-only) first (fix round 1, D-R2).
  *
  * Answers: 204 → ok; 200 `{ documentsLeftBehind: N }` → ok with N (C moved; N documents the caller cannot change stayed
  * where they were); 403 → refused with the server's ProblemDetails `detail`; 409 with `reasonCode = refile_unfinished` →
@@ -81,17 +81,29 @@ export function buildMoveBody(
   return body;
 }
 
-/** The clear body, or `null` when the current record is not one C can be filed to. */
+/**
+ * The clear body, or `null` when the current record is not one C can be filed to.
+ *
+ * Task 157 fix round 1 (finding 5): Clear removes EVERY filing of C, not only the record the identity answer names (C can
+ * be filed to a matter AND a project; the answer names the first). So it nulls all four typed lookups (the navigation
+ * names of `sprk_communication`, docs/data-model/sprk_communication.md) and the five ADR-024 pair fields the review panel's
+ * clear sends (`ConnectionsWriteHandler.clearPrimaryRegarding`). The server accepts nulls on lookups that are already
+ * empty: `CommunicationFullClearFilingPatchTests` sends exactly this body.
+ */
 export function buildClearBody(current: FilingRecordRef): Record<string, null> | null {
-  const lookup = lookupOf(current.entityType);
-  if (!lookup) {
+  if (!lookupOf(current.entityType)) {
     return null;
   }
-  return {
-    sprk_regardingrecordid: null,
-    sprk_regardingrecordname: null,
-    [`${lookup.navigation}@odata.bind`]: null,
-  };
+  const body: Record<string, null> = {};
+  for (const { navigation } of Object.values(LOOKUP_BY_LOGICAL_NAME)) {
+    body[`${navigation}@odata.bind`] = null;
+  }
+  body.sprk_regardingrecordid = null;
+  body.sprk_regardingrecordname = null;
+  body.sprk_regardingrecordnumber = null;
+  body.sprk_regardingrecordurl = null;
+  body['sprk_RegardingRecordType@odata.bind'] = null;
+  return body;
 }
 
 /**

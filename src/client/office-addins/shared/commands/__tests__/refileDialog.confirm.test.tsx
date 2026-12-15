@@ -166,12 +166,13 @@ describe('Change confirms the email (status-only PATCH after the move)', () => {
     expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 
-  it('Clear leaves the status as it is: one PATCH, the clear shape only', async () => {
+  it('Clear (fix round 1, D-R2): the status-only confirm FIRST, then the clear body (refileDialog.fixRound1.test.ts)', async () => {
     mockFetch.mockResolvedValue(answer(204));
     const outcome = open();
     await fromPage({ type: 'clear', requestId: 2 });
-    expect(mockFetch).toHaveBeenCalledTimes(1);
-    expect(bodies()[0]).not.toHaveProperty('sprk_associationstatus');
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(bodies()[0]).toEqual({ sprk_associationstatus: 100000000 });
+    expect(bodies()[1]).not.toHaveProperty('sprk_associationstatus');
     await expect(outcome).resolves.toEqual({ kind: 'cleared', documentsLeftBehind: 0 });
   });
 });
