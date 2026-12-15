@@ -108,15 +108,16 @@ public static class AnalysisChatContextEndpoints
             analysisId, tenantId);
 
         // Build optional ChatHostContext from query parameters (ADR-013). Only a known parent entity type selects a
-        // host-entity command catalog (GitHub #4309): anything else is treated as no host context, so the cache key never
-        // carries caller-chosen free text.
+        // host-entity command catalog (GitHub #4309): anything else is treated as no host context. A valid type is
+        // canonicalised to lower case (the normaliser keeps the caller's casing for types it does not map), so the cache
+        // key and the command catalog never carry caller-chosen text or casing.
         ChatHostContext? hostContext = null;
         if (!string.IsNullOrWhiteSpace(entityType) && !string.IsNullOrWhiteSpace(entityId))
         {
             var candidate = new ChatHostContext(entityType.Trim(), entityId.Trim());
             if (candidate.IsValid())
             {
-                hostContext = candidate;
+                hostContext = candidate with { EntityType = candidate.EntityType.ToLowerInvariant() };
             }
         }
 

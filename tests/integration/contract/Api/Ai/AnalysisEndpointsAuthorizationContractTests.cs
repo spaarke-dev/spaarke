@@ -1650,6 +1650,22 @@ public class AnalysisEndpointsAuthorizationContractTests
         VerifyChatContextResolverRead(host, Times.Once());
     }
 
+    [Theory(DisplayName = "#4309 chat context: a valid entity type in any casing is one canonical host context — one cache entry, one resolver read")]
+    [InlineData("servicerequest", "ServiceRequest")]
+    [InlineData("matter", "MATTER")]
+    public async Task ChatContext_ValidEntityTypeInAnyCasing_SharesOneCacheEntry(string first, string second)
+    {
+        await using var host = await AnalysisAuthHost.StartAsync();
+        var (analysisId, _, _) = SeedChatContextAnalysis(host);
+
+        var a = await host.SendAsync(ChatContext(analysisId, $"?entityType={first}&entityId={Guid.NewGuid()}"));
+        var b = await host.SendAsync(ChatContext(analysisId, $"?entityType={second}&entityId={Guid.NewGuid()}"));
+
+        a.StatusCode.Should().Be(HttpStatusCode.OK);
+        b.StatusCode.Should().Be(HttpStatusCode.OK);
+        VerifyChatContextResolverRead(host, Times.Once());
+    }
+
     [Fact(DisplayName = "#4309 chat context: a reader of the analysis who may not use its playbook gets 200 without the playbook's id, name or description")]
     public async Task ChatContext_PlaybookNotUsableByCaller_WithholdsThePlaybookIdentity()
     {
