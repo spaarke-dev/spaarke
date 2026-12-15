@@ -2222,3 +2222,9 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
 - PR #4354 (ebilling ISS-076, #4301; rule set write flags; 7a3328a917): pass 1 running.
   - (a) canAssign and canSetVisibility on Admin() are right: the flags mirror their routes exactly, and changing a route's requirement is out of scope; any later narrowing moves the route and its flag together.
   - (b) #4351: prefer 503 for a privilege-probe FAULT in the Finance filter's Forbidden mode, with a real denial staying 403. Conditions: the same 503 problem shape as store faults, no fault detail, a test per mode, and its own PR with two passes.
+- PR #4354 pass 1 (7a3328a917): CHANGES, tests only; no F1 or F2 (each flag equals its route; flags run after the GET filters; faults give false). Surviving mutants:
+  - F3: the drift guard misses an added privilege (build the matrix from the constants);
+  - F3: the outer catch is untested;
+  - F3: the page wiring is untested.
+  Also F4: the banner wording, and the unused 'admin'. Known limit: about 8 Dataverse calls per GET, bounded.
+- R3 S2 pass 2 (full) running on 2f5e97ee1c. The carried actionRight is not accepted until the reviewer confirms whether a stored report can be altered.
