@@ -6,6 +6,7 @@
   "title": "US trademark notice of abandonment: petition to revive",
   "description": "Draft - not counsel-verified. Promoted by task 207 from legacy rule 626 (task 203 draft US-TM-L626), corrected: the draft triggered on the patent abandonment notice; trademark abandonment now has its own Action (US.TM.ABANDONED.NOTICE). A petition to revive an application abandoned for failure to respond or to file a Statement of Use or an extension request is due within 2 months of the issue date of the notice of abandonment (37 CFR 2.66(a)(1)). The case of an applicant who did not receive the notice (2 months from actual knowledge, no later than 6 months after the date the electronic record shows the abandonment, 37 CFR 2.66(a)(2)) has no Action here and is not modelled (G207-07). Kept Mandatory as legacy; whether to revive is the client's decision (close as Waived).",
   "ruleType": "DeadlineFamily",
+  "stage": "GRANT",
   "assurance": "migrated-draft",
   "migratedFrom": [626],
   "migrationConfidence": "medium",

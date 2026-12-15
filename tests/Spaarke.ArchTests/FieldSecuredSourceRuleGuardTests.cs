@@ -62,6 +62,12 @@ public class FieldSecuredSourceRuleGuardTests
         return found;
     }
 
+    /// <summary>
+    /// Task 015 step 2 (onboarding): <c>CreateTimeFieldMapping</c> moved from the BFF's <c>Services/Dataverse/FieldMapping</c> to
+    /// <c>Spaarke.Dataverse/FieldMapping</c>. The folder scans below keep covering it, relative to <see cref="BffRoot"/>.
+    /// </summary>
+    private const string MovedMappingCoreFolder = "../../shared/Spaarke.Dataverse/FieldMapping";
+
     private static string BffRoot => Path.Combine(SourceScan.RepoRoot, "src", "server", "api", "Sprk.Bff.Api");
 
     private static string CodeOf(string relativePath) =>
@@ -93,7 +99,7 @@ public class FieldSecuredSourceRuleGuardTests
     [Fact(DisplayName = "Task 067 (C3): no field-mapping source other than AccessModelSourceColumns spells an access-model column")]
     public void NoOtherFieldMappingSource_KeepsItsOwnAccessModelList()
     {
-        var folders = new[] { "Api/FieldMappings", "Services/Dataverse/FieldMapping", "Services/RecordCreation" };
+        var folders = new[] { "Api/FieldMappings", "Services/Dataverse/FieldMapping", "Services/RecordCreation", MovedMappingCoreFolder };
         var offenders = folders
             .SelectMany(f => Directory.EnumerateFiles(Path.Combine(BffRoot, f.Replace('/', Path.DirectorySeparatorChar)), "*.cs", SearchOption.AllDirectories))
             .Select(f => Path.GetRelativePath(BffRoot, f).Replace('\\', '/'))
@@ -128,7 +134,7 @@ public class FieldSecuredSourceRuleGuardTests
     [Fact(DisplayName = "DI-051: no field-mapping source file other than FieldSecuredSourceRule reads IsSecured itself")]
     public void NoOtherFieldMappingSource_ReadsIsSecuredItself()
     {
-        var folders = new[] { "Api/FieldMappings", "Services/Dataverse/FieldMapping", "Services/RecordCreation" };
+        var folders = new[] { "Api/FieldMappings", "Services/Dataverse/FieldMapping", "Services/RecordCreation", MovedMappingCoreFolder };
         var offenders = folders
             .SelectMany(f => Directory.EnumerateFiles(Path.Combine(BffRoot, f.Replace('/', Path.DirectorySeparatorChar)), "*.cs", SearchOption.AllDirectories))
             .Select(f => Path.GetRelativePath(BffRoot, f).Replace('\\', '/'))

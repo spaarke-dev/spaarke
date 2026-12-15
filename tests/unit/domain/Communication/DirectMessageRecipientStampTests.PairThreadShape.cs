@@ -4,6 +4,7 @@ using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Access;
+using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Communication.Threads;
 using Xunit;
@@ -263,20 +264,20 @@ public partial class DirectMessageRecipientStampTests
     }
 
     /// <summary>
-    /// The respond path with the same fault is unchanged: the explicit path's Warning, no filing, no grant, and no fallback to
-    /// the resolver.
+    /// The respond path with the same fault: the explicit path's Warning, no filing, no grant, and no fallback to the resolver.
+    /// Filed under no record and into no thread, nobody could read the message, so the send fails with the 503 (#4212).
     /// </summary>
     [Fact]
-    public async Task WhenARespondsThreadReadFaults_ItIsUnchanged_NoFallback()
+    public async Task WhenARespondsThreadReadFaults_ItIsNotFiled_NoFallback_AndTheSendFails()
     {
         _entities
             .Setup(e => e.RetrieveAsync("sprk_communicationthread", DirectThread, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new HttpRequestException("simulated 503 from Dataverse"));
 
-        var response = await Service(new StubStrategy(ThreadKeyResolution.CreateNew), Directory().Object)
+        var act = () => Service(new StubStrategy(ThreadKeyResolution.CreateNew), Directory().Object)
             .SendAsync(MessageRequest() with { ThreadId = DirectThread }, Caller(), CancellationToken.None);
 
-        response.CommunicationId.Should().Be(MessageId);
+        (await act.Should().ThrowAsync<SdapProblemException>()).Which.Code.Should().Be(CommunicationService.MessageNotSavedCode);
         _messageUpdateAttempts.Should().BeEmpty("nothing is filed");
         _created.Should().NotContain(e => e.LogicalName == "sprk_communicationthread", "the resolver does not run");
         _directAccess.Verify(
