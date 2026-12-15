@@ -43,6 +43,7 @@ export function useResolvedPcfTheme(resolve: (context?: unknown) => Theme, conte
     try {
       hcQuery = window.matchMedia(FORCED_COLORS_QUERY);
       hcQuery.addEventListener('change', update);
+      // eslint-disable-next-line no-restricted-syntax -- deliberate: without matchMedia only the shared listener runs (see header)
     } catch {
       // matchMedia unavailable
     }
