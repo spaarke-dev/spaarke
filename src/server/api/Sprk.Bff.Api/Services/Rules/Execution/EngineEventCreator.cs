@@ -6,6 +6,7 @@ using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.RecordCreation;
+using Sprk.Bff.Api.Services.Rules.Catalog;
 
 namespace Sprk.Bff.Api.Services.Rules.Execution;
 
@@ -200,9 +201,33 @@ internal sealed class EngineEventCreator : IEngineEventCreator
     /// <summary>The engine's gate colour column (writer-only).</summary>
     internal const string ConfidenceBandColumn = EngineEventColumns.ConfidenceBand;
 
+    /// <summary>
+    /// Task 411c R3 S2b (uac-r2 ruling 2026-12-15): the navigation property of <c>sprk_event.sprk_eventtype_ref</c> (the same case-sensitive name
+    /// the external create binds; <see cref="EngineEventRegardingLock.TypeLookupColumn"/> is the column). Set here only, at create, from the row's
+    /// <c>sprk_eventtypecode</c>; never on an update (the lookup is locked after create, and <c>EngineEventWriter.ConfirmAsync</c> writes the code
+    /// text only).
+    /// </summary>
+    internal const string EventTypeBind = "sprk_EventType_Ref@odata.bind";
+
+    /// <summary>The code has no <c>sprk_eventtype_ref</c> row (a <c>SYS.*</c> code by design, or a catalog the sync has not applied): the row is created without the bind.</summary>
+    internal const string EventTypeNotFoundCode = "rules.event_type.not_found";
+
+    /// <summary>More than one row holds the code (the table's alternate key is missing): none is bound, so a Task is never bound to the wrong kind.</summary>
+    internal const string EventTypeAmbiguousCode = "rules.event_type.ambiguous";
+
+    /// <summary>The type row could not be read (a fault): nothing was written and the create is retryable (the lookup cannot be bound after create).</summary>
+    internal const string EventTypeReadFailedCode = "rules.event_type.read_failed";
+
+    /// <summary>The engine's own type codes (<c>SYS.HELD_FIELD_CHANGE</c>, <c>SYS.DOCKET_CANDIDATE</c>) have no catalog row by design.</summary>
+    private const string SystemTypeCodePrefix = "SYS.";
+
     private readonly RecordCreationService _records;
     private readonly IGenericEntityService _dataverse;
     private readonly ILogger<EngineEventCreator> _logger;
+
+    // The type rows already read by this instance (scoped: one job delivery), by code without case: one read per distinct code, found or not.
+    // A fault is never kept, so the next create asks again.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, EventTypeResolution> _typeRows = new(StringComparer.OrdinalIgnoreCase);
 
     public EngineEventCreator(RecordCreationService records, IGenericEntityService dataverse, ILogger<EngineEventCreator> logger)
     {
@@ -282,6 +307,32 @@ internal sealed class EngineEventCreator : IEngineEventCreator
             new DataverseWriteItemMapper.MappedLookup(EngineEventColumns.EngineRight, EngineEventColumns.EngineRightTable, EngineRightEntitySet, create.EngineRightId),
         ];
 
+        // Task 411c R3 S2b (uac-r2 ruling 2026-12-15): the type lookup, bound at create when the type code has a row. Without one the row is created
+        // unbound (never a block on docketing); a fault reading the row is retryable, since the lookup is locked after create.
+        if (create.Columns.TryGetValue(EngineEventRegardingLock.TypeCodeColumn, out var typeCodeValue) && typeCodeValue is string typeCode
+            && !string.IsNullOrWhiteSpace(typeCode))
+        {
+            var type = await EventTypeOfAsync(typeCode, ct).ConfigureAwait(false);
+            if (type.Id is { } typeId)
+            {
+                body[EventTypeBind] = $"/{EventTypeRef.EntitySet}({typeId:D})";
+                lookups.Add(new DataverseWriteItemMapper.MappedLookup(EngineEventRegardingLock.TypeLookupColumn, EventTypeColumns.Table, EventTypeRef.EntitySet, typeId));
+            }
+            else if (type.Code == EventTypeReadFailedCode)
+            {
+                _logger.LogWarning("[RULES-EXEC] Engine create for run {RunId} not written: the type row could not be read ({Code}); source Action {ActionId}.",
+                    route.RunId, type.Code, create.SourceActionId);
+                return new EngineEventCreateResult(EngineEventCreateOutcome.Unavailable, null, type.Code);
+            }
+            else
+            {
+                // Ids and a code only (ADR-015). The engine's own SYS.* codes have no row by design: information, not a warning.
+                _logger.Log(typeCode.StartsWith(SystemTypeCodePrefix, StringComparison.Ordinal) ? LogLevel.Information : LogLevel.Warning,
+                    "[RULES-EXEC] Engine create for run {RunId} without sprk_eventtype_ref ({Code}); source Action {ActionId}.",
+                    route.RunId, type.Code, create.SourceActionId);
+            }
+        }
+
         // Task 404 (owner 2026-12-10, uac-r2 conditions): a Task's assignee, decided once from the source Action the row is filed under.
         // Task 421: a Task with a role map also fills its slots from the record it is about (DecideAssigneesAsync). Any other engine row
         // (an Action, a claim, a held item) stays unassigned, with no read.
@@ -329,6 +380,56 @@ internal sealed class EngineEventCreator : IEngineEventCreator
             or RecordCreationRefusalKind.Upstream;
         return new EngineEventCreateResult(
             transient ? EngineEventCreateOutcome.Unavailable : EngineEventCreateOutcome.Refused, null, outcome.Refusal?.Code);
+    }
+
+    /// <summary>The type row of <paramref name="typeCode"/> as this instance has it: one read per distinct code (<see cref="ResolveEventTypeAsync"/>), found or not; a fault is never kept.</summary>
+    private async Task<EventTypeResolution> EventTypeOfAsync(string typeCode, CancellationToken ct)
+    {
+        if (_typeRows.TryGetValue(typeCode, out var known))
+            return known;
+
+        var resolution = await ResolveEventTypeAsync(_dataverse, typeCode, _logger, ct).ConfigureAwait(false);
+        if (resolution.Code != EventTypeReadFailedCode)
+            _typeRows[typeCode] = resolution;
+        return resolution;
+    }
+
+    /// <summary>
+    /// Task 411c R3 S2b: the <c>sprk_eventtype_ref</c> row of <paramref name="typeCode"/>, app-only, by the table's alternate key
+    /// (<c>sprk_eventtypecode</c>: one row per code, compared without case, whatever the kind). Not by the deterministic id
+    /// (<c>ReleaseManifestRow.EventTypeIdFor</c>): the catalog sync adopts a hand-maintained row of the same code and keeps its id, and the Task
+    /// row has a fixed one, so the id of a code is the row's only when the sync created it. One read. The row's state is not asked: a code the
+    /// catalog has since dropped still names the row its earlier Tasks were counted under.
+    /// </summary>
+    internal static async Task<EventTypeResolution> ResolveEventTypeAsync(IGenericEntityService dataverse, string typeCode, ILogger logger, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(dataverse);
+        ArgumentNullException.ThrowIfNull(logger);
+        ArgumentException.ThrowIfNullOrWhiteSpace(typeCode);
+
+        var query = new QueryExpression(EventTypeColumns.Table) { ColumnSet = new ColumnSet(EventTypeColumns.Code), TopCount = 2 };
+        query.Criteria.AddCondition(EventTypeColumns.Code, ConditionOperator.Equal, typeCode);
+        EntityCollection? rows;
+        try
+        {
+            rows = await dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning("[RULES-EXEC] The event type row could not be read ({Code}): {ExceptionType}.", EventTypeReadFailedCode, ex.GetType().Name);
+            return new EventTypeResolution(null, EventTypeReadFailedCode);
+        }
+
+        return (rows?.Entities.Count ?? 0) switch
+        {
+            0 => new EventTypeResolution(null, EventTypeNotFoundCode),
+            1 => new EventTypeResolution(rows!.Entities[0].Id, null),
+            _ => new EventTypeResolution(null, EventTypeAmbiguousCode),
+        };
     }
 
     /// <summary>
@@ -621,6 +722,8 @@ internal sealed class EngineEventCreator : IEngineEventCreator
             return "the origin";
         if (string.Equals(column, "ownerid", StringComparison.OrdinalIgnoreCase))
             return "the owner, decided by the ownership resolver";
+        if (string.Equals(column, EngineEventRegardingLock.TypeLookupColumn, StringComparison.OrdinalIgnoreCase))
+            return "the event type lookup, bound by the creator from the type code";
         if (TaskAssigneeRoles.Slots.Any(s => string.Equals(column, s.Column, StringComparison.OrdinalIgnoreCase)))
             return "the assignee, a slot the creator decides (AssignedToDefaults; the task 421 role map)";
         return Sprk.Bff.Api.Services.Access.SecureChildLineage.Children.TryGetValue(EngineEventColumns.Table, out var lineage)
@@ -638,3 +741,6 @@ internal sealed record TaskAssigneeDecision(IReadOnlyDictionary<TaskAssigneeSlot
 
 /// <summary>The row holding a claim: its id, the run that claimed it and its gate state.</summary>
 internal sealed record EngineClaimHolder(Guid EventId, string? RunId, int? ConfirmationState);
+
+/// <summary>Task 411c R3 S2b: the type row of a code (<see cref="Id"/>), or why there is none (<see cref="Code"/>: not found, ambiguous or read failed).</summary>
+internal sealed record EventTypeResolution(Guid? Id, string? Code);
