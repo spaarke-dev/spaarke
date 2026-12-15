@@ -6,6 +6,14 @@ Status: **map + plan done; waiting on owner (schema value, Direct messages) and 
 
 **Owner answers 2026-12-14:** schema "Yes, add it": 659490007 "Message Attachment" goes in the SpaarkeMaster solution file in the PR and is added on dev before the dev deploy. Direct messages "Don't file them": attachments of Direct/private (1:1) messages keep the message's own owner and audience and are not filed to a record; confirmed group/thread messages are filed.
 
+**uac-r2 plan ruling 2026-12-15: ACCEPTED with conditions** (reuse of `AtCreate` + `HasFollowers` is right; the re-file side effect is accepted, and its refusals use the email route's bodies exactly, D6 shape: no C noun/id/name):
+- U1 (rule c): run the pinned tests (`MessageAttachmentSecureSourceRuleTests` :642 `OwnNarrowing(Restricted)`, :550) THROUGH the new `AtCreate` path for a Message source. Add: a Message attachment Restricted on its own stays Restricted after the max() re-decision when the parent loosens (round 87 floor).
+- U2 (Direct): not filed (owner). The attachment's audience must never be wider than the message's. Test: a Direct message's attachment gets no record-team ownership and no mirrored secure sharees.
+- U3 (task 160 veto): test that a filed attachment of a Restricted communication stays hidden from a contact holding a grant on the filing record. Nothing on the filing path may clear `sprk_relatedcommunication`.
+- U4 (container): accepted as K, same as email (byte access is broker-only, round 69). Confirm the email path's JIT writer grants follow the document's record, not the container; if not, file it, don't copy it.
+- U5 (CompensateAsync): the retry treats "document not found" as resolved (test). The marker entry on C holds ids and codes only, never the document's name or title; trim it in this change if it does.
+- Two Opus passes on the code.
+
 ## 1. Master today (537e6849ae, under `src/server/api/Sprk.Bff.Api/Services/Communication/`)
 
 - `MessageAttachmentMaterializer.cs`:
