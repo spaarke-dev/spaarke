@@ -4,7 +4,6 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Communication.Engine;
-using Sprk.Bff.Api.Services.Communication.Models;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Documents;
 
@@ -1231,10 +1230,9 @@ public sealed partial class EmailDocumentFilingMirror
             PriorOfMarker(EmailDocumentFilingPendingMarker.Parse(communication.GetAttributeValue<string>(PendingMarkerColumn)))));
     }
 
-    /// <summary>Whether <paramref name="communication"/> is an email (its <c>sprk_communicationtype</c> is Email). Task 156: the
-    /// email-document write gate asks it too.</summary>
-    internal static bool IsEmail(Entity communication) =>
-        communication.GetAttributeValue<OptionSetValue>(CommunicationTypeColumn)?.Value == (int)CommunicationType.Email;
+    /// <summary>#3880: a communication whose documents follow it: an Email or a Message (<see cref="EmailDocumentClassifier.HasFollowers"/>,
+    /// the one rule). The name is kept so every gate that asks it reads as before. Task 156: the email-document write gate asks it too.</summary>
+    internal static bool IsEmail(Entity communication) => EmailDocumentClassifier.HasFollowers(communication);
 
     /// <summary>Whether <paramref name="document"/> carries the invoice-submission marker. Task 156: the email-document write gate
     /// decides "invoice submission" with it over C's whole listing, as the mirror does.</summary>

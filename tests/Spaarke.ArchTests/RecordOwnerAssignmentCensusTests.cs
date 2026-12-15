@@ -212,7 +212,9 @@ public class RecordOwnerAssignmentCensusTests
             "Inbound attachment rows — owned like the email (the owner resolved before its create)."),
         new CensusEntry("MessageAttachmentMaterializer.cs", "sprk_document", 1, Disposition.Routed,
             "Chat attachment document — content of the message (ContentOf), resolved before the SPE upload; a refusal is "
-            + "a 409 rejection."),
+            + "a 409 rejection. #3880: a group message's attachment is created through EmailDocumentFilingMirror.CreateFiling, "
+            + "which, while the message is Resolved, replaces that owner with the resolver's ForChild answer for the document "
+            + "(filed like the message); a Direct message's keeps the ContentOf owner."),
         new CensusEntry("MessageAttachmentMaterializer.cs", "sprk_communicationattachment", 1, Disposition.Routed,
             "Chat attachment link row — content of the message, same owner as its document."),
         new CensusEntry("CommunicationParticipantIndexer.cs", "sprk_communicationparticipant", 1, Disposition.Routed,
