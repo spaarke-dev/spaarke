@@ -60,15 +60,30 @@ internal sealed class UserClientFake : IDataverseUserClient
 }
 
 /// <summary>
-/// A small Dataverse that ANSWERS THE EVENTS FETCHXML (issue #4333): it parses the request's FetchXML and evaluates its filter, its outer links
-/// and the columns it asks for over the events it is given, as the caller who can read only the events not marked <see cref="Unreadable"/>. A
-/// link to an event the caller cannot read is null, as Dataverse's caller-scoped join does. It models only what the reader's query uses
-/// (<c>or</c>/<c>and</c> filters; <c>in</c>, <c>eq</c> and <c>not-null</c> conditions on the event, on the type links <c>et</c> (by lookup) and <c>tc</c> (by type code) and on the Action link <c>act</c>), so
-/// a query that drops an arm, asks for the wrong right or reads another link answers differently and a test about it fails.
+/// A small Dataverse that ANSWERS THE EVENTS FETCHXML (issue #4333): it parses the request's FetchXML and evaluates, over the events it is given,
+/// what the query DECLARES and nothing else, as the caller who can read only the events not marked <see cref="Unreadable"/>.
+/// <list type="bullet">
+/// <item>A link is resolved by its exact <c>name</c>, <c>from</c> and <c>to</c> (an unknown pair throws), and only for the pairs the reader uses: an event type by its
+/// lookup (<c>sprk_eventtype_ref</c>), an event type by the event's type code, and the regarding event; links may nest.</item>
+/// <item>An <c>inner</c> link with no match drops the row; an <c>outer</c> one leaves the link null. A link to an event the caller cannot read is null, as
+/// Dataverse's caller-scoped join does.</item>
+/// <item>A linked column is in the answer (as <c>alias.column</c>) ONLY when the link declares it as an <c>attribute</c>; a root column only when the
+/// entity does. Nothing is filled in from the seeded row.</item>
+/// <item>Filters are <c>or</c>/<c>and</c>; conditions are <c>in</c>, <c>eq</c>, <c>null</c> and <c>not-null</c> (anything else throws), on the event or
+/// on a declared link alias.</item>
+/// </list>
+/// So a query that drops an arm, asks for the wrong right, reads another link, declares a link inner or leaves out a column answers differently and a test
+/// about it fails.
 /// </summary>
 internal sealed class FetchXmlEventStore
 {
-    private readonly Dictionary<Guid, (JsonObject Row, Guid? RegardingEvent)> _events = [];
+    /// <summary>A stored event: its row, its <c>sprk_regardingevent</c> and the catalog kind of the type row its type LOOKUP points at (null: no lookup).</summary>
+    private sealed record Stored(JsonObject Row, Guid? Regarding, int? LookupKind);
+
+    /// <summary>A row a link resolved to: how to read its columns, and the stored event when it is one (so a link can nest under it).</summary>
+    private sealed record Linked(Func<string, JsonNode?> Column, Stored? Event);
+
+    private readonly Dictionary<Guid, Stored> _events = [];
 
     /// <summary>The catalog kind of each type row, by the code the row holds (the type table: <c>sprk_eventtypecode</c> is its alternate key).</summary>
     public Dictionary<string, int> KindByTypeCode { get; } = new() { ["PAT.MAINT.FEE"] = 100000001, [GrantedPatentFixtures.GrantedCode] = 100000000 };
@@ -76,16 +91,21 @@ internal sealed class FetchXmlEventStore
     /// <summary>Events the caller's own security hides (they are in no answer and in no join).</summary>
     public HashSet<Guid> Unreadable { get; } = [];
 
-    /// <summary>Adds an event. <paramref name="regardingEvent"/> is its <c>sprk_regardingevent</c> lookup (null for none).</summary>
+    /// <summary>
+    /// Adds an event. <paramref name="regardingEvent"/> is its <c>sprk_regardingevent</c> lookup (null for none). A seeded <c>et.sprk_catalogkind</c> means "the
+    /// event's type LOOKUP is set and points at a type row of that kind" (absent: no lookup); every other <c>alias.column</c> key is dropped, because link
+    /// columns are computed from the query, never seeded.
+    /// </summary>
     public FetchXmlEventStore Add(JsonObject row, Guid? regardingEvent = null)
     {
         var copy = (JsonObject)row.DeepClone();
-        foreach (var key in copy.Select(p => p.Key).Where(k => k.StartsWith("act.", StringComparison.Ordinal)).ToList())
+        var lookupKind = copy["et.sprk_catalogkind"]?.GetValue<int>();
+        foreach (var key in copy.Select(p => p.Key).Where(k => k.Contains('.', StringComparison.Ordinal)).ToList())
         {
-            copy.Remove(key); // the Action link is computed by the store, never seeded
+            copy.Remove(key);
         }
 
-        _events[Guid.Parse(row["sprk_eventid"]!.GetValue<string>())] = (copy, regardingEvent);
+        _events[Guid.Parse(row["sprk_eventid"]!.GetValue<string>())] = new Stored(copy, regardingEvent, lookupKind);
         return this;
     }
 
@@ -98,66 +118,148 @@ internal sealed class FetchXmlEventStore
         var filter = entity.Element("filter")!;
         var asked = entity.Elements("attribute").Select(a => (string)a.Attribute("name")!).ToHashSet(StringComparer.Ordinal);
         var rows = new List<JsonObject>();
-        foreach (var (id, (row, regarding)) in _events.Where(e => !Unreadable.Contains(e.Key)))
+        foreach (var stored in _events.Where(e => !Unreadable.Contains(e.Key)).Select(e => e.Value))
         {
-            var action = regarding is { } a && !Unreadable.Contains(a) && _events.TryGetValue(a, out var found) ? found.Row : null;
-            if (!Matches(filter, row, action))
+            var root = EventNode(stored);
+            var aliases = new Dictionary<string, Linked?>(StringComparer.Ordinal);
+            if (!Bind(entity, root, aliases) || !Matches(filter, root, aliases))
             {
                 continue;
             }
 
             var answer = new JsonObject();
-            foreach (var (key, value) in row)
+            foreach (var (key, value) in stored.Row)
             {
                 var column = key.StartsWith('_') ? key[1..^"_value".Length] : key;
-                if (key == "et.sprk_catalogkind" || asked.Contains(column))
+                if (asked.Contains(column))
                 {
                     answer[key] = value?.DeepClone();
                 }
             }
 
-            if (row["sprk_eventtypecode"]?.GetValue<string>() is { } code && KindByTypeCode.TryGetValue(code, out var kindOfCode))
-            {
-                answer["tc.sprk_catalogkind"] = kindOfCode;
-            }
-
-            if (action?["_sprk_regardingipright_value"] is { } actionRight)
-            {
-                answer["act.sprk_regardingipright"] = actionRight.DeepClone();
-            }
-
+            Emit(entity, aliases, answer);
             rows.Add(answer);
         }
 
         return UserClientFake.Page(rows);
     }
 
-    private bool Matches(System.Xml.Linq.XElement filter, JsonObject row, JsonObject? action)
+    private static Linked EventNode(Stored stored) => new(
+        column => column switch
+        {
+            "sprk_eventtype_ref" => stored.LookupKind is null ? null : JsonValue.Create("a-type-row"),
+            "sprk_regardingevent" => stored.Regarding is { } r ? JsonValue.Create(r.ToString()) : null,
+            _ => stored.Row["_" + column + "_value"] ?? stored.Row[column],
+        },
+        stored);
+
+    private static Linked TypeNode(int kind, string? code) => new(
+        column => column switch
+        {
+            "sprk_catalogkind" => JsonValue.Create(kind),
+            "sprk_eventtypecode" => code is null ? null : JsonValue.Create(code),
+            _ => null,
+        },
+        null);
+
+    /// <summary>Resolves each link under <paramref name="owner"/> (and the links nested in it); false when an inner link has no match (the row is dropped).</summary>
+    private bool Bind(System.Xml.Linq.XElement owner, Linked? ownerNode, Dictionary<string, Linked?> aliases)
     {
-        var parts = filter.Elements("condition").Select(c => Holds(c, row, action))
-            .Concat(filter.Elements("filter").Select(f => Matches(f, row, action))).ToList();
+        foreach (var link in owner.Elements("link-entity"))
+        {
+            var child = ownerNode is null ? null : Resolve(link, ownerNode);
+            aliases[(string)link.Attribute("alias")!] = child;
+            if (child is null && (string?)link.Attribute("link-type") != "outer")
+            {
+                return false;
+            }
+
+            if (!Bind(link, child, aliases))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private Linked? Resolve(System.Xml.Linq.XElement link, Linked owner)
+    {
+        var name = (string?)link.Attribute("name");
+        var from = (string?)link.Attribute("from");
+        var to = (string?)link.Attribute("to");
+        if (name == "sprk_eventtype_ref" && from == "sprk_eventtype_refid" && to == "sprk_eventtype_ref")
+        {
+            return owner.Event?.LookupKind is { } lookupKind ? TypeNode(lookupKind, null) : null;
+        }
+
+        if (name == "sprk_eventtype_ref" && from == "sprk_eventtypecode" && to == "sprk_eventtypecode")
+        {
+            return owner.Column("sprk_eventtypecode")?.GetValue<string>() is { } code && KindByTypeCode.TryGetValue(code, out var kind) ? TypeNode(kind, code) : null;
+        }
+
+        if (name == "sprk_event" && from == "sprk_eventid" && to == "sprk_regardingevent")
+        {
+            return owner.Event?.Regarding is { } regarding && !Unreadable.Contains(regarding) && _events.TryGetValue(regarding, out var found) ? EventNode(found) : null;
+        }
+
+        throw new InvalidOperationException($"the store does not model the link {name} (from {from} to {to})");
+    }
+
+    /// <summary>Writes <c>alias.column</c> for every column a link DECLARES, and nothing else.</summary>
+    private static void Emit(System.Xml.Linq.XElement owner, Dictionary<string, Linked?> aliases, JsonObject answer)
+    {
+        foreach (var link in owner.Elements("link-entity"))
+        {
+            var alias = (string)link.Attribute("alias")!;
+            if (aliases[alias] is { } node)
+            {
+                foreach (var attribute in link.Elements("attribute").Select(a => (string)a.Attribute("name")!))
+                {
+                    if (node.Column(attribute) is { } value)
+                    {
+                        answer[alias + "." + attribute] = value.DeepClone();
+                    }
+                }
+            }
+
+            Emit(link, aliases, answer);
+        }
+    }
+
+    private static bool Matches(System.Xml.Linq.XElement filter, Linked root, Dictionary<string, Linked?> aliases)
+    {
+        var parts = filter.Elements("condition").Select(c => Holds(c, root, aliases))
+            .Concat(filter.Elements("filter").Select(f => Matches(f, root, aliases))).ToList();
         return (string?)filter.Attribute("type") == "or" ? parts.Any(p => p) : parts.All(p => p);
     }
 
-    private bool Holds(System.Xml.Linq.XElement condition, JsonObject row, JsonObject? action)
+    private static bool Holds(System.Xml.Linq.XElement condition, Linked root, Dictionary<string, Linked?> aliases)
     {
-        var attribute = (string)condition.Attribute("attribute")!;
-        var actual = (string?)condition.Attribute("entityname") switch
+        var entityName = (string?)condition.Attribute("entityname");
+        var target = entityName is null ? root
+            : aliases.TryGetValue(entityName, out var linked) ? linked
+            : throw new InvalidOperationException("the query filters on a link it does not declare: " + entityName);
+        var actual = target?.Column((string)condition.Attribute("attribute")!);
+        var op = (string?)condition.Attribute("operator");
+        if (op == "null")
         {
-            null => row["_" + attribute + "_value"] ?? row[attribute],
-            "act" => action?["_" + attribute + "_value"],
-            "et" => row["et." + attribute],
-            "tc" => row["sprk_eventtypecode"]?.GetValue<string>() is { } code && KindByTypeCode.TryGetValue(code, out var kind) ? JsonValue.Create(kind) : null,
-            var other => throw new InvalidOperationException("the store does not model the link " + other),
-        };
+            return actual is null;
+        }
+
         if (actual is null)
         {
             return false;
         }
 
-        if ((string?)condition.Attribute("operator") == "not-null")
+        if (op == "not-null")
         {
-            return true; // actual is not null here
+            return true;
+        }
+
+        if (op is not ("in" or "eq"))
+        {
+            throw new InvalidOperationException("the store does not model the operator " + op);
         }
 
         var values = condition.Elements("value").Select(v => v.Value).Concat(condition.Attribute("value") is { } one ? [one.Value] : []).ToList();

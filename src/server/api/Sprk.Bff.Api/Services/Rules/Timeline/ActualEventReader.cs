@@ -76,11 +76,11 @@ public sealed record ActualEventsResult(ActualEventsOutcome Outcome, IReadOnlyLi
 /// </summary>
 /// <remarks>
 /// <para><b>One query for a family.</b> The rights are one <c>or</c> filter of two arms, read in ONE FetchXML request: the event's own typed lookup
-/// <c>sprk_regardingipright</c> (the IP module's column, <see cref="EngineEventRegardingLock.RightColumn"/>), OR a Task (catalog kind Task) whose
-/// <c>sprk_regardingevent</c> is an Action whose <c>sprk_regardingipright</c> is one of the rights (an engine Task carries no right of its own;
-/// issue #4333). An event's catalog kind is read from its type lookup AND from the type row that holds its <c>sprk_eventtypecode</c> (an alternate
-/// key): the engine writes the code and never the lookup, so the lookup alone would make an engine Task an Event. A family of 30 members costs one round trip, not 30 (the NFR-02 budget). Both links are outer many-to-one, so an event is one
-/// row however many ways it matches; the reader still keeps one event per id. The ids are <see cref="Guid"/>s formatted by this class, so no
+/// <c>sprk_regardingipright</c> (the IP module's column, <see cref="EngineEventRegardingLock.RightColumn"/>), OR a Task whose
+/// <c>sprk_regardingevent</c> is an ACTION (kind by the same rule) whose <c>sprk_regardingipright</c> is one of the rights (an engine Task carries no right of its own; issue #4333).
+/// A row's catalog kind is its type lookup's; only a row with NO type lookup (an engine Task: it writes the code, never the lookup) takes the kind of the type row
+/// holding its <c>sprk_eventtypecode</c> (an alternate key). The filter and the label use that one rule. A family of 30 members costs one round trip, not 30 (the NFR-02 budget).
+/// Every link is outer and many-to-one, so an event is one row however many ways it matches; the reader still keeps one event per id. The ids are <see cref="Guid"/>s formatted by this class, so no
 /// request text reaches the query.</para>
 /// <para><b>The join is the caller's too.</b> The read stays caller-scoped: Dataverse applies the caller's read to the linked Action rows as well,
 /// so a Task whose Action the caller cannot read is not returned through the join. The join follows a re-file of the Action (the Task shows under
@@ -109,7 +109,7 @@ public sealed class ActualEventReader
     private const string TypeAlias = "et";
     private const string TypeByCodeAlias = "tc";
     private const string TypeCodeColumn = "sprk_eventtypecode";
-    private const string ActionAlias = "act";
+    private const string ActionAlias = "act", ActionTypeAlias = "acet", ActionTypeByCodeAlias = "actc";
     private const string RightValueColumn = "_" + EngineEventRegardingLock.RightColumn + "_value";
     private const string SourceActionValueColumn = "_" + EngineEventColumns.SourceAction + "_value";
     private const string EventIdColumn = "sprk_eventid";
@@ -205,18 +205,38 @@ public sealed class ActualEventReader
 
     /// <summary>
     /// The FetchXML of one read: the events whose own right is one of <paramref name="rights"/>, OR whose catalog kind is Task and whose
-    /// regarding Action's right is one of them. The kind is the type lookup's or, when the row has none (an engine Task: the engine writes only the
-    /// type code), the type row's with the same code. The type links and the Action are OUTER links, many-to-one, so a row is never doubled; an
-    /// Action the caller cannot read is a null link and fails the second arm.
+    /// regarding event is an Action whose right is one of them. A row's kind is its type lookup's; only a row with NO type lookup takes the kind of
+    /// the type row with its code (an engine Task: the engine writes only the code), the rule <see cref="EventOf"/> labels by. The type links and the
+    /// Action are OUTER links, many-to-one, so a row is never doubled; an Action the caller cannot read is a null link and fails the second arm.
+    /// The Action's own kind is read through two more outer links (its lookup, its code) under the Action link, by the same rule; they are filtered
+    /// on and select no column.
     /// </summary>
     internal static string FetchXmlOf(IReadOnlyList<Guid> rights)
     {
         static IEnumerable<XElement> RightValues(IReadOnlyList<Guid> ids) =>
             ids.Select(id => new XElement("value", id.ToString("D", CultureInfo.InvariantCulture)));
 
-        static XElement KindIsTask(string alias) =>
+        static XElement KindIs(string alias, EventTypeCatalogKind kind) =>
             new("condition", new XAttribute("entityname", alias), new XAttribute("attribute", CatalogKindColumn), new XAttribute("operator", "eq"),
-                new XAttribute("value", (int)EventTypeCatalogKind.Task));
+                new XAttribute("value", (int)kind));
+
+        static XElement TypeLink(string alias, string from, string to, bool selectKind) =>
+            new("link-entity",
+                new XAttribute("name", EventTypeTable), new XAttribute("from", from), new XAttribute("to", to),
+                new XAttribute("link-type", "outer"), new XAttribute("alias", alias),
+                selectKind ? new XElement("attribute", new XAttribute("name", CatalogKindColumn)) : null);
+
+        // "The row has no type lookup" (on the event, or on the linked Action).
+        static XElement NoLookup(string? entityName)
+        {
+            var condition = new XElement("condition", new XAttribute("attribute", EventTypeLookup), new XAttribute("operator", "null"));
+            if (entityName is not null)
+            {
+                condition.Add(new XAttribute("entityname", entityName));
+            }
+
+            return condition;
+        }
 
         return new XElement(
             "fetch",
@@ -226,21 +246,15 @@ public sealed class ActualEventReader
                 "entity",
                 new XAttribute("name", EventTable),
                 Select.Select(c => new XElement("attribute", new XAttribute("name", c))),
-                new XElement(
-                    "link-entity",
-                    new XAttribute("name", EventTypeTable), new XAttribute("from", EventTypeTable + "id"), new XAttribute("to", EventTypeLookup),
-                    new XAttribute("link-type", "outer"), new XAttribute("alias", TypeAlias),
-                    new XElement("attribute", new XAttribute("name", CatalogKindColumn))),
-                new XElement(
-                    "link-entity",
-                    new XAttribute("name", EventTypeTable), new XAttribute("from", TypeCodeColumn), new XAttribute("to", TypeCodeColumn),
-                    new XAttribute("link-type", "outer"), new XAttribute("alias", TypeByCodeAlias),
-                    new XElement("attribute", new XAttribute("name", CatalogKindColumn))),
+                TypeLink(TypeAlias, EventTypeTable + "id", EventTypeLookup, selectKind: true),
+                TypeLink(TypeByCodeAlias, TypeCodeColumn, TypeCodeColumn, selectKind: true),
                 new XElement(
                     "link-entity",
                     new XAttribute("name", EventTable), new XAttribute("from", EventIdColumn), new XAttribute("to", RegardingEventColumn),
                     new XAttribute("link-type", "outer"), new XAttribute("alias", ActionAlias),
-                    new XElement("attribute", new XAttribute("name", EngineEventRegardingLock.RightColumn))),
+                    new XElement("attribute", new XAttribute("name", EngineEventRegardingLock.RightColumn)),
+                    TypeLink(ActionTypeAlias, EventTypeTable + "id", EventTypeLookup, selectKind: false),
+                    TypeLink(ActionTypeByCodeAlias, TypeCodeColumn, TypeCodeColumn, selectKind: false)),
                 new XElement(
                     "filter",
                     new XAttribute("type", "or"),
@@ -254,12 +268,17 @@ public sealed class ActualEventReader
                         new XElement(
                             "filter",
                             new XAttribute("type", "or"),
-                            KindIsTask(TypeAlias),
-                            KindIsTask(TypeByCodeAlias)),
+                            KindIs(TypeAlias, EventTypeCatalogKind.Task),
+                            new XElement("filter", new XAttribute("type", "and"), NoLookup(null), KindIs(TypeByCodeAlias, EventTypeCatalogKind.Task))),
                         new XElement(
                             "condition",
                             new XAttribute("entityname", ActionAlias), new XAttribute("attribute", EngineEventRegardingLock.RightColumn), new XAttribute("operator", "in"),
-                            RightValues(rights))))))
+                            RightValues(rights)),
+                        new XElement(
+                            "filter",
+                            new XAttribute("type", "or"),
+                            KindIs(ActionTypeAlias, EventTypeCatalogKind.Action),
+                            new XElement("filter", new XAttribute("type", "and"), NoLookup(ActionAlias), KindIs(ActionTypeByCodeAlias, EventTypeCatalogKind.Action)))))))
             .ToString(SaveOptions.DisableFormatting);
     }
 
