@@ -2155,3 +2155,10 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
 - #4343 (DI-068) filed by field-mapping on the owner's yes: area-only wording checked, neutral; the mechanism stays in the private note. Design with uac-r2 after #4335 merges.
 - #4311 pass-1 fixes in (cd8dc75c50, ebeb1a2f9d, a18260b780, 1f438e16dc; pushed): every mutant of a new must-fire test turned it red; filtered unit tests 9851/0; ArchTests 3505/0. A Limited source carries Limited (as ruled: the source's level). Pass 2 (full) started on 1f438e16dc. Guard gap filed: https://github.com/spaarke-dev/spaarke/issues/4344.
 - PR #4335 scoped check of 797c6147ad..953a47e844: AGREE. CopiedOnly requires a same-column Copy; the catch-path test kills its mutant; direct guard tests pin defaultColumns and value equality. Merge on the owner's go in field-mapping's session. After it lands: add a communication case to #4311, and design #4343.
+- IP b3b pass 1 (dd01bc8f9a): CHANGES. The rulings hold on existing paths. Findings:
+  - F2: the commit's and FailAsync's record write runs under a cancellable token, so it can be skipped silently → use None.
+  - F3: the row's provenance isn't pinned (the `with` in the commit) → UpdateProgressAsync returns the written row.
+  - F3: the recorder's run-key and not-final refusals and ReviewInvalid are untested (mutants survive).
+  - F4: dropped rights are counted as created → exclude them.
+  - F4: record_not_written is reported on an already-recorded run.
+  Ruling on the completer after a re-drive: it stays as b2c ruled (B, the person who completed; A's re-drive is a retry), pinned by a test.
