@@ -2253,3 +2253,4 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
 - PR #4349 pass 2 (8dbd86b6af): one F4. A valid entityType that the normaliser doesn't map keeps the caller's casing, giving separate cache entries and cold reads; canonicalise after IsValid() and add a test. Otherwise clean; 8 of 8 mutants killed.
   Known limits: timing can tell "withheld" from "no playbook" (no identity revealed); #4346 reveals less than master with the gate.
   Then a scoped check for AGREE.
+- PR #4349 at 6cdce06709: AGREE after two full passes (scoped check: lower-casing after IsValid(), with a casing test). Merge on the owner's go in intake's session. #4346 is ordered before or with #3005.
