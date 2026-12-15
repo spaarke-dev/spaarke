@@ -10,6 +10,7 @@ using Microsoft.Extensions.Time.Testing;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
+using Spaarke.Rules.Plans;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ai.Nodes;
@@ -45,6 +46,13 @@ internal sealed class MissWorld
     internal static readonly Guid UserA = Guid.Parse("41100000-0000-4000-8000-0000000e0a00");
     internal static readonly Guid UserB = Guid.Parse("41100000-0000-4000-8000-0000000e0b00");
 
+    // Owner decision 2026-12-14: the fallback. Every Task is filed under SourceAction (its engine link: sprk_sourceaction and a CreateTask intent
+    // key of that Action); the Action's core record is Matter, whose Assigned Paralegal 1 is Paralegal (when set) representing UserP.
+    internal static readonly Guid SourceAction = Guid.Parse("41100000-0000-4000-8000-0000000a0000");
+    internal static readonly Guid Matter = Guid.Parse("41100000-0000-4000-8000-0000000b0000");
+    internal static readonly Guid ParalegalContact = Guid.Parse("41100000-0000-4000-8000-0000000c0d00");
+    internal static readonly Guid UserP = Guid.Parse("41100000-0000-4000-8000-0000000e0d00");
+
     private int _nextTask;
 
     public MissWorld()
@@ -57,11 +65,17 @@ internal sealed class MissWorld
         Links.UsersByLink[ContactA] = [Candidate(UserA, ContactA)];
         Links.UsersByLink[ContactB] = [Candidate(UserB, ContactB)];
         Links.UsersByLink[ContactWithNoUser] = [];
+        Links.UsersByLink[ParalegalContact] = [Candidate(UserP, ParalegalContact)];
+        Rows[SourceAction] = new Entity(EngineEventColumns.Table, SourceAction);
+        Dataverse.Setup(d => d.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns<string, Guid, string[], CancellationToken>((table, id, columns, _) => RoleRead(table, id, columns));
         ContactStore.Setup(s => s.GetContactAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((Guid id, CancellationToken _) => ContactLookup.Of(new ContactBindingRow(id, 0, null, null)));
         Identities.Setup(i => i.IsExternalAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .Callback(() => Journal.Add("external"))
-            .ReturnsAsync((Guid user, CancellationToken _) => ExternalUsers.Contains(user));
+            .ReturnsAsync((Guid user, CancellationToken _) => ExternalReadFaults.Contains(user)
+                ? throw new TimeoutException("Simulated identity read fault")
+                : ExternalUsers.Contains(user));
         Dataverse.Setup(d => d.BulkUpdateIfRowVersionsMatchAsync(EngineEventColumns.Table, It.IsAny<List<(Guid id, Dictionary<string, object> fields, long rowVersion)>>(), It.IsAny<CancellationToken>()))
             .Returns<string, List<(Guid id, Dictionary<string, object> fields, long rowVersion)>, CancellationToken>((_, updates, _) => BulkWrite(updates));
     }
@@ -110,6 +124,12 @@ internal sealed class MissWorld
 
     public HashSet<Guid> ExternalUsers { get; } = [];
 
+    /// <summary>Users whose external read throws (an identity outage; uac-r2 411e ruling b).</summary>
+    public HashSet<Guid> ExternalReadFaults { get; } = [];
+
+    /// <summary>Users whose outbox row write throws a fault that is neither a duplicate nor an owner-read refusal (uac-r2 411e F2).</summary>
+    public HashSet<Guid> OutboxFaults { get; } = [];
+
     /// <summary>The access check's answer per recipient (Allowed when not set).</summary>
     public Dictionary<Guid, NotificationRecipientDecision> AccessOf { get; } = [];
 
@@ -121,6 +141,29 @@ internal sealed class MissWorld
 
     /// <summary>The order the notice's gates and the mark ran in: lookup, external, access, outbox, ping, mark.</summary>
     public List<string> Journal { get; } = [];
+
+    /// <summary>The source Action's matter's Assigned Paralegal 1 (null: the role is empty).</summary>
+    public Guid? Paralegal { get; set; }
+
+    /// <summary>When set, the fallback's role read (the source Action, then its matter) throws a fault.</summary>
+    public bool FailRoleRead { get; set; }
+
+    /// <summary>The fallback's role reads (table and id), in order.</summary>
+    public List<(string Table, Guid Id)> RoleReads { get; } = [];
+
+    private Task<Entity> RoleRead(string table, Guid id, string[] columns)
+    {
+        RoleReads.Add((table, id));
+        if (FailRoleRead)
+            return System.Threading.Tasks.Task.FromException<Entity>(new TimeoutException("Simulated role read fault"));
+
+        var row = new Entity(table, id);
+        if (table == EngineEventColumns.Table && id == SourceAction)
+            row["sprk_regardingmatter"] = new EntityReference("sprk_matter", Matter);
+        if (table == "sprk_matter" && id == Matter && Paralegal is { } paralegal && columns.Contains("sprk_assignedparalegal1"))
+            row["sprk_assignedparalegal1"] = new EntityReference("contact", paralegal);
+        return System.Threading.Tasks.Task.FromResult(row);
+    }
 
     /// <summary>Puts <paramref name="contacts"/> in the Task's slots, in slot order (sprk_assignedto, 1, 2).</summary>
     public void Assign(Entity task, params Guid[] contacts)
@@ -135,7 +178,7 @@ internal sealed class MissWorld
         var scopes = new ServiceCollection().AddScoped<NotificationRecipientAccess>(_ => access).BuildServiceProvider()
             .GetRequiredService<IServiceScopeFactory>();
         return new MissNotifier(
-            AssignedAccessTestDoubles.Representation(Links, ContactStore.Object), Identities.Object, scopes,
+            Dataverse.Object, AssignedAccessTestDoubles.Representation(Links, ContactStore.Object), Identities.Object, scopes,
             new OutboxService(Dataverse.Object, NullLogger<OutboxService>.Instance), new RecordingDelivery(this), NullLogger<MissNotifier>.Instance);
     }
 
@@ -144,6 +187,8 @@ internal sealed class MissWorld
     private Task<Guid> CreateOutbox(Entity row)
     {
         Journal.Add("outbox");
+        if (row.GetAttributeValue<EntityReference>("ownerid") is { } owner && OutboxFaults.Contains(owner.Id))
+            return System.Threading.Tasks.Task.FromException<Guid>(new TimeoutException("Simulated outbox write fault"));
         if (Outbox.Any(o => o.Id == row.Id))
         {
             return System.Threading.Tasks.Task.FromException<Guid>(new InvalidOperationException("Dataverse create failed", new FaultException<OrganizationServiceFault>(
@@ -220,6 +265,8 @@ internal sealed class MissWorld
             (EventStateColumns.StatusCode, new OptionSetValue(status)),
             (EventStateColumns.StateCode, new OptionSetValue(EventStatusCode.GetStateCode(status))),
             ("createdby", new EntityReference("systemuser", creator ?? App)),
+            (EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, SourceAction)),
+            (EngineEventColumns.IntentKey, IntentId.Compute(SourceAction.ToString("D"), EventOutcomeTestData.RuleKey, 3, IntentKind.CreateTask, member)),
             ("versionnumber", 1L));
         if (zone is not null)
             row[EngineEventColumns.OfficeTimeZone] = zone;
@@ -256,7 +303,8 @@ internal sealed class MissWorld
             found = found.OrderBy(r => new SqlGuid(r.Id));
         }
 
-        var rows = found.Select(Clone).ToList();
+        // Dataverse returns only the requested columns (uac-r2 F3): a column the query drops is absent, never silently present.
+        var rows = found.Select(r => Project(Clone(r), query.ColumnSet)).ToList();
         return new EntityCollection(query.TopCount is { } top ? rows.Take(top).ToList() : rows);
     }
 
@@ -314,6 +362,16 @@ internal sealed class MissWorld
         }
 
         return System.Threading.Tasks.Task.CompletedTask;
+    }
+
+    private static Entity Project(Entity row, ColumnSet columns)
+    {
+        if (columns.AllColumns)
+            return row;
+
+        foreach (var name in row.Attributes.Keys.Where(k => !columns.Columns.Contains(k)).ToList())
+            row.Attributes.Remove(name);
+        return row;
     }
 
     private static Entity Clone(Entity row)

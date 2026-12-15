@@ -38,11 +38,11 @@ public sealed class MissSweepJob : IScheduledJob
     public string JobId => JobIdConstant;
 
     /// <inheritdoc />
-    public string DisplayName => "Docketing Miss Sweep";
+    public string DisplayName => "Docketing Date-Passed Sweep";
 
     /// <inheritdoc />
     public string Description =>
-        "Marks open engine Tasks missed once their due date has passed in their office's local date (spaarke-rules-engine-r1 task 411; FR-21). " +
+        "Closes open engine Tasks as Date passed once their due date has passed in their office's local date (spaarke-rules-engine-r1 task 411; FR-21). " +
         "Runs only when the deployment flag Rules:MissSweep:Enabled and the tenant kill switches both allow it.";
 
     /// <inheritdoc />

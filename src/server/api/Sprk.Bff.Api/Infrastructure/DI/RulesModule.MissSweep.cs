@@ -11,7 +11,8 @@ namespace Sprk.Bff.Api.Infrastructure.DI;
 // killSwitches.missSweep in the docketing settings) must ALSO allow it; either off stops the run, the notice included.
 //
 // NOTICE (task 411d). MissNotifier tells the missed Task's slot assignees through the Notify outcome's own per-recipient delivery
-// (RulesNoticeDelivery); no second notification path (ADR-047).
+// (RulesNoticeDelivery); no second notification path (ADR-047). When no assignee is eligible it falls back to the Assigned Paralegal 1 of the
+// Task's source Action's record, through the same delivery (owner decision 2026-12-14). No new registration.
 //
 // Placement (CLAUDE.md section 10, design 16.3): the BFF; the write is the engine writer's Miss route (task 411a) and the scheduler, lease and
 // Dataverse identity live here. The per-row decision is pure (MissDecision) but reads a Dataverse row, so it stays beside its caller.
