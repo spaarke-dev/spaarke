@@ -1,13 +1,13 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-15 (037b b3a built; DEV link creator column applied)
+> **Last Updated**: 2026-12-15 (checkpoint at 85%: b3a pass 1 test fixes in flight)
 > **Format**: CURRENT state only. Standing directives and gotchas are in the project `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Active task** | None in progress. **061 COMPLETED 2026-12-13** (uac-r2 pass 2 accepted at 8f8e4828b3; merged 4378a9eba9, owner go). Owed from 061: the IFamilyMemberSource adapter when rules t420 lands (caller-readable RightIds only, 30-member 422 must-fire); a CAPABILITY-INDEX row; #4259 and #4260 filed. NEXT: the next 🔲 in TASK-INDEX by dependency (037b b2c/b3/b4, then 062 → 063 → 064), at the owner's go. |
+| **Active task** | **037b slice b3a** (FULL, opus tier; owner go "start b3" 2026-12-14). Branch `ip-r1/task-037b3` in `C:\wt\ip037` (local), head ccb84ea618. uac-r2 pass 1 = CHANGES, tests only (no F1/F2): (1) F3 CreatorPersonProvenanceOnlyGuardTests.cs:35 counts only `IsStamped(`; count every `\bIsStamped\b` token (minus the definition, comments, cref), pin StampedTables/StampedChildTables to RecordCreatorPerson.cs under src/server, must-fire for method group, Func and direct set read; (2) F4 IpWizardRunCompletionJobTests.cs:314: assert no RetrieveMultiple on sprk_ipright/sprk_iplinktype_ref in the no-requester tests. Notes: reword K6 (plain membership mode lists link ids by creator, ids only, accepted), add the no-requester run to K7, Readers 4/0/0 accepted. **A sonnet fix agent is running.** NEXT: review its report → send the head to uac-r2 for pass 2 (full) → at owner go merge `ip-r1/task-037b3` into the work branch → then b3b, then b4. 061 COMPLETED 2026-12-13 (owed: the IFamilyMemberSource adapter when rules t420 lands). |
 | **038a test fallout** | FIXED and merged 841fe49740 (uac-r2 accepted at d718609827; owner go): IP test worlds hold an IP owner team; record_owner_ip_owner_team_unresolved is Retryable in RecordProcedureDecisionJob (never a default-team fallback). Full BFF run: 29 load timeouts in host-based tests, which pass alone (311/311). |
 | **Branch tip** | `work/spaarke-ip-module-r1`, pushed (4378a9eba9 or later). Contains 037b b1/b2a/b2b/b2c + engine path, 038a + its fallout fix, 061; uac-r2 reviews complete for both (038a Pester 892/892, 5.7.1). |
 | **037b remaining** | **b3a** (run-completion job: links via a pinned app-only link writer, adoption of unlisted run-key rights, Completed/Failed; link creator column) built on `ip-r1/task-037b3` (C:\wt\ip037, local, head ccb84ea618), sent to uac-r2 for pass 1 of 2. It also changed shared access code: `RecordCreatorPerson.ProvenanceOnlyTables` + `IsTrustedForAccess`, used by RecordOwnershipResolver (2 readers) and MembershipResolverService, so a link's creator never confers access. Then **b3b** (Decision Record keyed on (run, final status), append-only; completer only from CompletedBy of a Completed run, worded "completed the run") and **b4** (creating Action + the rules.evaluate `ipmember` trigger per member of a Completed run; none on Failed). Stalled-run sweep: DEF-26 #4278 item 2. |
