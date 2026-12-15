@@ -1572,6 +1572,21 @@ public class AnalysisEndpointsAuthorizationContractTests
         VerifyChatContextResolverRead(host, Times.Never());
     }
 
+    [Fact(DisplayName = "#4309 chat context: a reader whose token has no tenant id gets the SAME uniform 404 as a refusal; the resolver is never consulted")]
+    public async Task ChatContext_ReaderWithoutTenantId_IsTheSameUniform404()
+    {
+        await using var host = await AnalysisAuthHost.StartAsync();
+        var (analysisId, _, _) = SeedChatContextAnalysis(host);
+        var request = ChatContext(analysisId);
+        request.Headers.Remove(AnalysisAuthzTestAuthHandler.CallerHeader);
+        request.Headers.Add(AnalysisAuthzTestAuthHandler.CallerHeader, AnalysisAuthzTestAuthHandler.NoTenantCaller);
+
+        var response = await host.SendAsync(request);
+
+        await AssertUniform404Async(response, analysisId);
+        VerifyChatContextResolverRead(host, Times.Never());
+    }
+
     [Fact(DisplayName = "#4309 chat context: an allowed analysis the resolver cannot read (deleted after the check) is the SAME uniform 404 as a refusal")]
     public async Task ChatContext_ResolverReturnsNull_IsTheSameUniform404()
     {
@@ -2213,6 +2228,7 @@ public sealed class AnalysisAuthzTestAuthHandler : AuthenticationHandler<Authent
 {
     public const string SchemeName = "AnalysisAuthzTest";
     public const string CallerHeader = "X-Test-Caller";
+    public const string NoTenantCaller = "no-tid";
     public const string CallerObjectId = "6f0c1a52-0000-4000-8000-000000000162";
 
     public AnalysisAuthzTestAuthHandler(
@@ -2228,8 +2244,11 @@ public sealed class AnalysisAuthzTestAuthHandler : AuthenticationHandler<Authent
             return Task.FromResult(AuthenticateResult.NoResult());
         }
 
-        var identity = new ClaimsIdentity(
-            new[] { new Claim("oid", CallerObjectId), new Claim("tid", AnalysisAuthHost.TenantId) }, SchemeName);
+        // The header value NoTenantCaller authenticates a caller whose token carries no tid (GitHub #4309).
+        var claims = Request.Headers[CallerHeader].ToString() == NoTenantCaller
+            ? new[] { new Claim("oid", CallerObjectId) }
+            : new[] { new Claim("oid", CallerObjectId), new Claim("tid", AnalysisAuthHost.TenantId) };
+        var identity = new ClaimsIdentity(claims, SchemeName);
         return Task.FromResult(AuthenticateResult.Success(
             new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName)));
     }

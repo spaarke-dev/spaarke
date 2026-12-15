@@ -91,18 +91,16 @@ public static class AnalysisChatContextEndpoints
         string? entityId = null,
         CancellationToken cancellationToken = default)
     {
-        // Extract tenantId from JWT claims (ADR-014)
+        // Extract tenantId from JWT claims (ADR-014). A token without one answers the same uniform 404 as a refusal,
+        // so the status does not differ between an analysis the caller may read and one it may not (GitHub #4309).
         var tenantId = ExtractTenantId(httpContext);
         if (string.IsNullOrEmpty(tenantId))
         {
             logger.LogWarning(
-                "Tenant ID not found in claims for analysis context request {AnalysisId}",
+                "Tenant ID not found in claims for analysis context request {AnalysisId}; uniform 404",
                 analysisId);
 
-            return TypedResults.Problem(
-                statusCode: 400,
-                title: "Bad Request",
-                detail: "Tenant ID not found in token claims (tid).");
+            return FinanceAuthorizationFilter.UniformRecordNotFound(httpContext);
         }
 
         logger.LogDebug(
