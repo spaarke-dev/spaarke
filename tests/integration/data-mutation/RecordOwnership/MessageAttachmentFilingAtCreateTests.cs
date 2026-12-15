@@ -122,39 +122,34 @@ public sealed class MessageAttachmentFilingAtCreateTests
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
 
     [Fact]
-    public async Task U2_ADirectMessagesAttachment_GetsNoRecordTeamOwnership_AndNoMirroredSecureSharees()
+    public async Task U2_ADirectMessagesAttachment_KeepsTheMessagesOwnerAndAudience_NoRecordTeam_NoMirroredSecureSharees()
     {
-        // A Resolved message filed to a SECURE matter, in a Direct (1:1) thread: had it been filed, its attachment would be owned
-        // by the Secure team and shared with UserA, who reaches the secure matter through a share.
-        var rig = new MessageAttachmentFilingRig(matter: SecureMatter, thread: DirectThread);
+        // The row as production has it at materialize time (the thread join runs after it): a Resolved Message with no typed
+        // regarding and no thread. It still names a SECURE matter in its pair id (sprk_regardingrecordid, as a parent message's
+        // record leaves it), a record the filing could wrongly reach; UserA reaches that matter through a share.
+        var rig = new MessageAttachmentFilingRig(noRegarding: true);
+        rig.World.Directory.Write("sprk_communication", CommunicationId,
+            new Dictionary<string, object?> { ["sprk_regardingrecordid"] = SecureMatter.ToString() });
         rig.World.ShareTable.Seed("sprk_matter", SecureMatter, DataversePrincipalRef.User(UserA), Collaborate);
 
         var result = await rig.Materializer().MaterializeAsync(Request());
 
         result.Succeeded.Should().BeTrue(result.Problem?.Detail);
         var created = rig.CreatedDocument;
-        created.Contains("sprk_matter").Should().BeFalse("a Direct message's attachment is filed to no record");
-        var messageOwner = await rig.MessageOwnerAsync();
-        Held(created, "ownerid").Should().Be(messageOwner.OwningTeamId, "it keeps the message's own owner");
+        created.Attributes.Keys.Intersect(EmailDocumentFilingMap.OwnedColumns).Should().BeEmpty("filed to no record");
+        Held(created, "ownerid").Should().Be((await rig.MessageOwnerAsync()).OwningTeamId, "it keeps the message's own owner");
         var filedOwner = await rig.World.Resolver.ResolveOwnerAsync(
             RecordOwnershipContext.ForChild(new Entity("sprk_document") { ["sprk_matter"] = MatterRef(SecureMatter) }), CancellationToken.None);
         filedOwner.IsSecureOwner.Should().BeTrue("control: filed, it would be the Secure team's");
         Held(created, "ownerid").Should().NotBe(filedOwner.OwningTeamId!.Value, "no record-team ownership");
         rig.World.ShareTable.MaskOf("sprk_document", NewAttachment, DataversePrincipalRef.User(UserA))
             .Should().BeNull("no secure record's sharee is mirrored onto it");
+        // Created exactly as built: the create-time filing was not asked, so it decided no Access Permission (the message's own
+        // audience stays with the communication leg) and wrote no marker entry or after-create write.
+        created.Attributes.Should().NotContainKey(InheritedAccessPermission.Column);
+        created.Attributes.Should().NotContainKey(AccessInheritance.Column);
         rig.World.MarkerWrites.Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task U2_AMessageWithNoTypedRegarding_IsDirect_AndItsAttachmentIsCreatedAsBuilt()
-    {
-        var rig = new MessageAttachmentFilingRig(status: AssociationStatusCodes.Resolved, noRegarding: true);
-
-        var result = await rig.Materializer().MaterializeAsync(Request());
-
-        result.Succeeded.Should().BeTrue();
-        rig.CreatedDocument.Contains("sprk_matter").Should().BeFalse();
-        Held(rig.CreatedDocument, "ownerid").Should().Be((await rig.MessageOwnerAsync()).OwningTeamId);
+        rig.World.DocumentWrites.Should().BeEmpty();
     }
 
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════

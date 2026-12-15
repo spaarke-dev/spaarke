@@ -397,20 +397,21 @@ public sealed class MessageAttachmentMaterializer
     /// #3880 (owner 2026-12-14, uac-r2 U2): whether the attachment of <paramref name="communicationId"/> is filed like its message.
     /// A <b>Direct</b> (1:1, private) message's attachment keeps the message's own owner and audience and is never filed: it is
     /// created as built (<see cref="AttachmentFiling.KeepMessageAudience"/>), the create-time filing is not asked, so it gets no
-    /// record team and no secure record's sharees. A message is Direct here when its row carries no typed regarding lookup (the
-    /// only kind of Message that can be a Direct message: <see cref="Access.DirectMessageRecipient.CarriesATypedRegarding"/>, the
-    /// test the send's own Direct routing makes) or when it carries a thread whose type is Direct (or whose thread is not found:
-    /// fail closed to the narrower audience). Every other message goes through the create-time filing
-    /// (<see cref="AttachmentFiling.FileLikeMessage"/>), which files it only while the message is Resolved. With no filing composed,
-    /// a Resolved message's attachment is <see cref="AttachmentFiling.Refused"/> (never created unfiled) and any other is created as
-    /// built. A message row that is not found is created as built (nothing to file it like). A read fault propagates: nothing is
-    /// uploaded, and the caller reports the file as not stored.
+    /// record team and no secure record's sharees. A message is Direct here when its row carries no typed regarding lookup
+    /// (<see cref="Access.DirectMessageRecipient.CarriesATypedRegarding"/>), the regarding leg of
+    /// <see cref="Access.DirectMessageOwnerStep.WhyFiledUnderARecord"/>: a Message filed under no record is the only kind that
+    /// can be Direct. The thread check in <see cref="IsDirectAsync"/> is defensive only: on the one caller the row names no
+    /// thread yet (the send's thread join runs after the materialize step). Every other message goes through the create-time
+    /// filing (<see cref="AttachmentFiling.FileLikeMessage"/>), which files it only while the message is Resolved. With no filing
+    /// composed, a Resolved message's attachment is <see cref="AttachmentFiling.Refused"/> (never created unfiled) and any other
+    /// is created as built. A read fault (a missing row included: the read throws) propagates: nothing is uploaded, and the caller
+    /// reports the file as not stored.
     /// </summary>
     private async Task<AttachmentFiling> DecideFilingAsync(Guid communicationId, string? correlationId, CancellationToken ct)
     {
         var message = await _genericEntityService
             .RetrieveAsync("sprk_communication", communicationId, FilingDecisionColumns, ct);
-        if (message is null)
+        if (message is null) // Defensive: the read throws on a missing row rather than returning null.
         {
             _logger.LogWarning(
                 "Message {CommunicationId} was not found when its attachment's filing was decided; the attachment is created as "
@@ -447,6 +448,8 @@ public sealed class MessageAttachmentMaterializer
         if (!Access.DirectMessageRecipient.CarriesATypedRegarding(message))
             return true;
 
+        // Defensive only: at materialize time the row names no thread yet (the thread join runs after this step). A row that
+        // does name a Direct thread, or one that cannot be found, keeps the message's narrower audience.
         if (message.GetAttributeValue<EntityReference>(Sprk.Bff.Api.Services.Access.DirectMessageParticipantShares.ThreadLookup)
                 ?.Id is not { } threadId
             || threadId == Guid.Empty)
@@ -507,8 +510,10 @@ public sealed class MessageAttachmentMaterializer
     /// <remarks>
     /// The bytes are deleted only when no row points at them any more: the document was never created, or its delete
     /// succeeded. If the row delete fails, the row and its bytes are kept together, logged as an error naming both, so
-    /// what is left is a whole document rather than a row pointing at nothing. Nothing here was shared yet: sharing runs
-    /// after every attachment is stored (<c>OwnDirectAfterContentAsync</c>), so deleting the row leaves no share behind.
+    /// what is left is a whole document rather than a row pointing at nothing. The message's own sharing runs after every
+    /// attachment is stored (<c>OwnDirectAfterContentAsync</c>); a document created filed through the create-time filing
+    /// (#3880) may already hold its secure record's sharees, mirrored right after its create, and Dataverse removes those
+    /// shares with the row, so deleting the row leaves no share behind.
     /// <para>A document create that throws may still have committed (a lost response or timeout is wrapped like any
     /// other failure), so with no id in hand the row is looked up by the item this call uploaded before the bytes go;
     /// a lookup that fails keeps the bytes. Known limit: <c>UploadSmallAsync</c> replaces an item at the same path, so
