@@ -336,6 +336,39 @@ public sealed class DecisionRecordWriterIpFamilyWizardTests
         h.Created.Should().BeEmpty();
     }
 
+    [Fact(DisplayName = "037b b3b K7 ruling must-not-fire: a Completed run whose every member was dropped is recorded: nothing created, the drops counted")]
+    public async Task ACompletedRunWithNoMemberButDrops_IsRecorded_NothingCreated_TheDropsCounted()
+    {
+        var (h, writer) = World();
+
+        var result = await writer.WriteIpFamilyWizardDecisionAsync(Run(created: [], refused: []) with { LinkDropCount = 2 }, default);
+
+        result.AlreadyRecorded.Should().BeFalse();
+        var row = h.Created.Should().ContainSingle().Subject;
+        row.Id.Should().Be(ExpectedId());
+        var step = Steps(row).GetProperty("steps").EnumerateArray().Single();
+        step.GetProperty("written").EnumerateArray().Should().BeEmpty("nothing was created");
+        step.GetProperty("values").GetProperty("refusedMembers").EnumerateArray().Should().BeEmpty("a dropped member is not refused");
+        Facts(row).GetProperty(DecisionRecordWriter.IpFamilyWizardLinkDropsFact).GetInt32().Should().Be(2);
+        Facts(row).GetProperty(DecisionRecordWriter.IpFamilyWizardFinalStatusFact).GetString().Should().Be("completed");
+    }
+
+    [Theory(DisplayName = "037b b3b K7 ruling must-fire: a record with no member is refused unless it is Completed with drops")]
+    [InlineData("completed, no drops")]
+    [InlineData("failed, with drops")]
+    public async Task ARunWithNoMember_IsRefused_UnlessCompletedWithDrops(string what)
+    {
+        var (h, writer) = World();
+        var request = what == "completed, no drops"
+            ? Run(created: [], refused: []) with { LinkDropCount = 0 }
+            : Run(created: [], refused: [], status: IpWizardRunStatus.Failed) with { LinkDropCount = 2 };
+
+        (await writer.Invoking(w => w.WriteIpFamilyWizardDecisionAsync(request, default)).Should()
+            .ThrowAsync<DecisionRecordRefusedException>()).Which.Reason.Should().Be(DecisionRecordRefusalReason.ReviewInvalid, what);
+        h.Entities.Invocations.Should().BeEmpty("validation needs no read");
+        h.Created.Should().BeEmpty();
+    }
+
     [Theory]
     [InlineData("-|paris-filing|US")]
     [InlineData("-|paris-filing|US|2")]

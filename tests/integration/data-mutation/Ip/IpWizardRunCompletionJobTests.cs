@@ -1050,6 +1050,27 @@ public sealed class IpWizardRunCompletionJobTests
             .Should().BeEmpty("the dropped member's right id appears nowhere in the record");
     }
 
+    [Fact(DisplayName = "037b b3b K7 ruling: a run whose every member was dropped gets exactly one Completed record, nothing created, the drops counted")]
+    public async Task ARunWhoseEveryMemberWasDropped_GetsOneCompletedRecord_NothingCreated_TheDropsCounted()
+    {
+        // Neither listed right is under the run key any more: both members are listed_right_missing drops.
+        AddRun("paris-filing", inputs: Inputs("paris-filing"), members: MemberList(M0, M1));
+
+        var outcome = await Handler().ProcessAsync(Job(), default);
+
+        outcome.Status.Should().Be(JobStatus.Completed, "every final run gets a record: never record_refused or Poisoned");
+        outcome.ErrorMessage.Should().NotBe(IpWizardRunCompletionJobHandler.RecordRefusedCode);
+        Status.Should().Be(IpWizardRunStatus.Completed);
+        RowMembers.Should().OnlyContain(m => m.GetProperty(IpWizardRunCompletionJobHandler.MemberDroppedProperty).GetBoolean(), "the precondition: every member dropped");
+        var record = Records.Should().ContainSingle().Subject;
+        record.Id.Should().Be(RecordIdOf(IpWizardRunStatus.Completed));
+        RecordStep(record).GetProperty("written").EnumerateArray().Should().BeEmpty("nothing was created");
+        RecordStep(record).GetProperty("values").GetProperty("refusedMembers").EnumerateArray().Should().BeEmpty("dropped members are not refused");
+        Facts(record).GetProperty(DecisionRecordWriter.IpFamilyWizardLinkDropsFact).GetInt32().Should().Be(2);
+        Facts(record).GetProperty(DecisionRecordWriter.IpFamilyWizardFinalStatusFact).GetString().Should().Be("completed");
+        ShareCalls.Should().Be(1);
+    }
+
     // uac-r2 b3b pass 1 (F3): the recorder's own refusals --------------------------------------------------------------
 
     /// <summary>The shared recorder called directly with the run row as the run writer reads it, as the application.</summary>

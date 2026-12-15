@@ -3036,7 +3036,10 @@ public sealed class DecisionRecordWriter
         if (r.CreatedRightIds is null || r.RefusedMembers is null) throw Invalid("The created rights and the refused members are required (empty when none).");
 
         var members = r.CreatedRightIds.Count + r.RefusedMembers.Count;
-        if (members == 0) throw Invalid("A wizard run records at least one created or refused member.");
+        // Task 037b b3b (uac-r2 b3b pass 1 ruling on K7): every final run is recorded. A Completed run whose every member the job dropped records
+        // no member and its drop count; an empty record with no drops is still refused. Dropped members are never listed as refused.
+        if (members == 0 && !(r.FinalStatus == Ip.IpWizardRunStatus.Completed && r.LinkDropCount > 0))
+            throw Invalid("A wizard run records at least one created or refused member, or, when Completed, its dropped members' count.");
         if (members > Ip.IpFamilyWizardService.MaxMembers) throw Invalid($"A wizard run has at most {Ip.IpFamilyWizardService.MaxMembers} members.");
         if (r.CreatedRightIds.Any(id => id == Guid.Empty) || r.CreatedRightIds.Distinct().Count() != r.CreatedRightIds.Count)
         {
