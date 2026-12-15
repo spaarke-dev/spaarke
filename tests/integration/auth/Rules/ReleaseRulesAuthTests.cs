@@ -63,8 +63,8 @@ public sealed class ReleaseRulesAuthTests : IClassFixture<RulesHostFixture>
         page.GetProperty("top").GetInt32().Should().Be(2);
         page.GetProperty("items").GetArrayLength().Should().Be(2);
         Names(page.GetProperty("items")[0]).Should().Equal(
-            "ruleKey", "version", "title", "ruleType", "jurisdictions", "ipTypes", "trigger", "assurance", "assuranceLabel", "effectiveFrom", "effectiveTo", "sourceCount");
-        Names(page.GetProperty("facets")).Should().Equal("jurisdictions", "ipTypes", "ruleTypes", "triggers");
+            "ruleKey", "version", "title", "ruleType", "jurisdictions", "ipTypes", "trigger", "stage", "assurance", "assuranceLabel", "effectiveFrom", "effectiveTo", "sourceCount");
+        Names(page.GetProperty("facets")).Should().Equal("jurisdictions", "ipTypes", "ruleTypes", "triggers", "stages");
         Names(page.GetProperty("facets").GetProperty("jurisdictions")[0]).Should().Equal("value", "count");
         body.Should().NotContain("\"members\"").And.NotContain("\"outcomes\"", "the list is slim: no rule body");
     }
@@ -86,6 +86,69 @@ public sealed class ReleaseRulesAuthTests : IClassFixture<RulesHostFixture>
         narrowed.GetProperty("items")[0].GetProperty("ruleKey").GetString().Should().Be("US-PAT-OA-NONFINAL");
         narrowed.GetProperty("total").GetInt32().Should().Be(1);
         text.GetProperty("total").GetInt32().Should().Be(1);
+    }
+
+    [Fact(DisplayName = "List stage (task 606b): the stage filter and facet reach the code page through the query string; a release with no stages is all unset")]
+    public async Task List_Stage_FilterAndFacet()
+    {
+        await ImportAsync();
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+
+        var all = await PageAsync(client, RulesUrl);
+        var unset = await PageAsync(client, RulesUrl + "?stage=unset");
+        var filing = await PageAsync(client, RulesUrl + "?stage=filing");
+
+        all.GetProperty("items")[0].GetProperty("stage").ValueKind.Should().Be(JsonValueKind.Null);
+        all.GetProperty("facets").GetProperty("stages").EnumerateArray().Select(f => (f.GetProperty("value").GetString(), f.GetProperty("count").GetInt32()))
+            .Should().Equal(("unset", 46));
+        unset.GetProperty("total").GetInt32().Should().Be(46);
+        filing.GetProperty("total").GetInt32().Should().Be(0);
+    }
+
+    [Fact(DisplayName = "List stage (task 606b): a release whose rules declare a stage lists it, filters by it and counts it in the facet")]
+    public async Task List_Stage_OfAStagedRelease()
+    {
+        var (bundle, manifest) = RulesReleaseFiles.WithStages(new Dictionary<string, string>(StringComparer.Ordinal) { ["US-PAT-OA-NONFINAL"] = "PROSECUTION" });
+        (await _fixture.Rig.ImportAsync(bundle, manifest)).Outcome.Should().Be(ReleaseImportOutcome.Applied);
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+
+        var prosecution = await PageAsync(client, RulesUrl + "?stage=PROSECUTION");
+        var detail = await PageAsync(client, RuleUrl(RulesReleaseFiles.ReleaseId, "US-PAT-OA-NONFINAL"));
+
+        prosecution.GetProperty("total").GetInt32().Should().Be(1);
+        prosecution.GetProperty("items")[0].GetProperty("stage").GetString().Should().Be("PROSECUTION");
+        prosecution.GetProperty("facets").GetProperty("stages").EnumerateArray().Select(f => (f.GetProperty("value").GetString(), f.GetProperty("count").GetInt32()))
+            .Should().Equal(("PROSECUTION", 1), ("unset", 45));
+        detail.GetProperty("stage").GetString().Should().Be("PROSECUTION");
+    }
+
+    [Theory(DisplayName = "List stage (400, task 606b): a stage that is not one of the six, or unset, is query_invalid (as a bad skip or top is)")]
+    [InlineData("?stage=NOT-A-STAGE")]
+    [InlineData("?stage=PENDING")]
+    [InlineData("?stage=FILING,GRANT")]
+    [InlineData("?stage=1")]
+    public async Task List_BadStage_Is400(string query)
+    {
+        await ImportAsync();
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+
+        var response = await client.GetAsync(RulesUrl + query);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await ErrorCodeOf(response)).Should().Be("rules.rules.query_invalid");
+    }
+
+    [Theory(DisplayName = "List stage (task 606b): an empty or blank stage is no filter, not a 400")]
+    [InlineData("?stage=")]
+    [InlineData("?stage=%20")]
+    public async Task List_BlankStage_IsNoFilter(string query)
+    {
+        await ImportAsync();
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+
+        var page = await PageAsync(client, RulesUrl + query);
+
+        page.GetProperty("total").GetInt32().Should().Be(46);
     }
 
     [Theory(DisplayName = "List (400): a skip or top that is not a whole number in range is query_invalid")]
@@ -127,7 +190,7 @@ public sealed class ReleaseRulesAuthTests : IClassFixture<RulesHostFixture>
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         Names(rule).Should().Equal(
-            "releaseId", "versionLabel", "ruleKey", "version", "title", "ruleType", "jurisdictions", "ipTypes", "trigger", "assurance", "assuranceLabel",
+            "releaseId", "versionLabel", "ruleKey", "version", "title", "ruleType", "jurisdictions", "ipTypes", "trigger", "stage", "assurance", "assuranceLabel",
             "effectiveFrom", "effectiveTo", "contentHash", "explanation", "sources");
         rule.GetProperty("releaseId").GetString().Should().Be(RulesReleaseFiles.ReleaseId);
         rule.GetProperty("ruleKey").GetString().Should().Be("US-PAT-OA-NONFINAL");

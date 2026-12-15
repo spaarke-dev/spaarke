@@ -42,6 +42,7 @@ public sealed record ReleaseRulesPageResponse(
 /// <param name="Jurisdictions">The office codes of the rule's scope (WIPO ST.3, or <c>ANY</c>).</param>
 /// <param name="IpTypes">The IP types of the rule's scope (<c>PATENT</c>, <c>UTILITY_MODEL</c>, <c>DESIGN</c>, <c>TRADEMARK</c>).</param>
 /// <param name="Trigger">The Action type code the rule triggers on (the rule family); null for a trigger this build does not know.</param>
+/// <param name="Stage">The rule's life-cycle stage (<c>FILING</c>, <c>PROSECUTION</c>, <c>GRANT</c>, <c>MAINTENANCE</c>, <c>APPEALS</c>, <c>FORMALITIES</c>); null when the rule declares none (the facet and the filter call that <c>unset</c>). Browsing metadata only (task 606b).</param>
 /// <param name="Assurance">The tier code: <c>migrated-draft</c>, <c>helios-draft</c> or <c>authored-draft</c>.</param>
 /// <param name="AssuranceLabel">The tier as shown: always starts "draft - not counsel-verified".</param>
 /// <param name="EffectiveFrom">The first day the version applies (yyyy-MM-dd).</param>
@@ -49,11 +50,12 @@ public sealed record ReleaseRulesPageResponse(
 /// <param name="SourceCount">How many authority citations the version carries.</param>
 public sealed record ReleaseRuleSummary(
     string RuleKey, int Version, string Title, string RuleType, IReadOnlyList<string> Jurisdictions, IReadOnlyList<string> IpTypes, string? Trigger,
-    string Assurance, string AssuranceLabel, string EffectiveFrom, string? EffectiveTo, int SourceCount);
+    string? Stage, string Assurance, string AssuranceLabel, string EffectiveFrom, string? EffectiveTo, int SourceCount);
 
-/// <summary>The facets of a release's rules (an OUTBOUND record), each sorted by value.</summary>
+/// <summary>The facets of a release's rules (an OUTBOUND record), each sorted by value. <c>Stages</c> counts a rule with no stage as <c>unset</c>.</summary>
 public sealed record ReleaseRuleFacets(
-    IReadOnlyList<ReleaseRuleFacet> Jurisdictions, IReadOnlyList<ReleaseRuleFacet> IpTypes, IReadOnlyList<ReleaseRuleFacet> RuleTypes, IReadOnlyList<ReleaseRuleFacet> Triggers);
+    IReadOnlyList<ReleaseRuleFacet> Jurisdictions, IReadOnlyList<ReleaseRuleFacet> IpTypes, IReadOnlyList<ReleaseRuleFacet> RuleTypes, IReadOnlyList<ReleaseRuleFacet> Triggers,
+    IReadOnlyList<ReleaseRuleFacet> Stages);
 
 /// <summary>One facet value and how many rule versions carry it.</summary>
 public sealed record ReleaseRuleFacet(string Value, int Count);
@@ -71,6 +73,7 @@ public sealed record ReleaseRuleFacet(string Value, int Count);
 /// <param name="Jurisdictions">As in <see cref="ReleaseRuleSummary"/>.</param>
 /// <param name="IpTypes">As in <see cref="ReleaseRuleSummary"/>.</param>
 /// <param name="Trigger">As in <see cref="ReleaseRuleSummary"/>.</param>
+/// <param name="Stage">As in <see cref="ReleaseRuleSummary"/>.</param>
 /// <param name="Assurance">As in <see cref="ReleaseRuleSummary"/>.</param>
 /// <param name="AssuranceLabel">As in <see cref="ReleaseRuleSummary"/>.</param>
 /// <param name="EffectiveFrom">As in <see cref="ReleaseRuleSummary"/>.</param>
@@ -80,5 +83,5 @@ public sealed record ReleaseRuleFacet(string Value, int Count);
 /// <param name="Sources">The authority citations, in the rule's order (the same shape as the provenance lookup's).</param>
 public sealed record ReleaseRuleDetailResponse(
     string ReleaseId, string? VersionLabel, string RuleKey, int Version, string Title, string RuleType, IReadOnlyList<string> Jurisdictions,
-    IReadOnlyList<string> IpTypes, string? Trigger, string Assurance, string AssuranceLabel, string EffectiveFrom, string? EffectiveTo,
+    IReadOnlyList<string> IpTypes, string? Trigger, string? Stage, string Assurance, string AssuranceLabel, string EffectiveFrom, string? EffectiveTo,
     string ContentHash, string Explanation, IReadOnlyList<Sprk.Bff.Api.Services.Rules.Provenance.ProvenanceSource> Sources);

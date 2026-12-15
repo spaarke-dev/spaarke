@@ -16,7 +16,7 @@ public sealed class ReleaseRulesReaderTests
 {
     private const int RuleCount = 46;
 
-    private static ReleaseRulesQuery All(int skip = 0, int top = ReleaseRulesQuery.MaxTop) => new(null, null, null, null, null, skip, top);
+    private static ReleaseRulesQuery All(int skip = 0, int top = ReleaseRulesQuery.MaxTop) => new(null, null, null, null, null, null, skip, top);
 
     private static async Task<(RulesStoreRig Rig, ReleaseRulesReader Reader, VerifiedReleaseCache Cache)> ImportedAsync(bool scanning = false)
     {
@@ -85,7 +85,7 @@ public sealed class ReleaseRulesReaderTests
     {
         var (_, reader, _) = await ImportedAsync();
 
-        var page = (await reader.ListCurrentAsync(new ReleaseRulesQuery(jurisdiction, ipType, ruleType, trigger, text, 0, ReleaseRulesQuery.MaxTop), CancellationToken.None)).Value!;
+        var page = (await reader.ListCurrentAsync(new ReleaseRulesQuery(jurisdiction, ipType, ruleType, trigger, null, text, 0, ReleaseRulesQuery.MaxTop), CancellationToken.None)).Value!;
 
         page.Total.Should().Be(expected);
         page.Items.Should().HaveCount(expected);
@@ -120,7 +120,7 @@ public sealed class ReleaseRulesReaderTests
     {
         var (_, reader, _) = await ImportedAsync();
 
-        var page = (await reader.ListCurrentAsync(new ReleaseRulesQuery("WO", null, null, null, null, 0, 1), CancellationToken.None)).Value!;
+        var page = (await reader.ListCurrentAsync(new ReleaseRulesQuery("WO", null, null, null, null, null, 0, 1), CancellationToken.None)).Value!;
 
         page.Facets.Jurisdictions.Should().Equal(new ReleaseRuleFacet("US", 45), new ReleaseRuleFacet("WO", 1));
         page.Facets.IpTypes.Should().Equal(new ReleaseRuleFacet("DESIGN", 17), new ReleaseRuleFacet("PATENT", 27), new ReleaseRuleFacet("TRADEMARK", 14));
@@ -128,6 +128,104 @@ public sealed class ReleaseRulesReaderTests
             new ReleaseRuleFacet("CycleSchedule", 12), new ReleaseRuleFacet("DeadlineFamily", 33), new ReleaseRuleFacet("Watch", 1));
         page.Facets.Triggers.Sum(f => f.Count).Should().Be(RuleCount);
         page.Facets.Triggers.Should().Contain(new ReleaseRuleFacet("US.PAT.OA.NONFINAL.MAILED", 1));
+    }
+
+    // ── Stage (task 606b): an optional rule field, an item field, a filter and a facet; a rule with none is "unset" ──────────
+
+    private static readonly IReadOnlyDictionary<string, string> Staged = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["US-PAT-OA-NONFINAL"] = "PROSECUTION",
+        ["US-PAT-OA-FINAL"] = "PROSECUTION",
+        ["US-PAT-MAINT-FEE"] = "MAINTENANCE",
+        ["US-PAT-APPEAL-BRIEF"] = "APPEALS",
+        ["US-PAT-ISSUE-FEE"] = "GRANT",
+    };
+
+    private static async Task<(RulesStoreRig Rig, ReleaseRulesReader Reader)> ImportedStagedAsync()
+    {
+        var rig = new RulesStoreRig();
+        var (bundle, manifest) = RulesReleaseFiles.WithStages(Staged);
+        (await rig.ImportAsync(bundle, manifest)).Outcome.Should().Be(ReleaseImportOutcome.Applied);
+        return (rig, new ReleaseRulesReader(rig.Store, new VerifiedReleaseCache(), NullLogger<ReleaseRulesReader>.Instance));
+    }
+
+    private static ReleaseRulesQuery ByStage(string stage) => new(null, null, null, null, stage, null, 0, ReleaseRulesQuery.MaxTop);
+
+    [Fact(DisplayName = "Stage: a release cut before 606b declares no stage, so every item has none, the facet is all unset and the unset filter returns every rule")]
+    public async Task Stage_ReleaseWithoutStages_IsAllUnset()
+    {
+        var (_, reader, _) = await ImportedAsync();
+
+        var page = (await reader.ListCurrentAsync(All(), CancellationToken.None)).Value!;
+        var unset = (await reader.ListCurrentAsync(ByStage("unset"), CancellationToken.None)).Value!;
+        var filing = (await reader.ListCurrentAsync(ByStage("FILING"), CancellationToken.None)).Value!;
+
+        page.Items.Should().OnlyContain(i => i.Stage == null);
+        page.Facets.Stages.Should().Equal(new ReleaseRuleFacet("unset", RuleCount));
+        unset.Total.Should().Be(RuleCount);
+        filing.Total.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "Stage: the item carries the rule's stage in its schema spelling, a rule with none carries null, and the detail carries it too")]
+    public async Task Stage_ItemAndDetail_CarryTheStage()
+    {
+        var (_, reader) = await ImportedStagedAsync();
+
+        var items = (await reader.ListCurrentAsync(All(), CancellationToken.None)).Value!.Items.ToDictionary(i => i.RuleKey, StringComparer.Ordinal);
+        var staged = (await reader.ReadRuleAsync(RulesReleaseFiles.ReleaseId, "US-PAT-APPEAL-BRIEF", null, CancellationToken.None)).Value!;
+        var unstaged = (await reader.ReadRuleAsync(RulesReleaseFiles.ReleaseId, "US-PAT-RCE", null, CancellationToken.None)).Value!;
+
+        items["US-PAT-OA-NONFINAL"].Stage.Should().Be("PROSECUTION");
+        items["US-PAT-MAINT-FEE"].Stage.Should().Be("MAINTENANCE");
+        items["US-PAT-RCE"].Stage.Should().BeNull();
+        items.Values.Count(i => i.Stage is not null).Should().Be(Staged.Count);
+        staged.Stage.Should().Be("APPEALS");
+        unstaged.Stage.Should().BeNull();
+    }
+
+    [Theory(DisplayName = "Stage filter: a stage narrows the list to the rules that declare it (case ignored); unset returns the rules that declare none")]
+    [InlineData("PROSECUTION", 2)]
+    [InlineData("prosecution", 2)]
+    [InlineData("Maintenance", 1)]
+    [InlineData("GRANT", 1)]
+    [InlineData("APPEALS", 1)]
+    [InlineData("FILING", 0)]
+    [InlineData("unset", RuleCount - 5)]
+    [InlineData("UNSET", RuleCount - 5)]
+    public async Task Stage_Filter_Narrows(string stage, int expected)
+    {
+        var (_, reader) = await ImportedStagedAsync();
+
+        var page = (await reader.ListCurrentAsync(ByStage(stage), CancellationToken.None)).Value!;
+
+        page.Total.Should().Be(expected);
+        page.Items.Should().HaveCount(expected);
+        page.Items.Any(i => !string.Equals(i.Stage ?? "unset", stage, StringComparison.OrdinalIgnoreCase)).Should().BeFalse("every item has the stage asked for");
+    }
+
+    [Fact(DisplayName = "Stage facet: each stage with its count and the rules with none as unset, over the whole release whatever the filter, sorted by value")]
+    public async Task Stage_Facet_CoversTheWholeRelease()
+    {
+        var (_, reader) = await ImportedStagedAsync();
+
+        var page = (await reader.ListCurrentAsync(ByStage("GRANT"), CancellationToken.None)).Value!;
+
+        page.Total.Should().Be(1);
+        page.Facets.Stages.Should().Equal(
+            new ReleaseRuleFacet("APPEALS", 1), new ReleaseRuleFacet("GRANT", 1), new ReleaseRuleFacet("MAINTENANCE", 1),
+            new ReleaseRuleFacet("PROSECUTION", 2), new ReleaseRuleFacet("unset", RuleCount - 5));
+    }
+
+    [Fact(DisplayName = "Stage filter: combined with the other filters it narrows further (all filters apply together)")]
+    public async Task Stage_Filter_CombinesWithTheOthers()
+    {
+        var (_, reader) = await ImportedStagedAsync();
+
+        var both = (await reader.ListCurrentAsync(new ReleaseRulesQuery("US", "PATENT", "DeadlineFamily", null, "PROSECUTION", null, 0, ReleaseRulesQuery.MaxTop), CancellationToken.None)).Value!;
+        var wrongType = (await reader.ListCurrentAsync(new ReleaseRulesQuery(null, null, "CycleSchedule", null, "PROSECUTION", null, 0, ReleaseRulesQuery.MaxTop), CancellationToken.None)).Value!;
+
+        both.Items.Select(i => i.RuleKey).Should().Equal("US-PAT-OA-FINAL", "US-PAT-OA-NONFINAL");
+        wrongType.Total.Should().Be(0);
     }
 
     [Fact(DisplayName = "List: no applied release is NotFound none_applied")]

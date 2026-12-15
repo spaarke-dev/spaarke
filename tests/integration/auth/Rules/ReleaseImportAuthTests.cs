@@ -152,6 +152,7 @@ public sealed class ReleaseImportAuthTests : IClassFixture<RulesHostFixture>
         { "GET", RuleUrl },
         // Gate before validation: a caller who is refused is never told a query is bad (403, not 400).
         { "GET", RulesUrl + "?top=0" },
+        { "GET", RulesUrl + "?stage=NOT-A-STAGE" }, // task 606b: an unknown stage is 400 only for a caller the gate lets in
         { "GET", RuleUrl + "?version=x" },
     };
 
