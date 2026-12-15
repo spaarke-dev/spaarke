@@ -49,3 +49,43 @@ A `migrate` run regenerates `drafts/rules` without stages. Run `backfill-stage` 
 - Stage is not shown in the controlled-English explanation (`RuleExplainer`): it is browsing metadata, shown as a field.
 - The classification gives a legacy rule's stage, not the stage of a merged rule: a DeadlineFamily built from legacy rules in two stages is a conflict and stays unset (28 today).
 - The guard does not see a read through reflection, a serializer or a `dynamic` call (none exists in scope).
+
+## Gates (final state of the branch)
+
+| Gate | Result |
+|---|---|
+| Format (`dotnet format whitespace --folder --verify-no-changes`, every changed `.cs`) | clean |
+| Build `Sprk.Bff.Api` with `-warnaserror` | 0 warnings, 0 errors |
+| Content gate `scripts/ci/rules-content-check.ps1`: ajv, validate, analyze, purposes, golden, bundle | all PASS (ajv: 46 rules valid, 51 control examples, 0 wrong; analyze: 0 errors, 9 warnings, the SA211 ones that were there before) |
+| `Spaarke.Rules.Tests` | 2,656 passed |
+| `Spaarke.Rules.Cli.Tests` | 182 passed |
+| `Spaarke.Rules.Migration.Tests` | 275 passed (22 are stage tests) |
+| `Sprk.Bff.Api.Tests` filter `Rules\|ReleaseRules\|RulesStore\|Content\|Schema` | 5,949 passed, 7 skipped (live seams, no environment), 0 failed |
+| Seam Rules (`Sprk.Bff.Api.Tests.Seam.Rules`) | 62 passed |
+| `Spaarke.ArchTests` | 3,514 passed |
+| Publish delta (framework-dependent linux-x64, Release, `Compress-Archive -CompressionLevel Optimal`, with PDBs; fresh short-path worktrees; master side = merge base `a966d2b59d`) | master 43.380 MB (45,487,379 bytes), branch 43.382 MB (45,489,258 bytes), +1,879 bytes, 185 files each side; no package change; `dotnet list package --vulnerable --include-transitive`: none |
+
+The master side is the merge base, not `origin/master`, so only this task's change is in the delta.
+
+## Must-fire seeding
+
+Each new test was shown to fail when the behaviour it guards is broken, then the seed was reverted (`git checkout` of the file). The four reader and endpoint seeds were applied together in one run, and so were the two backfill seeds; the failures are attributed to the seed that breaks them.
+
+| Seed (what was broken) | Tests that failed |
+|---|---|
+| Reader `Matches` ignores the stage | `Stage_Filter_Narrows` (all 8 cases), `Stage_Filter_CombinesWithTheOthers`, the two auth-host list tests |
+| Facet counts only rules that have a stage (no `unset`) | `Stage_Facet_CoversTheWholeRelease`, `Stage_ReleaseWithoutStages_IsAllUnset`, the auth-host facet test |
+| `StageOf` always null | `Stage_ItemAndDetail_CarryTheStage`, the auth-host staged-release test |
+| Endpoint stops validating `stage` | `List_BadStage_Is400` (all 4 values) |
+| Schema enum gains `PENDING` | Ajv control `rule.invalid.unknown-stage.json` ("expected invalid, Ajv says valid"), mirror closed-set test |
+| `RuleStage` spelling `FILING` becomes `Filing` | mirror closed-set test, `EveryStageSpellingLoads` |
+| `RuleStage` gains a `PENDING` member | `AnUnknownStageFails("PENDING")`, mirror closed-set test, `EveryStageSpellingLoads` |
+| Backfill picks a stage when the ids disagree | `Decide_Disagreement_IsAConflict` (2), `Run_SetsOnlyAgreement_AndIsIdempotent`, `Command_WritesTheReport_...`, `TheCommittedContentIsBackfilled` |
+| Backfill does not remove an existing stage line | `Apply_IsIdempotent_Replaces_AndRemoves`, `Run_FollowsTheClassification` |
+| `RuleMatcher.Triggers` reads `rule.Stage` | `TheEvaluatorAndPlannerNeverReadTheRuleStage` ("RuleMatcher::Triggers calls RuleDocument::get_Stage") |
+
+The gate-before-validation row (`?stage=NOT-A-STAGE` in the route matrix of `ReleaseImportAuthTests`) goes through the same route-level policies as the existing `?top=0` row; it was not seeded separately.
+
+## Seen on the way (not changed here)
+
+- The committed `2027.Q1-full-draft2` coverage says 6 drafts are left out for error findings; assembling master's content today leaves out 20 (SA123 and similar, checked on the merge-base content with this branch's CLI, so not caused by the stage). The next full cut will have 1,431 draft rules in it, not 1,445.
