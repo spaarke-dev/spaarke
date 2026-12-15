@@ -1,17 +1,24 @@
 using System.Data;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using FluentAssertions;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip;
+using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Services.Signals;
+using Sprk.Bff.Api.Tests.Integration.DataMutation.Signals;
+using Sprk.Bff.Api.Tests.Services.Signals;
 using Sprk.Bff.Api.Tests.Shared.Ip;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
@@ -22,8 +29,10 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 /// spaarke-ip-module-r1 task 037b slice b3a: the family wizard run's completion job (<see cref="IpWizardRunCompletionJobHandler"/>) and its
 /// fixed-body link writer (<see cref="IpWizardLinkWriter"/>) over the REAL run writer and an in-memory application Dataverse (the module
 /// boundary ADR-038 allows to mock: <see cref="InMemoryEntityWorld"/>, plus the create, the row-version update and the application's own
-/// identity). Conditions: uac-r2 037b background job (1)-(4), b3a rulings 1 and 2, DEF-26 item 1. KEEP path: tests/integration/data-mutation
-/// (write paths, retries and idempotency).
+/// identity). Conditions: uac-r2 037b background job (1)-(4), b3a rulings 1 and 2, DEF-26 item 1. Slice b3b: the run's Decision Record, through
+/// the REAL <see cref="DecisionRecordWriter"/> over its own harness (<see cref="DecisionRecordWriterIpFamilyWizardTests.World"/>) and the REAL
+/// <see cref="SecureChildShareSynchronizer"/> over a Dataverse double that counts its reads (uac-r2 037a-accepted conditions, b3b Q1 ruling (a)
+/// and Q2). KEEP path: tests/integration/data-mutation (write paths, retries and idempotency).
 /// </summary>
 public sealed class IpWizardRunCompletionJobTests
 {
@@ -50,6 +59,8 @@ public sealed class IpWizardRunCompletionJobTests
     private readonly RecordOwnershipResolverDouble _resolver = new();
     private readonly ListLogger _log = new();
     private readonly List<Entity> _created = [];
+    private readonly (DecisionRecordWriterTests.Harness H, DecisionRecordWriter Writer) _records = DecisionRecordWriterIpFamilyWizardTests.World();
+    private readonly Mock<IGenericEntityService> _shareReads = new();
     private int _version = 10;
     private int _failProgress;
     private bool _failCreate;
@@ -122,8 +133,29 @@ public sealed class IpWizardRunCompletionJobTests
         services.AddSingleton(_world.Entities.Object);
         services.AddSingleton(new IpWizardRunWriter(_world.Entities.Object, _resolver, new FakeTimeProvider(new DateTimeOffset(2026, 12, 14, 9, 0, 0, TimeSpan.Zero)), _log.For<IpWizardRunWriter>()));
         services.AddSingleton(new IpWizardLinkWriter(_world.Entities.Object, _resolver, _log.For<IpWizardLinkWriter>()));
+        services.AddSingleton(_records.Writer);
+        // uac-r2's real per-child mirror; its reads are counted. No Secure Record business unit is found, so each call answers NotApplicable.
+        _shareReads.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>())).ReturnsAsync(new EntityCollection());
+        services.AddScoped(_ => new SecureChildShareSynchronizer(_shareReads.Object, null!, null!, new ConfigurationBuilder().Build(),
+            NullLogger<SecureChildShareSynchronizer>.Instance));
         return services.BuildServiceProvider();
     }
+
+    /// <summary>The Decision Records the job wrote (the writer's harness).</summary>
+    private List<Entity> Records => _records.H.Created;
+
+    /// <summary>How many times the job ran <see cref="SecureChildShareSynchronizer.SyncChildAsync(string, Guid, CancellationToken)"/>: each call
+    /// reads the Secure Record business unit first.</summary>
+    private int ShareCalls => _shareReads.Invocations.Count(i => i.Method.Name == nameof(IGenericEntityService.RetrieveMultipleAsync)
+                                                                 && i.Arguments[0] is QueryExpression { EntityName: "businessunit" });
+
+    private static JsonElement Facts(Entity record) =>
+        JsonDocument.Parse(record.GetAttributeValue<string>("sprk_factsnapshot")).RootElement.GetProperty("facts");
+
+    private static JsonElement RecordStep(Entity record) =>
+        JsonDocument.Parse(record.GetAttributeValue<string>("sprk_steps")).RootElement.GetProperty("steps").EnumerateArray().Single();
+
+    private static Guid RecordIdOf(IpWizardRunStatus status) => DecisionRecordWriter.DecisionRecordIdOf(IpFamilyWizardDecisionKey.IdOf(RunId, status));
 
     private IpWizardRunCompletionJobHandler Handler() => new(Services(), _log.For<IpWizardRunCompletionJobHandler>());
 
@@ -693,6 +725,267 @@ public sealed class IpWizardRunCompletionJobTests
         _log.Messages.Should().NotBeEmpty();
         _log.Messages.Should().NotContain(m => m.Contains("62/123", StringComparison.Ordinal) || m.Contains("62123456", StringComparison.Ordinal)
                                                || m.Contains(RunId.ToString("D"), StringComparison.Ordinal));
+    }
+
+    // =====================================================================================
+    // Slice b3b: the run's Decision Record (uac-r2 037a-accepted conditions; Q1 ruling (a); Q2)
+    // =====================================================================================
+
+    [Fact]
+    public async Task ACompletedRun_IsRecorded_FromTheReReadRow_TheDeciderTheRequester_AndTheShareRuns()
+    {
+        AddMemberRight(M0, 0);
+        AddMemberRight(M1, 1);
+        AddRun("paris-filing", inputs: Inputs("paris-filing"));
+
+        var outcome = await Handler().ProcessAsync(Job(), default);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        var record = Records.Should().ContainSingle().Subject;
+        record.Id.Should().Be(RecordIdOf(IpWizardRunStatus.Completed), "keyed on the run and its final status");
+        record.GetAttributeValue<EntityReference>("sprk_confirmedby").Id.Should().Be(PersonA, "the decider is the run's requester, from the row");
+        record.GetAttributeValue<EntityReference>("sprk_regardingipfamily").Id.Should().Be(Family);
+        RecordStep(record).GetProperty("written").EnumerateArray().Select(w => w.GetProperty("id").GetGuid()).Should().Equal(M0, M1);
+        RecordStep(record).GetProperty("values").GetProperty("basisRight").GetGuid().Should().Be(Basis);
+        Facts(record).GetProperty(DecisionRecordWriter.IpFamilyWizardFinalStatusFact).GetString().Should().Be("completed");
+        Facts(record).GetProperty(DecisionRecordWriter.IpFamilyWizardLinkDropsFact).GetInt32().Should().Be(0);
+        ShareCalls.Should().Be(1, "SyncChildAsync follows the Written record");
+    }
+
+    [Fact]
+    public async Task AFaultAfterTheCompletedWrite_ThenARedelivery_WritesExactlyOneRecord_AndNoLinkOrRunRowWrite()
+    {
+        AddMemberRight(M0, 0);
+        AddMemberRight(M1, 1);
+        AddRun("paris-filing", inputs: Inputs("paris-filing"));
+        var recordFaults = 1;
+        _records.H.BeforeCreate = _ =>
+        {
+            if (recordFaults-- > 0)
+                throw new HttpRequestException("Dataverse did not answer.");
+        };
+
+        var first = await Handler().ProcessAsync(Job(delivery: 1), default);
+
+        first.Status.Should().Be(JobStatus.Failed, "the record's create faulted after Completed was written: a retryable failure");
+        Status.Should().Be(IpWizardRunStatus.Completed);
+        Records.Should().BeEmpty();
+        var links = Links.Count;
+        var row = Snapshot();
+
+        var second = await Handler().ProcessAsync(Job(delivery: 2), default);
+
+        second.Status.Should().Be(JobStatus.Completed);
+        Records.Should().ContainSingle().Which.Id.Should().Be(RecordIdOf(IpWizardRunStatus.Completed));
+        Links.Should().HaveCount(links, "the record-only pass writes no link (Q1 ruling (a))");
+        Snapshot().Should().Be(row, "the record-only pass writes no run-row column");
+        _world.Entities.Verify(e => e.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Exactly(links));
+    }
+
+    [Theory(DisplayName = "037b b3b must-fire: a redelivery whose hash or run key disagrees is refused; no record")]
+    [InlineData("hash")]
+    [InlineData("run key")]
+    public async Task ARedeliveryWhoseHashOrRunKeyDisagrees_IsRefused_AndNoRecordIsWritten(string what)
+    {
+        AddMemberRight(M0, 0);
+        AddMemberRight(M1, 1);
+        AddRun("paris-filing", inputs: Inputs("paris-filing"), status: IpWizardRunStatus.Completed);
+        if (what == "hash")
+            Run[IpWizardRunWriter.InputsColumn] = Inputs("paris-filing").Replace(OfficeXb.ToString("D"), OfficeXa.ToString("D"), StringComparison.Ordinal);
+        var before = Snapshot();
+
+        var outcome = await Handler().ProcessAsync(what == "hash" ? Job() : Job(OtherRunId), default);
+
+        outcome.Status.Should().Be(JobStatus.Poisoned);
+        outcome.ErrorMessage.Should().Be(what == "hash" ? IpWizardRunCompletionJobHandler.RunNotBindableCode : IpWizardRunCompletionJobHandler.RunNotFoundCode);
+        Records.Should().BeEmpty();
+        _records.H.Lookups.Should().BeEmpty("refused before the writer is called");
+        ShareCalls.Should().Be(0);
+        _created.Should().BeEmpty();
+        Snapshot().Should().Be(before);
+    }
+
+    [Fact]
+    public async Task ACompletedRecord_NamesTheCompleterFromCompletedBy_ApartFromTheDecider()
+    {
+        AddMemberRight(M0, 0);
+        AddMemberRight(M1, 1);
+        AddRun("paris-filing", inputs: Inputs("paris-filing"), pendingCompleter: PersonB);
+
+        await Handler().ProcessAsync(Job(), default);
+
+        var record = Records.Should().ContainSingle().Subject;
+        Facts(record).GetProperty(DecisionRecordWriter.IpFamilyWizardCompletedTheRunFact).GetString().Should().Be(PersonB.ToString("D"),
+            "B completed the run: the Completed row's completer");
+        record.GetAttributeValue<EntityReference>("sprk_confirmedby").Id.Should().Be(PersonA, "the decider stays A");
+        record.GetAttributeValue<EntityReference>("sprk_createdbyperson").Id.Should().Be(PersonA);
+    }
+
+    [Fact]
+    public async Task AFailedRecord_NamesNoCompleter_AndAPendingCompletersIdNeverAppears()
+    {
+        AddMemberRight(M0, 0);
+        AddMemberRight(M1, 1);
+        AddRun(pendingCompleter: PersonB);
+        _failCreate = true;
+
+        var final = await Handler().ProcessAsync(Job(delivery: JobContract.MaxDeliveryCount), default);
+
+        final.ErrorMessage.Should().Be(IpWizardRunCompletionJobHandler.LinksFailedReason);
+        Status.Should().Be(IpWizardRunStatus.Failed);
+        ((EntityReference)Run[IpWizardRunWriter.CompletedByColumn]!).Id.Should().Be(PersonB, "the precondition: the row stores a pending completer");
+        var record = Records.Should().ContainSingle().Subject;
+        record.Id.Should().Be(RecordIdOf(IpWizardRunStatus.Failed));
+        Facts(record).GetProperty(DecisionRecordWriter.IpFamilyWizardFinalStatusFact).GetString().Should().Be("failed");
+        Facts(record).GetProperty(DecisionRecordWriter.IpFamilyWizardCompletedTheRunFact).ValueKind.Should().Be(JsonValueKind.Null);
+        record.Attributes.Where(a => (a.Value is EntityReference r && r.Id == PersonB)
+                                     || (a.Value is string t && t.Contains(PersonB.ToString("D"), StringComparison.OrdinalIgnoreCase)))
+            .Should().BeEmpty("a stored (pending) completer is never named: only a Completed row's CompletedBy is");
+        record.GetAttributeValue<EntityReference>("sprk_confirmedby").Id.Should().Be(PersonA);
+        ShareCalls.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task AFailedRecordWriteFault_LogsTheStableCode_WithTheRunReferenceOnly()
+    {
+        AddMemberRight(M0, 0);
+        AddMemberRight(M1, 1);
+        AddRun(pendingCompleter: PersonB);
+        _failCreate = true;
+        _records.H.BeforeCreate = _ => throw new HttpRequestException("Dataverse did not answer.");
+
+        var final = await Handler().ProcessAsync(Job(delivery: JobContract.MaxDeliveryCount), default);
+
+        final.Status.Should().Be(JobStatus.Failed);
+        Status.Should().Be(IpWizardRunStatus.Failed, "the Failed status stands; the record is best effort (Q2)");
+        Records.Should().BeEmpty();
+        var line = _log.Messages.Should().ContainSingle(m => m.Contains(IpWizardRunCompletionJobHandler.FailedRecordNotWrittenCode, StringComparison.Ordinal)).Subject;
+        line.Should().Contain(IpWizardRunTokenProtector.RunReference(RunId));
+        Regex.IsMatch(line, "[0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12}").Should().BeFalse("the run reference only: no id");
+        foreach (var id in new[] { RunId, Family, Basis, M0, M1, PersonA, PersonB, RecordIdOf(IpWizardRunStatus.Failed) })
+            line.Should().NotContainEquivalentOf(id.ToString("N"));
+        ShareCalls.Should().Be(0, "no record, no share");
+    }
+
+    [Fact]
+    public async Task ACompletedRunWithNoPersonDecider_IsRefused_OnTheRecordOnlyPass_NoRecord()
+    {
+        AddMemberRight(M0, 0);
+        AddMemberRight(M1, 1);
+        AddRun("paris-filing", inputs: Inputs("paris-filing"), status: IpWizardRunStatus.Completed);
+        Run[IpWizardRunWriter.RequestedByColumn] = null;
+
+        var outcome = await Handler().ProcessAsync(Job(), default);
+
+        outcome.Status.Should().Be(JobStatus.Poisoned);
+        outcome.ErrorMessage.Should().Be(IpWizardLinkWriter.NoRequesterCode, "a run with no person decider is refused from this kind (pin)");
+        Records.Should().BeEmpty();
+        _records.H.Lookups.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "037b b3b: a refusal code on the row is stored only from the allow-list; anything else is ip_check_failed")]
+    [InlineData("ip_member_duplicate_walled", "ip_check_failed")]
+    [InlineData("Office refused the Smith filing", "ip_check_failed")]
+    [InlineData(null, "ip_check_failed")]
+    [InlineData("ip_member_duplicate_open", "ip_member_duplicate_open")]
+    public async Task ARefusalCodeOnTheRow_IsStoredOnlyFromTheAllowList(string? code, string stored)
+    {
+        AddMemberRight(M0, 0);
+        var members = JsonSerializer.Serialize(new object[]
+        {
+            Entry(0, M0),
+            new { index = 1, memberKey = Key(1), rightId = (Guid?)null, status = IpWizardCommitMemberStatus.Refused, code, linksPending = false },
+        });
+        AddRun("paris-filing", inputs: Inputs("paris-filing"), members: members);
+
+        var outcome = await Handler().ProcessAsync(Job(), default);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        var refused = RecordStep(Records.Should().ContainSingle().Subject).GetProperty("values").GetProperty("refusedMembers").EnumerateArray().Single();
+        refused.GetProperty("index").GetInt32().Should().Be(1);
+        refused.GetProperty("memberKey").GetString().Should().Be(Key(1));
+        refused.GetProperty("code").GetString().Should().Be(stored);
+        refused.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(["index", "memberKey", "code"], "never another row's id");
+    }
+
+    [Fact]
+    public async Task TheRecordCarriesTheCodedDropsAsACount_ReDerivedFromTheRow_NoIds()
+    {
+        AddMemberRight(M0, 0);
+        AddMemberRight(M1, 1);
+        AddRun();
+        _world.Remove(IpFamilyInvariant.RightTable, Carried);
+
+        await Handler().ProcessAsync(Job(), default);
+
+        RowMembers.Select(m => m.GetProperty(IpWizardRunCompletionJobHandler.MemberLinkDropsProperty).GetInt32()).Should().Equal(new[] { 1, 1 },
+            "each member's carried target is gone: one coded drop each, counted on its entry");
+        var record = Records.Should().ContainSingle().Subject;
+        Facts(record).GetProperty(DecisionRecordWriter.IpFamilyWizardLinkDropsFact).GetInt32().Should().Be(2);
+        record.GetAttributeValue<string>("sprk_factsnapshot").Should().NotContain(Carried.ToString("D"), "counts only, never the dropped target's id");
+        record.GetAttributeValue<string>("sprk_steps").Should().NotContain(Carried.ToString("D"));
+    }
+
+    // Must not fire -----------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task ASecondRedeliveryAfterTheRecordExists_WritesNothing_AndTheShareRunsOnWrittenAndAlreadyRecorded()
+    {
+        AddMemberRight(M0, 0);
+        AddMemberRight(M1, 1);
+        AddRun("paris-filing", inputs: Inputs("paris-filing"));
+
+        var first = await Handler().ProcessAsync(Job(delivery: 1), default);
+        var links = Links.Count;
+        var row = Snapshot();
+        ShareCalls.Should().Be(1, "after Written");
+
+        var second = await Handler().ProcessAsync(Job(delivery: 2), default);
+        var third = await Handler().ProcessAsync(Job(delivery: 3), default);
+
+        first.Status.Should().Be(JobStatus.Completed);
+        second.Status.Should().Be(JobStatus.Completed);
+        third.Status.Should().Be(JobStatus.Completed);
+        Records.Should().ContainSingle("each later pass finds AlreadyRecorded and writes nothing");
+        Links.Should().HaveCount(links);
+        Snapshot().Should().Be(row);
+        ShareCalls.Should().Be(3, "SyncChildAsync follows AlreadyRecorded too");
+    }
+
+    [Fact]
+    public async Task AFailedRunReDrivenToCompleted_HoldsTwoRecords_TheFailedOneAndTheCompletedOne()
+    {
+        AddMemberRight(M0, 0);
+        AddMemberRight(M1, 1);
+        AddRun("paris-filing", inputs: Inputs("paris-filing"));
+        _failCreate = true;
+        await Handler().ProcessAsync(Job(delivery: JobContract.MaxDeliveryCount), default);
+        Status.Should().Be(IpWizardRunStatus.Failed);
+
+        // The starter's re-drive (a commit of the same run) sets the run back to Completing and submits the job again.
+        Run[IpWizardRunWriter.StatusColumn] = InMemoryEntityWorld.Opt((int)IpWizardRunStatus.Completing);
+        Run["versionnumber"] = (long)++_version;
+        _failCreate = false;
+        var outcome = await Handler().ProcessAsync(Job(), default);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        Status.Should().Be(IpWizardRunStatus.Completed);
+        Records.Select(r => r.Id).Should().Equal(RecordIdOf(IpWizardRunStatus.Failed), RecordIdOf(IpWizardRunStatus.Completed));
+        Records.Select(r => Facts(r).GetProperty(DecisionRecordWriter.IpFamilyWizardFinalStatusFact).GetString()).Should().Equal("failed", "completed");
+    }
+
+    [Fact]
+    public async Task TheStarterCompletingTheirOwnRun_GivesARecordWithNoSeparateCompleter()
+    {
+        AddMemberRight(M0, 0);
+        AddMemberRight(M1, 1);
+        AddRun("paris-filing", inputs: Inputs("paris-filing"));
+
+        await Handler().ProcessAsync(Job(), default);
+
+        var record = Records.Should().ContainSingle().Subject;
+        Facts(record).GetProperty(DecisionRecordWriter.IpFamilyWizardCompletedTheRunFact).ValueKind.Should().Be(JsonValueKind.Null);
+        record.GetAttributeValue<EntityReference>("sprk_confirmedby").Id.Should().Be(PersonA);
     }
 
     private string Snapshot() => string.Join("|", Run.Attributes.OrderBy(a => a.Key, StringComparer.Ordinal).Select(a => a.Key + "=" + Text(a.Value)));

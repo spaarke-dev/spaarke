@@ -6,23 +6,37 @@ using System.Text.Json.Nodes;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip;
+using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Services.Signals;
 
 namespace Sprk.Bff.Api.Services.Ip;
 
 /// <summary>
-/// spaarke-ip-module-r1 task 037b slice b3a (owner 2026-12-11 decision 3; uac-r2 037b background-job conditions and b3a rulings): the family
-/// wizard run's completion job, an ADR-004 <see cref="IJobHandler"/>. The commit submits it (<c>IpFamilyWizardService.RunCompletionJobSeam</c>)
-/// when it leaves a run Completing; the message carries the run key only. The job writes the run's priority links, marks each member's links
-/// complete, and moves the run to Completed, or to Failed with a reason code after its final delivery.
+/// spaarke-ip-module-r1 task 037b slices b3a and b3b (owner 2026-12-11 decision 3; uac-r2 037b background-job conditions, b3a rulings and b3b
+/// rulings): the family wizard run's completion job, an ADR-004 <see cref="IJobHandler"/>. The commit submits it
+/// (<c>IpFamilyWizardService.RunCompletionJobSeam</c>) when it leaves a run Completing; the message carries the run key only. The job writes the
+/// run's priority links, marks each member's links complete, and moves the run to Completed, or to Failed with a reason code after its final
+/// delivery; then it writes the run's Decision Record for that final status (<see cref="RecordDecisionAsync"/>, the writer's one caller).
 /// </summary>
 /// <remarks>
 /// <para><b>What it trusts.</b> Nothing from the message but the run id (<see cref="TryReadRunId"/>: a payload with any other property is
 /// poisoned). It re-reads the run row through the run writer, as the application (the BFF managed identity; no person), and refuses, coded and
 /// with nothing written, a row whose run key is not the message's or whose inputs are not the inputs its hash names, and a run that is not
-/// Completing (ruling 1b; a Completed run is done and answered Success), and a row that records no systemuser requester
-/// (<see cref="IpWizardLinkWriter.NoRequesterCode"/>: every link records the row's requester, never a fallback). Every link id comes from the
-/// row (<see cref="IpWizardLinkWriter"/>).</para>
+/// Completing (ruling 1b), and a row that records no systemuser requester (<see cref="IpWizardLinkWriter.NoRequesterCode"/>: every link records
+/// the row's requester, never a fallback). Every link id comes from the row (<see cref="IpWizardLinkWriter"/>). Completed means only the
+/// record may be written (uac-r2 b3b Q1 ruling (a), 2026-12-15): a delivery that finds the run Completed makes a record-only pass, which
+/// writes no link and no run-row column, applies the same run-key, hash and requester refusals to the row it read, and finds AlreadyRecorded
+/// once the record exists.</para>
+/// <para><b>The Decision Record (b3b; uac-r2 037a-accepted conditions).</b> Written only for a final run, from the run row re-read as the
+/// application after the final status was written (or, on the record-only pass, as read): the created and refused lists re-derived from the
+/// row's members (a refusal code not on <see cref="DecisionRecordWriter.IpFamilyWizardStorableRefusalCodes"/> is stored as
+/// <see cref="IpRefusalCodes.CheckFailed"/>; no other row's id), the coded drops as a count, the decider the row's requester (A), and the
+/// completer only from a Completed row's <see cref="IpWizardRunRow.CompletedBy"/> (never the stored pending completer). Keyed on the run and
+/// its final status. <see cref="SecureChildShareSynchronizer.SyncChildAsync(string, Guid, CancellationToken)"/> follows both Written and
+/// AlreadyRecorded. A Failed run's record is best effort (uac-r2 b3b Q2, a known limit): a fault is logged as
+/// <see cref="FailedRecordNotWrittenCode"/> with the run reference only and is not retried; the stalled-run sweep (DEF-26 #4278 item 2) covers
+/// it later through the same writer.</para>
 /// <para><b>The run's members (DEF-26 item 1).</b> The rights of the run's family under the run key (<c>sprk_filingbatchid</c> = run id), read
 /// as the application, are matched to the row's recorded members by member key, with the commit's checks: the same parent, office and filing
 /// type the row's canonical inputs record (version 2). A right that fails them is not adopted (coded). A right the row's list does not hold
@@ -31,12 +45,12 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para><b>Idempotent per run key.</b> The atomic claim per link is its derived id (a create never overwrites; the writer judges a taken id by
 /// the 407b D3 rule); the completion marker is the row's Completed status, written conditional on the row version read. A redelivery,
 /// or two deliveries at once, write each link once and the run once: the loser of the row-version race fails retryably and its next delivery
-/// finds the run Completed. The completer is the run writer's to stamp at Completed (the pending completer of b2c); this job names none.</para>
+/// finds the run Completed. The completer is the run writer's to stamp at Completed (the pending completer of b2c); this job never names one
+/// to the run writer, and reads it back only from the Completed row for the record.</para>
 /// <para><b>Failure.</b> A fault (a read, an owner, a create) fails the delivery retryably (ADR-004: redelivered 1/2/4/8 minutes, five
 /// deliveries). On the final delivery (<see cref="JobContract.IsFinalDelivery"/>) the run is written Failed with <see cref="LinksFailedReason"/>,
 /// so it is never left silently Completing; the starter's re-drive (a commit of the same run) sets it Completing and submits the job again.</para>
-/// <para><b>Out of scope here.</b> The Decision Record (b3b), the creating Actions and the rules engine trigger (b4), and the stalled-run sweep
-/// (DEF-26 item 2).</para>
+/// <para><b>Out of scope here.</b> The creating Actions and the rules engine trigger (b4), and the stalled-run sweep (DEF-26 item 2).</para>
 /// <para><b>Dependencies are resolved when a job runs.</b> <c>ServiceBusJobProcessor</c> builds every registered handler for every message;
 /// the constructor takes only the service provider and the logger, as <c>EvaluateActionJobHandler</c> does.</para>
 /// <para><b>Placement (ADR-052).</b> A queue consumer on the BFF's main queue: a few Dataverse reads and at most a few hundred small creates per
@@ -76,6 +90,25 @@ internal sealed class IpWizardRunCompletionJobHandler : IJobHandler
 
     /// <summary>The Completed run's reason when a member or a link was a coded drop (nothing silent).</summary>
     internal const string LinksDroppedReason = "ip_wizard_job.links_dropped";
+
+    /// <summary>b3b: a run read for its Decision Record is neither Completed nor Failed: no record.</summary>
+    internal const string RunNotFinalCode = "ip_wizard_decision.run_not_final";
+
+    /// <summary>b3b: the Decision Record writer refused the run's record as invalid (permanent): no record.</summary>
+    internal const string RecordRefusedCode = "ip_wizard_decision.record_refused";
+
+    /// <summary>b3b (uac-r2 Q2, a known limit): the Failed run's Decision Record was not written after the Failed status was. Logged with the run
+    /// reference only, never silent, not retried here; the stalled-run sweep (DEF-26 #4278 item 2) writes it later through the same writer.</summary>
+    internal const string FailedRecordNotWrittenCode = "ip_wizard_decision.failed_record_not_written";
+
+    /// <summary>b3b: the record's inline share did not complete; the scheduled reconcile does.</summary>
+    internal const string RecordShareIncompleteCode = "ip_wizard_decision.share_incomplete";
+
+    /// <summary>b3b: a member entry's count of coded drops on the run row's member list, written by the Completed progress; the record carries
+    /// their sum (a count, never an id).</summary>
+    internal const string MemberLinkDropsProperty = "linkDrops";
+
+    private const string DecisionRecordTable = "sprk_decisionrecord";
 
     private const string RightTable = IpFamilyInvariant.RightTable;
     private const string RightIdColumn = "sprk_iprightid";
@@ -157,14 +190,19 @@ internal sealed class IpWizardRunCompletionJobHandler : IJobHandler
         var run = await runs.FindAsync(runId, ct).ConfigureAwait(false);
         if (run is null)
             return Refused(RunNotFoundCode);
-        if (run.RunId != runId || !string.Equals(IpWizardRunWriter.InputsHashOf(run.InputsJson), run.InputsHash, StringComparison.Ordinal))
-            return Refused(RunNotBindableCode);
+        // uac-r2 b3b Q1 ruling (a), 2026-12-15: Completed means only the record may be written. The record-only pass writes no link and no run-row
+        // column; it applies the run-key, hash and requester refusals itself, to this row (RecordDecisionAsync), so they are not repeated here.
         if (run.Status == IpWizardRunStatus.Completed)
         {
-            _logger.LogInformation("[IP-WIZARD-JOB] run {RunRef} is already Completed; nothing written", IpWizardRunTokenProtector.RunReference(runId));
+            if (await RecordDecisionAsync(runId, run, ct).ConfigureAwait(false) is { } notRecorded)
+                return Refused(notRecorded);
+            _logger.LogInformation("[IP-WIZARD-JOB] run {RunRef} is already Completed; record-only pass, no link or run-row write",
+                IpWizardRunTokenProtector.RunReference(runId));
             return JobOutcome.Success(job.JobId, JobType, clock.Elapsed);
         }
 
+        if (run.RunId != runId || !string.Equals(IpWizardRunWriter.InputsHashOf(run.InputsJson), run.InputsHash, StringComparison.Ordinal))
+            return Refused(RunNotBindableCode);
         if (run.Status != IpWizardRunStatus.Completing)
             return Refused(RunNotCompletingCode);
         // The links record the row's requester (owner-approved column, uac-r2 ruling): a row that names no systemuser writes nothing at all.
@@ -178,13 +216,19 @@ internal sealed class IpWizardRunCompletionJobHandler : IJobHandler
         var runKeyRights = await RunKeyRightsAsync(run, ct).ConfigureAwait(false);
         var linked = new Dictionary<int, Guid>();
         var drops = new List<string>();
+        // b3b: each coded drop counted on its member's entry (by index), so the record's drop count is re-derived from the row.
+        var dropsByIndex = new Dictionary<int, int>();
         foreach (var member in inputs.Members)
         {
             var listed = rowMembers.FirstOrDefault(m => (int?)m["index"] == member.Index)?["rightId"] is JsonValue v && Guid.TryParse((string?)v, out var l) ? l : (Guid?)null;
             if (member.MemberKey is not { } key || !runKeyRights.TryGetValue(key, out var right))
             {
                 if (listed is not null)
+                {
                     drops.Add(ListedRightMissingCode);
+                    dropsByIndex[member.Index] = dropsByIndex.GetValueOrDefault(member.Index) + 1;
+                }
+
                 continue;
             }
 
@@ -194,6 +238,7 @@ internal sealed class IpWizardRunCompletionJobHandler : IJobHandler
                     : listed != right.Id)
             {
                 drops.Add(inputs.Version < 2 && listed is null ? UnlistedNotAdoptableCode : RunKeyRightMismatchCode);
+                dropsByIndex[member.Index] = dropsByIndex.GetValueOrDefault(member.Index) + 1;
                 continue;
             }
 
@@ -202,6 +247,12 @@ internal sealed class IpWizardRunCompletionJobHandler : IJobHandler
 
         var result = await _services.GetRequiredService<IpWizardLinkWriter>().WriteAsync(run, linked.Values.ToList(), ct).ConfigureAwait(false);
         var unlinked = result.Dropped.Where(d => d.Code == IpWizardLinkWriter.NotARunMemberCode).Select(d => d.MemberRightId).ToHashSet();
+        foreach (var (index, rightId) in linked)
+        {
+            var linkDrops = result.Dropped.Count(d => d.MemberRightId == rightId);
+            if (linkDrops > 0)
+                dropsByIndex[index] = dropsByIndex.GetValueOrDefault(index) + linkDrops;
+        }
 
         // Each linked member: its right on the row (an adopted one listed as already created) and its links complete.
         foreach (var (index, rightId) in linked)
@@ -223,6 +274,12 @@ internal sealed class IpWizardRunCompletionJobHandler : IJobHandler
             }
 
             entry["linksPending"] = false;
+        }
+
+        foreach (var (index, count) in dropsByIndex)
+        {
+            if (rowMembers.FirstOrDefault(m => (int?)m["index"] == index) is { } entry)
+                entry[MemberLinkDropsProperty] = count;
         }
 
         var ordered = new JsonArray(rowMembers.OrderBy(m => (int?)m["index"] ?? int.MaxValue).Select(m => (JsonNode)m.DeepClone()).ToArray());
@@ -248,6 +305,17 @@ internal sealed class IpWizardRunCompletionJobHandler : IJobHandler
             IpWizardRunTokenProtector.RunReference(runId), linked.Count - unlinked.Count, result.Written, result.AlreadyWritten, dropped,
             string.Join(",", drops.Concat(result.Dropped.Select(d => d.Code)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)),
             clock.ElapsedMilliseconds);
+
+        // b3b: the Decision Record, from the run re-read as the application after Completed was written (the completer is stamped by then). A fault
+        // fails the delivery retryably; the redelivery finds the run Completed and makes the record-only pass (Q1 ruling (a)).
+        var completed = await runs.FindAsync(runId, ct).ConfigureAwait(false);
+        if (await RecordDecisionAsync(runId, completed, ct).ConfigureAwait(false) is { } refused)
+        {
+            _logger.LogWarning("[IP-WIZARD-JOB] run {RunRef} (job {JobId}) Completed; its Decision Record was not written | Code: {Code}",
+                IpWizardRunTokenProtector.RunReference(runId), job.JobId, refused);
+            return JobOutcome.Poisoned(job.JobId, JobType, refused, job.Attempt, clock.Elapsed);
+        }
+
         return JobOutcome.Success(job.JobId, JobType, clock.Elapsed);
 
         JobOutcome Refused(string code)
@@ -270,11 +338,138 @@ internal sealed class IpWizardRunCompletionJobHandler : IJobHandler
                 run.Attempts, LinksFailedReason), ct).ConfigureAwait(false);
             _logger.LogWarning("[IP-WIZARD-JOB] run {RunRef} Failed after its final delivery | Code: {Code}",
                 IpWizardRunTokenProtector.RunReference(runId), LinksFailedReason);
+            // b3b (uac-r2 Q2): the Failed run's Decision Record, best effort, from the run re-read as the application after Failed was written.
+            IpWizardRunRow? failed;
+            try
+            {
+                failed = await runs.FindAsync(runId, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                LogFailedRecordNotWritten(runId);
+                return;
+            }
+
+            await RecordFailedAsync(runId, failed, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogWarning("[IP-WIZARD-JOB] run {RunRef}: the Failed status could not be written ({ExceptionType})",
                 IpWizardRunTokenProtector.RunReference(runId), ex.GetType().Name);
+        }
+    }
+
+    /// <summary>
+    /// b3b (uac-r2 Q2, a known limit): the Failed run's Decision Record, after the Failed status was written, from <paramref name="failed"/>, the
+    /// run as <see cref="FailAsync"/> re-read it as the application (Failed: no completer). Best effort: a refusal or a fault is never silent
+    /// (<see cref="FailedRecordNotWrittenCode"/>, logged with the run reference only) and is not retried; the stalled-run sweep (DEF-26 #4278
+    /// item 2) covers it through the same writer and refusals.
+    /// </summary>
+    private async Task RecordFailedAsync(Guid runId, IpWizardRunRow? failed, CancellationToken ct)
+    {
+        try
+        {
+            if (await RecordDecisionAsync(runId, failed, ct).ConfigureAwait(false) is null)
+                return;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // Falls through to the one log line below: the code and the run reference only.
+        }
+
+        LogFailedRecordNotWritten(runId);
+    }
+
+    /// <summary>b3b (uac-r2 Q2): the one log line of a Failed run's record that was not written: the stable code and the run reference only.</summary>
+    private void LogFailedRecordNotWritten(Guid runId) =>
+        _logger.LogWarning("[IP-WIZARD-JOB] run {RunRef}: the Failed run's Decision Record was not written | Code: {Code}",
+            IpWizardRunTokenProtector.RunReference(runId), FailedRecordNotWrittenCode);
+
+    /// <summary>
+    /// b3b: the run's Decision Record for its final status, the ONE caller of
+    /// <see cref="DecisionRecordWriter.WriteIpFamilyWizardDecisionAsync"/> (IL-pinned, uac-r2 sign-off). <paramref name="run"/> is the row as the
+    /// run writer read it, as the application, in this delivery. Answers <c>null</c> when the record was written or was already recorded, else the
+    /// refusal code (nothing written). Refusals, before any write: no row; a run key that is not <paramref name="runId"/> or inputs that are not
+    /// the inputs the hash names; a run that is not Completed or Failed; a row with no systemuser requester (the decider, A); a member list that
+    /// cannot be read; the writer's permanent refusal (<see cref="RecordRefusedCode"/>). Every value comes from the row: the created rights and
+    /// the refused members from its member list (a code off the allow-list is stored as <see cref="IpRefusalCodes.CheckFailed"/>; no other row's
+    /// id), the drop count from its member entries, the completer only from <see cref="IpWizardRunRow.CompletedBy"/> (a Completed row's; never the
+    /// stored pending completer). Then <see cref="SecureChildShareSynchronizer.SyncChildAsync(string, Guid, CancellationToken)"/> on the record,
+    /// written or already recorded. A writer fault, or a writer refusal that a retry may clear, throws for the caller.
+    /// </summary>
+    private async Task<string?> RecordDecisionAsync(Guid runId, IpWizardRunRow? run, CancellationToken ct)
+    {
+        if (run is null)
+            return RunNotFoundCode;
+        if (run.RunId != runId || !string.Equals(IpWizardRunWriter.InputsHashOf(run.InputsJson), run.InputsHash, StringComparison.Ordinal))
+            return RunNotBindableCode;
+        if (run.Status is not (IpWizardRunStatus.Completed or IpWizardRunStatus.Failed))
+            return RunNotFinalCode;
+        // uac-r2 037a-accepted condition (4): a run with no person decider is refused (the writer refuses an empty decider as well).
+        if (IpWizardLinkWriter.RequesterOf(run) is not { } decider)
+            return IpWizardLinkWriter.NoRequesterCode;
+        if (!TryReadMembers(run.MembersJson, out var members) || members.Any(m => m["index"] is not JsonValue i || !i.TryGetValue<int>(out _)))
+            return InputsUnreadableCode;
+
+        var created = new List<Guid>();
+        var refused = new List<IpFamilyWizardRefusedMember>();
+        var linkDrops = 0;
+        foreach (var member in members.OrderBy(m => (int)m["index"]!))
+        {
+            if (member[MemberLinkDropsProperty] is JsonValue d && d.TryGetValue<int>(out var count) && count > 0)
+                linkDrops += count;
+            if (member["rightId"] is JsonValue r && r.TryGetValue<string>(out var rightText) && Guid.TryParse(rightText, out var rightId))
+            {
+                created.Add(rightId);
+                continue;
+            }
+
+            var code = member["code"] is JsonValue c && c.TryGetValue<string>(out var codeText) ? codeText : null;
+            refused.Add(new IpFamilyWizardRefusedMember(
+                (int)member["index"]!,
+                member["memberKey"] is JsonValue k && k.TryGetValue<string>(out var key) ? key : null,
+                code is not null && DecisionRecordWriter.IpFamilyWizardStorableRefusalCodes.Contains(code) ? code : IpRefusalCodes.CheckFailed));
+        }
+
+        var request = new IpFamilyWizardDecisionRecordRequest(
+            run.RunId, run.FamilyId, run.BasisRightId ?? Guid.Empty, run.Action, decider, created, refused, run.Status,
+            CompletedByUserId: run.CompletedBy, LinkDropCount: linkDrops);
+        DecisionRecordWriteResult written;
+        try
+        {
+            written = await _services.GetRequiredService<DecisionRecordWriter>().WriteIpFamilyWizardDecisionAsync(request, ct).ConfigureAwait(false);
+        }
+        catch (DecisionRecordRefusedException refusal) when (refusal.Reason == DecisionRecordRefusalReason.ReviewInvalid)
+        {
+            return RecordRefusedCode;
+        }
+
+        _logger.LogInformation("[IP-WIZARD-JOB] run {RunRef}: Decision Record {RecordId} {Outcome} | Final: {FinalStatus} | Created: {Created} | Refused: {Refused} | Drops: {Drops}",
+            IpWizardRunTokenProtector.RunReference(runId), written.RecordId, written.AlreadyRecorded ? "already recorded" : "written",
+            IpFamilyWizardDecisionKey.StatusText(run.Status), created.Count, refused.Count, linkDrops);
+        await ShareRecordAsync(runId, written.RecordId).ConfigureAwait(false);
+        return null;
+    }
+
+    /// <summary>b3b (uac-r2 037a-accepted condition 3): the record's inline share, after both Written and AlreadyRecorded (a retry may follow an
+    /// attempt that stopped before its share), through uac-r2's per-child mirror. App-only, <see cref="CancellationToken.None"/> (the record is
+    /// committed). Never throws: an incomplete or faulted share is logged (the run reference and codes only) and left to the scheduled reconcile.</summary>
+    private async Task ShareRecordAsync(Guid runId, Guid recordId)
+    {
+        try
+        {
+            var shared = await _services.GetRequiredService<SecureChildShareSynchronizer>()
+                .SyncChildAsync(DecisionRecordTable, recordId, CancellationToken.None).ConfigureAwait(false);
+            if (shared.Status is SecureChildShareSyncStatus.Failed or SecureChildShareSyncStatus.Incomplete)
+            {
+                _logger.LogWarning("[IP-WIZARD-JOB] run {RunRef}: the Decision Record's share did not complete ({Status}); the reconcile completes it | Code: {Code}",
+                    IpWizardRunTokenProtector.RunReference(runId), shared.Status, RecordShareIncompleteCode);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning("[IP-WIZARD-JOB] run {RunRef}: the Decision Record's share stopped ({ExceptionType}); the reconcile completes it | Code: {Code}",
+                IpWizardRunTokenProtector.RunReference(runId), ex.GetType().Name, RecordShareIncompleteCode);
         }
     }
 

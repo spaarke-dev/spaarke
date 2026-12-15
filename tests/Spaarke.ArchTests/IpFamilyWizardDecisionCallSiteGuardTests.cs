@@ -15,8 +15,9 @@ namespace Spaarke.ArchTests;
 /// <item><b>One declaration.</b> The entry is declared exactly once across <c>DecisionRecordWriter</c> and its nested types, with its full
 /// signature (an overload or a same-named nested method is a second entry point and fails).</item>
 /// <item><b>Its callers.</b> Every reference to it (a call, a method group <c>ldftn</c>, an expression tree <c>ldtoken</c>, a lambda attributed to
-/// the method it was written in) comes from a method in <see cref="AllowedCallers"/>, by full signature. The set is EMPTY in 037a: nothing calls
-/// the entry yet. Task 037b adds its background job's one method, with uac-r2's sign-off and the reason in a comment.</item>
+/// the method it was written in) comes from a method in <see cref="AllowedCallers"/>, by full signature. The set was empty in 037a; task 037b
+/// slice b3b added the run-completion job's one method, <c>IpWizardRunCompletionJobHandler.RecordDecisionAsync</c>, with uac-r2's sign-off
+/// (037a-accepted condition 2).</item>
 /// <item><b>Not public.</b> The entry stays <c>internal</c>, so no other assembly reaches it (reflection).</item>
 /// </list>
 /// The one <c>CreateRequest</c> rule (in <c>CommitIpCloseAsync</c> only) is <see cref="IpCloseWriterCallSiteGuardTests"/>'s and still holds: this
@@ -33,9 +34,18 @@ public class IpFamilyWizardDecisionCallSiteGuardTests
     /// <summary>The pinned entry, by full signature.</summary>
     internal static readonly MemberSig WizardEntry = Sig(RecordsWriter, EntryName, WizardRequest, Ct);
 
-    /// <summary>The methods (full signature) allowed to reference <see cref="WizardEntry"/>. Empty in task 037a: no caller yet. Task 037b adds
-    /// its background job's one method here, with uac-r2's sign-off and the reason in a comment, and keeps a must-fire fixture.</summary>
-    internal static readonly IReadOnlySet<MemberSig> AllowedCallers = new HashSet<MemberSig>();
+    /// <summary>The run-completion job's one method that writes the run's Decision Record.</summary>
+    internal static readonly MemberSig JobRecordDecision = Sig(
+        "Sprk.Bff.Api.Services.Ip.IpWizardRunCompletionJobHandler", "RecordDecisionAsync", "System.Guid", "Sprk.Bff.Api.Services.Ip.IpWizardRunRow", Ct);
+
+    /// <summary>The methods (full signature) allowed to reference <see cref="WizardEntry"/>.</summary>
+    internal static readonly IReadOnlySet<MemberSig> AllowedCallers = new HashSet<MemberSig>
+    {
+        // Task 037b b3b, uac-r2 sign-off (037a-accepted condition 2): the run-completion job is the one caller. It passes only a server-recorded
+        // run, re-read as the application with its run key and inputs hash checked, Completed or Failed, with the row's requester as the decider and
+        // a Completed row's completer only; every value comes from the row, none from the job message.
+        JobRecordDecision,
+    };
 
     private static ModuleDefinition Bff() => ModuleDefinition.ReadModule(typeof(Program).Assembly.Location);
 
@@ -80,7 +90,7 @@ public class IpFamilyWizardDecisionCallSiteGuardTests
         Assert.True(problems.Count == 0, "The family wizard's Decision Record entry must stay ONE method (task 037a):\n  " + string.Join("\n  ", problems));
     }
 
-    [Fact(DisplayName = "IP family wizard: only an allowed caller references the Decision Record entry (none in 037a)")]
+    [Fact(DisplayName = "IP family wizard: only an allowed caller references the Decision Record entry (the run-completion job, b3b)")]
     public void OnlyAnAllowedCallerReferencesTheEntry()
     {
         using var module = Bff();
@@ -140,6 +150,20 @@ public class IpFamilyWizardDecisionCallSiteGuardTests
 
         Assert.Contains(problems, p => p.StartsWith($"{Fixtures}::{fixture}(", StringComparison.Ordinal)
                                        && p.Contains($"::{EntryName}(", StringComparison.Ordinal) && p.Contains($"({opcode})", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "IP family wizard guard control (must fire): a second caller beside the run-completion job fails the real pin")]
+    public void ASecondCallerBesideTheJob_FailsTheRealPin()
+    {
+        using var bff = Bff();
+        using var controls = Controls();
+        var references = References(bff).Concat(References(controls).Where(r => r.Outer == Fixtures)).ToList();
+
+        var problems = CallerProblems(references, WizardEntry, AllowedCallers, callers: bff);
+
+        Assert.Contains(problems, p => p.StartsWith($"{Fixtures}::{nameof(IpFamilyWizardGuardControlFixtures.DirectCaller)}(", StringComparison.Ordinal));
+        Assert.DoesNotContain(problems, p => p.StartsWith(JobRecordDecision.ToString(), StringComparison.Ordinal));
+        Assert.DoesNotContain(problems, p => p.Contains("never references it", StringComparison.Ordinal));
     }
 
     [Fact(DisplayName = "IP family wizard guard control (must not fire): a reference from an allowed caller passes; the others still fire")]

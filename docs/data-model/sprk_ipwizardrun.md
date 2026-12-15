@@ -50,7 +50,7 @@ No title, name, claim, abstract or other free text (ADR-015): ids, codes, dates,
 | `sprk_completedbyid` | Lookup `systemuser`, RemoveLink | The user who completed a run another user started; set once, by the server. Before Completed: the pending completer, which no reader shows as the completer; from Completed: the completer |
 | `sprk_inputs` | Memo 100000 | The validated inputs as canonical JSON (members with office, facts, confirmations, approver ids and dates; the matter id). Ids, codes and dates only |
 | `sprk_inputshash` | Text 64 | SHA-256 of `sprk_inputs` (lower-case hex), computed by the writer |
-| `sprk_members` | Memo 100000 | The members as created (JSON array: index, member key, right id, status, refusal code, links pending) |
+| `sprk_members` | Memo 100000 | The members as created (JSON array: index, member key, right id, status, refusal code, links pending; task 037b b3b: `linkDrops`, the count of coded drops the completion job recorded for the member, present only when above 0; the run's Decision Record carries their sum, a count only) |
 | `sprk_membercount` | Whole number 0-200 | How many members the run asked for |
 | `sprk_createdcount` | Whole number 0-200 | How many member rights exist for the run |
 | `sprk_status` | Choice (local) | Started (100000000), Completing (100000001), Completed (100000002), Failed (100000003). Default Started. Completed is final |
