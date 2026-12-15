@@ -2239,3 +2239,7 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   - With #4315 merged, its staged-record rule now also covers sprk_communication through #4311's table list; the follow-up PR adds that test.
 - R3 S2 scoped check of 2f5e97ee1c..7ccde1d8e3: AGREE after two full passes. IL producer pin; type-bind pin for the SDK and _value forms; fault-not-cached test; one right per Action; kind check at bind (unknown or other kind stays unbound); SYS.* out of the report. The S6 condition (re-derive the right at apply) carries forward.
 - #4347: the owner said "Yes, merge 1eb31c21f3" in this session. Auto-merge (squash) is re-enabled, pinned to 1eb31c21f3; it is mergeable.
+- PR #4354 pass 2 (ee3c596f92): one F3 left. The failed-reload wiring (RuleSetDetailView.tsx:142) is untested; it's a stale hint, not a hole. Fix with a test, or record it as K; then a scoped check for AGREE.
+  - The drift guard is real (9 of 11 drift mutants killed; the 2 survivors are harmless).
+  - The initialDetail seam is accepted.
+- PR #4349 pass 2 (full) started on 8dbd86b6af.
