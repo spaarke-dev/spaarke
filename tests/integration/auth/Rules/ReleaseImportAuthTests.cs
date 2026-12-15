@@ -150,6 +150,9 @@ public sealed class ReleaseImportAuthTests : IClassFixture<RulesHostFixture>
         { "GET", CurrentUrl },
         { "GET", RulesUrl },
         { "GET", RuleUrl },
+        // Gate before validation: a caller who is refused is never told a query is bad (403, not 400).
+        { "GET", RulesUrl + "?top=0" },
+        { "GET", RuleUrl + "?version=x" },
     };
 
     [Theory(DisplayName = "Auth (AC 6): a caller with a User role only is forbidden, and nothing is read or written")]
