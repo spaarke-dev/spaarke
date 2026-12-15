@@ -2143,3 +2143,4 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   3. A seam test for the adapter-default and value guards (F4-2).
   No F1 or F2. It merges cleanly with #4311; #4311 adds a communication case. Scoped check of the new head next.
 - Rules #4333 pass 1 started on dc724204c3.
+- PR #4314 scoped check of 47905edf61..4a3c84815c: AGREE. The identity tests kill the `return true` mutant; the attachment undo order is pinned in a regression test; a null read is logged; a failed pair-routed send deletes its pair thread only when empty, after the message delete. K-c (a concurrent filing into the pair thread during the emptiness check) goes in the PR body. Merge on the owner's go in messaging-r4's session.
