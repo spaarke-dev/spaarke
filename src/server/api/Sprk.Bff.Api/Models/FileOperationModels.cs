@@ -113,11 +113,32 @@ public record DocumentIdentityResponse(
     /// </summary>
     [property: System.Text.Json.Serialization.JsonIgnore(
         Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    RelatedRecordIdentity? CommunicationRecord = null
+    RelatedRecordIdentity? CommunicationRecord = null,
+    /// <summary>
+    /// Task 157a (uac-r2 review S17): on <c>resolve-email-identity</c> only, exactly when <see cref="SavedAttachmentNames"/> is present:
+    /// one entry per saved attachment document that list already covers (the same documents, after the same <c>read</c> check), with its
+    /// attachment name and its file size, so the pane skips an attachment only when a readable saved one has the same name AND size.
+    /// </summary>
+    [property: System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<SavedAttachmentFile>? SavedAttachmentFiles = null
 )
 {
     public static DocumentIdentityResponse NoIdentity(string reason) => new(false, null, null, null, null, reason);
 }
+
+/// <summary>
+/// spaarkeai-word-add-in-r1 task 157a: one saved attachment document of an email that the caller may read
+/// (<see cref="DocumentIdentityResponse.SavedAttachmentFiles"/>).
+/// </summary>
+public record SavedAttachmentFile(
+    /// <summary>The attachment's own name (<c>EmailAttachmentAddPlanner.AttachmentNameOf</c>, the key of <c>savedAttachmentCounts</c>).</summary>
+    string Name,
+    /// <summary>The document's <c>sprk_filesize</c> in bytes; omitted when the document records none.</summary>
+    [property: System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    long? Size = null
+);
 
 /// <summary>The record a resolved document is associated with (spaarkeai-word-add-in-r1 task 012).</summary>
 public record RelatedRecordIdentity(

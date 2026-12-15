@@ -334,6 +334,7 @@ public static class FileAccessEndpoints
             {
                 SavedAttachmentNames = savedAttachments?.Names,
                 SavedAttachmentCounts = savedAttachments?.Counts,
+                SavedAttachmentFiles = savedAttachments?.Files,
                 CommunicationId = communicationId,
             });
         }

@@ -67,6 +67,7 @@ public static class DocumentUrlIdentityResolution
     private const string GraphDriveIdAttribute = "sprk_graphdriveid";
     private const string DocumentNameAttribute = "sprk_documentname";
     private const string FileNameAttribute = "sprk_filename";
+    private const string FileSizeAttribute = "sprk_filesize";
     private const string EmailMessageIdAttribute = "sprk_emailmessageid";
     private const string IsEmailArchiveAttribute = "sprk_isemailarchive";
     private const string ParentDocumentAttribute = "sprk_parentdocument";
@@ -564,7 +565,8 @@ public static class DocumentUrlIdentityResolution
     /// (<c>SaveContentType.Attachment</c>): <c>sprk_document</c> rows that are not the email archive (<c>sprk_isemailarchive</c>
     /// false or empty), have no <c>.eml</c> parent (<c>sprk_parentdocument</c> empty), and are linked
     /// (<c>sprk_relatedcommunication</c>) to the <c>sprk_communication</c> whose <c>sprk_internetmessageid</c> is the email's RFC
-    /// Message-ID. Only the id and the two names (<c>sprk_documentname</c>, <c>sprk_filename</c>) are read.
+    /// Message-ID. Only the id, the two names (<c>sprk_documentname</c>, <c>sprk_filename</c>) and (task 157a) the file size
+    /// (<c>sprk_filesize</c>) are read.
     /// </summary>
     /// <remarks>
     /// App-only, like every read in this type: the caller decides which of them may be named to the user
@@ -579,7 +581,7 @@ public static class DocumentUrlIdentityResolution
     {
         var query = new QueryExpression(DocumentLogicalName)
         {
-            ColumnSet = new ColumnSet(DocumentNameAttribute, FileNameAttribute),
+            ColumnSet = new ColumnSet(DocumentNameAttribute, FileNameAttribute, FileSizeAttribute),
         };
         query.Criteria.AddCondition(ParentDocumentAttribute, ConditionOperator.Null);
         var notArchive = new FilterExpression(LogicalOperator.Or);
@@ -600,6 +602,8 @@ public static class DocumentUrlIdentityResolution
                 Id = row.Id.ToString("D"),
                 Name = row.GetAttributeValue<string>(DocumentNameAttribute) ?? string.Empty,
                 FileName = row.GetAttributeValue<string>(FileNameAttribute),
+                // The same mapping as the child read (IDocumentDataverseService.GetDocumentsByParentAsync): a whole-number column.
+                FileSize = row.Contains(FileSizeAttribute) ? row.GetAttributeValue<int>(FileSizeAttribute) : null,
             })
             .ToList();
     }

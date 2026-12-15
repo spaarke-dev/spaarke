@@ -122,7 +122,7 @@ public sealed class DocumentEmailIdentityFilter : IEndpointFilter
         }
 
         return TypedResults.Ok(saved is { Names.Count: > 0 }
-            ? answer with { SavedAttachmentNames = saved.Names, SavedAttachmentCounts = saved.Counts }
+            ? answer with { SavedAttachmentNames = saved.Names, SavedAttachmentCounts = saved.Counts, SavedAttachmentFiles = saved.Files }
             : answer);
     }
 
@@ -275,7 +275,11 @@ public sealed class DocumentEmailIdentityFilter : IEndpointFilter
     /// attachment's own name; case-insensitive, the first spelling seen),
     /// the number of those documents that carry it: <c>savedAttachmentCounts</c>. Counts documents the answer already lists, so it
     /// reveals no document the names do not.</param>
-    internal sealed record SavedAttachments(IReadOnlyList<string> Names, IReadOnlyDictionary<string, int> Counts);
+    /// <param name="Files">Task 157a (S17): one entry per document the names cover, with its attachment name
+    /// (<see cref="Sprk.Bff.Api.Services.Office.EmailAttachmentAddPlanner.AttachmentNameOf"/>, the key of <paramref name="Counts"/>) and its
+    /// file size: <c>savedAttachmentFiles</c>. The same documents, so it reveals none the names do not.</param>
+    internal sealed record SavedAttachments(
+        IReadOnlyList<string> Names, IReadOnlyDictionary<string, int> Counts, IReadOnlyList<SavedAttachmentFile> Files);
 
     /// <summary>
     /// Task 141, widened by task 143: the names (<see cref="Sprk.Bff.Api.Services.Office.EmailAttachmentAddPlanner.SavedNamesOf"/>,
@@ -333,7 +337,8 @@ public sealed class DocumentEmailIdentityFilter : IEndpointFilter
                 .ToList();
             if (candidates.Count == 0)
             {
-                return new SavedAttachments(Array.Empty<string>(), new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase));
+                return new SavedAttachments(
+                    Array.Empty<string>(), new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase), Array.Empty<SavedAttachmentFile>());
             }
 
             var authorizationService = services.GetRequiredService<IAuthorizationService>();
@@ -401,16 +406,20 @@ public sealed class DocumentEmailIdentityFilter : IEndpointFilter
             // document of a repeated name is "report (2).pdf", filed under report.pdf), so two saved files named report.pdf
             // count 2.
             var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var files = new List<SavedAttachmentFile>();
             foreach (var document in documents)
             {
                 var name = Sprk.Bff.Api.Services.Office.EmailAttachmentAddPlanner.AttachmentNameOf(document);
                 if (!string.IsNullOrEmpty(name))
                 {
                     counts[name] = counts.TryGetValue(name, out var count) ? count + 1 : 1;
+
+                    // Task 157a (S17): the same document, with its size, so the pane skips only a same-name, same-size attachment.
+                    files.Add(new SavedAttachmentFile(name, document.FileSize));
                 }
             }
 
-            return new SavedAttachments(names, counts);
+            return new SavedAttachments(names, counts, files);
         }
 
         static bool IsSystemFailure(AuthorizationResult decision) =>
