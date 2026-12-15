@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -9,15 +10,16 @@ using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Onboarding;
+using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Tests.Auth.Finance;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Domain.Dataverse;
 
 /// <summary>
-/// <see cref="MigrationGuard"/> (spaarke-data-onboarding-r1 task 016, FR-19, design §8.4 / §9.3): every status but Released
-/// suppresses a row of its batch (Baselining 100000010 included); a migrated event stays suppressed after release; a row with no batch
-/// makes no read; an unreadable status fails closed with a stable code and is not cached; Released is cached for the process,
+/// <see cref="MigrationGuard"/> (spaarke-data-onboarding-r1 task 016, FR-19, design §8.4 / §9.3): every status but Released and Rolled back
+/// (owner decision 2026-12-14) suppresses a row of its batch (Baselining 100000010 and Failed included); a migrated event stays suppressed after release; a row with no batch
+/// makes no read; an unreadable status fails closed with a stable code and is not cached; Released and Rolled back are cached for the process,
 /// any other status for at most 60 seconds; task 061's check-only bypass; the document "content not migrated" rule.
 /// The seam is <see cref="IGenericEntityService"/> (the batch row), substituted with Moq; time is a <see cref="FakeTimeProvider"/>.
 /// </summary>
@@ -47,8 +49,7 @@ public sealed class MigrationGuardTests
     [InlineData(ImportBatchStatus.Verified)]
     [InlineData(ImportBatchStatus.Baselining)]
     [InlineData(ImportBatchStatus.Failed)]
-    [InlineData(ImportBatchStatus.RolledBack)]
-    public async Task ARowOfABatchThatIsNotReleased_IsSuppressed(ImportBatchStatus status)
+    public async Task ARowOfABatchThatIsNotReleasedOrRolledBack_IsSuppressed(ImportBatchStatus status)
     {
         BatchIs(status);
 
@@ -74,6 +75,61 @@ public sealed class MigrationGuardTests
         var answer = await Guard().GetSuppressionAsync(Matter(Batch));
 
         answer.Should().Be(MigrationSuppression.None);
+    }
+
+    // Owner decision 2026-12-14: a rolled-back batch counts like a released one. Its surviving rows are native rows.
+    [Fact]
+    public async Task ARowOfARolledBackBatch_IsNotSuppressed()
+    {
+        BatchIs(ImportBatchStatus.RolledBack);
+        var guard = Guard();
+
+        (await guard.GetSuppressionAsync(Matter(Batch))).Should().Be(MigrationSuppression.None);
+        (await guard.IsSuppressedAsync(Batch)).Should().BeFalse("the batch-level answer agrees");
+    }
+
+    [Fact]
+    public async Task RolledBackIsCachedForTheProcess_LikeReleased()
+    {
+        BatchIs(ImportBatchStatus.RolledBack);
+        var guard = Guard();
+
+        await guard.GetSuppressionAsync(Matter(Batch));
+        _time.Advance(TimeSpan.FromDays(30));
+        (await guard.GetSuppressionAsync(Matter(Batch))).IsSuppressed.Should().BeFalse();
+
+        BatchReads.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task AMigratedEvent_OfARolledBackBatch_StaysSuppressed()
+    {
+        BatchIs(ImportBatchStatus.RolledBack);
+        var guard = Guard();
+
+        var migrated = await guard.GetSuppressionAsync(new MigrationGuardRow("sprk_event", Batch, EventSource: 4));
+        var native = await guard.GetSuppressionAsync(new MigrationGuardRow("sprk_event", Batch, EventSource: 0));
+
+        migrated.ReasonCode.Should().Be(MigrationGuard.ReasonMigratedEvent);
+        native.IsSuppressed.Should().BeFalse();
+    }
+
+    // Failed is not final (Failed to Loading resumes a load) and rows may have landed, so it stays suppressed on the 60 s cache:
+    // a resumed batch's later status is read within a minute.
+    [Fact]
+    public async Task AFailedBatch_IsSuppressed_AndCachedForAtMost60Seconds()
+    {
+        BatchIs(ImportBatchStatus.Failed);
+        var guard = Guard();
+
+        (await guard.GetSuppressionAsync(Matter(Batch))).IsSuppressed.Should().BeTrue();
+        BatchIs(ImportBatchStatus.Released);
+
+        _time.Advance(TimeSpan.FromSeconds(59));
+        (await guard.GetSuppressionAsync(Matter(Batch))).IsSuppressed.Should().BeTrue("still within the cache window");
+        _time.Advance(TimeSpan.FromSeconds(2));
+        (await guard.GetSuppressionAsync(Matter(Batch))).IsSuppressed.Should().BeFalse();
+        BatchReads.Should().Be(2);
     }
 
     [Fact]
@@ -235,7 +291,22 @@ public sealed class MigrationGuardTests
         MigrationGuard.ColumnsFor("sprk_event").Should().Equal("sprk_importbatch", "sprk_source");
         MigrationGuard.ColumnsFor("sprk_document").Should().Equal("sprk_importbatch", "sprk_contentnotmigrated");
         MigrationGuard.ColumnsFor("sprk_invoice").Should().BeEmpty();
+        MigrationGuard.ColumnsFor("sprk_externalidentifier").Should().BeEmpty("the owner dropped it from R1 (Q-O5)");
+        MigrationGuard.LandingTables.Should().NotContain("sprk_externalidentifier");
         MigrationGuard.ColumnsFor("sprk_todo").Should().BeEmpty();
+    }
+
+    // sprk_externalidentifier left R1 (Q-O5). The repair pass still sweeps it (it is a registry table) but must not select
+    // sprk_importbatch there: the column is not created on it.
+    [Theory]
+    [InlineData("sprk_externalidentifier", false)]
+    [InlineData("sprk_matter", true)]
+    public void TheRepairPassScanQuery_SelectsTheImportBatchColumn_OnlyOnLandingTables(string table, bool selected)
+    {
+        var query = RecordRepairPassJob.BuildScanQuery(
+            table, _time.GetUtcNow().AddDays(-1), _time.GetUtcNow(), new HashSet<Guid>(), after: null, cap: 100);
+
+        query.ColumnSet.Columns.Contains("sprk_importbatch").Should().Be(selected);
     }
 
     [Fact]

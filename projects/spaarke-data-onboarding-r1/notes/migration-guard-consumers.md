@@ -14,7 +14,8 @@
   reconcile (CoreAncestor, RecordRepairPass; MembershipReconciliationJob pending), Signals and rules evaluation (Signals through
   task 041; EvaluateActionJobHandler pending). No STOP was needed for the count or for coverage.
 - Landing tables (task 012, `docs/data-model/onboarding-landing-contract.md`): `sprk_organization`, `contact`, `sprk_matter`,
-  `sprk_project`, `sprk_externalidentifier`, `sprk_event`, `sprk_communication`, `sprk_document`. `sprk_invoice` is not one.
+  `sprk_project`, `sprk_event`, `sprk_communication`, `sprk_document`. `sprk_invoice` is not one, and neither is
+  `sprk_externalidentifier` (the owner dropped it from R1, Q-O5, 2026-12-10).
 
 ## Open-PR check (2026-12-13)
 
@@ -34,7 +35,7 @@
 | TodoGenerationService | `Services/Workspace/TodoGenerationService.cs` | `RunGenerationPassAsync` (Rules 1, 2, 3, 5) | sprk_event (1, 3, 5), sprk_matter (2) | Event list select gains `_sprk_importbatch_value` (`DataverseWebApiService.EventListSelect`); Rule 2 and 5 queries add `MigrationGuard.ColumnsFor` | `skipped++`, logged with rule, table, id and reason code |
 | AppOnlyAnalysisService | `Services/Ai/AppOnlyAnalysisService.cs` | `AnalyzeDocumentAsync` | sprk_document | `GetDocumentAsync` column set gains `sprk_importbatch`, `sprk_contentnotmigrated` | Returns `AppOnlyDocumentAnalysisResult.Suppressed`; no status write, download, AI call or field write |
 | AppOnlyDocumentAnalysisJobHandler | `Services/Ai/Jobs/AppOnlyDocumentAnalysisJobHandler.cs` | `ProcessAsync` | sprk_document (through the service) | The service's result | Completes the job: no retry, no re-index, no processed marker (a request after release still runs) |
-| RagIndexingJobHandler | `Services/Jobs/Handlers/RagIndexingJobHandler.cs` | `ProcessAsync` / `IndexAsync` | sprk_document | `GetRowSuppressionAsync`: one retrieve of the two guard columns per job (background, not interactive) | Completes the job, nothing indexed, no processed marker |
+| RagIndexingJobHandler | `Services/Jobs/Handlers/RagIndexingJobHandler.cs` | `ProcessAsync` / `IndexAsync` | sprk_document | `GetRowSuppressionAsync`: one retrieve of the two guard columns per job (background, not interactive) | Completes the job, nothing indexed, no processed marker. A row read that faults fails the job retryably (not poisoned, no bell); a row that no longer exists completes it quietly |
 | BulkRagIndexingJobHandler | `Services/Ai/Jobs/BulkRagIndexingJobHandler.cs` | `ProcessSingleDocumentAsync` | sprk_document | OData `$select` gains `_sprk_importbatch_value,sprk_contentnotmigrated` | Counted skipped (also under ForceReindex) |
 | UnindexedDocumentCatchUpJob | `Services/Ai/Jobs/UnindexedDocumentCatchUpJob.cs` | `HandleAsync` | sprk_document | Query column set | Not queued, not stamped; counted in `notQueuedReasons` under the reason code |
 | CoreAncestorStampReconciliationJob | `Services/Dataverse/CoreAncestorStampReconciliationJob.cs` | `FindStaleAsync` (from `ExecuteAsync`) | landing children it stamps (sprk_event, sprk_communication) | Scan columns gain the guard columns the host has | Not reported or repaired; `suppressed` count. Seam: `ExecuteAsync(context, checkOnlyBatchId, ct)` for task 061 |
@@ -42,7 +43,8 @@
 | CommunicationThreadFilingSweepJob | `Services/Communication/CommunicationThreadFilingSweepJob.cs` | `SweepFilingAsync` | sprk_communication | `BuildEmailQuery` columns | Not reconciled; `filing.suppressed` |
 | EmailArchiveCommunicationLinkSweepJob | `Services/Communication/EmailArchiveCommunicationLinkSweepJob.cs` | `SweepAsync` | sprk_document (email archives) | `BuildCandidateQuery` adds `sprk_importbatch` | Not linked; `archives.suppressed` |
 
-Batch status reads are cached (Released for the process, other statuses 60 s), so a sweep adds at most one read per batch per minute.
+Batch status reads are cached (Released and RolledBack for the process, other statuses 60 s), so a sweep adds at most one read per
+batch per minute. A rolled-back batch does not suppress (owner decision 2026-12-14); a migrated event stays suppressed.
 No guarded consumer is on a hot interactive path: all are jobs or the app-only profile service called from jobs.
 
 ## TodoGenerationService rules, post-release verdicts
@@ -91,8 +93,10 @@ No guarded consumer is on a hot interactive path: all are jobs or the app-only p
 | SpeDashboardSyncService | Services.SpeAdmin | not-a-consumer | SPE admin data |
 
 Not discovered by the ArchTest (no job interface or processor field), recorded for completeness: ProfileSummaryWorker (calls
-AppOnlyAnalysisService, guarded there), UploadFinalizationWorker (creates documents), IndexingWorkerHostedService (dispatches to the
-RAG handler), IncomingCommunicationProcessor and MailboxDeltaReconciliationService (new Graph mail), NotificationService (a sink, in
+AppOnlyAnalysisService, guarded there), UploadFinalizationWorker (creates documents), IndexingWorkerHostedService (calls
+`IFileIndexingService.IndexFileAppOnlyAsync` directly, `IndexingWorkerHostedService.cs:180`; it does not dispatch to the RAG handler.
+Not a consumer: its queue holds only Office add-in uploads and the indexing stage `ProfileSummaryWorker` queues after profiling a
+document the add-in just created, never a migrated row, and the profile stage is guarded in `AppOnlyAnalysisService`), IncomingCommunicationProcessor and MailboxDeltaReconciliationService (new Graph mail), NotificationService (a sink, in
 PR #1507), SignalEvaluator (Signals), ITodoGraphSyncHandler (no caller).
 
 ## Escalations (owner decisions; no policy check added)

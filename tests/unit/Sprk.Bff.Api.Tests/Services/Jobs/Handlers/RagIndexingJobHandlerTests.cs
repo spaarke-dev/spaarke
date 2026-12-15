@@ -988,6 +988,53 @@ public class RagIndexingJobHandlerTests
         steps.Should().BeEmpty("no bell, so no bell marker");
     }
 
+    private static System.ServiceModel.FaultException<Microsoft.Xrm.Sdk.OrganizationServiceFault> DataverseFault(int errorCode) =>
+        new(new Microsoft.Xrm.Sdk.OrganizationServiceFault { ErrorCode = errorCode, Message = "dataverse said no" }, "dataverse said no");
+
+    /// <summary>
+    /// Data onboarding task 016 review: the guard's row read throws a Dataverse fault (not a transient exception type, so the
+    /// outer catch would poison the job: dead-letter it and ring the index-failed bell on a native document). It is a retryable
+    /// failure instead: failed, never poisoned, nothing indexed, no bell on a delivery that will be retried.
+    /// </summary>
+    [Fact]
+    public async Task MigrationGuard_RowReadFault_FailsRetryably_NotPoisoned_AndSendsNoBell()
+    {
+        ArrangeFailingIndexWithBellRecorder(); // the bell path is armed: a poisoned job would ring it
+        _dataverseServiceMock
+            .Setup(x => x.RetrieveAsync("sprk_document", AttachedDocument, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(DataverseFault(unchecked((int)0x80040216))); // not ObjectDoesNotExist
+
+        var result = await _handler.ProcessAsync(AttachQueuedJob(1, UploaderObjectId.ToString("D")), CancellationToken.None);
+
+        result.Status.Should().Be(JobStatus.Failed);
+        _fileIndexingServiceMock.Verify(
+            x => x.IndexFileAppOnlyAsync(It.IsAny<FileIndexRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+        _bellEntitiesMock.Verify(x => x.CreateAsync(It.IsAny<Microsoft.Xrm.Sdk.Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    /// <summary>
+    /// Data onboarding task 016 review: the document row is gone (Dataverse "Does Not Exist" on the guard's read), so there is
+    /// nothing to index. The job completes quietly: not retried, not poisoned, no index call, no bell, even on the final delivery
+    /// of a job that names an uploader.
+    /// </summary>
+    [Fact]
+    public async Task MigrationGuard_MissingRow_CompletesQuietly_NoIndex_NoBell()
+    {
+        ArrangeFailingIndexWithBellRecorder(); // the bell path is armed: a poisoned job would ring it
+        _dataverseServiceMock
+            .Setup(x => x.RetrieveAsync("sprk_document", AttachedDocument, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("wrapped", DataverseFault(-2147220969))); // 0x80040217 ObjectDoesNotExist
+
+        var result = await _handler.ProcessAsync(AttachQueuedJob(5, UploaderObjectId.ToString("D")), CancellationToken.None);
+
+        result.Status.Should().Be(JobStatus.Completed);
+        _fileIndexingServiceMock.Verify(
+            x => x.IndexFileAppOnlyAsync(It.IsAny<FileIndexRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+        _bellEntitiesMock.Verify(x => x.CreateAsync(It.IsAny<Microsoft.Xrm.Sdk.Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+        _idempotencyServiceMock.Verify(
+            x => x.MarkEventAsProcessedAsync(It.IsAny<string>(), It.IsAny<TimeSpan?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     /// <summary>
     /// Task 030 review F1: an attach-queued index is the file's first, and its document row names no record. The job must not
     /// clear the parent on the chunks (the wizard's own index of the same file may have written it, #3299): no replace.

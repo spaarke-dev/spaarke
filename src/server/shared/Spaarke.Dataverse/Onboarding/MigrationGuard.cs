@@ -64,18 +64,23 @@ public readonly record struct MigrationSuppression(bool IsSuppressed, string? Re
 
 /// <summary>
 /// FR-19 (design §8.4): the one answer to "is this row suppressed?" for every reactive consumer (the ArchTest
-/// <c>MigrationGuardConsumerGuardTests</c> holds the list). A row is suppressed when it belongs to an <c>sprk_importbatch</c> that is not
-/// Released, or when it is a migrated history event (<c>sprk_event.sprk_source</c> = Migration), which never fires, even after
+/// <c>MigrationGuardConsumerGuardTests</c> holds the list). A row is suppressed when it belongs to an <c>sprk_importbatch</c> that is
+/// neither Released nor Rolled back, or when it is a migrated history event (<c>sprk_event.sprk_source</c> = Migration), which never fires, even after
 /// release: the rules engine's docket build, not the live path, creates what is open.
 /// </summary>
 /// <remarks>
-/// <para><b>Batch rule.</b> Every status but Released suppresses: Draft to Verified, Baselining (100000010, D-ON-23), Failed and
-/// Rolled back. Only Released ends batch suppression. A row with no <c>sprk_importbatch</c> lookup is never suppressed by this rule,
-/// and the guard makes no Dataverse read for it.</para>
-/// <para><b>Reads and cache.</b> The batch status is read through <see cref="IGenericEntityService"/>, one column. A Released status is
-/// cached for the life of the process (a batch is rolled back after release only with the owner's approval, and its rows are
-/// deleted then). Any other status is cached for at most <see cref="UnreleasedCacheDuration"/>, so a release reaches every consumer
-/// within a minute. One process holds a few hundred batches in a customer's lifetime, so the cache is not bounded.</para>
+/// <para><b>Batch rule.</b> Every status but Released and Rolled back suppresses: Draft to Verified, Baselining (100000010, D-ON-23)
+/// and Failed. Released and Rolled back end batch suppression (owner decision 2026-12-14: a rolled-back batch counts like a released
+/// one, so the rows that survive its rollback are native rows and are not suppressed). Both are terminal, so the answer cannot
+/// change. Failed stays suppressed: a failed load may have landed rows, and a failed batch can resume (Failed to Loading,
+/// <see cref="ImportBatchStateMachine"/>), so Failed is not final and uses the short cache. A row with no <c>sprk_importbatch</c>
+/// lookup is never suppressed by this rule, and the guard makes no Dataverse read for it. A migrated history event stays suppressed
+/// whatever its batch's status.</para>
+/// <para><b>Reads and cache.</b> The batch status is read through <see cref="IGenericEntityService"/>, one column. A Released or
+/// Rolled back status is cached for the life of the process (a rollback does not delete the rows that survive it, and neither status
+/// moves again except Released to Rolled back, which suppresses nothing either). Any other status is cached for at most
+/// <see cref="UnreleasedCacheDuration"/>, so a release reaches every consumer within a minute. One process holds a few hundred
+/// batches in a customer's lifetime, so the cache is not bounded.</para>
 /// <para><b>Fail closed.</b> A status that cannot be read (the read throws, or the stored value names no status) counts as
 /// suppressed, is logged with <see cref="BatchUnreadableCode"/>, and is not cached, so the next row asks again.</para>
 /// <para><b>Documents.</b> <see cref="GetContentSuppressionAsync"/> adds the document rule for the profile and index pipeline: a
@@ -106,7 +111,7 @@ public class MigrationGuard
     /// <summary>The document table.</summary>
     public const string DocumentTable = "sprk_document";
 
-    /// <summary>The batch's status is not Released.</summary>
+    /// <summary>The batch's status is neither Released nor Rolled back.</summary>
     public const string ReasonUnreleasedBatch = "onboarding.migration_guard.unreleased_batch";
 
     /// <summary>The batch's status could not be read; suppressed (fail closed).</summary>
@@ -121,14 +126,16 @@ public class MigrationGuard
     /// <summary>The stable code logged when a batch status cannot be read (ADR-019).</summary>
     public const string BatchUnreadableCode = "MIGRATION_GUARD_BATCH_UNREADABLE";
 
-    /// <summary>How long a status other than Released is cached.</summary>
+    /// <summary>How long a status other than Released or Rolled back is cached.</summary>
     public static readonly TimeSpan UnreleasedCacheDuration = TimeSpan.FromSeconds(60);
 
-    /// <summary>The tables that carry the landing columns (task 012, <c>docs/data-model/onboarding-landing-contract.md</c>).</summary>
+    /// <summary>
+    /// The tables that carry the landing columns (task 012, <c>docs/data-model/onboarding-landing-contract.md</c>).
+    /// <c>sprk_externalidentifier</c> is not one: the owner dropped it from R1 (Q-O5, 2026-12-10).
+    /// </summary>
     public static IReadOnlySet<string> LandingTables { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
-        "sprk_organization", "contact", "sprk_matter", "sprk_project", "sprk_externalidentifier", EventTable, "sprk_communication",
-        DocumentTable,
+        "sprk_organization", "contact", "sprk_matter", "sprk_project", EventTable, "sprk_communication", DocumentTable,
     };
 
     private static readonly string[] BatchStatusColumns = [ImportBatchStore.StatusColumn];
@@ -239,7 +246,7 @@ public class MigrationGuard
             return MigrationSuppression.None; // no row, nothing migrated to protect; the consumer's own read reports it missing
         }
 
-        var facts =MigrationGuardRow.From(row) with { Table = table };
+        var facts = MigrationGuardRow.From(row) with { Table = table };
         return forContent
             ? await GetContentSuppressionAsync(facts, ct).ConfigureAwait(false)
             : await GetSuppressionAsync(facts, null, ct).ConfigureAwait(false);
@@ -280,13 +287,17 @@ public class MigrationGuard
             return MigrationSuppression.Because(ReasonBatchUnreadable);
         }
 
-        _cache[batchId] = new CachedStatus(
-            status, status == ImportBatchStatus.Released ? null : now + UnreleasedCacheDuration);
+        _cache[batchId] = new CachedStatus(status, IsTerminalForGuard(status) ? null : now + UnreleasedCacheDuration);
         return Answer(status);
     }
 
+    // Released and Rolled back both lift batch suppression (owner decision 2026-12-14) and neither can suppress again, so both are
+    // cached for the process. Failed is not here: it can resume (Failed to Loading), and it stays suppressed.
+    private static bool IsTerminalForGuard(ImportBatchStatus status) =>
+        status is ImportBatchStatus.Released or ImportBatchStatus.RolledBack;
+
     private static MigrationSuppression Answer(ImportBatchStatus status) =>
-        status == ImportBatchStatus.Released ? MigrationSuppression.None : MigrationSuppression.Because(ReasonUnreleasedBatch);
+        IsTerminalForGuard(status) ? MigrationSuppression.None : MigrationSuppression.Because(ReasonUnreleasedBatch);
 
     private readonly record struct CachedStatus(ImportBatchStatus Status, DateTimeOffset? ExpiresAt);
 }

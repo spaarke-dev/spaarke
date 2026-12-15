@@ -231,11 +231,38 @@ public class RagIndexingJobHandler : IJobHandler
             // Data onboarding task 016 (FR-19, design §9.3): a migrated document of an unreleased batch, or one whose content
             // was not migrated, is never indexed. The payload names the row, so the guard reads its two columns (one retrieve)
             // before the lock, the parent decision, the index and the bell. A suppressed row completes the job (no retry, no
-            // processed marker, so an index requested after release still runs); a row read that fails is retried as usual.
+            // processed marker, so an index requested after release still runs). The row read is handled here, not left to the
+            // outer catch: a Dataverse fault is not a transient exception type there, so it would poison the job (dead-letter it
+            // and ring the index-failed bell on a native document). A fault fails the job retryably; a row that no longer
+            // exists has nothing to index, so the job completes quietly.
             if (Guid.TryParse(payload.DocumentId, out var guardedDocumentId))
             {
-                var suppression = await _migrationGuard.GetRowSuppressionAsync(
-                    MigrationGuard.DocumentTable, guardedDocumentId, forContent: true, ct);
+                MigrationSuppression suppression;
+                try
+                {
+                    suppression = await _migrationGuard.GetRowSuppressionAsync(
+                        MigrationGuard.DocumentTable, guardedDocumentId, forContent: true, ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    if (Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.IsRecordNotFoundInChain(ex))
+                    {
+                        _logger.LogInformation(
+                            "RAG indexing job {JobId}: document {DocumentId} no longer exists; nothing to index.",
+                            job.JobId, guardedDocumentId);
+                        return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
+                    }
+
+                    _logger.LogWarning(
+                        "RAG indexing job {JobId}: document {DocumentId}'s migration-guard row read failed ({ExceptionType}); failing the job to retry.",
+                        job.JobId, guardedDocumentId, ex.GetType().Name);
+                    _telemetry.RecordRagIndexingJobFailure("migration_guard_unreadable");
+                    return JobOutcome.Failure(
+                        job.JobId, JobType,
+                        "The document's migration-guard row could not be read",
+                        job.Attempt, stopwatch.Elapsed);
+                }
+
                 if (suppression.IsSuppressed)
                 {
                     _logger.LogInformation(
