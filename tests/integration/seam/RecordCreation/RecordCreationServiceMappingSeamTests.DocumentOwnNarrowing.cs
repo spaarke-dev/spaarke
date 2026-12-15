@@ -191,6 +191,23 @@ public sealed partial class RecordCreationServiceMappingSeamTests
     }
 
     [Fact]
+    public async Task OwnNarrowing_ARestrictedCopiedFromAnotherColumnOfTheFilingParent_IsTheDocumentsOwn()
+    {
+        // uac-r2 pass 2 (K1): only the parent's own Access Permission, passed down, is inherited.
+        TheRestrictedMatter();
+        _sources[("sprk_matter", RestrictedMatter)]["sprk_confidentiality"] = new OptionSetValue(InheritedAccessPermission.Restricted);
+        Profile("sprk_matter", "sprk_document", Rule("sprk_confidentiality", "sprk_accesspermission", OptionSet));
+
+        var outcome = await Service().CreateAsync(ADocumentUnderTheRestrictedMatter(null), AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        var fields = _creates.Should().ContainSingle().Subject.Fields;
+        ((JsonElement)fields[InheritedAccessPermission.Column]!).GetInt32().Should().Be(InheritedAccessPermission.Restricted,
+            "the Copy rule filled the column from the parent's other column (the case under test)");
+        TheCreatedRecord().OwnPermission.Should().Be(InheritedAccessPermission.Restricted);
+    }
+
+    [Fact]
     public async Task OwnNarrowing_ARestrictedAnAdapterDefaultSets_IsTheDocumentsOwn()
     {
         TheRestrictedMatter();
@@ -338,12 +355,59 @@ public sealed partial class RecordCreationServiceMappingSeamTests
             Rule("sprk_matterdescription", "sprk_documentdescription", Memo),
             Rule(null, "sprk_documentdescription", Memo, Default, "x"),
             Rule("sprk_location", "sprk_location", Text),
+            Rule("sprk_confidentiality", "sprk_level", OptionSet),
         };
 
-        RecordCreationService.CopiedOnly(rules, ["sprk_accesspermission", "sprk_documentdescription", "sprk_other"])
+        RecordCreationService.CopiedOnly(rules, ["sprk_accesspermission", "sprk_documentdescription", "sprk_level", "sprk_other"])
             .Should().BeEquivalentTo(["sprk_accesspermission"],
-                "a Copy-only target counts (any case and spacing); a column a Default rule also targets, or no rule targets, does not");
+                "a Copy of the same column counts (any case and spacing); a column a Default rule also targets, a Copy from "
+                + "another column, or a column no rule targets does not");
     }
+
+    // ── The two guards behind the copied-set gate (uac-r2 pass 2, F4-2) ──────────────────────────────────────────────
+
+    private static DataverseWriteItemMapper.MappedItem ItemCarrying(int level) =>
+        new(JsonSerializer.Serialize(new Dictionary<string, object> { [InheritedAccessPermission.Column] = level }),
+            [InheritedAccessPermission.Column]);
+
+    private static IReadOnlyDictionary<string, JsonElement> Mapped(int level) =>
+        new Dictionary<string, JsonElement> { [InheritedAccessPermission.Column] = JsonSerializer.SerializeToElement(level) };
+
+    private static readonly IReadOnlySet<string> Copied =
+        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { InheritedAccessPermission.Column };
+
+    private static readonly IReadOnlySet<string> NoColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+    [Fact]
+    public void OwnNarrowing_Mapped_ACopyFromTheFilingParentStillCarried_IsInherited() =>
+        RecordCreationService.OwnAccessPermissionMapped(
+            ItemCarrying(InheritedAccessPermission.Restricted), Mapped(InheritedAccessPermission.Restricted), NoColumns, Copied)
+            .Should().BeTrue();
+
+    [Fact]
+    public void OwnNarrowing_Mapped_AColumnAnAdapterDefaultNowFills_IsOwn_EvenThoughACopyFilledItFirst()
+    {
+        // The strip removed the copied value and the displaced adapter default filled the column again (DI-024).
+        var defaults = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { InheritedAccessPermission.Column };
+
+        RecordCreationService.OwnAccessPermissionMapped(
+            ItemCarrying(InheritedAccessPermission.Restricted), Mapped(InheritedAccessPermission.Restricted), defaults, Copied)
+            .Should().BeFalse();
+    }
+
+    [Fact]
+    public void OwnNarrowing_Mapped_AValueThatDiffersFromTheCopy_IsOwn()
+    {
+        RecordCreationService.OwnAccessPermissionMapped(
+            ItemCarrying(InheritedAccessPermission.Limited), Mapped(InheritedAccessPermission.Restricted), NoColumns, Copied)
+            .Should().BeFalse();
+    }
+
+    [Fact]
+    public void OwnNarrowing_Mapped_NotInTheCopiedSet_IsOwn() =>
+        RecordCreationService.OwnAccessPermissionMapped(
+            ItemCarrying(InheritedAccessPermission.Restricted), Mapped(InheritedAccessPermission.Restricted), NoColumns, NoColumns)
+            .Should().BeFalse();
 
     [Fact]
     public void OwnNarrowing_NoOwnValue_StagesNothing() =>

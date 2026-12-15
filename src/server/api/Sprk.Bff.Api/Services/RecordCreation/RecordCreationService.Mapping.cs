@@ -536,9 +536,10 @@ internal sealed partial class RecordCreationService
     }
 
     /// <summary>
-    /// #4315: of the <paramref name="mapped"/> columns, those every rule targeting them is a Copy rule with a source field: a column
-    /// a Default, Concat or Template rule also targets is left out, whichever rule filled it (when unsure, the value is the row's
-    /// own). Case- and space-insensitive, as the engine names a target. Pure.
+    /// #4315: of the <paramref name="mapped"/> columns, those every rule targeting them is a Copy rule of the SAME column (its
+    /// source field names the target column): what the parent holds in that column, passed down. A column a Default, Concat or
+    /// Template rule also targets, or a Copy from another column, is left out, whichever rule filled it (uac-r2 pass 2: when
+    /// unsure, the value is the row's own). Case- and space-insensitive, as the engine names a column. Pure.
     /// </summary>
     internal static IReadOnlySet<string> CopiedOnly(IEnumerable<FieldMappingRuleEntity> rules, IEnumerable<string> mapped)
     {
@@ -547,7 +548,8 @@ internal sealed partial class RecordCreationService
             .GroupBy(r => r.TargetField.Trim(), StringComparer.OrdinalIgnoreCase)
             .ToDictionary(
                 g => g.Key,
-                g => g.All(r => r.MappingType == CreateTimeFieldMapping.MappingTypeCopy && !string.IsNullOrWhiteSpace(r.SourceField)),
+                g => g.All(r => r.MappingType == CreateTimeFieldMapping.MappingTypeCopy
+                                && string.Equals(r.SourceField?.Trim(), g.Key, StringComparison.OrdinalIgnoreCase)),
                 StringComparer.OrdinalIgnoreCase);
         return mapped
             .Where(c => byTarget.TryGetValue(c.Trim(), out var copyOnly) && copyOnly)
