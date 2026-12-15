@@ -80,11 +80,51 @@ export interface ProposalView {
   firmDescription: string | null;
 }
 
+/**
+ * ISS-076 (#4301, owner option A of task 196): the rule set writes the caller may make, as `GET /api/finance/rulesets/{id}` reports them,
+ * one flag per write route family, each computed by the server from that route's own authorization. A hint for the page only: the write
+ * routes still decide.
+ */
+export interface RuleSetPermissions {
+  /** PATCH a rule (the edit controls). */
+  canEditRule: boolean;
+  /** Accept and Reject. */
+  canDecideRule: boolean;
+  canPublish: boolean;
+  /** Save assignment. */
+  canAssign: boolean;
+  /** The "visible to firms" switch. */
+  canSetVisibility: boolean;
+}
+
+/** Every flag false: what the page uses when it knows nothing better (missing, garbled, loading, failed, a billing-admin 403). */
+export const NO_PERMISSIONS: Readonly<RuleSetPermissions> = Object.freeze({
+  canEditRule: false,
+  canDecideRule: false,
+  canPublish: false,
+  canAssign: false,
+  canSetVisibility: false,
+});
+
+/** The server's `permissions`, read strictly: a flag is true only when it is exactly `true`; anything missing or garbled is false. */
+export function parsePermissions(value: unknown): RuleSetPermissions {
+  const raw = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
+  return {
+    canEditRule: raw.canEditRule === true,
+    canDecideRule: raw.canDecideRule === true,
+    canPublish: raw.canPublish === true,
+    canAssign: raw.canAssign === true,
+    canSetVisibility: raw.canSetVisibility === true,
+  };
+}
+
 export interface RuleSetDetail {
   ruleSet: RuleSetSummary;
   /** Null until a drafting run has finished; `[]` for a run that left nothing out; a raw string if the stored list was not JSON. */
   notConverted: NotConvertedClause[] | string | null;
   proposals: ProposalView[];
+  /** The caller's write flags on this rule set ({@link parsePermissions} of the server's answer; all false when it sent none). */
+  permissions: RuleSetPermissions;
 }
 
 export interface ProposalEdited {
@@ -177,6 +217,26 @@ export type PageAccess = 'unknown' | 'admin' | 'readOnly';
 
 /** The page's access after a failed call: read-only only on the billing-admin refusal; any other failure leaves it as it was. */
 export const accessAfterFailure = (prev: PageAccess, f: ApiFailure): PageAccess => (isBillingAdminRefusal(f) ? 'readOnly' : prev);
+
+/**
+ * The write controls the page shows for the open rule set (ISS-076): exactly its server flags; none while it is not known (loading, a failed
+ * read, a reload that failed) and none after a billing-admin 403 (the backstop). A successful list grants nothing.
+ */
+export function writeControls(access: PageAccess, permissions: RuleSetPermissions | null | undefined): RuleSetPermissions {
+  if (access === 'readOnly' || !permissions) return { ...NO_PERMISSIONS };
+  return parsePermissions(permissions);
+}
+
+export const hasAnyWrite = (p: RuleSetPermissions): boolean => Object.values(p).some(v => v === true);
+
+/**
+ * Which read-only banner the page shows: `notAdmin` after a billing-admin 403; `noRights` when the open rule set's flags (known) are all
+ * false; none otherwise (no rule set open, or its flags not known yet).
+ */
+export function readOnlyBanner(access: PageAccess, openPermissions: RuleSetPermissions | null): 'notAdmin' | 'noRights' | null {
+  if (access === 'readOnly') return 'notAdmin';
+  return openPermissions && !hasAnyWrite(openPermissions) ? 'noRights' : null;
+}
 export const isEbillingDisabled = (f: ApiFailure): boolean => f.errorCode === CODE_EBILLING_DISABLED;
 /** The rule changed after the page showed it (or the set was edited / published meanwhile): reload and look again. */
 export const isStale = (f: ApiFailure): boolean => f.status === 409 && f.errorCode === CODE_CONCURRENT_EDIT;
@@ -270,7 +330,10 @@ export function createRuleSetApi(fetchFn: AuthenticatedFetchFn, bffBaseUrl: stri
 
   return {
     list: () => call<RuleSetSummary[]>(base),
-    get: id => call<RuleSetDetail>(`${base}/${enc(id)}`),
+    get: async id => {
+      const result = await call<RuleSetDetail>(`${base}/${enc(id)}`);
+      return result.ok ? { ok: true, value: { ...result.value, permissions: parsePermissions((result.value as Partial<RuleSetDetail> | null)?.permissions) } } : result;
+    },
 
     edit: (id, policyId, edit) =>
       call<ProposalEdited>(`${base}/${enc(id)}/proposals/${enc(policyId)}`, json('PATCH', edit)),
