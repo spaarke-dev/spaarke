@@ -71,4 +71,11 @@ rework: fix-round-1 task 606a
 - K1: a retired release that still has AppliedOn is served with no retired flag. When task 413 lands, add a retired field or refuse it in ReadRuleAsync only; provenance must keep explaining Tasks created under a retired release.
 - K2: ReleaseRulesReader.cs:140 - a fault loading the current index makes a healthy older release answer 503. Follow-up: catch it and fall through to the read by id.
 - K3: VerifiedReleaseCache (Capacity 4) is now shared with the browser, so admin browsing can evict provenance entries.
-- K4: no test over a release whose scan is pending (expected 503 store_unavailable). Add a fixture test when cheap.
+- K4 (corrected pass 2): a release whose scan is pending is never applied (`AppliedOn` is null), so the browser answers 404 `rules.release.not_found`, not 503. It stays 404 after the scan clears, until an import applies it. `ReleaseRulesReaderTests.Detail_NeverAppliedRelease_IsNotFound` covers it. The 503 for an applied release with a pending scan is `ProvenanceServiceTests.ScanPending_IsUnavailable`.
+
+## uac-r2 pass 2
+- F3 fixed: the never-applied release is tested (see K4).
+- F4 fixed: the two reads answer 503 only for a store or Dataverse fault (`HttpRequestException`, SDK `FaultException`, `Azure.RequestFailedException`, `IOException`, `TimeoutException`, or a timeout that is not the caller's cancellation). Any other exception reaches the global 500. The logger gets the exception. Test: `CodeBug_Is500Not503`.
+- F4 fixed: "gate before validation" is locked by `?top=0` and `?version=x` rows in the `Routes()` matrix of `ReleaseImportAuthTests` (a refused caller gets 401/403, never 400).
+- K5: the release id in the path depends on every network hop keeping `%2F` encoded. If a gateway ever decodes or rejects it, move the id to a query parameter.
+- K6: a cached older release is served without re-checking its files, the same as provenance and `CompiledIndexCache`.
