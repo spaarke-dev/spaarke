@@ -2244,3 +2244,8 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   - The initialDetail seam is accepted.
 - PR #4349 pass 2 (full) started on 8dbd86b6af.
 - PR #4354 at ee3c596f92: AGREE after two full passes. The failed-reload render test is K (no DOM test environment without the ws CVE #4342), with a follow-up linked to #4342. K1, K3 and K4 are in the body. Merge on the owner's go in ebilling's session.
+- PR #4356 (word-add-in 157) pass 1 (175a6e9016): CHANGES. No F1; S16, S17 and rule 5 hold; 7 of 7 mutants caught.
+  - F2: a Clear that fails after its confirm leaves C confirmed to the old record. Restore the prior status, and show the real outcome.
+  - F2: the pane doesn't refresh on unfinished.
+  - F4: extend the timing limit (b) to the communication path.
+  Rulings: item 4 (no AppendTo on the filled type's catalog row) is harmless, pre-existing and K, with no issue. Condition (e): after #4347 lands, CommunicationCrossTypeChangeAccessRefreshTests.cs:158 must flip to "the narrowing is kept"; check it in pass 2.
