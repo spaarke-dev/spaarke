@@ -7,7 +7,7 @@
 ## Now (2026-12-15): Spaarke 1.3.0 live, but the search skill isn't taking effect
 - **Dev:** BFF build 89 (884d3aa147) live since 2026-12-15 16:51:09Z, GATE PASS; rollback 88 (7ec14b022b). Builds 86–89 changed nothing in Api/Mcp.
 - **1.3.0 landed:** first upload (~03:45Z) didn't land; second did, Registry 1.3 by ~20:40Z (owner), Plugins page shows the 1.3.0 description. consolidation-r1 told for C3.
-- **#4238 re-test FAILED (20:41Z):** "search Spaarke for documents related to Monte Rosa" → spaarke_search_documents ok 46 rows, widget shown (resources/read), but the model still wrote grouped sections and tables below it. "find the NDA documents for Brightwater" → SharePoint/OneDrive, no Spaarke call. Skill not applied. Owner decides next step (wait and re-test / reopen #4238 / move the presentation rule into the tool description or result text).
+- **#4238 re-test FAILED (20:41Z):** "search Spaarke for documents related to Monte Rosa" → spaarke_search_documents ok 46 rows, widget shown (resources/read), but the model still wrote grouped sections and tables below it. "find the NDA documents for Brightwater" → SharePoint/OneDrive, no Spaarke call. Skill not applied.
 - **Briefing check on build 88 (owner go 2026-12-15):** "Give me my Spaarke daily briefing" in Copilot Chat → widget rendered; App Insights 03:41:43Z `spaarke_get_briefing` ok, 101 rows, 6437 ms (first call of the build).
 - **#4238 DONE:** PR #4239 merged f486aad978 (spaarke-search skill; Spaarke plugin 1.3.0). Register C3 (PR #4267) shows 1.3.0 READY TO UPLOAD; 1.4.0 (contracts-r2 task 042) contains it. **Package built 2026-12-15 from master's plugin sources:** `C:\tmp\spaarke-plugin-1.3.0\spaarke-plugin.zip`, 8 entries, app id 68427ffa-…, version 1.3.0, SHA-256 736BF540B8F84ADDF59F1FFEE413A62C3ACDFB21641D48FF287CDDE9A9251BF2, check-copilot-packages passes. **Owner (R6):** upload it in the admin center as a new version of the existing "Spaarke" app; then r2 re-tests the #4238 search prompt and reports the landed version to consolidation-r1 for C3.
 - **Worktrees removed 2026-12-15** (Remove-WorktreeSafe.ps1, owner go): C:\wtf5, C:\wtf5m, C:\code_files\spaarke-wt-fix-4238 (all clean, in master).
@@ -16,7 +16,8 @@
 - **Pending review:** contracts-r2 will send its Api/Mcp diff (Agreements tools, McpProfileNarrowing, [McpProfileGoverned] ArchTest) before its master PR; those tools are already on dev builds 83–85.
 - **mcp-r3:** design final v0.5 (7d55711f48), spec.md done on the r3 branch (D-004); the r3 session owns it. Q2/Q12 below are ANSWERED (no REST update route, shared update service as ADR exception; Assigned To = the record's own field).
 - **Open:** the project CLAUDE.md "Next action" line is stale. #4296/#4297 (rules tools reachability and routing) filed by rules-engine-r1.
-- **Exact next action:** the owner's choice on the failed #4238 re-test.
+- **#4238 reopened; owner chose "Fix in the tool" (2026-12-15).** PR #4355 (branch fix/mcp-r2-4238-search-result-note, worktree C:\code_files\spaarke-wt-fix-4238b, 109a60eba9): fixed "present once" line after the header of every search page with hits (`SearchToolSupport.PresentOnceNote`/`TextOf`). Tests 114 pass, ArchTests Mcp 41/41, must-fire seeded. CI running.
+- **Exact next action:** when #4355's CI is green, ask the owner to merge; then ask uac-r2 for a dev deploy (owner go per SHA); re-test "search Spaarke for documents related to Monte Rosa" in Copilot Chat (expect widget + one sentence); then remove worktree spaarke-wt-fix-4238b with Remove-WorktreeSafe.ps1.
 
 ## State: nothing in flight
 - **Merged 2026-12-07 and live on dev** in candidate 65 (b841ac0897, 05:36:57Z, GATE PASS): #3817 (#3232), #3825 (#3615/#3178), #3830 (sampler, #2158/#3801), #3840 (log defaults, #3801).
