@@ -139,6 +139,7 @@ public class EngineRightStampGuardTests
     /// </summary>
     private static readonly string[] NamingFiles =
     [
+        "Services/Rules/Evaluation/EngineOpenBlockReader.cs", // task 411c S3: reads by the stamp (the query's filter and its K3 re-check), never writes
         "Services/Rules/Evaluation/EvaluateActionJobHandler.cs",
         "Services/Rules/Execution/ClaimOnlyRow.cs",
         "Services/Rules/Execution/EngineEventColumns.cs",
