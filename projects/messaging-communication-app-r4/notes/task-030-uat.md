@@ -18,7 +18,7 @@ Started 2026-12-15, after dev BFF build 89 (884d3aa147, master 098dd79cd6 incl. 
 | BFF | 89, 884d3aa147 (live 16:51:09Z, GATE PASS) | yes: 186b3207c3 and 396ea25d18 are ancestors of 098dd79cd6 |
 | Conversation Panel PCF | 1.18.16 (284ee8c530), live since 2026-12-10 | yes: f9b4a81f42 is an ancestor |
 | SpaarkeAi Console (workspace widget) | `sprk_spaarkeai`, modified 2026-12-15 11:00 | yes: served bundle (6,642,150 bytes) has the flag reader (`messageAttachments` x1, `onUploadLocalAttachment` x27) |
-| Conversation code page | `sprk_communicationconversationpage.html`, modified 2026-12-07 02:53 | **no**: predates f9b4a81f42 (2026-12-08); served page has neither string. Needs a deploy from master |
+| Conversation code page | `sprk_communicationconversationpage.html`, modified 2026-12-07 02:53 | was **no** (predated f9b4a81f42); **deployed 2026-12-15 20:23:39Z** from origin/master 02cf5ef66a (page + shared libs identical to 098dd79cd6): live copy byte-identical to the build (1,553,008 bytes), `messageAttachments` present |
 
 Gate: `GET https://spaarke-bff-dev.azurewebsites.net/api/config` answers `featureFlags: {}` (2026-12-15), so Attach is hidden in every host.
 Switching it on = App Service setting `PublicConfig__FeatureFlags__messageAttachments=true` (restart); needs the owner's go here.
@@ -35,4 +35,4 @@ Gate ON 2026-12-15 17:48:31Z: uac-r2 set PublicConfig__FeatureFlags__messageAtta
 
 (pending)
 
-No deploy command has been run from this session.
+Code page deploy — ONE-TIME EXCEPTION to project CLAUDE.md §5 (no deploys from this project's sessions), owner go given in this session 2026-12-15 ("Deploy it from here"), after uac-r2 said host deploys are not its job. Built with the code-page-deploy procedure (shared @spaarke/auth and @spaarke/ui-components rebuilt, Vite cache cleared, `npm run build`), uploaded and published with `scripts/Deploy-WebResourceInline.ps1` to web resource 4529e3ae-3c85-f111-8076-7ced8ddc4a05. Rollback: redeploy the previous page build. No other deploy has been run from this session; the exception covers only this page.

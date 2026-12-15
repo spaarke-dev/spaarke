@@ -7,11 +7,11 @@
 
 | Field | Value |
 |---|---|
-| **Active task** | **Task 030 — attachments UAT on dev (in progress).** Dev BFF build 89 (884d3aa147) carries 004 + #3880; PCF 1.18.16 and the Console (`sprk_spaarkeai`, 2026-12-15 11:00) carry the attach code (f9b4a81f42). Gate ON since 17:48:31Z (uac-r2, owner go in its session; health PASS). **Conversation code page `sprk_communicationconversationpage.html` on dev is from 2026-12-07 (no attach code)**: uac-r2 deploys only the BFF and says host deploys are ours, which conflicts with this project's no-deploy rule — WAITING ON OWNER (deploy from here as a one-time exception, someone else deploys, or UAT the other two hosts first). Evidence: notes/task-030-uat.md. |
+| **Active task** | **Task 030 — attachments UAT on dev (in progress).** Dev BFF build 89 (884d3aa147) carries 004 + #3880; PCF 1.18.16 and the Console (`sprk_spaarkeai`, 2026-12-15 11:00) carry the attach code (f9b4a81f42). Gate ON since 17:48:31Z (uac-r2, owner go in its session; health PASS). Conversation code page deployed from here 2026-12-15 20:23:39Z as a one-time exception (owner go in this session; master 02cf5ef66a; live copy verified byte-identical). All three hosts now carry the attach code. Evidence: notes/task-030-uat.md. |
 | **Previously** | None runnable. Task 031 done 2026-12-13 (spaarke-acs-dev deleted with the owner's go, verified; owner confirmed sends before and after; notes/task-031-notes.md). Remaining: **030** (UAT of attach/open, blocked on #3880, word-add-in-r1) and **090** wrap-up (after 030; run /test-diet). |
 | **Branch / worktree** | `work/messaging-communication-app-r4` in `C:/code_files/spaarke-worktrees/demo-w2-ai-content-c381ab`. PR #4219 merged (447c149ce8), #4114 closed; dev runs candidate 81 (e919ae9070, gate PASS). |
 | **Portfolio** | Project Issue #3887, Board #2, Epic #431. Board says Tasks Completed = 12 (synced 2026-12-10); actual 16/18. Sync failed 2026-12-13: the gh token lacks `read:project`/`project` scope (`gh auth refresh -s project`). |
-| **Next action** | Owner decision on the code page deploy, then run the UAT checks with the owner (task 030 acceptance criteria) and record them in notes/task-030-uat.md. PR #4314 merged 2026-12-15 (fdddc903f8; #4211 + #4212 closed; uac-r2 AGREE; reaches dev with uac-r2's next BFF deploy). Open follow-ups: #4236 (D10), #4318, #4319; close #3902 after an ACME deploy. |
+| **Next action** | Run the UAT checks with the owner (task 030 acceptance criteria) and record them in notes/task-030-uat.md. PR #4314 merged 2026-12-15 (fdddc903f8; #4211 + #4212 closed; uac-r2 AGREE; reaches dev with uac-r2's next BFF deploy). Open follow-ups: #4236 (D10), #4318, #4319; close #3902 after an ACME deploy. |
 
 ## Open with the owner / others
 
