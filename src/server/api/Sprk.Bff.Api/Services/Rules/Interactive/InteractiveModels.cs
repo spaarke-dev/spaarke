@@ -28,8 +28,12 @@ public sealed record InteractiveCommitRequest(Guid RightId, string? PlanHash, Gu
 /// <param name="TypeCode">The Task or Action type code, for a CreateTask intent.</param>
 /// <param name="MemberKey">The family member key, when the intent has one.</param>
 /// <param name="Explanation">What it will do and why: the intent, its gate and the derivation, with the assurance tier of its rule.</param>
+/// <param name="DueDate">The date the planned Task (or renewal period) is due, <c>yyyy-MM-dd</c>; null when the intent has none (task 604: the read-only
+/// MCP tools carry the plan's dates in canonical ISO form, so an answer's dates can be checked against them, task 605).</param>
+/// <param name="FinalDueDate">The planned Task's final (last possible) due date, <c>yyyy-MM-dd</c>, when the rule gives one.</param>
 public sealed record InteractiveIntentView(
-    string IntentId, string Kind, string Gate, string RuleKey, int RuleVersion, string? TypeCode, string? MemberKey, string Explanation);
+    string IntentId, string Kind, string Gate, string RuleKey, int RuleVersion, string? TypeCode, string? MemberKey, string Explanation,
+    string? DueDate = null, string? FinalDueDate = null);
 
 /// <summary>
 /// A reason the plan decided nothing, or less: kind, rule, member and the names of missing facts. A plan diagnostic never carries a message (it can

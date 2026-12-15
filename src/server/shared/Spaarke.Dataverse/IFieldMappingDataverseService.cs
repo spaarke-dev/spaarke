@@ -112,6 +112,22 @@ public interface IFieldMappingDataverseService
         long expectedVersion,
         CancellationToken ct = default);
 
+    /// <summary>
+    /// Creates a row with <paramref name="recordId"/> and NEVER updates one: an app-only PATCH sent only with <c>If-None-Match: *</c>,
+    /// which turns Dataverse's default upsert into create-only (spaarke-rules-engine-r1 task 407b, uac-r2 option A). A row that already
+    /// holds the id is refused by Dataverse (HTTP 412) and surfaces as <see cref="RecordIdTakenException"/>; nothing is written and nothing
+    /// is retried as an update.
+    /// </summary>
+    /// <exception cref="RecordIdTakenException">A row already holds <paramref name="recordId"/> (HTTP 412); it was not touched.</exception>
+    /// <remarks>A default body so a test double that never creates by a fixed id need not implement it; the one implementation is
+    /// <c>DataverseWebApiService</c>.</remarks>
+    Task CreateRecordFieldsOnlyAsync(
+        string entityLogicalName,
+        Guid recordId,
+        Dictionary<string, object?> fields,
+        CancellationToken ct = default) =>
+        throw new NotSupportedException("This Dataverse service does not create rows by a fixed id.");
+
     Task<FieldMappingProfileEntity?> GetFieldMappingProfileWithRulesAsync(
         string sourceEntity,
         string targetEntity,

@@ -210,6 +210,76 @@ public class EvaluateActionJobHandlerResumeTests
         state.Execution.Should().BeNull("nothing was executed");
     }
 
+    // ── Task 411-pre: the office zones of the run's own release ──
+
+    /// <summary>A partial execution, then a later release applied: the redelivery resumes the stored plan.</summary>
+    private static async Task<(EvaluationRig Rig, EvaluateActionPayload Payload, PlanExecutionRequest First)> PartialThenLaterReleaseAsync()
+    {
+        var (rig, payload) = await RigWithIntentsAsync();
+        rig.Executor.Result = new PlanExecutionResult(PlanExecutionState.Failed, "rules.exec.partial");
+        (await rig.RunAsync(payload)).Status.Should().Be(JobStatus.Failed);
+        var first = rig.Executor.Requests.Should().ContainSingle().Subject;
+        await ApplyLaterReleaseAsync(rig);
+        rig.Executor.Result = new PlanExecutionResult(PlanExecutionState.Executed);
+        return (rig, payload, first);
+    }
+
+    private static Guid ReleaseRowOf(string releaseId) =>
+        Sprk.Bff.Api.Services.Rules.Release.ReleaseManifestRow.RuleSetIdFor(Sprk.Bff.Api.Services.Signals.RuleDomains.PolicyDomainDocketing, releaseId);
+
+    [Fact(DisplayName = "411-pre: the job's evaluation hands the executor the zone of every calendar of the release it evaluated under")]
+    public async Task The_evaluation_hands_the_executor_its_releases_office_zones()
+    {
+        var (rig, payload) = await RigWithIntentsAsync();
+
+        (await rig.RunAsync(payload)).Status.Should().Be(JobStatus.Completed);
+
+        var zones = rig.Executor.Requests.Should().ContainSingle().Subject.OfficeZones;
+        zones.Should().NotBeNull().And.NotBeEmpty();
+        zones!.Values.Should().Contain("America/New_York", "the committed release's USPTO calendar is New York's");
+        zones.Values.Should().OnlyContain(id => Sprk.Bff.Api.Services.Rules.Execution.EngineEventColumns.ZoneIdProblem(id) == null);
+    }
+
+    [Fact(DisplayName = "411-pre must-not-fire: a resumed plan is handed the zones of its own release, read by its id after a later release was applied")]
+    public async Task A_resumed_plan_gets_the_zones_of_its_own_release()
+    {
+        var (rig, payload, first) = await PartialThenLaterReleaseAsync();
+
+        (await rig.RunAsync(payload, deliveryCount: 2)).Status.Should().Be(JobStatus.Completed);
+
+        var resumed = rig.Executor.Requests[1];
+        resumed.ReleaseId.Should().Be(first.ReleaseId);
+        resumed.OfficeZones.Should().NotBeNull().And.BeEquivalentTo(first.OfficeZones);
+    }
+
+    [Theory(DisplayName = "411-pre must-fire: a resumed plan whose release cannot be read by its id (gone, not the content the run recorded, or the run recorded none) is handed no zones, never the current release's; the plan still executes")]
+    [InlineData("gone")]
+    [InlineData("content_hash_changed")]
+    [InlineData("content_hash_missing")]
+    public async Task A_resumed_plan_whose_release_cannot_be_read_gets_no_zones(string damage)
+    {
+        var (rig, payload, first) = await PartialThenLaterReleaseAsync();
+        var row = ReleaseRowOf(first.ReleaseId);
+        rig.Store.RuleSets.Rows.Should().ContainKey(row, "the test's premise: the run's release row is the one read by its id");
+        if (damage == "gone")
+            rig.Store.RuleSets.Rows.TryRemove(row, out _);
+        else
+        {
+            // The row and its bundle still verify; only the run's own record of its release content differs (a release id re-used) or is absent.
+            var state = rig.StoredState(EvaluationRig.RunId(payload));
+            state.ReleaseContentHash.Should().NotBeNull("the test's premise: the run recorded its release's content hash");
+            state.ReleaseContentHash = damage == "content_hash_missing" ? null : "sha256:" + new string('b', 64); // uac-r2 pass 1 K-b
+            rig.Rows.ForeignWrite(EvaluationRig.RunId(payload), new Dictionary<string, object> { [RunRecorder.ResultColumn] = state.Serialize() });
+        }
+
+        (await rig.RunAsync(payload, deliveryCount: 2)).Status.Should().Be(JobStatus.Completed, "a missing zone never stops the plan");
+
+        var resumed = rig.Executor.Requests[1];
+        resumed.ReleaseId.Should().Be(first.ReleaseId);
+        PlanJson.Hash(resumed.Plan).Should().Be(PlanJson.Hash(first.Plan));
+        resumed.OfficeZones.Should().BeNull("the current release is never read in the run's release's place");
+    }
+
     /// <summary>An executor that records the request and answers through a script (which may throw).</summary>
     private sealed class ScriptedExecutor(Func<PlanExecutionRequest, PlanExecutionResult> answer) : IPlanExecutor
     {

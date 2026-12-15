@@ -271,6 +271,9 @@ jobs:
   # 2026-12-13 (bff-test-host-sharing-r1 task 039): api-insights-integration 20 and api-seam 34 min
   # caps after Phase 3; see the shards. api-ai-finance-external 28 min by owner decision (2x its slowest run).
   #
+  # 2026-12-14: the seam namespaces ALSO run BLOCKING in ci-tier1-blocking.yml `bff-seam-tests`; they stay
+  # in these shards so the nightly mirror keeps running them (TestShardFilterSyncGuardTests).
+  #
   # Each shard writes its own verdict; `full-unit-tests` (below) aggregates them,
   # so the PR comment keeps one line and a cancelled or crashed shard reads as a
   # failure, never as green.

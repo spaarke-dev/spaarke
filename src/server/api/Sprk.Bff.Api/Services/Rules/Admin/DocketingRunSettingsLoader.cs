@@ -5,6 +5,7 @@ using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Notify;
 
 namespace Sprk.Bff.Api.Services.Rules.Admin;
 
@@ -151,9 +152,63 @@ public sealed class DocketingRunSettingsLoader
         }
 
         var assignees = AssigneesOf(settings);
-        return byRule.Count == 0 && byRuleAndKind.Count == 0 && assignees.IsEmpty
+        var noticeGroups = NoticeGroupsOf(settings);
+        return byRule.Count == 0 && byRuleAndKind.Count == 0 && assignees.IsEmpty && noticeGroups.IsEmpty
             ? GateSettings.None
-            : new GateSettings { ByRuleKey = byRule, ByRuleKeyAndKind = byRuleAndKind, Assignees = assignees };
+            : new GateSettings { ByRuleKey = byRule, ByRuleKeyAndKind = byRuleAndKind, Assignees = assignees, NoticeGroups = noticeGroups };
+    }
+
+    /// <summary>
+    /// Task 407c: the notice groups of a stored settings body (<c>noticeGroups.groups</c>; absent: none), a team role code to its notice
+    /// group team. An entry that does not read structurally, a role named twice, or a team id that is not a non-empty GUID (changed outside
+    /// the settings service) throws <see cref="DocketingSettingsUnavailableException"/>, never an empty snapshot (fail closed, as gates).
+    /// Whether the team may be a notice group is not decided here: the Notify handler checks the team at every delivery (<see cref="NoticeGroups"/>).
+    /// </summary>
+    internal static NoticeGroupSettings NoticeGroupsOf(JsonObject settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        if (!settings.TryGetPropertyValue("noticeGroups", out var section) || section is null)
+        {
+            return NoticeGroupSettings.None;
+        }
+
+        if (section is not JsonObject noticeGroups || noticeGroups["groups"] is not JsonArray groups)
+        {
+            throw new DocketingSettingsUnavailableException("notice-groups-unreadable");
+        }
+
+        // Owner decision 2026-12-13: the cap is a setting (default 50) under the hard maximum (uac-r2 condition). A value that is not a whole
+        // number in 1..HardMaxMembers (a body changed outside the settings service, which the schema refuses at save) fails closed.
+        var maxMembers = NoticeGroups.DefaultMaxMembers;
+        if (noticeGroups.TryGetPropertyValue("maxMembers", out var cap) && cap is not null)
+        {
+            // A whole number as JSON Schema "integer" reads it (50 and 50.0 alike); a string, a fraction or a value out of range is refused.
+            if (cap is not JsonValue capValue || cap.GetValueKind() != JsonValueKind.Number || !capValue.TryGetValue<decimal>(out var number)
+                || number != decimal.Truncate(number) || number < 1 || number > NoticeGroups.HardMaxMembers)
+            {
+                throw new DocketingSettingsUnavailableException("notice-groups-unreadable");
+            }
+
+            maxMembers = (int)number;
+        }
+
+        var byRole = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        foreach (var node in groups)
+        {
+            if (node is not JsonObject entry || DocketingSettingsValidator.Text(entry["role"]) is not { Length: > 0 } role
+                || !Guid.TryParse(DocketingSettingsValidator.Text(entry["teamId"]), out var teamId) || teamId == Guid.Empty
+                || DocketingSettingsValidator.UpperCasePersonRoleCodes.Contains(role)
+                || !ContentEnumNames.TryParse<RuleNoticeTeamRole>(role, out _)
+                || !byRole.TryAdd(role, teamId))
+            {
+                // uac-r2 407c pass 2 condition 1, the runtime twin of K5c: an upper-case code that names one person is never a notice group
+                // key, even in a body that did not come through the settings service (which refuses it at save). RV074 follow-up: nor is any code
+                // outside the closed notice team role list (RuleNoticeTeamRole).
+                throw new DocketingSettingsUnavailableException("notice-groups-unreadable");
+            }
+        }
+
+        return byRole.Count == 0 ? NoticeGroupSettings.None : new NoticeGroupSettings { TeamByRole = byRole, MaxMembers = maxMembers };
     }
 
     /// <summary>

@@ -169,8 +169,7 @@ public sealed class NotifyHandlerTests
 
     [Theory(DisplayName = "407a (ruling B, must fire): a role outside the closed map (a team, a content label) is not mapped: coded, nothing read or written")]
     [InlineData("RESPONSIBLE_ATTORNEY")]
-    [InlineData("DOCKETING_TEAM")]
-    [InlineData("ANNUITY_TEAM")]
+    [InlineData("LEGAL_TEAM")] // outside the closed notice team list (a closed team code falls back: NoticeGroupNotifyTests)
     [InlineData("assignedattorney1")] // ordinal: no case folding
     [InlineData("sprk_assignedattorney1")] // a column is not a role code
     public async Task ARoleOutsideTheClosedMap_IsCoded_AndNothingIsReadOrWritten(string role)
@@ -650,7 +649,9 @@ public sealed class NotifyHandlerTests
                 scopes,
                 new OutboxService(dataverse.Object, NullLogger<OutboxService>.Instance),
                 new RecordingDelivery(this),
-                logger);
+                logger,
+                GateSettings.None,
+                new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
         }
 
         private sealed class RecordingAccess(World world) : NotificationRecipientAccess(null!, null!, null!, null!, null!, null!, null!, NullLogger<NotificationRecipientAccess>.Instance)

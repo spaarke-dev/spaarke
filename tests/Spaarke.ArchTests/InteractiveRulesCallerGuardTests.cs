@@ -1,4 +1,6 @@
 using System.Security.Claims;
+using Sprk.Bff.Api.Api.Filters;
+using Sprk.Bff.Api.Api.Mcp.LegalOperations.Rules;
 using Sprk.Bff.Api.Api.Rules;
 using Sprk.Bff.Api.Services.Rules.Interactive;
 using Xunit;
@@ -22,11 +24,16 @@ public class InteractiveRulesCallerGuardTests
 {
     private static readonly string[] Entries = [nameof(InteractiveRulesService.PreviewAsync), nameof(InteractiveRulesService.CommitAsync)];
 
-    /// <summary>The only callers: the two route handlers of <c>RulesInteractiveEndpoints.cs</c>.</summary>
+    /// <summary>
+    /// The only callers: the two route handlers of <c>RulesInteractiveEndpoints.cs</c>, and (task 604, FR-38) the read-only MCP tools' one path to the
+    /// PREVIEW, <see cref="RulesToolSupport.PreviewAsCallerAsync"/>, which runs the route's own decisions first (pinned by
+    /// <see cref="TheToolPath_PreviewsOnly_AfterTheRoutesOwnDecisions"/>). Nothing outside the route handlers commits.
+    /// </summary>
     private static readonly (Type Type, string Method)[] Allowed =
     [
         (typeof(RulesEndpoints), nameof(RulesEndpoints.PreviewAction)),
         (typeof(RulesEndpoints), nameof(RulesEndpoints.CommitAction)),
+        (typeof(RulesToolSupport), nameof(RulesToolSupport.PreviewAsCallerAsync)),
     ];
 
     private static readonly Lazy<IReadOnlyList<Type>> BffTypes = new(() => typeof(Program).Assembly.GetTypes());
@@ -41,9 +48,33 @@ public class InteractiveRulesCallerGuardTests
             "InteractiveRulesService.PreviewAsync/CommitAsync trust the record-route filter of RulesInteractiveEndpoints.cs (the caller's Write on the " +
             "Action) and reach the plan executor; call them only from PreviewAction/CommitAction there. Outside:\n" + string.Join("\n", outside));
 
-        // The guard is armed: both handlers are found calling the service.
+        // The guard is armed: every allowed caller is found calling the service.
         Assert.Contains(Allowed[0], callers);
         Assert.Contains(Allowed[1], callers);
+        Assert.Contains(Allowed[2], callers);
+    }
+
+    [Fact(DisplayName = "604: the MCP tools' path calls PreviewAsync only (never CommitAsync), after the preview route's own decisions (internal caller, then Write on the Action)")]
+    public void TheToolPath_PreviewsOnly_AfterTheRoutesOwnDecisions()
+    {
+        var tool = IlCallScan.WithNested(typeof(RulesToolSupport)).ToList();
+        var calls = IlCallScan.MethodReferences(tool)
+            .Select(r => (Source: IlCallScan.SourceMethodName(r.Caller, r.CallerMethod), r.Target))
+            .ToList();
+
+        // Nothing in the tool support commits.
+        Assert.DoesNotContain(calls, c => c.Target.DeclaringType == typeof(InteractiveRulesService) && c.Target.Name == nameof(InteractiveRulesService.CommitAsync));
+
+        // The preview path asks the route's decisions (AuthorizeAsync) with the route's operation, and AuthorizeAsync asks exactly the two shared decisions.
+        Assert.Contains(calls, c => c.Source == nameof(RulesToolSupport.PreviewAsCallerAsync) && c.Target.DeclaringType == typeof(RulesToolSupport)
+                                    && c.Target.Name == nameof(RulesToolSupport.AuthorizeAsync));
+        Assert.Contains(IlCallScan.StringLoads(tool), s => IlCallScan.SourceMethodName(s.Caller, s.CallerMethod) == nameof(RulesToolSupport.PreviewAsCallerAsync)
+                                                           && s.Value == "write");
+        Assert.Contains(calls, c => c.Source == nameof(RulesToolSupport.AuthorizeAsync) && c.Target.DeclaringType == typeof(RulesEndpoints)
+                                    && c.Target.Name == nameof(RulesEndpoints.DecideInternalCallerAsync));
+        Assert.Contains(calls, c => c.Source == nameof(RulesToolSupport.AuthorizeAsync)
+                                    && c.Target.DeclaringType == typeof(RecordRouteAccessAuthorizationFilter)
+                                    && c.Target.Name == nameof(RecordRouteAccessAuthorizationFilter.DecideRouteRecordAsync));
     }
 
     [Fact(DisplayName = "408 review K2 guard controls: a call from any other class fires (directly and in a lambda); naming the methods does not")]

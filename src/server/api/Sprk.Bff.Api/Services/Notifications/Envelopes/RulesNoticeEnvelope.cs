@@ -16,8 +16,14 @@ namespace Sprk.Bff.Api.Services.Notifications.Envelopes;
 /// </remarks>
 public sealed record RulesNoticeEnvelope
 {
-    /// <summary>The outcome kind a rules notice carries (<see cref="OutcomeKind"/>). R1 has one: a Notify outcome.</summary>
+    /// <summary>The outcome kind a rules notice carries (<see cref="OutcomeKind"/>) for a Notify outcome.</summary>
     public const string NotifyOutcomeKind = "Notify";
+
+    /// <summary>
+    /// The outcome kind of the miss notice (task 411d): the miss sweep marked the Task the notice names missed. The notice names only that
+    /// Task (<c>sprk_event</c>); the rule key is the Task's stamp.
+    /// </summary>
+    public const string TaskMissedOutcomeKind = "task-missed";
 
     /// <summary>Discriminator. MUST be <see cref="NotificationKind.RulesNotice"/> (enforced by <see cref="Validate"/>).</summary>
     [JsonPropertyName("kind")]
@@ -35,7 +41,7 @@ public sealed record RulesNoticeEnvelope
     [JsonPropertyName("ruleKey")]
     public required string RuleKey { get; init; }
 
-    /// <summary>The outcome kind (<see cref="NotifyOutcomeKind"/>).</summary>
+    /// <summary>The outcome kind (<see cref="NotifyOutcomeKind"/> or <see cref="TaskMissedOutcomeKind"/>).</summary>
     [JsonPropertyName("outcomeKind")]
     public required string OutcomeKind { get; init; }
 

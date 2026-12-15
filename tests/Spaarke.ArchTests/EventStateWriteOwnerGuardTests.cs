@@ -84,6 +84,9 @@ public sealed class EventStateWriteOwnerGuardTests
                     (10, "sprk_communication's own status (send, delivery, delete), not sprk_event."),
                 ["src/server/api/Sprk.Bff.Api/Services/Communication/EmailUploadCaptureService.cs"] =
                     (2, "sprk_communication's status at capture, not sprk_event."),
+                ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Notify/EmailDraftHandler.cs"] =
+                    (2, "sprk_communication's Draft status and statecode at create (the rules engine's email draft, spaarke-rules-engine-r1 task 407b; "
+                        + "Draft only, pinned by EmailDraftOutcomeGuardTests), not sprk_event: the file names sprk_event only as a filing table."),
                 ["src/server/api/Sprk.Bff.Api/Services/Signals/SignalWriter.cs"] =
                     (2, "sprk_signal's due date (the subject's date it last saw), not sprk_event."),
                 ["src/server/api/Sprk.Bff.Api/Services/Workspace/TodoGenerationService.cs"] =
@@ -104,7 +107,9 @@ public sealed class EventStateWriteOwnerGuardTests
                 ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventWriter.cs"] =
                     (4, "Not hand-written columns: each payload is BUILT by the owner and only TRANSLATED from its Web API shapes into SDK values for the engine's conditional writes. "
                         + "1 site: the due date (EventStateColumns.AddDueDate, with its reschedule stamp; spaarke-rules-engine-r1 task 413a-1, design escalation D1(a) / point 7). "
-                        + "3 sites: the status triple of a person's close (EventStateColumns.AddStatus: statuscode, statecode, sprk_completeddate; task 409a design D1, the 'SDK form of AddStatus' of Q-404-2; the status owner is unchanged)."),
+                        + "3 sites: the status triple of a person's close (EventStateColumns.AddStatus: statuscode, statecode, sprk_completeddate; task 409a design D1, the 'SDK form of AddStatus' of Q-404-2; the status owner is unchanged). "
+                        + "Task 411a (design decision 2) reuses the SAME 3 sites, adding none: the miss sweep's Miss route (MarkMissedAsync, the sweep its only caller) builds its close "
+                        + "with EventStateColumns.AddStatus(Closed) through the same CloseFields translation, so a miss moves the status only as the owner builds it."),
             }),
         new(
             "sprk_event engine stamps (spaarke-rules-engine-r1 task 305)",

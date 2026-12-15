@@ -1926,10 +1926,15 @@ public partial class RouteAuthorizationGuardTests
                     // spaarke-rules-engine-r1 task 422 (uac-r2 K1): an identity precondition by design. It asks the one externality
                     // definition and passes an internal caller to next; it asks nothing about a record (the route's record decisions are
                     // its two AddRecordRouteAccessAuthorizationFilter calls after it).
+                    // Task 604 (uac-r2 pass 1 K1): the classification lives in ONE method the filter calls, ClassifyInternalCallerAsync, which
+                    // the MCP rules tools reach too; both bodies are held to the same evidence.
                     var body = MethodBody(code, "RequireInternalCallerAsync");
-                    return Regex.IsMatch(body, @"CallerExternality\s*\.\s*ClassifyCallerAsync\s*\(")
+                    var classify = MethodBody(code, "ClassifyInternalCallerAsync");
+                    return Regex.IsMatch(body, @"ClassifyInternalCallerAsync\s*\(")
+                           && Regex.IsMatch(classify, @"CallerExternality\s*\.\s*ClassifyCallerAsync\s*\(")
                            && Regex.IsMatch(body, @"return\s+await\s+next\s*\(")
-                           && !ConsultsAny(body, RecordLevelTokens);
+                           && !ConsultsAny(body, RecordLevelTokens)
+                           && !ConsultsAny(classify, RecordLevelTokens);
                 }
 
             case "AddEndpointFilter<CommunicationAuthorizationFilter>":

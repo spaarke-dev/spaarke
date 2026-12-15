@@ -2,10 +2,12 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Json.Schema;
+using Spaarke.Dataverse;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Notify;
 
 namespace Sprk.Bff.Api.Services.Rules.Admin;
 
@@ -71,6 +73,24 @@ public static class DocketingSettingsErrors
 
     /// <summary>Task 421: two assignee overrides name the same Task type, or the same rule key.</summary>
     public const string DuplicateAssigneeOverride = "rules.settings.duplicate_assignee_override";
+
+    /// <summary>Task 407c: two notice groups name the same role.</summary>
+    public const string DuplicateNoticeGroup = "rules.settings.duplicate_notice_group";
+
+    /// <summary>Task 407c: a notice group names a person role (TaskAssigneeRoles), which resolves through its contact column, never a team.</summary>
+    public const string NoticeGroupPersonRole = "rules.settings.notice_group_person_role";
+
+    /// <summary>Task 407c (RV074 follow-up): a notice group names a code outside the closed notice team role list (<c>RuleNoticeTeamRole</c>).</summary>
+    public const string NoticeGroupUnknownRole = "rules.settings.notice_group_unknown_role";
+
+    /// <summary>Task 407c owner decision 2026-12-13 (save-time check): no team has the notice group's team id. 400.</summary>
+    public const string NoticeGroupTeamMissing = "rules.settings.notice_group_team_missing";
+
+    /// <summary>Task 407c owner decision 2026-12-13 (save-time check): the team may not be a notice group (the delivery eligibility rules). 400.</summary>
+    public const string NoticeGroupTeamIneligible = "rules.settings.notice_group_team_ineligible";
+
+    /// <summary>Task 407c owner decision 2026-12-13 (save-time check): the team could not be read, so it was not checked; nothing is saved. 503.</summary>
+    public const string NoticeGroupTeamUnverified = "rules.settings.notice_group_team_unverified";
 }
 
 /// <summary>One problem a settings document has: its stable code, the JSON pointer it is at, and a sentence safe to show (ids and codes only).</summary>
@@ -208,11 +228,12 @@ public static class DocketingSettingsValidator
         var disables = entries.Count(e => e is JsonObject entry && entry["enabled"] is JsonValue enabled && enabled.TryGetValue<bool>(out var on) && !on);
         var assignment = settings["taskAssignment"]?["overrides"] as JsonArray ?? [];
         var assignmentProblems = CheckAssigneeOverrides(assignment);
+        var noticeGroupProblems = CheckNoticeGroups(settings["noticeGroups"]?["groups"] as JsonArray ?? []);
         if (rules is null)
         {
             return excluded.Count + overrides.Count + suppressed.Count + disables + assignment.Count > 0
-                ? [.. assignmentProblems, new(DocketingSettingsErrors.NoRelease, "", "No rules release is applied, so rule keys, Task types and reminder sets cannot be checked. Apply a rules release first.")]
-                : [];
+                ? [.. assignmentProblems, .. noticeGroupProblems, new(DocketingSettingsErrors.NoRelease, "", "No rules release is applied, so rule keys, Task types and reminder sets cannot be checked. Apply a rules release first.")]
+                : noticeGroupProblems;
         }
 
         var byKey = rules.GroupBy(r => r.Document.RuleKey, StringComparer.Ordinal)
@@ -297,6 +318,7 @@ public static class DocketingSettingsValidator
         }
 
         problems.AddRange(assignmentProblems);
+        problems.AddRange(noticeGroupProblems);
         var taskTypes = rules.SelectMany(r => TaskTypesOf(r.Document)).ToHashSet(StringComparer.Ordinal);
         for (var i = 0; i < assignment.Count; i++)
         {
@@ -354,6 +376,111 @@ public static class DocketingSettingsValidator
             {
                 problems.Add(new(DocketingSettingsErrors.DuplicateAssigneeOverride, pointer,
                     "Another assignee override already names the same " + (key.StartsWith("taskType:", StringComparison.Ordinal) ? "Task type" : "rule") + "."));
+            }
+        }
+
+        return problems;
+    }
+
+    /// <summary>
+    /// uac-r2 407c pass 1 K5c: the upper-case recipient role codes that name one person, never a team: the content's
+    /// <c>RESPONSIBLE_ATTORNEY</c> (8 Notify outcomes) and <c>CLIENT_CONTACT</c> (2), and the upper-case spelling of each person role of
+    /// <see cref="TaskAssigneeRoles.ColumnByRole"/>. A notice group may name none of them. Ordinal (codes are upper-case by schema).
+    /// </summary>
+    internal static readonly IReadOnlySet<string> UpperCasePersonRoleCodes = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "RESPONSIBLE_ATTORNEY", "CLIENT_CONTACT",
+        "ASSIGNED_ATTORNEY_1", "ASSIGNED_ATTORNEY_2", "ASSIGNED_PARALEGAL_1", "ASSIGNED_PARALEGAL_2", "ASSIGNED_TO_INTERNAL", "ASSIGNED_TO_EXTERNAL",
+    };
+
+    /// <summary>
+    /// Task 407c owner decision 2026-12-13: the save-time team check. Each mapped team is read app-only through
+    /// <see cref="NoticeGroups.ResolveAsync"/>, the same reads and the same eligibility rules as delivery: no team is
+    /// <see cref="DocketingSettingsErrors.NoticeGroupTeamMissing"/>, a team that may not be a notice group is
+    /// <see cref="DocketingSettingsErrors.NoticeGroupTeamIneligible"/>, and a team that could not be read is
+    /// <see cref="DocketingSettingsErrors.NoticeGroupTeamUnverified"/> (the save is refused, never passed unchecked). An empty or over-cap group
+    /// is saved: membership changes without a settings save, and delivery falls back for both.
+    /// ADVISORY ONLY (uac-r2 condition): a team can gain a role, a share or members after the save, so the Notify handler re-checks everything at
+    /// every delivery; nothing at run time trusts this check.
+    /// </summary>
+    internal static async Task<IReadOnlyList<SettingsProblem>> CheckNoticeGroupTeamsAsync(
+        IGenericEntityService entities, IConfiguration configuration, JsonObject settings, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(entities);
+        ArgumentNullException.ThrowIfNull(configuration);
+        ArgumentNullException.ThrowIfNull(settings);
+        var problems = new List<SettingsProblem>();
+        if (settings["noticeGroups"] is not JsonObject section || section["groups"] is not JsonArray groups)
+        {
+            return problems;
+        }
+
+        var cap = section["maxMembers"] is JsonValue value && value.TryGetValue<int>(out var max) ? max : NoticeGroups.DefaultMaxMembers;
+        for (var i = 0; i < groups.Count; i++)
+        {
+            if (groups[i] is not JsonObject entry || !Guid.TryParse(Text(entry["teamId"]), out var teamId) || teamId == Guid.Empty)
+            {
+                continue; // the shape check refused it already
+            }
+
+            var pointer = "/noticeGroups/groups/" + i.ToString(CultureInfo.InvariantCulture) + "/teamId";
+            var group = await NoticeGroups.ResolveAsync(entities, configuration, teamId, cap, ct).ConfigureAwait(false);
+            switch (group.Status)
+            {
+                case NoticeGroupStatus.Missing:
+                    problems.Add(new(DocketingSettingsErrors.NoticeGroupTeamMissing, pointer, "No team has this id."));
+                    break;
+                case NoticeGroupStatus.Ineligible:
+                    problems.Add(new(DocketingSettingsErrors.NoticeGroupTeamIneligible, pointer,
+                        "The team may not be a notice group (" + group.Outcome + "): use a user-created Access team that holds no role and no share, and is not a security team."));
+                    break;
+                case NoticeGroupStatus.Unreadable:
+                    problems.Add(new(DocketingSettingsErrors.NoticeGroupTeamUnverified, pointer,
+                        "The team could not be read, so it could not be checked; nothing was saved. Try again."));
+                    break;
+            }
+        }
+
+        return problems;
+    }
+
+    /// <summary>
+    /// Task 407c: the checks of the notice groups that need no release. A role is named at most once (one role, one team), and a role is
+    /// never one of the closed person role codes (TaskAssigneeRoles: a person role resolves through its contact column, never a team).
+    /// Whether the team may be a notice group (an Access team that grants nothing, never a uac-r2 security team) is checked at save by
+    /// <see cref="CheckNoticeGroupTeamsAsync"/> (advisory), at every delivery by the Notify handler, and by <c>scripts/Test-NoticeGroups.ps1 -Verify</c>.
+    /// uac-r2 407c pass 1 K5c: the upper-case content codes that name ONE PERSON (<see cref="UpperCasePersonRoleCodes"/>) are refused the
+    /// same way, so a person notice is never fanned out to a team.
+    /// </summary>
+    internal static List<SettingsProblem> CheckNoticeGroups(JsonArray groups)
+    {
+        ArgumentNullException.ThrowIfNull(groups);
+        var problems = new List<SettingsProblem>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < groups.Count; i++)
+        {
+            var pointer = "/noticeGroups/groups/" + i.ToString(CultureInfo.InvariantCulture);
+            if (groups[i] is not JsonObject entry || Text(entry["role"]) is not { Length: > 0 } role)
+            {
+                problems.Add(new(DocketingSettingsErrors.Invalid, pointer, "The notice group is not readable."));
+                continue;
+            }
+
+            if (TaskAssigneeRoles.TryColumnOf(role, out _) || UpperCasePersonRoleCodes.Contains(role))
+            {
+                problems.Add(new(DocketingSettingsErrors.NoticeGroupPersonRole, pointer + "/role",
+                    "The role names one person (" + string.Join(", ", TaskAssigneeRoles.ColumnByRole.Keys.Concat(UpperCasePersonRoleCodes)) + "); a notice group names a team role."));
+            }
+            else if (!ContentEnumNames.TryParse<RuleNoticeTeamRole>(role, out _))
+            {
+                // RV074 follow-up: the keys are the same closed list the content may name (rule.schema.json teamRole); no free text.
+                problems.Add(new(DocketingSettingsErrors.NoticeGroupUnknownRole, pointer + "/role",
+                    "The role is not a notice team role code; use one of: " + string.Join(", ", ContentEnumNames.AllNames<RuleNoticeTeamRole>()) + "."));
+            }
+
+            if (!seen.Add(role))
+            {
+                problems.Add(new(DocketingSettingsErrors.DuplicateNoticeGroup, pointer + "/role", "Another notice group already names the same role."));
             }
         }
 

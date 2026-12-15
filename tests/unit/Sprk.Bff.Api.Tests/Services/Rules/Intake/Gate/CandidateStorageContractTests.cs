@@ -39,8 +39,10 @@ public sealed class CandidateStorageContractTests
     [MemberData(nameof(IntakeColumns))]
     public void EveryIntakeColumn_IsWriterOnly(string column)
     {
-        RecordTableRules.RefuseWriterOnlyColumns(Event, [column])?.RefusalCode
-            .Should().Be(RecordTableRules.ChangedOnlyByItsWriterColumnReasonCode, column);
+        // Non-null first: `?.RefusalCode.Should()` would skip the assertion on a null refusal (task 411-pre).
+        var refusal = RecordTableRules.RefuseWriterOnlyColumns(Event, [column]);
+        refusal.Should().NotBeNull(column);
+        refusal!.RefusalCode.Should().Be(RecordTableRules.ChangedOnlyByItsWriterColumnReasonCode, column);
         RecordTableRules.RefuseWriterOnlyColumns(Event, [$" {column.ToUpperInvariant()} "])
             .Should().NotBeNull("a writer's key is compared normalised: {0} in another case is the same column", column);
 
@@ -50,8 +52,9 @@ public sealed class CandidateStorageContractTests
                      InheritedAccessPermission.WriteIdentity.Playbook,
                  })
         {
-            InheritedAccessPermission.RefuseAppOnlyWrite(Event, [column], identity)?.RefusalCode
-                .Should().Be(RecordTableRules.ChangedOnlyByItsWriterColumnReasonCode, $"{column} as {identity}");
+            var asIdentity = InheritedAccessPermission.RefuseAppOnlyWrite(Event, [column], identity);
+            asIdentity.Should().NotBeNull($"{column} as {identity}");
+            asIdentity!.RefusalCode.Should().Be(RecordTableRules.ChangedOnlyByItsWriterColumnReasonCode, $"{column} as {identity}");
         }
     }
 

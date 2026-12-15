@@ -125,7 +125,7 @@ public class AnalysisDerivedContentNarrowingTests
             // The narrowing's own app-only read of the two links faults; the read rule's anchor read still succeeds.
             host.EntityService
                 .Setup(e => e.RetrieveAsync("sprk_analysis", analysisId,
-                    It.Is<string[]>(c => c.SequenceEqual(AnalysisAuthorizationFilter.AnalysisDocumentColumns)), It.IsAny<CancellationToken>()))
+                    It.Is<string[]>(c => c.SequenceEqual(AnalysisAuthorizationFilter.AnalysisWithholdingColumns)), It.IsAny<CancellationToken>()))
                 .ThrowsAsync(new HttpRequestException("simulated app-only read failure (test)"));
         }
 
@@ -198,7 +198,7 @@ public class AnalysisDerivedContentNarrowingTests
         (await host.SendAsync(Get($"/api/ai/analysis/{analysisId}"))).StatusCode.Should().Be(HttpStatusCode.OK);
 
         host.EntityService.Verify(e => e.RetrieveAsync("sprk_analysis", analysisId,
-            It.Is<string[]>(c => c.SequenceEqual(AnalysisAuthorizationFilter.AnalysisDocumentColumns)), It.IsAny<CancellationToken>()),
+            It.Is<string[]>(c => c.SequenceEqual(AnalysisAuthorizationFilter.AnalysisWithholdingColumns)), It.IsAny<CancellationToken>()),
             Times.Never);
     }
 
