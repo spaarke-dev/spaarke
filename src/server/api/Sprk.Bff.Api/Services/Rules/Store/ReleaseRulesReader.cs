@@ -35,8 +35,8 @@ public static class ReleaseRulesErrors
 /// <param name="Top">How many items to return (1 to <see cref="MaxTop"/>).</param>
 public sealed record ReleaseRulesQuery(string? Jurisdiction, string? IpType, string? RuleType, string? Trigger, string? Text, int Skip, int Top)
 {
-    /// <summary>The page size when none is asked for.</summary>
-    public const int DefaultTop = 100;
+    /// <summary>The page size when none is asked for: one lazy-scroll page (ADR-051: page incrementally, ~25-50).</summary>
+    public const int DefaultTop = 50;
 
     /// <summary>The largest page one request returns.</summary>
     public const int MaxTop = 500;

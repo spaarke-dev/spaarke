@@ -66,7 +66,7 @@ public static partial class RulesEndpoints
             .WithName("ListCurrentReleaseRules")
             .WithSummary("One page of the applied rules release's rules, with the release's facets")
             .WithDescription("Query: jurisdiction (office code), ipType (PATENT, UTILITY_MODEL, DESIGN, TRADEMARK), ruleType, trigger (Action type code), q (text in the "
-                + "rule key or title), skip (default 0), top (default 100, at most 500). Items are in rule key then version order; facets cover the whole release.")
+                + "rule key or title), skip (default 0), top (default 50, at most 500; a lazy-scroll client asks page by page, ADR-051). Items are in rule key then version order; facets cover the whole release.")
             .Produces<ReleaseRulesPageResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -123,7 +123,7 @@ public static partial class RulesEndpoints
         HttpContext http, string releaseId, string ruleKey, ReleaseRulesReader reader, ILogger<ReleaseRulesReader> logger, CancellationToken ct, string? version = null)
     {
         int? versionValue = null;
-        if (version is not null)
+        if (!string.IsNullOrWhiteSpace(version))
         {
             if (!TryWhole(version, 0, 1, int.MaxValue, out var parsed))
             {

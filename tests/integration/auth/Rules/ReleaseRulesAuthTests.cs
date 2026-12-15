@@ -69,7 +69,7 @@ public sealed class ReleaseRulesAuthTests : IClassFixture<RulesHostFixture>
         body.Should().NotContain("\"members\"").And.NotContain("\"outcomes\"", "the list is slim: no rule body");
     }
 
-    [Fact(DisplayName = "List filters through the query string: jurisdiction, ipType, ruleType, trigger, q; the default page is 100")]
+    [Fact(DisplayName = "List filters through the query string: jurisdiction, ipType, ruleType, trigger, q; the default page is 50 (ADR-051)")]
     public async Task List_Filters()
     {
         await ImportAsync();
@@ -80,7 +80,7 @@ public sealed class ReleaseRulesAuthTests : IClassFixture<RulesHostFixture>
         var narrowed = await PageAsync(client, RulesUrl + "?jurisdiction=us&ipType=patent&ruleType=deadlinefamily&trigger=US.PAT.OA.NONFINAL.MAILED");
         var text = await PageAsync(client, RulesUrl + "?q=" + Uri.EscapeDataString("non-final rejection"));
 
-        all.GetProperty("top").GetInt32().Should().Be(100);
+        all.GetProperty("top").GetInt32().Should().Be(50);
         all.GetProperty("total").GetInt32().Should().Be(46);
         wo.GetProperty("total").GetInt32().Should().Be(1);
         narrowed.GetProperty("items")[0].GetProperty("ruleKey").GetString().Should().Be("US-PAT-OA-NONFINAL");
@@ -151,6 +151,51 @@ public sealed class ReleaseRulesAuthTests : IClassFixture<RulesHostFixture>
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
         (await ErrorCodeOf(response)).Should().Be(errorCode);
+    }
+
+    [Fact(DisplayName = "Detail: an empty version parameter is no version (the highest), not version 0")]
+    public async Task Detail_EmptyVersion_IsTheHighest()
+    {
+        await ImportAsync();
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+
+        var page = await PageAsync(client, RuleUrl(RulesReleaseFiles.ReleaseId, "US-PAT-OA-NONFINAL") + "?version=");
+
+        page.GetProperty("version").GetInt32().Should().Be(1);
+    }
+
+    [Fact(DisplayName = "503: an applied release whose files are gone answers store_unavailable on both reads, never an empty list or a 404")]
+    public async Task BrokenRelease_Is503()
+    {
+        await ImportAsync();
+        _fixture.Rig.Cache.Invalidate("environment");
+        _fixture.Rig.Files.Dataverse.Rows.Clear();
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+
+        var list = await client.GetAsync(RulesUrl);
+        var rule = await client.GetAsync(RuleUrl(RulesReleaseFiles.ReleaseId, "US-PAT-OA-NONFINAL"));
+
+        list.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await ErrorCodeOf(list)).Should().Be("rules.release.store_unavailable");
+        rule.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await ErrorCodeOf(rule)).Should().Be("rules.release.store_unavailable");
+    }
+
+    [Fact(DisplayName = "503: a file store that throws answers store_unavailable (a problem with a code, not the global 500) on both reads")]
+    public async Task StoreFault_Is503()
+    {
+        await ImportAsync();
+        _fixture.Rig.Cache.Invalidate("environment");
+        _fixture.Rig.Files.Gateway.FailEverything = new TimeoutException("storage slow");
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+
+        var list = await client.GetAsync(RulesUrl);
+        var rule = await client.GetAsync(RuleUrl(RulesReleaseFiles.ReleaseId, "US-PAT-OA-NONFINAL"));
+
+        list.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await ErrorCodeOf(list)).Should().Be("rules.release.store_unavailable");
+        rule.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await ErrorCodeOf(rule)).Should().Be("rules.release.store_unavailable");
     }
 
     [Theory(DisplayName = "Detail (400): a version that is not a whole number of 1 or more is query_invalid")]
