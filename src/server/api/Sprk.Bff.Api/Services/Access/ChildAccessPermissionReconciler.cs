@@ -771,6 +771,11 @@ internal sealed class ChildAccessPermissionReconciler
             if (barred && !barAfterWrite)
                 DueForBar(table, id, written: false);
 
+            // round 81: its value is the user's, never written; a narrowing is RECORDED as its own. #4311: counted whatever the
+            // decision (a parentless row whose own value is no known level is parentless and undetermined, as before).
+            if (parents.Count == 0)
+                parentless++;
+
             if (decision.Undetermined is { } why)
             {
                 undetermined++;
@@ -804,8 +809,6 @@ internal sealed class ChildAccessPermissionReconciler
             if (link == CommunicationLinkState.NotSecured)
                 refusedNotSecured++;
 
-            if (parents.Count == 0)
-                parentless++; // round 81: its value is the user's, never written; a narrowing is RECORDED as its own
             if (decision.OwnKept)
                 ownKept++;
             if (!decision.WriteValue && decision.Record is null)

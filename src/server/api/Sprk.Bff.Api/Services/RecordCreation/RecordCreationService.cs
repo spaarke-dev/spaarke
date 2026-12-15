@@ -1109,10 +1109,18 @@ internal sealed partial class RecordCreationService
     /// (<see cref="CoreAncestorRestamper.MissingOf"/>) to step 10 (the bind and I-16) — never derived a second time. Its answers
     /// are read app-only and reach the caller only through step 7's owner and step 10's bind, both after step 5's AppendTo on
     /// the record the row is filed under (ADR-008 path A); the derived root is never asked as the caller.</remarks>
+    /// <summary>
+    /// #2169: a document is stamped after the create only. #4311: this is not "records its own narrowing"
+    /// (<c>InheritedAccessPermission.RecordsOwnNarrowing</c>), which a communication does too and which decides only its
+    /// Access Permission (<see cref="InCreateAccessPermissionAsync"/>); a communication keeps its I-1 stamp before the create.
+    /// </summary>
+    private static bool StampedAfterCreateOnly(string table) =>
+        string.Equals(table, "sprk_document", StringComparison.OrdinalIgnoreCase);
+
     private async Task<(RecordCreationRefusal? Refusal, Dictionary<string, object>? Plan)> PlanStampBeforeOwnerAsync(
         string table, DataverseWriteItemMapper.MappedItem item, string noun, CancellationToken ct)
     {
-        if (InheritedAccessPermission.RecordsOwnNarrowing(table) || !CoreAncestorResolver.IsStampedChildEntity(table))
+        if (StampedAfterCreateOnly(table) || !CoreAncestorResolver.IsStampedChildEntity(table))
             return (null, null);
 
         try
@@ -1194,7 +1202,7 @@ internal sealed partial class RecordCreationService
         InCreateAccessPermission? decidedAccess, AccessPermissionFloor? rootFloor, string noun, CancellationToken ct)
     {
         // A document is stamped after the create only (#2169); its Access Permission is decided IN the create (task 022b).
-        var document = InheritedAccessPermission.RecordsOwnNarrowing(table);
+        var document = StampedAfterCreateOnly(table);
         var stampsI1 = !document && CoreAncestorResolver.IsStampedChildEntity(table);
         var takesI16 = InheritedAccessPermission.AppliesTo(table);
         if (!stampsI1 && !takesI16)
@@ -1302,7 +1310,7 @@ internal sealed partial class RecordCreationService
         if (InheritedAccessPermission.RecordsOwnNarrowing(table))
         {
             if (!ownReadable)
-                return new InCreateAccessPermission(null, null, false, true, "the document's own Access Permission cannot be read");
+                return new InCreateAccessPermission(null, null, false, true, "the row's own Access Permission cannot be read");
 
             var decided = await _restamper.DecideNewDocumentAccessPermissionAsync(table, filed, own, ct).ConfigureAwait(false);
             return decided.Target is { } target
