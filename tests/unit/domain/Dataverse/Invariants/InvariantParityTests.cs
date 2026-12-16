@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse.Invariants;
@@ -10,15 +11,17 @@ namespace Sprk.Bff.Api.Tests.Domain.Dataverse.Invariants;
 /// Contract §2.5 parity for row 1 (server-owned columns, data-onboarding task 015 step 4a): each corpus row goes through the BFF
 /// single path's step 2 (<see cref="RecordCreationService.CallerBlockedColumnRefusal"/>) AND the bulk path
 /// (<see cref="RecordInvariantRegistry"/> over <see cref="RecordInvariants.Entries"/>). Both must give the expected decision, the
-/// same code and the same column. The two stated differences have their own tests: the autonumber column (Q-F3), and
-/// <c>ownerid</c> on a bulk Create, which the writer binds itself.
+/// same code and the same column. The stated difference has its own test: the autonumber column (Q-F3). <c>ownerid</c> is
+/// judged by provenance: the writer's own bind on a bulk Create is not the source's; a source naming it is refused.
 /// </summary>
 /// <remarks>
 /// <para>Each row states its expected outcome, so a change to the shared rule that both paths follow (for example dropping the
 /// common set) fails here too, not only a difference between the paths.</para>
-/// <para>The bulk side is built as the Create seam builds it: its row carries the writer's own <c>ownerid</c> bind
-/// (<see cref="WithTheWritersOwnerBind"/>), which the check must not judge. The BFF side keeps the payload as the caller sent it,
-/// because the BFF binds the owner after step 2.</para>
+/// <para>The bulk side is built as the Create seam builds it (<see cref="WithTheWritersOwnerBind"/>): the writer declares the
+/// source's columns (<see cref="InvariantRow.SuppliedColumns"/>) and then binds <c>ownerid</c>, which the check therefore does
+/// not judge. The BFF side keeps the payload as the caller sent it, because the BFF binds the owner after step 2.</para>
+/// <para>Six tables (<see cref="RecordColumnSets.R1TableColumnPolicies"/>): <c>sprk_organization</c> has no
+/// <c>RecordTableRule</c> yet (Q-F5), so it has no policy and is not in the corpus.</para>
 /// <para>Route A (step 4 plan): until the writer-level parity tests land, the bulk side is the registry, not
 /// <c>BulkRecordWriter</c>. Pure functions and an in-memory registry with no loaders: <c>tests/unit/domain/**</c>.</para>
 /// </remarks>
@@ -37,11 +40,6 @@ public class InvariantParityTests
     /// <summary>table, payload columns, expected code (null = accepted), expected column.</summary>
     public static TheoryData<string, string[], string?, string?> Corpus() => new()
     {
-        // sprk_organization: no rule of its own yet (Q-F5); the common set and the creator person.
-        { "sprk_organization", ["sprk_name", "sprk_website"], null, null },
-        { "sprk_organization", ["sprk_name", "createdon"], Blocked, "createdon" },
-        { "sprk_organization", ["sprk_name", "sprk_createdbyperson"], Blocked, "sprk_createdbyperson" },
-
         // contact
         { "contact", ["firstname", "lastname", "emailaddress1"], null, null },
         { "contact", ["firstname", "owningteam"], Blocked, "owningteam" },
@@ -93,8 +91,8 @@ public class InvariantParityTests
     {
         var row = Row(table, columns);
 
-        var bff = RecordCreationService.CallerBlockedColumnRefusal(BffRuleFor(table), table, row.Attributes.Keys.ToList());
-        var bulk = (await Registry.EvaluateAsync(table, [new InvariantRow(WithTheWritersOwnerBind(row), InvariantOperation.Create)], Context)).Single();
+        var bff = RecordCreationService.CallerBlockedColumnRefusal(RecordTableRules.Get(table), table, row.Attributes.Keys.ToList());
+        var bulk = (await Registry.EvaluateAsync(table, [WithTheWritersOwnerBind(row)], Context)).Single();
 
         if (expectedCode is null)
         {
@@ -121,8 +119,8 @@ public class InvariantParityTests
     {
         var row = Row(table, ["sprk_name", number]);
 
-        var bff = RecordCreationService.CallerBlockedColumnRefusal(BffRuleFor(table), table, row.Attributes.Keys.ToList());
-        var bulk = (await Registry.EvaluateAsync(table, [new InvariantRow(WithTheWritersOwnerBind(row), InvariantOperation.Create)], Context)).Single();
+        var bff = RecordCreationService.CallerBlockedColumnRefusal(RecordTableRules.Get(table), table, row.Attributes.Keys.ToList());
+        var bulk = (await Registry.EvaluateAsync(table, [WithTheWritersOwnerBind(row)], Context)).Single();
 
         bff.Should().NotBeNull("the platform fills the number on a single-path create");
         bff!.Code.Should().Be(Blocked);
@@ -148,15 +146,25 @@ public class InvariantParityTests
     [InlineData("contact")]
     [InlineData("sprk_matter")]
     [InlineData("sprk_event")]
-    public async Task OwnerId_IsRefusedOnTheBff_AndOnABulkUpdate_ButNotOnABulkCreate_WhereTheWriterBindsIt(string table)
+    public async Task OwnerId_IsJudgedByProvenance_TheWritersBindPasses_ASourceNamingItIsRefusedOnCreateAndUpdate(string table)
     {
+        var source = Row(table, ["sprk_name"]);
         var named = Row(table, ["sprk_name", "ownerid"]);
 
-        RecordCreationService.CallerBlockedColumnRefusal(BffRuleFor(table), table, named.Attributes.Keys.ToList())!
+        RecordCreationService.CallerBlockedColumnRefusal(RecordTableRules.Get(table), table, named.Attributes.Keys.ToList())!
             .Code.Should().Be(Blocked, "a caller's payload never names the owner");
 
-        var create = (await Registry.EvaluateAsync(table, [new InvariantRow(named, InvariantOperation.Create)], Context)).Single();
-        create.IsAccepted.Should().BeTrue("on a bulk Create the owner seam binds ownerid; it is not the source's to name");
+        var bound = (await Registry.EvaluateAsync(table, [WithTheWritersOwnerBind(source)], Context)).Single();
+        bound.IsAccepted.Should().BeTrue("the writer's own ownerid bind is not in the declared source columns");
+
+        var sourceNamed = (await Registry.EvaluateAsync(table, [WithTheWritersOwnerBind(named)], Context)).Single();
+        sourceNamed.Code.Should().Be(Blocked, "the source named ownerid, so it is in the declared source columns");
+        sourceNamed.Column.Should().Be("ownerid");
+
+        var undeclared = (await Registry.EvaluateAsync(
+            table, [WithTheWritersOwnerBind(source) with { SuppliedColumns = null }], Context)).Single();
+        undeclared.Code.Should().Be(Blocked, "fail closed: a Create with no declaration judges every key, the bind included");
+        undeclared.Column.Should().Be("ownerid");
 
         var update = (await Registry.EvaluateAsync(
             table, [new InvariantRow(named, InvariantOperation.Update(Row(table, ["sprk_name"])))], Context)).Single();
@@ -202,22 +210,19 @@ public class InvariantParityTests
         refusal.Code.Should().Be(expected!.RefusalCode);
     }
 
-    /// <summary>The Create seam's row: the source's columns plus the writer's own <c>ownerid</c> bind, set before the registry runs.</summary>
-    private static Entity WithTheWritersOwnerBind(Entity source)
+    /// <summary>
+    /// The Create seam's row, as the writer builds it: it declares the source's columns
+    /// (<see cref="InvariantRow.SuppliedColumns"/>, the source's keys) FIRST, then copies them and binds its own <c>ownerid</c>.
+    /// </summary>
+    private static InvariantRow WithTheWritersOwnerBind(Entity source)
     {
+        var supplied = source.Attributes.Keys.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
         var row = new Entity(source.LogicalName);
         foreach (var attribute in source.Attributes)
             row[attribute.Key] = attribute.Value;
         row["ownerid"] = new EntityReference("systemuser", Guid.Parse("10000000-0000-0000-0000-000000000001"));
-        return row;
+        return new InvariantRow(row, InvariantOperation.Create) { SuppliedColumns = supplied };
     }
-
-    /// <summary>
-    /// The BFF's rule for <paramref name="table"/>. <c>sprk_organization</c> has none yet (field-mapping-r1 Q-F5: today the single
-    /// path refuses it as <c>table_unsupported</c>), so it is asked with a default child rule, which is what that entry adds.
-    /// </summary>
-    private static RecordTableRule BffRuleFor(string table) =>
-        RecordTableRules.Find(table) ?? new RecordTableRule { Table = table, Kind = RecordTableKind.Child };
 
     private static Entity Row(string table, IEnumerable<string> columns)
     {

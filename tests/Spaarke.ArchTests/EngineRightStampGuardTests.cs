@@ -160,17 +160,24 @@ public class EngineRightStampGuardTests
     /// </summary>
     private const string SharedNamingFile = "src/server/shared/Spaarke.Dataverse/Invariants/RecordColumnSets.cs";
 
-    /// <summary>Where, in <see cref="SharedNamingFile"/>, the one mention may sit: the initializer of the shared writer-only set.</summary>
-    private const string SharedNamingInitializer = "EventWriterOnlyColumns = Of(";
+    /// <summary>
+    /// Where, in <see cref="SharedNamingFile"/>, the one mention may sit: the initializer of the shared writer-only set, anchored on
+    /// the WHOLE declaration at the start of a line (uac-r2 pass 1: a substring would also match the tail of another field's name,
+    /// such as <c>WritableEventWriterOnlyColumns = Of(</c>).
+    /// </summary>
+    private static readonly System.Text.RegularExpressions.Regex SharedNamingInitializer = new(
+        @"^\s*public static readonly FrozenSet<string> EventWriterOnlyColumns = Of\(",
+        System.Text.RegularExpressions.RegexOptions.Multiline | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     /// <summary>
-    /// Whether this is the allowed shared mention: the file is <see cref="SharedNamingFile"/>, it names the column exactly ONCE, and
-    /// that one mention sits inside the <see cref="SharedNamingInitializer"/> (from its opening to the <c>;</c> that ends it). A
-    /// second mention anywhere in the file, or the one mention outside the initializer, is not allowed.
+    /// Whether this is the allowed shared mention: the file IS <see cref="SharedNamingFile"/> (repo-relative path equality), it holds
+    /// exactly ONE <see cref="SharedNamingInitializer"/> declaration, it names the column exactly ONCE, and that one mention sits inside
+    /// that declaration's initializer (from its opening to the <c>;</c> that ends it). A second declaration, a second mention anywhere
+    /// in the file, or the one mention outside the initializer, is not allowed.
     /// </summary>
     private static bool IsTheAllowedSharedMention(string path, string text)
     {
-        if (!path.Replace('\\', '/').EndsWith(SharedNamingFile, StringComparison.Ordinal))
+        if (!string.Equals(path.Replace('\\', '/'), SharedNamingFile, StringComparison.Ordinal))
             return false;
 
         var mentions = new List<int>();
@@ -180,9 +187,10 @@ public class EngineRightStampGuardTests
         if (mentions.Count != 1)
             return false;
 
-        var start = text.IndexOf(SharedNamingInitializer, StringComparison.Ordinal);
-        if (start < 0)
+        var declarations = SharedNamingInitializer.Matches(text);
+        if (declarations.Count != 1)
             return false;
+        var start = declarations[0].Index + declarations[0].Length;
         var end = text.IndexOf(';', start);
         return end > start && mentions[0] > start && mentions[0] < end;
     }
@@ -219,6 +227,15 @@ public class EngineRightStampGuardTests
             (SharedNamingFile, SharedFile(initializerMentions: 1) + "    const string Other = \"sprk_engineright\";\n"), // a second mention outside it
             (SharedNamingFile, SharedFile(initializerMentions: 0) + "    private static void M() { var c = \"sprk_engineright\"; }\n"), // the one mention, in a method body
             ("src/server/shared/Spaarke.Dataverse/Invariants/ServerOwnedColumnRule.cs", SharedFile(initializerMentions: 1)), // the same mention, another shared file
+            // uac-r2 pass 1: the locator is the whole declaration, the file is path-equal, and there is one declaration only.
+            (SharedNamingFile, // the mention in ANOTHER field whose name ends with the shared set's, which the shared set then copies
+                "public static class RecordColumnSets\n{\n"
+                + "    public static readonly FrozenSet<string> WritableEventWriterOnlyColumns = Of(\"sprk_engineright\");\n"
+                + "    public static readonly FrozenSet<string> EventWriterOnlyColumns = Of([.. WritableEventWriterOnlyColumns]);\n"),
+            (SharedNamingFile, SharedFile(initializerMentions: 1) // a second declaration of the shared set
+                + "    public static readonly FrozenSet<string> EventWriterOnlyColumns = Of(\"sprk_rulekey\");\n"),
+            ("src/server/shared/Copy/" + SharedNamingFile, SharedFile(initializerMentions: 1)), // a path that only ENDS with the file's
+            ("other/" + SharedNamingFile, SharedFile(initializerMentions: 1)),
         ];
         foreach (var file in fire)
             Assert.True(NamedOutsideTheEngine([file]).Length == 1, file.Item1 + " must fire");

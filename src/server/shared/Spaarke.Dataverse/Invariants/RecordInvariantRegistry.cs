@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using Microsoft.Xrm.Sdk;
 
 namespace Spaarke.Dataverse.Invariants;
@@ -22,6 +23,15 @@ namespace Spaarke.Dataverse.Invariants;
 /// NotLoaded, so an invariant that reads it must reject as undecided. A loader that throws ends the call: the writer's ledger
 /// makes the chunk resumable, and no row is decided on a partial load.</para>
 /// <para><b>Fail closed.</b> An invariant that throws rejects its row with <see cref="FaultCode"/>; the row is never passed.</para>
+/// <para><b>Row shape.</b> Before any fact is asked for, a row is refused when its entity targets another table
+/// (<see cref="TableMismatchCode"/>; trimmed, any case), carries related entities (a deep insert the invariants never see,
+/// <see cref="RelatedEntitiesRefusedCode"/>) or carries key attributes (<see cref="KeyAttributesRefusedCode"/>; the writer
+/// resolves the operation by its keyed read, never by an alternate-key upsert). Such a row is judged by no invariant.</para>
+/// <para><b>Source columns.</b> <see cref="InvariantRow.SuppliedColumns"/> is the caller's declaration of the columns the source
+/// supplied, computed by the writer before it binds the owner; the registry uses it as given. Only when it is null does the
+/// registry compute it, from every key of the row as handed in (before derivations, in any case), so an undeclared Create's
+/// <c>ownerid</c> bind is judged as the source's and refused (fail closed).</para>
+/// <para><b>Immutable results.</b> The decision list and each decision's derived values cannot be cast back and changed.</para>
 /// </remarks>
 public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
 {
@@ -30,6 +40,15 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
 
     /// <summary>The refusal when two derivations set one column to different values.</summary>
     public const string DerivationConflictCode = "invariant.registry.derivation_conflict";
+
+    /// <summary>The refusal when a row's entity targets a table other than the one being evaluated.</summary>
+    public const string TableMismatchCode = "invariant.registry.table_mismatch";
+
+    /// <summary>The refusal when a row's entity carries related entities (a deep insert).</summary>
+    public const string RelatedEntitiesRefusedCode = "invariant.registry.related_entities_refused";
+
+    /// <summary>The refusal when a row's entity carries key attributes (an alternate-key target).</summary>
+    public const string KeyAttributesRefusedCode = "invariant.registry.key_attributes_refused";
 
     private readonly IReadOnlyDictionary<string, IReadOnlyList<InvariantEntry>> _byTable;
     private readonly IReadOnlyDictionary<ReferenceFactKind, IReferenceFactLoader> _loaders;
@@ -107,24 +126,62 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
                 $"'{tableLogicalName}' has no registered invariants; ask GetTableAdmission before evaluating.");
         }
 
+        var shapeRefusals = new Dictionary<int, InvariantRowDecision>();
+        for (var i = 0; i < rows.Count; i++)
+        {
+            ArgumentNullException.ThrowIfNull(rows[i]);
+            if (ShapeRefusal(tableLogicalName, rows[i]) is { } refusal)
+            {
+                shapeRefusals[i] = refusal;
+            }
+        }
+
         var factFaults = new Dictionary<int, string>();
-        var snapshot = await LoadFactsAsync(entries, rows, context, factFaults, ct).ConfigureAwait(false);
+        var snapshot = await LoadFactsAsync(entries, rows, shapeRefusals, context, factFaults, ct).ConfigureAwait(false);
 
         var decisions = new InvariantRowDecision[rows.Count];
         for (var i = 0; i < rows.Count; i++)
         {
             ct.ThrowIfCancellationRequested();
-            decisions[i] = factFaults.TryGetValue(i, out var faulted)
-                ? InvariantRowDecision.Reject(FaultCode, null, $"'{faulted}' failed while naming the facts it needs.")
-                : Decide(entries, rows[i], context, snapshot);
+            decisions[i] = shapeRefusals.TryGetValue(i, out var refused)
+                ? refused
+                : factFaults.TryGetValue(i, out var faulted)
+                    ? InvariantRowDecision.Reject(FaultCode, null, $"'{faulted}' failed while naming the facts it needs.")
+                    : Decide(entries, rows[i], context, snapshot);
         }
 
-        return decisions;
+        return Array.AsReadOnly(decisions);
+    }
+
+    /// <summary>The refusal of a row whose entity is not a plain target of <paramref name="table"/>, or null.</summary>
+    private static InvariantRowDecision? ShapeRefusal(string table, InvariantRow row)
+    {
+        var entity = row.Row;
+        if (!string.Equals(entity.LogicalName?.Trim(), table.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return InvariantRowDecision.Reject(
+                TableMismatchCode, null, $"The row targets '{entity.LogicalName}', not '{table}'; a chunk is one table's rows.");
+        }
+
+        if (entity.RelatedEntities.Count > 0)
+        {
+            return InvariantRowDecision.Reject(
+                RelatedEntitiesRefusedCode, null, "The row carries related entities; a deep insert is not judged, so it is not written.");
+        }
+
+        if (entity.KeyAttributes.Count > 0)
+        {
+            return InvariantRowDecision.Reject(
+                KeyAttributesRefusedCode, null, "The row carries key attributes; the writer targets a row by its keyed read, never by an alternate key.");
+        }
+
+        return null;
     }
 
     private async Task<IReferenceSnapshot> LoadFactsAsync(
         IReadOnlyList<InvariantEntry> entries,
         IReadOnlyList<InvariantRow> rows,
+        IReadOnlyDictionary<int, InvariantRowDecision> shapeRefusals,
         InvariantWriteContext context,
         Dictionary<int, string> factFaults,
         CancellationToken ct)
@@ -132,6 +189,12 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
         var keysByKind = new Dictionary<ReferenceFactKind, List<object>>();
         for (var i = 0; i < rows.Count; i++)
         {
+            if (shapeRefusals.ContainsKey(i))
+            {
+                // Refused on its shape: no invariant asks a fact for it.
+                continue;
+            }
+
             foreach (var entry in entries)
             {
                 IEnumerable<ReferenceFactRequest> requests;
@@ -178,8 +241,11 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
     private static InvariantRowDecision Decide(
         IReadOnlyList<InvariantEntry> entries, InvariantRow supplied, InvariantWriteContext context, IReferenceSnapshot snapshot)
     {
-        // Captured before the loop: derivations write to the working copy, and a check of what the source named must not see them.
-        var suppliedColumns = supplied.Row.Attributes.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // The caller's declaration of the source's columns is used as given. Only when it is null is it computed, here, before
+        // the loop: from every key of the row as handed in (the writer's own binds included: fail closed), never from the
+        // working copy, so a value a derivation proposes is not taken for the source's.
+        var suppliedColumns = supplied.SuppliedColumns
+                              ?? supplied.Row.Attributes.Keys.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
         var working = Copy(supplied.Row);
         var derived = new Dictionary<string, object?>(StringComparer.Ordinal);
         var row = supplied with { Row = working, SuppliedColumns = suppliedColumns };
@@ -226,7 +292,7 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
             }
         }
 
-        return InvariantRowDecision.Accept(derived);
+        return InvariantRowDecision.Accept(derived.ToFrozenDictionary(StringComparer.Ordinal));
     }
 
     private static Entity Copy(Entity source)

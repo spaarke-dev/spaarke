@@ -64,8 +64,9 @@ public static class RecordColumnSets
     /// <summary>
     /// A communication's access record (#4311; <c>AccessInheritance.Column</c>): the BFF binds it into the create itself, so a
     /// caller's payload never names it (the communication's <c>TableServerOwnedColumns</c>) and no update writes it (its
-    /// <c>WriterOnlyColumns</c>). Equal to the BFF's <c>AccessInheritance.Column</c>, which stays uac-r2's and is not repointed
-    /// here; a BFF test pins the two equal (data-onboarding task 015 step 4a).
+    /// <c>WriterOnlyColumns</c>). <c>RecordTableRules</c> is repointed to read it: the communication rule's
+    /// <c>TableServerOwnedColumns</c> and <c>WriterOnlyColumns</c> name this constant. <c>AccessInheritance.Column</c> stays
+    /// uac-r2's own constant, and a BFF test pins the two equal (data-onboarding task 015 step 4a).
     /// </summary>
     public const string CommunicationAccessRecordColumn = DocumentAccessRecordColumn;
 
@@ -166,13 +167,13 @@ public static class RecordColumnSets
     /// <summary>
     /// The server-owned column policy of each onboarding R1 table (contract row 1; <see cref="ServerOwnedColumnRule"/>), keyed by
     /// table in any case. Built from the sets and constants above, which <c>RecordTableRules</c> reads too, so neither holds a
-    /// second literal. A BFF test pins each table's <c>RecordTableRule</c> equal to its policy; <c>sprk_organization</c> has no
-    /// rule yet (field-mapping-r1 Q-F5), so its policy is empty.
+    /// second literal. A BFF test pins each table's <c>RecordTableRule</c> equal to its policy. Six tables:
+    /// <c>sprk_organization</c> is not here, because it has no <c>RecordTableRule</c> yet (field-mapping-r1 Q-F5); the registry
+    /// therefore leaves it <see cref="RecordTableAdmission.Unregistered"/> until that rule lands and a policy is pinned to it.
     /// </summary>
     public static readonly FrozenDictionary<string, TableColumnPolicy> R1TableColumnPolicies =
         new Dictionary<string, TableColumnPolicy>(StringComparer.OrdinalIgnoreCase)
         {
-            ["sprk_organization"] = TableColumnPolicy.None,
             ["contact"] = TableColumnPolicy.None,
             ["sprk_matter"] = new(RootServerOwnedColumns, MatterNumberColumn, FrozenSet<string>.Empty),
             ["sprk_project"] = new(RootServerOwnedColumns, ProjectNumberColumn, FrozenSet<string>.Empty),

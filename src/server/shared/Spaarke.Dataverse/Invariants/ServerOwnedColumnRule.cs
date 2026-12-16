@@ -168,18 +168,25 @@ public static class ServerOwnedColumnRule
 /// autonumber column, and the columns only the table's typed writer sets. The policies of the R1 tables are
 /// <see cref="RecordColumnSets.R1TableColumnPolicies"/>; the BFF builds one from its <c>RecordTableRule</c>.
 /// </summary>
+/// <remarks>
+/// Immutable (uac-r2 condition iv): each set is held as a <see cref="FrozenSet{T}"/>. A frozen set is kept as passed; a
+/// <see cref="HashSet{T}"/> or <see cref="System.Collections.Immutable.ImmutableHashSet{T}"/> is copied into one with ITS OWN
+/// comparer, so membership answers exactly as the set passed in did. Any other set is refused: its comparer cannot be read, and
+/// a copy in a guessed comparer could answer differently.
+/// </remarks>
 public sealed record TableColumnPolicy
 {
     /// <param name="tableOwnedColumns">The table's own server-owned columns, beyond
     /// <see cref="RecordColumnSets.CommonServerOwnedColumns"/>; matched as given, in the set's comparer.</param>
     /// <param name="autonumberColumn">The column the platform autonumber fills; null when the table has none.</param>
     /// <param name="writerOnlyColumns">The columns only the table's typed writer sets; matched on the normalised key.</param>
+    /// <exception cref="ArgumentException">A set is neither frozen, a hash set nor an immutable hash set.</exception>
     public TableColumnPolicy(
         IReadOnlySet<string> tableOwnedColumns, string? autonumberColumn, IReadOnlySet<string> writerOnlyColumns)
     {
-        TableOwnedColumns = tableOwnedColumns ?? throw new ArgumentNullException(nameof(tableOwnedColumns));
+        TableOwnedColumns = Freeze(tableOwnedColumns, nameof(tableOwnedColumns));
         AutonumberColumn = autonumberColumn;
-        WriterOnlyColumns = writerOnlyColumns ?? throw new ArgumentNullException(nameof(writerOnlyColumns));
+        WriterOnlyColumns = Freeze(writerOnlyColumns, nameof(writerOnlyColumns));
     }
 
     /// <summary>A table with no server-owned columns of its own, no autonumber and no writer-only columns.</summary>
@@ -187,13 +194,25 @@ public sealed record TableColumnPolicy
         new(FrozenSet<string>.Empty, null, FrozenSet<string>.Empty);
 
     /// <summary>The table's own server-owned columns (the BFF's <c>RecordTableRule.TableServerOwnedColumns</c>).</summary>
-    public IReadOnlySet<string> TableOwnedColumns { get; }
+    public FrozenSet<string> TableOwnedColumns { get; }
 
     /// <summary>The platform autonumber column (the BFF's <c>RecordTableRule.AutonumberColumn</c>); null when none.</summary>
     public string? AutonumberColumn { get; }
 
     /// <summary>The writer-only columns (the BFF's <c>RecordTableRule.WriterOnlyColumns</c>).</summary>
-    public IReadOnlySet<string> WriterOnlyColumns { get; }
+    public FrozenSet<string> WriterOnlyColumns { get; }
+
+    private static FrozenSet<string> Freeze(IReadOnlySet<string> columns, string parameter) =>
+        columns switch
+        {
+            null => throw new ArgumentNullException(parameter),
+            FrozenSet<string> frozen => frozen,
+            HashSet<string> hash => hash.ToFrozenSet(hash.Comparer),
+            System.Collections.Immutable.ImmutableHashSet<string> immutable => immutable.ToFrozenSet(immutable.KeyComparer),
+            _ => throw new ArgumentException(
+                $"Pass a FrozenSet, HashSet or ImmutableHashSet, so the copy keeps the set's comparer (got {columns.GetType().Name}).",
+                parameter),
+        };
 }
 
 /// <summary>Why a column is server-owned (<see cref="ServerOwnedColumnRule.FirstServerOwnedColumn"/>).</summary>

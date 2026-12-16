@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -244,24 +245,186 @@ public class RecordInvariantRegistryTests
     }
 
     [Fact]
-    public async Task Evaluate_RowOneOnACreate_DoesNotJudgeTheWritersOwnerBind_ButStillJudgesTheSourcesOtherColumns()
+    public async Task Evaluate_ACallerSetSuppliedColumns_IsUsedAsGiven_NotRecomputedFromTheRow()
     {
-        var registry = Registry(
-        [
-            new InvariantEntry(Table, ServerOwnedColumnsCheck.Order,
-                new ServerOwnedColumnsCheck(Table, RecordColumnSets.R1TableColumnPolicies[Table])),
-        ]);
+        var seen = new CapturesSuppliedColumns();
+        var registry = Registry([new InvariantEntry(Table, 1, seen)]);
+        var declared = new[] { "sprk_name" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+        var row = CreateRow() with { SuppliedColumns = declared };
+        row.Row["ownerid"] = new EntityReference("systemuser", Guid.NewGuid());
 
-        var bound = CreateRow();
-        bound.Row["ownerid"] = new EntityReference("systemuser", Guid.NewGuid());
-        var boundAndNamed = CreateRow();
-        boundAndNamed.Row["ownerid"] = new EntityReference("systemuser", Guid.NewGuid());
+        await registry.EvaluateAsync(Table, [row], Context);
+
+        seen.Supplied.Should().BeSameAs(declared, "the registry never overwrites the caller's declaration");
+        seen.WorkingColumns.Should().Contain("ownerid", "the bind is still in the row the writer sends");
+    }
+
+    [Fact]
+    public async Task Evaluate_RowOneOnACreate_WithTheSourceColumnsDeclared_DoesNotJudgeTheWritersOwnerBind()
+    {
+        var registry = RowOneRegistry();
+
+        var bound = WithOwnerBind(CreateRow(), declared: ["sprk_name"]);
+        var boundAndNamed = WithOwnerBind(CreateRow(), declared: ["sprk_name", "createdon"]);
         boundAndNamed.Row["createdon"] = DateTime.UtcNow;
 
         var decisions = await registry.EvaluateAsync(Table, [bound, boundAndNamed], Context);
 
-        decisions[0].IsAccepted.Should().BeTrue();
+        decisions[0].IsAccepted.Should().BeTrue("the bind is not in the declared source columns");
+        decisions[1].Code.Should().Be(ServerOwnedColumnRule.BlockedColumnCode, "the source's other columns are still judged");
         decisions[1].Column.Should().Be("createdon");
+    }
+
+    [Fact]
+    public async Task Evaluate_RowOneOnACreate_WhoseSourceNamedOwnerId_IsRefused()
+    {
+        var decision = (await RowOneRegistry().EvaluateAsync(
+            Table, [WithOwnerBind(CreateRow(), declared: ["sprk_name", "OwnerId"])], Context)).Single();
+
+        decision.Code.Should().Be(ServerOwnedColumnRule.BlockedColumnCode, "the source named ownerid: provenance, not name, decides");
+        decision.Column.Should().Be("ownerid");
+    }
+
+    [Fact]
+    public async Task Evaluate_RowOneOnACreate_WithNoDeclaration_JudgesTheOwnerBind_AndRefuses()
+    {
+        // Fail closed: the writer must declare its source columns; undeclared, the registry judges every key it was handed.
+        var undeclared = CreateRow();
+        undeclared.Row["ownerid"] = new EntityReference("systemuser", Guid.NewGuid());
+
+        var decision = (await RowOneRegistry().EvaluateAsync(Table, [undeclared], Context)).Single();
+
+        decision.Code.Should().Be(ServerOwnedColumnRule.BlockedColumnCode);
+        decision.Column.Should().Be("ownerid");
+    }
+
+    [Fact]
+    public async Task Evaluate_RowOneOnAnUpdate_APayloadNamingOwnerId_IsRefused()
+    {
+        var stored = new Entity(Table) { ["sprk_name"] = "stored", ["ownerid"] = new EntityReference("systemuser", Guid.NewGuid()) };
+        var payload = new Entity(Table) { ["sprk_description"] = "d", ["ownerid"] = new EntityReference("systemuser", Guid.NewGuid()) };
+
+        var decision = (await RowOneRegistry().EvaluateAsync(
+            Table, [new InvariantRow(payload, InvariantOperation.Update(stored))], Context)).Single();
+
+        decision.Code.Should().Be(ServerOwnedColumnRule.BlockedColumnCode);
+        decision.Column.Should().Be("ownerid");
+    }
+
+    [Fact]
+    public async Task Evaluate_RowOne_JudgesADeclaredColumnTheRowDoesNotCarry()
+    {
+        // "Exactly the declared columns": a declared source column is judged even when the target no longer carries it.
+        var decision = (await RowOneRegistry().EvaluateAsync(
+            Table, [WithOwnerBind(CreateRow(), declared: ["sprk_name", "sprk_containerid"])], Context)).Single();
+
+        decision.Code.Should().Be(ServerOwnedColumnRule.BlockedColumnCode);
+        decision.Column.Should().Be("sprk_containerid");
+    }
+
+    [Theory]
+    [InlineData("contact")]
+    [InlineData("sprk_project")]
+    public async Task Evaluate_ARowOfAnotherTable_IsRefusedAsATableMismatch_AndJudgedByNoInvariant(string rowTable)
+    {
+        var judged = new CapturesSuppliedColumns();
+        var registry = Registry([new InvariantEntry(Table, 1, judged)]);
+        var mismatched = new InvariantRow(new Entity(rowTable) { ["sprk_name"] = "row" }, InvariantOperation.Create);
+
+        var decisions = await registry.EvaluateAsync(Table, [mismatched, CreateRow()], Context);
+
+        decisions[0].Code.Should().Be(RecordInvariantRegistry.TableMismatchCode);
+        decisions[1].IsAccepted.Should().BeTrue("only the mismatched row is refused");
+        judged.Calls.Should().Be(1, "the mismatched row reaches no invariant");
+    }
+
+    [Fact]
+    public async Task Evaluate_AMatterRowEvaluatedUnderContact_IsRefusedAsATableMismatch()
+    {
+        var registry = new RecordInvariantRegistry(RecordInvariants.Entries, []);
+
+        var decision = (await registry.EvaluateAsync("contact", [CreateRow()], Context)).Single();
+
+        decision.IsAccepted.Should().BeFalse();
+        decision.Code.Should().Be(RecordInvariantRegistry.TableMismatchCode);
+    }
+
+    [Fact]
+    public async Task Evaluate_TheTableMatch_IsTrimmedAndInAnyCase()
+    {
+        var registry = Registry([new InvariantEntry(Table, 1, new RejectWhen("c", _ => false))]);
+        var row = new InvariantRow(new Entity(" SPRK_Matter ") { ["sprk_name"] = "row" }, InvariantOperation.Create);
+
+        (await registry.EvaluateAsync(Table, [row], Context)).Single().IsAccepted.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Evaluate_AMatterRowWithARelatedChildNamingCreatedOn_IsRefused_AsADeepInsert()
+    {
+        var registry = new RecordInvariantRegistry(RecordInvariants.Entries, []);
+        var row = CreateRow();
+        var child = new Entity("sprk_event") { ["sprk_eventname"] = "child", ["createdon"] = DateTime.UtcNow };
+        row.Row.RelatedEntities[new Relationship("sprk_matter_sprk_event")] = new EntityCollection([child]);
+
+        var decision = (await registry.EvaluateAsync(Table, [row], Context)).Single();
+
+        decision.IsAccepted.Should().BeFalse("the child's columns would be written unjudged");
+        decision.Code.Should().Be(RecordInvariantRegistry.RelatedEntitiesRefusedCode);
+    }
+
+    [Fact]
+    public async Task Evaluate_ARowWithKeyAttributes_IsRefused()
+    {
+        var registry = Registry([new InvariantEntry(Table, 1, new RejectWhen("c", _ => false))]);
+        var row = CreateRow();
+        row.Row.KeyAttributes["sprk_matternumber"] = "MAT-000001";
+
+        var decision = (await registry.EvaluateAsync(Table, [row], Context)).Single();
+
+        decision.Code.Should().Be(RecordInvariantRegistry.KeyAttributesRefusedCode);
+    }
+
+    [Fact]
+    public async Task Evaluate_AShapeRefusedRow_AsksNoFacts()
+    {
+        var loader = new SecureParentLoader(secure: []);
+        var registry = Registry([new InvariantEntry(Table, 1, new SecureParentCheck())], [loader]);
+        var mismatched = new InvariantRow(
+            new Entity("contact") { ["sprk_parent"] = new EntityReference("sprk_project", Guid.NewGuid()) }, InvariantOperation.Create);
+
+        await registry.EvaluateAsync(Table, [mismatched], Context);
+
+        loader.Calls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Evaluate_TheDecisionsAndTheDerivedValues_CannotBeCastBackAndChanged()
+    {
+        var registry = Registry([new InvariantEntry(Table, 1, new Sets("sprk_x", "a"))]);
+
+        var decisions = await registry.EvaluateAsync(Table, [CreateRow()], Context);
+
+        decisions.Should().NotBeAssignableTo<InvariantRowDecision[]>();
+        decisions.Should().NotBeAssignableTo<List<InvariantRowDecision>>();
+        var replace = () => ((IList<InvariantRowDecision>)decisions)[0] = InvariantRowDecision.Accept();
+        replace.Should().Throw<NotSupportedException>();
+        decisions[0].DerivedValues.Should().NotBeAssignableTo<Dictionary<string, object?>>();
+        var change = () => ((IDictionary<string, object?>)decisions[0].DerivedValues)["sprk_x"] = "b";
+        change.Should().Throw<NotSupportedException>();
+    }
+
+    private static RecordInvariantRegistry RowOneRegistry() => Registry(
+    [
+        new InvariantEntry(Table, ServerOwnedColumnsCheck.Order,
+            new ServerOwnedColumnsCheck(Table, RecordColumnSets.R1TableColumnPolicies[Table])),
+    ]);
+
+    /// <summary>The Create seam: the writer declares <paramref name="declared"/> as the source's columns, then binds <c>ownerid</c>.</summary>
+    private static InvariantRow WithOwnerBind(InvariantRow row, string[] declared)
+    {
+        var withDeclaration = row with { SuppliedColumns = declared.ToFrozenSet(StringComparer.OrdinalIgnoreCase) };
+        withDeclaration.Row["ownerid"] = new EntityReference("systemuser", Guid.NewGuid());
+        return withDeclaration;
     }
 
     private sealed class CapturesSuppliedColumns : IRowCheck
@@ -270,10 +433,13 @@ public class RecordInvariantRegistryTests
 
         public List<string> WorkingColumns { get; } = [];
 
+        public int Calls { get; private set; }
+
         public string Name => "captures-supplied";
 
         public CheckResult Check(InvariantRow row, InvariantWriteContext context, IReferenceSnapshot refs)
         {
+            Calls++;
             Supplied = row.SuppliedColumns;
             WorkingColumns.AddRange(row.Row.Attributes.Keys);
             return CheckResult.Accept;
