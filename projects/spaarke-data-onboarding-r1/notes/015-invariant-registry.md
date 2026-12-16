@@ -106,3 +106,11 @@ PR #4371 (branch work/onboarding-015-stamp-core, c1f2d1a09a + 7fe4cd2c97), merge
 The guard is an S2 trust guard, so the allowance also needs uac-r2's agreement; send uac-r2 the PR directly.
 
 **Carry to slice 4d (from condition 4 and review finding 1):** row 1 judges only source-supplied columns (`InvariantRow.SuppliedColumns`), so a DERIVED value bypasses it. Every derivation must therefore refuse to propose a server-owned or writer-only column. In particular, the fill-only mapping's protected set must include `RecordColumnSets.EventWriterOnlyColumns` and the R1 policies' table-owned sets. Add a registry-level must-fire test: a derivation proposing `sprk_engineright` is rejected.
+
+**uac-r2 conditions on declared server-owned derivations (2026-12-16, #4380 pass 2).** `IRowDerivation.DerivesServerOwnedColumns` is accepted if all four hold:
+- (a) **Hard set.** No declaration can cover the hard set: `ownerid`, the owning columns, `sprk_securitybu`, created and modified on/by, `overriddencreatedon`, `createdonbehalfby`, `statecode`, and `EventWriterOnlyColumns`. Such a derived key is refused `invariant.registry.derived_hard_column`.
+- (b) **Snapshot.** A test pins every (derivation, table, declared column). A change to it needs uac-r2 review.
+- (c) **Scope.** A declaration counts only for the derivation that declares it, and only on its own table.
+- (d) **Slice 4d.** Slice 4d proves its `sprk_accesspermission` derivation on matter and project against the BFF writer before the declaration ships.
+
+Items (a)–(c) are in slice 4a; (d) carries to slice 4d.
