@@ -85,8 +85,9 @@ internal static class EngineOpenBlockCodes
 /// the rights (uac-r2 rulings of 2026-12-15, R3: set once at create, writer-only, never followed on a re-file), never
 /// <c>sprk_regardingipright</c>. The stamp is a TARGET source only, never authorization: who may see or change the right is decided elsewhere.</para>
 /// <para><b>Which rows.</b> The rows carrying a block id (<c>sprk_blockid</c> not null): claim rows of a close, a field write or a system Action
-/// carry a member key and no block id, and are not read. A row whose event type is of the Action kind (a watch's lapse Action carries its
-/// block's id) is not a member and is not counted. A row with no bound type (a held item) is a member candidate, toward alerting.</para>
+/// carry a member key and no block id, and are not read. A row whose event type is of the Action kind and whose block id is not its own (a
+/// watch's lapse Action carries its block's id, filed under the TaskMissed Action) is not a member and is not counted; an Action-kind row
+/// whose block id IS its own (a member Task a person re-typed) stays a member, toward alerting. A row with no bound type is a candidate too.</para>
 /// <para><b>Every row checked (K3).</b> A row counts only when <see cref="EngineEventColumns.ReadEngineRight"/> trusts it (an engine-stamped row
 /// this application created for nobody) and its right is one asked for. A block member's <c>sprk_blockid</c> is never trusted as stored: the
 /// version that created the row is read from its intent key (<see cref="EngineTaskRow.CreatingVersionOf(Entity, Guid)"/>; recalculation
@@ -252,9 +253,9 @@ internal sealed class EngineOpenBlockReader
         var remedies = new List<(Entity Row, string BlockId, string RuleKey, int Version, string MemberKey, Guid Source)>();
         foreach (var row in rows)
         {
-            // The query's bound held again (a store that ignored it must not widen the set); an Action-kind row is not a member.
+            // The query's bound held again (a store that ignored it must not widen the set).
             var blockId = Text(row, EngineEventColumns.BlockId);
-            if (blockId is null || IsActionKind(row))
+            if (blockId is null)
                 continue;
 
             var right = EngineEventColumns.ReadEngineRight(row, app);
@@ -307,7 +308,11 @@ internal sealed class EngineOpenBlockReader
 
             if (!string.Equals(recomputed, blockId, StringComparison.Ordinal))
             {
-                Exclude(EngineOpenBlockCodes.BlockIdMismatch);
+                // A watch's lapse Action carries its block's id but is filed under the TaskMissed Action: an Action-kind row is not a member and
+                // is not counted. Asked only here, so a member Task a person re-typed to an Action type still passes above and keeps its block
+                // open (uac-r2 condition 4: an edited row never closes a block early).
+                if (!IsActionKind(row))
+                    Exclude(EngineOpenBlockCodes.BlockIdMismatch);
                 continue;
             }
 

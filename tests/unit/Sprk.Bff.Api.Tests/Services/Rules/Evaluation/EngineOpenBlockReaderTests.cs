@@ -357,6 +357,20 @@ public class EngineOpenBlockReaderTests
         read.Excluded.Should().BeEmpty();
     }
 
+    [Fact(DisplayName = "411c S3 condition 4: an open member Task a person re-typed to an Action-kind type still keeps its block open")]
+    public async Task AReTypedMemberTask_KeepsItsBlockOpen()
+    {
+        var store = new Store();
+        store.Rows.Add(Member(PersonAction, "respond", EventStatusCode.Completed));
+        var retyped = Member(PersonAction, "extend");
+        retyped[EngineOpenBlockReader.KindColumn] = new AliasedValue(EventTypeColumns.Table, EventTypeColumns.Kind, new OptionSetValue((int)EventTypeCatalogKind.Action));
+        store.Rows.Add(retyped);
+
+        var read = await store.ReadAsync();
+
+        read.Blocks.Single().Members.Select(m => m.MemberKey).Should().Equal("extend", "respond");
+    }
+
     [Fact(DisplayName = "411c S3: a Task whose rule version recalculation re-stamped keeps its block, by the version that created it (intent key)")]
     public async Task AReStampedTask_KeepsItsBlock()
     {
