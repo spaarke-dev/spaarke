@@ -558,13 +558,15 @@ public sealed class TaskMissedTests
         _world.MissedActions.Should().BeEmpty();
     }
 
-    [Fact(DisplayName = "411c-2: on the final delivery (2 office-local days after the due date) a fault is a counted drop and the Task is marked")]
+    [Fact(DisplayName = "411c-2, E-3: on the final delivery (2 office-local days after the first attempt) a fault is a counted drop and the Task is marked")]
     public async Task OnTheFinalDelivery_AFaultIsACountedDrop()
     {
         var task = DeadlineTask();
         _world.ReleaseRead = _ => new ReleaseContentRead(ReleaseContentState.Pending);
 
-        var run = await _world.Sweep(JustAfterMidnightNewYork.AddDays(1)).RunAsync("corr-411c2", CancellationToken.None);
+        _world.FirstAttemptOn(task.Id, Yesterday, new DateOnly(2027, 3, 10));
+
+        var run = await _world.Sweep(JustAfterMidnightNewYork.AddDays(2)).RunAsync("corr-411c2", CancellationToken.None);
 
         run.Counts.Should().Contain(MissSweepService.TaskMissedDroppedCode, 1);
         run.Marked.Should().Be(1);
@@ -725,6 +727,113 @@ public sealed class TaskMissedTests
         result.State.Should().Be(CompletionRecordState.Unavailable);
         result.Code.Should().Be(TaskMissedCodes.SourceRightUnavailable);
         _world.Creator.Creates.Should().BeEmpty();
+    }
+
+    // ── 411c-4, K-10 (uac-r2 on 411c-3): the source Action's confirmed right is read once per source Action per sweep run ──
+
+    /// <summary>The K-1 check's reads of the source Action's row (the columns <c>ClaimsEngine</c> and K3 read), by id.</summary>
+    private int SourceActionRightReads() => _world.Queries.Count(q =>
+        q.ColumnSet.Columns.SequenceEqual(EngineEventColumns.EngineRightReadColumns)
+        && q.Criteria.Conditions.Any(c => c.Values.Contains(MissWorld.SourceAction)));
+
+    [Theory(DisplayName = "411c-4 K-10 (must fire): two misses under one person's source Action in one run ask its trusted right once (a right or none)")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TwoMisses_OneSourceAction_OneRun_OneLookup(bool confirmed)
+    {
+        var asked = new List<Guid>();
+        _world.TrustedRight = (id, _) =>
+        {
+            asked.Add(id);
+            return Task.FromResult(confirmed
+                ? new ActionTrustedRight(MissWorld.Right, null, null, "SOME.TYPE", null, null)
+                : ActionTrustedRight.None(ActionEvaluationCodes.RightNoRun));
+        };
+        DeadlineTask("ssp");
+        DeadlineTask("bar");
+
+        var run = await SweepAsync();
+
+        run.Marked.Should().Be(2);
+        _world.MissedActions.Should().HaveCount(2, "both misses are recorded");
+        asked.Should().Equal([MissWorld.SourceAction], "one trusted-right lookup per source Action per run");
+        SourceActionRightReads().Should().Be(1);
+    }
+
+    [Fact(DisplayName = "411c-4 K-10 (must fire): two misses under one engine source Action in one run read it once; a mismatch is refused for both")]
+    public async Task TwoMisses_OneEngineSourceAction_OneRead_BothRefused()
+    {
+        EngineSourceAction(OtherRight);
+        DeadlineTask("ssp");
+        DeadlineTask("bar");
+
+        var run = await SweepAsync();
+
+        run.Counts.Should().Contain(TaskMissedCodes.SourceRightMismatch, 2, "the kept answer still refuses each miss");
+        run.Marked.Should().Be(2);
+        _world.MissedActions.Should().BeEmpty();
+        SourceActionRightReads().Should().Be(1);
+    }
+
+    [Fact(DisplayName = "411c-4 K-10 (must not fire): a fault is not kept: the next miss under the same source Action in the run asks again")]
+    public async Task AFault_IsNotKept()
+    {
+        var calls = 0;
+        _world.TrustedRight = (_, _) => ++calls == 1
+            ? Task.FromException<ActionTrustedRight>(new TimeoutException("Simulated run read fault"))
+            : Task.FromResult(new ActionTrustedRight(MissWorld.Right, null, null, "SOME.TYPE", null, null));
+        var first = DeadlineTask("ssp");
+        var second = DeadlineTask("bar");
+
+        var run = await SweepAsync();
+
+        calls.Should().Be(2);
+        run.Counts.Should().Contain(MissSweepService.TaskMissedRetryCode, 1);
+        _world.Status(first.Id).Should().Be(EventStatusCode.Open, "the faulted miss is retried by the next run");
+        _world.Status(second.Id).Should().Be(EventStatusCode.Closed);
+        _world.MissedActions.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "411c-4 K-10 (must not fire): a new run asks again (nothing is kept across runs: a right can change between them)")]
+    public async Task ANewRun_AsksAgain()
+    {
+        var asked = 0;
+        _world.TrustedRight = (_, _) =>
+        {
+            asked++;
+            return Task.FromResult(new ActionTrustedRight(MissWorld.Right, null, null, "SOME.TYPE", null, null));
+        };
+        DeadlineTask("ssp");
+        DeadlineTask("bar");
+        (await SweepAsync()).Marked.Should().Be(2);
+        asked.Should().Be(1);
+
+        DeadlineTask("baz");
+        var second = await _world.Sweep(JustAfterMidnightNewYork.AddMinutes(15)).RunAsync("corr-411c4", CancellationToken.None);
+
+        second.Marked.Should().Be(1);
+        asked.Should().Be(2);
+    }
+
+    [Fact(DisplayName = "411c-4 K-10 (must not fire): without a run's memo (the three-argument call) every miss asks")]
+    public async Task WithoutAMemo_EveryMissAsks()
+    {
+        var asked = 0;
+        _world.TrustedRight = (_, _) =>
+        {
+            asked++;
+            return Task.FromResult(new ActionTrustedRight(MissWorld.Right, null, null, "SOME.TYPE", null, null));
+        };
+        var actions = _world.Actions();
+        var first = DeadlineTask("ssp");
+        var second = DeadlineTask("bar");
+
+        (await actions.RecordMissAsync(new MissedTask(first.Id, Yesterday, MissRunId.For(first.Id, Yesterday)), "c", CancellationToken.None)).State
+            .Should().Be(CompletionRecordState.Enqueued);
+        (await actions.RecordMissAsync(new MissedTask(second.Id, Yesterday, MissRunId.For(second.Id, Yesterday)), "c", CancellationToken.None)).State
+            .Should().Be(CompletionRecordState.Enqueued);
+
+        asked.Should().Be(2);
     }
 
     [Fact(DisplayName = "411c-2: every TaskMissed code is distinct and fits sprk_errorcode (50)")]

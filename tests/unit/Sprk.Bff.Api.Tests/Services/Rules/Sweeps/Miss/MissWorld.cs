@@ -269,10 +269,22 @@ internal sealed class MissWorld
         }
     }
 
-    /// <summary>The run cursor's store (uac-r2 411 pass 1 F1), shared by every run of this world, as Redis is across runs.</summary>
+    /// <summary>
+    /// The sweep's distributed cache: the run cursor (uac-r2 411 pass 1 F1) and each miss's first attempt (E-3), shared by every run of this
+    /// world, as Redis is across runs.
+    /// </summary>
     public Microsoft.Extensions.Caching.Distributed.IDistributedCache Cursor { get; set; } =
         new Microsoft.Extensions.Caching.Distributed.MemoryDistributedCache(
             Options.Create(new Microsoft.Extensions.Caching.Memory.MemoryDistributedCacheOptions()));
+
+    /// <summary>E-3: records <paramref name="localDate"/> as the first attempt of the miss (Task, due date), as the sweep writes it.</summary>
+    public void FirstAttemptOn(Guid taskId, DateOnly due, DateOnly localDate) =>
+        Microsoft.Extensions.Caching.Distributed.DistributedCacheExtensions.SetString(Cursor,
+            MissSweepService.FirstAttemptKeyOf(MissRunId.For(taskId, due)), localDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+
+    /// <summary>E-3: the first attempt kept for the miss (Task, due date), as stored (null: none).</summary>
+    public string? FirstAttemptOf(Guid taskId, DateOnly due) =>
+        Microsoft.Extensions.Caching.Distributed.DistributedCacheExtensions.GetString(Cursor, MissSweepService.FirstAttemptKeyOf(MissRunId.For(taskId, due)));
 
     /// <summary>When set, a write that names this row throws a fault that is neither a conflict nor a not-found (uac-r2 411 pass 1 F2).</summary>
     public Guid? FaultOnWrite { get; set; }
