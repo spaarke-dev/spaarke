@@ -116,3 +116,12 @@ The guard is an S2 trust guard, so the allowance also needs uac-r2's agreement; 
 Items (a)–(c) are in slice 4a; (d) carries to slice 4d.
 
 **Owner decision (2026-12-16): no renumbering on Update.** Slice 4c, row 10: on Update, a payload record number that differs from the stored value is refused. The same number re-sent is accepted. Needs a stable code, a parity case, and a must-fire test.
+
+**IP 029f public names (ip-module-r1, 2026-12-16), for slice 4f.** IP 029f is merged into `work/spaarke-ip-module-r1` (411d51a46e). It reaches master only with the IP branch. uac-r2 agreed at c82f5f8a33. Namespace `Spaarke.Dataverse.Ip.Registration`:
+- `IpInvariantRegistration.Entries`
+- `IpInvariantRegistration.HostSuppliedKinds`
+- `IpInvariantRegistration.Loaders(IpInvariantReads)`
+- `IpInvariantReads(Records, Siblings, Numbers, Now)`
+- `IpInvariantReads.FromQuery(query, now)`: app-only and meant for the import job. The BFF is barred from it by `IpBffAppOnlyRegistrationGuardTests`.
+
+Depend on nothing else in that namespace without telling ip-module-r1. Slice 4f also waits for the IP branch to reach master.
