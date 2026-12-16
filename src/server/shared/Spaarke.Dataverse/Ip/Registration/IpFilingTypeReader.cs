@@ -47,9 +47,10 @@ public sealed record IpParentRight(Guid Id, Guid? FilingTypeId, Guid? OfficeId);
 /// <remarks>
 /// <para><b>Reader convention.</b> The check's reader is the caller's (<c>OwnedChildWrite.CallerDisplayRecords</c>), which asks the
 /// Web API: a lookup is selected as <c>_column_value</c>, and every value comes back as text (a number or a yes/no as its
-/// invariant text). The parsers also take the SDK's typed values (<see cref="OptionSetValue"/>, <see cref="EntityReference"/>,
-/// <c>bool</c>), so an app-only reader that asks the logical lookup name (<c>sprk_filingtypeid</c>) works as well; the columns
-/// asked here are the Web API's.</para>
+/// invariant text). The parsers also take the SDK's typed values (<see cref="OptionSetValue"/>, <see cref="OptionSetValueCollection"/>,
+/// <see cref="EntityReference"/>, <c>bool</c>, and the primary id as the row's own id or its <c>{table}id</c> <see cref="Guid"/> column),
+/// so an app-only reader that asks the logical lookup name (<c>sprk_filingtypeid</c>) works as well; the columns asked here are the
+/// Web API's. <c>IpInvariantRegistrationTests</c> pins each parser on typed rows.</para>
 /// <para><b>Fail closed (ADR-002).</b> No reader, a row with no columns (a caller who may not read it), or a row that lacks a
 /// column a rule needs (a code, an IP type, a known choice value) is <see cref="IpRecordReadState.Unreadable"/>, never an empty
 /// rule: a filing type that is not read is not "valid anywhere". A record that does not exist is
@@ -121,7 +122,8 @@ public static class IpFilingTypeReader
     /// they may not read comes back with no columns at all (<c>OwnedChildWrite.CallerDisplayRecords</c>), so a row with no
     /// attributes is <see cref="IpRecordReadState.Unreadable"/>; an app-only read always carries the primary id column and leaves out a
     /// column whose value is null, so a column the row lacks is <c>null</c>. A reader's fault propagates (the BFF's create path refuses a
-    /// faulted check; its key-field change maps it to <c>ip_check_failed</c>; a registry host's loader makes the key unreadable).
+    /// faulted check; its key-field change maps it to <c>ip_check_failed</c>; a registry host's loader does not catch it, so the
+    /// registry fails the chunk closed).
     /// </summary>
     public static async Task<(IpRecordReadState State, Entity? Row)> ReadRowAsync(
         IpRecordLookup? read, string table, Guid id, string[] columns, CancellationToken ct)
@@ -164,7 +166,8 @@ public static class IpFilingTypeReader
             return state == IpRecordReadState.Missing ? IpRecordRead<IpClosedReasonFacts>.Missing : IpRecordRead<IpClosedReasonFacts>.Unreadable;
 
         // A row that does not say whether its close is non-routine cannot be decided (fail closed), never taken as routine.
-        return TextOf(row!, "sprk_code") is { Length: > 0 } code && TextOf(row!, "sprk_nonroutine") is not null
+        // The flag is a bool through the SDK (an app-only read) and its invariant text through the Web API; any other value is not an answer.
+        return TextOf(row!, "sprk_code") is { Length: > 0 } code && HasFlag(row!, "sprk_nonroutine")
             ? new IpRecordRead<IpClosedReasonFacts>(IpRecordReadState.Read,
                 new IpClosedReasonFacts(id, code, FlagOf(row!, "sprk_nonroutine"), NumberOf(row!, IpStatus.St27StateColumn),
                     FlagOf(row!, "sprk_continuedinlaterfilings")))
@@ -263,7 +266,7 @@ public static class IpFilingTypeReader
         }
 
         return new IpFilingType(
-            row.Id, code.Trim(), ipType.Value, CodeList(TextOf(row, "sprk_officecodes")), (IpTreatyGroup)g, (IpParentRule)p,
+            PrimaryIdOf(row), code.Trim(), ipType.Value, CodeList(TextOf(row, "sprk_officecodes")), (IpTreatyGroup)g, (IpParentRule)p,
             CodeList(TextOf(row, "sprk_allowedparentcodes")), FlagOf(row, "sprk_parentsameoffice"),
             CodeList(TextOf(row, "sprk_requiredlinktypes")), CodeList(TextOf(row, "sprk_requiredfacts")),
             NumberOf(row, "sprk_route"), NumberOf(row, "sprk_filingkind"), NumberOf(row, "sprk_subtype"), IsActiveRow(row),
@@ -286,7 +289,7 @@ public static class IpFilingTypeReader
     {
         ArgumentNullException.ThrowIfNull(row);
         var code = TextOf(row, "sprk_st3code")?.Trim() ?? string.Empty;
-        return new IpOffice(row.Id, code, code.Length == 0 ? NoKind : NumberOf(row, "sprk_officekind") ?? NoKind,
+        return new IpOffice(PrimaryIdOf(row), code, code.Length == 0 ? NoKind : NumberOf(row, "sprk_officekind") ?? NoKind,
             FlagOf(row, "sprk_treatypct"), FlagOf(row, "sprk_treatyepc"), FlagOf(row, "sprk_treatymadrid"), FlagOf(row, "sprk_treatyhague"),
             FlagOf(row, "sprk_treatyeu"), FlagOf(row, OneClassColumn), FlagOf(row, OneDesignColumn));
     }
@@ -379,6 +382,25 @@ public static class IpFilingTypeReader
                 _ => null,
             }
             : null;
+
+    /// <summary>Whether the column carries a yes/no answer: a bool (the SDK) or text that parses as one (the Web API). A missing column does not.</summary>
+    public static bool HasFlag(Entity row, string column) =>
+        row.Attributes.TryGetValue(column, out var value)
+        && value switch
+        {
+            bool => true,
+            string text => bool.TryParse(text, out _),
+            _ => false,
+        };
+
+    /// <summary>
+    /// The row's id: its own (<see cref="Entity.Id"/>, set by every Dataverse read), else its primary id column (<c>{table}id</c>, a
+    /// <see cref="Guid"/>) for a row an app-only query function built without setting the id.
+    /// </summary>
+    private static Guid PrimaryIdOf(Entity row) =>
+        row.Id != Guid.Empty ? row.Id
+        : !string.IsNullOrEmpty(row.LogicalName) && row.Attributes.TryGetValue(row.LogicalName + "id", out var value) && value is Guid id ? id
+        : Guid.Empty;
 
     public static bool FlagOf(Entity row, string column) =>
         row.Attributes.TryGetValue(column, out var value)

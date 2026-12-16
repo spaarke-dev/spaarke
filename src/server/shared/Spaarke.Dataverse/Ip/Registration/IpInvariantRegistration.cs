@@ -24,8 +24,9 @@ public sealed record IpInvariantReads(
     /// The reads of a host that reads app-only through one query function (task 029f): a record by id is a one-row query on the table's
     /// id column (<c>{table}id</c>; a Web API lookup name <c>_column_value</c> is asked as <c>column</c>), the filing-type siblings are one
     /// query on the filing-type table, and the numbering reads are <paramref name="query"/> itself. <b>Fails closed:</b> a sibling query
-    /// that throws, or answers more than one page, is <c>null</c> (the rule that asked refuses it unreadable); a record query that throws
-    /// propagates to the loader, which makes its key unreadable. A record the query does not return is missing (not found).
+    /// that throws, or answers more than one page, is <c>null</c> (the rule that asked refuses it unreadable); a record query that throws (or answers
+    /// <c>null</c>) propagates out of the loader, which does not catch it, so the registry fails the chunk closed. A record the query
+    /// does not return is missing (not found).
     /// </summary>
     /// <remarks>
     /// <b>Component justification (CLAUDE.md §11).</b> Existing: <see cref="IpNumberReads"/> already takes the host's app-only query, and
@@ -73,7 +74,8 @@ public sealed record IpInvariantReads(
         };
         byId.Criteria.AddCondition(table + "id", ConditionOperator.Equal, id);
         var answer = await query(byId, ct).ConfigureAwait(false);
-        return answer?.Entities.FirstOrDefault();
+        // A null answer is a failed read, not "nothing found": a loader would drop the value (the office code or suffix of a number).
+        return (answer ?? throw new InvalidOperationException($"The by-id read of {table} {id} returned no answer.")).Entities.FirstOrDefault();
     }
 
     private static string LogicalColumn(string column) =>
