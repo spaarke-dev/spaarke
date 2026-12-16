@@ -2337,3 +2337,7 @@ Head fcc3f7bafb, Opus full pass 2 of 2. All pass-1 fixes hold: the date check us
 - F4: K-11 wording (watch items are not "really missed"); the date-only precondition also covers the new server-side due-date filter.
 - K: inter-instance clock skew at office midnight.
 - Next: scoped check of the fix diff.
+
+## 2026-12-16 — 411c-3 AGREE at aa8188aed6
+
+Scoped check of fcc3f7bafb..aa8188aed6: a reader-verified watch member is refused (rules.evaluate.missed_task_watch_held), poisoned and not retried, with nothing planned; it is to be removed together with the recorder's W1 hold at Q-404-1. The must-not-fire and the new must-fire (deadline member remedy) tests are sound. The notes fix K-11/K-14 and the DateOnly precondition (DEV sprk_duedate verified DateOnly by the author). Both sweep switches stay OFF on DEV; turning them on needs the owner's go here. Before turn-on: K-10 memoize; check DateOnly in each environment. A later src/test change needs another look.
