@@ -90,3 +90,37 @@
 - **B**: IP calls the engine in the request, after the as-user check and the Action write. No new IP job. A failed raise is logged (ids and code) and never changes the right write's result.
 - Pinned caller of IpActionEntry.RaiseAsync: `Sprk.Bff.Api.Services.Ip.Engine.RulesEngineIpGateway` (the engine-backed implementation of IIpRulesEngineGateway). It arrives once 412 is on this branch.
 - The re-raise sweep is a follow-up, under uac-r2's G5 condition.
+
+## Build (2026-12-16, branch ip-r1/task-062)
+
+### What was built
+
+- Seam: `IIpRulesEngineGateway.RaiseCreatingActionAsync` (`src/server/api/Sprk.Bff.Api/Services/Ip/Engine/IIpRulesEngineGateway.cs:58`); `NoEngineGateway` default (`Engine/NoEngineGateway.cs:10`), returns `ip_engine.none`, one "rules engine seam: none" line when built; registered with TryAdd (`Infrastructure/DI/IpModule.cs:65`).
+- Writer: `IpCreatingActionWriter.WriteAsync` (`Engine/IpCreatingActionWriter.cs:100`): app-only sprk_event, body exactly sprk_eventtypecode / sprk_basedate / sprk_regardingipright / sprk_eventname + resolver owner (ForChild). Id from (right, trigger) (`:162`). Pattern: IpWizardLinkWriter, not RecordCreationService (its `PreChosenId` takes only fresh ids, and a new `ForSystem` caller is barred while #4107 is open).
+- Raiser: `IpCreatingActionRaiser` (`Engine/IpCreatingActionRaiser.cs:50`), decision `Decide` (`:106`), `RaiseAsync` (`:148`): right reloaded app-only → AppendTo as acting user → writer → gateway with the acting user's id.
+- Hooks: `Api/ChildRecordEndpoints.cs:423` (after create, before `Results.Created`), `:958` (pre-write base dates added to the existing row read), `:1156` (after update, before 204). sprk_ipright only; every fault caught and logged.
+- Column: `sprk_ipfilingtype_ref.sprk_creatingactioncode` in `scripts/Set-IpReferenceSchema.ps1:110`, SpaarkeMaster `Entity.xml:488`, seed (43 FILING, 6 NPE, EP-PAT-UP null), `docs/data-model/sprk_ipfilingtype_ref.md`. Not applied to any environment.
+- Stub engine (tests only): `tests/integration/data-mutation/Ip/StubRulesEngine.cs`.
+- Guard: `tests/Spaarke.ArchTests/IpCreatingActionWriterGuardTests.cs`; census entry in `RecordOwnerAssignmentCensusTests.cs` (Routed).
+
+### Verification
+
+- Publish size (CLAUDE.md §10 / NFR-01): `dotnet publish -c Release src/server/api/Sprk.Bff.Api/ -o deploy/api-publish/`, framework-dependent linux-x64, Release, Compress-Archive Optimal, PDBs included, each from a clean `git archive` export of the commit: base 3874e00e5e 43.56 MB (45,680,179 B), head 43.58 MB (45,693,671 B), delta +13,492 B (+0.01 MB). No package added or upgraded, so no new CVE surface.
+- Tests: `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Ip` 9785 passed / 0 failed / 10 skipped (before the landing-column fix c87de10837; after it the 49 task-062 tests pass). Full `Spaarke.ArchTests` 3628 / 3628. Fail-before shown: the route tests (2 of 4 fail with the hooks reverted), the census (061 + 146 fire without the entry), the 029d guard (fired on the first raiser, fixed). `dotnet build src/server/api/Sprk.Bff.Api/` 0 errors; `dotnet format whitespace` clean on the changed files. No Pester suite exists for Set-IpReferenceSchema.ps1 (AST parse: 0 errors).
+
+### Known limits
+
+- The CONFIRMED hook is unreachable over HTTP today: `PATCH /api/v1/child-records/sprk_ipright/{id}` is refused (sprk_ipright is not in `RefileTables`), and no other BFF route writes a right's filing or entry date. A form's native save bypasses the BFF. Owner decision needed: a right-update route, or the hook moves to whichever route writes the dates.
+- The Action carries no `sprk_regardingipfamily` (the body is fixed as briefed); the family is reached through the right.
+- No creator person is stamped on the Action (no requester passed to the resolver); a uac-r2 question if the Action should name the acting user.
+- No secure share sync is run after the create (the owner is the Secure owners' team, as for other app-only child writers).
+- The "seam: none" line is logged when the singleton is first resolved, not at host start.
+- "No raise for a migration import" holds by path, not by a check: onboarding's import job writes rights in its own host, never through the child-record hooks. The raiser does not read `sprk_sourcesystem` (029d guard: no landing column on the user path), so a user who later first sets a base date on a migrated right does raise CONFIRMED. No guard pins the raiser's entry points to the two hooks.
+- A raise lost after the Action write (crash between write and gateway) waits for the G5 re-raise sweep.
+- Access lost between the as-user check and the gateway call is accepted (K).
+- Entity.xml attribute has IntroducedVersion 1.4.0.0 and Solution.xml is not bumped (1.4.0.0 release is being cut from master).
+
+### Waits on
+
+- Rules-engine task 412: `RulesEngineIpGateway` (the engine-backed gateway, the single pinned caller of `IpActionEntry.RaiseAsync`) and its caller pin.
+- Task 063: the stub's write-back (tasks and the CycleSchedule period) through the BFF write path.
