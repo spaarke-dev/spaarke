@@ -179,7 +179,12 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     /// Action reads (<see cref="Execution.EngineEventColumns.EngineRightReadColumns"/>).
     /// </summary>
     private static readonly string[] ActionColumns =
-        ["sprk_eventtypecode", "sprk_basedate", Execution.EngineEventRegardingLock.RightColumn, .. Execution.EngineEventColumns.EngineRightReadColumns];
+    [
+        "sprk_eventtypecode", "sprk_basedate", Execution.EngineEventRegardingLock.RightColumn, .. Execution.EngineEventColumns.EngineRightReadColumns,
+
+        // Task 411c-3 (H-1): what names a TaskMissed Action's missed Task (its intent key and source Action; the base date is read above).
+        Execution.EngineEventColumns.IntentKey, Execution.EngineEventColumns.SourceAction,
+    ];
 
     private readonly IServiceProvider _services;
     private readonly TimeProvider _time;
@@ -406,6 +411,27 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             return await FailAsync(job, recorder, state, "rules.action.incomplete", retryable: false, stopwatch, ct).ConfigureAwait(false);
         }
 
+        // 2b. Task 411c-3 (H-1): a TaskMissed Action is about one block member, named from trusted engine data only (TaskMissedRegarding), so
+        //     its on-missed remedies and a watch lapse can fire. A missed Task that cannot be named fails the run with its code (retried only
+        //     for a read fault): it is never evaluated without its member, and nothing is planned from untrusted data.
+        ActionRegarding? regarding = null;
+        Guid? regardedTask = null;
+        if (string.Equals(action.TypeCode, Execution.Outcomes.Events.TaskMissedAction.TypeCode, StringComparison.Ordinal))
+        {
+            var missed = await Execution.Outcomes.Events.TaskMissedRegarding.ResolveAsync(entities, action.Row, rightId, ct).ConfigureAwait(false);
+            if (missed.Code is { } missedCode)
+            {
+                _logger.LogWarning(
+                    "[RULES-EVAL] run {RunId}: TaskMissed Action {ActionEventId}: its missed Task is not named from trusted data ({Code}); nothing evaluated.",
+                    runId, payload.ActionEventId, missedCode);
+                return await FailAsync(job, recorder, state, missedCode, retryable: missedCode == Execution.Outcomes.Events.TaskMissedRegardingCodes.Unavailable,
+                    stopwatch, ct).ConfigureAwait(false);
+            }
+
+            regarding = missed.Regarding;
+            regardedTask = missed.TaskEventId;
+        }
+
         // The payload's as-of when it names one (StartAsync refused a run that holds another); else the first delivery's, from a verified row.
         var asOf = asOfDate ?? LocalDatePattern.Iso.Parse(state.AsOf!).Value;
         var evaluatedAt = InstantPattern.ExtendedIso.Parse(state.EvaluatedAt!).Value;
@@ -513,7 +539,8 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         //     The registered reader; otherwise the same reader over the same app-only service.
         var openBlockReader = _services.GetService<EngineOpenBlockReader>()
                               ?? new EngineOpenBlockReader(entities, Microsoft.Extensions.Logging.Abstractions.NullLogger<EngineOpenBlockReader>.Instance);
-        var openBlocks = await openBlockReader.ReadAsync([rightId], payload.ActionEventId, createdBefore: null, ct).ConfigureAwait(false);
+        //     Task 411c-3: the missed Task's block is open for its TaskMissed Action even though the sweep closed the Task as missed.
+        var openBlocks = await openBlockReader.ReadAsync([rightId], payload.ActionEventId, createdBefore: null, regardedTask, ct).ConfigureAwait(false);
         if (openBlocks.RefusalCode is { } openBlocksCode)
         {
             return await FailAsync(job, recorder, state, openBlocksCode, retryable: openBlocks.Outcome == EngineOpenBlocksOutcome.Unavailable, stopwatch, ct)
@@ -527,7 +554,13 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         {
             plan = Evaluator.Evaluate(new EvaluationContext
             {
-                Action = new EvaluationAction { ActionId = payload.ActionEventId.ToString("D", CultureInfo.InvariantCulture), TypeCode = action.TypeCode!, BaseDate = baseDate },
+                Action = new EvaluationAction
+                {
+                    ActionId = payload.ActionEventId.ToString("D", CultureInfo.InvariantCulture),
+                    TypeCode = action.TypeCode!,
+                    BaseDate = baseDate,
+                    Regarding = regarding,
+                },
                 Facts = snapshot.Facts,
                 Rules = content.Rules,
                 Calendars = content.Calendars,

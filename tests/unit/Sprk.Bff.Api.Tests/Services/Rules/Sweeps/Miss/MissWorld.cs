@@ -185,6 +185,15 @@ internal sealed class MissWorld
 
     private Task<Entity> RoleRead(string table, Guid id, string[] columns)
     {
+        // Task 411c-3: the K-1 check's trusted-right read of a person's source Action (ActionPlanEvaluator reads its type code, base date and
+        // link by id) is not a role read: answered from the store, not recorded, never failed by FailRoleRead.
+        if (table == EngineEventColumns.Table && columns.Contains("sprk_eventtypecode"))
+        {
+            return Rows.TryGetValue(id, out var stored)
+                ? System.Threading.Tasks.Task.FromResult(Project(Clone(stored), new ColumnSet(columns)))
+                : System.Threading.Tasks.Task.FromException<Entity>(new InvalidOperationException("Does Not Exist"));
+        }
+
         RoleReads.Add((table, id));
         if (FailRoleRead)
             return System.Threading.Tasks.Task.FromException<Entity>(new TimeoutException("Simulated role read fault"));
@@ -296,14 +305,23 @@ internal sealed class MissWorld
 
     /// <summary>The completion enqueuer (its TaskMissed path) over this store.</summary>
     public CompletionActionEnqueuer Actions() => new(
-        Dataverse.Object, Creator, Jobs.Object, new ReleaseRulesReader(null!, null!, NullLogger<ReleaseRulesReader>.Instance), ActionsLogger)
+        Dataverse.Object, Creator, Jobs.Object, new ReleaseRulesReader(null!, null!, NullLogger<ReleaseRulesReader>.Instance),
+        Evaluation.TrustedRightTestSupport.Over(Dataverse.Object), ActionsLogger)
     {
         ReleaseSource = (id, _) =>
         {
             ReleaseReads.Add(id);
             return System.Threading.Tasks.Task.FromResult(ReleaseRead(id));
         },
+        TrustedRightSource = TrustedRight,
     };
+
+    /// <summary>
+    /// Task 411c-3: a person's source Action's trusted right, as the K-1 check asks it. Null (the default): the real
+    /// <see cref="Sprk.Bff.Api.Services.Rules.Evaluation.ActionPlanEvaluator.TrustedRightAsync"/> over this store, which holds no run rows, so
+    /// it answers "no run" (no trusted right).
+    /// </summary>
+    public Func<Guid, CancellationToken, Task<Sprk.Bff.Api.Services.Rules.Evaluation.ActionTrustedRight>>? TrustedRight { get; set; }
 
     /// <summary>The TaskMissed Actions created in this store (rows of type SYS.TASK.MISSED).</summary>
     public IReadOnlyList<Entity> MissedActions => Rows.Values

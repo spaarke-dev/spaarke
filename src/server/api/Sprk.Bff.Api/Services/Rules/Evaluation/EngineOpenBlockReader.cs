@@ -176,8 +176,19 @@ internal sealed class EngineOpenBlockReader
     /// when <paramref name="createdBefore"/> is given, the blocks whose first member was created at or after it. Reads app-only; writes nothing.
     /// Caller cancellation propagates; any other fault is <see cref="EngineOpenBlocksOutcome.Unavailable"/>.
     /// </summary>
+    public Task<EngineOpenBlocksResult> ReadAsync(
+        IReadOnlyCollection<Guid> rightIds, Guid evaluatedActionId, Instant? createdBefore, CancellationToken ct) =>
+        ReadAsync(rightIds, evaluatedActionId, createdBefore, regardedMemberId: null, ct);
+
+    /// <summary>
+    /// As <see cref="ReadAsync(IReadOnlyCollection{Guid}, Guid, Instant?, CancellationToken)"/>, for an Action about one block member
+    /// (task 411c-3, H-1: a TaskMissed Action's missed Task, <paramref name="regardedMemberId"/>). The sweep closes that Task as missed before or
+    /// while its Action is evaluated, so read as stored it no longer holds its block open; here it counts as open (as it was when it was missed),
+    /// so an <c>on: missed</c> remedy or a watch lapse can act on its block even when it was the block's last open member. Only a member that
+    /// passed every check below counts; an untrusted row named here changes nothing.
+    /// </summary>
     public async Task<EngineOpenBlocksResult> ReadAsync(
-        IReadOnlyCollection<Guid> rightIds, Guid evaluatedActionId, Instant? createdBefore, CancellationToken ct)
+        IReadOnlyCollection<Guid> rightIds, Guid evaluatedActionId, Instant? createdBefore, Guid? regardedMemberId, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(rightIds);
         var rights = rightIds.Where(id => id != Guid.Empty).Distinct().ToArray();
@@ -196,6 +207,12 @@ internal sealed class EngineOpenBlockReader
             var app = await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
             var excluded = new SortedDictionary<string, int>(StringComparer.Ordinal);
             var members = Classify(rows, rights, app, excluded);
+            if (regardedMemberId is { } regarded)
+            {
+                members = members
+                    .Select(m => m.Row.EventId == regarded ? m with { Row = m.Row with { StatusCode = EventStatusCode.Open } } : m)
+                    .ToList();
+            }
 
             // As at the run: with createdBefore, every member created at or after it is left out (a block whose every member is left out is gone),
             // except the evaluated Action's own remedy members in other blocks: its run instant is taken when the run starts, before its plan
