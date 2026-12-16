@@ -3570,3 +3570,10 @@ Our pages affected: ApExport, InvoiceFiles, InvoiceReview, RecordProcedures and 
 The Finance filter maps a privilege fault to the same 403 `insufficient_privilege` as a denial. The page then turns read-only for every rule set until it is reloaded.
 
 **Fix (uac-r2 2026-12-15):** a probe fault in the Finance filter's Forbidden mode answers 503 (same problem shape and code as other store faults, no detail; a test for each mode); a real denial stays 403. In its own PR, with uac-r2's two review passes.
+
+## ISS-079 — drop `activeSignals` from the sum-matter-narrate-v1 inputShape (#4362)
+
+- **Found:** task 201 review, 2026-12-15. Follow-up requested by ontology-r1.
+- **What:** under EB-D-281, the matter summary never sends alerts, but `infra/dataverse/actions/sum-matter-narrate-v1.prompt.json` and `scripts/seed-data/ai-content/sprk_analysisaction.json` still list `activeSignals[{type,severity}]` in `inputShape`. This is harmless because the member is never sent.
+- **Fix:** remove the member from both files and reseed at the next reseed of that playbook.
+- **Issue:** https://github.com/spaarke-dev/spaarke/issues/4362
