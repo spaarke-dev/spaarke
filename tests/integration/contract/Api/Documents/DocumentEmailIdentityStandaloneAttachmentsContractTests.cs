@@ -319,6 +319,11 @@ public partial class DocumentEmailIdentityStandaloneAttachmentsContractTests
             standaloneRead.ThrowsAsync(new HttpRequestException("Dataverse unavailable"));
         else
             standaloneRead.ReturnsAsync(new EntityCollection(standalone.ToList()));
+        // Task 157a: the email's communication lookup finds none, so the not_saved answer stays the no-communication one.
+        entityService
+            .Setup(e => e.RetrieveMultipleAsync(
+                It.Is<QueryExpression>(q => q.EntityName == "sprk_communication"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection());
 
         var accessSource = new Mock<IAccessDataSource>();
         accessSource

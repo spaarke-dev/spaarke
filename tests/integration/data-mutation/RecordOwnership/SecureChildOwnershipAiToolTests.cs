@@ -915,6 +915,9 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
                 ("sprk_regardinginvoice", "sprk_invoice", "sprk_RegardingInvoice"),
                 // #2091 (b): a communication's project filing (SecureChildLineage: sprk_communication.sprk_regardingproject).
                 ("sprk_regardingproject", "sprk_project", "sprk_RegardingProject"),
+                // spaarkeai-word-add-in-r1 task 157 fix round 1: the work assignment filing (live: docs/data-model/sprk_communication.md,
+                // sprk_RegardingWorkAssignment), which the Outlook dialog's Clear nulls with the other three typed lookups.
+                ("sprk_regardingworkassignment", "sprk_workassignment", "sprk_RegardingWorkAssignment"),
                 // #2110: a communication's thread — a lineage parent, not an ownership parent (SecureChildLineage).
                 ("sprk_communicationthread", "sprk_communicationthread", "sprk_CommunicationThread"),
                 // Field mapping task 045b: the communication's ADR-024 pair type (live: SpaarkeMaster sprk_Communication
