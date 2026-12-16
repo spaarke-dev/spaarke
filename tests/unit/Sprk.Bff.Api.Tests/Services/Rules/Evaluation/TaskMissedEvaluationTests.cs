@@ -64,6 +64,7 @@ public class TaskMissedEvaluationTests
         var row = EngineOpenBlockReaderTests.Member(SourceAction, member, EventStatusCode.Closed, right: right ?? Right, ruleKey: ruleKey,
             createdBy: createdBy ?? RunRowsFake.AppIdentity, due: Due.ToDateTime(TimeOnly.MinValue));
         row[EngineEventColumns.CompletionOutcome] = new OptionSetValue(CompletionOutcomeChoice.Of(Spaarke.Rules.Model.ContentCompletionOutcome.Missed));
+        row[EngineEventColumns.OfficeTimeZone] = "America/New_York"; // the rig's run, 2026-12-09 12:00 UTC, is 07:00 there: the 12-08 date has passed
         return row;
     }
 
@@ -91,6 +92,7 @@ public class TaskMissedEvaluationTests
             ConditionOperator.Equal => Equals(stored, c.Values.Single()),
             ConditionOperator.Null => stored is null,
             ConditionOperator.NotNull => stored is not null,
+            ConditionOperator.On => stored is DateTime day && day.Date == ((DateTime)c.Values.Single()).Date,
             _ => throw new InvalidOperationException($"not modelled: {c.Operator}"),
         };
     }

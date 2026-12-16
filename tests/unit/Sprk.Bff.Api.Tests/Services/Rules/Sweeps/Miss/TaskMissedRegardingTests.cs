@@ -10,6 +10,7 @@ using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Sweeps.Miss;
+using Sprk.Bff.Api.Tests.Services.Rules.Admin;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
 using Xunit;
 
@@ -31,9 +32,9 @@ public sealed class TaskMissedRegardingTests
     private readonly MissWorld _world = new();
 
     /// <summary>A missed deadline Task of the block <see cref="Block"/>, and the TaskMissed Action the real sweep records for it.</summary>
-    private async Task<(Entity Task, Entity Action)> MissedAsync(string member = "ssp", bool inBlock = true)
+    private async Task<(Entity Task, Entity Action)> MissedAsync(string member = "ssp", bool inBlock = true, string zone = MissWorld.NewYork)
     {
-        var task = _world.AddTask(Yesterday, ruleKey: MissWorld.DeadlineRule, version: 1, member: member);
+        var task = _world.AddTask(Yesterday, zone: zone, ruleKey: MissWorld.DeadlineRule, version: 1, member: member);
         if (inBlock)
             task[EngineEventColumns.BlockId] = Block;
         await _world.Sweep(JustAfterMidnightNewYork).RunAsync("corr-411c3", CancellationToken.None);
@@ -44,10 +45,18 @@ public sealed class TaskMissedRegardingTests
         return (task, action);
     }
 
-    private static readonly LocalDate SweepDay = new(2027, 3, 10);
+    /// <summary>The run's instant: the sweep's own (2027-03-10 00:05 in New York).</summary>
+    private static readonly Instant SweepInstant = Instant.FromDateTimeOffset(JustAfterMidnightNewYork);
 
-    private Task<TaskMissedRegardingRead> ResolveAsync(Entity action, Guid? right = null, LocalDate? asOf = null) =>
-        TaskMissedRegarding.ResolveAsync(_world.Dataverse.Object, action, right ?? MissWorld.Right, asOf ?? SweepDay, CancellationToken.None);
+    private readonly CapturingLogger<TaskMissedRegardingTests> _logger = new();
+
+    private Task<TaskMissedRegardingRead> ResolveAsync(Entity action, Guid? right = null, Instant? at = null) =>
+        TaskMissedRegarding.ResolveAsync(_world.Dataverse.Object, action, right ?? MissWorld.Right, at ?? SweepInstant, _logger, CancellationToken.None);
+
+    /// <summary>The missed-Task lookup answers <paramref name="rows"/> whatever its filter (a store that ignored a condition).</summary>
+    private void AnswerTheLookupWith(params Entity[] rows) =>
+        _world.Dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new EntityCollection(rows.ToList()));
 
     // ── Must fire: the regarded member ──
 
@@ -124,7 +133,7 @@ public sealed class TaskMissedRegardingTests
         read.InBlock.Should().BeTrue();
     }
 
-    [Fact(DisplayName = "411c-3 H-1 (must not fire): a missed Task in no block (a cycle's Task) gives no regarding and no refusal")]
+    [Fact(DisplayName = "411c-3 H-1 (must not fire): a missed Task in no block (a cycle's Task, or its block id cleared since) gives no regarding and no refusal, logged at Information with ids and the code")]
     public async Task ATaskInNoBlock_GivesNoRegarding()
     {
         var (task, action) = await MissedAsync(inBlock: false);
@@ -134,6 +143,19 @@ public sealed class TaskMissedRegardingTests
         read.Code.Should().BeNull();
         read.InBlock.Should().BeFalse();
         read.TaskEventId.Should().Be(task.Id);
+        var entry = _logger.Entries.Should().ContainSingle(e => e.Message.Contains(TaskMissedRegardingCodes.NoBlock)).Subject;
+        entry.Level.Should().Be(Microsoft.Extensions.Logging.LogLevel.Information);
+        entry.Message.Should().Contain(task.Id.ToString()).And.Contain(action.Id.ToString());
+    }
+
+    [Fact(DisplayName = "411c-3 H-1 (must fire, uac-r2 F3c): a person-created row the lookup returns despite its filter is refused untrusted (the in-memory K3 re-check)")]
+    public async Task APersonsRowDespiteTheFilter_IsRefusedUntrusted()
+    {
+        var (task, action) = await MissedAsync();
+        task["createdby"] = new EntityReference("systemuser", MissWorld.Person);
+        AnswerTheLookupWith(task);
+
+        (await ResolveAsync(action)).Code.Should().Be(TaskMissedRegardingCodes.TaskUntrusted);
     }
 
     // ── Must fire: refusals ──
@@ -239,38 +261,69 @@ public sealed class TaskMissedRegardingTests
 
         var read = await ResolveAsync(action);
 
-        read.Code.Should().Be(TaskMissedRegardingCodes.NotMissed, "its date has not come");
+        read.Code.Should().Be(TaskMissedRegardingCodes.NotMissed, "its date has not passed in its office");
         read.TaskEventId.Should().BeNull();
     }
 
-    [Theory(DisplayName = "411c-3 H-1 F1 (must fire): a Task not due on the base date, not yet due, or finished otherwise is refused not_missed")]
+    [Theory(DisplayName = "411c-3 H-1 F1 (must fire): a Task not due on the base date (the store ignored the due filter), before its date, or finished otherwise is refused not_missed")]
     [InlineData("dueMoved")]
-    [InlineData("asOfBeforeDue")]
+    [InlineData("beforeTheDate")]
     [InlineData("completed")]
     [InlineData("closedOtherwise")]
     [InlineData("noDue")]
     public async Task ATaskThatIsNotThisMiss_IsRefused(string how)
     {
         var (task, action) = await MissedAsync();
-        LocalDate? asOf = null;
+        Instant? at = null;
         switch (how)
         {
-            case "dueMoved": task[EventStateColumns.DueDate] = new DateTime(2027, 3, 8); break;
-            case "asOfBeforeDue": asOf = new LocalDate(2027, 3, 8); break;
+            case "dueMoved": task[EventStateColumns.DueDate] = new DateTime(2027, 3, 8); AnswerTheLookupWith(task); break;
+            case "beforeTheDate": at = Instant.FromUtc(2027, 3, 8, 12, 0); break;
             case "completed": task[EventStateColumns.StatusCode] = new OptionSetValue(EventStatusCode.Completed); break;
             case "closedOtherwise": task[EngineEventColumns.CompletionOutcome] = new OptionSetValue(CompletionOutcomeChoice.Of(ContentCompletionOutcome.NotApplicable)); break;
-            case "noDue": task.Attributes.Remove(EventStateColumns.DueDate); break;
+            case "noDue": task.Attributes.Remove(EventStateColumns.DueDate); AnswerTheLookupWith(task); break;
         }
 
-        (await ResolveAsync(action, asOf: asOf)).Code.Should().Be(TaskMissedRegardingCodes.NotMissed);
+        (await ResolveAsync(action, at: at)).Code.Should().Be(TaskMissedRegardingCodes.NotMissed);
     }
 
-    [Fact(DisplayName = "411c-3 H-1 F1 (must not fire): due on the as-of date itself (an office ahead of UTC) is still this miss")]
-    public async Task DueOnTheAsOfDate_IsNamed()
+    [Fact(DisplayName = "411c-3 H-1 F1: the lookup filters the due date on the server (the Action's base date), so a moved due date names no Task")]
+    public async Task TheLookup_FiltersTheDueDate()
     {
         var (task, action) = await MissedAsync();
+        task[EventStateColumns.DueDate] = new DateTime(2027, 3, 8);
 
-        (await ResolveAsync(action, asOf: new LocalDate(2027, 3, 9))).TaskEventId.Should().Be(task.Id);
+        (await ResolveAsync(action)).Code.Should().Be(TaskMissedRegardingCodes.TaskNotFound);
+    }
+
+    [Fact(DisplayName = "411c-3 H-1 uac-r2 F1 (must not fire): due today in its office (New York, behind UTC), still open, is not this miss although the UTC date has passed")]
+    public async Task DueTodayInAnOfficeBehindUtc_IsNotMissed()
+    {
+        var (task, action) = await MissedAsync();
+        task[EventStateColumns.StatusCode] = new OptionSetValue(EventStatusCode.Open);
+        task[EventStateColumns.StateCode] = new OptionSetValue(EventStatusCode.StateActive);
+        task.Attributes.Remove(EngineEventColumns.CompletionOutcome);
+
+        // 2027-03-10 02:00 UTC is 2027-03-09 21:00 in New York: the due date (03-09) is today there.
+        (await ResolveAsync(action, at: Instant.FromUtc(2027, 3, 10, 2, 0))).Code.Should().Be(TaskMissedRegardingCodes.NotMissed);
+    }
+
+    [Fact(DisplayName = "411c-3 H-1 uac-r2 F1 (must fire): an office ahead of UTC (Tokyo), already the next day locally, is this miss although the UTC date is the due date")]
+    public async Task AnOfficeAheadOfUtc_NextDayLocally_IsNamed()
+    {
+        var (task, action) = await MissedAsync(zone: "Asia/Tokyo");
+
+        // 2027-03-09 16:00 UTC is 2027-03-10 01:00 in Tokyo.
+        (await ResolveAsync(action, at: Instant.FromUtc(2027, 3, 9, 16, 0))).TaskEventId.Should().Be(task.Id);
+    }
+
+    [Fact(DisplayName = "411c-3 H-1 uac-r2 F1 (must fire): a missed Task with no trusted office zone is refused no_zone")]
+    public async Task NoOfficeZone_IsRefused()
+    {
+        var (task, action) = await MissedAsync();
+        task.Attributes.Remove(EngineEventColumns.OfficeTimeZone);
+
+        (await ResolveAsync(action)).Code.Should().Be(TaskMissedRegardingCodes.NoOfficeZone);
     }
 
     [Fact(DisplayName = "411c-3 H-1 (must fire): more engine rows under the source Action than the cap name none (fails closed)")]
@@ -278,14 +331,14 @@ public sealed class TaskMissedRegardingTests
     {
         var (_, action) = await MissedAsync();
         for (var i = 0; i < TaskMissedRegarding.MaxCandidates; i++)
-            _world.AddTask(Yesterday.AddDays(60), ruleKey: MissWorld.DeadlineRule, version: 1, member: $"m{i}");
+            _world.AddTask(Yesterday, ruleKey: MissWorld.DeadlineRule, version: 1, member: $"m{i}"); // same due date: past the server's filter
 
         var read = await ResolveAsync(action);
 
         read.Code.Should().Be(TaskMissedRegardingCodes.TooMany);
     }
 
-    [Fact(DisplayName = "411c-3 H-1 (must fire): a read fault is Unavailable (retried), never a guess")]
+    [Fact(DisplayName = "411c-3 H-1 (must fire): a read fault is Unavailable (retried), never a guess, logged as a Warning with the exception type only")]
     public async Task AReadFault_IsUnavailable()
     {
         var (_, action) = await MissedAsync();
@@ -295,6 +348,9 @@ public sealed class TaskMissedRegardingTests
         var read = await ResolveAsync(action);
 
         read.Code.Should().Be(TaskMissedRegardingCodes.Unavailable);
+        var entry = _logger.Entries.Should().ContainSingle(e => e.Message.Contains(TaskMissedRegardingCodes.Unavailable)).Subject;
+        entry.Level.Should().Be(Microsoft.Extensions.Logging.LogLevel.Warning);
+        entry.Message.Should().Contain(nameof(TimeoutException)).And.NotContain("Simulated");
     }
 
     [Fact(DisplayName = "411c-3: the cancellation of the caller propagates")]
@@ -306,7 +362,7 @@ public sealed class TaskMissedRegardingTests
         _world.Dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new OperationCanceledException(cts.Token));
 
-        var act = () => TaskMissedRegarding.ResolveAsync(_world.Dataverse.Object, action, MissWorld.Right, SweepDay, cts.Token);
+        var act = () => TaskMissedRegarding.ResolveAsync(_world.Dataverse.Object, action, MissWorld.Right, SweepInstant, _logger, cts.Token);
 
         await act.Should().ThrowAsync<OperationCanceledException>();
     }

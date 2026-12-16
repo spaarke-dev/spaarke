@@ -422,7 +422,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         Execution.Outcomes.Events.TaskMissedRegardingRead? missed = null;
         if (string.Equals(action.TypeCode, Execution.Outcomes.Events.TaskMissedAction.TypeCode, StringComparison.Ordinal))
         {
-            missed = await Execution.Outcomes.Events.TaskMissedRegarding.ResolveAsync(entities, action.Row, rightId, asOf, ct).ConfigureAwait(false);
+            missed = await Execution.Outcomes.Events.TaskMissedRegarding.ResolveAsync(entities, action.Row, rightId, evaluatedAt, _logger, ct).ConfigureAwait(false);
             if (missed.Code is { } missedCode)
                 return await RefuseMissedAsync(missedCode).ConfigureAwait(false);
         }

@@ -200,10 +200,17 @@ internal static class TaskMissedRegardingCodes
     internal const string OtherRight = "rules.evaluate.missed_task_other_right";
 
     /// <summary>
-    /// The Task named is not this miss: its due date is not the Action's base date, that date is after the run's as-of date, or it is neither open
-    /// work nor closed as missed (an edited Action, or a Task finished since).
+    /// The Task named is not this miss: its due date is not the Action's base date, that date has not passed in its office (the sweep's own rule:
+    /// due before the office-local date, at the run's instant), or it is neither open work nor closed as missed (an edited Action, or a Task
+    /// finished since).
     /// </summary>
     internal const string NotMissed = "rules.evaluate.missed_task_not_missed";
+
+    /// <summary>The missed Task has no trusted office time zone (<see cref="EngineEventColumns.ReadOfficeTimeZone"/>), so whether its date has passed is unknown.</summary>
+    internal const string NoOfficeZone = "rules.evaluate.missed_task_no_zone";
+
+    /// <summary>Not a refusal, logged at Information: the missed Task carries no block id (a cycle's Task, or the id cleared since), so nothing is regarded.</summary>
+    internal const string NoBlock = "rules.evaluate.missed_task_no_block";
 
     /// <summary>
     /// The missed Task carries a block id, but the open-block reader did not keep it as a member (its intent key binds no creating version, its
@@ -218,7 +225,8 @@ internal static class TaskMissedRegardingCodes
     internal const string Unavailable = "rules.evaluate.missed_task_unavailable";
 
     /// <summary>Every code, for the length test.</summary>
-    internal static readonly IReadOnlyList<string> All = [ActionUntrusted, TaskNotFound, TaskUntrusted, OtherRight, NotMissed, Identity, TooMany, Unavailable];
+    internal static readonly IReadOnlyList<string> All =
+        [ActionUntrusted, TaskNotFound, TaskUntrusted, OtherRight, NotMissed, NoOfficeZone, NoBlock, Identity, TooMany, Unavailable];
 }
 
 /// <summary>
@@ -255,7 +263,9 @@ internal sealed record TaskMissedRegardingRead(Guid? TaskEventId, bool InBlock, 
 /// app-only (the candidates are filtered on the server to this application's own rows, so forged rows cannot crowd the page; more than
 /// <see cref="MaxCandidates"/> refuses), K3 again in memory, on the same right. (3) It really was missed on that date (adversarial pass F1: the
 /// Action's key, base date and source are not field-secured, E-1, so an edit could otherwise name any live Task of the right): its due date is the
-/// Action's base date, on or before the run's as-of date, and it is open work or closed with the Missed outcome the sweep's mark writes. (4) Its
+/// Action's base date, that date has passed in the Task's office at the run's instant (the sweep's own rule, <c>MissDecision</c>: due before the
+/// office-local date; no trusted zone refuses; uac-r2 pass 1 F1: a UTC date would open a Task due today in an office behind UTC), and it is open
+/// work or closed with the Missed outcome the sweep's mark writes. The lookup also filters the due date on the server. (4) Its
 /// block and member: the caller asks the open-block reader, which K3-checks the row, reads its creating version from its intent key and recomputes
 /// its block id (<see cref="Rules.Evaluation.EngineOpenBlockReader"/>, the one owner of those checks); a Task the reader leaves out is refused
 /// <see cref="TaskMissedRegardingCodes.Identity"/>. A Task with no block id gives no regarding and no refusal. Any failure refuses the evaluation
@@ -274,18 +284,20 @@ internal static class TaskMissedRegarding
     [
         .. EngineEventColumns.EngineRightReadColumns, EngineEventColumns.BlockId, EngineEventColumns.MemberKey, EventStateColumns.DueDate,
         EventStateColumns.StateCode, EventStateColumns.StatusCode, EngineEventColumns.ConfirmationState, EngineEventColumns.CompletionOutcome,
+        EngineEventColumns.OfficeTimeZone,
     ];
 
     /// <summary>
     /// The Task <paramref name="action"/> (a TaskMissed Action read with its intent key, source Action, base date and the K3 columns) is about, for
-    /// <paramref name="rightId"/>, the run's verified right, as of <paramref name="asOf"/>, the run's as-of date. Reads app-only; writes nothing. A
-    /// fault is <see cref="TaskMissedRegardingCodes.Unavailable"/>; the caller's cancellation propagates.
+    /// <paramref name="rightId"/>, the run's verified right, at <paramref name="evaluatedAt"/>, the run's instant. Reads app-only; writes nothing;
+    /// logs ids and codes only. A fault is <see cref="TaskMissedRegardingCodes.Unavailable"/> (Warning); the caller's cancellation propagates.
     /// </summary>
     internal static async Task<TaskMissedRegardingRead> ResolveAsync(
-        IGenericEntityService dataverse, Entity action, Guid rightId, LocalDate asOf, CancellationToken ct)
+        IGenericEntityService dataverse, Entity action, Guid rightId, Instant evaluatedAt, ILogger logger, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(dataverse);
         ArgumentNullException.ThrowIfNull(action);
+        ArgumentNullException.ThrowIfNull(logger);
         try
         {
             var app = await dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
@@ -304,6 +316,7 @@ internal static class TaskMissedRegarding
             query.Criteria.AddCondition(RunRecorder.CreatedOnBehalfByColumn, ConditionOperator.Null);
             query.Criteria.AddCondition(RecordCreatorPersonColumn.LogicalName, ConditionOperator.Null);
             query.Criteria.AddCondition(EngineEventColumns.MemberKey, ConditionOperator.NotNull);
+            query.Criteria.AddCondition(EventStateColumns.DueDate, ConditionOperator.On, baseDate.Date);
             query.AddOrder($"{EngineEventColumns.Table}id", OrderType.Ascending);
             var rows = (await dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities
                        ?? throw new InvalidOperationException("The missed Task read answered no result.");
@@ -316,23 +329,36 @@ internal static class TaskMissedRegarding
             if (task is null)
                 return TaskMissedRegardingRead.Refused(TaskMissedRegardingCodes.TaskNotFound);
 
-            // K3 again on what came back (the query's bound held in memory), then the same right as the Action.
-            if (!EngineTaskRow.IsAppCreated(task, app) || EngineEventColumns.ReadEngineRight(task, app).RightId is not { } taskRight)
+            // K3 again on what came back (the query's bound held in memory: ReadEngineRight trusts only an engine-stamped row this application
+            // created for nobody), then the same right as the Action.
+            if (EngineEventColumns.ReadEngineRight(task, app).RightId is not { } taskRight)
                 return TaskMissedRegardingRead.Refused(TaskMissedRegardingCodes.TaskUntrusted);
             if (taskRight != rightId)
                 return TaskMissedRegardingRead.Refused(TaskMissedRegardingCodes.OtherRight);
 
-            // It really is this miss: due on the Action's base date, that date has come, and not finished otherwise since.
+            // It really is this miss: due on the Action's base date, that date has passed in the Task's office (the sweep's rule), and not
+            // finished otherwise since.
+            if (EngineEventColumns.ReadOfficeTimeZone(task, app).Zone is not { } zone)
+                return TaskMissedRegardingRead.Refused(TaskMissedRegardingCodes.NoOfficeZone);
             if (task.GetAttributeValue<DateTime?>(EventStateColumns.DueDate) is not { } taskDue || DateOnly.FromDateTime(taskDue) != due
-                || LocalDate.FromDateOnly(due) > asOf || !(EngineTaskRow.IsOpenWork(task) || IsClosedAsMissed(task)))
+                || LocalDate.FromDateOnly(due) >= evaluatedAt.InZone(zone).Date || !(EngineTaskRow.IsOpenWork(task) || IsClosedAsMissed(task)))
             {
                 return TaskMissedRegardingRead.Refused(TaskMissedRegardingCodes.NotMissed);
             }
 
-            return new TaskMissedRegardingRead(task.Id, !string.IsNullOrWhiteSpace(task.GetAttributeValue<string>(EngineEventColumns.BlockId)), null);
+            var inBlock = !string.IsNullOrWhiteSpace(task.GetAttributeValue<string>(EngineEventColumns.BlockId));
+            if (!inBlock)
+            {
+                logger.LogInformation("[RULES-MISSED] TaskMissed Action {ActionId}: its missed Task {TaskId} carries no block id ({Code}); nothing regarded.",
+                    action.Id, task.Id, TaskMissedRegardingCodes.NoBlock);
+            }
+
+            return new TaskMissedRegardingRead(task.Id, inBlock, null);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
+            logger.LogWarning("[RULES-MISSED] TaskMissed Action {ActionId}: its missed Task could not be read ({ExceptionType}, {Code}); retried.",
+                action.Id, ex.GetType().Name, TaskMissedRegardingCodes.Unavailable);
             return TaskMissedRegardingRead.Refused(TaskMissedRegardingCodes.Unavailable);
         }
     }
@@ -353,9 +379,6 @@ internal static class TaskMissedRegarding
         var suffix = intentKey.AsSpan(separator + 1);
         return separator > 0 && suffix.Length == 32 && Guid.TryParseExact(suffix, "N", out _) ? intentKey[..separator] : null;
     }
-
-    private static string? Text(Entity row, string column) =>
-        row.GetAttributeValue<string>(column) is { } value && !string.IsNullOrWhiteSpace(value) ? value : null;
 }
 
 /// <summary>
