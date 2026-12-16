@@ -9,9 +9,8 @@ using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 namespace Sprk.Bff.Api.Services.Ip.Engine;
 
 /// <summary>A right as the raise decides on it, read by the server (app-only), never from a payload.</summary>
-/// <param name="Migrated">The row came from a migration import (its landing column <c>sprk_sourcesystem</c> is set).</param>
 internal sealed record IpRightRaiseFacts(
-    Guid RightId, Guid? FamilyId, Guid? FilingTypeId, DateOnly? FilingDate, DateOnly? NationalPhaseEntryDate, bool Migrated);
+    Guid RightId, Guid? FamilyId, Guid? FilingTypeId, DateOnly? FilingDate, DateOnly? NationalPhaseEntryDate);
 
 /// <summary>A right's two base dates before an update, as the caller read them before the write.</summary>
 internal sealed record IpBaseDatesBefore(DateOnly? FilingDate, DateOnly? NationalPhaseEntryDate);
@@ -33,7 +32,8 @@ internal sealed record IpCreatingRaiseResult(string Code, Guid? ActionId = null,
 /// <remarks>
 /// <para><b>Order (uac-r2 ruling 1a).</b> (0) Reload the right app-only and decide (<see cref="Decide"/>): CREATED on create when the code's base
 /// date is set; CONFIRMED on update when that date went from empty to set; nothing for a Planned right with only <c>sprk_targetfilingdate</c>,
-/// an empty code (EP-PAT-UP), or a migrated row. (1) AppendTo on the right AS THE ACTING USER
+/// or an empty code (EP-PAT-UP). A migration import never reaches this type: onboarding's import job writes rights in its own host, not
+/// through the child-record routes, and the landing columns are never read on the user path (task 029d, <c>IpLandingColumnGuardTests</c>). (1) AppendTo on the right AS THE ACTING USER
 /// (<see cref="CallerRecordAccessProbe.GetCallerRightsForAuthorizationGateAsync"/>, which takes the same time for an unknown and a denied
 /// record): a denied or unknown right fails closed, writes nothing, and both log the one code <see cref="NotAuthorizedCode"/>.
 /// (2) The Action, through <see cref="IpCreatingActionWriter"/> (app-only, deterministic id). (3) <see cref="IIpRulesEngineGateway"/> with the
@@ -58,7 +58,6 @@ internal sealed class IpCreatingActionRaiser
     internal const string NationalPhaseEntryDateColumn = "sprk_nationalphaseentrydate";
     internal const string FilingTypeColumn = "sprk_filingtypeid";
     internal const string FamilyColumn = IpFamilyInvariant.FamilyColumn;
-    internal const string SourceSystemColumn = "sprk_sourcesystem";
     private const string RightIdColumn = "sprk_iprightid";
 
     /// <summary>The creating Action code whose base date is the filing date.</summary>
@@ -68,7 +67,6 @@ internal sealed class IpCreatingActionRaiser
     internal const string NationalPhaseEntryCode = "ASSET.NATIONAL_PHASE_ENTRY.RECORDED";
 
     internal const string RaiseCode = "ip_creating_action.raise";
-    internal const string MigratedCode = "ip_creating_action.migrated";
     internal const string NoCodeCode = "ip_creating_action.no_code";
     internal const string UnknownCodeCode = "ip_creating_action.unknown_code";
     internal const string NoBaseDateCode = "ip_creating_action.no_base_date";
@@ -108,8 +106,6 @@ internal sealed class IpCreatingActionRaiser
     internal static IpRaiseDecision Decide(IpRightRaiseFacts right, string? actionCode, IpBaseDatesBefore? before)
     {
         ArgumentNullException.ThrowIfNull(right);
-        if (right.Migrated)
-            return new IpRaiseDecision(null, null, MigratedCode);
         if (string.IsNullOrWhiteSpace(actionCode))
             return new IpRaiseDecision(null, null, NoCodeCode);
 
@@ -211,7 +207,7 @@ internal sealed class IpCreatingActionRaiser
     {
         var query = new QueryExpression(RightTable)
         {
-            ColumnSet = new ColumnSet(FamilyColumn, FilingTypeColumn, FilingDateColumn, NationalPhaseEntryDateColumn, SourceSystemColumn),
+            ColumnSet = new ColumnSet(FamilyColumn, FilingTypeColumn, FilingDateColumn, NationalPhaseEntryDateColumn),
             TopCount = 1,
         };
         query.Criteria.AddCondition(RightIdColumn, ConditionOperator.Equal, rightId);
@@ -223,8 +219,7 @@ internal sealed class IpCreatingActionRaiser
                 row.GetAttributeValue<EntityReference>(FamilyColumn)?.Id,
                 row.GetAttributeValue<EntityReference>(FilingTypeColumn)?.Id,
                 DateOf(row, FilingDateColumn),
-                DateOf(row, NationalPhaseEntryDateColumn),
-                !string.IsNullOrWhiteSpace(row.GetAttributeValue<string>(SourceSystemColumn)));
+                DateOf(row, NationalPhaseEntryDateColumn));
     }
 
     private async Task<string?> ReadCodeAsync(Guid filingTypeId, CancellationToken ct)

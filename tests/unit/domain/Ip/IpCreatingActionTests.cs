@@ -68,8 +68,8 @@ public class IpCreatingActionTests
     // When a right raises
     // =====================================================================================
 
-    private static IpRightRaiseFacts RightWith(DateOnly? filing = null, DateOnly? npe = null, bool migrated = false) =>
-        new(Right, Guid.NewGuid(), Guid.NewGuid(), filing, npe, migrated);
+    private static IpRightRaiseFacts RightWith(DateOnly? filing = null, DateOnly? npe = null) =>
+        new(Right, Guid.NewGuid(), Guid.NewGuid(), filing, npe);
 
     [Fact]
     public void ACreate_WithTheCodesBaseDate_RaisesCreated_OnThatDate()
@@ -110,15 +110,6 @@ public class IpCreatingActionTests
     {
         IpCreatingActionRaiser.Decide(RightWith(filing: Day), "ASSET.GRANT.RECORDED", before: null).Code
             .Should().Be(IpCreatingActionRaiser.UnknownCodeCode);
-    }
-
-    [Fact]
-    public void AMigratedRow_RaisesNothing()
-    {
-        IpCreatingActionRaiser.Decide(RightWith(filing: Day, migrated: true), Filing, before: null).Code
-            .Should().Be(IpCreatingActionRaiser.MigratedCode);
-        IpCreatingActionRaiser.Decide(RightWith(filing: Day, migrated: true), Filing, new IpBaseDatesBefore(null, null)).Code
-            .Should().Be(IpCreatingActionRaiser.MigratedCode);
     }
 
     [Fact]

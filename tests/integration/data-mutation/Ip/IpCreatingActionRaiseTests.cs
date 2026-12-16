@@ -81,7 +81,7 @@ public sealed class IpCreatingActionRaiseTests
 
     private IpCreatingActionWriter Writer() => new(_entities.Object, _resolver, _writerLog);
 
-    private void AddRight(Guid filingType, DateOnly? filing = null, DateOnly? npe = null, string? sourceSystem = null)
+    private void AddRight(Guid filingType, DateOnly? filing = null, DateOnly? npe = null)
     {
         var row = new Entity("sprk_ipright", Right)
         {
@@ -93,8 +93,6 @@ public sealed class IpCreatingActionRaiseTests
             row["sprk_filingdate"] = f.ToDateTime(TimeOnly.MinValue);
         if (npe is { } n)
             row["sprk_nationalphaseentrydate"] = n.ToDateTime(TimeOnly.MinValue);
-        if (sourceSystem is not null)
-            row["sprk_sourcesystem"] = sourceSystem;
         _rights[Right] = row;
     }
 
@@ -357,7 +355,7 @@ public sealed class IpCreatingActionRaiseTests
     }
 
     // =====================================================================================
-    // No engine, a failing engine, an empty code, a migrated row
+    // No engine, a failing engine, an empty code
     // =====================================================================================
 
     [Fact]
@@ -403,18 +401,6 @@ public sealed class IpCreatingActionRaiseTests
         _events.Should().BeEmpty();
         _engine.Calls.Should().BeEmpty();
         _log.Messages.Should().Contain(m => m.Contains(IpCreatingActionRaiser.NoCodeCode, StringComparison.Ordinal));
-    }
-
-    [Fact]
-    public async Task AMigratedRight_RaisesNoAction()
-    {
-        AddRight(FilingTypeFiling, filing: FilingDay, sourceSystem: "Helios");
-
-        var result = await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
-
-        result.Code.Should().Be(IpCreatingActionRaiser.MigratedCode);
-        _events.Should().BeEmpty();
-        _engine.Calls.Should().BeEmpty();
     }
 
     // =====================================================================================
