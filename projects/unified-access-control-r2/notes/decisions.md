@@ -2411,3 +2411,14 @@ Head d79a1aee2d, Opus full pass. No F1 or F2. All pass-1 items closed (M6, M8, P
   - F4 nit: the comment should say 13 days.
 - K: the miss-sweep cache keys are not catalogued in SystemCacheKeys.
 - Next: a scoped check of the fix diff.
+
+## 2026-12-16 — Build 91 LIVE, GATE PASS
+
+- Deployed on the owner's go in this session ("yes deploy 91 when ready", given after SHA 60a033bfa1 was posted). t0 15:57:42Z; Application started 2026-12-16T16:08:56Z; healthz 200. BEFORE and LIVE notices went to 11 sessions; mcp-r2 was told the build and SHA.
+- Gate, 30 minutes:
+  - Requests: 200×45, 401×14 (GET / ×13, robots ×1).
+  - No 5xx, no exceptions, no job failures.
+  - SECURE-CENSUS 48 (baseline).
+  - Dependencies: RetrievePrincipalAccess 404×2, sprk_externalrecordaccesses 400×1, Organization.svc 500×1 (baseline).
+- PASS. GATE notices went to 12 sessions. 91 is the new baseline; rollback is 90 (C:/wtdep90).
+- Ai-consolidation's FR-10 path is still not exercised (no chat POST).
