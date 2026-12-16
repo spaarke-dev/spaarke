@@ -699,13 +699,10 @@ internal sealed class CompletionActionEnqueuer
     /// (<see cref="SquattedKeyOf"/>; the sweep's lease means one runner).</para>
     /// <para><b>Logs.</b> Task, Action and right ids and codes only (ADR-015).</para>
     /// </remarks>
-    internal Task<CompletionRecordResult> RecordMissAsync(MissedTask miss, string correlationId, CancellationToken ct) =>
-        RecordMissAsync(miss, correlationId, null, ct);
-
-    /// <summary>
-    /// <see cref="RecordMissAsync(MissedTask, string, CancellationToken)"/> with K-10 (uac-r2 on 411c-3): <paramref name="sourceRights"/> keeps
-    /// each source Action's CONFIRMED right (or "none") once read, for the caller's ONE sweep run; a fault is never kept. Null: every miss reads.
-    /// </summary>
+    /// <param name="sourceRights">
+    /// K-10 (uac-r2 on 411c-3; task 411c-4): keeps each source Action's CONFIRMED right (or "none") once read, for the caller's ONE sweep run
+    /// (the sweep makes one per run; nothing is kept across runs, a right can change between them); a fault is never kept. Null: every miss reads.
+    /// </param>
     internal async Task<CompletionRecordResult> RecordMissAsync(
         MissedTask miss, string correlationId, Dictionary<Guid, Guid?>? sourceRights, CancellationToken ct)
     {

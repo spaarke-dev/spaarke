@@ -190,7 +190,7 @@ public sealed class TaskMissedTests
             task.Attributes.Remove(EngineEventColumns.ContentHash);
         task[EngineEventRegardingLock.RightColumn] = new EntityReference(EngineEventColumns.EngineRightTable, OtherRight);
 
-        var result = await _world.Actions().RecordMissAsync(new MissedTask(task.Id, Yesterday, MissRunId.For(task.Id, Yesterday)), "corr-411c2", CancellationToken.None);
+        var result = await _world.Actions().RecordMissAsync(new MissedTask(task.Id, Yesterday, MissRunId.For(task.Id, Yesterday)), "corr-411c2", null, CancellationToken.None);
 
         result.State.Should().Be(CompletionRecordState.Refused);
         result.Code.Should().Be(TaskMissedCodes.EngineRightUntrusted);
@@ -216,7 +216,7 @@ public sealed class TaskMissedTests
     {
         var task = DeadlineTask();
 
-        var result = await _world.Actions().RecordMissAsync(new MissedTask(task.Id, Yesterday.AddDays(-1), MissRunId.For(task.Id, Yesterday.AddDays(-1))), "corr-411c2", CancellationToken.None);
+        var result = await _world.Actions().RecordMissAsync(new MissedTask(task.Id, Yesterday.AddDays(-1), MissRunId.For(task.Id, Yesterday.AddDays(-1))), "corr-411c2", null, CancellationToken.None);
 
         result.Code.Should().Be(TaskMissedCodes.NoLongerMissed);
         _world.Creator.Creates.Should().BeEmpty();
@@ -254,7 +254,7 @@ public sealed class TaskMissedTests
     }
 
     private Task<CompletionRecordResult> RecordAsync(Guid taskId) =>
-        _world.Actions().RecordMissAsync(new MissedTask(taskId, Yesterday, MissRunId.For(taskId, Yesterday)), "corr-411c2", CancellationToken.None);
+        _world.Actions().RecordMissAsync(new MissedTask(taskId, Yesterday, MissRunId.For(taskId, Yesterday)), "corr-411c2", null, CancellationToken.None);
 
     // ── Redelivery gives one ──
 
@@ -509,9 +509,9 @@ public sealed class TaskMissedTests
     public async Task TheOwnClaim_IsResumed()
     {
         var task = DeadlineTask();
-        await _world.Actions().RecordMissAsync(new MissedTask(task.Id, Yesterday, MissRunId.For(task.Id, Yesterday)), "corr-411c2", CancellationToken.None);
+        await _world.Actions().RecordMissAsync(new MissedTask(task.Id, Yesterday, MissRunId.For(task.Id, Yesterday)), "corr-411c2", null, CancellationToken.None);
 
-        var again = await _world.Actions().RecordMissAsync(new MissedTask(task.Id, Yesterday, MissRunId.For(task.Id, Yesterday)), "corr-411c2", CancellationToken.None);
+        var again = await _world.Actions().RecordMissAsync(new MissedTask(task.Id, Yesterday, MissRunId.For(task.Id, Yesterday)), "corr-411c2", null, CancellationToken.None);
 
         again.State.Should().Be(CompletionRecordState.Enqueued);
         again.ActionEventId.Should().Be(_world.MissedActions.Single().Id);
@@ -606,7 +606,7 @@ public sealed class TaskMissedTests
     }
 
     private Task<CompletionRecordResult> RecordDeadlineMissAsync(Entity task) =>
-        _world.Actions().RecordMissAsync(new MissedTask(task.Id, Yesterday, MissRunId.For(task.Id, Yesterday)), "corr-411c3", CancellationToken.None);
+        _world.Actions().RecordMissAsync(new MissedTask(task.Id, Yesterday, MissRunId.For(task.Id, Yesterday)), "corr-411c3", null, CancellationToken.None);
 
     [Fact(DisplayName = "411c-3 K-1 (must fire): an engine source Action whose trusted right is another right refuses the TaskMissed, coded, ids only")]
     public async Task AnEngineSourceAction_OnAnotherRight_Refuses()
@@ -815,7 +815,7 @@ public sealed class TaskMissedTests
         asked.Should().Be(2);
     }
 
-    [Fact(DisplayName = "411c-4 K-10 (must not fire): without a run's memo (the three-argument call) every miss asks")]
+    [Fact(DisplayName = "411c-4 K-10 (must not fire): without a run's memo (null) every miss asks")]
     public async Task WithoutAMemo_EveryMissAsks()
     {
         var asked = 0;
@@ -828,9 +828,9 @@ public sealed class TaskMissedTests
         var first = DeadlineTask("ssp");
         var second = DeadlineTask("bar");
 
-        (await actions.RecordMissAsync(new MissedTask(first.Id, Yesterday, MissRunId.For(first.Id, Yesterday)), "c", CancellationToken.None)).State
+        (await actions.RecordMissAsync(new MissedTask(first.Id, Yesterday, MissRunId.For(first.Id, Yesterday)), "c", null, CancellationToken.None)).State
             .Should().Be(CompletionRecordState.Enqueued);
-        (await actions.RecordMissAsync(new MissedTask(second.Id, Yesterday, MissRunId.For(second.Id, Yesterday)), "c", CancellationToken.None)).State
+        (await actions.RecordMissAsync(new MissedTask(second.Id, Yesterday, MissRunId.For(second.Id, Yesterday)), "c", null, CancellationToken.None)).State
             .Should().Be(CompletionRecordState.Enqueued);
 
         asked.Should().Be(2);

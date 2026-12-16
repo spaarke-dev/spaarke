@@ -118,13 +118,13 @@ public sealed class EvaluateActionProducerGuardTests
 internal static class TaskMissedCallerControlDirect
 {
     internal static Task<CompletionRecordResult> Run(CompletionActionEnqueuer enqueuer, MissedTask miss) =>
-        enqueuer.RecordMissAsync(miss, "c", CancellationToken.None);
+        enqueuer.RecordMissAsync(miss, "c", null, CancellationToken.None);
 }
 
 /// <summary>MUST FIRE (TaskMissed pin): the TaskMissed path as a method group.</summary>
 internal static class TaskMissedCallerControlMethodGroup
 {
-    internal static Func<MissedTask, string, CancellationToken, Task<CompletionRecordResult>> Run(CompletionActionEnqueuer enqueuer) => enqueuer.RecordMissAsync;
+    internal static Func<MissedTask, string, Dictionary<Guid, Guid?>?, CancellationToken, Task<CompletionRecordResult>> Run(CompletionActionEnqueuer enqueuer) => enqueuer.RecordMissAsync;
 }
 
 /// <summary>MUST NOT FIRE (TaskMissed pin): the completion path of the same enqueuer, and the TaskMissed path named only.</summary>
