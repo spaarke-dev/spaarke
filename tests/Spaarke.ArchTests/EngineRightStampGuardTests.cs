@@ -153,15 +153,39 @@ public class EngineRightStampGuardTests
     ];
 
     /// <summary>
-    /// Shared-library files that may name the column, by repo-relative path. Data-onboarding task 015 step 4 (slice 4a): the
+    /// The one shared-library file that may name the column, by repo-relative path. Data-onboarding task 015 step 4 (slice 4a): the
     /// shared copy of <c>EngineEventColumns.WriterOnly</c> (<c>RecordColumnSets.EventWriterOnlyColumns</c>), a read-only
     /// REFUSAL set: the server-owned-columns rule refuses a payload that names it, on the BFF and the onboarding bulk path
     /// alike. It writes nothing and files nothing. A test pins it equal to <c>EngineEventColumns.WriterOnly</c>.
     /// </summary>
-    private static readonly string[] SharedNamingFiles =
-    [
-        "src/server/shared/Spaarke.Dataverse/Invariants/RecordColumnSets.cs",
-    ];
+    private const string SharedNamingFile = "src/server/shared/Spaarke.Dataverse/Invariants/RecordColumnSets.cs";
+
+    /// <summary>Where, in <see cref="SharedNamingFile"/>, the one mention may sit: the initializer of the shared writer-only set.</summary>
+    private const string SharedNamingInitializer = "EventWriterOnlyColumns = Of(";
+
+    /// <summary>
+    /// Whether this is the allowed shared mention: the file is <see cref="SharedNamingFile"/>, it names the column exactly ONCE, and
+    /// that one mention sits inside the <see cref="SharedNamingInitializer"/> (from its opening to the <c>;</c> that ends it). A
+    /// second mention anywhere in the file, or the one mention outside the initializer, is not allowed.
+    /// </summary>
+    private static bool IsTheAllowedSharedMention(string path, string text)
+    {
+        if (!path.Replace('\\', '/').EndsWith(SharedNamingFile, StringComparison.Ordinal))
+            return false;
+
+        var mentions = new List<int>();
+        for (var at = text.IndexOf("engineright", StringComparison.OrdinalIgnoreCase); at >= 0;
+             at = text.IndexOf("engineright", at + 1, StringComparison.OrdinalIgnoreCase))
+            mentions.Add(at);
+        if (mentions.Count != 1)
+            return false;
+
+        var start = text.IndexOf(SharedNamingInitializer, StringComparison.Ordinal);
+        if (start < 0)
+            return false;
+        var end = text.IndexOf(';', start);
+        return end > start && mentions[0] > start && mentions[0] < end;
+    }
 
     [Fact(DisplayName = "411c condition 4: sprk_engineright is named in src/server only by the reviewed rules-engine files, never by the engine writer")]
     public void TheColumn_IsNamedOnlyByTheRulesEngine()
@@ -176,8 +200,7 @@ public class EngineRightStampGuardTests
         // Armed, and not stale: every reviewed file is found naming it.
         foreach (var allowed in NamingFiles)
             Assert.Contains(files, f => f.Item1.Replace('\\', '/').EndsWith("/Sprk.Bff.Api/" + allowed, StringComparison.Ordinal) && Names(f.Item2));
-        foreach (var allowed in SharedNamingFiles)
-            Assert.Contains(files, f => f.Item1.Replace('\\', '/').EndsWith(allowed, StringComparison.Ordinal) && Names(f.Item2));
+        Assert.Contains(files, f => IsTheAllowedSharedMention(f.Item1, f.Item2));
     }
 
     [Fact(DisplayName = "411c condition 4 controls: the name outside the reviewed files fires (another Rules file, the engine writer, outside Rules), in any casing; in a reviewed file it does not")]
@@ -191,6 +214,11 @@ public class EngineRightStampGuardTests
             ("src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventWriter.cs", "fields[EngineEventColumns.EngineRight] = right;"),
             ("src/server/api/Sprk.Bff.Api/Services/Rules/Closures/ClosureService.cs", "fields[EngineEventColumns.EngineRight] = right;"),
             ("src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventCreator.cs.bak/Other.cs", "EngineRight"),
+            // Data-onboarding 015 step 4a: the shared allowance is the file AND its one initializer mention, nothing wider.
+            (SharedNamingFile, SharedFile(initializerMentions: 2)), // a second mention in the initializer's file
+            (SharedNamingFile, SharedFile(initializerMentions: 1) + "    const string Other = \"sprk_engineright\";\n"), // a second mention outside it
+            (SharedNamingFile, SharedFile(initializerMentions: 0) + "    private static void M() { var c = \"sprk_engineright\"; }\n"), // the one mention, in a method body
+            ("src/server/shared/Spaarke.Dataverse/Invariants/ServerOwnedColumnRule.cs", SharedFile(initializerMentions: 1)), // the same mention, another shared file
         ];
         foreach (var file in fire)
             Assert.True(NamedOutsideTheEngine([file]).Length == 1, file.Item1 + " must fire");
@@ -199,18 +227,23 @@ public class EngineRightStampGuardTests
         [
             ("src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventCreator.cs", "body[EngineRightBind] = right;"),
             ("src/server/api/Sprk.Bff.Api/Services/Dataverse/RecordFamilyEdges.cs", "new Edge(Event, \"sprk_regardingipright\", IpRight)"),
-            ("src/server/shared/Spaarke.Dataverse/Invariants/RecordColumnSets.cs", "\"sprk_engineright\","),
+            (SharedNamingFile, SharedFile(initializerMentions: 1)), // the one mention, inside the initializer
         ];
         Assert.Empty(NamedOutsideTheEngine(quiet));
     }
 
+    /// <summary>A stand-in for <c>RecordColumnSets.cs</c>: the writer-only initializer, naming the column <paramref name="initializerMentions"/> times.</summary>
+    private static string SharedFile(int initializerMentions) =>
+        "public static class RecordColumnSets\n{\n    public static readonly FrozenSet<string> EventWriterOnlyColumns = Of(\n        \"sprk_rulekey\",\n"
+        + string.Concat(Enumerable.Repeat("        \"sprk_engineright\",\n", initializerMentions))
+        + "        \"sprk_blockid\");\n";
+
     private static bool Names(string text) => text.Contains("engineright", StringComparison.OrdinalIgnoreCase);
 
     private static string[] NamedOutsideTheEngine(IEnumerable<(string Path, string Text)> files) =>
-        files.Where(f => Names(f.Text))
+        files.Where(f => Names(f.Text) && !IsTheAllowedSharedMention(f.Path, f.Text))
             .Select(f => f.Path.Replace('\\', '/'))
             .Where(p => !NamingFiles.Any(allowed => p.EndsWith("/Sprk.Bff.Api/" + allowed, StringComparison.Ordinal)))
-            .Where(p => !SharedNamingFiles.Any(allowed => p.EndsWith(allowed, StringComparison.Ordinal)))
             .Order(StringComparer.Ordinal)
             .ToArray();
 

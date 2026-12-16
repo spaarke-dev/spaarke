@@ -202,6 +202,84 @@ public class RecordInvariantRegistryTests
         row.Row.Contains("sprk_x").Should().BeFalse();
     }
 
+    [Fact]
+    public async Task Evaluate_SuppliedColumns_AreTheRowAsHandedIn_NotTheDerivedColumns_AndMatchInAnyCase()
+    {
+        var seen = new CapturesSuppliedColumns();
+        var registry = Registry(
+        [
+            new InvariantEntry(Table, 1, seen),
+            new InvariantEntry(Table, 9, new Sets("sprk_derived", "set")),
+        ]);
+
+        var decision = (await registry.EvaluateAsync(Table, [CreateRow()], Context)).Single();
+
+        decision.IsAccepted.Should().BeTrue();
+        seen.Supplied.Should().NotBeNull("the registry sets it for every invariant it runs");
+        seen.Supplied.Should().BeEquivalentTo(["sprk_name"]);
+        seen.Supplied!.Contains("SPRK_NAME").Should().BeTrue("matched in any case");
+        seen.WorkingColumns.Should().Contain("sprk_derived", "the check still sees the derived value in the working row");
+    }
+
+    [Fact]
+    public async Task Evaluate_ARowOneDerivationFillsWithAServerOwnedColumn_IsAccepted_ByTheRowOneCheck()
+    {
+        // sprk_accesspermission is a server-owned column of a matter, and a derivation may set it; only a SOURCE naming it is refused.
+        var registry = Registry(
+        [
+            new InvariantEntry(Table, ServerOwnedColumnsCheck.Order,
+                new ServerOwnedColumnsCheck(Table, RecordColumnSets.R1TableColumnPolicies[Table])),
+            new InvariantEntry(Table, 1, new Sets("sprk_accesspermission", 1)),
+        ]);
+
+        var derived = (await registry.EvaluateAsync(Table, [CreateRow()], Context)).Single();
+        derived.IsAccepted.Should().BeTrue("the column came from a derivation, not from the source");
+        derived.DerivedValues.Should().ContainKey("sprk_accesspermission");
+
+        var named = CreateRow();
+        named.Row["sprk_accesspermission"] = 1;
+        var refused = (await registry.EvaluateAsync(Table, [named], Context)).Single();
+        refused.Code.Should().Be(ServerOwnedColumnRule.BlockedColumnCode, "the source named it");
+        refused.Column.Should().Be("sprk_accesspermission");
+    }
+
+    [Fact]
+    public async Task Evaluate_RowOneOnACreate_DoesNotJudgeTheWritersOwnerBind_ButStillJudgesTheSourcesOtherColumns()
+    {
+        var registry = Registry(
+        [
+            new InvariantEntry(Table, ServerOwnedColumnsCheck.Order,
+                new ServerOwnedColumnsCheck(Table, RecordColumnSets.R1TableColumnPolicies[Table])),
+        ]);
+
+        var bound = CreateRow();
+        bound.Row["ownerid"] = new EntityReference("systemuser", Guid.NewGuid());
+        var boundAndNamed = CreateRow();
+        boundAndNamed.Row["ownerid"] = new EntityReference("systemuser", Guid.NewGuid());
+        boundAndNamed.Row["createdon"] = DateTime.UtcNow;
+
+        var decisions = await registry.EvaluateAsync(Table, [bound, boundAndNamed], Context);
+
+        decisions[0].IsAccepted.Should().BeTrue();
+        decisions[1].Column.Should().Be("createdon");
+    }
+
+    private sealed class CapturesSuppliedColumns : IRowCheck
+    {
+        public IReadOnlySet<string>? Supplied { get; private set; }
+
+        public List<string> WorkingColumns { get; } = [];
+
+        public string Name => "captures-supplied";
+
+        public CheckResult Check(InvariantRow row, InvariantWriteContext context, IReferenceSnapshot refs)
+        {
+            Supplied = row.SuppliedColumns;
+            WorkingColumns.AddRange(row.Row.Attributes.Keys);
+            return CheckResult.Accept;
+        }
+    }
+
     private static RecordInvariantRegistry Registry(
         IEnumerable<InvariantEntry> entries, IEnumerable<IReferenceFactLoader>? loaders = null) =>
         new(entries, loaders ?? []);

@@ -10,11 +10,15 @@ namespace Sprk.Bff.Api.Tests.Domain.Dataverse.Invariants;
 /// Contract §2.5 parity for row 1 (server-owned columns, data-onboarding task 015 step 4a): each corpus row goes through the BFF
 /// single path's step 2 (<see cref="RecordCreationService.CallerBlockedColumnRefusal"/>) AND the bulk path
 /// (<see cref="RecordInvariantRegistry"/> over <see cref="RecordInvariants.Entries"/>). Both must give the expected decision, the
-/// same code and the same column. The one stated difference, the autonumber column (Q-F3), has its own test.
+/// same code and the same column. The two stated differences have their own tests: the autonumber column (Q-F3), and
+/// <c>ownerid</c> on a bulk Create, which the writer binds itself.
 /// </summary>
 /// <remarks>
 /// <para>Each row states its expected outcome, so a change to the shared rule that both paths follow (for example dropping the
 /// common set) fails here too, not only a difference between the paths.</para>
+/// <para>The bulk side is built as the Create seam builds it: its row carries the writer's own <c>ownerid</c> bind
+/// (<see cref="WithTheWritersOwnerBind"/>), which the check must not judge. The BFF side keeps the payload as the caller sent it,
+/// because the BFF binds the owner after step 2.</para>
 /// <para>Route A (step 4 plan): until the writer-level parity tests land, the bulk side is the registry, not
 /// <c>BulkRecordWriter</c>. Pure functions and an in-memory registry with no loaders: <c>tests/unit/domain/**</c>.</para>
 /// </remarks>
@@ -40,7 +44,7 @@ public class InvariantParityTests
 
         // contact
         { "contact", ["firstname", "lastname", "emailaddress1"], null, null },
-        { "contact", ["firstname", "ownerid"], Blocked, "ownerid" },
+        { "contact", ["firstname", "owningteam"], Blocked, "owningteam" },
         { "contact", ["firstname", "sprk_createdbyperson"], Blocked, "sprk_createdbyperson" },
 
         // sprk_matter: table-owned (the secure-root columns), common, creator person.
@@ -90,7 +94,7 @@ public class InvariantParityTests
         var row = Row(table, columns);
 
         var bff = RecordCreationService.CallerBlockedColumnRefusal(BffRuleFor(table), table, row.Attributes.Keys.ToList());
-        var bulk = (await Registry.EvaluateAsync(table, [new InvariantRow(row, InvariantOperation.Create)], Context)).Single();
+        var bulk = (await Registry.EvaluateAsync(table, [new InvariantRow(WithTheWritersOwnerBind(row), InvariantOperation.Create)], Context)).Single();
 
         if (expectedCode is null)
         {
@@ -118,7 +122,7 @@ public class InvariantParityTests
         var row = Row(table, ["sprk_name", number]);
 
         var bff = RecordCreationService.CallerBlockedColumnRefusal(BffRuleFor(table), table, row.Attributes.Keys.ToList());
-        var bulk = (await Registry.EvaluateAsync(table, [new InvariantRow(row, InvariantOperation.Create)], Context)).Single();
+        var bulk = (await Registry.EvaluateAsync(table, [new InvariantRow(WithTheWritersOwnerBind(row), InvariantOperation.Create)], Context)).Single();
 
         bff.Should().NotBeNull("the platform fills the number on a single-path create");
         bff!.Code.Should().Be(Blocked);
@@ -138,6 +142,55 @@ public class InvariantParityTests
         decisions[0].IsAccepted.Should().BeTrue("the stored row's own server-owned columns are not this write's");
         decisions[1].Code.Should().Be(Blocked);
         decisions[1].Column.Should().Be("createdon");
+    }
+
+    [Theory]
+    [InlineData("contact")]
+    [InlineData("sprk_matter")]
+    [InlineData("sprk_event")]
+    public async Task OwnerId_IsRefusedOnTheBff_AndOnABulkUpdate_ButNotOnABulkCreate_WhereTheWriterBindsIt(string table)
+    {
+        var named = Row(table, ["sprk_name", "ownerid"]);
+
+        RecordCreationService.CallerBlockedColumnRefusal(BffRuleFor(table), table, named.Attributes.Keys.ToList())!
+            .Code.Should().Be(Blocked, "a caller's payload never names the owner");
+
+        var create = (await Registry.EvaluateAsync(table, [new InvariantRow(named, InvariantOperation.Create)], Context)).Single();
+        create.IsAccepted.Should().BeTrue("on a bulk Create the owner seam binds ownerid; it is not the source's to name");
+
+        var update = (await Registry.EvaluateAsync(
+            table, [new InvariantRow(named, InvariantOperation.Update(Row(table, ["sprk_name"])))], Context)).Single();
+        update.Code.Should().Be(Blocked, "the Update builder never binds ownerid, so a payload naming it is refused");
+        update.Column.Should().Be("ownerid");
+    }
+
+    [Fact]
+    public void AnInjectedRuleWithAWriterOnlyColumnTheRegistrysLacks_IsRefused_NotAccepted()
+    {
+        // The shared rule is asked over the injected rule's policy and reports WriterOnly; RecordTableRules.RefuseWriterOnlyColumns
+        // asks the registry's rule, which lacks the column and answers null. Fail closed: refuse, with the shared writer-only code.
+        var injected = RecordTableRules.Get("sprk_matter") with
+        {
+            WriterOnlyColumns = new HashSet<string>(["sprk_injectedstamp"], StringComparer.OrdinalIgnoreCase),
+        };
+        RecordTableRules.RefuseWriterOnlyColumns("sprk_matter", ["sprk_injectedstamp"]).Should().BeNull("the registry's own rule lacks it");
+
+        var refusal = RecordCreationService.CallerBlockedColumnRefusal(injected, "matter", ["sprk_mattername", "sprk_InjectedStamp"]);
+
+        refusal.Should().NotBeNull("a writer-only hit is never accepted");
+        refusal!.Kind.Should().Be(RecordCreationRefusalKind.BlockedColumn);
+        refusal.Code.Should().Be(ServerOwnedColumnRule.WriterOnlyColumnCode);
+        refusal.Detail.Should().Contain("sprk_injectedstamp");
+    }
+
+    /// <summary>The Create seam's row: the source's columns plus the writer's own <c>ownerid</c> bind, set before the registry runs.</summary>
+    private static Entity WithTheWritersOwnerBind(Entity source)
+    {
+        var row = new Entity(source.LogicalName);
+        foreach (var attribute in source.Attributes)
+            row[attribute.Key] = attribute.Value;
+        row["ownerid"] = new EntityReference("systemuser", Guid.Parse("10000000-0000-0000-0000-000000000001"));
+        return row;
     }
 
     /// <summary>

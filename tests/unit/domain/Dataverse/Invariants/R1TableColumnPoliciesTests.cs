@@ -72,12 +72,38 @@ public class R1TableColumnPoliciesTests
         RecordTableRules.Get("sprk_event").WriterOnlyColumns.Should().BeSameAs(RecordColumnSets.EventWriterOnlyColumns);
 
     [Fact]
-    public void TheEventWriterOnlySet_EqualsEngineEventColumns()
+    public void TheEventWriterOnlySet_EqualsEngineEventColumns() =>
+        StampSetDifferences(RecordColumnSets.EventWriterOnlyColumns, EngineEventColumns.WriterOnly)
+            .Should().BeEmpty("a stamp added on either side only is a drift (rules-engine-r1 owns EngineEventColumns.WriterOnly)");
+
+    [Fact]
+    public void TheStampSetComparison_MustFire_OnAnExtraMember_AMissingMember_AndAWrongComparer()
     {
-        var set = RecordColumnSets.EventWriterOnlyColumns;
-        ((FrozenSet<string>)set).Comparer.Should().BeSameAs(StringComparer.OrdinalIgnoreCase);
-        set.Should().BeEquivalentTo(EngineEventColumns.WriterOnly);
-        set.Count.Should().Be(EngineEventColumns.WriterOnly.Count, "no duplicate or extra member");
+        var original = EngineEventColumns.WriterOnly;
+
+        StampSetDifferences(original.Append("sprk_newstamp").ToFrozenSet(StringComparer.OrdinalIgnoreCase), original)
+            .Should().Contain(d => d.Contains("sprk_newstamp") && d.StartsWith("extra"), "a member only the shared set has");
+        StampSetDifferences(original.Skip(1).ToFrozenSet(StringComparer.OrdinalIgnoreCase), original)
+            .Should().Contain(d => d.StartsWith("missing"), "a member only the engine list has");
+        StampSetDifferences(original.ToFrozenSet(StringComparer.Ordinal), original)
+            .Should().Contain("comparer");
+        StampSetDifferences(original.ToFrozenSet(StringComparer.OrdinalIgnoreCase), original)
+            .Should().BeEmpty("the same members, count and comparer do not fire");
+        StampSetDifferences(original.ToFrozenSet(StringComparer.OrdinalIgnoreCase), [.. original, original[0]])
+            .Should().Contain("count", "the engine list holding a duplicate is not the set");
+    }
+
+    /// <summary>What differs between the shared writer-only set and the engine's list: comparer, count, and members either side lacks.</summary>
+    private static string[] StampSetDifferences(IReadOnlySet<string> shared, IReadOnlyList<string> engine)
+    {
+        var differences = new List<string>();
+        if (shared is not FrozenSet<string> frozen || !ReferenceEquals(frozen.Comparer, StringComparer.OrdinalIgnoreCase))
+            differences.Add("comparer");
+        if (shared.Count != engine.Count)
+            differences.Add("count");
+        differences.AddRange(engine.Where(e => !shared.Contains(e)).Select(e => "missing " + e));
+        differences.AddRange(shared.Where(s => !engine.Contains(s, StringComparer.OrdinalIgnoreCase)).Select(s => "extra " + s));
+        return [.. differences];
     }
 
     [Fact]

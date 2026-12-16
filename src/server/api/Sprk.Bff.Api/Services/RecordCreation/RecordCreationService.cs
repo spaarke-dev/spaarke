@@ -2527,10 +2527,14 @@ internal sealed partial class RecordCreationService
             // ebilling-r1 task 165d fix round (EB-D-207): a column only the table's typed writer sets (RecordTableRule.WriterOnlyColumns:
             // the invoice's AP export claim): a create naming it would make an invoice that is already claimed. The refusal's code and
             // reason are RecordTableRules.RefuseWriterOnlyColumns', asked over the same payload.
+            // Fail closed (K4): the shared rule found a writer-only column but this rule's own check did not (only an injected rule
+            // whose WriterOnlyColumns differ from the registry's): refuse with the shared code, never accept the row.
             { Reason: ServerOwnedColumnReason.WriterOnly } =>
                 RecordTableRules.RefuseWriterOnlyColumns(rule.Table, named) is { } writerOnly
                     ? WriterOnlyColumnRefusal(noun, writerOnly)
-                    : null,
+                    : new RecordCreationRefusal(RecordCreationRefusalKind.BlockedColumn,
+                        ServerOwnedColumnRule.WriterOnlyColumnCode,
+                        $"The {noun} was not created: {hit.Column} of a {rule.Table} is changed only by Spaarke itself and can't be changed by this write"),
             // The common set and the creator person, and (fm task 054b) a BFF-owned column of a communication or its thread.
             _ => new RecordCreationRefusal(RecordCreationRefusalKind.BlockedColumn,
                 RecordCreationRefusal.BlockedColumnCode,

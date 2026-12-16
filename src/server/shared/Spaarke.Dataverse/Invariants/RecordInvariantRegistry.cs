@@ -178,9 +178,11 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
     private static InvariantRowDecision Decide(
         IReadOnlyList<InvariantEntry> entries, InvariantRow supplied, InvariantWriteContext context, IReferenceSnapshot snapshot)
     {
+        // Captured before the loop: derivations write to the working copy, and a check of what the source named must not see them.
+        var suppliedColumns = supplied.Row.Attributes.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var working = Copy(supplied.Row);
         var derived = new Dictionary<string, object?>(StringComparer.Ordinal);
-        var row = supplied with { Row = working };
+        var row = supplied with { Row = working, SuppliedColumns = suppliedColumns };
 
         foreach (var entry in entries)
         {

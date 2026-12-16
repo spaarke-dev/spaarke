@@ -105,6 +105,15 @@ public sealed record InvariantOperation
 public sealed record InvariantRow(Entity Row, InvariantOperation Operation)
 {
     /// <summary>
+    /// The column names of the row as it was handed to the registry, before any derivation ran, in any case. A check that judges
+    /// what the SOURCE named (contract row 1) reads this, not <see cref="Row"/>: <see cref="Row"/> is the registry's working
+    /// copy, which also holds the values earlier derivations proposed. The registry sets it for every invariant it runs; it is
+    /// null only when an invariant is called outside the registry. (The Create seam's own <c>ownerid</c> bind is in it: the
+    /// writer adds it before the registry sees the row.)
+    /// </summary>
+    public IReadOnlySet<string>? SuppliedColumns { get; init; }
+
+    /// <summary>
     /// The value a check judges for <paramref name="column"/>: the <b>merged row</b> (contract §2.1 rev. 4.1, §2.7). A supplied
     /// payload value wins; otherwise, on <see cref="InvariantOperationKind.Update"/>, the stored row's supplied value; otherwise
     /// null. "Supplied" is <see cref="RowSupply.IsSupplied"/>, so a blank payload value never hides a stored one. Every

@@ -22,10 +22,11 @@ namespace Spaarke.Dataverse.Invariants;
 /// <see cref="WriterOnlyColumnCode"/> for a writer-only column. The BFF's constants
 /// (<c>RecordCreationRefusal.BlockedColumnCode</c>, <c>RecordTableRules.ChangedOnlyByItsWriterColumnReasonCode</c>) stay where
 /// they are; a BFF test pins them equal to these.</para>
-/// <para><b>Shared copies of two BFF helpers.</b> <see cref="NormalizeColumn"/> (uac-r2's
-/// <c>SecureRootInheritance.NormalizeColumn</c>) and <see cref="NamesCreatorPersonColumn"/> (uac-r2's
-/// <c>RecordCreatorPerson.NamesColumn</c>) are copied here because this library cannot reference the BFF and their owners'
-/// files are not edited in this slice. BFF tests pin each copy equal to its original over every key form.</para>
+/// <para><b>One implementation of three helpers.</b> <see cref="NormalizeColumn"/>, <see cref="NamesCreatorPersonColumn"/> and
+/// <see cref="BffOwnedCommunicationColumnIn"/> live here because this library cannot be referenced the other way round. uac-r2's
+/// originals (<c>SecureRootInheritance.NormalizeColumn</c>, <c>RecordCreatorPerson.NamesColumn</c>,
+/// <c>InheritedAccessPermission.BffOwnedCommunicationColumnIn</c>) keep their signatures and delegate here, so there is one
+/// body of each. BFF tests still pin each original over every key form.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <c>RecordCreationService.CallerBlockedColumnRefusal</c>, the
 /// BFF's step 2, which the onboarding job cannot reach. Extension: <c>Spaarke.Dataverse</c> cannot reference the BFF, so the
 /// decision moves here and the BFF method becomes its first caller; it keeps its signature, messages and codes. Cost of doing

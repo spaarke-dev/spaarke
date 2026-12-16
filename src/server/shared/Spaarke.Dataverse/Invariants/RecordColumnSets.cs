@@ -67,7 +67,7 @@ public static class RecordColumnSets
     /// <c>WriterOnlyColumns</c>). Equal to the BFF's <c>AccessInheritance.Column</c>, which stays uac-r2's and is not repointed
     /// here; a BFF test pins the two equal (data-onboarding task 015 step 4a).
     /// </summary>
-    public const string CommunicationAccessRecordColumn = "sprk_accessinheritance";
+    public const string CommunicationAccessRecordColumn = DocumentAccessRecordColumn;
 
     // ── rules-engine-r1: EngineEventColumns ─────────────────────────────────────────────────────────────────────
 
