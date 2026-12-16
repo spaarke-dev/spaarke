@@ -15,7 +15,9 @@ namespace Spaarke.ArchTests;
 /// </summary>
 /// <remarks>
 /// An IL scan (<see cref="IlCallScan"/>): every call, <c>newobj</c>, method-group conversion and <c>ldtoken</c> of those two methods, in
-/// any type of the BFF assembly, lambdas and state machines included. <b>Not covered</b>: reflection and run-time binding. Enforced by:
+/// any type of the BFF assembly, lambdas and state machines included. The same scan runs over <c>Spaarke.Dataverse</c> and flags a
+/// caller outside the <c>Spaarke.Dataverse.Ip.Registration</c> namespace, so a library wrapper that the BFF could call cannot reach the
+/// app-only reads either. <b>Not covered</b>: reflection and run-time binding. Enforced by:
 /// this guard (CI and the Stop hook), with a must-fire control per method and a must-not-fire control (the loader constructors the BFF
 /// does use). Maintenance: a BFF caller needs uac-r2's sign-off first (it would add an app-only read to a request path).
 /// </remarks>
@@ -27,6 +29,24 @@ public sealed class IpBffAppOnlyRegistrationGuardTests
         var bff = typeof(Program).Assembly.GetTypes().ToList();
         Assert.Contains(bff, t => t.Name == "IpRuleFactAdapters");
         Assert.Empty(Callers(bff));
+    }
+
+    private const string RegistrationNamespace = "Spaarke.Dataverse.Ip.Registration";
+
+    [Fact(DisplayName = "Task 029f: nothing in Spaarke.Dataverse outside the Registration namespace references FromQuery or Loaders")]
+    public void NoLibraryWrapperOutsideTheRegistrationReachesTheAppOnlyReads()
+    {
+        var library = typeof(IpInvariantReads).Assembly.GetTypes().ToList();
+        Assert.Contains(library, t => t.Namespace == RegistrationNamespace);
+        Assert.Empty(Callers(OutsideNamespace(library, RegistrationNamespace)));
+    }
+
+    [Fact(DisplayName = "Task 029f: the library scan fires on a caller outside the namespace (must-fire) and spares one inside it (must-not-fire)")]
+    public void TheLibraryScan_FiresOutsideTheNamespace_AndSparesInsideIt()
+    {
+        var fixture = IlCallScan.WithNested(typeof(IpBffCallsFromQuery));
+        Assert.Equal([typeof(IpBffCallsFromQuery)], Callers(OutsideNamespace(fixture, RegistrationNamespace)));
+        Assert.Empty(Callers(OutsideNamespace(fixture, typeof(IpBffCallsFromQuery).Namespace!)));
     }
 
     [Fact(DisplayName = "Task 029f: the scan fires on FromQuery (must-fire) and on Loaders (must-fire)")]
@@ -41,6 +61,9 @@ public sealed class IpBffAppOnlyRegistrationGuardTests
     {
         Assert.Empty(Callers(IlCallScan.WithNested(typeof(IpBffBuildsItsOwnLoaders))));
     }
+
+    private static IReadOnlyList<Type> OutsideNamespace(IEnumerable<Type> types, string ns) =>
+        [.. types.Where(t => t.Namespace != ns)];
 
     /// <summary>The outermost types that reference <c>IpInvariantReads.FromQuery</c> or <c>IpInvariantRegistration.Loaders</c>.</summary>
     private static IReadOnlyList<Type> Callers(IEnumerable<Type> types) =>
