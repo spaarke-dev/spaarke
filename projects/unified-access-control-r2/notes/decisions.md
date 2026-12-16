@@ -2524,3 +2524,18 @@ Also an optional guard that Spaarke.Dataverse outside Registration does not refe
 
 NFR-01 trace (pre-existing): steps 5 and 5½ give the same refusal for an unknown or unreadable parent right, except for an AppendTo-without-Read grant on sprk_ipright (500 vs 404). IP is asked to file it, including the untraced wizard route. K, low likelihood.
 - 029f follow-up: the NFR-01 case is filed as #4383 (DEF-27), K. Branch at a99524ac3a, a notes-only change since the AGREE head; the verdict carries over.
+
+## 2026-12-16 — #4380 pass 3: CHANGES
+
+Head 81af124813, Opus, focused on the fix plus the F1 area. The pass-2 F1 is closed: the union, the per-derivation and per-table declarations and the IL pins all hold under mutation.
+
+Fix now:
+- F2: non-canonical key forms (a space before @, `_x _value`, case or space variants of ownerid) get past the hard set and the ownerid exemption. Preferred fix: ShapeRefusal refuses non-canonical keys.
+- F3: Spaarke.Scheduling is missing from the IL guard's assemblies. Build the list from the BFF's reference closure.
+- F3: the public NeverDerivedColumns copy has no reader pin.
+- F3: no test that a JudgedColumns value set by the writer is ignored (mutant M6 survives).
+- F4: contract rev. 4.3, §2.3, §2.5 and §2.1(b).
+
+K: the unicode-escape alias, reflection, the row-5 dependency, FactsNeeded seeing the uncopied row.
+
+Condition for when the onboarding job lands: its assembly goes in the snapshot and guard lists, plus a host-builds-from-Entries ArchTest.
