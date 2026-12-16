@@ -224,9 +224,16 @@ internal static class TaskMissedRegardingCodes
     /// <summary>The read faulted: retried.</summary>
     internal const string Unavailable = "rules.evaluate.missed_task_unavailable";
 
+    /// <summary>
+    /// The Task named is a watch item (member key <see cref="EngineEventWriter.WatchMemberKey"/>, as the open-block read verified it): under W1 a
+    /// watch is never missed (the sweep gives <c>miss.watch_pending</c>; <see cref="CompletionActionEnqueuer.RecordMissAsync"/> holds a Watch
+    /// rule's item), so an edited TaskMissed Action must not lapse one through evaluation (uac-r2 pass 2 on 411c-3).
+    /// </summary>
+    internal const string WatchHeld = "rules.evaluate.missed_task_watch_held";
+
     /// <summary>Every code, for the length test.</summary>
     internal static readonly IReadOnlyList<string> All =
-        [ActionUntrusted, TaskNotFound, TaskUntrusted, OtherRight, NotMissed, NoOfficeZone, NoBlock, Identity, TooMany, Unavailable];
+        [ActionUntrusted, TaskNotFound, TaskUntrusted, OtherRight, NotMissed, NoOfficeZone, NoBlock, Identity, WatchHeld, TooMany, Unavailable];
 }
 
 /// <summary>
@@ -240,12 +247,16 @@ internal sealed record TaskMissedRegardingRead(Guid? TaskEventId, bool InBlock, 
 
     /// <summary>
     /// The regarding for the planner, from the reader's classification of the missed Task (<paramref name="member"/>, null when the reader left it
-    /// out), or the refusal code. A Task in no block (a cycle's Task) gives no regarding and no refusal.
+    /// out), or the refusal code. A Task in no block (a cycle's Task) gives no regarding and no refusal. A watch item is refused
+    /// (<see cref="TaskMissedRegardingCodes.WatchHeld"/>): the reader's member key is safe to ask, since the intent key binds it.
+    /// Remove this refusal together with the recorder's W1 hold (<c>TaskMissedClass.Watch</c> in <see cref="CompletionActionEnqueuer.RecordMissAsync"/>)
+    /// when Q-404-1 lands.
     /// </summary>
     internal (ActionRegarding? Regarding, string? Code) RegardingOf(EngineRegardedMember? member) =>
         !InBlock ? (null, null)
-        : member is { } m ? (new ActionRegarding { BlockId = m.BlockId, MemberKey = m.MemberKey, Outcome = ContentCompletionOutcome.Missed }, null)
-        : (null, TaskMissedRegardingCodes.Identity);
+        : member is not { } m ? (null, TaskMissedRegardingCodes.Identity)
+        : string.Equals(m.MemberKey, EngineEventWriter.WatchMemberKey, StringComparison.Ordinal) ? (null, TaskMissedRegardingCodes.WatchHeld)
+        : (new ActionRegarding { BlockId = m.BlockId, MemberKey = m.MemberKey, Outcome = ContentCompletionOutcome.Missed }, null);
 }
 
 /// <summary>
