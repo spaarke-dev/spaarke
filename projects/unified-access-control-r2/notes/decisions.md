@@ -2320,3 +2320,12 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   - #4369 (411c-2) at 407d9aad09 → ef1057e236. That is the agreed 6ad52f67c0 plus a master merge with no manual code resolution (combined diff of src/tests is empty).
   Both go into build 91, and both sweep switches stay off. Next to review: the H-1 follow-up and the K-1 residual right check.
 - sprk_/scripts/apexport_ribbon.js v1.3.0 (#4370, master 3b8c91e527) deployed to dev on the owner's go "Yes, deploy it" in this session: the hash read back matches (01A4CE32…), openProceduresPage is present, it is in SpaarkeMaster and published. Ebilling's sitemap and ribbon applies follow on the owner's go in their session.
+
+## 2026-12-16 — 411c-3 (rules-engine H-1 follow-up + K-1 residual) pass 1: CHANGES
+
+Head ddd7f7ee81 (base master ef1057e236), Opus pass 1 of 2.
+- F1: the "really missed" check compares due date to the UTC date of first delivery; the sweep uses office-local today. A Task due today in its office (all day for offices behind UTC) can be named by an edited TaskMissed Action and its on: missed remedies run early. Fix: read the office time zone, require due < evaluatedAt in that zone; replace the test that encodes the gap; correct the K-11 text (F4).
+- F3 (low): silent no-regarding when the block id is cleared; fault swallowed without exception type; in-memory K3 re-check untested (mutant survived). Nit: unused helper.
+- Rulings: K-10 K (memoize the confirmed right per source Action before turn-on, recommended); K-11 not accepted as written, the post-fix same-right redirect is K under E-1; K-12 K; K-13 K (fails closed, bounded by 700 §8); watch-item lapse via evaluation K until Q-404-1; the gap between the resolver and reader reads is K.
+- Clean: reader overload (only from the evaluate job; old path unchanged), failure paths plan nothing, only read faults retry, ids-only logs, K-1 sound. 8/9 mutants red.
+- Pass 2 after fixes. Both switches stay off on DEV.
