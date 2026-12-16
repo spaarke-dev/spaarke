@@ -2274,3 +2274,4 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   Known limits K-2 to K-4; an issue for the TooLarge-on-closed-rows growth.
 - PR #4359 merged as 52ace7749c, on the owner's "Yes merge" in this session, pinned to f9d9dd6f65 (test only).
 - PR #4349 merged to master as 50a70155c2 (intake; the owner's go there; at the agreed head 6cdce06709). Build 90 candidate. After LIVE, intake re-checks the chat-context route as Test User 1.
+- Build 90 candidate adds #4355 (28e1d5724b, mcp-r2 search presents results once). Cut it like 89: master merged into 884d3aa147 (keeping contracts-r2's Agreements tools and McpProfileNarrowing). After LIVE, tell mcp-r2 the build number and SHA.
