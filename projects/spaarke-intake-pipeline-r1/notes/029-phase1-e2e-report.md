@@ -54,6 +54,13 @@ Opened RQST-0026's analysis (`NDA review - Spaarke NDA – Mutual v1.3`, regardi
   - **#2197 (known):** `sessions/by-analysis/{id}` answers 403 for every analysis (the id is read as a document id), so the analysis's earlier session is not found.
   - Standalone chat context answers 400 for an analysis (entity type not on its allowlist); harmless, in the area of #4309.
 
+### Re-check on build 90 (573d0f6953, includes the #4309 fix #4349) — 2026-12-16 ~04:30Z, Test User 1: #4309 PASS
+Called the analysis chat-context route directly (read-only GET, Test User 1's own sign-in in the Console page) for RQST-0026's analysis.
+- Reader of the analysis: **200**, with the response shape for no usable playbook (default playbook name, no playbook id, no available playbooks, default chips).
+- Same call with an upper-case known entity type: 200, same body (host context canonicalised).
+- An analysis id that does not exist: **404** with the uniform not-found body. A non-GUID id: 404 (no route match).
+- The Console page still never calls this route: it calls `context-mappings/standalone` (400, allowlist) and `sessions/by-analysis` (403, #2197). The Workspace stays empty from #4338 and #2197, as on build 89.
+
 ## A5 status emails, RQST-0023 (approved 2026-12-11 05:25Z, pre-fix build)
 - Bell message posted on the request at 05:25:42Z: PASS.
 - One status email (Returned, 05:25:50Z): **PASS, as designed.** The request's audit history shows "send email updates" was off at submit (03:40:41Z) and switched on at 03:53:55Z, after the stage changes to In review (03:43:41Z) and Awaiting approval (03:47:27Z). Only the Returned change happened while it was on. The run's state records no status-email failure. (First read as a defect; corrected on 2026-12-14 from the audit rows.)
