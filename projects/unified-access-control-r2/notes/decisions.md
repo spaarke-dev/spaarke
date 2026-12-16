@@ -2387,3 +2387,4 @@ Merged on the owner's go in rules-engine's session as 126bbf399b (parents 0a9699
   - There is one pinned caller, added by IP's PR, which comes here for review.
   - The IP safety-net sweep may only re-raise existing Actions that the app created and that have no trusted run. It must never create an Action without an as-user check (G5). Rights with no Action are only reported.
   - K: the window between commit and raise.
+- 412: IP's owner chose carrier B. The one pinned caller will be Sprk.Bff.Api.Services.Ip.Engine.RulesEngineIpGateway, called with a non-null actingUserId. IP's 062 PR adds the pin after 412 merges, for review here. A failed raise is logged and does not change the right-write result. The sweep is a follow-up (re-raise only).
