@@ -4,14 +4,16 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse.Invariants;
 using Spaarke.Dataverse.Ip;
-using Sprk.Bff.Api.Services.Ip;
+using Spaarke.Dataverse.Ip.Registration;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Domain.Ip;
 
 /// <summary>
 /// spaarke-ip-module-r1 task 029e (DEF-24, #4043): what the IP module hands a registry host: every entry, a loader for every fact kind
-/// the BFF can read, and the kinds only the host supplies; and the two set-rule loaders (stored links, stored inventor links).
+/// the BFF can read, and the kinds only the host supplies; and the two set-rule loaders (stored links, stored inventor links). Task
+/// 029f: at their home in <c>Spaarke.Dataverse.Ip.Registration</c>, with the host's app-only reads built from one query function
+/// (<see cref="IpInvariantReads.FromQuery"/>), so a host needs no BFF type.
 /// </summary>
 public class IpInvariantRegistrationTests
 {
@@ -173,5 +175,89 @@ public class IpInvariantRegistrationTests
 
         IpLinks.LinkCodes(snapshot, RightId, "its classification", out var codes).Should().BeNull();
         codes.Should().Equal("PRIORITY");
+    }
+
+    // ── Task 029f: the reads of a host that reads app-only through one query function ───────────────────────────────
+
+    private static readonly Guid FilingTypeId = Guid.Parse("a0290000-0000-4000-8000-0000000000f4");
+
+    [Fact]
+    public async Task FromQuery_ReadsARecordByItsIdColumn_AsOneRowQuery_WithTheLogicalLookupName()
+    {
+        var queries = new List<QueryExpression>();
+        var reads = IpInvariantReads.FromQuery((q, _) =>
+        {
+            queries.Add(q);
+            return Task.FromResult(new EntityCollection(q.Criteria.Conditions[0].Values[0] is Guid id && id == RightId
+                ? [new Entity(q.EntityName, RightId) { ["sprk_iprightid"] = RightId, ["sprk_filingtypeid"] = new EntityReference(IpNumbering.FilingTypeTable, FilingTypeId) }]
+                : []));
+        }, DateTimeOffset.UnixEpoch);
+
+        var found = await reads.Records(IpNumbering.RightTable, RightId, [IpFilingTypeReader.LookupSelect(IpNumbering.FilingTypeColumn)], CancellationToken.None);
+        var missing = await reads.Records(IpNumbering.RightTable, Guid.NewGuid(), ["sprk_code"], CancellationToken.None);
+
+        queries[0].EntityName.Should().Be(IpNumbering.RightTable);
+        queries[0].TopCount.Should().Be(1);
+        queries[0].ColumnSet.Columns.Should().BeEquivalentTo([IpNumbering.FilingTypeColumn], "a Web API lookup name is asked as the column");
+        queries[0].Criteria.Conditions.Single().AttributeName.Should().Be("sprk_iprightid");
+        IpFilingTypeReader.LookupOf(found!, IpNumbering.FilingTypeColumn).Should().Be(FilingTypeId, "the typed lookup parses as the Web API's text did");
+        missing.Should().BeNull("a record the query does not return does not exist");
+    }
+
+    [Fact]
+    public async Task FromQuery_Siblings_AskTheNonGenericRowsOfOneIpTypeRouteAndKind_AndAFailedOrPagedAnswerIsNull()
+    {
+        QueryExpression? asked = null;
+        var reads = IpInvariantReads.FromQuery((q, _) =>
+        {
+            asked = q;
+            return Task.FromResult(new EntityCollection([new Entity(IpNumbering.FilingTypeTable, FilingTypeId)]));
+        }, DateTimeOffset.UnixEpoch);
+
+        var rows = await reads.Siblings(659490000, 3, 4, CancellationToken.None);
+
+        rows.Should().ContainSingle();
+        asked!.EntityName.Should().Be(IpNumbering.FilingTypeTable);
+        asked.Criteria.Conditions.Select(c => (c.AttributeName, c.Operator)).Should().Equal(
+            ("sprk_iptype", ConditionOperator.Equal), ("sprk_route", ConditionOperator.Equal), ("sprk_filingkind", ConditionOperator.Equal),
+            ("sprk_code", ConditionOperator.DoesNotBeginWith));
+        asked.Criteria.Conditions[3].Values.Single().Should().Be(IpFilingType.GenericPrefix);
+
+        var paged = IpInvariantReads.FromQuery((_, _) => Task.FromResult(new EntityCollection { MoreRecords = true }), DateTimeOffset.UnixEpoch);
+        (await paged.Siblings(1, 2, 3, CancellationToken.None)).Should().BeNull("a paged answer is not all the siblings");
+        var failed = IpInvariantReads.FromQuery((_, _) => throw new InvalidOperationException("down"), DateTimeOffset.UnixEpoch);
+        (await failed.Siblings(1, 2, 3, CancellationToken.None)).Should().BeNull("a failed read is unreadable, never none");
+    }
+
+    [Fact]
+    public async Task AHostBuiltFromOneQuery_LoadsAFilingTypeThroughTheRegistrationsLoaders_WithNoBffType()
+    {
+        var reads = IpInvariantReads.FromQuery((q, _) => Task.FromResult(new EntityCollection(q.EntityName == IpNumbering.FilingTypeTable
+            ?
+            [
+                new Entity(q.EntityName, FilingTypeId)
+                {
+                    ["sprk_code"] = "US-PAT-APP",
+                    ["sprk_iptype"] = new OptionSetValue(659490000),
+                    ["sprk_treatygroup"] = new OptionSetValue((int)IpTreatyGroup.Pct),
+                    ["sprk_parentrule"] = new OptionSetValue((int)IpParentRule.None),
+                },
+            ]
+            : [])), DateTimeOffset.UnixEpoch);
+
+        var refs = await LoadAsync(reads, IpRuleFacts.FilingType, FilingTypeId, Guid.NewGuid());
+
+        var filingType = Value(refs, IpRuleFacts.FilingType, FilingTypeId);
+        filingType.State.Should().Be(IpReadState.Read);
+        filingType.Value!.Code.Should().Be("US-PAT-APP");
+    }
+
+    [Fact]
+    public async Task TheBffRunPath_WithoutAContext_IsRefused_BecauseNothingInTheLibraryBuildsAPrincipal()
+    {
+        var loaders = new IpRuleFactLoaders(null, null);
+
+        await FluentActions.Awaiting(() => loaders.LoadAsync([IpRuleFacts.Office.For(Guid.NewGuid())], CancellationToken.None))
+            .Should().ThrowAsync<InvalidOperationException>();
     }
 }

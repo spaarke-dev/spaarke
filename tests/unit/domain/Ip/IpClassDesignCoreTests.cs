@@ -3,6 +3,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse.Invariants;
 using Spaarke.Dataverse.Ip;
+using Spaarke.Dataverse.Ip.Registration;
 using Sprk.Bff.Api.Services.Ip;
 using Xunit;
 

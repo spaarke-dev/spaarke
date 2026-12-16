@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Spaarke.Dataverse.Invariants;
 using Spaarke.Dataverse.Ip;
+using Spaarke.Dataverse.Ip.Registration;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Domain.Ip;
