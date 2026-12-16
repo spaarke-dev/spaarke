@@ -343,6 +343,16 @@ public class IpInvariantRegistrationTests
     }
 
     [Fact]
+    public async Task AClosedReason_WhoseNonRoutineColumnIsPresentButNull_IsUnreadable_NeverRoutine()
+    {
+        var reads = IpInvariantReads.FromQuery(TypedRows(
+            Typed(IpStatus.ClosedReasonTable, ClosedReasonId, ("sprk_code", "ABANDONED"), ("sprk_nonroutine", null!))), DateTimeOffset.UnixEpoch);
+
+        Value(await LoadAsync(reads, IpRuleFacts.ClosedReason, ClosedReasonId), IpRuleFacts.ClosedReason, ClosedReasonId)
+            .State.Should().Be(IpReadState.Unreadable);
+    }
+
+    [Fact]
     public async Task AClosedReason_WithATextThatIsNotAYesNo_IsUnreadable()
     {
         var reads = IpInvariantReads.FromQuery(TypedRows(
@@ -365,6 +375,21 @@ public class IpInvariantRegistrationTests
         };
 
         IpFilingTypeReader.ParseFilingType(row)!.Id.Should().Be(FilingTypeId, "the typed primary id column is the id when the row's own id is unset");
+    }
+
+    [Fact]
+    public void AnOfficeRow_WithOnlyThePrimaryIdColumn_KeepsItsId_ForTheParentSameOfficeCheck()
+    {
+        // The row's own id is unset; the id is only the typed {table}id column (an app-only query function that does not set Entity.Id).
+        var row = new Entity(IpFilingTypeReader.OfficeTable)
+        {
+            [IpFilingTypeReader.OfficeTable + "id"] = OfficeId,
+            ["sprk_st3code"] = "US",
+            ["sprk_officekind"] = new OptionSetValue(659490000),
+        };
+
+        row.Id.Should().Be(Guid.Empty);
+        IpFilingTypeReader.ParseOffice(row).Id.Should().Be(OfficeId, "the parent-same-office check compares office ids");
     }
 
     [Fact]
