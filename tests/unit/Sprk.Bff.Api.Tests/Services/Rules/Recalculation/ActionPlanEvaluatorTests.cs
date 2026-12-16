@@ -342,10 +342,11 @@ public class ActionPlanEvaluatorTests
 
         /// <summary>
         /// Answers the run search over <paramref name="rows"/> as Dataverse would: Equal on a choice and BeginsWith (case-insensitive) on text,
-        /// at most TopCount rows. Any other condition fails the test.
+        /// at most TopCount rows. Any other condition fails the test. Only the run table: the engine open-block reads (task 411c S3) stay with
+        /// <see cref="RunRowsFake"/>'s own answer.
         /// </summary>
         internal static void SupportRunSearch(RunRowsFake rows, List<QueryExpression> queries) =>
-            rows.Mock.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            rows.Mock.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == RunRecorder.RunEntity), It.IsAny<CancellationToken>()))
                 .Returns((QueryExpression query, CancellationToken _) =>
                 {
                     queries.Add(query);

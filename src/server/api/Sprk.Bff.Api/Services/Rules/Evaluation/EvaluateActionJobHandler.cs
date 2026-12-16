@@ -114,8 +114,8 @@ public static class RulesEvaluationEvents
 /// <para><b>Identity.</b> Background: the facts are read as <see cref="FactCaller.ForBackgroundRun"/> (the BFF managed identity; a
 /// walled right is readable and its result goes only into this run's own row, owned over the Action) and the rows are written app-only
 /// (uac-r2 engine identity conditions). No person is recorded. The Action's declared facts (<c>action.receivedDate</c>, a family's member
-/// list) and the right's open blocks are not supplied yet: a rule that reads one reports it missing (never defaulted), and the remedy
-/// and close rules wait for task 403's open-block reader.</para>
+/// list) are not supplied yet: a rule that reads one reports it missing (never defaulted). The right's open blocks are (task 411c R3 S4):
+/// read app-only by the engine's own stamp (<see cref="EngineOpenBlockReader"/>), and a read that cannot answer fails the run.</para>
 /// <para><b>The job is trusted, the row is not (uac-r2 access review F1).</b> The run id, Action, right and pass key come from the payload, and
 /// so does the as-of when it names one; a stored run is used only when this application alone wrote it and it agrees with the payload
 /// (<see cref="RunRecorder.Verify"/>). A run row a person created or changed is written Failed <see cref="RunRecorder.TamperedCode"/> and the
@@ -507,6 +507,19 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         state.ReleaseContentHash = index.Key.ContentHash;
         state.EngineVersion = EngineVersion;
 
+        // 4b. Task 411c R3 S4 (the task 403 hand-off): the right's open blocks, read app-only by the engine's own stamp (EngineOpenBlockReader; a
+        //     decision, never shown). A read that cannot answer fails the run with its code, retried when it faulted and final when the right has
+        //     too many engine rows: it is never evaluated as "no open blocks" (uac-r2 condition 4).
+        //     The registered reader; otherwise the same reader over the same app-only service.
+        var openBlockReader = _services.GetService<EngineOpenBlockReader>()
+                              ?? new EngineOpenBlockReader(entities, Microsoft.Extensions.Logging.Abstractions.NullLogger<EngineOpenBlockReader>.Instance);
+        var openBlocks = await openBlockReader.ReadAsync([rightId], payload.ActionEventId, createdBefore: null, ct).ConfigureAwait(false);
+        if (openBlocks.RefusalCode is { } openBlocksCode)
+        {
+            return await FailAsync(job, recorder, state, openBlocksCode, retryable: openBlocks.Outcome == EngineOpenBlocksOutcome.Unavailable, stopwatch, ct)
+                .ConfigureAwait(false);
+        }
+
         // 5. Evaluate. Every rule of the release goes in: the evaluator selects versions and applies scope itself, and the rules of
         //    blocks and derivations are not all reachable by trigger (the index's lookup is not the evaluator's input).
         OutcomePlan plan;
@@ -525,7 +538,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
                 Settings = new EvaluationSettings { EngineVersion = EngineVersion, Release = content.ReleaseId },
                 AsOf = asOf,
                 CalendarKnownAt = evaluatedAt,
-                OpenBlocks = [],
+                OpenBlocks = openBlocks.Blocks,
             });
         }
         catch (Exception ex) when (!IsCancellationOf(ex, ct))
