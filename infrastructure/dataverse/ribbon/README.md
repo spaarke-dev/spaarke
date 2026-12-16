@@ -37,7 +37,6 @@ ribbon/
 │   └── Other/
 ├── EventRibbons/                      # sprk_event entity ribbons
 │   ├── README.md                      # Event-specific documentation
-│   ├── RibbonDiffXml_sprk_event.xml   # Update Related button
 │   └── customizations.xml             # Wizard launcher buttons (UDSS-043)
 ├── MatterRibbons/                     # sprk_matter entity ribbons
 │   ├── Entities/sprk_Matter/
