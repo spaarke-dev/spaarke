@@ -136,3 +136,7 @@ Known limits (added by pass 2):
 
 Results after pass 2: `dotnet build src/server/api/Sprk.Bff.Api/` 0 errors, 0 warnings; `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Ip` 9,754 passed, 0 failed, 10 skipped (was 9,750: +4 new); `IpBffAppOnlyRegistrationGuardTests` alone 5 passed; full ArchTests 3,628 passed, 0 failed (was 3,626: +2 new; `ReferencePackContentTests` D4 did not fail); `dotnet format whitespace . --folder --include <changed .cs files>` clean.
 - DEF-27 #4383 filed (NFR-01 parent-right answer, pre-existing; uac-r2 K).
+
+Completed 2026-12-16: merged into work/spaarke-ip-module-r1 at 411d51a46e (owner go). The merged src and tests match the reviewed tree; BFF build 0 errors, 0 warnings.
+
+rework: fix-round-2 task 029f
