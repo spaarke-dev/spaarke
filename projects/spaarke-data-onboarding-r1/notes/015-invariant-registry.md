@@ -114,3 +114,5 @@ The guard is an S2 trust guard, so the allowance also needs uac-r2's agreement; 
 - (d) **Slice 4d.** Slice 4d proves its `sprk_accesspermission` derivation on matter and project against the BFF writer before the declaration ships.
 
 Items (a)–(c) are in slice 4a; (d) carries to slice 4d.
+
+**Owner decision (2026-12-16): no renumbering on Update.** Slice 4c, row 10: on Update, a payload record number that differs from the stored value is refused. The same number re-sent is accepted. Needs a stable code, a parity case, and a must-fire test.
