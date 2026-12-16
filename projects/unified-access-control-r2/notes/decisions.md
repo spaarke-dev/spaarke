@@ -2300,3 +2300,9 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   E-2 ruling changed: keep the W1 member-key filter and record K (the proposed fix is insufficient and would reopen the page-budget F1).
   E-3 is the owner's, with two added triggers.
   Known limits: K-1 residual; pre-S2 Tasks; due-date race. Then pass 2.
+- 411c-2 pass 2 (1edf3f040a): CHANGES. The switch is correct.
+  F1: the E-1 fallback records a second trusted TaskMissed when the Task's right is re-pointed (refuse with a right_changed code).
+  F1: the beside lookup can be pushed out by 50 or more forged rows (filter by creator, source and prefix on the server, and order).
+  F1 docs: runbook :447 vs :121, and misses marked while the switch is off are lost.
+  K: off after a partial record; the lease-loss window; the final-delivery loss; the refusal code hidden.
+  A scoped check of the fix follows.
