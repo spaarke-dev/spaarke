@@ -8,8 +8,8 @@
 | Field | Value |
 |-------|-------|
 | **Branch** | `work/spaarke-data-onboarding-r1`. Master was merged 2026-12-13 at 9ec6ae2537 (31 conflicts, both sides kept). 063 was merged at ce159bc7db and pushed. 016 was merged at 165372061d and pushed (head 48c7ea250d). |
-| **Active** | 015 step 3 (stamp core) is DONE: PR #4371 merged to master at 5470c5c1a0 on 2026-12-16 (owner go; field-mapping-r1 AGREE). Steps 1-3 all merged. Step 4 not started. |
-| **Next action** | 015 step 4 (RecordInvariantRegistry + checks with the bulk caller, uac-r2 review; conditions 3a/3b/3d/4; bulk job under src/server), after the owner says go. Remove worktrees spaarke-wt-onboarding-015-mapping, spaarke-wt-onboarding-015-stamps and spaarke-wt-onboarding-column-sets with Remove-WorktreeSafe.ps1. |
+| **Active** | 015 step 4, slice 4a (registry + row 1 server-owned columns), started 2026-12-16 on the owner's go. Worktree C:\code_files\spaarke-wt-onboarding-015-registry, branch work/onboarding-015-registry-columns (off master 126bbf399b + cherry-picked registry 65d561ad92). An opus implementer agent is building row 1; the main session reviews and commits. Plan and owner decisions (route A master slices; IP wiring last): notes/015-invariant-registry.md "Step 4: plan". |
+| **Next action** | When the implementer reports: check git status/diff, run the build and tests, commit, one opus review, publish size, then a PR with field-mapping-r1 (RecordTableRules), uac-r2 (the communication access column) and rules-engine-r1 (event writer-only pin) as reviewers. Then slice 4b. ip-module-r1 is asking its owner about 029f (IP loaders to Spaarke.Dataverse/Ip). |
 
 ## Tasks
 
