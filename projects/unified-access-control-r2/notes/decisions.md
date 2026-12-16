@@ -2315,3 +2315,7 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   ai-consolidation: no FR-10 InvalidOperationException and no GetDocumentAsync FormatException, but no chat message was sent in the window, so their path was not exercised.
 - Set-AccessInheritanceSchema.ps1 -Verify on dev after build 90 (needs -BffApplicationIds with both BFF app ids): PASS. sprk_accessinheritance is field-secured on work assignment, project and communication; only the BFF field-writer profile (and System Administrator) can read or write it; both BFF identities read it.
 - #4315: owner decision (given in field-mapping's session, recorded at their 741ebe8766): no backfill. Documents created before #4335 that were recorded as following their parent keep that record; the fix is forward-only. Access effect: when such a parent is loosened, those documents follow it down (the inherited-value rule), even where a stricter value had been meant.
+- Merged on the owner's go in rules-engine's session:
+  - #4363 (S3/S4) at c89b66f7e9 → 5f870b973e. The code is identical to the agreed c8d1e3834d (a docs-only commit after it).
+  - #4369 (411c-2) at 407d9aad09 → ef1057e236. That is the agreed 6ad52f67c0 plus a master merge with no manual code resolution (combined diff of src/tests is empty).
+  Both go into build 91, and both sweep switches stay off. Next to review: the H-1 follow-up and the K-1 residual right check.
