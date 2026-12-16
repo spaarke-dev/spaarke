@@ -683,7 +683,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **Class** | Pre-existing; no live reach (registered on dev, on no form, not in any source-controlled ribbon or form) |
 | **Failure** | `UpdateRelatedButtonApp.tsx` (~150-190) and `sprk_updaterelated_commands.js` send no `targetEntity` (400) and no bearer token, read `updatedRecords`/`failedRecords` (not in the response) and ignore `notAttemptedChildIds`. |
 | **Fix** | Owner choice: delete both as superseded by the Record Family panel (recommended; removing the dev registration is a deletion and needs the owner's OK), or rewire to `authenticatedFetch` and the real response. |
-| **Status** | Filed 2026-12-11; reported to the owner. |
+| **Status** | Done 2026-12-16 (owner "delete it" if not needed; "Yes, both"). Nothing needed it: on no form, its Event command never deployed, no mapping profile has an Event source, and Push Updates / Record Family does the job. PR #4373 deleted the control, script, icon, Event ribbon file and scenario, merged 14131198a2; #4147 closed. Dev: control `sprk_Spaarke.Controls.UpdateRelatedButton`, its two `cc_` web resources and the `UpdateRelatedButtonSolution` shell deleted (no delete dependencies; only its own solution held it). |
 
 ## DI-068 — Restricted-source mapping rule after create
 
