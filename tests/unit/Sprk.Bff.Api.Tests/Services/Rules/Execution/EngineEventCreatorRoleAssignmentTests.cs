@@ -386,7 +386,7 @@ public sealed class EngineEventCreatorRoleAssignmentTests
     {
         var stamp = new EngineEventStamp("US-PAT-OA-NONFINAL", "7", "docketing/us/2027.Q1.1", "sha256:" + new string('a', 64));
         var route = new EngineRunRoute(EngineRunKind.Evaluation, Guid.Parse("42100000-0000-4000-8000-0000000e0e7a"));
-        var act = () => EngineEventCreator.BodyOf(route, new EngineEventCreate(Action, "intent-1", stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
+        var act = () => EngineEventCreator.BodyOf(route, new EngineEventCreate(Action, Guid.NewGuid(), "intent-1", stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
         {
             Columns = new Dictionary<string, object?> { ["sprk_eventname"] = "Respond", [key] = $"/contacts({SiblingContact:D})" },
             IsTask = true,

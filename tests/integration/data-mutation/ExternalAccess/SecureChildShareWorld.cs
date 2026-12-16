@@ -336,11 +336,21 @@ internal sealed class SecureChildShareWorld
     /// </summary>
     public bool DocumentsLackAccessRecordColumn { get; set; }
 
+    /// <summary>
+    /// #4311: this environment's communications HAVE the own-narrowing record column (the schema script ran). Off by default,
+    /// as on DEV today: a communication is then decided raise-only, and a query, read or write of a communication that names
+    /// the column fails, as Dataverse refuses an attribute the table does not have.
+    /// </summary>
+    public bool CommunicationsHaveAccessRecordColumn { get; set; }
+
     private void RefuseMissingAccessRecordColumn(string table, IEnumerable<string> columns)
     {
         if (DocumentsLackAccessRecordColumn && string.Equals(table, "sprk_document", StringComparison.OrdinalIgnoreCase)
             && columns.Contains("sprk_accessinheritance", StringComparer.OrdinalIgnoreCase))
             throw new InvalidOperationException("Test: sprk_document has no sprk_accessinheritance in this environment.");
+        if (!CommunicationsHaveAccessRecordColumn && string.Equals(table, "sprk_communication", StringComparison.OrdinalIgnoreCase)
+            && columns.Contains("sprk_accessinheritance", StringComparer.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Test: sprk_communication has no sprk_accessinheritance in this environment.");
     }
 
     private readonly List<(string Table, Guid Id, Action<SecureChildShareWorld> Change)> _beforeAccessRecordReads = new();
@@ -785,8 +795,9 @@ internal sealed class SecureChildShareWorld
                     current().Update(table, id, fields);
                 return Task.CompletedTask;
             });
+        // #4311: the world's own probe, so a test that gives communications the record column reaches the restamper too.
         var resolver = new Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver(
-            entities.Object, ColumnProbe(), NullLogger<Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver>.Instance);
+            entities.Object, ProbeOver(current, []), NullLogger<Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver>.Instance);
         return new Sprk.Bff.Api.Services.Dataverse.CoreAncestorRestamper(
             entities.Object, resolver, NullLogger<Sprk.Bff.Api.Services.Dataverse.CoreAncestorRestamper>.Instance);
     }
@@ -826,6 +837,9 @@ internal sealed class SecureChildShareWorld
             columns.Add("sprk_accesspermission");
         if (string.Equals(table, "sprk_document", StringComparison.OrdinalIgnoreCase)
             && current?.Invoke().DocumentsLackAccessRecordColumn != true)
+            columns.Add("sprk_accessinheritance");
+        if (string.Equals(table, "sprk_communication", StringComparison.OrdinalIgnoreCase)
+            && current?.Invoke().CommunicationsHaveAccessRecordColumn == true)
             columns.Add("sprk_accessinheritance");
         return Task.FromResult<IReadOnlySet<string>>(columns);
     };

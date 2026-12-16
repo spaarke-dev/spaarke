@@ -14,7 +14,9 @@ namespace Sprk.Bff.Api.Services.Rules.Recalculation;
 /// hash and the Task's stamp before the change (ids and hashes only); D10/D11: claim-only lines and their count (<c>claimOnlyCount</c>), and
 /// the engine and calendar versions current at compute on every changed and claim-only line. A <c>/1</c> report is not read. Task 413a-4
 /// (413a-3 notes section 12): <c>notSelectedCount</c>, the K3 rows counted under <c>rules.recalc.row_not_selected</c> (a count of non-secure
-/// rows; part of the row's error count). A <c>/2</c> report written before it reads as 0.</remarks>
+/// rows; part of the row's error count). A <c>/2</c> report written before it reads as 0. Task 411c S2 (uac-r2 F2 of ruling C): <c>actionRight</c> on
+/// each changed and claim-only line, the right of the source Action's trusted evaluate run at compute (an id; absent in an earlier <c>/2</c> report,
+/// which apply and rollback then refuse for every Task rather than trust).</remarks>
 internal static class ChangeSetReport
 {
     /// <summary>The report's schema marker; a later shape gets a new one.</summary>
@@ -84,7 +86,10 @@ internal static class ChangeSetReport
         item.NewRuleVersion, item.NewContentHash, item.NewEngineVersion, item.NewCalendarVersion,
         item.BeforeStamp is { } stamp
             ? new ReportStamp(stamp.RuleVersion, stamp.ReleaseId, stamp.ContentHash, stamp.EngineVersion, stamp.CalendarVersion)
-            : null);
+            : null)
+    {
+        ActionRight = item.ActionRightId,
+    };
 
     private static ChangeSetItem? FromLine(ReportLine line)
     {
@@ -92,7 +97,7 @@ internal static class ChangeSetReport
             return null;
 
         var key = new ChangeSetMatchKey(action, line.RuleKey, line.MemberKey);
-        var noStamps = line.NewRuleVersion is null && line.NewContentHash is null && line.BeforeStamp is null
+        var noStamps = line.NewRuleVersion is null && line.NewContentHash is null && line.BeforeStamp is null && line.ActionRight is null
                        && line.NewEngineVersion is null && line.NewCalendarVersion is null;
         return line.Kind switch
         {
@@ -101,10 +106,10 @@ internal static class ChangeSetReport
                            && line.BeforeStamp is { RuleVersion: { } v, ReleaseId: { } r, ContentHash: { } h } before
                 => ChangeSetItem.Changed(task, column, line.Before, after, key, intent, version, hash,
                     new ChangeSetStamp(v, r, h) { EngineVersion = before.EngineVersion, CalendarVersion = before.CalendarVersion },
-                    line.NewEngineVersion, line.NewCalendarVersion),
+                    line.NewEngineVersion, line.NewCalendarVersion, line.ActionRight),
             "claimOnly" when line.Task is { } task && line.Column is null && line.Before is null && line.After is null && line.NewIntentId is { } intent
                              && line.NewRuleVersion is { } version && line.NewContentHash is { } hash && line.BeforeStamp is null
-                => ChangeSetItem.ClaimOnly(task, key, intent, version, hash, line.NewEngineVersion, line.NewCalendarVersion),
+                => ChangeSetItem.ClaimOnly(task, key, intent, version, hash, line.NewEngineVersion, line.NewCalendarVersion, line.ActionRight),
             "created" when line.Task is null && line.Column is null && line.Before is null && line.NewIntentId is { } intent && noStamps
                 => ChangeSetItem.Created(key, intent, line.After),
             "superseded" when line.Task is { } task && line.Column is null && line.Before is null && line.After is null && line.NewIntentId is null
@@ -132,7 +137,11 @@ internal static class ChangeSetReport
     private sealed record ReportLine(
         string? Kind, Guid? Task, string? Column, DateOnly? Before, DateOnly? After,
         Guid? SourceAction, string? RuleKey, string? MemberKey, string? NewIntentId,
-        string? NewRuleVersion, string? NewContentHash, string? NewEngineVersion, string? NewCalendarVersion, ReportStamp? BeforeStamp);
+        string? NewRuleVersion, string? NewContentHash, string? NewEngineVersion, string? NewCalendarVersion, ReportStamp? BeforeStamp)
+    {
+        /// <summary>Task 411c S2: the source Action's trusted run right (changed and claim-only lines); absent in an earlier report.</summary>
+        public Guid? ActionRight { get; init; }
+    }
 
     private sealed record ReportStamp(string? RuleVersion, string? ReleaseId, string? ContentHash, string? EngineVersion, string? CalendarVersion);
 }

@@ -55,6 +55,20 @@ public sealed class ClosureConfirmServiceTests
         _rig.Submitted.Should().BeEmpty();
     }
 
+    [Fact(DisplayName = "411-pre: a confirmed held Task keeps the office zone its claim row was created with; the confirmation neither writes nor clears it")]
+    public async Task Confirm_KeepsTheOfficeZone()
+    {
+        Held[EngineEventColumns.OfficeTimeZone] = "America/New_York"; // as PlanExecutor.ClaimOf stamps every held Task item at create
+        EngineEventColumns.ReadOfficeTimeZone(Held, ClosureTestRig.Engine).Zone.Should().NotBeNull("the test's premise: the held item is an engine-stamped Task with a zone");
+
+        (await ConfirmAsync()).Refusal.Should().BeNull();
+
+        _rig.Writes.Should().ContainSingle().Which.Should().ContainSingle().Which.Fields.Should().NotContainKey(EngineEventColumns.OfficeTimeZone);
+        var read = EngineEventColumns.ReadOfficeTimeZone(Held, ClosureTestRig.Engine);
+        read.ReasonCode.Should().BeNull();
+        read.Zone!.Id.Should().Be("America/New_York", "the miss sweep (411) reads the confirmed Task's zone");
+    }
+
     [Fact(DisplayName = "409b: a repeat is a 200 no-op that writes nothing, so confirming twice creates nothing twice")]
     public async Task Repeat_IsA200NoOp()
     {

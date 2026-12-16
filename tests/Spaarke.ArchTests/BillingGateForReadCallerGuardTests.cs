@@ -11,23 +11,26 @@ namespace Spaarke.ArchTests;
 /// evaluation calls <see cref="PolicyVersionValidator.TryPrepareBillingRule"/>. Enforced by: this guard (an IL scan of the BFF assembly, in CI and the
 /// Stop hook), with a must-fire control (a fixture caller in another namespace) and a must-not-fire control (the read service's own call is seen and
 /// allowed). Not covered: a call through reflection or a delegate built at run time.
+/// <para>ebilling-r1 task 201 fix round 1 (ontology-r1): the Ontology gate has the same kind of read-side sibling,
+/// <see cref="PolicyVersionValidator.TryPrepareForRead"/> (no <c>PolicyVersionInvalid</c> log, no <c>ontology.policy.invalid</c> meter), covered the same way:
+/// only <c>FinanceSignalPolicies</c>, the per-request finance alert read, may call it; the nightly job and every evaluation call
+/// <see cref="PolicyVersionValidator.TryPrepareForEvaluation"/>.</para>
 /// </summary>
 public sealed class BillingGateForReadCallerGuardTests
 {
     private const string AllowedNamespace = "Sprk.Bff.Api.Services.Finance.Procedures";
 
     private static IReadOnlyList<string> ForReadCallersOutsideTheReadModels(IEnumerable<Type> types) =>
-        ForReadCallers(types)
+        ForReadCallers(types, nameof(PolicyVersionValidator.TryPrepareBillingRuleForRead))
             .Where(c => !InAllowedNamespace(c.Caller))
             .Select(c => $"{c.Caller.FullName}.{c.Method}")
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal)
             .ToList();
 
-    private static IEnumerable<(Type Caller, string Method)> ForReadCallers(IEnumerable<Type> types) =>
+    private static IEnumerable<(Type Caller, string Method)> ForReadCallers(IEnumerable<Type> types, string readMethodName) =>
         IlCallScan.MethodReferences(types)
-            .Where(r => r.Target.DeclaringType == typeof(PolicyVersionValidator)
-                        && r.Target.Name == nameof(PolicyVersionValidator.TryPrepareBillingRuleForRead))
+            .Where(r => r.Target.DeclaringType == typeof(PolicyVersionValidator) && r.Target.Name == readMethodName)
             .Select(r => (IlCallScan.Outermost(r.Caller), IlCallScan.SourceMethodName(r.Caller, r.CallerMethod)));
 
     private static bool InAllowedNamespace(Type type) =>
@@ -46,7 +49,7 @@ public sealed class BillingGateForReadCallerGuardTests
     [Fact(DisplayName = "084e guard (must-not-fire): the rules-in-force read service's own call is seen and allowed")]
     public void TheReadServiceCall_IsSeen_AndAllowed()
     {
-        var callers = ForReadCallers(typeof(Program).Assembly.GetTypes()).ToList();
+        var callers = ForReadCallers(typeof(Program).Assembly.GetTypes(), nameof(PolicyVersionValidator.TryPrepareBillingRuleForRead)).ToList();
 
         Assert.Contains(callers, c => c.Caller == typeof(RecordProcedureReadService));
         Assert.All(callers, c => Assert.True(InAllowedNamespace(c.Caller), $"{c.Caller.FullName}.{c.Method}"));
@@ -59,6 +62,62 @@ public sealed class BillingGateForReadCallerGuardTests
 
         Assert.Equal([$"{typeof(EvaluationThatCallsTheReadGate).FullName}.{nameof(EvaluationThatCallsTheReadGate.Judge)}"], offenders);
     }
+}
+
+/// <summary>
+/// Task 201 fix round 1 (ontology-r1): <see cref="PolicyVersionValidator.TryPrepareForRead"/>, the Ontology gate's read-side entry, is called only
+/// from <see cref="FinanceSignalPolicies"/>. Same IL scan, same two controls.
+/// </summary>
+public sealed class OntologyGateForReadCallerGuardTests
+{
+    private const string ReadMethod = nameof(PolicyVersionValidator.TryPrepareForRead);
+
+    private static IReadOnlyList<(Type Caller, string Method)> Callers(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types)
+            .Where(r => r.Target.DeclaringType == typeof(PolicyVersionValidator) && r.Target.Name == ReadMethod)
+            .Select(r => (IlCallScan.Outermost(r.Caller), IlCallScan.SourceMethodName(r.Caller, r.CallerMethod)))
+            .Distinct()
+            .ToList();
+
+    private static IReadOnlyList<string> OutsideFinanceSignalPolicies(IEnumerable<Type> types) =>
+        Callers(types)
+            .Where(c => c.Caller != typeof(FinanceSignalPolicies))
+            .Select(c => $"{c.Caller.FullName}.{c.Method}")
+            .Order(StringComparer.Ordinal)
+            .ToList();
+
+    [Fact(DisplayName = "201 fix 1: the Ontology gate's read entry (no log, no meter) is called only from FinanceSignalPolicies, never from an evaluation path")]
+    public void TryPrepareForRead_IsCalledOnlyFromFinanceSignalPolicies()
+    {
+        var offenders = OutsideFinanceSignalPolicies(typeof(Program).Assembly.GetTypes());
+
+        Assert.True(offenders.Count == 0,
+            "PolicyVersionValidator.TryPrepareForRead is for the per-request finance alert read only; an evaluation must call TryPrepareForEvaluation so a "
+            + "refused policy version is logged and metered. Callers outside FinanceSignalPolicies:\n" + string.Join("\n", offenders));
+    }
+
+    [Fact(DisplayName = "201 fix 1 guard (must-not-fire): FinanceSignalPolicies' own call is seen and allowed")]
+    public void TheFinanceSignalPoliciesCall_IsSeen_AndAllowed()
+    {
+        var callers = Callers(typeof(Program).Assembly.GetTypes());
+
+        Assert.Contains(callers, c => c.Caller == typeof(FinanceSignalPolicies));
+        Assert.Empty(OutsideFinanceSignalPolicies([typeof(FinanceSignalPolicies)]));
+    }
+
+    [Fact(DisplayName = "201 fix 1 guard (must-fire): a caller outside FinanceSignalPolicies, such as an evaluation, fails the guard")]
+    public void ACallerOutsideFinanceSignalPolicies_Fails()
+    {
+        var offenders = OutsideFinanceSignalPolicies([typeof(EvaluationThatCallsTheOntologyReadGate)]);
+
+        Assert.Equal([$"{typeof(EvaluationThatCallsTheOntologyReadGate).FullName}.{nameof(EvaluationThatCallsTheOntologyReadGate.Judge)}"], offenders);
+    }
+}
+
+/// <summary>Must-fire fixture for <see cref="OntologyGateForReadCallerGuardTests"/>: an evaluation that wrongly calls the read entry.</summary>
+internal static class EvaluationThatCallsTheOntologyReadGate
+{
+    internal static bool Judge(PolicyVersionValidator gate, PolicyVersionSnapshot pv) => gate.TryPrepareForRead(pv, out _);
 }
 
 /// <summary>

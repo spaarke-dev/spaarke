@@ -301,7 +301,10 @@ internal sealed class ClosureTestRig
         return services.BuildServiceProvider();
     }
 
-    public CompletionActionEnqueuer Enqueuer() => new(Dataverse.Object, Claims, Jobs.Object, NullLogger<CompletionActionEnqueuer>.Instance);
+    public CompletionActionEnqueuer Enqueuer() => new(Dataverse.Object, Claims, Jobs.Object,
+        new Sprk.Bff.Api.Services.Rules.Store.ReleaseRulesReader(null!, null!, NullLogger<Sprk.Bff.Api.Services.Rules.Store.ReleaseRulesReader>.Instance),
+        Evaluation.TrustedRightTestSupport.Over(Dataverse.Object), // the source Action's right is read only by the TaskMissed path (task 411c-3)
+        NullLogger<CompletionActionEnqueuer>.Instance); // the release is read only by the TaskMissed path (task 411c-2)
 
     public RunRecorder Runs()
     {
@@ -486,6 +489,7 @@ internal sealed class ClosureTestRig
             (EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, SourceAction)),
             (EngineEventColumns.IntentKey, intentKey ?? IntentKeyOf(member)),
             (EngineEventColumns.RunId, Run.ToString("D")),
+            (EngineEventColumns.EngineRight, new EntityReference(EngineEventColumns.EngineRightTable, Right)), // task 411c R3: the creator's stamp
             (ClosureService.CreatedByColumn, new EntityReference("systemuser", creator ?? Engine)),
             (ClosureService.CreatedOnColumn, CreatedOn),
             (EngineEventColumns.BlockId, block ?? Block),
@@ -509,6 +513,7 @@ internal sealed class ClosureTestRig
             (EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, SourceAction)),
             (EngineEventColumns.IntentKey, IntentKeyOf(member)),
             (EngineEventColumns.RunId, Run.ToString("D")),
+            (EngineEventColumns.EngineRight, new EntityReference(EngineEventColumns.EngineRightTable, Right)), // task 411c R3: the creator's stamp
             (ClosureService.CreatedByColumn, new EntityReference("systemuser", Engine)),
             (ClosureService.CreatedOnColumn, CreatedOn),
             (EngineEventColumns.BlockId, Block),

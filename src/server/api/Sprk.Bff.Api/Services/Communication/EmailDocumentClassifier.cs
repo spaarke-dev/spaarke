@@ -13,7 +13,7 @@ public enum EmailDocumentClass
     ArchiveChild,
 
     /// <summary>A document linked directly to C by an email creator: <c>sprk_relatedcommunication</c> is C, it is no archive, has
-    /// no archive parent, and its <c>sprk_sourcetype</c> says Email Archive or Email Attachment.</summary>
+    /// no archive parent, and its <c>sprk_sourcetype</c> says Email Archive, Email Attachment or (#3880) Message Attachment.</summary>
     EmailAttachment,
 
     /// <summary>Every other document read for C: linked to C and nothing more (by hand, by an import, or by a creator that wrote no
@@ -45,12 +45,30 @@ internal static class EmailDocumentClassifier
     /// <summary><c>sprk_sourcetype</c>: Email Attachment (written by the inbound, outbound and Office-save attachment creators).</summary>
     internal const int SourceTypeEmailAttachment = 659490004;
 
+    /// <summary><c>sprk_sourcetype</c>: Message Attachment (#3880, owner 2026-12-14: written by <c>MessageAttachmentMaterializer</c>
+    /// for a file attached to a Message). It follows its Message as an Email Attachment follows its email
+    /// (<see cref="EmailDocumentClass.EmailAttachment"/>).</summary>
+    internal const int SourceTypeMessageAttachment = 659490007;
+
     /// <summary>The column the classifier reads besides the link columns the mirror already reads.</summary>
     internal const string SourceTypeColumn = "sprk_sourcetype";
 
     private const string RelatedCommunicationColumn = "sprk_relatedcommunication";
     private const string ParentDocumentColumn = "sprk_parentdocument";
     private const string EmailArchiveColumn = "sprk_isemailarchive";
+    private const string CommunicationTypeColumn = "sprk_communicationtype";
+
+    /// <summary>
+    /// #3880: whether <paramref name="communication"/> is a kind whose documents follow it — an Email or a Message
+    /// (<c>sprk_communicationtype</c>), and no other (a Teams message, an SMS or a notification is parked as before). The
+    /// mirror's gates, the create helper and the manual backfill's listing all ask this one question.
+    /// </summary>
+    internal static bool HasFollowers(Entity communication)
+    {
+        ArgumentNullException.ThrowIfNull(communication);
+        return communication.GetAttributeValue<OptionSetValue>(CommunicationTypeColumn)?.Value
+            is (int)Models.CommunicationType.Email or (int)Models.CommunicationType.Message;
+    }
 
     /// <summary>
     /// The class of each of <paramref name="documents"/> (as listed for <paramref name="communicationId"/>, children of its archives
@@ -71,7 +89,7 @@ internal static class EmailDocumentClassifier
                 classes[document.Id] = EmailDocumentClass.ArchiveChild;
             else if (document.GetAttributeValue<EntityReference>(RelatedCommunicationColumn)?.Id == communicationId
                      && document.GetAttributeValue<OptionSetValue>(SourceTypeColumn)?.Value
-                         is SourceTypeEmailArchive or SourceTypeEmailAttachment)
+                         is SourceTypeEmailArchive or SourceTypeEmailAttachment or SourceTypeMessageAttachment)
                 classes[document.Id] = EmailDocumentClass.EmailAttachment;
             else
                 classes[document.Id] = EmailDocumentClass.LinkedOnly;
@@ -79,6 +97,32 @@ internal static class EmailDocumentClassifier
 
         return classes;
     }
+
+    /// <summary>
+    /// The communication-free form of <see cref="Classify"/>'s three moving classes, for a PENDING parent-document change (task 156b,
+    /// uac-r2's narrowed <c>sprk_parentdocument</c> rule in <c>EmailDocumentWriteGate</c>): <paramref name="document"/> is an
+    /// <see cref="EmailDocumentClass.Archive"/> (<c>sprk_isemailarchive</c> true), an <see cref="EmailDocumentClass.ArchiveChild"/>
+    /// (<paramref name="parent"/>, the document its stored <c>sprk_parentdocument</c> names, is one), or an
+    /// <see cref="EmailDocumentClass.EmailAttachment"/> (linked to a communication, with a follower source type: Email Archive, Email
+    /// Attachment or (#3880) Message Attachment, exactly <see cref="Classify"/>'s set); otherwise
+    /// <see langword="null"/>. It asks no communication to match, so it is a superset of the classes <see cref="Classify"/> gives
+    /// for any one C: it fails toward "email document".
+    /// </summary>
+    internal static EmailDocumentClass? EmailClassOf(Entity document, Entity? parent)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        if (IsArchive(document))
+            return EmailDocumentClass.Archive;
+        if (parent is not null && IsArchive(parent))
+            return EmailDocumentClass.ArchiveChild;
+        return document.GetAttributeValue<EntityReference>(RelatedCommunicationColumn) is { } link && link.Id != Guid.Empty
+               && document.GetAttributeValue<OptionSetValue>(SourceTypeColumn)?.Value
+                   is SourceTypeEmailArchive or SourceTypeEmailAttachment or SourceTypeMessageAttachment
+            ? EmailDocumentClass.EmailAttachment
+            : null;
+    }
+
+    private static bool IsArchive(Entity document) => document.GetAttributeValue<bool?>(EmailArchiveColumn) == true;
 
     private static bool IsArchiveOf(Entity document, Guid communicationId) =>
         document.GetAttributeValue<bool?>(EmailArchiveColumn) == true

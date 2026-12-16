@@ -25,6 +25,13 @@ internal sealed record FieldWriteRequest(EngineRunRoute Route, Guid TargetId, st
     /// <summary>The run's source Action, under which a held change is filed. Required for an engine write that may be held.</summary>
     public Guid SourceActionId { get; init; }
 
+    /// <summary>
+    /// Task 411c R3 (uac-r2 ruling C): the right a held change is stamped with (<c>sprk_engineright</c>): the target Task's own stamp, read
+    /// K3-checked by the caller. Empty: a held write raises no held change and is refused (<see cref="UpdateFieldHandler.NoEngineRightCode"/>),
+    /// never stamped from another lookup. Asked only on the hold path; a write that is not held never reads it.
+    /// </summary>
+    public Guid EngineRightId { get; init; }
+
     /// <summary>How the value was derived (readable; into a held change's description only).</summary>
     public string? Derivation { get; init; }
 
@@ -141,9 +148,15 @@ internal sealed class UpdateFieldHandler : IOutcomeHandler
     /// </summary>
     internal const string HeldSecureWaitingCode = "rules.field.held_secure_waiting";
 
+    /// <summary>
+    /// Task 411c R3 (uac-r2 ruling C): the write was held and the caller has no trusted engine right for the target, so no held change is
+    /// raised (every engine row carries its right; none is taken from another lookup).
+    /// </summary>
+    internal const string NoEngineRightCode = "rules.field.no_engine_right";
+
     /// <summary>Every code of this handler, for the length test (each fits <c>sprk_errorcode</c>, 50).</summary>
     internal static readonly IReadOnlyList<string> Codes =
-        [NotAllowListedCode, TargetNotWritableCode, NoTargetCode, ValueKindCode, ProposalUnkeyableCode, NoSourceActionCode, HeldSecureWaitingCode];
+        [NotAllowListedCode, TargetNotWritableCode, NoTargetCode, ValueKindCode, ProposalUnkeyableCode, NoSourceActionCode, HeldSecureWaitingCode, NoEngineRightCode];
 
     private const string OwningTeamColumn = "owningteam";
     private const string OwningUserColumn = "owninguser";
@@ -271,7 +284,7 @@ internal sealed class UpdateFieldHandler : IOutcomeHandler
 
         var hold = written.Held.FirstOrDefault(h => h.Column == allowed.Key);
         var raised = await _held.RaiseAsync(request.Route, new HeldFieldChangeRequest(
-            request.SourceActionId, request.Stamp, request.TargetId, allowed.Key,
+            request.SourceActionId, request.EngineRightId, request.Stamp, request.TargetId, allowed.Key,
             written.HeldCurrentValues.TryGetValue(allowed.Key, out var current) ? current : null, date, hold?.ReasonCode)
         {
             Derivation = request.Derivation,

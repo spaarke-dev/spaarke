@@ -96,8 +96,8 @@ internal sealed class RestrictedFilingShareBar
     internal sealed record Outcome(bool? TargetRestricted, IReadOnlyList<(string Table, Guid RowId, Guid UserId)> Removed, bool Complete);
 
     /// <summary>
-    /// After a re-file: decides whether the message's EFFECTIVE value is Restricted (#3707) — filed, the inherited value over
-    /// its live filing (its stored value may still be the old target's); filed under nothing, its own value (Restricted, or a
+    /// After a re-file: decides whether the message's EFFECTIVE value is Restricted (#3707) — filed, max(its own narrowing, the
+    /// inherited value over its live filing) (#4311; its stored value alone may still be the old target's); filed under nothing, its own value (Restricted, or a
     /// value that is no known level) — and, when it is, removes the barred users' shares. An inherited value that cannot be
     /// decided removes nothing (logged). Never throws (cancellation aside).
     /// </summary>
@@ -288,8 +288,9 @@ internal sealed class RestrictedFilingShareBar
 
     /// <param name="ownValueWhenParentless">The removal's rule (#3707, main-session decision): the message's EFFECTIVE value.
     /// Filed under nothing, that is its own value (Restricted or no known level is <c>true</c>; blank, Standard or Limited
-    /// <c>false</c>). Filed, it is the inherited value alone: the reconcile overwrites a filed message's stored value, and
-    /// after a re-file the stored value may still be the old target's.</param>
+    /// <c>false</c>). Filed, #4311: max(its own narrowing, the inherited value), decided with its record
+    /// (<see cref="FiledEffectiveIsRestrictedAsync"/>); its stored value alone is not trusted, since after a re-file it may
+    /// still be the old target's.</param>
     private async Task<bool?> TargetIsRestrictedAsync(
         Guid communicationId, bool includeOwnValue, bool ownValueWhenParentless, CancellationToken ct)
     {
@@ -300,7 +301,9 @@ internal sealed class RestrictedFilingShareBar
             return null;
         }
 
-        var walk = new ParentLineageWalk(_dataverse, _probe, [InheritedAccessPermission.Column]);
+        // #4311: the message's record of its own narrowing too, where the table has the column (the walk reads only the value
+        // columns the probe finds, so an environment without it reads none).
+        var walk = new ParentLineageWalk(_dataverse, _probe, [InheritedAccessPermission.Column, AccessInheritance.Column]);
         var row = (await walk.RowsAsync(CommunicationTable, [communicationId], ct).ConfigureAwait(false)).FirstOrDefault();
         if (row is null)
         {
@@ -360,12 +363,48 @@ internal sealed class RestrictedFilingShareBar
             return true;
         if (answer.Status != ParentTopsStatus.Found || answer.Value is not { } value)
         {
+            // #4311: a recorded own Restricted holds whatever the parents give, so the removal runs on it (as the reconcile job's).
+            if (ownValueWhenParentless && InheritedAccessPermission.RanksAsRestricted(
+                    AccessInheritance.Parse(row.GetAttributeValue<string>(AccessInheritance.Column)).Value?.OwnPermission))
+                return true;
+
             _logger.LogWarning("[RESTRICTED-FILING] {Table} {Id}: the Access Permission of the record it is filed under cannot be " +
                 "decided ({Reason}); no share was removed.", CommunicationTable, communicationId, answer.Reason);
             return null;
         }
 
-        return value == InheritedAccessPermission.Restricted;
+        if (!ownValueWhenParentless)
+            return value == InheritedAccessPermission.Restricted;
+
+        return await FiledEffectiveIsRestrictedAsync(row, parents, value, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// #4311 (owner decision 2026-12-15): the removal's rule for a FILED message. Its effective value is max(its own narrowing,
+    /// what its parents give), the one decision every writer of its value makes (<see cref="InheritedAccessPermission.DecideDocument"/>
+    /// with its record; <see cref="InheritedAccessPermission.DecideDocumentRaiseOnly"/> where the table has no record column).
+    /// So a message set Restricted by hand under a Standard record is barred, and a stale stored Restricted that was only
+    /// inherited from a record it has left is not (its record says so). When the decision cannot be made (an unreadable record,
+    /// or a stored value that is no known level), it fails closed with the reconcile job's rule: barred when the stored value
+    /// ranks as Restricted, the parents give Restricted, or the raise lands on Restricted.
+    /// </summary>
+    private async Task<bool> FiledEffectiveIsRestrictedAsync(
+        Entity row, IReadOnlyList<(string Table, Guid Id)> parents, int inherited, CancellationToken ct)
+    {
+        var stored = row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value;
+        var columns = await _probe!(CommunicationTable, ct).ConfigureAwait(false);
+        var decision = columns.Contains(AccessInheritance.Column, StringComparer.OrdinalIgnoreCase)
+            ? InheritedAccessPermission.DecideDocument(stored, row.GetAttributeValue<string>(AccessInheritance.Column), parents, inherited)
+            : InheritedAccessPermission.DecideDocumentRaiseOnly(stored, parents, inherited, undecided: null);
+        if (decision.Undetermined is null)
+            return decision.Target == InheritedAccessPermission.Restricted;
+
+        _logger.LogWarning("[RESTRICTED-FILING] {Table} {Id}: its own Access Permission cannot be decided ({Reason}); it is " +
+            "treated as Restricted where its stored value or its parents could make it so.", CommunicationTable, row.Id,
+            decision.Undetermined);
+        return InheritedAccessPermission.RanksAsRestricted(stored)
+            || inherited == InheritedAccessPermission.Restricted
+            || (decision.WriteValue && decision.Target == InheritedAccessPermission.Restricted);
     }
 
     /// <summary>

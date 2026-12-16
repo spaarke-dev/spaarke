@@ -415,7 +415,7 @@ describe('Billing Export form: Email to AP and Mark Sent to AP (script)', () => 
 
   it('the script version is bumped for the new commands', () => {
     const version = /ns\.VERSION = "([^"]+)"/.exec(SCRIPT)?.[1];
-    expect(version).toBe('1.2.0');
+    expect(version).toBe('1.3.0');
   });
 });
 
@@ -657,5 +657,90 @@ describe('Rule Set form: Rule Review (RibbonDiff wiring)', () => {
     expect(RULESET_RIBBON).toMatch(
       /<JavaScriptFunction Library="\$webresource:sprk_\/scripts\/apexport_ribbon\.js" FunctionName="Spaarke\.ApExport\.Ribbon\.openRuleReview">\s*<CrmParameter Value="PrimaryControl" \/>/
     );
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Procedure form: Manage in Procedures page (ebilling-r1 task 196). Same shape as Rule Review above: the command lives in this script,
+// the page reads `procedureId` (ProceduresPage `services/launch.ts`: a bad or missing id opens the list there, never an error).
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+const PROCEDURE = '7d1b4e92-0c35-4a68-b8f3-52e9a6c01d84';
+
+interface IProceduresRibbon {
+  proceduresLaunchData(id: string): string;
+  openProceduresPage(primaryControl: unknown): Promise<void>;
+}
+
+describe('Procedure form: Manage in Procedures page (script)', () => {
+  it('proceduresLaunchData carries the procedure id, without braces, lower case', () => {
+    const ribbon = harness({}).ribbon as unknown as IProceduresRibbon;
+    expect(ribbon.proceduresLaunchData(`{${PROCEDURE.toUpperCase()}}`)).toBe(`procedureId=${PROCEDURE}`);
+  });
+
+  it('openProceduresPage opens sprk_procedurespage in a dialog on the open procedure, then refreshes the form and its ribbon', async () => {
+    const h = harness({});
+    const f = form(PROCEDURE);
+    await (h.ribbon as unknown as IProceduresRibbon).openProceduresPage(f);
+    await flush();
+    expect(h.pages).toHaveLength(1);
+    expect(h.pages[0].page).toEqual({ pageType: 'webresource', webresourceName: 'sprk_procedurespage', data: `procedureId=${PROCEDURE}` });
+    expect(h.pages[0].options).toMatchObject({ target: 2, title: 'Procedures', width: { value: 90, unit: '%' }, height: { value: 90, unit: '%' } });
+    expect(f.refreshed).toEqual(['data', 'ribbon']);
+  });
+
+  it('openProceduresPage on a new form asks to save first and opens nothing', async () => {
+    const h = harness({});
+    await (h.ribbon as unknown as IProceduresRibbon).openProceduresPage(form(null));
+    expect(h.pages).toEqual([]);
+    expect(h.alerts.map(a => a.text)).toEqual(['Save this procedure first.']);
+  });
+
+  it('openProceduresPage never throws on a missing form context, and opens nothing', async () => {
+    const h = harness({});
+    const ribbon = h.ribbon as unknown as IProceduresRibbon;
+    await expect(ribbon.openProceduresPage(null)).resolves.toBeUndefined();
+    await expect(ribbon.openProceduresPage({})).resolves.toBeUndefined();
+    expect(h.pages).toEqual([]);
+  });
+
+  it('openRuleReview still opens the Rule Review page (the new command did not change it)', async () => {
+    const h = harness({});
+    await (h.ribbon as unknown as IRuleReviewRibbon).openRuleReview(form(RULESET));
+    await flush();
+    expect(h.pages[0].page).toEqual({ pageType: 'webresource', webresourceName: 'sprk_rulereviewpage', data: `ruleSetId=${RULESET}` });
+  });
+});
+
+const PROCEDURE_RIBBON = fs
+  .readFileSync(
+    path.join(__dirname, '..', '..', '..', '..', 'dataverse', 'solutions', 'SpaarkeMaster', 'Entities', 'sprk_procedure', 'RibbonDiff.xml'),
+    'utf8'
+  )
+  .replace(/^\uFEFF/, '');
+
+describe('Procedure form: Manage in Procedures page (RibbonDiff wiring)', () => {
+  it('is one button on the Procedure main form, with the sprk.sprk_procedure. ids and the label', () => {
+    expect(PROCEDURE_RIBBON.match(/<Button /g)).toHaveLength(1);
+    expect(PROCEDURE_RIBBON).toContain('Location="Mscrm.Form.sprk_procedure.MainTab.Actions.Controls._children"');
+    expect(PROCEDURE_RIBBON).toContain('Command="sprk.sprk_procedure.Form.ManageProcedures.Command"');
+    expect(PROCEDURE_RIBBON).toContain('<Title description="Manage in Procedures page" languagecode="1033" />');
+    const ids = Array.from(PROCEDURE_RIBBON.matchAll(/\bId="([^"]+)"/g), m => m[1]).filter(i => i !== 'Mscrm.Templates');
+    expect(ids.length).toBeGreaterThan(0);
+    for (const id of ids) expect(id.startsWith('sprk.sprk_procedure.')).toBe(true);
+  });
+
+  it('is shown only for an existing record (FormStateRule Existing), and is not on a grid', () => {
+    expect(PROCEDURE_RIBBON).toContain('<DisplayRule Id="sprk.sprk_procedure.FormExisting.DisplayRule" />');
+    expect(PROCEDURE_RIBBON).toMatch(/<DisplayRule Id="sprk\.sprk_procedure\.FormExisting\.DisplayRule">\s*<FormStateRule State="Existing" \/>/);
+    expect(PROCEDURE_RIBBON).not.toContain('HomepageGrid');
+    expect(PROCEDURE_RIBBON).not.toContain('SubGrid');
+  });
+
+  it('calls openProceduresPage with the form context, from the script the AP commands use, and hides nothing', () => {
+    expect(PROCEDURE_RIBBON).toMatch(
+      /<JavaScriptFunction Library="\$webresource:sprk_\/scripts\/apexport_ribbon\.js" FunctionName="Spaarke\.ApExport\.Ribbon\.openProceduresPage">\s*<CrmParameter Value="PrimaryControl" \/>/
+    );
+    expect(PROCEDURE_RIBBON).not.toContain('HideCustomAction');
   });
 });

@@ -6,6 +6,7 @@
   "title": "Pay Claims Fees Pursuant to Rules 161(2) and 162 (migrated legacy rule 4013)",
   "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
   "ruleType": "DeadlineFamily",
+  "stage": "PROSECUTION",
   "assurance": "migrated-draft",
   "migratedFrom": [
     4013

@@ -82,8 +82,25 @@ public sealed record ProposalView(
 /// set's Procedure's HIGHEST-numbered version (task 116: the marker lives on the Procedure Version), or null when that version has not been
 /// drafted, or the set has no Procedure.
 /// </summary>
+/// <param name="Permissions">ISS-076 (#4301, task 196 owner option A): the rule set writes the caller may make, filled only by
+/// <c>GET /api/finance/rulesets/{ruleSetId}</c> on a 200 (null in every other answer, and absent from every refusal).</param>
 public sealed record RuleSetDetail(
-    RuleSetSummary RuleSet, JsonNode? NotConverted, IReadOnlyList<ProposalView> Proposals);
+    RuleSetSummary RuleSet, JsonNode? NotConverted, IReadOnlyList<ProposalView> Proposals, RuleSetPermissions? Permissions = null);
+
+/// <summary>
+/// ISS-076 (#4301, task 196 owner option A): the rule set writes the caller may make, one flag per write route family of
+/// <c>RuleSetEndpoints</c>, each computed for the caller from that route's own declaration: <see cref="CanEditRule"/> (PATCH a proposal) from
+/// <c>BillingAdminAuthorization.EditRule</c>, <see cref="CanDecideRule"/> (accept and reject) from <c>DecideRule</c>, both plus Write on the
+/// set's Procedure when it has one (<c>RequireWriteOnTheRuleSetsProcedure</c>'s body); <see cref="CanPublish"/> from <c>Publish</c>;
+/// <see cref="CanAssign"/> and <see cref="CanSetVisibility"/> from <c>Admin</c>. Read on the set (and its record) is the GET's own filter, the
+/// same one every write route carries. A hint for the page only: the write routes still decide. False when a check is denied, faulted or
+/// not answered.
+/// </summary>
+public sealed record RuleSetPermissions(bool CanEditRule, bool CanDecideRule, bool CanPublish, bool CanAssign, bool CanSetVisibility)
+{
+    /// <summary>Every flag false: the fail-closed answer.</summary>
+    public static readonly RuleSetPermissions None = new(false, false, false, false, false);
+}
 
 /// <summary>An edit to a rule's working version. A <c>null</c> member is left as it is.</summary>
 /// <param name="FirmDescription">Task 130e-1 (DEF-060): the firm description; null leaves it as it is, a blank text clears it. Accepted only on a

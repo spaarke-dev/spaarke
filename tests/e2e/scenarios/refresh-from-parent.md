@@ -23,7 +23,7 @@ The "Refresh from Parent" button allows users to manually sync values from the p
 - **User Permissions**:
   - Can read Event and Matter records
   - Can update Event record
-  - Can access Event form with AssociationResolver and UpdateRelatedButton controls
+  - Can access Event form with AssociationResolver control
 - **Browser Requirements**:
   - Chrome/Edge with Dynamics 365 access
   - Form load time < 3 seconds
@@ -517,7 +517,7 @@ All test scenarios must pass for this feature to be complete:
 
 - **Specification**: SC-09 (Refresh from Parent button re-applies mappings)
 - **Related Feature**: AssociationResolver PCF control
-- **Related Feature**: UpdateRelatedButton PCF control
+- **Related Feature**: Push Updates button (Record Family panel); the UpdateRelatedButton PCF was removed 2026-12-16 (#4147)
 - **Architecture**: Field Mapping Framework (ADR-012)
 - **UI**: Fluent UI v9, dark mode compatible (ADR-021)
 

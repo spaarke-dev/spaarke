@@ -83,7 +83,6 @@ public class CustomWebAppFactory : WebApplicationFactory<Program>
                 // response (echoes the original stub-resolver behavior the 7 affected tests
                 // were written against). Production never sets this key, so the seam is
                 // dormant in real traffic. See ADR-010 / ADR-018 / decision D-12.
-                ["Analysis:UseStubResolver"] = "true",
 
                 // AI Search options (required for IRagService)
                 ["DocumentIntelligence:AiSearchEndpoint"] = "https://test.search.windows.net",

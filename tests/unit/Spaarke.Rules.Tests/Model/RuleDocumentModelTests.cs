@@ -45,6 +45,52 @@ public class RuleDocumentModelTests
         Assert.Equal(type is RuleType.FieldDerivation or RuleType.Notice, document.Outcomes is not null);
     }
 
+    // ── Stage (task 606b): optional, a closed set of six, browsing metadata ──────────────────────────────────────────────────
+
+    [Fact(DisplayName = "Stage: absent means not declared (null, no default); present is the typed stage and writes back under its schema spelling")]
+    public void StageIsOptionalAndTyped()
+    {
+        var staged = Load(Watch);
+        var unstaged = Load(Family);
+
+        Assert.Equal(RuleStage.Prosecution, staged.Stage);
+        Assert.Null(unstaged.Stage);
+        Assert.Contains("\"stage\":\"PROSECUTION\"", System.Text.Encoding.UTF8.GetString(RuleJson.Serialize(staged)), StringComparison.Ordinal);
+        Assert.DoesNotContain("\"stage\"", System.Text.Encoding.UTF8.GetString(RuleJson.Serialize(unstaged)), StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "Stage: the schema's six spellings load, round-trip through RuleStageNames, and are exactly the legacy classification")]
+    public void EveryStageSpellingLoads()
+    {
+        var names = new[] { "FILING", "PROSECUTION", "GRANT", "MAINTENANCE", "APPEALS", "FORMALITIES" };
+        Assert.Equal(names, RuleStageNames.All);
+
+        foreach (var name in names)
+        {
+            var node = RuleTestContent.LoadNode(Watch);
+            node["stage"] = name;
+            var document = RuleJson.Parse(RuleTestContent.Text(node));
+
+            Assert.Equal(name, RuleStageNames.ToSchemaName(document.Stage!.Value));
+            Assert.True(RuleStageNames.TryParse(name.ToLowerInvariant(), out var parsed));
+            Assert.Equal(document.Stage, parsed);
+        }
+
+        Assert.False(RuleStageNames.TryParse("PENDING", out _));
+        Assert.False(RuleStageNames.TryParse(null, out _));
+    }
+
+    [Fact(DisplayName = "Stage: changing it changes the rule's content hash (it is content, so a release cut with stages is a new release)")]
+    public void StageIsContent()
+    {
+        var node = RuleTestContent.LoadNode(Watch);
+        var withStage = ContentHash.OfCanonicalBytes(CanonicalJson.Canonicalize(System.Text.Encoding.UTF8.GetBytes(node.ToJsonString())));
+        node["stage"] = "GRANT";
+        var other = ContentHash.OfCanonicalBytes(CanonicalJson.Canonicalize(System.Text.Encoding.UTF8.GetBytes(node.ToJsonString())));
+
+        Assert.NotEqual(withStage, other);
+    }
+
     [Fact(DisplayName = "DeadlineFamily: header, match, task block, closure groups and block-closing Actions are typed")]
     public void DeadlineFamilyIsTyped()
     {

@@ -3,8 +3,10 @@
  * here (116): a rule set comes with its Procedure.
  *
  * No router (ADR-026): the open rule set is state. Access is decided by the server (D-76, admin-only): the page does not guess.
- * The billing-admin 403 (reasonCode `sdap.access.deny.insufficient_privilege`) turns the page read-only (write controls hidden, a notice
- * shown); a list that is itself refused that way shows the notice alone. Any other 403 (a Procedure's `insufficient_rights`, a
+ * ISS-076: a successful list grants nothing; the write controls of the open rule set are its read's flags (`permissions`, one per write
+ * route family), and the read-only banner shows when those flags are all false. The billing-admin 403 (reasonCode
+ * `sdap.access.deny.insufficient_privilege`) still turns the page read-only (every write control hidden, a notice shown) as a backstop; a
+ * list that is itself refused that way shows the notice alone. Any other 403 (a Procedure's `insufficient_rights`, a
  * `system_failure`) refuses that one call: it shows its own notice and leaves the access as it was. A 503 `ebilling.disabled` shows the feature-disabled notice.
  */
 
@@ -17,11 +19,14 @@ import { useFirmNames } from './components/useFirmNames';
 import type { FirmLookup } from './services/firmLookup';
 import {
   accessAfterFailure,
+  accessAfterList,
   isBillingAdminRefusal,
   isEbillingDisabled,
+  readOnlyBanner,
   type ApiFailure,
   type PageAccess,
   type RuleSetApi,
+  type RuleSetPermissions,
   type RuleSetSummary,
 } from './services/ruleSetApi';
 
@@ -51,6 +56,8 @@ export const App: React.FC<AppProps> = ({ api, firmLookup, initialRuleSetId }) =
   const [ruleSets, setRuleSets] = React.useState<RuleSetSummary[] | null>(null);
   const [listNotice, setListNotice] = React.useState<Notice | null>(null);
   const [openId, setOpenId] = React.useState<string | null>(initialRuleSetId ?? null);
+  // The open rule set's write flags as its view last read them; null while not known (none open, loading, a failed read).
+  const [openPermissions, setOpenPermissions] = React.useState<RuleSetPermissions | null>(null);
   const firmNames = useFirmNames(firmLookup, (ruleSets ?? []).map(r => r.firmId));
 
   /** Every failure of every call comes through here: the billing-admin 403 is read-only, a disabled flag is its own notice. */
@@ -65,7 +72,7 @@ export const App: React.FC<AppProps> = ({ api, firmLookup, initialRuleSetId }) =
       setRuleSets(result.value);
       setListNotice(null);
       setListRefused(false);
-      setAccess(prev => (prev === 'readOnly' ? prev : 'admin'));
+      setAccess(prev => accessAfterList(prev));
       return;
     }
 
@@ -79,7 +86,7 @@ export const App: React.FC<AppProps> = ({ api, firmLookup, initialRuleSetId }) =
     void loadList();
   }, [loadList]);
 
-  const canWrite = access !== 'readOnly';
+  const banner = readOnlyBanner(access, openId ? openPermissions : null);
 
   if (disabled) {
     return (
@@ -111,13 +118,16 @@ export const App: React.FC<AppProps> = ({ api, firmLookup, initialRuleSetId }) =
 
   return (
     <div className={s.root}>
-      {access === 'readOnly' && (
+      {banner && (
         <div className={s.banner} data-testid="read-only-banner">
           <NoticeBar
             notice={{
               intent: 'warning',
-              title: 'Read only',
-              text: 'You do not have the billing administrator right, so changes are not available. You can still look at the rules.',
+              title: banner === 'notAdmin' ? 'Read only' : 'Permissions could not be checked',
+              text:
+                banner === 'notAdmin'
+                  ? 'You do not have the billing administrator right, so changes are not available. You can still look at the rules.'
+                  : 'Your permissions for this rule set could not be checked. Reload to try again.',
             }}
           />
         </div>
@@ -130,8 +140,10 @@ export const App: React.FC<AppProps> = ({ api, firmLookup, initialRuleSetId }) =
             api={api}
             firmLookup={firmLookup}
             ruleSetId={openId}
-            canWrite={canWrite}
+            access={access}
+            onPermissions={setOpenPermissions}
             onBack={() => {
+              setOpenPermissions(null);
               setOpenId(null);
               void loadList();
             }}

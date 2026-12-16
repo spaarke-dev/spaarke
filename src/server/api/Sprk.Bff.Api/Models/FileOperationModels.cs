@@ -94,11 +94,54 @@ public record DocumentIdentityResponse(
     /// </summary>
     [property: System.Text.Json.Serialization.JsonIgnore(
         Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    IReadOnlyDictionary<string, int>? SavedAttachmentCounts = null
+    IReadOnlyDictionary<string, int>? SavedAttachmentCounts = null,
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 157a (uac-r2 review S16): on <c>resolve-email-identity</c> only, the id (bare lowercase, ADR-044) of
+    /// the email's <c>sprk_communication</c>, present only when the caller may read it (the communication routes' visibility check and,
+    /// for a caller who is not internal, the Restricted veto), so the pane can call <c>PATCH /api/communications/{id}/filing</c>. On a
+    /// resolved answer it is the <c>.eml</c>'s own communication; on a <c>not_saved</c> answer it comes with
+    /// <see cref="CommunicationRecord"/> (both or neither). Omitted otherwise: an unreadable, unfiled or absent communication answers
+    /// byte for byte as before.
+    /// </summary>
+    [property: System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? CommunicationId = null,
+    /// <summary>
+    /// Task 157a (R11): on a <c>not_saved</c> answer of <c>resolve-email-identity</c> only, the record the email's communication is filed
+    /// to, when only the communication exists (no <c>.eml</c> the caller may read) and the caller may read both the communication and
+    /// that record. The pane shows "This email is in Spaarke, filed to {record}" and still offers Save. Task 157 fix round 1 (D-R1): also
+    /// on a resolved answer, next to <see cref="CommunicationId"/>, when the communication is filed and the caller may read that record:
+    /// the communication's OWN filing (which may differ from <see cref="RelatedRecord"/>), the record Change and Clear act on. Omitted in
+    /// every other case.
+    /// </summary>
+    [property: System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    RelatedRecordIdentity? CommunicationRecord = null,
+    /// <summary>
+    /// Task 157a (uac-r2 review S17): on <c>resolve-email-identity</c> only, exactly when <see cref="SavedAttachmentNames"/> is present:
+    /// one entry per saved attachment document that list already covers (the same documents, after the same <c>read</c> check), with its
+    /// attachment name and its file size, so the pane skips an attachment only when a readable saved one has the same name AND size.
+    /// </summary>
+    [property: System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<SavedAttachmentFile>? SavedAttachmentFiles = null
 )
 {
     public static DocumentIdentityResponse NoIdentity(string reason) => new(false, null, null, null, null, reason);
 }
+
+/// <summary>
+/// spaarkeai-word-add-in-r1 task 157a: one saved attachment document of an email that the caller may read
+/// (<see cref="DocumentIdentityResponse.SavedAttachmentFiles"/>).
+/// </summary>
+public record SavedAttachmentFile(
+    /// <summary>The attachment's own name (<c>EmailAttachmentAddPlanner.AttachmentNameOf</c>, the key of <c>savedAttachmentCounts</c>).</summary>
+    string Name,
+    /// <summary>The document's <c>sprk_filesize</c> in bytes; omitted when the document records none.</summary>
+    [property: System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    long? Size = null
+);
 
 /// <summary>The record a resolved document is associated with (spaarkeai-word-add-in-r1 task 012).</summary>
 public record RelatedRecordIdentity(

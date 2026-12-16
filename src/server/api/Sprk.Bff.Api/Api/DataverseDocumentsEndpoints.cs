@@ -170,12 +170,32 @@ public static class DataverseDocumentsEndpoints
                 if (existingDocument == null)
                 {
                     logger.LogWarning("Document not found for update: {DocumentId}", id);
-                    return TypedResults.NotFound(new
+                    return DocumentNotFound(id, traceId);
+                }
+
+                // spaarkeai-word-add-in-r1 task 156b (E-1): THE email-document write gate, after the existence read and before the
+                // document re-file core. An email document that moves with its communication is re-filed by re-filing the
+                // communication (the filing route's own handler; the mirror moves the document); an identity link is refused on
+                // every document. Unchanged and own re-files take the path below as before (DocumentPutEmailRefile).
+                var emailRefile = await DocumentPutEmailRefile.DecideAsync(
+                    id, Guid.Parse(id), request, context, ownershipResolver, restamper, children, authorization, callerAccessProbe,
+                    logger, context.RequestAborted);
+                if (emailRefile.Answer is { } emailRefileAnswer)
+                {
+                    return emailRefileAnswer;
+                }
+
+                if (emailRefile.Delegated)
+                {
+                    return TypedResults.Ok(new
                     {
-                        status = 404,
-                        title = "Document Not Found",
-                        detail = $"Document with ID {id} was not found",
-                        traceId
+                        data = await dataverseService.GetDocumentAsync(id),
+                        metadata = new
+                        {
+                            requestId = traceId,
+                            timestamp = DateTime.UtcNow,
+                            version = "v1"
+                        }
                     });
                 }
 
@@ -192,12 +212,13 @@ public static class DataverseDocumentsEndpoints
                 // F3 rights, then the re-stamp and the step after a re-file. Only an update with no parent lookup is a plain
                 // write, then the re-stamp. A denial or
                 // refusal writes nothing (403 / 409 + reason code); a Dataverse fault propagates to the 500 below.
+                var parentChanges = Sprk.Bff.Api.Services.Dataverse.RecordReparent.ParentChangesOf(request);
                 var refile = await new Sprk.Bff.Api.Services.Documents.DocumentRefileCore(ownershipResolver, restamper, children, logger)
                     .RefileAsync(
                         new Sprk.Bff.Api.Services.Documents.DocumentRefileRequest
                         {
                             DocumentId = Guid.Parse(id),
-                            ParentChanges = Sprk.Bff.Api.Services.Dataverse.RecordReparent.ParentChangesOf(request),
+                            ParentChanges = parentChanges,
                             Caller = Sprk.Bff.Api.Services.Documents.DocumentRefileCaller.ForRequest(
                                 context, authorization, callerAccessProbe),
                             WriteAsync = token => dataverseService.UpdateDocumentAsync(id, request, token),
@@ -213,6 +234,18 @@ public static class DataverseDocumentsEndpoints
                 if (refile.Refusal is { } refusal)
                 {
                     return ProblemDetailsHelper.RecordOwnerRefused(refusal, "document", traceId);
+                }
+
+                // Task 156 review (F1; a master defect on this route): after a written re-file the document shows what its parents
+                // give it now (max(own narrowing, inherited); task 189), as every other re-file writer does (RefileCompletionStep).
+                // Here, not in DocumentRefileCore: the core's other caller, the email-document mirror, refreshes each document it
+                // moves itself (after C's own refresh, R1-K3), so a refresh in the core would run twice there. The delegated re-file
+                // of an email document returned above; the mirror refreshes those documents. Never throws (the reconcile job
+                // corrects a failure).
+                if (refile.IsWritten && parentChanges.Count > 0)
+                {
+                    await Sprk.Bff.Api.Services.Dataverse.RefileCompletionStep.RefreshInheritedAccessPermissionAsync(
+                        "sprk_document", Guid.Parse(id), restamper);
                 }
 
                 var updatedDocument = await dataverseService.GetDocumentAsync(id);
@@ -245,11 +278,7 @@ public static class DataverseDocumentsEndpoints
             catch (Exception ex)
             {
                 logger.LogError(ex, "Failed to update document {DocumentId}", id);
-                return TypedResults.Problem(
-                    statusCode: 500,
-                    title: "Internal Server Error",
-                    detail: "An unexpected error occurred while updating the document",
-                    extensions: new Dictionary<string, object?> { ["traceId"] = traceId });
+                return UpdateFailed(traceId);
             }
         })
         // Finding H2 (task 022) — app-only tamper by GUID: any authenticated caller could rewrite any
@@ -1004,6 +1033,23 @@ public static class DataverseDocumentsEndpoints
     /// S-36's condition for keeping a body-bound document update; batch-4 integration).
     /// </summary>
     internal const string PointerFieldRefusedReasonCode = "sdap.documents.pointer_field_refused";
+
+    /// <summary>PUT <c>/api/v1/documents/{id}</c>'s not-found body (task 156b: also every refused re-file of an email document,
+    /// so a refusal that concerns its communication reads as this one).</summary>
+    internal static IResult DocumentNotFound(string id, string traceId) => TypedResults.NotFound(new
+    {
+        status = 404,
+        title = "Document Not Found",
+        detail = $"Document with ID {id} was not found",
+        traceId
+    });
+
+    /// <summary>PUT <c>/api/v1/documents/{id}</c>'s 500 body, naming no fault.</summary>
+    internal static IResult UpdateFailed(string traceId) => TypedResults.Problem(
+        statusCode: 500,
+        title: "Internal Server Error",
+        detail: "An unexpected error occurred while updating the document",
+        extensions: new Dictionary<string, object?> { ["traceId"] = traceId });
 
     /// <summary>
     /// The resource-naming fields a caller set on a document update body: the columns that name the drive item the BFF

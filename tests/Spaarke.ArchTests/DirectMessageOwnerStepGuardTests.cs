@@ -69,6 +69,10 @@ public class DirectMessageOwnerStepGuardTests
             "uac-r2 task 198: lists the messages the resolved Direct team owns, to re-grant their participants.", NoWrites),
         ["src/server/api/Sprk.Bff.Api/Infrastructure/DI/CommunicationModule.cs"] = new(
             "registers the lookup in DI.", NoWrites),
+        ["src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs"] = new(
+            "messaging-communication-app-r4 #4211: the Direct pair send's recheck after the owner step asks whether the message's " +
+            "owner is the resolved Direct team (then the share job repairs a missed share, and the send is kept); it writes no owner.",
+            NoWrites),
         ["src/server/api/Sprk.Bff.Api/Infrastructure/DI/ExternalAccessModule.cs"] = new(
             "uac-r2 task 191c: passes the lookup to ExternalTeamShareSynchronizer.", NoWrites),
         ["src/server/api/Sprk.Bff.Api/Services/Access/ExternalTeamShareSynchronizer.cs"] = new(

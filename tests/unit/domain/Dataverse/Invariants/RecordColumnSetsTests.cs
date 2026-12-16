@@ -140,8 +140,10 @@ public class RecordColumnSetsTests
     [Fact(DisplayName = "Task 015 3b (field-mapping-r1 condition 2): the regarding pair names equal SecureRootInheritance's")]
     public void RegardingPairNames_EqualSecureRootInheritance()
     {
-        RecordColumnSets.RegardingPairIdColumn.Should().Be(SecureRootInheritance.PairIdColumn);
-        RecordColumnSets.RegardingPairTypeColumn.Should().Be(SecureRootInheritance.PairTypeColumn);
+        const string because = "SecureRootInheritance is uac-r2's file and is not repointed at the shared name: if the two differ, the "
+            + "edit goes to uac-r2, and RecordColumnSets (field-mapping-r1, used by the mapping core and the onboarding job) moves with it";
+        RecordColumnSets.RegardingPairIdColumn.Should().Be(SecureRootInheritance.PairIdColumn, because);
+        RecordColumnSets.RegardingPairTypeColumn.Should().Be(SecureRootInheritance.PairTypeColumn, because);
     }
 
     [Fact(DisplayName = "Task 015 3b: the uac-r2 sets equal the BFF constants they were built from")]

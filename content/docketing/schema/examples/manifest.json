@@ -16,7 +16,7 @@
       "file": "rule.valid.watch.json",
       "schema": "rule",
       "expect": "valid",
-      "reason": "Watch with a parameterised period, confirming Action and lapse Action"
+      "reason": "Watch with a parameterised period, confirming Action and lapse Action, and the optional stage"
     },
     {
       "file": "rule.valid.cycle-schedule.json",
@@ -100,6 +100,14 @@
       "failingKeyword": "pattern",
       "failingPath": "/match/tests/0/values/0",
       "reason": "label instead of code"
+    },
+    {
+      "file": "rule.invalid.unknown-stage.json",
+      "schema": "rule",
+      "expect": "invalid",
+      "failingKeyword": "enum",
+      "failingPath": "/stage",
+      "reason": "stage is a closed set of six (FILING, PROSECUTION, GRANT, MAINTENANCE, APPEALS, FORMALITIES); task 606b"
     },
     {
       "file": "rule.invalid.verified-assurance.json",

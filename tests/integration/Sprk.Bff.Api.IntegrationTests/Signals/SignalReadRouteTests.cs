@@ -2486,6 +2486,9 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
         /// <summary>Task 222: the "sprk_signals" fetch of this set (decide, do, ...) answers 500.</summary>
         public string? FaultSignalSet { get; set; }
 
+        /// <summary>Task 201b: a "sprk_signals" fetch this returns true for answers 500 (a test faults one chunk of a chunked read).</summary>
+        public Func<XDocument, bool>? FaultSignalQuery { get; set; }
+
         private int _inFlight;
         private int _peakInFlight;
 
@@ -3295,7 +3298,8 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
                 : text.Contains("\"sprk_lane\" operator=\"eq\" value=\"100000000\"") ? "decide"
                 : text.Contains("\"sprk_lane\" operator=\"eq\" value=\"100000001\"") ? "do"
                 : throw new InvalidOperationException("unrecognised worklist query");
-            if (FaultSignalSet == set) return DataverseUserResponse.Fail(500, DataverseUserClientErrorCodes.ServiceError, "boom");
+            if (FaultSignalSet == set || FaultSignalQuery?.Invoke(fetch) == true)
+                return DataverseUserResponse.Fail(500, DataverseUserClientErrorCodes.ServiceError, "boom");
 
             // Task 222 (B): like Dataverse, a sprk_signalid condition narrows the query to that one Signal (the single-row read).
             var only = fetch.Descendants("condition")
@@ -3304,8 +3308,21 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
             var ids = fetch.Descendants("condition")
                 .Where(c => (string?)c.Attribute("attribute") == "sprk_signalid" && (string?)c.Attribute("operator") == "in")
                 .SelectMany(c => c.Elements("value")).Select(v => Guid.Parse(v.Value)).ToHashSet();
+            // ebilling-r1 task 201: like Dataverse, the narrowing's core-record pair (a lookup eq, a text eq) and policy (in) conditions
+            // narrow the query too. Only a narrowed read carries them (the configuration's queries never filter on these columns).
+            string? Eq(string attribute) => fetch.Descendants("condition")
+                .Where(c => (string?)c.Attribute("attribute") == attribute && (string?)c.Attribute("operator") == "eq")
+                .Select(c => (string?)c.Attribute("value")).SingleOrDefault();
+            var coreType = Eq("sprk_corerecordtype");
+            var coreId = Eq("sprk_corerecordid");
+            var policyIn = fetch.Descendants("condition")
+                .Where(c => (string?)c.Attribute("attribute") == "sprk_policy" && (string?)c.Attribute("operator") == "in")
+                .Select(c => c.Elements("value").Select(v => Guid.Parse(v.Value)).ToHashSet()).SingleOrDefault();
             var all = Signals.Where(s => set == "decided-ids" ? ids.Contains(s.Id) : s.Sets.Contains(set))
                 .Where(s => only.All(id => id == s.Id))
+                .Where(s => coreType is null || (s.Row.GetValueOrDefault("_sprk_corerecordtype_value") is Guid t && t == Guid.Parse(coreType)))
+                .Where(s => coreId is null || string.Equals(s.Row.GetValueOrDefault("sprk_corerecordid") as string, coreId, StringComparison.OrdinalIgnoreCase))
+                .Where(s => policyIn is null || (s.Row.GetValueOrDefault("_sprk_policy_value") is Guid p && policyIn.Contains(p)))
                 .Where(s => !SignalReaders.TryGetValue(s.Id, out var readers) || readers.Contains(me))
                 .Select(s => s.Row)
                 // Task 045: the Decided query asks for Signals that HAVE a Decision Record, like Dataverse evaluating not-null.
@@ -3471,6 +3488,13 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
                     {
                         ["sprk_configjson"] = World.ConfigJson ?? config, ["statecode"] = new OptionSetValue(0),
                     }]),
+                    // ebilling-r1 task 201b: a catalog read fault (the catalog lookups are answered here, not by World.AppOnly).
+                    "sprk_recordtype_ref" when World.FaultAppOnlyTables.Contains("sprk_recordtype_ref") =>
+                        throw new TimeoutException("app-only read of sprk_recordtype_ref timed out"),
+                    // ebilling-r1 task 201: the catalog looked up by logical name (SignalReadService.CoreRecordTypeRefIdAsync).
+                    "sprk_recordtype_ref" when q.Criteria.Conditions[0].AttributeName == "sprk_recordlogicalname" => new EntityCollection(
+                        World.Catalog.Where(c => c.Value.Logical == (string)q.Criteria.Conditions[0].Values[0])
+                            .Select(c => new Entity("sprk_recordtype_ref", c.Key) { ["sprk_recordlogicalname"] = c.Value.Logical }).ToList()),
                     "sprk_recordtype_ref" => new EntityCollection(q.Criteria.Conditions[0].Values.Cast<Guid>()
                         .Where(World.Catalog.ContainsKey)
                         .Select(id => new Entity("sprk_recordtype_ref", id)

@@ -110,7 +110,7 @@ public sealed partial class DecisionCapability : IDecisionCapability
             return UserContextRequiredReadResult;
         }
 
-        return await _signalRead.ReadAsync(WorklistSet.Lanes, user, ct, extras: null, onlySignalId: signalId);
+        return await _signalRead.ReadAsync(WorklistSet.Lanes, user, ct, extras: null, narrowing: new SignalReadNarrowing(SignalId: signalId));
     }
 
     /// <inheritdoc />

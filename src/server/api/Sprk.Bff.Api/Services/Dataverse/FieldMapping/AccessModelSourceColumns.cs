@@ -1,3 +1,4 @@
+using Spaarke.Dataverse.FieldMapping;
 namespace Sprk.Bff.Api.Services.Dataverse.FieldMapping;
 
 /// <summary>

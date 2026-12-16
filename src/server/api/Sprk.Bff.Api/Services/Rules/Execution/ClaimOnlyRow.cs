@@ -43,11 +43,15 @@ internal static class ClaimOnlyRow
         return name.Length > CreateTaskHandler.NameMaxLength ? name[..CreateTaskHandler.NameMaxLength] : name;
     }
 
-    /// <summary>The create of the claim-only row holding <paramref name="intentKey"/>, filed under <paramref name="sourceActionId"/>.</summary>
-    internal static EngineEventCreate Create(Guid sourceActionId, string intentKey, EngineEventStamp stamp)
+    /// <summary>
+    /// The create of the claim-only row holding <paramref name="intentKey"/>, filed under <paramref name="sourceActionId"/>. Task 411c R3 (uac-r2
+    /// ruling C): <paramref name="engineRightId"/> is the matched Task's own <c>sprk_engineright</c>, read K3-checked by recalculation's apply
+    /// (<see cref="EngineEventColumns.ReadEngineRight"/>), never another lookup.
+    /// </summary>
+    internal static EngineEventCreate Create(Guid sourceActionId, Guid engineRightId, string intentKey, EngineEventStamp stamp)
     {
         ArgumentNullException.ThrowIfNull(stamp);
-        return new EngineEventCreate(sourceActionId, intentKey, stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
+        return new EngineEventCreate(sourceActionId, engineRightId, intentKey, stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
         {
             Columns = new Dictionary<string, object?>(StringComparer.Ordinal) { [CreateTaskHandler.NameColumn] = NameOf(stamp.RuleKey) },
             IsTask = false,
