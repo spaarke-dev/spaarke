@@ -2273,3 +2273,4 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   Ruling 2: change sets and run rows are decision records (no routes today); any future route comes back to uac-r2.
   Known limits K-2 to K-4; an issue for the TooLarge-on-closed-rows growth.
 - PR #4359 merged as 52ace7749c, on the owner's "Yes merge" in this session, pinned to f9d9dd6f65 (test only).
+- PR #4349 merged to master as 50a70155c2 (intake; the owner's go there; at the agreed head 6cdce06709). Build 90 candidate. After LIVE, intake re-checks the chat-context route as Test User 1.
