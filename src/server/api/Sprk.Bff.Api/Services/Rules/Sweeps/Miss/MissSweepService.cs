@@ -112,10 +112,13 @@ internal sealed class MissSweepService
     private static readonly DistributedCacheEntryOptions CursorEntry = new() { SlidingExpiration = TimeSpan.FromDays(7) };
 
     /// <summary>
-    /// A first attempt is kept for the window plus two days (absolute, never slid, so a later run never moves it): the window ends at most 48
-    /// hours after the attempt (two office-local days from its date), and an entry gone early only gives a retry, bounded by the cap.
+    /// How long a first attempt is kept (uac-r2 411c-4 pass 1 (b)): absolute (never slid, so a later run never moves it), to the end of the cap
+    /// (the day after <see cref="FinalDeliveryCapDays"/> from the due date, counted from the office-local date it is written on), so the entry
+    /// is gone before the cap only by eviction. Never less than the window plus two days: the window ends two office-local dates (24–48 h)
+    /// after the attempt. A run is at most 14 days after the due date here, so this is 4 to 14 days.
     /// </summary>
-    private static readonly DistributedCacheEntryOptions FirstAttemptEntry = new() { AbsoluteExpirationRelativeToNow = TimeSpan.FromDays(NoticeRetryDays + 2) };
+    internal static TimeSpan FirstAttemptLifetime(DateOnly localToday, DateOnly due) =>
+        TimeSpan.FromDays(Math.Max(due.AddDays(FinalDeliveryCapDays + 1).DayNumber - localToday.DayNumber, NoticeRetryDays + 2));
 
     private readonly IGenericEntityService _dataverse;
     private readonly EngineEventWriter _writer;
@@ -284,7 +287,7 @@ internal sealed class MissSweepService
         {
             // A retry (a coded one, or a fault thrown to the run's per-row catch) starts the window, once: only when the read answered "none".
             if (outcome == RowOutcome.Retry && first.RecordOnRetry && !ct.IsCancellationRequested)
-                await RecordFirstAttemptAsync(row.Id, runId, today, correlationId, ct).ConfigureAwait(false);
+                await RecordFirstAttemptAsync(row.Id, runId, today, due, correlationId, ct).ConfigureAwait(false);
         }
     }
 
@@ -313,7 +316,9 @@ internal sealed class MissSweepService
 
     /// <summary>
     /// E-3: the first attempt of this miss. Past the cap nothing is read (final anyway). A read fault is "none" and records nothing (it never
-    /// moves a kept first attempt later; the cap bounds it); a malformed entry is "none" and is replaced on a retry. Logged by type only.
+    /// moves a kept first attempt later; the cap bounds it); a malformed entry is "none" and is replaced on a retry. A date later than today is
+    /// malformed too (uac-r2 411c-4 pass 1 (a)): the sweep never writes one, and kept it would hold the miss open to the cap (or, near
+    /// <see cref="DateOnly.MaxValue"/>, throw in the window arithmetic on every run). Logged by type only.
     /// </summary>
     private async Task<FirstAttempt> ReadFirstAttemptAsync(
         Guid taskId, Guid runId, DateOnly localToday, DateOnly due, string correlationId, CancellationToken ct)
@@ -326,7 +331,7 @@ internal sealed class MissSweepService
             var stored = await _cache.GetStringAsync(FirstAttemptKeyOf(runId), ct).ConfigureAwait(false);
             if (stored is null)
                 return new FirstAttempt(null, true);
-            return DateOnly.TryParseExact(stored, FirstAttemptFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
+            return DateOnly.TryParseExact(stored, FirstAttemptFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) && date <= localToday
                 ? new FirstAttempt(date, false)
                 : new FirstAttempt(null, true);
         }
@@ -339,11 +344,12 @@ internal sealed class MissSweepService
     }
 
     /// <summary>E-3: records <paramref name="localToday"/> as this miss's first attempt. A write fault is logged by type: the next run counts from itself.</summary>
-    private async Task RecordFirstAttemptAsync(Guid taskId, Guid runId, DateOnly localToday, string correlationId, CancellationToken ct)
+    private async Task RecordFirstAttemptAsync(Guid taskId, Guid runId, DateOnly localToday, DateOnly due, string correlationId, CancellationToken ct)
     {
         try
         {
-            await _cache.SetStringAsync(FirstAttemptKeyOf(runId), localToday.ToString(FirstAttemptFormat, CultureInfo.InvariantCulture), FirstAttemptEntry, ct)
+            var entry = new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = FirstAttemptLifetime(localToday, due) };
+            await _cache.SetStringAsync(FirstAttemptKeyOf(runId), localToday.ToString(FirstAttemptFormat, CultureInfo.InvariantCulture), entry, ct)
                 .ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)

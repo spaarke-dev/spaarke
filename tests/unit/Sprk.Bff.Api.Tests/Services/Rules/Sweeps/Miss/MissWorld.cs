@@ -421,12 +421,14 @@ internal sealed class MissWorld
     /// <param name="right">Task 411c-2: the Task's own <c>sprk_engineright</c> (null: <see cref="Right"/>; remove the column to model a Task with none).</param>
     /// <param name="ruleKey">The stamped rule key (default <see cref="EventOutcomeTestData.RuleKey"/>, which the committed release does not hold at version 3).</param>
     /// <param name="version">The stamped (and creating) rule version.</param>
+    /// <param name="source">Task 411c-4: the Task's source Action (null: <see cref="SourceAction"/>); its row must be in the store.</param>
     public Entity AddTask(
         DateOnly due, string? zone = NewYork, string member = "respond/final", int status = EventStatusCode.Open, Guid? creator = null,
         bool onBehalf = false, bool forPerson = false, Guid? id = null, Guid? right = null, string ruleKey = EventOutcomeTestData.RuleKey,
-        int version = 3)
+        int version = 3, Guid? source = null)
     {
         var taskId = id ?? Guid.Parse($"41100000-0000-4000-8000-{++_nextTask:x12}");
+        var sourceAction = source ?? SourceAction;
         var row = EventOutcomeTestData.EngineRow(taskId,
             (EngineEventColumns.RuleKey, ruleKey),
             (EngineEventColumns.RuleVersion, version.ToString(System.Globalization.CultureInfo.InvariantCulture)),
@@ -436,8 +438,8 @@ internal sealed class MissWorld
             (EventStateColumns.StatusCode, new OptionSetValue(status)),
             (EventStateColumns.StateCode, new OptionSetValue(EventStatusCode.GetStateCode(status))),
             ("createdby", new EntityReference("systemuser", creator ?? App)),
-            (EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, SourceAction)),
-            (EngineEventColumns.IntentKey, IntentId.Compute(SourceAction.ToString("D"), ruleKey, version, IntentKind.CreateTask, member)),
+            (EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, sourceAction)),
+            (EngineEventColumns.IntentKey, IntentId.Compute(sourceAction.ToString("D"), ruleKey, version, IntentKind.CreateTask, member)),
             ("versionnumber", 1L));
         row[EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, right ?? Right);
         if (zone is not null)

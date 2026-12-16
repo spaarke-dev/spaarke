@@ -234,7 +234,7 @@ public sealed class MissFinalDeliveryWindowTests
         _world.Status(task.Id).Should().Be(EventStatusCode.Closed);
     }
 
-    [Fact(DisplayName = "E-3: the first attempt is kept under the miss's run id only (ids only), absolute (never slid), for the window plus a margin")]
+    [Fact(DisplayName = "E-3: the first attempt is kept under the miss's run id only (ids only), absolute (never slid), to the end of the cap")]
     public async Task TheEntry_IsKeyedByTheRunId_AndExpiresAfterTheWindow()
     {
         var sets = new List<(string Key, string Value, DistributedCacheEntryOptions Options)>();
@@ -252,9 +252,77 @@ public sealed class MissFinalDeliveryWindowTests
         set.Key.Should().Be("rules:miss-sweep:first-attempt:" + MissRunId.For(task.Id, Due).ToString("D"));
         set.Value.Should().Be("2027-03-04");
         set.Options.SlidingExpiration.Should().BeNull();
-        set.Options.AbsoluteExpirationRelativeToNow.Should().BeGreaterThanOrEqualTo(TimeSpan.FromDays(MissSweepService.NoticeRetryDays + 1),
-            "the window ends at most two days after the attempt; the entry outlives it");
-        set.Options.AbsoluteExpirationRelativeToNow.Should().BeLessThan(TimeSpan.FromDays(MissSweepService.FinalDeliveryCapDays));
+        set.Options.AbsoluteExpirationRelativeToNow.Should().Be(TimeSpan.FromDays(12),
+            "kept to the end of the cap (the day after due + 14), counted from the attempt's office-local date (due + 3)");
+    }
+
+    [Theory(DisplayName = "E-3 (uac-r2 pass 1 (b)): the entry lives to the end of the cap, never less than the window plus two days")]
+    [InlineData(1, 14)]
+    [InlineData(3, 12)]
+    [InlineData(11, 4)]
+    [InlineData(12, 4)] // floored: never less than the window plus two days
+    [InlineData(13, 4)]
+    public void TheEntryLifetime_IsToTheEndOfTheCap(int dueplus, int days) =>
+        MissSweepService.FirstAttemptLifetime(Date(dueplus), Due).Should().Be(TimeSpan.FromDays(days));
+
+    [Fact(DisplayName = "E-3 (must fire, uac-r2 pass 1 (b)): a first attempt kept past the old 4-day lifetime still drops on its day (no restart before the cap)")]
+    public async Task AFirstAttempt_OutlivesTheWindow_ToTheCap()
+    {
+        var cache = new Microsoft.Extensions.Caching.Distributed.MemoryDistributedCache(
+            Microsoft.Extensions.Options.Options.Create(new Microsoft.Extensions.Caching.Memory.MemoryDistributedCacheOptions { Clock = new SystemClockAt(() => _clock) }));
+        _world.Cursor = cache;
+        var task = FaultingTask("notice");
+
+        _clock = OnDay(3);
+        (await RunAsync(OnDay(3))).Counts.Should().Contain(MissSweepService.NoticeRetryCode, 1);
+
+        // The sweep did not reach the row for a week (a pause): with a window-plus-two-days lifetime the entry would be gone, the next attempt a new first.
+        _clock = OnDay(10);
+        var run = await RunAsync(OnDay(10));
+
+        run.Counts.Should().Contain(NotifyHandler.Codes.AccessUnverified, 1).And.NotContainKey(MissSweepService.NoticeRetryCode);
+        _world.Status(task.Id).Should().Be(EventStatusCode.Closed);
+    }
+
+    private DateTimeOffset _clock = Day1;
+
+    /// <summary>The memory cache's clock, so an entry's expiry follows the runs' fake time.</summary>
+    private sealed class SystemClockAt(Func<DateTimeOffset> now) : Microsoft.Extensions.Internal.ISystemClock
+    {
+        public DateTimeOffset UtcNow => now();
+    }
+
+    // ── uac-r2 pass 1 F3-2: a thrown row fault starts the window too ──
+
+    [Fact(DisplayName = "E-3 (must fire, uac-r2 F3-2): a row fault thrown on the first attempt (the mark) is counted and records the first attempt")]
+    public async Task ARowFault_RecordsTheFirstAttempt()
+    {
+        var task = _world.AddTask(Due, ruleKey: MissWorld.DeadlineRule, version: 1, member: "ssp");
+        _world.FaultOnWrite = task.Id;
+
+        var run = await RunAsync(OnDay(3));
+
+        run.Counts.Should().Contain(MissSweepService.RowFaultCode, 1);
+        _world.Status(task.Id).Should().Be(EventStatusCode.Open);
+        _world.FirstAttemptOf(task.Id, Due).Should().Be("2027-03-04", "that run's office-local date");
+    }
+
+    // ── uac-r2 pass 1 (a): a stored date later than today is malformed ──
+
+    [Theory(DisplayName = "E-3 (must fire, uac-r2 pass 1 (a)): a stored first attempt later than today is malformed: a first attempt, replaced, no row fault")]
+    [InlineData("9999-12-31")]
+    [InlineData("2027-03-09")]
+    public async Task AFutureEntry_IsAFirstAttempt(string stored)
+    {
+        var task = FaultingTask("notice");
+        _world.Cursor.SetString(MissSweepService.FirstAttemptKeyOf(MissRunId.For(task.Id, Due)), stored);
+
+        var run = await RunAsync(OnDay(3));
+
+        run.Counts.Should().Contain(MissSweepService.NoticeRetryCode, 1).And.NotContainKey(MissSweepService.RowFaultCode);
+        _world.FirstAttemptOf(task.Id, Due).Should().Be("2027-03-04", "replaced by this attempt");
+        (await RunAsync(OnDay(5))).Counts.Should().Contain(NotifyHandler.Codes.AccessUnverified, 1, "final two office-local dates after the replacement, not at the cap");
+        _world.Status(task.Id).Should().Be(EventStatusCode.Closed);
     }
 
     // ── The rule itself ──

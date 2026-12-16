@@ -598,11 +598,12 @@ public sealed class TaskMissedTests
     // ── 411c-3 (the K-1 residual): the source Action's CONFIRMED right is held against the Task's ──
 
     /// <summary>Makes the source Action an engine row (K3-trusted unless <paramref name="creator"/> is a person) about <paramref name="right"/>.</summary>
-    private void EngineSourceAction(Guid right, Guid? creator = null)
+    private void EngineSourceAction(Guid right, Guid? creator = null, Guid? id = null)
     {
-        var action = EventOutcomeTestData.EngineRow(MissWorld.SourceAction, ("createdby", new EntityReference("systemuser", creator ?? MissWorld.App)));
+        var actionId = id ?? MissWorld.SourceAction;
+        var action = EventOutcomeTestData.EngineRow(actionId, ("createdby", new EntityReference("systemuser", creator ?? MissWorld.App)));
         action[EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, right);
-        _world.Rows[MissWorld.SourceAction] = action;
+        _world.Rows[actionId] = action;
     }
 
     private Task<CompletionRecordResult> RecordDeadlineMissAsync(Entity task) =>
@@ -732,9 +733,45 @@ public sealed class TaskMissedTests
     // ── 411c-4, K-10 (uac-r2 on 411c-3): the source Action's confirmed right is read once per source Action per sweep run ──
 
     /// <summary>The K-1 check's reads of the source Action's row (the columns <c>ClaimsEngine</c> and K3 read), by id.</summary>
-    private int SourceActionRightReads() => _world.Queries.Count(q =>
+    private int SourceActionRightReads(Guid? source = null) => _world.Queries.Count(q =>
         q.ColumnSet.Columns.SequenceEqual(EngineEventColumns.EngineRightReadColumns)
-        && q.Criteria.Conditions.Any(c => c.Values.Contains(MissWorld.SourceAction)));
+        && q.Criteria.Conditions.Any(c => c.Values.Contains(source ?? MissWorld.SourceAction)));
+
+    [Fact(DisplayName = "411c-4 K-10 (must fire, uac-r2 F3-1): the memo is per source Action: two sources in one run, each read once, each Task judged by its own")]
+    public async Task TwoSourceActions_OneRun_EachJudgedByItsOwn()
+    {
+        // Source A: an engine Action on another right (its Tasks refuse). Source B: a person's Action whose run confirms the Tasks' right (record).
+        var engineSource = Guid.Parse("41100000-0000-4000-8000-0000000a00a1");
+        var personSource = Guid.Parse("41100000-0000-4000-8000-0000000a00b2");
+        EngineSourceAction(OtherRight, id: engineSource);
+        _world.Rows[personSource] = new Entity(EngineEventColumns.Table, personSource);
+        var asked = new List<Guid>();
+        _world.TrustedRight = (id, _) =>
+        {
+            asked.Add(id);
+            return Task.FromResult(id == personSource
+                ? new ActionTrustedRight(MissWorld.Right, null, null, "SOME.TYPE", null, null)
+                : ActionTrustedRight.None(ActionEvaluationCodes.RightNoRun));
+        };
+        // Interleaved in the sweep's id order: A, B, A, B.
+        var a1 = _world.AddTask(Yesterday, ruleKey: MissWorld.DeadlineRule, version: 1, member: "ssp", source: engineSource);
+        var b1 = _world.AddTask(Yesterday, ruleKey: MissWorld.DeadlineRule, version: 1, member: "ssp", source: personSource);
+        var a2 = _world.AddTask(Yesterday, ruleKey: MissWorld.DeadlineRule, version: 1, member: "bar", source: engineSource);
+        var b2 = _world.AddTask(Yesterday, ruleKey: MissWorld.DeadlineRule, version: 1, member: "bar", source: personSource);
+
+        var run = await SweepAsync();
+
+        run.Marked.Should().Be(4);
+        run.Counts.Should().Contain(TaskMissedCodes.SourceRightMismatch, 2, "both Tasks of the engine source on another right refuse");
+        _world.MissedActions.Select(a => a.GetAttributeValue<string>(EngineEventColumns.IntentKey))
+            .Should().BeEquivalentTo([TaskMissedAction.KeyFor(b1.Id, Yesterday), TaskMissedAction.KeyFor(b2.Id, Yesterday)],
+                "only the person's source's Tasks record; neither source's answer is taken for the other's Tasks");
+        _world.MissedActions.Select(a => a.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction).Id).Should().OnlyContain(id => id == personSource);
+        SourceActionRightReads(engineSource).Should().Be(1);
+        SourceActionRightReads(personSource).Should().Be(1);
+        asked.Should().Equal([personSource], "the person's run search once; never for the engine source");
+        new[] { a1, a2 }.Should().OnlyContain(t => _world.Status(t.Id) == EventStatusCode.Closed);
+    }
 
     [Theory(DisplayName = "411c-4 K-10 (must fire): two misses under one person's source Action in one run ask its trusted right once (a right or none)")]
     [InlineData(true)]
