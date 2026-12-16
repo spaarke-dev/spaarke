@@ -142,7 +142,6 @@ public class EngineRightStampGuardTests
     [
         "Services/Rules/Evaluation/EngineOpenBlockReader.cs", // task 411c S3: reads by the stamp (the query's filter and its K3 re-check), never writes
         "Services/Rules/Evaluation/EvaluateActionJobHandler.cs",
-        "Services/Rules/Evaluation/Ip/IpActionEntry.cs", // task 412: selects it (EngineRightReadColumns) only so ClaimsEngine can refuse an engine row; never writes
         "Services/Rules/Execution/ClaimOnlyRow.cs",
         "Services/Rules/Execution/EngineEventColumns.cs",
         "Services/Rules/Execution/EngineEventCreator.cs",

@@ -176,7 +176,7 @@ internal class IpActionEntry
     internal static readonly string[] ActionColumns =
     [
         "sprk_eventtypecode", EngineEventColumns.BaseDate, EngineEventRegardingLock.RightColumn, EventStateColumns.StateCode,
-        .. EngineEventColumns.EngineRightReadColumns,
+        .. EvaluateActionJobHandler.ClaimsEngineReadColumns,
     ];
 
     /// <summary>

@@ -1045,6 +1045,13 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
                || action.GetAttributeValue<EntityReference>(Execution.EngineEventColumns.EngineRight) is not null;
     }
 
+    /// <summary>
+    /// Task 412 (uac-r2 pass 1, item 4): the Action columns <see cref="ClaimsEngine"/> and the K3 check read (the origin, the required stamps,
+    /// the engine's own right and the creator columns), for a reader outside the engine's reviewed naming files (<c>IpActionEntry</c>) that must
+    /// select them to refuse an engine row without naming the engine's right column itself. A copy: a caller cannot change the engine's set.
+    /// </summary>
+    internal static string[] ClaimsEngineReadColumns => [.. Execution.EngineEventColumns.EngineRightReadColumns];
+
     private static async Task<ActionRow?> ReadActionAsync(IGenericEntityService entities, Guid actionEventId, CancellationToken ct)
     {
         Entity row;
