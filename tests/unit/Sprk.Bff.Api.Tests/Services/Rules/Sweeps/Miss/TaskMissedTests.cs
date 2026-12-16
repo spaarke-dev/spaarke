@@ -248,7 +248,8 @@ public sealed class TaskMissedTests
 
         var result = await RecordAsync(task.Id);
 
-        result.Code.Should().Be(TaskMissedCodes.ClaimUntrusted);
+        result.State.Should().Be(CompletionRecordState.Refused);
+        result.Code.Should().Be("creator.answer", "the creator's own code is returned (pass 2)");
         _world.Submitted.Should().BeEmpty();
     }
 
@@ -311,7 +312,6 @@ public sealed class TaskMissedTests
 
     [Theory(DisplayName = "411c-2 (E-1): a forged holder of the miss's key never passes for its Action and never suppresses it: coded, counted, and the miss's own Action is recorded beside it once")]
     [InlineData("person")]
-    [InlineData("otherRight")]
     [InlineData("otherType")]
     [InlineData("otherParent")]
     [InlineData("otherRun")]
@@ -365,6 +365,81 @@ public sealed class TaskMissedTests
         var own = OwnActions(task).Should().ContainSingle().Subject;
         own.Id.Should().NotBe(forgedBeside);
         _world.Submitted.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "411c-2 (pass 2): the engine's own Action of this miss about another right (the Task's right changed) is refused, never a second Action")]
+    public async Task TheOwnActionAboutAnotherRight_IsRefused_NotDuplicated()
+    {
+        var logger = new CapturingLogger<CompletionActionEnqueuer>();
+        _world.ActionsLogger = logger;
+        var task = DeadlineTask();
+        Squat(task, "otherRight"); // app-created, K3-intact, this run, parent and type: the engine's own row, about another right
+
+        var run = await SweepAsync();
+
+        run.Counts.Should().Contain(TaskMissedCodes.RightChanged, 1);
+        run.Counts.Should().NotContainKey(TaskMissedCodes.ClaimUntrusted);
+        _world.Creator.Creates.Should().BeEmpty("never a second Action beside the engine's own");
+        _world.Submitted.Should().BeEmpty();
+        run.Marked.Should().Be(1, "the miss itself is still marked");
+        logger.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning && e.Message.Contains(TaskMissedCodes.RightChanged));
+    }
+
+    [Fact(DisplayName = "411c-2 (pass 2): run 1 records under R1, the Task is re-pointed to R2, run 2 is refused right_changed: still one Action")]
+    public async Task ARePointedRight_IsRefused_StillOneAction()
+    {
+        var task = DeadlineTask();
+        _world.ChangeBeforeWrite = task.Id; // run 1's mark conflicts: the Task stays open
+
+        var first = await SweepAsync();
+        task[EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, OtherRight);
+        var second = await SweepAsync();
+
+        first.Marked.Should().Be(0);
+        second.Counts.Should().Contain(TaskMissedCodes.RightChanged, 1);
+        second.Marked.Should().Be(1);
+        var only = OwnActions(task).Should().ContainSingle().Subject;
+        RightOf(only).Should().Be(MissWorld.Right, "the Action keeps the right it was recorded about");
+        _world.Submitted.Should().ContainSingle("only run 1 enqueued");
+    }
+
+    [Fact(DisplayName = "411c-2 (pass 2): recorded beside a squatted key under R1, re-pointed to R2: refused right_changed, no second Action")]
+    public async Task ARePointedRightBesideASquattedKey_IsRefused()
+    {
+        var task = DeadlineTask();
+        Squat(task, "person");
+        _world.ChangeBeforeWrite = task.Id;
+
+        await SweepAsync();
+        task[EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, OtherRight);
+        var second = await SweepAsync();
+
+        second.Counts.Should().Contain(TaskMissedCodes.RightChanged, 1);
+        OwnActions(task).Should().ContainSingle();
+        _world.Creator.Creates.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "411c-2 (pass 2): more than 50 forged rows beside the key (older, a person's) never push the own Action out: no duplicate")]
+    public async Task ManyForgedRowsBesideTheKey_DoNotHideTheOwnAction()
+    {
+        var task = DeadlineTask();
+        Squat(task, "person");
+        _world.ChangeBeforeWrite = task.Id;
+        await SweepAsync(); // records the own Action beside the key; the mark conflicts
+
+        for (var n = 0; n < 60; n++)
+        {
+            var id = Guid.Parse($"41100000-0000-4000-8000-0000f0f1{n:x4}");
+            var forged = ForgedRow(task, id, TaskMissedAction.KeyFor(task.Id, Yesterday) + "~" + n.ToString("x32", System.Globalization.CultureInfo.InvariantCulture), "person");
+            forged["createdon"] = new DateTime(2027, 3, 1, 0, 0, 0, DateTimeKind.Utc).AddMinutes(n); // older than the own Action
+            _world.Rows[id] = forged;
+        }
+
+        var second = await SweepAsync();
+
+        second.Marked.Should().Be(1);
+        OwnActions(task).Should().ContainSingle("the own Action is still found");
+        _world.Creator.Creates.Should().ContainSingle();
     }
 
     private void Squat(Entity task, string forgery)

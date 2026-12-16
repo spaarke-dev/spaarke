@@ -349,6 +349,7 @@ internal sealed class MissWorld
                 [EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, create.EngineRightId),
                 [EngineEventColumns.ConfirmationState] = new OptionSetValue((int)create.Confirmation),
                 ["createdby"] = new EntityReference("systemuser", world.AppIdentity),
+                ["createdon"] = new DateTime(2027, 3, 10, 5, 0, 0, DateTimeKind.Utc).AddSeconds(Created.Count),
                 ["versionnumber"] = 1L,
             };
             foreach (var (column, value) in create.Columns)
@@ -437,12 +438,21 @@ internal sealed class MissWorld
         IEnumerable<Entity> found = Rows.Values;
         found = found.Where(r => Matches(r, query.Criteria));
 
+        IOrderedEnumerable<Entity>? ordered = null;
         foreach (var order in query.Orders)
         {
-            if (order.AttributeName != $"{EngineEventColumns.Table}id" || order.OrderType != OrderType.Ascending)
-                throw new InvalidOperationException("the store orders by id only");
-            found = found.OrderBy(r => new SqlGuid(r.Id));
+            if (order.OrderType != OrderType.Ascending)
+                throw new InvalidOperationException("the store orders ascending only");
+            ordered = order.AttributeName switch
+            {
+                var id when id == $"{EngineEventColumns.Table}id" => ordered is null ? found.OrderBy(r => new SqlGuid(r.Id)) : ordered.ThenBy(r => new SqlGuid(r.Id)),
+                "createdon" => ordered is null ? found.OrderBy(r => r.GetAttributeValue<DateTime?>("createdon") ?? DateTime.MinValue) : ordered.ThenBy(r => r.GetAttributeValue<DateTime?>("createdon") ?? DateTime.MinValue),
+                _ => throw new InvalidOperationException($"the store does not order by {order.AttributeName}"),
+            };
         }
+
+        if (ordered is not null)
+            found = ordered;
 
         // Dataverse returns only the requested columns (uac-r2 F3): a column the query drops is absent, never silently present.
         var rows = found.Select(r => Project(Clone(r), query.ColumnSet)).ToList();
@@ -466,6 +476,9 @@ internal sealed class MissWorld
             // Dataverse: NotEqual never matches an empty column.
             ConditionOperator.NotEqual => stored is not null && !Equals(stored, Plain(condition.Values.Single())),
             ConditionOperator.Null => stored is null,
+            // A prefix LIKE only ("text%"), as the TaskMissed beside lookup asks.
+            ConditionOperator.Like when condition.Values.Single() is string pattern && pattern.EndsWith('%') && pattern.IndexOf('%') == pattern.Length - 1
+                => stored is string text && text.StartsWith(pattern[..^1], StringComparison.Ordinal),
             ConditionOperator.OnOrBefore => stored is DateTime date && date.Date <= ((DateTime)condition.Values.Single()).Date,
             ConditionOperator.GreaterThan when stored is Guid id => new SqlGuid(id).CompareTo(new SqlGuid((Guid)condition.Values.Single())) > 0,
             _ => throw new InvalidOperationException($"the store does not model {condition.Operator} on {condition.AttributeName}"),

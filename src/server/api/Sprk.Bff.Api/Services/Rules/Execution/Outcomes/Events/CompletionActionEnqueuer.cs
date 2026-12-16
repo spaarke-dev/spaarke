@@ -152,6 +152,13 @@ internal static class TaskMissedCodes
     /// </summary>
     internal const string ClaimUntrusted = "rules.task_missed.claim_untrusted";
 
+    /// <summary>
+    /// uac-r2 pass 2 on 411c-2: this miss's own TaskMissed Action exists (an engine row this application created for nobody, of this run, source
+    /// Action and type) but about another right: the Task's <c>sprk_engineright</c> changed since it was recorded. Nothing new is recorded (one
+    /// Action per miss; never a second one beside it), and nothing is evaluated: Warning, ids only.
+    /// </summary>
+    internal const string RightChanged = "rules.task_missed.right_changed";
+
     /// <summary>The one server create refused the TaskMissed Action and named no code of its own (it normally does: that code is returned).</summary>
     internal const string CreateRefused = "rules.task_missed.create_refused";
 
@@ -159,7 +166,7 @@ internal static class TaskMissedCodes
     internal static readonly IReadOnlyList<string> All =
     [
         TaskNotFound, EngineRightUntrusted, NoLongerMissed, NoSourceAction, StampMismatch, WatchHeld, RuleUnresolved, RuleRestamped,
-        ReleaseUnavailable, ClaimUntrusted, CreateRefused,
+        ReleaseUnavailable, ClaimUntrusted, RightChanged, CreateRefused,
     ];
 }
 
@@ -543,22 +550,30 @@ internal sealed class CompletionActionEnqueuer
                 break;
             case EngineEventCreateOutcome.ClaimHeld:
                 var holder = await _creator.FindClaimAsync(key, ct).ConfigureAwait(false);
-                if (holder is not null && await IsOwnMissActionAsync(holder, route, parent, rightId, app, ct).ConfigureAwait(false))
+                var verdict = holder is null ? HolderVerdict.Untrusted : await HolderVerdictOfAsync(holder, route, parent, rightId, app, ct).ConfigureAwait(false);
+                if (verdict == HolderVerdict.Own)
                 {
-                    actionEventId = holder.EventId;
+                    actionEventId = holder!.EventId;
                     break;
                 }
 
+                if (verdict == HolderVerdict.RightChanged)
+                    return RightChangedResult(miss, holder!.EventId);
+
                 // uac-r2 pass 1 on 411c-2 (E-1, a Path A exception until task 700 section 8 field-secures the key): the key is held by a row that
-                // is not this miss's Action. Coded and counted, never trusted, and never a reason to record nothing: this miss's own trusted
-                // Action is found by its run, or recorded beside the squatted key (one runner holds the sweep's lease, so two cannot race).
+                // is not this miss's Action. Coded and counted, never trusted, and never a reason to record nothing: this miss's own Action is
+                // found by its run, or recorded beside the squatted key. The sweep's lease makes one runner; a run that loses its lease stops
+                // cooperatively, so a short window remains in which two runs could each record one (known limit, notes).
                 _logger.LogWarning("[RULES-MISSED] Task {TaskId}: its claim is held by row {HolderId}, which is not its TaskMissed Action ({Code}); recorded beside it.",
                     miss.TaskEventId, holder?.EventId ?? created.EventId, TaskMissedCodes.ClaimUntrusted);
                 code = TaskMissedCodes.ClaimUntrusted;
-                var beside = await OwnMissActionBesideAsync(key, route, parent, rightId, app, ct).ConfigureAwait(false);
+                var beside = await OwnMissActionBesideAsync(key, route, parent, app, ct).ConfigureAwait(false);
                 if (beside is { } own)
                 {
-                    actionEventId = own;
+                    if (own.RightId != rightId)
+                        return RightChangedResult(miss, own.EventId);
+
+                    actionEventId = own.EventId;
                     break;
                 }
 
@@ -570,7 +585,7 @@ internal sealed class CompletionActionEnqueuer
                 }
 
                 return retried.Outcome is EngineEventCreateOutcome.Refused or EngineEventCreateOutcome.ClaimHeld
-                    ? new CompletionRecordResult(CompletionRecordState.Refused, TaskMissedCodes.ClaimUntrusted, holder?.EventId ?? created.EventId)
+                    ? new CompletionRecordResult(CompletionRecordState.Refused, retried.Code ?? TaskMissedCodes.ClaimUntrusted, holder?.EventId ?? created.EventId)
                     : new CompletionRecordResult(CompletionRecordState.Unavailable, retried.Code ?? TaskMissedCodes.ClaimUntrusted);
             case EngineEventCreateOutcome.Refused:
                 return MissRefused(miss, created.Code ?? TaskMissedCodes.CreateRefused, null);
@@ -594,28 +609,43 @@ internal sealed class CompletionActionEnqueuer
     /// <summary>
     /// This miss's own TaskMissed Action recorded beside a squatted key by an earlier run (<see cref="SquattedKeyOf"/>): a row of this run and
     /// source Action, of the TaskMissed type, whose key is the squatted key plus a suffix, and which is an engine row this application created
-    /// for nobody (K3) about the same right. The forged holder fails K3 and is never it.
+    /// for nobody (K3), WHATEVER its right (the caller refuses a different one: <see cref="TaskMissedCodes.RightChanged"/>). The creator is
+    /// filtered on the server (<c>createdby</c> cannot be written by a person), so forged rows cannot fill the page ahead of it; the oldest
+    /// wins; K3 is checked again in memory.
     /// </summary>
-    private async Task<Guid?> OwnMissActionBesideAsync(string key, EngineRunRoute route, Guid parent, Guid rightId, Guid app, CancellationToken ct)
+    private async Task<(Guid EventId, Guid RightId)?> OwnMissActionBesideAsync(string key, EngineRunRoute route, Guid parent, Guid app, CancellationToken ct)
     {
+        var prefix = key + SquattedKeySeparator;
         var query = new QueryExpression(EngineEventColumns.Table)
         {
-            ColumnSet = new ColumnSet([.. HolderColumns, EngineEventColumns.IntentKey]),
+            ColumnSet = new ColumnSet([.. HolderColumns, EngineEventColumns.IntentKey, CreatedOnColumn]),
             TopCount = 50,
         };
         query.Criteria.AddCondition(EngineEventColumns.RunId, ConditionOperator.Equal, route.RunId.ToString("D"));
         query.Criteria.AddCondition(EngineEventColumns.SourceAction, ConditionOperator.Equal, parent);
         query.Criteria.AddCondition(CreateTaskHandler.TypeCodeColumn, ConditionOperator.Equal, TaskMissedAction.TypeCode);
+        query.Criteria.AddCondition(EngineEventColumns.Source, ConditionOperator.Equal, EngineEventColumns.EngineSourceValue);
+        query.Criteria.AddCondition(RunRecorder.CreatedByColumn, ConditionOperator.Equal, app);
+        query.Criteria.AddCondition(RunRecorder.CreatedOnBehalfByColumn, ConditionOperator.Null);
+        query.Criteria.AddCondition(RecordCreatorPersonColumn.LogicalName, ConditionOperator.Null);
+        query.Criteria.AddCondition(EngineEventColumns.IntentKey, ConditionOperator.Like, prefix + "%"); // the key is sha256:hex: no LIKE wildcard in it
+        query.AddOrder(CreatedOnColumn, OrderType.Ascending);
+        query.AddOrder($"{EngineEventColumns.Table}id", OrderType.Ascending);
 
-        var prefix = key + SquattedKeySeparator;
         var rows = (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities;
-        return rows
-            .Where(r => Text(r, EngineEventColumns.IntentKey)?.StartsWith(prefix, StringComparison.Ordinal) == true
-                        && EngineEventColumns.ReadEngineRight(r, app).RightId == rightId)
-            .OrderBy(r => r.Id)
-            .Select(r => (Guid?)r.Id)
-            .FirstOrDefault();
+        foreach (var row in rows)
+        {
+            if (Text(row, EngineEventColumns.IntentKey)?.StartsWith(prefix, StringComparison.Ordinal) == true
+                && EngineEventColumns.ReadEngineRight(row, app).RightId is { } right)
+            {
+                return (row.Id, right);
+            }
+        }
+
+        return null;
     }
+
+    private const string CreatedOnColumn = "createdon";
 
     /// <summary>The columns the miss path reads of the Task: the origin check's, the right's (K3), and the open-work and due-date state.</summary>
     internal static readonly string[] MissTaskColumns =
@@ -628,22 +658,47 @@ internal sealed class CompletionActionEnqueuer
     private static readonly string[] HolderColumns =
         [.. EngineEventColumns.EngineRightReadColumns, EngineEventColumns.SourceAction, CreateTaskHandler.TypeCodeColumn, EngineEventColumns.RunId];
 
+    /// <summary>What a held claim's holder is to this miss (<see cref="HolderVerdictOfAsync"/>).</summary>
+    private enum HolderVerdict
+    {
+        /// <summary>This miss's own TaskMissed Action, about this right: resumed.</summary>
+        Own,
+
+        /// <summary>This miss's own TaskMissed Action, about another right (the Task's right changed since): refused, nothing new recorded.</summary>
+        RightChanged,
+
+        /// <summary>Anything else (not K3, another run, parent or type): never trusted.</summary>
+        Untrusted,
+    }
+
     /// <summary>
     /// Whether <paramref name="holder"/> is this miss's own TaskMissed Action: this run's claim, and, re-read, an engine row this application
-    /// created for nobody (K3) about the same right, filed under the same source Action, of the TaskMissed type. A run id alone is not enough
-    /// (the stamps and the run id are not field-secured, uac-r2 K-1).
+    /// created for nobody (K3) filed under the same source Action, of the TaskMissed type; then whether it is about the same right. A run id
+    /// alone is not enough (the stamps and the run id are not field-secured, uac-r2 K-1).
     /// </summary>
-    private async Task<bool> IsOwnMissActionAsync(EngineClaimHolder holder, EngineRunRoute route, Guid parent, Guid rightId, Guid app, CancellationToken ct)
+    private async Task<HolderVerdict> HolderVerdictOfAsync(EngineClaimHolder holder, EngineRunRoute route, Guid parent, Guid rightId, Guid app, CancellationToken ct)
     {
         if (holder.EventId == Guid.Empty || holder.RunId is not { } run || !string.Equals(run, route.RunId.ToString("D"), StringComparison.OrdinalIgnoreCase))
-            return false;
+            return HolderVerdict.Untrusted;
 
         var row = await ReadRowAsync(holder.EventId, HolderColumns, ct).ConfigureAwait(false);
-        return row is not null
-               && EngineEventColumns.ReadEngineRight(row, app).RightId == rightId
-               && row.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id == parent
-               && string.Equals(Text(row, CreateTaskHandler.TypeCodeColumn), TaskMissedAction.TypeCode, StringComparison.Ordinal)
-               && string.Equals(Text(row, EngineEventColumns.RunId), run, StringComparison.OrdinalIgnoreCase);
+        if (row is null
+            || EngineEventColumns.ReadEngineRight(row, app).RightId is not { } right
+            || row.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id != parent
+            || !string.Equals(Text(row, CreateTaskHandler.TypeCodeColumn), TaskMissedAction.TypeCode, StringComparison.Ordinal)
+            || !string.Equals(Text(row, EngineEventColumns.RunId), run, StringComparison.OrdinalIgnoreCase))
+        {
+            return HolderVerdict.Untrusted;
+        }
+
+        return right == rightId ? HolderVerdict.Own : HolderVerdict.RightChanged;
+    }
+
+    private CompletionRecordResult RightChangedResult(MissedTask miss, Guid actionEventId)
+    {
+        _logger.LogWarning("[RULES-MISSED] Task {TaskId}: its TaskMissed Action {ActionId} is about another right ({Code}); nothing new recorded or evaluated.",
+            miss.TaskEventId, actionEventId, TaskMissedCodes.RightChanged);
+        return new CompletionRecordResult(CompletionRecordState.Refused, TaskMissedCodes.RightChanged, actionEventId);
     }
 
     /// <summary>The class of the missed Task's rule from its stamped release; a read fault is <see cref="TaskMissedClass.Unavailable"/> (retry).</summary>
