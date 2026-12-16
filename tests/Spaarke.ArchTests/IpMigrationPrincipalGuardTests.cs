@@ -50,6 +50,21 @@ public sealed class IpMigrationPrincipalGuardTests
         Assert.Contains(shared, t => t.Namespace == "Spaarke.Dataverse.Ip.Registration" && t.Name == "IpNumberingFactLoaders");
         Assert.Contains(shared, t => t.Namespace == "Spaarke.Dataverse.Ip" && t.Name == "IpStatus");
         Assert.Empty(PrincipalConstructors(shared));
+        // uac-r2 pass 1 hardening: nor hands a principal out (a method that returns one) or copies one (a record `with`, its <Clone>$).
+        Assert.Empty(PrincipalReturners(shared));
+        Assert.Empty(PrincipalClones(shared));
+    }
+
+    [Fact(DisplayName = "Task 029f: the returns-a-principal and copies-a-principal scans fire on their seeded violations (must-fire) and not on a reader (must-not-fire)")]
+    public void TheReturnAndCloneScansFire_AndAllowAReader()
+    {
+        Assert.Equal([typeof(IpReturnsAPrincipal)], PrincipalReturners(IlCallScan.WithNested(typeof(IpReturnsAPrincipal))));
+        Assert.Equal([typeof(IpClonesAPrincipal)], PrincipalClones(IlCallScan.WithNested(typeof(IpClonesAPrincipal))));
+        Assert.Empty(PrincipalReturners(IlCallScan.WithNested(typeof(IpMigrationReadsThePrincipal))));
+        Assert.Empty(PrincipalClones(IlCallScan.WithNested(typeof(IpMigrationReadsThePrincipal))));
+        // A clone-only fixture does not trip the return scan, and a return-only fixture does not trip the clone scan.
+        Assert.Empty(PrincipalReturners(IlCallScan.WithNested(typeof(IpClonesAPrincipal))));
+        Assert.Empty(PrincipalClones(IlCallScan.WithNested(typeof(IpReturnsAPrincipal))));
     }
 
     [Fact(DisplayName = "Task 029f: the any-principal scan fires on building a system principal (must-fire) and not on reading one (must-not-fire)")]
@@ -70,6 +85,23 @@ public sealed class IpMigrationPrincipalGuardTests
     private static IReadOnlyList<Type> PrincipalConstructors(IEnumerable<Type> types) =>
         IlCallScan.MethodReferences(types)
             .Where(r => r.Target is ConstructorInfo && r.Target.DeclaringType is { } declaring && typeof(InvariantPrincipal).IsAssignableFrom(declaring))
+            .Select(r => IlCallScan.Outermost(r.Caller))
+            .Distinct()
+            .ToList();
+
+    /// <summary>The outermost types that declare a method (a lambda included) returning an <see cref="InvariantPrincipal"/> of any kind.</summary>
+    private static IReadOnlyList<Type> PrincipalReturners(IEnumerable<Type> types) =>
+        types
+            .Where(t => t.GetMethods(BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static)
+                .Any(m => typeof(InvariantPrincipal).IsAssignableFrom(m.ReturnType)))
+            .Select(IlCallScan.Outermost)
+            .Distinct()
+            .ToList();
+
+    /// <summary>The outermost types that call a principal's record copy method (<c>&lt;Clone&gt;$</c>, which a <c>with</c> expression calls).</summary>
+    private static IReadOnlyList<Type> PrincipalClones(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types)
+            .Where(r => r.Target.Name == "<Clone>$" && r.Target.DeclaringType is { } declaring && typeof(InvariantPrincipal).IsAssignableFrom(declaring))
             .Select(r => IlCallScan.Outermost(r.Caller))
             .Distinct()
             .ToList();
@@ -102,4 +134,16 @@ internal static class IpMigrationReadsThePrincipal
 {
     internal static Guid? Batch(InvariantWriteContext context) =>
         context.Principal is InvariantPrincipal.Migration migration ? migration.BatchId : null;
+}
+
+/// <summary>MUST FIRE (the returns-a-principal scan): hands a principal out.</summary>
+internal static class IpReturnsAPrincipal
+{
+    internal static InvariantPrincipal Of(InvariantWriteContext context) => context.Principal;
+}
+
+/// <summary>MUST FIRE (the copies-a-principal scan): copies a principal with a <c>with</c> expression and returns only its name.</summary>
+internal static class IpClonesAPrincipal
+{
+    internal static string CopiedName(InvariantPrincipal.SystemPrincipal principal) => (principal with { }).Name;
 }
