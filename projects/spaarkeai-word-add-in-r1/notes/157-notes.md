@@ -244,7 +244,7 @@ Brief: `notes/157-fix-round-1.md`. D-R1, D-R2 and D-R3 applied as written. The i
 | 3 | Size skip compared Outlook's `AttachmentDetails.size` (D-R3) | `savedEmailAttachments`: `attachmentsToMeasure` (a file attachment whose name matches a listed name where every entry has a size), `decodedBase64Length`; `classifySavedAttachments(…, contentLengths)` compares the measured length only, and an unmeasured attachment keeps the name rule. New hook `useAttachmentContentLengths` reads with `hostAdapterEmailReader(hostAdapter).getAttachmentContent` (the save's read). SaveView passes it to SaveFlow (`readAttachmentContent`, only when `canGetAttachments`) | `savedEmailAttachments.contentLength.test.ts` (12: Outlook size differs but content equal → saved; Outlook size equal but content differs → unsaved; not measured → name rule; no name match → never read), `useAttachmentContentLengths.test.ts` (3), the S17 SaveFlow test (now through the content read) |
 | 4 | X-close during apply settled `cancelled` | `refileDialog.ts`: a close (host X or the page's `close`) while `applying` sets `closedWhileApplying`; the run settles with its real outcome (success → `changed` / `cleared`, so the pane re-reads; failure → that failure) | `refileDialog.fixRound1.test.ts` "finding 4" (5: Change + X → changed; Clear + X → cleared; X then 403 → refused; page close mid-Change → changed; must-not-fire: X with nothing in flight → cancelled) |
 | 5 | Clear removed one record only | `buildClearBody` nulls all four typed lookups (`sprk_RegardingMatter/Project/Invoice/WorkAssignment@odata.bind`, the names in `docs/data-model/sprk_communication.md`) plus `sprk_regardingrecordid/name/number/url` and `sprk_RegardingRecordType@odata.bind` | `communicationFilingService.fullClear.test.ts` (7). Server: new `tests/integration/data-mutation/RecordOwnership/CommunicationFullClearFilingPatchTests.cs` (2): exactly this body on a Resolved C filed to a matter AND a project → 204, C holds no filing, its documents are unfiled; and confirm-then-clear on a Suggested C (D-R2 order) |
-| D-R2 | Clear order | Clear = status-only confirm, then the clear body. A failed confirm sends no clear and is reported as it is (refused / error / unfinished). A clear that fails after the confirm was saved → `unfinished`. `documentsLeftBehind` = the larger of the two answers | `refileDialog.fixRound1.test.ts` "D-R2" (7) |
+| D-R2 (**superseded by fix round 3, D-R4**: Clear never confirms) | Clear order | Clear = status-only confirm, then the clear body. A failed confirm sends no clear and is reported as it is (refused / error / unfinished). A clear that fails after the confirm was saved → `unfinished`. `documentsLeftBehind` = the larger of the two answers | `refileDialog.fixRound1.test.ts` "D-R2" (7) |
 | 6 | File to record on a saved attachment re-files the email (task 156) without saying so | Before the PUT, once a record is picked: "This files the email and its saved files to {record}." (`attachments-only-files-the-email`). Result line: "The email and its saved files were filed to {record}" | `SaveFlow.changeFiling.test.tsx` "finding 6" (the text shows before any PUT), and the existing per-document test now expects the new line |
 | 7 | Restricted veto tests | (tests only) | `InternalCaller_OnARestrictedCommunication_IsReported` (must-not-fire), `ResolvedEml_ExternalCaller_OnARestrictedCommunication_OmitsTheCommunicationIdAndRecord`, with the control `ResolvedEml_ExternalCaller_OnAStandardCommunication_CarriesTheCommunicationIdAndRecord`. These pass before and after, because the veto was already in place |
 | 8 | K3 | `apply()` refuses a Change whose record type is not in `refileTargetTypesFor(currentRecord)` (`isRefileTargetAllowed`) and sends no request. Messages whose shape does not validate were already ignored | `refileDialog.fixRound1.test.ts` "K3" (7) |
@@ -327,7 +327,7 @@ Brief: `notes/157-fix-round-2.md`, at `175a6e9016`.
 
 | # | Finding | Fix | Test (failing first at `175a6e9016`) |
 |---|---|---|---|
-| 1 | F2: Clear failing after a saved confirm leaves C confirmed under the old record | **Done in fix round 2b** (below). Round 2 returned it to the main session: the restore needs C's status from before the confirm, which the client did not have; the main session chose option (a), the identity answer carries it | see fix round 2b |
+| 1 | F2: Clear failing after a saved confirm leaves C confirmed under the old record | **Done in fix round 2b** (below); **reverted by fix round 3 (D-R4)**: Clear no longer confirms, so there is nothing to restore. Round 2 returned it to the main session: the restore needs C's status from before the confirm, which the client did not have; the main session chose option (a), the identity answer carries it | see fix round 2b |
 | 2 | F2: the pane kept the old filing after `unfinished`, but C had already moved (409 `refile_unfinished`, or a saved move whose confirm failed) | `SaveFlow.handleChangeFiling`: `unfinished` also calls `target.refresh()`. `refused` / `error` / `cancelled` / `unavailable` are unchanged | `SaveFlow.changeFiling.test.tsx` "fix round 2, finding 2" (red: `retry` called 0 times). `unfinished (M3)` is removed from the "old filing stays" table, which pinned the old behaviour |
 | 3 | F4: known limit (b) did not cover the communication path | Comment only, `DocumentEmailIdentityFilter` remarks (b): the status and body are identical, but an absent or unfiled C returns before the caller's check, so the timing and the `[THREAD-READ]` warning differ | — (comment) |
 | 4 | Notes | The "Finding: AppendTo on the catalog row" section is now the one-line K above. This section was added | — |
@@ -346,6 +346,8 @@ Brief: `notes/157-fix-round-2.md`, at `175a6e9016`.
 ## Fix round 2b (uac-r2 pass 1, item 1, 2026-12-15)
 
 Brief: `notes/157-fix-round-2b.md` (main-session decision, option a: the identity answer carries C's association status).
+
+**Reverted by fix round 3 (D-R4).** Both the restore (`restoreCommunicationStatus`, the Resolved skip, `currentStatus`) and the `communicationStatus` field (server and client) are gone; see "Fix round 3" below. This section is kept as history.
 
 ### Finding → fix → test
 
@@ -366,3 +368,31 @@ Brief: `notes/157-fix-round-2b.md` (main-session decision, option a: the identit
 - `dotnet format --verify-no-changes` on the changed C# files: clean.
 - office-addins: full jest 208 suites, 2640 tests, all pass. `npm run typecheck`: 68 errors, the same pre-existing set, none in changed files. `npm run build` (NODE_ENV=production, the deploy workflow env): exit 0, `dist/outlook/refile-dialog.html` emitted.
 - New suite `refileDialog.restoreStatus.test.ts` added to the task 157 block of `ci-gated-suites.txt`.
+
+## Fix round 3 (uac-r2 pass 2, 2026-12-15, at c9fa1ed991)
+
+Brief: `notes/157-fix-round-3.md`. Commits: `eb31d1b8dc` (brief), `0614291c45` (server: `communicationStatus` removed), `bcc6ac9f56` (client: `communicationStatus` and the restore removed), `fb7f307be1` (Clear never confirms), `e6a1b2d14e` (route test). The item 3 STOP condition was not hit: the route clears a C that is not Resolved.
+
+### Finding → decision → fix → test
+
+| # | Finding | Fix | Test (failing first) |
+|---|---|---|---|
+| F2 | When Clear confirmed first on a C that was not Resolved, task 158's mirror filed C's unfiled `.eml` and attachments under R, the record the user was leaving. If the clear then failed, round 2b's restore put the status back, but the documents stayed filed to R (`EmailDocumentFilingMirror` moves nothing on a non-Resolved status). | **D-R4 (main session; supersedes D-R2 and round 2b's restore): Clear never confirms.** `refileDialog.ts`: Clear = the clear PATCH alone (`buildClearBody`, the nine-key null body), whatever C's status. Outcome = the clear's own: 204/200 → `cleared` (with `documentsLeftBehind`), 403 → `refused{detail}`, 409 `refile_unfinished` → `unfinished` (the pane re-reads), anything else → `error`. A Resolved C's following documents are unfiled with it by the mirror, as before; a C that is not Resolved never had documents follow it (task 158), so they keep their own filing. Change keeps move-then-confirm (task 140). | Client: new `refileDialog.fixRound3.test.ts` (9, CI-gated): one PATCH, the clear body with no status key, for a Suggested, a Resolved, a no-status and an unstated C; 200 → cleared with its count; refused (Suggested and Resolved), 409 and 500, each one PATCH with the clear body. Red on `c9fa1ed991`: 7 failed, 2 passed (the Resolved cases, where round 2b already sent one PATCH). Server (must-fire): `CommunicationFullClearFilingPatchTests.TheDialogsClearBody_AloneOnASuggestedC_…` — the body alone on a Suggested C filed to a matter → 204/200, C holds no filing, its status is still Suggested, its `.eml` (filed on its own to another matter) keeps that filing and the mirror writes no document. The route needed no change, so the test passes on the old route; probe: sending round 1's confirm before the clear makes it fail (status found Resolved). |
+| — | `communicationStatus` was used only by the restore | Removed end to end (no unused field stays in the contract, CLAUDE.md §11): `DocumentIdentityResponse`, `FileAccessEndpoints`, both reads (`FindEmailCommunicationAsync`, `ReadableCommunicationAsync`; the `sprk_associationstatus` column is no longer fetched); `documentIdentityService.ts`, `SaveFlow.tsx`, `App.tsx` (`currentStatus`), `restoreCommunicationStatus`. The tests that only pinned it are deleted (the round 2b cases in `DocumentEmailIdentityCommunicationOnlyContractTests`, `documentIdentityService.communicationRecord.test.ts`, `SaveFlow.changeFiling.test.tsx`), and so is `refileDialog.restoreStatus.test.ts` (out of `ci-gated-suites.txt`). Every byte-identical refusal test is unchanged and green. | — (removal) |
+| opt. | uac-r2: assert C's access record in the (e) control | `CommunicationCrossTypeChangeAccessRefreshTests` control: C's access record has floor = Standard (the project), no own value, parents = the project and not the matter. | Pins existing behaviour; passes before and after. |
+
+### Test changes (updated deliberately: they pinned D-R2)
+
+- `refileDialog.fixRound1.test.ts`: the "D-R2" block is deleted (its cases are in `refileDialog.fixRound3.test.ts`); the finding 4 "Clear in flight" case now holds the clear itself.
+- `refileDialog.confirm.test.tsx`, `refileDialog.opener.test.ts`, `refileDialog.roundTrip.test.ts`: Clear makes one PATCH, with no status key.
+- `CommunicationFullClearFilingPatchTests.ConfirmThenClear_…` is renamed to the review panel Undo's order (the dialog no longer sends it); its assertions are unchanged.
+
+### Known limits (fix round 3)
+
+- A clear whose response is lost (network failure or no answer) comes back from `patchCommunicationFiling` as `error`. The dialog shows the error, and the pane keeps the old filing: it re-reads only on `changed`, `cleared` and `unfinished`, never on `error` (M3). If the clear was in fact saved, the pane shows the old record until the email is re-read (reopening the pane or the item). A retried Clear is harmless: the route accepts the null body on lookups that are already empty and answers 204.
+- A Clear on a C that is not Resolved leaves C at its status (for example Suggested, with no record). This is task 158's rule: its documents never followed it, so they keep their own filing.
+- Round 2b's known limits: round 2b recorded none in these notes, so there was nothing to drop.
+
+### Gates (fix round 3)
+
+GATES_PLACEHOLDER
