@@ -84,6 +84,29 @@ describe('useThreadPoll', () => {
     expect(messagesUrl).not.toContain('since=');
   });
 
+  it('without onUnread, a poll reads only the messages and never calls the unread-count endpoint (#1906)', async () => {
+    const { authenticatedFetch, onMessages } = setup({ onUnread: undefined });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(5000);
+    });
+
+    const urls = authenticatedFetch.mock.calls.map(c => String(c[0]));
+    expect(urls).toHaveLength(2); // initial load + one tick
+    expect(urls.filter(u => u.includes('unread-count'))).toEqual([]);
+    expect(onMessages).toHaveBeenCalledTimes(2);
+  });
+
+  it('with onUnread, each poll hands the unread count over as well', async () => {
+    const { onUnread } = setup();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(onUnread).toHaveBeenCalledWith(0);
+  });
+
   it('default cadence is ~5000ms — no second poll before 5000ms, a second poll fires at 5000ms', async () => {
     const { authenticatedFetch } = setup();
     await act(async () => {

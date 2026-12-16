@@ -295,6 +295,33 @@ describe('ConversationView', () => {
     expect(await screen.findByText('No messages yet.')).toBeInTheDocument();
   });
 
+  it('loads messages without calling the unread-count endpoint, whose count it has no badge to show (#1906)', async () => {
+    const authenticatedFetch = buildFetch([dto('m1', { body: 'hello there' })]);
+    renderView({ authenticatedFetch: authenticatedFetch as unknown as ConversationViewProps['authenticatedFetch'] });
+
+    expect(await screen.findByText('hello there')).toBeInTheDocument();
+    const urls = authenticatedFetch.mock.calls.map(c => String(c[0]));
+    expect(urls.some(u => u.includes('/threads/t1/messages'))).toBe(true);
+    expect(urls.filter(u => u.includes('/unread-count'))).toEqual([]);
+  });
+
+  it('a failing unread-count endpoint does not stop the conversation loading (#1906)', async () => {
+    const authenticatedFetch = throwingAuthenticatedFetch(async (url: string) =>
+      url.includes('/unread-count')
+        ? ({
+            ok: false,
+            status: 500,
+            headers: { get: () => 'application/json' },
+            json: async () => ({ detail: 'Server error' }),
+          } as unknown as Response)
+        : jsonResponse({ threadId: 't1', name: null, messages: [dto('m1', { body: 'still here' })], count: 1 })
+    );
+    renderView({ authenticatedFetch: authenticatedFetch as unknown as ConversationViewProps['authenticatedFetch'] });
+
+    expect(await screen.findByText('still here')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('renders an error state distinct from empty/loading when the initial load fails', async () => {
     renderView({ authenticatedFetch: buildFailingFetch() as unknown as ConversationViewProps['authenticatedFetch'] });
     expect(await screen.findByRole('alert')).toBeInTheDocument();
