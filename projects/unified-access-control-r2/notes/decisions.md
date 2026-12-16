@@ -2463,3 +2463,8 @@ Rulings:
 - Q3: keep the members public. InternalsVisibleTo would expose all internals; my starting position is reversed. Condition: an ArchTest that the BFF never calls FromQuery or Loaders (G5).
 - Q4: the sub-namespace is confirmed.
 - K: the reflection and `with` limits of the guard; the fake/live differences; `now` only feeds the year token.
+
+## 2026-12-16 — #4381 (411c-4) merged
+
+Merged on the owner's go in rules-engine's session as 5c5a18eed4 (parents 383e428ca1 and the AGREE head b4c399e7e4). The tree is identical to a clean merge-tree of those parents, so there was no manual resolution. Queued for build 92. The miss sweep's code-side turn-on prerequisites are complete once 92 is live: H-1 #4374, E-3/K-10 #4381, DateOnly verified. Both switches stay OFF until the owner's go here, which can only come after 92 is live.
+412-ip (1996ea26e5, base 57a6971456) is queued for two passes, pending a free reviewer slot.
