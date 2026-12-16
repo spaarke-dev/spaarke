@@ -1,6 +1,6 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-15 (tasks 063 and 016 merged into the branch; 015 steps 2 and 3 next)
+> **Last Updated**: 2026-12-16 (015 steps 1-3 merged; step 4 slice 4a PR #4380 open)
 > **Format**: CURRENT state only; rewritten at each checkpoint.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -8,8 +8,8 @@
 | Field | Value |
 |-------|-------|
 | **Branch** | `work/spaarke-data-onboarding-r1`. Master was merged 2026-12-13 at 9ec6ae2537 (31 conflicts, both sides kept). 063 was merged at ce159bc7db and pushed. 016 was merged at 165372061d and pushed (head 48c7ea250d). |
-| **Active** | 015 step 4, slice 4a (registry + row 1 server-owned columns), started 2026-12-16 on the owner's go. Worktree C:\code_files\spaarke-wt-onboarding-015-registry, branch work/onboarding-015-registry-columns (off master 126bbf399b + cherry-picked registry 65d561ad92). An opus implementer agent is building row 1; the main session reviews and commits. Plan and owner decisions (route A master slices; IP wiring last): notes/015-invariant-registry.md "Step 4: plan". |
-| **Next action** | When the implementer reports: check git status/diff, run the build and tests, commit, one opus review, publish size, then a PR with field-mapping-r1 (RecordTableRules), uac-r2 (the communication access column) and rules-engine-r1 (event writer-only pin) as reviewers. Then slice 4b. ip-module-r1 is asking its owner about 029f (IP loaders to Spaarke.Dataverse/Ip). |
+| **Active** | 015 step 4 slice 4a: PR #4380 OPEN (branch work/onboarding-015-registry-columns, head 8ed8f5b338, worktree C:\code_files\spaarke-wt-onboarding-015-registry). Registry + row 1 (ServerOwnedColumnRule) + review fixes. ArchTests 3541/3541, filtered unit 6570 pass, publish +6,880 B. Plan + decisions: notes/015-invariant-registry.md "Step 4: plan" and "Slice 4a review conditions". |
+| **Next action** | Send #4380 for review: field-mapping-r1 (RecordTableRules, RecordCreationService), uac-r2 (3 helper delegations, S2 guard allowance, contract row-1 clarification in notes/invariant-registry-contract.md), rules-engine-r1 (conditions 1-4, asked for the link). Merge only on the owner's go. Then slice 4b. OPEN OWNER QUESTION: make the 063 Bicep edit (customer.bicep/json) after 4a? (asked 2026-12-16, unanswered). Old worktrees to remove with Remove-WorktreeSafe.ps1: spaarke-wt-onboarding-015-mapping, -015-stamps, -column-sets. |
 
 ## Tasks
 
