@@ -153,16 +153,21 @@ internal static class IpCreatingActionColumns
 /// type code. (2) The right's filing type's creating Action code (<see cref="IpCreatingActionColumns"/>) is not empty and is the Action's type
 /// code (ordinal, trimmed). A read fault, including a missing IP column or table, is <see cref="IpActionEntryCodes.Unavailable"/> (retryable).</para>
 /// <para><b>Once (ruling 2).</b> The job is the evaluate job of the default pass: no pass key and no as-of come from IP. Its run id is
-/// deterministic (<see cref="RunRecorder.RunIdFor"/>) and so is its idempotency key, so the job evaluates the Action once however often it is
-/// delivered. A raise whose trusted run is complete is <see cref="IpActionEntryState.AlreadyEnqueued"/> and submits nothing; so is one whose
+/// deterministic (<see cref="RunRecorder.RunIdFor"/>) and so is its idempotency key, so every delivery works on the same run row, and the run
+/// completes at most once. A raise whose trusted run is complete is <see cref="IpActionEntryState.AlreadyEnqueued"/> and submits nothing; so is one whose
 /// trusted run is InProgress and not stale (uac-r2 pass 1 F2-1: a delivery may be live, and nothing leases a run, #4382), or InProgress with
 /// no readable last write. A trusted run that is Failed (its deliveries ran out), or InProgress and stale (<see cref="InProgressStaleAfter"/>
 /// since its last write: its message dead-lettered), is submitted again, and the job takes it up; a row at that id that is not the Action's trusted run is refused (<see cref="IpActionEntryCodes.RunUntrusted"/>). A repeat raise
-/// before the run completes submits another message with the same run id and idempotency key (Service Bus duplicate detection is off), which
-/// the job treats as a duplicate delivery of one run.</para>
+/// before the first delivery creates the run submits another message with the same run id and idempotency key (Service Bus duplicate detection
+/// is off), and both deliveries can execute (known limit K1): nothing leases a run (#4382), and the <c>sprk_event_intentkey</c> claim is what
+/// stops the same plan creating its Tasks twice.</para>
 /// <para><b>Callers.</b> Pinned (ArchTest <c>IpActionEntryCallerGuardTests</c>): no BFF method may call <see cref="RaiseAsync"/> except those
-/// on its allow-list, empty until IP task 062 adds its gateway with uac-r2's review. This type is one of the evaluate-job producers
-/// (<c>EvaluateActionProducerGuardTests</c>).</para>
+/// on its allow-list, empty until IP task 062 adds its gateway (<c>RulesEngineIpGateway</c>) with uac-r2's review. A future re-raise-only
+/// sweep needs its own entry, reviewed by uac-r2; it selects only existing app-created Actions with no trusted run (it never creates
+/// Actions), and before it gets an entry its path must also require (uac-r2's amended criterion): (a) a positive IP marker (IP's
+/// deterministic creating-Action id recomputed from the right and the trigger and matched, or a field-secured IP marker); (b)
+/// <c>modifiedby</c> the application and <c>modifiedonbehalfby</c> empty; (c) an active right and an active filing type. This type is one of
+/// the evaluate-job producers (<c>EvaluateActionProducerGuardTests</c>).</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <c>CompletionActionEnqueuer</c> (the engine's one producer of
 /// evaluate jobs, for Actions the engine itself records), <see cref="EvaluateActionJobHandler.CreateJob"/>, <see cref="RunRecorder"/>.
 /// (2) Extension: the enqueuer creates and claims its own engine Action from a completed engine Task and checks engine stamps; IP's Action is

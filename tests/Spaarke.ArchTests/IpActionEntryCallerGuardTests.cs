@@ -16,8 +16,12 @@ namespace Spaarke.ArchTests;
 /// <para><b>The allow-list is empty in task 412.</b> It will hold exactly one pinned caller, added by IP task 062 with uac-r2's review: IP chose
 /// shape B, so the expected entry is <c>Sprk.Bff.Api.Services.Ip.Engine.RulesEngineIpGateway</c> (the IP raise path, which runs in the request
 /// after the as-user AppendTo check and the Action write; under shape A it would be an IP job handler instead). A future re-raise-only sweep
-/// (it may only RE-RAISE existing app-created Actions that have no trusted run; it never creates Actions) needs its own entry, reviewed by uac-r2.
-/// Whoever adds an entry tests that caller's as-user check (or, for the sweep, its re-raise-only selection) in the same change.</para>
+/// (it may only RE-RAISE existing app-created Actions that have no trusted run; it never creates Actions) needs its own entry, reviewed by
+/// uac-r2. Whoever adds an entry tests that caller's as-user check (or, for the sweep, its selection) in the same change.</para>
+/// <para><b>Before a sweep is added to <see cref="AllowedCallers"/></b> (uac-r2's amended criterion, pass 1), its path must also require:
+/// (a) a positive IP marker: IP's deterministic creating-Action id recomputed from (right, trigger) and matched, or a field-secured IP marker;
+/// (b) <c>modifiedby</c> the application and <c>modifiedonbehalfby</c> empty; (c) an active right and an active filing type (the entry point
+/// checks neither row's state).</para>
 /// <para><b>Receivers.</b> A call through a subclass-typed receiver references <see cref="IpActionEntry.RaiseAsync"/> itself, so it is seen.
 /// A call through an interface would reference the interface's method instead, so the entry point implements no interface and no BFF type
 /// derives from it (both pinned here): an interface could then only be bridged by a type whose own body calls the method, and the scan sees
@@ -28,7 +32,11 @@ namespace Spaarke.ArchTests;
 /// </summary>
 public sealed class IpActionEntryCallerGuardTests
 {
-    /// <summary>The BFF types allowed to call <see cref="IpActionEntry.RaiseAsync"/>. EMPTY until IP task 062 (see the class summary).</summary>
+    /// <summary>
+    /// The BFF types allowed to call <see cref="IpActionEntry.RaiseAsync"/>. EMPTY until IP task 062 (see the class summary). A sweep entry
+    /// needs (a) a positive IP marker, (b) <c>modifiedby</c> the application with <c>modifiedonbehalfby</c> empty, and (c) an active right and
+    /// filing type, each tested, before it is added here.
+    /// </summary>
     private static readonly Type[] AllowedCallers = [];
 
     private static readonly Lazy<IReadOnlyList<Type>> BffTypes = new(() => typeof(Program).Assembly.GetTypes());
