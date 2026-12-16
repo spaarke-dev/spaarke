@@ -30,7 +30,8 @@ All to `src/server/shared/Spaarke.Dataverse/Ip/Registration/`, namespace `Spaark
   `IpNumberReads(IpRecordLookup Record, Func<QueryExpression, CancellationToken, Task<EntityCollection>> Query)`; `Query` also serves the set loaders.
 - Build it with an app-only query function: `IpInvariantReads.FromQuery(query, now)`. A record by id is one `TopCount = 1` query on
   `{table}id`; a Web API lookup name `_column_value` is asked as `column`; the siblings are one query on `sprk_ipfilingtype_ref`
-  (IP type, route, filing kind, code not starting `XX-`); a paged or throwing sibling query is `null` (fails closed).
+  (IP type, route, filing kind, code not starting `XX-`); a paged or throwing sibling query is `null` (fails closed). A by-id read that throws, or answers `null`, is not caught: the exception
+  propagates out of the loader and the registry fails the chunk closed (it never reads as "not found" or "unreadable" for one key).
 - Principal: nothing here builds one. The registry passes the host's own `InvariantWriteContext` (its Migration principal) to each loader;
   none reads it. `IpRuleFactLoaders.LoadAsync`/`RunAsync` and `IpNumberingFactLoaders.LoadAsync` are the BFF's run path and need a context
   passed at construction, otherwise they throw.
@@ -79,3 +80,31 @@ InternalsVisibleTo decision for the owner.
 - K2: the library's public surface is larger than a host needs (see Visibility).
 - K3: the moved loaders still carry "BFF write path" wording in older remarks where the behaviour is the BFF's; no behaviour depends on it.
 - K4: the full-solution `dotnet format` check was run on the changed files only.
+
+## uac-r2 pass 1 fixes (2026-12-16)
+
+Branch `ip-r1/task-029f`, on `426242fe88`. Commits: `7316d1dc9b` (F2, F3 and the by-id null answer) and `443ca6f2c4` (the BFF guard and the principal-guard hardening).
+
+| Finding | Fix | Where |
+|---|---|---|
+| F2 closed reason | `sprk_nonroutine` was accepted only as Web API text, so through `FromQuery` (a `bool`) every closed reason read Unreadable and every closed right was refused undecided. Now a `bool`, or text that parses as one, is an answer (`HasFlag`); a missing column or any other value is still Unreadable. | `IpFilingTypeReader.cs:170` (use), `:387` (`HasFlag`) |
+| F2 other parsers | Checked each against SDK typed values: stage and office choices (`OptionSetValue`), flags (`bool`), link-type applicable types (`OptionSetValueCollection`), lookups (`EntityReference`, `Guid`, text), `statecode` all already parsed. The one other gap: a filing type or office row that carries its id only as the `{table}id` `Guid` column (the row's own `Id` unset) lost its id; `PrimaryIdOf` falls back to the column. Money and `DateTime` are not read by any IP loader. | `IpFilingTypeReader.cs:400` (`PrimaryIdOf`), `:269`, `:292` |
+| F2 remark | The class remark now lists the typed values the parsers take, and says `IpInvariantRegistrationTests` pins each on typed rows. | `IpFilingTypeReader.cs:49-53` |
+| F3 null answer | A `null` answer to a by-id read throws `InvalidOperationException` (table and id only) instead of reading as "not found", so the numbering `RecordTextLoader` cannot silently drop the office code or suffix from a number. | `IpInvariantRegistration.cs:77-78` |
+| F4 comments | "makes the key unreadable" is replaced: a throwing by-id read is not caught by `CallerLoader`; it propagates and the registry fails the chunk closed. | `IpInvariantRegistration.cs:27-29`, `IpFilingTypeReader.cs:123-126`, notes line 33 |
+| Ruling Q3 condition | New guard: nothing in `Sprk.Bff.Api` references `IpInvariantReads.FromQuery` or `IpInvariantRegistration.Loaders`. The BFF's `IpRuleFactAdapters` uses only the `IpRuleFactLoaders` and `IpNumberingFactLoaders` constructors, so the guard holds as worded and the BFF needed no change. | `tests/Spaarke.ArchTests/IpBffAppOnlyRegistrationGuardTests.cs` |
+| Guard hardening | The no-principal guard also flags a method (a lambda included) in `Spaarke.Dataverse.Ip*` that returns an `InvariantPrincipal`, and a call to a principal's `<Clone>$`. | `IpMigrationPrincipalGuardTests.cs` (`PrincipalReturners`, `PrincipalClones`) |
+
+New tests:
+- `IpInvariantRegistrationTests`: `FromQuery_ReadsTheClosedReasonStageOfficeLinkTypeAndParentRight_FromTypedSdkValues` (bool, `OptionSetValue`, `OptionSetValueCollection`, `EntityReference`, `Guid` primary id column), `AClosedReason_ThatDoesNotSayWhetherItIsNonRoutine_IsUnreadable_NeverRoutine`, `AClosedReason_FromTheWebApisText_StillReads` (2 cases), `AClosedReason_WithATextThatIsNotAYesNo_IsUnreadable`, `AFilingTypeRow_WithOnlyThePrimaryIdColumn_KeepsItsId`, `FromQuery_ANullAnswerToAByIdRead_IsAFailure_NeverNothingFound` (the read and the `RecordText` loader).
+- `IpFilingTypeReaderParseTests` (new file): known values parse; an unknown parent rule and an unknown treaty group are each undecided (parse, read and the sibling list). Mutation check: removing `!Enum.IsDefined((IpParentRule)p)` fails 3 of these 5; removing `!Enum.IsDefined((IpTreatyGroup)g)` fails 2. The treaty-group guard already existed; neither guard is missing.
+- ArchTests: `IpBffAppOnlyRegistrationGuardTests` (3: real BFF assembly empty; must-fire for `FromQuery` and for `Loaders`; must-not-fire for the loader constructors), and in `IpMigrationPrincipalGuardTests` the return and clone scans (real assembly empty; must-fire and must-not-fire controls, each fixture tripping only its own scan).
+
+Fail-before evidence: with the new tests added and the source at `426242fe88`, the two registration and parse test classes ran 22 tests: 4 failed, 18 passed. The failures: `FromQuery_ReadsTheClosedReasonStageOfficeLinkTypeAndParentRight_FromTypedSdkValues` (closed reason `Unreadable`, expected `Read`), `AClosedReason_WithATextThatIsNotAYesNo_IsUnreadable` (the old check took any string), `AFilingTypeRow_WithOnlyThePrimaryIdColumn_KeepsItsId` (id was empty), `FromQuery_ANullAnswerToAByIdRead_IsAFailure_NeverNothingFound` (no exception). After the fix: 22 passed. The enum-guard tests passed before (the guards existed); their evidence is the mutation run above.
+
+Known limits (added by this pass):
+- The fake query differs from live Dataverse: `MoreRecords` is set only at the 5,000 limit; a timeout propagates and fails closed; activity tables would use `activityid`, but none are read.
+- `now` feeds only the year token of the family number; no refusal depends on it.
+- The no-principal guard does not cover reflection, or `with` on a principal a method was given (that only copies, so it cannot widen anything; the clone scan flags it in `Spaarke.Dataverse.Ip*` anyway).
+
+Rulings recorded: Q3 keeps the registration's members public, on condition of `IpBffAppOnlyRegistrationGuardTests` (the BFF checks as the user and never reaches the app-only reads); Q4 confirms the `Spaarke.Dataverse.Ip.Registration` sub-namespace.
