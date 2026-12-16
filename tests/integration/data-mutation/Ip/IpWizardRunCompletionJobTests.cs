@@ -16,6 +16,7 @@ using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.Signals;
 using Sprk.Bff.Api.Tests.Services.Signals;
@@ -61,6 +62,7 @@ public sealed class IpWizardRunCompletionJobTests
     private readonly List<Entity> _created = [];
     private readonly (DecisionRecordWriterTests.Harness H, DecisionRecordWriter Writer) _records = DecisionRecordWriterIpFamilyWizardTests.World();
     private readonly Mock<IGenericEntityService> _shareReads = new();
+    private readonly List<JobContract> _submitted = [];
     private int _version = 10;
     private int _failProgress;
     private bool _failCreate;
@@ -142,6 +144,19 @@ public sealed class IpWizardRunCompletionJobTests
         services.AddSingleton(new IpWizardRunWriter(_world.Entities.Object, _resolver, new FakeTimeProvider(new DateTimeOffset(2026, 12, 14, 9, 0, 0, TimeSpan.Zero)), _log.For<IpWizardRunWriter>()));
         services.AddSingleton(new IpWizardLinkWriter(_world.Entities.Object, _resolver, _log.For<IpWizardLinkWriter>()));
         services.AddSingleton(_records.Writer);
+        // Task 037b b4 (owner 2026-12-15): the queue, as production's does, records every job any code path hands it. The job submits none today.
+        var queue = new Mock<JobSubmissionService>(MockBehavior.Loose,
+            Microsoft.Extensions.Options.Options.Create(new Sprk.Bff.Api.Configuration.ServiceBusOptions { QueueName = "sdap-jobs" }),
+            NullLogger<JobSubmissionService>.Instance, new Mock<Azure.Messaging.ServiceBus.ServiceBusClient>().Object);
+        queue.Setup(j => j.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>()))
+            .Callback((JobContract job, CancellationToken _) => _submitted.Add(job)).Returns(Task.CompletedTask);
+        queue.Setup(j => j.SubmitCommunicationJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>()))
+            .Callback((JobContract job, CancellationToken _) => _submitted.Add(job)).Returns(Task.CompletedTask);
+        queue.Setup(j => j.SubmitToNamedQueueAsync(It.IsAny<JobContract>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback((JobContract job, string _, CancellationToken _) => _submitted.Add(job)).Returns(Task.CompletedTask);
+        queue.Setup(j => j.ScheduleJobAsync(It.IsAny<JobContract>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
+            .Callback((JobContract job, DateTimeOffset _, CancellationToken _) => _submitted.Add(job)).Returns(Task.CompletedTask);
+        services.AddSingleton(queue.Object);
         // uac-r2's real per-child mirror; its reads are counted. No Secure Record business unit is found, so each call answers NotApplicable.
         _shareReads.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>())).ReturnsAsync(new EntityCollection());
         services.AddScoped(_ => new SecureChildShareSynchronizer(_shareReads.Object, null!, null!, new ConfigurationBuilder().Build(),
@@ -1317,6 +1332,67 @@ public sealed class IpWizardRunCompletionJobTests
         var record = Records.Should().ContainSingle().Subject;
         Facts(record).GetProperty(DecisionRecordWriter.IpFamilyWizardCompletedTheRunFact).ValueKind.Should().Be(JsonValueKind.Null);
         record.GetAttributeValue<EntityReference>("sprk_confirmedby").Id.Should().Be(PersonA);
+    }
+
+    // =====================================================================================
+    // Task 037b b4 (owner 2026-12-15): a completed run raises no creating Action and no rules trigger in R1
+    // =====================================================================================
+
+    /// <summary>What the job (and the writers it calls) created, by table: the run's links and its Decision Records, nothing else.</summary>
+    private IEnumerable<string> CreatedTables() => _created.Concat(Records).Select(e => e.LogicalName).Distinct(StringComparer.Ordinal);
+
+    [Fact(DisplayName = "037b b4 control (must fire): the harness sees a rules.evaluate submission and a sprk_event create made through the services the job holds")]
+    public async Task TheHarness_SeesARulesEvaluateSubmission_AndASprkEventCreate_IfTheJobsServicesAreUsedThatWay()
+    {
+        var services = Services();
+
+        await services.GetRequiredService<JobSubmissionService>().SubmitJobAsync(
+            EvaluateActionJobHandler.CreateJob(new EvaluateActionPayload(Guid.NewGuid(), M0, Family, "ipmember"), "t-control"), default);
+        await services.GetRequiredService<IGenericEntityService>().CreateAsync(new Entity("sprk_event", Guid.NewGuid()), default);
+
+        _submitted.Should().ContainSingle().Which.JobType.Should().Be(EvaluateActionJobHandler.JobTypeName);
+        EvaluateActionJobHandler.JobTypeName.Should().Be("rules.evaluate");
+        CreatedTables().Should().Contain("sprk_event");
+    }
+
+    [Theory(DisplayName = "037b b4 (owner 2026-12-15): a Completed run writes no sprk_event row and submits no job at all (no rules.evaluate), on the first delivery and on a record-only redelivery")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ACompletedRun_WritesNoSprkEvent_AndSubmitsNoRulesEvaluate_OnTheFirstDeliveryAndOnARecordOnlyRedelivery(bool recordOnlyRedelivery)
+    {
+        AddMemberRight(M0, 0);
+        AddMemberRight(M1, 1);
+        AddRun("paris-filing", inputs: Inputs("paris-filing"));
+
+        var first = await Handler().ProcessAsync(Job(delivery: 1), default);
+        first.Status.Should().Be(JobStatus.Completed);
+        if (recordOnlyRedelivery)
+        {
+            // The run is Completed, so the next delivery is the record-only pass (b3b Q1 ruling (a)); it must raise nothing either.
+            Status.Should().Be(IpWizardRunStatus.Completed);
+            (await Handler().ProcessAsync(Job(delivery: 2), default)).Status.Should().Be(JobStatus.Completed);
+        }
+
+        Status.Should().Be(IpWizardRunStatus.Completed);
+        CreatedTables().Should().BeEquivalentTo([IpLinks.LinkTable, "sprk_decisionrecord"], "the job creates links and its Decision Record, never an Action (sprk_event)");
+        _submitted.Where(j => j.JobType == EvaluateActionJobHandler.JobTypeName).Should().BeEmpty("no rules.evaluate trigger at completion: wizard members are Planned, and 062 triggers them when their base date is set");
+        _submitted.Should().BeEmpty("the completion job submits no job of any type");
+    }
+
+    [Fact(DisplayName = "037b b4 (owner 2026-12-15): a Failed run writes no sprk_event row and submits no job (no rules.evaluate)")]
+    public async Task AFailedRun_WritesNoSprkEvent_AndSubmitsNoRulesEvaluate()
+    {
+        AddMemberRight(M0, 0);
+        AddMemberRight(M1, 1);
+        AddRun("paris-filing", inputs: Inputs("paris-filing"));
+        _failCreate = true;
+
+        var outcome = await Handler().ProcessAsync(Job(delivery: JobContract.MaxDeliveryCount), default);
+
+        outcome.ErrorMessage.Should().Be(IpWizardRunCompletionJobHandler.LinksFailedReason);
+        Status.Should().Be(IpWizardRunStatus.Failed);
+        CreatedTables().Should().BeEquivalentTo(["sprk_decisionrecord"], "a Failed run leaves only its Failed Decision Record: no link, no Action");
+        _submitted.Should().BeEmpty("a Failed run triggers nothing");
     }
 
     private string Snapshot() => string.Join("|", Run.Attributes.OrderBy(a => a.Key, StringComparer.Ordinal).Select(a => a.Key + "=" + Text(a.Value)));
