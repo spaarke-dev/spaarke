@@ -107,6 +107,7 @@ $Tables = @(
             @{ N = 'sprk_formsections'; D = 'Form sections'; K = 'Memo'; Max = 4000; Desc = 'Comma-separated names of the form sections to show.' },
             @{ N = 'sprk_numbersuffix'; D = 'Number suffix'; K = 'String'; Max = 10; Desc = 'Letter added to the right reference number, e.g. P, C, D. Spaarke-maintained; the firm value is in Firm suffix override.' },
             @{ N = 'sprk_identitydiscriminator'; D = 'Identity discriminator part'; K = 'String'; Max = 10; Desc = 'Fixed first part of the identity discriminator: UP on EP-PAT-UP, empty elsewhere. Spaarke-maintained, NOT firm-editable.' },
+            @{ N = 'sprk_creatingactioncode'; D = 'Creating Action code'; K = 'String'; Max = 50; Desc = 'Rules engine catalog code of the Action raised when a right of this type gets its base date (task 062): ASSET.FILING.RECORDED or ASSET.NATIONAL_PHASE_ENTRY.RECORDED; empty raises none. Spaarke-maintained, NOT firm-editable.' },
             @{ N = 'sprk_contentversion'; D = 'Content version'; K = 'String'; Max = 50; Desc = 'Version of the reference-data release that wrote the row (NFR-08).' },
             @{ N = 'sprk_sourcenote'; D = 'Source note'; K = 'Memo'; Max = 4000; Desc = 'Where the row content comes from (NFR-08).' },
             @{ N = 'sprk_firmnameoverride'; D = 'Firm name override'; K = 'String'; Max = 200; Desc = 'FIRM-EDITABLE. The firm display name; the Spaarke-maintained name is never overwritten.' },
