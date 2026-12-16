@@ -2357,3 +2357,14 @@ Merged on the owner's go in rules-engine's session as 126bbf399b (parents 0a9699
   - Optional hardening: reject a stored first-attempt date later than today.
   - Known limits accepted: K-17, K-18, K-19, Redis slowness, window wording.
   - Runbook K1, the 14-day cap from the due date, is the author's addition and is not in option (b). The owner needs to confirm the value.
+
+## 2026-12-16 — Build 91 ready; K-21 decided; 411c-4 pass 2 running
+
+- Build 91 60a033bfa1 passed: Release build 0/0, unit tests 68,743/0, ArchTests 3,629/0. Pushed as refs/heads/deploy/dev-build-91. Waiting for the owner's go in this session for the exact SHA. mcp-r2 relayed the owner's "Yes, when posted" from before the SHA existed; that is not a go here.
+- K-21 (411c-4's 14-day cap from the due date): the owner answered "Keep 14 days" in rules-engine's session. This is a design decision, so the relay is accepted. Closed.
+- 411c-4 pass-1 fixes at d79a1aee2d: two tests added, future stored dates rejected, lifetime set to the cap. Opus full pass 2 running.
+- Coming from data-onboarding-r1: an EngineRightStampGuardTests allowance for one sprk_engineright mention in the RecordColumnSets refusal set. Conditions:
+  - rules-engine's conditions, plus:
+  - refusal-only use shown by a guard;
+  - a full-equality pin to EngineEventColumns.WriterOnly;
+  - two Opus passes.
