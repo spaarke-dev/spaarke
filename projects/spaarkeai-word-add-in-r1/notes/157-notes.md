@@ -420,10 +420,16 @@ Failing first on `7de2d46d57`: (1)-(3) fail, (4) passes (it pins unchanged behav
 
 Updated deliberately (they pinned stay-open-after-unfinished): `refileDialog.confirm.test.tsx` (the three "status step that fails" cases), `refileDialog.opener.test.ts` (409 case), `refileDialog.roundTrip.test.ts` (unfinished case; the page no longer gets an answer, so it asserts the pane's settle and close), `refileDialog.fixRound3.test.ts` (clear 409 case). `sentToPage` in `refileDialog.confirm.test.tsx` became unused and was removed.
 
+### Pane notice on unfinished (coordinator follow-up, same round)
+
+Closing the dialog silently on `unfinished` left the user with no explanation. The pane now says it itself: `SaveFlow.tsx` `handleChangeFiling`, after `target.refresh()`, sets `filingChangeUnfinished` and calls `announce(FILING_CHANGE_UNFINISHED_TEXT, 'polite')` (the pane already announces `changed` / `cleared`). The text, defined next to `CHANGE_NEEDS_NEWER_OUTLOOK_TEXT` in `refileDialogProtocol.ts`: "The filing change did not finish. The filing shown is the email's current filing; use Change to try again." It shows in a visible warning `MessageBar` (`data-testid="filing-change-unfinished"`, the same kind the pane uses for its other non-blocking notices), rendered in both the pre-save form and the saved form, and stays until the next Change starts. Refused / error / cancelled / unavailable / changed / cleared show nothing new.
+
+Tests (`SaveFlow.changeFiling.test.tsx`, new "fix round 4" block; the visible element is found with `.filter(el => !el.closest('.sr-only'))`): the visible message appears after unfinished and the re-read, beside the re-read filing and its Change button; the same text reaches the sr-only live region; no other outcome shows it; the next Change clears it. Failing first against HEAD `SaveFlow.tsx`: the visible-message, announced and next-Change-clears cases fail (3 failed / 30 passed); with the change 33 pass. The suite's header comment is updated.
+
 ### Known limits (fix round 4)
 
-- The dialog closes without a message of its own on `unfinished`; the pane re-reads the filing but does not announce that the move did not finish (the old text "The move did not finish; try again" in `RefileDialogPage` is now unreachable for that outcome). Whether the pane should announce it is a product call; not added here.
-
+- None open. The earlier limit (the dialog closed with no message of its own on `unfinished`, and the pane did not announce it) is resolved by the pane notice above.
+- The notice is both a `MessageBar` (which Fluent announces on mount) and an `announce()` call, so a screen reader may read it twice; the other pane notices use the MessageBar alone. Kept as the coordinator asked (announce like `changed` / `cleared`); drop the `announce()` line if the double read is a problem.
 ### Gates (fix round 4)
 
-Full office-addins jest: 209 suites, 2624 tests, all pass. `npm run typecheck`: 68 errors (the known 68; none in changed files). `npm run build` with NODE_ENV=production and the deploy-office-addins.yml env values: exit 0, no errors.
+Full office-addins jest: 209 suites, 2633 tests, all pass. `npm run typecheck`: 68 errors (the known 68; none in changed files). `npm run build` with NODE_ENV=production and the deploy-office-addins.yml env values: exit 0, no errors.
