@@ -159,14 +159,16 @@ describe('Change / Clear protocol, page ↔ pane', () => {
     await expect(outcome).resolves.toEqual({ kind: 'refused', detail });
   });
 
-  it('unfinished: the page is told; closing returns unfinished to the pane', async () => {
+  // Fix round 4 (updated deliberately; was "the page is told, closing returns unfinished"): an unfinished outcome ends the
+  // dialog, so the pane settles and closes it and the page gets no answer.
+  it('unfinished: the pane settles unfinished and closes the dialog at once', async () => {
     respond(409, { title: 'Conflict', status: 409, reasonCode: 'refile_unfinished' });
     const outcome = openPane();
     const { bridge } = await connectRefileDialog(pageUi);
 
-    await expect(bridge.change(MATTER_ROW)).resolves.toEqual({ status: 'unfinished' });
-    bridge.close();
+    void bridge.change(MATTER_ROW);
     await expect(outcome).resolves.toEqual({ kind: 'unfinished' });
+    expect(closed).toHaveBeenCalled();
   });
 
   it('cancel: nothing is sent to the server; the pane gets cancelled', async () => {

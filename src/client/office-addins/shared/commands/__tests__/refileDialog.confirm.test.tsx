@@ -50,10 +50,6 @@ const answer = (status: number, body?: unknown) => ({
   },
 });
 
-function sentToPage(): Array<Record<string, unknown>> {
-  return dialog.messageChild.mock.calls.map(([raw]) => JSON.parse(raw as string) as Record<string, unknown>);
-}
-
 async function fromPage(message: Record<string, unknown>): Promise<void> {
   handlers.dialogMessageReceived!({ message: JSON.stringify(message) });
   for (let i = 0; i < 20; i++) await Promise.resolve();
@@ -153,10 +149,10 @@ describe('Change confirms the email (status-only PATCH after the move)', () => {
     const outcome = track(open());
     await fromPage({ type: 'change', requestId: 7, record: OTHER_MATTER });
 
-    expect(sentToPage()).toContainEqual({ type: 'apply-result', requestId: 7, result: { status: 'unfinished' } });
-    expect(outcome.settled()).toBe(false);
-    expect(dialog.close).not.toHaveBeenCalled();
-    handlers.dialogEventReceived!({ error: 12006 });
+    // Fix round 4 (updated deliberately; was "shown in the dialog, outcome on close"): an unfinished outcome ends the
+    // dialog - it settles at once and closes.
+    expect(outcome.settled()).toBe(true);
+    expect(dialog.close).toHaveBeenCalled();
     await expect(outcome.value).resolves.toEqual({ kind: 'unfinished' });
   });
 

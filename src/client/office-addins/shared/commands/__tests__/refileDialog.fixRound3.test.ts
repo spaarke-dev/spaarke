@@ -173,8 +173,10 @@ describe('D-R4: Clear never confirms — exactly one PATCH, the clear body', () 
 
     expect(mockFetch).toHaveBeenCalledTimes(1);
     expect(bodies()[0]).toEqual(CLEAR_BODY);
-    expect(sentToPage()).toContainEqual({ type: 'apply-result', requestId: 4, result: { status: 'unfinished' } });
-    handlers.dialogEventReceived!({ error: 12006 });
+    // Fix round 4 (updated deliberately; was "shown in the dialog, outcome on close"): an unfinished outcome ends the
+    // dialog - it settles at once and closes, nothing is sent to the page.
+    expect(outcome.settled()).toBe(true);
+    expect(dialog.close).toHaveBeenCalled();
     await expect(outcome.value).resolves.toEqual({ kind: 'unfinished' });
   });
 

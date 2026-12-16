@@ -271,14 +271,15 @@ describe('Change', () => {
     await expect(outcome.value).resolves.toEqual({ kind: 'refused', detail });
   });
 
-  it('409 refile_unfinished → unfinished in the dialog, and the outcome on close (the pane keeps the old filing)', async () => {
+  // Fix round 4 (updated deliberately; was "shown in the dialog, outcome on close"): an unfinished outcome ends the dialog.
+  it('409 refile_unfinished → settles unfinished at once and closes the dialog (the pane re-reads the filing)', async () => {
     respond(409, { title: 'Conflict', status: 409, detail: 'x', reasonCode: 'refile_unfinished' });
-    const outcome = open();
+    const outcome = track(open());
     await fromPage({ type: 'change', requestId: 4, record: PROJECT_ROW });
 
-    expect(sentToPage()).toContainEqual({ type: 'apply-result', requestId: 4, result: { status: 'unfinished' } });
-    handlers.dialogEventReceived!({ error: 12006 });
-    await expect(outcome).resolves.toEqual({ kind: 'unfinished' });
+    expect(outcome.settled()).toBe(true);
+    expect(dialog.close).toHaveBeenCalled();
+    await expect(outcome.value).resolves.toEqual({ kind: 'unfinished' });
   });
 });
 
