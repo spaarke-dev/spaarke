@@ -2329,3 +2329,11 @@ Head ddd7f7ee81 (base master ef1057e236), Opus pass 1 of 2.
 - Rulings: K-10 K (memoize the confirmed right per source Action before turn-on, recommended); K-11 not accepted as written, the post-fix same-right redirect is K under E-1; K-12 K; K-13 K (fails closed, bounded by 700 §8); watch-item lapse via evaluation K until Q-404-1; the gap between the resolver and reader reads is K.
 - Clean: reader overload (only from the evaluate job; old path unchanged), failure paths plan nothing, only read faults retry, ids-only logs, K-1 sound. 8/9 mutants red.
 - Pass 2 after fixes. Both switches stay off on DEV.
+
+## 2026-12-16 — 411c-3 pass 2: CHANGES (K-14 reversed)
+
+Head fcc3f7bafb, Opus full pass 2 of 2. All pass-1 fixes hold: the date check uses the persisted first-delivery instant in the office zone (same trust rule as the sweep); M6 equivalence real; server due filter matches date-only storage; Rulings A/C, fail-closed, K-1 sound; K-15/K-16 accurate.
+- F1 (reverses my pass-1 K-14 acceptance): an edited TaskMissed Action can name a past-due watch item, which under W1 the sweep never marks missed and the recorder holds; the evaluation would then lapse it, an outcome the engine cannot otherwise produce. Fix: refuse a regarded member with the watch member key (rules.evaluate.missed_task_watch_held), removed together with the W1 hold at Q-404-1; tests flipped accordingly.
+- F4: K-11 wording (watch items are not "really missed"); the date-only precondition also covers the new server-side due-date filter.
+- K: inter-instance clock skew at office midnight.
+- Next: scoped check of the fix diff.
