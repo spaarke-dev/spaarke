@@ -230,18 +230,6 @@ export function confirmCommunicationFiling(request: CommunicationFilingRequest):
   return patchCommunicationFiling(request, buildConfirmBody());
 }
 
-/**
- * Task 157 fix round 2b: put C's association status back to `prior` (`null` = no status) — the same route, a status-only
- * body (the review panel Undo's retry shape; the route accepts a defined value or null). Sent by the dialog only when a
- * Clear failed after its confirm was saved.
- */
-export function restoreCommunicationStatus(
-  request: CommunicationFilingRequest,
-  prior: number | null
-): Promise<CommunicationFilingOutcome> {
-  return patchCommunicationFiling(request, { sprk_associationstatus: prior });
-}
-
 /** Clear: unfile C (and its email documents) from `current`. */
 export function clearCommunicationFiling(
   request: CommunicationFilingRequest,

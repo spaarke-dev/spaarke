@@ -339,9 +339,8 @@ export const App: React.FC<AppProps> = ({
   const [unsavedEmailSavedAttachmentFiles, setUnsavedEmailSavedAttachmentFiles] = useState<
     SavedAttachmentFile[] | undefined
   >(undefined);
-  // Fix round 2b: with C's association status (absent → none), which the Clear dialog puts back after a failed clear.
   const [unsavedEmailCommunication, setUnsavedEmailCommunication] = useState<
-    { communicationId: string; record: ResolvedRelatedRecord; status?: number } | undefined
+    { communicationId: string; record: ResolvedRelatedRecord } | undefined
   >(undefined);
   const [documentIdentity, setDocumentIdentity] = useState<DocumentIdentityState | undefined>(() => {
     try {
@@ -552,7 +551,7 @@ export const App: React.FC<AppProps> = ({
     let standaloneNames: string[] | undefined;
     let standaloneCounts: SavedAttachmentCounts | undefined;
     let standaloneFiles: SavedAttachmentFile[] | undefined;
-    let communication: { communicationId: string; record: ResolvedRelatedRecord; status?: number } | undefined;
+    let communication: { communicationId: string; record: ResolvedRelatedRecord } | undefined;
     try {
       const keys = hostAdapter.getEmailIdentityKeys ? await hostAdapter.getEmailIdentityKeys() : null;
       outcome = await resolveEmailIdentity(keys, (names, counts, extras) => {
@@ -561,11 +560,7 @@ export const App: React.FC<AppProps> = ({
         standaloneFiles = extras?.savedAttachmentFiles;
         communication =
           extras?.communicationId && extras.communicationRecord
-            ? {
-                communicationId: extras.communicationId,
-                record: extras.communicationRecord,
-                ...(extras.communicationStatus !== undefined ? { status: extras.communicationStatus } : {}),
-              }
+            ? { communicationId: extras.communicationId, record: extras.communicationRecord }
             : undefined;
       });
     } catch (err) {
