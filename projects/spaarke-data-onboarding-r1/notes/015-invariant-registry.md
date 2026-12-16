@@ -96,3 +96,13 @@ PR #4371 (branch work/onboarding-015-stamp-core, c1f2d1a09a + 7fe4cd2c97), merge
 - 4d: derivations: rows 3 (fill-only mapping, conditions 3a/3b/3d), 4 (stamp over the parent fact), 7 (Access Permission), NEW-7/NEW-8.
 - 4e: owner and secure: row 5/15 (B), row 6 (X via the effective-secure check), NEW-4/NEW-5, the uac-r2 owner-out-of-scope refusal (`invariant.owner_out_of_scope`).
 - 4f (last): Migration-producer ArchTest + IP wiring (waits on IP 029f reaching the job). 2026-12-16: ip-module-r1's owner approved 029f (projects/spaarke-ip-module-r1/tasks/029f-ip-invariant-registration-shared-library.poml, e851dbaa36; not started). It moves IpInvariantRegistration and the three loader files to Spaarke.Dataverse/Ip and reaches master with the IP branch; ip-module-r1 will send the public names when done.
+
+**Slice 4a review conditions (2026-12-16).** rules-engine-r1 agrees in principle to the shared event writer-only set and the narrow `EngineRightStampGuardTests` allowance. Its conditions:
+1. The pin test checks members, count and comparer, with a must-fire control.
+2. The allowance is located by file AND by the `EventWriterOnlyColumns` initializer. Must-fire controls: a second mention, another shared file, and a mention outside the initializer.
+3. The set is refusal-only: never written, never read to supply a value.
+4. Nothing in the onboarding path writes the engine stamps, including through mapping.
+
+The guard is an S2 trust guard, so the allowance also needs uac-r2's agreement; send uac-r2 the PR directly.
+
+**Carry to slice 4d (from condition 4 and review finding 1):** row 1 judges only source-supplied columns (`InvariantRow.SuppliedColumns`), so a DERIVED value bypasses it. Every derivation must therefore refuse to propose a server-owned or writer-only column. In particular, the fill-only mapping's protected set must include `RecordColumnSets.EventWriterOnlyColumns` and the R1 policies' table-owned sets. Add a registry-level must-fire test: a derivation proposing `sprk_engineright` is rejected.
