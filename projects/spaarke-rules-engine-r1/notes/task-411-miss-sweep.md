@@ -119,6 +119,7 @@ FIX on two sweep-loop items, both fixed in one commit: F1 (skipped rows starve r
 - **Precondition per environment:** `sprk_duedate` has DateOnly behaviour (`docs/data-model/sprk_event-date-columns.md` §4). Verify it before enabling: the sweep compares the stored date with the office-local date, so a timestamp-behaviour column shifts misses by the UTC offset.
 - **First enable, or a switch off for more than 2 days (known limit K1):** the backlog's first notice attempt is already the final delivery (`NoticeRetryDays` = 2 office-local days after the due date), so one transient fault on it drops that notice (coded, counted: the Notify codes, e.g. `rules.notify.access_unverified`) and the Task is marked. Expect a burst of marks and notices on the first runs.
 - **Keep `Rules__MissSweep__Enabled` OFF until the H-1 follow-up lands (coordinator, uac-r2 pass 2 on 411c-2).** A miss marked while TaskMissed recording is off is closed, and the sweep never reads a closed Task again, so it never gets its TaskMissed Action later (known limit K-5 below). Turn both on together once H-1 is on master (H-1 is task 411c-3; the owner's turn-on decision and E-3 still apply).
+- **Before turn-on (TODO, uac-r2 on 411c-3, K-10):** memoize the K-1 confirmed right per source Action for each sweep run, so a backlog does not run one unindexed run search per miss.
 - **To enable (after H-1):** `Rules__MissSweep__Enabled=true` and `Rules__MissSweep__RecordTaskMissed=true` (the default settings already have `killSwitches.engine` and `killSwitches.missSweep` true). To stop: either deployment flag or either tenant switch off; nothing runs, nothing is sent.
 - **TaskMissed recording (task 411c-2) has its own switch, `Rules__MissSweep__RecordTaskMissed`, default `false`.** Off, each passed deadline counts `miss.task_missed.off` and the mark and the notice run as before. **Keep it off until the H-1 follow-up lands** (the evaluation job reads the TaskMissed Action's member key and block): an evaluation runs once per run id, so an Action evaluated before then never gets its `on: missed` remedies. And keep the sweep itself off with it (above).
 - **Pre-S2 Tasks (DEV data):** an engine Task created before S2 has no `sprk_engineright` and is refused (`rules.task_missed.engine_right_untrusted`, Warning, counted; marked and noticed as before). It never gets a TaskMissed. DEV has no engine rows today; any made before S2 lands need a re-docket, not a backfill (R3).
@@ -647,7 +648,7 @@ Branch `work/spaarke-rules-engine-r1-t411c3` (worktree `spaarke-wt-rre-t411c3`),
 2. candidates: engine rows under that source Action, created by this application for nobody (createdby = app, `createdonbehalfby` and `sprk_createdbyperson` null, filtered on the server so forged rows cannot fill the page), with a member key; more than 500: `missed_task_too_many` (fails closed);
 3. the one whose `KeyFor(id, base date)` is the Action's key (a hash over the Task's own id). None: `missed_task_not_found`;
 4. K3 again in memory and its `sprk_engineright`: none `missed_task_untrusted`; another right than the Action's `missed_task_other_right`;
-5. it really is this miss (adversarial pass F1): its due date is the Action's base date, on or before the run's as-of date, and it is open work (evaluated before the mark) or Closed with the Missed outcome the mark writes. Else `missed_task_not_missed`. Without this, an edit of the Action's key, base date and source (not field-secured, E-1) could name any live Task of the right;
+5. it really is this miss (adversarial pass F1; uac-r2 pass 1 F1): its due date is the Action's base date (also filtered on the server), that date has passed in the Task's office at the run's instant (the sweep's own rule, `MissDecision`: due before the office-local date; the trusted zone from `ReadOfficeTimeZone`, none refuses `missed_task_no_zone`), and it is open work (evaluated before the mark) or Closed with the Missed outcome the mark writes. Else `missed_task_not_missed`. Without this, an edit of the Action's key, base date and source (not field-secured, E-1) could name any live Task of the right;
 6. its block and member: the job asks the open-block reader with the Task's id (below), and the reader returns the member as it classified it (`EngineOpenBlocksResult.Regarded`: K3, creating version from the intent key, block id recomputed `BlockKeys.BlockId(source Action, rule key, creating version)`, a remedy only beside an anchoring base member). One owner of those checks (adversarial pass F2: a copy in the resolver had already drifted on unanchored remedies). A Task with a block id the reader leaves out: `missed_task_identity`;
 7. no block id (a cycle's Task): no regarding, no refusal; a read fault: `missed_task_unavailable` (retried).
 
@@ -669,10 +670,14 @@ Branch `work/spaarke-rules-engine-r1-t411c3` (worktree `spaarke-wt-rre-t411c3`),
 - **H-4, completion Actions' `on: outcome`.** `CompletionActions.Decide` builds the same regarding for a completion Action, and the job does not pass it; out of this brief's scope.
 - **W1 still holds the watch lapse.** The sweep records no TaskMissed for a Watch rule's item (until Q-404-1); the evaluation path lapses one if it is ever recorded (tested at job level).
 - **K-9 (K2), a native edit of the TaskMissed Action's base date, source Action or key** names no Task: the evaluation is refused (`missed_task_not_found`, coded), never guessed. Those columns are not field-secured (task 700 §8); fails closed.
-- **K-11 (K2), the edited-Action window.** After F1 an edited TaskMissed Action can only name a Task of the same right, created by the engine under the named source Action, due on or before the run's as-of and missed or still open (a Task due today in an office ahead of UTC is the edge). A legit Task edited after its mark (due date) fails closed with `missed_task_not_missed`.
-- **K-12 (K2), final refusals lose that miss's remedy.** `missed_task_too_many` (more than 500 engine rows under one source Action), `not_found`, `not_missed` and `identity` poison the run (Error log, coded); no remedy for that miss. Fails closed.
-- **K-13 (owner ruling, E-2 class), a natively re-pointed engine source Action's right** makes every later miss of its Tasks refuse `source_right_mismatch` (still noticed, marked and counted): an engine Action's confirmed right is its own `sprk_engineright`, not field-secured until task 700 §8. As the brief asks.
-- **K-10 (K4), the K-1 check costs one more read per miss** (by id), plus `TrustedRightAsync`'s run search for a person's source Action (the unindexed payload prefix search recalculation already uses); on a turn-on backlog its timeouts become `source_right_unavailable` and, on the final day, drops (E-3 class). A per-run cache per source Action would fix it if measured. Only with `RecordTaskMissed` on. `ActionPlanEvaluator` is now also constructed in each closure request scope (through the enqueuer; scoped, no cycle, never asked there).
+- **K-11 (K under E-1, uac-r2 ruling), the edited-Action window.** After F1 an edited TaskMissed Action can only name a Task of the same right, created by the engine under the named source Action, whose due date has passed in its office (the sweep's rule) and which is missed or still open: a Task that IS really missed. Redirecting one TaskMissed Action to another really missed Task of the same right remains possible until the stamps are field-secured (E-1, task 700 §8). A legit Task edited after its mark (due date) fails closed (`not_found` or `not_missed`).
+- **K-12 (K2, accepted by uac-r2), final refusals lose that miss's remedy.** `missed_task_too_many` (more than 500 engine rows under one source Action due on that date; the lookup now also filters the due date on the server), `not_found`, `not_missed`, `no_zone` and `identity` poison the run (Error log, coded); no remedy for that miss. Fails closed.
+- **K-13 (accepted by uac-r2; E-2 class), a natively re-pointed engine source Action's right** makes every later miss of its Tasks refuse `source_right_mismatch` (still noticed, marked and counted): an engine Action's confirmed right is its own `sprk_engineright`, not field-secured until task 700 §8. As the brief asks.
+- **K-10 (K4, accepted by uac-r2; memoize before turn-on), the K-1 check costs one more read per miss** (by id), plus `TrustedRightAsync`'s run search for a person's source Action (the unindexed payload prefix search recalculation already uses); on a turn-on backlog its timeouts become `source_right_unavailable` and, on the final day, drops (E-3 class). uac-r2's recommendation, before turn-on: memoize the confirmed right per source Action for each sweep run (TODO in the runbook's turn-on checklist). Only with `RecordTaskMissed` on. `ActionPlanEvaluator` is now also constructed in each closure request scope (through the enqueuer; scoped, no cycle, never asked there).
+- **K-14 (K until Q-404-1), the same edit can lapse a past-due watch item.** An edited TaskMissed Action named at a really missed watch item of the same right lapses it through evaluation (the close is held until Q-404-1 gives it a handler; the lapse Action is created). Same E-1 class as K-11.
+- **K-15 (K), the resolver-to-reader re-read gap.** The resolver and the open-block read read the Task separately; a change between them (status, block id) is seen by one and not the other. The reader's identity checks are asked again; the status is not.
+- **K-16 (K), the forced Open re-checks no status.** The reader counts the regarded Task as open whatever its stored status; the resolver's status check (open work or closed as missed) is the one asked, at its own read (K-15).
+- **No block (uac-r2 F3a).** A missed Task with no block id (a cycle's Task, or its id cleared between the record and the evaluation) gives no regarding: logged at Information, `rules.evaluate.missed_task_no_block`, with the Action and Task ids. A resolver fault is logged as a Warning with the exception type (F3b).
 - **K-1 bound.** Only a confirmed different right refuses; a Task whose right and source Action's link were both re-pointed natively is still filed under the new right until the stamps are field-secured.
 
 **Adversarial pass (Opus, one full pass, 2026-12-16, on 783988b31e).** Fixed in `d67d4e3444`: **F1**, an edit of the TaskMissed Action's key, base date and source (E-1, not field-secured) could name any live Task of the right and fire its block's remedies or lapse its watch (now `missed_task_not_missed` unless the Task is due on the base date, on or before the as-of date, and open work or closed as missed); **F2**, the block identity checks were a copy of the reader's and had drifted on unanchored remedies (now the reader's own classification, `Regarded`). Also a K3 gap closed (a person's source Action confirmed on the same right records). Known limits recorded: K-10 to K-13. The rest checked clean (the forced Open lists only the regarded row's own block, after it passed every check; job retry semantics; DI lifetimes, no cycle; ArchTest pins).
@@ -704,3 +709,49 @@ Branch `work/spaarke-rules-engine-r1-t411c3` (worktree `spaarke-wt-rre-t411c3`),
 Not seeded (K3): the no-due-date branch (covered by its test, same condition as F1a).
 
 **Gates (at d67d4e3444).** `dotnet format whitespace --verify-no-changes` on the 11 changed `.cs` files: exit 0. BFF and unit-test builds `-warnaserror`: 0 warnings, 0 errors. Unit, filtered (`MissSweep|TaskMissed|CompletionAction|Evaluate|ActionPlan|OpenBlock|EngineEvent`): 975 / 975; with `Sweeps.Miss|Closure|Seam.Rules`: 678 / 678. Seam `Seam.Rules`: 62 / 62. ArchTests, full: 3,541 / 3,541. Full unit suite (`Sprk.Bff.Api.Tests`): 66,880 passed, 0 failed, 47 skipped (30 min).
+
+### 411c-3 uac-r2 pass 1 fixes (2026-12-16)
+
+uac-r2 pass 1 at `ddd7f7ee81`: CHANGES. New commits only.
+1. **F1, the "really missed" check used the run's UTC as-of date.** The sweep's rule is due before the office-local date (`MissDecision`). With a UTC date, a Task due today in an office behind UTC passed, so an edited TaskMissed re-keyed to `KeyFor(Y, today)` could fire Y's remedies or lapse its watch before the deadline. Now `ResolveAsync` takes the run's `evaluatedAt` instant. The trusted office zone (`ReadOfficeTimeZone`; none refuses `rules.evaluate.missed_task_no_zone`) must give `due < evaluatedAt.InZone(zone).Date`. `sprk_officetimezone` is added to the lookup's columns.
+2. **F4:** K-11 rewritten. The remaining same-right redirect, to a Task that IS really missed, is K under E-1 (uac-r2 ruling).
+3. **F3:**
+   - (a) A missed Task with no block id is logged at Information (`rules.evaluate.missed_task_no_block`, Action and Task ids).
+   - (b) A resolver fault is logged as a Warning with the exception type only.
+   - (c) M6: the in-memory `IsAppCreated` re-check was an equivalent mutant (`ReadEngineRight` itself requires `IsAppCreated`), so no test could kill it; the redundant call is removed. The in-memory K3 that remains (`ReadEngineRight`) is tested: a person-created row returned despite the filter is refused untrusted, and the seed is U4.
+4. **Nit:** the unused `Text` helper is removed.
+5. **Optional, done (K-12 hardening):** the lookup filters `sprk_duedate` On the Action's base date on the server. The in-memory due check stays (a store that ignored the condition).
+
+Known limits added: K-14, K-15, K-16. Accepted by uac-r2: K-10 (memoize before turn-on; runbook TODO), K-12, K-13.
+
+**Tests.**
+- `DueOnTheAsOfDate_IsNamed` replaced by:
+  - due today in New York, still open, at 02:00 UTC the next day: `not_missed` (must not fire);
+  - Tokyo, the next day locally while the UTC date is the due date: named (must fire);
+  - no zone: refused.
+- Added:
+  - a person's row returned despite the filter: untrusted;
+  - the server-side due filter: a moved due date names no Task;
+  - the no-block Information log;
+  - the fault Warning (type only).
+- The F1 theory's moved-due and no-due cases now go through a store that ignores the filter, so the in-memory checks are what refuse them.
+- The job rig's missed Task carries a New York zone.
+
+**Seeding (each break in real code, the filtered run red, the code restored byte-equal; md5 checked).**
+
+| Seed | Break | Red |
+|---|---|---|
+| U1 | the date passed in UTC, not the office | New York due today (must not fire); Tokyo next day (must fire) |
+| U2 | today counts as passed (`>` for `>=`) | New York due today |
+| U3 | a missing zone read as UTC | no zone refused |
+| U4 | no in-memory K3 on the Task (raw `sprk_engineright`) | a person's row despite the filter |
+| U5 | no Information log for no block | the no-block test |
+| U6 | no Warning on a fault | the fault test |
+| U7 | no server-side due filter | the lookup filters the due date |
+| U8 | no in-memory due check | the moved due date with a filter-ignoring store |
+
+**Gates (at b0d6fdce5c).** Format: `dotnet format whitespace --verify-no-changes` on the changed `.cs` files exits 0. Builds: BFF and unit tests with `-warnaserror`, 0 warnings, 0 errors. Unit, filtered:
+- `MissSweep|TaskMissed|CompletionAction|Evaluate|OpenBlock`: 744 / 744;
+- `Sweeps.Miss|Closure`: 620 / 620.
+
+Seam `Seam.Rules`: 62 / 62. ArchTests, full: 3,541 / 3,541. No package, DI or endpoint change; the publish delta stays the one measured at d67d4e3444.
