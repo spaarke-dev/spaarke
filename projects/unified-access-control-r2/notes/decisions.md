@@ -2264,3 +2264,4 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   2. Recalculation change sets are a decision output if: the routes are admin-gated; a set holds only date changes for rows those routes show; no block ids, rows or rights; no existence signal.
   3. The by-id Action read is OK if: ids come only from K3-passed rows on a requested right; reads by id only; the Action is still on the same right (engine: sprk_engineright under K3; person: sprk_regardingipright); a mismatch is left out and counted.
   4. Clock skew is K, both directions.
+- PR #4356 at 7de2d46d57: AGREE after two full passes. Clear never confirms (one PATCH); communicationStatus and the restore are removed (the server is back to the pass-1 shape); a route test shows a Suggested C clears without moving its .eml; the (e) control asserts the record. Merge on the owner's go in word-add-in's session.
