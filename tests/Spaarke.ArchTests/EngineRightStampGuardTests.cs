@@ -2,6 +2,7 @@ using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
@@ -199,6 +200,45 @@ public class EngineRightStampGuardTests
             .Order(StringComparer.Ordinal)
             .ToArray();
 
+    // ── 2b. Who reads the engine's read set (task 412, uac-r2 pass 2) ──
+
+    /// <summary>
+    /// The only BFF types that may reference <see cref="EvaluateActionJobHandler.ClaimsEngineReadColumns"/> (with their nested types). The
+    /// property hands out the engine's read set, <c>sprk_engineright</c> included, under a name the source pin above does not match, so a file
+    /// outside <see cref="NamingFiles"/> could reach the column through it unseen (uac-r2 pass 2 mutant A03: a write dictionary built from it).
+    /// <see cref="IpActionEntry"/> selects it to refuse an engine row; it writes nothing. A new reader is a uac-r2 review item.
+    /// </summary>
+    private static readonly Type[] ReadSetReaders = [typeof(IpActionEntry), typeof(EvaluateActionJobHandler)];
+
+    [Fact(DisplayName = "412 (uac-r2 pass 2): only IpActionEntry and EvaluateActionJobHandler reference ClaimsEngineReadColumns (IL)")]
+    public void OnlyTheReviewedTypes_ReadTheEngineReadSet()
+    {
+        var readers = ReadSetReadersIn(BffTypes.Value);
+
+        Assert.True(readers.All(ReadSetReaders.Contains),
+            "EvaluateActionJobHandler.ClaimsEngineReadColumns carries sprk_engineright past the source pin. Only IpActionEntry (and the handler " +
+            "itself) may reference it. Found:\n" + string.Join("\n", readers.Where(r => !ReadSetReaders.Contains(r)).Select(r => r.FullName)));
+        Assert.Contains(typeof(IpActionEntry), readers); // armed: the known reader is found (its static column list)
+    }
+
+    [Fact(DisplayName = "412 (uac-r2 pass 2) controls: another type reading ClaimsEngineReadColumns fires (a method, a static initializer, a lambda); the two reviewed types and a name only do not")]
+    public void WhoReadsTheEngineReadSet_MustFireAndMustNotFire()
+    {
+        foreach (var control in new[] { typeof(EngineReadSetControlMethod), typeof(EngineReadSetControlStaticInitializer), typeof(EngineReadSetControlLambda) })
+            Assert.Equal([control], ReadSetReadersIn(IlCallScan.WithNested(control)));
+
+        Assert.Equal([typeof(IpActionEntry)], ReadSetReadersIn(IlCallScan.WithNested(typeof(IpActionEntry))));
+        Assert.All(ReadSetReadersIn(IlCallScan.WithNested(typeof(EvaluateActionJobHandler))), r => Assert.Equal(typeof(EvaluateActionJobHandler), r));
+        Assert.Empty(ReadSetReadersIn([typeof(EngineReadSetControlNameOnly)]));
+    }
+
+    private static Type[] ReadSetReadersIn(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types)
+            .Where(r => r.Target.DeclaringType == typeof(EvaluateActionJobHandler) && r.Target.Name == "get_" + nameof(EvaluateActionJobHandler.ClaimsEngineReadColumns))
+            .Select(r => IlCallScan.Outermost(r.Caller))
+            .Distinct()
+            .ToArray();
+
     // ── 3. What it files ──
 
     [Fact(DisplayName = "411c condition 4: the engine right files nothing: no filing lookup, family edge, lineage or core-ancestor lookup; sprk_ipright is no ownership parent")]
@@ -254,4 +294,28 @@ internal static class EngineRightControlOrigins
 internal static class EngineRightControlNameOnly
 {
     internal static string Name() => nameof(EngineEventCreate.EngineRightId);
+}
+
+/// <summary>MUST FIRE: a method reading the engine read set (mutant A03's shape: a write dictionary built from it).</summary>
+internal static class EngineReadSetControlMethod
+{
+    internal static Dictionary<string, object?> Run() => EvaluateActionJobHandler.ClaimsEngineReadColumns.ToDictionary(c => c, _ => (object?)null);
+}
+
+/// <summary>MUST FIRE: a static field initialized from the engine read set.</summary>
+internal static class EngineReadSetControlStaticInitializer
+{
+    internal static readonly string[] Columns = [.. EvaluateActionJobHandler.ClaimsEngineReadColumns, "sprk_name"];
+}
+
+/// <summary>MUST FIRE: a lambda reading the engine read set.</summary>
+internal static class EngineReadSetControlLambda
+{
+    internal static Func<int> Run() => () => EvaluateActionJobHandler.ClaimsEngineReadColumns.Length;
+}
+
+/// <summary>MUST NOT FIRE: only names the property.</summary>
+internal static class EngineReadSetControlNameOnly
+{
+    internal static string Name() => nameof(EvaluateActionJobHandler.ClaimsEngineReadColumns);
 }
