@@ -2345,3 +2345,15 @@ Scoped check of fcc3f7bafb..aa8188aed6: a reader-verified watch member is refuse
 ## 2026-12-16 — #4374 (411c-3) merged; E-3 decided
 
 Merged on the owner's go in rules-engine's session as 126bbf399b (parents 0a9699a09f, aa8188aed6). The only src/test difference from the agreed head is #4372, already on master. Queued for build 91. E-3 owner decision: retries are allowed for two days from the first attempt (option b). 411c-4 builds it, with a hard cap from the due date, together with the K-10 memoize. Both are turn-on prerequisites and come here for review. Switches stay OFF.
+
+## 2026-12-16 — Build 91 cut; #4371 checked; ebilling 196 applied; 411c-4 pass 1 CHANGES
+
+- Build 91 candidate 60a033bfa1 = 884d3aa147 + master 126bbf399b. One merge conflict, in the client-lint package list (agent-profile vs procedures-page); both lines were kept. No BFF code is involved. Tests running.
+- #4371 (onboarding 015 step 3, merged 05:13Z, not routed here): checked after the merge. The stamp loop moved to Spaarke.Dataverse/CoreAncestorStamps.cs unchanged (same skip, unstampable and write order; the FR-26 warning has the same template and arguments). OK to ship.
+- Ebilling task 196 applied on DEV on the owner's go in its session: the sitemap subarea_eb_procedures, and ProcedureRibbons with an entity-scoped publish. Both verified. No BFF change.
+- 411c-4 (E-3 option b plus the K-10 memoize) at b88fa808f3, pass 1: CHANGES.
+  - F3: no test shows the memo is keyed per source Action (mutant survived).
+  - F3: no test shows a thrown row fault starts the window (mutant survived).
+  - Optional hardening: reject a stored first-attempt date later than today.
+  - Known limits accepted: K-17, K-18, K-19, Redis slowness, window wording.
+  - Runbook K1, the 14-day cap from the due date, is the author's addition and is not in option (b). The owner needs to confirm the value.
