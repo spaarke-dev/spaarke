@@ -530,3 +530,7 @@ uac-r2 pass 2 (full) on S3+S4 at `5e36c5ce90`: CHANGES, one fix-now item. New co
 | Q3 | base dates read for every member's Action, closed blocks too | 1: a closed block's Action not read or counted |
 
 **Gates (pass 2).** At `5337a19382`. Whitespace format, folder mode with verify-no-changes, on the changed `.cs` files: exit 0. BFF build with `-warnaserror`: 0 warnings, 0 errors. Unit, filtered (`Rules|Evaluate|ActionPlan|OpenBlock|EngineEvent|Recalculation`): 4,898 / 4,898. Seam `Seam.Rules`: 62 / 62. ArchTests, full: 3,533 / 3,533. No package, DI or endpoint change.
+
+### uac-r2 AGREE on S3+S4 (2026-12-15, c8d1e3834d)
+- K-6: no full RecalculationService proof that an evaluated Action's own `on: action` remedy is not listed Superseded; the evidence is reader-level plus evaluator-level. Add that test once a released rule has an `on: action` remedy (uac-r2).
+- Lands in DEV build 91 or later (build 90 was cut without it).
