@@ -2523,3 +2523,4 @@ Scoped check of 104a7a81ad..c82f5f8a33. src changes only the class remark. New t
 Also an optional guard that Spaarke.Dataverse outside Registration does not reference FromQuery or Loaders.
 
 NFR-01 trace (pre-existing): steps 5 and 5½ give the same refusal for an unknown or unreadable parent right, except for an AppendTo-without-Read grant on sprk_ipright (500 vs 404). IP is asked to file it, including the untraced wizard route. K, low likelihood.
+- 029f follow-up: the NFR-01 case is filed as #4383 (DEF-27), K. Branch at a99524ac3a, a notes-only change since the AGREE head; the verdict carries over.
