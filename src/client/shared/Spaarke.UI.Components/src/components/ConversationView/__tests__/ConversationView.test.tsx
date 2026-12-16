@@ -14,7 +14,7 @@
  * `CommunicationTimeline.characterize.poll.test.ts`.
  */
 import * as React from 'react';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { FluentProvider, webDarkTheme, webLightTheme } from '@fluentui/react-components';
 import { ConversationView, buildConversationRenderItems, isOwnMessage } from '../ConversationView';
 import type { ConversationViewProps } from '../ConversationView.types';
@@ -403,5 +403,58 @@ describe('ConversationView', () => {
     expect(await screen.findByText('only in thread B')).toBeInTheDocument();
     // Thread A's message must be GONE — not unioned into thread B.
     await waitFor(() => expect(screen.queryByText('only in thread A')).not.toBeInTheDocument());
+  });
+
+  // Switching threads while the previous thread was still loading skipped the new thread's load (the in-flight guard
+  // in useThreadPoll), and the old thread's late answer then filled the pane: thread B showed thread A's messages.
+  it('switching threads while the previous thread is still loading shows the new thread, not the late answer', async () => {
+    let answerThreadA: (r: Response) => void = () => {};
+    const fetch = jest.fn((url: string) => {
+      if (url.includes('thread-a')) {
+        return new Promise<Response>(resolve => {
+          answerThreadA = resolve;
+        });
+      }
+      return Promise.resolve(
+        jsonResponse({
+          threadId: 'thread-b',
+          name: null,
+          messages: [dto('b1', { body: 'only in thread B', bodyFormat: 100000000 })],
+          count: 1,
+        })
+      );
+    });
+    const props = {
+      currentUserSystemUserId: USER_1,
+      authenticatedFetch: fetch as unknown as ConversationViewProps['authenticatedFetch'],
+    };
+    const { rerender } = render(
+      <FluentProvider theme={webLightTheme}>
+        <ConversationView threadId="thread-a" {...props} />
+      </FluentProvider>
+    );
+    expect(screen.getByText('Loading conversation…')).toBeInTheDocument();
+
+    rerender(
+      <FluentProvider theme={webLightTheme}>
+        <ConversationView threadId="thread-b" {...props} />
+      </FluentProvider>
+    );
+    expect(await screen.findByText('only in thread B')).toBeInTheDocument();
+
+    // Thread A answers late: its message must not replace thread B's.
+    await act(async () => {
+      answerThreadA(
+        jsonResponse({
+          threadId: 'thread-a',
+          name: null,
+          messages: [dto('a1', { body: 'only in thread A', bodyFormat: 100000000 })],
+          count: 1,
+        })
+      );
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+    });
+    expect(screen.queryByText('only in thread A')).not.toBeInTheDocument();
+    expect(screen.getByText('only in thread B')).toBeInTheDocument();
   });
 });
