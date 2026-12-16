@@ -1,0 +1,107 @@
+using System.Collections.Frozen;
+using FluentAssertions;
+using Spaarke.Dataverse.Invariants;
+using Sprk.Bff.Api.Services.Access;
+using Sprk.Bff.Api.Services.RecordCreation;
+using Sprk.Bff.Api.Services.Rules.Execution;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Domain.Dataverse.Invariants;
+
+/// <summary>
+/// The R1 tables' row-1 policies (<see cref="RecordColumnSets.R1TableColumnPolicies"/>, data-onboarding task 015 step 4a), the
+/// shared sets they were moved from the BFF, and the registered entries (<see cref="RecordInvariants"/>).
+/// </summary>
+/// <remarks>
+/// <para><b>Edits go to the owner.</b> Each <c>RecordTableRule</c> of the 7 tables is pinned equal to its policy, so an edit on
+/// either side fails here until the other side follows. <c>RecordTableRules</c> is field-mapping-r1's; the event writer-only set is
+/// rules-engine-r1's; the communication access column is uac-r2's.</para>
+/// <para>Pure data, no I/O: <c>tests/unit/domain/**</c> (ADR-038 §2 path 6).</para>
+/// </remarks>
+public class R1TableColumnPoliciesTests
+{
+    private static readonly string[] R1Tables =
+        ["sprk_organization", "contact", "sprk_matter", "sprk_project", "sprk_event", "sprk_communication", "sprk_document"];
+
+    [Fact]
+    public void ThePolicies_AreTheSevenR1Tables_FrozenAndInAnyCase()
+    {
+        var policies = RecordColumnSets.R1TableColumnPolicies;
+        policies.Keys.Should().BeEquivalentTo(R1Tables);
+        policies.Should().BeAssignableTo<FrozenDictionary<string, TableColumnPolicy>>();
+        policies.ContainsKey("SPRK_Matter").Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("contact")]
+    [InlineData("sprk_matter")]
+    [InlineData("sprk_project")]
+    [InlineData("sprk_event")]
+    [InlineData("sprk_communication")]
+    [InlineData("sprk_document")]
+    public void EachRecordTableRule_EqualsItsPolicy(string table)
+    {
+        var rule = RecordTableRules.Get(table);
+        var policy = RecordColumnSets.R1TableColumnPolicies[table];
+
+        policy.TableOwnedColumns.Should().BeEquivalentTo(rule.TableServerOwnedColumns, "{0}'s table-owned columns", table);
+        policy.AutonumberColumn.Should().Be(rule.AutonumberColumn, "{0}'s autonumber column", table);
+        policy.WriterOnlyColumns.Should().BeEquivalentTo(rule.WriterOnlyColumns, "{0}'s writer-only columns", table);
+    }
+
+    [Fact]
+    public void TheOrganization_HasNoRuleYet_SoItsPolicyIsEmpty()
+    {
+        // field-mapping-r1 Q-F5 adds an organization rule; when it lands, pin it like the others.
+        var policy = RecordColumnSets.R1TableColumnPolicies["sprk_organization"];
+        if (RecordTableRules.Find("sprk_organization") is { } rule)
+        {
+            policy.TableOwnedColumns.Should().BeEquivalentTo(rule.TableServerOwnedColumns);
+            policy.AutonumberColumn.Should().Be(rule.AutonumberColumn);
+            policy.WriterOnlyColumns.Should().BeEquivalentTo(rule.WriterOnlyColumns);
+            return;
+        }
+
+        policy.TableOwnedColumns.Should().BeEmpty();
+        policy.AutonumberColumn.Should().BeNull();
+        policy.WriterOnlyColumns.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void TheEventRule_ReadsTheSharedWriterOnlySet_NotACopy() =>
+        RecordTableRules.Get("sprk_event").WriterOnlyColumns.Should().BeSameAs(RecordColumnSets.EventWriterOnlyColumns);
+
+    [Fact]
+    public void TheEventWriterOnlySet_EqualsEngineEventColumns()
+    {
+        var set = RecordColumnSets.EventWriterOnlyColumns;
+        ((FrozenSet<string>)set).Comparer.Should().BeSameAs(StringComparer.OrdinalIgnoreCase);
+        set.Should().BeEquivalentTo(EngineEventColumns.WriterOnly);
+        set.Count.Should().Be(EngineEventColumns.WriterOnly.Count, "no duplicate or extra member");
+    }
+
+    [Fact]
+    public void TheCommunicationAccessRecordColumn_EqualsAccessInheritances() =>
+        RecordColumnSets.CommunicationAccessRecordColumn.Should().Be(AccessInheritance.Column);
+
+    [Fact]
+    public void TheEntries_AreOneRowOneCheckPerR1Table()
+    {
+        RecordInvariants.Entries.Select(e => e.TableLogicalName).Should().BeEquivalentTo(R1Tables);
+        RecordInvariants.Entries.Should().AllSatisfy(e =>
+        {
+            e.Kind.Should().Be(InvariantKind.Check);
+            e.Order.Should().Be(ServerOwnedColumnsCheck.Order);
+            e.Invariant.Should().BeOfType<ServerOwnedColumnsCheck>().Which.Name.Should().Be(ServerOwnedColumnsCheck.InvariantName);
+        });
+    }
+
+    [Fact]
+    public void TheRegistry_OverTheEntries_AdmitsExactlyTheR1Tables()
+    {
+        var registry = new RecordInvariantRegistry(RecordInvariants.Entries, []);
+        foreach (var table in R1Tables)
+            registry.GetTableAdmission(table).Should().Be(RecordTableAdmission.Admitted, table);
+        registry.GetTableAdmission("sprk_invoice").Should().Be(RecordTableAdmission.Unregistered);
+    }
+}

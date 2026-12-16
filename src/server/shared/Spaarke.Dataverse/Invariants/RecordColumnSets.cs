@@ -61,6 +61,29 @@ public static class RecordColumnSets
     /// <summary>The event's platform autonumber column (<c>EVT-{SEQNUM:6}</c>).</summary>
     public const string EventNumberColumn = "sprk_eventnumber";
 
+    /// <summary>
+    /// A communication's access record (#4311; <c>AccessInheritance.Column</c>): the BFF binds it into the create itself, so a
+    /// caller's payload never names it (the communication's <c>TableServerOwnedColumns</c>) and no update writes it (its
+    /// <c>WriterOnlyColumns</c>). Equal to the BFF's <c>AccessInheritance.Column</c>, which stays uac-r2's and is not repointed
+    /// here; a BFF test pins the two equal (data-onboarding task 015 step 4a).
+    /// </summary>
+    public const string CommunicationAccessRecordColumn = "sprk_accessinheritance";
+
+    // ── rules-engine-r1: EngineEventColumns ─────────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// The engine's stamps on an event, which only the engine route writes (the event's <c>WriterOnlyColumns</c>, spaarke-rules-engine-r1
+    /// task 305, FR-14). Equal to the BFF's <c>EngineEventColumns.WriterOnly</c>, which stays rules-engine-r1's and is not
+    /// repointed here; a BFF test pins the two equal (data-onboarding task 015 step 4a).
+    /// </summary>
+    public static readonly FrozenSet<string> EventWriterOnlyColumns = Of(
+        "sprk_rulekey", "sprk_ruleversion", "sprk_releaseid", "sprk_contenthash", "sprk_engineversion", "sprk_calendarversion",
+        "sprk_sourceaction", "sprk_runid", "sprk_fieldprovenance", "sprk_officetimezone",
+        "sprk_engineright",
+        "sprk_blockid", "sprk_memberkey", "sprk_closuregroup", "sprk_familystatus",
+        "sprk_intentkey", "sprk_candidateid", "sprk_sourcedocument", "sprk_confirmationstate",
+        "sprk_completionoutcome", "sprk_intakechannel", "sprk_confidenceband", "sprk_candidatepayload");
+
 
     // ── uac-r2: InheritedAccessPermission (ParentLineage.cs) ────────────────────────────────────────────────────
 
@@ -136,6 +159,27 @@ public static class RecordColumnSets
                 "sprk_privatecontextproject",
                 "sprk_privatecontextworkassignment",
                 "sprk_documentfilingpending"),
+        }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+
+    // ── data-onboarding task 015 step 4a: contract row 1 per R1 table ───────────────────────────────────────────
+
+    /// <summary>
+    /// The server-owned column policy of each onboarding R1 table (contract row 1; <see cref="ServerOwnedColumnRule"/>), keyed by
+    /// table in any case. Built from the sets and constants above, which <c>RecordTableRules</c> reads too, so neither holds a
+    /// second literal. A BFF test pins each table's <c>RecordTableRule</c> equal to its policy; <c>sprk_organization</c> has no
+    /// rule yet (field-mapping-r1 Q-F5), so its policy is empty.
+    /// </summary>
+    public static readonly FrozenDictionary<string, TableColumnPolicy> R1TableColumnPolicies =
+        new Dictionary<string, TableColumnPolicy>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["sprk_organization"] = TableColumnPolicy.None,
+            ["contact"] = TableColumnPolicy.None,
+            ["sprk_matter"] = new(RootServerOwnedColumns, MatterNumberColumn, FrozenSet<string>.Empty),
+            ["sprk_project"] = new(RootServerOwnedColumns, ProjectNumberColumn, FrozenSet<string>.Empty),
+            ["sprk_event"] = new(FrozenSet<string>.Empty, EventNumberColumn, EventWriterOnlyColumns),
+            ["sprk_communication"] = new(
+                Of(CommunicationAccessRecordColumn), null, Of(CommunicationAccessRecordColumn)),
+            ["sprk_document"] = new(Of(DocumentAccessRecordColumn), null, FrozenSet<string>.Empty),
         }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
     private static FrozenSet<string> Of(params string[] columns) =>

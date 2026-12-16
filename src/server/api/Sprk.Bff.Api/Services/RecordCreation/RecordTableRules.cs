@@ -311,7 +311,9 @@ internal static partial class RecordTableRules
             // content hash, run, block, claim, intake and outcome stamps are written only by the engine route (EngineEventWriter), so every
             // generic writer is refused a payload naming one, whoever it writes as. A person may still edit every other column of an
             // engine-created Task; its stamps stay as the engine wrote them.
-            WriterOnlyColumns = Columns([.. Sprk.Bff.Api.Services.Rules.Execution.EngineEventColumns.WriterOnly]),
+            // Data-onboarding task 015 step 4a: the shared set (RecordColumnSets.EventWriterOnlyColumns), pinned equal to
+            // EngineEventColumns.WriterOnly, so the bulk path's row-1 check reads the same columns.
+            WriterOnlyColumns = RecordColumnSets.EventWriterOnlyColumns,
             // Task 305: the origin (sprk_source; Engine = 5 is the engine route's) is set at create and fixed after it on every BFF update
             // path, so no update makes a person's Task an engine one or the reverse.
             FixedAfterCreateColumns = Columns(Sprk.Bff.Api.Services.Rules.Execution.EngineEventColumns.Source),
@@ -494,12 +496,14 @@ internal static partial class RecordTableRules
             // binds it into the app-only create itself (RecordCreationService.BindInCreateAccessPermission). The column is
             // field-secured to the BFF's writer profile (scripts/Set-AccessInheritanceSchema.ps1).
             MappingProtectedColumns = Columns(Sprk.Bff.Api.Services.Access.AccessInheritance.Column),
-            TableServerOwnedColumns = Columns(Sprk.Bff.Api.Services.Access.AccessInheritance.Column),
+            // Data-onboarding task 015 step 4a: the shared name (RecordColumnSets.CommunicationAccessRecordColumn), pinned equal to
+            // AccessInheritance.Column, so the bulk path's row-1 check reads the same column.
+            TableServerOwnedColumns = Columns(RecordColumnSets.CommunicationAccessRecordColumn),
             // And refused in every UPDATE payload, the writers that write AS the person included (the child-records update and
             // re-file cores, the chat update tool, the persister): the column is field-secured, so without this a caller's
             // PATCH naming it failed in Dataverse instead of with the BFF's refusal. sprk_accesspermission is NOT here: a
             // person sets it by hand, and that is the narrowing the record keeps (as on a document).
-            WriterOnlyColumns = Columns(Sprk.Bff.Api.Services.Access.AccessInheritance.Column),
+            WriterOnlyColumns = Columns(RecordColumnSets.CommunicationAccessRecordColumn),
             ForPerson = new ForPersonLookup("sprk_sentby", "systemuser"),
             ServerDefaults = [ChatCallerIsTheForPerson("sprk_sentby")],
             OwnershipException = new NamedRule(

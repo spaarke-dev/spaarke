@@ -152,6 +152,17 @@ public class EngineRightStampGuardTests
         "Services/Rules/Recalculation/RollbackService.cs",
     ];
 
+    /// <summary>
+    /// Shared-library files that may name the column, by repo-relative path. Data-onboarding task 015 step 4 (slice 4a): the
+    /// shared copy of <c>EngineEventColumns.WriterOnly</c> (<c>RecordColumnSets.EventWriterOnlyColumns</c>), a read-only
+    /// REFUSAL set: the server-owned-columns rule refuses a payload that names it, on the BFF and the onboarding bulk path
+    /// alike. It writes nothing and files nothing. A test pins it equal to <c>EngineEventColumns.WriterOnly</c>.
+    /// </summary>
+    private static readonly string[] SharedNamingFiles =
+    [
+        "src/server/shared/Spaarke.Dataverse/Invariants/RecordColumnSets.cs",
+    ];
+
     [Fact(DisplayName = "411c condition 4: sprk_engineright is named in src/server only by the reviewed rules-engine files, never by the engine writer")]
     public void TheColumn_IsNamedOnlyByTheRulesEngine()
     {
@@ -165,6 +176,8 @@ public class EngineRightStampGuardTests
         // Armed, and not stale: every reviewed file is found naming it.
         foreach (var allowed in NamingFiles)
             Assert.Contains(files, f => f.Item1.Replace('\\', '/').EndsWith("/Sprk.Bff.Api/" + allowed, StringComparison.Ordinal) && Names(f.Item2));
+        foreach (var allowed in SharedNamingFiles)
+            Assert.Contains(files, f => f.Item1.Replace('\\', '/').EndsWith(allowed, StringComparison.Ordinal) && Names(f.Item2));
     }
 
     [Fact(DisplayName = "411c condition 4 controls: the name outside the reviewed files fires (another Rules file, the engine writer, outside Rules), in any casing; in a reviewed file it does not")]
@@ -186,6 +199,7 @@ public class EngineRightStampGuardTests
         [
             ("src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventCreator.cs", "body[EngineRightBind] = right;"),
             ("src/server/api/Sprk.Bff.Api/Services/Dataverse/RecordFamilyEdges.cs", "new Edge(Event, \"sprk_regardingipright\", IpRight)"),
+            ("src/server/shared/Spaarke.Dataverse/Invariants/RecordColumnSets.cs", "\"sprk_engineright\","),
         ];
         Assert.Empty(NamedOutsideTheEngine(quiet));
     }
@@ -196,6 +210,7 @@ public class EngineRightStampGuardTests
         files.Where(f => Names(f.Text))
             .Select(f => f.Path.Replace('\\', '/'))
             .Where(p => !NamingFiles.Any(allowed => p.EndsWith("/Sprk.Bff.Api/" + allowed, StringComparison.Ordinal)))
+            .Where(p => !SharedNamingFiles.Any(allowed => p.EndsWith(allowed, StringComparison.Ordinal)))
             .Order(StringComparer.Ordinal)
             .ToArray();
 
