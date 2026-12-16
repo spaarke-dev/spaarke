@@ -28,3 +28,14 @@ b4 = the creating Action (sprk_event) + `rules.evaluate` trigger (PassKey "ipmem
   - Ownership goes through `RecordOwnershipResolver`, with a must-fire test for a secure family. Add a census entry and a caller pin (the job only).
 - Q2 (b) accepted: a deterministic Action id from (run, member index), with an existence check under the writer's identity filter. If a row sits at that id but the writer did not create it, the member ends with its own stable failure code (ids only), is never counted as created and is never enqueued. Tests: that case, and a duplicate delivery (no second Action, no second enqueue).
 - uac-r2 reviews b4 in two passes.
+
+## rules-engine-r1 answers (2026-12-15)
+
+- Q1 wait: a Planned member gets no creating Action at completion. No rule triggers on a planned or target date (Helios R-22, OQ-4). Never set `sprk_basedate` from `sprk_targetfilingdate`. The Action is raised when the right gets its filing or entry date, through the single-right path (062).
+- Q2: a4ed923b40 applies only to members that get an Action at completion (created already filed or entered, with the base date set). Planned members get their trigger later, from 062.
+- Q3: PassKey "ipmember". Since R3 (#4358), `CreateJob`, the `EvaluateActionPayload` ctor and the "rules.evaluate" literal are IL-pinned to `CompletionActionEnqueuer` (`EvaluateActionProducerGuardTests`). A new producer needs an engine-owned entry point (rules-engine proposes it; uac-r2 reviews). That differs from uac-r2's "add the job to the S2 allow-list"; settle it in 062. ipmember runs stay untrusted for recalculation until the 037b run row is on master (#4340).
+- Q4: propose codes from `sprk_route` (PCT national phase or regional phase gives NATIONAL_PHASE_ENTRY, else FILING), leaving non-filing types empty, and send the full list for confirmation.
+
+## Consequence
+
+In R1 the wizard creates every member Planned (`IpFamilyWizardService.cs:511`, `ReadPlannedStageAsync`; only `sprk_targetfilingdate` is written), so no member qualifies at completion. b4 has no members to act on. Recommendation (awaiting owner): close b4 as "no completion Action or trigger in R1", record the contract wording, add a test that a Completed run writes no `sprk_event` and enqueues no `rules.evaluate`, and move the creating-Action writer, the filing-type code column and the trigger to 062 (uac-r2's writer and idempotency rulings carry over to 062).
