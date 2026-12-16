@@ -8,8 +8,8 @@
 | Field | Value |
 |-------|-------|
 | **Branch** | `work/spaarke-data-onboarding-r1`. Master was merged 2026-12-13 at 9ec6ae2537 (31 conflicts, both sides kept). 063 was merged at ce159bc7db and pushed. 016 was merged at 165372061d and pushed (head 48c7ea250d). |
-| **Active** | 015 step 2 (mapping core) is DONE: PR #4336 merged to master at aff009ce51 on 2026-12-15 (owner go via field-mapping-r1). Step 3 not started. |
-| **Next action** | 015 step 3 (the ApplyStamps pure core) as its own small PR off master, after the owner says go; field-mapping-r1 reviews; keep CoreAncestorResolverTests' taxonomy pins (condition 5). Remove worktrees spaarke-wt-onboarding-015-mapping and spaarke-wt-onboarding-column-sets with Remove-WorktreeSafe.ps1. |
+| **Active** | 015 step 3 (stamp core): PR #4371 open (head 7fe4cd2c97), worktree C:\code_files\spaarke-wt-onboarding-015-stamps; field-mapping-r1 asked to review 2026-12-15; merge needs the owner's go. Step 2 (#4336) merged at aff009ce51. |
+| **Next action** | Answer field-mapping-r1's review of #4371; on the owner's go, merge. Then 015 step 4 (RecordInvariantRegistry + checks, uac-r2 review; conditions 3a/3b/3d/4). Remove worktrees spaarke-wt-onboarding-015-mapping and spaarke-wt-onboarding-column-sets with Remove-WorktreeSafe.ps1. |
 
 ## Tasks
 
