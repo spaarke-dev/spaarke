@@ -2401,3 +2401,13 @@ Checks required in the ACME plan (counts and role names only):
 - after the import: an exact diff against the expectations file; the IP roles have 0 members; the lock, O-6 and feature-role -Verify runs; a script ready to restore the privileges.
 
 DEV: Core User outbox Read is still Deep. The cause (an unmanaged layer, or 1.4.0.0 not imported) comes first. Lowering it is a DEV security-role change and needs the owner's go here.
+
+## 2026-12-16 — 411c-4 pass 2: CHANGES (small)
+
+Head d79a1aee2d, Opus full pass. No F1 or F2. All pass-1 items closed (M6, M8, PA, PB and PE are killed).
+- Fix now:
+  - F3: a today+1 boundary test (mutant PC survives).
+  - F4: the runbook says "14 or more" overdue.
+  - F4 nit: the comment should say 13 days.
+- K: the miss-sweep cache keys are not catalogued in SystemCacheKeys.
+- Next: a scoped check of the fix diff.
