@@ -297,8 +297,9 @@ public static class BillingAdminAuthorization
         {
             procedureId = await ruleSets.ProcedureOfRuleSetAsync(ruleSetId, ct);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
+            // A client abort is not a failed read: it propagates (as ProcedureEndpoints.WithCallerPermissionsAsync), no error logged, no 403 written.
             logger.LogError(ex,
                 "Rule set {RuleSetId}: its Procedure could not be read for the Procedure {Operation} check; denying (fail closed)", ruleSetId, operation);
             return ProblemDetailsHelper.Forbidden(FinanceAuthorizationFilter.SystemFailureReasonCode, traceId: http.TraceIdentifier);

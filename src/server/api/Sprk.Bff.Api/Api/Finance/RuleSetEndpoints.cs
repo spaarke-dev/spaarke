@@ -294,8 +294,17 @@ public static class RuleSetEndpoints
         return Map(RuleSetOutcome<IReadOnlyList<RuleSetSummary>>.Done(scan.Readable), http);
     }
 
-    private static async Task<IResult> GetRuleSet(Guid ruleSetId, RuleSetService service, HttpContext http, CancellationToken ct) =>
-        Map(await service.GetAsync(ruleSetId, ct), http);
+    /// <summary>A rule set with its rules. ISS-076 (#4301): a 200 carries the caller's write flags (<see cref="WithCallerPermissionsAsync"/>);
+    /// a refusal carries none.</summary>
+    private static async Task<IResult> GetRuleSet(
+        Guid ruleSetId, RuleSetService service, AuthorizationService authorization, ILogger<RuleSetService> logger, HttpContext http,
+        CancellationToken ct)
+    {
+        var outcome = await service.GetAsync(ruleSetId, ct);
+        return outcome.Kind == RuleSetOutcomeKind.Done && outcome.Value is { } detail
+            ? Results.Ok(await WithCallerPermissionsAsync(detail, ruleSetId, service, authorization, http, logger, ct))
+            : Map(outcome, http);
+    }
 
     private static async Task<IResult> EditProposal(
         Guid ruleSetId, Guid policyId, RuleEditBody body, RuleSetService service, HttpContext http, CancellationToken ct)
@@ -537,6 +546,83 @@ public static class RuleSetEndpoints
                 ["overridesRoute"] = routes,
             });
     }
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // ISS-076 (#4301): the rule set read reports the caller's write flags
+    // ═══════════════════════════════════════════════════════════════════════════
+
+    /// <summary>The write flags of a rule set, by the name of the route each stands for (<c>WithName</c>); the guard test holds this table to
+    /// the mapped write routes, so a new write route without a flag fails.</summary>
+    internal static readonly IReadOnlyDictionary<string, string> FlagOfWriteRoute = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["EditRuleSetProposal"] = nameof(RuleSetPermissions.CanEditRule),
+        ["AcceptRuleSetProposal"] = nameof(RuleSetPermissions.CanDecideRule),
+        ["RejectRuleSetProposal"] = nameof(RuleSetPermissions.CanDecideRule),
+        ["PublishRuleSet"] = nameof(RuleSetPermissions.CanPublish),
+        ["AssignRuleSet"] = nameof(RuleSetPermissions.CanAssign),
+        ["SetRuleSetVisibility"] = nameof(RuleSetPermissions.CanSetVisibility),
+    };
+
+    /// <summary>
+    /// ISS-076 (#4301, task 196 owner option A, as <see cref="ProcedureEndpoints.WithCallerPermissionsAsync"/>): <paramref name="detail"/> with
+    /// the caller's write flags. Each flag is its route's OWN declaration (<see cref="BillingAdminAuthorization"/>), asked as the caller through
+    /// <see cref="FinanceAuthorizationFilter.EvaluateCheckForCallerAsync"/>; then, for the edit and the decisions only and only when their
+    /// privileges hold, Write on the set's Procedure through <see cref="BillingAdminAuthorization.CallerRightsOnTheRuleSetsProcedureRefusalAsync"/>,
+    /// the body of their <c>RequireWriteOnTheRuleSetsProcedure</c> (a legacy set, with no Procedure, passes it as the route does). Read on the
+    /// set and its record (<see cref="RequireAccessToTheRuleSet"/>) is not asked again: every write route carries the same filter as this GET,
+    /// over the same route id, and it has passed. Fail closed: a check denied, faulted or not answered gives false, and any fault here gives
+    /// every flag false (the GET still answers 200), logged at Warning. Never throws except on a cancelled request.
+    /// </summary>
+    /// <remarks>§11: <i>Existing</i> — <see cref="ProcedureEndpoints.WithCallerPermissionsAsync"/> (task 196), the Procedure routes' flags.
+    /// <i>Extension</i> — its flags are the Procedure routes' declarations over a Procedure id; these are the rule set routes' declarations, so
+    /// the approach is followed, not widened; the Procedure Write check is the route filter's own body, called, not copied. <i>Cost of doing
+    /// nothing</i> — the Rule Review page promotes any caller whose list succeeded to "admin" and shows Edit, Accept, Reject, Publish, Assign and
+    /// Visibility to callers the routes refuse with 403 (ISS-076).</remarks>
+    internal static async Task<RuleSetDetail> WithCallerPermissionsAsync(
+        RuleSetDetail detail, Guid ruleSetId, RuleSetService ruleSets, AuthorizationService authorization, HttpContext http, ILogger logger,
+        CancellationToken ct)
+    {
+        try
+        {
+            var edit = Declared(BillingAdminAuthorization.EditRule());
+            var decide = Declared(BillingAdminAuthorization.DecideRule());
+            var publish = Declared(BillingAdminAuthorization.Publish());
+            var admin = Declared(BillingAdminAuthorization.Admin());
+
+            var filterLogger = http.RequestServices.GetService<ILogger<FinanceAuthorizationFilter>>();
+            var checks = new[] { edit, decide, publish, admin }.OfType<IReadOnlyList<FinanceAuthorizationCheck>>().SelectMany(c => c).Distinct().ToArray();
+            // Known limit (as ProcedureEndpoints.WithCallerPermissionsAsync): these checks run concurrently on ONE HttpContext and its request
+            // scope, safe only while every scoped service on the path stays safe for concurrent use and nothing writes HttpContext.Items.
+            var answers = await Task.WhenAll(checks.Select(c => FinanceAuthorizationFilter.EvaluateCheckForCallerAsync(http, c, filterLogger, ct)));
+            var verdicts = checks.Zip(answers).ToDictionary(p => p.First, p => p.Second);
+
+            bool Holds(IReadOnlyList<FinanceAuthorizationCheck>? declared) =>
+                declared is { Count: > 0 } && declared.All(c => verdicts[c] == FinanceCheckVerdict.Allowed);
+
+            var writeOnProcedure = (Holds(edit) || Holds(decide))
+                && await BillingAdminAuthorization.CallerRightsOnTheRuleSetsProcedureRefusalAsync(
+                    http, ruleSetId, "write", ruleSets, authorization, logger, ct) is null;
+
+            return detail with
+            {
+                Permissions = new RuleSetPermissions(
+                    CanEditRule: Holds(edit) && writeOnProcedure,
+                    CanDecideRule: Holds(decide) && writeOnProcedure,
+                    CanPublish: Holds(publish),
+                    CanAssign: Holds(admin),
+                    CanSetVisibility: Holds(admin)),
+            };
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Rule set {RuleSetId}: the caller's write permissions could not be computed; every flag is false", ruleSetId);
+            return detail with { Permissions = RuleSetPermissions.None };
+        }
+    }
+
+    /// <summary>A declaration's checks, or null when it rejects or names none (the filter would refuse: the flag is false).</summary>
+    private static IReadOnlyList<FinanceAuthorizationCheck>? Declared(FinanceAuthorizationTargets targets) =>
+        targets.Rejection is null && targets.Checks.Count > 0 ? targets.Checks : null;
 
     // ═══════════════════════════════════════════════════════════════════════════
     // Responses (ADR-019: ProblemDetails with a stable errorCode)
