@@ -236,14 +236,65 @@ public class IpActionEntryTests
         rig.Submitted.Should().ContainSingle();
     }
 
-    [Fact(DisplayName = "412 (adversarial F1): the Action's own run left InProgress (its message may be dead-lettered) is submitted again")]
-    public async Task AnInProgressRun_IsSubmittedAgain()
+    [Fact(DisplayName = "412 (uac-r2 F2-1): the stale-after window is derived from the job's retry policy: 15 minutes of back-off plus 5 deliveries of 10 minutes")]
+    public void TheStaleWindow_IsDerivedFromTheRetryPolicy()
+    {
+        IpActionEntry.InProgressStaleAfter.Should().Be(JobContract.RetryWindow + (JobContract.MaxDeliveryCount * IpActionEntry.DeliveryBound));
+        IpActionEntry.InProgressStaleAfter.Should().Be(TimeSpan.FromMinutes(65));
+    }
+
+    [Fact(DisplayName = "412 (uac-r2 F2-1): an InProgress run last written inside the window (a delivery may be live) is not submitted again, though its first delivery is old")]
+    public async Task ALiveInProgressRun_IsNotSubmittedAgain()
     {
         var rig = await Rig.CreateAsync(Filing);
         await rig.Eval.Recorder.StartAsync(RunSeed(), "corr-412", CancellationToken.None);
+        rig.LastWrite(rig.Now - IpActionEntry.InProgressStaleAfter + TimeSpan.FromMinutes(1));
+
+        (await rig.RaiseAsync(IpActionTrigger.Created)).Should().Be(IpActionEntryResult.AlreadyEnqueued(RunIdOf()));
+        rig.Submitted.Should().BeEmpty();
+
+        // The run's last write is read (the fake answers every column, so the request is what is checked).
+        rig.Eval.Rows.Mock.Invocations
+            .Where(i => i.Method.Name == nameof(IGenericEntityService.RetrieveAsync) && (string)i.Arguments[0] == RunRecorder.RunEntity)
+            .Should().NotBeEmpty().And.AllSatisfy(i => ((string[])i.Arguments[2]).Should().Contain(RunRecorder.ModifiedOnColumn));
+    }
+
+    [Theory(DisplayName = "412 (uac-r2 F2-1): an InProgress run last written the window or more ago (its message dead-lettered) is submitted again")]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(600)]
+    public async Task AStaleInProgressRun_IsSubmittedAgain(int minutesPastTheWindow)
+    {
+        var rig = await Rig.CreateAsync(Filing);
+        await rig.Eval.Recorder.StartAsync(RunSeed(), "corr-412", CancellationToken.None);
+        rig.LastWrite(rig.Now - IpActionEntry.InProgressStaleAfter - TimeSpan.FromMinutes(minutesPastTheWindow));
 
         (await rig.RaiseAsync(IpActionTrigger.Created)).Should().Be(IpActionEntryResult.Enqueued(RunIdOf()));
-        rig.Submitted.Should().ContainSingle();
+        rig.Submitted.Should().ContainSingle().Which.IdempotencyKey.Should().Be(RunRecorder.KeyFor(RunIdOf()));
+    }
+
+    [Fact(DisplayName = "412 (uac-r2 F2-1): an InProgress run whose last write cannot be read is not submitted again (no double execution)")]
+    public async Task AnInProgressRun_WithNoReadableLastWrite_IsNotSubmittedAgain()
+    {
+        var rig = await Rig.CreateAsync(Filing);
+        await rig.Eval.Recorder.StartAsync(RunSeed(), "corr-412", CancellationToken.None);
+        rig.Eval.Rows.Rows[RunIdOf()].Attributes.Remove(RunRecorder.ModifiedOnColumn);
+
+        (await rig.RaiseAsync(IpActionTrigger.Created)).Should().Be(IpActionEntryResult.AlreadyEnqueued(RunIdOf()));
+        rig.Submitted.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "412 (uac-r2 F2-1): an InProgress run whose first delivery is inside the window is not stale, whatever modifiedon says")]
+    public async Task AnInProgressRun_WithARecentFirstDelivery_IsNotStale()
+    {
+        var rig = await Rig.CreateAsync(Filing);
+        var recent = rig.Now - TimeSpan.FromMinutes(5);
+        await rig.Eval.Recorder.StartAsync(
+            RunSeed(RulesRunState.FormatInstant(NodaTime.Instant.FromDateTimeOffset(recent))), "corr-412", CancellationToken.None);
+        rig.LastWrite(rig.Now - IpActionEntry.InProgressStaleAfter - TimeSpan.FromMinutes(1));
+
+        (await rig.RaiseAsync(IpActionTrigger.Created)).State.Should().Be(IpActionEntryState.AlreadyEnqueued);
+        rig.Submitted.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "412 (must-not-fire): an IP Action carrying the acting person in sprk_createdbyperson is still app-created (ruling 1d reads createdby and createdonbehalfby only)")]
@@ -258,7 +309,7 @@ public class IpActionEntryTests
     private static Guid RunIdOf() => RunRecorder.RunIdFor(ActionId, Right, EvaluateActionJobHandler.DefaultPassKey);
 
     /// <summary>The Action's own default-pass run, as the evaluate job seeds it.</summary>
-    private static RulesRunState RunSeed() => new()
+    private static RulesRunState RunSeed(string evaluatedAt = "2026-12-09T09:00:00Z") => new()
     {
         RunId = RunIdOf(),
         ActionEventId = ActionId,
@@ -266,7 +317,7 @@ public class IpActionEntryTests
         PassKey = EvaluateActionJobHandler.DefaultPassKey,
         ActionTypeCode = Filing,
         AsOf = "2026-12-01",
-        EvaluatedAt = "2026-12-09T09:00:00Z",
+        EvaluatedAt = evaluatedAt,
     };
 
     [Fact(DisplayName = "412 refusal: an empty id, an empty acting user or an undefined trigger is an invalid request; nothing is read")]
@@ -431,7 +482,12 @@ public class IpActionEntryTests
 
         public Entity Action => Eval.Rows.Rows[ActionId];
 
-        public IpActionEntry Entry => new(Eval.Rows.Service, Eval.Recorder, Jobs.Object, Log);
+        public IpActionEntry Entry => new(Eval.Rows.Service, Eval.Recorder, Jobs.Object, Eval.Time, Log);
+
+        public DateTimeOffset Now => Eval.Time.GetUtcNow();
+
+        /// <summary>Sets the run row's <c>modifiedon</c> (the fake does not stamp it), as Dataverse returns it: UTC.</summary>
+        public void LastWrite(DateTimeOffset at) => Eval.Rows.Rows[RunIdOf()][RunRecorder.ModifiedOnColumn] = at.UtcDateTime;
 
         public Task<IpActionEntryResult> RaiseAsync(IpActionTrigger trigger, bool withFamily = true) =>
             Entry.RaiseAsync(ActionId, Right, withFamily ? Family : null, trigger, ActingUser, CancellationToken.None);

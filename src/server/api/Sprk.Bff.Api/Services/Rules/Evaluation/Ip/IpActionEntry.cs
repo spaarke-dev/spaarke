@@ -24,7 +24,10 @@ internal enum IpActionEntryState
     /// <summary>The evaluation of the Action was enqueued.</summary>
     Enqueued,
 
-    /// <summary>The Action's evaluate run is already complete (IP delivers at least once): nothing new was enqueued.</summary>
+    /// <summary>
+    /// The Action's evaluate run is already complete, or in progress and not stale (a delivery may be live; IP delivers at least once):
+    /// nothing new was enqueued.
+    /// </summary>
     AlreadyEnqueued,
 
     /// <summary>Refused for good (<see cref="IpActionEntryResult.Code"/>): nothing was enqueued, and a retry gives the same answer.</summary>
@@ -151,9 +154,10 @@ internal static class IpCreatingActionColumns
 /// code (ordinal, trimmed). A read fault, including a missing IP column or table, is <see cref="IpActionEntryCodes.Unavailable"/> (retryable).</para>
 /// <para><b>Once (ruling 2).</b> The job is the evaluate job of the default pass: no pass key and no as-of come from IP. Its run id is
 /// deterministic (<see cref="RunRecorder.RunIdFor"/>) and so is its idempotency key, so the job evaluates the Action once however often it is
-/// delivered. A raise whose trusted run is complete is <see cref="IpActionEntryState.AlreadyEnqueued"/> and submits nothing; a trusted run
-/// that is Failed (its deliveries ran out) or still InProgress (its message may have been dead-lettered) is submitted again, and the job takes
-/// it up; a row at that id that is not the Action's trusted run is refused (<see cref="IpActionEntryCodes.RunUntrusted"/>). A repeat raise
+/// delivered. A raise whose trusted run is complete is <see cref="IpActionEntryState.AlreadyEnqueued"/> and submits nothing; so is one whose
+/// trusted run is InProgress and not stale (uac-r2 pass 1 F2-1: a delivery may be live, and nothing leases a run, #4382), or InProgress with
+/// no readable last write. A trusted run that is Failed (its deliveries ran out), or InProgress and stale (<see cref="InProgressStaleAfter"/>
+/// since its last write: its message dead-lettered), is submitted again, and the job takes it up; a row at that id that is not the Action's trusted run is refused (<see cref="IpActionEntryCodes.RunUntrusted"/>). A repeat raise
 /// before the run completes submits another message with the same run id and idempotency key (Service Bus duplicate detection is off), which
 /// the job treats as a duplicate delivery of one run.</para>
 /// <para><b>Callers.</b> Pinned (ArchTest <c>IpActionEntryCallerGuardTests</c>): no BFF method may call <see cref="RaiseAsync"/> except those
@@ -175,16 +179,34 @@ internal class IpActionEntry
         .. EngineEventColumns.EngineRightReadColumns,
     ];
 
+    /// <summary>
+    /// How long one delivery of the evaluate job can hold its message: <c>ServiceBusJobProcessor</c> renews the message lock for at most
+    /// 10 minutes (<c>MaxAutoLockRenewalDuration</c>); after that the broker hands the message to another delivery.
+    /// </summary>
+    internal static readonly TimeSpan DeliveryBound = TimeSpan.FromMinutes(10);
+
+    /// <summary>
+    /// uac-r2 pass 1 F2-1: when an InProgress run is stale, so no delivery of it can still be live. The job is delivered at most
+    /// <see cref="JobContract.MaxDeliveryCount"/> (5) times, waiting <see cref="JobContract.RetryWindow"/> (1 + 2 + 4 + 8 = 15 minutes) between
+    /// them in all, and each delivery runs for at most <see cref="DeliveryBound"/>: 15 + 5 x 10 = 65 minutes. It is measured from the run's last
+    /// write (<see cref="LastWrittenAt"/>), which every delivery that resumes, notes a failure or starts executing moves forward, so it is an
+    /// upper bound on a live run's silence. Longer than the 30 minutes first suggested: the derivation gives 65, and a longer wait only delays
+    /// the re-raise of a dead-lettered run, while a shorter one could put a second delivery on a live run.
+    /// </summary>
+    internal static readonly TimeSpan InProgressStaleAfter = JobContract.RetryWindow + (JobContract.MaxDeliveryCount * DeliveryBound);
+
     private readonly IGenericEntityService _dataverse;
     private readonly RunRecorder _runs;
     private readonly JobSubmissionService _jobs;
+    private readonly TimeProvider _time;
     private readonly ILogger<IpActionEntry> _logger;
 
-    public IpActionEntry(IGenericEntityService dataverse, RunRecorder runs, JobSubmissionService jobs, ILogger<IpActionEntry> logger)
+    public IpActionEntry(IGenericEntityService dataverse, RunRecorder runs, JobSubmissionService jobs, TimeProvider time, ILogger<IpActionEntry> logger)
     {
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _runs = runs ?? throw new ArgumentNullException(nameof(runs));
         _jobs = jobs ?? throw new ArgumentNullException(nameof(jobs));
+        _time = time ?? throw new ArgumentNullException(nameof(time));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -268,13 +290,26 @@ internal class IpActionEntry
                 if (!RunRecorder.IsTrustedRunOf(stored, actionEventId, rightId, EvaluateActionJobHandler.DefaultPassKey))
                     return Refuse(IpActionEntryCodes.RunUntrusted, runId);
 
-                // Only a complete run is "already enqueued". A Failed run (its deliveries ran out) or one left InProgress (its message
-                // dead-lettered) is submitted again: the job takes such a run up (RunRecorder.StartAsync), so a raise is never lost to it.
+                // A complete run is "already enqueued". A Failed run (its deliveries ran out) is submitted again: the job takes it up
+                // (RunRecorder.StartAsync), so a raise is never lost to it.
                 if (RunRecorder.IsComplete(stored.Status))
                 {
                     _logger.LogInformation(
                         "[RULES-IP-ENTRY] Action {ActionEventId}, right {RightId} ({Trigger}, actor {Actor}): run {RunId} is already complete; nothing new enqueued.",
                         actionEventId, rightId, trigger, actor, runId);
+                    return IpActionEntryResult.AlreadyEnqueued(runId);
+                }
+
+                // uac-r2 pass 1 F2-1: an InProgress run nearly always has a live delivery (running, or waiting out its retry). Nothing leases
+                // a run (#4382: RunRecorder.NoteExecutionStartedAsync checks only that the row is InProgress), so a second delivery on it could
+                // overwrite the first one's plan and both execute. It is submitted again only when it is stale (InProgressStaleAfter since its
+                // last write: its message dead-lettered); one whose last write cannot be read is never submitted again.
+                if (stored.Status == RulesRunStatus.InProgress
+                    && (LastWrittenAt(stored) is not { } lastWrite || _time.GetUtcNow() - lastWrite < InProgressStaleAfter))
+                {
+                    _logger.LogInformation(
+                        "[RULES-IP-ENTRY] Action {ActionEventId}, right {RightId} ({Trigger}, actor {Actor}): run {RunId} is in progress and not stale (last write known: {LastWriteKnown}); nothing new enqueued.",
+                        actionEventId, rightId, trigger, actor, runId, LastWrittenAt(stored) is not null);
                     return IpActionEntryResult.AlreadyEnqueued(runId);
                 }
             }
@@ -305,6 +340,26 @@ internal class IpActionEntry
                 actionEventId, rightId, trigger, actor, code);
             return new IpActionEntryResult(IpActionEntryState.Refused, code, runId);
         }
+    }
+
+    /// <summary>
+    /// When <paramref name="stored"/> was last written: its <c>modifiedon</c> (which every write moves), or the later of that and the first
+    /// delivery's <see cref="RulesRunState.EvaluatedAt"/>. Null when <c>modifiedon</c> was not read: <see cref="RulesRunState.EvaluatedAt"/>
+    /// alone is not enough, because it is fixed by the first delivery and a resumed Failed run keeps it.
+    /// </summary>
+    internal static DateTimeOffset? LastWrittenAt(StoredRun stored)
+    {
+        if (stored.ModifiedOn is not { } modified)
+            return null;
+
+        var lastWrite = new DateTimeOffset(modified.Kind == DateTimeKind.Local ? modified.ToUniversalTime() : DateTime.SpecifyKind(modified, DateTimeKind.Utc));
+        if (stored.State?.EvaluatedAt is { } text && NodaTime.Text.InstantPattern.ExtendedIso.Parse(text) is { Success: true } evaluated
+            && evaluated.Value.ToDateTimeOffset() > lastWrite)
+        {
+            lastWrite = evaluated.Value.ToDateTimeOffset();
+        }
+
+        return lastWrite;
     }
 
     /// <summary>The row app-only, or null when it does not exist (any other fault propagates: Unavailable).</summary>
