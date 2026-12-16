@@ -2,9 +2,11 @@ using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
+using NodaTime;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Model;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Sweeps.Miss;
@@ -42,23 +44,48 @@ public sealed class TaskMissedRegardingTests
         return (task, action);
     }
 
-    private Task<TaskMissedRegardingRead> ResolveAsync(Entity action, Guid? right = null) =>
-        TaskMissedRegarding.ResolveAsync(_world.Dataverse.Object, action, right ?? MissWorld.Right, CancellationToken.None);
+    private static readonly LocalDate SweepDay = new(2027, 3, 10);
+
+    private Task<TaskMissedRegardingRead> ResolveAsync(Entity action, Guid? right = null, LocalDate? asOf = null) =>
+        TaskMissedRegarding.ResolveAsync(_world.Dataverse.Object, action, right ?? MissWorld.Right, asOf ?? SweepDay, CancellationToken.None);
 
     // ── Must fire: the regarded member ──
 
-    [Fact(DisplayName = "411c-3 H-1 (must fire): the TaskMissed Action the sweep recorded names its missed Task's block and member, outcome Missed")]
-    public async Task TheRecordedAction_NamesItsMissedMember()
+    [Fact(DisplayName = "411c-3 H-1 (must fire): the TaskMissed Action the sweep recorded names its missed Task (closed as missed by the mark), in a block")]
+    public async Task TheRecordedAction_NamesItsMissedTask()
     {
         var (task, action) = await MissedAsync();
+        _world.Status(task.Id).Should().Be(EventStatusCode.Closed, "the sweep marked it");
 
         var read = await ResolveAsync(action);
 
         read.Code.Should().BeNull();
         read.TaskEventId.Should().Be(task.Id);
-        read.Regarding!.BlockId.Should().Be(Block);
-        read.Regarding.MemberKey.Should().Be("ssp");
-        read.Regarding.Outcome.Should().Be(ContentCompletionOutcome.Missed);
+        read.InBlock.Should().BeTrue();
+    }
+
+    [Fact(DisplayName = "411c-3 H-1 (must fire): evaluated before the sweep's mark (the Task still open work), the Task is named")]
+    public async Task BeforeTheMark_TheOpenTaskIsNamed()
+    {
+        var (task, action) = await MissedAsync();
+        task[EventStateColumns.StatusCode] = new OptionSetValue(EventStatusCode.Open);
+        task[EventStateColumns.StateCode] = new OptionSetValue(EventStatusCode.StateActive);
+        task.Attributes.Remove(EngineEventColumns.CompletionOutcome);
+
+        (await ResolveAsync(action)).TaskEventId.Should().Be(task.Id);
+    }
+
+    [Fact(DisplayName = "411c-3 H-1: the regarding is the open-block read's classification of the named Task, outcome Missed; left out by that read, refused identity")]
+    public void TheRegarding_IsTheReadersClassification()
+    {
+        var read = new TaskMissedRegardingRead(Guid.NewGuid(), InBlock: true, null);
+
+        var (regarding, code) = read.RegardingOf(new EngineRegardedMember(Block, "ssp"));
+        code.Should().BeNull();
+        (regarding!.BlockId, regarding.MemberKey, regarding.Outcome).Should().Be((Block, "ssp", ContentCompletionOutcome.Missed));
+
+        read.RegardingOf(null).Should().Be(((ActionRegarding?)null, TaskMissedRegardingCodes.Identity));
+        (read with { InBlock = false }).RegardingOf(null).Should().Be(((ActionRegarding?)null, (string?)null), "a cycle's Task: nothing to regard, no refusal");
     }
 
     [Fact(DisplayName = "411c-3 H-1 (must fire): among several Tasks of the same source Action, only the missed one is named")]
@@ -71,7 +98,6 @@ public sealed class TaskMissedRegardingTests
         var read = await ResolveAsync(action);
 
         read.TaskEventId.Should().Be(task.Id);
-        read.Regarding!.MemberKey.Should().Be("ssp");
     }
 
     [Fact(DisplayName = "411c-3 H-1 (must fire): an Action recorded beside a squatted key (key~suffix) still names its Task")]
@@ -86,18 +112,16 @@ public sealed class TaskMissedRegardingTests
         read.TaskEventId.Should().Be(task.Id);
     }
 
-    [Fact(DisplayName = "411c-3 H-1 (must fire): a remedy member ({block}/{member}) is regarded under the block its key names")]
-    public async Task ARemedyMember_IsRegardedUnderItsBlock()
+    [Fact(DisplayName = "411c-3 H-1 (must fire): a missed remedy member ({block}/{member}) is named, in a block")]
+    public async Task ARemedyMember_IsNamed()
     {
-        var remedy = BlockKeys.Remedy(Block, "revivalReview");
-        var (task, action) = await MissedAsync(member: remedy, inBlock: true);
+        var (task, action) = await MissedAsync(member: BlockKeys.Remedy(Block, "revivalReview"), inBlock: true);
 
         var read = await ResolveAsync(action);
 
         read.Code.Should().BeNull();
-        read.Regarding!.BlockId.Should().Be(Block);
-        read.Regarding.MemberKey.Should().Be(remedy);
         read.TaskEventId.Should().Be(task.Id);
+        read.InBlock.Should().BeTrue();
     }
 
     [Fact(DisplayName = "411c-3 H-1 (must not fire): a missed Task in no block (a cycle's Task) gives no regarding and no refusal")]
@@ -108,7 +132,7 @@ public sealed class TaskMissedRegardingTests
         var read = await ResolveAsync(action);
 
         read.Code.Should().BeNull();
-        read.Regarding.Should().BeNull();
+        read.InBlock.Should().BeFalse();
         read.TaskEventId.Should().Be(task.Id);
     }
 
@@ -137,7 +161,7 @@ public sealed class TaskMissedRegardingTests
         var read = await ResolveAsync(action);
 
         read.Code.Should().Be(TaskMissedRegardingCodes.ActionUntrusted);
-        read.Regarding.Should().BeNull();
+        read.TaskEventId.Should().BeNull();
     }
 
     [Theory(DisplayName = "411c-3 H-1 (must fire): a key, base date or source Action naming no engine Task of this application is refused not_found")]
@@ -163,7 +187,7 @@ public sealed class TaskMissedRegardingTests
         var read = await ResolveAsync(action);
 
         read.Code.Should().Be(TaskMissedRegardingCodes.TaskNotFound);
-        read.Regarding.Should().BeNull();
+        read.TaskEventId.Should().BeNull();
     }
 
     [Fact(DisplayName = "411c-3 H-1 (must fire): a forged row carrying the same key under the source Action is never taken for the Task")]
@@ -201,26 +225,52 @@ public sealed class TaskMissedRegardingTests
         read.Code.Should().Be(TaskMissedRegardingCodes.OtherRight);
     }
 
-    [Theory(DisplayName = "411c-3 H-1 (must fire): a block id or member key the creating version does not bind is refused identity")]
-    [InlineData("blockEdited")]
-    [InlineData("memberEdited")]
-    [InlineData("ruleKeyEdited")]
-    [InlineData("remedyOfAnotherBlock")]
-    public async Task AnUnboundIdentity_IsRefused(string how)
+    // ── Adversarial pass F1: the Action's key, base date and source are not field-secured, so the Task named must really be this miss ──
+
+    [Fact(DisplayName = "411c-3 H-1 F1 (must fire): an Action edited to name a live sibling Task due later (key, base date) is refused not_missed")]
+    public async Task AnActionRedirectedToALiveTask_IsRefused()
     {
-        var (task, action) = await MissedAsync(member: how == "remedyOfAnotherBlock" ? BlockKeys.Remedy(Block, "revivalReview") : "ssp");
-        switch (how)
-        {
-            case "blockEdited": task[EngineEventColumns.BlockId] = BlockKeys.BlockId(MissWorld.SourceAction.ToString("D"), MissWorld.DeadlineRule, 2); break;
-            case "memberEdited": task[EngineEventColumns.MemberKey] = "bar"; break;
-            case "ruleKeyEdited": task[EngineEventColumns.RuleKey] = MissWorld.WatchRule; break;
-            case "remedyOfAnotherBlock": task[EngineEventColumns.BlockId] = BlockKeys.BlockId(Guid.NewGuid().ToString("D"), MissWorld.DeadlineRule, 1); break;
-        }
+        var (_, action) = await MissedAsync();
+        var nextMonth = Yesterday.AddMonths(1);
+        var live = _world.AddTask(nextMonth, ruleKey: MissWorld.DeadlineRule, version: 1, member: "bar");
+        live[EngineEventColumns.BlockId] = Block;
+        action[EngineEventColumns.IntentKey] = TaskMissedAction.KeyFor(live.Id, nextMonth);
+        action[EngineEventColumns.BaseDate] = nextMonth.ToDateTime(TimeOnly.MinValue);
 
         var read = await ResolveAsync(action);
 
-        read.Code.Should().Be(TaskMissedRegardingCodes.Identity);
-        read.Regarding.Should().BeNull();
+        read.Code.Should().Be(TaskMissedRegardingCodes.NotMissed, "its date has not come");
+        read.TaskEventId.Should().BeNull();
+    }
+
+    [Theory(DisplayName = "411c-3 H-1 F1 (must fire): a Task not due on the base date, not yet due, or finished otherwise is refused not_missed")]
+    [InlineData("dueMoved")]
+    [InlineData("asOfBeforeDue")]
+    [InlineData("completed")]
+    [InlineData("closedOtherwise")]
+    [InlineData("noDue")]
+    public async Task ATaskThatIsNotThisMiss_IsRefused(string how)
+    {
+        var (task, action) = await MissedAsync();
+        LocalDate? asOf = null;
+        switch (how)
+        {
+            case "dueMoved": task[EventStateColumns.DueDate] = new DateTime(2027, 3, 8); break;
+            case "asOfBeforeDue": asOf = new LocalDate(2027, 3, 8); break;
+            case "completed": task[EventStateColumns.StatusCode] = new OptionSetValue(EventStatusCode.Completed); break;
+            case "closedOtherwise": task[EngineEventColumns.CompletionOutcome] = new OptionSetValue(CompletionOutcomeChoice.Of(ContentCompletionOutcome.NotApplicable)); break;
+            case "noDue": task.Attributes.Remove(EventStateColumns.DueDate); break;
+        }
+
+        (await ResolveAsync(action, asOf: asOf)).Code.Should().Be(TaskMissedRegardingCodes.NotMissed);
+    }
+
+    [Fact(DisplayName = "411c-3 H-1 F1 (must not fire): due on the as-of date itself (an office ahead of UTC) is still this miss")]
+    public async Task DueOnTheAsOfDate_IsNamed()
+    {
+        var (task, action) = await MissedAsync();
+
+        (await ResolveAsync(action, asOf: new LocalDate(2027, 3, 9))).TaskEventId.Should().Be(task.Id);
     }
 
     [Fact(DisplayName = "411c-3 H-1 (must fire): more engine rows under the source Action than the cap name none (fails closed)")]
@@ -256,7 +306,7 @@ public sealed class TaskMissedRegardingTests
         _world.Dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new OperationCanceledException(cts.Token));
 
-        var act = () => TaskMissedRegarding.ResolveAsync(_world.Dataverse.Object, action, MissWorld.Right, cts.Token);
+        var act = () => TaskMissedRegarding.ResolveAsync(_world.Dataverse.Object, action, MissWorld.Right, SweepDay, cts.Token);
 
         await act.Should().ThrowAsync<OperationCanceledException>();
     }

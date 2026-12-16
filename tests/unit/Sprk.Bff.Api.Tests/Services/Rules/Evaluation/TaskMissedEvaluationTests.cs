@@ -28,7 +28,7 @@ public class TaskMissedEvaluationTests
     private static readonly Guid Right = RulesFactTestSupport.RightIdOf("patent-us-continuation");
     private static readonly Guid OtherRight = Guid.Parse("42000000-0000-4000-8000-00000411c300");
     private static readonly Guid SourceAction = Guid.Parse("ac000000-0000-4000-8000-00000411c301");
-    private static readonly DateOnly Due = new(2027, 3, 9);
+    private static readonly DateOnly Due = new(2026, 12, 8); // the day before the rig's as-of (2026-12-09)
 
     /// <summary>
     /// A rig whose TaskMissed Action (<see cref="EvaluationRig.ActionId"/>) is the engine's, about <see cref="Right"/>, for <paramref name="missed"/>
@@ -58,9 +58,14 @@ public class TaskMissedEvaluationTests
         return (rig, new EvaluateActionPayload(EvaluationRig.ActionId, Right), action);
     }
 
-    private static Entity MissedMember(string ruleKey, string member, Guid? right = null, Guid? createdBy = null) =>
-        EngineOpenBlockReaderTests.Member(SourceAction, member, EventStatusCode.Closed, right: right ?? Right, ruleKey: ruleKey,
+    /// <summary>A block member closed as missed, as the sweep's mark leaves it (Closed, outcome Missed).</summary>
+    private static Entity MissedMember(string ruleKey, string member, Guid? right = null, Guid? createdBy = null)
+    {
+        var row = EngineOpenBlockReaderTests.Member(SourceAction, member, EventStatusCode.Closed, right: right ?? Right, ruleKey: ruleKey,
             createdBy: createdBy ?? RunRowsFake.AppIdentity, due: Due.ToDateTime(TimeOnly.MinValue));
+        row[EngineEventColumns.CompletionOutcome] = new OptionSetValue(CompletionOutcomeChoice.Of(Spaarke.Rules.Model.ContentCompletionOutcome.Missed));
+        return row;
+    }
 
     /// <summary>The resolver's lookup (engine rows under the source Action, filtered to the application's own), answered from the rig's rows.</summary>
     private static void AnswerTheMissedTaskLookup(RunRowsFake rows) =>
@@ -132,11 +137,15 @@ public class TaskMissedEvaluationTests
         rig.Rows.Mock.Verify(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => IsTheLookup(q)), It.IsAny<CancellationToken>()), Times.Never);
     }
 
-    [Theory(DisplayName = "411c-3 H-1 job (must fire): a missed Task that is untrusted, on another right, or not found fails the run with its code; nothing evaluated or executed")]
+    [Theory(DisplayName = "411c-3 H-1 job (must fire): a missed Task that is untrusted, on another right, not found, not missed or not a member the open-block read keeps fails the run with its code; nothing evaluated or executed")]
     [InlineData("person", TaskMissedRegardingCodes.TaskNotFound)]
     [InlineData("otherRight", TaskMissedRegardingCodes.OtherRight)]
     [InlineData("unstamped", TaskMissedRegardingCodes.TaskUntrusted)]
     [InlineData("identity", TaskMissedRegardingCodes.Identity)]
+    [InlineData("memberEdited", TaskMissedRegardingCodes.Identity)]
+    [InlineData("ruleKeyEdited", TaskMissedRegardingCodes.Identity)]
+    [InlineData("unanchoredRemedy", TaskMissedRegardingCodes.Identity)]
+    [InlineData("completed", TaskMissedRegardingCodes.NotMissed)]
     [InlineData("deleted", TaskMissedRegardingCodes.TaskNotFound)]
     public async Task Job_AnUnnamedMissedTask_FailsTheRun(string how, string code)
     {
@@ -147,6 +156,22 @@ public class TaskMissedEvaluationTests
             missed.Attributes.Remove(EngineEventColumns.EngineRight);
         if (how == "identity")
             missed[EngineEventColumns.BlockId] = EngineOpenBlockReaderTests.BlockOf(Guid.NewGuid(), WatchRule);
+        if (how == "memberEdited")
+            missed[EngineEventColumns.MemberKey] = "respond";
+        if (how == "ruleKeyEdited")
+            missed[EngineEventColumns.RuleKey] = AbsentRule;
+        if (how == "unanchoredRemedy")
+        {
+            // A remedy of a block no base member anchors: its intent key binds the remedy key, so only the reader's anchoring refuses it.
+            var block = EngineOpenBlockReaderTests.BlockOf(Guid.NewGuid(), WatchRule);
+            var remedy = BlockKeys.Remedy(block, "watch");
+            missed[EngineEventColumns.BlockId] = block;
+            missed[EngineEventColumns.MemberKey] = remedy;
+            missed[EngineEventColumns.IntentKey] = IntentId.Compute(SourceAction.ToString("D"), WatchRule, 1, IntentKind.CreateTask, remedy);
+        }
+
+        if (how == "completed")
+            missed[EventStateColumns.StatusCode] = new OptionSetValue(EventStatusCode.Completed);
         if (how == "deleted")
             rig.Rows.Rows.TryRemove(missed.Id, out _);
 

@@ -31,6 +31,13 @@ internal sealed record EngineOpenBlocksResult(EngineOpenBlocksOutcome Outcome, I
     public static EngineOpenBlocksResult Refused(EngineOpenBlocksOutcome outcome) =>
         new(outcome, [], new Dictionary<string, int>(StringComparer.Ordinal));
 
+    /// <summary>
+    /// Task 411c-3: the regarded member (<c>regardedMemberId</c> of <see cref="EngineOpenBlockReader.ReadAsync(IReadOnlyCollection{Guid}, Guid, Instant?, Guid?, CancellationToken)"/>)
+    /// as this read classified it: its block and member key, when it passed every row check; null when it was left out, carries no block id, or
+    /// none was asked. The one owner of the identity checks, so a TaskMissed evaluation regards exactly the member the read lists.
+    /// </summary>
+    public EngineRegardedMember? Regarded { get; init; }
+
     /// <summary>The stable code of a refusal; null when the read answered.</summary>
     public string? RefusalCode => Outcome switch
     {
@@ -39,6 +46,9 @@ internal sealed record EngineOpenBlocksResult(EngineOpenBlocksOutcome Outcome, I
         _ => EngineOpenBlockCodes.Unavailable,
     };
 }
+
+/// <summary>A block member as <see cref="EngineOpenBlockReader"/> classified it: its verified block id and its member key (task 411c-3).</summary>
+internal sealed record EngineRegardedMember(string BlockId, string MemberKey);
 
 /// <summary>Stable codes of <see cref="EngineOpenBlockReader"/>: the two refusals and the reasons a row is left out (counted, logged by code).</summary>
 internal static class EngineOpenBlockCodes
@@ -207,8 +217,10 @@ internal sealed class EngineOpenBlockReader
             var app = await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
             var excluded = new SortedDictionary<string, int>(StringComparer.Ordinal);
             var members = Classify(rows, rights, app, excluded);
-            if (regardedMemberId is { } regarded)
+            EngineRegardedMember? regardedMember = null;
+            if (regardedMemberId is { } regarded && members.FirstOrDefault(m => m.Row.EventId == regarded) is { } found)
             {
+                regardedMember = new EngineRegardedMember(found.Row.BlockId, found.Row.MemberKey);
                 members = members
                     .Select(m => m.Row.EventId == regarded ? m with { Row = m.Row with { StatusCode = EventStatusCode.Open } } : m)
                     .ToList();
@@ -245,7 +257,7 @@ internal sealed class EngineOpenBlockReader
             _logger.Log(level,
                 "[RULES-OPENBLOCKS] Action {ActionId}: {Rows} engine row(s), {Members} block member(s), {Blocks} open block(s); left out: {Excluded}.",
                 evaluatedActionId, rows.Count, scoped, blocks.Count, Describe(excluded));
-            return new EngineOpenBlocksResult(EngineOpenBlocksOutcome.Ok, blocks, excluded);
+            return new EngineOpenBlocksResult(EngineOpenBlocksOutcome.Ok, blocks, excluded) { Regarded = regardedMember };
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

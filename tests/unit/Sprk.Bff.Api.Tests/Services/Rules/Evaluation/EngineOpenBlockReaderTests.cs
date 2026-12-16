@@ -469,6 +469,8 @@ public class EngineOpenBlockReaderTests
         read.Outcome.Should().Be(EngineOpenBlocksOutcome.Ok);
         read.Blocks.Select(b => b.BlockId).Should().BeEquivalentTo([missedBlock, otherBlock]);
         read.Blocks.Single(b => b.BlockId == missedBlock).Members.Select(m => m.MemberKey).Should().Equal(["ssp"]);
+        read.Regarded.Should().Be(new EngineRegardedMember(missedBlock, "ssp"), "the regarding is the read's own classification of the member");
+        unregarded.Regarded.Should().BeNull("none was asked");
 
         var regarding = new ActionRegarding { BlockId = missedBlock, MemberKey = "ssp", Outcome = ContentCompletionOutcome.Missed };
         var plan = EvaluateTaskMissed(read.Blocks, regarding);
@@ -490,6 +492,7 @@ public class EngineOpenBlockReaderTests
         var read = await store.Reader().ReadAsync([Right], EvaluatedAction, null, forged.Id, CancellationToken.None);
 
         read.Blocks.Should().BeEmpty();
+        read.Regarded.Should().BeNull("a row the read leaves out is never regarded");
     }
 
     private static OutcomePlan EvaluateTaskMissed(IReadOnlyList<OpenBlock> blocks, ActionRegarding? regarding) => Evaluator.Evaluate(new EvaluationContext

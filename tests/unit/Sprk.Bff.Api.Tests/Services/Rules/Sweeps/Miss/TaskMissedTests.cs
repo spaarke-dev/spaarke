@@ -692,6 +692,15 @@ public sealed class TaskMissedTests
         _world.Creator.Creates.Should().BeEmpty();
     }
 
+    [Fact(DisplayName = "411c-3 K-1 (must not fire): a person's source Action whose intact run confirms the Task's own right records")]
+    public async Task APersonsSourceAction_ConfirmedOnTheSameRight_Records()
+    {
+        _world.TrustedRight = (_, _) => Task.FromResult(new ActionTrustedRight(MissWorld.Right, null, null, "SOME.TYPE", null, null));
+        var task = DeadlineTask();
+
+        (await RecordDeadlineMissAsync(task)).State.Should().Be(CompletionRecordState.Enqueued);
+    }
+
     [Theory(DisplayName = "411c-3 K-1 (must not fire, ruling 3): a person's source Action with no confirmed right (re-filed, no run) records")]
     [InlineData(ActionEvaluationCodes.RightLinkMismatch)]
     [InlineData(ActionEvaluationCodes.RightNoRun)]
