@@ -2571,3 +2571,15 @@ Known limits, to fix here or file:
 - K5: contract sentence on the bulk-only shape refusals.
 
 Conditions that still stand: when the job lands, its assembly joins the guard and snapshot lists, plus a host-builds-from-Entries ArchTest; 4d proves its declaration against the BFF writer; 4c refuses renumbering on Update.
+
+## 2026-12-16 — 412-ip pass 2: CHANGES
+
+Head 92371bea01, Opus full pass. No F1: all rulings hold, and the caller pin catches every bypass form.
+
+Fix now:
+- F2: the 65-minute staleness window leaves out the queue lockDuration (PT5M). The correct window is 90 minutes.
+- F3: the Action read's column list is untested. Dropping createdonbehalfby silently passes the 1d refusal (mutant U25 survives).
+- F3: ClaimsEngineReadColumns gives any file a route to sprk_engineright that the source pin does not see. Needs an IL pin.
+- F4: wording on duplicate deliveries, and the amended sweep criterion at the allow-list.
+
+K: the K1 race (#4382); modifiedon as the clock; a Failed resubmit does not loop; familyId is unchecked.
