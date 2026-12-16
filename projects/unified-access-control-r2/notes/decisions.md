@@ -2319,3 +2319,4 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   - #4363 (S3/S4) at c89b66f7e9 → 5f870b973e. The code is identical to the agreed c8d1e3834d (a docs-only commit after it).
   - #4369 (411c-2) at 407d9aad09 → ef1057e236. That is the agreed 6ad52f67c0 plus a master merge with no manual code resolution (combined diff of src/tests is empty).
   Both go into build 91, and both sweep switches stay off. Next to review: the H-1 follow-up and the K-1 residual right check.
+- sprk_/scripts/apexport_ribbon.js v1.3.0 (#4370, master 3b8c91e527) deployed to dev on the owner's go "Yes, deploy it" in this session: the hash read back matches (01A4CE32…), openProceduresPage is present, it is in SpaarkeMaster and published. Ebilling's sitemap and ribbon applies follow on the owner's go in their session.
