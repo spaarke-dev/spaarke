@@ -2539,3 +2539,4 @@ Fix now:
 K: the unicode-escape alias, reflection, the row-5 dependency, FactsNeeded seeing the uncopied row.
 
 Condition for when the onboarding job lands: its assembly goes in the snapshot and guard lists, plus a host-builds-from-Entries ArchTest.
+- #4380 renumbering K1 closed. The owner, via onboarding: "No, refuse renumbering". Legacy numbers are kept on Create only. On Update, row 10 (slice 4c) refuses a number that differs from the stored one and accepts the same number. Review it in 4c.
