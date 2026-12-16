@@ -2426,3 +2426,24 @@ Head d79a1aee2d, Opus full pass. No F1 or F2. All pass-1 items closed (M6, M8, P
 ## 2026-12-16 — 411c-4 AGREE at b4c399e7e4
 
 Scoped check of d79a1aee2d..b4c399e7e4: only a comment changed in src (a first attempt is written at most 13 days after due), and a today+1 InlineData was added. The runbook now says "14 or more"; K-21 is closed by the owner; K-22 is accepted. Both switches stay OFF. Turning them on needs the owner's go here. Turn-on prerequisites: the K-10 memo is now in, and DateOnly is checked in each environment.
+
+## 2026-12-16 — #4380 (onboarding 015 step 4a) pass 1: CHANGES; IP 029f pass 1 started
+
+#4380 head 8ed8f5b338, Opus pass 1. The BFF single-record path is unchanged (identical delegations, 14 of 15 mutants killed).
+
+Fix now:
+- F2 (latent F1): the Create ownerid skip goes by name, so a source-supplied owner passes. It must go by provenance instead.
+- F2: the registry does not check that the row's table is the table being evaluated.
+- F2/F3: sprk_organization is admitted with no RecordTableRules entry, and its parity rows use an invented rule.
+- F3: the self-comparing pins (mutant M1 survived).
+- F3: the guard's substring locator can be bypassed.
+- F3, condition (iii): no refusal-only ArchTest.
+- F2, condition (iv): mutable sets behind read-only interfaces.
+- Refuse deep-insert and alternate-key rows.
+- F4: docs and contract fixes. The communication-rule repoint is accepted.
+
+Contract rev. 4.1, item 3 (Update judges the payload): AGREE in substance, subject to three statements: the payload only, with nothing dropped before the registry; Create exclusion by provenance; row 1 as the named exception.
+
+Owner question routed through onboarding: does Q-F3 cover renumbering on Update? Pass 2 runs after the fixes.
+
+IP 029f (local 426242fe88, moves the IP registration and loaders into Spaarke.Dataverse.Ip.Registration): Opus pass 1 started. On the public surface, starting position is to narrow it (InternalsVisibleTo Sprk.Bff.Api).
