@@ -18,3 +18,13 @@ b4 = the creating Action (sprk_event) + `rules.evaluate` trigger (PassKey "ipmem
 - uac-r2: Q1 a fixed-body IP writer (`IpCreatingActionWriter`) while #4107 is open; Q2 idempotency: (a) new run-key column + alternate key, or (b) deterministic Action id from (run, member index) with an existence check under the writer identity filter (preferred, no schema).
 - Owner: whether wizard-member creating Actions live in b4 (job) or in 062's gateway, once the rules-engine answer is in.
 - Live DEV: the filing-type column + seed need owner OK at the time.
+
+## uac-r2 rulings (2026-12-15)
+
+- Q1 YES while #4107 is open, with conditions:
+  - `IpCreatingActionWriter` writes the fixed server-built body only. Never origin 5, the four engine stamps, `sprk_engineright`, `sprk_eventtype_ref`, or any assignee, owner, access or landing column. Test: a b4 Action fails the engine K3 check.
+  - The right is the run row's linked member right as read by the job, never a payload. At write time, re-check that the member is still linked to that run.
+  - The `rules.evaluate` trigger: rules-engine's S2 ArchTest pins `EvaluateActionJobHandler.CreateJob`, the `EvaluateActionPayload` ctor and the "rules.evaluate" literal to `CompletionActionEnqueuer`. Ruling A ("as the user") is met by the wizard-time AppendTo check on each linked right. So enqueue only for members linked under that check, add the b4 job to the S2 allow-list in the same PR (must-fire controls kept), and tell rules-engine (their pin).
+  - Ownership goes through `RecordOwnershipResolver`, with a must-fire test for a secure family. Add a census entry and a caller pin (the job only).
+- Q2 (b) accepted: a deterministic Action id from (run, member index), with an existence check under the writer's identity filter. If a row sits at that id but the writer did not create it, the member ends with its own stable failure code (ids only), is never counted as created and is never enqueued. Tests: that case, and a duplicate delivery (no second Action, no second enqueue).
+- uac-r2 reviews b4 in two passes.
