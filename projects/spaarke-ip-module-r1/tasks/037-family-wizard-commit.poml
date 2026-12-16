@@ -4,7 +4,7 @@
     <title>Family wizard commit: one idempotent change set with a Decision Record (FR-19, FR-28, NFR-02)</title>
     <phase>1 Patents end to end (wizard)</phase>
     <gate>036 complete</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Implements a BFF commit path (.cs) with integration tests.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -125,4 +125,8 @@
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
   </execution>
+  <notes>
+Completed 2026-12-15. Slices merged into work/spaarke-ip-module-r1: 037a, 037b b1, b2a, b2b, engine path, b2c, b3a (3876761004), b3b (0354a54c82, Decision Record keyed on (run, final status)), b4 (no-Action test; uac-r2 AGREE at 62d275bb1c, owner go). Each slice reviewed by uac-r2. The creating Action, the ipmember rules.evaluate trigger and the filing-type code column moved to task 062 (owner 2026-12-15). Known limits: notes/task-037b3b-notes.md, notes/task-037b4-notes.md. Filed: DEF-26 #4278 (stalled-run sweep must reuse IpWizardDecisionRecorder). Follow-up: DecisionRecordWriter logs the raw run id; switch it to the run reference.
+rework: fix-round-2 task 037
+  </notes>
 </task>
