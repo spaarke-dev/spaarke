@@ -19,7 +19,7 @@ Branch `work/spaarke-rules-engine-r1-t412` (worktree `spaarke-wt-rre-t412`), fro
 1. Re-reads the Action app-only and refuses, each with its own code, unless: it exists (`action_not_found`) and is active (`action_inactive`; a state not read is inactive); `createdby` is the application and `createdonbehalfby` is empty (`action_not_app_created`); it does not claim to be an engine row (`EvaluateActionJobHandler.ClaimsEngine`: origin Engine, any engine stamp, or an engine right; `action_engine_row`); its `sprk_regardingipright` is `rightId` (`right_mismatch`); it has a base date (`no_base_date`) and a non-blank type code (`no_type_code`).
 2. Re-reads the right app-only, `sprk_ipright.sprk_filingtypeid` → `sprk_ipfilingtype_ref.sprk_creatingactioncode`, and refuses unless the right exists (`right_not_found`), names a filing type (`no_filing_type`) that exists (`filing_type_not_found`), whose creating code is not blank (`creating_code_empty`) and equals the Action's type code, ordinal, both trimmed (`code_mismatch`). The IP logical names are in one class, `IpCreatingActionColumns`, whose comment says IP owns them (IP 062). Only "record does not exist" (0x80040217) is "not found"; any other fault, including a missing column or table, is `rules.ip_entry.unavailable` (retryable).
 3. Enqueues the evaluate job (`EvaluateActionJobHandler.CreateJob`, payload `(Action, right, family)`): no pass key (the default `evaluate`) and no as-of from IP. The engine creates the run as the application.
-   - **Dedupe.** The run id is `RunRecorder.RunIdFor(Action, right, "evaluate")` and the job's idempotency key is derived from it, so the job evaluates the Action once however often it is delivered. The entry point reads that run row (app-only): a trusted run (`RunRecorder.IsTrustedRunOf`) that is **complete** → `AlreadyEnqueued`, nothing submitted; a trusted run that is Failed or still InProgress → submitted again (review F1: the job takes such a run up, so a raise is never lost to a run whose deliveries ran out or whose message dead-lettered); a row there that is not the Action's trusted run (a person's row or edit, a row marked tampered, another job type) → `run_untrusted`, nothing submitted; no row → submitted. No new Dataverse column.
+   - **Dedupe.** The run id is `RunRecorder.RunIdFor(Action, right, "evaluate")` and the job's idempotency key is derived from it, so the job evaluates the Action once however often it is delivered. The entry point reads that run row (app-only): a trusted run (`RunRecorder.IsTrustedRunOf`) that is **complete** → `AlreadyEnqueued`, nothing submitted; a trusted run that is Failed → submitted again (review F1: the job takes it up, so a raise is never lost to a run whose deliveries ran out); a trusted run that is InProgress → `AlreadyEnqueued` unless it is stale, that is, last written `IpActionEntry.InProgressStaleAfter` (65 minutes) or more ago (its message dead-lettered), when it is submitted again; one whose last write cannot be read is never submitted again (uac-r2 pass 1 F2-1; K1, K11; #4382); a row there that is not the Action's trusted run (a person's row or edit, a row marked tampered, another job type) → `run_untrusted`, nothing submitted; no row → submitted. No new Dataverse column.
    - **The acting user.** Logged with every outcome (ids only). The run row records no initiator (`RunRecorder`: the actor is the engine; no `sprk_initiatedby`, no person stamp) and the run is created by the job, not the entry point, so there is no suitable place on the run: **actingUserId is logged only**. It is never passed to a read, a write or the job (tested: no Dataverse call and no payload names it, and the answer does not depend on it).
 
 ## uac-r2 rulings and how each is met
@@ -40,11 +40,11 @@ The ruling letters below are mapped from the brief and the coordinator's relays 
 
 ## The caller pin (ArchTest `IpActionEntryCallerGuardTests`)
 
-No BFF method outside `AllowedCallers` references `IpActionEntry.RaiseAsync` (IL scan: a call, a method group or a call inside a lambda). The list is **empty** in 412. It will hold exactly one pinned caller, added by IP 062 with uac-r2's review: IP chose shape B, so the expected entry is `Sprk.Bff.Api.Services.Ip.Engine.RulesEngineIpGateway` (it does not exist on master, so it is named in the doc comment only). A future re-raise-only sweep needs its own entry, reviewed by uac-r2. Must-fire controls: a direct call, a method group, a lambda. Must-not-fire: the entry point itself, a `nameof`, and test callers (the scan reads the BFF assembly only).
+No BFF method outside `AllowedCallers` references `IpActionEntry.RaiseAsync` (IL scan: a call, a method group or a call inside a lambda). The list is **empty** in 412. It will hold exactly one pinned caller, added by IP 062 with uac-r2's review: IP chose shape B, so the expected entry is `Sprk.Bff.Api.Services.Ip.Engine.RulesEngineIpGateway` (it does not exist on master, so it is named in the doc comment only). A future re-raise-only sweep needs its own entry, reviewed by uac-r2. Must-fire controls: a direct call, a method group, a lambda, an awaited call in an async method (the gateway's shape), a call through a subclass-typed receiver, and a subclass bridging an interface to the entry point (uac-r2 pass 1 F3-1). Must-not-fire: the entry point itself, a `nameof`, the pass-through subclass and the interface-typed caller on their own, and test callers (the scan reads the BFF assembly only). A call through an interface references the interface's method, not `RaiseAsync`, so the pin also asserts that `IpActionEntry` implements no interface and no BFF type derives from it: an interface could then only be reached through a bridge whose own body calls `RaiseAsync`, which the scan sees.
 
 `EvaluateActionProducerGuardTests`: `IpActionEntry` is the second producer in `Producers`, armed (found creating the job and the payload); the doc comment says how it meets the "a producer for a person's Action checks the right as the user" rule (by IP's pre-write check plus this caller pin).
 
-`EngineRightStampGuardTests` (S2 source pin): the new file is on its reviewed list because it selects `EngineEventColumns.EngineRightReadColumns` so `ClaimsEngine` can see `sprk_engineright` and refuse an engine row; it never writes it. **uac-r2 review item.** The S2 engine-stamp, engine-right and type-bind pins pass; nothing new writes an engine column (the entry point writes nothing at all).
+`EngineRightStampGuardTests` (S2 source pin): `IpActionEntry.cs` is **not** on its reviewed list (uac-r2 pass 1 item 4). It selects the columns `ClaimsEngine` and K3 read through `EvaluateActionJobHandler.ClaimsEngineReadColumns` (a copy of `EngineEventColumns.EngineRightReadColumns`, declared in a file already on the list), so it never names the engine right itself; seed W7 shows naming it again fails the pin. The S2 engine-stamp, engine-right and type-bind pins pass; nothing new writes an engine column (the entry point writes nothing at all).
 
 ## IP obligations (IP 062)
 
@@ -53,12 +53,17 @@ No BFF method outside `AllowedCallers` references `IpActionEntry.RaiseAsync` (IL
 3. Pass `actingUserId` (the user checked); null only from the re-raise sweep.
 4. Add the `sprk_creatingactioncode` column to `sprk_ipfilingtype_ref` (SpaarkeMaster) and seed it. Until it exists every raise answers `Unavailable` (K6).
 5. Add `RulesEngineIpGateway` to `IpActionEntryCallerGuardTests.AllowedCallers` in the 062 PR, with uac-r2's review.
-6. Treat `Unavailable` as retryable and `Refused` as final (log the code; it is ids-only).
+6. Treat `Unavailable` as retryable and `Refused` as final (log the code; it is ids-only). The codes stay in server logs and never reach the user: in particular `action_not_found` and `action_not_app_created` are distinct codes (uac-r2 pass 1), so showing them would tell a user whether an Action id exists.
 
 **Carrier (coordinator relay, 2026-12-16).** There is no outbox. IP uses the ADR-004 job queue (shape A) or a direct in-request call (shape B); uac-r2 prefers B and IP chose B (`RulesEngineIpGateway`). Recorded:
 - Under B, a raise failure after the Action write does not deny the right's write; it is logged with a code.
 - The safety-net sweep may only RE-RAISE existing app-created (`createdonbehalfby` null) Actions that have no trusted run. It never creates Actions (G5); rights with no Action are only reported. It must not choose candidates by `createdby = app` alone (review K2: an app-created Action a person made through a BFF seam looks the same), and it gets its own caller-pin entry.
 - K: a crash between the commit and the raise loses the raise until the re-raise sweep exists.
+
+**uac-r2's amended sweep criterion (pass 1, 2026-12-16).** Before any sweep gets an `AllowedCallers` entry, the sweep path must also require, in addition to the above:
+- (a) a positive IP marker: recompute IP's deterministic creating-Action id from (right, trigger) and require a match, or a field-secured IP marker;
+- (b) `modifiedby` the application and `modifiedonbehalfby` empty;
+- (c) an active right and an active filing type (the entry point does not check their state: K10).
 
 ## The code list decision
 
@@ -91,7 +96,7 @@ Filter: `IpActionEntryTests|ActionPlanEvaluatorTests` (61 tests) for A-S; the tw
 | N | the null actor not logged as `sweep` | 1: the sweep test |
 | O | a missing filing type coded `creating_code_empty` | 1: filing type not found |
 | P (`ActionPlanEvaluator.cs`) | the link-agreement check removed from `TrustedRightOfAsync` | 3: the new ruling-2 test and the two existing link tests |
-| Q | every trusted run answered AlreadyEnqueued (review F1 undone) | 2: Failed run, InProgress run |
+| Q | every trusted run answered AlreadyEnqueued (review F1 undone) | 2: Failed run, InProgress run (at 29117bc727; the InProgress test was replaced in uac-r2 pass 1, see V1 to V7) |
 | R | `EngineTaskRow.IsAppCreated` (also requires `sprk_createdbyperson` empty) | 1: the creator-person must-not-fire |
 | S | the recorder's refusal answered Unavailable | 1: foreign row of another job type |
 | T (ArchTest) | a stray BFF file taking `RaiseAsync` as a method group | 1: the caller pin |
@@ -101,21 +106,52 @@ Every must-not-fire stayed green in every seed (trimmed codes, the creator-perso
 
 ## Adversarial pass (adversarial-reviewer, Opus, one full pass over 57a6971456..13f1d318b6)
 
-- **F1, fixed (29117bc727):** a trusted run in Failed (or left InProgress) answered `AlreadyEnqueued`, so a raise could never recover a run whose deliveries ran out. Now only a complete run is `AlreadyEnqueued`; the others are submitted again. Tests: Failed (then completed by the job, then `AlreadyEnqueued`) and InProgress.
+- **F1, fixed (29117bc727):** a trusted run in Failed (or left InProgress) answered `AlreadyEnqueued`, so a raise could never recover a run whose deliveries ran out. Now only a complete run is `AlreadyEnqueued`; the others are submitted again. Tests: Failed (then completed by the job, then `AlreadyEnqueued`) and InProgress. (For InProgress, superseded by uac-r2 pass 1 F2-1: only a stale InProgress run is submitted again.)
 - **F2, fixed (29117bc727):** untested branches: the recorder's refusal of a foreign row of another job type, a run marked tampered, and the `sprk_createdbyperson` must-not-fire. Tests added.
 - **F2, fixed (this notes file):** the class remarks cited this file before it existed.
 - Re-check scope: the fix diff and its callee (`RunRecorder.IsComplete`, `StartAsync`'s take-up of a Failed run); the affected suites re-run.
 
 ## Known limits
 
-- **K1** Two raises before the run completes submit two messages (Service Bus duplicate detection is off). The job takes both deliveries as one run; effects happen once (the executor's claims are keyed on intent ids), as for `CompletionActionEnqueuer`. The family id is not part of the run id, so the first delivery's family wins.
-- **K2** The checks run only at raise time. Between the raise and the delivery a person with Write on the Action can change `sprk_eventtypecode` or `sprk_basedate` (the job re-reads the Action and cross-checks only its right link); `modifiedby` is not checked. Not required by the contract; **flagged to uac-r2**.
+- **K1** (reworded after uac-r2 pass 1 F2-1/F4-1) What is guaranteed: a raise never adds a delivery to a run it can see working. A raise that finds the run complete, or InProgress and last written less than `InProgressStaleAfter` (65 minutes) ago, or InProgress with no readable last write, submits nothing (`AlreadyEnqueued`); the run completes at most once (`RunRecorder.FinishAsync` never overwrites a complete run). What is not: two raises that both come before the first delivery creates the run row (or before it takes up a Failed run) submit two messages (Service Bus duplicate detection is off), and a run silent for the whole window is submitted again. Two deliveries of one run are then possible, and nothing leases a run (#4382: `RunRecorder.NoteExecutionStartedAsync` checks only that the row is InProgress), so the second can overwrite the first one's plan and both execute; the executor's claims are keyed on intent ids, so the same plan does not create its Tasks twice, but two different plans (a rules release landing between the deliveries) can. The fix belongs to #4382, not here. The family id is not part of the run id, so the first delivery's family wins.
+- **K2** The checks run only at raise time. Between the raise and the delivery a person with Write on the Action can change `sprk_eventtypecode` or `sprk_basedate` (the job re-reads the Action and cross-checks only its right link); `modifiedby` is not checked. **Accepted by uac-r2 (pass 1)**, tied to the open stamp field-security item (700 §8).
 - **K3** The run id is computable from the Action and right ids: a person allowed to create `sprk_processingjob` rows can pre-create that row, and every raise then answers `run_untrusted` (visible: Warning plus the code to IP; deleting the row recovers). The job has the same property (uac-r2 access review F1).
 - **K4** The user can lose access between IP's AppendTo check and the dispatch (or the job's delivery). The raise and the evaluation do not re-check (ruling 1b); the window is the length of the request (shape B) plus the queue latency.
 - **K5** The unit test fake ignores column sets, so dropping a column from `IpActionEntry.ActionColumns` would not fail a test; the column list was checked by reading.
 - **K6** `sprk_creatingactioncode` is not in SpaarkeMaster yet; until IP 062 adds it every raise answers `Unavailable`. No caller exists yet.
 - **K7** A `Confirmed` raise after a completed run answers `AlreadyEnqueued` even if IP corrected the date; a correction is recalculation's (task 413), and IP must send it there.
 - **K8** The ruling-2 test pins behaviour that already existed (it passes before this change by design); its seed (P) shows it fails when the link check is removed.
+- K3 to K8 are accepted by uac-r2 (pass 1).
+- **K9** (uac-r2 pass 1) `action_not_found` and `action_not_app_created` are distinct codes, so a code that reached a user would say whether an Action id exists. They stay in server logs (IP obligation 6).
+- **K10** (uac-r2 pass 1) A deactivated right or filing type is accepted: the entry point reads neither row's `statecode`. Fine for the in-request gateway (IP has just written the Action for a right it checked); a sweep must check both (the amended sweep criterion (c)).
+- **K11** (uac-r2 pass 1 F2-1) The staleness of an InProgress run is read from its `modifiedon` (every write moves it), or the first delivery's `EvaluatedAt` when that is later. `EvaluatedAt` alone was not enough: it is fixed by the first delivery, and a resumed Failed run keeps it, so a raise just after a Failed run was taken up would have judged a live run stale. `StoredRun` gained `ModifiedOn` and `RunRecorder` now reads `modifiedon`; nothing else reads it. The window is 65 minutes, not the 30 first suggested: 15 minutes of back-off (`JobContract.RetryWindow`) plus 5 deliveries (`MaxDeliveryCount`) of at most 10 minutes each (`ServiceBusJobProcessor`'s lock renewal). A longer window only delays the re-raise of a dead-lettered run; a shorter one could put a second delivery on a live run. A delivery that dies without writing does not move `modifiedon`, which the window's per-delivery bound covers.
+
+## uac-r2 pass 1 (at 1996ea26e5): CHANGES, no F1; all guards and pins held
+
+- **F2-1, fixed:** an InProgress run was submitted again unconditionally, which put a second live delivery on it. It is now submitted again only when stale (K1, K11); otherwise `AlreadyEnqueued`. Failed is still submitted again. The staleness check's comment cites #4382.
+- **F3-1, fixed:** must-fire controls for an async method and for a subclass-typed receiver and an interface bridge; the pin also asserts no interface and no BFF subclass (above).
+- **F4-1, fixed:** K1 says what is guaranteed and cites #4382.
+- **Item 4, done:** `IpActionEntry.cs` is off `NamingFiles` (above).
+- **Notes:** K2 accepted (700 §8); K3 to K8 accepted; K9 and K10 new; the amended sweep criterion recorded.
+
+**Pass 1 seeding** (same method: one break, the run red, the file restored byte-equal, md5 checked). V1 to V7: `IpActionEntryTests|ActionPlanEvaluatorTests` (67 tests). W1 to W7: `IpActionEntryCallerGuardTests|EngineRightStampGuardTests|EvaluateActionProducerGuardTests` (14 tests).
+
+| Seed | Break | Red (and only these) |
+|---|---|---|
+| V1 | the live-InProgress branch removed (F2-1 undone) | 3: live run, no readable last write, recent first delivery |
+| V2 | an unreadable last write treated as stale | 1: no readable last write |
+| V3 | the window boundary `<` made `<=` | 1: stale at exactly the window |
+| V4 | staleness from `EvaluatedAt` only (no `modifiedon`) | 2: live run (an old first delivery), no readable last write |
+| V5 | `EvaluatedAt` ignored when later than `modifiedon` | 1: recent first delivery |
+| V6 (`RunRecorder.cs`) | `modifiedon` dropped from the run read | 1: live run (its column check; the fake answers every column, K5) |
+| V7 | the window hard-coded to 30 minutes | 1: the derivation pin |
+| W1 | the scan reads the control only, not its nested types | 1: the controls test (async and lambda) |
+| W2 | the async control's call removed | 1: the controls test |
+| W3 | the subclass-receiver control's call removed | 1: the controls test |
+| W4 | the interface bridge's call removed | 1: the controls test |
+| W5 (src) | `IpActionEntry` implements an interface | 1: the allow-list pin |
+| W6 (src) | a BFF subclass of `IpActionEntry` | 1: the allow-list pin |
+| W7 (src) | `IpActionEntry` names `EngineEventColumns.EngineRightReadColumns` again | 1: the 411c condition 4 source pin |
 
 ## Gates
 
@@ -133,3 +169,15 @@ All run in the t412 worktree at 29117bc727 (code) on 2026-12-16.
 | Full unit suite (background, once) | 66,927 passed, 1 failed, 47 skipped (66,975; 34 m 25 s). The failure is `ProvisionProjectIdempotencyTests.ProvisionProject_WhenRecordingTheContainerTimesOut_FailsLoudlyAndLogsTheContainerId`, the known load flake; the class re-run alone passes 55 / 55 |
 | Publish size (linux-x64, framework-dependent, `Compress-Archive` Optimal) | base 57a6971456: 45,551,705 B; head 29117bc727: 45,555,574 B; delta +3,869 B (about +3.8 KB). Total about 45.6 MB, under the 55 MB review line |
 | Packages | none added or changed, so no new CVE |
+
+**uac-r2 pass 1 gates** (at ec8ca7960b, 2026-12-16):
+
+| Gate | Result |
+|---|---|
+| `dotnet format whitespace --folder --verify-no-changes` on the changed .cs files | exit 0 |
+| BFF build `-warnaserror --no-incremental` | 0 warnings, 0 errors |
+| Unit test project build | 0 warnings, 0 errors |
+| Filtered unit run `Evaluate\|ActionPlan\|IpAction\|Producer\|Recalc` | 986 / 986 |
+| `IpActionEntryTests` + `ActionPlanEvaluatorTests` | 67 / 67 |
+| Seam `Sprk.Bff.Api.Tests.Seam.Rules` | 62 / 62 |
+| Full ArchTests | 3543 / 3543 (the new checks are inside the existing facts) |
