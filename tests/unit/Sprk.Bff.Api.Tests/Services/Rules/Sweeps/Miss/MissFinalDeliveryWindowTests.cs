@@ -312,6 +312,7 @@ public sealed class MissFinalDeliveryWindowTests
     [Theory(DisplayName = "E-3 (must fire, uac-r2 pass 1 (a)): a stored first attempt later than today is malformed: a first attempt, replaced, no row fault")]
     [InlineData("9999-12-31")]
     [InlineData("2027-03-09")]
+    [InlineData("2027-03-05")] // today + 1 (uac-r2 pass 2 F3: kills `date <= localToday.AddDays(1)`)
     public async Task AFutureEntry_IsAFirstAttempt(string stored)
     {
         var task = FaultingTask("notice");

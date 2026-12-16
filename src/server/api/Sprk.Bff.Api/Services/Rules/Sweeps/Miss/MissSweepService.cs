@@ -115,7 +115,8 @@ internal sealed class MissSweepService
     /// How long a first attempt is kept (uac-r2 411c-4 pass 1 (b)): absolute (never slid, so a later run never moves it), to the end of the cap
     /// (the day after <see cref="FinalDeliveryCapDays"/> from the due date, counted from the office-local date it is written on), so the entry
     /// is gone before the cap only by eviction. Never less than the window plus two days: the window ends two office-local dates (24–48 h)
-    /// after the attempt. A run is at most 14 days after the due date here, so this is 4 to 14 days.
+    /// after the attempt. A first attempt is written at most 13 days after the due date (from due + 14 every attempt is final and nothing is
+    /// read or recorded), so this is 4 to 14 days.
     /// </summary>
     internal static TimeSpan FirstAttemptLifetime(DateOnly localToday, DateOnly due) =>
         TimeSpan.FromDays(Math.Max(due.AddDays(FinalDeliveryCapDays + 1).DayNumber - localToday.DayNumber, NoticeRetryDays + 2));
