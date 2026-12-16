@@ -450,7 +450,7 @@ Branch `work/spaarke-rules-engine-r1-t411c2` (worktree `spaarke-wt-rre-t411c2`),
 - **H-1, Regarding is not carried (design stop for turn-on, not for this code).** The TaskMissed row has no member key or block id, and `EvaluateActionJobHandler` (S3/S4's file) does not read a Regarding, so today the Action evaluates to an empty plan (no rule in `content/docketing/rules` triggers on `SYS.TASK.MISSED`). For `on: missed` remedies and the watch lapse, either carry the missed Task's member key and block id on the row (then the S3 open-block reader must skip Action-kind rows before its identity check, or it counts `rules.open_blocks.identity_mismatch`), or have the job derive it from the claim. **Do not enable the sweep (`Rules:MissSweep:Enabled`) or TaskMissed recording (`Rules:MissSweep:RecordTaskMissed`) before this lands**: the evaluation runs once per run id, and a miss marked without its Action is closed and never re-read (K-5).
 - **E-1, ruled a Path A exception (uac-r2 pass 1, until task 700 §8 field-secures the stamps).** The key is a public hash of (Task id, due date) and `sprk_intentkey` is not field-secured, so a person who can create an `sprk_event` natively can take it first. Hardened (pass-1 fix): the holder is never trusted or evaluated (`claim_untrusted`, Warning, counted), and the miss's own Action is found by its run beside the key, or recorded beside it once under the key plus `~` and a random suffix (one runner under the sweep's lease). Residual: the squatter's row stays.
 - **E-2, ruled K (uac-r2 pass 1; no code change).** A native edit of a deadline Task's `sprk_memberkey` to `watch` drops it from the query (the W1 filter, kept): no mark, notice, TaskMissed, count or log. Anyone who can edit the Task can already suppress a miss through its due date or status; release-only classification belongs with Q-404-1 and #4364.
-- **E-3, RESOLVED (owner, 2026-12-16, option b; built in 411c-4, see "411c-4").** Was: the 2-day final window is counted from the due date, as the owner approved for the notice. A Task first seen 2+ office-local days overdue (turn-on backlog, a docket build importing past-due Tasks, a 2+ day pause) gets one try, and one transient fault drops its TaskMissed for good (`miss.task_missed.dropped`, Warning, counted). The notice has the same limit (runbook K1). Options: (a) accept, as for the notice; (b) count the window from the first fault per `MissRunId` in the sweep's `IDistributedCache` (both the notice and the TaskMissed).
+- **E-3, RESOLVED (owner, 2026-12-16, option b, with a 14-day cap from the due date; runbook K1; built in 411c-4, see "411c-4").** Was: the 2-day final window is counted from the due date, as the owner approved for the notice. A Task first seen 2+ office-local days overdue (turn-on backlog, a docket build importing past-due Tasks, a 2+ day pause) gets one try, and one transient fault drops its TaskMissed for good (`miss.task_missed.dropped`, Warning, counted). The notice has the same limit (runbook K1). Options: (a) accept, as for the notice; (b) count the window from the first fault per `MissRunId` in the sweep's `IDistributedCache` (both the notice and the TaskMissed).
 - **K-1 residual, recorded as K (not fixed; not cheap).** `sprk_engineright` is not field-secured (task 700 §8), so a person can re-point a Task's engine right natively and its TaskMissed is filed about that right. The cross-check uac-r2 asked for (the source Action's trusted right against the Task's) needs `ActionPlanEvaluator.TrustedRightAsync`: (1) it derives the right from the Action's intact evaluate runs and its regarding link, a new dependency (`RunRecorder`, `RuleStore`) on the enqueuer and run-row fixtures with integrity stamps in the miss tests; (2) `ActionPlanEvaluator.cs` is on the S3/S4 branch's do-not-edit list and condition 5 (how an ENGINE Action's right is read, e.g. a completion Action's `sprk_engineright`) is still changing there, so a check written now would follow rules about to move; (3) a source Action whose link a person re-filed answers "no trusted right", which must not suppress (ruling 3), so the check could only refuse a confirmed different trusted right. Do it after S3/S4 lands, in the enqueuer, refusing only a trusted different right.
 - **Due-date edit race (K2).** The enqueuer re-reads the Task and records only for the due date the miss was decided on; a person's edit between that re-read and the mark leaves a TaskMissed for the old date, and the mark then refuses on the row version (`MarkMissedAsync`, conflict) and the Task stays open for the next run, which decides on the new date. Rare; fails toward alerting.
 - **Pre-S2 Tasks.** A Task with no `sprk_engineright` (made before S2) is refused and never gets a TaskMissed; it is still marked and noticed (runbook).
@@ -792,7 +792,8 @@ Branch `work/spaarke-rules-engine-r1-t411c4` (worktree `spaarke-wt-rre-t411c4`),
   - over a kept entry;
   - after a read fault (a fault never moves a kept first attempt later);
   - past the cap (nothing is read there).
-- **TTL:** absolute (never slid), window + 2 days (4 days). The window ends at most 48 hours after the attempt.
+- **TTL:** absolute (never slid), to the end of the cap: the day after due + 14, counted from the office-local date the entry is written on (`FirstAttemptLifetime`, uac-r2 pass 1 (b)), never less than the window + 2 days, so 4 to 14 days. The window ends two office-local dates (24–48 h) after the attempt.
+- **A stored date later than today** is malformed (uac-r2 pass 1 (a)): read as no first attempt and replaced on a retry. The sweep never writes one; kept, it would hold the miss open to the cap, and one near `DateOnly.MaxValue` would throw in the window arithmetic (`miss.row.fault` every run).
 - **Faults:** a read fault reads as "none" (a retry; Warning, Task id and exception type only); a write fault is logged the same way, and the next run counts from itself, up to the cap.
 - **Unchanged:** the drop codes and logs of the final delivery (`miss.task_missed.dropped`, the Notify codes).
 
@@ -817,13 +818,12 @@ With null, every miss reads. No new type, registration or DI. The ArchTest pin (
 
 **Known limits.**
 - **K1 (runbook, narrowed).** A backlog Task first seen 14 or more office-local days after its due date gets one try, as before E-3: the cap.
-- **K-17 (K2).** The entry is absolute, 4 days. It can be gone before a still-open miss reaches its final attempt:
-  - the sweep did not reach the row between first attempt + 2 days and expiry (a pause, or a backlog paged past by the cursor);
-  - or the mark keeps conflicting after the window.
-
-  The next retry then records a later first attempt. This leans toward retrying, bounded by the cap.
+- **K-17 (K2; narrowed by uac-r2 pass 1 (b)).** The entry now lives to the end of the cap, so a pause, a backlog paged past by the cursor, or a mark that keeps conflicting after the window no longer loses it. Only an eviction (Redis memory pressure, a flush, a failover without persistence) before the cap restarts the window: the next retry records a later first attempt. This leans toward retrying, bounded by the cap.
 - **K-18 (K2).** A mark conflict or a row fault also starts the window, though no notice or record faulted. A later run's notice fault is then dropped sooner. Harmless: the first attempt's outbox rows and TaskMissed claim are found done under the same run id.
 - **K-19 (K1).** Cancellation while the first attempt is being written in the `finally` replaces the row's original exception with the cancellation. This happens only while the run is stopping.
+- **K-20 (K4).** One cache read per decided miss below the cap (and one write per first retry), on top of the row's Dataverse calls. With a slow Redis this adds to the run's time; a read that faults is a retry (above).
+- **K-21 (K, the owner is confirming the value).** The 14-day cap (`FinalDeliveryCapDays`). Runbook K1 says what it costs: a backlog Task first seen 14 or more office-local days after its due date gets one try.
+- **Accepted by uac-r2 (pass 1, 2026-12-16):** K-18, K-19, K-20 and K-21 (the cap's value pending the owner's confirmation).
 
 **Adversarial pass (Opus, one full pass, on 5f8b8f21ed).**
 - **F1, fixed in the follow-up commit.** The 3-argument `RecordMissAsync` overload called the 4-argument one, so `CompletionActionEnqueuer` became a caller in the ArchTest pin and the full ArchTest run failed (3,540 / 3,541). Fix: one method with a required nullable `sourceRights`. The pin is unchanged; its two controls and the test call sites pass the map or null.
@@ -883,3 +883,40 @@ With null, every miss reads. No new type, registration or DI. The ArchTest pin (
 | Publish (`dotnet publish -c Release ... -r linux-x64 --self-contained false` from `git archive` trees at `C:\tmp\p411c4b` / `p411c4h`, `Compress-Archive -CompressionLevel Optimal`, 185 files each; the copies removed after) | base 126bbf399b 45,551,733 B; head 4c14bfc1d3 45,554,177 B: **+2,444 B** |
 | Packages | none changed, so no new CVE |
 | Overlap | master has not moved since 126bbf399b |
+
+### 411c-4 uac-r2 pass 1 (2026-12-16)
+
+uac-r2 pass 1 at `b88fa808f3`: CHANGES, two test gaps. The window, clamp, cap, fault paths and memo were judged correct. Fixed in `4ce017966a` (new commits only; nothing pushed).
+
+1. **F3-1, the memo's key was untested.** Mutant M6 (keyed on `Guid.Empty`) survived, because `MissWorld` had one source Action. Fix: `MissWorld.AddTask` takes a source Action. A new test runs two source Actions in one run, their Tasks interleaved:
+   - an engine source on another right: both its Tasks refused `source_right_mismatch`;
+   - a person's source whose run confirms the Tasks' right: both its Tasks recorded;
+   - each source read exactly once, and the person's run search asked once.
+2. **F3-2, a thrown row fault starting the window was untested.** Mutant M8 (`outcome` starting at Skipped) survived. Fix: a test with `FaultOnWrite` on the first run: `miss.row.fault` counted, and the first attempt recorded as that run's office-local date.
+3. **(a), done.** A stored date later than today is malformed: read as no first attempt, and replaced on a retry. Before, it held the miss open to the cap, and a date near `DateOnly.MaxValue` threw in the window arithmetic (`miss.row.fault` every run). Tests: `9999-12-31` and a date 5 days ahead are each replaced with no row fault, and the miss is final two office-local dates after the replacement.
+4. **(b), done.** The entry lives to the end of the cap (`FirstAttemptLifetime`: the day after due + 14, from the office-local date it is written on, floor window + 2 days; 4 to 14 days), so only an eviction restarts the window before the cap. K-17 is narrowed to that. Tests:
+   - the lifetime table;
+   - the key/TTL test (12 days at due + 3);
+   - a first attempt at due + 3 with the next run a week later: final then, not a restart (the cache's clock follows the runs).
+5. **Notes and wording.** The E-3 entry names the cap and runbook K1; "two office-local dates (24–48 h)" replaces "48 hours" (notes and the code comment). Accepted K (uac-r2): K-18, K-19, K-20 (the extra cache read per row) and K-21 (the 14-day cap; the owner is confirming its value).
+
+**Seeding** (each break in real code, the `Sweeps.Miss` run red (271 tests), the code restored byte-equal; md5 checked).
+
+| Seed | Break | Red |
+|---|---|---|
+| M6 | the memo keyed on `Guid.Empty` instead of the source Action | 1: two source Actions in one run |
+| M8 | `outcome` starts at Skipped (a thrown row fault records nothing) | 1: a row fault records the first attempt |
+| PA | a stored date later than today kept as the first attempt | 2: the future-entry theory (`9999-12-31`, 5 days ahead) |
+| PB | the old fixed 4-day lifetime | 4: two lifetime table rows (due + 1, due + 3), key/TTL, a first attempt outlives the window to the cap |
+
+**Gates** (at `4ce017966a`).
+
+| Gate | Result |
+|---|---|
+| Format (`dotnet format whitespace --folder --include ... --verify-no-changes`, the 4 changed `.cs` files) | exit 0 |
+| BFF, unit-test and ArchTests builds, `-warnaserror` | 0 warnings, 0 errors |
+| Unit, filtered (`MissSweep\|TaskMissed\|CompletionAction\|Notice\|Miss`) | 8,437 passed, 4 skipped, 0 failed |
+| `Sweeps.Miss` | 271 / 271 |
+| Seam (`Seam.Rules`) | 62 / 62 |
+| ArchTests, full | 3,541 / 3,541 |
+| Packages, DI, endpoints | no change |
