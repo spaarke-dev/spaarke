@@ -2259,3 +2259,8 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   - F2: a Clear's confirm runs task 158's mirror, which files C's documents under the record the user is leaving, and a failed clear plus restore doesn't undo that.
   - Preferred fix: no confirm before a clear (single request). Otherwise settle unfinished, tell the user, and pin it with tests.
   - Known limits: the prior status can be stale; a clear whose response is lost.
+- R3 S3+S4 (411c-1, dbc480c13f; diff c9b889cad5..): pass 1 started. Rulings:
+  1. Interactive commit gives one constant refusal for any plan (K) until enabled. Enabling it needs a caller-scoped block source plus uac-r2 review.
+  2. Recalculation change sets are a decision output if: the routes are admin-gated; a set holds only date changes for rows those routes show; no block ids, rows or rights; no existence signal.
+  3. The by-id Action read is OK if: ids come only from K3-passed rows on a requested right; reads by id only; the Action is still on the same right (engine: sprk_engineright under K3; person: sprk_regardingipright); a mismatch is left out and counted.
+  4. Clock skew is K, both directions.
