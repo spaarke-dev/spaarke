@@ -2558,3 +2558,16 @@ Conditions:
 - the post-run results come here.
 
 DEV: SpaarkeMaster 1.3.7.0 unmanaged. Core User outbox Read is still Deep (the other 6 outbox privileges are absent). The source says Basic, and a dev export would revert it. Lowering it is a DEV security-role change and needs the owner's go here; asked.
+
+## 2026-12-16 — #4380 AGREE at 4a2722413f; contract rev. 4.4 AGREE
+
+Scoped Opus check of 81af124813..4a2722413f: no F-class findings, 12 of 14 mutants killed. The BFF path does not use the registry.
+
+Known limits, to fix here or file:
+- K1: the IL pins match readers by type plus method name, so a same-name overload gets past them. This applies to the whole mechanism.
+- K2: no test covers the trim in Declares; without it the registry only refuses more.
+- K3: non-identifier keys still count as canonical; none can hide a server-owned column.
+- K4: interface doc drift.
+- K5: contract sentence on the bulk-only shape refusals.
+
+Conditions that still stand: when the job lands, its assembly joins the guard and snapshot lists, plus a host-builds-from-Entries ArchTest; 4d proves its declaration against the BFF writer; 4c refuses renumbering on Update.
