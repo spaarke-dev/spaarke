@@ -136,6 +136,12 @@ internal static class TaskMissedCodes
     /// </summary>
     internal const string RuleUnresolved = "rules.task_missed.rule_unresolved";
 
+    /// <summary>
+    /// The rule is not in its stamped release at the Task's creating version, and the Task was re-stamped since (a recalculation moves the
+    /// release and the version together): expected, recorded anyway, logged at Information (not a missing rule).
+    /// </summary>
+    internal const string RuleRestamped = "rules.task_missed.rule_restamped";
+
     /// <summary>The stamped release is not readable now (a file scan pending, or a read fault): nothing recorded; the caller retries.</summary>
     internal const string ReleaseUnavailable = "rules.task_missed.release_unavailable";
 
@@ -151,8 +157,8 @@ internal static class TaskMissedCodes
     /// <summary>Every code, for the length test.</summary>
     internal static readonly IReadOnlyList<string> All =
     [
-        TaskNotFound, EngineRightUntrusted, NoLongerMissed, NoSourceAction, StampMismatch, WatchHeld, RuleUnresolved, ReleaseUnavailable, ClaimUntrusted,
-        CreateRefused,
+        TaskNotFound, EngineRightUntrusted, NoLongerMissed, NoSourceAction, StampMismatch, WatchHeld, RuleUnresolved, RuleRestamped,
+        ReleaseUnavailable, ClaimUntrusted, CreateRefused,
     ];
 }
 
@@ -487,6 +493,10 @@ internal sealed class CompletionActionEnqueuer
         var stamp = new EngineEventStamp(
             Text(task, EngineEventColumns.RuleKey)!, Text(task, EngineEventColumns.RuleVersion)!, Text(task, EngineEventColumns.ReleaseId)!,
             Text(task, EngineEventColumns.ContentHash)!);
+        // A stamp the creator would reject (a malformed hash, an over-long value) is a deterministic refusal, never a retried fault.
+        if (stamp.Problem() is not null)
+            return MissRefused(miss, TaskMissedCodes.StampMismatch, "engine_stamp.invalid");
+
         switch (await ClassOfAsync(miss, stamp, creatingVersion, ct).ConfigureAwait(false))
         {
             case TaskMissedClass.Watch:
@@ -495,6 +505,12 @@ internal sealed class CompletionActionEnqueuer
                 return new CompletionRecordResult(CompletionRecordState.NothingToRecord, TaskMissedCodes.WatchHeld);
             case TaskMissedClass.Unavailable:
                 return new CompletionRecordResult(CompletionRecordState.Unavailable, TaskMissedCodes.ReleaseUnavailable);
+            case TaskMissedClass.Unresolved when !string.Equals(
+                stamp.RuleVersion, creatingVersion.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal):
+                // Re-stamped since its create (release and version move together): the creating version is not in the new release. Expected.
+                _logger.LogInformation("[RULES-MISSED] Task {TaskId}: re-stamped since its create ({Code}); the TaskMissed Action is recorded.",
+                    miss.TaskEventId, TaskMissedCodes.RuleRestamped);
+                break;
             case TaskMissedClass.Unresolved:
                 _logger.LogWarning("[RULES-MISSED] Task {TaskId}: its rule is not in its stamped release ({Code}); the TaskMissed Action is recorded anyway.",
                     miss.TaskEventId, TaskMissedCodes.RuleUnresolved);

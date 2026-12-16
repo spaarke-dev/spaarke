@@ -93,6 +93,7 @@ public sealed class TaskMissedTests
         _world.MissedActions.Should().BeEmpty();
         _world.Submitted.Should().BeEmpty();
         run.Counts.Should().Contain(TaskMissedCodes.WatchHeld, 1);
+        run.Marked.Should().Be(1, "the miss itself is still marked (toward alerting); only the Action is held");
     }
 
     [Fact(DisplayName = "411c-2 W1: the class is the CREATING version's (from the intent key), not the version a recalculation re-stamped")]
@@ -118,6 +119,39 @@ public sealed class TaskMissedTests
         run.Read.Should().Be(0, "the W1 filter stays until Q-404-1");
         _world.MissedActions.Should().BeEmpty();
         _world.ReleaseReads.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "411c-2: a Task re-stamped since its create (release and version moved together) records, logged at Information, not as a missing rule")]
+    public async Task AReStampedTask_Records_WithoutAWarning()
+    {
+        var logger = new CapturingLogger<CompletionActionEnqueuer>();
+        _world.ActionsLogger = logger;
+        // Created by version 1 (its intent key), re-stamped by a recalculation to version 2 of a later release, which no longer holds version 1:
+        // the real state (release and version move together, one version per rule key in a release).
+        const string Later = "docketing/us/2027.Q2-draft";
+        var task = DeadlineTask();
+        task[EngineEventColumns.RuleVersion] = "2";
+        task[EngineEventColumns.ReleaseId] = Later;
+        var committed = MissWorld.Release.Value;
+        var later = new ReleaseBundleContent
+        {
+            ReleaseId = Later,
+            VersionLabel = committed.VersionLabel,
+            Rules = committed.Rules.Where(r => r.Document.RuleKey != MissWorld.DeadlineRule).ToList(),
+            Calendars = committed.Calendars,
+            Parameters = committed.Parameters,
+            Catalog = committed.Catalog,
+            SignalMaps = committed.SignalMaps,
+        };
+        _world.ReleaseRead = id => id == Later ? new ReleaseContentRead(ReleaseContentState.Found, later) : new ReleaseContentRead(ReleaseContentState.NotFound);
+
+        var run = await SweepAsync();
+
+        _world.MissedActions.Should().ContainSingle();
+        run.Marked.Should().Be(1);
+        _world.ReleaseReads.Should().Equal([Later], "the stamped release is the one read");
+        logger.Entries.Should().NotContain(e => e.Level >= LogLevel.Warning);
+        logger.Entries.Should().ContainSingle(e => e.Level == LogLevel.Information && e.Message.Contains(TaskMissedCodes.RuleRestamped));
     }
 
     // ── No stamp, or a failed K3: refused, with no fallback ──
@@ -163,6 +197,63 @@ public sealed class TaskMissedTests
         _world.Creator.Creates.Should().BeEmpty();
         _world.Submitted.Should().BeEmpty();
     }
+
+    [Fact(DisplayName = "411c-2: a malformed stamp is a deterministic refusal, never a retried fault")]
+    public async Task AMalformedStamp_IsRefused_NotRetried()
+    {
+        var task = DeadlineTask();
+        task[EngineEventColumns.ContentHash] = "sha256:not-a-hash";
+
+        var result = await RecordAsync(task.Id);
+
+        result.State.Should().Be(CompletionRecordState.Refused);
+        result.Code.Should().Be(TaskMissedCodes.StampMismatch);
+        _world.Creator.Creates.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "411c-2: a due date moved since the sweep's read is no longer this miss: refused, nothing created")]
+    public async Task AMovedDueDate_IsNoLongerThisMiss()
+    {
+        var task = DeadlineTask();
+
+        var result = await _world.Actions().RecordMissAsync(new MissedTask(task.Id, Yesterday.AddDays(-1), MissRunId.For(task.Id, Yesterday.AddDays(-1))), "corr-411c2", CancellationToken.None);
+
+        result.Code.Should().Be(TaskMissedCodes.NoLongerMissed);
+        _world.Creator.Creates.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "411c-2: the create refused is a counted refusal and the Task is marked; the create unavailable leaves it open")]
+    public async Task TheCreatorsAnswer_RefusedMarks_UnavailableRetries()
+    {
+        var refused = DeadlineTask("ssp");
+        _world.Creator.Answer = EngineEventCreateOutcome.Refused;
+        var first = await SweepAsync();
+        first.Counts.Should().Contain("creator.answer", 1);
+        first.Marked.Should().Be(1);
+        _world.Status(refused.Id).Should().Be(EventStatusCode.Closed);
+
+        var unavailable = DeadlineTask("bar");
+        _world.Creator.Answer = EngineEventCreateOutcome.Unavailable;
+        var second = await SweepAsync();
+        second.Counts.Should().Contain(MissSweepService.TaskMissedRetryCode, 1);
+        _world.Status(unavailable.Id).Should().Be(EventStatusCode.Open);
+        _world.Submitted.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "411c-2: a claim held by a row that cannot be found is not trusted (no evaluation)")]
+    public async Task AHeldClaimWithNoHolder_IsNotTrusted()
+    {
+        var task = DeadlineTask();
+        _world.Creator.Answer = EngineEventCreateOutcome.ClaimHeld;
+
+        var result = await RecordAsync(task.Id);
+
+        result.Code.Should().Be(TaskMissedCodes.ClaimUntrusted);
+        _world.Submitted.Should().BeEmpty();
+    }
+
+    private Task<CompletionRecordResult> RecordAsync(Guid taskId) =>
+        _world.Actions().RecordMissAsync(new MissedTask(taskId, Yesterday, MissRunId.For(taskId, Yesterday)), "corr-411c2", CancellationToken.None);
 
     // ── Redelivery gives one ──
 

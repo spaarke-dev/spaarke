@@ -17,8 +17,8 @@ public static partial class RulesModule
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IOutcomeHandler, CreateTaskHandler>());
 
         // Completion Actions (keyed claim + rules.evaluate) and the undo decision (it reads the completion's run through the Evaluation
-        // area's RunRecorder). Callers: the closure routes (task 409), the IP raise path (task 405) and the miss sweep's TaskMissed Action
-        // (task 411c-2: RecordMissAsync, which reads the missed Task's stamped release through the Store area's scoped ReleaseRulesReader).
+        // area's RunRecorder). Callers: the closure routes (task 409) and the IP raise
+        // path (task 405).
         services.TryAddScoped<CompletionActionEnqueuer>();
         services.TryAddScoped<UndoService>();
     }
