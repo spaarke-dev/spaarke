@@ -535,7 +535,7 @@ public class SignalClosureService
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                logger.LogError(OntologyWriterEvents.EvaluatorPolicyFailed, ex,
+                logger.LogError(OntologyWriterEvents.EvaluatorPolicyFailed,
                     "The {Label} could not be read on page {Page} ({ExceptionType}); {RowsRead} were read in all, and the {Label} after them " +
                     "were not checked this run.",
                     label, page, ex.GetType().Name, rows.Count, label);

@@ -52,7 +52,7 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Finance;
 /// or no resolvable caller says "not available here" and omits <c>activeSignals</c>, never "0". A Signal the caller cannot see is not listed
 /// and leaves no trace.</para>
 /// <para><b>Result (ADR-015).</b> <c>structuredContent</c> is totals and period figures, and the caller's alerts: <c>{ matterId,
-/// currentSpend, budget, budgetVariance, velocityPct?, activeSignals?[{ signalType, severity, generatedAt, message? }], generatedAt }</c>.
+/// currentSpend, budget, budgetVariance, velocityPct?, activeSignals?[{ signalType, severity, generatedAt, message? }], generatedAt, activeSignalCount?, activeSignalsTruncated? }</c>.
 /// An alert's <c>message</c> is the Signal's own rule sentence, as the caller's worklist shows it. The recent-invoice rows (numbers, vendors)
 /// of the REST body are not model-visible. The figures are the REST body's. <c>content</c> is a short text of the same totals and alerts.
 /// Logs carry the tool name, outcome or reason code, timing and correlation id, never an amount.</para>
@@ -275,7 +275,9 @@ internal sealed class GetMatterFinanceTool : McpToolDefinition
                 ? summary.ActiveSignals.Take(MaxSignals)
                     .Select(s => new SignalRow(s.SignalType, s.Severity, s.GeneratedAt, MessageOf(s))).ToList()
                 : null,
-            summary.GeneratedAt);
+            summary.GeneratedAt,
+            alertsRead ? summary.ActiveSignals.Count : null,
+            alertsRead ? summary.ActiveSignals.Count > MaxSignals : null);
         return DecisionToolCall.Success(BuildText(summary, alertsRead), body);
     }
 
@@ -324,6 +326,11 @@ internal sealed class GetMatterFinanceTool : McpToolDefinition
                 var line = $"- {alert.SignalType}, {alert.Severity}, raised {alert.GeneratedAt.ToString("yyyy-MM-dd", inv)}";
                 lines.Add(MessageOf(alert) is { } message ? $"{line}: {message}" : line);
             }
+
+            if (s.ActiveSignals.Count > MaxSignals)
+            {
+                lines.Add($"(showing {MaxSignals.ToString(inv)} of {s.ActiveSignals.Count.ToString(inv)})");
+            }
         }
 
         return string.Join("\n", lines);
@@ -338,10 +345,12 @@ internal sealed class GetMatterFinanceTool : McpToolDefinition
 
     /// <summary><c>structuredContent</c> of <c>spaarke_get_matter_finance</c>: the REST summary's figures, without its narrative or invoice rows.</summary>
     /// <param name="ActiveSignals">The caller's alerts (task 201); null, and omitted, when the alert read did not succeed (never <c>[]</c>
-    /// then); <c>[]</c> when it succeeded with none.</param>
+    /// then); <c>[]</c> when it succeeded with none. The list holds at most <see cref="MaxSignals"/> alerts.</param>
+    /// <param name="ActiveSignalCount">How many alerts the read found, before the cap (ebilling-r1 task 201b); omitted when the alert read did not succeed.</param>
+    /// <param name="ActiveSignalsTruncated">True when <paramref name="ActiveSignalCount"/> is more than the list holds; omitted when the alert read did not succeed.</param>
     internal sealed record FinanceBody(
         Guid MatterId, decimal CurrentSpend, decimal Budget, decimal BudgetVariance, decimal? VelocityPct,
-        IReadOnlyList<SignalRow>? ActiveSignals, DateTime GeneratedAt);
+        IReadOnlyList<SignalRow>? ActiveSignals, DateTime GeneratedAt, int? ActiveSignalCount = null, bool? ActiveSignalsTruncated = null);
 
     /// <summary>One open alert: its type (Spend, Budget or Utilization) and severity (Critical, Warning or Info), when it was first raised,
     /// and the Signal's own sentence as the caller's worklist shows it (null when it has none). Never evidence or a reason code.</summary>

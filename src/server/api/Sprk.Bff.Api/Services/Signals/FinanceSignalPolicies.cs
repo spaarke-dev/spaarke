@@ -36,6 +36,18 @@ internal static class FinanceSignalPolicies
     internal const int VersionIdChunk = 100;
 
     /// <summary>
+    /// One finance alert policy: the column its Threshold compares, the entity the Threshold is on (a matter or a project) and the matter the
+    /// policy is limited to (null: tenant-wide). The alert read keeps only the policies that can raise a Signal on its matter
+    /// (<see cref="AppliesToMatter"/>).
+    /// </summary>
+    internal sealed record FinancePolicy(string ComparedField, string SubjectEntity, Guid? MatterId)
+    {
+        /// <summary>True when the policy's Threshold is on a matter and the policy is tenant-wide or limited to <paramref name="matterId"/>.</summary>
+        internal bool AppliesToMatter(Guid matterId) =>
+            SubjectEntity == FinanceBaseValues.MatterEntity && (MatterId is null || MatterId == matterId);
+    }
+
+    /// <summary>
     /// Task 232 (D-230), moved here from <see cref="SignalReevaluationJob.RollupSubjectOf"/>: a Threshold whose compared column is derived
     /// from the invoice and budget rows (<paramref name="derivedThresholdField"/> non-null) on a matter or project is a finance Threshold
     /// (spend, budget or utilization). The job recalculates that subject's roll-up on a raise; the finance alert read lists its Signals.
@@ -72,7 +84,7 @@ internal static class FinanceSignalPolicies
     }
 
     /// <summary>
-    /// The finance alert policies now: each policy id with the column its Threshold compares (<see cref="FinanceBaseValues.SpendColumn"/>,
+    /// The finance alert policies now: each policy id with its <see cref="FinancePolicy"/> (the column its Threshold compares, <see cref="FinanceBaseValues.SpendColumn"/>,
     /// <see cref="FinanceBaseValues.BudgetColumn"/> or <see cref="FinanceBaseValues.UtilizationColumn"/>). Empty when there are none.
     /// Null when the enabled-policy read was incomplete (a page fault or the page bound): the caller must say "not available", never "none".
     /// A read fault throws. A version that is not in force (<c>sprk_inforceto</c> at or before now), not a Threshold, missing, or that the
@@ -80,7 +92,7 @@ internal static class FinanceSignalPolicies
     /// <see cref="PolicyVersionValidator.TryPrepareForRead"/> (no <c>PolicyVersionInvalid</c> log, no <c>ontology.policy.invalid</c> meter: the
     /// nightly job already logs and meters each refusal) and logs at most ONE aggregate line, at Debug: a count, never an id or a code.
     /// </summary>
-    internal static async Task<IReadOnlyDictionary<Guid, string>?> ReadAsync(
+    internal static async Task<IReadOnlyDictionary<Guid, FinancePolicy>?> ReadAsync(
         IGenericEntityService entities, PolicyVersionValidator validator, TimeProvider clock, ILogger logger, CancellationToken ct)
     {
         var enabled = await ReadEnabledPoliciesAsync(entities, logger, ct).ConfigureAwait(false);
@@ -93,7 +105,7 @@ internal static class FinanceSignalPolicies
         var byVersion = enabled.Policies.Where(p => p.CurrentVersionId is not null)
             .GroupBy(p => p.CurrentVersionId!.Value).ToDictionary(g => g.Key, g => g.First());
         var now = clock.GetUtcNow().UtcDateTime;
-        var found = new Dictionary<Guid, string>();
+        var found = new Dictionary<Guid, FinancePolicy>();
         var skipped = 0;
         foreach (var chunk in byVersion.Keys.Chunk(VersionIdChunk))
         {
@@ -129,7 +141,7 @@ internal static class FinanceSignalPolicies
                 var derivedField = compiled.Threshold is { BaseDerived: true } comparison ? comparison.Field : null;
                 if (IsFinanceThreshold(compiled.SubjectEntity, derivedField))
                 {
-                    found[policy.Id] = derivedField!;
+                    found[policy.Id] = new FinancePolicy(derivedField!, compiled.SubjectEntity!, policy.MatterId);
                 }
             }
         }

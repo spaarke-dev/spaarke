@@ -28,7 +28,7 @@ public class FinanceSignalPoliciesTests
 
     private static readonly AsyncLocal<Guid> MetricScope = new();
 
-    private static (Entity Policy, Entity Version) Policy(string code, string body, DateTime? inForceTo = null)
+    private static (Entity Policy, Entity Version) Policy(string code, string body, DateTime? inForceTo = null, Guid? matterId = null)
     {
         var versionId = Guid.NewGuid();
         var policy = new Entity("sprk_policy", Guid.NewGuid())
@@ -46,6 +46,7 @@ public class FinanceSignalPoliciesTests
             ["sprk_messagetemplate"] = null,
         };
         if (inForceTo is { } end) version["sprk_inforceto"] = end;
+        if (matterId is { } matter) policy["sprk_matter"] = new EntityReference("sprk_matter", matter);
         return (policy, version);
     }
 
@@ -111,6 +112,28 @@ public class FinanceSignalPoliciesTests
         }
 
         line.Message.Should().NotContain("FIN-");
+    }
+
+    [Fact(DisplayName = "201b: each finance policy carries its compared column, its subject entity and the matter it is limited to (null: tenant-wide)")]
+    public async Task EachFinancePolicy_CarriesItsColumn_Subject_AndMatterScope()
+    {
+        var onMatter = Policy("FIN-MATTER-CODE", SpendBody);
+        var scoped = Policy("FIN-SCOPED-CODE", SpendBody, matterId: Guid.NewGuid());
+        var onProject = Policy("FIN-PROJECT-CODE", SpendBody.Replace("sprk_matter", "sprk_project"));
+
+        var found = await FinanceSignalPolicies.ReadAsync(
+            World(onMatter, scoped, onProject).Object, Validator(new CapturingLogger<PolicyVersionValidator>()),
+            new FakeTimeProvider(Now), new CapturingLogger<FinanceSignalPoliciesTests>(), CancellationToken.None);
+
+        var matterId = scoped.Policy.GetAttributeValue<EntityReference>("sprk_matter").Id;
+        found.Should().NotBeNull();
+        found![onMatter.Policy.Id].Should().Be(new FinanceSignalPolicies.FinancePolicy("sprk_totalspendtodate", "sprk_matter", null));
+        found[scoped.Policy.Id].Should().Be(new FinanceSignalPolicies.FinancePolicy("sprk_totalspendtodate", "sprk_matter", matterId));
+        found[onProject.Policy.Id].Should().Be(new FinanceSignalPolicies.FinancePolicy("sprk_totalspendtodate", "sprk_project", null));
+        found[onMatter.Policy.Id].AppliesToMatter(Guid.NewGuid()).Should().BeTrue("tenant-wide, on a matter");
+        found[scoped.Policy.Id].AppliesToMatter(matterId).Should().BeTrue("limited to this matter");
+        found[scoped.Policy.Id].AppliesToMatter(Guid.NewGuid()).Should().BeFalse("limited to another matter");
+        found[onProject.Policy.Id].AppliesToMatter(matterId).Should().BeFalse("a project Threshold never raises a Signal on a matter");
     }
 
     [Fact(DisplayName = "201 fix 1 (F2): nothing skipped, nothing logged")]
