@@ -2388,3 +2388,16 @@ Merged on the owner's go in rules-engine's session as 126bbf399b (parents 0a9699
   - The IP safety-net sweep may only re-raise existing Actions that the app created and that have no trusted run. It must never create an Action without an as-user check (G5). Rights with no Action are only reported.
   - K: the window between commit and raise.
 - 412: IP's owner chose carrier B. The one pinned caller will be Sprk.Bff.Api.Services.Ip.Engine.RulesEngineIpGateway, called with a non-null actingUserId. IP's 062 PR adds the pin after 412 merges, for review here. A failed raise is logged and does not change the right-write result. The sweep is a follow-up (re-raise only).
+
+## 2026-12-16 — SpaarkeMaster 1.4.0.0 published; checks for the ACME import
+
+Provisioning-r1 published 1.4.0.0 (#4378 383e428ca1, buildId 2026.12.16-535). Contents:
+- the 2 IP roles, unassigned;
+- Ontology Service AppendTo on ipfamily and ipright;
+- #4168: Core User loses 6 outbox privileges and keeps Read at Basic; Basic User gains outbox Read at Basic.
+
+Checks required in the ACME plan (counts and role names only):
+- before the import: the step 6a list of users with neither Core User nor Basic User; baseline privilege snapshots; Ontology Service holders (the service identity only); a check for unmanaged layers on the roles;
+- after the import: an exact diff against the expectations file; the IP roles have 0 members; the lock, O-6 and feature-role -Verify runs; a script ready to restore the privileges.
+
+DEV: Core User outbox Read is still Deep. The cause (an unmanaged layer, or 1.4.0.0 not imported) comes first. Lowering it is a DEV security-role change and needs the owner's go here.
