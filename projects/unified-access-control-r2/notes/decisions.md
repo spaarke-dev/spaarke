@@ -2468,3 +2468,20 @@ Rulings:
 
 Merged on the owner's go in rules-engine's session as 5c5a18eed4 (parents 383e428ca1 and the AGREE head b4c399e7e4). The tree is identical to a clean merge-tree of those parents, so there was no manual resolution. Queued for build 92. The miss sweep's code-side turn-on prerequisites are complete once 92 is live: H-1 #4374, E-3/K-10 #4381, DateOnly verified. Both switches stay OFF until the owner's go here, which can only come after 92 is live.
 412-ip (1996ea26e5, base 57a6971456) is queued for two passes, pending a free reviewer slot.
+
+## 2026-12-16 — #4380 pass 2: CHANGES; 412-ip pass 1 started
+
+#4380 head f52a32b3a9, Opus full pass. 7 of 8 pass-1 items closed, and e397e80de7 is correct and stricter.
+
+Fix now:
+- F1: the registry trusts the writer's SuppliedColumns declaration and never checks it against the row. An empty or partial declaration lets server-owned and ownership columns through on Create and Update. Fix: judge the declaration ∪ the row keys, exempting the seam's ownerid on Create only.
+- Derived values are to be enforced in the registry.
+- Condition (iii) guard: back it with an IL ldsfld scan, because there are two source-scan bypasses.
+- F4: contract text in §2.1, §2.3, §2.5, §3 and the interface docs.
+- Add a policy-build test over RecordTableRules.All.
+
+K, with a condition: partial table admission needs a required-rows test before 4e binds owners.
+
+Contract rev. 4.2 is not signed.
+
+412-ip (1996ea26e5) Opus pass 1 started.
