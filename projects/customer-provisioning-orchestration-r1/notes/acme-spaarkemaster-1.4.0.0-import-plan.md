@@ -40,6 +40,16 @@ Evidence files (member ids, role snapshots) stay in the session scratchpad, neve
    - Scope: it does not uninstall the package. A managed downgrade isn't a clean rollback, and the IP tables and roles would stay.
 6. **Event due date (rules-engine-r1).** `sprk_event.sprk_duedate` is Format=DateOnly, DateTimeBehavior=DateOnly on ACME today. The 1.4.0.0 source matches: `Format=date`, `Behavior=2`.
 
+## Package identity (uac-r2 condition 1)
+
+- H6 does not take the solution from the BFF build. It reads `dataverse-solutions-latest.json` (`SolutionImportOptions.SolutionArtifactManifestBlobName`), and the Worker has no setting that overrides it.
+- Live on 2026-12-16 in `sprkcpartifactsdev/provisioning-artifacts` that manifest reads:
+  - buildId 2026.12.16-535;
+  - SpaarkeMaster 1.4.0.0;
+  - managed SHA-256 `6f062da8…31df7`.
+- So the run imports SpaarkeMaster 1.4.0.0 from the 535 publish. Only the BFF stays at buildId 2026.12.09-256, the intake `buildId`, which pins H9 only.
+- Right before dispatch: re-read the manifest. Stop if it no longer reads 1.4.0.0. After the run, the registry and the solution row must read 1.4.0.0; anything else is a stop.
+
 ## Steps
 
 1. **Intake (local, ignored file).**
@@ -70,6 +80,25 @@ Evidence files (member ids, role snapshots) stay in the session scratchpad, neve
    - the registry row reads 1.4.0.0.
 6. **O-6 re-apply.** `Deploy-EbillingBillingAdminRole.ps1 -Verify`. If it reports drift, run `-Apply` only on the owner's OK. `-FlaggedUserPlacementConfirmed` follows uac-r2's ruling from 2026-12-12: read-only verify only, and only with 0 flagged users.
 7. **If step 3 or 4 fails on a role:** `rollback140.ps1` (dry run, then `-Apply` on the owner's go), or the `Set-FeatureRolePrivileges.ps1` fallback. uac-r2 chooses.
+
+## uac-r2 ACCEPT (2026-12-16), conditions
+
+1. Package identity: see the section above.
+2. If step 3 shows Core User still holding the outbox privileges, I stop and report counts to uac-r2.
+   - uac-r2 reviews the `Set-FeatureRolePrivileges.ps1` dry-run diff.
+   - The owner then chooses, in this session, between that fallback and the rollback.
+   - Nothing is applied without that go.
+3. Rollback `-Apply` needs the owner's go. uac-r2 asked for one exception: if a role is left in a state that matches neither the baseline nor the expected result, restore at once and report.
+   - This project's standing rule needs the owner's OK per live action, so the exception applies only if the owner pre-authorizes it when giving the dispatch go.
+   - Otherwise I stop and ask.
+4. Counts and role names only in git. The privilege snapshots stay in the scratchpad, and the application users' ids or names never go in git.
+5. After the run, send uac-r2:
+   - the step 3 diff (counts per role);
+   - the expectations exit code;
+   - the IP role member counts;
+   - the `-Verify` results;
+   - the `sprk_duedate` result.
+6. Dev: keep Core User's outbox Read out of any dev export, or check it in the export diff, until uac-r2's owner go lowers it on dev.
 
 ## Not in this run
 
