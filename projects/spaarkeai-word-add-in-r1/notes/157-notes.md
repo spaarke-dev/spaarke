@@ -396,3 +396,34 @@ Brief: `notes/157-fix-round-3.md`. Commits: `eb31d1b8dc` (brief), `0614291c45` (
 ### Gates (fix round 3)
 
 GATES_PLACEHOLDER
+
+## Fix round 4 (PR #4356 review, F1)
+
+### Finding
+
+`src/client/office-addins/shared/commands/refileDialog.ts` (~line 209): after an `unfinished` outcome (the move was saved but the confirm failed, or the server answered 409 `refile_unfinished`) the dialog stayed open and the user could pick again. Every retry built its body from the original `request.currentRecord`, which is stale once C has moved. Example: Matter A -> Project B moved, confirm failed; a retry with Matter C builds a same-type move relative to Matter A, so it never nulls Project B, and C ends on both Project B and Matter C, reported as success.
+
+### Fix (decided)
+
+An `unfinished` outcome ENDS the dialog. `apply()` settles `{ kind: 'unfinished' }` and calls `closeDialog()` (the same way a success with nothing left behind closes it), so the pane re-reads the filing (it already refreshes on `unfinished`) and the next Change starts from the real filing. Nothing is sent to the page for it. The close-while-applying path is unchanged (that run settles the promise; the dialog is already closed). `apply()` also refuses any message once the promise has settled (`applying || done || settled`), as a second guard behind the closed-dialog handler check. Refused and error outcomes are unchanged: shown in the dialog, the user may pick again (nothing was written). Header comment of `refileDialog.ts` and the `SaveFlow.tsx` comment above `handleChangeFiling` updated.
+
+### Tests
+
+New suite `refileDialog.fixRound4.test.ts` (in the task 157 block of `ci-gated-suites.txt`):
+
+1. a Change whose move succeeds and whose confirm fails settles unfinished and closes; a later `change` message sends no PATCH;
+2. a Change answered 409 `refile_unfinished`: same;
+3. a Clear answered 409: same (a later change or clear sends no PATCH);
+4. a refused Change keeps the dialog open; the second pick sends a PATCH and settles changed.
+
+Failing first on `7de2d46d57`: (1)-(3) fail, (4) passes (it pins unchanged behaviour).
+
+Updated deliberately (they pinned stay-open-after-unfinished): `refileDialog.confirm.test.tsx` (the three "status step that fails" cases), `refileDialog.opener.test.ts` (409 case), `refileDialog.roundTrip.test.ts` (unfinished case; the page no longer gets an answer, so it asserts the pane's settle and close), `refileDialog.fixRound3.test.ts` (clear 409 case). `sentToPage` in `refileDialog.confirm.test.tsx` became unused and was removed.
+
+### Known limits (fix round 4)
+
+- The dialog closes without a message of its own on `unfinished`; the pane re-reads the filing but does not announce that the move did not finish (the old text "The move did not finish; try again" in `RefileDialogPage` is now unreachable for that outcome). Whether the pane should announce it is a product call; not added here.
+
+### Gates (fix round 4)
+
+Full office-addins jest: 209 suites, 2624 tests, all pass. `npm run typecheck`: 68 errors (the known 68; none in changed files). `npm run build` with NODE_ENV=production and the deploy-office-addins.yml env values: exit 0, no errors.
