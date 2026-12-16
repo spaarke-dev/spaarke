@@ -1,0 +1,315 @@
+using System.Diagnostics;
+using System.Globalization;
+using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Services.Rules.Execution;
+
+namespace Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
+
+/// <summary>Why the IP module raised its creating Action (logged only; both are evaluated the same way).</summary>
+internal enum IpActionTrigger
+{
+    /// <summary>IP wrote the creating Action of a new right.</summary>
+    Created,
+
+    /// <summary>IP confirmed the creating Action (a wizard run committed).</summary>
+    Confirmed,
+}
+
+/// <summary>How a raise ended (<see cref="IpActionEntry.RaiseAsync"/>).</summary>
+internal enum IpActionEntryState
+{
+    /// <summary>The evaluation of the Action was enqueued.</summary>
+    Enqueued,
+
+    /// <summary>The Action's evaluate run already exists (IP delivers at least once): nothing new was enqueued.</summary>
+    AlreadyEnqueued,
+
+    /// <summary>Refused for good (<see cref="IpActionEntryResult.Code"/>): nothing was enqueued, and a retry gives the same answer.</summary>
+    Refused,
+
+    /// <summary>A read or the submit faulted (<see cref="IpActionEntryResult.Code"/>): nothing was enqueued; the caller retries.</summary>
+    Unavailable,
+}
+
+/// <summary>The result of a raise: its state, a stable code (ids only, ADR-015) and the evaluate run it names.</summary>
+internal sealed record IpActionEntryResult(IpActionEntryState State, string? Code = null, Guid? RunId = null)
+{
+    internal static IpActionEntryResult Enqueued(Guid runId) => new(IpActionEntryState.Enqueued, null, runId);
+
+    internal static IpActionEntryResult AlreadyEnqueued(Guid runId) => new(IpActionEntryState.AlreadyEnqueued, null, runId);
+
+    internal static IpActionEntryResult Refused(string code) => new(IpActionEntryState.Refused, code);
+
+    internal static IpActionEntryResult Unavailable(string code) => new(IpActionEntryState.Unavailable, code);
+
+    /// <summary>True when the caller may retry (<see cref="IpActionEntryState.Unavailable"/>).</summary>
+    internal bool Retryable => State == IpActionEntryState.Unavailable;
+}
+
+/// <summary>The stable codes of <see cref="IpActionEntry"/> (ADR-015). Each fits <c>sprk_errorcode</c> (50 characters).</summary>
+internal static class IpActionEntryCodes
+{
+    /// <summary>An empty Action, right, family or acting-user id, or a trigger that is not defined.</summary>
+    internal const string InvalidRequest = "rules.ip_entry.invalid_request";
+
+    /// <summary>The Action does not exist (or the application cannot read it).</summary>
+    internal const string ActionNotFound = "rules.ip_entry.action_not_found";
+
+    /// <summary>The Action is not active (<c>statecode</c> is not Active, or was not read).</summary>
+    internal const string ActionInactive = "rules.ip_entry.action_inactive";
+
+    /// <summary>
+    /// uac-r2 ruling 1d: the Action was not created by this application for nobody (<c>createdby</c> is not the application, or
+    /// <c>createdonbehalfby</c> is set). A person who pre-creates a row with the deterministic id, type and right is refused here.
+    /// </summary>
+    internal const string ActionNotAppCreated = "rules.ip_entry.action_not_app_created";
+
+    /// <summary>
+    /// The Action claims to be an engine row (<see cref="EvaluateActionJobHandler.ClaimsEngine"/>: origin Engine, an engine stamp or an engine
+    /// right). IP's creating Action carries none of them, so the evaluate job would read it as an engine Action under K3 instead.
+    /// </summary>
+    internal const string ActionEngineRow = "rules.ip_entry.action_engine_row";
+
+    /// <summary>The Action's <c>sprk_regardingipright</c> is not the right IP named (or is empty).</summary>
+    internal const string RightMismatch = "rules.ip_entry.right_mismatch";
+
+    /// <summary>The Action has no <c>sprk_basedate</c>.</summary>
+    internal const string NoBaseDate = "rules.ip_entry.no_base_date";
+
+    /// <summary>The Action has no <c>sprk_eventtypecode</c>.</summary>
+    internal const string NoTypeCode = "rules.ip_entry.no_type_code";
+
+    /// <summary>The right does not exist (or the application cannot read it).</summary>
+    internal const string RightNotFound = "rules.ip_entry.right_not_found";
+
+    /// <summary>The right names no filing type (<c>sprk_filingtypeid</c> empty).</summary>
+    internal const string NoFilingType = "rules.ip_entry.no_filing_type";
+
+    /// <summary>The right's filing type row does not exist.</summary>
+    internal const string FilingTypeNotFound = "rules.ip_entry.filing_type_not_found";
+
+    /// <summary>The right's filing type has no creating Action code (it raises nothing; EP-PAT-UP today).</summary>
+    internal const string CreatingCodeEmpty = "rules.ip_entry.creating_code_empty";
+
+    /// <summary>The Action's type code is not its right's filing type's creating Action code (ordinal, trimmed).</summary>
+    internal const string CodeMismatch = "rules.ip_entry.code_mismatch";
+
+    /// <summary>
+    /// A row exists at the Action's evaluate run id that is not this Action's trusted run (a person's row or edit, a row marked tampered, or
+    /// another identity). Never read as "already enqueued", and nothing is enqueued over it.
+    /// </summary>
+    internal const string RunUntrusted = "rules.ip_entry.run_untrusted";
+
+    /// <summary>A read or the job submit faulted (including a missing IP column or table): retried by the caller.</summary>
+    internal const string Unavailable = "rules.ip_entry.unavailable";
+
+    /// <summary>Every code, for the length test.</summary>
+    internal static readonly IReadOnlyList<string> All =
+    [
+        InvalidRequest, ActionNotFound, ActionInactive, ActionNotAppCreated, ActionEngineRow, RightMismatch, NoBaseDate, NoTypeCode,
+        RightNotFound, NoFilingType, FilingTypeNotFound, CreatingCodeEmpty, CodeMismatch, RunUntrusted, Unavailable,
+    ];
+}
+
+/// <summary>
+/// The IP module's columns this entry point reads. <b>IP owns these columns (IP task 062)</b>: the right's filing type lookup and the filing
+/// type's creating Action code. The engine only reads them, app-only; it never writes them. A rename on the IP side changes them here only.
+/// </summary>
+internal static class IpCreatingActionColumns
+{
+    /// <summary>The IP right table.</summary>
+    internal const string RightTable = "sprk_ipright";
+
+    /// <summary>The right's filing type lookup (to <see cref="FilingTypeTable"/>).</summary>
+    internal const string RightFilingType = "sprk_filingtypeid";
+
+    /// <summary>The IP filing type reference table.</summary>
+    internal const string FilingTypeTable = "sprk_ipfilingtype_ref";
+
+    /// <summary>The filing type's creating Action code: the dotted Action type code a new right of that filing type raises, or empty.</summary>
+    internal const string CreatingActionCode = "sprk_creatingactioncode";
+}
+
+/// <summary>
+/// The engine-owned entry point the IP module calls after it writes a creating Action (spaarke-rules-engine-r1 task 412; contract agreed with
+/// ip-module-r1 and uac-r2, notes/task-412-ip-action-entry.md): it checks the Action and its right app-only, then enqueues the Action's
+/// evaluation (<c>rules.evaluate</c>, pass <see cref="EvaluateActionJobHandler.DefaultPassKey"/>), once.
+/// </summary>
+/// <remarks>
+/// <para><b>The gate is IP's.</b> IP checks AppendTo on the right as the acting user before it writes anything (uac-r2 ruling 1); that check
+/// is the only access gate. This entry point never impersonates and never checks the user again: <c>actingUserId</c> is logged for audit
+/// (ids only; null is the re-raise sweep, logged as <c>sweep</c>) and is never passed to a read, a write or the job. The run row records no
+/// initiator (<see cref="RunRecorder"/>: the actor is the engine) and the job payload carries ids of the Action only, so the acting user is
+/// in the log alone.</para>
+/// <para><b>What is checked (app-only, each with its code, <see cref="IpActionEntryCodes"/>).</b> (1) The Action exists and is active; it was
+/// created by this application for nobody (<c>createdby</c> the application, <c>createdonbehalfby</c> empty: ruling 1d); it is not an engine
+/// row (<see cref="EvaluateActionJobHandler.ClaimsEngine"/>); its <c>sprk_regardingipright</c> is the named right; it has a base date and a
+/// type code. (2) The right's filing type's creating Action code (<see cref="IpCreatingActionColumns"/>) is not empty and is the Action's type
+/// code (ordinal, trimmed). A read fault, including a missing IP column or table, is <see cref="IpActionEntryCodes.Unavailable"/> (retryable).</para>
+/// <para><b>Once (ruling 2).</b> The job is the evaluate job of the default pass: no pass key and no as-of come from IP. Its run id is
+/// deterministic (<see cref="RunRecorder.RunIdFor"/>) and so is its idempotency key, so the job evaluates the Action once however often it is
+/// delivered. A raise whose trusted run row already exists is <see cref="IpActionEntryState.AlreadyEnqueued"/> and submits nothing; a row at
+/// that id that is not the Action's trusted run is refused (<see cref="IpActionEntryCodes.RunUntrusted"/>). A repeat raise before the first
+/// delivery created the run submits a second message with the same run id and idempotency key, which the job treats as a duplicate delivery.</para>
+/// <para><b>Callers.</b> Pinned (ArchTest <c>IpActionEntryCallerGuardTests</c>): no BFF method may call <see cref="RaiseAsync"/> except those
+/// on its allow-list, empty until IP task 062 adds its gateway with uac-r2's review. This type is one of the evaluate-job producers
+/// (<c>EvaluateActionProducerGuardTests</c>).</para>
+/// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <c>CompletionActionEnqueuer</c> (the engine's one producer of
+/// evaluate jobs, for Actions the engine itself records), <see cref="EvaluateActionJobHandler.CreateJob"/>, <see cref="RunRecorder"/>.
+/// (2) Extension: the enqueuer creates and claims its own engine Action from a completed engine Task and checks engine stamps; IP's Action is
+/// written by IP, unstamped, so none of its checks or its claim applies, and adding IP's checks to it would mix two trust models in one type.
+/// This reuses its job builder and the run's determinism. (3) Cost of doing nothing: IP's creating Action is never evaluated, so a new right is
+/// never docketed (no filing or national phase entry deadlines).</para>
+/// </remarks>
+internal class IpActionEntry
+{
+    /// <summary>The Action columns read: the type code, base date and right link, the state, and what K3 and <c>ClaimsEngine</c> read.</summary>
+    internal static readonly string[] ActionColumns =
+    [
+        "sprk_eventtypecode", EngineEventColumns.BaseDate, EngineEventRegardingLock.RightColumn, EventStateColumns.StateCode,
+        .. EngineEventColumns.EngineRightReadColumns,
+    ];
+
+    private readonly IGenericEntityService _dataverse;
+    private readonly RunRecorder _runs;
+    private readonly JobSubmissionService _jobs;
+    private readonly ILogger<IpActionEntry> _logger;
+
+    public IpActionEntry(IGenericEntityService dataverse, RunRecorder runs, JobSubmissionService jobs, ILogger<IpActionEntry> logger)
+    {
+        _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
+        _runs = runs ?? throw new ArgumentNullException(nameof(runs));
+        _jobs = jobs ?? throw new ArgumentNullException(nameof(jobs));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
+    /// <summary>
+    /// Checks the creating Action <paramref name="actionEventId"/> of right <paramref name="rightId"/> app-only and enqueues its evaluation once
+    /// (see the class remarks). Never throws except for the caller's cancellation.
+    /// </summary>
+    /// <param name="actionEventId">The creating Action IP wrote (app-only).</param>
+    /// <param name="rightId">The right IP wrote it about (its <c>sprk_regardingipright</c>).</param>
+    /// <param name="familyId">The family IP names, when it names one (carried to the job; a right outside it is not found).</param>
+    /// <param name="trigger">Why IP raises it (logged).</param>
+    /// <param name="actingUserId">The user IP checked AppendTo for, or null when the re-raise sweep raises it. Logged only; never used for access.</param>
+    /// <param name="ct">The caller's cancellation.</param>
+    internal virtual async Task<IpActionEntryResult> RaiseAsync(
+        Guid actionEventId, Guid rightId, Guid? familyId, IpActionTrigger trigger, Guid? actingUserId, CancellationToken ct)
+    {
+        var actor = actingUserId is { } user ? user.ToString("D", CultureInfo.InvariantCulture) : "sweep";
+        if (actionEventId == Guid.Empty || rightId == Guid.Empty || familyId == Guid.Empty || actingUserId == Guid.Empty
+            || !Enum.IsDefined(trigger))
+        {
+            return Refuse(IpActionEntryCodes.InvalidRequest);
+        }
+
+        try
+        {
+            // 1. The Action, app-only.
+            var action = await RetrieveOrNullAsync(RunRecorder.ActionEntity, actionEventId, ActionColumns, ct).ConfigureAwait(false);
+            if (action is null)
+                return Refuse(IpActionEntryCodes.ActionNotFound);
+            if (action.GetAttributeValue<OptionSetValue>(EventStateColumns.StateCode)?.Value != EventStatusCode.StateActive)
+                return Refuse(IpActionEntryCodes.ActionInactive);
+
+            var app = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+            if (app == Guid.Empty
+                || action.GetAttributeValue<EntityReference>(RunRecorder.CreatedByColumn)?.Id != app
+                || action.GetAttributeValue<EntityReference>(RunRecorder.CreatedOnBehalfByColumn) is not null)
+            {
+                return Refuse(IpActionEntryCodes.ActionNotAppCreated);
+            }
+
+            if (EvaluateActionJobHandler.ClaimsEngine(action))
+                return Refuse(IpActionEntryCodes.ActionEngineRow);
+            if (action.GetAttributeValue<EntityReference>(EngineEventRegardingLock.RightColumn)?.Id != rightId)
+                return Refuse(IpActionEntryCodes.RightMismatch);
+            if (action.GetAttributeValue<DateTime?>(EngineEventColumns.BaseDate) is null)
+                return Refuse(IpActionEntryCodes.NoBaseDate);
+            if (action.GetAttributeValue<string>("sprk_eventtypecode")?.Trim() is not { Length: > 0 } typeCode)
+                return Refuse(IpActionEntryCodes.NoTypeCode);
+
+            // 2. The right's filing type's creating Action code, app-only (IP's columns).
+            var right = await RetrieveOrNullAsync(IpCreatingActionColumns.RightTable, rightId, [IpCreatingActionColumns.RightFilingType], ct)
+                .ConfigureAwait(false);
+            if (right is null)
+                return Refuse(IpActionEntryCodes.RightNotFound);
+            if (right.GetAttributeValue<EntityReference>(IpCreatingActionColumns.RightFilingType)?.Id is not { } filingTypeId || filingTypeId == Guid.Empty)
+                return Refuse(IpActionEntryCodes.NoFilingType);
+
+            var filingType = await RetrieveOrNullAsync(IpCreatingActionColumns.FilingTypeTable, filingTypeId, [IpCreatingActionColumns.CreatingActionCode], ct)
+                .ConfigureAwait(false);
+            if (filingType is null)
+                return Refuse(IpActionEntryCodes.FilingTypeNotFound);
+            if (filingType.GetAttributeValue<string>(IpCreatingActionColumns.CreatingActionCode)?.Trim() is not { Length: > 0 } creatingCode)
+                return Refuse(IpActionEntryCodes.CreatingCodeEmpty);
+            if (!string.Equals(creatingCode, typeCode, StringComparison.Ordinal))
+                return Refuse(IpActionEntryCodes.CodeMismatch);
+
+            // 3. Once: the default pass's run (ruling 2: no pass key and no as-of from IP).
+            var runId = RunRecorder.RunIdFor(actionEventId, rightId, EvaluateActionJobHandler.DefaultPassKey);
+            StoredRun? stored;
+            try
+            {
+                stored = await _runs.ReadAsync(runId, ct).ConfigureAwait(false);
+            }
+            catch (RulesRunRefusedException)
+            {
+                return Refuse(IpActionEntryCodes.RunUntrusted, runId);
+            }
+
+            if (stored is not null)
+            {
+                if (!RunRecorder.IsTrustedRunOf(stored, actionEventId, rightId, EvaluateActionJobHandler.DefaultPassKey))
+                    return Refuse(IpActionEntryCodes.RunUntrusted, runId);
+
+                _logger.LogInformation(
+                    "[RULES-IP-ENTRY] Action {ActionEventId}, right {RightId} ({Trigger}, actor {Actor}): run {RunId} already exists; nothing new enqueued.",
+                    actionEventId, rightId, trigger, actor, runId);
+                return IpActionEntryResult.AlreadyEnqueued(runId);
+            }
+
+            var correlationId = Activity.Current?.TraceId.ToString() is { Length: > 0 } trace && trace != default(ActivityTraceId).ToString()
+                ? trace
+                : Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture);
+            await _jobs.SubmitJobAsync(
+                EvaluateActionJobHandler.CreateJob(new EvaluateActionPayload(actionEventId, rightId, familyId), correlationId), ct).ConfigureAwait(false);
+            _logger.LogInformation(
+                "[RULES-IP-ENTRY] Action {ActionEventId}, right {RightId} ({Trigger}, actor {Actor}): evaluation enqueued as run {RunId}.",
+                actionEventId, rightId, trigger, actor, runId);
+            return IpActionEntryResult.Enqueued(runId);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // The type, never the message (it can name a column or a value). A missing IP column or table lands here: retried, never refused.
+            _logger.LogWarning(
+                "[RULES-IP-ENTRY] Action {ActionEventId}, right {RightId} ({Trigger}, actor {Actor}): a read or the submit faulted ({ExceptionType}, {Code}); the caller retries.",
+                actionEventId, rightId, trigger, actor, ex.GetType().Name, IpActionEntryCodes.Unavailable);
+            return IpActionEntryResult.Unavailable(IpActionEntryCodes.Unavailable);
+        }
+
+        IpActionEntryResult Refuse(string code, Guid? runId = null)
+        {
+            _logger.LogWarning(
+                "[RULES-IP-ENTRY] Action {ActionEventId}, right {RightId} ({Trigger}, actor {Actor}): refused ({Code}); nothing enqueued.",
+                actionEventId, rightId, trigger, actor, code);
+            return new IpActionEntryResult(IpActionEntryState.Refused, code, runId);
+        }
+    }
+
+    /// <summary>The row app-only, or null when it does not exist (any other fault propagates: Unavailable).</summary>
+    private async Task<Entity?> RetrieveOrNullAsync(string table, Guid id, string[] columns, CancellationToken ct)
+    {
+        try
+        {
+            return await _dataverse.RetrieveAsync(table, id, columns, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (RecordContainerResolver.IsRecordNotFoundInChain(ex))
+        {
+            return null;
+        }
+    }
+}
