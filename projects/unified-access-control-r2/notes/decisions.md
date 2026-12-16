@@ -2341,3 +2341,7 @@ Head fcc3f7bafb, Opus full pass 2 of 2. All pass-1 fixes hold: the date check us
 ## 2026-12-16 — 411c-3 AGREE at aa8188aed6
 
 Scoped check of fcc3f7bafb..aa8188aed6: a reader-verified watch member is refused (rules.evaluate.missed_task_watch_held), poisoned and not retried, with nothing planned; it is to be removed together with the recorder's W1 hold at Q-404-1. The must-not-fire and the new must-fire (deadline member remedy) tests are sound. The notes fix K-11/K-14 and the DateOnly precondition (DEV sprk_duedate verified DateOnly by the author). Both sweep switches stay OFF on DEV; turning them on needs the owner's go here. Before turn-on: K-10 memoize; check DateOnly in each environment. A later src/test change needs another look.
+
+## 2026-12-16 — #4374 (411c-3) merged; E-3 decided
+
+Merged on the owner's go in rules-engine's session as 126bbf399b (parents 0a9699a09f, aa8188aed6). The only src/test difference from the agreed head is #4372, already on master. Queued for build 91. E-3 owner decision: retries are allowed for two days from the first attempt (option b). 411c-4 builds it, with a hard cap from the due date, together with the K-10 memoize. Both are turn-on prerequisites and come here for review. Switches stay OFF.
