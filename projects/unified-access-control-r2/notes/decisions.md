@@ -2368,3 +2368,17 @@ Merged on the owner's go in rules-engine's session as 126bbf399b (parents 0a9699
   - refusal-only use shown by a guard;
   - a full-equality pin to EngineEventColumns.WriterOnly;
   - two Opus passes.
+
+## 2026-12-16 — Rulings for rules-engine 412 (IpActionEntry, IP 062)
+
+- Ruling 1, the as-user check: IP's pre-commit AppendTo check on the right, as the acting user, is the gate. It runs before the Action and outbox write, fails closed, writes nothing, and treats unknown and denied the same.
+  - The entry point does not impersonate.
+  - The outbox carries the acting user id for audit only.
+  - Only IP's outbox dispatcher may call RaiseAsync (the Producers guard).
+  - The entry point also requires the Action to be created by the app with createdonbehalfby null, so a pre-created row with the deterministic id cannot be accepted.
+  - K: access lost between the check and the dispatch.
+- Ruling 2, the PassKey: every IP raise uses the default "evaluate" pass. It is the trusted first run and can be recalculated. For IP's path this supersedes ruling B's ipmember carve-out (#4340), on conditions:
+  - Recalculation uses the right recorded on the run (TrustedRightAsync), not the Action's current field.
+  - Recalculation refuses right_changed.
+  - "ipmember" stays until its producers are gone; it is not to be used for anything new.
+- 412 gets two Opus passes.
