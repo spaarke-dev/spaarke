@@ -2606,8 +2606,8 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
   // Task 157c (design 144 §3.7, owner 2026-12-04): Change / Clear where the email is filed, in a dialog over the host
   // window (`openRefileDialog`). The dialog runs no sign-in: this pane serves its searches (`relatedSearch`) and the filing
   // PATCH. Outcome: changed / cleared → the target's `refresh` re-reads the filing and the pane shows the new state;
-  // unfinished → the dialog already said so, and the filing is re-read too, because C has already moved (fix round 2,
-  // finding 2: a 409 refile_unfinished, or a saved move whose confirm failed); refused / error → the dialog already said so
+  // unfinished → the dialog has ended (fix round 4: C has moved, so its filing is stale) and the filing is re-read, because
+  // C has already moved (fix round 2, finding 2: a 409 refile_unfinished, or a saved move whose confirm failed); refused / error → the dialog already said so
   // and the pane keeps the old filing (M3); cancelled / unavailable → nothing changes. Never throws.
   const [changingFiling, setChangingFiling] = useState(false);
   const handleChangeFiling = useCallback(

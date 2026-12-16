@@ -16,9 +16,13 @@
  * - A successful Change / Clear settles at once (`changed` / `cleared`) so the pane can re-read the identity. With nothing
  *   left behind the pane closes the dialog; with `documentsLeftBehind > 0` the dialog stays open to say so until the user
  *   closes it.
- * - A refusal, an unfinished move or an error is shown IN the dialog (the user may pick again); the promise settles when
- *   the dialog closes, with the last such outcome, or `cancelled` when nothing was attempted. The pane re-reads the filing
- *   only after `unfinished` (C has moved; fix round 2), otherwise nothing changes on screen.
+ * - An unfinished move (the move was saved but its confirm failed, or the server answered 409 `refile_unfinished`) ENDS
+ *   the dialog (fix round 4): the promise settles `unfinished` and the dialog closes, because C has moved and every later
+ *   pick would build its body from a stale `currentRecord`. The pane re-reads the filing, so the next Change starts from
+ *   the real one.
+ * - A refusal or an error is shown IN the dialog (nothing was written, so the user may pick again); the promise settles
+ *   when the dialog closes, with the last such outcome, or `cancelled` when nothing was attempted. Nothing changes on
+ *   screen for those.
  * - No DialogApi 1.2, a dialog that cannot open, or a page that never reports ready → `unavailable`.
  */
 
@@ -176,7 +180,7 @@ export function openRefileDialog(request: RefileDialogRequest): Promise<RefileOu
     }
 
     async function apply(message: Extract<DialogToPaneMessage, { type: 'change' | 'clear' }>): Promise<void> {
-      if (applying || done) {
+      if (applying || done || settled) {
         send({
           type: 'apply-result',
           requestId: message.requestId,
@@ -271,6 +275,15 @@ export function openRefileDialog(request: RefileDialogRequest): Promise<RefileOu
       }
 
       const failure = failureOutcome(answer);
+      if (failure.outcome.kind === 'unfinished') {
+        // Fix round 4: C has moved (or may have), so `request.currentRecord` is stale from here on - a further pick would
+        // build its body relative to the old filing and could leave C on two records. End the dialog; the pane re-reads.
+        settle(failure.outcome);
+        if (!closedWhileApplying) {
+          closeDialog();
+        }
+        return;
+      }
       lastFailure = failure.outcome;
       if (closedWhileApplying) {
         // Fix round 1 (finding 4): the dialog was closed while this ran; its close waited for this real outcome.
