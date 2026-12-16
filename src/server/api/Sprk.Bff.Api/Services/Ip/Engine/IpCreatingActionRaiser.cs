@@ -1,19 +1,16 @@
-using System.Globalization;
-using System.Text.Json;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Auth;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Services.Dataverse;
 
 namespace Sprk.Bff.Api.Services.Ip.Engine;
 
 /// <summary>A right as the raise decides on it, read by the server (app-only), never from a payload.</summary>
 internal sealed record IpRightRaiseFacts(
     Guid RightId, Guid? FamilyId, Guid? FilingTypeId, DateOnly? FilingDate, DateOnly? NationalPhaseEntryDate);
-
-/// <summary>A right's two base dates before an update, as the caller read them before the write.</summary>
-internal sealed record IpBaseDatesBefore(DateOnly? FilingDate, DateOnly? NationalPhaseEntryDate);
 
 /// <summary>Whether to raise, with which trigger and base date, and the reason code (ids and codes only).</summary>
 internal sealed record IpRaiseDecision(IpCreatingTrigger? Trigger, DateOnly? BaseDate, string Code)
@@ -26,18 +23,21 @@ internal sealed record IpCreatingRaiseResult(string Code, Guid? ActionId = null,
 
 /// <summary>
 /// spaarke-ip-module-r1 task 062 (FR-23; owner decision B, 2026-12-16; uac-r2 ruling 1, 2026-12-16): raises a right's creating Action in the
-/// request, AFTER the right's write committed. Called only from the child-record create and update hooks (<see cref="AfterCreateHookAsync"/>,
-/// <see cref="AfterUpdateHookAsync"/>), for <c>sprk_ipright</c> only.
+/// request, AFTER the right's write committed. Called only from two hooks: the child-record create of a <c>sprk_ipright</c>
+/// (<see cref="AfterCreateHookAsync"/>, CREATED) and the stage change that moves a right out of Planned into an active stage
+/// (<see cref="AfterStageMoveHookAsync"/> from <c>IpStageChange.ApplyAsync</c>, CONFIRMED; contract §2.1 "Planned → Pending"). Pinned by
+/// <c>IpCreatingActionWriterGuardTests</c>.
 /// </summary>
 /// <remarks>
-/// <para><b>Order (uac-r2 ruling 1a).</b> (0) Reload the right app-only and decide (<see cref="Decide"/>): CREATED on create when the code's base
-/// date is set; CONFIRMED on update when that date went from empty to set; nothing for a Planned right with only <c>sprk_targetfilingdate</c>,
-/// or an empty code (EP-PAT-UP). A migration import never reaches this type: onboarding's import job writes rights in its own host, not
+/// <para><b>Order (uac-r2 ruling 1a).</b> (0) Reload the right app-only and decide (<see cref="Decide"/>): the trigger the hook names, only when the
+/// filing type's code names a base date and that date is set; nothing for a right with only <c>sprk_targetfilingdate</c>, or an empty code
+/// (EP-PAT-UP). A migration import never reaches this type: onboarding's import job writes rights in its own host, not
 /// through the child-record routes, and the landing columns are never read on the user path (task 029d, <c>IpLandingColumnGuardTests</c>). (1) AppendTo on the right AS THE ACTING USER
 /// (<see cref="CallerRecordAccessProbe.GetCallerRightsForAuthorizationGateAsync"/>, which takes the same time for an unknown and a denied
 /// record): a denied or unknown right fails closed, writes nothing, and both log the one code <see cref="NotAuthorizedCode"/>.
 /// (2) The Action, through <see cref="IpCreatingActionWriter"/> (app-only, deterministic id). (3) <see cref="IIpRulesEngineGateway"/> with the
-/// acting user's id, only for an Action written now: a duplicate delivery or a second update finds the writer's Action and raises nothing.</para>
+/// acting user's id, only for an Action written now: a duplicate delivery or a second move out of Planned finds the writer's Action and raises
+/// nothing.</para>
 /// <para><b>Never changes the right's result.</b> Every outcome, fault included, is logged with ids and a code and returned; nothing throws
 /// (the hooks catch anyway). A failed raise is not retried here: the re-raise sweep (uac-r2 G5) is a follow-up; until it exists a raise lost
 /// after the Action was written stays lost (accepted K).</para>
@@ -70,7 +70,6 @@ internal sealed class IpCreatingActionRaiser
     internal const string NoCodeCode = "ip_creating_action.no_code";
     internal const string UnknownCodeCode = "ip_creating_action.unknown_code";
     internal const string NoBaseDateCode = "ip_creating_action.no_base_date";
-    internal const string NotFirstSetCode = "ip_creating_action.base_date_already_set";
     internal const string NotAuthorizedCode = "ip_creating_action.not_authorized";
     internal const string RaiseFailedCode = "ip_creating_action.raise_failed";
     internal const string FaultCode = "ip_creating_action.fault";
@@ -100,52 +99,48 @@ internal sealed class IpCreatingActionRaiser
     // =====================================================================================
 
     /// <summary>
-    /// Whether the right raises its creating Action: <paramref name="before"/> is <c>null</c> on a create (CREATED) and the dates the caller read
-    /// before the write on an update (CONFIRMED). The base date is the code's own column only, never <c>sprk_targetfilingdate</c>. Pure.
+    /// Whether the right raises its creating Action for <paramref name="trigger"/>: only when the filing type's code is one of the two known
+    /// codes and the right's base date for it (filing date, or national phase entry date) is set. Never <c>sprk_targetfilingdate</c>. Pure.
     /// </summary>
-    internal static IpRaiseDecision Decide(IpRightRaiseFacts right, string? actionCode, IpBaseDatesBefore? before)
+    internal static IpRaiseDecision Decide(IpRightRaiseFacts right, string? actionCode, IpCreatingTrigger trigger)
     {
         ArgumentNullException.ThrowIfNull(right);
         if (string.IsNullOrWhiteSpace(actionCode))
             return new IpRaiseDecision(null, null, NoCodeCode);
 
-        DateOnly? after, prior;
+        DateOnly? baseDate;
         switch (actionCode.Trim())
         {
             case FilingCode:
-                after = right.FilingDate;
-                prior = before?.FilingDate;
+                baseDate = right.FilingDate;
                 break;
             case NationalPhaseEntryCode:
-                after = right.NationalPhaseEntryDate;
-                prior = before?.NationalPhaseEntryDate;
+                baseDate = right.NationalPhaseEntryDate;
                 break;
             default:
                 return new IpRaiseDecision(null, null, UnknownCodeCode);
         }
 
-        if (after is null)
-            return new IpRaiseDecision(null, null, NoBaseDateCode);
-        if (before is null)
-            return new IpRaiseDecision(IpCreatingTrigger.Created, after, RaiseCode);
-        return prior is null
-            ? new IpRaiseDecision(IpCreatingTrigger.Confirmed, after, RaiseCode)
-            : new IpRaiseDecision(null, null, NotFirstSetCode);
+        return baseDate is null
+            ? new IpRaiseDecision(null, null, NoBaseDateCode)
+            : new IpRaiseDecision(trigger, baseDate, RaiseCode);
     }
 
     // =====================================================================================
     // The raise
     // =====================================================================================
 
-    /// <summary>After a right was created (its write committed). Never throws.</summary>
+    /// <summary>After a right was created (its write committed): CREATED. The acting user is the token's. Never throws.</summary>
     internal Task<IpCreatingRaiseResult> AfterCreateAsync(Guid rightId, string? callerToken, CancellationToken ct) =>
-        RaiseAsync(rightId, before: null, callerToken, ct);
+        RaiseAsync(rightId, IpCreatingTrigger.Created, actingUserId: null, callerToken, ct);
 
-    /// <summary>After a right was updated (its write committed), with its base dates as read before the write. Never throws.</summary>
-    internal Task<IpCreatingRaiseResult> AfterUpdateAsync(Guid rightId, IpBaseDatesBefore before, string? callerToken, CancellationToken ct) =>
-        RaiseAsync(rightId, before ?? throw new ArgumentNullException(nameof(before)), callerToken, ct);
+    /// <summary>After a stage change moved a right out of Planned into an active stage (its write committed): CONFIRMED, with the acting
+    /// user's id as the route read it. Never throws.</summary>
+    internal Task<IpCreatingRaiseResult> AfterConfirmAsync(Guid rightId, Guid actingUserId, string? callerToken, CancellationToken ct) =>
+        RaiseAsync(rightId, IpCreatingTrigger.Confirmed, actingUserId, callerToken, ct);
 
-    private async Task<IpCreatingRaiseResult> RaiseAsync(Guid rightId, IpBaseDatesBefore? before, string? callerToken, CancellationToken ct)
+    private async Task<IpCreatingRaiseResult> RaiseAsync(
+        Guid rightId, IpCreatingTrigger trigger, Guid? actingUserId, string? callerToken, CancellationToken ct)
     {
         try
         {
@@ -154,15 +149,19 @@ internal sealed class IpCreatingActionRaiser
             if (right is null)
                 return Done(rightId, NotAuthorizedCode); // an unknown right looks like a denied one
             var code = right.FilingTypeId is { } filingType ? await ReadCodeAsync(filingType, ct).ConfigureAwait(false) : null;
-            var decision = Decide(right, code, before);
+            var decision = Decide(right, code, trigger);
             if (!decision.Raises)
                 return Done(rightId, decision.Code);
 
-            // 1. AppendTo on the right, as the acting user; then who that user is. Denied, unknown or unnamed: one code, nothing written.
+            // 1. AppendTo on the right, as the acting user; then who that user is (the route's answer, else the token's). Denied, unknown or
+            //    unnamed: one code, nothing written.
             var rights = await _probe.GetCallerRightsForAuthorizationGateAsync(callerToken, RightEntitySet, rightId, ct).ConfigureAwait(false);
             if (!rights.HasFlag(AccessRights.AppendTo))
                 return Done(rightId, NotAuthorizedCode);
-            if (await _probe.GetCallerSystemUserIdAsync(callerToken, ct).ConfigureAwait(false) is not { } actingUser || actingUser == Guid.Empty)
+            var actingUser = actingUserId is { } given && given != Guid.Empty
+                ? given
+                : await _probe.GetCallerSystemUserIdAsync(callerToken, ct).ConfigureAwait(false) ?? Guid.Empty;
+            if (actingUser == Guid.Empty)
                 return Done(rightId, NotAuthorizedCode);
 
             // 2. The Action, app-only, once.
@@ -234,59 +233,58 @@ internal sealed class IpCreatingActionRaiser
         row.GetAttributeValue<DateTime?>(column) is { } value ? DateOnly.FromDateTime(value) : null;
 
     // =====================================================================================
-    // The hooks (ChildRecordEndpoints): sprk_ipright only, after a successful write; they never throw and never change the response
+    // The hooks: after a successful write; they never throw and never change the response
     // =====================================================================================
 
-    /// <summary>The extra <c>$select</c> the update's pre-write row read asks for <paramref name="entity"/>: the base dates of a right.</summary>
-    internal static string BeforeSelect(string entity) =>
-        string.Equals(entity, RightTable, StringComparison.OrdinalIgnoreCase) ? $",{FilingDateColumn},{NationalPhaseEntryDateColumn}" : string.Empty;
-
-    /// <summary>The base dates in the caller's pre-write Web API read of a right (date-only columns come back as <c>yyyy-MM-dd</c>).</summary>
-    internal static IpBaseDatesBefore BeforeOf(JsonElement? row) =>
-        new(WebApiDate(row, FilingDateColumn), WebApiDate(row, NationalPhaseEntryDateColumn));
-
     /// <summary>After <c>POST /api/v1/child-records/sprk_ipright</c> created right <paramref name="id"/>. Any other table: nothing.</summary>
-    internal static Task AfterCreateHookAsync(HttpContext httpContext, string entity, Guid id, ILogger logger) =>
-        HookAsync(httpContext, entity, id, before: null, logger);
-
-    /// <summary>
-    /// After a successful update of right <paramref name="id"/> whose body named a base date (<paramref name="columns"/>), with the caller's
-    /// pre-write read <paramref name="beforeRow"/>. Any other table, or a body that names no base date: nothing.
-    /// </summary>
-    internal static Task AfterUpdateHookAsync(
-        HttpContext httpContext, string entity, Guid id, IEnumerable<string> columns, JsonElement? beforeRow, ILogger logger) =>
-        columns.Any(c => string.Equals(c, FilingDateColumn, StringComparison.OrdinalIgnoreCase)
-                         || string.Equals(c, NationalPhaseEntryDateColumn, StringComparison.OrdinalIgnoreCase))
-            ? HookAsync(httpContext, entity, id, BeforeOf(beforeRow), logger)
-            : Task.CompletedTask;
-
-    private static async Task HookAsync(HttpContext httpContext, string entity, Guid id, IpBaseDatesBefore? before, ILogger logger)
+    internal static async Task AfterCreateHookAsync(HttpContext httpContext, string entity, Guid id, ILogger logger)
     {
         if (!string.Equals(entity, RightTable, StringComparison.OrdinalIgnoreCase))
             return;
         try
         {
-            var raiser = httpContext.RequestServices?.GetService<IpCreatingActionRaiser>();
-            if (raiser is null)
-                return;
-            var token = TokenHelper.ExtractBearerTokenOrNull(httpContext);
-            _ = before is null
-                ? await raiser.AfterCreateAsync(id, token, CancellationToken.None).ConfigureAwait(false)
-                : await raiser.AfterUpdateAsync(id, before, token, CancellationToken.None).ConfigureAwait(false);
+            if (httpContext.RequestServices?.GetService<IpCreatingActionRaiser>() is { } raiser)
+                _ = await raiser.AfterCreateAsync(id, TokenHelper.ExtractBearerTokenOrNull(httpContext), CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
-            logger.LogWarning("[IP-ENGINE] creating action hook faulted | RightId: {RightId} | Code: {Code} | Fault: {Fault}",
-                id, FaultCode, ex.GetType().Name);
+            Faulted(logger, id, ex);
         }
     }
 
-    private static DateOnly? WebApiDate(JsonElement? row, string column) =>
-        row is { ValueKind: JsonValueKind.Object } element
-        && element.TryGetProperty(column, out var value)
-        && value.ValueKind == JsonValueKind.String
-        && value.GetString() is { Length: >= 10 } text
-        && DateOnly.TryParseExact(text[..10], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
-            ? day
-            : null;
+    /// <summary>
+    /// After <c>PATCH /api/ip/rights/{id}/stage</c> committed a move of right <paramref name="id"/> out of Planned into an active stage
+    /// (<c>IpStageChange.ApplyAsync</c> decides that). <paramref name="actingUserId"/> is the route's answer, or <see cref="Guid.Empty"/> when it
+    /// did not ask (then <c>WhoAmI</c> on the caller's client <paramref name="user"/>). No raiser wired: nothing.
+    /// </summary>
+    internal static async Task AfterStageMoveHookAsync(
+        IpCreatingActionRaiser? raiser, Guid id, Guid actingUserId, IDataverseUserClient user, string? callerToken, ILogger logger)
+    {
+        if (raiser is null)
+            return;
+        try
+        {
+            if (actingUserId == Guid.Empty)
+            {
+                var me = await CallerWriteAuthorization.WhoAmIAsync(user, CancellationToken.None).ConfigureAwait(false);
+                if (me.Failure is not null || me.SystemUserId == Guid.Empty)
+                {
+                    logger.LogWarning("[IP-ENGINE] creating action not raised | RightId: {RightId} | Code: {Code}", id, NotAuthorizedCode);
+                    return;
+                }
+
+                actingUserId = me.SystemUserId;
+            }
+
+            _ = await raiser.AfterConfirmAsync(id, actingUserId, callerToken, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Faulted(logger, id, ex);
+        }
+    }
+
+    private static void Faulted(ILogger logger, Guid id, Exception ex) =>
+        logger.LogWarning("[IP-ENGINE] creating action hook faulted | RightId: {RightId} | Code: {Code} | Fault: {Fault}",
+            id, FaultCode, ex.GetType().Name);
 }

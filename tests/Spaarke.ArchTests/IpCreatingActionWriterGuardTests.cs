@@ -12,6 +12,9 @@ namespace Spaarke.ArchTests;
 /// <item><b>One caller.</b> <c>IpCreatingActionWriter.WriteAsync</c> is referenced only by <c>IpCreatingActionRaiser.RaiseAsync</c>, which
 /// calls it after the acting user's AppendTo check on the right passed and with a spec built from its own app-only read of the right; no
 /// endpoint, job or other service writes a creating Action as the application through it.</item>
+/// <item><b>The raiser's entry points are pinned.</b> CREATED (<c>AfterCreateHookAsync</c> → <c>AfterCreateAsync</c>) is entered only from
+/// <c>ChildRecordEndpoints.CreateAsync</c>, CONFIRMED (<c>AfterStageMoveHookAsync</c> → <c>AfterConfirmAsync</c>) only from
+/// <c>IpStageChange.ApplyAsync</c>, after a committed move out of Planned (contract §2.1).</item>
 /// <item><b>Its Dataverse members are pinned.</b> The writer references only <c>RetrieveMultipleAsync</c>, <c>CreateAsync</c> and
 /// <c>GetCurrentIdentityIdAsync</c> of <c>IGenericEntityService</c> (it reads the row at the Action's id, creates the Action, and asks who it
 /// is for the identity filter; never an update, upsert or delete), and the raiser only <c>RetrieveMultipleAsync</c> (it reads the right and
@@ -34,7 +37,39 @@ public class IpCreatingActionWriterGuardTests
 
     /// <summary>The raiser's one method that checks, writes and raises.</summary>
     internal static readonly MemberSig RaiserRaise = Sig(Raiser, "RaiseAsync",
-        "System.Guid", "Sprk.Bff.Api.Services.Ip.Engine.IpBaseDatesBefore", "System.String", Ct);
+        "System.Guid", "Sprk.Bff.Api.Services.Ip.Engine.IpCreatingTrigger", "System.Nullable`1<System.Guid>", "System.String", Ct);
+
+    private const string HttpContext = "Microsoft.AspNetCore.Http.HttpContext";
+    private const string UserClient = "Sprk.Bff.Api.Infrastructure.Dataverse.IDataverseUserClient";
+    private const string StageChange = "Sprk.Bff.Api.Services.Ip.IpStageChange";
+
+    // The raiser's entry points (task 062 follow-up, contract §2.1): CREATED from the child-record create of a right, CONFIRMED from the stage
+    // change that moves a right out of Planned. Each is reached from exactly one place.
+    internal static readonly MemberSig AfterCreateAsync = Sig(Raiser, "AfterCreateAsync", "System.Guid", "System.String", Ct);
+    internal static readonly MemberSig AfterConfirmAsync = Sig(Raiser, "AfterConfirmAsync", "System.Guid", "System.Guid", "System.String", Ct);
+    internal static readonly MemberSig AfterCreateHook = Sig(Raiser, "AfterCreateHookAsync",
+        HttpContext, "System.String", "System.Guid", "Microsoft.Extensions.Logging.ILogger");
+    internal static readonly MemberSig AfterStageMoveHook = Sig(Raiser, "AfterStageMoveHookAsync",
+        Raiser, "System.Guid", "System.Guid", UserClient, "System.String", "Microsoft.Extensions.Logging.ILogger");
+
+    /// <summary>The child-record create (<c>POST /api/v1/child-records/{table}</c>).</summary>
+    internal static readonly MemberSig ChildRecordCreate = Sig("Sprk.Bff.Api.Api.ChildRecordEndpoints", "CreateAsync",
+        "System.String", "System.Text.Json.JsonElement", UserClient, "Sprk.Bff.Api.Services.RecordCreation.RecordCreationService", HttpContext,
+        "Microsoft.Extensions.Logging.ILogger`1<Program>", Ct, "System.String", "System.String", "System.String", "System.String");
+
+    /// <summary>The typed stage change (<c>PATCH /api/ip/rights/{id}/stage</c>).</summary>
+    internal static readonly MemberSig StageChangeApply = Sig(StageChange, "ApplyAsync",
+        "System.Guid", "System.Text.Json.JsonElement", UserClient, Entities, "Microsoft.Extensions.Logging.ILogger", "System.String", Ct,
+        "System.TimeProvider", StageChange + "/NonRoutineCloseWriter", StageChange + "/ConfirmedRaise");
+
+    /// <summary>Each entry point and its one allowed caller.</summary>
+    internal static readonly IReadOnlyList<(MemberSig Target, MemberSig Caller)> EntryPoints =
+    [
+        (AfterCreateHook, ChildRecordCreate),
+        (AfterStageMoveHook, StageChangeApply),
+        (AfterCreateAsync, AfterCreateHook),
+        (AfterConfirmAsync, AfterStageMoveHook),
+    ];
 
     /// <summary>uac-r2 ruling Q1-4: the writer's only caller is the raiser.</summary>
     internal static readonly IReadOnlySet<MemberSig> WriterCallers = new HashSet<MemberSig> { RaiserRaise };
@@ -91,9 +126,54 @@ public class IpCreatingActionWriterGuardTests
         Assert.True(problems.Count == 0, "uac-r2 ruling Q1: the creating-Action writer is fixed-body:\n  " + string.Join("\n  ", problems));
     }
 
+    [Fact(DisplayName = "IP creating Action: the raiser is entered only from the right's create and the move out of Planned")]
+    public void TheRaiserIsEnteredOnlyFromItsTwoHooks()
+    {
+        using var module = Bff();
+        var references = References(module);
+
+        var problems = new List<string>();
+        foreach (var (target, caller) in EntryPoints)
+        {
+            problems.AddRange(DeclarationProblems(module, target, "pinned entry point"));
+            problems.AddRange(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(
+                references, target, new HashSet<MemberSig> { caller }, callers: module));
+        }
+
+        Assert.True(problems.Count == 0, "Task 062 (contract §2.1): CREATED is raised from the child-record create of a right and CONFIRMED from "
+                                         + "the stage change that leaves Planned, nowhere else:\n  " + string.Join("\n  ", problems));
+    }
+
     // =====================================================================================
     // Controls
     // =====================================================================================
+
+    [Fact(DisplayName = "IP creating Action guard control (must fire): a raiser entry point called from elsewhere")]
+    public void FiresOnAnEntryPointCalledFromElsewhere()
+    {
+        using var module = Controls();
+        var references = References(module).Where(r => r.Outer == Fixtures).ToList();
+
+        foreach (var (target, caller) in EntryPoints.Where(e => e.Target == AfterConfirmAsync || e.Target == AfterStageMoveHook))
+        {
+            Assert.Contains(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, target, new HashSet<MemberSig> { caller }),
+                p => p.StartsWith($"{Fixtures}::{nameof(IpCreatingActionWriterGuardControlFixtures.ForeignRaise)}(", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact(DisplayName = "IP creating Action guard control (must not fire): an entry point's allowed caller passes")]
+    public void AnEntryPointsAllowedCallerPasses()
+    {
+        using var module = Controls();
+        var references = References(module).Where(r => r.Outer == Fixtures).ToList();
+        var allowed = new HashSet<MemberSig>
+        {
+            Sig(Fixtures, nameof(IpCreatingActionWriterGuardControlFixtures.ForeignRaise), Raiser, UserClient),
+        };
+
+        Assert.Empty(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, AfterConfirmAsync, allowed, callers: module));
+        Assert.Empty(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, AfterStageMoveHook, allowed, callers: module));
+    }
 
     [Fact(DisplayName = "IP creating Action guard control (must fire): a writer call outside the raiser")]
     public void FiresOnAWriterCallOutsideTheRaiser()
@@ -153,6 +233,13 @@ internal static class IpCreatingActionWriterGuardControlFixtures
 {
     internal static Task<IpCreatingActionWriteResult> ForeignWrite(IpCreatingActionWriter writer, IpCreatingActionSpec spec) =>
         writer.WriteAsync(spec, CancellationToken.None);
+
+    internal static async Task ForeignRaise(IpCreatingActionRaiser raiser, Sprk.Bff.Api.Infrastructure.Dataverse.IDataverseUserClient user)
+    {
+        await raiser.AfterConfirmAsync(System.Guid.Empty, System.Guid.Empty, null, CancellationToken.None);
+        await IpCreatingActionRaiser.AfterStageMoveHookAsync(raiser, System.Guid.Empty, System.Guid.Empty, user, null,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+    }
 
     internal static Task Update(Spaarke.Dataverse.IGenericEntityService entities) =>
         entities.UpdateAsync("sprk_event", System.Guid.Empty, [], CancellationToken.None);

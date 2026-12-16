@@ -19,7 +19,7 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 /// </summary>
 /// <remarks>The caller's client is the module boundary (a scripted <see cref="IDataverseUserClient"/> that answers by path and records
 /// each write); the same script the key-field change tests use.</remarks>
-public class IpStageChangeTests
+public partial class IpStageChangeTests
 {
     private const long Patent = 100000000;
     private const long Planned = 659490000, Pending = 659490001, InForce = 659490002, Closed = 659490003;

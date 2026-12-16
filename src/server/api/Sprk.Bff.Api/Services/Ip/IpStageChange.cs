@@ -150,7 +150,7 @@ internal static class IpStageChange
     /// </summary>
     internal static async Task<IResult> ApplyAsync(
         Guid id, JsonElement body, IDataverseUserClient user, IGenericEntityService entities, ILogger logger, string traceId,
-        CancellationToken ct, TimeProvider? clock = null, NonRoutineCloseWriter? closeWriter = null)
+        CancellationToken ct, TimeProvider? clock = null, NonRoutineCloseWriter? closeWriter = null, ConfirmedRaise? confirmed = null)
     {
         var (change, shapeRefusal) = ParseChange(body);
         if (shapeRefusal is not null)
@@ -264,6 +264,15 @@ internal static class IpStageChange
         {
             logger.LogInformation("[IP-STAGE-CHANGE] {Id}: moved to stage {Stage}, lifecycle {Lifecycle} (traceId={TraceId})",
                 id, stage.Code, derived.Lifecycle, traceId);
+
+            // Task 062 (contract §2.1): a committed move out of Planned into an active stage raises the right's creating Action (CONFIRMED).
+            // After the commit; the hook never throws and never changes this 204.
+            if (LeavesPlanned(stored.Values, derived))
+            {
+                await Engine.IpCreatingActionRaiser.AfterStageMoveHookAsync(
+                    confirmed?.Raiser, id, acting, user, confirmed?.CallerBearerToken, logger).ConfigureAwait(false);
+            }
+
             return Results.NoContent();
         }
 
@@ -280,6 +289,21 @@ internal static class IpStageChange
             ? IpKeyFieldChange.Problem(StatusCodes.Status404NotFound, IpErrorCodes.RecordNotFound, "The record was not found.", traceId)
             : IpKeyFieldChange.CallerFailure(written, traceId);
     }
+
+    /// <summary>Task 062: what the CONFIRMED raise needs beyond the caller's client: the raiser and the caller's own bearer token (its
+    /// AppendTo check runs as the caller). <c>null</c> (not wired): no raise.</summary>
+    internal sealed record ConfirmedRaise(Engine.IpCreatingActionRaiser Raiser, string? CallerBearerToken);
+
+    /// <summary>
+    /// Task 062 (contract §2.1, "Planned → Pending"): whether a committed routine move takes the right OUT of Planned into an active stage — the
+    /// stored lifecycle (derived from the stored stage, read with the row) was Planned, and the new one is neither Planned nor Closed. A close of
+    /// a Planned right (e.g. not filed) is not a confirmation. Pure.
+    /// </summary>
+    internal static bool LeavesPlanned(IReadOnlyDictionary<string, object?> storedValues, IpStatusRules.Derived moved) =>
+        storedValues.TryGetValue(IpStatusRules.LifecycleColumn, out var storedLifecycle)
+        && storedLifecycle is long lifecycle && lifecycle == IpFilingTypeReader.PlannedLifecycle
+        && moved.Lifecycle != IpFilingTypeReader.PlannedLifecycle
+        && !moved.IsClosed;
 
     // =====================================================================================
     // The non-routine close (task 023 criterion 4 slice B; owner option a, 2026-12-09; uac-r2 conditions 1-7)

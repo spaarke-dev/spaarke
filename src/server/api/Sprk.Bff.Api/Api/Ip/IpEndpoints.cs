@@ -139,11 +139,14 @@ public static class IpEndpoints
         [FromServices] IGenericEntityService entities,
         [FromServices] Sprk.Bff.Api.Services.Signals.DecisionRecordWriter records,
         [FromServices] Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe callerAccess,
+        [FromServices] Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionRaiser creatingActions,
         HttpContext httpContext,
         ILogger<Program> logger,
         CancellationToken ct) =>
         IpStageChange.ApplyAsync(id, body, user, entities, logger, httpContext.TraceIdentifier, ct, clock: null,
             closeWriter: new IpStageChange.NonRoutineCloseWriter(records, callerAccess,
+                Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext)),
+            confirmed: new IpStageChange.ConfirmedRaise(creatingActions,
                 Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext)));
 
     internal static Task<IResult> ChangeKeyFieldsAsync(

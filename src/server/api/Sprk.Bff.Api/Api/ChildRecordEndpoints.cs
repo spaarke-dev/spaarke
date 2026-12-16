@@ -954,8 +954,7 @@ public static class ChildRecordEndpoints
         // Its owning team rides along: a row that was isolated and is moved out loses its mirrored shares below.
         var row = await user.GetAsync(
             $"{entitySet}({id:D})?$select={primaryId},_owningteam_value"
-            + (closesTodo ? $",{SignalReadService.TodoNotesColumn},{SignalReadService.TodoMatterColumn}" : string.Empty)
-            + Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionRaiser.BeforeSelect(entity), ct).ConfigureAwait(false);
+            + (closesTodo ? $",{SignalReadService.TodoNotesColumn},{SignalReadService.TodoMatterColumn}" : string.Empty), ct).ConfigureAwait(false);
         if (!row.IsSuccess)
         {
             return row.StatusCode is StatusCodes.Status403Forbidden or StatusCodes.Status404NotFound
@@ -1151,10 +1150,6 @@ public static class ChildRecordEndpoints
             return Results.Ok(new CommunicationStatusChanged(leftBehind));
         }
 
-        // spaarke-ip-module-r1 task 062 (FR-23): a right's base date set for the first time raises its creating Action (CONFIRMED), after the
-        // write; sprk_ipright only, a body that names a base date only, and never changes this response.
-        await Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionRaiser.AfterUpdateHookAsync(
-            httpContext, entity, id, mapped.Item!.Columns, row.Body, logger).ConfigureAwait(false);
         return Results.NoContent();
     }
 

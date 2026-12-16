@@ -74,9 +74,9 @@ public class IpCreatingActionTests
     [Fact]
     public void ACreate_WithTheCodesBaseDate_RaisesCreated_OnThatDate()
     {
-        IpCreatingActionRaiser.Decide(RightWith(filing: Day), Filing, before: null)
+        IpCreatingActionRaiser.Decide(RightWith(filing: Day), Filing, IpCreatingTrigger.Created)
             .Should().Be(new IpRaiseDecision(IpCreatingTrigger.Created, Day, IpCreatingActionRaiser.RaiseCode));
-        IpCreatingActionRaiser.Decide(RightWith(filing: Day.AddYears(-1), npe: Day), Npe, before: null)
+        IpCreatingActionRaiser.Decide(RightWith(filing: Day.AddYears(-1), npe: Day), Npe, IpCreatingTrigger.Created)
             .Should().Be(new IpRaiseDecision(IpCreatingTrigger.Created, Day, IpCreatingActionRaiser.RaiseCode),
                 "a national phase entry's base date is its entry date, never its filing date");
     }
@@ -85,11 +85,11 @@ public class IpCreatingActionTests
     public void APlannedRight_WithOnlyATargetDate_RaisesNothing()
     {
         // sprk_targetfilingdate is not even read: a Planned right has neither base date.
-        var decision = IpCreatingActionRaiser.Decide(RightWith(), Filing, before: null);
+        var decision = IpCreatingActionRaiser.Decide(RightWith(), Filing, IpCreatingTrigger.Created);
 
         decision.Raises.Should().BeFalse();
         decision.Code.Should().Be(IpCreatingActionRaiser.NoBaseDateCode);
-        IpCreatingActionRaiser.Decide(RightWith(filing: Day), Npe, before: null).Code
+        IpCreatingActionRaiser.Decide(RightWith(filing: Day), Npe, IpCreatingTrigger.Created).Code
             .Should().Be(IpCreatingActionRaiser.NoBaseDateCode, "an entry type raises on its entry date only, not on the filing date");
     }
 
@@ -99,7 +99,7 @@ public class IpCreatingActionTests
     [InlineData("   ")]
     public void AnEmptyCode_RaisesNothing(string? code)
     {
-        var decision = IpCreatingActionRaiser.Decide(RightWith(filing: Day), code, before: null);
+        var decision = IpCreatingActionRaiser.Decide(RightWith(filing: Day), code, IpCreatingTrigger.Created);
 
         decision.Raises.Should().BeFalse();
         decision.Code.Should().Be(IpCreatingActionRaiser.NoCodeCode);
@@ -108,30 +108,21 @@ public class IpCreatingActionTests
     [Fact]
     public void AnUnknownCode_RaisesNothing()
     {
-        IpCreatingActionRaiser.Decide(RightWith(filing: Day), "ASSET.GRANT.RECORDED", before: null).Code
+        IpCreatingActionRaiser.Decide(RightWith(filing: Day), "ASSET.GRANT.RECORDED", IpCreatingTrigger.Created).Code
             .Should().Be(IpCreatingActionRaiser.UnknownCodeCode);
     }
 
     [Fact]
-    public void AnUpdate_ThatSetsTheBaseDateForTheFirstTime_RaisesConfirmed()
+    public void AMoveOutOfPlanned_WithTheCodesBaseDate_RaisesConfirmed_AndWithoutItNothing()
     {
-        IpCreatingActionRaiser.Decide(RightWith(filing: Day), Filing, new IpBaseDatesBefore(null, null))
+        IpCreatingActionRaiser.Decide(RightWith(filing: Day), Filing, IpCreatingTrigger.Confirmed)
             .Should().Be(new IpRaiseDecision(IpCreatingTrigger.Confirmed, Day, IpCreatingActionRaiser.RaiseCode));
-        IpCreatingActionRaiser.Decide(RightWith(filing: Day, npe: Day), Npe, new IpBaseDatesBefore(Day, null)).Trigger
-            .Should().Be(IpCreatingTrigger.Confirmed, "the entry date is the one that went from empty to set");
-    }
-
-    [Fact]
-    public void AnUpdate_OfABaseDateThatWasAlreadySet_RaisesNothing()
-    {
-        IpCreatingActionRaiser.Decide(RightWith(filing: Day), Filing, new IpBaseDatesBefore(Day.AddDays(-3), null)).Code
-            .Should().Be(IpCreatingActionRaiser.NotFirstSetCode);
-        IpCreatingActionRaiser.Decide(RightWith(), Filing, new IpBaseDatesBefore(Day, null)).Code
-            .Should().Be(IpCreatingActionRaiser.NoBaseDateCode, "a cleared date raises nothing");
+        IpCreatingActionRaiser.Decide(RightWith(), Filing, IpCreatingTrigger.Confirmed).Code
+            .Should().Be(IpCreatingActionRaiser.NoBaseDateCode);
     }
 
     // =====================================================================================
-    // The Action's id and the pre-write read
+    // The Action's id
     // =====================================================================================
 
     [Fact]
@@ -143,17 +134,6 @@ public class IpCreatingActionTests
         IpCreatingActionWriter.ActionIdOf(Right, IpCreatingTrigger.Confirmed).Should().NotBe(created);
         IpCreatingActionWriter.ActionIdOf(Guid.Parse("06200000-0000-4000-8000-0000000000a2"), IpCreatingTrigger.Created).Should().NotBe(created);
         created.ToString("D")[14].Should().Be('8', "a version 8 (RFC 9562) name-based id");
-    }
-
-    [Fact]
-    public void TheBeforeRead_AsksForTheBaseDates_OfARightOnly_AndParsesTheWebApiDates()
-    {
-        IpCreatingActionRaiser.BeforeSelect("sprk_ipright").Should().Be(",sprk_filingdate,sprk_nationalphaseentrydate");
-        IpCreatingActionRaiser.BeforeSelect("sprk_todo").Should().BeEmpty();
-
-        using var doc = JsonDocument.Parse("""{"sprk_filingdate":"2026-03-14","sprk_nationalphaseentrydate":null}""");
-        IpCreatingActionRaiser.BeforeOf(doc.RootElement).Should().Be(new IpBaseDatesBefore(Day, null));
-        IpCreatingActionRaiser.BeforeOf(null).Should().Be(new IpBaseDatesBefore(null, null));
     }
 
     private static string SeedFolder()

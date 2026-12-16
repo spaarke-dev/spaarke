@@ -180,27 +180,18 @@ public sealed class IpCreatingActionRaiseTests
     }
 
     [Fact]
-    public async Task AnUpdate_ThatSetsTheDate_RaisesConfirmedOnce()
+    public async Task AConfirm_RaisesConfirmedOnce_WithTheRoutesActingUser_WithoutAskingTheTokenWhoItIs()
     {
         AddRight(FilingTypeFiling, filing: FilingDay);
+        var routeUser = Guid.Parse("06200000-0000-4000-8000-0000000000d2");
 
-        var result = await Raiser().AfterUpdateAsync(Right, new IpBaseDatesBefore(null, null), Token, CancellationToken.None);
+        var result = await Raiser().AfterConfirmAsync(Right, routeUser, Token, CancellationToken.None);
 
         result.Code.Should().Be(StubRulesEngine.EnqueuedCode);
         TheAction.Id.Should().Be(IpCreatingActionWriter.ActionIdOf(Right, IpCreatingTrigger.Confirmed));
-        _engine.Calls.Should().ContainSingle().Which.Trigger.Should().Be(IpCreatingTrigger.Confirmed);
-    }
-
-    [Fact]
-    public async Task AnUpdate_OfADateThatWasAlreadySet_RaisesNothing()
-    {
-        AddRight(FilingTypeFiling, filing: FilingDay);
-
-        var result = await Raiser().AfterUpdateAsync(Right, new IpBaseDatesBefore(FilingDay.AddDays(-1), null), Token, CancellationToken.None);
-
-        result.Code.Should().Be(IpCreatingActionRaiser.NotFirstSetCode);
-        _events.Should().BeEmpty();
-        _engine.Calls.Should().BeEmpty();
+        _engine.Calls.Should().ContainSingle().Which.Should().Be(new StubRaiseCall(
+            IpCreatingActionWriter.ActionIdOf(Right, IpCreatingTrigger.Confirmed), Right, Family, IpCreatingTrigger.Confirmed, routeUser));
+        _probe.Verify(p => p.GetCallerSystemUserIdAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -219,13 +210,12 @@ public sealed class IpCreatingActionRaiseTests
     }
 
     [Fact]
-    public async Task ASecondUpdate_RaisesNoSecondAction_AndNoSecondEngineCall()
+    public async Task ASecondConfirm_RaisesNoSecondAction_AndNoSecondEngineCall()
     {
         AddRight(FilingTypeFiling, filing: FilingDay);
-        var before = new IpBaseDatesBefore(null, null);
 
-        await Raiser().AfterUpdateAsync(Right, before, Token, CancellationToken.None);
-        var again = await Raiser().AfterUpdateAsync(Right, before, Token, CancellationToken.None);
+        await Raiser().AfterConfirmAsync(Right, ActingUser, Token, CancellationToken.None);
+        var again = await Raiser().AfterConfirmAsync(Right, ActingUser, Token, CancellationToken.None);
 
         again.Code.Should().Be(IpCreatingActionWriter.AlreadyRaisedCode);
         _events.Should().ContainSingle();
@@ -472,20 +462,6 @@ public sealed class IpCreatingActionRaiseTests
         _engine.Calls.Should().ContainSingle().Which.Trigger.Should().Be(IpCreatingTrigger.Created);
         context.Response.StatusCode.Should().Be(StatusCodes.Status200OK, "the hook writes nothing to the response");
         context.Response.HasStarted.Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task TheUpdateHook_RunsOnlyWhenTheBodyNamedABaseDate_WithThePreWriteDates()
-    {
-        AddRight(FilingTypeFiling, filing: FilingDay);
-        var context = ContextWith(Raiser());
-        using var before = System.Text.Json.JsonDocument.Parse("""{"sprk_iprightid":"x","sprk_filingdate":null}""");
-
-        await IpCreatingActionRaiser.AfterUpdateHookAsync(context, "sprk_ipright", Right, ["sprk_name"], before.RootElement, NullLogger.Instance);
-        _engine.Calls.Should().BeEmpty("a body that names no base date raises nothing");
-
-        await IpCreatingActionRaiser.AfterUpdateHookAsync(context, "sprk_ipright", Right, ["sprk_filingdate"], before.RootElement, NullLogger.Instance);
-        _engine.Calls.Should().ContainSingle().Which.Trigger.Should().Be(IpCreatingTrigger.Confirmed);
     }
 
     [Fact]
