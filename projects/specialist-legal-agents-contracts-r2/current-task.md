@@ -12,9 +12,9 @@
 | Field | Value |
 |-------|-------|
 | **Task** | 043 🔄 Golden sets for two profiles, ratchet probes, document checks (tasks/043-golden-sets-and-probes*.poml). Started 2026-12-15 (owner "Start 043"). STANDARD; 9.5 gates mandatory (testing tags). |
-| **Step** | Task 042: page on DEV and loads in Matter Management; plugin 1.4.0 built and handed to the owner, R4 row recorded (#4292). Open: owner decision on seeding the dev Firm-layer profile (now, or as 043's first step); owner uploads the plugin after #4292 merges. Dev baseline build 89 = `884d3aa147` (rollback 88 = `7ec14b022b`). |
+| **Step** | Task 042: page on DEV and loads in Matter Management; plugin 1.4.0 built and handed to the owner, R4 row recorded (#4292). Open: owner decision on seeding the dev Firm-layer profile (now, or as 043's first step); owner uploads the plugin after #4292 merges. Dev baseline build 90 = `573d0f6953` (rollback 89 = `884d3aa147`). |
 | **Status** | 001, 002, 003, 010–014, 020, 021 ✅; 022, 023, 025 🔄 [wip] (portable parts built; rest waits for the shared runner); 030 ✅; 031 🔄 (built; live checks at 041/042); 032 ✅; 024, 033 🔲; 040 ✅ |
-| **Next Action** | 043 golden sets blocked on dev: need (a) engine job image with review-segment/markup (this branch 9e4de5afe2; image workflow build-intake-engine-image.yml; dev job spaarke-intake-job-dev, intake-r1 shares it) and (b) BFF setting ContractAgents__EngineOperations__Enabled=true (uac-r2, owner go). Owner decision pending. Then rerun Invoke-ContractsGoldenDev.ps1 -Apply (documents exist; reuses them). Probes done: 0 escapes (notes/verification.md). Doc checks wait 024; Run Review waits 025. |
+| **Next Action** | 043 golden sets blocked: engine image from our branch (3c5f3bcf6f, run 49716884833) passed every gate but the OIDC push login allows master only. Owner choosing: wait for master, or a temporary branch federated credential. Then swap the dev engine job image per intake conditions (rollback digest in decisions.md), uac-r2 sets ContractAgents__EngineOperations__Enabled on the owner's go in its own session, rerun Invoke-ContractsGoldenDev.ps1 -Apply. Doc checks wait 024; Run Review waits 025. |
 
 ### Task 030 state
 - Built: 1e620e0434. First-review fixes: 4c2de74c33 (merged 9da9bade70). Both Opus passes (auth-relevant, so two) found no auth or ratchet hole.
