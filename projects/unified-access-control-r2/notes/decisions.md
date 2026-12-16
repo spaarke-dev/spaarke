@@ -2382,3 +2382,8 @@ Merged on the owner's go in rules-engine's session as 126bbf399b (parents 0a9699
   - Recalculation refuses right_changed.
   - "ipmember" stays until its producers are gone; it is not to be used for anything new.
 - 412 gets two Opus passes.
+- 412 carrier correction (relayed from ip-module-r1): there is no outbox, so the carrier is A (an IP job) or B (a direct RaiseAsync call in the request). Both are acceptable; B is preferred.
+  - ActingUserId travels in the raise, for audit only.
+  - There is one pinned caller, added by IP's PR, which comes here for review.
+  - The IP safety-net sweep may only re-raise existing Actions that the app created and that have no trusted run. It must never create an Action without an as-user check (G5). Rights with no Action are only reported.
+  - K: the window between commit and raise.
