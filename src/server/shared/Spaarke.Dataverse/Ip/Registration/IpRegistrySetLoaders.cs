@@ -1,9 +1,8 @@
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse.Invariants;
-using Spaarke.Dataverse.Ip;
 
-namespace Sprk.Bff.Api.Services.Ip;
+namespace Spaarke.Dataverse.Ip.Registration;
 
 /// <summary>
 /// spaarke-ip-module-r1 task 029e (review F3; contract "one query per chunk, not per row"): the IP fact loaders whose keys grow with a

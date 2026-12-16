@@ -64,7 +64,7 @@ internal static class IpFamilyInvariant
     {
         ArgumentNullException.ThrowIfNull(row);
         // Task 029b: the rule is the shared core's (Spaarke.Dataverse.Ip.IpFamilyRules), which onboarding's import runs too.
-        return Task.FromResult(IpRuleFactLoaders.ToResult(IpFamilyRules.Check(row.Table, row.Lookup(FamilyColumn))));
+        return Task.FromResult(IpRuleFactAdapters.ToResult(IpFamilyRules.Check(row.Table, row.Lookup(FamilyColumn))));
     }
 
     /// <summary>

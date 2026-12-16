@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Spaarke.Dataverse.Ip.Registration;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.RecordCreation;
 
@@ -80,7 +81,7 @@ internal sealed record IpRuleRow(string Table, IReadOnlyDictionary<string, objec
     internal IReadOnlyCollection<string>? LinkTypeCodes { get; init; }
 
     /// <summary>
-    /// Task 022: a query for the filing types of one IP type, route and filing kind (<see cref="IpFilingTypeReader.CallerSiblings"/>),
+    /// Task 022: a query for the filing types of one IP type, route and filing kind (<see cref="IpCallerFilingTypeReads.CallerSiblings"/>),
     /// for the one check that lists rows instead of reading one by id (a generic filing type where the office has its own,
     /// <see cref="IpErrorCodes.FilingTypeGenericShadowed"/>). <c>null</c> = none: that check then fails closed. The create path sets it
     /// from the pre-write row's caller (<see cref="Rule"/>); the key-field change from the caller it acts for. Like <see cref="LinkTypeCodes"/>
@@ -147,42 +148,10 @@ internal sealed record IpRuleRow(string Table, IReadOnlyDictionary<string, objec
         return new PreWriteRule(name, (row, ct) =>
             check(FromMapped(row.Table, row.Item) with
             {
-                FilingTypeSiblings = row.Caller is null ? null : IpFilingTypeReader.CallerSiblings(row.Caller),
+                FilingTypeSiblings = row.Caller is null ? null : IpCallerFilingTypeReads.CallerSiblings(row.Caller),
                 PartySiblings = row.Caller is null ? null : IpPartyChange.CallerSiblings(row.Caller),
                 ClassDesignSiblings = row.Caller is null ? null : IpClassDesignRules.CallerSiblings(row.Caller),
             }, row.Records, ct));
-    }
-
-    /// <summary>What a check's read of a record the row names came to.</summary>
-    internal enum ReadState
-    {
-        /// <summary>The record does not exist.</summary>
-        Missing,
-
-        /// <summary>The record exists but its columns could not be read (or there is no reader): a check fails closed.</summary>
-        Unreadable,
-
-        /// <summary>The record was read; a column it does not carry is <c>null</c>.</summary>
-        Read,
-    }
-
-    /// <summary>
-    /// Reads <paramref name="columns"/> of a record the row names through <paramref name="read"/>. A caller's read of a record
-    /// they may not read comes back with no columns at all (<c>OwnedChildWrite.CallerDisplayRecords</c>), so a row with no
-    /// attributes is <see cref="ReadState.Unreadable"/>; an app-only read always carries the primary id column and leaves out a
-    /// column whose value is null, so a column the row lacks is <c>null</c>. A reader's fault propagates (the create path
-    /// refuses a faulted check; the key-field change maps it to <see cref="IpErrorCodes.CheckFailed"/>).
-    /// </summary>
-    internal static async Task<(ReadState State, Microsoft.Xrm.Sdk.Entity? Row)> ReadAsync(
-        InvoiceFamilyCoreRecordGuard.RecordLookup? read, string table, Guid id, string[] columns, CancellationToken ct)
-    {
-        if (read is null)
-            return (ReadState.Unreadable, null);
-
-        var row = await read(table, id, columns, ct).ConfigureAwait(false);
-        if (row is null)
-            return (ReadState.Missing, null);
-        return row.Attributes.Count == 0 ? (ReadState.Unreadable, null) : (ReadState.Read, row);
     }
 
     private static object? ValueOf(JsonElement value) => value.ValueKind switch

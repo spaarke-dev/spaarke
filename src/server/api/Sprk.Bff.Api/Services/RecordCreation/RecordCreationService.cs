@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Ip.Registration;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Access;

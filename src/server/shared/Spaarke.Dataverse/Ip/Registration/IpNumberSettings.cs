@@ -1,9 +1,8 @@
 using System.Text.Json;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
-using Spaarke.Dataverse.Ip;
 
-namespace Sprk.Bff.Api.Services.Ip;
+namespace Spaarke.Dataverse.Ip.Registration;
 
 /// <summary>
 /// spaarke-ip-module-r1 task 024 (FR-15, design 5.7; decision recorded in <c>notes/decisions.md</c>): where the family numbering
@@ -23,23 +22,23 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para>ADR-010: a static class; no DI registration. No live definition exists until the owner approves creating it (task 027's
 /// set, or an import); until then every firm uses the default.</para>
 /// </remarks>
-internal static class IpNumberSettings
+public static class IpNumberSettings
 {
     /// <summary>The environment variable definition's schema name.</summary>
-    internal const string DefinitionSchemaName = "sprk_IpFamilyNumbering";
+    public const string DefinitionSchemaName = "sprk_IpFamilyNumbering";
 
-    internal const string DefinitionTable = "environmentvariabledefinition";
-    internal const string DefinitionIdColumn = "environmentvariabledefinitionid";
-    internal const string SchemaNameColumn = "schemaname";
-    internal const string DefaultValueColumn = "defaultvalue";
-    internal const string ValueTable = "environmentvariablevalue";
-    internal const string ValueColumn = "value";
+    public const string DefinitionTable = "environmentvariabledefinition";
+    public const string DefinitionIdColumn = "environmentvariabledefinitionid";
+    public const string SchemaNameColumn = "schemaname";
+    public const string DefaultValueColumn = "defaultvalue";
+    public const string ValueTable = "environmentvariablevalue";
+    public const string ValueColumn = "value";
 
     /// <summary>What a read came to: the pattern to number by, or why it could not be known (never both).</summary>
-    internal readonly record struct Result(IpNumberPattern? Pattern, string? Error);
+    public readonly record struct Result(IpNumberPattern? Pattern, string? Error);
 
     /// <summary>Reads the firm's pattern and scope, or the default when none is set.</summary>
-    internal static async Task<Result> ReadAsync(IpNumberReads reads, CancellationToken ct)
+    public static async Task<Result> ReadAsync(IpNumberReads reads, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(reads);
 
@@ -62,7 +61,7 @@ internal static class IpNumberSettings
     }
 
     /// <summary>Parses a stored value (<c>{"pattern":"…","scope":"firm|client|type"}</c>; a missing scope is the default scope).</summary>
-    internal static Result Parse(string json)
+    public static Result Parse(string json)
     {
         try
         {
@@ -97,7 +96,7 @@ internal static class IpNumberSettings
     }
 
     /// <summary>The stored value for <paramref name="pattern"/>: what <see cref="Parse"/> reads back (task 027 writes it).</summary>
-    internal static string ToJson(IpNumberPattern pattern)
+    public static string ToJson(IpNumberPattern pattern)
     {
         ArgumentNullException.ThrowIfNull(pattern);
         return JsonSerializer.Serialize(new Dictionary<string, string>

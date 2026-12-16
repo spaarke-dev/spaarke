@@ -1,15 +1,14 @@
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse.Invariants;
-using Spaarke.Dataverse.Ip;
 
-namespace Sprk.Bff.Api.Services.Ip;
+namespace Spaarke.Dataverse.Ip.Registration;
 
 /// <summary>
-/// spaarke-ip-module-r1 task 029a (DEF-24; design-4043 §8 condition 2, §12 decision 5): the BFF's loaders of the numbering facts
+/// spaarke-ip-module-r1 task 029a (DEF-24; design-4043 §8 condition 2, §12 decision 5), moved from the BFF to <c>Spaarke.Dataverse</c> in task 029f: the loaders of the numbering facts
 /// (<see cref="IpFacts"/>), over the allocator's app-only reads (<see cref="IpNumberReads"/>). They do the reads the allocator always
 /// did, with the same queries, and decide nothing: the decisions are the shared cores' (<see cref="IpNumbering"/>). Onboarding's
-/// job (task 070, inside the BFF) loads its batch snapshot with the same loaders; the held-number loader is the "snapshot-filling
+/// job (task 070) loads its batch snapshot with the same loaders; the held-number loader is the "snapshot-filling
 /// read" of design-4043 §8.
 /// </summary>
 /// <remarks>
@@ -18,19 +17,26 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// queries are unchanged. Cost of doing nothing: the numbering decision stays tied to the BFF's reads and onboarding's job would
 /// need a second copy of it (ADR-002 one owner).
 /// </remarks>
-internal sealed class IpNumberingFactLoaders
+public sealed class IpNumberingFactLoaders
 {
-    /// <summary>The context the loaders are called with; they read nothing from it (the reads are app-only).</summary>
-    private static readonly InvariantWriteContext AppOnly =
-        new(new InvariantPrincipal.SystemPrincipal("ip-numbering"), correlationId: null);
+    /// <summary>The most numbers one sequence read looks at (one Dataverse page of one short column).</summary>
+    public const int ScanLimit = 5000;
+
+    // The context LoadAsync (and so PlanAsync, HeldAsync and HighestAsync) calls the loaders with; they read nothing from it (the reads
+    // are app-only). A registry host passes its own to every loader it calls, so it builds none here (task 029f: nothing in
+    // Spaarke.Dataverse.Ip builds a principal).
+    private readonly InvariantWriteContext? _context;
 
     private readonly Dictionary<ReferenceFactKind, IReferenceFactLoader> _loaders;
 
     /// <param name="reads">The app-only reads.</param>
     /// <param name="now">"Now" for the clock fact (design-4043 §12 decision 3).</param>
-    internal IpNumberingFactLoaders(IpNumberReads reads, DateTimeOffset now)
+    /// <param name="context">The context <see cref="LoadAsync"/> calls the loaders with; none of them reads it. A host that only takes
+    /// <see cref="Loaders"/> (<see cref="IpInvariantRegistration.Loaders"/>) needs none.</param>
+    public IpNumberingFactLoaders(IpNumberReads reads, DateTimeOffset now, InvariantWriteContext? context = null)
     {
         ArgumentNullException.ThrowIfNull(reads);
+        _context = context;
         IReferenceFactLoader[] loaders =
         [
             new SettingLoader(reads), new ClockLoader(now), new RecordTextLoader(reads),
@@ -40,17 +46,19 @@ internal sealed class IpNumberingFactLoaders
     }
 
     /// <summary>The loaders, one per numbering fact kind (task 029e: the registry host loads them with the others).</summary>
-    internal IReadOnlyCollection<IReferenceFactLoader> Loaders => _loaders.Values;
+    public IReadOnlyCollection<IReferenceFactLoader> Loaders => _loaders.Values;
 
     /// <summary>Loads <paramref name="facts"/> into a snapshot of their own, one loader call per kind, in the order given.</summary>
-    internal async Task<IReferenceSnapshot> LoadAsync(IReadOnlyList<ReferenceFactRequest> facts, CancellationToken ct)
+    public async Task<IReferenceSnapshot> LoadAsync(IReadOnlyList<ReferenceFactRequest> facts, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(facts);
+        var context = _context ?? throw new InvalidOperationException(
+            "These loaders were built without a write context: pass one to run them here, or call each loader with the host's own.");
         var builder = new ReferenceSnapshot.Builder();
         foreach (var kind in facts.Select(f => f.Kind).Distinct())
         {
             var keys = facts.Where(f => f.Kind == kind).Select(f => f.Key).ToList();
-            await _loaders[kind].LoadIntoAsync(keys, AppOnly, builder, ct).ConfigureAwait(false);
+            await _loaders[kind].LoadIntoAsync(keys, context, builder, ct).ConfigureAwait(false);
         }
 
         return builder.Build();
@@ -60,7 +68,7 @@ internal sealed class IpNumberingFactLoaders
     /// Runs <see cref="IpNumbering.Plan"/>, loading each fact it asks for and running it again, so the reads are the ones the
     /// allocator made before the move, in the same order. A plan that asks again for a fact already loaded is a fault.
     /// </summary>
-    internal async Task<IpNumberingStep> PlanAsync(IpNumberingInput input, CancellationToken ct)
+    public async Task<IpNumberingStep> PlanAsync(IpNumberingInput input, CancellationToken ct)
     {
         var loaded = new Stacked();
         while (true)
@@ -75,7 +83,7 @@ internal sealed class IpNumberingFactLoaders
     }
 
     /// <summary>The held-number fact for <paramref name="norm"/> in <paramref name="table"/> (the snapshot-filling read).</summary>
-    internal async Task<FactLookup<IpHeldNumber>> HeldAsync(string table, string norm, CancellationToken ct)
+    public async Task<FactLookup<IpHeldNumber>> HeldAsync(string table, string norm, CancellationToken ct)
     {
         var key = new IpHeldNumberKey(table, norm);
         var snapshot = await LoadAsync([IpFacts.HeldNumber.For(key)], ct).ConfigureAwait(false);
@@ -83,7 +91,7 @@ internal sealed class IpNumberingFactLoaders
     }
 
     /// <summary>The highest sequence <paramref name="scope"/> holds now (read again on every call: a retry re-reads).</summary>
-    internal async Task<long> HighestAsync(IpSequenceScope scope, CancellationToken ct)
+    public async Task<long> HighestAsync(IpSequenceScope scope, CancellationToken ct)
     {
         var snapshot = await LoadAsync([IpFacts.SequenceHighest.For(scope)], ct).ConfigureAwait(false);
         return snapshot.Lookup(IpFacts.SequenceHighest, scope).TryGetValue(out var highest)
@@ -173,7 +181,7 @@ internal sealed class IpNumberingFactLoaders
         }
     }
 
-    /// <summary>The sequence scan the allocator always made: at most <see cref="IpReferenceNumberAllocator.ScanLimit"/> numbers.</summary>
+    /// <summary>The sequence scan the allocator always made: at most <see cref="ScanLimit"/> numbers.</summary>
     private sealed class SequenceHighestLoader(IpNumberReads reads) : ReferenceFactLoader<IpSequenceScope, IpSequenceHighest>
     {
         public override ReferenceFactKind<IpSequenceScope, IpSequenceHighest> Kind => IpFacts.SequenceHighest;
@@ -187,7 +195,7 @@ internal sealed class IpNumberingFactLoaders
                 var query = new QueryExpression(scope.Table)
                 {
                     ColumnSet = new ColumnSet(IpNumbering.NumberColumn),
-                    TopCount = IpReferenceNumberAllocator.ScanLimit,
+                    TopCount = ScanLimit,
                 };
                 switch (scope.Filter)
                 {

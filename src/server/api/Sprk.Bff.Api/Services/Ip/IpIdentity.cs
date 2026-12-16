@@ -82,10 +82,10 @@ internal static class IpIdentity
         // that does not exist is the uniform not-found; one that cannot be read is undecided (fail closed).
         var input = new IpIdentityRow(row.Lookup(FilingTypeColumn), row.Lookup(OfficeColumn), row.Text(ApplicationNumberColumn),
             row.Text(InternationalNumberColumn));
-        var step = await new IpRuleFactLoaders(read, null).RunAsync(refs => IpIdentityRules.Plan(input, refs), ct).ConfigureAwait(false);
+        var step = await IpRuleFactAdapters.Loaders(read, null).RunAsync(refs => IpIdentityRules.Plan(input, refs), ct).ConfigureAwait(false);
         return step is IpRuleStep.Derived derived
             ? PreWriteResult.Add(derived.Values.ToColumns())
-            : IpRuleFactLoaders.ToResult(step);
+            : IpRuleFactAdapters.ToResult(step);
     }
 
     /// <summary>

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Ip.Registration;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.RecordCreation;
@@ -204,7 +205,7 @@ internal static class IpKeyFieldChange
             values[column] = value;
         var row = new IpRuleRow(entity, values)
         {
-            FilingTypeSiblings = IpFilingTypeReader.CallerSiblings(user),
+            FilingTypeSiblings = IpCallerFilingTypeReads.CallerSiblings(user),
             LinkTypeCodes = stored.LinkTypeCodes,
             // Task 023 c4 slice C: the stage and closed reason are read as context (RuleContext) and never in a change, so the status
             // on this row is the stored one; a right the stage route closed non-routinely keeps its key fields editable.
@@ -500,8 +501,8 @@ internal static class IpKeyFieldChange
         Spaarke.Dataverse.Ip.IpOffice? office = null;
         if (row.Lookup(IpIdentity.OfficeColumn) is { } officeId)
         {
-            var officeRead = await IpFilingTypeReader.ReadOfficeWithLimitsAsync(read, officeId, ct).ConfigureAwait(false);
-            if (officeRead.State != IpRuleRow.ReadState.Read || officeRead.Value is null)
+            var officeRead = await IpFilingTypeReader.ReadOfficeWithLimitsAsync(read.ToShared(), officeId, ct).ConfigureAwait(false);
+            if (officeRead.State != IpRecordReadState.Read || officeRead.Value is null)
             {
                 return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
                     "The right's office could not be read, so nothing was changed.", traceId);
@@ -516,7 +517,7 @@ internal static class IpKeyFieldChange
                 : null)
             .ToList();
         var finding = Spaarke.Dataverse.Ip.IpClassDesign.CheckRightChange(row.Number(IpIdentity.IpTypeColumn), office, bases, designs.Length);
-        return IpRuleFactLoaders.ToRefusal(finding) is { } refusal ? RefusalResult(refusal, traceId) : null;
+        return IpRuleFactAdapters.ToRefusal(finding) is { } refusal ? RefusalResult(refusal, traceId) : null;
     }
     /// <summary>
     /// Whether <paramref name="change"/> alters the filing type or office a CHILD's parent rule reads: one of the two is named with a
