@@ -2275,3 +2275,4 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
 - PR #4359 merged as 52ace7749c, on the owner's "Yes merge" in this session, pinned to f9d9dd6f65 (test only).
 - PR #4349 merged to master as 50a70155c2 (intake; the owner's go there; at the agreed head 6cdce06709). Build 90 candidate. After LIVE, intake re-checks the chat-context route as Test User 1.
 - Build 90 candidate adds #4355 (28e1d5724b, mcp-r2 search presents results once). Cut it like 89: master merged into 884d3aa147 (keeping contracts-r2's Agreements tools and McpProfileNarrowing). After LIVE, tell mcp-r2 the build number and SHA.
+- #4354, #4356 and #4358 are merged to master (by their sessions, on the owner's go). The owner: "We can deploy but maybe worth waiting for other project session merges". Still open: R3 S3+S4 (pass 2 running) and IP b3b (on its own branch).
