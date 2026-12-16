@@ -234,18 +234,12 @@ export function openRefileDialog(request: RefileDialogRequest): Promise<RefileOu
               : { ok: false, reason: 'unfinished' };
           }
         } else {
-          // Fix round 1 (D-R2): Clear confirms C first (status-only), then clears — the review panel Undo's order, so the
-          // filing is cleared while C is confirmed and its documents are unfiled with it. A failed confirm changed nothing
-          // and is reported as it is; a clear that fails after the confirm was saved is unfinished, never success.
-          const confirmed = await confirmCommunicationFiling(filing);
-          if (confirmed.ok) {
-            const cleared = await run();
-            answer = cleared.ok
-              ? { ok: true, documentsLeftBehind: Math.max(confirmed.documentsLeftBehind, cleared.documentsLeftBehind) }
-              : { ok: false, reason: 'unfinished' };
-          } else {
-            answer = confirmed;
-          }
+          // Fix round 3 (D-R4, supersedes round 1's D-R2 and round 2b's restore): Clear never confirms — the clear PATCH
+          // alone, whatever C's status. A Resolved C's following documents are unfiled with it (task 158's mirror); a C
+          // that is not Resolved never had documents follow it, so there is nothing to unfile and they keep their own
+          // filing. The outcome is the clear's own: cleared, refused{detail} (403), unfinished (409 refile_unfinished,
+          // the pane re-reads), or error.
+          answer = await run();
         }
       } finally {
         applying = false;

@@ -20,7 +20,7 @@ import { describeFetchFailure } from '../utils/errorMessages';
  *   (`sprk_regardingrecordid`) with NO type: the planner fills the type from the catalog (rule 5, task 157).
  * - **Clear** — every filing of C (fix round 1): the four typed lookups and the five ADR-024 pair fields the review
  *   panel's clear sends (`ConnectionsWriteHandler.clearPrimaryRegarding`), all null; pinned server-side by
- *   `CommunicationFullClearFilingPatchTests`. The dialog confirms C (status-only) first (fix round 1, D-R2).
+ *   `CommunicationFullClearFilingPatchTests`. The dialog sends it alone, never a confirm (fix round 3, D-R4).
  *
  * Answers: 204 → ok; 200 `{ documentsLeftBehind: N }` → ok with N (C moved; N documents the caller cannot change stayed
  * where they were); 403 → refused with the server's ProblemDetails `detail`; 409 with `reasonCode = refile_unfinished` →

@@ -1,9 +1,7 @@
 /**
  * Task 157 fix round 1, the pane side of the dialog (`openRefileDialog`):
  *
- * - **D-R2 Clear confirms first, then clears.** The status-only PATCH `{ sprk_associationstatus: 100000000 }`, then the
- *   clear PATCH (the review panel Undo's order). A confirm that succeeds followed by a clear that fails → `unfinished`
- *   ("The move did not finish; try again"). A confirm that fails sends no clear.
+ * - **D-R2 (superseded by fix round 3, D-R4: Clear never confirms; refileDialog.fixRound3.test.ts).**
  * - **Finding 4: X-close during apply.** A dialog closed (the host's X, or the page's close) while a Change / Clear is in
  *   flight settles with that operation's real outcome, never `cancelled`.
  * - **K3.** A Change to a record type the dialog does not offer (`refileTargetTypesFor`) is refused without a request; a
@@ -35,7 +33,6 @@ const AN_INVOICE: EntitySearchResult = {
   logicalName: 'sprk_invoice',
   name: 'INV-9',
 };
-const CONFIRM_BODY = { sprk_associationstatus: 100000000 };
 
 type Handler = (arg: unknown) => void;
 const mockFetch = jest.fn();
@@ -90,8 +87,6 @@ function heldFetch(): (value: unknown) => void {
   return (value: unknown) => release(value);
 }
 
-const bodies = () => mockFetch.mock.calls.map(call => JSON.parse(call[1].body as string) as Record<string, unknown>);
-
 beforeEach(() => {
   jest.useFakeTimers();
   mockFetch.mockReset();
@@ -115,71 +110,8 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
-describe('D-R2: Clear confirms first, then clears', () => {
-  it('two PATCHes in order: the status-only confirm, then the clear body; settles cleared', async () => {
-    mockFetch.mockResolvedValueOnce(answer(204)).mockResolvedValueOnce(answer(204));
-    const outcome = open();
-    await fromPage({ type: 'clear', requestId: 1 });
-
-    expect(bodies()).toHaveLength(2);
-    expect(bodies()[0]).toEqual(CONFIRM_BODY);
-    expect(bodies()[1]).toHaveProperty(['sprk_RegardingMatter@odata.bind'], null);
-    expect(bodies()[1]).not.toHaveProperty('sprk_associationstatus');
-    await expect(outcome).resolves.toEqual({ kind: 'cleared', documentsLeftBehind: 0 });
-  });
-
-  it('the clear is sent only after the confirm answered', async () => {
-    const releaseConfirm = heldFetch();
-    mockFetch.mockResolvedValueOnce(answer(204));
-    const outcome = track(open());
-    await fromPage({ type: 'clear', requestId: 1 });
-    expect(mockFetch).toHaveBeenCalledTimes(1);
-
-    releaseConfirm(answer(204));
-    await flush();
-    expect(mockFetch).toHaveBeenCalledTimes(2);
-    await expect(outcome.value).resolves.toMatchObject({ kind: 'cleared' });
-  });
-
-  it.each([
-    ['409 refile_unfinished', answer(409, { status: 409, reasonCode: 'refile_unfinished' })],
-    ['403', answer(403, { status: 403, detail: 'No.' })],
-    ['500', answer(500)],
-  ])('confirm saved, then the clear fails (%s) → unfinished, never cleared', async (_label, failure) => {
-    mockFetch.mockResolvedValueOnce(answer(204)).mockResolvedValueOnce(failure);
-    const outcome = track(open());
-    await fromPage({ type: 'clear', requestId: 3 });
-
-    expect(sentToPage()).toContainEqual({ type: 'apply-result', requestId: 3, result: { status: 'unfinished' } });
-    expect(outcome.settled()).toBe(false);
-    handlers.dialogEventReceived!({ error: 12006 });
-    await expect(outcome.value).resolves.toEqual({ kind: 'unfinished' });
-  });
-
-  it('a refused confirm sends no clear and is reported as refused', async () => {
-    mockFetch.mockResolvedValueOnce(answer(403, { status: 403, detail: 'Not yours.' }));
-    const outcome = track(open());
-    await fromPage({ type: 'clear', requestId: 4 });
-
-    expect(mockFetch).toHaveBeenCalledTimes(1);
-    expect(sentToPage()).toContainEqual({
-      type: 'apply-result',
-      requestId: 4,
-      result: { status: 'refused', detail: 'Not yours.' },
-    });
-    handlers.dialogEventReceived!({ error: 12006 });
-    await expect(outcome.value).resolves.toEqual({ kind: 'refused', detail: 'Not yours.' });
-  });
-
-  it('documents left behind: the larger of the two answers', async () => {
-    mockFetch
-      .mockResolvedValueOnce(answer(200, { documentsLeftBehind: 3 }))
-      .mockResolvedValueOnce(answer(200, { documentsLeftBehind: 1 }));
-    const outcome = open();
-    await fromPage({ type: 'clear', requestId: 5 });
-    await expect(outcome).resolves.toEqual({ kind: 'cleared', documentsLeftBehind: 3 });
-  });
-});
+// Fix round 3 (D-R4) superseded D-R2: Clear never confirms. Its tests moved to refileDialog.fixRound3.test.ts (the D-R2
+// cases here were deleted deliberately: they pinned the confirm-then-clear order).
 
 describe('finding 4: a dialog closed while a Change / Clear is in flight settles with its real outcome', () => {
   it("Change in flight, the host's X → after the move and confirm succeed, settles changed (not cancelled)", async () => {
@@ -199,13 +131,13 @@ describe('finding 4: a dialog closed while a Change / Clear is in flight settles
   });
 
   it("Clear in flight, the host's X → settles cleared", async () => {
-    const releaseConfirm = heldFetch();
-    mockFetch.mockResolvedValueOnce(answer(204));
+    // Fix round 3 (D-R4): the one PATCH in flight is the clear itself (no confirm).
+    const releaseClear = heldFetch();
     const outcome = track(open());
     await fromPage({ type: 'clear', requestId: 2 });
 
     handlers.dialogEventReceived!({ error: 12006 });
-    releaseConfirm(answer(204));
+    releaseClear(answer(204));
     await flush();
     await expect(outcome.value).resolves.toEqual({ kind: 'cleared', documentsLeftBehind: 0 });
   });

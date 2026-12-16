@@ -288,10 +288,11 @@ describe('Clear', () => {
     const outcome = open();
     await fromPage({ type: 'clear', requestId: 5 });
 
-    // Fix round 1 (D-R2): the status-only confirm first, then the clear body (every filing of C).
-    expect(mockFetch).toHaveBeenCalledTimes(2);
-    expect(JSON.parse(mockFetch.mock.calls[0]![1].body as string)).toEqual({ sprk_associationstatus: 100000000 });
-    expect(JSON.parse(mockFetch.mock.calls[1]![1].body as string)).toHaveProperty(['sprk_RegardingMatter@odata.bind'], null);
+    // Fix round 3 (D-R4, updated deliberately; was round 1's D-R2 confirm-then-clear): the clear body alone (every filing
+    // of C), no status step.
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(mockFetch.mock.calls[0]![1].body as string)).toHaveProperty(['sprk_RegardingMatter@odata.bind'], null);
+    expect(JSON.parse(mockFetch.mock.calls[0]![1].body as string)).not.toHaveProperty('sprk_associationstatus');
     await expect(outcome).resolves.toEqual({ kind: 'cleared', documentsLeftBehind: 0 });
     expect(dialog.close).toHaveBeenCalled();
   });
