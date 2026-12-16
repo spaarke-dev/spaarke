@@ -87,7 +87,7 @@ Branch `ip-r1/task-029f`, on `426242fe88`. Commits: `7316d1dc9b` (F2, F3 and the
 
 | Finding | Fix | Where |
 |---|---|---|
-| F2 closed reason | `sprk_nonroutine` was accepted only as Web API text, so through `FromQuery` (a `bool`) every closed reason read Unreadable and every closed right was refused undecided. Now a `bool`, or text that parses as one, is an answer (`HasFlag`); a missing column or any other value is still Unreadable. | `IpFilingTypeReader.cs:170` (use), `:387` (`HasFlag`) |
+| F2 closed reason | `sprk_nonroutine` was accepted only as Web API text, so through `FromQuery` (a `bool`) every closed reason read Unreadable and every closed right was refused undecided. Now a `bool`, or text that parses as one, is an answer (`HasFlag`); a missing column, a null value or any other value is now Unreadable. On the BFF path this is a tightening (see "uac-r2 pass 2": before 029f, any string in `sprk_nonroutine` read as routine). | `IpFilingTypeReader.cs:170` (use), `:387` (`HasFlag`) |
 | F2 other parsers | Checked each against SDK typed values: stage and office choices (`OptionSetValue`), flags (`bool`), link-type applicable types (`OptionSetValueCollection`), lookups (`EntityReference`, `Guid`, text), `statecode` all already parsed. The one other gap: a filing type or office row that carries its id only as the `{table}id` `Guid` column (the row's own `Id` unset) lost its id; `PrimaryIdOf` falls back to the column. Money and `DateTime` are not read by any IP loader. | `IpFilingTypeReader.cs:400` (`PrimaryIdOf`), `:269`, `:292` |
 | F2 remark | The class remark now lists the typed values the parsers take, and says `IpInvariantRegistrationTests` pins each on typed rows. | `IpFilingTypeReader.cs:49-53` |
 | F3 null answer | A `null` answer to a by-id read throws `InvalidOperationException` (table and id only) instead of reading as "not found", so the numbering `RecordTextLoader` cannot silently drop the office code or suffix from a number. | `IpInvariantRegistration.cs:77-78` |
@@ -106,7 +106,30 @@ Known limits (added by this pass):
 - The fake query differs from live Dataverse: `MoreRecords` is set only at the 5,000 limit; a timeout propagates and fails closed; activity tables would use `activityid`, but none are read.
 - `now` feeds only the year token of the family number; no refusal depends on it.
 - The no-principal guard does not cover reflection, or `with` on a principal a method was given (that only copies, so it cannot widen anything; the clone scan flags it in `Spaarke.Dataverse.Ip*` anyway).
+- K (guard scan reach): the scan for methods that return a principal sees a return type of `InvariantPrincipal` only; it misses `Task<InvariantPrincipal>` and an `out` parameter. Construction is the control (the scan for `newobj` of any `InvariantPrincipal` in `Spaarke.Dataverse.Ip*` has no such gap).
 
 Results after the fixes: `dotnet build src/server/api/Sprk.Bff.Api/` 0 errors, 0 warnings; `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Ip` 9,750 passed, 0 failed, 10 skipped (was 9,738: +12 new); full ArchTests 3,626 passed, 0 failed (was 3,622: +4 new; `ReferencePackContentTests` D4 did not time out); `dotnet format whitespace . --folder --include <changed .cs files>` clean.
 
 Rulings recorded: Q3 keeps the registration's members public, on condition of `IpBffAppOnlyRegistrationGuardTests` (the BFF checks as the user and never reaches the app-only reads); Q4 confirms the `Spaarke.Dataverse.Ip.Registration` sub-namespace.
+
+## uac-r2 pass 2 fixes (2026-12-16)
+
+Branch `ip-r1/task-029f`, on `104a7a81ad`. Commits: the null-flag and office-id tests, the library-wrapper guard, the reader remark.
+
+| Finding | Fix | Where |
+|---|---|---|
+| F3 null nonroutine flag | A present-but-null `sprk_nonroutine` is Unreadable, pinned on the BFF reader shape (every asked column present, null when empty, as `OwnedChildWrite.CallerDisplayRecords` builds it) and on `FromQuery` with a typed row whose attribute is present with a null value. | `IpStatusRulesTests.AClosedReason_WhoseNonRoutineColumnIsPresentButNull_IsUnreadable_NeverTakenAsRoutine`; `IpInvariantRegistrationTests.AClosedReason_WhoseNonRoutineColumnIsPresentButNull_IsUnreadable_NeverRoutine` |
+| F3 office id fallback | An office row whose `Entity.Id` is empty and whose id is only `sprk_countryregion_refid` keeps that id (the parent-same-office check compares office ids). | `IpInvariantRegistrationTests.AnOfficeRow_WithOnlyThePrimaryIdColumn_KeepsItsId_ForTheParentSameOfficeCheck` |
+| "maybe" on the BFF path | The text `maybe` in `sprk_nonroutine` is undecided (`ip_check_failed`) on the BFF reader shape. **BFF behaviour change, a fail-closed tightening:** before 029f any string in the column read as routine; now only a bool or `true`/`false` text is an answer. | `IpStatusRulesTests.AClosedReason_WhoseNonRoutineColumnIsATextThatIsNotAYesNo_IsUnreadable_OnTheBffPath` |
+| F4 wording | Notes line 90 says "now Unreadable" and says it is a tightening; the `IpFilingTypeReader` class remark says exactly what the tests pin on typed rows (closed reason, stage, office, link type, parent right, a filing type's choice columns, the primary id of a filing type and an office) and that a filing type's code lists and flags are not pinned on typed values. | `IpFilingTypeReader.cs:49-55` |
+| Optional guard | Nothing in `Spaarke.Dataverse` outside `Spaarke.Dataverse.Ip.Registration` references `FromQuery` or `Loaders`; must-fire control (a caller outside the namespace) and must-not-fire control (the same caller treated as inside its own namespace). | `IpBffAppOnlyRegistrationGuardTests` (+2 tests) |
+
+Mutant evidence (each applied to `IpFilingTypeReader.cs`, run, reverted):
+- `HasFlag` `_ => false` changed to `_ => true`: the two null-flag tests fail (`IpStatusRulesTests` and `IpInvariantRegistrationTests`); 2 failed, 56 passed in the three Ip reader test classes. The older absent-key tests pass under this mutant (a missing key never reaches the `switch`), which is why the present-null cases were needed.
+- `ParseOffice` `PrimaryIdOf(row)` changed back to `row.Id`: `AnOfficeRow_WithOnlyThePrimaryIdColumn_KeepsItsId_ForTheParentSameOfficeCheck` fails (1 failed, 57 passed); every other test passed before the new test existed.
+
+Known limits (added by pass 2):
+- The `PrimaryIdOf` fallback is narrow: `Entity.Id` wins when it and the `{table}id` column differ.
+- `ReadByIdAsync` (the `FromQuery` by-id read) does not check the id of the row it gets back; the `QueryExpression` enforces it (`{table}id = id`, `TopCount = 1`).
+- The set loaders use `row.Id`, which fails closed (an unset id reads as not found or unreadable, never as another record).
+- The BFF guard does not catch a future `Spaarke.Dataverse` wrapper that the BFF calls with the app-only reads inside the `Registration` namespace, or reflection. (The library guard added here closes the wrapper case for code outside the `Registration` namespace only.)
