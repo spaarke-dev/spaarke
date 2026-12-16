@@ -2272,3 +2272,4 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   Ruling 1 revised to (c): the interactive commit evaluates with [] and never reads app-only blocks (pinned by an ArchTest); any change comes back to uac-r2.
   Ruling 2: change sets and run rows are decision records (no routes today); any future route comes back to uac-r2.
   Known limits K-2 to K-4; an issue for the TooLarge-on-closed-rows growth.
+- PR #4359 merged as 52ace7749c, on the owner's "Yes merge" in this session, pinned to f9d9dd6f65 (test only).
