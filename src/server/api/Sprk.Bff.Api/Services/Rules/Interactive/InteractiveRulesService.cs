@@ -109,7 +109,6 @@ internal sealed class InteractiveRulesService
     private readonly TimeProvider _time;
     private readonly ILogger<InteractiveRulesService> _logger;
     private readonly DocketingRunSettingsLoader? _settings;
-    private readonly EngineOpenBlockReader _openBlocks;
 
     public InteractiveRulesService(
         IGenericEntityService entities,
@@ -119,8 +118,7 @@ internal sealed class InteractiveRulesService
         RunRecorder runs,
         TimeProvider time,
         ILogger<InteractiveRulesService> logger,
-        DocketingRunSettingsLoader? settings = null,
-        EngineOpenBlockReader? openBlocks = null)
+        DocketingRunSettingsLoader? settings = null)
     {
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
         _facts = facts ?? throw new ArgumentNullException(nameof(facts));
@@ -130,20 +128,13 @@ internal sealed class InteractiveRulesService
         _time = time ?? throw new ArgumentNullException(nameof(time));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _settings = settings;
-
-        // Task 411c R3 S4: the registered reader; otherwise the same reader over the same app-only service (never "no open blocks").
-        _openBlocks = openBlocks ?? new EngineOpenBlockReader(entities, Microsoft.Extensions.Logging.Abstractions.NullLogger<EngineOpenBlockReader>.Instance);
     }
 
-    /// <summary>
-    /// Evaluates the Action and explains every intent. Writes nothing. Task 411c R3 S4 (uac-r2 condition 3): a preview is shown to a person, so it
-    /// never reads the engine's app-only open blocks (<see cref="EngineOpenBlockReader"/>); it evaluates with none listed. No caller-scoped open-block
-    /// source exists yet, so a close or remedy of an earlier block is not previewed, and a commit whose plan they change is refused as stale.
-    /// </summary>
+    /// <summary>Evaluates the Action and explains every intent. Writes nothing.</summary>
     public async Task<InteractiveResult<InteractivePreviewResponse>> PreviewAsync(
         Guid actionId, InteractivePreviewRequest? request, ClaimsPrincipal user, CancellationToken ct)
     {
-        var evaluated = await EvaluateAsync(actionId, request?.RightId, request?.FamilyId, request?.AsOfDate, user, openBlocks: [], ct).ConfigureAwait(false);
+        var evaluated = await EvaluateAsync(actionId, request?.RightId, request?.FamilyId, request?.AsOfDate, user, ct).ConfigureAwait(false);
         if (evaluated.Refusal is { } refusal)
             return InteractiveResult<InteractivePreviewResponse>.Refused(refusal);
 
@@ -203,20 +194,7 @@ internal sealed class InteractiveRulesService
         if (await CheckActionRightAsync(actionId, request.RightId, ct).ConfigureAwait(false) is { } rightRefusal)
             return InteractiveResult<InteractiveCommitResponse>.Refused(rightRefusal);
 
-        // Task 411c R3 S4 (the task 403 hand-off): the commit executes, so it evaluates with the right's open blocks, read app-only by the engine's
-        // own stamp, only AFTER the server confirmed the right is the Action's own (RightSource answers Unavailable in production today, so this is
-        // never reached there). A read that cannot answer refuses the commit with one constant answer; it never commits with no open blocks
-        // (uac-r2 condition 4). The blocks reach only the evaluation: the response lists the executed intents of the plan the person previewed
-        // (the hash check below), never a block.
-        var openBlocks = await _openBlocks.ReadAsync([request.RightId], actionId, createdBefore: null, ct).ConfigureAwait(false);
-        if (openBlocks.Outcome != EngineOpenBlocksOutcome.Ok)
-        {
-            _logger.LogWarning("[RULES-INTERACTIVE] action {ActionId}: the open blocks could not be listed ({Code}); nothing was committed.", actionId, openBlocks.RefusalCode);
-            return InteractiveResult<InteractiveCommitResponse>.Refused(Refusal(
-                StatusCodes.Status503ServiceUnavailable, InteractiveCodes.OpenBlocksUnavailable, "The docket cannot be read now, so nothing was committed. Try again."));
-        }
-
-        var evaluated = await EvaluateAsync(actionId, request.RightId, request.FamilyId, request.AsOfDate, user, openBlocks.Blocks, ct).ConfigureAwait(false);
+        var evaluated = await EvaluateAsync(actionId, request.RightId, request.FamilyId, request.AsOfDate, user, ct).ConfigureAwait(false);
         if (evaluated.Refusal is { } refusal)
             return InteractiveResult<InteractiveCommitResponse>.Refused(refusal);
 
@@ -484,7 +462,7 @@ internal sealed class InteractiveRulesService
         Refusal(StatusCodes.Status409Conflict, InteractiveCodes.RunConflict, "The Action's run record cannot take this commit. Preview again.");
 
     private async Task<(Evaluated? Value, InteractiveRefusal? Refusal)> EvaluateAsync(
-        Guid actionId, Guid? rightId, Guid? familyId, string? asOfDate, ClaimsPrincipal user, IReadOnlyList<OpenBlock> openBlocks, CancellationToken ct)
+        Guid actionId, Guid? rightId, Guid? familyId, string? asOfDate, ClaimsPrincipal user, CancellationToken ct)
     {
         if (!RequestShape(actionId, rightId, familyId) || rightId is not { } right)
         {
@@ -578,7 +556,7 @@ internal sealed class InteractiveRulesService
                 Settings = new EvaluationSettings { EngineVersion = EvaluateActionJobHandler.EngineVersion, Release = content.ReleaseId },
                 AsOf = asOf,
                 CalendarKnownAt = evaluatedAt,
-                OpenBlocks = openBlocks,
+                OpenBlocks = [],
             });
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)

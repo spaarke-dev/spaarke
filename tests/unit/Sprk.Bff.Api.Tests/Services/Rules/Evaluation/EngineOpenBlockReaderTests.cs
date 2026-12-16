@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json.Nodes;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
@@ -7,6 +8,7 @@ using Moq;
 using NodaTime;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Evaluation;
+using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Rules.Catalog;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
@@ -127,11 +129,14 @@ public class EngineOpenBlockReaderTests
             .Select(i => i.Arguments[2]?.ToString() ?? "");
     }
 
-    private static Entity PersonActionRow(Guid id, DateTime baseDate)
+    /// <summary>A person's Action: no engine stamp; its right is its <c>sprk_regardingipright</c> (none when <paramref name="right"/> is Guid.Empty).</summary>
+    private static Entity PersonActionRow(Guid id, DateTime baseDate, Guid? right = null)
     {
         var row = new Entity(EngineEventColumns.Table, id);
         row[EngineEventColumns.BaseDate] = baseDate;
         row[RunRecorder.CreatedByColumn] = new EntityReference("systemuser", Person);
+        if ((right ?? Right) is var r && r != Guid.Empty)
+            row[EngineEventRegardingLock.RightColumn] = new EntityReference("sprk_ipright", r);
         return row;
     }
 
@@ -316,24 +321,31 @@ public class EngineOpenBlockReaderTests
         read.Excluded.Should().BeEmpty("an Action has no block id: it is not a member candidate");
         var byId = store.Queries.Should().HaveCount(2).And.Subject.Last();
         byId.Criteria.Conditions.Should().ContainSingle(c => c.AttributeName == "sprk_eventid" && c.Operator == ConditionOperator.In);
-        byId.ColumnSet.Columns.Should().Contain(EngineEventColumns.EngineRightReadColumns).And.Contain(EngineEventColumns.BaseDate);
+        byId.ColumnSet.Columns.Should().Contain(EngineEventColumns.EngineRightReadColumns).And.Contain([EngineEventColumns.BaseDate, EngineEventRegardingLock.RightColumn]);
     }
 
-    [Theory(DisplayName = "411c S3: a creating Action that claims to be an engine row but is untrusted, or is another right's, gives no base date")]
+    [Theory(DisplayName = "411c S3: a creating Action of no asked right (an untrusted or other-right engine Action; a person's Action on another right or none) gives no base date, counted")]
     [InlineData("person")]
     [InlineData("otherright")]
+    [InlineData("personotherright")]
+    [InlineData("personnoright")]
     public async Task AnUntrustedCreatingAction_GivesNoBaseDate(string shape)
     {
         var store = new Store();
-        var engineAction = Guid.NewGuid();
-        store.Rows.Add(shape == "person"
-            ? EngineAction(engineAction, new DateTime(2027, 1, 15), createdBy: Person)
-            : EngineAction(engineAction, new DateTime(2027, 1, 15), right: OtherRight));
-        store.Rows.Add(Member(engineAction));
+        var creating = Guid.NewGuid();
+        store.Rows.Add(shape switch
+        {
+            "person" => EngineAction(creating, new DateTime(2027, 1, 15), createdBy: Person),
+            "otherright" => EngineAction(creating, new DateTime(2027, 1, 15), right: OtherRight),
+            "personotherright" => PersonActionRow(creating, new DateTime(2027, 1, 15), OtherRight),
+            _ => PersonActionRow(creating, new DateTime(2027, 1, 15), Guid.Empty),
+        });
+        store.Rows.Add(Member(creating));
 
         var read = await store.ReadAsync();
 
         read.Blocks.Single().BaseDate.Should().BeNull("an untrusted base date is never used; the remedy that needs it reports the missing fact");
+        read.Excluded.Should().Equal(new Dictionary<string, int> { [EngineOpenBlockCodes.BaseDateUntrusted] = 1 });
     }
 
     [Fact(DisplayName = "411c S3: claim rows (a member key, no block id) and an Action-kind row carrying a block id are not members, and not counted")]
@@ -369,6 +381,63 @@ public class EngineOpenBlockReaderTests
         var read = await store.ReadAsync();
 
         read.Blocks.Single().Members.Select(m => m.MemberKey).Should().Equal("extend", "respond");
+    }
+
+    [Fact(DisplayName = "411c S3 (uac-r2 pass 1 F2): a block held open only by the evaluated Action's own remedy stays listed without it, and its re-evaluation plans that remedy with the Task's own key (recalculation matches it, never Superseded)")]
+    public async Task ABlockHeldOpenByTheOwnRemedy_StaysListed_AndTheRemedyIsPlannedAgain()
+    {
+        const string nonFinal = "US-PAT-OA-NONFINAL";
+        var store = new Store();
+        var block = BlockOf(PersonAction, nonFinal);
+        store.Rows.Add(Member(PersonAction, "ssp", EventStatusCode.Completed, ruleKey: nonFinal));
+        store.Rows.Add(PersonActionRow(PersonAction, new DateTime(2026, 11, 30)));
+        var ownRemedy = Member(EvaluatedAction, BlockKeys.Remedy(block, "report"), ruleKey: nonFinal, blockId: block);
+        store.Rows.Add(ownRemedy);
+
+        var read = await store.ReadAsync();
+
+        var open = read.Blocks.Should().ContainSingle("the evaluated Action's own open remedy holds the block open").Subject;
+        open.BlockId.Should().Be(block);
+        open.Members.Select(m => m.MemberKey).Should().Equal(["ssp"], "the Action's own remedy is not listed as already there");
+
+        var plan = Evaluator.Evaluate(new EvaluationContext
+        {
+            Action = new EvaluationAction
+            {
+                ActionId = EvaluatedAction.ToString("D", CultureInfo.InvariantCulture),
+                TypeCode = "US.PAT.INTERVIEW.HELD",
+                BaseDate = new LocalDate(2027, 1, 10),
+                Facts = FactSnapshot.Empty,
+            },
+            Facts = FactSnapshot.Create([
+                new KeyValuePair<string, FactValue>("asset.office.st3Code", FactValue.OfText("US")),
+                new KeyValuePair<string, FactValue>("asset.ipType", FactValue.OfText("PATENT"))]),
+            Rules = [CompiledRule.Compile(RuleJson.Parse(NonFinalWithInterviewReport()))],
+            Settings = new EvaluationSettings { EngineVersion = "1.0.0", Release = "test-release.1" },
+            AsOf = new LocalDate(2027, 1, 10),
+            CalendarKnownAt = Instant.FromUtc(2027, 1, 10, 0, 0),
+            OpenBlocks = read.Blocks,
+        });
+
+        // RecalculationService matches a planned CreateTask to the Action's Task by (rule key, member key), and claims by intent id.
+        var remedy = plan.Intents.OfType<CreateTaskIntent>().Should().ContainSingle().Subject;
+        (remedy.Rule.RuleKey, remedy.MemberKey).Should().Be((nonFinal, BlockKeys.Remedy(block, "report")));
+        remedy.IntentId.Should().Be(ownRemedy.GetAttributeValue<string>(EngineEventColumns.IntentKey));
+    }
+
+    /// <summary>The spike non-final rule with an on-action remedy (the shape <c>RemedyAndFictionTests</c> uses).</summary>
+    private static string NonFinalWithInterviewReport()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !Directory.Exists(Path.Combine(dir.FullName, ".git")) && !File.Exists(Path.Combine(dir.FullName, ".git")))
+            dir = dir.Parent;
+        var rule = JsonNode.Parse(File.ReadAllText(Path.Combine(dir!.FullName, "content", "docketing", "drafts", "spike", "US", "US-PAT-OA-NONFINAL.json")))!.AsObject();
+        rule["members"]!.AsArray().Add(JsonNode.Parse("""
+            { "key": "report", "taskType": "PAT.REPORT.CLIENT", "class": "Optional", "closureGroup": "RESPONSE", "closeMode": "quick",
+              "activation": { "on": "action", "actionTypeCode": "US.PAT.INTERVIEW.HELD" }, "gate": "Auto",
+              "formula": [ { "op": "anchor", "kind": "actionBaseDate" }, { "op": "plus", "period": "P14D" }, { "op": "roll", "mode": "none" } ] }
+            """));
+        return rule.ToJsonString();
     }
 
     [Fact(DisplayName = "411c S3: a Task whose rule version recalculation re-stamped keeps its block, by the version that created it (intent key)")]
