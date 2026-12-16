@@ -1,38 +1,29 @@
 # Current Task State — `spaarkeai-word-add-in-r1`
 
-> **Last Updated**: 2026-12-15 (by context-handoff). CURRENT state only, rewritten each checkpoint. Standing directives: project `CLAUDE.md`. History: git log and `notes/handoff-history/2026-12.md` (do not load on recovery).
+> **Last Updated**: 2026-12-16 (by context-handoff). CURRENT state only, rewritten each checkpoint. Standing directives: project `CLAUDE.md`. History: git log and `notes/handoff-history/2026-12.md` (do not load on recovery).
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Task** | 157 — Outlook Change / Clear filing dialog, C-only status, filed-to notice, attachment skip, File to record (`tasks/157-outlook-change-clear-filing-dialog.poml`). FULL, opus @ high, directional |
-| **Step** | Step 9.5: fix round 1 DONE (b483da4dc4..8f5a3c2fe3; BFF 0/0, ArchTests 3505, filtered 9599/0, jest 2612/2612). Rule 5 DONE (8515f3c693..6db740e196; full BFF unit 66120 pass, 1 provisioning timing flake passes alone; jest 2618/2618). CI list commit e77da54305; merged origin/master 2bd7c27274 at 175a6e9016 (no overlap). Gates on merged tree PASS (ArchTests 3514, filtered 10691/0, jest 2618, publish +27,772 B). PR #4356 OPEN (bound), CI pending; uac-r2 pass 1 DONE: CHANGES (no F1; 2× F2 + 1 F4 docs; AppendTo item ruled K, no issue). Fix round 2 items 2-4 DONE (3215b3c217..2393230d0a; jest 2618/2618). Item 1 needed C's status on the client → main-session decision option (a): identity answer gains `communicationStatus` under communicationRecord's checks; Clear skips the confirm when already Resolved, else restores the prior status on a failed clear. Fix round 2b implementer (opus) running to `notes/157-fix-round-2b.md`. Tell uac-r2 about the new field when sending the head. 2b DONE (555ea22324..dd6c12fd53; `communicationStatus` on the identity answer; jest 2640; 409 on the clear stays unfinished with no restore — accepted). Master merged at 7f2ddd6331; condition (e) test c9fa1ed991. PUSHED c9fa1ed991; uac-r2 pass 2: CHANGES, one F2 (confirm-before-clear lets the mirror file unfiled docs under the record being left). Decision D-R4: Clear never confirms; `communicationStatus` + restore removed. Fix round 3 DONE + PUSHED 7de2d46d57 (no route change; jest 2620; filtered BFF 8106/0); PR body updated; uac-r2 AGREED at 7de2d46d57 (two full passes + scoped check). BUT the Codex bot review comment (refileDialog.ts ~209) is a real F1: after `unfinished` the dialog allows a retry built from a stale currentRecord. Fix round 4 DONE + PUSHED 45a87c5554 (`unfinished` ends the dialog; pane notice; jest 2633). Bot comment replied + resolved. uac-r2 AGREED at 45a87c5554 (scoped check); field-mapping-r1 AGREED rule 5 earlier; no unresolved review threads. Waiting: CI (3 pending) + owner merge go (asked 2026-12-15). On go: `gh pr merge 4356 --merge --match-head-commit <head>` after Router passes (no --delete-branch), then mark 157 done + drift check. Then owner merge go (master has moved; merge it only if the PR shows a conflict or the owner asks). Then owner merge go → mark 157 done + drift check. (Old note follows.) #4311 MERGED to master (483778fe92, PR #4347): after 2b, merge origin/master into C:\wt157, flip `CommunicationCrossTypeChangeAccessRefreshTests.cs` ~:158 to expect the hand-set narrowing KEPT (Restricted matter → Standard project), and keep a control where a value with no own narrowing follows the project to Standard; then gates, push, send head to uac-r2 for pass 2. Then: when #4347 (#4311) is on master, merge master and flip `CommunicationCrossTypeChangeAccessRefreshTests.cs:158` to "hand-set narrowing kept"; push; send head to uac-r2 for pass 2 (full); field-mapping-r1 AGREED rule 5 (planner owner) 2026-12-15, asks the AppendTo-on-update point stay in messages only: removed from the PR body; the "Finding: AppendTo on the catalog row" section in `notes/157-notes.md` (~line 288) must be trimmed in the next commit after uac-r2's pass (their ruling may change it); review requests sent to uac-r2 (two passes) and field-mapping-r1 (planner). Next: CI green + both reviews → owner merge go → mark 157 done + drift check. Findings to put in the PR: an update asks AppendTo on the catalog row only on create (not update) — for uac-r2/field-mapping; a filled type equal to the row's type is not rewritten. Was: rule 5 implementer in `C:\wt157` (branch `task/wai-157-outlook-refile-dialog`, NOT pushed). Fix round 1 touched one shared test list: `SecureChildOwnershipAiToolTests.cs` +1 lookup (work assignment) — mention in PR |
-| **Status** | in-progress (owner: "Task 157 next", 2026-12-15) |
-| **Next Action** | On the fix-round-1 report: verify commits by `git diff`, then launch ONE implementer (opus) for rule 5 with `C:\wt157\projects\spaarkeai-word-add-in-r1\notes\157-rule5-brief.md`. Then: scoped re-check of the fix diffs, BFF publish-size delta vs a fresh master build (separate worktree), push, PR, send the diff to uac-r2 (two passes) and field-mapping-r1 (planner owner), owner merge go |
+| **Task** | none active. Task 157 DONE (merged #4356 → 9bed9eab37, 2026-12-16T01:50Z; marked done eb6e56d4a4) |
+| **Status** | idle, waiting for the owner's next pick |
+| **Next Action** | Confirm the add-in deploy run for 9bed9eab37 succeeded, then ask the owner for the next item (see "Open items") |
 
-### Critical context
-- All task 157 decisions live in `C:\wt157\projects\spaarkeai-word-add-in-r1\notes\`: `157-brief.md` (incl. Split + decision sections), `157-notes.md` (157a/b/c + fix sections), `157-fix-round-1.md` (D-R1 Change/Clear act on C's own filing via `communicationRecord`; D-R2 Clear = confirm then clear; D-R3 attachment skip by content length), `157-rule5-brief.md`.
-- One build agent per worktree at a time. Agents never edit TASK-INDEX, current-task, project CLAUDE.md. The main session's `ci-gated-suites.txt` edit (9 suites) is committed by the fix-round-1 agent in its first commit.
-- In this main worktree leave `.claude/agent-memory/researcher/*` alone; the untracked `src/.../DocumentPutEmailRefile.cs` and `tests/Spaarke.ArchTests/EmailDocumentLookupWriteGuardTests.cs` here are stray copies (real ones on master via #4328): never commit, delete before merging master into this branch.
-
-## Task 157 status
-- 157a server (bd31f2a9e1..013be9eed4): identity answer gains `communicationId`, `communicationRecord` (C-only), `savedAttachmentFiles` [{name,size}]; refusals byte-identical not_saved; added a Restricted veto on C for non-internal callers (flag to uac-r2).
-- 157b dialog (21462e6bfa..55c4006b6c): `refileDialog.ts` (`canChangeFilingInDialog`, `openRefileDialog` → `RefileOutcome`), page `shared/commands/refile-dialog/`, `communicationFilingService.ts`; pane runs searches and PATCH; no sign-in in the dialog.
-- 157c pane (1de6dd336c..08d6e82718): Change confirms (status-only PATCH Resolved 100000000), same-type picker, notices, size skip, File to record. Full office-addins jest 2564/2564.
-- Adversarial review (opus, the one full pass): 7 F findings, all in fix round 1.
-- Known limits so far: DialogApi 1.2 missing → no Change; older .eml without a communication link → no Change; newest communication only; ADR-008 note (handler-side optional field, task 132 precedent).
-
-## Cross-type Change (rule 5)
-- Owner 2026-12-15: "Server fills the type". uac-r2 AGREED with conditions (a)–(e); field-mapping-r1 (owner of `OwnedChildWrite.PlanRegardingPairAsync`) AGREED with placement/reader/push/early-return points and reviews the diff. Condition (e)'s narrowing assertion waits for uac-r2's #4311.
+## After task 157
+- The add-in site deploys from master automatically: the run for 9bed9eab37 was in progress at 01:50Z — confirm with `gh run list --workflow=deploy-office-addins.yml`.
+- The BFF part (identity fields, planner rule 5) reaches dev only through uac-r2's deploy, on the owner's go in their session. Then the owner's live checks in new and classic Outlook (Change same/cross type, Clear, C-only notice, filed-to notice, attachment skip, File to record).
+- Worktree `C:\wt157` can be removed (Remove-WorktreeSafe.ps1 only) once the deploy is confirmed.
 
 ## Other state
-- Task 156 done (merged #4328 → 098dd79cd6). #3880 merged (#4320 → 474d385fb0); housekeeping owed: POML 163 + TASK-INDEX row.
-- Dev BFF build 89 (884d3aa147, merge on work/specialist-legal-agents-contracts-r2 = 88 + master 098dd79cd6, contains 156 + #3880): LIVE 2026-12-15 16:51Z, uac-r2 GATE PASS. Our signed-in probe of 156 RUN 2026-12-15 (owner "Yes, run it"): PUT /api/v1/documents/{an email document} with its own unchanged emailMessageId → 400 problem+json reasonCode `document.identity_link_refused`; row versionnumber unchanged (nothing written); /healthz 200. The delegate-to-communication path was NOT exercised live (it writes data).
-- uac-r2 has #4311 (hand-narrowed communication keeps Restricted) and folds in #4331 with our failing-tests patch.
-- Worktrees to remove later (Remove-WorktreeSafe.ps1 only): `C:\wt156`, `C:\wt3880`, `C:\wt4331` (after uac-r2 confirms the patch).
+- Task 156 live on dev build 89: signed-in no-write probe passed 2026-12-15 (identity-link refusal 400, row unchanged). The delegate-to-communication path was not exercised live (it writes data).
+- #3880 merged (#4320); housekeeping owed: POML 163 + TASK-INDEX row.
+- uac-r2's #4311 merged (#4347, 483778fe92).
+- Worktrees to remove later (Remove-WorktreeSafe.ps1 only): `C:\wt156`, `C:\wt3880`, `C:\wt4331` (after uac-r2 confirms the patch), `C:\wt157`.
+- In this main worktree leave `.claude/agent-memory/researcher/*` alone; the untracked `src/.../DocumentPutEmailRefile.cs`, `tests/Spaarke.ArchTests/EmailDocumentLookupWriteGuardTests.cs` and `tests/integration/contract/Api/Documents/DocumentEmailIdentityCommunicationOnlyContractTests.cs` are stray copies (real ones on master): never commit, delete before merging master into this branch.
 
-## Open items (owner's pick, later)
-- D4: delete `DataverseUpdateHandler` as its own task. Tasks 125, 126, 128, 135, 090 wrap-up; #3879 follow-up.
+## Open items (owner's pick)
+- Task 144 umbrella (parts 154–157 done): close it or name what's left.
+- D4: delete `DataverseUpdateHandler` as its own task. Tasks 125, 126, 128, 135, 090 wrap-up (`/test-diet`); #3879 follow-up.
 - Live checks: 162/162b in Word on dev; DEV `permanentDelete` check (needs go).
 - Deploys pending owner: PCFs CommunicationConnections 1.8.0, RegardingResolver 1.6.12; code pages; dev backfill; ACME 1.3.8.0. WritesEnabled stays OFF.
