@@ -126,3 +126,22 @@
 
 - Rules-engine task 412: `RulesEngineIpGateway` (the engine-backed gateway, the single pinned caller of `IpActionEntry.RaiseAsync`) and its caller pin.
 - Task 063: the stub's write-back (tasks and the CycleSchedule period) through the BFF write path.
+
+## uac-r2 amendment (2026-12-16) for the follow-up re-raise sweep
+
+Before any sweep entry is added to the RaiseAsync caller pin, the sweep must also require:
+- (a) a positive IP marker: the Action id equals IP's deterministic id recomputed from (right, trigger), or a field-secured IP marker;
+- (b) modifiedby = the app and modifiedonbehalfby null;
+- (c) an active right and an active filing type.
+
+It still re-raises only and never creates. Obligation 6: the rules.ip_entry.* refusal codes stay in server logs and never reach the user. The gateway (shape B) is unaffected.
+
+## Rules engine entry point: PR #4387 (rules-engine-r1, 2026-12-16)
+
+uac-r2 AGREE at 013be08344; awaiting the rules-engine owner's merge go. Changes from what this branch assumes:
+- Type: `Sprk.Bff.Api.Services.Rules.Evaluation.Ip.IpActionEntry` (the `.Ip` namespace is new). It is concrete: it implements no interface and nothing derives from it, so the gateway injects the concrete type. Pass a non-null actingUserId.
+- Results: Enqueued, AlreadyEnqueued (a Complete run, or a live InProgress one), Refused(`rules.ip_entry.*`, kept in server logs only), and a new one, **Unavailable**: a retryable read or submit fault. Under B it is logged and never fails the right write. `IpRaiseOutcomeKind` needs an Unavailable member when the gateway is built.
+- It reads `sprk_ipright.sprk_filingtypeid` -> `sprk_ipfilingtype_ref.sprk_creatingactioncode`. Every raise returns Unavailable until that column is on the environment.
+- **This 062 PR** (not rules task 412) adds `Sprk.Bff.Api.Services.Ip.Engine.RulesEngineIpGateway` and its entry in `IpActionEntryCallerGuardTests.AllowedCallers`. uac-r2 reviews it. Fix the doc comments in IIpRulesEngineGateway.cs and IpModule.cs that say "rules-engine task 412's RulesEngineIpGateway".
+- Sequencing: build the gateway once #4387 is on master and merged here, so uac-r2's two passes cover it with the rest of 062.
+- The sweep allow-list entry needs uac-r2's amended criterion (above).
