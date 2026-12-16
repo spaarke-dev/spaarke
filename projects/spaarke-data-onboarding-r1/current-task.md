@@ -8,8 +8,8 @@
 | Field | Value |
 |-------|-------|
 | **Branch** | `work/spaarke-data-onboarding-r1`. Master was merged 2026-12-13 at 9ec6ae2537 (31 conflicts, both sides kept). 063 was merged at ce159bc7db and pushed. 016 was merged at 165372061d and pushed (head 48c7ea250d). |
-| **Active** | 015 step 3 (stamp core): PR #4371 open (head 7fe4cd2c97), worktree C:\code_files\spaarke-wt-onboarding-015-stamps; field-mapping-r1 asked to review 2026-12-15; merge needs the owner's go. Step 2 (#4336) merged at aff009ce51. |
-| **Next action** | Answer field-mapping-r1's review of #4371; on the owner's go, merge. Then 015 step 4 (RecordInvariantRegistry + checks, uac-r2 review; conditions 3a/3b/3d/4). Remove worktrees spaarke-wt-onboarding-015-mapping and spaarke-wt-onboarding-column-sets with Remove-WorktreeSafe.ps1. |
+| **Active** | 015 step 3 (stamp core) is DONE: PR #4371 merged to master at 5470c5c1a0 on 2026-12-16 (owner go; field-mapping-r1 AGREE). Steps 1-3 all merged. Step 4 not started. |
+| **Next action** | 015 step 4 (RecordInvariantRegistry + checks with the bulk caller, uac-r2 review; conditions 3a/3b/3d/4; bulk job under src/server), after the owner says go. Remove worktrees spaarke-wt-onboarding-015-mapping, spaarke-wt-onboarding-015-stamps and spaarke-wt-onboarding-column-sets with Remove-WorktreeSafe.ps1. |
 
 ## Tasks
 
