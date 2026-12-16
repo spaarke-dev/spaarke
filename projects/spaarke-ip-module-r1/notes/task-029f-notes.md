@@ -135,3 +135,4 @@ Known limits (added by pass 2):
 - The BFF guard does not catch a future `Spaarke.Dataverse` wrapper that the BFF calls with the app-only reads inside the `Registration` namespace, or reflection. (The library guard added here closes the wrapper case for code outside the `Registration` namespace only.)
 
 Results after pass 2: `dotnet build src/server/api/Sprk.Bff.Api/` 0 errors, 0 warnings; `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Ip` 9,754 passed, 0 failed, 10 skipped (was 9,750: +4 new); `IpBffAppOnlyRegistrationGuardTests` alone 5 passed; full ArchTests 3,628 passed, 0 failed (was 3,626: +2 new; `ReferencePackContentTests` D4 did not fail); `dotnet format whitespace . --folder --include <changed .cs files>` clean.
+- DEF-27 #4383 filed (NFR-01 parent-right answer, pre-existing; uac-r2 K).
