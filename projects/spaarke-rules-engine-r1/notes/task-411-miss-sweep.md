@@ -494,7 +494,7 @@ uac-r2 pass 1 on S3+S4 at `dbc480c13f`: CHANGES. New commits only.
 **Known limits (uac-r2 pass 1).**
 - **K-2.** The ArchTest reads IL call and type references: a generic `GetRequiredService<>` with reflection is not caught, and the callers of the job handlers' `ProcessAsync` are not pinned.
 - **K-3.** "As at the run" bounds `createdon` only, so a retry or clock skew can add Created or Superseded lines to a change set; nothing is applied from them without review. Skew works both ways: an early BFF clock can include a member created just after the run; a late one can leave out a member created just before it.
-- **K-4.** `TooLarge` counts closed rows too, so a right past 5,000 engine rows with a block id fails every evaluation on it (fails closed, Error log). uac-r2 files the issue.
+- **K-4.** `TooLarge` counts closed rows too, so a right past 5,000 engine rows with a block id fails every evaluation on it (fails closed, Error log). Filed by uac-r2 as #4361.
 - **Ruling 2 settled.** Recalculation change sets and run rows are decision records, not a person's view; any future route that shows one to a person comes back to uac-r2. Design question 4 above is closed by this.
 - **The by-id Action read.** Its ids come only from members that passed K3 on an asked right; each Action is read by id, its right must still be an asked one (engine: K3 and `sprk_engineright`; person: `sprk_regardingipright`), and a mismatch is left out (null base date) and counted.
 
@@ -510,3 +510,23 @@ uac-r2 pass 1 on S3+S4 at `dbc480c13f`: CHANGES. New commits only.
 | P6 | the S4 interactive service and models (commit reads) | 2 unit (commit evaluates with none, both rows); 3 ArchTests (interactive ban, decision sites, carriers) |
 
 **Gates (pass 1).** Whitespace format, folder mode with verify-no-changes, on the changed `.cs` files: exit 0. BFF build with `-warnaserror`: 0 warnings, 0 errors. Unit, filtered (`Rules|Evaluate|ActionPlan|Interactive|OpenBlock|EngineEvent|Timeline|Recalculation`): 4,932 / 4,932. Seam `Seam.Rules`: 62 / 62. ArchTests, full: 3,533 / 3,533. No package, DI or endpoint change (the reader's registration is unchanged), so no publish delta is measured for this pass.
+
+### 411c R3 S3/S4 uac-r2 pass 2 fixes (2026-12-15)
+
+uac-r2 pass 2 (full) on S3+S4 at `5e36c5ce90`: CHANGES, one fix-now item. New commits only.
+
+1. **F2+F3, pass 1's fix did not take effect on the recalculation path.** The `createdBefore` cut still ran before openness. Recalculation passes the trusted run's `EvaluatedAt`, which the evaluate job sets when the run starts, before its plan creates the Action's own remedy; so that remedy always fell after the cut, the block read closed, and `RecalculationService` still listed the remedy Superseded. Now the evaluated Action's own remedy members in other blocks are exempt from the cut, kept to decide openness, and stripped as before. Tests: on the recalculation path (the rig's run at 09:00Z, the remedy at 09:00:01, the block's base member closed) the block reaches the evaluation; at reader level, with `createdBefore` before the remedy, the block is listed without it and the evaluator plans the remedy with the Task's own intent key and the (rule key, member key) recalculation matches on. `RemediesFiledByTheEvaluatedActionOrLater_AreNotMembers` now gives the own remedy a creation time after the run (it had one before the run, which cannot happen).
+2. **F2 minor, a creating Action that is gone was not counted.** Now counted as `rules.open_blocks.creating_action_missing`. Base dates are read only for the blocks listed (open, not created by the evaluated Action), so a closed block's creating Action is neither read nor counted. Test: a listed block whose Action is gone has a null base date, counted once; the closed block's Action is not in the by-id read.
+
+**Known limit (pass 2).**
+- **K-5, ruling A compares against any requested right, not the block's own right.** That is the same today because both callers (the evaluate job, `ActionPlanEvaluator`) pass exactly one right; a future multi-right read must compare the creating Action's right against the block's own right (its members' `sprk_engineright`).
+
+**Seeding (each break in real code, the run red, the code restored byte-equal; md5 checked).**
+
+| Seed | Break | Red |
+|---|---|---|
+| Q1 | the `createdBefore` cut before openness, the own remedy not exempt (pass 1's order) | 2: own remedy holds the block open as at the run (reader), the recalculation path (09:00:01 remedy) |
+| Q2 | a missing creating Action not counted | 1: missing creating Action counted |
+| Q3 | base dates read for every member's Action, closed blocks too | 1: a closed block's Action not read or counted |
+
+**Gates (pass 2).** At `5337a19382`. Whitespace format, folder mode with verify-no-changes, on the changed `.cs` files: exit 0. BFF build with `-warnaserror`: 0 warnings, 0 errors. Unit, filtered (`Rules|Evaluate|ActionPlan|OpenBlock|EngineEvent|Recalculation`): 4,898 / 4,898. Seam `Seam.Rules`: 62 / 62. ArchTests, full: 3,533 / 3,533. No package, DI or endpoint change.
