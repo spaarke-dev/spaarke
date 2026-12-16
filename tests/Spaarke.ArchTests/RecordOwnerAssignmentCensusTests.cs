@@ -235,6 +235,12 @@ public class RecordOwnerAssignmentCensusTests
             + "writer, a named exception to FR-27 (its only caller is the run job, IpWizardRunJobWriterGuardTests). The link is a child of "
             + "its rows (RecordOwnershipContext.ForChild, the same question as a caller-made link), so a Secure family's link is the Secure "
             + "owners'; any answer that is not Owned throws RecordOwnerUnresolvedException and the delivery is retried."),
+        new CensusEntry("IpCreatingActionWriter.cs", "sprk_event", 1, Disposition.Routed,
+            "spaarke-ip-module-r1 task 062 (uac-r2 rulings 2026-12-15 Q1-4, 2026-12-16 1d): the fixed-body, app-only writer of a right's "
+            + "creating Action (createdonbehalfby null; its only caller is IpCreatingActionRaiser, after the acting user's AppendTo check, "
+            + "IpCreatingActionWriterGuardTests). The Action is the right's child (RecordOwnershipContext.ForChild over sprk_regardingipright, "
+            + "secure-if-any), so a Secure family's Action is the Secure owners'; any answer that is not Owned throws RecordOwnerUnresolvedException "
+            + "and nothing is written. No requester is named, so no creator person is stamped."),
         new CensusEntry("CommunicationParticipantIndexer.cs", "sprk_communicationparticipant", 1, Disposition.Routed,
             "Participant index rows name the people on a message — content of it (ContentOf); a refusal writes none "
             + "(best-effort index, self-heals next pass)."),
