@@ -4,7 +4,7 @@
     <title>Task 144 part 4: Outlook changes or clears an email's filing in a dialog, shows the status when only the Communication exists, and says where a save was filed</title>
     <phase>Phase 7: email filing alignment (task 144, owner 2026-12-04)</phase>
     <gate>after 154, 155, 156</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies add-in .ts/.tsx and the BFF identity route; tags frontend, bff-api.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -132,4 +132,13 @@
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
   </execution>
+  <notes>
+    Done 2026-12-15: merged PR #4356 (merge commit 9bed9eab37, 2026-12-16T01:50Z) with the owner's go; uac-r2 AGREED at 45a87c5554 (two full passes + scoped checks), field-mapping-r1 AGREED rule 5 as planner owner. Full decision record: notes/157-notes.md and the 157-* briefs (now on master).
+    Server: identity answer gains communicationId, communicationRecord (C's own record, Read on C incl. a Restricted veto for non-internal callers + Read on the record) and savedAttachmentFiles; every refusal byte-identical to not_saved. ADR-024 planner rule 5 (owner "Server fills the type"): a new pair id with exactly one typed lookup naming it and no type gets the type from that table's catalog row.
+    Client: Change / Clear in an Office dialog (displayInIframe; pane runs searches and PATCHes). Change = move then confirm (same and cross type). Clear = the clear only, never a confirm (D-R4). An unfinished outcome ends the dialog and the pane shows a notice. C-only and filed-to notices; attachment skip by name + decoded content length; File to record on a standalone saved attachment says it files the email.
+    Checks: BFF Release 0/0, ArchTests 3,514, filtered BFF tests green, office-addins jest 2,633, production build OK, publish delta about +28 KB, CI green (Router pass; Trivy neutral).
+    Known limits: no Change without DialogApi 1.2, for an older .eml with no communication link, or for an email filed only to an invoice or work assignment; newest active communication only; a lost clear response shows error until the pane re-reads.
+    Out-of-scope defects filed: none.
+    rework: fix-round-4 task 157
+  </notes>
 </task>
