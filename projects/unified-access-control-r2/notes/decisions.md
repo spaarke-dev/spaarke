@@ -2277,3 +2277,9 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
 - Build 90 candidate adds #4355 (28e1d5724b, mcp-r2 search presents results once). Cut it like 89: master merged into 884d3aa147 (keeping contracts-r2's Agreements tools and McpProfileNarrowing). After LIVE, tell mcp-r2 the build number and SHA.
 - #4354, #4356 and #4358 are merged to master (by their sessions, on the owner's go). The owner: "We can deploy but maybe worth waiting for other project session merges". Still open: R3 S3+S4 (pass 2 running) and IP b3b (on its own branch).
 - #4354 merged as c8ef7329f4 (at the AGREE head). #4357 (ebilling task 201, Copilot matter finance alerts: SignalReadService narrowing, MatterFinanceAlertReader, GetMatterFinanceTool) merged as bbf2671ca0, with ontology-r1's AGREE; uac-r2 did not review it, so a pre-deploy access look is due. Build 90 adds web resource sprk_rulereviewpage beside sprk_procedurespage.
+- IP b4 (the creating Action plus the rules.evaluate trigger per member). Q1: the IpCreatingActionWriter shape is OK while #4107 is open. Conditions:
+  1. A fixed server body; no origin 5, stamps, sprk_engineright, sprk_eventtype_ref, assignee, owner, access or landing column; a test that it fails K3.
+  2. The right comes from the run's linked member, re-checked at write.
+  3. Enqueue only members linked under the wizard's user check; add the b4 job to rules-engine's S2 CreateJob allow-list in the same PR and tell rules-engine; it evaluates as a person's Action.
+  4. Ownership via the resolver, with census and caller pins.
+  Q2: (b) a deterministic id plus an existence check under the writer identity. A pre-created foreign row ends with its own failure code (not created, not enqueued); test it and a duplicate delivery. Two passes when built.
