@@ -11,8 +11,8 @@
 | Field | Value |
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy and dev BFF setting change. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Don't merge other sessions' PRs. |
-| **Owner question (open)** | None. Later: the DEV Core User outbox Read lowering (after provisioning finds the cause); the miss-sweep switch turn-on (only after build 92 is live). |
-| **NEXT ACTION** | (1) 412-ip pass 2 (Opus, 92371bea01) running: send findings to rules-engine (pipe ...9d0db3fb...), then a fix check, AGREE and record. (2) #4380 scoped check of 81af124813..4a2722413f plus contract rev 4.4 (81c3ae9018) running: send to data-onboarding (local_88c89de6...), then AGREE. Contract sign-off needs the code to match. (3) Build 92 when asked: 884d3aa147 + master (includes #4381 5c5a18eed4). |
+| **Owner question (open)** | Asked: lower DEV Core User outbox Read Deep→Basic (dry run, then apply)? Waiting. Later: miss-sweep switch turn-on (only after build 92 is live). |
+| **NEXT ACTION** | Wait on: the owner answer on outbox; provisioning ACME 1.4.0.0 run results (counts); IP 062 PR (two passes, gateway pin). Build 92 when asked: 884d3aa147 + master (includes #4381, plus 412-ip/#4380 if merged). |
 
 ## Live: build 91
 60a033bfa1 = 884d3aa147 + master 126bbf399b. GATE PASS 2026-12-16 (started 16:08:56Z). Rollback 90 (C:/wtdep90). Worktree C:\wtdep91.
@@ -21,12 +21,12 @@
 #4381 (411c-4) 5c5a18eed4, plus anything merged since. Miss-sweep switches stay OFF until the owner's go here, after 92 is live.
 
 ## Reviews
-- 412-ip (rules-engine IpActionEntry): pass 1 CHANGES, fixed; pass 2 running. Sweep criterion amended (IP marker, modifiedby = app, active right).
-- #4380 (onboarding 015 step 4a): pass 3 CHANGES, fixed at 4a2722413f; scoped check running. Renumbering on Update is refused (owner). Condition when the job lands: its assembly goes in the guard lists, plus a host-builds-from-Entries ArchTest.
+- 412-ip: AGREE at 013be08344 (follow-up: source-scan of the window constants). Allow-list empty until IP 062.
+- #4380: AGREE at 4a2722413f; contract rev 4.4 AGREE. K1-K5 to fix or file. Renumbering on Update refused (owner). Conditions: job assembly in guard lists + host-builds-from-Entries ArchTest; 4d declaration proof; 4c renumber refusal.
 - IP 029f: AGREE at c82f5f8a33 (branch now a99524ac3a, notes only). #4383 filed (NFR-01, K).
 - 411c-4: AGREE, merged #4381.
 - IP 062: coming (the gateway pin goes into IpActionEntryCallerGuardTests).
-- Provisioning: ACME 1.4.0.0 plan pending (8 checks); DEV Core User outbox layer finding pending.
+- Provisioning: ACME 1.4.0.0 plan ACCEPTED with conditions (dispatch go goes to the owner in provisioning). DEV: 1.3.7.0 unmanaged; Core User outbox Read Deep, source says Basic.
 - ai-consolidation FR-10 chat check not yet exercised.
 
 ## Gate baseline noise
