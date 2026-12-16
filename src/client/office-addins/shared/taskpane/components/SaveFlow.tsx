@@ -2613,7 +2613,7 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
   // and the pane keeps the old filing (M3); cancelled / unavailable → nothing changes. Never throws.
   //
   // Fix round 4 (coordinator, 2026-12-15): an unfinished outcome ENDS the dialog, so the dialog no longer says it; the pane
-  // shows `FILING_CHANGE_UNFINISHED_TEXT` in a visible notice (and announces it) after the re-read. The notice stays until
+  // shows `FILING_CHANGE_UNFINISHED_TEXT` in a visible notice after the re-read. The notice stays until
   // the next Change / Clear starts.
   const [changingFiling, setChangingFiling] = useState(false);
   const [filingChangeUnfinished, setFilingChangeUnfinished] = useState(false);
@@ -2638,8 +2638,8 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
           target.refresh();
         } else if (outcome.kind === 'unfinished') {
           target.refresh();
+          // The visible MessageBar announces itself, as the pane's other notices do; no announce() (it would read twice).
           setFilingChangeUnfinished(true);
-          announce(FILING_CHANGE_UNFINISHED_TEXT, 'polite');
         }
       } finally {
         setChangingFiling(false);

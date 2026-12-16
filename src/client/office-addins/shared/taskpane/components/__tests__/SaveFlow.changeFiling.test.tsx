@@ -564,10 +564,10 @@ describe('fix round 4: an unfinished outcome ends the dialog, so the pane says s
     expect(changeButton()).toBeInTheDocument();
   });
 
-  it('unfinished → the message is also announced', async () => {
+  it('unfinished → the message is shown once (the MessageBar is its only copy; no second sr-only announcement)', async () => {
     render(<OutlookPane initial={savedEmail(FILED)} />);
     await changeComesBackWith({ kind: 'unfinished' });
-    expect(screen.getAllByText(UNFINISHED_TEXT).some(el => el.closest('.sr-only'))).toBe(true);
+    expect(screen.getAllByText(UNFINISHED_TEXT)).toHaveLength(1);
   });
 
   it.each<[string, RefileOutcome]>([
