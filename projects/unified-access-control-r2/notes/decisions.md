@@ -2540,3 +2540,21 @@ K: the unicode-escape alias, reflection, the row-5 dependency, FactsNeeded seein
 
 Condition for when the onboarding job lands: its assembly goes in the snapshot and guard lists, plus a host-builds-from-Entries ArchTest.
 - #4380 renumbering K1 closed. The owner, via onboarding: "No, refuse renumbering". Legacy numbers are kept on Create only. On Update, row 10 (slice 4c) refuses a number that differs from the stored one and accepts the same number. Review it in 4c.
+
+## 2026-12-16 — ACME SpaarkeMaster 1.4.0.0 import plan ACCEPTED (with conditions); DEV Core User outbox
+
+Provisioning plan f9edec8668. Pre-import results (counts only):
+- step 6a: 0 people would lose outbox Read;
+- privilege baselines taken (scratchpad);
+- Ontology Service held by 2 application users and 0 people;
+- unmanaged Active layers on Core User and Basic User;
+- the rollback dry run shows 0 differences.
+
+Conditions:
+- the plan text must confirm the package is 1.4.0.0 (2026.12.16-535) and only the BFF stays at 256;
+- if the outbox privileges survive stage-and-upgrade, stop and report; the choice between the fallback and the rollback is the owner's, in provisioning's session, after my diff review;
+- a rollback -Apply needs the owner's go unless a role has been left in an unknown state;
+- evidence stays counts and role names only;
+- the post-run results come here.
+
+DEV: SpaarkeMaster 1.3.7.0 unmanaged. Core User outbox Read is still Deep (the other 6 outbox privileges are absent). The source says Basic, and a dev export would revert it. Lowering it is a DEV security-role change and needs the owner's go here; asked.
