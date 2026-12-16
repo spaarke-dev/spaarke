@@ -2291,3 +2291,4 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   - K2: a truncated flag in the tool result;
   - K2: log only the exception type on the read path;
   - optional: a Map test.
+- R3 S3+S4 at c8d1e3834d: AGREE after two full passes (own remedies exempt from the cut and stripped after the openness decision; a recalculation-path test with real timing; a missing creating Action counted). K: the end-to-end "not Superseded" proof waits for a released on: action remedy. Merge on the owner's go in rules-engine's session; it goes into build 91.
