@@ -347,129 +347,6 @@ public sealed class DocumentEmailIdentityCommunicationOnlyContractTests
         (await response.Content.ReadAsStringAsync()).Should().NotContain("communicationId");
     }
 
-    // ── Fix round 2b: communicationStatus, C's association status, exactly where communicationRecord is ─────────────
-
-    private const int Resolved = 100000000;
-    private const int Suggested = 100000003;
-
-    [Theory]
-    [InlineData(false, Suggested)]
-    [InlineData(false, Resolved)]
-    [InlineData(true, Suggested)]
-    [InlineData(true, Resolved)]
-    public async Task ReadableCommunicationWithARecord_CarriesItsAssociationStatus(bool resolvedEml, int status)
-    {
-        // Fix round 2b: the dialog restores C's prior status after a failed Clear, so the answer that names C's record also names its
-        // status, on the C-only answer and on the resolved answer alike.
-        var world = World.Create();
-        world.AssociationStatus = status;
-        if (resolvedEml)
-            world.EmlId = Guid.NewGuid();
-
-        var body = JsonDocument.Parse(await RawResolve(world)).RootElement;
-
-        body.GetProperty("resolved").GetBoolean().Should().Be(resolvedEml);
-        body.GetProperty("communicationRecord").GetProperty("id").GetString().Should().Be(world.MatterId.ToString("D"));
-        body.GetProperty("communicationStatus").GetInt32().Should().Be(status);
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ReadableCommunicationWithARecord_AndNoStatus_OmitsTheStatus(bool resolvedEml)
-    {
-        var world = World.Create();
-        if (resolvedEml)
-            world.EmlId = Guid.NewGuid();
-
-        var raw = await RawResolve(world);
-
-        JsonDocument.Parse(raw).RootElement.GetProperty("communicationRecord").GetProperty("id").GetString()
-            .Should().Be(world.MatterId.ToString("D"));
-        raw.Should().NotContain("communicationStatus", "a communication with no status leaves the field out");
-    }
-
-    public static TheoryData<string> ResolvedWithoutRecordCases => new()
-    {
-        "communication-unfiled", "record-not-readable", "communication-not-readable", "external-caller-restricted-communication",
-    };
-
-    [Theory]
-    [MemberData(nameof(ResolvedWithoutRecordCases))]
-    public async Task ResolvedEml_WithoutACommunicationRecord_OmitsTheStatus(string @case)
-    {
-        var world = World.Create();
-        world.EmlId = Guid.NewGuid();
-        world.EmlMatterId = Guid.NewGuid();
-        world.AssociationStatus = Suggested;
-        switch (@case)
-        {
-            case "communication-unfiled":
-                world.Filed = false;
-                break;
-            case "record-not-readable":
-                world.MatterReadable = false;
-                break;
-            case "communication-not-readable":
-                world.CommunicationVisible = false;
-                break;
-            case "external-caller-restricted-communication":
-                world.External = true;
-                world.AccessPermission = Restricted;
-                break;
-        }
-
-        var raw = await RawResolve(world);
-
-        JsonDocument.Parse(raw).RootElement.GetProperty("resolved").GetBoolean().Should().BeTrue();
-        raw.Should().NotContain("communicationRecord").And.NotContain("communicationStatus");
-    }
-
-    [Theory]
-    [MemberData(nameof(RefusalCases))]
-    public async Task Refusal_OfACommunicationWithAStatus_IsByteIdentical_ToTheAnswerWithNoCommunication(string @case)
-    {
-        // The refusal bodies stay byte-identical when C carries a status: the status is given only with communicationRecord.
-        var world = World.Create();
-        world.AssociationStatus = Suggested;
-        switch (@case)
-        {
-            case "communication-not-readable":
-                world.CommunicationVisible = false;
-                break;
-            case "record-not-readable":
-                world.MatterReadable = false;
-                break;
-            case "guest-unresolved-caller":
-                world.CallerResolved = false;
-                break;
-            case "external-caller-restricted-communication":
-                world.External = true;
-                world.AccessPermission = Restricted;
-                break;
-            case "external-caller-internal-only-communication":
-                world.External = true;
-                world.InternalOnly = true;
-                break;
-            case "unfiled-communication":
-                world.Filed = false;
-                break;
-            case "refused-eml-and-communication-not-readable":
-                world.EmlId = Guid.NewGuid();
-                world.EmlReadable = false;
-                world.CommunicationVisible = false;
-                break;
-        }
-
-        var refused = await RawResolve(world);
-        world.CommunicationExists = false;
-        world.EmlId = null;
-        var none = await RawResolve(world);
-
-        refused.Should().Be(none);
-        refused.Should().NotContain("communicationStatus").And.NotContain(Suggested.ToString(System.Globalization.CultureInfo.InvariantCulture));
-    }
-
     // ── The world one request runs against ─────────────────────────────────────────────────────────────────────────
 
     /// <summary>What one request finds: the email's communication, its record, the saved .eml, and who the caller is.</summary>
@@ -483,10 +360,6 @@ public sealed class DocumentEmailIdentityCommunicationOnlyContractTests
         public bool CommunicationVisible { get; set; } = true;
         public bool InternalOnly { get; set; }
         public int? AccessPermission { get; set; }
-
-        /// <summary>C's <c>sprk_associationstatus</c> (fix round 2b); returned only when a read asks for that column.</summary>
-        public int? AssociationStatus { get; set; }
-
         public bool MatterReadable { get; set; } = true;
         public bool CallerResolved { get; set; } = true;
         public bool External { get; set; }
@@ -541,14 +414,14 @@ public sealed class DocumentEmailIdentityCommunicationOnlyContractTests
                 if (world.CommunicationLookupFaults)
                     throw new HttpRequestException("Dataverse unavailable");
                 return Task.FromResult(new EntityCollection(world.CommunicationExists
-                    ? new List<Entity> { CommunicationRow(world, q.ColumnSet.Columns) }
+                    ? new List<Entity> { CommunicationRow(world) }
                     : new List<Entity>()));
             });
         entities
             .Setup(e => e.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string logicalName, Guid id, string[] columns, CancellationToken _) => logicalName switch
+            .ReturnsAsync((string logicalName, Guid id, string[] _, CancellationToken _) => logicalName switch
             {
-                "sprk_communication" when id == world.CommunicationId && world.CommunicationExists => CommunicationRow(world, columns),
+                "sprk_communication" when id == world.CommunicationId && world.CommunicationExists => CommunicationRow(world),
                 "sprk_matter" => new Entity("sprk_matter", id) { ["sprk_mattername"] = "Acme v. Widget", ["sprk_matternumber"] = "MAT-000157" },
                 _ => new Entity(logicalName, id),
             });
@@ -633,17 +506,13 @@ public sealed class DocumentEmailIdentityCommunicationOnlyContractTests
                 : inner.QueryAsync(entitySetName, odataQuery, callerSystemUserId, ct);
     }
 
-    private static Entity CommunicationRow(World world, IEnumerable<string> columns)
+    private static Entity CommunicationRow(World world)
     {
         var row = new Entity("sprk_communication", world.CommunicationId);
         if (world.Filed)
             row["sprk_regardingmatter"] = new EntityReference("sprk_matter", world.MatterId) { Name = "MAT-000157" };
         if (world.AccessPermission is { } permission)
             row["sprk_accesspermission"] = new OptionSetValue(permission);
-
-        // Fix round 2b: the status comes back only from a read that asks for it, so a test proves the existing read fetches it.
-        if (world.AssociationStatus is { } status && columns.Contains("sprk_associationstatus"))
-            row["sprk_associationstatus"] = new OptionSetValue(status);
         return row;
     }
 

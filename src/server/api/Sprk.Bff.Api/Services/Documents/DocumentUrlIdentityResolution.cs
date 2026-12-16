@@ -80,9 +80,6 @@ public static class DocumentUrlIdentityResolution
     private const string CommunicationIdAttribute = "sprk_communicationid";
     private const string CommunicationInternetMessageIdAttribute = "sprk_internetmessageid";
 
-    /// <summary>Task 157 fix round 2b: the communication's association status, read with its record for the identity answer.</summary>
-    internal const string CommunicationAssociationStatusAttribute = "sprk_associationstatus";
-
     // Task 157a: the communication's state. Its Access Permission is read through InheritedAccessPermission.Column, the one
     // constant for that column (ArchTest DocumentAccessPermissionWriterGuardTests).
     private const string StateCodeAttribute = "statecode";
@@ -526,7 +523,6 @@ public static class DocumentUrlIdentityResolution
         {
             ColumnSet = new ColumnSet(CommunicationRegardingAttributes
                 .Append(Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column)
-                .Append(CommunicationAssociationStatusAttribute)
                 .ToArray()),
             TopCount = 1,
         };
@@ -557,8 +553,7 @@ public static class DocumentUrlIdentityResolution
             : new EmailCommunication(
                 row.Id,
                 CommunicationRecordOf(row),
-                row.GetAttributeValue<OptionSetValue>(Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column)?.Value,
-                row.GetAttributeValue<OptionSetValue>(CommunicationAssociationStatusAttribute)?.Value);
+                row.GetAttributeValue<OptionSetValue>(Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column)?.Value);
     }
 
     /// <summary>
@@ -567,9 +562,7 @@ public static class DocumentUrlIdentityResolution
     /// <param name="Id">The <c>sprk_communicationid</c>.</param>
     /// <param name="Record">The record it is filed to, or <see langword="null"/> when it is filed to none of the four types.</param>
     /// <param name="AccessPermission">Its own <c>sprk_accesspermission</c> value; <see langword="null"/> when not set (Standard).</param>
-    /// <param name="AssociationStatus">Task 157 fix round 2b: its <c>sprk_associationstatus</c> option value; <see langword="null"/> when
-    /// not set. Reaches the answer only with the record, after the caller's checks.</param>
-    public sealed record EmailCommunication(Guid Id, EntityReference? Record, int? AccessPermission, int? AssociationStatus = null);
+    public sealed record EmailCommunication(Guid Id, EntityReference? Record, int? AccessPermission);
 
     /// <summary>
     /// spaarkeai-word-add-in-r1 task 143: the email's STANDALONE attachment documents — saved on their own, without the email
