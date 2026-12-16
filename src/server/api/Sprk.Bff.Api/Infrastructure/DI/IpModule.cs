@@ -58,6 +58,14 @@ public static class IpModule
         services.AddScoped<Sprk.Bff.Api.Services.Ip.IpFactSource>();
         services.AddScoped<Sprk.Bff.Api.Services.Rules.Facts.IIpFactSource>(sp => sp.GetRequiredService<Sprk.Bff.Api.Services.Ip.IpFactSource>());
 
+        // Task 062 (FR-23; owner decision B, 2026-12-16): the rules engine seam. The no-engine default (TryAdd: a host that registers an
+        // engine first keeps it; rules-engine task 412's RulesEngineIpGateway replaces it), THE fixed-body app-only writer of a right's
+        // creating Action, and the in-request raiser the child-record hooks call after a right's write commits (scoped: it asks as the
+        // request's caller). Justifications (CLAUDE.md section 11) in each type's remarks and notes/task-062-notes.md.
+        services.TryAddSingleton<Sprk.Bff.Api.Services.Ip.Engine.IIpRulesEngineGateway, Sprk.Bff.Api.Services.Ip.Engine.NoEngineGateway>();
+        services.AddScoped<Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionWriter>();
+        services.AddScoped<Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionRaiser>();
+
         return services;
     }
 }
