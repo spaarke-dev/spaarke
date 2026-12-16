@@ -116,8 +116,8 @@ FIX on two sweep-loop items, both fixed in one commit: F1 (skipped rows starve r
 
 ## Turn-on runbook
 
-- **Precondition per environment:** `sprk_duedate` has DateOnly behaviour (`docs/data-model/sprk_event-date-columns.md` §4). Verify it before enabling: the sweep compares the stored date with the office-local date, so a timestamp-behaviour column shifts misses by the UTC offset. The TaskMissed evaluation (411c-3) also relies on it: its lookup filters `sprk_duedate` `On` the Action's base date on the server, and Dataverse evaluates `On` in the app user's zone for a user-local column, so a 00:00Z due date would read as the previous day west of UTC and every TaskMissed evaluation would end `rules.evaluate.missed_task_not_found`. DEV (spaarkedev1) checked 2026-12-16 (read-only metadata): `sprk_event.sprk_duedate` is Format DateOnly, DateTimeBehavior DateOnly, so the filter is correct there. Every other environment: provisioning must create the column DateOnly / DateOnly, and the deploy checks it.
-- **First enable, or a switch off for a while (known limit K1, narrowed by 411c-4):** since E-3 (owner 2026-12-16, option b) the final delivery counts from each miss's FIRST attempt (`NoticeRetryDays` = 2 office-local days after it), kept in the sweep's cache under `rules:miss-sweep:first-attempt:{MissRunId}`, for the notice and the TaskMissed record alike. So a backlog Task's first attempt is no longer final: a transient fault is retried for two days. **What remains of K1:** from 14 office-local days after the due date every attempt is final (`FinalDeliveryCapDays`, the bound on a lost entry), so a backlog Task more than 14 days overdue at turn-on still gets one try, and one transient fault on it drops that notice or TaskMissed (coded, counted: the Notify codes, e.g. `rules.notify.access_unverified`, and `miss.task_missed.dropped`) and the Task is marked. A Redis outage or eviction never drops earlier (a lost entry is a first attempt); it can only keep a faulting miss open up to the cap. Expect a burst of marks and notices on the first runs.
+- **Precondition per environment:** `sprk_duedate` has DateOnly behaviour (`docs/data-model/sprk_event-date-columns.md` §4). Verify it before enabling: the sweep compares the stored date with the office-local date, so a timestamp-behaviour column shifts misses by the UTC offset. The TaskMissed evaluation (411c-3) also relies on it: its lookup filters `sprk_duedate` `On` the Action's base date on the server, and Dataverse evaluates `On` in the app user's zone for a user-local column, so a 00:00Z due date would read as the previous day west of UTC and every TaskMissed evaluation would end `rules.evaluate.missed_task_not_found`. DEV (spaarkedev1) checked 2026-12-16 (read-only metadata): `sprk_event.sprk_duedate` is Format DateOnly, DateTimeBehavior DateOnly, so the filter is correct there. Every other environment: provisioning must create the column DateOnly / DateOnly, and the deploy checks it. **Per environment (411c-4 uac-r2 pass 2, 2026-12-16):** (1) DEV spaarkedev1: verified (above). (2) SpaarkeMaster source: defines `sprk_duedate` with Behavior 2 = DateOnly (coordinator: the 1.4.0.0 source); checked in this worktree, `src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Event/Entity.xml` (master 126bbf399b, whose `Solution.xml` still reads 1.3.9.0): Type datetime, Format date, Behavior 2. (3) ACME: verified DateOnly on 1.3.9.0, rechecked after the 1.4.0.0 import by provisioning-r1 (as relayed by the coordinator; not checked here, no live access).
+- **First enable, or a switch off for a while (known limit K1, narrowed by 411c-4):** since E-3 (owner 2026-12-16, option b) the final delivery counts from each miss's FIRST attempt (`NoticeRetryDays` = 2 office-local days after it), kept in the sweep's cache under `rules:miss-sweep:first-attempt:{MissRunId}`, for the notice and the TaskMissed record alike. So a backlog Task's first attempt is no longer final: a transient fault is retried for two days. **What remains of K1:** from 14 office-local days after the due date every attempt is final (`FinalDeliveryCapDays`, the bound on a lost entry), so a backlog Task 14 or more office-local days overdue at turn-on (the code is final at `localToday >= due + 14`) still gets one try, and one transient fault on it drops that notice or TaskMissed (coded, counted: the Notify codes, e.g. `rules.notify.access_unverified`, and `miss.task_missed.dropped`) and the Task is marked. A Redis outage or eviction never drops earlier (a lost entry is a first attempt); it can only keep a faulting miss open up to the cap. Expect a burst of marks and notices on the first runs.
 - **Keep `Rules__MissSweep__Enabled` OFF until the H-1 follow-up lands (coordinator, uac-r2 pass 2 on 411c-2).** A miss marked while TaskMissed recording is off is closed, and the sweep never reads a closed Task again, so it never gets its TaskMissed Action later (known limit K-5 below). Turn both on together once H-1 is on master (H-1 is task 411c-3; the owner's turn-on decision and E-3 still apply).
 - [x] **Before turn-on (uac-r2 on 411c-3, K-10): done in 411c-4.** The K-1 confirmed right is read once per source Action per sweep run (a run-scoped map passed to `RecordMissAsync`; faults never kept; nothing kept across runs), so a backlog runs one run search per source Action, not per miss.
 - [x] **Before turn-on (E-3): done in 411c-4** (owner 2026-12-16, option b): the 2-day final window counts from the first attempt (above, K1).
@@ -822,8 +822,9 @@ With null, every miss reads. No new type, registration or DI. The ArchTest pin (
 - **K-18 (K2).** A mark conflict or a row fault also starts the window, though no notice or record faulted. A later run's notice fault is then dropped sooner. Harmless: the first attempt's outbox rows and TaskMissed claim are found done under the same run id.
 - **K-19 (K1).** Cancellation while the first attempt is being written in the `finally` replaces the row's original exception with the cancellation. This happens only while the run is stopping.
 - **K-20 (K4).** One cache read per decided miss below the cap (and one write per first retry), on top of the row's Dataverse calls. With a slow Redis this adds to the run's time; a read that faults is a retry (above).
-- **K-21 (K, the owner is confirming the value).** The 14-day cap (`FinalDeliveryCapDays`). Runbook K1 says what it costs: a backlog Task first seen 14 or more office-local days after its due date gets one try.
-- **Accepted by uac-r2 (pass 1, 2026-12-16):** K-18, K-19, K-20 and K-21 (the cap's value pending the owner's confirmation).
+- **K-21 (K; CLOSED, owner 2026-12-16 in the 411c-4 session: "Keep 14 days").** The 14-day cap (`FinalDeliveryCapDays`). Runbook K1 says what it costs: a backlog Task first seen 14 or more office-local days after its due date gets one try.
+- **Accepted by uac-r2 (pass 1, 2026-12-16):** K-18, K-19, K-20 and K-21 (the cap's value: owner "Keep 14 days", 2026-12-16).
+- **K-22 (K, accepted by uac-r2 pass 2).** The first-attempt key family (`rules:miss-sweep:first-attempt:{MissRunId}`) and the existing `rules:miss-sweep:cursor` are not listed in `SystemCacheKeys`. Nothing enforces that list, and both hold ids and dates only.
 
 **Adversarial pass (Opus, one full pass, on 5f8b8f21ed).**
 - **F1, fixed in the follow-up commit.** The 3-argument `RecordMissAsync` overload called the 4-argument one, so `CompletionActionEnqueuer` became a caller in the ArchTest pin and the full ArchTest run failed (3,540 / 3,541). Fix: one method with a required nullable `sourceRights`. The pin is unchanged; its two controls and the test call sites pass the map or null.
@@ -920,3 +921,29 @@ uac-r2 pass 1 at `b88fa808f3`: CHANGES, two test gaps. The window, clamp, cap, f
 | Seam (`Seam.Rules`) | 62 / 62 |
 | ArchTests, full | 3,541 / 3,541 |
 | Packages, DI, endpoints | no change |
+
+### 411c-4 uac-r2 pass 2 (2026-12-16)
+
+uac-r2 pass 2 at `d79a1aee2d`: CHANGES, small; no F1 or F2. Code and test in `e04ab9d11c`; notes in the commit after it. New commits only; nothing pushed.
+
+1. **F3.** The future-entry theory gains a stored date of today + 1 (`2027-03-05` at a run on 2027-03-04), which kills mutant PC (`date <= localToday.AddDays(1)`).
+2. **F4.** The runbook K1 now says "14 or more office-local days overdue" (the code is final at `localToday >= due + 14`). `FirstAttemptLifetime`'s comment says a first attempt is written at most 13 days after the due date; the lifetime is still 4 to 14 days.
+3. **Notes.**
+   - K-21 is closed with the owner's answer.
+   - K-22 is recorded as accepted.
+   - The runbook precondition now gives the DateOnly status per environment. The SpaarkeMaster source's `sprk_duedate` (Behavior 2, Format date) was checked in this worktree. The ACME recheck after the 1.4.0.0 import is as relayed.
+
+| Seed | Break | Red |
+|---|---|---|
+| PC | `date <= localToday.AddDays(1)` (a stored first attempt of today + 1 kept) | 1: the future-entry theory, `2027-03-05` |
+
+Restored byte-equal (md5 checked).
+
+**Gates** (at `e04ab9d11c`).
+
+| Gate | Result |
+|---|---|
+| Format (`--verify-no-changes`, the 2 changed `.cs` files) | exit 0 |
+| BFF and unit-test builds, `-warnaserror` | 0 warnings, 0 errors |
+| `Sweeps.Miss` | 272 / 272 |
+| Unit, filtered (`MissSweep\|TaskMissed\|Miss`) | 7,896 passed, 4 skipped, 0 failed |
