@@ -1,14 +1,18 @@
 using System.Collections.Concurrent;
+using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse.Invariants;
-using Spaarke.Dataverse.Ip;
-using Sprk.Bff.Api.Services.Dataverse;
-using Sprk.Bff.Api.Services.RecordCreation;
 
-namespace Sprk.Bff.Api.Services.Ip;
+namespace Spaarke.Dataverse.Ip.Registration;
 
 /// <summary>
-/// spaarke-ip-module-r1 task 029b (design-4043 §12 decisions 1 and 5): the BFF's loaders of the <see cref="IpRuleFacts"/> the family,
-/// identity and classification cores read, over the check's reader (the caller's, <see cref="InvoiceFamilyCoreRecordGuard.RecordLookup"/>)
+/// The class rows (design items) already on a right, listed in <paramref name="table"/> (task 051): <c>null</c> when the list could not
+/// be read, so the rule that asked fails closed. Same shape as the BFF's <c>IpClassDesignRules.Siblings</c>, which it adapts.
+/// </summary>
+public delegate Task<IReadOnlyList<Guid>?> IpClassDesignSiblings(string table, Guid rightId, CancellationToken ct);
+
+/// <summary>
+/// spaarke-ip-module-r1 task 029b (design-4043 §12 decisions 1 and 5), moved from the BFF to <c>Spaarke.Dataverse</c> in task 029f: the loaders of the <see cref="IpRuleFacts"/> the family,
+/// identity and classification cores read, over the check's reader (the BFF passes the caller's, <see cref="IpRecordLookup"/>)
 /// and the caller's filing-type list (<see cref="IpFilingTypeReader.FilingTypeSiblings"/>). Each read goes through the same
 /// <see cref="IpFilingTypeReader"/> function the rules called before the move, and its read state travels in the value: a record that
 /// does not exist is left out (absent), one the caller cannot read is <see cref="IpReadState.Unreadable"/>. Nothing is ever left
@@ -24,28 +28,33 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// repeat them. Cost of doing nothing: the moved cores would have no BFF loader, so the BFF could not run them.</para>
 /// <para>ADR-010: constructed per check, no DI registration. ADR-015: nothing here logs.</para>
 /// </remarks>
-internal sealed class IpRuleFactLoaders
+public sealed class IpRuleFactLoaders
 {
-    // The loaders read through the reader they are given (the caller's on the write path); the registry contract asks for a
-    // context, which none of them reads.
-    private static readonly InvariantWriteContext WritePath =
-        new(new InvariantPrincipal.SystemPrincipal("ip-write-path"), correlationId: null);
-
-    private readonly InvoiceFamilyCoreRecordGuard.RecordLookup? _read;
+    private readonly IpRecordLookup? _read;
     private readonly IpFilingTypeReader.FilingTypeSiblings? _siblings;
-    private readonly IpClassDesignRules.Siblings? _classRows;
+    private readonly IpClassDesignSiblings? _classRows;
+    // The loaders read through the reader they are given (the caller's on the BFF write path); the registry contract asks for a
+    // context, which none of them reads. LoadAsync and RunAsync hand the one they were built with to each loader; a registry host
+    // passes its own to every loader it calls, so it builds none here (task 029f: nothing in Spaarke.Dataverse.Ip builds a principal).
+    private readonly InvariantWriteContext? _context;
     // Shared by the filing-type and siblings loaders; a registry host may run them in parallel (task 029e). Only reads are cached,
     // never a miss, and each loader still reads keys one at a time in their order, so the BFF's reads are unchanged.
     private readonly ConcurrentDictionary<Guid, IpFilingType> _filingTypes = new();
     private readonly Dictionary<ReferenceFactKind, IReferenceFactLoader> _loaders;
 
-    internal IpRuleFactLoaders(
-        InvoiceFamilyCoreRecordGuard.RecordLookup? read, IpFilingTypeReader.FilingTypeSiblings? siblings,
-        IpClassDesignRules.Siblings? classRows = null)
+    /// <param name="read">The check's reader (<c>null</c>: none, so a check that needs one fails closed).</param>
+    /// <param name="siblings">The filing-type list reader, for the one rule that lists rows.</param>
+    /// <param name="classRows">The class-row (design-item) list reader, for the one-class and one-design rule.</param>
+    /// <param name="context">The context <see cref="LoadAsync"/> and <see cref="RunAsync"/> call the loaders with; none of them reads it.
+    /// A host that only takes <see cref="Loaders"/> (<see cref="IpInvariantRegistration.Loaders"/>) needs none.</param>
+    public IpRuleFactLoaders(
+        IpRecordLookup? read, IpFilingTypeReader.FilingTypeSiblings? siblings,
+        IpClassDesignSiblings? classRows = null, InvariantWriteContext? context = null)
     {
         _read = read;
         _siblings = siblings;
         _classRows = classRows;
+        _context = context;
         IReferenceFactLoader[] loaders =
         [
             new FilingTypeLoader(this), new DiscriminatorLoader(this), new OfficeLoader(this), new ParentLoader(this),
@@ -56,17 +65,19 @@ internal sealed class IpRuleFactLoaders
     }
 
     /// <summary>The loaders, one per <see cref="IpRuleFacts"/> kind.</summary>
-    internal IReadOnlyCollection<IReferenceFactLoader> Loaders => _loaders.Values;
+    public IReadOnlyCollection<IReferenceFactLoader> Loaders => _loaders.Values;
 
     /// <summary>Loads <paramref name="facts"/> into a snapshot of their own, one loader call per kind, in the order given.</summary>
-    internal async Task<IReferenceSnapshot> LoadAsync(IReadOnlyList<ReferenceFactRequest> facts, CancellationToken ct)
+    public async Task<IReferenceSnapshot> LoadAsync(IReadOnlyList<ReferenceFactRequest> facts, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(facts);
+        var context = _context ?? throw new InvalidOperationException(
+            "These loaders were built without a write context: pass one to run them here, or call each loader with the host's own.");
         var builder = new ReferenceSnapshot.Builder();
         foreach (var kind in facts.Select(f => f.Kind).Distinct())
         {
             var keys = facts.Where(f => f.Kind == kind).Select(f => f.Key).ToList();
-            await _loaders[kind].LoadIntoAsync(keys, WritePath, builder, ct).ConfigureAwait(false);
+            await _loaders[kind].LoadIntoAsync(keys, context, builder, ct).ConfigureAwait(false);
         }
 
         return builder.Build();
@@ -75,7 +86,7 @@ internal sealed class IpRuleFactLoaders
     /// <summary>
     /// Runs the staged core <paramref name="plan"/> until it decides or derives, loading each fact it asks for and running it again.
     /// </summary>
-    internal async Task<IpRuleStep> RunAsync(Func<IReferenceSnapshot, IpRuleStep> plan, CancellationToken ct)
+    public async Task<IpRuleStep> RunAsync(Func<IReferenceSnapshot, IpRuleStep> plan, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(plan);
         var loaded = new Stacked();
@@ -90,38 +101,18 @@ internal sealed class IpRuleFactLoaders
         }
     }
 
-    /// <summary>The pre-write result of a decided step (today's refusals: not-found, undecided or refused, with the core's code).</summary>
-    internal static PreWriteResult ToResult(IpRuleStep step) => step switch
-    {
-        IpRuleStep.Decided decided => ToResult(decided.Finding),
-        _ => throw new InvalidOperationException($"An IP rule core ended at {step.GetType().Name}, not at a decision."),
-    };
-
-    /// <summary>The pre-write result of <paramref name="finding"/> (<c>null</c> admits).</summary>
-    internal static PreWriteResult ToResult(IpFinding? finding) =>
-        ToRefusal(finding) is { } refusal ? PreWriteResult.Refuse(refusal) : PreWriteResult.Admit;
-
-    /// <summary>The pre-write refusal of <paramref name="finding"/>; <c>null</c> when there is none.</summary>
-    internal static PreWriteRefusal? ToRefusal(IpFinding? finding) => finding switch
-    {
-        null => null,
-        { Kind: IpFindingKind.NotFound } => PreWriteRefusal.NotFound(),
-        { Kind: IpFindingKind.Undecided } => PreWriteRefusal.Undecided(finding.Code, finding.Detail),
-        _ => PreWriteRefusal.Refused(finding.Code, finding.Detail),
-    };
-
     private static IpCallerRead<T>? ToCaller<T>(IpRecordRead<T> read)
         where T : class => read.State switch
         {
-            IpRuleRow.ReadState.Missing => null,
-            IpRuleRow.ReadState.Read => IpCallerRead<T>.Of(read.Value),
+            IpRecordReadState.Missing => null,
+            IpRecordReadState.Read => IpCallerRead<T>.Of(read.Value),
             _ => IpCallerRead<T>.Unreadable,
         };
 
     private static IpCallerRead<string> CodeOf(IpRecordRead<string> read) => read.State switch
     {
-        IpRuleRow.ReadState.Missing => IpCallerRead<string>.Missing,
-        IpRuleRow.ReadState.Read => IpCallerRead<string>.Of(read.Value),
+        IpRecordReadState.Missing => IpCallerRead<string>.Missing,
+        IpRecordReadState.Read => IpCallerRead<string>.Of(read.Value),
         _ => IpCallerRead<string>.Unreadable,
     };
 
@@ -193,12 +184,12 @@ internal sealed class IpRuleFactLoaders
 
         protected override async Task<IpCallerRead<IpRecordText>?> ReadOneAsync(Guid id, CancellationToken ct)
         {
-            var (state, row) = await IpRuleRow.ReadAsync(Owner._read, IpNumbering.FilingTypeTable, id,
+            var (state, row) = await IpFilingTypeReader.ReadRowAsync(Owner._read, IpNumbering.FilingTypeTable, id,
                 [IpIdentityRules.FilingTypeDiscriminatorColumn], ct).ConfigureAwait(false);
             return state switch
             {
-                IpRuleRow.ReadState.Missing => null,
-                IpRuleRow.ReadState.Read => IpCallerRead<IpRecordText>.Of(
+                IpRecordReadState.Missing => null,
+                IpRecordReadState.Read => IpCallerRead<IpRecordText>.Of(
                     new IpRecordText(row!.GetAttributeValue<string>(IpIdentityRules.FilingTypeDiscriminatorColumn))),
                 _ => IpCallerRead<IpRecordText>.Unreadable,
             };
@@ -220,8 +211,8 @@ internal sealed class IpRuleFactLoaders
         protected override async Task<IpCallerRead<IpParentFacts>?> ReadOneAsync(Guid id, CancellationToken ct)
         {
             var parent = await IpFilingTypeReader.ReadParentRightAsync(Owner._read, id, ct).ConfigureAwait(false);
-            if (parent.State != IpRuleRow.ReadState.Read)
-                return parent.State == IpRuleRow.ReadState.Missing ? null : IpCallerRead<IpParentFacts>.Unreadable;
+            if (parent.State != IpRecordReadState.Read)
+                return parent.State == IpRecordReadState.Missing ? null : IpCallerRead<IpParentFacts>.Unreadable;
 
             // The parent's filing type's code is read right after the parent, as before the move.
             var code = parent.Value!.FilingTypeId is { } filingType
@@ -240,8 +231,8 @@ internal sealed class IpRuleFactLoaders
             var (state, planned) = await IpFilingTypeReader.ReadIsPlannedAsync(Owner._read, id, ct).ConfigureAwait(false);
             return state switch
             {
-                IpRuleRow.ReadState.Missing => null,
-                IpRuleRow.ReadState.Read => IpCallerRead<IpStageLifecycle>.Of(new IpStageLifecycle(planned)),
+                IpRecordReadState.Missing => null,
+                IpRecordReadState.Read => IpCallerRead<IpStageLifecycle>.Of(new IpStageLifecycle(planned)),
                 _ => IpCallerRead<IpStageLifecycle>.Unreadable,
             };
         }
@@ -253,12 +244,12 @@ internal sealed class IpRuleFactLoaders
 
         protected override async Task<IpCallerRead<IpRightIpType>?> ReadOneAsync(Guid id, CancellationToken ct)
         {
-            var (state, row) = await IpRuleRow.ReadAsync(Owner._read, IpNumbering.RightTable, id, [IpNumbering.IpTypeColumn], ct)
+            var (state, row) = await IpFilingTypeReader.ReadRowAsync(Owner._read, IpNumbering.RightTable, id, [IpNumbering.IpTypeColumn], ct)
                 .ConfigureAwait(false);
             return state switch
             {
-                IpRuleRow.ReadState.Missing => null,
-                IpRuleRow.ReadState.Read => IpCallerRead<IpRightIpType>.Of(
+                IpRecordReadState.Missing => null,
+                IpRecordReadState.Read => IpCallerRead<IpRightIpType>.Of(
                     new IpRightIpType(IpFilingTypeReader.NumberOf(row!, IpNumbering.IpTypeColumn))),
                 _ => IpCallerRead<IpRightIpType>.Unreadable,
             };
@@ -271,13 +262,13 @@ internal sealed class IpRuleFactLoaders
 
         protected override async Task<IpCallerRead<IpLinkTypeFacts>?> ReadOneAsync(Guid id, CancellationToken ct)
         {
-            var (state, row) = await IpRuleRow.ReadAsync(Owner._read, IpLinks.LinkTypeTable, id,
+            var (state, row) = await IpFilingTypeReader.ReadRowAsync(Owner._read, IpLinks.LinkTypeTable, id,
                 [IpLinks.LinkTypeCodeColumn, IpLinks.ApplicableTypesColumn], ct).ConfigureAwait(false);
             return state switch
             {
-                IpRuleRow.ReadState.Missing => null,
-                IpRuleRow.ReadState.Read => IpCallerRead<IpLinkTypeFacts>.Of(new IpLinkTypeFacts(
-                    IpFilingTypeReader.TextOf(row!, IpLinks.LinkTypeCodeColumn), IpLinkRules.ParseApplicable(row!))),
+                IpRecordReadState.Missing => null,
+                IpRecordReadState.Read => IpCallerRead<IpLinkTypeFacts>.Of(new IpLinkTypeFacts(
+                    IpFilingTypeReader.TextOf(row!, IpLinks.LinkTypeCodeColumn), IpFilingTypeReader.ParseLinkApplicable(row!))),
                 _ => IpCallerRead<IpLinkTypeFacts>.Unreadable,
             };
         }
@@ -289,11 +280,11 @@ internal sealed class IpRuleFactLoaders
 
         protected override async Task<IpCallerRead<IpStageFacts>?> ReadOneAsync(Guid id, CancellationToken ct)
         {
-            var read = await IpStatusRules.ReadStageAsync(Owner._read, id, ct).ConfigureAwait(false);
+            var read = await IpFilingTypeReader.ReadStageAsync(Owner._read, id, ct).ConfigureAwait(false);
             return read.State switch
             {
-                IpRuleRow.ReadState.Missing => null,
-                IpRuleRow.ReadState.Read => IpCallerRead<IpStageFacts>.Of(IpStatusRules.ToShared(read.Value!)),
+                IpRecordReadState.Missing => null,
+                IpRecordReadState.Read => IpCallerRead<IpStageFacts>.Of(read.Value!),
                 _ => IpCallerRead<IpStageFacts>.Unreadable,
             };
         }
@@ -305,11 +296,11 @@ internal sealed class IpRuleFactLoaders
 
         protected override async Task<IpCallerRead<IpClosedReasonFacts>?> ReadOneAsync(Guid id, CancellationToken ct)
         {
-            var read = await IpStatusRules.ReadClosedReasonAsync(Owner._read, id, ct).ConfigureAwait(false);
+            var read = await IpFilingTypeReader.ReadClosedReasonAsync(Owner._read, id, ct).ConfigureAwait(false);
             return read.State switch
             {
-                IpRuleRow.ReadState.Missing => null,
-                IpRuleRow.ReadState.Read => IpCallerRead<IpClosedReasonFacts>.Of(IpStatusRules.ToShared(read.Value!)),
+                IpRecordReadState.Missing => null,
+                IpRecordReadState.Read => IpCallerRead<IpClosedReasonFacts>.Of(read.Value!),
                 _ => IpCallerRead<IpClosedReasonFacts>.Unreadable,
             };
         }
@@ -325,10 +316,10 @@ internal sealed class IpRuleFactLoaders
 
         protected override async Task<IpCallerRead<IpRightClassFacts>?> ReadOneAsync(Guid id, CancellationToken ct)
         {
-            var (state, row) = await IpRuleRow.ReadAsync(Owner._read, IpNumbering.RightTable, id,
+            var (state, row) = await IpFilingTypeReader.ReadRowAsync(Owner._read, IpNumbering.RightTable, id,
                 [IpNumbering.IpTypeColumn, IpFilingTypeReader.LookupSelect(IpNumbering.OfficeColumn)], ct).ConfigureAwait(false);
-            if (state != IpRuleRow.ReadState.Read)
-                return state == IpRuleRow.ReadState.Missing ? null : IpCallerRead<IpRightClassFacts>.Unreadable;
+            if (state != IpRecordReadState.Read)
+                return state == IpRecordReadState.Missing ? null : IpCallerRead<IpRightClassFacts>.Unreadable;
 
             IpCallerRead<IpOffice>? office = null;
             if (IpFilingTypeReader.LookupOf(row!, IpNumbering.OfficeColumn) is { } officeId)

@@ -3,18 +3,11 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse.Invariants;
 using Spaarke.Dataverse.Ip;
+using Spaarke.Dataverse.Ip.Registration;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.RecordCreation;
 
 namespace Sprk.Bff.Api.Services.Ip;
-
-/// <summary>
-/// What the allocator reads, app-only: a record by id and a query. The create path passes <c>IGenericEntityService</c>
-/// (<see cref="IpReferenceNumberAllocator"/> never sees the caller: a caller may not read every row that holds a number).
-/// </summary>
-internal sealed record IpNumberReads(
-    InvoiceFamilyCoreRecordGuard.RecordLookup Record,
-    Func<QueryExpression, CancellationToken, Task<EntityCollection>> Query);
 
 /// <summary>
 /// spaarke-ip-module-r1 task 024 (FR-15, NFR-01; design 5.7): the firm's reference number of a family or a right, assigned in the
@@ -74,7 +67,7 @@ internal static class IpReferenceNumberAllocator
     internal const int MaxAttempts = 10;
 
     /// <summary>The most numbers one sequence read looks at (one Dataverse page of one short column).</summary>
-    internal const int ScanLimit = 5000;
+    internal const int ScanLimit = IpNumberingFactLoaders.ScanLimit;
 
     internal const string ClientColumn = IpNumbering.ClientColumn;
     internal const string ClientTable = IpNumbering.ClientTable;
@@ -131,7 +124,7 @@ internal static class IpReferenceNumberAllocator
         if (!Numbers(row.Table))
             throw new ArgumentException($"'{row.Table}' carries no reference number this allocator assigns.", nameof(row));
 
-        var facts = new IpNumberingFactLoaders(reads, now);
+        var facts = IpRuleFactAdapters.NumberingLoaders(reads, now);
         var step = await facts.PlanAsync(InputOf(row), ct).ConfigureAwait(false);
         return step switch
         {
@@ -200,7 +193,7 @@ internal static class IpReferenceNumberAllocator
             catch (Exception ex) when (isDuplicateKey(ex))
             {
                 // The shared core decides who holds the number (task 029a); a fresh create has no row of its own yet.
-                var held = await new IpNumberingFactLoaders(reads, default).HeldAsync(plan.Table, norm, ct).ConfigureAwait(false);
+                var held = await IpRuleFactAdapters.NumberingLoaders(reads, default).HeldAsync(plan.Table, norm, ct).ConfigureAwait(false);
                 if (IpNumbering.HolderOf(held, selfId: null) != IpNumberHolder.Other)
                 {
                     // The key that refused the write is not the number's (a right's identity key): not this loop's to settle.
@@ -237,7 +230,7 @@ internal static class IpReferenceNumberAllocator
     internal static async Task<bool> HoldsAsync(string table, string norm, IpNumberReads reads, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(reads);
-        var held = await new IpNumberingFactLoaders(reads, default).HeldAsync(table, norm, ct).ConfigureAwait(false);
+        var held = await IpRuleFactAdapters.NumberingLoaders(reads, default).HeldAsync(table, norm, ct).ConfigureAwait(false);
         return IpNumbering.HolderOf(held, selfId: null) == IpNumberHolder.Other;
     }
 

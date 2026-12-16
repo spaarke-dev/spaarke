@@ -4,6 +4,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using IpFilingType = Spaarke.Dataverse.Ip.IpFilingType;
+using Spaarke.Dataverse.Ip.Registration;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.RecordCreation;
@@ -196,18 +197,18 @@ public class IpLinkRulesTests
             return e;
         }
 
-        IpLinkRules.ParseApplicable(Row("659490000,659490003")).Should().Equal(Patent, Trademark);
-        IpLinkRules.ParseApplicable(Row("659490002")).Should().Equal(Design);
-        IpLinkRules.ParseApplicable(Row(new OptionSetValueCollection([new OptionSetValue(659490001), new OptionSetValue(659490002)])))
+        IpFilingTypeReader.ParseLinkApplicable(Row("659490000,659490003")).Should().Equal(Patent, Trademark);
+        IpFilingTypeReader.ParseLinkApplicable(Row("659490002")).Should().Equal(Design);
+        IpFilingTypeReader.ParseLinkApplicable(Row(new OptionSetValueCollection([new OptionSetValue(659490001), new OptionSetValue(659490002)])))
             .Should().Equal(UtilityModel, Design);
-        IpLinkRules.ParseApplicable(Row(new OptionSetValue(659490003))).Should().Equal(Trademark);
+        IpFilingTypeReader.ParseLinkApplicable(Row(new OptionSetValue(659490003))).Should().Equal(Trademark);
 
         // A reference-data fault is never "applies to nothing": it is not read.
-        IpLinkRules.ParseApplicable(Row(null)).Should().BeNull();
-        IpLinkRules.ParseApplicable(Row("")).Should().BeNull();
-        IpLinkRules.ParseApplicable(Row("659490000,abc")).Should().BeNull();
-        IpLinkRules.ParseApplicable(Row(new OptionSetValueCollection())).Should().BeNull();
-        IpLinkRules.ParseApplicable(new Entity(IpLinkRules.LinkTypeTable, Guid.NewGuid())).Should().BeNull("the column is absent");
+        IpFilingTypeReader.ParseLinkApplicable(Row(null)).Should().BeNull();
+        IpFilingTypeReader.ParseLinkApplicable(Row("")).Should().BeNull();
+        IpFilingTypeReader.ParseLinkApplicable(Row("659490000,abc")).Should().BeNull();
+        IpFilingTypeReader.ParseLinkApplicable(Row(new OptionSetValueCollection())).Should().BeNull();
+        IpFilingTypeReader.ParseLinkApplicable(new Entity(IpLinkRules.LinkTypeTable, Guid.NewGuid())).Should().BeNull("the column is absent");
     }
 
     // =====================================================================================
@@ -578,7 +579,7 @@ public class IpLinkRulesTests
                 foreach (var row in doc.RootElement.GetProperty("rows").EnumerateArray())
                 {
                     var entity = ToEntity("sprk_iplinktype_ref", row, "sprk_iplinktype_refid");
-                    var applicable = IpLinkRules.ParseApplicable(entity) ?? throw new InvalidOperationException("a seed link type with no applicable types");
+                    var applicable = IpFilingTypeReader.ParseLinkApplicable(entity) ?? throw new InvalidOperationException("a seed link type with no applicable types");
                     linkTypes[(string)entity["sprk_code"]] = (entity, applicable);
                 }
             }

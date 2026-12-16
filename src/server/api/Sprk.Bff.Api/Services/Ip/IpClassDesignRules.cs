@@ -150,9 +150,9 @@ internal static class IpClassDesignRules
         var basis = row.Number(FilingBasisColumn)
             ?? (row.Values.TryGetValue(FilingBasisColumn, out var named) && named is not null ? long.MinValue : (long?)null);
         var input = new IpClassDesignRow(row.Table, row.Lookup(RightColumn), basis, row.SelfId, IpClassDesignScope.Stored);
-        var step = await new IpRuleFactLoaders(read, null, row.ClassDesignSiblings)
+        var step = await IpRuleFactAdapters.Loaders(read, null, row.ClassDesignSiblings)
             .RunAsync(refs => IpClassDesign.Plan(input, refs), ct).ConfigureAwait(false);
-        return IpRuleFactLoaders.ToResult(step);
+        return IpRuleFactAdapters.ToResult(step);
     }
 
     /// <summary>

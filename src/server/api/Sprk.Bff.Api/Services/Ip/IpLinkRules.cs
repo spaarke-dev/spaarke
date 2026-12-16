@@ -98,45 +98,6 @@ internal static class IpLinkRules
         CheckParentAsync);
 
     // =====================================================================================
-    // The link row: the pure parts
-    // =====================================================================================
-
-    /// <summary>
-    /// The link type's applicable right types, from the value a reader returns for the multi-select: the Web API's text
-    /// (<c>"659490000,659490001"</c>, one value without a comma), the SDK's collection or a single option. <c>null</c> when the column is
-    /// absent, empty or holds a value that is not a choice number: a reference-data fault, never "applies to nothing" (fail closed).
-    /// </summary>
-    internal static IReadOnlyList<long>? ParseApplicable(Entity linkType)
-    {
-        ArgumentNullException.ThrowIfNull(linkType);
-        if (!linkType.Attributes.TryGetValue(ApplicableTypesColumn, out var value))
-            return null;
-
-        IEnumerable<long>? parsed = value switch
-        {
-            OptionSetValueCollection collection => collection.Select(o => (long)o.Value),
-            OptionSetValue option => [option.Value],
-            string text => ParseNumbers(text),
-            _ => null,
-        };
-        var list = parsed?.ToList();
-        return list is { Count: > 0 } ? list : null;
-
-        static IEnumerable<long>? ParseNumbers(string text)
-        {
-            var numbers = new List<long>();
-            foreach (var part in text.Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            {
-                if (!long.TryParse(part, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number))
-                    return null;
-                numbers.Add(number);
-            }
-
-            return numbers;
-        }
-    }
-
-    // =====================================================================================
     // The link row: the write-path core
     // =====================================================================================
 
@@ -156,8 +117,8 @@ internal static class IpLinkRules
         // caller in that order; an admitted link fills its outside number's key copy.
         var input = new IpLinkRow(row.Lookup(FromRightColumn), row.Lookup(ToRightColumn), row.Lookup(LinkTypeColumn),
             row.Lookup(OutsideOfficeColumn), row.Text(OutsideNumberColumn), row.Values.TryGetValue(OutsideDateColumn, out var date) ? date : null);
-        var step = await new IpRuleFactLoaders(read, null).RunAsync(refs => IpLinks.Plan(input, refs), ct).ConfigureAwait(false);
-        return step is IpRuleStep.Add add ? PreWriteResult.Add(add.Columns) : IpRuleFactLoaders.ToResult(step);
+        var step = await IpRuleFactAdapters.Loaders(read, null).RunAsync(refs => IpLinks.Plan(input, refs), ct).ConfigureAwait(false);
+        return step is IpRuleStep.Add add ? PreWriteResult.Add(add.Columns) : IpRuleFactAdapters.ToResult(step);
     }
 
     // =====================================================================================
@@ -233,8 +194,8 @@ internal static class IpLinkRules
         // Task 029c: the shared core (IpLinks.PlanLinkChange) decides; the filing type, then (for one with required links) the stage.
         var input = new IpLinkChangeRow(right.Lookup(IpIdentity.FilingTypeColumn), right.Lookup(IpClassificationRules.StageColumn),
             currentLinkTypeCodes, removedCode, replacementCode);
-        var step = await new IpRuleFactLoaders(read, null).RunAsync(refs => IpLinks.PlanLinkChange(input, refs), ct).ConfigureAwait(false);
-        return IpRuleFactLoaders.ToResult(step);
+        var step = await IpRuleFactAdapters.Loaders(read, null).RunAsync(refs => IpLinks.PlanLinkChange(input, refs), ct).ConfigureAwait(false);
+        return IpRuleFactAdapters.ToResult(step);
     }
 
     // =====================================================================================

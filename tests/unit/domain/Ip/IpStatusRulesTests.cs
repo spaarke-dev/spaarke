@@ -35,6 +35,8 @@ public class IpStatusRulesTests
     private static readonly Guid Expired = Guid.Parse("a0230000-0000-4000-8000-0000000000a5");
     private static readonly Guid NoStateReason = Guid.Parse("a0230000-0000-4000-8000-0000000000a6");
     private static readonly Guid NoFlagReason = Guid.Parse("a0230000-0000-4000-8000-0000000000a7");
+    private static readonly Guid NullFlagReason = Guid.Parse("a0230000-0000-4000-8000-0000000000a8");
+    private static readonly Guid MaybeFlagReason = Guid.Parse("a0230000-0000-4000-8000-0000000000a9");
     private static readonly Guid Missing = Guid.Parse("a0230000-0000-4000-8000-0000000000ff");
 
     private static Entity Stage(string code, long ipType, long lifecycle, long? state, long? stage) => new("sprk_ipstage_ref")
@@ -52,6 +54,18 @@ public class IpStatusRulesTests
         ["sprk_nonroutine"] = nonRoutine ? "true" : "false",
         ["sprk_st27state"] = state?.ToString(),
         ["sprk_continuedinlaterfilings"] = continued ? "true" : "false",
+    };
+
+    /// <summary>
+    /// A closed-reason row as the BFF's reader builds it (<c>OwnedChildWrite.CallerDisplayRecords</c>): every column asked is present,
+    /// and a column the record has no value for is present with a <c>null</c> value. Task 029f review F3.
+    /// </summary>
+    private static Entity AskedReason(string code, string? nonRoutine) => new("sprk_ipclosedreason_ref")
+    {
+        ["sprk_code"] = code,
+        ["sprk_nonroutine"] = nonRoutine,
+        ["sprk_st27state"] = NotActive.ToString(),
+        ["sprk_continuedinlaterfilings"] = null,
     };
 
     /// <summary>The reference rows of the seed these tests need (task 017's mapping), and how often each table was read.</summary>
@@ -73,6 +87,8 @@ public class IpStatusRulesTests
             [Expired] = Reason("EXPIRED", false, Terminated),
             [NoStateReason] = Reason("BROKEN", false, null),
             [NoFlagReason] = new Entity("sprk_ipclosedreason_ref") { ["sprk_code"] = "NOFLAG", ["sprk_st27state"] = NotActive.ToString() },
+            [NullFlagReason] = AskedReason("NULLFLAG", null),
+            [MaybeFlagReason] = AskedReason("MAYBEFLAG", "maybe"),
         };
 
         public List<(string Table, Guid Id)> Reads { get; } = [];
@@ -231,6 +247,30 @@ public class IpStatusRulesTests
     {
         var resolution = await IpStatusRules.ResolveAsync(
             Right(Patent, ClosedStage, NoFlagReason), new Reference().Reader, CancellationToken.None);
+
+        resolution.Refusal!.Code.Should().Be(IpErrorCodes.CheckFailed);
+        resolution.Refusal.IsUndecided.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task AClosedReason_WhoseNonRoutineColumnIsPresentButNull_IsUnreadable_NeverTakenAsRoutine()
+    {
+        var resolution = await IpStatusRules.ResolveAsync(
+            Right(Patent, ClosedStage, NullFlagReason), new Reference().Reader, CancellationToken.None);
+
+        resolution.Refusal!.Code.Should().Be(IpErrorCodes.CheckFailed);
+        resolution.Refusal.IsUndecided.Should().BeTrue();
+    }
+
+    /// <summary>
+    /// Task 029f review: before 029f any text in <c>sprk_nonroutine</c> read as routine on the BFF path; a text that is not a yes/no
+    /// ("maybe") is now undecided there too. A fail-closed tightening of the BFF's behaviour.
+    /// </summary>
+    [Fact]
+    public async Task AClosedReason_WhoseNonRoutineColumnIsATextThatIsNotAYesNo_IsUnreadable_OnTheBffPath()
+    {
+        var resolution = await IpStatusRules.ResolveAsync(
+            Right(Patent, ClosedStage, MaybeFlagReason), new Reference().Reader, CancellationToken.None);
 
         resolution.Refusal!.Code.Should().Be(IpErrorCodes.CheckFailed);
         resolution.Refusal.IsUndecided.Should().BeTrue();

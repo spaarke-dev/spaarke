@@ -1,4 +1,5 @@
 using Spaarke.Dataverse.Ip;
+using Spaarke.Dataverse.Ip.Registration;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.RecordCreation;
 
@@ -117,9 +118,6 @@ internal static class IpStatusRules
     /// <summary>What <see cref="ResolveAsync"/> came to: a refusal, or the derived columns with the rows they came from.</summary>
     internal sealed record Resolution(PreWriteRefusal? Refusal, Derived? Derived, IpStage? Stage, IpClosedReason? ClosedReason);
 
-    private static readonly string[] StageColumns = ["sprk_code", "sprk_iptype", LifecycleColumn, St27StateColumn, St27StageColumn];
-    private static readonly string[] ClosedReasonColumns = ["sprk_code", "sprk_nonroutine", St27StateColumn, "sprk_continuedinlaterfilings"];
-
     /// <summary>
     /// The status of <paramref name="row"/> (a right; any other table has none), reading the stage and closed reason it names through
     /// <paramref name="read"/>. The closed reason is read only for a closing stage; a cheap refusal decides before the second read.
@@ -134,11 +132,11 @@ internal static class IpStatusRules
         // reason, read as the caller in that order.
         var input = new IpStatusRow(row.Lookup(IpClassificationRules.StageColumn), row.Lookup(ClosedReasonColumn),
             row.Number(IpIdentity.IpTypeColumn), row.Names(LifecycleColumn), row.Number(LifecycleColumn));
-        var step = await new IpRuleFactLoaders(read, null).RunAsync(refs => IpStatus.Plan(input, refs), ct).ConfigureAwait(false);
+        var step = await IpRuleFactAdapters.Loaders(read, null).RunAsync(refs => IpStatus.Plan(input, refs), ct).ConfigureAwait(false);
         if (step is not IpRuleStep.Status { Outcome: var outcome })
             throw new InvalidOperationException($"The IP status core ended at {step.GetType().Name}, not at a status.");
 
-        return new Resolution(IpRuleFactLoaders.ToRefusal(outcome.Finding), FromShared(outcome.Derived),
+        return new Resolution(IpRuleFactAdapters.ToRefusal(outcome.Finding), FromShared(outcome.Derived),
             FromShared(outcome.Stage), FromShared(outcome.ClosedReason));
     }
 
@@ -172,42 +170,6 @@ internal static class IpStatusRules
                 "a right cannot be created already closed for this reason, because the close must be recorded as a Decision: "
                 + "create the right open, then close it through PATCH /api/ip/rights/{id}/stage, which records the Decision")
             : null;
-
-    // =====================================================================================
-    // Reads
-    // =====================================================================================
-
-    /// <summary>The stage <paramref name="id"/>, through <paramref name="read"/>. A row without a code, IP type or lifecycle is unreadable.</summary>
-    internal static async Task<IpRecordRead<IpStage>> ReadStageAsync(
-        InvoiceFamilyCoreRecordGuard.RecordLookup? read, Guid id, CancellationToken ct)
-    {
-        var (state, row) = await IpRuleRow.ReadAsync(read, IpFilingTypeReader.StageTable, id, StageColumns, ct).ConfigureAwait(false);
-        if (state != IpRuleRow.ReadState.Read)
-            return state == IpRuleRow.ReadState.Missing ? IpRecordRead<IpStage>.Missing : IpRecordRead<IpStage>.Unreadable;
-
-        return IpFilingTypeReader.TextOf(row!, "sprk_code") is { Length: > 0 } code
-               && IpFilingTypeReader.NumberOf(row!, "sprk_iptype") is { } ipType
-               && IpFilingTypeReader.NumberOf(row!, LifecycleColumn) is { } lifecycle
-            ? new IpRecordRead<IpStage>(IpRuleRow.ReadState.Read,
-                new IpStage(id, code, ipType, lifecycle, IpFilingTypeReader.NumberOf(row!, St27StateColumn), IpFilingTypeReader.NumberOf(row!, St27StageColumn)))
-            : IpRecordRead<IpStage>.Unreadable;
-    }
-
-    /// <summary>The closed reason <paramref name="id"/>, through <paramref name="read"/>. A row without a code is unreadable.</summary>
-    internal static async Task<IpRecordRead<IpClosedReason>> ReadClosedReasonAsync(
-        InvoiceFamilyCoreRecordGuard.RecordLookup? read, Guid id, CancellationToken ct)
-    {
-        var (state, row) = await IpRuleRow.ReadAsync(read, ClosedReasonTable, id, ClosedReasonColumns, ct).ConfigureAwait(false);
-        if (state != IpRuleRow.ReadState.Read)
-            return state == IpRuleRow.ReadState.Missing ? IpRecordRead<IpClosedReason>.Missing : IpRecordRead<IpClosedReason>.Unreadable;
-
-        // A row that does not say whether its close is non-routine cannot be decided (fail closed), never taken as routine.
-        return IpFilingTypeReader.TextOf(row!, "sprk_code") is { Length: > 0 } code && IpFilingTypeReader.TextOf(row!, "sprk_nonroutine") is not null
-            ? new IpRecordRead<IpClosedReason>(IpRuleRow.ReadState.Read,
-                new IpClosedReason(id, code, IpFilingTypeReader.FlagOf(row!, "sprk_nonroutine"), IpFilingTypeReader.NumberOf(row!, St27StateColumn),
-                    IpFilingTypeReader.FlagOf(row!, "sprk_continuedinlaterfilings")))
-            : IpRecordRead<IpClosedReason>.Unreadable;
-    }
 
     // =====================================================================================
     // The shared core's records (task 029d): the BFF keeps its names, so its callers and tests are unchanged

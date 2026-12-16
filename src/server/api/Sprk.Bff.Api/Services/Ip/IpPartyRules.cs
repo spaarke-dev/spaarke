@@ -176,7 +176,7 @@ internal static class IpPartyRules
     {
         ArgumentNullException.ThrowIfNull(links);
         // Task 029c: the shared core's set rule (IpParties.DuplicateOrder), which onboarding's import runs over staged links too.
-        return IpRuleFactLoaders.ToResult(IpParties.DuplicateOrder(links.Select(l => new IpInventorOrder(l.Id, l.FamilyId, l.RightId, l.Order))));
+        return IpRuleFactAdapters.ToResult(IpParties.DuplicateOrder(links.Select(l => new IpInventorOrder(l.Id, l.FamilyId, l.RightId, l.Order))));
     }
 
     // ── Effective parties (inheritance) ──────────────────────────────────────────────────────────────────────────────

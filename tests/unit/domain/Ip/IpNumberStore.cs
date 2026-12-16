@@ -2,6 +2,7 @@ using System.Net;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse.Ip;
+using Spaarke.Dataverse.Ip.Registration;
 using Sprk.Bff.Api.Services.Ip;
 
 namespace Sprk.Bff.Api.Tests.Domain.Ip;
