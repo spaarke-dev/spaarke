@@ -2500,3 +2500,16 @@ Asked IP to confirm: a parent right the caller cannot read is refused check_fail
 - the (derivation, column) pairs are pinned in a snapshot test, and any change is reviewed here;
 - a declaration counts only for the derivation that made it and its table;
 - the 4d derivation is proved against the BFF writer.
+
+## 2026-12-16 — 412-ip pass 1: CHANGES; sweep criterion amended
+
+Head 1996ea26e5, Opus pass 1. No F1: all the entry-point guards are killed by mutants, the caller pin catches every bypass form, and ruling 2 is met.
+
+Fix now:
+- F2: an InProgress run is resubmitted unconditionally, which allows concurrent deliveries (no run lease), an overwritten plan and duplicate Tasks. Treat InProgress as in flight unless it is stale. Pre-existing, to be filed: NoteExecutionStartedAsync does not check ExecutionBegan.
+- F3: async and derived-type caller-pin controls.
+- F4: the K1 wording.
+
+K: K1 (after the fix) to K8; K2 is tied to stamp field security; a deactivated right is accepted on the gateway path; refusal codes stay in server logs.
+
+Ruling 1's sweep criterion is amended, because app-created actions also come from people via BFF seams. A sweep must also require a positive IP marker (the deterministic id recomputed, or a field-secured marker), modifiedby = app with modifiedonbehalfby null, and an active right and filing type. Sent to rules-engine and ip-module.
