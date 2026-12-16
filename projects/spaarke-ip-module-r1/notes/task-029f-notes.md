@@ -107,4 +107,6 @@ Known limits (added by this pass):
 - `now` feeds only the year token of the family number; no refusal depends on it.
 - The no-principal guard does not cover reflection, or `with` on a principal a method was given (that only copies, so it cannot widen anything; the clone scan flags it in `Spaarke.Dataverse.Ip*` anyway).
 
+Results after the fixes: `dotnet build src/server/api/Sprk.Bff.Api/` 0 errors, 0 warnings; `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Ip` 9,750 passed, 0 failed, 10 skipped (was 9,738: +12 new); full ArchTests 3,626 passed, 0 failed (was 3,622: +4 new; `ReferencePackContentTests` D4 did not time out); `dotnet format whitespace . --folder --include <changed .cs files>` clean.
+
 Rulings recorded: Q3 keeps the registration's members public, on condition of `IpBffAppOnlyRegistrationGuardTests` (the BFF checks as the user and never reaches the app-only reads); Q4 confirms the `Spaarke.Dataverse.Ip.Registration` sub-namespace.
