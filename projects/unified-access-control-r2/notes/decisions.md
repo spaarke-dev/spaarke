@@ -2266,3 +2266,9 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   4. Clock skew is K, both directions.
 - PR #4356 at 7de2d46d57: AGREE after two full passes. Clear never confirms (one PATCH); communicationStatus and the restore are removed (the server is back to the pass-1 shape); a route test shows a Suggested C clears without moving its .eml; the (e) control asserts the record. Merge on the owner's go in word-add-in's session.
 - PR #4356 at 45a87c5554: AGREE on a scoped check (client only: an unfinished outcome ends the dialog and the pane re-reads; this prevents a retry built from a stale record). A stale two-parent body would fail toward stricter (the max over parents), so no server change is asked.
+- R3 S3+S4 pass 1 (dbc480c13f): CHANGES. To fix now:
+  - F2: the scope filter strips X's own remedy before deciding openness, so recalculation marks a live remedy Superseded;
+  - F2: the base-date read doesn't apply ruling A to a person's Action.
+  Ruling 1 revised to (c): the interactive commit evaluates with [] and never reads app-only blocks (pinned by an ArchTest); any change comes back to uac-r2.
+  Ruling 2: change sets and run rows are decision records (no routes today); any future route comes back to uac-r2.
+  Known limits K-2 to K-4; an issue for the TooLarge-on-closed-rows growth.
