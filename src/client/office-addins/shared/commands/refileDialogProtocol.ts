@@ -58,6 +58,12 @@ export function clearConfirmText(recordName: string): string {
 }
 /** The one-line note the pane shows instead of Change when the host lacks DialogApi 1.2 (decision in 157-brief "Split"). */
 export const CHANGE_NEEDS_NEWER_OUTLOOK_TEXT = 'Changing the filing needs a newer version of Outlook';
+/**
+ * Fix round 4: shown by the pane (not the dialog) when a Change / Clear ended `unfinished`. The dialog closes on that
+ * outcome, so the pane says it after re-reading the filing.
+ */
+export const FILING_CHANGE_UNFINISHED_TEXT =
+  "The filing change did not finish. The filing shown is the email's current filing; use Change to try again.";
 
 /** A record's name for the user: its descriptive name, else its primary name, else its number. */
 export function recordLabel(record: ResolvedRelatedRecord | null | undefined): string {

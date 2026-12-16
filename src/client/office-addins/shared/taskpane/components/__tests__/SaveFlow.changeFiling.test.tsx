@@ -6,8 +6,8 @@
  *   can serve the dialog (`canChangeFilingInDialog`). Without the DialogApi gate: no button, the one-line note. Without
  *   the id, or unfiled: no button and no note (an unfiled email keeps "File to record").
  * - **Outcome**: changed / cleared → the identity is re-read and the new state shown (cleared → saved, not filed);
- *   unfinished / refused / error → the old filing stays (the dialog showed the message); cancelled / unavailable →
- *   nothing changes.
+ *   unfinished → the filing is re-read and the pane shows its own notice (the dialog ended; fix round 4); refused / error
+ *   → the old filing stays (the dialog showed the message); cancelled / unavailable → nothing changes.
  * - **C-only answer**: "This email is in Spaarke, filed to {record}" with Change; Save is still offered.
  * - **Save response `emailFiledTo`**: "This email is filed to {X}" with Change (a save never moves C).
  * - **Attachments-only save with no record**: "File to record" files each saved document through the existing
@@ -541,6 +541,61 @@ describe('fix round 2, finding 2: an unfinished move re-reads the filing', () =>
     identitySettles(savedEmail(MOVED));
     expect(screen.getByText('Delta v. Echo')).toBeInTheDocument();
     expect(screen.queryByText('Acme v. Beta')).toBeNull();
+  });
+});
+
+// ── Task 157 fix round 4 ────────────────────────────────────────────────────────────────────────────────────────────
+
+describe('fix round 4: an unfinished outcome ends the dialog, so the pane says so', () => {
+  const UNFINISHED_TEXT =
+    "The filing change did not finish. The filing shown is the email's current filing; use Change to try again.";
+  /** The visible notice (never the sr-only live region copy of the announcement). */
+  const visibleNotice = () => screen.queryAllByText(UNFINISHED_TEXT).filter(el => !el.closest('.sr-only'));
+
+  it('unfinished → the visible message is shown after the re-read, beside the filing the re-read returned', async () => {
+    render(<OutlookPane initial={savedEmail(FILED)} />);
+    expect(visibleNotice()).toHaveLength(0);
+    await changeComesBackWith({ kind: 'unfinished' });
+    expect(retry).toHaveBeenCalledTimes(1);
+    identitySettles(savedEmail(MOVED));
+
+    expect(visibleNotice()).toHaveLength(1);
+    expect(screen.getByText('Delta v. Echo')).toBeInTheDocument();
+    expect(changeButton()).toBeInTheDocument();
+  });
+
+  it('unfinished → the message is also announced', async () => {
+    render(<OutlookPane initial={savedEmail(FILED)} />);
+    await changeComesBackWith({ kind: 'unfinished' });
+    expect(screen.getAllByText(UNFINISHED_TEXT).some(el => el.closest('.sr-only'))).toBe(true);
+  });
+
+  it.each<[string, RefileOutcome]>([
+    ['refused', { kind: 'refused', detail: 'You need Append To on Delta v. Echo.' }],
+    ['error', { kind: 'error', message: 'Something failed.' }],
+    ['cancelled', { kind: 'cancelled' }],
+    ['unavailable', { kind: 'unavailable' }],
+    ['changed', { kind: 'changed', record: MOVED, documentsLeftBehind: 0 }],
+    ['cleared', { kind: 'cleared', documentsLeftBehind: 0 }],
+  ])('%s → no unfinished message', async (_label, outcome) => {
+    render(<OutlookPane initial={savedEmail(FILED)} />);
+    await changeComesBackWith(outcome);
+    expect(screen.queryAllByText(UNFINISHED_TEXT)).toHaveLength(0);
+  });
+
+  it('the next Change clears the message', async () => {
+    render(<OutlookPane initial={savedEmail(FILED)} />);
+    await changeComesBackWith({ kind: 'unfinished' });
+    identitySettles(savedEmail(MOVED));
+    expect(visibleNotice()).toHaveLength(1);
+
+    mockOpen.mockResolvedValueOnce({ kind: 'cancelled' });
+    fireEvent.click(changeButton()!);
+    await waitFor(() => expect(mockOpen).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    });
+    expect(visibleNotice()).toHaveLength(0);
   });
 });
 

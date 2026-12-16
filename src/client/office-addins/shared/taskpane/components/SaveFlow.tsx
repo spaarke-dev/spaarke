@@ -51,6 +51,7 @@ import {
 } from '../hooks/useSaveFlow';
 import {
   CHANGE_NEEDS_NEWER_OUTLOOK_TEXT,
+  FILING_CHANGE_UNFINISHED_TEXT,
   REFILE_DIALOG_PAGE_PATHS,
   canChangeFilingInDialog,
   openRefileDialog,
@@ -2606,13 +2607,20 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
   // Task 157c (design 144 §3.7, owner 2026-12-04): Change / Clear where the email is filed, in a dialog over the host
   // window (`openRefileDialog`). The dialog runs no sign-in: this pane serves its searches (`relatedSearch`) and the filing
   // PATCH. Outcome: changed / cleared → the target's `refresh` re-reads the filing and the pane shows the new state;
-  // unfinished → the dialog has ended (fix round 4: C has moved, so its filing is stale) and the filing is re-read, because
-  // C has already moved (fix round 2, finding 2: a 409 refile_unfinished, or a saved move whose confirm failed); refused / error → the dialog already said so
+  // unfinished → the dialog has ended (fix round 4: C has moved, so its filing is stale), the filing is re-read, because
+  // C has already moved (fix round 2, finding 2: a 409 refile_unfinished, or a saved move whose confirm failed), and the
+  // pane says so itself (`renderFilingChangeUnfinishedNotice`); refused / error → the dialog already said so
   // and the pane keeps the old filing (M3); cancelled / unavailable → nothing changes. Never throws.
+  //
+  // Fix round 4 (coordinator, 2026-12-15): an unfinished outcome ENDS the dialog, so the dialog no longer says it; the pane
+  // shows `FILING_CHANGE_UNFINISHED_TEXT` in a visible notice (and announces it) after the re-read. The notice stays until
+  // the next Change / Clear starts.
   const [changingFiling, setChangingFiling] = useState(false);
+  const [filingChangeUnfinished, setFilingChangeUnfinished] = useState(false);
   const handleChangeFiling = useCallback(
     async (target: ChangeFilingTarget) => {
       setChangingFiling(true);
+      setFilingChangeUnfinished(false);
       try {
         const outcome = await openRefileDialog({
           communicationId: target.communicationId,
@@ -2630,6 +2638,8 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
           target.refresh();
         } else if (outcome.kind === 'unfinished') {
           target.refresh();
+          setFilingChangeUnfinished(true);
+          announce(FILING_CHANGE_UNFINISHED_TEXT, 'polite');
         }
       } finally {
         setChangingFiling(false);
@@ -3113,6 +3123,15 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
     );
   };
 
+  // Fix round 4: a Change / Clear that did not finish. A non-blocking warning like the notices below; the filing shown
+  // beside it is the one the re-read returned.
+  const renderFilingChangeUnfinishedNotice = () =>
+    filingChangeUnfinished ? (
+      <MessageBar intent="warning" layout="multiline" data-testid="filing-change-unfinished">
+        <MessageBarBody>{FILING_CHANGE_UNFINISHED_TEXT}</MessageBarBody>
+      </MessageBar>
+    ) : null;
+
   // Task 131 (#2171): the save worked, but the email it reconciled to could not be filed to the chosen record. A
   // non-blocking warning beside the confirmation — never an error (the save succeeded) and never naming the record.
   // Fluent's MessageBar announces its own text to screen readers when it mounts (its aria-live announcer), so this notice
@@ -3584,6 +3603,7 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
 
         {/* Task 111: a document already in Spaarke says so with the same green box a save ends on. */}
         {!hideForCreate && showResolvedBox && resolvedIdentity && renderSavedBar(resolvedBarOf(resolvedIdentity))}
+        {!hideForCreate && renderFilingChangeUnfinishedNotice()}
 
         {!hideForCreate &&
           // Task 099 (owner item 5): the Document header IS where the name is edited (or shown locked) — there is
@@ -3956,6 +3976,7 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
     return (
       <>
         {renderSavedBar(savedBarOf(saved))}
+        {renderFilingChangeUnfinishedNotice()}
         {/* Task 157c (task 155, owner Q3): the email was already filed elsewhere; the save did not move it. Change appears
             once the identity re-read names the email's Communication. */}
         {saved.emailFiledTo && (
