@@ -7,6 +7,8 @@ using Moq;
 using NodaTime;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Evaluation;
+using Spaarke.Rules.Plans;
+using Sprk.Bff.Api.Services.Rules.Catalog;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Xunit;
@@ -27,7 +29,10 @@ public class EngineOpenBlockReaderTests
     private static readonly Guid PersonAction = Guid.Parse("ac100000-0000-4000-8000-0000000411c3");
     private const string RuleKey = "US.PAT.OA.RESPONSE";
 
-    /// <summary>An engine block member as the engine creates it: stamps, the right, the recomputed block id, created by the app for nobody.</summary>
+    /// <summary>
+    /// An engine block member as the engine creates it: stamps, the right, the recomputed block id, the CreateTask intent key of its source Action,
+    /// created by the app for nobody.
+    /// </summary>
     internal static Entity Member(
         Guid sourceAction, string member = "respond", int status = EventStatusCode.Open, Guid? right = null, string ruleKey = RuleKey, int version = 1,
         string? blockId = null, Guid? createdBy = null, DateTime? createdOn = null, DateTime? due = null, Guid? id = null)
@@ -36,6 +41,7 @@ public class EngineOpenBlockReaderTests
         row[EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, sourceAction);
         row[EngineEventColumns.BlockId] = blockId ?? BlockOf(sourceAction, ruleKey, version);
         row[EngineEventColumns.MemberKey] = member;
+        row[EngineEventColumns.IntentKey] = IntentId.Compute(sourceAction.ToString("D", CultureInfo.InvariantCulture), ruleKey, version, IntentKind.CreateTask, member);
         row[EventStateColumns.StatusCode] = new OptionSetValue(status);
         if (createdOn is { } created)
             row["createdon"] = created;
@@ -92,11 +98,7 @@ public class EngineOpenBlockReaderTests
                     if (Fault?.Invoke(q) is { } fault)
                         return Task.FromException<EntityCollection>(fault);
 
-                    var condition = q.Criteria.Conditions.Single();
-                    var matched = Rows.Where(r => condition.AttributeName == "sprk_eventid"
-                            ? condition.Values.Contains(r.Id)
-                            : r.GetAttributeValue<EntityReference>(condition.AttributeName) is { } reference && condition.Values.Contains(reference.Id))
-                        .OrderBy(r => r.Id).ToList();
+                    var matched = Rows.Where(r => q.Criteria.Conditions.All(c => Satisfies(r, c))).OrderBy(r => r.Id).ToList();
                     if (q.PageInfo is { Count: > 0 } paging)
                     {
                         var size = PageSizeOverride ?? paging.Count;
@@ -107,6 +109,13 @@ public class EngineOpenBlockReaderTests
                     return Task.FromResult(new EntityCollection(matched));
                 });
         }
+
+        private static bool Satisfies(Entity row, ConditionExpression condition) => (condition.Operator, condition.AttributeName) switch
+        {
+            (ConditionOperator.NotNull, _) => row.Attributes.TryGetValue(condition.AttributeName, out var value) && value is not null,
+            (_, "sprk_eventid") => condition.Values.Contains(row.Id),
+            _ => row.GetAttributeValue<EntityReference>(condition.AttributeName) is { } reference && condition.Values.Contains(reference.Id),
+        };
 
         public EngineOpenBlockReader Reader() => new(Mock.Object, Logger.Object);
 
@@ -162,13 +171,17 @@ public class EngineOpenBlockReaderTests
 
         var query = store.Queries.First();
         query.EntityName.Should().Be(EngineEventColumns.Table);
-        var condition = query.Criteria.Conditions.Should().ContainSingle().Subject;
-        condition.AttributeName.Should().Be(EngineEventColumns.EngineRight);
+        query.Criteria.Conditions.Should().HaveCount(2);
+        var condition = query.Criteria.Conditions.Single(c => c.AttributeName == EngineEventColumns.EngineRight);
         condition.Operator.Should().Be(ConditionOperator.In);
         condition.Values.Should().BeEquivalentTo(new object[] { Right, OtherRight });
+        query.Criteria.Conditions.Should().ContainSingle(c => c.AttributeName == EngineEventColumns.BlockId && c.Operator == ConditionOperator.NotNull);
         query.ColumnSet.Columns.Should().Contain(EngineEventColumns.EngineRightReadColumns)
-            .And.Contain([EngineEventColumns.BlockId, EngineEventColumns.MemberKey, EngineEventColumns.SourceAction, EventStateColumns.StatusCode])
+            .And.Contain([EngineEventColumns.BlockId, EngineEventColumns.MemberKey, EngineEventColumns.SourceAction, EngineEventColumns.IntentKey, EventStateColumns.StatusCode])
             .And.NotContain(EngineEventRegardingLock.RightColumn);
+        var type = query.LinkEntities.Should().ContainSingle().Subject;
+        (type.LinkToEntityName, type.LinkFromAttributeName, type.JoinOperator, type.EntityAlias).Should().Be((EventTypeColumns.Table, EventTypeColumns.Table, JoinOperator.LeftOuter, EngineOpenBlockReader.TypeAlias));
+        type.Columns.Columns.Should().Equal(EventTypeColumns.Kind);
         query.PageInfo.Count.Should().Be(EngineOpenBlockReader.PageSize);
         query.Orders.Should().ContainSingle(o => o.AttributeName == "sprk_eventid");
         store.Queries.SelectMany(q => q.Criteria.Conditions).Should().NotContain(c => c.AttributeName == EngineEventRegardingLock.RightColumn);
@@ -266,9 +279,8 @@ public class EngineOpenBlockReaderTests
         read.Excluded.Should().Equal(new Dictionary<string, int> { [EngineOpenBlockCodes.RemedyUnanchored] = 1 });
     }
 
-    [Theory(DisplayName = "411c S3: a trusted row with half the block stamps, an unreadable version or no source Action is left out and counted")]
+    [Theory(DisplayName = "411c S3: a trusted row with a block id and no member key, an unreadable version or no source Action is left out and counted")]
     [InlineData("nomember")]
-    [InlineData("noblock")]
     [InlineData("version")]
     [InlineData("nosource")]
     public async Task UnreadableRows_AreLeftOut(string shape)
@@ -278,7 +290,6 @@ public class EngineOpenBlockReaderTests
         switch (shape)
         {
             case "nomember": row.Attributes.Remove(EngineEventColumns.MemberKey); break;
-            case "noblock": row.Attributes.Remove(EngineEventColumns.BlockId); break;
             case "version": row[EngineEventColumns.RuleVersion] = "1.0"; break;
             case "nosource": row.Attributes.Remove(EngineEventColumns.SourceAction); break;
         }
@@ -291,8 +302,8 @@ public class EngineOpenBlockReaderTests
         read.Excluded.Should().Equal(new Dictionary<string, int> { [EngineOpenBlockCodes.Unreadable] = 1 });
     }
 
-    [Fact(DisplayName = "411c S3: an engine Action read by the stamp gives its block's base date; no read by id is made for it")]
-    public async Task AnEngineCreatingAction_GivesTheBaseDateFromTheStampedRead()
+    [Fact(DisplayName = "411c S3: a trusted engine creating Action of the right gives its block's base date, read by id with its K3 columns")]
+    public async Task AnEngineCreatingAction_GivesTheBaseDate()
     {
         var store = new Store();
         var engineAction = Guid.NewGuid();
@@ -302,22 +313,99 @@ public class EngineOpenBlockReaderTests
         var read = await store.ReadAsync();
 
         read.Blocks.Single().BaseDate.Should().Be(new LocalDate(2027, 1, 15));
-        store.Queries.Should().ContainSingle("the creating Action was among the stamped rows");
+        read.Excluded.Should().BeEmpty("an Action has no block id: it is not a member candidate");
+        var byId = store.Queries.Should().HaveCount(2).And.Subject.Last();
+        byId.Criteria.Conditions.Should().ContainSingle(c => c.AttributeName == "sprk_eventid" && c.Operator == ConditionOperator.In);
+        byId.ColumnSet.Columns.Should().Contain(EngineEventColumns.EngineRightReadColumns).And.Contain(EngineEventColumns.BaseDate);
     }
 
-    [Fact(DisplayName = "411c S3: an untrusted engine Action among the rows gives no base date and is not read again by id")]
-    public async Task AnUntrustedCreatingAction_GivesNoBaseDate()
+    [Theory(DisplayName = "411c S3: a creating Action that claims to be an engine row but is untrusted, or is another right's, gives no base date")]
+    [InlineData("person")]
+    [InlineData("otherright")]
+    public async Task AnUntrustedCreatingAction_GivesNoBaseDate(string shape)
     {
         var store = new Store();
         var engineAction = Guid.NewGuid();
-        store.Rows.Add(EngineAction(engineAction, new DateTime(2027, 1, 15), createdBy: Person));
+        store.Rows.Add(shape == "person"
+            ? EngineAction(engineAction, new DateTime(2027, 1, 15), createdBy: Person)
+            : EngineAction(engineAction, new DateTime(2027, 1, 15), right: OtherRight));
         store.Rows.Add(Member(engineAction));
 
         var read = await store.ReadAsync();
 
-        read.Blocks.Single().BaseDate.Should().BeNull();
-        read.Excluded.Should().Equal(new Dictionary<string, int> { [EngineOpenBlockCodes.Untrusted] = 1 });
-        store.Queries.Should().ContainSingle();
+        read.Blocks.Single().BaseDate.Should().BeNull("an untrusted base date is never used; the remedy that needs it reports the missing fact");
+    }
+
+    [Fact(DisplayName = "411c S3: claim rows (a member key, no block id) and an Action-kind row carrying a block id are not members, and not counted")]
+    public async Task RowsThatAreNotMembers_AreNotReadOrCounted()
+    {
+        var store = new Store();
+        store.Rows.Add(Member(PersonAction));
+
+        var claim = Member(Guid.NewGuid(), "close:respond");
+        claim.Attributes.Remove(EngineEventColumns.BlockId);
+        store.Rows.Add(claim);
+
+        // A watch's lapse Action: carries its block's id, filed under the TaskMissed Action, of an Action-kind event type.
+        var lapse = Member(Guid.NewGuid(), "US.PAT.LAPSE", blockId: BlockOf(PersonAction));
+        lapse[EngineOpenBlockReader.KindColumn] = new AliasedValue(EventTypeColumns.Table, EventTypeColumns.Kind, new OptionSetValue((int)EventTypeCatalogKind.Action));
+        store.Rows.Add(lapse);
+
+        var read = await store.ReadAsync();
+
+        read.Blocks.Single().Members.Select(m => m.MemberKey).Should().Equal("respond");
+        read.Excluded.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "411c S3: a Task whose rule version recalculation re-stamped keeps its block, by the version that created it (intent key)")]
+    public async Task AReStampedTask_KeepsItsBlock()
+    {
+        var store = new Store();
+        store.Rows.Add(Member(PersonAction, "respond", EventStatusCode.Completed));
+        var moved = Member(PersonAction, "extend");
+        moved[EngineEventColumns.RuleVersion] = "2"; // recalculation re-stamps the version; never the block id or the intent key
+        store.Rows.Add(moved);
+
+        var read = await store.ReadAsync();
+
+        var block = read.Blocks.Should().ContainSingle().Subject;
+        (block.BlockId, block.RuleVersion).Should().Be((BlockOf(PersonAction), 1));
+        block.Members.Select(m => m.MemberKey).Should().Equal("extend", "respond");
+        read.Excluded.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "411c S3: a row whose intent key is not its source Action's CreateTask id for any version is left out and counted")]
+    public async Task AnIntentKeyThatIsNotTheRowsOwn_IsLeftOut()
+    {
+        var store = new Store();
+        var row = Member(PersonAction);
+        row[EngineEventColumns.IntentKey] = "sha256:edited";
+        store.Rows.Add(row);
+
+        var read = await store.ReadAsync();
+
+        read.Blocks.Should().BeEmpty();
+        read.Excluded.Should().Equal(new Dictionary<string, int> { [EngineOpenBlockCodes.IdentityMismatch] = 1 });
+    }
+
+    [Fact(DisplayName = "411c S3: a remedy the evaluated Action filed in another block is not that block's member for its evaluation, nor one created after createdBefore")]
+    public async Task RemediesFiledByTheEvaluatedActionOrLater_AreNotMembers()
+    {
+        var store = new Store();
+        var block = BlockOf(PersonAction);
+        store.Rows.Add(Member(PersonAction, "respond", createdOn: new DateTime(2026, 11, 1, 10, 0, 0, DateTimeKind.Utc)));
+        store.Rows.Add(Member(EvaluatedAction, BlockKeys.Remedy(block, "extend"), blockId: block, createdOn: new DateTime(2026, 11, 2, 10, 0, 0, DateTimeKind.Utc)));
+        var later = Guid.NewGuid();
+        store.Rows.Add(Member(later, BlockKeys.Remedy(block, "petition"), blockId: block, createdOn: new DateTime(2026, 12, 20, 10, 0, 0, DateTimeKind.Utc)));
+
+        var own = await store.ReadAsync();
+        own.Blocks.Single().Members.Select(m => m.MemberKey).Should().Equal("respond", BlockKeys.Remedy(block, "petition"));
+
+        var asOfRun = await store.ReadAsync(createdBefore: Instant.FromUtc(2026, 12, 1, 12, 0));
+        asOfRun.Blocks.Single().Members.Select(m => m.MemberKey).Should().Equal("respond");
+
+        var another = await store.ReadAsync(evaluated: later);
+        another.Blocks.Single().Members.Select(m => m.MemberKey).Should().Equal("respond", BlockKeys.Remedy(block, "extend"));
     }
 
     [Fact(DisplayName = "411c S3: the blocks the evaluated Action created are not its open blocks; createdBefore leaves out blocks created at or after it")]

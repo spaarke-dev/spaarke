@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Spaarke.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Interactive;
+using Sprk.Bff.Api.Services.Rules.Recalculation;
 using Xunit;
 
 namespace Spaarke.ArchTests;
@@ -20,6 +21,9 @@ namespace Spaarke.ArchTests;
 /// <item>Inside <see cref="InteractiveRulesService"/> (the one site an endpoint reaches) only <c>CommitAsync</c> reads, after the server has
 /// confirmed the Action's right; <c>PreviewAsync</c>, which is shown to a person, never does.</item>
 /// </list>
+/// <item>One hop out: <see cref="ActionPlanEvaluator.EvaluateAsync"/> (which reads) is called only by <see cref="RecalculationJobHandler"/>, so no
+/// endpoint reaches the reader through the recalculation evaluator either. The job handler is a queue consumer, and the interactive service's
+/// reading method is pinned by (3).</item>
 /// Each pin has must-fire and must-not-fire controls. Not visible to a scan: the reader resolved by a name assembled at run time.
 /// Enforced by: this scan (CI and the Stop hook).
 /// </summary>
@@ -139,6 +143,29 @@ public sealed class EngineOpenBlockReaderGuardTests
         Assert.Equal(new[] { "CommitAsync" }, MethodsReading(typeof(InteractiveRulesService)));
     }
 
+    /// <summary>The outermost types, other than the evaluator and its one caller, that call <see cref="ActionPlanEvaluator.EvaluateAsync"/>.</summary>
+    private static Type[] EvaluatorCallersOutside(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types.ToArray())
+            .Where(r => r.Target.DeclaringType == typeof(ActionPlanEvaluator) && r.Target.Name == nameof(ActionPlanEvaluator.EvaluateAsync))
+            .Select(r => IlCallScan.Outermost(r.Caller))
+            .Where(t => t != typeof(ActionPlanEvaluator) && t != typeof(RecalculationJobHandler))
+            .Distinct()
+            .OrderBy(t => t.FullName, StringComparer.Ordinal)
+            .ToArray();
+
+    [Fact(DisplayName = "411c condition 3: the recalculation evaluator, which reads the open blocks, is called only by the recalculation job")]
+    public void TheRecalculationEvaluator_IsCalledOnlyByItsJob()
+    {
+        var outside = EvaluatorCallersOutside(BffTypes.Value);
+        Assert.True(outside.Length == 0,
+            "ActionPlanEvaluator.EvaluateAsync reads the app-only open blocks: only RecalculationJobHandler may call it. Called by:\n" +
+            string.Join("\n", outside.Select(t => t.FullName)));
+        Assert.Contains(IlCallScan.MethodReferences(IlCallScan.WithNested(typeof(RecalculationJobHandler))),
+            r => r.Target.DeclaringType == typeof(ActionPlanEvaluator) && r.Target.Name == nameof(ActionPlanEvaluator.EvaluateAsync));
+        Assert.Equal(new[] { typeof(OpenBlockReaderControlEvaluatorCaller) }, EvaluatorCallersOutside(IlCallScan.WithNested(typeof(OpenBlockReaderControlEvaluatorCaller))));
+        Assert.Empty(EvaluatorCallersOutside(IlCallScan.WithNested(typeof(OpenBlockReaderControlNameOnly))));
+    }
+
     [Fact(DisplayName = "411c condition 3 controls: a call, a type token and a response shape fire; a preview reading fires; a name or a code constant does not")]
     public void ThePins_MustFireAndMustNotFire()
     {
@@ -159,6 +186,12 @@ public sealed class EngineOpenBlockReaderGuardTests
 internal static class OpenBlockReaderControlCaller
 {
     internal static Task<EngineOpenBlocksResult> Run(EngineOpenBlockReader reader) => reader.ReadAsync([Guid.NewGuid()], Guid.NewGuid(), null, CancellationToken.None);
+}
+
+/// <summary>MUST FIRE (4): a caller of the recalculation evaluator that is not its job.</summary>
+internal static class OpenBlockReaderControlEvaluatorCaller
+{
+    internal static Task<ActionPlanEvaluation> Run(ActionPlanEvaluator evaluator) => evaluator.EvaluateAsync(Guid.NewGuid(), null!, null!, null!, CancellationToken.None);
 }
 
 /// <summary>MUST FIRE (1): the reader resolved by its type token, with no direct call.</summary>

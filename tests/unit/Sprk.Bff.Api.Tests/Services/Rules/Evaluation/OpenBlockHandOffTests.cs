@@ -72,6 +72,19 @@ public class OpenBlockHandOffTests
         rig.Rows.OpenBlockReads.Should().BeGreaterThan(0);
     }
 
+    [Fact(DisplayName = "411c S4 job (must-fire): a block whose open Task recalculation re-stamped to a later rule version still reaches the evaluation")]
+    public async Task Job_AReStampedBlock_StillReachesTheEvaluation()
+    {
+        var (rig, payload) = await JobRigAsync();
+        var moved = OpenMember(Guid.NewGuid());
+        moved[EngineEventColumns.RuleVersion] = "2";
+        Add(rig.Rows, moved);
+
+        (await rig.RunAsync(payload)).Status.Should().Be(JobStatus.Completed);
+
+        NamesTheBlock(EvaluateActionJobHandler.StoredPlanOf(rig.StoredState(EvaluationRig.RunId(payload)))!).Should().BeTrue();
+    }
+
     [Theory(DisplayName = "411c S4 job (must-not-fire): a person-created row, and a block the Action itself created, are not its open blocks")]
     [InlineData("person")]
     [InlineData("own")]
@@ -158,6 +171,31 @@ public class OpenBlockHandOffTests
 
         result.Code.Should().BeNull();
         NamesTheBlock(result.Plan!).Should().BeFalse();
+    }
+
+    [Fact(DisplayName = "411c S4 recalculation (must-fire): a trusted-pass run with no readable instant is not trusted; never re-evaluated against blocks created after it")]
+    public async Task Recalculation_ARunWithoutItsInstant_IsNotTrusted()
+    {
+        var rig = await ActionPlanEvaluatorTests.Rig.CreateAsync(link: Right);
+        var trusted = ActionPlanEvaluatorTests.Rig.Seed(Right, ActionPlanEvaluator.TrustedPassKey);
+        var seed = new RulesRunState
+        {
+            RunId = trusted.RunId,
+            ActionEventId = trusted.ActionEventId,
+            RightId = trusted.RightId,
+            PassKey = trusted.PassKey,
+            ActionTypeCode = trusted.ActionTypeCode,
+            AsOf = trusted.AsOf,
+            EvaluatedAt = null,
+        };
+        (await rig.Eval.Recorder.StartAsync(seed, "corr-411c", CancellationToken.None)).Created.Should().BeTrue();
+        Add(rig.Rows, OpenMember(Guid.NewGuid(), createdOn: new DateTime(2026, 12, 20, 0, 0, 0, DateTimeKind.Utc)));
+
+        var result = await rig.EvaluateAsync();
+
+        result.Plan.Should().BeNull();
+        result.Code.Should().Be(ActionEvaluationCodes.RightRunUntrusted);
+        rig.Rows.OpenBlockReads.Should().Be(0);
     }
 
     [Fact(DisplayName = "411c S4 recalculation condition 4 (must-fire): a read fault is a passing code (retried, nothing stored), never an evaluation with none")]

@@ -366,8 +366,11 @@ internal sealed class ActionPlanEvaluator
                 continue; // an intact run of another pass (interactive, docket build, IP member): not the Action's evaluate run
             }
 
+            // Task 411c R3 S4: the run's instant bounds the open blocks the re-evaluation sees, so a run without a readable one is not trusted
+            // (the evaluate job always writes it); never re-evaluated against blocks created after it.
             if (rowId != state.RunId || !RunRecorder.IsTrustedRunOf(stored, actionId, state.RightId, TrustedPassKey)
-                || state.AsOf is not { } asOfText || !LocalDatePattern.Iso.Parse(asOfText).Success)
+                || state.AsOf is not { } asOfText || !LocalDatePattern.Iso.Parse(asOfText).Success
+                || state.EvaluatedAt is not { } ranAtText || !InstantPattern.ExtendedIso.Parse(ranAtText).Success)
                 return ActionTrustedRight.None(ActionEvaluationCodes.RightRunUntrusted);
 
             trusted.Add(state);
@@ -388,8 +391,8 @@ internal sealed class ActionPlanEvaluator
         if (trusted.Any(t => t.RightId != run.RightId) || link is not { } linked || linked != run.RightId)
             return ActionTrustedRight.None(ActionEvaluationCodes.RightLinkMismatch);
 
-        var ranAt = run.EvaluatedAt is { } at && InstantPattern.ExtendedIso.Parse(at) is { Success: true } parsed ? parsed.Value : (Instant?)null;
-        return new ActionTrustedRight(run.RightId, run.FamilyId, LocalDatePattern.Iso.Parse(run.AsOf!).Value, run.ActionTypeCode, null, ranAt);
+        return new ActionTrustedRight(run.RightId, run.FamilyId, LocalDatePattern.Iso.Parse(run.AsOf!).Value, run.ActionTypeCode, null,
+            InstantPattern.ExtendedIso.Parse(run.EvaluatedAt!).Value);
     }
 
     /// <summary>The settings version in force (as <c>EvaluateActionJobHandler</c> reads it); null when the settings cannot be read.</summary>

@@ -121,9 +121,10 @@ internal sealed class RunRowsFake
         query.EntityName == EngineEventColumns.Table
         && query.Criteria.Conditions.Any(c => c.Operator == ConditionOperator.In && c.AttributeName is EngineEventColumns.EngineRight or "sprk_eventid");
 
-    private static bool Satisfies(Entity row, ConditionExpression condition) => condition.AttributeName switch
+    private static bool Satisfies(Entity row, ConditionExpression condition) => (condition.Operator, condition.AttributeName) switch
     {
-        "sprk_eventid" => condition.Values.Contains(row.Id),
+        (ConditionOperator.NotNull, _) => row.Attributes.TryGetValue(condition.AttributeName, out var value) && value is not null,
+        (_, "sprk_eventid") => condition.Values.Contains(row.Id),
         _ => row.GetAttributeValue<EntityReference>(condition.AttributeName) is { } reference && condition.Values.Contains(reference.Id),
     };
 
