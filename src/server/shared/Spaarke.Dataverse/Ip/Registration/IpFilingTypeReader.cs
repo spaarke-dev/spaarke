@@ -50,7 +50,10 @@ public sealed record IpParentRight(Guid Id, Guid? FilingTypeId, Guid? OfficeId);
 /// invariant text). The parsers also take the SDK's typed values (<see cref="OptionSetValue"/>, <see cref="OptionSetValueCollection"/>,
 /// <see cref="EntityReference"/>, <c>bool</c>, and the primary id as the row's own id or its <c>{table}id</c> <see cref="Guid"/> column),
 /// so an app-only reader that asks the logical lookup name (<c>sprk_filingtypeid</c>) works as well; the columns asked here are the
-/// Web API's. <c>IpInvariantRegistrationTests</c> pins each parser on typed rows.</para>
+/// Web API's. <c>IpInvariantRegistrationTests</c> and
+/// <c>IpFilingTypeReaderParseTests</c> pin on typed rows: the closed reason (a missing, null or non-yes/no flag is unreadable), the stage,
+/// the office, the link type, the parent right, a filing type's choice columns, and the primary id of a filing type and of an office.
+/// A filing type's code lists and flags are not pinned on typed values.</para>
 /// <para><b>Fail closed (ADR-002).</b> No reader, a row with no columns (a caller who may not read it), or a row that lacks a
 /// column a rule needs (a code, an IP type, a known choice value) is <see cref="IpRecordReadState.Unreadable"/>, never an empty
 /// rule: a filing type that is not read is not "valid anywhere". A record that does not exist is
