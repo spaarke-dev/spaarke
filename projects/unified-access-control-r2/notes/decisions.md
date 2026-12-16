@@ -2583,3 +2583,13 @@ Fix now:
 - F4: wording on duplicate deliveries, and the amended sweep criterion at the allow-list.
 
 K: the K1 race (#4382); modifiedon as the clock; a Failed resubmit does not loop; familyId is unchecked.
+
+## 2026-12-16 — 412-ip AGREE at 013be08344
+
+Scoped check of 92371bea01..013be08344:
+- the window is 90 minutes (10-minute lock renewal + 5-minute queue lock, per delivery);
+- a column-list test (U25 and U26b killed);
+- an IL pin on get_ClaimsEngineReadColumns (A03 killed);
+- the K1 wording and the amended sweep criterion are now in the allow-list doc.
+
+K: the window constants are pinned to literals, not to their sources; follow-up filing requested. The allow-list stays empty until the IP 062 PR, which comes here for review.
