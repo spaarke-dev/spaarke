@@ -2255,3 +2255,7 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   Then a scoped check for AGREE.
 - PR #4349 at 6cdce06709: AGREE after two full passes (scoped check: lower-casing after IsValid(), with a casing test). Merge on the owner's go in intake's session. #4346 is ordered before or with #3005.
 - #4347 merged to master as 483778fe92. Follow-up PR #4359 (fix/4311-communication-own-create, f9d9dd6f65), test only: a new communication's own narrowing is kept on create (the #4315 rule now covers sprk_communication); 38/0. Word-add-in was told to flip CommunicationCrossTypeChangeAccessRefreshTests.cs:158.
+- PR #4356 pass 2 (c9fa1ed991): CHANGES, one F2. No F1; communicationStatus, the restore gates and condition (e) hold; 10 of 10 mutants caught.
+  - F2: a Clear's confirm runs task 158's mirror, which files C's documents under the record the user is leaving, and a failed clear plus restore doesn't undo that.
+  - Preferred fix: no confirm before a clear (single request). Otherwise settle unfinished, tell the user, and pin it with tests.
+  - Known limits: the prior status can be stale; a clear whose response is lost.
