@@ -180,18 +180,31 @@ internal class IpActionEntry
     ];
 
     /// <summary>
-    /// How long one delivery of the evaluate job can hold its message: <c>ServiceBusJobProcessor</c> renews the message lock for at most
-    /// 10 minutes (<c>MaxAutoLockRenewalDuration</c>); after that the broker hands the message to another delivery.
+    /// How long <c>ServiceBusJobProcessor</c> renews a message's lock: its <c>MaxAutoLockRenewalDuration</c> (10 minutes,
+    /// <c>Services/Jobs/ServiceBusJobProcessor.cs</c>, an inline value there, so it is restated here).
     /// </summary>
-    internal static readonly TimeSpan DeliveryBound = TimeSpan.FromMinutes(10);
+    internal static readonly TimeSpan ProcessorLockRenewal = TimeSpan.FromMinutes(10);
+
+    /// <summary>
+    /// The jobs queue's own lock duration, which a lock keeps after its last renewal: <c>lockDuration: 'PT5M'</c>
+    /// (<c>infrastructure/bicep/modules/service-bus.bicep</c>, line 41, every queue of the namespace, <c>sdap-jobs</c> included).
+    /// </summary>
+    internal static readonly TimeSpan QueueLockDuration = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// How long one delivery of the evaluate job can hold its message: renewed for <see cref="ProcessorLockRenewal"/>, then valid for one more
+    /// <see cref="QueueLockDuration"/> (uac-r2 pass 2): 15 minutes. After that the broker redelivers the message. This bounds how long a
+    /// message is held, not how long a handler runs: the SDK does not cancel a handler when its lock is lost.
+    /// </summary>
+    internal static readonly TimeSpan DeliveryBound = ProcessorLockRenewal + QueueLockDuration;
 
     /// <summary>
     /// uac-r2 pass 1 F2-1: when an InProgress run is stale, so no delivery of it can still be live. The job is delivered at most
     /// <see cref="JobContract.MaxDeliveryCount"/> (5) times, waiting <see cref="JobContract.RetryWindow"/> (1 + 2 + 4 + 8 = 15 minutes) between
-    /// them in all, and each delivery runs for at most <see cref="DeliveryBound"/>: 15 + 5 x 10 = 65 minutes. It is measured from the run's last
-    /// write (<see cref="LastWrittenAt"/>), which every delivery that resumes, notes a failure or starts executing moves forward, so it is an
-    /// upper bound on a live run's silence. Longer than the 30 minutes first suggested: the derivation gives 65, and a longer wait only delays
-    /// the re-raise of a dead-lettered run, while a shorter one could put a second delivery on a live run.
+    /// them in all, and each delivery holds its message for at most <see cref="DeliveryBound"/>: 15 + 5 x 15 = 90 minutes. It is measured from the
+    /// run's last write (<see cref="LastWrittenAt"/>), which every delivery that resumes, notes a failure or starts executing moves forward, so
+    /// it bounds how long the run's message can still be held after that write. Longer than the 30 minutes first suggested: a longer wait only
+    /// delays the re-raise of a dead-lettered run, while a shorter one could put a second delivery on a run whose message is still held.
     /// </summary>
     internal static readonly TimeSpan InProgressStaleAfter = JobContract.RetryWindow + (JobContract.MaxDeliveryCount * DeliveryBound);
 

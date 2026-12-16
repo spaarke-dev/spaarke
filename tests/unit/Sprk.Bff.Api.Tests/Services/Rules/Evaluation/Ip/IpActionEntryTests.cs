@@ -236,11 +236,31 @@ public class IpActionEntryTests
         rig.Submitted.Should().ContainSingle();
     }
 
-    [Fact(DisplayName = "412 (uac-r2 F2-1): the stale-after window is derived from the job's retry policy: 15 minutes of back-off plus 5 deliveries of 10 minutes")]
+    [Fact(DisplayName = "412 (uac-r2 F2-1, pass 2): the stale-after window is derived from the job's retry policy: 15 minutes of back-off plus 5 deliveries each holding the message 10 + 5 minutes")]
     public void TheStaleWindow_IsDerivedFromTheRetryPolicy()
     {
+        IpActionEntry.DeliveryBound.Should().Be(IpActionEntry.ProcessorLockRenewal + IpActionEntry.QueueLockDuration);
+        IpActionEntry.ProcessorLockRenewal.Should().Be(TimeSpan.FromMinutes(10));
+        IpActionEntry.QueueLockDuration.Should().Be(TimeSpan.FromMinutes(5));
         IpActionEntry.InProgressStaleAfter.Should().Be(JobContract.RetryWindow + (JobContract.MaxDeliveryCount * IpActionEntry.DeliveryBound));
-        IpActionEntry.InProgressStaleAfter.Should().Be(TimeSpan.FromMinutes(65));
+        IpActionEntry.InProgressStaleAfter.Should().Be(TimeSpan.FromMinutes(90));
+    }
+
+    [Fact(DisplayName = "412 (uac-r2 pass 2 F3): the Action is retrieved with every column a check reads (the fake answers every column, so a dropped one would pass open)")]
+    public async Task TheRaise_RetrievesTheActionWithEveryCheckedColumn()
+    {
+        // GetAttributeValue on a column not read is null: a dropped createdonbehalfby would pass ruling 1d, a dropped stamp ClaimsEngine.
+        var rig = await Rig.CreateAsync(Filing);
+
+        (await rig.RaiseAsync(IpActionTrigger.Created)).State.Should().Be(IpActionEntryState.Enqueued);
+
+        rig.Eval.Rows.Mock.Invocations
+            .Where(i => i.Method.Name == nameof(IGenericEntityService.RetrieveAsync) && (string)i.Arguments[0] == RunRecorder.ActionEntity)
+            .Should().ContainSingle().Which.Arguments[2].Should().BeAssignableTo<string[]>()
+            .Which.Should().Contain([
+                "createdby", "createdonbehalfby", "statecode", "sprk_basedate", "sprk_regardingipright", "sprk_eventtypecode", "sprk_engineright",
+                .. EngineEventColumns.EngineRightReadColumns,
+            ]);
     }
 
     [Fact(DisplayName = "412 (uac-r2 F2-1): an InProgress run last written inside the window (a delivery may be live) is not submitted again, though its first delivery is old")]
