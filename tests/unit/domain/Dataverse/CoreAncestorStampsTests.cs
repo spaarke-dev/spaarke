@@ -7,8 +7,8 @@ namespace Sprk.Bff.Api.Tests.Domain.Dataverse;
 
 /// <summary>
 /// The stamp rule shared by the BFF single path (<c>CoreAncestorResolver.ApplyStamps</c>) and the onboarding bulk path,
-/// pinned as it moved to <c>Spaarke.Dataverse</c> (data-onboarding task 015 step 3). The resolver's own
-/// <c>ApplyStamps_*</c> tests in <c>CoreAncestorResolverTests</c> still cover both BFF overloads and the warning log.
+/// pinned as it moved to <c>Spaarke.Dataverse</c> (data-onboarding task 015 step 3). <c>CoreAncestorResolverTests</c>
+/// covers the BFF callers (both <c>ApplyStamps</c> overloads and <c>DeriveForHostAsync</c>) and their FR-26 gap warning.
 /// </summary>
 /// <remarks>Pure, no I/O: <c>tests/unit/domain/**</c> (ADR-038 §2 path 6).</remarks>
 public class CoreAncestorStampsTests

@@ -12,14 +12,14 @@ public sealed record CoreAncestorStamp(string EntityType, string LookupAttribute
 /// skipped, and which the host cannot store. No I/O and no logging (spaarke-data-onboarding-r1 task 015 step 3).
 /// </summary>
 /// <remarks>
-/// <para><b>Who calls it.</b> <c>CoreAncestorResolver.ApplyStamps</c> in the BFF (both overloads), which derives the stamps,
+/// <para><b>Who calls it.</b> <c>CoreAncestorResolver.ApplyStamps</c> (both overloads) and <c>DeriveForHostAsync</c> in the BFF, which derive the stamps,
 /// probes the host's columns and logs each stamp returned here as unstampable; and, from task 015 step 4, the onboarding
 /// bulk invariants. Derivation, the column probe and every refusal stay with <c>CoreAncestorResolver</c>.</para>
 /// <para><b>Unstampable is a finding, not a drop.</b> A derived ancestor the host has no column for is a hole in child
 /// inheritance (FR-26). It is returned to the caller, which must surface it; it is never silently skipped.</para>
-/// <para><b>Component justification (CLAUDE.md §11).</b> Existing: the same loop, twice, inside
-/// <c>CoreAncestorResolver.ApplyStamps</c>. Extension: <c>Spaarke.Dataverse</c> cannot reference the BFF, so the bulk path
-/// cannot call the resolver; moving the loop (and only the loop) is the extension, and both BFF overloads now call it.
+/// <para><b>Component justification (CLAUDE.md §11).</b> Existing: the same loop, three times, inside
+/// <c>CoreAncestorResolver.ApplyStamps</c> (two overloads) and <c>DeriveForHostAsync</c>. Extension: <c>Spaarke.Dataverse</c> cannot reference the BFF, so the bulk path
+/// cannot call the resolver; moving the loop (and only the loop) is the extension, and all three BFF copies now call it.
 /// Cost of doing nothing: the bulk path would need its own copy of the stamp rule, and the two would drift.</para>
 /// </remarks>
 public static class CoreAncestorStamps

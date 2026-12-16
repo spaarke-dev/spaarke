@@ -1061,28 +1061,14 @@ public sealed class CoreAncestorResolver
             return failure;
         }
 
+        // The same stamp rule as ApplyStamps (CoreAncestorStamps.Apply); the target is already bound by the caller, and the
+        // stamps it keeps are collected for the caller to emit instead of being written here.
         var stampable = new List<CoreAncestorStamp>();
-        var unstampable = new List<string>();
-        foreach (var stamp in result!.Stamps)
-        {
-            if (string.Equals(stamp.EntityType, targetEntityLogicalName, StringComparison.OrdinalIgnoreCase))
-            {
-                continue; // already bound by the caller
-            }
-
-            if (hostColumns!.Contains(stamp.LookupAttribute))
-            {
-                stampable.Add(stamp);
-            }
-            else
-            {
-                unstampable.Add(stamp.LookupAttribute);
-                _logger.LogWarning(
-                    "Derived core ancestor {Entity}({Id}) cannot be stamped on {Host}: no '{Lookup}' column. " +
-                    "This record will NOT inherit that ancestor's access (FR-26 gap).",
-                    stamp.EntityType, stamp.RecordId, hostEntityLogicalName, stamp.LookupAttribute);
-            }
-        }
+        var unstampable = LogUnstampable(
+            CoreAncestorStamps.Apply(
+                result!.Stamps, hostColumns!, targetEntityLogicalName,
+                (column, reference) => stampable.Add(new CoreAncestorStamp(reference.LogicalName, column, reference.Id))),
+            hostEntityLogicalName);
 
         // Task 173 (owner round 81): the caller emits it in its own payload shape, as it emits the stamps.
         var inherited = await InheritedAccessPermissionAsync(
