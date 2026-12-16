@@ -90,7 +90,7 @@ The one thing only a plugin does — reject/mutate *any* client's write synchron
 | Concern | Canonical component | Location / status (rows 1, 2 and 4 updated 2026-12-08) |
 |---|---|---|
 | Record create pipeline | `RecordCreationService` | Master — `Services/RecordCreation/` (partial files: create, mapping, repair, route-authorized, secure-from-creation). The canonical L1 entry point: the `child-records` route, the typed routes and the Office adapter create through it; `RecordTableRules.cs` is the table registry. Every server create of a registry table goes through it or is a named exception (ArchTest `RecordOwnerAssignmentCensusTests`, field-mapping-server-write-path-r1 task 061). |
-| Field mapping engine | `CreateTimeFieldMapping` (pure, no I/O) | Master — `Services/Dataverse/FieldMapping/CreateTimeFieldMapping.cs` (Copy/Default/Concat/Template). **The** engine: create and Repair run `ApplyFillOnly`, `/push` runs `ApplyCopyOverwrite`. The client engine is deleted. |
+| Field mapping engine | `CreateTimeFieldMapping` (pure, no I/O) | Master — `src/server/shared/Spaarke.Dataverse/FieldMapping/CreateTimeFieldMapping.cs` (Copy/Default/Concat/Template; moved from the BFF for the onboarding bulk writer, data-onboarding task 015 step 2). **The** engine: create and Repair run `ApplyFillOnly`, `/push` runs `ApplyCopyOverwrite`. The client engine is deleted. |
 | Core-ancestor stamp | `CoreAncestorResolver` | Master — `Services/Dataverse/CoreAncestorResolver.cs`; 6 BFF writers use it (UAC-r2 Phase 3). Refresh (UAC-r2 task 156): `CoreAncestorRestamper` (L1 cascade on every BFF re-file path), `CoreAncestorStampReconciliationJob` (L4, 5-minute safety net), `CoreAncestorRestampJobHandler` (queue). |
 | Record owner | `RecordOwnershipResolver` | Master — `Services/Dataverse/RecordOwnershipResolver.cs`; per-table rules in [§5.2](#52-per-table-ownership-matrix-field-mapping-server-write-path-r1-task-060). Owner = a BU default Owner team, record-first (the filed record's BU, else the acting user's); refuses rather than leave a row app-owned. **Exception (UAC-r2 task 144):** the Secure Record BU's rows are owned by its NAMED owner team, never its default team; unresolvable → refuse. |
 | Container | `RecordContainerResolver` | Master — UAC-r2 tasks 075/076 (record-keyed, server-resolved). |
@@ -105,7 +105,7 @@ The one thing only a plugin does — reject/mutate *any* client's write synchron
 |---|---|---|---|
 | `FieldMappingService.applyFieldMappings` (TS) — **deleted** | `@spaarke/ui-components`, was called in every `Create*Wizard` | Was full (Copy/Default/Concat/Template) | **Deleted in `field-mapping-server-write-path-r1` task 035 (FR-22)**; no client preview (owner decision Q4). `noClientFieldMapping.test.ts` keeps it deleted |
 | `ApplyMappingRule` | `Api/FieldMappings/FieldMappingEndpoints.cs` (`POST /push`) | Copy rules at Sync Mode Manual Refresh | **Done (task 040):** keeps only the pushs own gates and the OData translations; what a Copy writes is decided by `CreateTimeFieldMapping.ApplyCopyOverwrite` |
-| `CreateTimeFieldMapping` (C#) | `Services/Dataverse/FieldMapping/` (task 001) | Full, typed | **Canonical** — used by create (fill-only), push (Copy overwrite) and the Repair pass (fill-only) |
+| `CreateTimeFieldMapping` (C#) | `Spaarke.Dataverse/FieldMapping/` (task 001; moved from the BFF's `Services/Dataverse/FieldMapping/` by data-onboarding task 015 step 2) | Full, typed | **Canonical** — used by create (fill-only), push (Copy overwrite) and the Repair pass (fill-only) |
 
 Result: one engine, three triggers (create inline · manual push · async fix-up), and field values present when the new record's page loads (the UX requirement), for every surface.
 
@@ -134,6 +134,8 @@ Today the wizards write through `IDataService` bound to the `Xrm.WebApi` adapter
 ---
 
 ## 5. Invariant registry
+
+> **Accepted 2026-12-10 (T1, D-ON-14; owner).** This table is the **documentation** registry. It is distinct from the **code invariant registry** in `Spaarke.Dataverse`, which §7 describes: per-table executable checks and derivations shared by the BFF write path and the WP-7 bulk entry. That registry is also distinct from the declarative create rules registry `RecordTableRules`. Each code entry names the row (I-n) it implements. A row here does not need a code entry unless its table is loaded through the bulk entry.
 
 Every write-path invariant has one row. A new invariant is not complete until it has a server owner here (WP-1): a BFF component, or — since the 2026-10-03 amendment — a platform-native declarative mechanism (Dataverse metadata, applied on every write path) whose per-environment `-Verify` the row names.
 
@@ -325,6 +327,21 @@ The other ownership exceptions outside the registry stay as `RecordOwnerAssignme
 ## 7. Bulk import and integration (WP-7)
 
 Sanctioned imports go through a BFF batch path (invariants applied per batch, one server pass) or a raw load followed by a reconciliation run. This avoids the plugin failure modes the review specifically rejected: per-row synchronous cost on large loads and per-row rejection storms.
+
+> **Accepted 2026-12-10 (T1, D-ON-14; owner, with field-mapping-server-write-path-r1, spaarke-rules-engine-r1, unified-access-control-r2 and ebilling-r1 agreeing).** Origin: spaarke-data-onboarding-r1 task 010 (contract: `projects/spaarke-data-onboarding-r1/notes/invariant-registry-contract.md` §9, arriving on master with that project).
+>
+> **A third sanctioned path: the registry-checked bulk entry.** One validate-then-bulk-write entry in `Spaarke.Dataverse` may write invariant-bearing tables for a **sanctioned batch**: an approved onboarding batch, or an approved rules-engine run (a docket build, a recalculation change set or a release-apply change set). It:
+> 1. **validates and derives before sending.** For every row, it runs the checks and fill-only derivations the invariant owners register in the **code invariant registry**: the same code the BFF write path runs, never a copy. Rows are sent only after the whole batch is validated, through `CreateMultiple` / `UpsertMultiple`. A rejected row is reported and not sent.
+> 2. **has no bypass.** No parameter skips or subsets a check, and the context carries no "trusted" flag.
+> 3. **runs the owner's own code, never a copy.** Checks and derivations either are pure (no I/O except reading a reference snapshot loaded before the run) or, where the owner's reads sit inside its decision (for example the record owner, I-6), are **asked of the BFF owner unchanged** through a BFF batch route that the job calls. An invariant that fits neither is either **reconcile-only**, listed with the job that covers it, or **refused on the bulk path**.
+> 4. **keeps WP-4 and WP-6.** A row that needs an inline security effect, such as a secure root or a row filed under a secure parent, is refused and goes through the BFF. Security invariants stay fail closed.
+> 5. **ends with a check-only reconcile in verify.** The owners' repair logic computes what it would change for every row the batch wrote. Any non-empty correction fails the batch, and nothing is written.
+>
+> The registry's executable cores live in `src/server/shared`; **the BFF owner calls them itself** and the bulk entry is their only other caller (one implementation; WP-1 as amended). The path never admits a plugin, a flow, a dataflow or ADF as a product loader, and never runs per-row synchronous logic inside Dataverse.
+>
+> **WP-1 and WP-3 carry the same amendment (ADR-002, amended 2026-12-10).**
+> - **WP-1:** the owner of an invariant is "a server-side component in the BFF write path", but the bulk entry runs outside the BFF (ADR-052). The amendment states that an owner's pure core may live in `src/server/shared` when the BFF owner itself calls it and the WP-7 bulk entry is its only other caller. It is still one owner, with one implementation.
+> - **WP-3:** it requires BFF endpoints for "sanctioned import", so the amendment names the WP-7 bulk entry, for sanctioned batches, as the one non-BFF writer it admits.
 
 ---
 

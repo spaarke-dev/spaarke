@@ -227,7 +227,9 @@ public class RecordTableRulesTests
                 // Task 017 (coordinator item 8): the other four invoice-family tables protect their core lookups too.
                 "sprk_invoicesubmission", "sprk_invoiceapproval", "sprk_externalidentifier", "sprk_invoicecorrection",
                 // ebilling-r1 DEF-061: the Procedure Version's publish stamp, written only by ProcedureService.
-                "sprk_procedureversion");
+                "sprk_procedureversion",
+                // #4311: a communication's access record, as a document's.
+                "sprk_communication");
     }
 
     // ── Task 017 (coordinator item 8): every invoice-family table's core lookups are mapping-protected ───────────────

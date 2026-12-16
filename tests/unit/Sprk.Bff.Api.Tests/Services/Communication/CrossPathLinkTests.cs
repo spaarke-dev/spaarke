@@ -95,6 +95,34 @@ public class CrossPathLinkTests
     }
 
     [Fact]
+    public async Task A1_FindAndLinkArchiveDocumentsAsync_WhenArchiveIsLinkedToAnotherCommunication_LeavesItsLink()
+    {
+        // Uac-r2 review (2026-12-15): a matching message key is no proof two records are the same email. An archive already
+        // linked to another communication keeps its link, as the sweep links only unlinked archives; nothing is handed over.
+        var communicationId = Guid.NewGuid();
+        var otherCommunication = Guid.NewGuid();
+        var linkedElsewhere = new Entity("sprk_document", Guid.NewGuid());
+        linkedElsewhere[CrossPathLink.LinkedCommunicationAttribute] = new EntityReference("sprk_communication", otherCommunication);
+        var unlinked = new Entity("sprk_document", Guid.NewGuid());
+
+        var generic = new Mock<IGenericEntityService>();
+        generic.Setup(g => g.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection(new List<Entity> { linkedElsewhere, unlinked }));
+        var written = new List<Guid>();
+        generic.Setup(g => g.UpdateAsync("sprk_document", It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Callback<string, Guid, Dictionary<string, object>, CancellationToken>((_, id, _, _) => written.Add(id))
+            .Returns(Task.CompletedTask);
+        var linkedIds = new List<Guid>();
+
+        var linked = await CrossPathLink.FindAndLinkArchiveDocumentsAsync(
+            generic.Object, "<msg-elsewhere@x.com>", communicationId, Logger, CancellationToken.None, linkedArchiveIds: linkedIds);
+
+        linked.Should().Be(1, "only the archive linked to no communication is linked");
+        written.Should().Equal(unlinked.Id);
+        linkedIds.Should().Equal(new[] { unlinked.Id }, "an archive left on its own link is never handed to this communication's filing");
+    }
+
+    [Fact]
     public async Task FindAndLinkArchiveDocumentsAsync_WhenQueryThrows_IsNonFatalAndReturnsZero()
     {
         var generic = new Mock<IGenericEntityService>();

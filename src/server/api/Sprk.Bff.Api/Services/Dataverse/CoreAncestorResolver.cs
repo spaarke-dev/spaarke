@@ -1138,7 +1138,7 @@ public sealed class CoreAncestorResolver
         ArgumentNullException.ThrowIfNull(fields);
         if (!InheritedAccessPermission.AppliesTo(hostEntityLogicalName)
             || InheritedAccessPermission.RecordsOwnNarrowing(hostEntityLogicalName))
-            return null; // task 189's fence: no document value from here, and no read of the document
+            return null; // task 189's fence (#4311: communications too): no value from here, and no read of the row
 
         Entity? stored = null;
         if (existingRowId != Guid.Empty)
@@ -1194,7 +1194,7 @@ public sealed class CoreAncestorResolver
     /// <param name="Write">The value the create writes, or <see langword="null"/> when it writes none (the row keeps what its
     /// payload carries).</param>
     /// <param name="Record">The own-narrowing record (<see cref="AccessInheritance.Column"/>) the create writes with it, or
-    /// <see langword="null"/>.</param>
+    /// <see langword="null"/>. With no <paramref name="Target"/>, only a staged own narrowing's record (#4315).</param>
     internal sealed record NewDocumentAccessPermission(int? Target, int? Write, string? Record)
     {
         /// <summary>Nothing decided: nothing is written in the create.</summary>
@@ -1219,6 +1219,13 @@ public sealed class CoreAncestorResolver
         if (!InheritedAccessPermission.RecordsOwnNarrowing(table))
             throw new ArgumentException($"{table} does not record its own narrowing.", nameof(table));
 
+        // spaarkeai-word-add-in-r1 #3880 (U1, round 87): an own narrowing the server staged on the payload with its record
+        // (CommunicationService.StageEmbeddedAttachmentNarrowing; RecordCreationService for a caller's own value, #4315; a caller's
+        // own record is refused before this, task 175 F1-1) is the row's stored record, so an own Restricted equal to what the
+        // parents give is still recorded as its own and stays the floor when a parent later loosens. Without it the decision read
+        // that value as inherited.
+        var stagedRecord = fields.TryGetValue(AccessInheritance.Column, out var staged) ? staged as string : null;
+        var recordColumn = false;
         try
         {
             var columns = await _columnProbe(table, ct).ConfigureAwait(false);
@@ -1233,14 +1240,74 @@ public sealed class CoreAncestorResolver
             var parents = ParentLineage.ParentsIn(table, column =>
                 fields.TryGetValue(column, out var value) ? value as EntityReference : null);
             var walk = new ParentLineageWalk(_entityService, _columnProbe, [InheritedAccessPermission.Column]);
-            // spaarkeai-word-add-in-r1 #3880 (U1, round 87): an own narrowing the server staged on the payload with its record
-            // (CommunicationService.StageEmbeddedAttachmentNarrowing; caller-supplied records are refused before this, task 175
-            // F1-1) is the row's stored record, so an own Restricted equal to what the parents give is still recorded as its own
-            // and stays the floor when a parent later loosens. Without it the decision read that value as inherited.
-            var stagedRecord = fields.TryGetValue(AccessInheritance.Column, out var staged) ? staged as string : null;
+            recordColumn = await DocumentRecordColumnAsync(table, NewDocumentForLog, ct).ConfigureAwait(false);
             var decision = await DecideDocumentAsync(
-                    table, NewDocumentForLog, await DocumentRecordColumnAsync(table, NewDocumentForLog, ct).ConfigureAwait(false),
-                    walk, parents, own, storedRecord: stagedRecord, self: null, ct)
+                    table, NewDocumentForLog, recordColumn, walk, parents, own, storedRecord: stagedRecord, self: null, ct)
+                .ConfigureAwait(false);
+            return decision is null
+                ? UndecidedKeepingStagedRecord(recordColumn, stagedRecord)
+                : new NewDocumentAccessPermission(
+                    decision.Target, decision.WriteValue ? decision.Target : null, decision.Record?.Serialize());
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex,
+                "[INHERITED-ACCESS-PERMISSION] A new {Table}'s Access Permission could not be decided; nothing is written in the " +
+                "create but a staged own narrowing's record, and the refresh after it and the reconciliation job look at it again.",
+                table);
+            return UndecidedKeepingStagedRecord(recordColumn, stagedRecord);
+        }
+    }
+
+    /// <summary>
+    /// #4311 F4-1: <see cref="DecideNewDocumentAccessPermissionAsync"/> for an EXISTING row of a <see cref="InheritedAccessPermission.RecordTables"/>
+    /// table that a writer is about to update with <paramref name="fields"/> (the inbound association engine, which adds
+    /// regarding lookups and never clears one), so the value and record travel in that same update. The parents are what the
+    /// row holds AFTER the update (each filing lookup from <paramref name="fields"/> when it writes it, otherwise as stored),
+    /// and the stored value and record are the row's — the same decision <see cref="RefreshDocumentAccessPermissionAsync"/>
+    /// makes after the write. Fail closed as it: anything that cannot be decided decides nothing
+    /// (<see cref="NewDocumentAccessPermission.Undecided"/>), and the caller writes no value. Never throws (cancellation aside).
+    /// </summary>
+    /// <remarks>Component Justification (CLAUDE.md §11): (1) Existing — <see cref="DecideNewDocumentAccessPermissionAsync"/>
+    /// decides a row not yet created (no stored value or record), <see cref="RefreshDocumentAccessPermissionAsync"/> decides an
+    /// existing row only after its write, and writes itself. (2) Extension — neither can take a pending update's parents
+    /// without changing what its other callers decide; this composes their shared step (<see cref="DecideDocumentAsync"/>).
+    /// (3) Cost of doing nothing — the inbound filing writes the regarding first and the value only in the refresh after it,
+    /// so a fault between them leaves the row lower than its parents until the reconcile job.</remarks>
+    internal async Task<NewDocumentAccessPermission> DecideUpdatedDocumentAccessPermissionAsync(
+        string table, Guid recordId, IReadOnlyDictionary<string, object> fields, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(fields);
+        if (!InheritedAccessPermission.RecordsOwnNarrowing(table))
+            throw new ArgumentException($"{table} does not record its own narrowing.", nameof(table));
+        if (recordId == Guid.Empty)
+            throw new ArgumentException("An existing row is required.", nameof(recordId));
+
+        try
+        {
+            var walk = new ParentLineageWalk(_entityService, _columnProbe, [InheritedAccessPermission.Column]);
+            var columns = await walk.ColumnsForAsync(table, ct).ConfigureAwait(false);
+            if (!columns.Contains(InheritedAccessPermission.Column))
+                return NewDocumentAccessPermission.Undecided; // the environment lacks the column (the schema script adds it)
+
+            var recordColumn = await DocumentRecordColumnAsync(table, recordId, ct).ConfigureAwait(false);
+            var row = await _entityService.RetrieveAsync(
+                    table, recordId, recordColumn ? [.. columns, AccessInheritance.Column] : [.. columns], ct)
+                .ConfigureAwait(false);
+            var after = new Entity(table, recordId);
+            foreach (var (column, value) in row.Attributes)
+                after[column] = value;
+            foreach (var lookup in await walk.FilingLookupsOfAsync(table, ct).ConfigureAwait(false))
+            {
+                if (fields.TryGetValue(lookup, out var written))
+                    after[lookup] = written;
+            }
+
+            var parents = await walk.ParentsOfAsync(after, ct).ConfigureAwait(false);
+            var decision = await DecideDocumentAsync(
+                    table, recordId, recordColumn, walk, parents,
+                    row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value,
+                    recordColumn ? row.GetAttributeValue<string>(AccessInheritance.Column) : null, (table, recordId), ct)
                 .ConfigureAwait(false);
             return decision is null
                 ? NewDocumentAccessPermission.Undecided
@@ -1250,11 +1317,22 @@ public sealed class CoreAncestorResolver
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogWarning(ex,
-                "[INHERITED-ACCESS-PERMISSION] A new {Table}'s Access Permission could not be decided; nothing is written in the " +
-                "create, and the refresh after it and the reconciliation job look at it again.", table);
+                "[INHERITED-ACCESS-PERMISSION] {Table} {Id}: its Access Permission could not be decided for its update; nothing " +
+                "is written with it, and the refresh after it and the reconciliation job look at it again.", table, recordId);
             return NewDocumentAccessPermission.Undecided;
         }
     }
+
+    /// <summary>
+    /// #4315 (uac-r2 review F1): nothing decided, but a staged own narrowing (above) keeps its record in the create when this
+    /// environment is known to have the record column, so the refresh and the reconciler read the value as the row's own, never as
+    /// inherited. <see cref="NewDocumentAccessPermission.Target"/> stays <see langword="null"/>: the value is not decided, and a
+    /// caller that writes nothing on an undecided answer is unchanged.
+    /// </summary>
+    private static NewDocumentAccessPermission UndecidedKeepingStagedRecord(bool recordColumn, string? stagedRecord) =>
+        recordColumn && !string.IsNullOrWhiteSpace(stagedRecord)
+            ? new NewDocumentAccessPermission(null, null, stagedRecord)
+            : NewDocumentAccessPermission.Undecided;
 
     /// <summary>What the shared document steps log in place of a record id for a document that does not exist yet.</summary>
     private const string NewDocumentForLog = "(new, in its create)";
@@ -1671,13 +1749,13 @@ public sealed class CoreAncestorResolver
         if (!InheritedAccessPermission.AppliesTo(hostEntityLogicalName))
             return InheritedAccessPermission.Answer.Undetermined("the table takes no inherited Access Permission");
 
-        // Task 189 (D7 T7a): the fence. A document holds max(own narrowing, inherited), and only
-        // InheritedAccessPermission.DecideDocument's writers write it (the reconcile job and
-        // RefreshInheritedAccessPermissionAsync), with its record in the same update. This path gives a bare inherited
-        // value, so a document gets none: StampAsync, DeriveForHostAsync, ApplyInheritedAccessPermissionAsync and
-        // ResolveInheritedAccessPermissionAsync never write one, whoever calls them for a document.
+        // Task 189 (D7 T7a): the fence. A document — and since #4311 a communication (RecordTables) — holds
+        // max(own narrowing, inherited), and only InheritedAccessPermission.DecideDocument's writers write it (the reconcile
+        // job, RefreshInheritedAccessPermissionAsync and DecideNewDocumentAccessPermissionAsync), with its record in the same
+        // write. This path gives a bare inherited value, so such a row gets none: StampAsync, DeriveForHostAsync,
+        // ApplyInheritedAccessPermissionAsync and ResolveInheritedAccessPermissionAsync never write one, whoever calls them.
         if (InheritedAccessPermission.RecordsOwnNarrowing(hostEntityLogicalName))
-            return InheritedAccessPermission.Answer.Undetermined("a document's value is decided with its own narrowing");
+            return InheritedAccessPermission.Answer.Undetermined("the row's value is decided with its own narrowing");
 
         // The writer's target is a parent when the host can be filed under its table (a contact, an organization or a
         // service request is not: the lineage says so).

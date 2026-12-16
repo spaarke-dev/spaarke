@@ -676,6 +676,9 @@ internal sealed partial class RecordCreationService
 
         // Task 064: the mapped values came from the record the caller's row is filed under (step 5 may copy an ordinary one).
         var mappedFromFilingParent = false;
+
+        // #4315: the columns Copy rules filled from that filing record (MappingStep.CopiedFromFilingParent).
+        IReadOnlySet<string> copiedFromFilingParent = NoDefaultColumns;
         if (rule.MappingExclusion is { } exclusion)
         {
             trace.Record(RecordCreationStep.FieldMapping, RecordCreationStepState.Skipped, $"not mapped ({exclusion.Name})");
@@ -714,6 +717,7 @@ internal sealed partial class RecordCreationService
             mappedValues = mapped.Values;
             stepThreeMappedColumns = mapped.Values.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
             mappedFromFilingParent = mapped.Values.Count > 0 && mapped.FromFilingParent;
+            copiedFromFilingParent = mapped.CopiedFromFilingParent;
             // A mapped value with no gate read is checked as "not told" (fail closed), never skipped. Task 022b (review K2): its
             // source is unknown, never taken to be the target table.
             mappingGate = mapped.Values.Count > 0 ? mapped.Gate ?? new MappedSourceGate(null, null) : null;
@@ -1051,7 +1055,8 @@ internal sealed partial class RecordCreationService
         {
             var restricted = await EnforceMappingSourceRestrictedAsync(
                     table, rule, user, restrictedGate, callerItem, item, mappedValues, defaultColumns, copiedDefaults,
-                    stepThreeMappedColumns, displacedDefaults!, planned.Plan, rootFloor, mappingWarnings, noun, ct)
+                    stepThreeMappedColumns, displacedDefaults!, planned.Plan, rootFloor,
+                    OwnAccessPermissionMapped(item, mappedValues, defaultColumns, copiedFromFilingParent), mappingWarnings, noun, ct)
                 .ConfigureAwait(false);
             if (restricted.Refusal is { } restrictedRefusal)
                 return Decision.Refuse(restrictedRefusal);
@@ -1073,7 +1078,8 @@ internal sealed partial class RecordCreationService
         // ── Step 10: the I-1 stamp step 6½ derived, bound into the payload, and I-16 (owner decision 2a; FR-41; see remarks) ──
         trace.Begin(RecordCreationStep.StampAndInheritance);
         var stamped = await StampBeforeCreateAsync(
-                table, user, item, fields, missingStamp, planned.Plan, decidedAccess, rootFloor, noun, ct)
+                table, user, item, fields, missingStamp, planned.Plan, decidedAccess, rootFloor,
+                OwnAccessPermissionMapped(item, mappedValues, defaultColumns, copiedFromFilingParent), noun, ct)
             .ConfigureAwait(false);
         if (stamped.Refusal is { } stampRefusal)
             return Decision.Refuse(stampRefusal);
@@ -1109,10 +1115,18 @@ internal sealed partial class RecordCreationService
     /// (<see cref="CoreAncestorRestamper.MissingOf"/>) to step 10 (the bind and I-16) — never derived a second time. Its answers
     /// are read app-only and reach the caller only through step 7's owner and step 10's bind, both after step 5's AppendTo on
     /// the record the row is filed under (ADR-008 path A); the derived root is never asked as the caller.</remarks>
+    /// <summary>
+    /// #2169: a document is stamped after the create only. #4311: this is not "records its own narrowing"
+    /// (<c>InheritedAccessPermission.RecordsOwnNarrowing</c>), which a communication does too and which decides only its
+    /// Access Permission (<see cref="InCreateAccessPermissionAsync"/>); a communication keeps its I-1 stamp before the create.
+    /// </summary>
+    private static bool StampedAfterCreateOnly(string table) =>
+        string.Equals(table, "sprk_document", StringComparison.OrdinalIgnoreCase);
+
     private async Task<(RecordCreationRefusal? Refusal, Dictionary<string, object>? Plan)> PlanStampBeforeOwnerAsync(
         string table, DataverseWriteItemMapper.MappedItem item, string noun, CancellationToken ct)
     {
-        if (InheritedAccessPermission.RecordsOwnNarrowing(table) || !CoreAncestorResolver.IsStampedChildEntity(table))
+        if (StampedAfterCreateOnly(table) || !CoreAncestorResolver.IsStampedChildEntity(table))
             return (null, null);
 
         try
@@ -1191,10 +1205,10 @@ internal sealed partial class RecordCreationService
     private async Task<(RecordCreationRefusal? Refusal, RecordCreationStepState State, string? Note)> StampBeforeCreateAsync(
         string table, IDataverseUserClient? user, DataverseWriteItemMapper.MappedItem item, Dictionary<string, object?> fields,
         IReadOnlyDictionary<string, object>? missing, IReadOnlyDictionary<string, object>? stampPlan,
-        InCreateAccessPermission? decidedAccess, AccessPermissionFloor? rootFloor, string noun, CancellationToken ct)
+        InCreateAccessPermission? decidedAccess, AccessPermissionFloor? rootFloor, bool ownMapped, string noun, CancellationToken ct)
     {
         // A document is stamped after the create only (#2169); its Access Permission is decided IN the create (task 022b).
-        var document = InheritedAccessPermission.RecordsOwnNarrowing(table);
+        var document = StampedAfterCreateOnly(table);
         var stampsI1 = !document && CoreAncestorResolver.IsStampedChildEntity(table);
         var takesI16 = InheritedAccessPermission.AppliesTo(table);
         if (!stampsI1 && !takesI16)
@@ -1248,7 +1262,7 @@ internal sealed partial class RecordCreationService
             // here. Never throws (the resolver's contract): a value that cannot be decided is simply not set, and step 12
             // refreshes it after the create.
             var access = decidedAccess
-                ?? await InCreateAccessPermissionAsync(table, item, stampPlan, rootFloor, ct).ConfigureAwait(false);
+                ?? await InCreateAccessPermissionAsync(table, item, stampPlan, rootFloor, ownMapped, ct).ConfigureAwait(false);
             BindInCreateAccessPermission(fields, access);
             notes.Add(access.Note);
         }
@@ -1284,9 +1298,12 @@ internal sealed partial class RecordCreationService
     /// </list>
     /// Fail closed: an answer that cannot be told is never Restricted. Never throws (cancellation aside).
     /// </summary>
+    /// <param name="ownMapped">#4315: the row's own value is the one this request's field mapping filled, unchanged
+    /// (<see cref="OwnAccessPermissionMapped"/>). Only then is a document's own value inherited; any value the caller sent is its
+    /// own.</param>
     private async Task<InCreateAccessPermission> InCreateAccessPermissionAsync(
         string table, DataverseWriteItemMapper.MappedItem item, IReadOnlyDictionary<string, object>? stampPlan,
-        AccessPermissionFloor? rootFloor, CancellationToken ct)
+        AccessPermissionFloor? rootFloor, bool ownMapped, CancellationToken ct)
     {
         if (!InheritedAccessPermission.CarriesColumn(table))
             return new InCreateAccessPermission(null, null, false, false, "the table carries no Access Permission");
@@ -1302,13 +1319,33 @@ internal sealed partial class RecordCreationService
         if (InheritedAccessPermission.RecordsOwnNarrowing(table))
         {
             if (!ownReadable)
-                return new InCreateAccessPermission(null, null, false, true, "the document's own Access Permission cannot be read");
+                return new InCreateAccessPermission(null, null, false, true, "the row's own Access Permission cannot be read");
+
+            // #4315 (round 87): a Limited or Restricted the caller sent is the document's OWN narrowing, recorded as such even when
+            // it equals what the parents give, so it stays the floor when a parent later loosens. It is staged as the decision's
+            // stored record (the one path, CoreAncestorResolver.DecideNewDocumentAccessPermissionAsync; #3880). A caller's own
+            // record is refused before this (TableServerOwnedColumns). A value this request's mapping filled is inherited. Only a
+            // row with a filing parent is staged: a parentless row's own value is already recorded as its own without a stored
+            // record (InheritedAccessPermission.DecideDocument), and staging there would make the decision write no record.
+            var hasParent = ParentLineage.ParentsIn(table, column =>
+                filed.TryGetValue(column, out var value) ? value as EntityReference : null).Count > 0;
+            if (hasParent && OwnNarrowingToStage(own, ownMapped) is { } staged)
+                filed[AccessInheritance.Column] = staged;
 
             var decided = await _restamper.DecideNewDocumentAccessPermissionAsync(table, filed, own, ct).ConfigureAwait(false);
-            return decided.Target is { } target
-                ? new InCreateAccessPermission(decided.Write, decided.Record, target == InheritedAccessPermission.Restricted, false,
-                    "the document's Access Permission decided in the create")
-                : new InCreateAccessPermission(null, null, false, true, "the document's Access Permission not decided before the create");
+            if (decided.Target is { } target)
+            {
+                return new InCreateAccessPermission(decided.Write, decided.Record, target == InheritedAccessPermission.Restricted, false,
+                    "the document's Access Permission decided in the create");
+            }
+
+            // #4315 (uac-r2 review F1): not decided (a parent that could not be read, say), so no value is written; the staged own
+            // narrowing's record still is (the resolver returns it only where the record column exists), so the refresh and the
+            // reconciler keep the caller's value as the row's own. Not Restricted for the rules that read it (fail closed).
+            return new InCreateAccessPermission(null, decided.Record, false, true,
+                decided.Record is null
+                    ? "the document's Access Permission not decided before the create"
+                    : "the document's Access Permission not decided before the create; its own narrowing recorded");
         }
 
         var answer = await _restamper.ResolveInheritedAccessPermissionAsync(table, filed, ct).ConfigureAwait(false);
@@ -1375,6 +1412,48 @@ internal sealed partial class RecordCreationService
         }
 
         return filed;
+    }
+
+    /// <summary>
+    /// #4315: the own-narrowing record a new document's create stages for its decision
+    /// (<see cref="AccessInheritance.OwnNarrowing"/>, serialized): for a Limited or Restricted the caller sent. <see langword="null"/>
+    /// for no value, Standard, a level that is not known (the decision fails closed on it), or a value this request's field
+    /// mapping filled (<paramref name="ownMapped"/>: inherited). Pure.
+    /// </summary>
+    internal static string? OwnNarrowingToStage(int? own, bool ownMapped) =>
+        !ownMapped && own is { } level && SecureRootInheritance.RankOf(level) > 0
+            ? AccessInheritance.OwnNarrowing(level).Serialize()
+            : null;
+
+    /// <summary>
+    /// #4315 (uac-r2's ruling): whether the row's own <see cref="InheritedAccessPermission.Column"/> is INHERITED: a Copy rule
+    /// from the record the row is filed under filled it in this request (<paramref name="copiedFromFilingParent"/>), it is still
+    /// one <paramref name="mappedValues"/> holds and not an adapter default (<paramref name="defaultColumns"/>), and the item
+    /// carries exactly that value. Mapping is fill-only, so a value the caller sent is never there. Anything else is the row's
+    /// own: a caller's value, a Default (constant) rule, a Copy from any other source, an adapter default, a value that differs.
+    /// When the server cannot tell, it errs toward the stricter reading. Pure.
+    /// </summary>
+    internal static bool OwnAccessPermissionMapped(
+        DataverseWriteItemMapper.MappedItem item, IReadOnlyDictionary<string, JsonElement> mappedValues, IReadOnlySet<string> defaultColumns,
+        IReadOnlySet<string> copiedFromFilingParent)
+    {
+        if (!copiedFromFilingParent.Contains(InheritedAccessPermission.Column))
+            return false;
+
+        foreach (var (column, value) in mappedValues)
+        {
+            var name = column.Trim();
+            if (!string.Equals(name, InheritedAccessPermission.Column, StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (defaultColumns.Contains(column) || defaultColumns.Contains(name))
+                return false;
+
+            var (readable, own) = OwnAccessPermissionOf(item);
+            return readable && own is { } level
+                   && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var mapped) && mapped == level;
+        }
+
+        return false;
     }
 
     /// <summary>

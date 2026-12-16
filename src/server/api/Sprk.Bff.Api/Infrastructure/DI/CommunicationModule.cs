@@ -554,6 +554,12 @@ public static class CommunicationModule
         // app-only IGenericEntityService in GraphModule, the index enqueuer in AnalysisServicesModule).
         services.AddScoped<Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror>();
 
+        // spaarkeai-word-add-in-r1 task 156 — THE email-document write gate: before a generic writer changes a document's link
+        // columns it asks whether the document moves with its email communication (the mirror's own set) and, if so, where the
+        // communication goes instead. Concrete (ADR-010: one implementation). SCOPED, beside the mirror whose listing it reads: it
+        // composes the app-only IGenericEntityService (GraphModule), registered unconditionally.
+        services.AddScoped<Sprk.Bff.Api.Services.Communication.EmailDocumentWriteGate>();
+
         // spaarkeai-word-add-in-r1 task 158 (uac-r2 condition j) — the safety net behind the mirror: every 2 minutes it retries
         // EVERY communication that carries the mirror's retry marker, whenever it was last modified, through the mirror's own
         // marked-C entry (ADR-036 IScheduledJob, ADR-052 "BFF, schedule"). Registered ENABLED; it writes only while

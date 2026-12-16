@@ -6,6 +6,7 @@
   "title": "US final rejection: file a request for continued examination (option)",
   "description": "Draft - not counsel-verified. Promoted by task 205 from the legacy rules listed in migratedFrom (task 203 draft US-PAT-L95); codes are proposals and every roll is new content. Runs beside the final-rejection response block (owner question Q-205-1). Design applications are dropped: 37 CFR 1.114(e) excludes them (G205-07). An after-final reply does not close this block (G205-10).",
   "ruleType": "DeadlineFamily",
+  "stage": "PROSECUTION",
   "assurance": "migrated-draft",
   "migratedFrom": [95, 97, 98, 99, 501, 547, 794],
   "migrationConfidence": "low",
