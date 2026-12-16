@@ -15,6 +15,10 @@ namespace Spaarke.Dataverse.Invariants;
 /// §2.4). The other refusals (<see cref="RecordTableAdmission.NotARecordTable"/>,
 /// <see cref="RecordTableAdmission.GenericCreateRefused"/>) are the BFF registry's answers for its single path, and this
 /// registry never registers such a table.</para>
+/// <para><b>Admission is per table, not per row set (known limit).</b> A table is admitted once ANY invariant is registered
+/// for it, which is safe while every admitted table carries contract row 1 and nothing else (<see cref="RecordInvariants"/>).
+/// Slice 4e, which completes the §4 rows, must add a test that withholds <see cref="RecordTableAdmission.Admitted"/> until
+/// every §4 row the contract requires for the table is registered.</para>
 /// <para><b>Order.</b> Derivations run first, by <see cref="InvariantEntry.Order"/>; then checks, by order (contract §2.3:
 /// the <c>RecordCreationService</c> order). A check sees the row with the derived values applied. A derivation may not change a
 /// column an earlier derivation set to a different value (<see cref="DerivationConflictCode"/>).</para>
@@ -27,10 +31,20 @@ namespace Spaarke.Dataverse.Invariants;
 /// (<see cref="TableMismatchCode"/>; trimmed, any case), carries related entities (a deep insert the invariants never see,
 /// <see cref="RelatedEntitiesRefusedCode"/>) or carries key attributes (<see cref="KeyAttributesRefusedCode"/>; the writer
 /// resolves the operation by its keyed read, never by an alternate-key upsert). Such a row is judged by no invariant.</para>
-/// <para><b>Source columns.</b> <see cref="InvariantRow.SuppliedColumns"/> is the caller's declaration of the columns the source
-/// supplied, computed by the writer before it binds the owner; the registry uses it as given. Only when it is null does the
-/// registry compute it, from every key of the row as handed in (before derivations, in any case), so an undeclared Create's
-/// <c>ownerid</c> bind is judged as the source's and refused (fail closed).</para>
+/// <para><b>Row 1's columns (uac-r2 pass 2, F1).</b> Before any derivation runs, the registry computes the columns contract row
+/// 1 judges (<see cref="InvariantRow.JudgedColumns"/>, <see cref="ServerOwnedColumnsCheck.JudgedColumnsOf"/>): the writer's
+/// declaration (<see cref="InvariantRow.SuppliedColumns"/>) UNION every key of the row as handed in, trimmed, in any case. The
+/// declaration never narrows it. The one exemption is the Create seam's <c>ownerid</c> bind, and only when the declaration is
+/// present and names no form of <c>ownerid</c>; an undeclared Create's bind is judged and refused (fail closed), and an Update
+/// has no exemption. The checks see that set on the row; the writer's declaration is passed through unchanged.</para>
+/// <para><b>Derived keys (uac-r2 pass 2, item 2 and conditions a and c).</b> After the derivations and before any check, every
+/// key a derivation proposed is judged. A key in <see cref="RecordColumnSets.NeverDerivedColumns"/> is refused
+/// (<see cref="DerivedHardColumnCode"/>) whoever declares it. Any other key the table's row-1 rule calls server-owned
+/// (<see cref="ServerOwnedColumnRule.FirstServerOwnedColumn"/> over <see cref="RecordColumnSets.R1TableColumnPolicies"/>, or
+/// <see cref="TableColumnPolicy.None"/> for a table with no R1 policy; the autonumber column included) is refused with the rule's
+/// code and column, unless EVERY derivation registered for this table that proposed it declares it
+/// (<see cref="IRowDerivation.DerivesServerOwnedColumns"/>). Only this table's derivations run, so a declaration registered for
+/// another table never covers a key here.</para>
 /// <para><b>Immutable results.</b> The decision list and each decision's derived values cannot be cast back and changed.</para>
 /// </remarks>
 public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
@@ -49,6 +63,12 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
 
     /// <summary>The refusal when a row's entity carries key attributes (an alternate-key target).</summary>
     public const string KeyAttributesRefusedCode = "invariant.registry.key_attributes_refused";
+
+    /// <summary>
+    /// The refusal when a derivation proposes a column of <see cref="RecordColumnSets.NeverDerivedColumns"/>, which no declaration
+    /// can cover (uac-r2 pass 2 condition a).
+    /// </summary>
+    public const string DerivedHardColumnCode = "invariant.registry.derived_hard_column";
 
     private readonly IReadOnlyDictionary<string, IReadOnlyList<InvariantEntry>> _byTable;
     private readonly IReadOnlyDictionary<ReferenceFactKind, IReferenceFactLoader> _loaders;
@@ -147,7 +167,7 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
                 ? refused
                 : factFaults.TryGetValue(i, out var faulted)
                     ? InvariantRowDecision.Reject(FaultCode, null, $"'{faulted}' failed while naming the facts it needs.")
-                    : Decide(entries, rows[i], context, snapshot);
+                    : Decide(tableLogicalName, entries, rows[i], context, snapshot);
         }
 
         return Array.AsReadOnly(decisions);
@@ -239,61 +259,143 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
     }
 
     private static InvariantRowDecision Decide(
-        IReadOnlyList<InvariantEntry> entries, InvariantRow supplied, InvariantWriteContext context, IReferenceSnapshot snapshot)
+        string table,
+        IReadOnlyList<InvariantEntry> entries,
+        InvariantRow supplied,
+        InvariantWriteContext context,
+        IReferenceSnapshot snapshot)
     {
-        // The caller's declaration of the source's columns is used as given. Only when it is null is it computed, here, before
-        // the loop: from every key of the row as handed in (the writer's own binds included: fail closed), never from the
-        // working copy, so a value a derivation proposes is not taken for the source's.
-        var suppliedColumns = supplied.SuppliedColumns
-                              ?? supplied.Row.Attributes.Keys.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+        // Row 1's columns are computed here, before the loop, from the row as handed in (uac-r2 pass 2, F1): the declaration
+        // UNION the row's keys, never the working copy, so a value a derivation proposes is not taken for the source's. The
+        // writer's declaration itself is passed through unchanged.
         var working = Copy(supplied.Row);
         var derived = new Dictionary<string, object?>(StringComparer.Ordinal);
-        var row = supplied with { Row = working, SuppliedColumns = suppliedColumns };
+        var proposers = new Dictionary<string, List<IRowDerivation>>(StringComparer.Ordinal);
+        var row = supplied with { Row = working, JudgedColumns = ServerOwnedColumnsCheck.JudgedColumnsOf(supplied) };
 
-        foreach (var entry in entries)
+        // 1. Every derivation, in order.
+        foreach (var entry in entries.Where(e => e.Kind == InvariantKind.Derivation))
         {
+            var derivation = (IRowDerivation)entry.Invariant;
             try
             {
-                if (entry.Invariant is IRowDerivation derivation)
+                var result = derivation.Derive(row, context, snapshot);
+                if (result.IsRejected)
                 {
-                    var result = derivation.Derive(row, context, snapshot);
-                    if (result.IsRejected)
-                    {
-                        return InvariantRowDecision.Reject(result.Code!, result.Column, result.Reason ?? string.Empty);
-                    }
-
-                    foreach (var (column, value) in result.Proposed)
-                    {
-                        if (derived.TryGetValue(column, out var earlier) && !Equals(earlier, value))
-                        {
-                            return InvariantRowDecision.Reject(
-                                DerivationConflictCode,
-                                column,
-                                $"'{entry.Invariant.Name}' sets '{column}' to a value an earlier derivation did not.");
-                        }
-
-                        derived[column] = value;
-                        working[column] = value;
-                    }
+                    return InvariantRowDecision.Reject(result.Code!, result.Column, result.Reason ?? string.Empty);
                 }
-                else if (entry.Invariant is IRowCheck check)
+
+                foreach (var (column, value) in result.Proposed)
                 {
-                    var result = check.Check(row, context, snapshot);
-                    if (!result.IsAccepted)
+                    if (derived.TryGetValue(column, out var earlier) && !Equals(earlier, value))
                     {
-                        return InvariantRowDecision.Reject(result.Code!, result.Column, result.Reason ?? string.Empty);
+                        return InvariantRowDecision.Reject(
+                            DerivationConflictCode,
+                            column,
+                            $"'{entry.Invariant.Name}' sets '{column}' to a value an earlier derivation did not.");
                     }
+
+                    derived[column] = value;
+                    working[column] = value;
+                    if (!proposers.TryGetValue(column, out var by))
+                    {
+                        proposers[column] = by = [];
+                    }
+
+                    by.Add(derivation);
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                return InvariantRowDecision.Reject(
-                    FaultCode, null, $"'{entry.Invariant.Name}' failed ({ex.GetType().Name}); the row is not passed.");
+                return Fault(entry.Invariant.Name, ex);
+            }
+        }
+
+        // 2. Every derived key, against the table's row-1 rule and the proposers' declarations.
+        try
+        {
+            if (DerivedKeyRefusal(table, proposers) is { } refused)
+            {
+                return refused;
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return Fault("derived-key judgment", ex);
+        }
+
+        // 3. Every check, in order, on the derived row.
+        foreach (var entry in entries.Where(e => e.Kind == InvariantKind.Check))
+        {
+            try
+            {
+                var result = ((IRowCheck)entry.Invariant).Check(row, context, snapshot);
+                if (!result.IsAccepted)
+                {
+                    return InvariantRowDecision.Reject(result.Code!, result.Column, result.Reason ?? string.Empty);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                return Fault(entry.Invariant.Name, ex);
             }
         }
 
         return InvariantRowDecision.Accept(derived.ToFrozenDictionary(StringComparer.Ordinal));
     }
+
+    private static InvariantRowDecision Fault(string name, Exception ex) =>
+        InvariantRowDecision.Reject(FaultCode, null, $"'{name}' failed ({ex.GetType().Name}); the row is not passed.");
+
+    /// <summary>
+    /// The refusal of the first derived key, in ordinal order, that no derivation may propose: one in
+    /// <see cref="RecordColumnSets.NeverDerivedColumns"/> (<see cref="DerivedHardColumnCode"/>, whatever is declared), or one the
+    /// table's row-1 rule calls server-owned that some derivation proposed without declaring it (the rule's code and column).
+    /// Null when every derived key may stand. A declaration that cannot be read faults the row (fail closed).
+    /// </summary>
+    private static InvariantRowDecision? DerivedKeyRefusal(string table, IReadOnlyDictionary<string, List<IRowDerivation>> proposers)
+    {
+        if (proposers.Count == 0)
+        {
+            return null;
+        }
+
+        var policy = RecordColumnSets.R1TableColumnPolicies.TryGetValue(table.Trim(), out var r1) ? r1 : TableColumnPolicy.None;
+        foreach (var column in proposers.Keys.Order(StringComparer.Ordinal))
+        {
+            var normalized = ServerOwnedColumnRule.NormalizeColumn(column);
+            if (RecordColumnSets.NeverDerivedColumns.Contains(normalized))
+            {
+                return InvariantRowDecision.Reject(
+                    DerivedHardColumnCode,
+                    normalized,
+                    $"A derivation proposed '{normalized}', which no derivation may set on the bulk path, whatever it declares.");
+            }
+
+            // The key as proposed and its normalised form, so a bind or read form of a server-owned column is judged as the column.
+            if (ServerOwnedColumnRule.FirstServerOwnedColumn(table, policy, [column, normalized], numberAllowed: false) is not { } hit)
+            {
+                continue;
+            }
+
+            var undeclared = proposers[column].FirstOrDefault(d => !Declares(d, normalized));
+            if (undeclared is not null)
+            {
+                return InvariantRowDecision.Reject(
+                    hit.Code,
+                    hit.Column,
+                    $"'{undeclared.Name}' proposed '{hit.Column}', a column Spaarke sets on a {table} ({hit.Reason}), and does not declare it.");
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Whether <paramref name="derivation"/> declares <paramref name="normalizedColumn"/> (on the normalised key).</summary>
+    private static bool Declares(IRowDerivation derivation, string normalizedColumn) =>
+        (derivation.DerivesServerOwnedColumns ?? throw new InvalidOperationException(
+            $"'{derivation.Name}' declares no set of server-owned columns (null)."))
+        .Any(declared => string.Equals(ServerOwnedColumnRule.NormalizeColumn(declared), normalizedColumn, StringComparison.Ordinal));
 
     private static Entity Copy(Entity source)
     {

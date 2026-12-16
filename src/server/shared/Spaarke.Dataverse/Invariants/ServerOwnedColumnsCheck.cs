@@ -1,3 +1,5 @@
+using System.Collections.Frozen;
+
 namespace Spaarke.Dataverse.Invariants;
 
 /// <summary>
@@ -9,16 +11,21 @@ namespace Spaarke.Dataverse.Invariants;
 /// <para><b>The one stated difference.</b> The autonumber column is allowed (<c>numberAllowed: true</c>): the bulk path keeps
 /// legacy record numbers (Q-F3, owner 2026-12-10; contract row 10 checks them). No server-set columns are excused: no column of a
 /// migrated row is the server's own stamp.</para>
-/// <para><b>Judged by provenance, not by name.</b> It judges exactly <see cref="InvariantRow.SuppliedColumns"/>, the columns the
-/// source supplied, whatever their values, as the BFF judges every key a caller's payload names. No column name is excused: a
-/// column is skipped only because the source did not supply it. The writer declares that set BEFORE it binds the owner, so the
-/// Create seam's own <c>ownerid</c> bind is not in it and is not judged, while a source that names <c>ownerid</c> is refused,
-/// on Create and on Update alike. A value a derivation proposed is not in it either. The columns are judged in payload order
-/// (the rule answers the first that matches); a declared column the row does not carry is judged after them.</para>
-/// <para><b>Fail closed when undeclared.</b> When a caller leaves <see cref="InvariantRow.SuppliedColumns"/> null, the registry
-/// fills it from every key of the row as handed in, the writer's own <c>ownerid</c> bind included, so a Create whose writer did
-/// not declare its source columns is refused (<see cref="ServerOwnedColumnRule.BlockedColumnCode"/> on <c>ownerid</c>). The bulk
-/// writer must set it. Called outside the registry with it null, the check judges every key of the row.</para>
+/// <para><b>What it judges (uac-r2 pass 2, F1).</b> Exactly <see cref="InvariantRow.JudgedColumns"/>, which the registry computes
+/// from the row as handed in, before any derivation runs (<see cref="JudgedColumnsOf"/>): the writer's declaration
+/// (<see cref="InvariantRow.SuppliedColumns"/>) UNION every key of the row, each trimmed and matched in any case. A declaration
+/// can add columns, never hide one the row carries: an undeclared <c>owningbusinessunit</c>, a declaration that leaves out the
+/// row's <c>sprk_securitybu</c>, and <c>"createdon "</c> declared against a <c>createdon</c> key are all judged.</para>
+/// <para><b>The one exemption: the Create seam's owner bind.</b> On a Create whose declaration is present and names no form of
+/// <c>ownerid</c> (matched on <see cref="ServerOwnedColumnRule.NormalizeColumn"/>), the row's <c>ownerid</c> is the writer's own
+/// bind, which contract row 5 proves, and it is not judged. A declaration that names <c>ownerid</c> keeps it judged (refused).
+/// An undeclared Create (null) keeps it judged too (fail closed). An Update has no exemption: the Update builder binds no
+/// owner, so a payload carrying <c>ownerid</c> is refused whatever is declared.</para>
+/// <para><b>Order.</b> The rule answers the first column that matches, so the judged columns are given in payload order
+/// (trimmed), then any judged column the row does not carry (ordinal order, so the answer is stable).</para>
+/// <para><b>Derived values.</b> Not judged here: <see cref="RecordInvariantRegistry"/> judges every derived key against the
+/// same rule, and accepts a server-owned one only from the derivation that declares it
+/// (<see cref="IRowDerivation.DerivesServerOwnedColumns"/>).</para>
 /// <para><b>Update.</b> It judges the payload only: the stored row always holds server-owned columns (its owner, its
 /// created-on), and the payload is what this write would set.</para>
 /// <para><b>Code (contract §2.5).</b> The BFF's: <see cref="ServerOwnedColumnRule.BlockedColumnCode"/>, or
@@ -31,6 +38,9 @@ public sealed class ServerOwnedColumnsCheck : IRowCheck
 
     /// <summary>Its position among a table's checks: <c>RecordCreationService</c> step 2 (contract §2.3 pipeline order).</summary>
     public const int Order = 200;
+
+    /// <summary>The owner column, the Create seam's own bind.</summary>
+    private const string OwnerColumn = "ownerid";
 
     private readonly string _table;
     private readonly TableColumnPolicy _policy;
@@ -61,19 +71,53 @@ public sealed class ServerOwnedColumnsCheck : IRowCheck
     }
 
     /// <summary>
-    /// The columns to judge: every column in <see cref="InvariantRow.SuppliedColumns"/>, those the row carries first in payload
-    /// order, then any it does not carry (ordinal order, so the answer is stable). Every key of the row when it is null.
+    /// The columns contract row 1 judges on <paramref name="row"/>, as handed in (before any derivation): every declared column
+    /// (<see cref="InvariantRow.SuppliedColumns"/>) and every key of <see cref="InvariantRow.Row"/>, trimmed, blank ones dropped,
+    /// in <see cref="StringComparer.OrdinalIgnoreCase"/>; less <c>ownerid</c> on a Create whose declaration is present and names
+    /// no form of it (the seam's own bind). The registry calls this once per row, before it runs any derivation.
+    /// </summary>
+    internal static FrozenSet<string> JudgedColumnsOf(InvariantRow row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+
+        var judged = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var column in (row.SuppliedColumns ?? Enumerable.Empty<string>()).Concat(row.Row.Attributes.Keys))
+        {
+            if (column?.Trim() is { Length: > 0 } trimmed)
+            {
+                judged.Add(trimmed);
+            }
+        }
+
+        if (row.Operation.Kind == InvariantOperationKind.Create
+            && row.SuppliedColumns is { } declared
+            && !declared.Any(column => string.Equals(ServerOwnedColumnRule.NormalizeColumn(column), OwnerColumn, StringComparison.Ordinal)))
+        {
+            judged.Remove(OwnerColumn);
+        }
+
+        return judged.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// The columns to judge, in order: <see cref="InvariantRow.JudgedColumns"/> (or <see cref="JudgedColumnsOf"/> outside the
+    /// registry), those the row carries first in payload order, then any it does not carry, in ordinal order.
     /// </summary>
     private static List<string> SourceColumns(InvariantRow row)
     {
-        if (row.SuppliedColumns is not { } supplied)
+        var judged = row.JudgedColumns ?? JudgedColumnsOf(row);
+        var named = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var key in row.Row.Attributes.Keys)
         {
-            return [.. row.Row.Attributes.Keys];
+            if (key?.Trim() is { Length: > 0 } trimmed && judged.Contains(trimmed) && seen.Add(trimmed))
+            {
+                named.Add(trimmed);
+            }
         }
 
-        var named = row.Row.Attributes.Keys.Where(supplied.Contains).ToList();
-        var carried = named.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        named.AddRange(supplied.Where(column => !carried.Contains(column)).Order(StringComparer.Ordinal));
+        named.AddRange(judged.Where(column => !seen.Contains(column)).Order(StringComparer.Ordinal));
         return named;
     }
 }
+

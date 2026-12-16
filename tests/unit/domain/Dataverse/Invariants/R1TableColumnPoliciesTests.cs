@@ -164,6 +164,23 @@ public class R1TableColumnPoliciesTests
     }
 
     [Fact]
+    public void EveryRecordTableRule_BuildsItsRowOnePolicy_SoTheBffsStepTwoNeverThrows()
+    {
+        // uac-r2 pass 2 item 5: TableColumnPolicy refuses a set whose comparer it cannot read (not a frozen, hash or immutable
+        // hash set). The BFF builds one from every rule it asks step 2 for (RecordCreationService.ColumnPolicyOf), so every
+        // registered rule must hold readable sets, or a create of that table would throw instead of being decided.
+        RecordTableRules.All.Should().NotBeEmpty();
+        foreach (var rule in RecordTableRules.All)
+        {
+            var build = () => new TableColumnPolicy(rule.TableServerOwnedColumns, rule.AutonumberColumn, rule.WriterOnlyColumns);
+            build.Should().NotThrow("{0}'s sets must be frozen, hash or immutable hash sets", rule.Table);
+
+            var ask = () => RecordCreationService.CallerBlockedColumnRefusal(rule, rule.Table, ["sprk_name"]);
+            ask.Should().NotThrow("the BFF's step 2 builds {0}'s policy through ColumnPolicyOf", rule.Table);
+        }
+    }
+
+    [Fact]
     public void TheRegistry_OverTheEntries_AdmitsExactlyTheR1Tables()
     {
         var registry = new RecordInvariantRegistry(RecordInvariants.Entries, []);

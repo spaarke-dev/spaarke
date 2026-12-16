@@ -1,4 +1,9 @@
+using System.Reflection;
+using System.Reflection.Emit;
+using System.Text;
 using System.Text.RegularExpressions;
+using Spaarke.Dataverse.Invariants;
+using Sprk.Bff.Api.Services.RecordCreation;
 using Xunit;
 
 namespace Spaarke.ArchTests;
@@ -13,8 +18,9 @@ namespace Spaarke.ArchTests;
 /// <para><b>The allowed references, exactly.</b> Each allowed reference is pinned by file (repo-relative path equality) and by the
 /// exact shape of its line (trimmed, line comments stripped), and each shape must occur exactly once:
 /// <list type="bullet">
-/// <item><c>RecordColumnSets.cs</c>: its declaration, and the event's row-1 policy (<c>R1TableColumnPolicies</c>), which
-/// <c>ServerOwnedColumnRule</c> refuses a payload by.</item>
+/// <item><c>RecordColumnSets.cs</c>: its declaration; the event's row-1 policy (<c>R1TableColumnPolicies</c>), which
+/// <c>ServerOwnedColumnRule</c> refuses a payload by; and <c>NeverDerivedColumns</c> (uac-r2 pass 2 condition a), which the
+/// registry refuses a derived key by.</item>
 /// <item><c>RecordTableRules.cs</c>: the event rule's <c>WriterOnlyColumns</c>, which the BFF refuses a payload by.</item>
 /// </list>
 /// Any other reference fires: another file, another line shape in an allowed file (a <c>.Union(EventWriterOnlyColumns)</c>, a
@@ -22,8 +28,32 @@ namespace Spaarke.ArchTests;
 /// contains the name (<c>WritableEventWriterOnlyColumns</c>) counts as a reference too.</para>
 /// <para><b>Armed.</b> The test also fails when an allowed reference disappears, so a renamed set cannot leave it guarding
 /// nothing.</para>
-/// <para>A comment naming the set is not a reference (<see cref="SourceScan.CodeText"/> strips line comments). Enforced by: this
-/// ArchTest (CLAUDE.md §16 ladder: a source-scan guard, with must-fire and must-not-fire controls).</para>
+/// <para>A comment naming the set is not a reference: <see cref="CodeText"/> strips line comments, but only a <c>//</c> that is
+/// outside a string or char literal (uac-r2 pass 2, bypass i: <see cref="SourceScan.CodeText"/> cuts a line at the first
+/// <c>//</c>, so <c>"https://x" + RecordColumnSets.EventWriterOnlyColumns…</c> hid the reference).</para>
+/// <para><b>Backed by an IL scan (uac-r2 pass 2, bypasses i and ii).</b> The text scan matches a NAME; the compiled code says
+/// what is actually read, whatever the source spelled. Over the production assemblies this project loads
+/// (<see cref="ProductionAssemblies"/>: the BFF, <c>Spaarke.Dataverse</c>, <c>Spaarke.Core</c>, <c>Spaarke.Rules</c>; there
+/// is no onboarding job assembly in this tree yet), with <see cref="IlCallScan"/>'s decoder, three pins hold, each exactly
+/// (a new reader fails, and so does a pinned one that stops reading, so the pin cannot go stale):
+/// <list type="number">
+/// <item>Every load of the field <c>RecordColumnSets.EventWriterOnlyColumns</c> (<c>ldsfld</c>, <c>ldsflda</c>, or an
+/// <c>ldtoken</c> of it; the declaration's own <c>stsfld</c> is not a read) is in <see cref="EventSetReaders"/>: the two static
+/// initializers that build refusal sets from it.</item>
+/// <item>Every load of <c>RecordColumnSets.R1TableColumnPolicies</c>, the other way to the set
+/// (<c>R1TableColumnPolicies["sprk_event"].WriterOnlyColumns</c>, bypass ii), is in <see cref="PolicyMapReaders"/>.</item>
+/// <item>Every call of a <c>WriterOnlyColumns</c> getter, on <see cref="TableColumnPolicy"/> or on
+/// <see cref="RecordTableRule"/> (whose event rule holds the same set instance), is in <see cref="WriterOnlyGetterCallers"/>:
+/// the refusal code of <c>ServerOwnedColumnRule</c>, <c>RecordCreationService</c> and <c>RecordTableRules</c>, and the
+/// reviewed readers listed there with their reasons.</item>
+/// </list>
+/// Pin 3 is what closes bypass ii: a policy or a rule handed out by an allowed reader still cannot have its writer-only set read
+/// anywhere new. Pin 2 narrows who may hold a policy at all. A pin is a METHOD, matched by its type's full name and its source
+/// method's name (a lambda is not its enclosing method: <see cref="IlCallScan.SourceMethodName"/>).</para>
+/// <para><b>Not covered.</b> A read chosen at run time (reflection by name, a late binder, an <c>[UnsafeAccessor]</c>), an
+/// assembly this project does not load, and a copy of the set's MEMBERS taken by an allowed reader and handed on (the allowed
+/// readers build refusal sets only, which their own tests pin). Enforced by: this ArchTest (CLAUDE.md §16 ladder: a
+/// source-scan and an IL-scan guard, with must-fire and must-not-fire controls).</para>
 /// </remarks>
 public class EventWriterOnlyColumnsRefusalOnlyGuardTests
 {
@@ -38,6 +68,7 @@ public class EventWriterOnlyColumnsRefusalOnlyGuardTests
     [
         (ColumnSetsFile, "public static readonly FrozenSet<string> EventWriterOnlyColumns = Of("),
         (ColumnSetsFile, "[\"sprk_event\"] = new(FrozenSet<string>.Empty, EventNumberColumn, EventWriterOnlyColumns),"),
+        (ColumnSetsFile, "public static readonly FrozenSet<string> NeverDerivedColumns = Of([.. CommonServerOwnedColumns, \"sprk_securitybu\", \"statecode\", .. EventWriterOnlyColumns]);"),
         (TableRulesFile, "WriterOnlyColumns = RecordColumnSets.EventWriterOnlyColumns,"),
     ];
 
@@ -130,7 +161,7 @@ public class EventWriterOnlyColumnsRefusalOnlyGuardTests
             if (!text.Contains(Name, StringComparison.Ordinal))
                 continue;
 
-            var lines = SourceScan.CodeText(text.Split('\n')).Split('\n');
+            var lines = CodeText(text).Split('\n');
             for (var i = 0; i < lines.Length; i++)
             {
                 var count = Regex.Matches(lines[i], Regex.Escape(Name)).Count;
@@ -138,6 +169,90 @@ public class EventWriterOnlyColumnsRefusalOnlyGuardTests
                     yield return (path.Replace('\\', '/'), lines[i].Trim(), i + 1);
             }
         }
+    }
+
+    /// <summary>
+    /// <paramref name="text"/> with its line comments removed: a <c>//</c> outside every string and char literal ends the line's
+    /// code. Regular, verbatim (<c>@"…"</c>, <c>""</c> escaped), interpolated and raw (<c>"""…"""</c>) strings are kept as they
+    /// are, so a <c>//</c> inside one (a URL) does not hide what follows it. Block comments are kept (they count as text, which
+    /// can only make the guard fire more). Line breaks are kept, so line numbers match the file.
+    /// </summary>
+    internal static string CodeText(string text)
+    {
+        var code = new StringBuilder(text.Length);
+        var i = 0;
+        while (i < text.Length)
+        {
+            var c = text[i];
+            if (c == '/' && i + 1 < text.Length && text[i + 1] == '/')
+            {
+                while (i < text.Length && text[i] != '\n')
+                    i++;
+                continue;
+            }
+
+            if (c == '\'')
+            {
+                var end = i + 1;
+                while (end < text.Length && text[end] != '\'' && text[end] != '\n')
+                    end += text[end] == '\\' ? 2 : 1;
+                end = Math.Min(end + 1, text.Length);
+                code.Append(text, i, end - i);
+                i = end;
+                continue;
+            }
+
+            if (c == '"')
+            {
+                var start = i;
+                var prefix = i;
+                while (prefix > 0 && text[prefix - 1] is '@' or '$')
+                    prefix--;
+                var verbatim = text.AsSpan(prefix, i - prefix).Contains('@');
+                int end;
+                if (i + 2 < text.Length && text[i + 1] == '"' && text[i + 2] == '"')
+                {
+                    var quotes = 0;
+                    while (i + quotes < text.Length && text[i + quotes] == '"')
+                        quotes++;
+                    var close = text.IndexOf(new string('"', quotes), i + quotes, StringComparison.Ordinal);
+                    end = close < 0 ? text.Length : close + quotes;
+                }
+                else
+                {
+                    end = i + 1;
+                    while (end < text.Length)
+                    {
+                        if (verbatim && text[end] == '"' && end + 1 < text.Length && text[end + 1] == '"')
+                        {
+                            end += 2;
+                            continue;
+                        }
+
+                        if (!verbatim && text[end] == '\\')
+                        {
+                            end += 2;
+                            continue;
+                        }
+
+                        if (text[end] == '"' || (!verbatim && text[end] == '\n'))
+                            break;
+                        end++;
+                    }
+
+                    end = Math.Min(end + 1, text.Length);
+                }
+
+                code.Append(text, start, end - start);
+                i = end;
+                continue;
+            }
+
+            code.Append(c);
+            i++;
+        }
+
+        return code.ToString();
     }
 
     private static (string Path, string Text)[] With(string path, string text) => [.. Tree.Value, (path, text)];
@@ -153,4 +268,162 @@ public class EventWriterOnlyColumnsRefusalOnlyGuardTests
             Assert.Contains(from, f.Text); // the control edits a line the real file has
             return (f.Path, f.Text.Replace(from, to, StringComparison.Ordinal));
         })];
+
+    // ── The IL scan (uac-r2 pass 2, bypasses i and ii) ─────────────────────────────────────────────────────────────
+
+    /// <summary>The production assemblies this project loads: the BFF and the shared libraries it references.</summary>
+    internal static readonly Assembly[] ProductionAssemblies =
+    [
+        typeof(Program).Assembly,
+        typeof(RecordColumnSets).Assembly,
+        typeof(Spaarke.Core.Auth.AuthorizationService).Assembly,
+        typeof(Spaarke.Rules.PinnedTimeZoneData).Assembly,
+    ];
+
+    private static readonly Lazy<Type[]> ProductionTypes = new(() => [.. ProductionAssemblies.Distinct().SelectMany(a => a.GetTypes())]);
+
+    private static readonly FieldInfo EventSetField =
+        typeof(RecordColumnSets).GetField(nameof(RecordColumnSets.EventWriterOnlyColumns), BindingFlags.Public | BindingFlags.Static)!;
+
+    private static readonly FieldInfo PolicyMapField =
+        typeof(RecordColumnSets).GetField(nameof(RecordColumnSets.R1TableColumnPolicies), BindingFlags.Public | BindingFlags.Static)!;
+
+    /// <summary>The methods that may load <c>RecordColumnSets.EventWriterOnlyColumns</c>, each with why.</summary>
+    private static readonly IReadOnlyDictionary<string, string> EventSetReaders = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["Spaarke.Dataverse.Invariants.RecordColumnSets..cctor"] =
+            "The static initializer: the event's row-1 policy (refused by ServerOwnedColumnRule) and NeverDerivedColumns (refused by the registry).",
+        ["Sprk.Bff.Api.Services.RecordCreation.RecordTableRules..cctor"] =
+            "The static initializer: the event rule's WriterOnlyColumns, which RecordTableRules.RefuseWriterOnlyColumns refuses a payload by.",
+    };
+
+    /// <summary>The methods that may load <c>RecordColumnSets.R1TableColumnPolicies</c>, each with why.</summary>
+    private static readonly IReadOnlyDictionary<string, string> PolicyMapReaders = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["Spaarke.Dataverse.Invariants.RecordInvariants..cctor"] =
+            "The static initializer: one ServerOwnedColumnsCheck per R1 table, built with the table's policy (a refusal).",
+        ["Spaarke.Dataverse.Invariants.RecordInvariantRegistry.DerivedKeyRefusal"] =
+            "The registry judges each derived key against the table's row-1 policy, through ServerOwnedColumnRule (a refusal).",
+    };
+
+    /// <summary>The methods that may call a <c>WriterOnlyColumns</c> getter (of a policy or of a record-table rule), each with why.</summary>
+    private static readonly IReadOnlyDictionary<string, string> WriterOnlyGetterCallers = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["Spaarke.Dataverse.Invariants.ServerOwnedColumnRule.FirstServerOwnedColumn"] =
+            "Contract row 1's one pure function: a payload or derived key naming a writer-only column is refused.",
+        ["Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.RefuseWriterOnlyColumns"] =
+            "The BFF's writer-only column refusal, asked by every generic writer (uac-r2 U1-U2).",
+        ["Sprk.Bff.Api.Services.RecordCreation.RecordCreationService.ColumnPolicyOf"] =
+            "Step 2 builds the rule's row-1 policy for ServerOwnedColumnRule (a refusal).",
+        ["Spaarke.Dataverse.Invariants.TableColumnPolicy.PrintMembers"] =
+            "The record's compiler-generated ToString: it prints the set object (its type name), not its members.",
+        ["Sprk.Bff.Api.Services.RecordCreation.RecordTableRule.PrintMembers"] =
+            "The record's compiler-generated ToString: it prints the set object (its type name), not its members.",
+    };
+
+    [Fact(DisplayName = "uac-r2 pass 2 (bypasses i, ii): in the compiled code, the shared writer-only set, the R1 policy map and every WriterOnlyColumns getter are read only by the reviewed methods")]
+    public void TheCompiledReaders_AreExactlyTheReviewedOnes()
+    {
+        var types = ProductionTypes.Value;
+        var problems = new List<string>();
+        problems.AddRange(Diff("RecordColumnSets.EventWriterOnlyColumns", FieldLoaders(types, EventSetField), EventSetReaders));
+        problems.AddRange(Diff("RecordColumnSets.R1TableColumnPolicies", FieldLoaders(types, PolicyMapField), PolicyMapReaders));
+        problems.AddRange(Diff("WriterOnlyColumns getter", WriterOnlyGetterCallersOf(types), WriterOnlyGetterCallers));
+
+        Assert.True(problems.Count == 0,
+            "EventWriterOnlyColumns is a refusal set (uac-r2 condition iii). In the compiled code it, the R1 policy map that holds it, and " +
+            "every WriterOnlyColumns getter that returns it may be read only by the reviewed refusal methods. A new reader must be reviewed " +
+            "by uac-r2 and added with its reason; a reader that stopped must be removed:\n" + string.Join("\n", problems));
+    }
+
+    [Fact(DisplayName = "uac-r2 pass 2 controls: a // inside a string before a reference, a compiled ldsfld of the set, and a disallowed read of a policy's WriterOnlyColumns fire; the current tree does not")]
+    public void TheBypasses_MustFireAndMustNotFire()
+    {
+        // Bypass i, in text: a URL's // inside a string no longer hides the reference after it.
+        var url = With("src/server/api/Sprk.Bff.Api/Services/Other/Url.cs",
+            "var link = \"https://spaarke.example/a\" + RecordColumnSets.EventWriterOnlyColumns.Count;\n");
+        Assert.NotEmpty(Unexpected(url));
+        Assert.Empty(SourceScan.CodeText(["var link = \"https://spaarke.example/a\" + RecordColumnSets.EventWriterOnlyColumns.Count;"])
+            .Split('\n').Where(l => l.Contains(Name, StringComparison.Ordinal))); // the shared stripper it replaces did hide it
+        var verbatim = With("src/server/api/Sprk.Bff.Api/Services/Other/Verbatim.cs",
+            "var path = @\"c:\\\\x//y\"\"z\" + RecordColumnSets.EventWriterOnlyColumns.Count;\nvar c = '\"'; var d = RecordColumnSets.EventWriterOnlyColumns;\n");
+        Assert.Equal(2, Unexpected(verbatim).Length);
+        Assert.Empty(Unexpected(With("src/server/api/Sprk.Bff.Api/Services/Other/Doc.cs",
+            "var link = \"https://x\"; // RecordColumnSets.EventWriterOnlyColumns\n")));
+
+        // Bypass i and ii, compiled: an ldsfld of the set, and a read of the event policy's WriterOnlyColumns, from methods no
+        // pin allows (compiled into this test assembly).
+        var fixture = IlCallScan.WithNested(typeof(RefusalOnlyBypassFixture)).ToArray();
+        Assert.Contains(FieldLoaders(fixture, EventSetField), m => m.EndsWith(".ReadsTheSet", StringComparison.Ordinal));
+        Assert.Contains(FieldLoaders(fixture, PolicyMapField), m => m.EndsWith(".ReadsThePolicysWriterOnlyColumns", StringComparison.Ordinal));
+        Assert.Contains(WriterOnlyGetterCallersOf(fixture), m => m.EndsWith(".ReadsThePolicysWriterOnlyColumns", StringComparison.Ordinal));
+        Assert.Contains(WriterOnlyGetterCallersOf(fixture), m => m.EndsWith(".ReadsTheRulesWriterOnlyColumns", StringComparison.Ordinal));
+        Assert.Contains(FieldLoaders(fixture, EventSetField), m => m.EndsWith(".TakesTheSetsAddress", StringComparison.Ordinal));
+        Assert.NotEmpty(Diff("fixture", FieldLoaders(fixture, EventSetField), EventSetReaders));
+        Assert.DoesNotContain(FieldLoaders(fixture, EventSetField), m => m.EndsWith(".NamesItInAString", StringComparison.Ordinal));
+
+        // Must not fire: the current tree.
+        var types = ProductionTypes.Value;
+        Assert.Empty(Diff("tree", FieldLoaders(types, EventSetField), EventSetReaders));
+        Assert.Empty(Diff("tree", FieldLoaders(types, PolicyMapField), PolicyMapReaders));
+        Assert.Empty(Diff("tree", WriterOnlyGetterCallersOf(types), WriterOnlyGetterCallers));
+    }
+
+    /// <summary>The reviewed-list differences: a found method not in the list (a new reader) and a listed one not found (stale).</summary>
+    private static IEnumerable<string> Diff(string what, IReadOnlyCollection<string> found, IReadOnlyDictionary<string, string> allowed) =>
+        found.Where(m => !allowed.ContainsKey(m)).Select(m => $"{what}: read by {m}, which is not reviewed")
+            .Concat(allowed.Keys.Where(m => !found.Contains(m)).Select(m => $"{what}: {m} is listed but no longer reads it"))
+            .Order(StringComparer.Ordinal);
+
+    /// <summary>Every method that loads <paramref name="field"/>: its value, its address or its token. A store is not a load.</summary>
+    private static IReadOnlyCollection<string> FieldLoaders(IEnumerable<Type> types, FieldInfo field)
+    {
+        var found = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var type in types)
+        {
+            foreach (var body in IlCallScan.DeclaredBodies(type))
+            {
+                foreach (var instruction in IlCallScan.Instructions(body))
+                {
+                    if (instruction.OpCode == OpCodes.Stsfld || instruction.OpCode == OpCodes.Stfld)
+                        continue;
+                    var kind = instruction.OpCode.OperandType;
+                    if (kind != OperandType.InlineField && !(kind == OperandType.InlineTok && (instruction.Operand >> 24) is 0x04 or 0x0A))
+                        continue;
+                    var member = IlCallScan.Resolve(body, instruction.Operand, (m, t, ta, ma) => m.ResolveMember(t, ta, ma));
+                    if (member is FieldInfo loaded && loaded.HasSameMetadataDefinitionAs(field))
+                        found.Add(Key(type, body));
+                }
+            }
+        }
+
+        return found;
+    }
+
+    /// <summary>Every method that calls (or takes the address of) a <c>WriterOnlyColumns</c> getter of a policy or a rule.</summary>
+    private static IReadOnlyCollection<string> WriterOnlyGetterCallersOf(IEnumerable<Type> types) =>
+        new SortedSet<string>(
+            IlCallScan.MethodReferences(types)
+                .Where(r => r.Target.Name == "get_" + nameof(TableColumnPolicy.WriterOnlyColumns)
+                            && (r.Target.DeclaringType == typeof(TableColumnPolicy) || r.Target.DeclaringType == typeof(RecordTableRule)))
+                .Select(r => Key(r.Caller, r.CallerMethod)),
+            StringComparer.Ordinal);
+
+    private static string Key(Type caller, MethodBase method) =>
+        $"{IlCallScan.Outermost(caller).FullName}.{IlCallScan.SourceMethodName(caller, method)}";
+}
+
+/// <summary>Compiled must-fire fixtures for <see cref="EventWriterOnlyColumnsRefusalOnlyGuardTests"/>: each method reads the refusal
+/// set a way no pin allows. Never called.</summary>
+internal static class RefusalOnlyBypassFixture
+{
+    internal static int ReadsTheSet() => RecordColumnSets.EventWriterOnlyColumns.Count;
+
+    internal static int ReadsThePolicysWriterOnlyColumns() => RecordColumnSets.R1TableColumnPolicies["sprk_event"].WriterOnlyColumns.Count;
+
+    internal static int ReadsTheRulesWriterOnlyColumns() => RecordTableRules.Get("sprk_event").WriterOnlyColumns.Count;
+
+    internal static bool TakesTheSetsAddress() => Volatile.Read(ref System.Runtime.CompilerServices.Unsafe.AsRef(in RecordColumnSets.EventWriterOnlyColumns)) is not null;
+
+    internal static string NamesItInAString() => "RecordColumnSets.EventWriterOnlyColumns";
 }

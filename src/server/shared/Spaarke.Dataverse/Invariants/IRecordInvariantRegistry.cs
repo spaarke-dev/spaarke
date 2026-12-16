@@ -36,11 +36,14 @@ public interface IRecordInvariantRegistry
     /// </summary>
     /// <param name="tableLogicalName">The table every row targets (admitted).</param>
     /// <param name="rows">The rows as the writer will send them (caller columns plus the writer's landing stamps), each with its
-    /// operation, resolved by the writer's keyed read BEFORE this call (contract §2.1 rev. 4: never "Upsert"), and with
-    /// <see cref="InvariantRow.SuppliedColumns"/> set to the source's columns. A <see cref="InvariantOperationKind.Update"/> row
-    /// carries the stored row; its payload never holds <c>ownerid</c> (§2.7). Every row must target
-    /// <paramref name="tableLogicalName"/> and carry no related entities and no key attributes, or it is refused. The
-    /// implementation must not mutate them.</param>
+    /// operation, resolved by the writer's keyed read BEFORE this call (contract §2.1 rev. 4: never "Upsert"). On a
+    /// <see cref="InvariantOperationKind.Create"/> row the writer sets <see cref="InvariantRow.SuppliedColumns"/> to the source's
+    /// columns, declared before it binds the owner; left null, the Create seam's own <c>ownerid</c> bind is judged as the
+    /// source's and refused (fail closed). A <see cref="InvariantOperationKind.Update"/> row carries the stored row, and its
+    /// <see cref="InvariantRow.Row"/> IS the payload, so the declaration is optional there: every payload key is judged
+    /// whatever is declared. The Update builder binds no owner, so a payload that holds <c>ownerid</c> is refused (§2.7). Every
+    /// row must target <paramref name="tableLogicalName"/> and carry no related entities and no key attributes, or it is
+    /// refused. The implementation must not mutate them.</param>
     /// <param name="context">Who is writing and under which approval (contract §2.1 <c>WriteContext</c>).</param>
     /// <param name="ct">Cancellation.</param>
     /// <returns>One <see cref="InvariantRowDecision"/> per row. A different count, or a fault, fails the write closed: nothing is
@@ -105,19 +108,20 @@ public sealed record InvariantOperation
 }
 
 /// <summary>One row handed to <see cref="IRecordInvariantRegistry.EvaluateAsync"/>: the target the writer will send, and its operation.</summary>
-/// <param name="Row">The target: the Create seam's row (with its <c>ownerid</c> bind) or the Update builder's (never <c>ownerid</c>).</param>
+/// <param name="Row">The target: the Create seam's row (with its <c>ownerid</c> bind) or the Update builder's payload (the builder
+/// binds no owner; a payload that carries <c>ownerid</c> is refused by contract row 1).</param>
 /// <param name="Operation">Create, or Update with the stored row.</param>
 public sealed record InvariantRow(Entity Row, InvariantOperation Operation)
 {
     /// <summary>
-    /// The columns the SOURCE supplied: the caller's declaration, matched in any case. A check that judges what the source named
-    /// (contract row 1, <see cref="ServerOwnedColumnsCheck"/>) reads this, never <see cref="Row"/>'s keys: <see cref="Row"/>
-    /// also holds the writer's own binds and, inside the registry, the values derivations proposed.
+    /// The columns the SOURCE supplied: the writer's declaration, matched in any case. It is a declaration, not a filter: it
+    /// can only ADD columns to what contract row 1 judges (<see cref="JudgedColumns"/>), never hide a key <see cref="Row"/>
+    /// carries. Its one other effect is the Create seam's owner bind: on a Create whose declaration names no form of
+    /// <c>ownerid</c>, the row's <c>ownerid</c> is taken for the writer's own bind and not judged.
     /// <para><b>Who sets it.</b> The bulk writer computes it from the source row BEFORE it binds the owner, so the Create seam's
-    /// own <c>ownerid</c> bind is not in it. The registry uses a caller-set value as given and never overwrites it. Only when it
-    /// is null does the registry fill it, from every key of <see cref="Row"/> as handed in (before any derivation runs): the
-    /// writer's binds included, so an undeclared Create carrying the <c>ownerid</c> bind is refused (fail closed). The writer
-    /// must set it.</para>
+    /// own <c>ownerid</c> bind is not in it. The registry never changes it. Null means undeclared: on a Create, the
+    /// <c>ownerid</c> bind is then judged as the source's and refused (fail closed). On an Update the payload IS
+    /// <see cref="Row"/>, so the declaration is optional there and changes nothing.</para>
     /// <para><b>Immutable.</b> A <see cref="FrozenSet{T}"/>. A set in another comparer is copied into
     /// <see cref="StringComparer.OrdinalIgnoreCase"/> on init; one already in that comparer is kept as given.</para>
     /// </summary>
@@ -130,6 +134,19 @@ public sealed record InvariantRow(Entity Row, InvariantOperation Operation)
     }
 
     private readonly FrozenSet<string>? _suppliedColumns;
+
+    /// <summary>
+    /// The columns contract row 1 judges on this row (<see cref="ServerOwnedColumnsCheck"/>), computed by the registry from the
+    /// row AS HANDED IN, before any derivation runs (<see cref="ServerOwnedColumnsCheck.JudgedColumnsOf"/>): every declared column
+    /// and every key of <see cref="Row"/>, trimmed and matched in any case, less the Create seam's <c>ownerid</c> bind when the
+    /// declaration is present and names no form of <c>ownerid</c>. A derived value is never in it: derived keys are judged by
+    /// the registry itself, against the deriving invariant's declaration.
+    /// <para><b>Registry-owned.</b> Its setter is internal to this library, so a writer cannot narrow it: the registry sets it
+    /// on the row it passes to the checks. Null outside the registry; <see cref="ServerOwnedColumnsCheck"/> then computes the
+    /// same set itself. A separate property (not a recomputed <see cref="SuppliedColumns"/>), so the declaration a check sees
+    /// is still the writer's own and <see cref="InvariantRow"/> stays additive.</para>
+    /// </summary>
+    public FrozenSet<string>? JudgedColumns { get; internal init; }
 
     /// <summary>
     /// The value a check judges for <paramref name="column"/>: the <b>merged row</b> (contract §2.1 rev. 4.1, §2.7). A supplied

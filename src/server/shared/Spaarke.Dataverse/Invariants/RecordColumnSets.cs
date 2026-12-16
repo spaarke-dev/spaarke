@@ -183,6 +183,19 @@ public static class RecordColumnSets
             ["sprk_document"] = new(Of(DocumentAccessRecordColumn), null, FrozenSet<string>.Empty),
         }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
+    // ── uac-r2 pass 2 condition (a): the columns no derivation may propose ─────────────────────────────────────
+
+    /// <summary>
+    /// Every column no bulk-path derivation may propose, whatever it declares (uac-r2 pass 2 condition a;
+    /// <c>IRowDerivation.DerivesServerOwnedColumns</c>): <see cref="RecordInvariantRegistry"/> refuses a derived key in this set,
+    /// matched in any case on the normalised key, with <see cref="RecordInvariantRegistry.DerivedHardColumnCode"/>. A REFUSAL
+    /// set, like the sets it is built from: <see cref="CommonServerOwnedColumns"/> (the platform's owner, audit and import
+    /// columns, so the createdon override column keeps its one mention in <c>src/server</c>), the secure business unit, the state
+    /// column, and every engine stamp (<see cref="EventWriterOnlyColumns"/>). Built in this class's static initializer, so the
+    /// refusal-only guard on <see cref="EventWriterOnlyColumns"/> sees one reviewed read.
+    /// </summary>
+    public static readonly FrozenSet<string> NeverDerivedColumns = Of([.. CommonServerOwnedColumns, "sprk_securitybu", "statecode", .. EventWriterOnlyColumns]);
+
     private static FrozenSet<string> Of(params string[] columns) =>
         columns.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 }
