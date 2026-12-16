@@ -11,7 +11,9 @@ namespace Sprk.Bff.Api.Services.Ip;
 
 /// <summary>
 /// spaarke-ip-module-r1 task 037b slice b3a (uac-r2 b3a ruling 1): THE fixed-body, app-only writer of a family wizard run's priority links
-/// (<c>sprk_iprightlink</c>), the first member of the run job's pinned writer family (b4's creating-Action writer joins it). Its only caller is
+/// (<c>sprk_iprightlink</c>), the one member of the run job's pinned writer family. A completed run raises no creating Action or rules trigger in R1
+/// (wizard members are Planned, with no base date), so no creating-Action writer joins it here; the Action comes from task 062 when the right gets
+/// its filing or entry date (owner decision 2026-12-15). Its only caller is
 /// the run-completion job (<see cref="IpWizardRunCompletionJobHandler"/>), pinned by <c>IpWizardRunJobWriterGuardTests</c>.
 /// </summary>
 /// <remarks>

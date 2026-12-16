@@ -51,15 +51,21 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para><b>Failure.</b> A fault (a read, an owner, a create) fails the delivery retryably (ADR-004: redelivered 1/2/4/8 minutes, five
 /// deliveries). On the final delivery (<see cref="JobContract.IsFinalDelivery"/>) the run is written Failed with <see cref="LinksFailedReason"/>,
 /// so it is never left silently Completing; the starter's re-drive (a commit of the same run) sets it Completing and submits the job again.</para>
-/// <para><b>Out of scope here.</b> The creating Actions and the rules engine trigger (b4), and the stalled-run sweep (DEF-26 item 2).</para>
+/// <para><b>No creating Action, no rules trigger (b4, owner decision 2026-12-15).</b> A completed run raises neither a creating Action
+/// (<c>sprk_event</c>) nor a <c>rules.evaluate</c> job in R1: the wizard creates every member Planned, with only a target filing date and no
+/// base date, and the rules engine rules that a Planned member gets no creating Action (a planned or target date is never a base date). The
+/// Action, and the trigger after it, come from task 062's single-right path when the right gets its filing or entry date. Pinned by the
+/// b4 tests in <c>IpWizardRunCompletionJobTests</c> (a Completed run, first delivery and record-only redelivery, and a Failed run create no
+/// <c>sprk_event</c> and submit no job) and, for the job's Dataverse members, by <c>IpWizardRunJobWriterGuardTests</c>.</para>
+/// <para><b>Out of scope here.</b> The stalled-run sweep (DEF-26 item 2).</para>
 /// <para><b>Dependencies are resolved when a job runs.</b> <c>ServiceBusJobProcessor</c> builds every registered handler for every message;
 /// the constructor takes only the service provider and the logger, as <c>EvaluateActionJobHandler</c> does.</para>
 /// <para><b>Placement (ADR-052).</b> A queue consumer on the BFF's main queue: a few Dataverse reads and at most a few hundred small creates per
 /// run, no workload of its own, and the writers it uses (the run writer, the ownership resolver) live in the BFF.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: no handler completes a wizard run; <c>EvaluateActionJobHandler</c>
 /// evaluates an Action. (2) Extension: the owner's decision 3 puts links in a background job on a server-recorded run, a job type of its own.
-/// (3) Cost of doing nothing: a Completing run stays links-pending forever; its links are never written and the rules engine never
-/// evaluates its members.</para>
+/// (3) Cost of doing nothing: a Completing run stays links-pending forever; its links are never written (the rules engine's trigger for
+/// a member comes later, from task 062, not from this job).</para>
 /// </remarks>
 internal sealed class IpWizardRunCompletionJobHandler : IJobHandler
 {

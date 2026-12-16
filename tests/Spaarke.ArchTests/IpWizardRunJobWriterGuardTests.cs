@@ -21,7 +21,10 @@ namespace Spaarke.ArchTests;
 /// </summary>
 /// <remarks>
 /// <b>Maintenance.</b> A new caller of the link writer, or a new Dataverse member for either type, needs uac-r2's sign-off and the reason in a
-/// comment here. b4's creating-Action writer joins this family as a second pinned writer with the job as its one caller.
+/// comment here. A completed run raises no creating Action or rules trigger in R1 (owner decision 2026-12-15, task 037b b4: wizard members are
+/// Planned), so no creating-Action writer joins this family (task 062 raises the Action from the single-right path, not from this job).
+/// A <c>sprk_event</c> create from either type is also stopped by the create censuses (<c>RecordOwnerAssignmentCensusTests</c>, the registry
+/// create guard), and the job's own Dataverse members are pinned above to <c>RetrieveMultipleAsync</c>.
 /// </remarks>
 public class IpWizardRunJobWriterGuardTests
 {
