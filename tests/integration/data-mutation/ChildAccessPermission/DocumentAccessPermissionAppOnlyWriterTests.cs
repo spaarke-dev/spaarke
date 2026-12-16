@@ -52,6 +52,42 @@ public class DocumentAccessPermissionAppOnlyWriterTests
     }
 
     [Theory]
+    [InlineData("sprk_accesspermission", "100000000")]
+    [InlineData("sprk_accessinheritance", "{\"v\":1,\"parents\":[],\"floorPermission\":100000000}")]
+    [InlineData("SPRK_AccessPermission", "100000000")]
+    public async Task APlaybookUpdate_OfACommunicationsAccessColumns_IsRefused_AndNothingIsWritten(string column, string value)
+    {
+        // #4311 (must fire): a communication records its own narrowing, so a generic writer can no more lower it, or rewrite
+        // its record, than a document's. Before #4311 the payload was written.
+        var act = () => Core().UpdateAsync(
+            new UpdateRecordActionInput(
+                "sprk_communication", Row, FieldMappings: null,
+                LegacyFields: new Dictionary<string, string?> { ["sprk_subject"] = "x", [column] = value },
+                Lookups: null),
+            CancellationToken.None);
+
+        var refused = (await act.Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which;
+        refused.RefusalCode.Should().Be(InheritedAccessPermission.AppOnlyDocumentWriteReasonCode);
+        refused.Reason.Should().Contain("of a communication");
+        _writes.Invocations.Should().BeEmpty("nothing of the payload is written");
+    }
+
+    [Theory]
+    [InlineData("sprk_accesspermission")]
+    [InlineData("sprk_accessinheritance")]
+    public async Task AnOutputMapping_OfACommunicationsAccessColumns_IsRefused_AndNothingIsWritten(string column)
+    {
+        // #4311 (must fire): the playbook output mapping, the other generic writer.
+        var act = () => Handler().UpdateAsync(
+            "sprk_communication", Row, new Dictionary<string, object?> { [column] = InheritedAccessPermission.Standard },
+            ConcurrencyMode.None, maxRetries: 1, CancellationToken.None);
+
+        (await act.Should().ThrowAsync<RecordOwnerUnresolvedException>())
+            .Which.RefusalCode.Should().Be(InheritedAccessPermission.AppOnlyDocumentWriteReasonCode);
+        _writes.Invocations.Should().BeEmpty("nothing of the payload is written");
+    }
+
+    [Theory]
     [InlineData("sprk_todo", "sprk_accesspermission")]
     [InlineData("sprk_event", "sprk_accesspermission")]
     [InlineData("sprk_todo", "sprk_accessinheritance")]

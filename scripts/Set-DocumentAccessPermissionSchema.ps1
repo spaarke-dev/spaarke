@@ -28,7 +28,8 @@
     under SpaarkeCore, and NOT field-secured (decision D1, notes/task-189-own-narrowing.md section 2.4): the inherited part
     is always recomputed from the parents, never read from the record, so an edit of the record can only remove the
     user's own narrowing or add one - never take the document below its parents. The same column name IS field-secured on
-    sprk_workassignment and sprk_project (scripts/Set-AccessInheritanceSchema.ps1); that script does not touch documents.
+    sprk_workassignment, sprk_project and (#4311) sprk_communication (scripts/Set-AccessInheritanceSchema.ps1); that script
+    does not touch documents.
     -Apply creates it when absent, or adds it to SpaarkeCore; it never alters an existing one.
 
     Fail closed (ADR-003). REFUSES (exit 2, nothing written):

@@ -873,6 +873,7 @@
   <EntityRelationship Name="sprk_ipfamily_SecurityBU_businessunit" />
   <EntityRelationship Name="sprk_ipinventor_ipinventorlink_inventor" />
   <EntityRelationship Name="sprk_iplinktype_ref_iprightlink_linktype" />
+  <EntityRelationship Name="sprk_ipright_event_engineright" />
   <EntityRelationship Name="sprk_ipright_ipdesignitem_right" />
   <EntityRelationship Name="sprk_ipright_ipfamily_firstfilingright" />
   <EntityRelationship Name="sprk_ipright_ipinventorlink_right" />

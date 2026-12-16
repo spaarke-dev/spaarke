@@ -6,6 +6,7 @@
   "title": "US trademark Office action (Section 1 or 44 application): response block",
   "description": "Draft - not counsel-verified. Promoted by task 207 from legacy rules 3670 and 3682 (task 203 draft US-TM-L3682), corrected: the 6-month date is reachable only with one extension request filed and paid within the 3-month period, so the 3-month Task is the working deadline and the extension filed closes it as Extended. Office actions issued on or after 2022-12-03 on applications under Sections 1 and 44 (37 CFR 2.62(a)); earlier Office actions had a single 6-month period (legacy 602, regime ended) and are out of this rule. Periods come from parameters/US-TM.json. A Madrid Section 66(a) extension has its own rule (US-TM-OA-RESPONSE-MADRID). Post-registration Office actions are not covered (G207-03).",
   "ruleType": "DeadlineFamily",
+  "stage": "PROSECUTION",
   "assurance": "migrated-draft",
   "migratedFrom": [3670, 3682],
   "migrationConfidence": "medium",

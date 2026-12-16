@@ -136,7 +136,7 @@ public class EvaluateActionJobHandlerTests
         var rig = await EvaluationRig.CreateAsync();
         rig.Rows.AddAction(EvaluationRig.ActionId, UnknownTrigger, BaseDate);
         var payload = PayloadFor();
-        var job = EvaluationRig.Job(payload);
+        var job = rig.JobFor(payload);
 
         var serialized = job.Payload!.RootElement.GetRawText();
         using var parsed = JsonDocument.Parse(serialized);
@@ -374,7 +374,7 @@ public class EvaluateActionJobHandlerTests
             .AddSingleton<IPlanExecutor, NullPlanExecutor>().BuildServiceProvider();
         var payload = PayloadFor(found.Value.Fixture);
 
-        var outcome = await rig.Handler(provider).ProcessAsync(EvaluationRig.Job(payload), CancellationToken.None);
+        var outcome = await rig.Handler(provider).ProcessAsync(rig.JobFor(payload), CancellationToken.None);
 
         outcome.Status.Should().Be(JobStatus.Completed);
         var state = rig.StoredState(EvaluationRig.RunId(payload));
@@ -403,7 +403,7 @@ public class EvaluateActionJobHandlerTests
             .BuildServiceProvider();
         var payload = PayloadFor();
 
-        var outcome = await rig.Handler(provider).ProcessAsync(EvaluationRig.Job(payload), CancellationToken.None);
+        var outcome = await rig.Handler(provider).ProcessAsync(rig.JobFor(payload), CancellationToken.None);
 
         outcome.Status.Should().Be(JobStatus.Poisoned);
         rig.StoredState(EvaluationRig.RunId(payload)).ErrorCode.Should().Be("rules.facts.not_configured");

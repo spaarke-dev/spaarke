@@ -6,6 +6,7 @@
   "title": "File Request to Change or Correct Bibliographic Data - Rule 71(3) (migrated legacy rule 1349)",
   "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
   "ruleType": "DeadlineFamily",
+  "stage": "GRANT",
   "assurance": "migrated-draft",
   "migratedFrom": [1349],
   "migrationConfidence": "medium",

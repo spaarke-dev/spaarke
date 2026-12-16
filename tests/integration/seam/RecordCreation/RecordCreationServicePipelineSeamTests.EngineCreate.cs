@@ -26,6 +26,9 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     private static readonly EngineEventStamp EngineStamp = new("US-PAT-OA-NONFINAL", "7", "2027.Q1-full-draft", "sha256:" + new string('a', 64));
     private const string EngineIntentKey = "sha256:0000000000000000000000000000000000000000000000000000000000000402";
 
+    /// <summary>Task 411c R3: the right every engine row of these tests is about (its <c>sprk_engineright</c>).</summary>
+    private static readonly Guid TaskRight = Guid.Parse("a0130000-0000-4000-8000-0000000411e1");
+
     /// <summary>The source Action (a parent event) filed under <paramref name="matter"/>.</summary>
     private void TheSourceActionUnder(Guid matter)
     {
@@ -39,7 +42,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         new(Service(), (reads ?? new Mock<Spaarke.Dataverse.IGenericEntityService>()).Object, NullLogger<EngineEventCreator>.Instance);
 
     private static EngineEventCreate TheTask(IReadOnlyDictionary<string, object?>? columns = null) =>
-        new(ParentEvent, EngineIntentKey, EngineStamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
+        new(ParentEvent, TaskRight, EngineIntentKey, EngineStamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
         {
             Columns = columns ?? new Dictionary<string, object?> { ["sprk_eventname"] = "Respond to Office Action" },
             MemberKey = "ssp",
@@ -77,6 +80,21 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         result.Outcome.Should().Be(EngineEventCreateOutcome.Created, "sprk_sourceaction is writer-only and the engine route lifts only that refusal (C2)");
         var (_, _, fields) = _creates.Should().ContainSingle().Subject;
         Bind(fields, EngineEventCreator.SourceActionBind).Should().Be($"/sprk_events({ParentEvent:D})");
+    }
+
+    [Fact(DisplayName = "411c R3: an engine create binds its engine right through the one server create; the row is still filed under its source Action only")]
+    public async Task EngineCreate_BindsItsEngineRight_ThroughTheOneServerCreate()
+    {
+        TheSourceActionUnder(OrdinaryMatter);
+
+        var result = await Creator().CreateAsync(EngineRoute, TheTask(), FixedCorrelation, CancellationToken.None);
+
+        result.Outcome.Should().Be(EngineEventCreateOutcome.Created, "sprk_engineright is writer-only and the engine route lifts only that refusal (C2)");
+        var (_, _, fields) = _creates.Should().ContainSingle().Subject;
+        Bind(fields, EngineEventCreator.EngineRightBind).Should().Be($"/sprk_iprights({TaskRight:D})");
+        Bind(fields, EngineEventCreator.SourceActionBind).Should().Be($"/sprk_events({ParentEvent:D})");
+        fields.Keys.Where(k => k.StartsWith("sprk_Regarding", StringComparison.Ordinal))
+            .Should().OnlyContain(k => k == "sprk_RegardingEvent@odata.bind", "the right is the engine's own lookup, never a filing lookup");
     }
 
     // ── Task 404 (owner 2026-12-10; uac-r2 conditions): the engine row's Assigned To, decided from the source Action ──────
@@ -151,7 +169,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         var held = new HeldFieldChange(Creator(TheSourceActionNames(ActionInternalContact)), NullLogger<HeldFieldChange>.Instance);
 
         var result = await held.RaiseAsync(EngineRoute, new HeldFieldChangeRequest(
-            ParentEvent, EngineStamp, ParentEvent, EngineEventColumns.FinalDueDate, "2027-05-01", "2027-06-30", "trust.manual")
+            ParentEvent, TaskRight, EngineStamp, ParentEvent, EngineEventColumns.FinalDueDate, "2027-05-01", "2027-06-30", "trust.manual")
         {
             CorrelationId = FixedCorrelation,
         }, CancellationToken.None);

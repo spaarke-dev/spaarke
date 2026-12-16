@@ -131,6 +131,11 @@ public sealed class ReleaseImportAuthTests : IClassFixture<RulesHostFixture>
     private const string ImportUrl = "/api/rules/releases";
     private const string CurrentUrl = "/api/rules/releases/current";
 
+    /// <summary>Task 606a (FR-39): the rules browser reads.</summary>
+    private const string RulesUrl = "/api/rules/releases/current/rules";
+
+    private static readonly string RuleUrl = $"/api/rules/releases/{Uri.EscapeDataString(RulesReleaseFiles.ReleaseId)}/rules/US-PAT-OA-NONFINAL";
+
     private readonly RulesHostFixture _fixture;
 
     public ReleaseImportAuthTests(RulesHostFixture fixture)
@@ -143,6 +148,12 @@ public sealed class ReleaseImportAuthTests : IClassFixture<RulesHostFixture>
     {
         { "POST", ImportUrl },
         { "GET", CurrentUrl },
+        { "GET", RulesUrl },
+        { "GET", RuleUrl },
+        // Gate before validation: a caller who is refused is never told a query is bad (403, not 400).
+        { "GET", RulesUrl + "?top=0" },
+        { "GET", RulesUrl + "?stage=NOT-A-STAGE" }, // task 606b: an unknown stage is 400 only for a caller the gate lets in
+        { "GET", RuleUrl + "?version=x" },
     };
 
     [Theory(DisplayName = "Auth (AC 6): a caller with a User role only is forbidden, and nothing is read or written")]
@@ -382,14 +393,15 @@ public sealed class ReleaseImportAuthTests : IClassFixture<RulesHostFixture>
         (await client.GetAsync(CurrentUrl)).StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
-    [Fact(DisplayName = "Source (ADR-008): the rules route group is built with the SystemAdmin policy on both routes, and no route is anonymous")]
+    [Fact(DisplayName = "Source (ADR-008): the rules route group is built with the SystemAdmin policy on every route, and no route is anonymous")]
     public void Routes_AreBuiltWithTheAdminPolicy()
     {
         var source = File.ReadAllText(Path.Combine(RepoRoot(), "src", "server", "api", "Sprk.Bff.Api", "Api", "Rules", "RulesStoreEndpoints.cs"));
 
-        source.Split("RequireAuthorization(\"SystemAdmin\")").Length.Should().Be(3, "two routes, each behind the administrator policy");
+        System.Text.RegularExpressions.Regex.Matches(source, @"group\.Map(Get|Post|Put|Patch|Delete)\(").Count.Should().Be(4, "the import, the header and the two rules browser reads (task 606a)");
+        source.Split("RequireAuthorization(\"SystemAdmin\")").Length.Should().Be(5, "four routes, each behind the administrator policy");
         System.Text.RegularExpressions.Regex.Matches(source, @"\.RequireAuthorization\(""SystemAdmin""\)\s*\.RequireDocketingAdministrator\(\)").Count
-            .Should().Be(2, "task 418: both routes carry the docketing administrator marker right after the policy");
+            .Should().Be(4, "task 418: every route carries the docketing administrator marker right after the policy");
         source.Should().NotContain("AllowAnonymous");
     }
 

@@ -67,6 +67,45 @@ internal static class RulesReleaseFiles
         return (bundle, manifest);
     }
 
+    /// <summary>
+    /// The committed release with a <c>stage</c> set on the named rules (rule key to stage): a different release content under the same id, with its
+    /// own manifest (the rules' artifact hashes, the bundle hash and size), as a re-cut after task 606b would be. The committed release itself has no stage.
+    /// </summary>
+    public static (byte[] Bundle, byte[] Manifest) WithStages(IReadOnlyDictionary<string, string> stageByRuleKey)
+    {
+        var artifactHashes = new Dictionary<string, string>(StringComparer.Ordinal);
+        var bundle = Edited(root =>
+        {
+            foreach (var artifact in root["artifacts"]!.AsArray().Select(a => a!.AsObject()))
+            {
+                if (artifact["kind"]!.GetValue<string>() != "rule"
+                    || !stageByRuleKey.TryGetValue(artifact["content"]!["ruleKey"]!.GetValue<string>(), out var stage))
+                {
+                    continue;
+                }
+
+                artifact["content"]!["stage"] = stage;
+                var hash = ContentHash.OfCanonicalBytes(CanonicalJson.Canonicalize(Encoding.UTF8.GetBytes(artifact["content"]!.ToJsonString())));
+                artifact["hash"] = hash;
+                artifactHashes[artifact["path"]!.GetValue<string>()] = hash;
+            }
+        });
+        var manifest = EditedManifest(root =>
+        {
+            foreach (var artifact in root["artifacts"]!.AsArray().Select(a => a!.AsObject()))
+            {
+                if (artifactHashes.TryGetValue(artifact["path"]!.GetValue<string>(), out var hash))
+                {
+                    artifact["hash"] = hash;
+                }
+            }
+
+            root["bundleHash"] = ContentHash.OfCanonicalBytes(bundle);
+            root["bundleBytes"] = bundle.Length;
+        });
+        return (bundle, manifest);
+    }
+
     private static string FindRoot()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);

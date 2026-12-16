@@ -59,6 +59,25 @@ internal static class EngineEventColumns
     /// </summary>
     internal const string OfficeTimeZone = "sprk_officetimezone";
 
+    /// <summary>
+    /// Task 411c R3 (owner decision 2026-12-15; uac-r2 rulings A and C): the engine's own lookup from an engine row to the right it is about
+    /// (<c>sprk_ipright</c>; task 411c S1 schema, <c>scripts/rules/Deploy-RulesEventSchema.ps1</c>). Set once, at create, by
+    /// <see cref="EngineEventCreator.BodyOf"/> only (an empty right throws there); an identity stamp, so no engine update rewrites it, and
+    /// writer-only, so no BFF generic writer names it. Never a filing, ownership, family or membership edge: the row stays filed under its
+    /// source Action and the right is read, never followed (ArchTest <c>EngineRightStampGuardTests</c>). Never <c>sprk_regardingipright</c>,
+    /// which people write and which follows a re-file. Read only through <see cref="ReadEngineRight"/>, which trusts it only on an
+    /// engine-stamped row this application created for nobody. Known limit (K, task 700 §8): the column is not field-secured yet, so a person
+    /// with write access can change it natively, as they can the other stamps; the K3 check bounds it (it is the BFF application identity that
+    /// created the row, not the engine; a person's Write on another row the application created can still add the stamps and this right), it
+    /// affects engine decisions only, and a changed value fails toward alerting: recalculation refuses a Task whose right is not its Action's
+    /// trusted run right (<c>rules.recalc.task_engine_right_mismatch</c>), as the completion enqueuer and the evaluate job refuse a right that
+    /// differs from the Task's or the Action's; a refused write is logged and counted, never silently made under another right.
+    /// </summary>
+    internal const string EngineRight = "sprk_engineright";
+
+    /// <summary>The table <see cref="EngineRight"/> targets (the IP module's right).</summary>
+    internal const string EngineRightTable = "sprk_ipright";
+
     // ── Block ──
     internal const string BlockId = "sprk_blockid";
     internal const string MemberKey = "sprk_memberkey";
@@ -108,12 +127,22 @@ internal static class EngineEventColumns
     internal const string OfficeZoneUnknownCode = "office_zone.unknown";
 
     /// <summary>
-    /// Every column only the engine route writes (task 300's list plus the three decided above, plus task 500b-1's candidate payload and task
-    /// 411-pre's office zone). Lower case, as <c>SecureRootInheritance.NormalizeColumn</c> compares them.
+    /// Task 411c R3: why <see cref="ReadEngineRight"/> gave no right. Stable codes for a counted diagnostic; ids only. This one: the row is not
+    /// an engine row this application created for nobody (uac-r2 K3), so its stamp is not trusted.
+    /// </summary>
+    internal const string EngineRightNotEngineRowCode = "engine_right.not_engine_row";
+
+    /// <summary>The row is a trusted engine row and carries no <see cref="EngineRight"/> (never another lookup in its place).</summary>
+    internal const string EngineRightMissingCode = "engine_right.missing";
+
+    /// <summary>
+    /// Every column only the engine route writes (task 300's list plus the three decided above, plus task 500b-1's candidate payload, task
+    /// 411-pre's office zone and task 411c's engine right). Lower case, as <c>SecureRootInheritance.NormalizeColumn</c> compares them.
     /// </summary>
     internal static readonly IReadOnlyList<string> WriterOnly =
     [
         RuleKey, RuleVersion, ReleaseId, ContentHash, EngineVersion, CalendarVersion, SourceAction, RunId, FieldProvenance, OfficeTimeZone,
+        EngineRight,
         BlockId, MemberKey, ClosureGroup, FamilyStatus,
         IntentKey, CandidateId, SourceDocument, ConfirmationState,
         CompletionOutcome, IntakeChannel, ConfidenceBand, CandidatePayload,
@@ -124,9 +153,10 @@ internal static class EngineEventColumns
 
     /// <summary>
     /// The identity stamps: set by the engine at create and never changed afterwards, not even by the engine (the intent key holds the
-    /// executor's atomic claim as an alternate key; the rule key, block id and member key say which rule and family member the row is).
+    /// executor's atomic claim as an alternate key; the rule key, block id and member key say which rule and family member the row is; task
+    /// 411c: the engine right says which right, frozen at create, so a re-file never moves an engine row).
     /// </summary>
-    internal static readonly IReadOnlyList<string> IdentityStamps = [RuleKey, IntentKey, BlockId, MemberKey];
+    internal static readonly IReadOnlyList<string> IdentityStamps = [RuleKey, IntentKey, BlockId, MemberKey, EngineRight];
 
     /// <summary>
     /// Whether a stored row is an engine Task: origin Engine AND every required stamp present. Only the engine route writes the stamps,
@@ -171,6 +201,29 @@ internal static class EngineEventColumns
     }
 
     /// <summary>
+    /// Task 411c R3 (uac-r2 rulings A and C, 2026-12-15): the right a stored engine row is about, from its own <see cref="EngineRight"/>, or no
+    /// right and why. Trusted only on an engine-stamped row (<see cref="IsEngineStamped"/>) that this application created for nobody
+    /// (<see cref="EngineTaskRow.IsAppCreated"/>; the read selects <see cref="EngineRightReadColumns"/>): the stamps are not field-secured, so a
+    /// person can create a row carrying them, and <c>createdby</c> is what they cannot forge. A trusted row with no stamp gives
+    /// <see cref="EngineRightMissingCode"/>. It fails closed and NEVER falls back to <c>sprk_regardingipright</c> or any other lookup; the
+    /// caller refuses with the code. The same read ReadOfficeTimeZone makes for the zone.
+    /// </summary>
+    internal static EngineRightRead ReadEngineRight(Entity row, Guid app)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        if (!IsEngineStamped(row) || !EngineTaskRow.IsAppCreated(row, app))
+            return new EngineRightRead(null, EngineRightNotEngineRowCode);
+
+        return row.GetAttributeValue<EntityReference>(EngineRight) is { } right && right.Id != Guid.Empty
+            ? new EngineRightRead(right.Id, null)
+            : new EngineRightRead(null, EngineRightMissingCode);
+    }
+
+    /// <summary>The columns <see cref="ReadEngineRight"/> reads: the origin, the required stamps, the right and the creator columns.</summary>
+    internal static readonly string[] EngineRightReadColumns =
+        [Source, .. RequiredStamps, EngineRight, .. EngineTaskRow.CreatorColumns];
+
+    /// <summary>
     /// Task 411-pre: the ONE check of an office zone id, asked by the engine before it writes <see cref="OfficeTimeZone"/>
     /// (<c>EngineEventWriter.CreateStampColumns</c>, <c>PlanExecutor.OfficeZoneOf</c>) and by <see cref="ReadOfficeTimeZone"/> when it reads one:
     /// <see langword="null"/> for an exact id of the pinned TZDB (canonical or alias), else <see cref="OfficeZoneInvalidCode"/> (empty, too long,
@@ -197,3 +250,9 @@ internal static class EngineEventColumns
 /// <paramref name="ReasonCode"/> is set: a zone, or the stable code of why there is none.
 /// </summary>
 internal sealed record OfficeZoneRead(DateTimeZone? Zone, string? ReasonCode);
+
+/// <summary>
+/// Task 411c R3: what <see cref="EngineEventColumns.ReadEngineRight"/> read. Exactly one of <paramref name="RightId"/> and
+/// <paramref name="ReasonCode"/> is set: the right, or the stable code of why there is none.
+/// </summary>
+internal sealed record EngineRightRead(Guid? RightId, string? ReasonCode);

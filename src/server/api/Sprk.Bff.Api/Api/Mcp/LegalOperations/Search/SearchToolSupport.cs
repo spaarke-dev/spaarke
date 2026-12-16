@@ -62,6 +62,28 @@ internal static partial class SearchToolSupport
     /// </summary>
     internal const int RowBudgetBytes = 56 * 1024;
 
+    /// <summary>
+    /// How the model presents a page of hits (#4238): once, in the widget or in one table, never both. Fixed text, written after the header
+    /// of every page that has hits. It is here because the result is the one text every host gives the model; the spaarke-search skill says
+    /// the same but is not applied in every host. Counted in the 8 KiB the row budget leaves.
+    /// </summary>
+    internal const string PresentOnceNote =
+        "Present these results once. Where the host shows the Spaarke search results widget, it lists every result with its link: reply with "
+        + "one sentence (how many came back, best match first) and do not list, group or tabulate them again. Where no widget is shown, give "
+        + "one table (name as its link, matter or project, type, one-line description) and nothing that repeats it.";
+
+    /// <summary>The text of a page: the header, then <see cref="PresentOnceNote"/> when the page has hits, then one line per hit.</summary>
+    internal static string TextOf(PageNote page, int kept, string lines)
+    {
+        var text = new StringBuilder(page.Header).Append('\n');
+        if (kept > 0)
+        {
+            text.Append(PresentOnceNote).Append('\n');
+        }
+
+        return text.Append(lines).ToString();
+    }
+
     /// <summary>The longest name in a hit (characters, the ellipsis included).</summary>
     internal const int NameChars = 150;
 

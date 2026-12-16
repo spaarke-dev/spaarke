@@ -184,10 +184,13 @@ internal sealed record ChildAccessPermissionRun
 /// re-read just before the write, so a user's concurrent edit is never overwritten. It fails closed: an unknown stored
 /// level writes nothing. When a document's own narrowing cannot be known (an unreadable record, or an environment whose
 /// documents lack the record column) its value is only RAISED to what its parents give, never lowered, and its record is
-/// left as it is (fix round C, K1+K2; <see cref="InheritedAccessPermission.DecideDocumentRaiseOnly"/>). To Do, Event and
-/// Communication are reconciled exactly as before.</para>
+/// left as it is (fix round C, K1+K2; <see cref="InheritedAccessPermission.DecideDocumentRaiseOnly"/>). #4311 (owner,
+/// 2026-12-15): a communication is decided by the same path and the same decision (it records its own narrowing), keeping
+/// its #3707 rule (filed under nothing: parentless) and the Restricted bar below. To Do and Event are reconciled exactly as
+/// before.</para>
 /// <para><b>The Restricted bar (uac-r2 task 198 Part D, fix round 1 R3).</b> On every communication a writing run examines
-/// whose value is Restricted (inherited through its filing, or its own when filed under nothing), the shares of users flagged
+/// whose effective value is Restricted (#4311: max(own, inherited) through its filing, or its own when filed under nothing),
+/// the shares of users flagged
 /// external are removed through <see cref="RestrictedFilingShareBar"/>. A row it does not finish is carried; the sweep finds
 /// it again after a restart. At most the write cap per run, in a fixed order (see <see cref="RunAsync"/>).</para>
 /// </remarks>
@@ -570,8 +573,8 @@ internal sealed class ChildAccessPermissionReconciler
         // Coordinator ruling 1: the bar (RestrictedFilingShareBar.RemoveBarredSharesAsync) runs on every communication this run
         // examined whose value is Restricted — inherited through its filing (InheritedAccessPermission, the rule the bar itself
         // uses), or its own value when it is filed under nothing (#3707: Restricted or no known level) — not only on a value
-        // change or a carried id. A filed message's own stored value does not count: the reconcile overwrites it, and after a
-        // re-file it may still be the old target's. A row the bar does
+        // change or a carried id. #4311: a filed message's effective value is max(own, inherited), decided from its record by
+        // InheritedAccessPermission.DecideDocument (a stale stored value left by a re-file is not own). A row the bar does
         // not finish is carried, and the sweep (which every new job instance starts again) finds it after a restart, so the
         // sweep is the durable backstop. Only in a run that writes.
         //
@@ -686,7 +689,7 @@ internal sealed class ChildAccessPermissionReconciler
             barDue.Add((key, order));
         }
 
-        // Task 189 (D7 T7a, #2126): one document. Its value is max(own, inherited), never lowered below its own narrowing.
+        // Task 189 (D7 T7a, #2126): one document, or (#4311) one communication. Its value is max(own, inherited), never lowered below its own narrowing.
         // Value and record are written in ONE update, only when both are still as read. When its own narrowing cannot be
         // known (an unreadable record, or no record column here) its value is only raised to the floor (fix round C).
         async Task DecideDocumentAsync(string table, Guid id, Entity row)
@@ -695,6 +698,31 @@ internal sealed class ChildAccessPermissionReconciler
             var stored = row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value;
             var recordText = raiseOnly ? null : row.GetAttributeValue<string>(AccessInheritance.Column);
             var parents = await _walk.ParentsOfAsync(row, ct).ConfigureAwait(false);
+
+            // #4311: a communication is decided here too (it records its own narrowing), and keeps its two rules. (1) #3707: a
+            // message whose only parent is a thread with no regarding is filed under nothing, so it is decided as parentless
+            // (its own value stands, never written). A read that faults decides nothing: undetermined, carried. (2) The
+            // Restricted bar runs on it when its EFFECTIVE value is Restricted: max(own, inherited) as decided below, its own
+            // value when filed under nothing (uac-r2 ruling 1; the bar only removes shares).
+            var isCommunication = string.Equals(table, RestrictedFilingShareBar.CommunicationTable, StringComparison.OrdinalIgnoreCase);
+            if (isCommunication && parents.Count > 0)
+            {
+                var unfiled = await DirectMessageParticipantShares.IsUnfiledForAccessPermissionAsync(_dataverse, id, parents, _logger, ct)
+                    .ConfigureAwait(false);
+                if (unfiled is null)
+                {
+                    undetermined++;
+                    CarryDecided(table, id);
+                    if (problems.Count < MaxProblems)
+                        problems.Add($"{table} {id:D}: whether it is filed under nothing could not be read");
+                    _logger.LogWarning("[CHILD-ACCESS-PERMISSION] {Table} {Id}: whether it is filed under nothing could not be read; " +
+                        "its stored value is left as it is.", table, id);
+                    return;
+                }
+
+                if (unfiled == true)
+                    parents = [];
+            }
 
             // Owner round 122: a provisional own narrowing (the save-time Restricted of an email that could not be identified)
             // is released once the communication walk finds a link. The walk is made only for such a row, before the floor
@@ -719,6 +747,11 @@ internal sealed class ChildAccessPermissionReconciler
                     _logger.LogWarning(
                         "[CHILD-ACCESS-PERMISSION] {Table} {Id}: its inherited Access Permission cannot be decided ({Reason}); " +
                         "its stored value is left as it is.", table, id, answer.Reason);
+                    // #3705: every top was read and one ranks as Restricted: the bar runs on it (fail closed; it only removes).
+                    // #4311: so it does when its recorded own narrowing is Restricted (its effective value is at least that).
+                    if (isCommunication && (answer.AnyTopRanksAsRestricted
+                        || InheritedAccessPermission.RanksAsRestricted(AccessInheritance.Parse(recordText).Value?.OwnPermission)))
+                        DueForBar(table, id, written: false);
                     return;
                 }
             }
@@ -726,6 +759,23 @@ internal sealed class ChildAccessPermissionReconciler
             var decision = raiseOnly
                 ? InheritedAccessPermission.DecideDocumentRaiseOnly(stored, parents, answer?.Value, undecided: null)
                 : InheritedAccessPermission.DecideDocument(stored, recordText, parents, answer?.Value, communicationLinked);
+            // #4311: the communication's effective value is the decision's target. When the decision is not determined, fail
+            // closed: a stored value that ranks as Restricted (an unknown level included), or a Restricted floor, bars.
+            var barred = isCommunication && (decision.Undetermined is null
+                ? decision.Target == InheritedAccessPermission.Restricted
+                : InheritedAccessPermission.RanksAsRestricted(stored)
+                  || answer?.Value == InheritedAccessPermission.Restricted
+                  || (decision.WriteValue && decision.Target == InheritedAccessPermission.Restricted));
+            // A row whose value is written to Restricted in this run is queued after its write (first in the bar's order).
+            var barAfterWrite = barred && writes && decision.WriteValue && decision.Target == InheritedAccessPermission.Restricted;
+            if (barred && !barAfterWrite)
+                DueForBar(table, id, written: false);
+
+            // round 81: its value is the user's, never written; a narrowing is RECORDED as its own. #4311: counted whatever the
+            // decision (a parentless row whose own value is no known level is parentless and undetermined, as before).
+            if (parents.Count == 0)
+                parentless++;
+
             if (decision.Undetermined is { } why)
             {
                 undetermined++;
@@ -759,8 +809,6 @@ internal sealed class ChildAccessPermissionReconciler
             if (link == CommunicationLinkState.NotSecured)
                 refusedNotSecured++;
 
-            if (parents.Count == 0)
-                parentless++; // round 81: its value is the user's, never written; a narrowing is RECORDED as its own
             if (decision.OwnKept)
                 ownKept++;
             if (!decision.WriteValue && decision.Record is null)
@@ -773,6 +821,8 @@ internal sealed class ChildAccessPermissionReconciler
             if (writes && attempted >= maxWrites)
             {
                 deferred++; // F3: the window is kept, so the next run lists this row again and writes it
+                if (barAfterWrite)
+                    DueForBar(table, id, written: false);
                 return;
             }
 
@@ -801,6 +851,8 @@ internal sealed class ChildAccessPermissionReconciler
                 {
                     changedConcurrently++;
                     CarryDecided(table, id);
+                    if (barAfterWrite)
+                        DueForBar(table, id, written: false);
                     _logger.LogInformation(
                         "[CHILD-ACCESS-PERMISSION] {Table} {Id}: it changed while it was being decided; nothing was written, " +
                         "and it is decided again next run.", table, id);
@@ -819,6 +871,8 @@ internal sealed class ChildAccessPermissionReconciler
                     recordsWritten++;
                 if (decision.RaiseOnly)
                     raisedOnly++;
+                if (barAfterWrite)
+                    DueForBar(table, id, written: true);
                 if (communicationLinked && decision.Own is null)
                 {
                     _logger.LogInformation(
@@ -837,6 +891,8 @@ internal sealed class ChildAccessPermissionReconciler
                     problems.Add($"{table} {id:D}: the write failed ({ex.GetType().Name})");
                 _logger.LogError(ex, "[CHILD-ACCESS-PERMISSION] {Table} {Id}: writing its Access Permission {To} (own {Own}) " +
                     "failed; it is tried again next run.", table, id, decision.Target, own);
+                if (barAfterWrite)
+                    DueForBar(table, id, written: false);
             }
         }
 

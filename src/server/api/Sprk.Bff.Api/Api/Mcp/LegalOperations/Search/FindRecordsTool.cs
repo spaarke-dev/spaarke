@@ -286,11 +286,7 @@ internal sealed class FindRecordsTool : McpToolDefinition
                 : string.Empty,
             response.Results.Count, kept.Count, truncated, limit, offset, offsetContinues: true);
 
-        var text = new System.Text.StringBuilder()
-            .Append(page.Header)
-            .Append('\n')
-            .Append(lines)
-            .ToString();
+        var text = SearchToolSupport.TextOf(page, kept.Count, lines);
 
         return DecisionToolCall.Success(text, new FindRecordsContent(kept, limit, offset, page.HasMore, truncated, page.NextOffset));
     }

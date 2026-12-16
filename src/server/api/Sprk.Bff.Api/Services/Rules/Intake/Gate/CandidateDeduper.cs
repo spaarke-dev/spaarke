@@ -18,7 +18,7 @@ internal sealed record CandidateMerge(DocketCandidate Candidate, bool Changed);
 /// <para><b>A terminal candidate</b> (confirmed, corrected or dismissed) only gains sources: a late copy of an Action a person already
 /// handled never reopens it or creates a second Action.</para>
 /// <para><b>Known limit.</b> When two sources disagree on the office date, the keys differ and two candidates stand; the dual-path
-/// mismatch report (design 9.0 step 4: the authenticated feed wins and the difference is shown) is task 509's, not the gate's.</para>
+/// mismatch report (design 9.0 step 4: the authenticated feed wins and the difference is shown) is task 510's (<c>DualPathVerifier</c>), not the gate's.</para>
 /// </remarks>
 internal static class CandidateDeduper
 {

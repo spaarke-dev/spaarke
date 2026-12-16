@@ -100,7 +100,7 @@ mcp-r2 reviews the MCP part. Owner's call whether to do it now or later.
 
 | Field | Value |
 |---|---|
-| **Status** | Open, routed to spaarkeai-mcp-bff-api-r2 |
+| **Status** | Closed 2026-12-14: PR #4239 merged (`f486aad978`), plugin v1.3.0 ready to upload (register PR #4280); owner uploads |
 | **Urgency** | next-round |
 | **Filed** | 2026-12-13 |
 | **Source** | Task 053 owner test on dev (candidate 81) |

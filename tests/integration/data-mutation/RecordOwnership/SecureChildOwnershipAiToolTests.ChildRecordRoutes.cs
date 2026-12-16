@@ -742,11 +742,16 @@ public sealed partial class SecureChildOwnershipAiToolTests
         // PROPERTY's null bind — its logical name (sprk_regardingproject) is not a Web API property, and a body naming it
         // is refused (0x80060888), which is what broke every resolver selection on a saved host.
         var body = BodyOf(patch.Body);
-        // Task 045b (owner ruling Q7): the move clears the display column the payload did not send (the row's type is unread
-        // here, so the number cannot be re-derived) — it never keeps the old record's number.
+        // Task 045b (owner ruling Q7): the move clears the display column the payload did not send (the catalog row names no
+        // number column here) — it never keeps the old record's number.
+        // spaarkeai-word-add-in-r1 task 157, planner rule 5 (owner 2026-12-15): the payload sends the new id and no type, and one
+        // lookup (the matter) names it, so the matter's type is filled from the catalog and written with the pair.
         body.Keys.Should().BeEquivalentTo(
             "sprk_RegardingMatter@odata.bind", "sprk_RegardingProject@odata.bind",
-            "sprk_regardingrecordid", "sprk_regardingrecordname", "sprk_regardingrecordurl", "sprk_regardingrecordnumber");
+            "sprk_regardingrecordid", "sprk_regardingrecordname", "sprk_regardingrecordurl", "sprk_regardingrecordnumber",
+            "sprk_RegardingRecordType@odata.bind");
+        body["sprk_RegardingRecordType@odata.bind"].GetString().Should()
+            .Be($"/sprk_recordtype_refs({ScriptedUserClient.CatalogTypeIdOf("sprk_matter"):D})");
         body["sprk_regardingrecordnumber"].ValueKind.Should().Be(JsonValueKind.Null);
         body["sprk_regardingrecordname"].GetString().Should().Be("Smith v. Jones", "a display column the payload sends is its own");
         body["sprk_RegardingProject@odata.bind"].ValueKind.Should().Be(JsonValueKind.Null);

@@ -178,12 +178,10 @@ public class RestrictedFilingShareBarTests
         }
     }
 
-    [Theory(DisplayName = "#3707 must-not-fire: under a Standard parent any own value (a stale Restricted or unknown included) removes nothing; filed under nothing, Standard, Limited or blank removes nothing")]
+    [Theory(DisplayName = "#3707 must-not-fire: under a Standard parent a Standard, Limited or blank value removes nothing; filed under nothing, Standard, Limited or blank removes nothing")]
     [InlineData(InheritedAccessPermission.Standard, true)]
     [InlineData(InheritedAccessPermission.Limited, true)]
     [InlineData(null, true)]
-    [InlineData(InheritedAccessPermission.Restricted, true)]
-    [InlineData(100000003, true)]
     [InlineData(InheritedAccessPermission.Standard, false)]
     [InlineData(InheritedAccessPermission.Limited, false)]
     [InlineData(null, false)]
@@ -247,13 +245,11 @@ public class RestrictedFilingShareBarTests
         }
     }
 
-    [Theory(DisplayName = "#3707 must-not-fire: a message on an ANCHORED Direct thread under a Standard matter follows the matter, whatever its own value")]
-    [InlineData(InheritedAccessPermission.Restricted)]
-    [InlineData(100000003)]
-    public async Task AfterFiling_OnAThreadAnchoredUnderAStandardMatter_FollowsTheMatter_RemovesNothing(int own)
+    [Fact(DisplayName = "#3707 must-not-fire: a message on an ANCHORED Direct thread under a Standard matter follows the matter: a stale Restricted its record shows was inherited removes nothing")]
+    public async Task AfterFiling_OnAThreadAnchoredUnderAStandardMatter_FollowsTheMatter_RemovesNothing()
     {
         var (message, rows) = ThreadedDirectMessage(Matter(InheritedAccessPermission.Standard));
-        _world.Set("sprk_communication", message, InheritedAccessPermission.Column, new OptionSetValue(own));
+        StaleInheritedRestricted(message);
         ShareWith(rows, External, Internal);
 
         await RefileAsync(message);
@@ -261,6 +257,59 @@ public class RestrictedFilingShareBarTests
         foreach (var (table, id) in rows)
             Holds(table, id, External).Should().BeTrue($"{table} follows the Standard matter its thread is filed under");
         _shares.WriteLog.Where(w => w.Action.StartsWith("Revoke", StringComparison.OrdinalIgnoreCase)).Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "#4311 must-not-fire: under a Standard parent, a stale Restricted its record shows was inherited (from a record it has left) removes nothing")]
+    public async Task AfterFiling_UnderAStandardParent_AStaleInheritedRestricted_RemovesNothing()
+    {
+        var (message, rows) = Message(("sprk_regardingmatter", "sprk_matter", Matter(InheritedAccessPermission.Standard)));
+        StaleInheritedRestricted(message);
+        ShareWith(rows, External, Internal);
+
+        await RefileAsync(message);
+
+        foreach (var (table, id) in rows)
+            Holds(table, id, External).Should().BeTrue($"{table} follows its Standard parent: nothing of its own is Restricted");
+        _shares.WriteLog.Where(w => w.Action.StartsWith("Revoke", StringComparison.OrdinalIgnoreCase)).Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "#4311 must-fire: under a Standard parent, a message's OWN Restricted (recorded, or with no record column a stored Restricted, fail closed) or a value that is no known level removes the external participant's shares")]
+    [InlineData(InheritedAccessPermission.Restricted, "recorded")]
+    [InlineData(InheritedAccessPermission.Restricted, "no column")]
+    [InlineData(100000003, "recorded")]
+    [InlineData(100000003, "no column")]
+    public async Task AfterFiling_UnderAStandardParent_AnOwnRestrictedOrUnknownValue_RemovesTheExternalParticipantsShares(int own, string record)
+    {
+        // Before #4311 a filed message was decided on its inherited value alone, so its own Restricted under a Standard parent
+        // kept every share (owner decision 2026-12-15: it is max(own, inherited), as its value is).
+        var (message, rows) = Message(("sprk_regardingmatter", "sprk_matter", Matter(InheritedAccessPermission.Standard)));
+        _world.Set("sprk_communication", message, InheritedAccessPermission.Column, new OptionSetValue(own));
+        if (record == "recorded")
+        {
+            _world.CommunicationsHaveAccessRecordColumn = true;
+            _world.Set("sprk_communication", message, AccessInheritance.Column, new AccessInheritance(
+                [], false, InheritedAccessPermission.Standard, false,
+                own == InheritedAccessPermission.Restricted ? own : null).Serialize());
+        }
+
+        ShareWith(rows, External, Internal);
+
+        await RefileAsync(message);
+
+        foreach (var (table, id) in rows)
+        {
+            Holds(table, id, External).Should().BeFalse($"{table}'s effective value is Restricted");
+            Holds(table, id, Internal).Should().BeTrue();
+        }
+    }
+
+    /// <summary>#4311: the message stores Restricted, and its record shows it was inherited from a Restricted record it has left.</summary>
+    private void StaleInheritedRestricted(Guid message)
+    {
+        _world.CommunicationsHaveAccessRecordColumn = true;
+        _world.Set("sprk_communication", message, InheritedAccessPermission.Column, new OptionSetValue(InheritedAccessPermission.Restricted));
+        _world.Set("sprk_communication", message, AccessInheritance.Column, new AccessInheritance(
+            [$"sprk_matter:{Guid.NewGuid():D}"], false, InheritedAccessPermission.Restricted, false, null).Serialize());
     }
 
     [Theory(DisplayName = "#3705 must-not-fire: a parent that cannot be read, or is missing, leaves the filing undecided, so nothing is removed")]
