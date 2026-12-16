@@ -482,3 +482,31 @@ ArchTest controls seed themselves: a stray call, a type-token resolve, a respons
 **§10 placement.** BFF (the engine's evaluation sites live there; no new endpoint, package or background work); one scoped DI registration. **§11.** Reader: (1) overlaps `TimelineService`'s actual-event read (user-scoped, one right, for display) and `RecalculationService`'s Task read (by Action); (2) neither can be extended: the timeline reads as the user and must stay so (condition 3), recalculation reads by source Action, not by right; (3) without it every evaluation passes `OpenBlocks = []` and no close or remedy of an earlier block is planned. `OpenBlockGrouping`: the timeline's grouping moved, not copied (one rule, two hosts).
 
 **Gates (at `5f3227c2df`).** Whitespace format, folder mode with verify-no-changes, on the changed `.cs` files: exit 0. BFF build with `-warnaserror`: 0 warnings, 0 errors. Unit, filtered (`Rules|Evaluate|ActionPlan|Interactive|OpenBlock|EngineEvent|Timeline`): 4,757 / 4,757. Seam `Seam.Rules`: 62 / 62. ArchTests, full (at `01ee88627a`; the last commit changes only the reader's classification, guard tests re-run 16 / 16): 3,499 / 3,499. Unit, full, once: 65,918 passed, 47 skipped, 1 failed (`ProvisionProjectIdempotencyTests`, the known load flake; 55 / 55 alone). Publish (Release, linux-x64, zipped Optimal with PDBs, 185 files each; `git archive` of each commit into `C:\tmp\t411c-pub`, removed after): base `7ccde1d8e3` 45,416,881 B, head `5f3227c2df` 45,427,828 B (**+10,947 B**). No package change, so no new CVE.
+
+### 411c R3 S3/S4 uac-r2 pass 1 fixes (2026-12-15)
+
+uac-r2 pass 1 on S3+S4 at `dbc480c13f`: CHANGES. New commits only.
+
+1. **F2, a block held open only by the evaluated Action's own remedy.** The scope filter removed the evaluated Action X's own remedy members before openness was decided, so a block held open only by X's own `on: action` remedy read as closed and `RecalculationService` listed X's live remedy Task as Superseded. Now: members as at the run (`createdBefore` only) → openness over every trusted member → the blocks X created dropped → X's own remedy members stripped from each remaining block's members. Test: an open own remedy beside a closed base member → the block is listed without it, and the evaluator (the spike non-final rule with an `on: action` remedy) plans that remedy with the Task's own intent key and the (rule key, member key) recalculation matches on.
+2. **F2 (ruling A), a person's creating Action trusted for its base date without a right check.** `ActionColumns` now reads `sprk_regardingipright`; a person's Action gives its base date only when that right is asked, an engine Action only when K3 trusts it and its `sprk_engineright` is asked. Otherwise the base date is null and counted (`rules.open_blocks.base_date_untrusted`). Tests: a person's Action on another right, or on none → null, counted.
+3. **Ruling 1 revised to (c).** The interactive commit evaluates with `OpenBlocks = []` exactly as the preview does: no app-only read on the person's path; closes and remedies are left to the background evaluate job. The reader is removed from `InteractiveRulesService`, and `InteractiveCodes.OpenBlocksUnavailable` with it (both files back to their pre-S4 content, plus a remark). The condition-3 ArchTest now forbids the reader in any `*.Rules.Interactive` type (must-fire control `Controls.Rules.Interactive.OpenBlockReaderControlInteractive`, its own file because the pin reads the namespace); the decision sites are the evaluate job and `ActionPlanEvaluator`. **Any later change here comes back to uac-r2 for review.** Design question 3 above is closed by this; question 1 by ruling A (item 2).
+
+**Known limits (uac-r2 pass 1).**
+- **K-2.** The ArchTest reads IL call and type references: a generic `GetRequiredService<>` with reflection is not caught, and the callers of the job handlers' `ProcessAsync` are not pinned.
+- **K-3.** "As at the run" bounds `createdon` only, so a retry or clock skew can add Created or Superseded lines to a change set; nothing is applied from them without review. Skew works both ways: an early BFF clock can include a member created just after the run; a late one can leave out a member created just before it.
+- **K-4.** `TooLarge` counts closed rows too, so a right past 5,000 engine rows with a block id fails every evaluation on it (fails closed, Error log). uac-r2 files the issue.
+- **Ruling 2 settled.** Recalculation change sets and run rows are decision records, not a person's view; any future route that shows one to a person comes back to uac-r2. Design question 4 above is closed by this.
+- **The by-id Action read.** Its ids come only from members that passed K3 on an asked right; each Action is read by id, its right must still be an asked one (engine: K3 and `sprk_engineright`; person: `sprk_regardingipright`), and a mismatch is left out (null base date) and counted.
+
+**Seeding (each break in real code, the run red, the code restored byte-equal; md5 checked).**
+
+| Seed | Break | Red |
+|---|---|---|
+| P1 | the own remedies removed before grouping (the old order) | 1: own remedy holds the block open |
+| P2 | the own remedies not stripped from the listed block | 2: own remedy test, own/later remedies test |
+| P3 | the blocks the evaluated Action created kept | 3: reader scope, job own block, recalculation own block |
+| P4 | a person's creating Action trusted with no right check | 2: person on another right, person with none |
+| P5 | an untrusted base date not counted | 4: the base-date theory |
+| P6 | the S4 interactive service and models (commit reads) | 2 unit (commit evaluates with none, both rows); 3 ArchTests (interactive ban, decision sites, carriers) |
+
+**Gates (pass 1).** Whitespace format, folder mode with verify-no-changes, on the changed `.cs` files: exit 0. BFF build with `-warnaserror`: 0 warnings, 0 errors. Unit, filtered (`Rules|Evaluate|ActionPlan|Interactive|OpenBlock|EngineEvent|Timeline|Recalculation`): 4,932 / 4,932. Seam `Seam.Rules`: 62 / 62. ArchTests, full: 3,533 / 3,533. No package, DI or endpoint change (the reader's registration is unchanged), so no publish delta is measured for this pass.
