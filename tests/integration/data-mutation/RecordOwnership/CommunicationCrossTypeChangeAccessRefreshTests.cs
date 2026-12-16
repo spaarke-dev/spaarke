@@ -177,6 +177,14 @@ public sealed class CommunicationCrossTypeChangeAccessRefreshTests
         ShouldBeFiledToTheProjectWithItsType(user);
         _world.StampedAccess("sprk_communication", CommunicationId).Should().Be(Standard,
             "the inherited Restricted of the matter is dropped: C follows the Standard project");
+        // uac-r2 pass 2 (optional): C's access record says the same — the floor is the Standard project's, and no own value.
+        var (record, unreadable) = AccessInheritance.Parse(
+            _world.Stamps.ValueOf<string>("sprk_communication", CommunicationId, AccessInheritance.Column));
+        unreadable.Should().BeFalse();
+        record.Should().NotBeNull();
+        record!.FloorPermission.Should().Be(Standard, "the floor followed the Standard project");
+        record.OwnPermission.Should().BeNull("C was never narrowed by hand");
+        record.Parents.Should().Contain($"sprk_project:{Project:D}").And.NotContain($"sprk_matter:{OldMatter:D}");
     }
 
     [Fact]

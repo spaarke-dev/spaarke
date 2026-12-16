@@ -6,7 +6,8 @@
 //     that nulls the four typed regarding lookups (sprk_RegardingMatter / Project / Invoice / WorkAssignment, the navigation names of
 //     sprk_communication) and the five ADR-024 pair fields the review panel's clear sends (ConnectionsWriteHandler.clearPrimaryRegarding).
 //     Pins that the route accepts that body for a C filed to a matter AND a project, including nulls on lookups that are already empty,
-//     and that C's documents are unfiled with it. D-R2: the dialog confirms C (status-only) before it clears.
+//     and that C's documents are unfiled with it. Fix round 3 (D-R4, superseding round 1's D-R2): the dialog's Clear never confirms;
+//     the body alone clears a C that is not Resolved, its status unchanged and its documents' own filing untouched.
 //
 // The REAL filing route, the REAL resolver and the REAL mirror run over EmailFilingMirrorWorld (Dataverse, the index queue and the
 // caller's rights are the only doubles, ADR-038 §4), set up as CommunicationStatusOnlyFilingPatchTests.
@@ -136,10 +137,34 @@ public sealed class CommunicationFullClearFilingPatchTests
     }
 
     [Fact]
-    public async Task ConfirmThenClear_TheDialogsOrder_OnASuggestedC_UnfilesItsDocumentsToo()
+    public async Task TheDialogsClearBody_AloneOnASuggestedC_IsAccepted_CHoldsNoFiling_ItsStatusIsUnchanged_AndItsEmlKeepsItsOwnFiling()
     {
-        // D-R2: the dialog sends the status-only confirm first, then the clear (the review panel Undo's order), so the filing is
-        // cleared while C is confirmed and its documents are unfiled with it.
+        // Fix round 3 (D-R4): the dialog's Clear never confirms — the clear body alone, whatever C's status. A C that is not
+        // Resolved never had its documents follow it (task 158), so the route must clear it without a confirm and the mirror
+        // must not move its .eml, filed on its own to another record.
+        _world.EmailCommunication(
+            ("sprk_regardingmatter", MatterRef(NewMatter)),
+            ("sprk_regardingrecordid", NewMatter.ToString("D")),
+            ("sprk_regardingrecordname", "New matter"),
+            ("sprk_associationstatus", new OptionSetValue(AssociationStatusCodes.Suggested)));
+        _world.EmlArchive(("sprk_matter", MatterRef(OldMatter)));
+
+        var result = await PatchAsync(User(), FullClearBody);
+
+        Status(result).Should().BeOneOf(new[] { StatusCodes.Status204NoContent, StatusCodes.Status200OK }, Body(result));
+        CommunicationHoldsNoFiling();
+        _world.CommunicationRow.GetAttributeValue<OptionSetValue>("sprk_associationstatus")?.Value
+            .Should().Be(AssociationStatusCodes.Suggested, "the clear alone confirms nothing");
+        Held(_world.Row(Eml), "sprk_matter").Should().Be(OldMatter, "the .eml never followed a Suggested C, so it keeps its own filing");
+        _world.DocumentWrites.Should().NotContain(w => w.Id == Eml, "the mirror moves nothing for a C that is not Resolved");
+    }
+
+    [Fact]
+    public async Task ConfirmThenClear_TheReviewPanelUndosOrder_OnASuggestedC_UnfilesItsDocumentsToo()
+    {
+        // The review panel Undo's order: the status-only confirm first, then the clear, so the filing is cleared while C is
+        // confirmed and its documents are unfiled with it. (Fix round 1's D-R2 had the dialog send this order too; fix round 3,
+        // D-R4, superseded it: the dialog's Clear never confirms.)
         FiledToAMatterAndAProject(AssociationStatusCodes.Suggested);
         var user = User();
 
