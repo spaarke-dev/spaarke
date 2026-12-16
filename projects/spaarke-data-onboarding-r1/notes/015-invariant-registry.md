@@ -125,3 +125,7 @@ Items (a)–(c) are in slice 4a; (d) carries to slice 4d.
 - `IpInvariantReads.FromQuery(query, now)`: app-only and meant for the import job. The BFF is barred from it by `IpBffAppOnlyRegistrationGuardTests`.
 
 Depend on nothing else in that namespace without telling ip-module-r1. Slice 4f also waits for the IP branch to reach master.
+
+**Carry to slice 4d (uac-r2, #4380 final):**
+- K2: add a test for the trim in `Declares`, or require canonical declarations and fault the row otherwise, when the first declaration lands.
+- K3 (optional): require keys to match `^[a-z][a-z0-9_]*$`.
