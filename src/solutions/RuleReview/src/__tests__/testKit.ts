@@ -3,12 +3,13 @@
  */
 
 import { ApiError, AuthError } from '@spaarke/auth';
-import type {
-  ApiResult,
-  ProposalView,
-  RuleSetApi,
-  RuleSetDetail,
-  RuleSetSummary,
+import {
+  NO_PERMISSIONS,
+  type ApiResult,
+  type ProposalView,
+  type RuleSetApi,
+  type RuleSetDetail,
+  type RuleSetSummary,
 } from '../services/ruleSetApi';
 
 export const SET_ID = '11111111-1111-1111-1111-111111111111';
@@ -58,7 +59,7 @@ export function summary(overrides: Partial<RuleSetSummary> = {}): RuleSetSummary
 }
 
 export function detail(proposals: ProposalView[] = [proposal()], overrides: Partial<RuleSetDetail> = {}): RuleSetDetail {
-  return { ruleSet: summary(), notConverted: [], proposals, ...overrides };
+  return { ruleSet: summary(), notConverted: [], proposals, permissions: { ...NO_PERMISSIONS }, ...overrides };
 }
 
 export const ok = <T>(value: T): ApiResult<T> => ({ ok: true, value });

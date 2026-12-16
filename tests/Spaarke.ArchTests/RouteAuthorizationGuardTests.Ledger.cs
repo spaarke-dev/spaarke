@@ -1515,11 +1515,11 @@ public partial class RouteAuthorizationGuardTests
             + "(:316) asking Read; denied is 403 insufficient_rights (:326), an unanswered question or a read fault 403 system_failure (:304, :329) "
             + "(ebilling-r1 081, uac r2 I-P5)."),
         new CreditedForm("RequireAccessToTheRuleSet", "Api/Finance/RuleSetEndpoints.cs",
-            "Asks the caller's own Read on the route rule set via CallerReadCheck.CheckAsync (RuleSetEndpoints.cs:468) and answers anything but "
-            + "Readable with the uniform 404 ruleset.not_found (:473) before reading the set; then reads the set's record home app-only "
-            + "(:479, a fault is 403 system_failure :484) and, for a record-scoped set, asks the caller's Read on its core record through "
-            + "FinanceAuthorizationFilter.CallerHoldsRightsAsync, the record routes' own check (:502); a refusal, a fault or no single core "
-            + "record is the same 404 (:496, :513), and only then 409 ruleset.record_scoped (:528) (ebilling-r1 089e; the body is "
+            "Asks the caller's own Read on the route rule set via CallerReadCheck.CheckAsync (RuleSetEndpoints.cs:483) and answers anything but "
+            + "Readable with the uniform 404 ruleset.not_found (:488) before reading the set; then reads the set's record home app-only "
+            + "(:494, a fault is 403 system_failure :499) and, for a record-scoped set, asks the caller's Read on its core record through "
+            + "FinanceAuthorizationFilter.CallerHoldsRightsAsync, the record routes' own check (:517); a refusal, a fault or no single core "
+            + "record is the same 404 (:511, :528), and only then 409 ruleset.record_scoped (:535) (ebilling-r1 089e; the body is "
             + "CallerAccessToTheRuleSetRefusalAsync, which the Procedure Version /draft handler also calls, task 116 fix round 5)."),
         new CreditedForm("RequireReadOnTheOverridesSubject", "Api/Finance/ProcedureAssignmentEndpoints.cs",
             "Reads the route record's stored override through ProcedureAssignmentService.SubjectOfOverrideAsync "
@@ -3689,10 +3689,9 @@ public partial class RouteAuthorizationGuardTests
         // CommunicationRecordAuthorizationFilter), POST /api/compose/active-document (166 r1, HandlerDecision) and
         // refresh-profile (166 r1 re-keyed it to {documentId:guid} behind DocumentAuthorizationFilter("write")). None is
         // UNOWNED-NEW any more (ExpectedUnownedNewCount = 0).
-        Pending("GET /api/ai/chat/context-mappings/analysis/{analysisId}", "164", Gap.NoDecision,
-            "[medium] Refuted by ACCIDENT, not by a decision: the app-only Retrieve asks for attributes that do "
-            + "not exist (AnalysisChatContextResolver.cs:267-277). AiAuthorizationFilter does not decide here. "
-            + "Fix the attributes and it reads any analysis's chat context."),
+        // GET /api/ai/chat/context-mappings/analysis/{analysisId:guid} — RESOLVED by GitHub #4309 and its waiver deleted:
+        // re-keyed to {analysisId:guid} behind AddAnalysisRecordAuthorizationFilter (the same analysis-read rule as
+        // GET /api/ai/analysis/{analysisId:guid}), so it is credited per resource by that form (CreditedForms above).
         Pending("GET /api/ai/chat/sessions/by-analysis/{analysisId:guid}", "164", Gap.NoDecision,
             "[medium] The handler returns the most recent session bound to ANY analysis with no owner check "
             + "(ChatEndpoints.cs:2278-2303). Safe today only because AiAuthorizationFilter authorizes the "

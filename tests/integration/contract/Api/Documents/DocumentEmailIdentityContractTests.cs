@@ -711,6 +711,11 @@ public class DocumentEmailIdentityContractTests
             .Setup(e => e.RetrieveMultipleAsync(
                 It.Is<QueryExpression>(q => q.EntityName == "sprk_document"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EntityCollection(new List<Entity> { row }));
+        // Task 157a: the email's communication lookup finds none, so the not_saved answer stays the no-communication one.
+        entityService
+            .Setup(e => e.RetrieveMultipleAsync(
+                It.Is<QueryExpression>(q => q.EntityName == "sprk_communication"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection());
         return entityService;
     }
 

@@ -490,3 +490,21 @@ shared/taskpane/services/__tests__/savedEmailAttachments.firstSaveReasons.test.t
 # --- #3102: one shared taskpane mount; the shared Microsoft To Do icon by exact alias ---
 shared/taskpane/__tests__/startTaskpane.test.tsx
 shared/taskpane/components/__tests__/MicrosoftToDoIcon.alias.test.tsx
+# --- Task 157 (owner 2026-12-04): Outlook Change / Clear filing dialog, C-only status, filed-to notice, size skip ---
+shared/taskpane/services/__tests__/communicationFilingService.test.ts
+shared/taskpane/services/__tests__/communicationFilingService.confirm.test.ts
+shared/commands/__tests__/refileDialog.opener.test.ts
+shared/commands/__tests__/refileDialog.roundTrip.test.ts
+shared/commands/__tests__/refileDialog.confirm.test.tsx
+shared/commands/__tests__/RefileDialogPage.test.tsx
+shared/taskpane/services/__tests__/documentIdentityService.communication.test.ts
+shared/taskpane/services/__tests__/savedEmailAttachments.sizes.test.ts
+shared/taskpane/components/__tests__/SaveFlow.changeFiling.test.tsx
+shared/commands/__tests__/refileDialog.crossType.test.tsx
+shared/commands/__tests__/refileDialog.fixRound1.test.ts
+shared/taskpane/services/__tests__/communicationFilingService.fullClear.test.ts
+shared/taskpane/services/__tests__/documentIdentityService.communicationRecord.test.ts
+shared/taskpane/services/__tests__/savedEmailAttachments.contentLength.test.ts
+shared/taskpane/hooks/__tests__/useAttachmentContentLengths.test.ts
+shared/commands/__tests__/refileDialog.fixRound3.test.ts
+shared/commands/__tests__/refileDialog.fixRound4.test.ts

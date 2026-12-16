@@ -43,11 +43,6 @@ public sealed class TimelineService
     /// <summary>The most members of one family a timeline covers (NFR-02 budgets a 30-member family).</summary>
     public const int MaxFamilyMembers = 30;
 
-    private static readonly HashSet<int> NotOpenStatuses =
-    [
-        EventStatusCode.Completed, EventStatusCode.Closed, EventStatusCode.Cancelled, EventStatusCode.Transferred, EventStatusCode.NoFurtherAction,
-    ];
-
     private readonly IFactResolver _facts;
     private readonly RuleStore _store;
     private readonly ActualEventReader _actual;
@@ -323,31 +318,17 @@ public sealed class TimelineService
     /// <summary>
     /// The blocks that are open on the docket: those with at least one recorded engine Task whose status is not completed, closed, cancelled or
     /// transferred. The projection reads no status (design 8.8); this host decides which blocks are open. A block's base date is its creating
-    /// Action's, when that Action is among the right's events.
+    /// Action's, when that Action is among the right's events. The grouping is <see cref="OpenBlockGrouping.Group"/> (task 411c R3 S3: one rule
+    /// for the timeline and the engine's open-block reader).
     /// </summary>
     internal static IReadOnlyList<OpenBlock> OpenBlocksOf(IReadOnlyList<ActualEvent> actual)
     {
         var byId = actual.ToDictionary(e => e.EventId);
-        return actual
-            .Where(e => e is { EngineStamped: true, Kind: ActualEventKind.Task, BlockId: not null, RuleKey: not null, RuleVersion: not null, MemberKey: not null })
-            .GroupBy(e => (BlockId: e.BlockId!, RuleKey: e.RuleKey!, Version: e.RuleVersion!.Value))
-            .Where(g => g.Any(e => e.StatusCode is { } status && !NotOpenStatuses.Contains(status)))
-            .OrderBy(g => g.Key.BlockId, StringComparer.Ordinal)
-            .ThenBy(g => g.Key.RuleKey, StringComparer.Ordinal)
-            .ThenBy(g => g.Key.Version)
-            .Select(g => new OpenBlock
-            {
-                BlockId = g.Key.BlockId,
-                RuleKey = g.Key.RuleKey,
-                RuleVersion = g.Key.Version,
-                BaseDate = g.Select(e => e.SourceActionId).OfType<Guid>().Select(id => byId.GetValueOrDefault(id)?.BaseDate).FirstOrDefault(d => d is not null),
-                Members = g
-                    .OrderBy(e => e.MemberKey, StringComparer.Ordinal)
-                    .ThenBy(e => e.EventId)
-                    .Select(e => new OpenBlockMember { MemberKey = e.MemberKey!, DueDate = e.DueDate, CompletionDate = e.CompletedDate })
-                    .ToList(),
-            })
-            .ToList();
+        return OpenBlockGrouping.Group(
+            actual
+                .Where(e => e is { EngineStamped: true, Kind: ActualEventKind.Task, BlockId: not null, RuleKey: not null, RuleVersion: not null, MemberKey: not null })
+                .Select(e => new OpenBlockRow(e.EventId, e.BlockId!, e.RuleKey!, e.RuleVersion!.Value, e.MemberKey!, e.StatusCode, e.DueDate, e.CompletedDate, e.SourceActionId)),
+            id => byId.GetValueOrDefault(id)?.BaseDate);
     }
 
     /// <summary>The recorded Actions (with a type code and a base date), in id order; the projection reads only those that start a cycle.</summary>
