@@ -5,9 +5,10 @@
 //     cross-type Change (C filed to a matter moved to a project; the body sends the project's lookup, nulls the matter's and sends
 //     the new pair id with NO type) goes through PATCH /api/communications/{id}/filing, has the project's type filled by the planner,
 //     and runs the inherited Access Permission refresh: what C inherits follows the new project.
-//     The full form of (e) — a hand-set narrowing kept, only the inherited part dropped (a Restricted matter → a Standard project)
-//     — depends on #4311 (uac-r2, not merged): today a filed communication's value equals its new parent's (decision D7, pinned by
-//     CommunicationRefileAccessFloorTests). That narrowing assertion lands with #4311.
+//     The full form of (e) is pinned too (#4311, merged): a C with no narrowing of its own follows the project down (the control),
+//     while a C narrowed by hand keeps its Restricted and only the inherited part is dropped (a Restricted matter → a Standard
+//     project). A hand-set narrowing is C's own record (sprk_accessinheritance, own Restricted), as the communication writers and
+//     the re-file refresh store it (CommunicationOwnNarrowingRefileTests).
 //
 // The REAL filing route, the REAL planner, the REAL resolver, mirror and restamper run over EmailFilingMirrorWorld (Dataverse, the
 // index queue and the caller's rights are the only doubles, ADR-038 §4), set up as EmailDocumentFilingMirrorPrimarySwitchTests.
@@ -23,6 +24,7 @@ using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api;
+using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Tests.DataMutation.Communication;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
@@ -41,8 +43,10 @@ public sealed class CommunicationCrossTypeChangeAccessRefreshTests
     private readonly EmailFilingMirrorWorld _world = new();
 
     /// <summary>C (Resolved) filed to the old matter at <paramref name="matterLevel"/> by its lookup and its whole pair, its email
-    /// documents filed with it, the project at <paramref name="projectLevel"/>; C's own value is the matter's.</summary>
-    private void FiledToTheOldMatter(int matterLevel, int projectLevel)
+    /// documents filed with it, the project at <paramref name="projectLevel"/>; C's own value is the matter's.
+    /// <paramref name="handNarrowedTo"/>: C was also narrowed by hand to this level, recorded as its own narrowing (#4311), and its
+    /// stored value is the higher of that and the matter's.</summary>
+    private void FiledToTheOldMatter(int matterLevel, int projectLevel, int? handNarrowedTo = null)
     {
         // The private-message write guard's read (fm task 056) answered from the world: C is an ordinary message.
         _world.AppOnly.AnsweringTheGuardFrom(q => _world.Directory.Answer(q));
@@ -63,7 +67,13 @@ public sealed class CommunicationCrossTypeChangeAccessRefreshTests
         _world.Stamps
             .Add("sprk_matter", OldMatter, ("sprk_accesspermission", new OptionSetValue(matterLevel)))
             .Add("sprk_project", Project, ("sprk_accesspermission", new OptionSetValue(projectLevel)));
-        _world.Stamps.Set("sprk_communication", CommunicationId, "sprk_accesspermission", new OptionSetValue(matterLevel));
+        _world.Stamps.Set("sprk_communication", CommunicationId, "sprk_accesspermission",
+            new OptionSetValue(Math.Max(matterLevel, handNarrowedTo ?? matterLevel)));
+        _world.Stamps.CommunicationsHaveAccessRecordColumn = true;
+        // C's access record, as #4311 stores it once a communication is filed: the matter's value as its floor, and its own
+        // narrowing only when someone set one by hand. Without a record a stored Restricted reads as C's own (fail closed).
+        _world.Stamps.Set("sprk_communication", CommunicationId, AccessInheritance.Column,
+            new AccessInheritance([$"sprk_matter:{OldMatter:D}"], false, matterLevel, false, handNarrowedTo).Serialize());
     }
 
     /// <summary>The caller's Dataverse: C as they read it (its pair and lookup), the catalog, and each PATCH landed on the world —
@@ -157,8 +167,7 @@ public sealed class CommunicationCrossTypeChangeAccessRefreshTests
     [Fact]
     public async Task ACrossTypeChange_FromARestrictedMatterToAStandardProject_ItsInheritedValueFollowsTheProject()
     {
-        // Today (D7): C's value equals the new parent's. With #4311 a hand-set narrowing on C will be kept here and only the
-        // inherited part dropped; that assertion lands with #4311.
+        // The control: C has no narrowing of its own, its Restricted is only the matter's, so it follows the project to Standard.
         FiledToTheOldMatter(matterLevel: Restricted, projectLevel: Standard);
         var user = User();
 
@@ -168,5 +177,28 @@ public sealed class CommunicationCrossTypeChangeAccessRefreshTests
         ShouldBeFiledToTheProjectWithItsType(user);
         _world.StampedAccess("sprk_communication", CommunicationId).Should().Be(Standard,
             "the inherited Restricted of the matter is dropped: C follows the Standard project");
+    }
+
+    [Fact]
+    public async Task ACrossTypeChange_OfACNarrowedByHand_ToAStandardProject_KeepsItsOwnRestricted_OnlyTheInheritedPartIsDropped()
+    {
+        // C was narrowed to Restricted by hand (its own record) and is filed to a Restricted matter. Moved to a Standard project the
+        // matter's inherited Restricted falls away, but C's own Restricted holds (#4311: a re-file never lowers an own narrowing).
+        FiledToTheOldMatter(matterLevel: Restricted, projectLevel: Standard, handNarrowedTo: Restricted);
+        var user = User();
+
+        var result = await PatchAsync(user, MatterToProjectWithNoType());
+
+        new[] { StatusCodes.Status204NoContent, StatusCodes.Status200OK }.Should().Contain(Status(result), Body(result));
+        ShouldBeFiledToTheProjectWithItsType(user);
+        _world.StampedAccess("sprk_communication", CommunicationId).Should().Be(Restricted,
+            "C's own hand-set Restricted is kept across the cross-type move");
+        var (record, unreadable) = AccessInheritance.Parse(
+            _world.Stamps.ValueOf<string>("sprk_communication", CommunicationId, AccessInheritance.Column));
+        unreadable.Should().BeFalse();
+        record.Should().NotBeNull();
+        record!.OwnPermission.Should().Be(Restricted, "the narrowing stays recorded as C's own");
+        record.FloorPermission.Should().Be(Standard, "only the inherited part followed the project down");
+        record.Parents.Should().Contain($"sprk_project:{Project:D}").And.NotContain($"sprk_matter:{OldMatter:D}");
     }
 }
