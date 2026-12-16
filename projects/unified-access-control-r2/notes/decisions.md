@@ -2513,3 +2513,13 @@ Fix now:
 K: K1 (after the fix) to K8; K2 is tied to stamp field security; a deactivated right is accepted on the gateway path; refusal codes stay in server logs.
 
 Ruling 1's sweep criterion is amended, because app-created actions also come from people via BFF seams. A sweep must also require a positive IP marker (the deterministic id recomputed, or a field-secured marker), modifiedby = app with modifiedonbehalfby null, and an active right and filing type. Sent to rules-engine and ip-module.
+
+## 2026-12-16 — IP 029f AGREE at c82f5f8a33
+
+Scoped check of 104a7a81ad..c82f5f8a33. src changes only the class remark. New tests:
+- a present-null flag on the BFF shape and FromQuery (M7 killed);
+- the office id fallback (M2b killed);
+- "maybe" on the BFF path, a fail-closed tightening that is noted.
+Also an optional guard that Spaarke.Dataverse outside Registration does not reference FromQuery or Loaders.
+
+NFR-01 trace (pre-existing): steps 5 and 5½ give the same refusal for an unknown or unreadable parent right, except for an AppendTo-without-Read grant on sprk_ipright (500 vs 404). IP is asked to file it, including the untraced wizard route. K, low likelihood.
