@@ -2292,3 +2292,4 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   - K2: log only the exception type on the read path;
   - optional: a Map test.
 - R3 S3+S4 at c8d1e3834d: AGREE after two full passes (own remedies exempt from the cut and stripped after the openness decision; a recalculation-path test with real timing; a missing creating Action counted). K: the end-to-end "not Superseded" proof waits for a released on: action remedy. Merge on the owner's go in rules-engine's session; it goes into build 91.
+- Build 90 candidate 573d0f6953 = 884d3aa147 (89) + master bbf2671ca0 (lint-list conflict: kept both entries), pushed as deploy/dev-build-90. Release build 0 errors. Unit 68,564 passed, 1 failed (the #4252 ProvisionProject flake, which passes alone). ArchTests 3,619/0. Pages built: sprk_procedurespage (SHA-256 B54C5C33…), sprk_rulereviewpage (F794204A…). Waiting for the owner's go for this exact SHA.
