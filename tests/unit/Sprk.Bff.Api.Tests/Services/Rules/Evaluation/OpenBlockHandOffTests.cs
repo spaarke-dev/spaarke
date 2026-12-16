@@ -5,6 +5,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
+using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
@@ -151,6 +152,23 @@ public class OpenBlockHandOffTests
 
         result.Code.Should().BeNull();
         NamesTheBlock(result.Plan!).Should().BeTrue();
+    }
+
+    [Fact(DisplayName = "411c S4 recalculation (uac-r2 pass 2): a block held open only by the Action's own remedy, created after its run instant (09:00:01 after 09:00), reaches the evaluation without the remedy")]
+    public async Task Recalculation_ABlockHeldOpenByTheOwnRemedyAfterTheRun_ReachesTheEvaluation()
+    {
+        var rig = await RecalcRigAsync();
+        var creating = Guid.NewGuid();
+        var block = EngineOpenBlockReaderTests.BlockOf(creating, AbsentRule);
+        Add(rig.Rows, EngineOpenBlockReaderTests.Member(creating, "respond", EventStatusCode.Completed, right: Right, ruleKey: AbsentRule,
+            createdBy: RunRowsFake.AppIdentity, createdOn: new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc)));
+        Add(rig.Rows, EngineOpenBlockReaderTests.Member(EvaluationRig.ActionId, BlockKeys.Remedy(block, "extend"), right: Right, ruleKey: AbsentRule,
+            blockId: block, createdBy: RunRowsFake.AppIdentity, createdOn: new DateTime(2026, 12, 9, 9, 0, 1, DateTimeKind.Utc)));
+
+        var result = await rig.EvaluateAsync();
+
+        result.Code.Should().BeNull();
+        NamesTheBlock(result.Plan!).Should().BeTrue("the block is open (held by the Action's own remedy), so it reaches the evaluation");
     }
 
     [Theory(DisplayName = "411c S4 recalculation (must-not-fire): the Action's own block, a block created after its run, and a person's row are not listed")]

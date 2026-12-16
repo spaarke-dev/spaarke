@@ -348,10 +348,26 @@ public class EngineOpenBlockReaderTests
         read.Excluded.Should().Equal(new Dictionary<string, int> { [EngineOpenBlockCodes.BaseDateUntrusted] = 1 });
     }
 
+    [Fact(DisplayName = "411c S3: a listed block whose creating Action is not found by id has no base date, counted; a closed block's creating Action is not read")]
+    public async Task AMissingCreatingAction_IsCounted()
+    {
+        var store = new Store();
+        var gone = Guid.NewGuid();
+        store.Rows.Add(Member(gone));
+        store.Rows.Add(Member(Guid.NewGuid(), status: EventStatusCode.Completed)); // a finished block whose Action is gone too: not listed, not read
+
+        var read = await store.ReadAsync();
+
+        read.Blocks.Single().BaseDate.Should().BeNull();
+        read.Excluded.Should().Equal(new Dictionary<string, int> { [EngineOpenBlockCodes.CreatingActionMissing] = 1 });
+        store.Queries.Last().Criteria.Conditions.Single(c => c.AttributeName == "sprk_eventid").Values.Should().Equal(gone);
+    }
+
     [Fact(DisplayName = "411c S3: claim rows (a member key, no block id) and an Action-kind row carrying a block id are not members, and not counted")]
     public async Task RowsThatAreNotMembers_AreNotReadOrCounted()
     {
         var store = new Store();
+        store.Rows.Add(PersonActionRow(PersonAction, new DateTime(2026, 11, 30)));
         store.Rows.Add(Member(PersonAction));
 
         var claim = Member(Guid.NewGuid(), "close:respond");
@@ -391,12 +407,14 @@ public class EngineOpenBlockReaderTests
         var block = BlockOf(PersonAction, nonFinal);
         store.Rows.Add(Member(PersonAction, "ssp", EventStatusCode.Completed, ruleKey: nonFinal));
         store.Rows.Add(PersonActionRow(PersonAction, new DateTime(2026, 11, 30)));
-        var ownRemedy = Member(EvaluatedAction, BlockKeys.Remedy(block, "report"), ruleKey: nonFinal, blockId: block);
+        var ownRemedy = Member(EvaluatedAction, BlockKeys.Remedy(block, "report"), ruleKey: nonFinal, blockId: block,
+            createdOn: new DateTime(2027, 1, 10, 9, 0, 1, DateTimeKind.Utc));
         store.Rows.Add(ownRemedy);
 
-        var read = await store.ReadAsync();
+        // As recalculation reads it: as at the Action's run, whose instant is taken before its plan created the remedy (uac-r2 pass 2).
+        var read = await store.ReadAsync(createdBefore: Instant.FromUtc(2027, 1, 10, 9, 0));
 
-        var open = read.Blocks.Should().ContainSingle("the evaluated Action's own open remedy holds the block open").Subject;
+        var open = read.Blocks.Should().ContainSingle("the evaluated Action's own open remedy holds the block open, though created after the run").Subject;
         open.BlockId.Should().Be(block);
         open.Members.Select(m => m.MemberKey).Should().Equal(["ssp"], "the Action's own remedy is not listed as already there");
 
@@ -444,6 +462,7 @@ public class EngineOpenBlockReaderTests
     public async Task AReStampedTask_KeepsItsBlock()
     {
         var store = new Store();
+        store.Rows.Add(PersonActionRow(PersonAction, new DateTime(2026, 11, 30)));
         store.Rows.Add(Member(PersonAction, "respond", EventStatusCode.Completed));
         var moved = Member(PersonAction, "extend");
         moved[EngineEventColumns.RuleVersion] = "2"; // recalculation re-stamps the version; never the block id or the intent key
@@ -471,13 +490,16 @@ public class EngineOpenBlockReaderTests
         read.Excluded.Should().Equal(new Dictionary<string, int> { [EngineOpenBlockCodes.IdentityMismatch] = 1 });
     }
 
-    [Fact(DisplayName = "411c S3: a remedy the evaluated Action filed in another block is not that block's member for its evaluation, nor one created after createdBefore")]
+    [Fact(DisplayName = "411c S3: a remedy the evaluated Action filed in another block (created after its run, as its own plan creates it) is not that block's member for its evaluation; another Action's remedy created after createdBefore is not either")]
     public async Task RemediesFiledByTheEvaluatedActionOrLater_AreNotMembers()
     {
         var store = new Store();
         var block = BlockOf(PersonAction);
+        store.Rows.Add(PersonActionRow(PersonAction, new DateTime(2026, 11, 1)));
         store.Rows.Add(Member(PersonAction, "respond", createdOn: new DateTime(2026, 11, 1, 10, 0, 0, DateTimeKind.Utc)));
-        store.Rows.Add(Member(EvaluatedAction, BlockKeys.Remedy(block, "extend"), blockId: block, createdOn: new DateTime(2026, 11, 2, 10, 0, 0, DateTimeKind.Utc)));
+
+        // The evaluated Action's run instant is 2026-12-01 12:00; its plan creates its remedy after that.
+        store.Rows.Add(Member(EvaluatedAction, BlockKeys.Remedy(block, "extend"), blockId: block, createdOn: new DateTime(2026, 12, 1, 12, 0, 1, DateTimeKind.Utc)));
         var later = Guid.NewGuid();
         store.Rows.Add(Member(later, BlockKeys.Remedy(block, "petition"), blockId: block, createdOn: new DateTime(2026, 12, 20, 10, 0, 0, DateTimeKind.Utc)));
 

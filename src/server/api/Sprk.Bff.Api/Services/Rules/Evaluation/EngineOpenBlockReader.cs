@@ -77,7 +77,11 @@ internal static class EngineOpenBlockCodes
     /// </summary>
     internal const string BaseDateUntrusted = "rules.open_blocks.base_date_untrusted";
 
-    internal static readonly IReadOnlyList<string> RowCodes = [Untrusted, OtherRight, Unreadable, IdentityMismatch, BlockIdMismatch, RemedyUnanchored, BaseDateUntrusted];
+    /// <summary>Left out: a creating Action's base date, because the Action is not found by id (deleted, or not readable). The block stays listed.</summary>
+    internal const string CreatingActionMissing = "rules.open_blocks.creating_action_missing";
+
+    internal static readonly IReadOnlyList<string> RowCodes =
+        [Untrusted, OtherRight, Unreadable, IdentityMismatch, BlockIdMismatch, RemedyUnanchored, BaseDateUntrusted, CreatingActionMissing];
 }
 
 /// <summary>
@@ -113,7 +117,8 @@ internal static class EngineOpenBlockCodes
 /// one asked for. A creating Action that is gone or of another right leaves the base date unknown (counted), and a remedy anchored on it
 /// reports the missing fact (a review item, never a guess).</para>
 /// <para><b>Scope of an evaluation.</b> A caller re-evaluating an Action as of an earlier run leaves out every member created at or after that
-/// run (<c>createdBefore</c> of <see cref="ReadAsync"/>; Dataverse's <c>createdon</c> against the run's own instant). Openness is then decided
+/// run (<c>createdBefore</c> of <see cref="ReadAsync"/>; Dataverse's <c>createdon</c> against the run's own instant), except the evaluated
+/// Action's own remedy members in other blocks, which its own plan created after its run instant. Openness is then decided
 /// over every trusted member. Last, what the evaluated Action filed itself is taken out: the blocks it created, whole (they did not exist when
 /// it was first evaluated), and its own remedy members from the blocks that remain, which stay listed when such a remedy is what holds them
 /// open (a re-evaluation plans the remedy again and matches its own Task, never lists it Superseded).</para>
@@ -192,24 +197,30 @@ internal sealed class EngineOpenBlockReader
             var excluded = new SortedDictionary<string, int>(StringComparer.Ordinal);
             var members = Classify(rows, rights, app, excluded);
 
-            // As at the run: with createdBefore, every member created at or after it is left out (a block whose every member is left out is gone).
+            // As at the run: with createdBefore, every member created at or after it is left out (a block whose every member is left out is gone),
+            // except the evaluated Action's own remedy members in other blocks: its run instant is taken when the run starts, before its plan
+            // creates them, so they always fall after it (uac-r2 pass 2). They stay to decide openness and are stripped below.
+            bool OwnRemedy(Member m) => m.SourceActionId == evaluatedActionId && m.Row.CreatingActionId != evaluatedActionId;
             var asAtRun = members
-                .Where(m => createdBefore is not { } before || m.CreatedOn is not { } created
+                .Where(m => OwnRemedy(m) || createdBefore is not { } before || m.CreatedOn is not { } created
                             || Instant.FromDateTimeUtc(DateTime.SpecifyKind(created, DateTimeKind.Utc)) < before)
                 .ToList();
 
             // Openness is decided over every trusted member (uac-r2 pass 1 F2: a block held open only by the evaluated Action's own remedy is
             // still open). Then what the evaluated Action filed itself is taken out: the blocks it created, whole, and its own remedy members from
             // the blocks that remain (a re-evaluation plans them again and matches its own Tasks, never lists them Superseded).
-            var creatingOf = asAtRun.Where(m => m.Row.CreatingActionId != evaluatedActionId).ToList();
-            var baseDates = await BaseDatesAsync(creatingOf, rights, app, excluded, ct).ConfigureAwait(false);
-            var ownRemedies = asAtRun
-                .Where(m => m.SourceActionId == evaluatedActionId && m.Row.CreatingActionId != evaluatedActionId)
+            // The base dates are read only for the blocks listed (open, not created by the evaluated Action; every member of a block shares its
+            // creating Action, so a member-level filter drops a block whole).
+            var open = OpenBlockGrouping.Group(asAtRun.Select(m => m.Row), _ => null).Select(b => (b.BlockId, b.RuleKey, b.RuleVersion)).ToHashSet();
+            var listed = asAtRun
+                .Where(m => open.Contains((m.Row.BlockId, m.Row.RuleKey, m.Row.RuleVersion)) && m.Row.CreatingActionId != evaluatedActionId)
+                .ToList();
+            var baseDates = await BaseDatesAsync(listed, rights, app, excluded, ct).ConfigureAwait(false);
+            var ownRemedies = listed
+                .Where(OwnRemedy)
                 .Select(m => (m.Row.BlockId, m.Row.RuleKey, m.Row.RuleVersion, m.Row.MemberKey))
                 .ToHashSet();
-            var blocks = OpenBlockGrouping.Group(asAtRun.Select(m => m.Row), id => baseDates.GetValueOrDefault(id))
-                .Where(b => asAtRun.First(m => m.Row.BlockId == b.BlockId && m.Row.RuleKey == b.RuleKey && m.Row.RuleVersion == b.RuleVersion)
-                    .Row.CreatingActionId != evaluatedActionId)
+            var blocks = OpenBlockGrouping.Group(listed.Select(m => m.Row), id => baseDates.GetValueOrDefault(id))
                 .Select(b => WithoutOwn(b, ownRemedies))
                 .ToList();
             var scoped = blocks.Sum(b => b.Members.Count);
@@ -383,7 +394,8 @@ internal sealed class EngineOpenBlockReader
     /// The base dates of the blocks' creating Actions, read app-only by id. The ids come only from members that passed K3 on an asked right. A
     /// creating Action that claims to be an engine row gives its base date only when K3 trusts it and its <c>sprk_engineright</c> is asked; a
     /// person's Action only when its <c>sprk_regardingipright</c> is asked (uac-r2 pass 1, ruling A). Otherwise the date stays unknown and is
-    /// counted (<see cref="EngineOpenBlockCodes.BaseDateUntrusted"/>).
+    /// counted (<see cref="EngineOpenBlockCodes.BaseDateUntrusted"/>); an Action not found by id is counted too
+    /// (<see cref="EngineOpenBlockCodes.CreatingActionMissing"/>).
     /// </summary>
     private async Task<Dictionary<Guid, LocalDate?>> BaseDatesAsync(
         List<Member> members, Guid[] rights, Guid app, SortedDictionary<string, int> excluded, CancellationToken ct)
@@ -406,6 +418,10 @@ internal sealed class EngineOpenBlockReader
                     excluded[EngineOpenBlockCodes.BaseDateUntrusted] = excluded.GetValueOrDefault(EngineOpenBlockCodes.BaseDateUntrusted) + 1;
                 dates[action.Id] = trusted ? DateOf(action, EngineEventColumns.BaseDate) : null;
             }
+
+            var missing = chunk.Count(id => !dates.ContainsKey(id));
+            if (missing > 0)
+                excluded[EngineOpenBlockCodes.CreatingActionMissing] = excluded.GetValueOrDefault(EngineOpenBlockCodes.CreatingActionMissing) + missing;
         }
 
         return dates;
