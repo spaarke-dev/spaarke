@@ -2306,3 +2306,4 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   F1 docs: runbook :447 vs :121, and misses marked while the switch is off are lost.
   K: off after a partial record; the lease-loss window; the final-delivery loss; the refusal code hidden.
   A scoped check of the fix follows.
+- Build 90 LIVE (owner's go "Yes, deploy 90" in this session): BFF 573d0f6953 started 2026-12-16T04:21:04Z, healthz 200, package 45.28 MB. sprk_procedurespage was created and sprk_rulereviewpage updated; for both, the hash read back matches, they are in SpaarkeMaster, and they are published. Gate running (start 04:21:04Z).
