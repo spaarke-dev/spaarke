@@ -27,6 +27,21 @@ public enum RuleType
     Notice,
 }
 
+/// <summary>
+/// The life-cycle stage of a rule (task 606b, FR-39): a browsing and grouping tag, the legacy classification. Metadata only: matching and
+/// evaluation never read it (automation keys on triggers and on asset facts such as <c>asset.status.stageCode</c>; ArchTests
+/// <c>RuleStageNotReadGuardTests</c> enforce that). Spelled upper-case as the schema spells it.
+/// </summary>
+public enum RuleStage
+{
+    [JsonStringEnumMemberName("FILING")] Filing,
+    [JsonStringEnumMemberName("PROSECUTION")] Prosecution,
+    [JsonStringEnumMemberName("GRANT")] Grant,
+    [JsonStringEnumMemberName("MAINTENANCE")] Maintenance,
+    [JsonStringEnumMemberName("APPEALS")] Appeals,
+    [JsonStringEnumMemberName("FORMALITIES")] Formalities,
+}
+
 /// <summary>FR-11 migration-confidence flag.</summary>
 public enum RuleMigrationConfidence
 {

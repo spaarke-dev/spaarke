@@ -12,6 +12,7 @@ using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Store;
 
 namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 
@@ -39,8 +40,18 @@ internal static class CompletionCodes
     /// </summary>
     internal const string StampMismatch = "rules.completion.stamp_mismatch";
 
+    /// <summary>
+    /// Task 411c R3 (uac-r2 ruling C): the completed Task has no trusted engine right (<see cref="EngineEventColumns.ReadEngineRight"/>: no
+    /// <c>sprk_engineright</c>, or not an engine row this application created for nobody). Nothing recorded; never another lookup in its place.
+    /// </summary>
+    internal const string EngineRightUntrusted = "rules.completion.engine_right_untrusted";
+
+    /// <summary>Task 411c R3 (uac-r2 ruling C): the caller's right is not the completed Task's own engine right. Nothing recorded.</summary>
+    internal const string RightMismatch = "rules.completion.right_mismatch";
+
     /// <summary>Every code, for the length test.</summary>
-    internal static readonly IReadOnlyList<string> All = [TaskNotFound, NotEngineTask, NoSourceAction, RecordsNothing, NoTaskType, StampMismatch];
+    internal static readonly IReadOnlyList<string> All =
+        [TaskNotFound, NotEngineTask, NoSourceAction, RecordsNothing, NoTaskType, StampMismatch, EngineRightUntrusted, RightMismatch];
 }
 
 /// <summary>
@@ -89,8 +100,383 @@ internal static class CompletionActionKey
     }
 }
 
+/// <summary>
+/// Task 411c-2: the stable codes of a TaskMissed record (<see cref="CompletionActionEnqueuer.RecordMissAsync"/>; ADR-015). Each fits
+/// <c>sprk_errorcode</c> (50 characters).
+/// </summary>
+internal static class TaskMissedCodes
+{
+    /// <summary>The missed Task does not exist, or the engine identity cannot read it.</summary>
+    internal const string TaskNotFound = "rules.task_missed.task_not_found";
+
+    /// <summary>
+    /// uac-r2 R3: the missed Task has no trusted engine right (<see cref="EngineEventColumns.ReadEngineRight"/>: not engine-stamped, not created by
+    /// this application for nobody (K3), or no <c>sprk_engineright</c>). Nothing recorded; never <c>sprk_regardingipright</c> in its place.
+    /// </summary>
+    internal const string EngineRightUntrusted = "rules.task_missed.engine_right_untrusted";
+
+    /// <summary>The Task is no longer open work, or its due date is no longer the one the miss was decided on (a person's edit since the read).</summary>
+    internal const string NoLongerMissed = "rules.task_missed.no_longer_missed";
+
+    /// <summary>The missed Task names no source Action to file the TaskMissed Action under.</summary>
+    internal const string NoSourceAction = "rules.task_missed.no_source_action";
+
+    /// <summary>The Task's link to its source Action is not the engine's (<see cref="EngineTaskOrigin"/>), so its creating version is unknown.</summary>
+    internal const string StampMismatch = "rules.task_missed.stamp_mismatch";
+
+    /// <summary>
+    /// Owner decision W1 (2026-12-15): the Task's rule, read from the release by its stamped rule key and creating version, is a Watch. A watch
+    /// item emits nothing until owner question Q-404-1 is answered. Not a fault.
+    /// </summary>
+    internal const string WatchHeld = "rules.task_missed.watch_held";
+
+    /// <summary>
+    /// The Task's rule could not be found in its stamped release (the release is not stored, is broken, or lacks the version): the TaskMissed
+    /// Action is recorded anyway (fail toward alerting; only the release can hold one back) and this is logged at Warning.
+    /// </summary>
+    internal const string RuleUnresolved = "rules.task_missed.rule_unresolved";
+
+    /// <summary>
+    /// The rule is not in its stamped release at the Task's creating version, and the Task was re-stamped since (a recalculation moves the
+    /// release and the version together): expected, recorded anyway, logged at Information (not a missing rule).
+    /// </summary>
+    internal const string RuleRestamped = "rules.task_missed.rule_restamped";
+
+    /// <summary>The stamped release is not readable now (a file scan pending, or a read fault): nothing recorded; the caller retries.</summary>
+    internal const string ReleaseUnavailable = "rules.task_missed.release_unavailable";
+
+    /// <summary>
+    /// The key of this miss is held by a row that is not this miss's own TaskMissed Action (not engine-stamped and app-created for nobody, another
+    /// right, another parent, another type or another run). The holder is never read as recorded and never evaluated (Warning, counted); this
+    /// miss's own Action is found by its run beside the key, or recorded beside it (<c>SquattedKeyOf</c>; E-1, uac-r2 pass 1 on 411c-2).
+    /// </summary>
+    internal const string ClaimUntrusted = "rules.task_missed.claim_untrusted";
+
+    /// <summary>
+    /// uac-r2 pass 2 on 411c-2: this miss's own TaskMissed Action exists (an engine row this application created for nobody, of this run, source
+    /// Action and type) but about another right: the Task's <c>sprk_engineright</c> changed since it was recorded. Nothing new is recorded (one
+    /// Action per miss; never a second one beside it), and nothing is evaluated: Warning, ids only.
+    /// </summary>
+    internal const string RightChanged = "rules.task_missed.right_changed";
+
+    /// <summary>The one server create refused the TaskMissed Action and named no code of its own (it normally does: that code is returned).</summary>
+    internal const string CreateRefused = "rules.task_missed.create_refused";
+
+    /// <summary>
+    /// Task 411c-3 (the K-1 residual, uac-r2 pass 1 on 411c-2): the missed Task's source Action has a CONFIRMED trusted right (an engine Action's
+    /// own <c>sprk_engineright</c> under K3, or a person's Action's intact evaluate run agreeing with its link,
+    /// <see cref="ActionPlanEvaluator.TrustedRightAsync"/>) that is not the Task's <c>sprk_engineright</c>: the Task's stamp was re-pointed. Nothing
+    /// recorded (Warning, ids only). A source Action with no trusted right (a re-filed link, no run) never refuses (uac-r2 ruling 3).
+    /// </summary>
+    internal const string SourceRightMismatch = "rules.task_missed.source_right_mismatch";
+
+    /// <summary>Task 411c-3: the source Action's trusted right could not be read now (a fault): nothing recorded; the caller retries.</summary>
+    internal const string SourceRightUnavailable = "rules.task_missed.source_right_unavailable";
+
+    /// <summary>Every code, for the length test.</summary>
+    internal static readonly IReadOnlyList<string> All =
+    [
+        TaskNotFound, EngineRightUntrusted, NoLongerMissed, NoSourceAction, StampMismatch, WatchHeld, RuleUnresolved, RuleRestamped,
+        ReleaseUnavailable, ClaimUntrusted, RightChanged, CreateRefused, SourceRightMismatch, SourceRightUnavailable,
+    ];
+}
+
+/// <summary>
+/// Task 411c-3 (H-1): why the evaluation of a TaskMissed Action was refused: its missed Task could not be named from trusted data (ADR-015;
+/// each fits <c>sprk_errorcode</c>, 50). Only <see cref="Unavailable"/> is retried; the rest fail the run.
+/// </summary>
+internal static class TaskMissedRegardingCodes
+{
+    /// <summary>The TaskMissed Action is not an engine row this application created for nobody (K3) about the run's right, or it lacks its intent key, source Action or base date.</summary>
+    internal const string ActionUntrusted = "rules.evaluate.missed_action_untrusted";
+
+    /// <summary>No engine row of the Action's source Action, created by this application for nobody, is the Task its intent key names (deleted, or never the engine's).</summary>
+    internal const string TaskNotFound = "rules.evaluate.missed_task_not_found";
+
+    /// <summary>The missed Task is not engine-stamped, or has no <c>sprk_engineright</c> (K3).</summary>
+    internal const string TaskUntrusted = "rules.evaluate.missed_task_untrusted";
+
+    /// <summary>The missed Task's <c>sprk_engineright</c> is not the TaskMissed Action's.</summary>
+    internal const string OtherRight = "rules.evaluate.missed_task_other_right";
+
+    /// <summary>
+    /// The Task named is not this miss: its due date is not the Action's base date, that date has not passed in its office (the sweep's own rule:
+    /// due before the office-local date, at the run's instant), or it is neither open work nor closed as missed (an edited Action, or a Task
+    /// finished since).
+    /// </summary>
+    internal const string NotMissed = "rules.evaluate.missed_task_not_missed";
+
+    /// <summary>The missed Task has no trusted office time zone (<see cref="EngineEventColumns.ReadOfficeTimeZone"/>), so whether its date has passed is unknown.</summary>
+    internal const string NoOfficeZone = "rules.evaluate.missed_task_no_zone";
+
+    /// <summary>Not a refusal, logged at Information: the missed Task carries no block id (a cycle's Task, or the id cleared since), so nothing is regarded.</summary>
+    internal const string NoBlock = "rules.evaluate.missed_task_no_block";
+
+    /// <summary>
+    /// The missed Task carries a block id, but the open-block reader did not keep it as a member (its intent key binds no creating version, its
+    /// block id is not the one that version computes, or a remedy with no anchor): the reader's checks, asked once (<see cref="Rules.Evaluation.EngineOpenBlockReader"/>).
+    /// </summary>
+    internal const string Identity = "rules.evaluate.missed_task_identity";
+
+    /// <summary>More than <see cref="TaskMissedRegarding.MaxCandidates"/> engine rows are filed under the source Action: none is named (fails closed).</summary>
+    internal const string TooMany = "rules.evaluate.missed_task_too_many";
+
+    /// <summary>The read faulted: retried.</summary>
+    internal const string Unavailable = "rules.evaluate.missed_task_unavailable";
+
+    /// <summary>
+    /// The Task named is a watch item (member key <see cref="EngineEventWriter.WatchMemberKey"/>, as the open-block read verified it): under W1 a
+    /// watch is never missed (the sweep gives <c>miss.watch_pending</c>; <see cref="CompletionActionEnqueuer.RecordMissAsync"/> holds a Watch
+    /// rule's item), so an edited TaskMissed Action must not lapse one through evaluation (uac-r2 pass 2 on 411c-3).
+    /// </summary>
+    internal const string WatchHeld = "rules.evaluate.missed_task_watch_held";
+
+    /// <summary>Every code, for the length test.</summary>
+    internal static readonly IReadOnlyList<string> All =
+        [ActionUntrusted, TaskNotFound, TaskUntrusted, OtherRight, NotMissed, NoOfficeZone, NoBlock, Identity, WatchHeld, TooMany, Unavailable];
+}
+
+/// <summary>
+/// What <see cref="TaskMissedRegarding.ResolveAsync"/> read: the missed Task's id and whether it carries a block id, or the code that refuses the
+/// evaluation. The block and member it is about are the open-block reader's classification of that Task (one owner of the identity checks).
+/// </summary>
+internal sealed record TaskMissedRegardingRead(Guid? TaskEventId, bool InBlock, string? Code)
+{
+    /// <summary>A refusal; never a Task.</summary>
+    internal static TaskMissedRegardingRead Refused(string code) => new(null, false, code);
+
+    /// <summary>
+    /// The regarding for the planner, from the reader's classification of the missed Task (<paramref name="member"/>, null when the reader left it
+    /// out), or the refusal code. A Task in no block (a cycle's Task) gives no regarding and no refusal. A watch item is refused
+    /// (<see cref="TaskMissedRegardingCodes.WatchHeld"/>): the reader's member key is safe to ask, since the intent key binds it.
+    /// Remove this refusal together with the recorder's W1 hold (<c>TaskMissedClass.Watch</c> in <see cref="CompletionActionEnqueuer.RecordMissAsync"/>)
+    /// when Q-404-1 lands.
+    /// </summary>
+    internal (ActionRegarding? Regarding, string? Code) RegardingOf(EngineRegardedMember? member) =>
+        !InBlock ? (null, null)
+        : member is not { } m ? (null, TaskMissedRegardingCodes.Identity)
+        : string.Equals(m.MemberKey, EngineEventWriter.WatchMemberKey, StringComparison.Ordinal) ? (null, TaskMissedRegardingCodes.WatchHeld)
+        : (new ActionRegarding { BlockId = m.BlockId, MemberKey = m.MemberKey, Outcome = ContentCompletionOutcome.Missed }, null);
+}
+
+/// <summary>
+/// Task 411c-3 (H-1): which Task a TaskMissed Action (<see cref="TaskMissedAction"/>) is about, so the evaluation can fire <c>on: missed</c>
+/// remedies and the watch lapse (<see cref="EvaluationAction.Regarding"/>, the shape the planner reads: <c>DeadlineFamilyEvaluator.Remedies</c>,
+/// <c>WatchEvaluator.Resolve</c>). From TRUSTED engine data only; nothing is planned from anything else.
+/// </summary>
+/// <remarks>
+/// <para><b>The link.</b> The TaskMissed Action carries no member key or block id (411c-2). Its intent key is the identity stamp the creator set
+/// once: <see cref="TaskMissedAction.KeyFor"/>(missed Task, due date), or that key, <c>~</c> and a random suffix beside a squatted key
+/// (<see cref="CompletionActionEnqueuer.SquattedKeyOf"/>); its base date is the due date and its <c>sprk_sourceaction</c> is the missed Task's
+/// source Action. So the missed Task is the engine row filed under that source Action, created by this application for nobody, whose key under
+/// the base date IS that intent key (a hash over the Task's own id). No new column, and no create path changes.</para>
+/// <para><b>Checks.</b> (1) The Action: K3 (<see cref="EngineEventColumns.ReadEngineRight"/>) and its right is the run's. (2) The Task: re-read
+/// app-only (the candidates are filtered on the server to this application's own rows, so forged rows cannot crowd the page; more than
+/// <see cref="MaxCandidates"/> refuses), K3 again in memory, on the same right. (3) It really was missed on that date (adversarial pass F1: the
+/// Action's key, base date and source are not field-secured, E-1, so an edit could otherwise name any live Task of the right): its due date is the
+/// Action's base date, that date has passed in the Task's office at the run's instant (the sweep's own rule, <c>MissDecision</c>: due before the
+/// office-local date; no trusted zone refuses; uac-r2 pass 1 F1: a UTC date would open a Task due today in an office behind UTC), and it is open
+/// work or closed with the Missed outcome the sweep's mark writes. The lookup also filters the due date on the server. (4) Its
+/// block and member: the caller asks the open-block reader, which K3-checks the row, reads its creating version from its intent key and recomputes
+/// its block id (<see cref="Rules.Evaluation.EngineOpenBlockReader"/>, the one owner of those checks); a Task the reader leaves out is refused
+/// <see cref="TaskMissedRegardingCodes.Identity"/>. A Task with no block id gives no regarding and no refusal. Any failure refuses the evaluation
+/// with a code (<see cref="TaskMissedRegardingCodes"/>); a read fault is retried.</para>
+/// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="TaskMissedAction"/> (the key), the open-block reader
+/// (the identity checks), <see cref="EngineTaskRow"/> (K3, open work). (2) Extension: it inverts the key beside it; the reader reads a right's
+/// blocks, not one Task by its Action's key. (3) Cost of doing nothing: every TaskMissed Action evaluates with no regarding, so no
+/// <c>on: missed</c> remedy or watch lapse ever fires (H-1).</para>
+/// </remarks>
+internal static class TaskMissedRegarding
+{
+    /// <summary>The most engine rows filed under one source Action that the lookup reads (a block's Tasks and claim rows: tens).</summary>
+    internal const int MaxCandidates = 500;
+
+    private static readonly string[] TaskColumns =
+    [
+        .. EngineEventColumns.EngineRightReadColumns, EngineEventColumns.BlockId, EngineEventColumns.MemberKey, EventStateColumns.DueDate,
+        EventStateColumns.StateCode, EventStateColumns.StatusCode, EngineEventColumns.ConfirmationState, EngineEventColumns.CompletionOutcome,
+        EngineEventColumns.OfficeTimeZone,
+    ];
+
+    /// <summary>
+    /// The Task <paramref name="action"/> (a TaskMissed Action read with its intent key, source Action, base date and the K3 columns) is about, for
+    /// <paramref name="rightId"/>, the run's verified right, at <paramref name="evaluatedAt"/>, the run's instant. Reads app-only; writes nothing;
+    /// logs ids and codes only. A fault is <see cref="TaskMissedRegardingCodes.Unavailable"/> (Warning); the caller's cancellation propagates.
+    /// </summary>
+    internal static async Task<TaskMissedRegardingRead> ResolveAsync(
+        IGenericEntityService dataverse, Entity action, Guid rightId, Instant evaluatedAt, ILogger logger, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(dataverse);
+        ArgumentNullException.ThrowIfNull(action);
+        ArgumentNullException.ThrowIfNull(logger);
+        try
+        {
+            var app = await dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+            if (EngineEventColumns.ReadEngineRight(action, app).RightId is not { } actionRight || actionRight != rightId
+                || KeyOf(action.GetAttributeValue<string>(EngineEventColumns.IntentKey)) is not { } key
+                || action.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id is not { } source || source == Guid.Empty
+                || action.GetAttributeValue<DateTime?>(EngineEventColumns.BaseDate) is not { } baseDate)
+            {
+                return TaskMissedRegardingRead.Refused(TaskMissedRegardingCodes.ActionUntrusted);
+            }
+
+            var query = new QueryExpression(EngineEventColumns.Table) { ColumnSet = new ColumnSet(TaskColumns), TopCount = MaxCandidates + 1 };
+            query.Criteria.AddCondition(EngineEventColumns.SourceAction, ConditionOperator.Equal, source);
+            query.Criteria.AddCondition(EngineEventColumns.Source, ConditionOperator.Equal, EngineEventColumns.EngineSourceValue);
+            query.Criteria.AddCondition(RunRecorder.CreatedByColumn, ConditionOperator.Equal, app);
+            query.Criteria.AddCondition(RunRecorder.CreatedOnBehalfByColumn, ConditionOperator.Null);
+            query.Criteria.AddCondition(RecordCreatorPersonColumn.LogicalName, ConditionOperator.Null);
+            query.Criteria.AddCondition(EngineEventColumns.MemberKey, ConditionOperator.NotNull);
+            query.Criteria.AddCondition(EventStateColumns.DueDate, ConditionOperator.On, baseDate.Date);
+            query.AddOrder($"{EngineEventColumns.Table}id", OrderType.Ascending);
+            var rows = (await dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities
+                       ?? throw new InvalidOperationException("The missed Task read answered no result.");
+            if (rows.Count > MaxCandidates)
+                return TaskMissedRegardingRead.Refused(TaskMissedRegardingCodes.TooMany);
+
+            var due = DateOnly.FromDateTime(baseDate);
+            var task = rows.FirstOrDefault(r => r.Id != action.Id && r.Id != Guid.Empty
+                                                && string.Equals(TaskMissedAction.KeyFor(r.Id, due), key, StringComparison.Ordinal));
+            if (task is null)
+                return TaskMissedRegardingRead.Refused(TaskMissedRegardingCodes.TaskNotFound);
+
+            // K3 again on what came back (the query's bound held in memory: ReadEngineRight trusts only an engine-stamped row this application
+            // created for nobody), then the same right as the Action.
+            if (EngineEventColumns.ReadEngineRight(task, app).RightId is not { } taskRight)
+                return TaskMissedRegardingRead.Refused(TaskMissedRegardingCodes.TaskUntrusted);
+            if (taskRight != rightId)
+                return TaskMissedRegardingRead.Refused(TaskMissedRegardingCodes.OtherRight);
+
+            // It really is this miss: due on the Action's base date, that date has passed in the Task's office (the sweep's rule), and not
+            // finished otherwise since.
+            if (EngineEventColumns.ReadOfficeTimeZone(task, app).Zone is not { } zone)
+                return TaskMissedRegardingRead.Refused(TaskMissedRegardingCodes.NoOfficeZone);
+            if (task.GetAttributeValue<DateTime?>(EventStateColumns.DueDate) is not { } taskDue || DateOnly.FromDateTime(taskDue) != due
+                || LocalDate.FromDateOnly(due) >= evaluatedAt.InZone(zone).Date || !(EngineTaskRow.IsOpenWork(task) || IsClosedAsMissed(task)))
+            {
+                return TaskMissedRegardingRead.Refused(TaskMissedRegardingCodes.NotMissed);
+            }
+
+            var inBlock = !string.IsNullOrWhiteSpace(task.GetAttributeValue<string>(EngineEventColumns.BlockId));
+            if (!inBlock)
+            {
+                logger.LogInformation("[RULES-MISSED] TaskMissed Action {ActionId}: its missed Task {TaskId} carries no block id ({Code}); nothing regarded.",
+                    action.Id, task.Id, TaskMissedRegardingCodes.NoBlock);
+            }
+
+            return new TaskMissedRegardingRead(task.Id, inBlock, null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogWarning("[RULES-MISSED] TaskMissed Action {ActionId}: its missed Task could not be read ({ExceptionType}, {Code}); retried.",
+                action.Id, ex.GetType().Name, TaskMissedRegardingCodes.Unavailable);
+            return TaskMissedRegardingRead.Refused(TaskMissedRegardingCodes.Unavailable);
+        }
+    }
+
+    /// <summary>Closed with the Missed outcome: what the sweep's mark writes (<c>EngineEventWriter.MarkMissedAsync</c>).</summary>
+    private static bool IsClosedAsMissed(Entity task) =>
+        task.GetAttributeValue<OptionSetValue>(EventStateColumns.StatusCode)?.Value == EventStatusCode.Closed
+        && task.GetAttributeValue<OptionSetValue>(EngineEventColumns.CompletionOutcome)?.Value == CompletionOutcomeChoice.Of(ContentCompletionOutcome.Missed);
+
+    /// <summary>The (Task, due date) key an intent key holds: the key itself, or the key beside a squatted one (key, <c>~</c>, 32 hex digits).</summary>
+    private static string? KeyOf(string? intentKey)
+    {
+        if (string.IsNullOrEmpty(intentKey))
+            return null;
+        var separator = intentKey.IndexOf(CompletionActionEnqueuer.SquattedKeySeparator);
+        if (separator < 0)
+            return intentKey;
+        var suffix = intentKey.AsSpan(separator + 1);
+        return separator > 0 && suffix.Length == 32 && Guid.TryParseExact(suffix, "N", out _) ? intentKey[..separator] : null;
+    }
+}
+
+/// <summary>
+/// Task 411c-2: the system Action a passed deadline records (design 8.3, FR-21: <c>TaskMissed</c>; catalog <c>GENERIC.json</c>), and the key of its
+/// claim: one per (Task, due date), so a re-run of the same miss holds the same claim and a due date that moved and passed again is a new one.
+/// </summary>
+internal static class TaskMissedAction
+{
+    /// <summary>The Action type code (an identifier, never shown: the catalog labels it "Task date passed").</summary>
+    internal const string TypeCode = "SYS.TASK.MISSED";
+
+    /// <summary>The row's name, the catalog label of <see cref="TypeCode"/> (owner 2026-12-14: nothing a user sees says "missed").</summary>
+    internal const string Name = "Task date passed";
+
+    /// <summary>The hashing scheme, part of the hashed text.</summary>
+    internal const string Scheme = "spaarke.rules.task-missed/1";
+
+    /// <summary><c>sha256:</c> and 64 lowercase hex digits over the canonical JSON of the scheme, the Task and the due date.</summary>
+    internal static string KeyFor(Guid taskId, DateOnly dueDate)
+    {
+        if (taskId == Guid.Empty)
+            throw new ArgumentException("The Task is required.", nameof(taskId));
+
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("dueDate", dueDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+            writer.WriteString("scheme", Scheme);
+            writer.WriteString("task", taskId.ToString("D", CultureInfo.InvariantCulture));
+            writer.WriteEndObject();
+        }
+
+        return ContentHash.OfCanonicalBytes(CanonicalJson.Canonicalize(buffer.WrittenMemory));
+    }
+
+    /// <summary>
+    /// Whether the rule that created a Task is a Watch, from TRUSTED engine data only (uac-r2 R3): <paramref name="read"/> is the Task's stamped
+    /// release, <paramref name="ruleKey"/> its stamped rule key and <paramref name="creatingVersion"/> the version its intent key binds
+    /// (<see cref="EngineTaskOrigin.OwnVersionOf"/>; recalculation re-stamps the version, never the intent key). Never a person-writable column.
+    /// </summary>
+    internal static TaskMissedClass ClassOf(ReleaseContentRead read, string ruleKey, int creatingVersion)
+    {
+        ArgumentNullException.ThrowIfNull(read);
+        switch (read.State)
+        {
+            case ReleaseContentState.Found when read.Content is { } content:
+                var rule = content.Rules.FirstOrDefault(r =>
+                    string.Equals(r.Document.RuleKey, ruleKey, StringComparison.Ordinal) && r.Document.Version == creatingVersion);
+                return rule is null ? TaskMissedClass.Unresolved
+                    : rule.Document.RuleType == RuleType.Watch ? TaskMissedClass.Watch
+                    : TaskMissedClass.Deadline;
+            case ReleaseContentState.Pending:
+                return TaskMissedClass.Unavailable;
+            default:
+                return TaskMissedClass.Unresolved;
+        }
+    }
+}
+
+/// <summary>What the release says a missed Task is (<see cref="TaskMissedAction.ClassOf"/>).</summary>
+internal enum TaskMissedClass
+{
+    /// <summary>A rule that is not a Watch (a deadline family member, a cycle's Task): it records a TaskMissed Action.</summary>
+    Deadline,
+
+    /// <summary>A Watch rule's item: nothing is recorded (owner decision W1, until Q-404-1).</summary>
+    Watch,
+
+    /// <summary>The rule is not in the stamped release, or the release cannot stand behind an answer: recorded anyway (toward alerting).</summary>
+    Unresolved,
+
+    /// <summary>The release cannot be read now: retry.</summary>
+    Unavailable,
+}
+
+/// <summary>
+/// Task 411c-2: one miss the sweep decided, given to <see cref="CompletionActionEnqueuer.RecordMissAsync"/>. Ids and a date only (ADR-015).
+/// </summary>
+/// <param name="TaskEventId">The missed Task. Everything else (its right, stamps, source Action, rule) is read from the row, K3-checked.</param>
+/// <param name="DueDate">The due date the miss was decided on; a row whose due date moved since is not recorded.</param>
+/// <param name="RunId">The miss's run (<c>MissRunId.For</c>(Task, due date)): the TaskMissed Action's run, so a re-run of the same miss resumes its claim.</param>
+internal sealed record MissedTask(Guid TaskEventId, DateOnly DueDate, Guid RunId);
+
 /// <summary>A Task outcome as recorded, given to <see cref="CompletionActionEnqueuer"/>. Ids, a code and a date only (ADR-015).</summary>
-/// <param name="RightId">The right the Task is about (the key's right; the evaluation's right).</param>
+/// <param name="RightId">The right the caller says the Task is about: a cross-check only (task 411c R3, uac-r2 ruling C). The key's right and the
+/// evaluation's right are the completed Task's own <c>sprk_engineright</c>; a caller's right that is not it records nothing.</param>
 /// <param name="TaskEventId">The completed Task's <c>sprk_event</c> row. Its type code, block, member and stamps are read from the row.</param>
 /// <param name="Outcome">The catalog outcome recorded.</param>
 /// <param name="CompletionDate">The completion date (the completion Action's base date).</param>
@@ -145,22 +531,41 @@ internal sealed record CompletionRecordResult(CompletionRecordState State, strin
 /// <see cref="IEngineEventCreator"/> (the engine create and claim), <see cref="EvaluateActionJobHandler.CreateJob"/> and
 /// <see cref="JobSubmissionService"/> (the job). (2) Extension: this composes them; none records an Action from a Task outcome. A new commit
 /// service was not built (U-01). (3) Cost of doing nothing: a completed renewal never plans the next period (FR-07).</para>
+/// <para><b>TaskMissed (task 411c-2; design 8.3, FR-21).</b> <see cref="RecordMissAsync"/> records the system Action a passed deadline
+/// declares (<see cref="TaskMissedAction"/>) through the same claim and the same enqueue, so the engine has one path from a Task's outcome to an
+/// evaluated engine Action (no second create site, no second evaluate producer). Its only caller is the miss sweep (ArchTest
+/// <c>EvaluateActionProducerGuardTests</c>). Deadlines only (owner decision W1): a Watch rule's item records nothing until Q-404-1. The right is
+/// the missed Task's own <c>sprk_engineright</c> after K3, never another lookup.</para>
 /// </remarks>
 internal sealed class CompletionActionEnqueuer
 {
     private readonly IGenericEntityService _dataverse;
     private readonly IEngineEventCreator _creator;
     private readonly JobSubmissionService _jobs;
+    private readonly ReleaseRulesReader _releases;
+    private readonly ActionPlanEvaluator _rights;
     private readonly ILogger<CompletionActionEnqueuer> _logger;
 
     public CompletionActionEnqueuer(
-        IGenericEntityService dataverse, IEngineEventCreator creator, JobSubmissionService jobs, ILogger<CompletionActionEnqueuer> logger)
+        IGenericEntityService dataverse, IEngineEventCreator creator, JobSubmissionService jobs, ReleaseRulesReader releases,
+        ActionPlanEvaluator rights, ILogger<CompletionActionEnqueuer> logger)
     {
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _creator = creator ?? throw new ArgumentNullException(nameof(creator));
         _jobs = jobs ?? throw new ArgumentNullException(nameof(jobs));
+        _releases = releases ?? throw new ArgumentNullException(nameof(releases));
+        _rights = rights ?? throw new ArgumentNullException(nameof(rights));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
+
+    /// <summary>Test seam: a release's verified content by its id (production: <see cref="ReleaseRulesReader.ReadReleaseContentAsync"/>).</summary>
+    internal Func<string, CancellationToken, Task<ReleaseContentRead>>? ReleaseSource { get; init; }
+
+    /// <summary>
+    /// Test seam (task 411c-3): a person's Action's trusted right (production: <see cref="ActionPlanEvaluator.TrustedRightAsync"/>, its intact
+    /// evaluate run agreeing with its link). An engine Action's is never asked here: it is its own <c>sprk_engineright</c> under K3.
+    /// </summary>
+    internal Func<Guid, CancellationToken, Task<ActionTrustedRight>>? TrustedRightSource { get; init; }
 
     /// <summary>Records the completion Action <paramref name="outcome"/> declares under <paramref name="catalog"/>, and enqueues its evaluation.</summary>
     internal async Task<CompletionRecordResult> RecordAsync(RecordedTaskOutcome outcome, CatalogSet catalog, string correlationId, CancellationToken ct)
@@ -212,12 +617,29 @@ internal sealed class CompletionActionEnqueuer
             return new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.StampMismatch);
         }
 
-        var key = outcome.Period is { } period ? CompletionActionKey.For(outcome.RightId, action.TypeCode, period) : action.ActionId;
+        // Task 411c R3 (uac-r2 ruling C): the completion Action is about the completed Task's own engine right, K3-checked, never another lookup;
+        // the caller's right is a cross-check only, and one that disagrees records nothing.
+        var read = EngineEventColumns.ReadEngineRight(task, app);
+        if (read.RightId is not { } rightId)
+        {
+            _logger.LogWarning("[RULES-COMPLETION] Task {TaskId}: no trusted engine right ({Code}: {Reason}); nothing recorded.",
+                outcome.TaskEventId, CompletionCodes.EngineRightUntrusted, read.ReasonCode);
+            return new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.EngineRightUntrusted);
+        }
+
+        if (rightId != outcome.RightId)
+        {
+            _logger.LogWarning("[RULES-COMPLETION] Task {TaskId}: the caller's right {CallerRightId} is not the Task's engine right {RightId} ({Code}); nothing recorded.",
+                outcome.TaskEventId, outcome.RightId, rightId, CompletionCodes.RightMismatch);
+            return new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.RightMismatch);
+        }
+
+        var key = outcome.Period is { } period ? CompletionActionKey.For(rightId, action.TypeCode, period) : action.ActionId;
         var route = new EngineRunRoute(EngineRunKind.Evaluation, CompletionActionKey.RunIdFor(key, outcome.TaskEventId.ToString("D")));
         var stamp = new EngineEventStamp(
             Text(task, EngineEventColumns.RuleKey)!, Text(task, EngineEventColumns.RuleVersion)!, Text(task, EngineEventColumns.ReleaseId)!,
             Text(task, EngineEventColumns.ContentHash)!);
-        var create = new EngineEventCreate(parent, key, stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
+        var create = new EngineEventCreate(parent, rightId, key, stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
         {
             Columns = new Dictionary<string, object?>(StringComparer.Ordinal)
             {
@@ -252,21 +674,340 @@ internal sealed class CompletionActionEnqueuer
                 return new CompletionRecordResult(CompletionRecordState.Unavailable, created.Code);
         }
 
-        await _jobs.SubmitJobAsync(EvaluateActionJobHandler.CreateJob(new EvaluateActionPayload(actionEventId, outcome.RightId), correlationId), ct)
+        await _jobs.SubmitJobAsync(EvaluateActionJobHandler.CreateJob(new EvaluateActionPayload(actionEventId, rightId), correlationId), ct)
             .ConfigureAwait(false);
         _logger.LogInformation("[RULES-COMPLETION] Task {TaskId}: completion Action {ActionId} recorded; its evaluation is enqueued for right {RightId}.",
-            outcome.TaskEventId, actionEventId, outcome.RightId);
+            outcome.TaskEventId, actionEventId, rightId);
         return new CompletionRecordResult(CompletionRecordState.Enqueued, null, actionEventId);
     }
 
-    private async Task<Entity?> ReadTaskAsync(Guid taskId, CancellationToken ct)
+    /// <summary>
+    /// Task 411c-2: records the TaskMissed Action of <paramref name="miss"/> once, keyed (Task, due date), filed under the Task's source Action
+    /// and about the Task's own engine right, and enqueues its evaluation. Deadlines only (W1).
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Order.</b> (1) The Task is re-read app-only. (2) K3 and the right: <see cref="EngineEventColumns.ReadEngineRight"/> (engine-stamped
+    /// AND created by this application for nobody, then its own <c>sprk_engineright</c>); no right is a refusal with a coded log, NEVER a fallback
+    /// to <c>sprk_regardingipright</c>. (3) Still the same miss: open work, and the due date it was decided on. (4) The link to the source Action
+    /// (<see cref="EngineTaskOrigin.RefusalAsync"/>), which also gives the creating version. (5) The class, from the release
+    /// (<see cref="TaskMissedAction.ClassOf"/>): a Watch records nothing; a rule the release cannot name is recorded anyway (toward alerting).
+    /// (6) The claim; a held claim is resumed only when the holder is this miss's own Action, re-read and K3-checked. (7) The evaluation.</para>
+    /// <para><b>Once.</b> The run id is the miss's (<see cref="MissedTask.RunId"/>, deterministic over (Task, due date)), so a re-run resumes its own
+    /// claim and enqueues again under one run id and idempotency key (the job evaluates it once). A holder that is anything else is never read as
+    /// recorded and never evaluated (<see cref="TaskMissedCodes.ClaimUntrusted"/>, Warning, returned with the result): a forged row does not pass
+    /// for the Action, and it does not suppress it either: this miss's own Action is found by its run beside the key, or recorded beside it once
+    /// (<see cref="SquattedKeyOf"/>; the sweep's lease means one runner).</para>
+    /// <para><b>Logs.</b> Task, Action and right ids and codes only (ADR-015).</para>
+    /// </remarks>
+    internal async Task<CompletionRecordResult> RecordMissAsync(MissedTask miss, string correlationId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(miss);
+        ArgumentException.ThrowIfNullOrWhiteSpace(correlationId);
+        if (miss.TaskEventId == Guid.Empty || miss.RunId == Guid.Empty)
+            throw new ArgumentException("The Task and the miss's run are required.", nameof(miss));
+
+        var task = await ReadRowAsync(miss.TaskEventId, MissTaskColumns, ct).ConfigureAwait(false);
+        if (task is null)
+            return MissRefused(miss, TaskMissedCodes.TaskNotFound, null);
+
+        // uac-r2 R3: K3 first (IsEngineStamped AND IsAppCreated), then the Task's own right. No stamp, or a row that fails K3: refused, no fallback.
+        var app = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        var read = EngineEventColumns.ReadEngineRight(task, app);
+        if (read.RightId is not { } rightId)
+            return MissRefused(miss, TaskMissedCodes.EngineRightUntrusted, read.ReasonCode);
+
+        if (!EngineTaskRow.IsOpenWork(task)
+            || task.GetAttributeValue<DateTime?>(EventStateColumns.DueDate) is not { } due || DateOnly.FromDateTime(due) != miss.DueDate)
+        {
+            return MissRefused(miss, TaskMissedCodes.NoLongerMissed, null, warn: false);
+        }
+
+        // uac-r2 409a pass 2 K2: the engine's writer-only source Action only, never the person-editable regarding lookup.
+        if (task.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id is not { } parent || parent == Guid.Empty)
+            return MissRefused(miss, TaskMissedCodes.NoSourceAction, null);
+        var refusal = await EngineTaskOrigin.RefusalAsync(_dataverse, task, parent, app, ct).ConfigureAwait(false);
+        if (refusal is not null || EngineTaskOrigin.OwnVersionOf(task, parent) is not { } creatingVersion)
+            return MissRefused(miss, TaskMissedCodes.StampMismatch, refusal ?? EngineTaskOrigin.Reasons.TaskIntent);
+
+        // Owner decision W1: deadlines only. The class comes from the release (stamped rule key, creating version), never from a column a person writes.
+        var stamp = new EngineEventStamp(
+            Text(task, EngineEventColumns.RuleKey)!, Text(task, EngineEventColumns.RuleVersion)!, Text(task, EngineEventColumns.ReleaseId)!,
+            Text(task, EngineEventColumns.ContentHash)!);
+        // A stamp the creator would reject (a malformed hash, an over-long value) is a deterministic refusal, never a retried fault.
+        if (stamp.Problem() is not null)
+            return MissRefused(miss, TaskMissedCodes.StampMismatch, "engine_stamp.invalid");
+
+        // Task 411c-3 (the K-1 residual): the Task's engine right is not field-secured (task 700 section 8), so it is held against its source
+        // Action's CONFIRMED trusted right; only a confirmed different right refuses (uac-r2 ruling 3: no trusted right never suppresses).
+        Guid? sourceRight;
+        try
+        {
+            sourceRight = await ConfirmedRightOfAsync(parent, app, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[RULES-MISSED] Task {TaskId}: its source Action's right could not be read ({Code}, {ExceptionType}); the caller retries.",
+                miss.TaskEventId, TaskMissedCodes.SourceRightUnavailable, ex.GetType().Name);
+            return new CompletionRecordResult(CompletionRecordState.Unavailable, TaskMissedCodes.SourceRightUnavailable);
+        }
+
+        if (sourceRight is { } confirmed && confirmed != rightId)
+        {
+            _logger.LogWarning("[RULES-MISSED] Task {TaskId}: its source Action {ActionId} is about right {SourceRightId}, not the Task's engine right {RightId} ({Code}); nothing recorded.",
+                miss.TaskEventId, parent, confirmed, rightId, TaskMissedCodes.SourceRightMismatch);
+            return new CompletionRecordResult(CompletionRecordState.Refused, TaskMissedCodes.SourceRightMismatch);
+        }
+
+        switch (await ClassOfAsync(miss, stamp, creatingVersion, ct).ConfigureAwait(false))
+        {
+            case TaskMissedClass.Watch:
+                _logger.LogInformation("[RULES-MISSED] Task {TaskId}: a watch item ({Code}); nothing recorded until Q-404-1.",
+                    miss.TaskEventId, TaskMissedCodes.WatchHeld);
+                return new CompletionRecordResult(CompletionRecordState.NothingToRecord, TaskMissedCodes.WatchHeld);
+            case TaskMissedClass.Unavailable:
+                return new CompletionRecordResult(CompletionRecordState.Unavailable, TaskMissedCodes.ReleaseUnavailable);
+            case TaskMissedClass.Unresolved when !string.Equals(
+                stamp.RuleVersion, creatingVersion.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal):
+                // Re-stamped since its create (release and version move together): the creating version is not in the new release. Expected.
+                _logger.LogInformation("[RULES-MISSED] Task {TaskId}: re-stamped since its create ({Code}); the TaskMissed Action is recorded.",
+                    miss.TaskEventId, TaskMissedCodes.RuleRestamped);
+                break;
+            case TaskMissedClass.Unresolved:
+                _logger.LogWarning("[RULES-MISSED] Task {TaskId}: its rule is not in its stamped release ({Code}); the TaskMissed Action is recorded anyway.",
+                    miss.TaskEventId, TaskMissedCodes.RuleUnresolved);
+                break;
+        }
+
+        var key = TaskMissedAction.KeyFor(miss.TaskEventId, miss.DueDate);
+        var route = new EngineRunRoute(EngineRunKind.Miss, miss.RunId);
+        EngineEventCreate CreateUnder(string intentKey) =>
+            new(parent, rightId, intentKey, stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
+            {
+                Columns = new Dictionary<string, object?>(StringComparer.Ordinal)
+                {
+                    [CreateTaskHandler.NameColumn] = TaskMissedAction.Name,
+                    [CreateTaskHandler.TypeCodeColumn] = TaskMissedAction.TypeCode,
+                    [EngineEventColumns.BaseDate] = CreateTaskHandler.DateText(LocalDate.FromDateOnly(miss.DueDate)),
+                },
+            };
+
+        var created = await _creator.CreateAsync(route, CreateUnder(key), correlationId, ct).ConfigureAwait(false);
+        Guid actionEventId;
+        string? code = null;
+        switch (created.Outcome)
+        {
+            case EngineEventCreateOutcome.Created when created.EventId is { } id:
+                actionEventId = id;
+                break;
+            case EngineEventCreateOutcome.ClaimHeld:
+                var holder = await _creator.FindClaimAsync(key, ct).ConfigureAwait(false);
+                var verdict = holder is null ? HolderVerdict.Untrusted : await HolderVerdictOfAsync(holder, route, parent, rightId, app, ct).ConfigureAwait(false);
+                if (verdict == HolderVerdict.Own)
+                {
+                    actionEventId = holder!.EventId;
+                    break;
+                }
+
+                if (verdict == HolderVerdict.RightChanged)
+                    return RightChangedResult(miss, holder!.EventId);
+
+                // uac-r2 pass 1 on 411c-2 (E-1, a Path A exception until task 700 section 8 field-secures the key): the key is held by a row that
+                // is not this miss's Action. Coded and counted, never trusted, and never a reason to record nothing: this miss's own Action is
+                // found by its run, or recorded beside the squatted key. The sweep's lease makes one runner; a run that loses its lease stops
+                // cooperatively, so a short window remains in which two runs could each record one (known limit, notes).
+                _logger.LogWarning("[RULES-MISSED] Task {TaskId}: its claim is held by row {HolderId}, which is not its TaskMissed Action ({Code}); recorded beside it.",
+                    miss.TaskEventId, holder?.EventId ?? created.EventId, TaskMissedCodes.ClaimUntrusted);
+                code = TaskMissedCodes.ClaimUntrusted;
+                var beside = await OwnMissActionBesideAsync(key, route, parent, app, ct).ConfigureAwait(false);
+                if (beside is { } own)
+                {
+                    if (own.RightId != rightId)
+                        return RightChangedResult(miss, own.EventId);
+
+                    actionEventId = own.EventId;
+                    break;
+                }
+
+                var retried = await _creator.CreateAsync(route, CreateUnder(SquattedKeyOf(key)), correlationId, ct).ConfigureAwait(false);
+                if (retried is { Outcome: EngineEventCreateOutcome.Created, EventId: { } besideId })
+                {
+                    actionEventId = besideId;
+                    break;
+                }
+
+                return retried.Outcome is EngineEventCreateOutcome.Refused or EngineEventCreateOutcome.ClaimHeld
+                    ? new CompletionRecordResult(CompletionRecordState.Refused, retried.Code ?? TaskMissedCodes.ClaimUntrusted, holder?.EventId ?? created.EventId)
+                    : new CompletionRecordResult(CompletionRecordState.Unavailable, retried.Code ?? TaskMissedCodes.ClaimUntrusted);
+            case EngineEventCreateOutcome.Refused:
+                return MissRefused(miss, created.Code ?? TaskMissedCodes.CreateRefused, null);
+            default:
+                return new CompletionRecordResult(CompletionRecordState.Unavailable, created.Code);
+        }
+
+        await _jobs.SubmitJobAsync(EvaluateActionJobHandler.CreateJob(new EvaluateActionPayload(actionEventId, rightId), correlationId), ct)
+            .ConfigureAwait(false);
+        _logger.LogInformation("[RULES-MISSED] Task {TaskId}: TaskMissed Action {ActionId} recorded; its evaluation is enqueued for right {RightId}.",
+            miss.TaskEventId, actionEventId, rightId);
+        return new CompletionRecordResult(CompletionRecordState.Enqueued, code, actionEventId);
+    }
+
+    /// <summary>The separator of a key recorded beside a squatted one (<see cref="SquattedKeyOf"/>).</summary>
+    internal const char SquattedKeySeparator = '~';
+
+    /// <summary>A fresh key beside a squatted <paramref name="key"/>: the key, <see cref="SquattedKeySeparator"/>, a random suffix (104 characters).</summary>
+    internal static string SquattedKeyOf(string key) => $"{key}{SquattedKeySeparator}{Guid.NewGuid():N}";
+
+    /// <summary>
+    /// This miss's own TaskMissed Action recorded beside a squatted key by an earlier run (<see cref="SquattedKeyOf"/>): a row of this run and
+    /// source Action, of the TaskMissed type, whose key is the squatted key plus a suffix, and which is an engine row this application created
+    /// for nobody (K3), WHATEVER its right (the caller refuses a different one: <see cref="TaskMissedCodes.RightChanged"/>). The creator is
+    /// filtered on the server (<c>createdby</c> cannot be written by a person), so forged rows cannot fill the page ahead of it; the oldest
+    /// wins; K3 is checked again in memory.
+    /// </summary>
+    private async Task<(Guid EventId, Guid RightId)?> OwnMissActionBesideAsync(string key, EngineRunRoute route, Guid parent, Guid app, CancellationToken ct)
+    {
+        var prefix = key + SquattedKeySeparator;
+        var query = new QueryExpression(EngineEventColumns.Table)
+        {
+            ColumnSet = new ColumnSet([.. HolderColumns, EngineEventColumns.IntentKey, CreatedOnColumn]),
+            TopCount = 50,
+        };
+        query.Criteria.AddCondition(EngineEventColumns.RunId, ConditionOperator.Equal, route.RunId.ToString("D"));
+        query.Criteria.AddCondition(EngineEventColumns.SourceAction, ConditionOperator.Equal, parent);
+        query.Criteria.AddCondition(CreateTaskHandler.TypeCodeColumn, ConditionOperator.Equal, TaskMissedAction.TypeCode);
+        query.Criteria.AddCondition(EngineEventColumns.Source, ConditionOperator.Equal, EngineEventColumns.EngineSourceValue);
+        query.Criteria.AddCondition(RunRecorder.CreatedByColumn, ConditionOperator.Equal, app);
+        query.Criteria.AddCondition(RunRecorder.CreatedOnBehalfByColumn, ConditionOperator.Null);
+        query.Criteria.AddCondition(RecordCreatorPersonColumn.LogicalName, ConditionOperator.Null);
+        query.Criteria.AddCondition(EngineEventColumns.IntentKey, ConditionOperator.Like, prefix + "%"); // the key is sha256:hex: no LIKE wildcard in it
+        query.AddOrder(CreatedOnColumn, OrderType.Ascending);
+        query.AddOrder($"{EngineEventColumns.Table}id", OrderType.Ascending);
+
+        var rows = (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities;
+        foreach (var row in rows)
+        {
+            if (Text(row, EngineEventColumns.IntentKey)?.StartsWith(prefix, StringComparison.Ordinal) == true
+                && EngineEventColumns.ReadEngineRight(row, app).RightId is { } right)
+            {
+                return (row.Id, right);
+            }
+        }
+
+        return null;
+    }
+
+    private const string CreatedOnColumn = "createdon";
+
+    /// <summary>The columns the miss path reads of the Task: the origin check's, the right's (K3), and the open-work and due-date state.</summary>
+    internal static readonly string[] MissTaskColumns =
+    [
+        .. EngineTaskOrigin.TaskColumns, EngineEventColumns.EngineRight, EventStateColumns.StatusCode, EventStateColumns.StateCode,
+        EngineEventColumns.ConfirmationState, EventStateColumns.DueDate,
+    ];
+
+    /// <summary>The columns a claim holder is re-read with: K3 and its right, its parent, its type and its run.</summary>
+    private static readonly string[] HolderColumns =
+        [.. EngineEventColumns.EngineRightReadColumns, EngineEventColumns.SourceAction, CreateTaskHandler.TypeCodeColumn, EngineEventColumns.RunId];
+
+    /// <summary>What a held claim's holder is to this miss (<see cref="HolderVerdictOfAsync"/>).</summary>
+    private enum HolderVerdict
+    {
+        /// <summary>This miss's own TaskMissed Action, about this right: resumed.</summary>
+        Own,
+
+        /// <summary>This miss's own TaskMissed Action, about another right (the Task's right changed since): refused, nothing new recorded.</summary>
+        RightChanged,
+
+        /// <summary>Anything else (not K3, another run, parent or type): never trusted.</summary>
+        Untrusted,
+    }
+
+    /// <summary>
+    /// Whether <paramref name="holder"/> is this miss's own TaskMissed Action: this run's claim, and, re-read, an engine row this application
+    /// created for nobody (K3) filed under the same source Action, of the TaskMissed type; then whether it is about the same right. A run id
+    /// alone is not enough (the stamps and the run id are not field-secured, uac-r2 K-1).
+    /// </summary>
+    private async Task<HolderVerdict> HolderVerdictOfAsync(EngineClaimHolder holder, EngineRunRoute route, Guid parent, Guid rightId, Guid app, CancellationToken ct)
+    {
+        if (holder.EventId == Guid.Empty || holder.RunId is not { } run || !string.Equals(run, route.RunId.ToString("D"), StringComparison.OrdinalIgnoreCase))
+            return HolderVerdict.Untrusted;
+
+        var row = await ReadRowAsync(holder.EventId, HolderColumns, ct).ConfigureAwait(false);
+        if (row is null
+            || EngineEventColumns.ReadEngineRight(row, app).RightId is not { } right
+            || row.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id != parent
+            || !string.Equals(Text(row, CreateTaskHandler.TypeCodeColumn), TaskMissedAction.TypeCode, StringComparison.Ordinal)
+            || !string.Equals(Text(row, EngineEventColumns.RunId), run, StringComparison.OrdinalIgnoreCase))
+        {
+            return HolderVerdict.Untrusted;
+        }
+
+        return right == rightId ? HolderVerdict.Own : HolderVerdict.RightChanged;
+    }
+
+    private CompletionRecordResult RightChangedResult(MissedTask miss, Guid actionEventId)
+    {
+        _logger.LogWarning("[RULES-MISSED] Task {TaskId}: its TaskMissed Action {ActionId} is about another right ({Code}); nothing new recorded or evaluated.",
+            miss.TaskEventId, actionEventId, TaskMissedCodes.RightChanged);
+        return new CompletionRecordResult(CompletionRecordState.Refused, TaskMissedCodes.RightChanged, actionEventId);
+    }
+
+    /// <summary>The columns a source Action is read with for its confirmed right: what <see cref="EvaluateActionJobHandler.ClaimsEngine"/> and K3 read.</summary>
+    private static readonly string[] SourceActionColumns = EngineEventColumns.EngineRightReadColumns;
+
+    /// <summary>
+    /// Task 411c-3: the CONFIRMED trusted right of <paramref name="actionId"/>, or null when it has none. The conventions of the evaluate job
+    /// (condition 5) and the open-block reader: an Action that claims to be the engine's (<see cref="EvaluateActionJobHandler.ClaimsEngine"/>) is
+    /// trusted only through K3 (<see cref="EngineEventColumns.ReadEngineRight"/>), and one that fails K3 confirms nothing; a person's Action only
+    /// through <see cref="ActionPlanEvaluator.TrustedRightAsync"/> (its intact evaluate run, which its current link must agree with), never its
+    /// link alone, so a re-filed link confirms nothing. Reads app-only; a fault is thrown (the caller retries).
+    /// </summary>
+    private async Task<Guid?> ConfirmedRightOfAsync(Guid actionId, Guid app, CancellationToken ct)
+    {
+        var action = await ReadRowAsync(actionId, SourceActionColumns, ct).ConfigureAwait(false);
+        if (action is null)
+            return null;
+        if (EvaluateActionJobHandler.ClaimsEngine(action))
+            return EngineEventColumns.ReadEngineRight(action, app).RightId;
+
+        var trusted = await (TrustedRightSource ?? _rights.TrustedRightAsync)(actionId, ct).ConfigureAwait(false);
+        return trusted.RightId;
+    }
+
+    /// <summary>The class of the missed Task's rule from its stamped release; a read fault is <see cref="TaskMissedClass.Unavailable"/> (retry).</summary>
+    private async Task<TaskMissedClass> ClassOfAsync(MissedTask miss, EngineEventStamp stamp, int creatingVersion, CancellationToken ct)
+    {
+        try
+        {
+            var read = await (ReleaseSource ?? _releases.ReadReleaseContentAsync)(stamp.ReleaseId, ct).ConfigureAwait(false);
+            return TaskMissedAction.ClassOf(read, stamp.RuleKey, creatingVersion);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[RULES-MISSED] Task {TaskId}: its release could not be read ({Code}, {ExceptionType}); the caller retries.",
+                miss.TaskEventId, TaskMissedCodes.ReleaseUnavailable, ex.GetType().Name);
+            return TaskMissedClass.Unavailable;
+        }
+    }
+
+    private CompletionRecordResult MissRefused(MissedTask miss, string code, string? reason, bool warn = true)
+    {
+        _logger.Log(warn ? LogLevel.Warning : LogLevel.Information, "[RULES-MISSED] Task {TaskId}: no TaskMissed Action recorded ({Code}, {Reason}).",
+            miss.TaskEventId, code, reason ?? "-");
+        return new CompletionRecordResult(CompletionRecordState.Refused, code);
+    }
+
+    private Task<Entity?> ReadTaskAsync(Guid taskId, CancellationToken ct) =>
+        ReadRowAsync(taskId, [.. EngineTaskOrigin.TaskColumns, EngineEventColumns.BlockId, CreateTaskHandler.TypeCodeColumn, EngineEventColumns.EngineRight], ct);
+
+    private async Task<Entity?> ReadRowAsync(Guid id, string[] columns, CancellationToken ct)
     {
         var query = new QueryExpression(EngineEventColumns.Table)
         {
-            ColumnSet = new ColumnSet([.. EngineTaskOrigin.TaskColumns, EngineEventColumns.BlockId, CreateTaskHandler.TypeCodeColumn]),
+            ColumnSet = new ColumnSet(columns),
             TopCount = 1,
         };
-        query.Criteria.AddCondition($"{EngineEventColumns.Table}id", ConditionOperator.Equal, taskId);
+        query.Criteria.AddCondition($"{EngineEventColumns.Table}id", ConditionOperator.Equal, id);
         return (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
     }
 

@@ -1,0 +1,101 @@
+/**
+ * ISS-076 (#4301) review F3: the rule set page wires each server flag to its own control. `RuleSetDetailView` is rendered (server rendering, a
+ * node environment as the other page tests, no DOM library) on a rule set already read (`initialDetail`: effects do not run in server
+ * rendering), with one flag true at a time, and the markup says which write controls it offers. A swap of two flags between the props that
+ * `RuleSetDetailView` passes (`canEdit`/`canDecide`, `canAssign`/`canSetVisibility`) shows here; the pieces' own tests (writePermissions.test.ts)
+ * cannot see it. The shared `@spaarke/ui-components` is replaced by probes so no `dist` build is needed.
+ */
+
+import * as React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { detail, proposal, mockApi } from './testKit';
+import { NO_PERMISSIONS, type PageAccess, type RuleSetPermissions } from '../services/ruleSetApi';
+import type { FirmLookup } from '../services/firmLookup';
+
+jest.mock(
+  '@spaarke/ui-components',
+  () => ({
+    __esModule: true,
+    thinScrollbarStyle: {},
+    StatusBadge: (props: { label: string }) => React.createElement('span', null, props.label),
+    DataverseLookupField: () => React.createElement('div', { 'data-probe': 'firm-field' }),
+    PanelSplitter: () => null,
+    FormModal: () => null,
+    useTwoPanelLayout: () => ({
+      containerRef: { current: null },
+      primaryWidth: 1,
+      detailWidth: 1,
+      splitterHandlers: {},
+      isDragging: false,
+      currentRatio: 0.5,
+    }),
+  }),
+  { virtual: true }
+);
+
+import { RuleSetDetailView } from '../components/RuleSetDetailView';
+
+const FLAGS: (keyof RuleSetPermissions)[] = ['canEditRule', 'canDecideRule', 'canPublish', 'canAssign', 'canSetVisibility'];
+const only = (flag: keyof RuleSetPermissions): RuleSetPermissions => ({ ...NO_PERMISSIONS, [flag]: true });
+const ALL: RuleSetPermissions = { canEditRule: true, canDecideRule: true, canPublish: true, canAssign: true, canSetVisibility: true };
+
+const firmLookup: FirmLookup = { navigationService: undefined, search: jest.fn(async () => []), names: jest.fn(async () => ({})) };
+
+/**
+ * The control is offered: in the markup (by test id) and, for the ones that are always there but can be disabled, not disabled. Save and
+ * Save assignment are disabled until something is changed, so for them presence is the answer.
+ */
+const PRESENCE_ONLY = ['save-edit', 'assign-save'];
+function offered(html: string, testId: string): boolean {
+  const tag = new RegExp(`<[a-z]+[^>]*data-testid="${testId}"[^>]*>`).exec(html)?.[0];
+  return tag !== undefined && (PRESENCE_ONLY.includes(testId) || !/\sdisabled(=|\s|>)/.test(tag));
+}
+
+/**
+ * The page on a rule set with a rule to decide (the one shown) and an accepted rule to publish, as the caller whose flags are `permissions`,
+ * and the write controls it offers (present, and enabled where the control can be disabled).
+ */
+function controlsOffered(permissions: RuleSetPermissions, access: PageAccess = 'unknown'): string[] {
+  const read = detail(
+    [proposal(), proposal({ policyId: '33333333-3333-3333-3333-333333333333', policyCode: 'POL-2', state: 'Accepted', versionId: 'v-2' })],
+    { permissions }
+  );
+  const html = renderToStaticMarkup(
+    React.createElement(RuleSetDetailView, {
+      api: mockApi(),
+      firmLookup,
+      ruleSetId: read.ruleSet.id,
+      access,
+      onBack: jest.fn(),
+      onFailure: jest.fn(),
+      onListChanged: jest.fn(),
+      initialDetail: read,
+    })
+  );
+  return ['save-edit', 'accept', 'reject', 'publish', 'assign-save', 'visibility-switch'].filter(id => offered(html, id)).sort();
+}
+
+describe('RuleSetDetailView offers each write control only for its own flag (ISS-076 review F3)', () => {
+  it('must-fire: a reader (no flag) is offered nothing, and every flag true is offered everything', () => {
+    expect(controlsOffered(NO_PERMISSIONS)).toEqual([]);
+    expect(controlsOffered(ALL)).toEqual(['accept', 'assign-save', 'publish', 'reject', 'save-edit', 'visibility-switch']);
+  });
+
+  it.each([
+    ['canEditRule', ['save-edit']],
+    ['canDecideRule', ['accept', 'reject']],
+    ['canPublish', ['publish']],
+    ['canAssign', ['assign-save']],
+    ['canSetVisibility', ['visibility-switch']],
+  ] as [keyof RuleSetPermissions, string[]][])('must-fire: %s alone offers only %j', (flag, expected) => {
+    expect(controlsOffered(only(flag))).toEqual([...expected].sort());
+  });
+
+  it('every flag is covered by a case above (a new flag needs a control)', () => {
+    expect(FLAGS).toHaveLength(5);
+  });
+
+  it('must-fire: after a billing-admin 403 (readOnly) nothing is offered, whatever the flags say', () => {
+    expect(controlsOffered(ALL, 'readOnly')).toEqual([]);
+  });
+});

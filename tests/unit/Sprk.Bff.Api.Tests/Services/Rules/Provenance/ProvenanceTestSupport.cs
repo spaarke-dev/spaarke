@@ -96,7 +96,7 @@ internal sealed class ProvenanceWorld
     }
 
     public ProvenanceService Service(ILogger<ProvenanceService>? logger = null) =>
-        new(Events.Object, Rig.Store, Releases, logger ?? NullLogger<ProvenanceService>.Instance);
+        new(Events.Object, new ReleaseRulesReader(Rig.Store, Releases, NullLogger<ReleaseRulesReader>.Instance), logger ?? NullLogger<ProvenanceService>.Instance);
 
     /// <summary>The verified-bundle cache the services of this world share (a singleton in the host).</summary>
     public VerifiedReleaseCache Releases { get; } = new();

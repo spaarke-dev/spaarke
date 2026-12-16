@@ -109,7 +109,7 @@ internal static class MissDecision
     /// <summary>Open work no longer (Completed, Closed, Pending, ...): read between the query and the decision.</summary>
     internal const string NotOpenWorkCode = "miss.not_open_work";
 
-    /// <summary>A watch item (member key <c>watch</c>): not marked, nothing emitted, counted (owner decides the watch rule in task 411c).</summary>
+    /// <summary>A watch item (member key <c>watch</c>): not marked, nothing emitted, counted (owner decision W1: until Q-404-1).</summary>
     internal const string WatchPendingCode = "miss.watch_pending";
 
     /// <summary>No due date (cleared since the query).</summary>

@@ -13,7 +13,7 @@ public sealed partial class SignalReadRouteTests
 {
     private Task<SignalReadResult> ReadOneAsync(
         World world, Guid actingAs, Guid signalId, WorklistSet set = WorklistSet.Lanes, IDictionary<Guid, WorklistItemExtras>? extras = null) =>
-        WithServiceAsync(world, actingAs, s => s.ReadAsync(set, Signed(actingAs), CancellationToken.None, extras, onlySignalId: signalId));
+        WithServiceAsync(world, actingAs, s => s.ReadAsync(set, Signed(actingAs), CancellationToken.None, extras, narrowing: new SignalReadNarrowing(SignalId: signalId)));
 
     private static IReadOnlyList<WorklistItemRow> RowsOf(SignalReadResult result) =>
         [.. result.Response!.Lanes.SelectMany(l => l.Groups).SelectMany(g => g.Items)];

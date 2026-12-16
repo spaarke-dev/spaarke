@@ -78,6 +78,32 @@ public sealed class MatterSummaryFinanceAuthorizationTests
         finance.TryGetProperty("currentSpend", out _).Should().BeFalse("no finance figure reaches the narrator");
     }
 
+    // ---- ebilling-r1 task 201 (owner decision 2026-12-15): the matter summary is saved to the matter for every reader, so it never carries alerts ----
+
+    [Fact(DisplayName = "201: a signed-in caller with finance rights still gets a summary with no alerts: the narrator is told nothing about them, even when the finance summary holds some")]
+    public async Task ExecuteAsync_SignedInCaller_NarratorIsToldNothingAboutAlerts()
+    {
+        var world = new SignedInWorld();
+        world.Access.Grant(FinanceAuthorizationFilter.MatterEntitySet, MatterId, AccessRights.Read);
+        world.Finance.Setup(f => f.GetSummaryAsync(MatterId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new FinanceSummaryDto
+            {
+                MatterId = MatterId,
+                CurrentSpend = 1500m,
+                Budget = 1000m,
+                BudgetVariance = -500m,
+                ActiveSignals = [new SpendSignalDto { SignalType = "Spend", Severity = "Critical", Message = "SECRET sentence", GeneratedAt = DateTime.UtcNow }],
+            });
+
+        await world.RunAsync();
+
+        var finance = world.NarratorInput.GetProperty("finance");
+        finance.GetProperty("available").GetBoolean().Should().BeTrue("the figures are still there");
+        finance.GetProperty("budgetVariance").GetDecimal().Should().Be(-500m);
+        finance.TryGetProperty("activeSignals", out _).Should().BeFalse("alerts are per caller and the narrative is saved for every reader; nothing, never \"no alerts\"");
+        world.NarratorInput.GetRawText().Should().NotContain("SECRET").And.NotContainEquivalentOf("alert").And.NotContainEquivalentOf("signal");
+    }
+
     /// <summary>
     /// The workflow over its boundary doubles, with a request context as the host holds it: a signed-in internal caller and request
     /// services carrying the REAL finance rule's dependencies over a recording rights source.
@@ -146,6 +172,7 @@ public sealed class MatterSummaryFinanceAuthorizationTests
                     return doc.RootElement.Clone();
                 });
 
+            User = http.User;
             _workflow = new MatterSummaryWorkflow(
                 _userClient.Object, _actions.Object, _runner.Object, Finance.Object,
                 new HttpContextAccessor { HttpContext = http }, NullLogger<MatterSummaryWorkflow>.Instance);
@@ -154,6 +181,9 @@ public sealed class MatterSummaryFinanceAuthorizationTests
         public RecordingAccessDataSource Access { get; }
 
         public Mock<IFinanceSummaryService> Finance { get; } = new(MockBehavior.Strict);
+
+        /// <summary>The signed-in caller of the request.</summary>
+        public ClaimsPrincipal User { get; }
 
         /// <summary>What the narrator was given (the collected facts as JSON).</summary>
         public JsonElement NarratorInput => _captured ?? throw new InvalidOperationException("The narrator was never run.");

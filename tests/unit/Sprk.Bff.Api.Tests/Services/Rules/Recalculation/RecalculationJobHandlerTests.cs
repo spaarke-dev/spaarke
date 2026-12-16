@@ -72,6 +72,7 @@ public class RecalculationJobHandlerTests
             (EventStateColumns.DueDate, (DateOnly?)new DateOnly(2027, 3, 1), (DateOnly?)new DateOnly(2027, 3, 15)),
             (EngineEventColumns.FinalDueDate, (DateOnly?)new DateOnly(2027, 6, 1), (DateOnly?)new DateOnly(2027, 6, 15)),
         });
+        loaded.ChangeSet.Items.Should().OnlyContain(i => i.ActionRightId == W.Right, "task 411c S2: the stored set carries the Action's trusted run right");
         rig.World.Updates.Should().BeEmpty("the job computes only: no Task is written");
     }
 
@@ -537,7 +538,7 @@ public class RecalculationJobHandlerTests
                     {
                         Evaluated.Add(id);
                         return Task.FromResult(Plans(id) is { } plan
-                            ? ActionPlanEvaluation.Evaluated(plan, release)
+                            ? ActionPlanEvaluation.Evaluated(plan, release, RecalculationWorld.Right)
                             : ActionPlanEvaluation.Unevaluated(ActionEvaluationCodes.RightNoRun));
                     },
                 };

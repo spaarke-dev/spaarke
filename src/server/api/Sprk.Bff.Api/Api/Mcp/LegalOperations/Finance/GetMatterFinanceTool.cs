@@ -25,12 +25,14 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Finance;
 //   Extension: both are reused unchanged; the tool adds no authorization check. The only new logic is the argument read, the mapping of
 //     each refusal to an isError result with fixed text, and the slim projection of the summary.
 //   Cost of doing nothing: Copilot users cannot ask for a matter's finance position (FR-11 fails).
+//   ebilling-r1 task 201: the alerts come from IMatterFinanceAlertReader (read as the caller, per request), attached to a copy of the summary
+//     for this response only; the summary service and its cache are unchanged.
 // =====================================================================================================================
 
 /// <summary>
-/// <c>spaarke_get_matter_finance</c> (FR-11): one matter's finance position (current spend, budget, variance and velocity; spend and budget
-/// alerts are not available here, EB-D-277, until task 201 adds a read) for a caller whom the REST summary route admits. Read-only, model-visible, no widget. The tool offers no invoice
-/// workflow: it reads one summary and nothing else (EB-D-194).
+/// <c>spaarke_get_matter_finance</c> (FR-11): one matter's finance position (current spend, budget, variance and velocity, and the open spend
+/// and budget alerts the caller can see, ebilling-r1 task 201) for a caller whom the REST summary route admits. Read-only, model-visible, no
+/// widget. The tool offers no invoice workflow: it reads one summary and the caller's alerts on the matter, and nothing else (EB-D-194).
 /// </summary>
 /// <remarks>
 /// <para><b>One decision, one answer.</b> The tool calls <see cref="FinanceAuthorizationFilter.AuthorizeMatterFinanceReadAsync"/> with exactly
@@ -44,10 +46,16 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Finance;
 /// <c>[Authorize]</c> is the SDK's per-tool check, so the bearer the shared method reads is always an A10 bearer.</para>
 /// <para><b>Service.</b> <see cref="IFinanceSummaryService.GetSummaryAsync"/> is called directly after the method allows. The REST handler is
 /// not reused: it is a private method of the route, and the route's pipeline items (the step-0 verdict item) are not set for a tool.</para>
-/// <para><b>Result (ADR-015).</b> <c>structuredContent</c> is totals and period figures only: <c>{ matterId, currentSpend, budget,
-/// budgetVariance, velocityPct?, activeSignals[{ signalType, severity, generatedAt }], generatedAt }</c>. The signal message and the
-/// recent-invoice rows (numbers, vendors) of the REST body are not model-visible. The figures are the REST body's. <c>content</c> is a
-/// short text of the same totals. Logs carry the tool name, outcome or reason code, timing and correlation id, never an amount.</para>
+/// <para><b>Alerts (ebilling-r1 task 201, design D5).</b> After the summary, <see cref="IMatterFinanceAlertReader"/> reads the matter's open
+/// spend, budget and utilization alerts AS THE CALLER, per request; they are attached to a copy of the summary for this response only, so
+/// the cached summary (shared across users, ADR-009) never holds them. A read that succeeded lists them (or says "none"); a fault, a refusal
+/// or no resolvable caller says "not available here" and omits <c>activeSignals</c>, never "0". A Signal the caller cannot see is not listed
+/// and leaves no trace.</para>
+/// <para><b>Result (ADR-015).</b> <c>structuredContent</c> is totals and period figures, and the caller's alerts: <c>{ matterId,
+/// currentSpend, budget, budgetVariance, velocityPct?, activeSignals?[{ signalType, severity, generatedAt, message? }], generatedAt, activeSignalCount?, activeSignalsTruncated? }</c>.
+/// An alert's <c>message</c> is the Signal's own rule sentence, as the caller's worklist shows it. The recent-invoice rows (numbers, vendors)
+/// of the REST body are not model-visible. The figures are the REST body's. <c>content</c> is a short text of the same totals and alerts.
+/// Logs carry the tool name, outcome or reason code, timing and correlation id, never an amount.</para>
 /// </remarks>
 [McpArea(McpEndpoints.LegalOperationsArea)]
 [Authorize]
@@ -60,6 +68,11 @@ internal sealed class GetMatterFinanceTool : McpToolDefinition
     /// <summary>Most signals a result carries (the REST body is unbounded; the model never needs more, and the result stays far under 64 KiB).</summary>
     internal const int MaxSignals = 20;
 
+    /// <summary>Most characters of an alert's sentence a result carries (task 201). The column holds up to 2,000; a rule sentence is far
+    /// shorter. The bound keeps the worst case (<see cref="MaxSignals"/> alerts, the sentence in both the text and <c>structuredContent</c>,
+    /// every character escaped) under the 64 KiB result limit (NFR-02).</summary>
+    internal const int MaxMessageChars = 200;
+
     /// <summary><c>reasonCode</c> of a matter with no financial data (REST: a 404 ProblemDetails with no <c>reasonCode</c>).</summary>
     internal const string NotFoundReasonCode = "finance.summary.not_found";
 
@@ -69,7 +82,8 @@ internal sealed class GetMatterFinanceTool : McpToolDefinition
     /// <summary>The description the model reads (at most 1,024 characters, "use for / not for").</summary>
     internal const string Description =
         "Use for: the finance position of one matter in Spaarke: its current spend, budget and budget variance, and the spend velocity "
-        + "(this month so far vs last month). Spend and budget alerts are not included in this answer. "
+        + "(this month so far vs last month), and the matter's open spend, budget and utilization alerts the user can see (type, severity, "
+        + "date raised and the alert's sentence); when the alerts cannot be read the answer says they are not available. "
         + "Needs the matter's id. Available to internal Spaarke users who can read the matter. There is no data until the "
         + "matter has a budget or an approved invoice; until then the answer is not found. A matter with a budget and no approved invoice "
         + "has current spend 0. "
@@ -147,18 +161,20 @@ internal sealed class GetMatterFinanceTool : McpToolDefinition
         RequestContext<CallToolRequestParams> request,
         IHttpContextAccessor accessor,
         IFinanceSummaryService summaries,
+        IMatterFinanceAlertReader alerts,
         TimeProvider time,
         ILogger<GetMatterFinanceTool> logger,
         CancellationToken cancellationToken) =>
         DecisionToolCall.LogAroundAsync(
             logger, time, ToolName, accessor.HttpContext,
-            () => RunAsync(request.Params?.Arguments, accessor.HttpContext, summaries, logger, cancellationToken),
+            () => RunAsync(request.Params?.Arguments, accessor.HttpContext, summaries, alerts, logger, cancellationToken),
             result => result.IsError == true ? 0 : 1);
 
     internal static async Task<CallToolResult> RunAsync(
         IDictionary<string, JsonElement>? arguments,
         HttpContext? http,
         IFinanceSummaryService summaries,
+        IMatterFinanceAlertReader alerts,
         ILogger logger,
         CancellationToken cancellationToken)
     {
@@ -202,9 +218,29 @@ internal sealed class GetMatterFinanceTool : McpToolDefinition
             return DocumentToolSupport.Failure(Unavailable, http);
         }
 
-        return summary is null
-            ? DocumentToolSupport.Failure(NotFound, http)
-            : ResultOf(summary);
+        if (summary is null)
+        {
+            return DocumentToolSupport.Failure(NotFound, http);
+        }
+
+        // Task 201 (D5): the caller's alerts, read per request AS THE CALLER and attached to a COPY for this response; the cached summary
+        // object is never changed. Anything but a successful read is "not available here", never "0" (a fault here is not the summary's).
+        MatterFinanceAlerts read;
+        try
+        {
+            read = await alerts.ReadAsync(matterId, http!.User, cancellationToken);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogError(
+                "MCP tool {ToolName}: the finance alert read failed ({ExceptionType}). CorrelationId={CorrelationId}",
+                ToolName, ex.GetType().Name, http!.TraceIdentifier);
+            read = MatterFinanceAlerts.NotAvailable;
+        }
+
+        return read.Outcome == MatterFinanceAlertOutcome.Ok
+            ? ResultOf(summary with { ActiveSignals = [.. read.Alerts] }, alertsRead: true)
+            : ResultOf(summary with { ActiveSignals = [] }, alertsRead: false);
     }
 
     /// <summary>
@@ -227,18 +263,27 @@ internal sealed class GetMatterFinanceTool : McpToolDefinition
         };
     }
 
-    /// <summary>The success result for the service's summary: the slim body and its text of totals. Pure.</summary>
-    internal static CallToolResult ResultOf(FinanceSummaryDto summary)
+    /// <summary>
+    /// The success result for the summary with this response's alerts: the slim body and its text. <paramref name="alertsRead"/> false (the
+    /// alert read did not succeed): <c>activeSignals</c> is omitted and the text says alerts are not available, never "none". Pure.
+    /// </summary>
+    internal static CallToolResult ResultOf(FinanceSummaryDto summary, bool alertsRead)
     {
         var body = new FinanceBody(
             summary.MatterId, summary.CurrentSpend, summary.Budget, summary.BudgetVariance, summary.VelocityPct,
-            summary.ActiveSignals.Take(MaxSignals).Select(s => new SignalRow(s.SignalType, s.Severity, s.GeneratedAt)).ToList(),
-            summary.GeneratedAt);
-        return DecisionToolCall.Success(BuildText(summary), body);
+            alertsRead
+                ? summary.ActiveSignals.Take(MaxSignals)
+                    .Select(s => new SignalRow(s.SignalType, s.Severity, s.GeneratedAt, MessageOf(s))).ToList()
+                : null,
+            summary.GeneratedAt,
+            alertsRead ? summary.ActiveSignals.Count : null,
+            alertsRead ? summary.ActiveSignals.Count > MaxSignals : null);
+        return DecisionToolCall.Success(BuildText(summary, alertsRead), body);
     }
 
-    /// <summary>Lines of totals and counts only (ADR-015). Invariant culture, so the text does not depend on the host's locale.</summary>
-    internal static string BuildText(FinanceSummaryDto s)
+    /// <summary>Lines of totals, and the caller's alerts (ADR-015: figures and the alerts' own sentences only). Invariant culture, so the
+    /// text does not depend on the host's locale.</summary>
+    internal static string BuildText(FinanceSummaryDto s, bool alertsRead)
     {
         var inv = CultureInfo.InvariantCulture;
         var lines = new List<string>();
@@ -263,19 +308,51 @@ internal sealed class GetMatterFinanceTool : McpToolDefinition
             lines.Add($"Spend velocity (this month so far vs last month): {velocity.ToString("0.##", inv)}%");
         }
 
-        // EB-D-277 (owner, 2026-12-07): the summary has no read of spend or budget alerts yet (task 201 adds one), so its list is always
-        // empty. An empty list is "not available", never "0 alerts"; a non-empty list keeps the count.
-        lines.Add(s.ActiveSignals.Count == 0
-            ? "Spend and budget alerts: not available here."
-            : $"Active spend signals: {s.ActiveSignals.Count.ToString(inv)}");
+        // Task 201 (D5; EB-D-277): a read that did not succeed is "not available here", never "none" or "0". A successful read with no
+        // alert is "none"; otherwise the count, then one line per alert (at most MaxSignals): type, severity, date raised, its sentence.
+        if (!alertsRead)
+        {
+            lines.Add("Spend and budget alerts: not available here.");
+        }
+        else if (s.ActiveSignals.Count == 0)
+        {
+            lines.Add("Spend and budget alerts: none");
+        }
+        else
+        {
+            lines.Add($"Spend and budget alerts: {s.ActiveSignals.Count.ToString(inv)}");
+            foreach (var alert in s.ActiveSignals.Take(MaxSignals))
+            {
+                var line = $"- {alert.SignalType}, {alert.Severity}, raised {alert.GeneratedAt.ToString("yyyy-MM-dd", inv)}";
+                lines.Add(MessageOf(alert) is { } message ? $"{line}: {message}" : line);
+            }
+
+            if (s.ActiveSignals.Count > MaxSignals)
+            {
+                lines.Add($"(showing {MaxSignals.ToString(inv)} of {s.ActiveSignals.Count.ToString(inv)})");
+            }
+        }
+
         return string.Join("\n", lines);
     }
 
+    /// <summary>An alert's sentence as a result carries it: null when blank, else at most <see cref="MaxMessageChars"/> characters (clipped
+    /// with an ellipsis).</summary>
+    internal static string? MessageOf(SpendSignalDto alert) =>
+        string.IsNullOrWhiteSpace(alert.Message) ? null
+        : alert.Message.Length <= MaxMessageChars ? alert.Message
+        : alert.Message[..(MaxMessageChars - 1)] + "…";
+
     /// <summary><c>structuredContent</c> of <c>spaarke_get_matter_finance</c>: the REST summary's figures, without its narrative or invoice rows.</summary>
+    /// <param name="ActiveSignals">The caller's alerts (task 201); null, and omitted, when the alert read did not succeed (never <c>[]</c>
+    /// then); <c>[]</c> when it succeeded with none. The list holds at most <see cref="MaxSignals"/> alerts.</param>
+    /// <param name="ActiveSignalCount">How many alerts the read found, before the cap (ebilling-r1 task 201b); omitted when the alert read did not succeed.</param>
+    /// <param name="ActiveSignalsTruncated">True when <paramref name="ActiveSignalCount"/> is more than the list holds; omitted when the alert read did not succeed.</param>
     internal sealed record FinanceBody(
         Guid MatterId, decimal CurrentSpend, decimal Budget, decimal BudgetVariance, decimal? VelocityPct,
-        IReadOnlyList<SignalRow> ActiveSignals, DateTime GeneratedAt);
+        IReadOnlyList<SignalRow>? ActiveSignals, DateTime GeneratedAt, int? ActiveSignalCount = null, bool? ActiveSignalsTruncated = null);
 
-    /// <summary>One active spend signal: its type and severity (fixed vocabularies) and when it was raised; no message text.</summary>
-    internal sealed record SignalRow(string SignalType, string Severity, DateTime GeneratedAt);
+    /// <summary>One open alert: its type (Spend, Budget or Utilization) and severity (Critical, Warning or Info), when it was first raised,
+    /// and the Signal's own sentence as the caller's worklist shows it (null when it has none). Never evidence or a reason code.</summary>
+    internal sealed record SignalRow(string SignalType, string Severity, DateTime GeneratedAt, string? Message);
 }

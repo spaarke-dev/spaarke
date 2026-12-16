@@ -383,10 +383,8 @@ public class RefileWriterAfterRefileGuardTests
             "CANDIDATE DEFECT: the field-mapping push re-files a child through ReparentAsync and runs AfterRefileAsync, but never refreshes its inherited Access " +
             "Permission. restamper.AfterWriteAsync covers only stamped children (event, communication, analysis); a To Do or other child keeps the level of the " +
             "parent it left until the reconcile job. Fix: call RefileCompletionStep.RefreshInheritedAccessPermissionAsync when `refiled`."),
-        new NoRefreshWriter("Sprk.Bff.Api.Services.Communication.ThreadResolver.JoinThreadAsync",
-            "CANDIDATE DEFECT: a message joining a record thread is re-filed under the thread's record (ReparentAsync + AfterRefileAsync with PlacedByWriter), with " +
-            "no inherited Access Permission refresh and no re-stamp in the method. An email is refreshed by the mirror session; a non-email message " +
-            "(Teams, SMS) keeps the level it had before the join until the reconcile job."),
+        // Fixed (#4331): ThreadResolver.JoinThreadAsync now refreshes the joined message's inherited Access Permission before its
+        // AfterRefileAsync, decided with its own narrowing (#4311).
         new NoRefreshWriter("Sprk.Bff.Api.Services.Dataverse.DataverseUpdateHandler.UpdateAsync",
             "DEFECT in dead code: no production caller (only registered; task 156 notes D4 deletes it). Its re-file never refreshes the inherited Access Permission."),
     };

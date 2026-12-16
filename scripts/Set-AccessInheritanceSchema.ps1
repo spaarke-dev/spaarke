@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
-    Creates sprk_accessinheritance (Multiple lines of text) on sprk_workassignment and sprk_project, ships it in SpaarkeCore
+    Creates sprk_accessinheritance (Multiple lines of text) on sprk_workassignment, sprk_project and (#4311) sprk_communication,
+    ships it in SpaarkeCore
     and LOCKS it with field-level security so only the BFF application users can read or write it (task 175, owner round 87
     and the fix round's verifier F1-1). DRY RUN by default; -Verify checks it at any time.
 
@@ -19,13 +20,18 @@
         BFF application users only) holds it: read=4 create=4 update=4. NO reader profile gets it - no user, form or client
         reads it. (Task 133's "Readers" profile, which every default team holds for sprk_issecure, must NOT hold this column.)
       - every BFF writer refuses a caller-supplied write that names it (sdap.access.access_record_server_only);
+
+    #4311 (owner decision 2026-12-15): a communication records its own Access Permission narrowing in the same column (the
+    floor it inherits, the parents it came from and what was set on it), so a re-file under a looser parent keeps a level a
+    user set stricter by hand. It is locked the same way, with the same writer profile: the BFF writes it only as the app
+    (its creates and refreshes), and refuses it in a caller's payload.
       - no maker configuration may target it ((p6) below).
 
     This script makes that hold in an environment:
-      - Multiple lines of text (Memo), MaxLength 4000, not required, audited, on both tables, CREATED SECURED;
+      - Multiple lines of text (Memo), MaxLength 4000, not required, audited, on each table, CREATED SECURED;
       - it ships in the SpaarkeCore solution (its own component row, or the table with rootcomponentbehavior 0), decided ONE
         way through scripts/common/DataverseSolutionMembership.ps1 (Test-DvInSolution);
-      - the writer profile is granted read/create/update on it on both tables.
+      - the writer profile is granted read/create/update on it on each table.
 
     PRECONDITIONS (every mode; -Apply refuses unless all pass, nothing written):
       (p1) the writer profile exists (exactly one) and is in -SolutionUniqueName. This script never creates it or edits its
@@ -47,15 +53,15 @@
           record the BFF writes and then reads back empty fails its job run (sdap.inherit.access_record_hidden). Re-running
           -Apply is the resume path: on a secured column it grants only what is missing.
       (b) a present column not in SpaarkeCore is added to it (AddSolutionComponent).
-      (c) publish both tables.
+      (c) publish the tables.
 
     CHECKS (every mode; -Verify exits 0 only when all pass):
-      - the column exists on both tables, is Memo (MaxLength >= 1000), IsSecured, and ships in SpaarkeCore;
-      - the writer profile holds read=4 create=4 update=4 on it on both tables;
+      - the column exists on each table, is Memo (MaxLength >= 1000), IsSecured, and ships in SpaarkeCore;
+      - the writer profile holds read=4 create=4 update=4 on it on each table;
       - NO other profile (task 133's reader profile included) can read, create or update it - except the platform's own
         System Administrator profile, which cannot be narrowed (owner decision F4, as for sprk_issecure);
       - THE BFF CAN READ IT: for each BFF application user, either it holds the System Administrator role, or the platform's
-        own answer (RetrievePrincipalAttributePrivileges on the user) gives CanRead on the column on both tables. If the
+        own answer (RetrievePrincipalAttributePrivileges on the user) gives CanRead on the column on each table. If the
         platform cannot be asked, -Verify FAILS unless -AcceptDerivedReadCheck is passed, in which case the derivation from
         the profile membership and permission above is accepted with a warning. An FLS read loss would make every record
         read EMPTY - the BFF treats that as "no record yet" and never loosens on it, but nothing would follow its parent.
@@ -151,7 +157,7 @@ if ($modeCount -gt 1) { throw "-Apply, -Verify and -SelfTest are separate modes;
 
 # ── Constants (pinned by AccessInheritanceSchemaScriptAgreementTests) ─────────────────────────────────────────────
 $Column = 'sprk_accessinheritance'
-$Tables = @('sprk_workassignment', 'sprk_project')
+$Tables = @('sprk_workassignment', 'sprk_project', 'sprk_communication')
 $WriterProfileName = 'Spaarke BFF-Managed Field Writers'
 $Secured = $true
 $MaxLength = 4000
@@ -681,7 +687,7 @@ foreach ($t in $state.Tables) {
 if ($Verify -or $Apply) {
     if ($gaps.Count -eq 0) {
         $suffix = if ($warnings.Count -gt 0) { " ($($warnings.Count) warning(s))" } else { '' }
-        Write-Host "`nPASS$($suffix): $Column is field-secured on both tables, only the BFF (and System Administrator) can read or write it, and the BFF can read it." -ForegroundColor Green
+        Write-Host "`nPASS$($suffix): $Column is field-secured on every table, only the BFF (and System Administrator) can read or write it, and the BFF can read it." -ForegroundColor Green
         exit 0
     }
     Write-Host "`nFAIL ($($gaps.Count)):" -ForegroundColor Red

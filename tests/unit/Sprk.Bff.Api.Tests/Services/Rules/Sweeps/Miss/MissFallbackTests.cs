@@ -184,6 +184,8 @@ public sealed class MissFallbackTests
             [MissNotifier.NoAssigneeCode] = 1,
             [MissNotifier.FallbackCode] = 1,
             [MissNotifier.FallbackUnresolvedCode] = 1,
+            // Task 411c-2: nor is a TaskMissed Action recorded for it (no source Action to file it under, or not the engine's link).
+            [@case == "re-pointed" ? TaskMissedCodes.StampMismatch : TaskMissedCodes.NoSourceAction] = 1,
         });
         _world.RoleReads.Should().BeEmpty();
         _world.Outbox.Should().BeEmpty();

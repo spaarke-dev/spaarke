@@ -326,6 +326,8 @@ internal sealed class PlanExecutor : IPlanExecutor
         var isTask = mode is not null && intent is CreateTaskIntent { EventKind: PlanEventKind.Task };
         return new EngineEventCreate(
             request.ActionEventId,
+            // Task 411c R3 (uac-r2 ruling C): the job-verified right (EvaluateActionJobHandler checked the payload's right against the Action's own).
+            request.RightId,
             intent.IntentId,
             new EngineEventStamp(intent.Rule.RuleKey, intent.Rule.Version.ToString(System.Globalization.CultureInfo.InvariantCulture), request.ReleaseId, intent.Rule.ContentHash)
             {
