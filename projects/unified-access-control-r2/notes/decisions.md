@@ -2447,3 +2447,19 @@ Contract rev. 4.1, item 3 (Update judges the payload): AGREE in substance, subje
 Owner question routed through onboarding: does Q-F3 cover renumbering on Update? Pass 2 runs after the fixes.
 
 IP 029f (local 426242fe88, moves the IP registration and loaders into Spaarke.Dataverse.Ip.Registration): Opus pass 1 started. On the public surface, starting position is to narrow it (InternalsVisibleTo Sprk.Bff.Api).
+
+## 2026-12-16 — IP 029f pass 1: CHANGES
+
+Head 426242fe88 (local), Opus pass 1. No F1: the principal change is sound, the BFF is unchanged, and 12 of 13 mutants were killed.
+
+Fix now:
+- F2: FromQuery reads sprk_nonroutine as text, but Dataverse returns a bool. Every closed right then refuses; it fails closed, but the whole closed-rights import is blocked.
+- F3: no typed-row FromQuery tests.
+- F3: a null query answer is read as missing, so the numbering silently drops the office or suffix.
+- F3: the parent-rule IsDefined refusal is untested (pre-existing).
+- F4: the docs on by-id read faults.
+
+Rulings:
+- Q3: keep the members public. InternalsVisibleTo would expose all internals; my starting position is reversed. Condition: an ArchTest that the BFF never calls FromQuery or Loaders (G5).
+- Q4: the sub-namespace is confirmed.
+- K: the reflection and `with` limits of the guard; the fake/live differences; `now` only feeds the year token.
