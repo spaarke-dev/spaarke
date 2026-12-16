@@ -42,9 +42,10 @@ public interface IFinanceSummaryService
 ///   figures equal the rollup's. One difference: with no prior-month spend the rollup stores velocity 0 and the summary returns null.
 /// - Budget: <see cref="FinanceRollupService.QueryBudgetAsync"/> (the sum of the matter's budgets), the rollup's own read. Variance is
 ///   budget minus counted spend; with no Budget row it is 0, so a consumer reads "no budget recorded", not "over budget" (review F1).
-/// - Active signals: always empty. The retired <c>sprk_spendsignal</c> table has no writer (task 197), and no existing read returns a
-///   matter's active spend, budget or utilization Threshold Signals. Owner decision EB-D-277: consumers say alerts are "not
-///   available here"; task 201 adds a caller-identity read.
+/// - Active signals: always empty. The summary (and its cache) never carries alerts: the retired <c>sprk_spendsignal</c> table has no
+///   writer (task 197), and a matter's spend, budget and utilization alerts are per caller. They are read on each request by
+///   <see cref="IMatterFinanceAlertReader"/> (task 201; the <c>spaarke_get_matter_finance</c> MCP tool), as the caller, and are never
+///   cached. Owner decision EB-D-277: a consumer without that read says alerts are "not available here".
 /// - Recent invoices: last 5 invoices ordered by date descending, any status.
 /// A matter with neither a counted invoice nor a Budget row has no financial data (null). A matter with a budget and no counted invoice (none
 /// yet, or only In Review, held or unrecorded ones) gets a summary with spend 0 and variance = budget (owner decision 2026-12-07, EB-D-275).
@@ -367,7 +368,8 @@ public record FinanceSummaryDto
     /// Early in a month it reads low, since only part of this month is counted.</summary>
     public decimal? VelocityPct { get; init; }
 
-    /// <summary>Active spend signals. Empty since task 198: no writer feeds them (see FinanceSummaryService remarks).</summary>
+    /// <summary>Active spend signals. Always empty here: the summary never carries alerts (per caller; read per request by
+    /// <see cref="IMatterFinanceAlertReader"/> for the MCP tool and never cached; see FinanceSummaryService remarks).</summary>
     public List<SpendSignalDto> ActiveSignals { get; init; } = new();
 
     /// <summary>Recent invoices (last 5, ordered by date descending).</summary>
@@ -382,13 +384,13 @@ public record FinanceSummaryDto
 /// </summary>
 public record SpendSignalDto
 {
-    /// <summary>Signal type: BudgetExceeded, BudgetWarning, VelocitySpike.</summary>
+    /// <summary>Signal type: Spend, Budget or Utilization (the finance column the alert's Threshold compares).</summary>
     public string SignalType { get; init; } = string.Empty;
 
-    /// <summary>Severity: Info, Warning, Critical.</summary>
+    /// <summary>Severity: Critical, Warning or Info.</summary>
     public string Severity { get; init; } = string.Empty;
 
-    /// <summary>Human-readable signal message.</summary>
+    /// <summary>The Signal's sentence, as the worklist returns it.</summary>
     public string Message { get; init; } = string.Empty;
 
     /// <summary>When the signal was generated.</summary>

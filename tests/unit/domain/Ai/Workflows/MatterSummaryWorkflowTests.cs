@@ -245,8 +245,7 @@ public sealed class MatterSummaryWorkflowTests
                 InternalAssignee = Full(MaxNameChars),
             },
             new HealthSection(true, Full(MaxHealthChars)),
-            new FinanceSection(true, decimal.MaxValue, decimal.MaxValue, decimal.MinValue, decimal.MaxValue,
-                Enumerable.Repeat(new SignalFact(Full(MaxCodeChars), Full(MaxCodeChars)), MaxSignals).ToList()),
+            new FinanceSection(true, decimal.MaxValue, decimal.MaxValue, decimal.MinValue, decimal.MaxValue),
             new EventsSection(true, Enumerable.Repeat(new EventFact
             {
                 Name = Full(MaxNameChars),
@@ -303,6 +302,23 @@ public sealed class MatterSummaryWorkflowTests
         var documents = world.CapturedInput!.Value.GetProperty("documents");
         documents.GetProperty("available").GetBoolean().Should().BeFalse();
         documents.GetProperty("items").GetArrayLength().Should().Be(0);
+    }
+
+    // ebilling-r1 task 201 (owner decision 2026-12-15): the matter summary is saved to the matter for every reader, so it never carries per-caller
+    // alerts. The workflow has no alert reader at all (its constructor takes none), and the narrator's operand has no alert member, whether or not
+    // there is a user. The allowed-finance path is proved in MatterSummaryFinanceAuthorizationTests.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExecuteAsync_NeverCarriesAlerts_WithOrWithoutAUser(bool hasRequestContext)
+    {
+        var world = new World { HasRequestContext = hasRequestContext };
+
+        await world.RunAsync();
+
+        var operand = world.CapturedInput!.Value;
+        operand.GetProperty("finance").TryGetProperty("activeSignals", out _).Should().BeFalse();
+        operand.GetRawText().Should().NotContainEquivalentOf("alert").And.NotContainEquivalentOf("signal");
     }
 
     // ── Output: passed through, normalized to sum-chat-v1 ────────────────────────────────────────────────────────────────
@@ -400,25 +416,32 @@ public sealed class MatterSummaryWorkflowTests
         BuildHealth(column).Available.Should().BeFalse();
 
     [Fact]
-    public void BuildFinance_CarriesTotalsAndSignalKinds_NotSignalMessagesOrInvoices()
+    public void BuildFinance_CarriesTotals_NotAlertsOrInvoices_EvenWhenTheSummaryHoldsSignals()
     {
-        var finance = BuildFinance(new FinanceSummaryDto
-        {
-            CurrentSpend = 1200m,
-            Budget = 5000m,
-            BudgetVariance = 3800m,
-            VelocityPct = 12.5m,
-            ActiveSignals = Enumerable.Range(0, 15)
-                .Select(i => new SpendSignalDto { SignalType = "BudgetWarning", Severity = "Warning", Message = "SECRET-MESSAGE" }).ToList(),
-            RecentInvoices = [new RecentInvoiceDto()],
-        });
+        // Owner decision 2026-12-15: the narrative is saved to the matter for every reader, so alerts never reach it. The summary's own
+        // ActiveSignals is not read at all: a summary that holds some still gives facts and an operand with no alert member or line.
+        var finance = BuildFinance(
+            new FinanceSummaryDto
+            {
+                CurrentSpend = 1200m,
+                Budget = 5000m,
+                BudgetVariance = 3800m,
+                VelocityPct = 12.5m,
+                ActiveSignals = [new SpendSignalDto { SignalType = "CachedList", Severity = "Warning", Message = "SECRET-CACHED" }],
+                RecentInvoices = [new RecentInvoiceDto()],
+            });
 
         var json = ToOperand(new MatterSummaryInput(new MatterFacts(), HealthSection.Unavailable, finance,
-            EventsSection.Unavailable, DocumentsSection.Unavailable)).GetRawText();
+            EventsSection.Unavailable, DocumentsSection.Unavailable));
 
         finance.Available.Should().BeTrue();
-        finance.ActiveSignals.Should().HaveCount(MaxSignals);
-        json.Should().NotContain("SECRET-MESSAGE").And.NotContain("recentInvoices");
+        typeof(FinanceSection).GetProperties().Select(p => p.Name).Should().NotContain(
+            n => n.Contains("Signal", StringComparison.OrdinalIgnoreCase) || n.Contains("Alert", StringComparison.OrdinalIgnoreCase),
+            "the facts have no alert member at all");
+        json.GetProperty("finance").EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(
+            ["available", "currentSpend", "budget", "budgetVariance", "velocityPct", "velocityBasis"]);
+        json.GetRawText().Should().NotContain("SECRET-CACHED").And.NotContain("CachedList").And.NotContain("recentInvoices")
+            .And.NotContainEquivalentOf("signal").And.NotContainEquivalentOf("alert");
         BuildFinance(null).Available.Should().BeFalse();
     }
 
@@ -439,7 +462,7 @@ public sealed class MatterSummaryWorkflowTests
         json.GetProperty("budget").GetDecimal().Should().Be(5000m);
         json.GetProperty("budgetVariance").GetDecimal().Should().Be(5000m);
         json.TryGetProperty("velocityPct", out _).Should().BeFalse("no velocity without prior-month spend; the null is omitted");
-        json.TryGetProperty("activeSignals", out _).Should().BeFalse("no alert list is read yet (EB-D-277); none is passed");
+        json.TryGetProperty("activeSignals", out _).Should().BeFalse("no alerts were read for it; none is passed");
     }
 
     // ebilling-r1 task 198 round 4: the summary's velocity is month to date, and the narrator's prompt does not explain it, so the facts carry
@@ -469,20 +492,26 @@ public sealed class MatterSummaryWorkflowTests
         }
     }
 
-    // EB-D-277 (owner, 2026-12-07): spend and budget alerts are not available in the summary yet (task 201 adds the read). An empty signal
-    // list is passed as nothing, so the narrator cannot report an over-budget matter as having "no alerts". Before, the operand carried
-    // "activeSignals": [].
-    [Fact]
-    public void BuildFinance_OverBudgetWithNoSignals_PassesNoAlertListToTheNarrator()
+    // EB-D-277 (owner, 2026-12-07) and the owner decision of 2026-12-15: an over-budget matter's narrative is told nothing about alerts, so it
+    // cannot report "no alerts" or "none open" (nor list any). That holds whether the summary's own list is empty or not.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BuildFinance_OverBudget_SaysNothingAboutAlerts(bool summaryHoldsSignals)
     {
-        var finance = BuildFinance(new FinanceSummaryDto { CurrentSpend = 1500m, Budget = 1000m, BudgetVariance = -500m, ActiveSignals = [] });
+        var summary = new FinanceSummaryDto
+        {
+            CurrentSpend = 1500m,
+            Budget = 1000m,
+            BudgetVariance = -500m,
+            ActiveSignals = summaryHoldsSignals ? [new SpendSignalDto { SignalType = "Budget", Severity = "Critical", Message = "m" }] : [],
+        };
 
-        var json = ToOperand(new MatterSummaryInput(new MatterFacts(), HealthSection.Unavailable, finance,
+        var json = ToOperand(new MatterSummaryInput(new MatterFacts(), HealthSection.Unavailable, BuildFinance(summary),
             EventsSection.Unavailable, DocumentsSection.Unavailable)).GetProperty("finance");
 
-        finance.ActiveSignals.Should().BeNull();
         json.GetProperty("budgetVariance").GetDecimal().Should().Be(-500m);
-        json.TryGetProperty("activeSignals", out _).Should().BeFalse("an empty list would read as \"no alerts\"; alerts are not known here");
+        json.TryGetProperty("activeSignals", out _).Should().BeFalse("an empty list would read as \"no alerts\"; alerts are never part of the summary");
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -553,6 +582,7 @@ public sealed class MatterSummaryWorkflowTests
         public Mock<IDataverseUserClient> UserClient { get; } = new(MockBehavior.Strict);
         public Mock<IActionRunner> Runner { get; } = new(MockBehavior.Strict);
         public Mock<IFinanceSummaryService> Finance { get; } = new(MockBehavior.Strict);
+
         public Mock<AnalysisActionService> Actions { get; }
         public List<string> Paths { get; } = [];
         public HashSet<Guid> HiddenDocuments { get; } = [];
