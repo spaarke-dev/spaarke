@@ -2,7 +2,7 @@
 
 > **Format:** CURRENT state only; rewrite at each checkpoint, keep ≤ 10 KB. Standing rules: project `CLAUDE.md`. Every ruling: `notes/decisions.md`.
 
-> **Last Updated**: 2026-12-15 late (uac-r2). **LIVE 89 884d3aa147** (GATE PASS). Flag PublicConfig__FeatureFlags__messageAttachments=true set (owner go). Rollback = 88 (C:/wtdep88).
+> **Last Updated**: 2026-12-16 ~16:45Z (uac-r2). **LIVE 91 60a033bfa1** (GATE PASS). Rollback = 90 573d0f6953 (C:/wtdep90).
 >
 > **Environment:** az device-code sign-in, subscription 484bc857 (dev). Prepend `C:\nvm\v22.18.0` to PATH for every commit (husky). Never `--no-verify`.
 
@@ -10,25 +10,18 @@
 
 | Field | Value |
 |---|---|
-| **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy and dev BFF setting change. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go. At most 2 agents; Opus; two passes for auth. Don't merge other sessions' PRs. |
-| **Owner question (open)** | "Deploy build 90 (573d0f6953) and the two ebilling pages to dev?" — buttons "Yes, deploy 90" / "Not yet". |
-| **NEXT ACTION** | (1) Send 411c-2 pass-1 findings to rules-engine (pipe uds:\\.\pipe\LOCAL\cc-msg-9d0db3fb2da0841bde650c8f70da7785): F4 runbook/H-1 — add `Rules:MissSweep:RecordTaskMissed` default false (or runbook precondition); E-3 F1 is owner's (backlog one-try; also ReleaseUnavailable on final delivery and create-ok/submit-fail dropped); E-1 K (holder K3-checked; optional suffix-fallback); E-2 → keep W1 filter, record K (proposed fix insufficient; reopens page budget); K-1 residual, pre-S2 Tasks w/o engineright, due-date edit race, MissWorld.AddTask doc nit. Record in decisions.md. (2) On owner "Yes, deploy 90": run the deploy procedure below on C:\wtdep90 at 573d0f6953 + the two web resources. |
+| **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy and dev BFF setting change. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Don't merge other sessions' PRs. |
+| **Owner question (open)** | None. A DEV Core User outbox Read lowering will need the owner's go here, after provisioning finds the cause. |
+| **NEXT ACTION** | (1) PR #4380 (data-onboarding 015 step 4a, head 8ed8f5b338): Opus pass 1 running; then findings, plus the requested refusal-only ArchTest; then pass 2. (2) 411c-4: rules-engine is fixing pass-2 smalls (today+1 test, runbook "14 or more", comment 13); scoped check of the fix diff, then AGREE. (3) Await provisioning's ACME 1.4.0.0 plan (8 checks) and the DEV Core User layer finding. |
 
-## Build 90 (cut, NOT deployed)
-- 573d0f6953 = 884d3aa147 (89) + master bbf2671ca0; pushed as `deploy/dev-build-90`. Worktree C:\wtdep90 (built Release, tests done).
-- Unit 68,564 passed / 1 failed (#4252 ProvisionProject flake, passes alone). ArchTests 3,619/0.
-- Contains: #4311 (#4347) + #4359, #4335, #4349, #4354, #4356, #4357, #4358, 606a/606b, #4345 timeline, #4314, #4341, #4355, #4306/#4336/#4312.
-- Web resources built in C:\wtdep90\src\solutions\{ProceduresPage,RuleReview}\dist: sprk_procedurespage.html (1,320,551 B, SHA-256 B54C5C33…), sprk_rulereviewpage.html (1,336,255 B, F794204A…). Deploy each: Deploy-WebResourceInline → read back hash → AddSolutionComponent SpaarkeMaster type 61 + read membership → publish. Then tell ebilling.
-- After LIVE: tell intake (re-check chat context as Test User 1), mcp-r2 (search, build no + SHA), ai-consolidation (chat turn: no FR-10 InvalidOperationException, no GetDocumentAsync FormatException), ebilling (pages), word-add-in. After the reconcile job runs: `Set-AccessInheritanceSchema.ps1 -Verify` (read). Each non-DEV env needs `-Apply` before this BFF.
-
-## Build 91 queue
-R3 S3+S4 (411c-1, AGREE at c8d1e3834d; merge on owner go in rules-engine's session), #4366 (201b, AGREE at 2f311c0d57), 411c-2 when agreed.
+## Live: build 91
+60a033bfa1 = 884d3aa147 (Agreements base) + master 126bbf399b. Contains #4366, #4363, #4369, #4374, #4372, #4368, #4371. Rule sweep switches OFF. Started 2026-12-16T16:08:56Z; gate PASS. Branch refs/heads/deploy/dev-build-91; worktree C:\wtdep91.
 
 ## In flight (reviews)
-- 411c-2 (work/spaarke-rules-engine-r1-t411c2, 24b1465dfe): pass 1 DONE → CHANGES (send, see NEXT ACTION). Then pass 2. Sweep stays OFF on DEV (enabling = setting change on owner go here).
-- IP 062 (future): use rules-engine's engine-owned entry point; ruling A as acting user; b4 rulings carry over; two passes.
-- #4343 (DI-068) design with field-mapping: ping them when reviews settle.
-- ContractAgents__EngineOperations__Enabled=true (contracts-r2): only on owner go here, once intake says the engine is ready.
+- #4380 data-onboarding (ServerOwnedColumnRule, EngineRightStampGuard allowance): pass 1 running. Conditions: rules-engine's plus full-set pin, refusal-only guard.
+- 411c-4 (E-3 window + K-10 memo): pass 2 CHANGES (small); awaiting fix head. K-21 14-day cap: owner "Keep 14 days".
+- 412 IpActionEntry: rulings given (carrier B; pinned caller RulesEngineIpGateway; sweep re-raise only). Two passes when ready; IP 062 PR adds the pin.
+- ai-consolidation FR-10 chat check: not exercised; query when they send a chat turn.
 
 ## Gate baseline noise
 SECURE-CENSUS warnings 24–48 per 30 min; start-up Redis timeout; Organization.svc 500 (~1); incoming-webhook 401 ~2/day; anonymous GET / and robots 401; #2197 403 by-analysis; #3005 triggerphrases fault; sprk_externalrecordaccesses 400 (~20/day); RetrievePrincipalAccess 404. A restart overlaps old/new process ~20 s.
