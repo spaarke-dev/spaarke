@@ -2285,3 +2285,9 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
   Q2: (b) a deterministic id plus an existence check under the writer identity. A pre-created foreign row ends with its own failure code (not created, not enqueued); test it and a duplicate delivery. Two passes when built.
 - R3 S3+S4 pass 2 (5e36c5ce90): CHANGES. The fix for X's own remedy doesn't reach recalculation, because the createdBefore cut runs first and X's remedy is always created after the run instant; the tests used a null cut or impossible timing. Fix: exempt own remedies from the cut, plus a test on the recalculation path. F2 minor: a missing creating Action isn't counted. K: ruling A is checked against any requested right (one today). Fixes 2 and 3 hold. Then a scoped check.
 - IP b4 reduced (62d275bb1c): AGREE on a scoped check (src is comments only; tests pin no sprk_event and no rules.evaluate from the completion job). The owner decided 2026-12-15 that Planned members get no creating Action. The writer and trigger move to IP 062. For 062: use rules-engine's engine-owned entry point (it supersedes uac-r2's allow-list suggestion) with ruling A checked as the acting user; the b4 rulings carry over; two passes.
+- #4357 access review (merged bbf2671ca0): no authorization defect; OK for dev in build 90. Follow-up PR from ebilling:
+  - F3: test the incomplete-policy read → NotAvailable;
+  - K4: bound or chunk the PolicyIds URL filter;
+  - K2: a truncated flag in the tool result;
+  - K2: log only the exception type on the read path;
+  - optional: a Map test.
