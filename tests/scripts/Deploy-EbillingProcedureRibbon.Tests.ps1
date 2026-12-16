@@ -63,7 +63,7 @@ Describe 'Deploy-EbillingProcedureRibbon: the script and the checked-in diff agr
     It 'sends Consistency: Strong on its Dataverse reads, and publishes only the scoped entity' {
         $script:ScriptText | Should -Match "Consistency = 'Strong'"
         $script:ScriptText | Should -Match 'New-PublishParameterXml -Entities \$info\.RootEntities'
-        $script:ScriptText | Should -Not -Match 'PublishAllXml'
+        $script:ScriptText | Should -Not -Match 'Publish[A]ll'   # character class keeps the repo-wide D-83 lint from matching this line
     }
 
     It 'the shell solution is ribbon-only: one sprk_procedure root component, behavior 2 (no subcomponents), unique name ProcedureRibbons' {
