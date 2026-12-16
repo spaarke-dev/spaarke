@@ -13,17 +13,17 @@ namespace Spaarke.ArchTests;
 /// right APP-ONLY, so its answer is for the engine's own DECISIONS only; anything shown to a person is read as that person. Read from the
 /// COMPILED IL (<see cref="IlCallScan"/>) and from member signatures:
 /// <list type="number">
-/// <item>Only the three decision sites (<see cref="EvaluateActionJobHandler"/>, <see cref="ActionPlanEvaluator"/>, <see cref="InteractiveRulesService"/>)
-/// call, build or name (a type token, a cast, a <c>typeof</c>) the reader or its result; no endpoint, MCP tool or other service does.</item>
+/// <item>Only the two engine decision sites (<see cref="EvaluateActionJobHandler"/>, <see cref="ActionPlanEvaluator"/>) call, build or name (a type
+/// token, a cast, a <c>typeof</c>) the reader or its result; no endpoint, MCP tool or other service does.</item>
 /// <item>No type outside the reader and the decision sites declares a field, property, parameter or return of the reader or its result, and no
 /// endpoint type or response shape (a <c>*Response</c>, <c>*View</c> or <c>*Dto</c>, or any type of the <c>Sprk.Bff.Api.Api</c> namespaces)
 /// carries an <see cref="OpenBlock"/>: a response cannot carry what the reader read.</item>
-/// <item>Inside <see cref="InteractiveRulesService"/> (the one site an endpoint reaches) only <c>CommitAsync</c> reads, after the server has
-/// confirmed the Action's right; <c>PreviewAsync</c>, which is shown to a person, never does.</item>
+/// <item>No type of the interactive namespace (<c>*.Rules.Interactive</c>: <see cref="InteractiveRulesService"/>, the person's preview and commit)
+/// uses the reader: preview and commit both evaluate with no open blocks (uac-r2 ruling 1, revised to (c), 2026-12-15; any change comes back to
+/// uac-r2).</item>
+/// <item>One hop out: <see cref="ActionPlanEvaluator.EvaluateAsync"/> (which reads) is called only by <see cref="RecalculationJobHandler"/>, a queue
+/// consumer, so no endpoint reaches the reader through the recalculation evaluator either.</item>
 /// </list>
-/// <item>One hop out: <see cref="ActionPlanEvaluator.EvaluateAsync"/> (which reads) is called only by <see cref="RecalculationJobHandler"/>, so no
-/// endpoint reaches the reader through the recalculation evaluator either. The job handler is a queue consumer, and the interactive service's
-/// reading method is pinned by (3).</item>
 /// Each pin has must-fire and must-not-fire controls. Not visible to a scan: the reader resolved by a name assembled at run time.
 /// Enforced by: this scan (CI and the Stop hook).
 /// </summary>
@@ -32,8 +32,8 @@ public sealed class EngineOpenBlockReaderGuardTests
     /// <summary>The reader and the result it answers.</summary>
     private static readonly Type[] ReaderTypes = [typeof(EngineOpenBlockReader), typeof(EngineOpenBlocksResult)];
 
-    /// <summary>The engine decision sites (task 403's three <c>OpenBlocks = []</c> sites).</summary>
-    private static readonly Type[] DecisionSites = [typeof(EvaluateActionJobHandler), typeof(ActionPlanEvaluator), typeof(InteractiveRulesService)];
+    /// <summary>The engine decision sites (task 403's <c>OpenBlocks = []</c> sites that are not on a person's path).</summary>
+    private static readonly Type[] DecisionSites = [typeof(EvaluateActionJobHandler), typeof(ActionPlanEvaluator)];
 
     private static readonly Lazy<IReadOnlyList<Type>> BffTypes = new(() => typeof(Program).Assembly.GetTypes());
 
@@ -126,21 +126,31 @@ public sealed class EngineOpenBlockReaderGuardTests
             string.Join("\n", carriers.Select(c => $"{c.Type.FullName}.{c.Member}")));
     }
 
-    // ── 3. Where in the interactive service ──
+    // ── 3. Never in the interactive service ──
 
-    /// <summary>The source methods of <paramref name="type"/> (its nested state machines and closures attributed) that call the reader.</summary>
-    private static string[] MethodsReading(Type type) =>
-        IlCallScan.MethodReferences(IlCallScan.WithNested(type))
-            .Where(r => r.Target.DeclaringType == typeof(EngineOpenBlockReader) && r.Target.Name == nameof(EngineOpenBlockReader.ReadAsync))
-            .Select(r => IlCallScan.SourceMethodName(r.Caller, r.CallerMethod))
+    private const string InteractiveNamespaceSuffix = ".Rules.Interactive";
+
+    /// <summary>The outermost types of a <c>*.Rules.Interactive</c> namespace that call, build or name the reader or its result.</summary>
+    private static Type[] InteractiveUsers(IEnumerable<Type> types) =>
+        UsesOutside(types)
+            .Select(u => u.Type)
+            .Where(t => (t.Namespace ?? "").EndsWith(InteractiveNamespaceSuffix, StringComparison.Ordinal))
             .Distinct()
-            .Order(StringComparer.Ordinal)
             .ToArray();
 
-    [Fact(DisplayName = "411c condition 3: in the interactive service only the commit reads the open blocks; the preview, shown to a person, never does")]
-    public void InTheInteractiveService_OnlyTheCommitReads()
+    [Fact(DisplayName = "411c ruling 1 (c): no type of the interactive service (the person's preview and commit) uses the app-only open-block reader")]
+    public void TheInteractiveService_NeverUsesTheReader()
     {
-        Assert.Equal(new[] { "CommitAsync" }, MethodsReading(typeof(InteractiveRulesService)));
+        var users = InteractiveUsers(BffTypes.Value);
+        Assert.True(users.Length == 0,
+            "The interactive preview and commit evaluate with no open blocks (uac-r2 ruling 1 (c)); a change here goes back to uac-r2. Used by:\n" +
+            string.Join("\n", users.Select(t => t.FullName)));
+
+        // Armed: the real service is in the namespace the pin reads.
+        Assert.EndsWith(InteractiveNamespaceSuffix, typeof(InteractiveRulesService).Namespace, StringComparison.Ordinal);
+        Assert.Equal(new[] { typeof(Controls.Rules.Interactive.OpenBlockReaderControlInteractive) },
+            InteractiveUsers(IlCallScan.WithNested(typeof(Controls.Rules.Interactive.OpenBlockReaderControlInteractive))));
+        Assert.Empty(InteractiveUsers(IlCallScan.WithNested(typeof(OpenBlockReaderControlCaller))));
     }
 
     /// <summary>The outermost types, other than the evaluator and its one caller, that call <see cref="ActionPlanEvaluator.EvaluateAsync"/>.</summary>
@@ -166,14 +176,13 @@ public sealed class EngineOpenBlockReaderGuardTests
         Assert.Empty(EvaluatorCallersOutside(IlCallScan.WithNested(typeof(OpenBlockReaderControlNameOnly))));
     }
 
-    [Fact(DisplayName = "411c condition 3 controls: a call, a type token and a response shape fire; a preview reading fires; a name or a code constant does not")]
+    [Fact(DisplayName = "411c condition 3 controls: a call, a type token and a response shape fire; a name or a code constant does not")]
     public void ThePins_MustFireAndMustNotFire()
     {
         Assert.Contains(UsesOutside(IlCallScan.WithNested(typeof(OpenBlockReaderControlCaller))), u => u.Type == typeof(OpenBlockReaderControlCaller));
         Assert.Contains(UsesOutside(IlCallScan.WithNested(typeof(OpenBlockReaderControlTypeToken))), u => u.Type == typeof(OpenBlockReaderControlTypeToken));
         Assert.Contains(CarriersOutside([typeof(OpenBlockReaderControlResponse)]), c => c.Member == nameof(OpenBlockReaderControlResponse.Blocks));
         Assert.Contains(CarriersOutside([typeof(OpenBlockControlView)]), c => c.Member == nameof(OpenBlockControlView.Blocks));
-        Assert.Equal(new[] { "CommitAsync", "PreviewAsync" }, MethodsReading(typeof(OpenBlockReaderControlInteractive)));
 
         // Must not fire: the reader named (nameof) and its codes used (constants are folded in), an open block on a non-response service type.
         Assert.Empty(UsesOutside(IlCallScan.WithNested(typeof(OpenBlockReaderControlNameOnly))));
@@ -205,14 +214,6 @@ internal sealed record OpenBlockReaderControlResponse(EngineOpenBlocksResult Blo
 
 /// <summary>MUST FIRE (2): a view carrying open blocks.</summary>
 internal sealed record OpenBlockControlView(IReadOnlyList<OpenBlock> Blocks);
-
-/// <summary>MUST FIRE (3): a preview that reads (the commit's read alone is allowed in the real service).</summary>
-internal sealed class OpenBlockReaderControlInteractive(EngineOpenBlockReader reader)
-{
-    internal async Task<int> PreviewAsync() => (await reader.ReadAsync([Guid.NewGuid()], Guid.NewGuid(), null, CancellationToken.None)).Blocks.Count;
-
-    internal async Task<int> CommitAsync() => (await reader.ReadAsync([Guid.NewGuid()], Guid.NewGuid(), null, CancellationToken.None)).Blocks.Count;
-}
 
 /// <summary>MUST NOT FIRE: the reader's name and its code constants.</summary>
 internal static class OpenBlockReaderControlNameOnly

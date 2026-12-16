@@ -18,8 +18,9 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Services.Rules.Evaluation;
 
 /// <summary>
-/// spaarke-rules-engine-r1 task 411c R3 S4 (the task 403 hand-off): the three sites that evaluated with <c>OpenBlocks = []</c> now list the right's
-/// open blocks from <see cref="EngineOpenBlockReader"/>, and take their refusing branch when it cannot answer (uac-r2 condition 4). An open block
+/// spaarke-rules-engine-r1 task 411c R3 S4 (the task 403 hand-off): the two engine decision sites (the evaluate job, recalculation) now list the
+/// right's open blocks from <see cref="EngineOpenBlockReader"/>, and take their refusing branch when it cannot answer (uac-r2 condition 4). The
+/// interactive preview and commit, the person's path, evaluate with none (uac-r2 ruling 1, revised to (c)). An open block
 /// whose rule is not in the release makes the evaluator report a defect naming the block's rule key: that diagnostic is how these tests see that
 /// a block reached the evaluation (and that a left-out one did not).
 /// </summary>
@@ -225,7 +226,7 @@ public class OpenBlockHandOffTests
         ActionEvaluationCodes.Final.Should().Contain(result.Code!);
     }
 
-    // ── The interactive commit (InteractiveRulesService) ──
+    // ── The interactive preview and commit (InteractiveRulesService): uac-r2 ruling 1 revised to (c) ──
 
     private static async Task<EvaluationRig> InteractiveRigAsync()
     {
@@ -240,7 +241,7 @@ public class OpenBlockHandOffTests
             RightSource = rightKnown ? (_, _, _) => Task.FromResult(ActionRightCheck.Matches) : InteractiveRulesService.NoActionRightSource,
         };
 
-    [Fact(DisplayName = "411c S4 condition 3 (must-not-fire): a preview is shown to a person, so it never reads the engine's app-only open blocks")]
+    [Fact(DisplayName = "411c condition 3 (must-not-fire): a preview is shown to a person, so it never reads the engine's app-only open blocks")]
     public async Task Preview_NeverReadsTheEngineBlocks()
     {
         var rig = await InteractiveRigAsync();
@@ -253,36 +254,27 @@ public class OpenBlockHandOffTests
         rig.Rows.OpenBlockReads.Should().Be(0);
     }
 
-    [Fact(DisplayName = "411c S4 (must-fire): the commit, after the right is confirmed, evaluates with the open blocks; a plan they change is refused as stale, nothing executed")]
-    public async Task Commit_EvaluatesWithTheOpenBlocks()
+    [Theory(DisplayName = "411c ruling 1 (c): the commit, the person's path too, evaluates with no open blocks exactly as the preview did: no app-only read, the previewed plan applied (closes and remedies are left to the background job)")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Commit_EvaluatesWithNoOpenBlocks_AsThePreviewDid(bool readerWouldFault)
     {
         var rig = await InteractiveRigAsync();
         var executor = new RecordingExecutor();
         var service = Service(rig, executor);
         var preview = (await service.PreviewAsync(EvaluationRig.ActionId, new InteractivePreviewRequest(Right), Caller, CancellationToken.None)).Value!;
         Add(rig.Rows, OpenMember(Guid.NewGuid()));
+        if (readerWouldFault)
+            FaultTheReader(rig.Rows);
 
         var commit = await service.CommitAsync(EvaluationRig.ActionId, new InteractiveCommitRequest(Right, preview.PlanHash), Caller, "corr-411c", CancellationToken.None);
 
-        commit.Refusal!.ErrorCode.Should().Be(InteractiveCodes.StalePreview);
-        rig.Rows.OpenBlockReads.Should().BeGreaterThan(0);
-        executor.Requests.Should().BeEmpty();
-    }
-
-    [Fact(DisplayName = "411c S4 (must-not-fire): a commit with no open block applies the previewed plan")]
-    public async Task Commit_WithNoOpenBlock_IsNotStale()
-    {
-        var rig = await InteractiveRigAsync();
-        var service = Service(rig, new RecordingExecutor());
-        var preview = (await service.PreviewAsync(EvaluationRig.ActionId, new InteractivePreviewRequest(Right), Caller, CancellationToken.None)).Value!;
-
-        var commit = await service.CommitAsync(EvaluationRig.ActionId, new InteractiveCommitRequest(Right, preview.PlanHash), Caller, "corr-411c", CancellationToken.None);
-
-        commit.Refusal.Should().BeNull();
+        commit.Refusal.Should().BeNull("an open block the person cannot see never makes the commit differ from the preview");
         commit.Value!.PlanHash.Should().Be(preview.PlanHash);
+        rig.Rows.OpenBlockReads.Should().Be(0);
     }
 
-    [Fact(DisplayName = "411c S4: with production's right source (Unavailable) the commit is refused before any open-block read")]
+    [Fact(DisplayName = "411c: with production's right source (Unavailable) the commit is refused, and no open-block read is made")]
     public async Task Commit_WithTheProductionRightSource_ReadsNoBlocks()
     {
         var rig = await InteractiveRigAsync();
@@ -293,28 +285,5 @@ public class OpenBlockHandOffTests
 
         commit.Refusal!.ErrorCode.Should().Be(InteractiveCodes.CommitUnavailable);
         rig.Rows.OpenBlockReads.Should().Be(0);
-    }
-
-    [Theory(DisplayName = "411c S4 condition 4 (must-fire): a commit whose open blocks cannot be read is refused with one constant answer; nothing evaluated or executed")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Commit_WhenTheBlocksCannotBeRead_IsRefused(bool tooLarge)
-    {
-        var rig = await InteractiveRigAsync();
-        var executor = new RecordingExecutor();
-        var service = Service(rig, executor);
-        var preview = (await service.PreviewAsync(EvaluationRig.ActionId, new InteractivePreviewRequest(Right), Caller, CancellationToken.None)).Value!;
-        if (tooLarge)
-            OverfillTheReader(rig.Rows);
-        else
-            FaultTheReader(rig.Rows);
-
-        var commit = await service.CommitAsync(EvaluationRig.ActionId, new InteractiveCommitRequest(Right, preview.PlanHash), Caller, "corr-411c", CancellationToken.None);
-
-        commit.Refusal!.Status.Should().Be(503);
-        commit.Refusal.ErrorCode.Should().Be(InteractiveCodes.OpenBlocksUnavailable);
-        commit.Refusal.ReasonCode.Should().BeNull("the fault and the size cap are one answer");
-        executor.Requests.Should().BeEmpty();
-        rig.Rows.Runs.Should().BeEmpty("no run is recorded");
     }
 }
