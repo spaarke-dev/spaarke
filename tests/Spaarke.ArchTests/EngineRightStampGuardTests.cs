@@ -19,7 +19,8 @@ namespace Spaarke.ArchTests;
 /// <item><b>Who names the right (IL).</b> Only the four reviewed create sites build an <see cref="EngineEventCreate"/> (whose
 /// <see cref="EngineEventCreate.EngineRightId"/> the creator binds): <see cref="PlanExecutor"/> (the job-verified right),
 /// <see cref="ClaimOnlyRow"/> and <see cref="HeldFieldChange"/> (recalculation's matched Task's own right) and
-/// <see cref="CompletionActionEnqueuer"/> (the completed Task's own right). No code re-points a create's right with a <c>with</c>.</item>
+/// <see cref="CompletionActionEnqueuer"/> (the completed Task's own right; task 411c-2: and the missed Task's own right, after K3, for its
+/// TaskMissed Action). No code re-points a create's right with a <c>with</c>.</item>
 /// <item><b>Where the column is named (source).</b> <c>sprk_engineright</c> (any casing, its constant, its bind and every helper named
 /// after it) appears in <c>src/server</c> only in the reviewed rules-engine files (<see cref="NamingFiles"/>), never in
 /// <c>EngineEventWriter.cs</c> (no update path writes it) or any other Rules file (a direct update elsewhere would re-write the stamp). So

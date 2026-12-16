@@ -5,6 +5,7 @@ using NodaTime;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Notify;
 
 namespace Sprk.Bff.Api.Services.Rules.Sweeps.Miss;
@@ -31,7 +32,14 @@ internal sealed record MissSweepRun(
 /// <para><b>Which rows.</b> The M6 query (<see cref="MissQuery"/>) narrows to open engine-origin rows due on or before today's UTC date; each row
 /// is then decided by <see cref="MissDecision.Decide"/>: only an engine-stamped row this application created for nobody has a zone (K3); a row
 /// without a trusted zone is skipped and counted by its <c>ReadOfficeTimeZone</c> code (never UTC); a watch item is counted
-/// <see cref="MissDecision.WatchPendingCode"/> and left alone (task 411c decides the watch rule).</para>
+/// <see cref="MissDecision.WatchPendingCode"/> and left alone (owner decision W1: until Q-404-1).</para>
+/// <para><b>TaskMissed (task 411c-2; design 8.3, FR-21).</b> After the notice and before the mark, a passed deadline records its TaskMissed
+/// Action through <see cref="CompletionActionEnqueuer.RecordMissAsync"/> (the completion Actions' claim and enqueue: one per (Task, due date),
+/// filed under the Task's source Action, about the Task's own K3-checked engine right, evaluated once). Deadlines only: the enqueuer
+/// reads the class from the release (a Watch rule records nothing, W1). A refusal (no trusted right, a forged claim) is counted and logged, and
+/// the Task is still marked: the miss is never held back by the emission. A fault leaves the Task open for the next run, like the notice's, until
+/// the final delivery (<see cref="NoticeRetryDays"/>), when it is a counted drop and the Task is marked. Its own switch,
+/// <see cref="MissSweepOptions.RecordTaskMissed"/>, defaults OFF (counted <see cref="TaskMissedOffCode"/>; the mark and the notice still run).</para>
 /// <para><b>Idempotent and retry-safe.</b> A marked Task is Closed, so a later run never reads it again; the write is bound to the row version and
 /// the due date the miss was decided on, and its run id is deterministic over (Task, due date) (<see cref="MissRunId"/>). A conflict or a fault is
 /// counted and left for the next run (every 15 minutes).</para>
@@ -70,6 +78,18 @@ internal sealed class MissSweepService
     /// <summary>One row's read, notice or mark threw (uac-r2 411 pass 1 F2): counted, the run goes on, the next run retries the row.</summary>
     internal const string RowFaultCode = "miss.row.fault";
 
+    /// <summary>Task 411c-2: the TaskMissed record could not be made now (a release read, a create or a submit fault): the Task is left open, retried.</summary>
+    internal const string TaskMissedRetryCode = "miss.task_missed.retry";
+
+    /// <summary>Task 411c-2: the TaskMissed record still faulted on the final delivery: a counted drop (Warning), and the Task is marked.</summary>
+    internal const string TaskMissedDroppedCode = "miss.task_missed.dropped";
+
+    /// <summary>Task 411c-2: recording the TaskMissed Action is switched off (<see cref="MissSweepOptions.RecordTaskMissed"/>, the default).</summary>
+    internal const string TaskMissedOffCode = "miss.task_missed.off";
+
+    /// <summary>Task 411c-2: a TaskMissed refusal that named no code of its own (the enqueuer always names one; kept so a count is never lost).</summary>
+    internal const string TaskMissedRefusedCode = "miss.task_missed.refused";
+
     /// <summary>The distributed-cache key of the run cursor (uac-r2 411 pass 1 F1).</summary>
     internal const string CursorKey = "rules:miss-sweep:cursor";
 
@@ -79,6 +99,7 @@ internal sealed class MissSweepService
     private readonly IGenericEntityService _dataverse;
     private readonly EngineEventWriter _writer;
     private readonly MissNotifier _notifier;
+    private readonly CompletionActionEnqueuer _actions;
     private readonly DocketingSettingsStore _settings;
     private readonly MissSweepOptions _options;
     private readonly TimeProvider _time;
@@ -89,6 +110,7 @@ internal sealed class MissSweepService
         IGenericEntityService dataverse,
         EngineEventWriter writer,
         MissNotifier notifier,
+        CompletionActionEnqueuer actions,
         DocketingSettingsStore settings,
         IOptions<MissSweepOptions> options,
         TimeProvider time,
@@ -98,6 +120,7 @@ internal sealed class MissSweepService
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _writer = writer ?? throw new ArgumentNullException(nameof(writer));
         _notifier = notifier ?? throw new ArgumentNullException(nameof(notifier));
+        _actions = actions ?? throw new ArgumentNullException(nameof(actions));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _options = options?.Value ?? throw new ArgumentNullException(nameof(options));
         _time = time ?? throw new ArgumentNullException(nameof(time));
@@ -220,11 +243,11 @@ internal sealed class MissSweepService
         // The notice FIRST (task 411d): a notice fault leaves the Task open, so the next run retries both; a mark that does not land
         // after a delivered notice is retried too, and the notice's deterministic outbox row is then found delivered (never sent twice).
         var due = verdict.DueDate!.Value;
+        var final = verdict.LocalToday!.Value >= due.AddDays(NoticeRetryDays);
         MissNoticeResult notice;
         try
         {
-            notice = await _notifier.NotifyAsync(
-                row, due, MissRunId.For(row.Id, due), app, verdict.LocalToday!.Value >= due.AddDays(NoticeRetryDays), ct).ConfigureAwait(false);
+            notice = await _notifier.NotifyAsync(row, due, MissRunId.For(row.Id, due), app, final, ct).ConfigureAwait(false);
         }
         catch (NotifyTransientFaultException ex)
         {
@@ -236,6 +259,9 @@ internal sealed class MissSweepService
 
         foreach (var (code, n) in notice.Counts)
             counts[code] = counts.GetValueOrDefault(code) + n;
+
+        if (!await RecordTaskMissedAsync(row.Id, due, final, counts, correlationId, ct).ConfigureAwait(false))
+            return RowOutcome.Retry;
 
         var result = await MarkAsync(row, verdict, ct).ConfigureAwait(false);
         switch (result.Outcome)
@@ -254,6 +280,54 @@ internal sealed class MissSweepService
                 _logger.LogInformation("[RULES-MISS] Task {TaskId} not marked missed ({Code}): correlation {CorrelationId}.",
                     row.Id, result.ReasonCode, correlationId);
                 return RowOutcome.Skipped;
+        }
+    }
+
+    /// <summary>
+    /// Task 411c-2: the TaskMissed Action of this miss (<see cref="CompletionActionEnqueuer.RecordMissAsync"/>). False when the Task must stay
+    /// open for the next run (a fault before the final delivery); true otherwise, the refusals and the W1 watch hold counted by their code.
+    /// </summary>
+    private async Task<bool> RecordTaskMissedAsync(
+        Guid taskId, DateOnly due, bool final, Dictionary<string, int> counts, string correlationId, CancellationToken ct)
+    {
+        if (!_options.RecordTaskMissed)
+        {
+            Count(counts, TaskMissedOffCode);
+            return true;
+        }
+
+        CompletionRecordResult recorded;
+        try
+        {
+            recorded = await _actions.RecordMissAsync(new MissedTask(taskId, due, MissRunId.For(taskId, due)), correlationId, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[RULES-MISS] Task {TaskId}: the TaskMissed record faulted ({ExceptionType}): correlation {CorrelationId}.",
+                taskId, ex.GetType().Name, correlationId);
+            recorded = new CompletionRecordResult(CompletionRecordState.Unavailable);
+        }
+
+        switch (recorded.State)
+        {
+            case CompletionRecordState.Enqueued:
+                if (recorded.Code is { } recordedCode)
+                    Count(counts, recordedCode); // recorded beside a squatted key (claim_untrusted): counted as well as logged
+                return true;
+            case CompletionRecordState.Unavailable when !final:
+                Count(counts, TaskMissedRetryCode);
+                _logger.LogWarning("[RULES-MISS] Task {TaskId} not marked missed ({Code}, {RecordCode}); the next run retries it: correlation {CorrelationId}.",
+                    taskId, TaskMissedRetryCode, recorded.Code, correlationId);
+                return false;
+            case CompletionRecordState.Unavailable:
+                Count(counts, TaskMissedDroppedCode);
+                _logger.LogWarning("[RULES-MISS] Task {TaskId}: no TaskMissed Action on the final delivery ({Code}, {RecordCode}); marked anyway: correlation {CorrelationId}.",
+                    taskId, TaskMissedDroppedCode, recorded.Code, correlationId);
+                return true;
+            default:
+                // A refusal or the W1 watch hold: counted and logged by the enqueuer (ids and codes only); the miss itself is still marked.
+                Count(counts, recorded.Code ?? TaskMissedRefusedCode);
+                return true;
         }
     }
 
