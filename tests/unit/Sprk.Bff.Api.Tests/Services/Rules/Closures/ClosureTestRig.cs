@@ -486,6 +486,7 @@ internal sealed class ClosureTestRig
             (EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, SourceAction)),
             (EngineEventColumns.IntentKey, intentKey ?? IntentKeyOf(member)),
             (EngineEventColumns.RunId, Run.ToString("D")),
+            (EngineEventColumns.EngineRight, new EntityReference(EngineEventColumns.EngineRightTable, Right)), // task 411c R3: the creator's stamp
             (ClosureService.CreatedByColumn, new EntityReference("systemuser", creator ?? Engine)),
             (ClosureService.CreatedOnColumn, CreatedOn),
             (EngineEventColumns.BlockId, block ?? Block),
@@ -509,6 +510,7 @@ internal sealed class ClosureTestRig
             (EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, SourceAction)),
             (EngineEventColumns.IntentKey, IntentKeyOf(member)),
             (EngineEventColumns.RunId, Run.ToString("D")),
+            (EngineEventColumns.EngineRight, new EntityReference(EngineEventColumns.EngineRightTable, Right)), // task 411c R3: the creator's stamp
             (ClosureService.CreatedByColumn, new EntityReference("systemuser", Engine)),
             (ClosureService.CreatedOnColumn, CreatedOn),
             (EngineEventColumns.BlockId, Block),

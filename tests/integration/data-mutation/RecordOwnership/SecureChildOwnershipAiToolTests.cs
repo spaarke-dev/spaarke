@@ -1072,6 +1072,9 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
                 // spaarke-rules-engine-r1 task 403: the engine's provenance self-lookup (task 300 script: schema sprk_SourceAction;
                 // live casing checked by task 700 when the column is applied).
                 ("sprk_sourceaction", "sprk_event", "sprk_SourceAction"),
+                // spaarke-rules-engine-r1 task 411c (R3): the engine's own right lookup (scripts/rules/Deploy-RulesEventSchema.ps1: schema
+                // sprk_EngineRight, a lookup to sprk_ipright; live casing checked by task 700 when the column is applied).
+                ("sprk_engineright", "sprk_ipright", "sprk_EngineRight"),
                 // Field mapping task 031: the typed event route's analysis regarding and event type (live navigation properties:
                 // Spaarke.Dataverse.Models GetEventNavigationProperty).
                 ("sprk_regardinganalysis", "sprk_analysis", "sprk_RegardingAnalysis"),

@@ -162,7 +162,7 @@ public sealed class CreateTaskHandlerTests
         var columns = new CreateTaskHandler().ClaimColumns(Context(Member("t6", "response", due: new LocalDate(2027, 6, 1), bar: new LocalDate(2027, 6, 1))));
 
         var body = () => EngineEventCreator.BodyOf(new EngineRunRoute(EngineRunKind.Evaluation, Run),
-            new EngineEventCreate(Action, "sha256:" + new string('b', 64), new EngineEventStamp(Rule.RuleKey, "7", "r", Rule.ContentHash),
+            new EngineEventCreate(Action, Guid.NewGuid(), "sha256:" + new string('b', 64), new EngineEventStamp(Rule.RuleKey, "7", "r", Rule.ContentHash),
                 EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
             { Columns = columns });
         body.Should().NotThrow("the creator refuses a handler that names a stamp, the origin, the owner or a filing lookup");

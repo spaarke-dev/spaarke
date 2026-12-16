@@ -202,7 +202,7 @@ internal sealed class RecalculationWorld
     }
 
     public Task<RecalculationChangeSet> ComputeAsync(Guid run, OutcomePlan plan, string release) =>
-        Service().ComputeAsync(run, [new RecalculationInput(Action, plan, release)], CancellationToken.None);
+        Service().ComputeAsync(run, [new RecalculationInput(Action, plan, release, Right)], CancellationToken.None);
 
     // ── Reading and editing ──
 
@@ -315,6 +315,8 @@ internal sealed class RecalculationWorld
                 ["modifiedby"] = new EntityReference("systemuser", App),
                 [EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, create.SourceActionId),
                 [EngineEventCreator.RegardingEventColumn] = new EntityReference(EngineEventColumns.Table, create.SourceActionId),
+                // Task 411c R3: the bind the body carries (sprk_EngineRight@odata.bind), stored as the lookup it sets.
+                [EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, create.EngineRightId),
                 ["test_order"] = Interlocked.Increment(ref _order),
                 ["versionnumber"] = 1L,
             };

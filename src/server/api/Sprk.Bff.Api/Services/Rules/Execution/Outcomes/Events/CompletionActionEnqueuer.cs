@@ -39,8 +39,18 @@ internal static class CompletionCodes
     /// </summary>
     internal const string StampMismatch = "rules.completion.stamp_mismatch";
 
+    /// <summary>
+    /// Task 411c R3 (uac-r2 ruling C): the completed Task has no trusted engine right (<see cref="EngineEventColumns.ReadEngineRight"/>: no
+    /// <c>sprk_engineright</c>, or not an engine row this application created for nobody). Nothing recorded; never another lookup in its place.
+    /// </summary>
+    internal const string EngineRightUntrusted = "rules.completion.engine_right_untrusted";
+
+    /// <summary>Task 411c R3 (uac-r2 ruling C): the caller's right is not the completed Task's own engine right. Nothing recorded.</summary>
+    internal const string RightMismatch = "rules.completion.right_mismatch";
+
     /// <summary>Every code, for the length test.</summary>
-    internal static readonly IReadOnlyList<string> All = [TaskNotFound, NotEngineTask, NoSourceAction, RecordsNothing, NoTaskType, StampMismatch];
+    internal static readonly IReadOnlyList<string> All =
+        [TaskNotFound, NotEngineTask, NoSourceAction, RecordsNothing, NoTaskType, StampMismatch, EngineRightUntrusted, RightMismatch];
 }
 
 /// <summary>
@@ -90,7 +100,8 @@ internal static class CompletionActionKey
 }
 
 /// <summary>A Task outcome as recorded, given to <see cref="CompletionActionEnqueuer"/>. Ids, a code and a date only (ADR-015).</summary>
-/// <param name="RightId">The right the Task is about (the key's right; the evaluation's right).</param>
+/// <param name="RightId">The right the caller says the Task is about: a cross-check only (task 411c R3, uac-r2 ruling C). The key's right and the
+/// evaluation's right are the completed Task's own <c>sprk_engineright</c>; a caller's right that is not it records nothing.</param>
 /// <param name="TaskEventId">The completed Task's <c>sprk_event</c> row. Its type code, block, member and stamps are read from the row.</param>
 /// <param name="Outcome">The catalog outcome recorded.</param>
 /// <param name="CompletionDate">The completion date (the completion Action's base date).</param>
@@ -212,12 +223,29 @@ internal sealed class CompletionActionEnqueuer
             return new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.StampMismatch);
         }
 
-        var key = outcome.Period is { } period ? CompletionActionKey.For(outcome.RightId, action.TypeCode, period) : action.ActionId;
+        // Task 411c R3 (uac-r2 ruling C): the completion Action is about the completed Task's own engine right, K3-checked, never another lookup;
+        // the caller's right is a cross-check only, and one that disagrees records nothing.
+        var read = EngineEventColumns.ReadEngineRight(task, app);
+        if (read.RightId is not { } rightId)
+        {
+            _logger.LogWarning("[RULES-COMPLETION] Task {TaskId}: no trusted engine right ({Code}: {Reason}); nothing recorded.",
+                outcome.TaskEventId, CompletionCodes.EngineRightUntrusted, read.ReasonCode);
+            return new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.EngineRightUntrusted);
+        }
+
+        if (rightId != outcome.RightId)
+        {
+            _logger.LogWarning("[RULES-COMPLETION] Task {TaskId}: the caller's right {CallerRightId} is not the Task's engine right {RightId} ({Code}); nothing recorded.",
+                outcome.TaskEventId, outcome.RightId, rightId, CompletionCodes.RightMismatch);
+            return new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.RightMismatch);
+        }
+
+        var key = outcome.Period is { } period ? CompletionActionKey.For(rightId, action.TypeCode, period) : action.ActionId;
         var route = new EngineRunRoute(EngineRunKind.Evaluation, CompletionActionKey.RunIdFor(key, outcome.TaskEventId.ToString("D")));
         var stamp = new EngineEventStamp(
             Text(task, EngineEventColumns.RuleKey)!, Text(task, EngineEventColumns.RuleVersion)!, Text(task, EngineEventColumns.ReleaseId)!,
             Text(task, EngineEventColumns.ContentHash)!);
-        var create = new EngineEventCreate(parent, key, stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
+        var create = new EngineEventCreate(parent, rightId, key, stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
         {
             Columns = new Dictionary<string, object?>(StringComparer.Ordinal)
             {
@@ -252,10 +280,10 @@ internal sealed class CompletionActionEnqueuer
                 return new CompletionRecordResult(CompletionRecordState.Unavailable, created.Code);
         }
 
-        await _jobs.SubmitJobAsync(EvaluateActionJobHandler.CreateJob(new EvaluateActionPayload(actionEventId, outcome.RightId), correlationId), ct)
+        await _jobs.SubmitJobAsync(EvaluateActionJobHandler.CreateJob(new EvaluateActionPayload(actionEventId, rightId), correlationId), ct)
             .ConfigureAwait(false);
         _logger.LogInformation("[RULES-COMPLETION] Task {TaskId}: completion Action {ActionId} recorded; its evaluation is enqueued for right {RightId}.",
-            outcome.TaskEventId, actionEventId, outcome.RightId);
+            outcome.TaskEventId, actionEventId, rightId);
         return new CompletionRecordResult(CompletionRecordState.Enqueued, null, actionEventId);
     }
 
@@ -263,7 +291,7 @@ internal sealed class CompletionActionEnqueuer
     {
         var query = new QueryExpression(EngineEventColumns.Table)
         {
-            ColumnSet = new ColumnSet([.. EngineTaskOrigin.TaskColumns, EngineEventColumns.BlockId, CreateTaskHandler.TypeCodeColumn]),
+            ColumnSet = new ColumnSet([.. EngineTaskOrigin.TaskColumns, EngineEventColumns.BlockId, CreateTaskHandler.TypeCodeColumn, EngineEventColumns.EngineRight]),
             TopCount = 1,
         };
         query.Criteria.AddCondition($"{EngineEventColumns.Table}id", ConditionOperator.Equal, taskId);
