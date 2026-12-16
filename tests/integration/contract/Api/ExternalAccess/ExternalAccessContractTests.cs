@@ -991,7 +991,6 @@ public sealed class ExternalAccessContractFixture : WebApplicationFactory<Progra
                 ["DocumentIntelligence:AiSearchKey"] = "test-search-key",
                 ["DocumentIntelligence:RecordMatchingEnabled"] = "true",
                 ["Analysis:Enabled"] = "true",
-                ["Analysis:UseStubResolver"] = "true",
                 ["OfficeRateLimit:Enabled"] = "false",
                 ["Redis:Enabled"] = "false",
                 ["Redis:AllowInMemoryFallback"] = "true",
