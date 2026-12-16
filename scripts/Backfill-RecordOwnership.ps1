@@ -32,7 +32,8 @@
 
     WHICH TEAM — record-first, the SAME order RecordOwnershipResolver applies to new creates:
       sprk_document : the filed record — sprk_matter, sprk_project, sprk_invoice, sprk_workassignment, then the
-                      related-family slots the save also writes: sprk_relatedevent, sprk_relatedtodo, sprk_relatedcontact.
+                      related-family slots the save also writes: sprk_relatedevent, sprk_relatedtodo. (sprk_relatedcontact is NOT a source:
+                      a contact is not an ownership parent.)
       sprk_todo     : the record regarding (matter / project / invoice), then the document, then the communication.
       sprk_externalrecordaccess (unified-access-control-r2 task 099b, D-11, #1010): the grant's ROOT — sprk_project,
                       sprk_matter, sprk_workassignment (a grant binds exactly one) — the SAME parent the BFF's grant core
@@ -176,10 +177,12 @@ $TargetOrder = @{
         'sprk_project'        = 'sprk_projects'
         'sprk_invoice'        = 'sprk_invoices'
         'sprk_workassignment' = 'sprk_workassignments'
-        # The related-family slots the Office save ALSO writes (DocumentAssociationMap: event, todo, contact).
+        # The related-family slots the Office save ALSO writes (DocumentAssociationMap: event, todo). This list MUST match the
+        # resolver's ownership parents: a slot whose target is not in RecordOwnershipResolver.OwnershipParentEntities is NOT an
+        # owner source. sprk_relatedcontact is deliberately absent (a contact is not an ownership parent; re-owning to a
+        # contact's BU default team would strand a message attachment from the message it was filed from).
         'sprk_relatedevent'   = 'sprk_events'
         'sprk_relatedtodo'    = 'sprk_todos'
-        'sprk_relatedcontact' = 'contacts'
     }
     'sprk_todo'     = [ordered]@{
         'sprk_regardingmatter'        = 'sprk_matters'

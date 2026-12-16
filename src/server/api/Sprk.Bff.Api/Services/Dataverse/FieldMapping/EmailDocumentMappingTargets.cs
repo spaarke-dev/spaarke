@@ -12,7 +12,7 @@ namespace Sprk.Bff.Api.Services.Dataverse.FieldMapping;
 /// <c>FieldMappingPushFamily.PreviewAsync</c>, ordinary and family mode) and Repair (<c>RecordCreationService.RepairMappingAsync</c>).
 /// </summary>
 /// <remarks>
-/// <para><b>The rule.</b> (a) On every document, its parent document and the communication it comes from
+/// <para><b>The rule.</b> (a) On every document, its parent document, the communication it comes from and its source type
 /// (<see cref="AlwaysRefusedColumns"/>) are never a mapping target. (b) On an <b>email document</b> (an archived <c>.eml</c> or an
 /// attachment of an email communication), none of its record lookups (<see cref="DocumentLinkFields.All"/>: the direct matter,
 /// project, invoice and work assignment, every <c>sprk_related*</c>, and <c>sprk_email</c>) is a mapping target either: the
@@ -41,12 +41,15 @@ internal static class EmailDocumentMappingTargets
     /// <summary>The table the rule is about.</summary>
     internal const string DocumentTable = ExternalDocumentNarrowing.DocumentTable;
 
-    /// <summary>The document's link to its parent document and to the communication it comes from: never a mapping target, on any
-    /// document.</summary>
+    /// <summary>The document's link to its parent document and to the communication it comes from, and its source type: never a
+    /// mapping target, on any document. The source type (uac-r2 review, 2026-12-15) decides whether a document linked to a
+    /// communication is one of its email attachments (<see cref="Sprk.Bff.Api.Services.Communication.EmailDocumentClassifier"/>),
+    /// so a rule writing it would reclassify an email document, or make an ordinary one move with a communication.</summary>
     internal static readonly IReadOnlySet<string> AlwaysRefusedColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         ExternalDocumentNarrowing.ParentDocumentAttribute,
         ExternalDocumentNarrowing.RelatedCommunicationAttribute,
+        Sprk.Bff.Api.Services.Communication.EmailDocumentClassifier.SourceTypeColumn,
     };
 
     /// <summary>The columns never a mapping target on an email document: every record lookup of <see cref="DocumentLinkFields.All"/>
@@ -181,8 +184,18 @@ internal static class EmailDocumentMappingTargets
     /// <summary>The warning naming a rule (or its value) skipped under this rule: the target column and the code, never a
     /// value. The same words on every surface.</summary>
     internal static string SkipWarning(string column) =>
-        $"Field-mapping rule targeting \"{column}\" was skipped for an email document: an email document's record links follow " +
-        $"its email and are not set by a field-mapping rule ({ReasonCode}).";
+        IsSourceType(column)
+            // The source type is refused on every document, not only an email document, so the words are not about email links.
+            ? $"Field-mapping rule targeting \"{column}\" was skipped: a mapping can't set a document's source type ({ReasonCode})."
+            : $"Field-mapping rule targeting \"{column}\" was skipped for an email document: an email document's record links follow " +
+              $"its email and are not set by a field-mapping rule ({ReasonCode}).";
+
+    private static bool IsSourceType(string? column) =>
+        !string.IsNullOrWhiteSpace(column) &&
+        string.Equals(
+            Sprk.Bff.Api.Services.Access.SecureRootInheritance.NormalizeColumn(column.Trim()),
+            Sprk.Bff.Api.Services.Communication.EmailDocumentClassifier.SourceTypeColumn,
+            StringComparison.OrdinalIgnoreCase);
 
     private static bool IsDocumentTable(string? table) =>
         string.Equals(table?.Trim(), DocumentTable, StringComparison.OrdinalIgnoreCase);

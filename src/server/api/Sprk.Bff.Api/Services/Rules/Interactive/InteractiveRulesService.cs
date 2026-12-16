@@ -152,7 +152,9 @@ internal sealed class InteractiveRulesService
                     intent.Rule.Version,
                     (intent as CreateTaskIntent)?.TypeCode,
                     string.IsNullOrEmpty(intent.MemberKey) ? null : intent.MemberKey,
-                    RuleExplainer.ExplainIntent(intent, intent.Rule.Assurance, plan.Release)));
+                    RuleExplainer.ExplainIntent(intent, intent.Rule.Assurance, plan.Release),
+                    IsoDate(DueDateOf(intent)),
+                    IsoDate((intent as CreateTaskIntent)?.FinalDueDate)));
             }
         }
         catch (ExplanationException)
@@ -265,7 +267,7 @@ internal sealed class InteractiveRulesService
 
     private sealed record Evaluated(
         OutcomePlan Plan, string Hash, string AsOfText, string ReleaseId, string ReleaseContentHash, string TypeCode, Instant EvaluatedAt,
-        Sprk.Bff.Api.Services.Rules.Facts.FactSnapshot Facts, bool SyntheticFacts);
+        Sprk.Bff.Api.Services.Rules.Facts.FactSnapshot Facts, bool SyntheticFacts, IReadOnlyDictionary<string, string> OfficeZones);
 
     /// <summary>
     /// Review F4 (NFR-07): records the interactive run through the one run recorder, exactly as the background job does
@@ -346,7 +348,8 @@ internal sealed class InteractiveRulesService
         // A run that began executing keeps the version it recorded; a new one records the version in force now.
         var runSettingsVersion = state.Execution is not null && !string.IsNullOrEmpty(state.SettingsVersion) ? state.SettingsVersion : settingsVersion;
         var request0 = new PlanExecutionRequest(
-            runId, actionId, right, request.FamilyId, current.ReleaseId, runSettingsVersion, correlationId, current.Plan);
+            runId, actionId, right, request.FamilyId, current.ReleaseId, runSettingsVersion, correlationId, current.Plan,
+            OfficeZones: current.OfficeZones); // task 411-pre: the calendars of the release this plan was evaluated under
 
         if (RunRecorder.IsComplete(start.PriorStatus))
         {
@@ -553,6 +556,9 @@ internal sealed class InteractiveRulesService
                 Settings = new EvaluationSettings { EngineVersion = EvaluateActionJobHandler.EngineVersion, Release = content.ReleaseId },
                 AsOf = asOf,
                 CalendarKnownAt = evaluatedAt,
+                // Task 411c R3 (uac-r2 ruling 1, revised to (c), 2026-12-15): preview and commit both evaluate with no open blocks. This is the
+                // person's path, so it never reads the engine's app-only open blocks; closes and remedies of earlier blocks are left to the
+                // background evaluate job. Pinned by EngineOpenBlockReaderGuardTests; any change here goes back to uac-r2.
                 OpenBlocks = [],
             });
         }
@@ -564,10 +570,21 @@ internal sealed class InteractiveRulesService
 
         var synthetic = _facts is FactResolverSelector { Source: FactSource.Synthetic } || snapshot.Source == FactSource.Synthetic;
         return (new Evaluated(plan, PlanJson.Hash(plan), LocalDatePattern.Iso.Format(asOf), content.ReleaseId, index.Key.ContentHash, typeCode!, evaluatedAt,
-            snapshot, synthetic), null);
+            snapshot, synthetic, PlanExecutionRequest.OfficeZonesOf(content.Calendars)), null);
     }
 
     private static InteractiveRefusal Refusal(int status, string code, string detail) => new(status, code, detail);
+
+    /// <summary>The due date an intent plans: a CreateTask's due date, or a renewal period's; null for any other intent.</summary>
+    private static LocalDate? DueDateOf(PlanIntent intent) => intent switch
+    {
+        CreateTaskIntent task => task.DueDate,
+        RaiseRenewalIntent renewal => renewal.DueDate,
+        _ => null,
+    };
+
+    /// <summary>A calendar date in canonical ISO form (<c>yyyy-MM-dd</c>, invariant); null when there is none.</summary>
+    private static string? IsoDate(LocalDate? date) => date is { } d ? LocalDatePattern.Iso.Format(d) : null;
 
     /// <summary>The shape of a plan hash: <c>sha256:</c> and 64 lowercase hex digits. A malformed one is a 400, not a stale preview.</summary>
     private static bool PlanHashShape(string hash) =>

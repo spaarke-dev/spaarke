@@ -203,6 +203,7 @@ public class RuleSchemaMirrorTests : IDisposable
     public static IEnumerable<object[]> ClosedSets() =>
     [
         [typeof(RuleType), "/properties/ruleType/enum", Array.Empty<string>()],
+        [typeof(RuleStage), "/properties/stage/enum", Array.Empty<string>()],
         [typeof(ContentAssurance), "/$defs/assurance/enum", Array.Empty<string>()],
         [typeof(RuleMigrationConfidence), "/properties/migrationConfidence/enum", Array.Empty<string>()],
         [typeof(RuleHitPolicy), "/properties/hitPolicy/enum", Array.Empty<string>()],

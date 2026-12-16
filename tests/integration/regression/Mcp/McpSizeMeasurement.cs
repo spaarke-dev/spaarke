@@ -372,7 +372,7 @@ internal static class McpSizeMeasurement
 
         add(
             "spaarke_get_matter_finance",
-            "300 spend signals of 1,000-character messages (the route's body is unbounded; the tool keeps 20)",
+            "300 alerts with 2,000-character non-ASCII sentences (the column's limit; the tool keeps 20, each sentence clipped to 200)",
             GetMatterFinanceTool.ResultOf(new FinanceSummaryDto
             {
                 MatterId = Guid.NewGuid(),
@@ -381,8 +381,8 @@ internal static class McpSizeMeasurement
                 BudgetVariance = 18749.50m,
                 VelocityPct = 12.5m,
                 GeneratedAt = new DateTime(2026, 11, 20, 8, 30, 0, DateTimeKind.Utc),
-                ActiveSignals = Enumerable.Range(0, 300).Select(i => new SpendSignalDto { SignalType = "BudgetWarning", Severity = "Warning", Message = new string('語', 1000) + i }).ToList(),
-            }),
+                ActiveSignals = Enumerable.Range(0, 300).Select(i => new SpendSignalDto { SignalType = "Utilization", Severity = "Warning", Message = new string('語', 2000) + i }).ToList(),
+            }, alertsRead: true),
             string.Empty);
 
         var summaryRead = new RecordTopicReadResult(

@@ -165,7 +165,7 @@ public partial class SignalReevaluationJobTests
         result.Success.Should().BeTrue(result.ErrorMessage);
         perPolicy.Should().BeEquivalentTo(off.Select(p => SignalWriter.DedupeKeyPolicyPrefix(p.Code)), "the sweep falls back to every policy");
         EvidenceWrites(h).Should().ContainSingle().Which.Should().Be((redacts, EvidenceAlreadyRedacted()));
-        h.Log.Should().Contain(e => e.Level == LogLevel.Warning && e.Exception is TimeoutException
+        h.Log.Should().Contain(e => e.Level == LogLevel.Warning && e.Exception == null && e.Message.Contains(nameof(TimeoutException))
             && e.Message.Contains("every Off or Retired policy"));
     }
 

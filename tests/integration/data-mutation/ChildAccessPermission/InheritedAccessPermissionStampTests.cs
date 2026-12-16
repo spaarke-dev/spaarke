@@ -157,16 +157,18 @@ public class InheritedAccessPermissionStampTests
     [Fact]
     public async Task ResolveInheritedAccessPermissionAsync_AnAddedStandardParent_DoesNotHideTheRestrictedParentTheRowAlreadyHas()
     {
-        // The inbound association engine ADDS a regarding and never clears one: the row's stored matter still counts.
+        // An update that ADDS a regarding and never clears one: the row's stored matter still counts. #4311: shown on an Event
+        // (the inbound association engine's communication now takes the document decision after its write, and this member
+        // gives a communication no value: the fence).
         var restrictedMatter = Root("sprk_matter", Restricted);
         var standardProject = Root("sprk_project", Standard);
-        var communication = Row("sprk_communication", ("sprk_regardingmatter", "sprk_matter", restrictedMatter));
+        var row = Row("sprk_event", ("sprk_regardingmatter", "sprk_matter", restrictedMatter));
         var update = new Dictionary<string, object>
         {
             ["sprk_regardingproject"] = new EntityReference("sprk_project", standardProject),
         };
 
-        var level = await Resolver().ResolveInheritedAccessPermissionAsync("sprk_communication", update, communication);
+        var level = await Resolver().ResolveInheritedAccessPermissionAsync("sprk_event", update, row);
 
         level.Should().Be(Restricted);
     }
@@ -174,13 +176,13 @@ public class InheritedAccessPermissionStampTests
     [Theory]
     [InlineData("sprk_todo", true)]
     [InlineData("sprk_event", true)]
-    [InlineData("sprk_communication", true)]
+    [InlineData("sprk_communication", false)]
     [InlineData("sprk_document", false)]
-    public async Task StampAsync_UnderARestrictedMatter_CarriesTheInheritedValue_ExceptOnADocument(string host, bool carries)
+    public async Task StampAsync_UnderARestrictedMatter_CarriesTheInheritedValue_ExceptOnARowThatRecordsItsOwnNarrowing(string host, bool carries)
     {
-        // Task 189 (D7 T7a), the stamp-path fence. Must fire: a document passed through the stamp path gets NO
-        // sprk_accesspermission in its payload (it holds max(own, inherited), written only by DecideDocument's writers).
-        // Must not fire: a To Do, Event or Communication stamp still carries its inherited value, in both payload shapes.
+        // Task 189 (D7 T7a), the stamp-path fence. Must fire: a document, and since #4311 a communication, passed through the
+        // stamp path gets NO sprk_accesspermission in its payload (it holds max(own, inherited), written only by
+        // DecideDocument's writers). Must not fire: a To Do or Event stamp still carries its inherited value, in both shapes.
         var matter = Root("sprk_matter", Restricted);
         var entity = new Entity(host);
         var fields = new Dictionary<string, object>();
@@ -198,7 +200,7 @@ public class InheritedAccessPermissionStampTests
         }
         else
         {
-            entity.Contains(Column).Should().BeFalse("a document's value is never written by the stamp path");
+            entity.Contains(Column).Should().BeFalse("a document's or communication's value is never written by the stamp path");
             fields.Should().NotContainKey(Column);
             fromEntity.InheritedAccessPermission.Should().BeNull();
             fromFields.InheritedAccessPermission.Should().BeNull();

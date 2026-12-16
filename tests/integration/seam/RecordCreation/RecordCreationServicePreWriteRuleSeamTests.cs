@@ -72,8 +72,19 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         entities
             .Setup(e => e.RetrieveMultipleAsync(It.IsAny<FetchExpression>(), It.IsAny<CancellationToken>()))
             .Returns((FetchExpression q, CancellationToken ct) => world.RetrieveMultipleAsync(q, ct));
-        return new CoreAncestorResolver(entities.Object, SecureChildShareWorld.ColumnProbe(), NullLogger<CoreAncestorResolver>.Instance);
+        var probe = SecureChildShareWorld.ColumnProbe();
+        return new CoreAncestorResolver(entities.Object, async (table, ct) =>
+        {
+            // #4311 F3-1: an environment where the schema script gave communications their record column.
+            var columns = await probe(table, ct);
+            return _communicationsHaveAccessRecordColumn && string.Equals(table, "sprk_communication", StringComparison.OrdinalIgnoreCase)
+                ? new HashSet<string>(columns, StringComparer.OrdinalIgnoreCase) { Sprk.Bff.Api.Services.Access.AccessInheritance.Column }
+                : columns;
+        }, NullLogger<CoreAncestorResolver>.Instance);
     }
+
+    /// <summary>#4311 F3-1: whether <see cref="InheritResolver"/>'s probe reports <c>sprk_accessinheritance</c> on communications.</summary>
+    private bool _communicationsHaveAccessRecordColumn;
 
     // =====================================================================================
     // UAC-r2 F-1: I-16 runs, and runs between the I-1 re-stamp and the sharee mirror

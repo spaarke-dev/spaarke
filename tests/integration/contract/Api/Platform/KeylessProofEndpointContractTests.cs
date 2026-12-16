@@ -197,7 +197,6 @@ public sealed class KeylessProofHost : WebApplicationFactory<Program>
             ["DocumentIntelligence:AiSearchEndpoint"] = "https://test.search.windows.net",
             ["DocumentIntelligence:AiSearchKey"] = "test-search-key",
             ["Analysis:Enabled"] = "true",
-            ["Analysis:UseStubResolver"] = "true",
             ["AzureOpenAI:Endpoint"] = "https://test.openai.azure.com/",
             ["AzureOpenAI:ChatModelName"] = "gpt-4o",
             ["ModelSelector:DefaultModel"] = "gpt-4o",
