@@ -10,8 +10,11 @@ using Microsoft.Extensions.Time.Testing;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
+using Azure.Messaging.ServiceBus;
 using Spaarke.Rules.Plans;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ai.Nodes;
 using Sprk.Bff.Api.Services.ExternalAccess;
@@ -21,7 +24,10 @@ using Sprk.Bff.Api.Services.Notifications.Envelopes;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Services.Rules.Sweeps.Miss;
+using Sprk.Bff.Api.Tests.Services.Rules.Store;
 using Sprk.Bff.Api.Tests.AccessControl;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
 
@@ -53,6 +59,9 @@ internal sealed class MissWorld
     internal static readonly Guid ParalegalContact = Guid.Parse("41100000-0000-4000-8000-0000000c0d00");
     internal static readonly Guid UserP = Guid.Parse("41100000-0000-4000-8000-0000000e0d00");
 
+    /// <summary>Task 411c-2: the right every Task of this world is stamped with (<c>sprk_engineright</c>), unless a test says otherwise.</summary>
+    internal static readonly Guid Right = Guid.Parse("41100000-0000-4000-8000-0000000f0000");
+
     private int _nextTask;
 
     public MissWorld()
@@ -76,6 +85,23 @@ internal sealed class MissWorld
             .ReturnsAsync((Guid user, CancellationToken _) => ExternalReadFaults.Contains(user)
                 ? throw new TimeoutException("Simulated identity read fault")
                 : ExternalUsers.Contains(user));
+        var bus = new Mock<IOptions<ServiceBusOptions>>();
+        bus.Setup(o => o.Value).Returns(new ServiceBusOptions
+        {
+            QueueName = "test-jobs",
+            CommunicationQueueName = "test-comms",
+            ConnectionString = "Endpoint=sb://test.servicebus.windows.net/;SharedAccessKeyName=k;SharedAccessKey=v",
+        });
+        Jobs = new Mock<JobSubmissionService>(MockBehavior.Strict, bus.Object, Mock.Of<ILogger<JobSubmissionService>>(), new Mock<ServiceBusClient>().Object);
+        Jobs.Setup(j => j.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>()))
+            .Returns<JobContract, CancellationToken>((job, _) =>
+            {
+                if (FailSubmit)
+                    return System.Threading.Tasks.Task.FromException(new TimeoutException("Simulated queue fault"));
+                Submitted.Add(job);
+                return System.Threading.Tasks.Task.CompletedTask;
+            });
+        Creator = new RowCreator(this);
         Dataverse.Setup(d => d.BulkUpdateIfRowVersionsMatchAsync(EngineEventColumns.Table, It.IsAny<List<(Guid id, Dictionary<string, object> fields, long rowVersion)>>(), It.IsAny<CancellationToken>()))
             .Returns<string, List<(Guid id, Dictionary<string, object> fields, long rowVersion)>, CancellationToken>((_, updates, _) => BulkWrite(updates));
     }
@@ -236,9 +262,106 @@ internal sealed class MissWorld
     /// <summary>When set, a write that names this row throws a fault that is neither a conflict nor a not-found (uac-r2 411 pass 1 F2).</summary>
     public Guid? FaultOnWrite { get; set; }
 
+    // ── Task 411c-2: the TaskMissed record (the completion enqueuer over this store, an engine creator that writes into it, a job queue) ──
+
+    /// <summary>The release content of the committed draft release (US-DES-CPA v1 is a DeadlineFamily, US-DES-HAGUE-REFUSAL v1 a Watch).</summary>
+    internal static readonly Lazy<ReleaseBundleContent> Release = new(() => ReleaseBundleReader.Read(RulesReleaseFiles.CanonicalBundle).Content!);
+
+    internal const string DeadlineRule = "US-DES-CPA";
+    internal const string WatchRule = "US-DES-HAGUE-REFUSAL";
+
+    /// <summary>What the stamped release read answers (default: the committed release, found). A throwing function is a read fault.</summary>
+    public Func<string, ReleaseContentRead> ReleaseRead { get; set; } = _ => new ReleaseContentRead(ReleaseContentState.Found, Release.Value);
+
+    /// <summary>The release ids the TaskMissed path asked for.</summary>
+    public List<string> ReleaseReads { get; } = [];
+
+    public Mock<JobSubmissionService> Jobs { get; }
+
+    /// <summary>Every evaluation job submitted, in order.</summary>
+    public List<JobContract> Submitted { get; } = [];
+
+    /// <summary>When set, a job submission throws (a queue fault).</summary>
+    public bool FailSubmit { get; set; }
+
+    public RowCreator Creator { get; }
+
+    public ILogger<CompletionActionEnqueuer> ActionsLogger { get; set; } = NullLogger<CompletionActionEnqueuer>.Instance;
+
+    /// <summary>The completion enqueuer (its TaskMissed path) over this store.</summary>
+    public CompletionActionEnqueuer Actions() => new(
+        Dataverse.Object, Creator, Jobs.Object, new ReleaseRulesReader(null!, null!, NullLogger<ReleaseRulesReader>.Instance), ActionsLogger)
+    {
+        ReleaseSource = (id, _) =>
+        {
+            ReleaseReads.Add(id);
+            return System.Threading.Tasks.Task.FromResult(ReleaseRead(id));
+        },
+    };
+
+    /// <summary>The TaskMissed Actions created in this store (rows of type SYS.TASK.MISSED).</summary>
+    public IReadOnlyList<Entity> MissedActions => Rows.Values
+        .Where(r => r.GetAttributeValue<string>("sprk_eventtypecode") == TaskMissedAction.TypeCode).ToList();
+
+    /// <summary>
+    /// The engine create for this store: the real body (<see cref="EngineEventCreator.BodyOf"/>, so a bad create throws as in production), the
+    /// intent key as an alternate key over every row of the store, and the row written as the one server create writes it (app-created for
+    /// nobody, origin Engine, the stamps, the right, the parent and the run).
+    /// </summary>
+    internal sealed class RowCreator(MissWorld world) : IEngineEventCreator
+    {
+        public List<EngineEventCreate> Creates { get; } = [];
+
+        /// <summary>When set, the create answers this outcome and writes nothing.</summary>
+        public EngineEventCreateOutcome? Answer { get; set; }
+
+        public Task<EngineEventCreateResult> CreateAsync(EngineRunRoute route, EngineEventCreate create, string? correlationId, CancellationToken ct)
+        {
+            EngineEventCreator.BodyOf(route, create);
+            if (Answer is { } answer)
+                return System.Threading.Tasks.Task.FromResult(new EngineEventCreateResult(answer, null, "creator.answer"));
+
+            var held = world.Rows.Values.FirstOrDefault(r => r.GetAttributeValue<string>(EngineEventColumns.IntentKey) == create.IntentKey);
+            if (held is not null)
+                return System.Threading.Tasks.Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.ClaimHeld, held.Id));
+
+            Creates.Add(create);
+            var id = Guid.NewGuid();
+            var row = new Entity(EngineEventColumns.Table, id)
+            {
+                [EngineEventColumns.Source] = new OptionSetValue(EngineEventColumns.EngineSourceValue),
+                [EngineEventColumns.RuleKey] = create.Stamp.RuleKey,
+                [EngineEventColumns.RuleVersion] = create.Stamp.RuleVersion,
+                [EngineEventColumns.ReleaseId] = create.Stamp.ReleaseId,
+                [EngineEventColumns.ContentHash] = create.Stamp.ContentHash,
+                [EngineEventColumns.IntentKey] = create.IntentKey,
+                [EngineEventColumns.RunId] = route.RunId.ToString("D"),
+                [EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, create.SourceActionId),
+                [EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, create.EngineRightId),
+                [EngineEventColumns.ConfirmationState] = new OptionSetValue((int)create.Confirmation),
+                ["createdby"] = new EntityReference("systemuser", world.AppIdentity),
+                ["versionnumber"] = 1L,
+            };
+            foreach (var (column, value) in create.Columns)
+                row[column] = value;
+            world.Rows[id] = row;
+            return System.Threading.Tasks.Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.Created, id));
+        }
+
+        public Task<EngineClaimHolder?> FindClaimAsync(string intentKey, CancellationToken ct)
+        {
+            var row = world.Rows.Values.FirstOrDefault(r => r.GetAttributeValue<string>(EngineEventColumns.IntentKey) == intentKey);
+            return System.Threading.Tasks.Task.FromResult(row is null ? null
+                : new EngineClaimHolder(row.Id, row.GetAttributeValue<string>(EngineEventColumns.RunId), row.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)?.Value));
+        }
+
+        public Task<bool> ReleaseClaimAsync(EngineRunRoute route, Guid eventId, string intentKey, CancellationToken ct) =>
+            System.Threading.Tasks.Task.FromResult(false);
+    }
+
     /// <summary>The miss sweep at <paramref name="now"/> (a fake clock), over this store.</summary>
     public MissSweepService Sweep(DateTimeOffset now) => new(
-        Dataverse.Object, Writer(), Notifier(), new DocketingSettingsStore(Dataverse.Object),
+        Dataverse.Object, Writer(), Notifier(), Actions(), new DocketingSettingsStore(Dataverse.Object),
         Options.Create(new MissSweepOptions { Enabled = Enabled, PageSize = PageSize, MaxPagesPerRun = MaxPages }),
         new FakeTimeProvider(now), Cursor, SweepLogger)
     {
@@ -254,20 +377,28 @@ internal sealed class MissWorld
     /// An open engine Task as the executor writes it (task 411-pre: with its office zone), created by the application for nobody, unless the
     /// caller says otherwise. Added to the store and returned.
     /// </summary>
+    /// <param name="right">Task 411c-2: the Task's own <c>sprk_engineright</c> (null: none).</param>
+    /// <param name="ruleKey">The stamped rule key (default <see cref="EventOutcomeTestData.RuleKey"/>, which the committed release does not hold at version 3).</param>
+    /// <param name="version">The stamped (and creating) rule version.</param>
     public Entity AddTask(
         DateOnly due, string? zone = NewYork, string member = "respond/final", int status = EventStatusCode.Open, Guid? creator = null,
-        bool onBehalf = false, bool forPerson = false, Guid? id = null)
+        bool onBehalf = false, bool forPerson = false, Guid? id = null, Guid? right = null, string ruleKey = EventOutcomeTestData.RuleKey,
+        int version = 3)
     {
         var taskId = id ?? Guid.Parse($"41100000-0000-4000-8000-{++_nextTask:x12}");
         var row = EventOutcomeTestData.EngineRow(taskId,
+            (EngineEventColumns.RuleKey, ruleKey),
+            (EngineEventColumns.RuleVersion, version.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            (EngineEventColumns.ReleaseId, RulesReleaseFiles.ReleaseId),
             (EngineEventColumns.MemberKey, member),
             (EventStateColumns.DueDate, due.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified)),
             (EventStateColumns.StatusCode, new OptionSetValue(status)),
             (EventStateColumns.StateCode, new OptionSetValue(EventStatusCode.GetStateCode(status))),
             ("createdby", new EntityReference("systemuser", creator ?? App)),
             (EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, SourceAction)),
-            (EngineEventColumns.IntentKey, IntentId.Compute(SourceAction.ToString("D"), EventOutcomeTestData.RuleKey, 3, IntentKind.CreateTask, member)),
+            (EngineEventColumns.IntentKey, IntentId.Compute(SourceAction.ToString("D"), ruleKey, version, IntentKind.CreateTask, member)),
             ("versionnumber", 1L));
+        row[EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, right ?? Right);
         if (zone is not null)
             row[EngineEventColumns.OfficeTimeZone] = zone;
         if (onBehalf)

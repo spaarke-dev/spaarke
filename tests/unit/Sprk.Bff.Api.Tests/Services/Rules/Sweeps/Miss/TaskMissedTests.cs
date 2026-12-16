@@ -1,0 +1,358 @@
+using System.Text.Json;
+using FluentAssertions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Services.Rules.Store;
+using Sprk.Bff.Api.Services.Rules.Sweeps.Miss;
+using Sprk.Bff.Api.Tests.Services.Rules.Admin;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Tests.Services.Rules.Store;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Services.Rules.Sweeps.Miss;
+
+/// <summary>
+/// spaarke-rules-engine-r1 task 411c-2 (owner decision W1; uac-r2 R3 rulings): the miss sweep records the TaskMissed Action ("Task date passed",
+/// <c>SYS.TASK.MISSED</c>) of a passed DEADLINE once per (Task, due date), filed under the Task's source Action, about the Task's own K3-checked
+/// <c>sprk_engineright</c>, and enqueues its evaluation once. A Watch rule's item records nothing (until Q-404-1); the class comes from the
+/// release by the stamped rule key and the creating version, never a column a person writes. A Task with no trusted right is refused with a
+/// coded log and no fallback; a forged row never passes for the Action and never holds the miss back. Synthetic ids only.
+/// </summary>
+public sealed class TaskMissedTests
+{
+    // 2027-03-10 00:05 in New York (UTC-5): a Task due 2027-03-09 has passed there.
+    private static readonly DateTimeOffset JustAfterMidnightNewYork = new(2027, 3, 10, 5, 5, 0, TimeSpan.Zero);
+    private static readonly DateOnly Yesterday = new(2027, 3, 9);
+    private static readonly Guid OtherRight = Guid.Parse("41100000-0000-4000-8000-0000000f0bad");
+
+    private readonly MissWorld _world = new();
+
+    private Entity DeadlineTask(string member = "ssp") =>
+        _world.AddTask(Yesterday, ruleKey: MissWorld.DeadlineRule, version: 1, member: member);
+
+    private Task<MissSweepRun> SweepAsync() => _world.Sweep(JustAfterMidnightNewYork).RunAsync("corr-411c2", CancellationToken.None);
+
+    // ── A deadline emits; the right is the Task's own stamp ──
+
+    [Fact(DisplayName = "411c-2: a passed deadline records one TaskMissed Action about the Task's own right, under its source Action, and enqueues its evaluation")]
+    public async Task APassedDeadline_RecordsItsTaskMissedAction_AndEnqueuesItsEvaluation()
+    {
+        var task = DeadlineTask();
+        // A person's filing right on the Task: never the TaskMissed Action's right (uac-r2 R3, no fallback, no mix).
+        task[EngineEventRegardingLock.RightColumn] = new EntityReference(EngineEventColumns.EngineRightTable, OtherRight);
+
+        var run = await SweepAsync();
+
+        run.Marked.Should().Be(1, "the miss itself is marked as before");
+        var action = _world.MissedActions.Should().ContainSingle().Subject;
+        action.GetAttributeValue<EntityReference>(EngineEventColumns.EngineRight).Id.Should().Be(MissWorld.Right, "the right is the missed Task's own sprk_engineright");
+        action.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction).Id.Should().Be(MissWorld.SourceAction, "filed under the Task's source Action (C4)");
+        action.GetAttributeValue<string>(EngineEventColumns.IntentKey).Should().Be(TaskMissedAction.KeyFor(task.Id, Yesterday), "one claim per (Task, due date)");
+        action.GetAttributeValue<string>(EngineEventColumns.RunId).Should().Be(MissRunId.For(task.Id, Yesterday).ToString("D"), "the miss's own run");
+        action.GetAttributeValue<string>(CreateTaskHandler.NameColumn).Should().Be("Task date passed", "nothing a user sees says missed (owner 2026-12-14)");
+        action.GetAttributeValue<string>(EngineEventColumns.BaseDate).Should().Be("2027-03-09", "the date that passed");
+        action.GetAttributeValue<string>(EngineEventColumns.RuleKey).Should().Be(MissWorld.DeadlineRule, "the missed Task's rule stamps");
+        _world.Creator.Creates.Should().ContainSingle().Which.IsTask.Should().BeFalse("an Action, never assigned");
+
+        var job = _world.Submitted.Should().ContainSingle().Subject;
+        job.JobType.Should().Be(EvaluateActionJobHandler.JobTypeName);
+        var payload = job.Payload!.Deserialize<EvaluateActionPayload>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        payload.ActionEventId.Should().Be(action.Id);
+        payload.RightId.Should().Be(MissWorld.Right, "the evaluation is about the Task's own right");
+        _world.ReleaseReads.Should().Equal([RulesReleaseFiles.ReleaseId], "the class is read from the Task's stamped release");
+    }
+
+    [Fact(DisplayName = "411c-2: the right is each Task's own stamp (two Tasks, two rights, two Actions)")]
+    public async Task EachTasksAction_IsAboutThatTasksOwnRight()
+    {
+        var first = DeadlineTask("ssp");
+        var second = _world.AddTask(Yesterday, ruleKey: MissWorld.DeadlineRule, version: 1, member: "bar", right: OtherRight);
+
+        await SweepAsync();
+
+        RightOf(ActionOf(first)).Should().Be(MissWorld.Right);
+        RightOf(ActionOf(second)).Should().Be(OtherRight);
+        _world.Submitted.Select(j => j.Payload!.Deserialize<EvaluateActionPayload>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!.RightId)
+            .Should().BeEquivalentTo([MissWorld.Right, OtherRight]);
+    }
+
+    // ── A watch does not emit (W1) ──
+
+    [Fact(DisplayName = "411c-2 W1: a Watch rule's item records no TaskMissed Action, from the release's rule type, not the member key")]
+    public async Task AWatchRulesItem_RecordsNothing()
+    {
+        // Member key not "watch", so neither the query nor MissDecision holds it back: only the release says it is a Watch.
+        _world.AddTask(Yesterday, ruleKey: MissWorld.WatchRule, version: 1, member: "refusal");
+
+        var run = await SweepAsync();
+
+        _world.MissedActions.Should().BeEmpty();
+        _world.Submitted.Should().BeEmpty();
+        run.Counts.Should().Contain(TaskMissedCodes.WatchHeld, 1);
+    }
+
+    [Fact(DisplayName = "411c-2 W1: the class is the CREATING version's (from the intent key), not the version a recalculation re-stamped")]
+    public async Task TheClass_IsTheCreatingVersions()
+    {
+        // Created by Watch rule version 1 (its intent key), re-stamped to version 2 (a version the release does not hold).
+        var task = _world.AddTask(Yesterday, ruleKey: MissWorld.WatchRule, version: 1, member: "refusal");
+        task[EngineEventColumns.RuleVersion] = "2";
+
+        var run = await SweepAsync();
+
+        _world.MissedActions.Should().BeEmpty("version 1, the creating version, is a Watch");
+        run.Counts.Should().Contain(TaskMissedCodes.WatchHeld, 1);
+    }
+
+    [Fact(DisplayName = "411c-2 W1: a watch item (member key watch) is not read, so nothing is recorded and no release is read")]
+    public async Task AWatchItem_IsNotRead()
+    {
+        _world.AddTask(Yesterday, ruleKey: MissWorld.WatchRule, version: 1, member: EngineEventWriter.WatchMemberKey);
+
+        var run = await SweepAsync();
+
+        run.Read.Should().Be(0, "the W1 filter stays until Q-404-1");
+        _world.MissedActions.Should().BeEmpty();
+        _world.ReleaseReads.Should().BeEmpty();
+    }
+
+    // ── No stamp, or a failed K3: refused, with no fallback ──
+
+    [Fact(DisplayName = "411c-2 R3: a Task with no engine right is refused with a coded log, never the filing right instead; the miss is still marked")]
+    public async Task NoEngineRight_IsRefused_WithNoFallback()
+    {
+        var logger = new CapturingLogger<CompletionActionEnqueuer>();
+        _world.ActionsLogger = logger;
+        var task = DeadlineTask();
+        task.Attributes.Remove(EngineEventColumns.EngineRight);
+        task[EngineEventRegardingLock.RightColumn] = new EntityReference(EngineEventColumns.EngineRightTable, OtherRight);
+
+        var run = await SweepAsync();
+
+        _world.MissedActions.Should().BeEmpty();
+        _world.Creator.Creates.Should().BeEmpty();
+        _world.Submitted.Should().BeEmpty("no fallback to sprk_regardingipright");
+        run.Counts.Should().Contain(TaskMissedCodes.EngineRightUntrusted, 1);
+        run.Marked.Should().Be(1, "fail toward alerting: the miss is marked and noticed anyway");
+        var entry = logger.Entries.Should().ContainSingle(e => e.Message.Contains(TaskMissedCodes.EngineRightUntrusted)).Subject;
+        entry.Level.Should().Be(LogLevel.Warning);
+        entry.Message.Should().Contain(task.Id.ToString()).And.Contain(EngineEventColumns.EngineRightMissingCode).And.NotContain(OtherRight.ToString());
+    }
+
+    [Theory(DisplayName = "411c-2 R3: a Task that fails K3 (made by a person, on behalf of one, or for one) is refused, with no fallback")]
+    [InlineData("person")]
+    [InlineData("onBehalf")]
+    [InlineData("forPerson")]
+    [InlineData("unstamped")]
+    public async Task AFailedK3_IsRefused(string how)
+    {
+        var task = _world.AddTask(Yesterday, ruleKey: MissWorld.DeadlineRule, version: 1, member: "ssp",
+            creator: how == "person" ? MissWorld.Person : null, onBehalf: how == "onBehalf", forPerson: how == "forPerson");
+        if (how == "unstamped")
+            task.Attributes.Remove(EngineEventColumns.ContentHash);
+        task[EngineEventRegardingLock.RightColumn] = new EntityReference(EngineEventColumns.EngineRightTable, OtherRight);
+
+        var result = await _world.Actions().RecordMissAsync(new MissedTask(task.Id, Yesterday, MissRunId.For(task.Id, Yesterday)), "corr-411c2", CancellationToken.None);
+
+        result.State.Should().Be(CompletionRecordState.Refused);
+        result.Code.Should().Be(TaskMissedCodes.EngineRightUntrusted);
+        _world.Creator.Creates.Should().BeEmpty();
+        _world.Submitted.Should().BeEmpty();
+    }
+
+    // ── Redelivery gives one ──
+
+    [Fact(DisplayName = "411c-2: a re-run of the same miss (the mark conflicted) resumes its claim: one Action, one evaluation run")]
+    public async Task ARerun_ResumesItsClaim_OneActionOneRun()
+    {
+        var task = DeadlineTask();
+        _world.ChangeBeforeWrite = task.Id; // a person's edit just before the first mark: the mark conflicts, the Task stays open
+
+        var first = await SweepAsync();
+        var second = await SweepAsync();
+        var third = await SweepAsync();
+
+        first.Marked.Should().Be(0);
+        second.Marked.Should().Be(1);
+        third.Read.Should().Be(0, "a marked Task leaves the query");
+        _world.MissedActions.Should().ContainSingle("one TaskMissed Action per Task per miss");
+        _world.Creator.Creates.Should().ContainSingle();
+        _world.Submitted.Should().HaveCount(2, "the resumed claim enqueues again");
+        _world.Submitted.Select(j => j.IdempotencyKey).Distinct().Should().ContainSingle("both name one run: the job evaluates it once");
+    }
+
+    [Fact(DisplayName = "411c-2: a queue fault leaves the Task open; the next run resumes the claim and enqueues once more (still one Action)")]
+    public async Task ASubmitFault_IsRetried_WithOneAction()
+    {
+        var task = DeadlineTask();
+        _world.FailSubmit = true;
+
+        var first = await SweepAsync();
+        var afterFirst = _world.Status(task.Id);
+        _world.FailSubmit = false;
+        var second = await SweepAsync();
+
+        first.Marked.Should().Be(0);
+        first.Counts.Should().Contain(MissSweepService.TaskMissedRetryCode, 1);
+        afterFirst.Should().Be(EventStatusCode.Open, "left open by the first run");
+        second.Marked.Should().Be(1);
+        _world.MissedActions.Should().ContainSingle();
+        _world.Submitted.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "411c-2: a due date that moved and passed again is a new miss (a new key)")]
+    public void TheKey_IsPerTaskAndDueDate()
+    {
+        var task = Guid.Parse("41100000-0000-4000-8000-0000000000a1");
+        var key = TaskMissedAction.KeyFor(task, Yesterday);
+
+        key.Should().MatchRegex("^sha256:[0-9a-f]{64}$");
+        TaskMissedAction.KeyFor(task, Yesterday).Should().Be(key);
+        TaskMissedAction.KeyFor(task, Yesterday.AddDays(7)).Should().NotBe(key);
+        TaskMissedAction.KeyFor(Guid.Parse("41100000-0000-4000-8000-0000000000a2"), Yesterday).Should().NotBe(key);
+    }
+
+    // ── Forged rows never suppress ──
+
+    [Theory(DisplayName = "411c-2: a forged holder of the miss's claim never passes for its Action: coded, never evaluated, and the miss is still marked")]
+    [InlineData("person")]
+    [InlineData("otherRight")]
+    [InlineData("otherType")]
+    [InlineData("otherParent")]
+    [InlineData("otherRun")]
+    public async Task AForgedClaim_IsNeverReadAsRecorded(string forgery)
+    {
+        var logger = new CapturingLogger<CompletionActionEnqueuer>();
+        _world.ActionsLogger = logger;
+        var task = DeadlineTask();
+        var forged = Guid.Parse("41100000-0000-4000-8000-0000000f0f00");
+        _world.Rows[forged] = new Entity(EngineEventColumns.Table, forged)
+        {
+            [EngineEventColumns.Source] = new OptionSetValue(EngineEventColumns.EngineSourceValue),
+            [EngineEventColumns.RuleKey] = MissWorld.DeadlineRule,
+            [EngineEventColumns.RuleVersion] = "1",
+            [EngineEventColumns.ReleaseId] = RulesReleaseFiles.ReleaseId,
+            [EngineEventColumns.ContentHash] = EventOutcomeTestData.ContentHash,
+            [EngineEventColumns.IntentKey] = TaskMissedAction.KeyFor(task.Id, Yesterday),
+            [EngineEventColumns.RunId] = forgery == "otherRun" ? Guid.NewGuid().ToString("D") : MissRunId.For(task.Id, Yesterday).ToString("D"),
+            [EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, forgery == "otherParent" ? forged : MissWorld.SourceAction),
+            [EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, forgery == "otherRight" ? OtherRight : MissWorld.Right),
+            [CreateTaskHandler.TypeCodeColumn] = forgery == "otherType" ? "US.PAT.OA.MAILED" : TaskMissedAction.TypeCode,
+            ["createdby"] = new EntityReference("systemuser", forgery == "person" ? MissWorld.Person : MissWorld.App),
+        };
+
+        var run = await SweepAsync();
+
+        run.Counts.Should().Contain(TaskMissedCodes.ClaimUntrusted, 1);
+        _world.Submitted.Should().BeEmpty("a forged row is never evaluated as the Action");
+        run.Marked.Should().Be(1, "the forged row does not hold the miss back");
+        _world.Status(task.Id).Should().Be(EventStatusCode.Closed);
+        logger.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning && e.Message.Contains(TaskMissedCodes.ClaimUntrusted));
+    }
+
+    [Fact(DisplayName = "411c-2 control: the Action this miss recorded itself is resumed as its own (must not fire)")]
+    public async Task TheOwnClaim_IsResumed()
+    {
+        var task = DeadlineTask();
+        await _world.Actions().RecordMissAsync(new MissedTask(task.Id, Yesterday, MissRunId.For(task.Id, Yesterday)), "corr-411c2", CancellationToken.None);
+
+        var again = await _world.Actions().RecordMissAsync(new MissedTask(task.Id, Yesterday, MissRunId.For(task.Id, Yesterday)), "corr-411c2", CancellationToken.None);
+
+        again.State.Should().Be(CompletionRecordState.Enqueued);
+        again.ActionEventId.Should().Be(_world.MissedActions.Single().Id);
+    }
+
+    [Theory(DisplayName = "411c-2: a stamped release that cannot name the rule does not hold a TaskMissed back (recorded, toward alerting)")]
+    [InlineData("notFound")]
+    [InlineData("broken")]
+    [InlineData("versionAbsent")]
+    public async Task AnUnresolvedRule_StillRecords(string how)
+    {
+        var logger = new CapturingLogger<CompletionActionEnqueuer>();
+        _world.ActionsLogger = logger;
+        var task = how == "versionAbsent"
+            ? _world.AddTask(Yesterday, ruleKey: MissWorld.DeadlineRule, version: 9, member: "ssp")
+            : DeadlineTask();
+        if (how != "versionAbsent")
+            _world.ReleaseRead = _ => new ReleaseContentRead(how == "notFound" ? ReleaseContentState.NotFound : ReleaseContentState.Broken);
+
+        var run = await SweepAsync();
+
+        _world.MissedActions.Should().ContainSingle();
+        _world.Submitted.Should().ContainSingle();
+        run.Marked.Should().Be(1);
+        _world.Status(task.Id).Should().Be(EventStatusCode.Closed);
+        logger.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning && e.Message.Contains(TaskMissedCodes.RuleUnresolved));
+    }
+
+    // ── A release that cannot be read now: retried, then the owner's 2-day window ──
+
+    [Theory(DisplayName = "411c-2: a release read that is pending or faults leaves the Task open for the next run")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnUnreadableRelease_IsRetried(bool fault)
+    {
+        var task = DeadlineTask();
+        _world.ReleaseRead = _ => fault ? throw new TimeoutException("Simulated store fault") : new ReleaseContentRead(ReleaseContentState.Pending);
+
+        var run = await SweepAsync();
+
+        run.Marked.Should().Be(0);
+        run.Counts.Should().Contain(MissSweepService.TaskMissedRetryCode, 1);
+        _world.Status(task.Id).Should().Be(EventStatusCode.Open);
+        _world.MissedActions.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "411c-2: on the final delivery (2 office-local days after the due date) a fault is a counted drop and the Task is marked")]
+    public async Task OnTheFinalDelivery_AFaultIsACountedDrop()
+    {
+        var task = DeadlineTask();
+        _world.ReleaseRead = _ => new ReleaseContentRead(ReleaseContentState.Pending);
+
+        var run = await _world.Sweep(JustAfterMidnightNewYork.AddDays(1)).RunAsync("corr-411c2", CancellationToken.None);
+
+        run.Counts.Should().Contain(MissSweepService.TaskMissedDroppedCode, 1);
+        run.Marked.Should().Be(1);
+        _world.Status(task.Id).Should().Be(EventStatusCode.Closed);
+    }
+
+    // ── The class, from the release ──
+
+    [Theory(DisplayName = "411c-2: the class of a rule is the release's rule type (Watch holds; DeadlineFamily and CycleSchedule record)")]
+    [InlineData(MissWorld.DeadlineRule, 1, nameof(TaskMissedClass.Deadline))]
+    [InlineData("US-TM-RENEWAL", 1, nameof(TaskMissedClass.Deadline))]
+    [InlineData(MissWorld.WatchRule, 1, nameof(TaskMissedClass.Watch))]
+    [InlineData(MissWorld.WatchRule, 2, nameof(TaskMissedClass.Unresolved))]
+    [InlineData("NO-SUCH-RULE", 1, nameof(TaskMissedClass.Unresolved))]
+    public void TheClass_IsTheReleasesRuleType(string ruleKey, int version, string expected)
+    {
+        var found = new ReleaseContentRead(ReleaseContentState.Found, MissWorld.Release.Value);
+
+        TaskMissedAction.ClassOf(found, ruleKey, version).ToString().Should().Be(expected);
+    }
+
+    [Theory(DisplayName = "411c-2: a release that is not there or broken is unresolved; a pending scan is unavailable")]
+    [InlineData(ReleaseContentState.NotFound, nameof(TaskMissedClass.Unresolved))]
+    [InlineData(ReleaseContentState.Broken, nameof(TaskMissedClass.Unresolved))]
+    [InlineData(ReleaseContentState.Pending, nameof(TaskMissedClass.Unavailable))]
+    public void TheClass_OfAReleaseWithoutContent(ReleaseContentState state, string expected) =>
+        TaskMissedAction.ClassOf(new ReleaseContentRead(state), MissWorld.DeadlineRule, 1).ToString().Should().Be(expected);
+
+    [Fact(DisplayName = "411c-2: every TaskMissed code is distinct and fits sprk_errorcode (50)")]
+    public void TheCodes_FitTheErrorColumn()
+    {
+        TaskMissedCodes.All.Should().OnlyHaveUniqueItems();
+        TaskMissedCodes.All.Should().OnlyContain(c => c.Length <= 50 && c.StartsWith("rules.task_missed.", StringComparison.Ordinal));
+        new[] { MissSweepService.TaskMissedRetryCode, MissSweepService.TaskMissedDroppedCode, MissSweepService.TaskMissedRefusedCode }
+            .Should().OnlyContain(c => c.Length <= 50);
+    }
+
+    private Entity ActionOf(Entity task) =>
+        _world.MissedActions.Single(a => a.GetAttributeValue<string>(EngineEventColumns.IntentKey) == TaskMissedAction.KeyFor(task.Id, Yesterday));
+
+    private static Guid RightOf(Entity row) => row.GetAttributeValue<EntityReference>(EngineEventColumns.EngineRight).Id;
+}
