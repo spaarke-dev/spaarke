@@ -443,6 +443,90 @@ public class EngineOpenBlockReaderTests
         remedy.IntentId.Should().Be(ownRemedy.GetAttributeValue<string>(EngineEventColumns.IntentKey));
     }
 
+    [Fact(DisplayName = "411c-3 H-1 (must fire): a TaskMissed Action's regarded member keeps its block listed though the sweep closed it, and its on-missed remedy is planned for that block only")]
+    public async Task TheRegardedMissedMember_KeepsItsBlock_AndItsRemedyFiresThereOnly()
+    {
+        const string nonFinal = "US-PAT-OA-NONFINAL";
+        var store = new Store();
+        var otherAction = Guid.NewGuid();
+        var missedBlock = BlockOf(PersonAction, nonFinal);
+        var otherBlock = BlockOf(otherAction, nonFinal);
+
+        // The missed ssp Task, closed as missed by the sweep (its block's only member), and another block's ssp, still open.
+        var missed = Member(PersonAction, "ssp", EventStatusCode.Closed, ruleKey: nonFinal, due: new DateTime(2027, 3, 9));
+        store.Rows.AddRange([
+            missed,
+            Member(otherAction, "ssp", EventStatusCode.Open, ruleKey: nonFinal, due: new DateTime(2027, 5, 1)),
+            PersonActionRow(PersonAction, new DateTime(2026, 12, 9)),
+            PersonActionRow(otherAction, new DateTime(2027, 2, 1)),
+        ]);
+
+        var unregarded = await store.ReadAsync();
+        unregarded.Blocks.Select(b => b.BlockId).Should().Equal([otherBlock], "read as stored, the closed missed Task opens nothing");
+
+        var read = await store.Reader().ReadAsync([Right], EvaluatedAction, null, missed.Id, CancellationToken.None);
+
+        read.Outcome.Should().Be(EngineOpenBlocksOutcome.Ok);
+        read.Blocks.Select(b => b.BlockId).Should().BeEquivalentTo([missedBlock, otherBlock]);
+        read.Blocks.Single(b => b.BlockId == missedBlock).Members.Select(m => m.MemberKey).Should().Equal(["ssp"]);
+        read.Regarded.Should().Be(new EngineRegardedMember(missedBlock, "ssp"), "the regarding is the read's own classification of the member");
+        unregarded.Regarded.Should().BeNull("none was asked");
+
+        var regarding = new ActionRegarding { BlockId = missedBlock, MemberKey = "ssp", Outcome = ContentCompletionOutcome.Missed };
+        var plan = EvaluateTaskMissed(read.Blocks, regarding);
+        var remedy = plan.Intents.OfType<CreateTaskIntent>().Should().ContainSingle("the remedy fires for the missed member's block only").Subject;
+        remedy.MemberKey.Should().Be(BlockKeys.Remedy(missedBlock, "revival"));
+        remedy.DueDate.Should().Be(new LocalDate(2027, 5, 9), "anchored on the missed member's own due date (2027-03-09 + 2 months)");
+
+        EvaluateTaskMissed(read.Blocks, regarding: null).Intents.OfType<CreateTaskIntent>().Should().BeEmpty("with no regarding nothing fires (H-1 before)");
+        EvaluateTaskMissed(unregarded.Blocks, regarding).Intents.OfType<CreateTaskIntent>().Should().BeEmpty("without the regarded read the block is not there to remedy");
+    }
+
+    [Fact(DisplayName = "411c-3 H-1 (must not fire): a regarded id that is not a trusted member (a person's row) opens nothing")]
+    public async Task ARegardedUntrustedRow_OpensNothing()
+    {
+        var store = new Store();
+        var forged = Member(PersonAction, "ssp", EventStatusCode.Closed, createdBy: Person);
+        store.Rows.AddRange([forged, PersonActionRow(PersonAction, new DateTime(2026, 12, 9))]);
+
+        var read = await store.Reader().ReadAsync([Right], EvaluatedAction, null, forged.Id, CancellationToken.None);
+
+        read.Blocks.Should().BeEmpty();
+        read.Regarded.Should().BeNull("a row the read leaves out is never regarded");
+    }
+
+    private static OutcomePlan EvaluateTaskMissed(IReadOnlyList<OpenBlock> blocks, ActionRegarding? regarding) => Evaluator.Evaluate(new EvaluationContext
+    {
+        Action = new EvaluationAction
+        {
+            ActionId = EvaluatedAction.ToString("D", CultureInfo.InvariantCulture),
+            TypeCode = "SYS.TASK.MISSED",
+            BaseDate = new LocalDate(2027, 3, 9),
+            Regarding = regarding,
+            Facts = FactSnapshot.Empty,
+        },
+        Facts = FactSnapshot.Create([
+            new KeyValuePair<string, FactValue>("asset.office.st3Code", FactValue.OfText("US")),
+            new KeyValuePair<string, FactValue>("asset.ipType", FactValue.OfText("PATENT"))]),
+        Rules = [CompiledRule.Compile(RuleJson.Parse(NonFinalWithMissedRevival()))],
+        Settings = new EvaluationSettings { EngineVersion = "1.0.0", Release = "test-release.1" },
+        AsOf = new LocalDate(2027, 3, 10),
+        CalendarKnownAt = Instant.FromUtc(2027, 3, 10, 0, 0),
+        OpenBlocks = blocks,
+    });
+
+    /// <summary>The spike non-final rule with an on-missed remedy anchored on the missed member's due date (the schema example's shape).</summary>
+    private static string NonFinalWithMissedRevival()
+    {
+        var rule = JsonNode.Parse(NonFinalWithInterviewReport())!.AsObject();
+        rule["members"]!.AsArray().Add(JsonNode.Parse("""
+            { "key": "revival", "taskType": "PAT.REVIVAL.REVIEW", "class": "Recommended", "closureGroup": "RESPONSE", "closeMode": "quick",
+              "activation": { "on": "missed", "member": "ssp" }, "gate": "Auto",
+              "formula": [ { "op": "anchor", "kind": "memberDate", "member": "ssp", "date": "due", "basis": "rolled" }, { "op": "plus", "period": "P2M" }, { "op": "roll", "mode": "none" } ] }
+            """));
+        return rule.ToJsonString();
+    }
+
     /// <summary>The spike non-final rule with an on-action remedy (the shape <c>RemedyAndFictionTests</c> uses).</summary>
     private static string NonFinalWithInterviewReport()
     {

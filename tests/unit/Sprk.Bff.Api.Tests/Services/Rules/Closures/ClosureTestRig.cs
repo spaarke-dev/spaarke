@@ -303,6 +303,7 @@ internal sealed class ClosureTestRig
 
     public CompletionActionEnqueuer Enqueuer() => new(Dataverse.Object, Claims, Jobs.Object,
         new Sprk.Bff.Api.Services.Rules.Store.ReleaseRulesReader(null!, null!, NullLogger<Sprk.Bff.Api.Services.Rules.Store.ReleaseRulesReader>.Instance),
+        Evaluation.TrustedRightTestSupport.Over(Dataverse.Object), // the source Action's right is read only by the TaskMissed path (task 411c-3)
         NullLogger<CompletionActionEnqueuer>.Instance); // the release is read only by the TaskMissed path (task 411c-2)
 
     public RunRecorder Runs()

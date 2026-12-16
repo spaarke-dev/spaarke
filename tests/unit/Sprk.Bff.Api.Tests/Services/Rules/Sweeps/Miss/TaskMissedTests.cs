@@ -593,6 +593,140 @@ public sealed class TaskMissedTests
     public void TheClass_OfAReleaseWithoutContent(ReleaseContentState state, string expected) =>
         TaskMissedAction.ClassOf(new ReleaseContentRead(state), MissWorld.DeadlineRule, 1).ToString().Should().Be(expected);
 
+    // ── 411c-3 (the K-1 residual): the source Action's CONFIRMED right is held against the Task's ──
+
+    /// <summary>Makes the source Action an engine row (K3-trusted unless <paramref name="creator"/> is a person) about <paramref name="right"/>.</summary>
+    private void EngineSourceAction(Guid right, Guid? creator = null)
+    {
+        var action = EventOutcomeTestData.EngineRow(MissWorld.SourceAction, ("createdby", new EntityReference("systemuser", creator ?? MissWorld.App)));
+        action[EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, right);
+        _world.Rows[MissWorld.SourceAction] = action;
+    }
+
+    private Task<CompletionRecordResult> RecordDeadlineMissAsync(Entity task) =>
+        _world.Actions().RecordMissAsync(new MissedTask(task.Id, Yesterday, MissRunId.For(task.Id, Yesterday)), "corr-411c3", CancellationToken.None);
+
+    [Fact(DisplayName = "411c-3 K-1 (must fire): an engine source Action whose trusted right is another right refuses the TaskMissed, coded, ids only")]
+    public async Task AnEngineSourceAction_OnAnotherRight_Refuses()
+    {
+        var logger = new CapturingLogger<CompletionActionEnqueuer>();
+        _world.ActionsLogger = logger;
+        EngineSourceAction(OtherRight);
+        var task = DeadlineTask();
+
+        var result = await RecordDeadlineMissAsync(task);
+
+        result.State.Should().Be(CompletionRecordState.Refused);
+        result.Code.Should().Be(TaskMissedCodes.SourceRightMismatch);
+        _world.Creator.Creates.Should().BeEmpty();
+        _world.Submitted.Should().BeEmpty();
+        var entry = logger.Entries.Should().ContainSingle(e => e.Message.Contains(TaskMissedCodes.SourceRightMismatch)).Subject;
+        entry.Level.Should().Be(LogLevel.Warning);
+        entry.Message.Should().Contain(task.Id.ToString()).And.Contain(MissWorld.SourceAction.ToString());
+    }
+
+    [Fact(DisplayName = "411c-3 K-1 (must fire): through the sweep, the refusal is counted and the miss is still marked (toward alerting)")]
+    public async Task AnEngineSourceAction_OnAnotherRight_IsCounted_AndTheMissMarked()
+    {
+        EngineSourceAction(OtherRight);
+        DeadlineTask();
+
+        var run = await SweepAsync();
+
+        _world.MissedActions.Should().BeEmpty();
+        run.Counts.Should().Contain(TaskMissedCodes.SourceRightMismatch, 1);
+        run.Marked.Should().Be(1);
+    }
+
+    [Fact(DisplayName = "411c-3 K-1 (must not fire): an engine source Action on the Task's own right records")]
+    public async Task AnEngineSourceAction_OnTheSameRight_Records()
+    {
+        EngineSourceAction(MissWorld.Right);
+        var task = DeadlineTask();
+
+        var result = await RecordDeadlineMissAsync(task);
+
+        result.State.Should().Be(CompletionRecordState.Enqueued);
+        _world.MissedActions.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "411c-3 K-1 (must not fire, ruling 3): an engine-claiming source Action that fails K3 confirms no right: still recorded")]
+    public async Task AnUntrustedEngineSourceAction_DoesNotSuppress()
+    {
+        EngineSourceAction(OtherRight, creator: MissWorld.Person);
+        var task = DeadlineTask();
+
+        var result = await RecordDeadlineMissAsync(task);
+
+        result.State.Should().Be(CompletionRecordState.Enqueued);
+        _world.MissedActions.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "411c-3 K-1 (must not fire, ruling 3): a person's source Action with no evaluate run (the real trusted-right path) confirms no right: recorded")]
+    public async Task APersonsSourceAction_WithNoRun_DoesNotSuppress()
+    {
+        _world.Rows[MissWorld.SourceAction][EngineEventRegardingLock.RightColumn] = new EntityReference(EngineEventColumns.EngineRightTable, OtherRight);
+        var task = DeadlineTask();
+
+        var result = await RecordDeadlineMissAsync(task);
+
+        result.State.Should().Be(CompletionRecordState.Enqueued, "a link alone, with no intact evaluate run, confirms nothing");
+        _world.MissedActions.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "411c-3 K-1 (must fire): a person's source Action whose intact run confirms another right refuses")]
+    public async Task APersonsSourceAction_ConfirmedOnAnotherRight_Refuses()
+    {
+        var asked = new List<Guid>();
+        _world.TrustedRight = (id, _) =>
+        {
+            asked.Add(id);
+            return Task.FromResult(new ActionTrustedRight(OtherRight, null, null, "SOME.TYPE", null, null));
+        };
+        var task = DeadlineTask();
+
+        var result = await RecordDeadlineMissAsync(task);
+
+        result.Code.Should().Be(TaskMissedCodes.SourceRightMismatch);
+        asked.Should().Equal([MissWorld.SourceAction]);
+        _world.Creator.Creates.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "411c-3 K-1 (must not fire): a person's source Action whose intact run confirms the Task's own right records")]
+    public async Task APersonsSourceAction_ConfirmedOnTheSameRight_Records()
+    {
+        _world.TrustedRight = (_, _) => Task.FromResult(new ActionTrustedRight(MissWorld.Right, null, null, "SOME.TYPE", null, null));
+        var task = DeadlineTask();
+
+        (await RecordDeadlineMissAsync(task)).State.Should().Be(CompletionRecordState.Enqueued);
+    }
+
+    [Theory(DisplayName = "411c-3 K-1 (must not fire, ruling 3): a person's source Action with no confirmed right (re-filed, no run) records")]
+    [InlineData(ActionEvaluationCodes.RightLinkMismatch)]
+    [InlineData(ActionEvaluationCodes.RightNoRun)]
+    public async Task APersonsSourceAction_WithNoConfirmedRight_Records(string code)
+    {
+        _world.TrustedRight = (_, _) => Task.FromResult(ActionTrustedRight.None(code));
+        var task = DeadlineTask();
+
+        var result = await RecordDeadlineMissAsync(task);
+
+        result.State.Should().Be(CompletionRecordState.Enqueued);
+    }
+
+    [Fact(DisplayName = "411c-3 K-1: the source Action's right read faulting is Unavailable (retried), nothing recorded")]
+    public async Task TheSourceRightRead_Faulting_IsUnavailable()
+    {
+        _world.TrustedRight = (_, _) => Task.FromException<ActionTrustedRight>(new TimeoutException("Simulated run read fault"));
+        var task = DeadlineTask();
+
+        var result = await RecordDeadlineMissAsync(task);
+
+        result.State.Should().Be(CompletionRecordState.Unavailable);
+        result.Code.Should().Be(TaskMissedCodes.SourceRightUnavailable);
+        _world.Creator.Creates.Should().BeEmpty();
+    }
+
     [Fact(DisplayName = "411c-2: every TaskMissed code is distinct and fits sprk_errorcode (50)")]
     public void TheCodes_FitTheErrorColumn()
     {

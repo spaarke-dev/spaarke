@@ -249,6 +249,20 @@ internal sealed class RunRowsFake
         new(new Microsoft.Xrm.Sdk.OrganizationServiceFault { ErrorCode = -2147220969, Message = "Does Not Exist" });
 }
 
+/// <summary>
+/// Task 411c-3: the real <see cref="ActionPlanEvaluator"/> over <paramref name="entities"/>, for the completion enqueuer's K-1 check (a person's
+/// source Action's trusted right). Its run search goes to the same store; the release store is never read on that path.
+/// </summary>
+internal static class TrustedRightTestSupport
+{
+    public static ActionPlanEvaluator Over(IGenericEntityService entities) => new(
+        entities,
+        new RunRecorder(entities, Mock.Of<IRecordOwnershipResolver>(), TimeProvider.System, NullLogger<RunRecorder>.Instance),
+        new RuleStore(entities, null!, null!, NullLogger<RuleStore>.Instance),
+        TimeProvider.System,
+        NullLogger<ActionPlanEvaluator>.Instance);
+}
+
 /// <summary>An executor that records what it was given and answers as configured.</summary>
 internal sealed class RecordingExecutor : IPlanExecutor
 {

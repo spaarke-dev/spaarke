@@ -179,7 +179,12 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     /// Action reads (<see cref="Execution.EngineEventColumns.EngineRightReadColumns"/>).
     /// </summary>
     private static readonly string[] ActionColumns =
-        ["sprk_eventtypecode", "sprk_basedate", Execution.EngineEventRegardingLock.RightColumn, .. Execution.EngineEventColumns.EngineRightReadColumns];
+    [
+        "sprk_eventtypecode", "sprk_basedate", Execution.EngineEventRegardingLock.RightColumn, .. Execution.EngineEventColumns.EngineRightReadColumns,
+
+        // Task 411c-3 (H-1): what names a TaskMissed Action's missed Task (its intent key and source Action; the base date is read above).
+        Execution.EngineEventColumns.IntentKey, Execution.EngineEventColumns.SourceAction,
+    ];
 
     private readonly IServiceProvider _services;
     private readonly TimeProvider _time;
@@ -410,6 +415,27 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         var asOf = asOfDate ?? LocalDatePattern.Iso.Parse(state.AsOf!).Value;
         var evaluatedAt = InstantPattern.ExtendedIso.Parse(state.EvaluatedAt!).Value;
 
+        // 2b. Task 411c-3 (H-1): a TaskMissed Action is about one block member, named from trusted engine data only (TaskMissedRegarding; its
+        //     block and member from the open-block read below), so its on-missed remedies and a watch lapse can fire. A missed Task that cannot
+        //     be named fails the run with its code (retried only for a read fault): never evaluated without its member, nothing planned from
+        //     untrusted data.
+        Execution.Outcomes.Events.TaskMissedRegardingRead? missed = null;
+        if (string.Equals(action.TypeCode, Execution.Outcomes.Events.TaskMissedAction.TypeCode, StringComparison.Ordinal))
+        {
+            missed = await Execution.Outcomes.Events.TaskMissedRegarding.ResolveAsync(entities, action.Row, rightId, evaluatedAt, _logger, ct).ConfigureAwait(false);
+            if (missed.Code is { } missedCode)
+                return await RefuseMissedAsync(missedCode).ConfigureAwait(false);
+        }
+
+        async Task<JobOutcome> RefuseMissedAsync(string code)
+        {
+            _logger.LogWarning(
+                "[RULES-EVAL] run {RunId}: TaskMissed Action {ActionEventId}: its missed Task is not named from trusted data ({Code}); nothing evaluated.",
+                runId, payload.ActionEventId, code);
+            return await FailAsync(job, recorder, state, code, retryable: code == Execution.Outcomes.Events.TaskMissedRegardingCodes.Unavailable,
+                stopwatch, ct).ConfigureAwait(false);
+        }
+
         // 3. The facts. Resolved when the job runs (see the remarks); a resolver that cannot be built here is a configuration fault.
         IFactResolver resolver;
         try
@@ -513,11 +539,21 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         //     The registered reader; otherwise the same reader over the same app-only service.
         var openBlockReader = _services.GetService<EngineOpenBlockReader>()
                               ?? new EngineOpenBlockReader(entities, Microsoft.Extensions.Logging.Abstractions.NullLogger<EngineOpenBlockReader>.Instance);
-        var openBlocks = await openBlockReader.ReadAsync([rightId], payload.ActionEventId, createdBefore: null, ct).ConfigureAwait(false);
+        //     Task 411c-3: the missed Task's block is open for its TaskMissed Action even though the sweep closed the Task as missed.
+        var openBlocks = await openBlockReader.ReadAsync([rightId], payload.ActionEventId, createdBefore: null, missed?.TaskEventId, ct).ConfigureAwait(false);
         if (openBlocks.RefusalCode is { } openBlocksCode)
         {
             return await FailAsync(job, recorder, state, openBlocksCode, retryable: openBlocks.Outcome == EngineOpenBlocksOutcome.Unavailable, stopwatch, ct)
                 .ConfigureAwait(false);
+        }
+
+        //     Task 411c-3: the missed Task's block and member as the read classified it (its identity checks, asked once); left out: refused.
+        ActionRegarding? regarding = null;
+        if (missed is not null)
+        {
+            (regarding, var identityCode) = missed.RegardingOf(openBlocks.Regarded);
+            if (identityCode is not null)
+                return await RefuseMissedAsync(identityCode).ConfigureAwait(false);
         }
 
         // 5. Evaluate. Every rule of the release goes in: the evaluator selects versions and applies scope itself, and the rules of
@@ -527,7 +563,13 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         {
             plan = Evaluator.Evaluate(new EvaluationContext
             {
-                Action = new EvaluationAction { ActionId = payload.ActionEventId.ToString("D", CultureInfo.InvariantCulture), TypeCode = action.TypeCode!, BaseDate = baseDate },
+                Action = new EvaluationAction
+                {
+                    ActionId = payload.ActionEventId.ToString("D", CultureInfo.InvariantCulture),
+                    TypeCode = action.TypeCode!,
+                    BaseDate = baseDate,
+                    Regarding = regarding,
+                },
                 Facts = snapshot.Facts,
                 Rules = content.Rules,
                 Calendars = content.Calendars,
