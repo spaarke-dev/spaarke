@@ -327,7 +327,7 @@ Brief: `notes/157-fix-round-2.md`, at `175a6e9016`.
 
 | # | Finding | Fix | Test (failing first at `175a6e9016`) |
 |---|---|---|---|
-| 1 | F2: Clear failing after a saved confirm leaves C confirmed under the old record | **Not done: blocked.** The restore needs C's status from BEFORE the confirm, and the client does not have it. The identity answer has no status field (`DocumentIdentityResponse`, `documentIdentityService`), and no BFF route the pane calls returns `sprk_associationstatus`. "Skip the confirm when C is already Resolved" needs the same value. Carrying it from the identity answer is a server change to the identity answer: `FindEmailCommunicationAsync` / `ReadableCommunicationAsync` columns, both answer branches, and the byte-identical contract tests. The brief's gates assume a comment-only BFF change, so this is returned to the main session for a decision | — |
+| 1 | F2: Clear failing after a saved confirm leaves C confirmed under the old record | **Done in fix round 2b** (below). Round 2 returned it to the main session: the restore needs C's status from before the confirm, which the client did not have; the main session chose option (a), the identity answer carries it | see fix round 2b |
 | 2 | F2: the pane kept the old filing after `unfinished`, but C had already moved (409 `refile_unfinished`, or a saved move whose confirm failed) | `SaveFlow.handleChangeFiling`: `unfinished` also calls `target.refresh()`. `refused` / `error` / `cancelled` / `unavailable` are unchanged | `SaveFlow.changeFiling.test.tsx` "fix round 2, finding 2" (red: `retry` called 0 times). `unfinished (M3)` is removed from the "old filing stays" table, which pinned the old behaviour |
 | 3 | F4: known limit (b) did not cover the communication path | Comment only, `DocumentEmailIdentityFilter` remarks (b): the status and body are identical, but an absent or unfiled C returns before the caller's check, so the timing and the `[THREAD-READ]` warning differ | — (comment) |
 | 4 | Notes | The "Finding: AppendTo on the catalog row" section is now the one-line K above. This section was added | — |
@@ -342,3 +342,27 @@ Brief: `notes/157-fix-round-2.md`, at `175a6e9016`.
 - office-addins: full jest 207 suites, 2618 tests, all pass. `npm run typecheck`: 68 errors, the same pre-existing set (`shared/__mocks__/office-js.ts` and five test files), none in changed files. `npm run build` (NODE_ENV=production, the deploy workflow env): exit 0, `dist/outlook/refile-dialog.html` emitted.
 - `dotnet build src/server/api/Sprk.Bff.Api/ -c Release`: 0 warnings, 0 errors (comment change).
 - No new suite, so `ci-gated-suites.txt` is unchanged.
+
+## Fix round 2b (uac-r2 pass 1, item 1, 2026-12-15)
+
+Brief: `notes/157-fix-round-2b.md` (main-session decision, option a: the identity answer carries C's association status).
+
+### Finding → fix → test
+
+| # | Finding | Fix | Test (failing first) |
+|---|---|---|---|
+| 1 (server) | The client could not know C's status before the confirm | `DocumentIdentityResponse.CommunicationStatus` (raw `sprk_associationstatus`, omitted when null). Read in the reads that already fetch C (`FindEmailCommunicationAsync` column set + `EmailCommunication.AssociationStatus`; `ReadableCommunicationAsync` column set); given ONLY with `communicationRecord` (C-only and resolved answers), after the same checks. No extra Dataverse call | `DocumentEmailIdentityCommunicationOnlyContractTests` "fix round 2b" (the doubles return the status only to a read that asks for the column): present on both answers (red: 4 failed); absent with no status; absent on a resolved answer without `communicationRecord` (unfiled, record unreadable, C unreadable, external + Restricted); every refusal case with a status set is byte-identical to no C. The existing byte-identical tests are unchanged and green |
+| 1 (client) | Clear failing after a saved confirm left C confirmed under the old record | `documentIdentityService` reads `communicationStatus` (integer, with the record only); the pane passes it as `currentStatus`. `refileDialog` Clear: Resolved → the clear alone; otherwise confirm, clear, and on a refused / faulted clear one status-only PATCH with the prior status (`null` when none; `restoreCommunicationStatus`). Outcome = the clear's own (`refused{detail}` on 403, `error` otherwise); restore failing → `unfinished` | `refileDialog.restoreStatus.test.ts` (new, CI-gated), `documentIdentityService.communicationRecord.test.ts` and `SaveFlow.changeFiling.test.tsx` round 2b cases (red: 13 failed). `refileDialog.fixRound1` "clear fails → unfinished" now names its failing restore (updated deliberately) |
+
+### Decision taken in the build (for review)
+
+- A clear answered 409 `refile_unfinished` WAS saved (C is unfiled; some documents did not follow), so nothing is restored and the outcome stays `unfinished` (the pane re-reads, fix round 2). The brief's "error otherwise" was read as applying to a clear that did not save; restoring here would leave an unfiled C at its old, unconfirmed status.
+
+### Gates (fix round 2b)
+
+- `dotnet build src/server/api/Sprk.Bff.Api/ -c Release`: 0 warnings, 0 errors.
+- `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter "FullyQualifiedName~DocumentEmailIdentity"` (single process, built): 207 passed, 0 failed.
+- ArchTests: 3514 passed, 0 failed.
+- `dotnet format --verify-no-changes` on the changed C# files: clean.
+- office-addins: full jest 208 suites, 2640 tests, all pass. `npm run typecheck`: 68 errors, the same pre-existing set, none in changed files. `npm run build` (NODE_ENV=production, the deploy workflow env): exit 0, `dist/outlook/refile-dialog.html` emitted.
+- New suite `refileDialog.restoreStatus.test.ts` added to the task 157 block of `ci-gated-suites.txt`.
