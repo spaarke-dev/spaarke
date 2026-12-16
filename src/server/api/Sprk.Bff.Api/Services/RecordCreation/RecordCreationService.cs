@@ -2520,7 +2520,11 @@ internal sealed partial class RecordCreationService
         var hit = ServerOwnedColumnRule.FirstServerOwnedColumn(rule.Table, ColumnPolicyOf(rule), named, numberAllowed: false, serverSet);
         return hit switch
         {
-            null => null,
+            // field-mapping-r1 review F1: the registry's writer-only check is asked whatever rule was passed (as before the move), so
+            // an injected rule that leaves those columns out still refuses them.
+            null => RecordTableRules.RefuseWriterOnlyColumns(rule.Table, named) is { } writerOnlyOfTheTable
+                ? WriterOnlyColumnRefusal(noun, writerOnlyOfTheTable)
+                : null,
             { Reason: ServerOwnedColumnReason.TableOwned or ServerOwnedColumnReason.Number } =>
                 new RecordCreationRefusal(RecordCreationRefusalKind.BlockedColumn,
                     RecordCreationRefusal.BlockedColumnCode, $"Column '{hit.Column}' of a {noun} is set by Spaarke — omit it."),

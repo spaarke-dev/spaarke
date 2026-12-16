@@ -183,6 +183,25 @@ public class InvariantParityTests
         refusal.Detail.Should().Contain("sprk_injectedstamp");
     }
 
+    [Fact]
+    public void AnInjectedRuleThatLeavesOutTheTablesWriterOnlyColumns_StillRefusesThem()
+    {
+        // field-mapping-r1 review F1: as before the move, the registry's writer-only check is asked whatever rule is passed, so an
+        // injected sprk_event rule with no WriterOnlyColumns still refuses an engine stamp, with the registry's writer-only code.
+        var injected = RecordTableRules.Get("sprk_event") with
+        {
+            WriterOnlyColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+        };
+        var expected = RecordTableRules.RefuseWriterOnlyColumns("sprk_event", ["sprk_runid"]);
+        expected.Should().NotBeNull("sprk_runid is an engine stamp the registry's event rule refuses");
+
+        var refusal = RecordCreationService.CallerBlockedColumnRefusal(injected, "event", ["sprk_eventname", "sprk_runid"]);
+
+        refusal.Should().NotBeNull("an engine stamp is never accepted, whatever rule was injected");
+        refusal!.Kind.Should().Be(RecordCreationRefusalKind.BlockedColumn);
+        refusal.Code.Should().Be(expected!.RefusalCode);
+    }
+
     /// <summary>The Create seam's row: the source's columns plus the writer's own <c>ownerid</c> bind, set before the registry runs.</summary>
     private static Entity WithTheWritersOwnerBind(Entity source)
     {
