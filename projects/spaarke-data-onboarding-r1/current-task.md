@@ -18,7 +18,7 @@
   - uac-r2 conditions: createdby AND modifiedby must be the app user, else ONBOARDING_SIGNAL_CLAIM_FOREIGN_ROW. Census waiver accepted.
   - Loaded is sent while Verified or Baselining (owner).
   - Size +24,496 B; no CVEs.
-  - TASK-INDEX row 063 is wip ONLY for the deferred queue Bicep. provisioning-r1 has not answered about #3514 and #2638 touching customer.bicep; messaging-r4's #4181 is already merged.
+  - TASK-INDEX row 063 is wip ONLY for the deferred queue Bicep. UNBLOCKED 2026-12-16: provisioning-r1 says #3514 and #2638 are long merged; edit customer.bicep and recompile customer.json from current master. Their condition: before a release that sets deployOnboardingJob=true reaches any stamp, tell provisioning-r1, so the queue and role assignments go to the owner in that stamp's H2 run (flag false changes nothing on stamps).
 - **016 MigrationGuard**: built, reviewed (opus) and re-checked (sonnet); fix commits 6e4a335ef3, 41d33de462, 52fd7aa552, 80241cf508. Owner decisions 2026-12-14:
   - RolledBack is not suppressed;
   - interactive reads are tolerant (LandingColumnProbe), so the BFF may deploy before 012;
