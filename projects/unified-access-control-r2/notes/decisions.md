@@ -2485,3 +2485,18 @@ K, with a condition: partial table admission needs a required-rows test before 4
 Contract rev. 4.2 is not signed.
 
 412-ip (1996ea26e5) Opus pass 1 started.
+
+## 2026-12-16 — IP 029f pass 2: CHANGES (small); #4380 derivation design accepted
+
+029f head 104a7a81ad, Opus full pass. No F1 or F2; all pass-1 items closed. Remaining:
+- F3: a present-but-null sprk_nonroutine is not pinned (mutant M7 survives; under it a closed reason would read as routine).
+- F3: the office id fallback has no test (M2b survives).
+- F4: three doc statements.
+K: the fallback is narrow; the set loaders use row.Id; the BFF guard misses a future wrapper and reflection; the returner scan misses Task<> and out parameters.
+Asked IP to confirm: a parent right the caller cannot read is refused check_failed, while an unknown one is refused not_found (NFR-01, pre-existing). Either confirm an earlier uniform refusal or file an issue.
+
+#4380: onboarding's declared server-owned derivations (IRowDerivation.DerivesServerOwnedColumns) are accepted, on conditions:
+- a hard set of columns can never be declared;
+- the (derivation, column) pairs are pinned in a snapshot test, and any change is reviewed here;
+- a declaration counts only for the derivation that made it and its table;
+- the 4d derivation is proved against the BFF writer.
