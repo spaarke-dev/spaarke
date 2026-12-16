@@ -194,6 +194,81 @@ public class IpActionEntryTests
         rig.Submitted.Should().BeEmpty();
     }
 
+    [Fact(DisplayName = "412 refusal: a person's row of another job type at the evaluate run id (the recorder refuses it) is run_untrusted")]
+    public async Task AForeignRowOfAnotherJobType_IsRefused()
+    {
+        var rig = await Rig.CreateAsync(Filing);
+        rig.Eval.Rows.PersonCreate(new Entity(RunRecorder.RunEntity, RunIdOf())
+        {
+            [RunRecorder.JobTypeColumn] = new OptionSetValue(1),
+        });
+
+        (await rig.RaiseAsync(IpActionTrigger.Created)).Should().Be(new IpActionEntryResult(IpActionEntryState.Refused, IpActionEntryCodes.RunUntrusted, RunIdOf()));
+        rig.Submitted.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "412 refusal: the Action's own run, marked tampered, is run_untrusted (never 'already enqueued', never resubmitted)")]
+    public async Task ARunMarkedTampered_IsRefused()
+    {
+        var rig = await Rig.CreateAsync(Filing);
+        await rig.Eval.Recorder.StartAsync(RunSeed(), "corr-412", CancellationToken.None);
+        await rig.Eval.Recorder.MarkTamperedAsync(RunSeed(), CancellationToken.None);
+
+        (await rig.RaiseAsync(IpActionTrigger.Created)).Code.Should().Be(IpActionEntryCodes.RunUntrusted);
+        rig.Submitted.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "412 (adversarial F1): the Action's own Failed run (deliveries ran out) is submitted again, never 'already enqueued'")]
+    public async Task AFailedRun_IsSubmittedAgain()
+    {
+        var rig = await Rig.CreateAsync(Filing);
+        var start = await rig.Eval.Recorder.StartAsync(RunSeed(), "corr-412", CancellationToken.None);
+        start.State.Status = RulesRunStatus.Failed;
+        start.State.ErrorCode = "rules.release.pending";
+        await rig.Eval.Recorder.FinishAsync(start.State, CancellationToken.None);
+
+        (await rig.RaiseAsync(IpActionTrigger.Confirmed)).Should().Be(IpActionEntryResult.Enqueued(RunIdOf()));
+        rig.Submitted.Should().ContainSingle().Which.IdempotencyKey.Should().Be(RunRecorder.KeyFor(RunIdOf()));
+
+        // The job takes the Failed run up again and completes it; a raise after that is AlreadyEnqueued.
+        (await rig.Eval.Handler().ProcessAsync(rig.Submitted.Single(), CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+        (await rig.RaiseAsync(IpActionTrigger.Confirmed)).State.Should().Be(IpActionEntryState.AlreadyEnqueued);
+        rig.Submitted.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "412 (adversarial F1): the Action's own run left InProgress (its message may be dead-lettered) is submitted again")]
+    public async Task AnInProgressRun_IsSubmittedAgain()
+    {
+        var rig = await Rig.CreateAsync(Filing);
+        await rig.Eval.Recorder.StartAsync(RunSeed(), "corr-412", CancellationToken.None);
+
+        (await rig.RaiseAsync(IpActionTrigger.Created)).Should().Be(IpActionEntryResult.Enqueued(RunIdOf()));
+        rig.Submitted.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "412 (must-not-fire): an IP Action carrying the acting person in sprk_createdbyperson is still app-created (ruling 1d reads createdby and createdonbehalfby only)")]
+    public async Task ACreatorPersonStamp_IsNotARefusal()
+    {
+        var rig = await Rig.CreateAsync(Filing);
+        rig.Action[RecordCreatorPersonColumn.LogicalName] = new EntityReference("systemuser", ActingUser);
+
+        (await rig.RaiseAsync(IpActionTrigger.Created)).State.Should().Be(IpActionEntryState.Enqueued);
+    }
+
+    private static Guid RunIdOf() => RunRecorder.RunIdFor(ActionId, Right, EvaluateActionJobHandler.DefaultPassKey);
+
+    /// <summary>The Action's own default-pass run, as the evaluate job seeds it.</summary>
+    private static RulesRunState RunSeed() => new()
+    {
+        RunId = RunIdOf(),
+        ActionEventId = ActionId,
+        RightId = Right,
+        PassKey = EvaluateActionJobHandler.DefaultPassKey,
+        ActionTypeCode = Filing,
+        AsOf = "2026-12-01",
+        EvaluatedAt = "2026-12-09T09:00:00Z",
+    };
+
     [Fact(DisplayName = "412 refusal: an empty id, an empty acting user or an undefined trigger is an invalid request; nothing is read")]
     public async Task InvalidRequests()
     {

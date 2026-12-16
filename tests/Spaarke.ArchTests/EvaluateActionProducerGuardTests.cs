@@ -59,7 +59,7 @@ public sealed class EvaluateActionProducerGuardTests
     }
 
     [Fact(DisplayName = "411c S2 ruling A, 412: only CompletionActionEnqueuer and IpActionEntry produce an evaluate-action job (a person's Action is never enqueued without a user right check)")]
-    public void OnlyTheCompletionActionEnqueuer_ProducesEvaluateActionJobs()
+    public void OnlyTheKnownProducers_ProduceEvaluateActionJobs()
     {
         var outside = ProducersOutside(BffTypes.Value);
         Assert.True(outside.Length == 0,

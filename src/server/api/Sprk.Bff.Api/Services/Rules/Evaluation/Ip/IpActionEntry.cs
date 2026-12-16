@@ -24,7 +24,7 @@ internal enum IpActionEntryState
     /// <summary>The evaluation of the Action was enqueued.</summary>
     Enqueued,
 
-    /// <summary>The Action's evaluate run already exists (IP delivers at least once): nothing new was enqueued.</summary>
+    /// <summary>The Action's evaluate run is already complete (IP delivers at least once): nothing new was enqueued.</summary>
     AlreadyEnqueued,
 
     /// <summary>Refused for good (<see cref="IpActionEntryResult.Code"/>): nothing was enqueued, and a retry gives the same answer.</summary>
@@ -151,9 +151,11 @@ internal static class IpCreatingActionColumns
 /// code (ordinal, trimmed). A read fault, including a missing IP column or table, is <see cref="IpActionEntryCodes.Unavailable"/> (retryable).</para>
 /// <para><b>Once (ruling 2).</b> The job is the evaluate job of the default pass: no pass key and no as-of come from IP. Its run id is
 /// deterministic (<see cref="RunRecorder.RunIdFor"/>) and so is its idempotency key, so the job evaluates the Action once however often it is
-/// delivered. A raise whose trusted run row already exists is <see cref="IpActionEntryState.AlreadyEnqueued"/> and submits nothing; a row at
-/// that id that is not the Action's trusted run is refused (<see cref="IpActionEntryCodes.RunUntrusted"/>). A repeat raise before the first
-/// delivery created the run submits a second message with the same run id and idempotency key, which the job treats as a duplicate delivery.</para>
+/// delivered. A raise whose trusted run is complete is <see cref="IpActionEntryState.AlreadyEnqueued"/> and submits nothing; a trusted run
+/// that is Failed (its deliveries ran out) or still InProgress (its message may have been dead-lettered) is submitted again, and the job takes
+/// it up; a row at that id that is not the Action's trusted run is refused (<see cref="IpActionEntryCodes.RunUntrusted"/>). A repeat raise
+/// before the run completes submits another message with the same run id and idempotency key (Service Bus duplicate detection is off), which
+/// the job treats as a duplicate delivery of one run.</para>
 /// <para><b>Callers.</b> Pinned (ArchTest <c>IpActionEntryCallerGuardTests</c>): no BFF method may call <see cref="RaiseAsync"/> except those
 /// on its allow-list, empty until IP task 062 adds its gateway with uac-r2's review. This type is one of the evaluate-job producers
 /// (<c>EvaluateActionProducerGuardTests</c>).</para>
@@ -266,10 +268,15 @@ internal class IpActionEntry
                 if (!RunRecorder.IsTrustedRunOf(stored, actionEventId, rightId, EvaluateActionJobHandler.DefaultPassKey))
                     return Refuse(IpActionEntryCodes.RunUntrusted, runId);
 
-                _logger.LogInformation(
-                    "[RULES-IP-ENTRY] Action {ActionEventId}, right {RightId} ({Trigger}, actor {Actor}): run {RunId} already exists; nothing new enqueued.",
-                    actionEventId, rightId, trigger, actor, runId);
-                return IpActionEntryResult.AlreadyEnqueued(runId);
+                // Only a complete run is "already enqueued". A Failed run (its deliveries ran out) or one left InProgress (its message
+                // dead-lettered) is submitted again: the job takes such a run up (RunRecorder.StartAsync), so a raise is never lost to it.
+                if (RunRecorder.IsComplete(stored.Status))
+                {
+                    _logger.LogInformation(
+                        "[RULES-IP-ENTRY] Action {ActionEventId}, right {RightId} ({Trigger}, actor {Actor}): run {RunId} is already complete; nothing new enqueued.",
+                        actionEventId, rightId, trigger, actor, runId);
+                    return IpActionEntryResult.AlreadyEnqueued(runId);
+                }
             }
 
             var correlationId = Activity.Current?.TraceId.ToString() is { Length: > 0 } trace && trace != default(ActivityTraceId).ToString()
@@ -278,8 +285,8 @@ internal class IpActionEntry
             await _jobs.SubmitJobAsync(
                 EvaluateActionJobHandler.CreateJob(new EvaluateActionPayload(actionEventId, rightId, familyId), correlationId), ct).ConfigureAwait(false);
             _logger.LogInformation(
-                "[RULES-IP-ENTRY] Action {ActionEventId}, right {RightId} ({Trigger}, actor {Actor}): evaluation enqueued as run {RunId}.",
-                actionEventId, rightId, trigger, actor, runId);
+                "[RULES-IP-ENTRY] Action {ActionEventId}, right {RightId} ({Trigger}, actor {Actor}): evaluation enqueued as run {RunId} (existing run: {PriorStatus}).",
+                actionEventId, rightId, trigger, actor, runId, stored?.Status.ToString() ?? "none");
             return IpActionEntryResult.Enqueued(runId);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
