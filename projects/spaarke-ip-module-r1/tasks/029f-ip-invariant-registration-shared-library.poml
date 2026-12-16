@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="029f" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Move the IP invariant registration and fact loaders (029e) into Spaarke.Dataverse/Ip so onboarding's import job can register them</title>
+    <phase>1 Patents end to end (write path)</phase>
+    <gate>029 complete (done). No external gate.</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Moves BFF write-path code into a shared library, with the read seams turned into delegates; integrity-relevant, touches Sprk.Bff.Api.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>A mechanical, fully specified move; the decision cores already moved in 029.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W9</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <deps>029</deps>
+    <tags>bff-api, dataverse, refactor, shared-library, unit-test, integration-test</tags>
+    <estimated-effort>0.5-1 day</estimated-effort>
+  </metadata>
+
+  <prompt>Move IpInvariantRegistration, IpRegistrySetLoaders, IpNumberingFactLoaders and IpRuleFactLoaders out of src/server/api/Sprk.Bff.Api/Services/Ip/ into src/server/shared/Spaarke.Dataverse/Ip/, so onboarding's import job (Sprk.Onboarding.Job, which references Spaarke.Dataverse and cannot reference the BFF: LayerDependencyTests) can register the IP entries and loaders in RecordInvariantRegistry. The BFF keeps its behaviour and adapts its readers to the moved seams.</prompt>
+  <role>SPAARKE platform developer, expert in the BFF write path and the Spaarke.Dataverse invariant registry.</role>
+  <goal>The IP registration (entries, loaders, host-supplied kinds) is callable from Spaarke.Dataverse with no BFF type in its signature; the BFF calls the moved code; refusal codes, rule order and test results are unchanged.</goal>
+
+  <context>
+    <background>
+Asked by data-onboarding-r1 (2026-12-16) for its task 015 step 4: uac-r2's condition (2026-12-11) requires IpInvariantRegistration and IpRegistrySetLoaders wired into RecordInvariantRegistry in the SAME diff as onboarding's Migration-principal producer ArchTest; that wiring is onboarding's LAST slice of step 4 (owner 2026-12-16). Owner approved adding 029f 2026-12-16.
+
+Dependency findings (2026-12-16, at 74942ca2cb):
+- IpRegistrySetLoaders.cs and IpNumberingFactLoaders.cs use only Microsoft.Xrm.Sdk, Spaarke.Dataverse.Invariants and Spaarke.Dataverse.Ip: they move as they are (namespace change).
+- IpInvariantRegistration.cs: the record IpInvariantReads holds BFF types InvoiceFamilyCoreRecordGuard.RecordLookup, IpFilingTypeReader.FilingTypeSiblings and IpNumberReads. Replace them with delegates or records declared in Spaarke.Dataverse/Ip; the BFF adapts its readers to them.
+- IpRuleFactLoaders.cs uses Sprk.Bff.Api.Services.Dataverse and Services.RecordCreation types; replace those with Spaarke.Dataverse-side seams in the same way.
+The app-only query function stays an explicit parameter (Func&lt;QueryExpression, CancellationToken, Task&lt;EntityCollection&gt;&gt;); nothing here builds an InvariantPrincipal.
+    </background>
+    <relevant-files>
+      <file role="move">src/server/api/Sprk.Bff.Api/Services/Ip/IpInvariantRegistration.cs</file>
+      <file role="move">src/server/api/Sprk.Bff.Api/Services/Ip/IpRegistrySetLoaders.cs</file>
+      <file role="move">src/server/api/Sprk.Bff.Api/Services/Ip/IpNumberingFactLoaders.cs</file>
+      <file role="move">src/server/api/Sprk.Bff.Api/Services/Ip/IpRuleFactLoaders.cs</file>
+      <file role="modify">BFF callers of the above (adapters from its readers to the moved seams)</file>
+      <file role="move">IpInvariantRegistrationTests and the 029e loader tests, to the matching test location for Spaarke.Dataverse code (ADR-038)</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Dataverse/Ip/ (029's moved cores) and src/server/shared/Spaarke.Dataverse/Invariants/</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="uac-r2 2026-12-10">Nothing moved constructs an InvariantPrincipal; IpMigrationPrincipalGuardTests keeps passing and keeps pinning that no IP route or MCP handler constructs the Migration principal.</constraint>
+    <constraint source="029">Refusal codes, rule order and the completeness pin (loaders plus host-supplied kinds cover every IP fact kind exactly once) are unchanged.</constraint>
+    <constraint source="LayerDependencyTests">Spaarke.Dataverse gains no reference to Sprk.Bff.Api; visibility goes public or InternalsVisibleTo only as far as the onboarding job needs.</constraint>
+    <constraint source="owner 2026-12-12">Lands on work/spaarke-ip-module-r1 and reaches master with the IP branch, unless the owner decides otherwise.</constraint>
+    <constraint source="CLAUDE.md §10">Placement Justification; publish-size delta recorded; /conflict-check before merge.</constraint>
+    <constraint source="ADR-038">Test placement per tests/CLAUDE.md KEEP paths.</constraint>
+    <constraint source="ADR-015">Logs: identifiers and outcome codes only.</constraint>
+  </constraints>
+
+  <steps mode="directional">
+    <step order="1">Declare the Spaarke.Dataverse/Ip seams that replace the BFF reader types (record lookup, filing-type siblings, number reads).</step>
+    <step order="2">Move the four files and adapt the BFF callers.</step>
+    <step order="3">Move or re-point the tests; keep the completeness pin and IpMigrationPrincipalGuardTests green.</step>
+    <step order="4">Build; IP unit, data-mutation and ArchTests green; publish size.</step>
+    <step order="5">uac-r2 review; notes/task-029f-notes.md; tell data-onboarding-r1 the public names it registers.</step>
+  </steps>
+
+  <justification>
+    <existing>029e's IpInvariantRegistration and loaders (BFF-internal); 029's cores already in Spaarke.Dataverse/Ip.</existing>
+    <extension>Moved, not duplicated; the BFF stays a caller through adapters.</extension>
+    <cost-of-doing-nothing>Onboarding's import job cannot register the IP invariants (it cannot reference the BFF), so uac-r2's same-diff condition cannot be met and customer IP data cannot be imported.</cost-of-doing-nothing>
+  </justification>
+
+  <acceptance-criteria>
+    <criterion testable="true">The four types live in Spaarke.Dataverse/Ip with no Sprk.Bff.Api type in any signature; LayerDependencyTests pass.</criterion>
+    <criterion testable="true">The BFF's IP behaviour is unchanged: existing IP data-mutation and contract tests pass with the same codes and order.</criterion>
+    <criterion testable="true">The completeness pin passes against the moved registration; IpMigrationPrincipalGuardTests passes.</criterion>
+    <criterion testable="true">Negative: nothing in Spaarke.Dataverse/Ip constructs InvariantPrincipal (guard with must-fire control, or the existing guard extended to the new location).</criterion>
+    <criterion testable="true">BFF builds; publish-size delta recorded; uac-r2 agrees; data-onboarding-r1 told the names.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+  </execution>
+</task>
