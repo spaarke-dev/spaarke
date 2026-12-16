@@ -2,7 +2,7 @@
  * useThreadPoll.ts
  *
  * ~5s poll loop (task 060, step 5 / NFR-07) driving `<CommunicationTimeline />`.
- * On each tick, calls `readThread` + `getUnreadCount` and hands the results
+ * On each tick, calls `readThread` (+ `getUnreadCount` when the caller passes `onUnread`) and hands the results
  * back to the caller via `onMessages`/`onUnread` — this hook owns NO reducer
  * state itself (the component does), keeping it a plain, testable I/O loop.
  *
@@ -46,7 +46,12 @@ export interface UseThreadPollOptions {
   /** fm task 056: read only the messages privately about this record (the record's "Private · you and …" entry). */
   about?: { entityType: string; id: string };
   onMessages: (messages: TimelineMessage[], isInitialLoad: boolean) => void;
-  onUnread: (unreadCount: number) => void;
+  /**
+   * Receives the thread's unread count each tick. Optional: without it the hook does not call the unread-count
+   * endpoint at all (ConversationView shows no badge, so fetching a count it would discard cost one BFF request per
+   * tick and could fail the message load). #1906.
+   */
+  onUnread?: (unreadCount: number) => void;
   onError?: (error: unknown) => void;
   /** Set false to suspend polling entirely (e.g. missing threadId). Default true. */
   enabled?: boolean;
@@ -100,11 +105,13 @@ export function useThreadPoll(options: UseThreadPollOptions): UseThreadPollResul
             { since, about: aboutType && aboutId ? { entityType: aboutType, id: aboutId } : undefined },
             { authenticatedFetch, bffBaseUrl }
           ),
-          getUnreadCount(threadId, { since: unreadSinceRef.current }, { authenticatedFetch, bffBaseUrl }),
+          onUnread
+            ? getUnreadCount(threadId, { since: unreadSinceRef.current }, { authenticatedFetch, bffBaseUrl })
+            : undefined,
         ]);
 
         onMessages(threadResult.messages.map(mapThreadMessageDtoToTimelineMessage), isInitialLoad);
-        onUnread(unreadResult.unreadCount);
+        if (onUnread && unreadResult) onUnread(unreadResult.unreadCount);
       } catch (err) {
         onError?.(err);
       } finally {
