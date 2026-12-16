@@ -280,10 +280,11 @@ internal sealed partial class RecordCreationService
     /// still fills: a document's Access Permission (<see cref="InheritedAccessPermission.Column"/>). UAC-r2 D7 decided it stays
     /// fill-only at create (<c>RecordTableRules.cs</c>, the <c>sprk_document</c> entry, lines 195-201): on a CREATE a document has
     /// no own narrowing for a mapped value to lower, so a fill is safe. The refusal guards UPDATE writers, which could lower an
-    /// existing narrowing.
+    /// existing narrowing. #4311: a communication records its own narrowing too, so the same holds for it (every
+    /// <c>InheritedAccessPermission.RecordTables</c> table).
     /// </summary>
     private static bool IsFillOnlyAtCreateExemption(string table, string target) =>
-        string.Equals(table.Trim(), ExternalDocumentNarrowing.DocumentTable, StringComparison.OrdinalIgnoreCase)
+        InheritedAccessPermission.RecordsOwnNarrowing(table.Trim())
         && string.Equals(target.Trim(), InheritedAccessPermission.Column, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>

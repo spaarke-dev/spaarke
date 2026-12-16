@@ -329,7 +329,7 @@ public class AccessTableAppOnlyWriterTests
     [InlineData("sprk_todo", "sprk_containerid")]
     [InlineData("sprk_invoice", "sprk_issecure")]
     [InlineData("sprk_servicerequest", "sprk_securitybu")]
-    [InlineData("sprk_communication", "sprk_accesspermission")]
+    [InlineData("sprk_event", "sprk_accesspermission")] // #4311: a communication's is refused now, as its own narrowing (not as a root's)
     [InlineData("contact", "sprk_containerid")]
     [InlineData("businessunit", "sprk_name")]
     public void TheSameColumnOnANonRoot_IsNotRefusedAsASecureRoot(string table, string key) =>
