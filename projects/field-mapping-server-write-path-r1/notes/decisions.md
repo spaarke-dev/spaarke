@@ -1230,4 +1230,4 @@ Design: `notes/task-056-private-message-design.md`. UAC-r2 approved its access p
 
 ## 2026-12-16 — #4315: no backfill (owner)
 
-Owner answer: "No backfill". Documents created before #4335 whose own Access Permission was recorded as following their parent are not corrected by a data pass. The fix is forward-only, in line with this project's standing "No backfill: forward-only" rule. A document's record is corrected only when someone changes its access afterwards.
+Owner answer: "No backfill". Documents created before #4335 whose own Access Permission was recorded as following their parent are not corrected by a data pass. The fix is forward-only, in line with this project's standing "No backfill: forward-only" rule.
