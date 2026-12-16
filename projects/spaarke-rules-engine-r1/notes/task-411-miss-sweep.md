@@ -413,3 +413,72 @@ uac-r2 pass 2 on S2 at `2f5e97ee1c`: CHANGES, small, no F1. New commits only.
 | G | a stray `fields["sprk_eventtype_ref"] = new EntityReference(...)` in a Rules file | 1: the bind pin |
 
 **Gates.** `dotnet format whitespace --verify-no-changes` on the changed `.cs` files: exit 0. BFF `dotnet build -warnaserror`: 0 warnings, 0 errors. Unit, filtered (`Recalculation|Rollback|Evaluate|CompletionAction|EngineEvent|WriterOnly|EventType|ReportByVersion|HeldField`): 1,697 / 1,697. Seam `Seam.Rules|Seam.RecordCreation`: 692 / 692. ArchTests, full: 3,494 / 3,494. No package, DI, endpoint or background change, so no publish delta.
+
+### 411c R3 S3/S4 (2026-12-15): the engine open-block reader, and the task 403 hand-off
+
+**S3, `EngineOpenBlockReader`** (`Services/Rules/Evaluation/EngineOpenBlockReader.cs`, scoped in `RulesModule.Evaluation`).
+- App-only. Reads `sprk_event` rows whose `sprk_engineright` is one of the asked rights (never `sprk_regardingipright`) and that carry a `sprk_blockid`, paged in id order, with the row's event-type catalog kind (left outer link). A claim row (member key, no block id) is not read. An Action-kind row whose block id is not its own (a watch's lapse Action, filed under the TaskMissed Action) is not a member and not counted; an Action-kind row whose block id IS its own (a member Task a person re-typed) stays a member, toward alerting.
+- Every row is K3-checked (`EngineEventColumns.ReadEngineRight`: engine-stamped AND created by this application for nobody) and its right held to the asked set. The block id is never trusted as stored: the creating version is read from the row's intent key (`EngineTaskRow.CreatingVersionOf`, because recalculation re-stamps `sprk_ruleversion` on a moved Task but never its block id or intent key), and `BlockKeys.BlockId(source Action, rule key, creating version)` must equal the stored id. A remedy member (`{blockId}/{member}`, filed under the Action that activated it) is kept only beside a base member of its block that passed, and takes that block's creating Action. Every row left out is counted by code (`rules.open_blocks.row_untrusted|row_other_right|row_unreadable|identity_mismatch|block_id_mismatch|remedy_unanchored`) and logged with ids and counts only (Warning when any row was left out).
+- Grouping: `TimelineService.OpenBlocksOf`'s body moved unchanged to `OpenBlockGrouping.Group` and called by both (TimelineService tests unchanged and green). The only Timeline edit is that extraction.
+- Base date: the creating Action's, read app-only by id. A creating Action that claims to be an engine row (`EvaluateActionJobHandler.ClaimsEngine`) gives it only when K3 trusts it and its right is asked for; otherwise unknown (a remedy needing it reports the missing fact).
+- Scope: what the evaluated Action filed itself (its own blocks, its remedy members in other blocks) is never among its open blocks; `createdBefore` leaves out every member created at or after the instant.
+- Whole or nothing: more than `MaxRows` (5,000) rows is `TooLarge`; any fault, no result, or a page that announces more but returns none is `Unavailable`; never a partial list. The caller's cancellation propagates.
+
+**S4, the three `OpenBlocks = []` sites.**
+- `EvaluateActionJobHandler`: reads the verified right's blocks before evaluating. Unavailable fails the attempt (retried; final delivery fails the run) with `rules.open_blocks.unavailable`; TooLarge fails the run at once with `rules.open_blocks.too_large`. Never evaluated with none.
+- `ActionPlanEvaluator` (recalculation): the blocks as of the trusted run (`createdBefore` = the run's `EvaluatedAt`; a trusted-pass run without a readable instant is now `RightRunUntrusted`). Unavailable is the passing code `rules.recalc.open_blocks_unavailable` (retried, nothing stored); TooLarge the final code `rules.recalc.open_blocks_too_large`.
+- `InteractiveRulesService`: the preview, shown to a person, passes `[]` and never reads. Only `CommitAsync` reads, after `RightSource` confirms the right (production's source answers Unavailable today, so the read is never reached in production). A read that cannot answer is one constant 503 `rules.interactive.open_blocks_unavailable`; nothing evaluated or executed.
+
+**uac-r2 conditions.**
+- **3 (decisions only).** ArchTest `EngineOpenBlockReaderGuardTests` (IL): only the three decision sites call, build or name the reader or its result; no type outside them carries the result in a signature, and no response shape (`*Response`, `*View`, `*Dto`, any `Sprk.Bff.Api.Api*` type) carries an `OpenBlock`; in the interactive service only `CommitAsync` reads; one hop out, `ActionPlanEvaluator.EvaluateAsync` is called only by `RecalculationJobHandler`. Must-fire controls: a stray call, a type-token resolve, a response and a view carrying blocks, a preview that reads, a stray evaluator caller; must-not-fire: `nameof` and the code constants, an engine-side carrier. `EngineRightStampGuardTests.NamingFiles` lists the reader (a reviewed reader of the stamp, never a writer).
+- **4 (fail toward alerting).** An excluded row never opens or closes a block (only trusted members count); a read that cannot answer takes the refusing branch at every site (tests per site).
+- The stamp is a target source only: the right is always the caller's verified right; the stamp only selects rows.
+
+**Design choices made here (for the owner / uac-r2).**
+1. Base dates come from a second app-only read of creating Actions by id (person Actions carry no engine stamp). This is a read beyond "by `sprk_engineright`", bounded by the K3 check above.
+2. The evaluated Action's own blocks and remedies are left out at all sites; recalculation also leaves out members created at or after its run (Dataverse `createdon` against the run's instant; clock skew is a K4).
+3. Interactive commit: a block-affected plan differs from the preview's (which reads no blocks), so it is refused `StalePreview` and the next preview hashes the same. A 409 versus a 200 then depends on app-only data (no-signal rule). Latent while `RightSource` answers Unavailable; **before commit is enabled** it needs a caller-scoped open-block source in the preview, or one constant refusal. Open for uac-r2.
+4. Recalculation change sets are shown to a reviewer and are now computed with app-only open blocks (a close or remedy of another block can appear in the change set). Open for uac-r2: whether the reviewer surface counts as "shown to a person" under condition 3.
+
+**Review.** One full adversarial pass (Opus) at `25a41ae532`: F1-1 (block id recomputed from the re-stamped version: a re-dated open Task hid its block), F1-2 (the evaluated Action's own remedies in other blocks listed as present), F2-1 (claim rows counted as exclusions), F2-2 (tests only used fresh row shapes), plus K items; all F fixed in `01ee88627a` with tests (and the trusted-run instant, the K3 base-date check and the one-hop ArchTest pin). Scoped re-check of that fix diff (Sonnet): clean, one point taken as a condition-4 fix in `5f3227c2df` (the Action-kind skip ran before the block id check, so a member Task re-typed to an Action type closed its block silently).
+
+**Known limits.**
+- K4: the read now links `sprk_eventtype_ref.sprk_catalogkind` ("planned, not yet applied" in `docs/data-model/sprk_event-related-tables.md`); where the column is absent the read faults and every site refuses (`Unavailable`), toward alerting. The release import needs the column anyway.
+- K4: no site sets `EvaluationAction.Regarding` yet, so `on: missed` / `on: outcome` remedies and watch lapses still cannot fire (411c-2).
+- K1 (bounded by K-1 / task 700 §8 stamp field security): a native edit of `sprk_blockid` on a block's only open member hides the block (counted `block_id_mismatch`, Warning); a member key edited into the `{blockId}/m` form makes remedy m look present.
+- K2: `TooLarge` fails every later evaluation on that right closed (Error log); the count includes all historical engine rows that carry a block id.
+- K4: paging over a set that changes between pages.
+- Pre-existing, outside this slice (reported to the caller for filing; Timeline is out of scope here): `TimelineService.OpenBlocksOf` groups by the stamped `sprk_ruleversion`, so the timeline shows a block whose open Task recalculation re-stamped as two blocks (the moved member under the new version).
+
+**Seeding (each break in real code, the run red, the code restored byte-equal; md5 checked).**
+
+| Seed | Break | Red |
+|---|---|---|
+| S1 | the K3 check skipped (the raw stamp's right used) | 4 (untrusted theory) |
+| S2 | the asked-right check removed | 1 |
+| S3 | the recomputed block id not compared | 1 |
+| S4 | the stamped version used, not the creating one | 2 (reader re-stamp, job re-stamp) |
+| S5 | a row whose intent key is not its own falls back to the stamped version | 1 |
+| S6 | an unanchored remedy kept | 1 |
+| S7 | the evaluated Action's own remedies kept | 1 |
+| S8 | the evaluated Action's own blocks kept | 3 (reader, job, recalculation) |
+| S9 | `createdBefore` ignored | 2 (reader, recalculation) |
+| S10 | the `MaxRows` cap removed | 3 (reader, job, recalculation) |
+| S11 | a fault answered as Ok with no blocks | 7 (reader theory, job, recalculation, interactive) |
+| S12 | an untrusted creating Action's base date used | 2 |
+| S13 | the Action-kind skip removed | 1 |
+| S14 | the job ignores a refusal | 2 |
+| S15 | the job evaluates with `[]` | 2 |
+| S16 | the recalculation fault code made final | 1 |
+| S17 | the recalculation evaluates with `[]` | 1 |
+| S18 | a trusted run without an instant trusted | 1 |
+| S19 | the interactive commit evaluates with `[]` | 1 |
+| S20 | the interactive commit does not read (Ok, none) | 3 |
+| S21 | the preview reads the open blocks (real `InteractiveRulesService`) | 1 ArchTest (only the commit reads) |
+| S22 | the Action-kind skip before the block id check (the `01ee88627a` reader) | 1 (re-typed member Task) |
+
+ArchTest controls seed themselves: a stray call, a type-token resolve, a response and a view carrying blocks, a reading preview, a stray evaluator caller (must fire); `nameof` and code constants, an engine-side carrier (must not).
+
+**§10 placement.** BFF (the engine's evaluation sites live there; no new endpoint, package or background work); one scoped DI registration. **§11.** Reader: (1) overlaps `TimelineService`'s actual-event read (user-scoped, one right, for display) and `RecalculationService`'s Task read (by Action); (2) neither can be extended: the timeline reads as the user and must stay so (condition 3), recalculation reads by source Action, not by right; (3) without it every evaluation passes `OpenBlocks = []` and no close or remedy of an earlier block is planned. `OpenBlockGrouping`: the timeline's grouping moved, not copied (one rule, two hosts).
+
+**Gates (at `5f3227c2df`).** Whitespace format, folder mode with verify-no-changes, on the changed `.cs` files: exit 0. BFF build with `-warnaserror`: 0 warnings, 0 errors. Unit, filtered (`Rules|Evaluate|ActionPlan|Interactive|OpenBlock|EngineEvent|Timeline`): 4,757 / 4,757. Seam `Seam.Rules`: 62 / 62. ArchTests, full (at `01ee88627a`; the last commit changes only the reader's classification, guard tests re-run 16 / 16): 3,499 / 3,499. Unit, full, once: 65,918 passed, 47 skipped, 1 failed (`ProvisionProjectIdempotencyTests`, the known load flake; 55 / 55 alone). Publish (Release, linux-x64, zipped Optimal with PDBs, 185 files each; `git archive` of each commit into `C:\tmp\t411c-pub`, removed after): base `7ccde1d8e3` 45,416,881 B, head `5f3227c2df` 45,427,828 B (**+10,947 B**). No package change, so no new CVE.
