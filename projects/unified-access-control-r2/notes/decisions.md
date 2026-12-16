@@ -2295,3 +2295,8 @@ Rules 606a pass 2: CHANGES (F3: no test that an unapplied release is refused; F4
 - Build 90 candidate 573d0f6953 = 884d3aa147 (89) + master bbf2671ca0 (lint-list conflict: kept both entries), pushed as deploy/dev-build-90. Release build 0 errors. Unit 68,564 passed, 1 failed (the #4252 ProvisionProject flake, which passes alone). ArchTests 3,619/0. Pages built: sprk_procedurespage (SHA-256 B54C5C33…), sprk_rulereviewpage (F794204A…). Waiting for the owner's go for this exact SHA.
 - PR #4366 (201b, 2f311c0d57): AGREE on a scoped check (policies limited and chunked; any non-Ok chunk gives NotAvailable; truncation flag; type-only logs). It goes into build 91.
 - 411c-2 (rules-engine, 24b1465dfe) pass 1 running. Preliminary: E-1 is K until 700 §8, if claim_untrusted is loud and never blocks a later record; E-2 fix now; E-3 is the owner's; H-1: the sweep stays off on DEV (enabling it is a setting change on the owner's go here).
+- 411c-2 pass 1 (24b1465dfe): CHANGES. F4: add a Rules:MissSweep:RecordTaskMissed switch (default false) and fix the runbook (an enabled sweep would lose on: missed remedies silently).
+  E-1 ruled K until 700 §8 (Path A; the holder is K3-checked; suffix fallback optional).
+  E-2 ruling changed: keep the W1 member-key filter and record K (the proposed fix is insufficient and would reopen the page-budget F1).
+  E-3 is the owner's, with two added triggers.
+  Known limits: K-1 residual; pre-S2 Tasks; due-date race. Then pass 2.
