@@ -2,7 +2,7 @@
 
 > **Format:** CURRENT state only; rewrite at each checkpoint, keep ≤ 10 KB. Standing rules: project `CLAUDE.md`. Every ruling: `notes/decisions.md`.
 
-> **Last Updated**: 2026-12-16 ~16:45Z (uac-r2). **LIVE 91 60a033bfa1** (GATE PASS). Rollback = 90 573d0f6953 (C:/wtdep90).
+> **Last Updated**: 2026-12-16 evening (uac-r2). **LIVE 91 60a033bfa1** (GATE PASS). Rollback = 90.
 >
 > **Environment:** az device-code sign-in, subscription 484bc857 (dev). Prepend `C:\nvm\v22.18.0` to PATH for every commit (husky). Never `--no-verify`.
 
@@ -11,17 +11,23 @@
 | Field | Value |
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy and dev BFF setting change. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Don't merge other sessions' PRs. |
-| **Owner question (open)** | None. A DEV Core User outbox Read lowering will need the owner's go here, after provisioning finds the cause. |
-| **NEXT ACTION** | (1) PR #4380 (data-onboarding 015 step 4a, head 8ed8f5b338): Opus pass 1 running; then findings, plus the requested refusal-only ArchTest; then pass 2. (2) 411c-4: rules-engine is fixing pass-2 smalls (today+1 test, runbook "14 or more", comment 13); scoped check of the fix diff, then AGREE. (3) Await provisioning's ACME 1.4.0.0 plan (8 checks) and the DEV Core User layer finding. |
+| **Owner question (open)** | None. Later: the DEV Core User outbox Read lowering (after provisioning finds the cause); the miss-sweep switch turn-on (only after build 92 is live). |
+| **NEXT ACTION** | (1) 412-ip pass 2 (Opus, 92371bea01) running: send findings to rules-engine (pipe ...9d0db3fb...), then a fix check, AGREE and record. (2) #4380 scoped check of 81af124813..4a2722413f plus contract rev 4.4 (81c3ae9018) running: send to data-onboarding (local_88c89de6...), then AGREE. Contract sign-off needs the code to match. (3) Build 92 when asked: 884d3aa147 + master (includes #4381 5c5a18eed4). |
 
 ## Live: build 91
-60a033bfa1 = 884d3aa147 (Agreements base) + master 126bbf399b. Contains #4366, #4363, #4369, #4374, #4372, #4368, #4371. Rule sweep switches OFF. Started 2026-12-16T16:08:56Z; gate PASS. Branch refs/heads/deploy/dev-build-91; worktree C:\wtdep91.
+60a033bfa1 = 884d3aa147 + master 126bbf399b. GATE PASS 2026-12-16 (started 16:08:56Z). Rollback 90 (C:/wtdep90). Worktree C:\wtdep91.
 
-## In flight (reviews)
-- #4380 data-onboarding (ServerOwnedColumnRule, EngineRightStampGuard allowance): pass 1 running. Conditions: rules-engine's plus full-set pin, refusal-only guard.
-- 411c-4 (E-3 window + K-10 memo): pass 2 CHANGES (small); awaiting fix head. K-21 14-day cap: owner "Keep 14 days".
-- 412 IpActionEntry: rulings given (carrier B; pinned caller RulesEngineIpGateway; sweep re-raise only). Two passes when ready; IP 062 PR adds the pin.
-- ai-consolidation FR-10 chat check: not exercised; query when they send a chat turn.
+## Queued for build 92
+#4381 (411c-4) 5c5a18eed4, plus anything merged since. Miss-sweep switches stay OFF until the owner's go here, after 92 is live.
+
+## Reviews
+- 412-ip (rules-engine IpActionEntry): pass 1 CHANGES, fixed; pass 2 running. Sweep criterion amended (IP marker, modifiedby = app, active right).
+- #4380 (onboarding 015 step 4a): pass 3 CHANGES, fixed at 4a2722413f; scoped check running. Renumbering on Update is refused (owner). Condition when the job lands: its assembly goes in the guard lists, plus a host-builds-from-Entries ArchTest.
+- IP 029f: AGREE at c82f5f8a33 (branch now a99524ac3a, notes only). #4383 filed (NFR-01, K).
+- 411c-4: AGREE, merged #4381.
+- IP 062: coming (the gateway pin goes into IpActionEntryCallerGuardTests).
+- Provisioning: ACME 1.4.0.0 plan pending (8 checks); DEV Core User outbox layer finding pending.
+- ai-consolidation FR-10 chat check not yet exercised.
 
 ## Gate baseline noise
 SECURE-CENSUS warnings 24–48 per 30 min; start-up Redis timeout; Organization.svc 500 (~1); incoming-webhook 401 ~2/day; anonymous GET / and robots 401; #2197 403 by-analysis; #3005 triggerphrases fault; sprk_externalrecordaccesses 400 (~20/day); RetrievePrincipalAccess 404. A restart overlaps old/new process ~20 s.
