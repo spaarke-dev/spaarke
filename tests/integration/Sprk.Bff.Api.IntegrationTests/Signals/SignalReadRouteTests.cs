@@ -2486,6 +2486,9 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
         /// <summary>Task 222: the "sprk_signals" fetch of this set (decide, do, ...) answers 500.</summary>
         public string? FaultSignalSet { get; set; }
 
+        /// <summary>Task 201b: a "sprk_signals" fetch this returns true for answers 500 (a test faults one chunk of a chunked read).</summary>
+        public Func<XDocument, bool>? FaultSignalQuery { get; set; }
+
         private int _inFlight;
         private int _peakInFlight;
 
@@ -3295,7 +3298,8 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
                 : text.Contains("\"sprk_lane\" operator=\"eq\" value=\"100000000\"") ? "decide"
                 : text.Contains("\"sprk_lane\" operator=\"eq\" value=\"100000001\"") ? "do"
                 : throw new InvalidOperationException("unrecognised worklist query");
-            if (FaultSignalSet == set) return DataverseUserResponse.Fail(500, DataverseUserClientErrorCodes.ServiceError, "boom");
+            if (FaultSignalSet == set || FaultSignalQuery?.Invoke(fetch) == true)
+                return DataverseUserResponse.Fail(500, DataverseUserClientErrorCodes.ServiceError, "boom");
 
             // Task 222 (B): like Dataverse, a sprk_signalid condition narrows the query to that one Signal (the single-row read).
             var only = fetch.Descendants("condition")
@@ -3484,6 +3488,9 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
                     {
                         ["sprk_configjson"] = World.ConfigJson ?? config, ["statecode"] = new OptionSetValue(0),
                     }]),
+                    // ebilling-r1 task 201b: a catalog read fault (the catalog lookups are answered here, not by World.AppOnly).
+                    "sprk_recordtype_ref" when World.FaultAppOnlyTables.Contains("sprk_recordtype_ref") =>
+                        throw new TimeoutException("app-only read of sprk_recordtype_ref timed out"),
                     // ebilling-r1 task 201: the catalog looked up by logical name (SignalReadService.CoreRecordTypeRefIdAsync).
                     "sprk_recordtype_ref" when q.Criteria.Conditions[0].AttributeName == "sprk_recordlogicalname" => new EntityCollection(
                         World.Catalog.Where(c => c.Value.Logical == (string)q.Criteria.Conditions[0].Values[0])

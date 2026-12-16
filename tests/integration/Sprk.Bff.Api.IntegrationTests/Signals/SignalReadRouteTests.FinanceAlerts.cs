@@ -16,15 +16,18 @@ namespace Sprk.Bff.Api.IntegrationTests.Signals;
 public sealed partial class SignalReadRouteTests
 {
     private const string SpendBody = """{"type":"Threshold","subject":"sprk_matter","threshold":{"field":"sprk_totalspendtodate","operator":">=","value":1000}}""";
+    private const string ProjectSpendBody = """{"type":"Threshold","subject":"sprk_project","threshold":{"field":"sprk_totalspendtodate","operator":">=","value":1000}}""";
     private const string BudgetBody = """{"type":"Threshold","subject":"sprk_matter","threshold":{"field":"sprk_totalbudget","operator":">=","value":1}}""";
 
     /// <summary>An enabled, active Ontology policy with an in-force current version (task 201's finance definition reads these, app-only).</summary>
-    private static Guid EnabledPolicy(World world, int ruleType, string body, string template, int severity, DateTime? inForceTo = null)
+    private static Guid EnabledPolicy(
+        World world, int ruleType, string body, string template, int severity, DateTime? inForceTo = null, string? code = null,
+        Guid? scopedToMatter = null)
     {
         var versionId = Guid.NewGuid();
         var policy = new Entity("sprk_policy", Guid.NewGuid())
         {
-            ["sprk_policycode"] = "FIN-" + versionId.ToString("N")[..6],
+            ["sprk_policycode"] = code ?? "FIN-" + versionId.ToString("N")[..6],
             ["sprk_shortname"] = "Finance rule",
             ["sprk_worktype"] = new OptionSetValue(100000001),
             ["sprk_severity"] = new OptionSetValue(severity),
@@ -40,6 +43,7 @@ public sealed partial class SignalReadRouteTests
             ["sprk_messagetemplate"] = template,
         };
         if (inForceTo is { } end) version["sprk_inforceto"] = end;
+        if (scopedToMatter is { } scoped) policy["sprk_matter"] = new EntityReference("sprk_matter", scoped);
         world.AppRows.Add(policy);
         world.AppRows.Add(version);
         return policy.Id;
@@ -58,6 +62,20 @@ public sealed partial class SignalReadRouteTests
     }
 
     private static int SignalFetches(World world) => world.Requests.Count(r => r.StartsWith("sprk_signals?fetchXml=", StringComparison.Ordinal));
+
+    /// <summary>The distinct <c>sprk_policy in (...)</c> lists the Signal fetches carried (one per chunk of a chunked read; each chunk's fetches
+    /// for every set of the lanes carry the same list).</summary>
+    private static List<HashSet<Guid>> PolicyListsOf(World world)
+    {
+        string[] requests;
+        lock (world.Requests) requests = [.. world.Requests.Where(r => r.StartsWith("sprk_signals?fetchXml=", StringComparison.Ordinal))];
+        return [.. requests
+            .Select(r => XDocument.Parse(Uri.UnescapeDataString(r["sprk_signals?fetchXml=".Length..])))
+            .Select(fetch => fetch.Descendants("condition")
+                .Where(c => (string?)c.Attribute("attribute") == "sprk_policy" && (string?)c.Attribute("operator") == "in")
+                .Select(c => c.Elements("value").Select(v => Guid.Parse(v.Value)).ToHashSet()).Single())
+            .DistinctBy(ids => string.Join(',', ids.Order()))];
+    }
 
     // ---------------------------------------------------------------------------------------------------------------
     // must fire
@@ -184,18 +202,106 @@ public sealed partial class SignalReadRouteTests
     [Theory]
     [InlineData("signals")]
     [InlineData("policy versions")]
+    [InlineData("policies")]
+    [InlineData("catalog")]
     public async Task Task201_AFault_IsNotAvailable_NeverNone(string fault)
     {
         var world = new World();
         var matter = world.Matter([Alice]);
         world.Signal(Decide, core: (MatterType, matter), policy: SpendPolicy(world));
+        // 201b (uac-r2): "policies" is the incomplete enabled-policy read (FinanceSignalPolicies: a page fault comes back with no rows read,
+        // which must be "not available", never an empty list that answers "none"); "catalog" is the core record type catalog read.
         if (fault == "signals") world.FaultSignalSet = "decide";
-        else world.FaultAppOnlyTables.Add("sprk_policyversion");
+        else world.FaultAppOnlyTables.Add(fault switch { "policy versions" => "sprk_policyversion", "policies" => "sprk_policy", _ => "sprk_recordtype_ref" });
 
         var read = await ReadAlertsAsync(world, Alice, matter);
 
         read.Should().Be(MatterFinanceAlerts.NotAvailable);
     }
+    // ---------------------------------------------------------------------------------------------------------------
+    // 201b (uac-r2): the policy list rides in the GET URL, so it is limited to the policies of this matter and chunked
+    // ---------------------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task Task201b_OnlyThePoliciesThatApplyToThisMatter_AreAskedFor_ProjectAndAnotherMattersPoliciesAreLeftOut()
+    {
+        var world = new World();
+        var matter = world.Matter([Alice]);
+        var otherMatter = world.Matter([Alice]);
+        var tenantWide = SpendPolicy(world);
+        var thisMatters = EnabledPolicy(world, (int)RuleType.Threshold, BudgetBody, "Budget is {{sprk_totalbudget}}.", Warning, scopedToMatter: matter);
+        var anotherMatters = EnabledPolicy(world, (int)RuleType.Threshold, BudgetBody, "Budget is {{sprk_totalbudget}}.", Warning, scopedToMatter: otherMatter);
+        var projectPolicy = EnabledPolicy(world, (int)RuleType.Threshold, ProjectSpendBody, "Spend is {{sprk_totalspendtodate}}.", Critical);
+        foreach (var policy in new[] { tenantWide, thisMatters, anotherMatters, projectPolicy })
+        {
+            world.Signal(Decide, core: (MatterType, matter), policy: policy);
+        }
+
+        var read = await ReadAlertsAsync(world, Alice, matter);
+
+        read.Outcome.Should().Be(MatterFinanceAlertOutcome.Ok);
+        PolicyListsOf(world).Should().ContainSingle().Which.Should().BeEquivalentTo(new[] { tenantWide, thisMatters },
+            "a tenant-wide policy and one limited to THIS matter, on a matter; not a project policy, not another matter's policy");
+        read.Alerts.Select(a => a.SignalType).Should().BeEquivalentTo("Spend", "Budget");
+    }
+
+    [Fact]
+    public async Task Task201b_MoreThanOneChunkOfPolicies_AreReadOneChunkAtATime_AndMerged()
+    {
+        var world = new World();
+        var matter = world.Matter([Alice]);
+        // IdChunk + 1 applicable policies; codes sort in the order made (the policies are read sorted by code), so the first and the last
+        // policy are in different chunks.
+        var policies = Enumerable.Range(0, SignalReadService.IdChunk + 1).Select(i => EnabledPolicy(
+            world, (int)RuleType.Threshold, SpendBody, "Spend to date is {{sprk_totalspendtodate}}.", Critical, code: $"FIN-{i:D4}")).ToList();
+        world.Signal(Decide, core: (MatterType, matter), policy: policies[0], firstDetected: "2026-10-01T00:00:00Z", sentence: "first");
+        world.Signal(Decide, core: (MatterType, matter), policy: policies[^1], firstDetected: "2026-10-05T00:00:00Z", sentence: "last");
+
+        var read = await ReadAlertsAsync(world, Alice, matter);
+
+        read.Outcome.Should().Be(MatterFinanceAlertOutcome.Ok);
+        var lists = PolicyListsOf(world);
+        lists.Select(l => l.Count).Should().BeEquivalentTo(new[] { SignalReadService.IdChunk, 1 }, "two reads: IdChunk ids, then the one left");
+        lists.SelectMany(l => l).Should().BeEquivalentTo(policies, "every policy is asked for once");
+        read.Alerts.Select(a => a.Message).Should().Equal(["last", "first"], "both chunks' rows, merged, Critical then newest first");
+    }
+
+    [Fact]
+    public async Task Task201b_OneChunkThatFails_MakesTheWholeAnswerNotAvailable_NeverAPartialList()
+    {
+        var world = new World();
+        var matter = world.Matter([Alice]);
+        var policies = Enumerable.Range(0, SignalReadService.IdChunk + 1).Select(i => EnabledPolicy(
+            world, (int)RuleType.Threshold, SpendBody, "Spend to date is {{sprk_totalspendtodate}}.", Critical, code: $"FIN-{i:D4}")).ToList();
+        world.Signal(Decide, core: (MatterType, matter), policy: policies[0]);
+        world.Signal(Decide, core: (MatterType, matter), policy: policies[^1]);
+        world.FaultSignalQuery = fetch => fetch.Descendants("condition").Any(c => (string?)c.Attribute("attribute") == "sprk_policy"
+            && c.Elements("value").Any(v => Guid.Parse(v.Value) == policies[^1]));
+
+        var read = await ReadAlertsAsync(world, Alice, matter);
+
+        read.Should().Be(MatterFinanceAlerts.NotAvailable, "the first chunk read fine, the second did not: nothing partial is returned");
+    }
+
+    [Fact]
+    public async Task Task201b_NoPolicyAppliesToThisMatter_IsOkWithNone_AfterTheCallerStep_AndNoSignalIsRead()
+    {
+        var world = new World();
+        var matter = world.Matter([Alice]);
+        var project = EnabledPolicy(world, (int)RuleType.Threshold, ProjectSpendBody, "Spend is {{sprk_totalspendtodate}}.", Critical);
+        var another = EnabledPolicy(world, (int)RuleType.Threshold, BudgetBody, "Budget.", Warning, scopedToMatter: world.Matter([Alice]));
+        world.Signal(Decide, core: (MatterType, matter), policy: project);
+        world.Signal(Decide, core: (MatterType, matter), policy: another);
+
+        var read = await ReadAlertsAsync(world, Alice, matter);
+        var unresolved = await ReadAlertsAsync(world, actingAs: null, matter, principal: Signed(Alice));
+
+        read.Outcome.Should().Be(MatterFinanceAlertOutcome.Ok);
+        read.Alerts.Should().BeEmpty();
+        SignalFetches(world).Should().Be(0, "an empty policy list is \"nothing\", never \"no policy filter\"");
+        unresolved.Outcome.Should().Be(MatterFinanceAlertOutcome.NoUser, "the caller step still runs first (C1)");
+    }
+
 
     // ---------------------------------------------------------------------------------------------------------------
     // the narrowing's text

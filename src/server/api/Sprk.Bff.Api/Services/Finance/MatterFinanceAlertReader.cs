@@ -56,7 +56,9 @@ public interface IMatterFinanceAlertReader
 /// The finance alerts of one matter (task 201): the open Threshold Signals of the finance policies (<see cref="FinanceSignalPolicies"/>,
 /// found at read time) on that core record, through <see cref="SignalReadService.ReadAsync"/> on <see cref="WorklistSet.Lanes"/>, narrowed
 /// by a <see cref="SignalReadNarrowing"/> (core record + policies). Every worklist rule decides what is listed: a Signal any rule hides is
-/// not listed and leaves no trace (no "hidden" count). Each row maps to a <see cref="SpendSignalDto"/> (design D3, ontology-r1 C2):
+/// not listed and leaves no trace (no "hidden" count). Only the policies that can raise a Signal on this matter are asked for (a matter Threshold,
+/// tenant-wide or limited to this matter), in lists of at most <see cref="SignalReadService.IdChunk"/>: one read per list, rows merged, and a list that
+/// is not read fine makes the whole answer "not available" (201b). Each row maps to a <see cref="SpendSignalDto"/> (design D3, ontology-r1 C2):
 /// type from the policy's compared column, severity from the read's rank key, generated-at from first detected, message the Signal's own
 /// sentence as the worklist returns it.
 /// </summary>
@@ -112,24 +114,37 @@ internal sealed class MatterFinanceAlertReader : IMatterFinanceAlertReader
                 return MatterFinanceAlerts.NotAvailable;
             }
 
-            // An empty policy set is passed as it is: the read answers "none" after its caller step (ontology-r1 C1), so a caller it
-            // cannot resolve is still "no user", never "none".
-            var extras = new Dictionary<Guid, WorklistItemExtras>();
-            var narrowing = new SignalReadNarrowing(
-                CoreRecord: new SignalCoreNarrowing(coreTypeRefId, matterId), PolicyIds: [.. policies.Keys]);
-            var read = await _signals.ReadAsync(WorklistSet.Lanes, user, ct, extras, narrowing).ConfigureAwait(false);
-            switch (read.Outcome)
+            // Only the policies that can raise a Signal on THIS matter: a Threshold on a matter (not a project) that is tenant-wide or
+            // limited to this matter. The filter rides in the GET URL, so it must stay bounded (201b, uac-r2).
+            var applicable = policies.Where(p => p.Value.AppliesToMatter(matterId)).ToDictionary(p => p.Key, p => p.Value.ComparedField);
+
+            // An empty policy set is passed as it is (one read): the read answers "none" after its caller step (ontology-r1 C1), so a
+            // caller it cannot resolve is still "no user", never "none". More than SignalReadService.IdChunk policies are read in chunks
+            // of at most that many ids, one read per chunk, rows merged; the first chunk's caller step runs before any other.
+            IReadOnlyList<Guid[]> chunks = applicable.Count == 0 ? new[] { Array.Empty<Guid>() } : [.. applicable.Keys.Chunk(SignalReadService.IdChunk)];
+            var reads = new List<(WorklistResponse Response, IReadOnlyDictionary<Guid, WorklistItemExtras> Extras)>(chunks.Count);
+            foreach (var chunk in chunks)
             {
-                case SignalReadOutcome.CallerUnresolved:
-                    return MatterFinanceAlerts.NoUser;
-                case SignalReadOutcome.Ok when read.Response is { } response:
-                    var alerts = Map(response, extras, policies);
-                    _logger.LogInformation("Finance alerts: {Count} alert(s) the caller can see.", alerts.Count);
-                    return new MatterFinanceAlerts(MatterFinanceAlertOutcome.Ok, alerts);
-                default:
-                    _logger.LogWarning("Finance alerts: the Signal read answered {Outcome} ({Reason}); not available.", read.Outcome, read.Reason);
-                    return MatterFinanceAlerts.NotAvailable;
+                var extras = new Dictionary<Guid, WorklistItemExtras>();
+                var narrowing = new SignalReadNarrowing(CoreRecord: new SignalCoreNarrowing(coreTypeRefId, matterId), PolicyIds: chunk);
+                var read = await _signals.ReadAsync(WorklistSet.Lanes, user, ct, extras, narrowing).ConfigureAwait(false);
+                switch (read.Outcome)
+                {
+                    case SignalReadOutcome.CallerUnresolved:
+                        return MatterFinanceAlerts.NoUser;
+                    case SignalReadOutcome.Ok when read.Response is { } response:
+                        reads.Add((response, extras));
+                        break;
+                    default:
+                        // Fail closed: one chunk that is not Ok makes the whole answer "not available", never a partial list.
+                        _logger.LogWarning("Finance alerts: the Signal read answered {Outcome} ({Reason}); not available.", read.Outcome, read.Reason);
+                        return MatterFinanceAlerts.NotAvailable;
+                }
             }
+
+            var alerts = Map(reads, applicable);
+            _logger.LogInformation("Finance alerts: {Count} alert(s) the caller can see.", alerts.Count);
+            return new MatterFinanceAlerts(MatterFinanceAlertOutcome.Ok, alerts);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -144,15 +159,26 @@ internal sealed class MatterFinanceAlertReader : IMatterFinanceAlertReader
     /// policy (none can be: the read was narrowed to them) is not listed. Pure.
     /// </summary>
     internal static IReadOnlyList<SpendSignalDto> Map(
-        WorklistResponse response, IReadOnlyDictionary<Guid, WorklistItemExtras> extras, IReadOnlyDictionary<Guid, string> comparedFieldByPolicy)
+        WorklistResponse response, IReadOnlyDictionary<Guid, WorklistItemExtras> extras, IReadOnlyDictionary<Guid, string> comparedFieldByPolicy) =>
+        Map([(response, extras)], comparedFieldByPolicy);
+
+    /// <summary>
+    /// The rows of one or more chunked reads (a Signal id read twice is listed once), mapped as <see cref="Map(WorklistResponse, IReadOnlyDictionary{Guid, WorklistItemExtras}, IReadOnlyDictionary{Guid, string})"/>
+    /// and ordered across all of them. Pure.
+    /// </summary>
+    internal static IReadOnlyList<SpendSignalDto> Map(
+        IEnumerable<(WorklistResponse Response, IReadOnlyDictionary<Guid, WorklistItemExtras> Extras)> reads,
+        IReadOnlyDictionary<Guid, string> comparedFieldByPolicy)
     {
         var alerts = new List<(int Rank, SpendSignalDto Alert)>();
-        foreach (var row in response.Lanes.SelectMany(l => l.Groups).SelectMany(g => g.Items))
+        var seen = new HashSet<Guid>();
+        foreach (var (row, extras) in reads.SelectMany(r => r.Response.Lanes.SelectMany(l => l.Groups).SelectMany(g => g.Items).Select(item => (item, r.Extras))))
         {
             if (!extras.TryGetValue(row.SignalId, out var extra)
                 || extra.PolicyId is not { } policyId
                 || !comparedFieldByPolicy.TryGetValue(policyId, out var field)
-                || !TypeByComparedField.TryGetValue(field, out var type))
+                || !TypeByComparedField.TryGetValue(field, out var type)
+                || !seen.Add(row.SignalId))
             {
                 continue;
             }
