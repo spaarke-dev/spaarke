@@ -73,7 +73,8 @@ public sealed class SearchToolsPagingTests
             lines.Skip(2).Where(l => l.Length > 0).Should().OnlyContain(l => l.StartsWith("- ", StringComparison.Ordinal), "every line after the note is a hit");
         }
 
-        SearchToolSupport.PresentOnceNote.Should().Contain("widget").And.Contain("one sentence").And.Contain("one table").And.NotContain("matched");
+        SearchToolSupport.PresentOnceNote.Should().Contain("widget").And.Contain("whole reply is one sentence").And.Contain("categorize, summarize")
+            .And.Contain("one table").And.NotContain("matched");
     }
 
     // ---- a short page hedges ---------------------------------------------------------------------------------------
