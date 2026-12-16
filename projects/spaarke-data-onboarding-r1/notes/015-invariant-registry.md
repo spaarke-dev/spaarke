@@ -78,3 +78,21 @@ Branch `work/onboarding-015-mapping-core` (worktree `spaarke-wt-onboarding-015-m
 
 **Step 2 result (2026-12-15):** PR #4336 (branch work/onboarding-015-mapping-core, 30e18d8078 + 6fc143893f), sent to field-mapping-r1 for review. Publish size 098dd79cd6 45,449,319 B against 30e18d8078 45,448,904 B, -415 B, 185 files each; no vulnerable packages. One opus adversarial pass: no runtime defect. F2 (stale 'internal to the BFF' wording in the guard and the engine doc) is fixed. Hardening taken: a caller pin for ApplyCopyOverwrite (must-fire proven), and RegardingPairTypeImpliesIdGuard matches the RecordColumnSets pair constants (K1, ahead of step 4). Known limits: the Allowlist has no staleness check; a production project outside src/server would escape the scan (none exists); rules-engine-r1's spec and notes still cite the old path.
 
+
+## Step 3: stamp core (2026-12-15/16)
+
+PR #4371 (branch work/onboarding-015-stamp-core, c1f2d1a09a + 7fe4cd2c97), merged to master at 5470c5c1a0 on 2026-12-16 (owner go; field-mapping-r1 AGREE). The stamp rule (`CoreAncestorStamps.Apply`) and the `CoreAncestorStamp` record moved to `Spaarke.Dataverse/CoreAncestorStamps.cs`. Both `ApplyStamps` overloads and `DeriveForHostAsync` call it; the FR-26 gap warning stays in the resolver (`LogUnstampable`) and now has tests. The taxonomy did not move (condition 5). Publish size +819 B. One opus pass: F2 (third copy in DeriveForHostAsync; untested warning) fixed; K2/K3/K4 known limits in the PR.
+
+## Step 4: plan (owner decisions 2026-12-16)
+
+**Route A (owner):** small PRs to master, like steps 1-3; the BFF calls each extracted check as it lands. The writer-level parity tests (through `BulkRecordWriter`) come when this branch next merges master; until then each slice's parity test compares the BFF single path with the registry entry directly.
+
+**IP wiring last (owner):** uac-r2's condition 5 (IpInvariantRegistration + IpRegistrySetLoaders in the same diff as the Migration-producer ArchTest) is the LAST slice. ip-module-r1 (2026-12-16): 029e has no master date (the IP branch waits for an owner-chosen SpaarkeMaster release with all 10 IP tables); the loaders can move to `Spaarke.Dataverse/Ip` via a proposed IP task 029f (BFF reads become delegates/records declared in Spaarke.Dataverse); they are asking their owner.
+
+**Slices:**
+- 4a: `RecordInvariantRegistry` (from this branch) to master; row 1 (server-owned columns), with the bulk path's one stated difference (the autonumber is allowed: legacy numbers kept, Q-F3) as a parameter, not a copy. The per-table data comes from `RecordColumnSets`; any per-table set still only in the BFF (event's engine writer-only columns, the communication access column) moves there first. Reviewer: field-mapping-r1 (RecordTableRules) and uac-r2 where a ParentLineage set is read.
+- 4b: row 2 (access columns), NEW-3 (BFF-owned communication columns), U2/U4/U10 on the merged row. Reviewer: uac-r2.
+- 4c: row 9 (search-index drop) and row 10 (record number, bulk-only).
+- 4d: derivations: rows 3 (fill-only mapping, conditions 3a/3b/3d), 4 (stamp over the parent fact), 7 (Access Permission), NEW-7/NEW-8.
+- 4e: owner and secure: row 5/15 (B), row 6 (X via the effective-secure check), NEW-4/NEW-5, the uac-r2 owner-out-of-scope refusal (`invariant.owner_out_of_scope`).
+- 4f (last): Migration-producer ArchTest + IP wiring (waits on IP 029f reaching the job).
