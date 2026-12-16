@@ -129,6 +129,12 @@ internal sealed class MissWorld
     /// <summary>The deployment flag (task 411b). On by default here so a test states only the switch it is about.</summary>
     public bool Enabled { get; set; } = true;
 
+    /// <summary>
+    /// Task 411c-2: <see cref="MissSweepOptions.RecordTaskMissed"/>. On in this world so the TaskMissed path is exercised; production's default
+    /// is off (tested in <c>TaskMissedTests</c>).
+    /// </summary>
+    public bool RecordTaskMissed { get; set; } = true;
+
     public int PageSize { get; set; } = 250;
 
     public int MaxPages { get; set; } = 40;
@@ -312,6 +318,9 @@ internal sealed class MissWorld
     {
         public List<EngineEventCreate> Creates { get; } = [];
 
+        /// <summary>The ids of the rows this creator wrote, in order.</summary>
+        public List<Guid> Created { get; } = [];
+
         /// <summary>When set, the create answers this outcome and writes nothing.</summary>
         public EngineEventCreateOutcome? Answer { get; set; }
 
@@ -345,6 +354,7 @@ internal sealed class MissWorld
             foreach (var (column, value) in create.Columns)
                 row[column] = value;
             world.Rows[id] = row;
+            Created.Add(id);
             return System.Threading.Tasks.Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.Created, id));
         }
 
@@ -362,7 +372,7 @@ internal sealed class MissWorld
     /// <summary>The miss sweep at <paramref name="now"/> (a fake clock), over this store.</summary>
     public MissSweepService Sweep(DateTimeOffset now) => new(
         Dataverse.Object, Writer(), Notifier(), Actions(), new DocketingSettingsStore(Dataverse.Object),
-        Options.Create(new MissSweepOptions { Enabled = Enabled, PageSize = PageSize, MaxPagesPerRun = MaxPages }),
+        Options.Create(new MissSweepOptions { Enabled = Enabled, RecordTaskMissed = RecordTaskMissed, PageSize = PageSize, MaxPagesPerRun = MaxPages }),
         new FakeTimeProvider(now), Cursor, SweepLogger)
     {
         SettingsSource = _ => System.Threading.Tasks.Task.FromResult(Settings),
@@ -377,7 +387,7 @@ internal sealed class MissWorld
     /// An open engine Task as the executor writes it (task 411-pre: with its office zone), created by the application for nobody, unless the
     /// caller says otherwise. Added to the store and returned.
     /// </summary>
-    /// <param name="right">Task 411c-2: the Task's own <c>sprk_engineright</c> (null: none).</param>
+    /// <param name="right">Task 411c-2: the Task's own <c>sprk_engineright</c> (null: <see cref="Right"/>; remove the column to model a Task with none).</param>
     /// <param name="ruleKey">The stamped rule key (default <see cref="EventOutcomeTestData.RuleKey"/>, which the committed release does not hold at version 3).</param>
     /// <param name="version">The stamped (and creating) rule version.</param>
     public Entity AddTask(

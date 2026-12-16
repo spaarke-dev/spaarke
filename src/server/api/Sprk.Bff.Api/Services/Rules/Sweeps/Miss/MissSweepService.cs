@@ -38,7 +38,8 @@ internal sealed record MissSweepRun(
 /// filed under the Task's source Action, about the Task's own K3-checked engine right, evaluated once). Deadlines only: the enqueuer
 /// reads the class from the release (a Watch rule records nothing, W1). A refusal (no trusted right, a forged claim) is counted and logged, and
 /// the Task is still marked: the miss is never held back by the emission. A fault leaves the Task open for the next run, like the notice's, until
-/// the final delivery (<see cref="NoticeRetryDays"/>), when it is a counted drop and the Task is marked.</para>
+/// the final delivery (<see cref="NoticeRetryDays"/>), when it is a counted drop and the Task is marked. Its own switch,
+/// <see cref="MissSweepOptions.RecordTaskMissed"/>, defaults OFF (counted <see cref="TaskMissedOffCode"/>; the mark and the notice still run).</para>
 /// <para><b>Idempotent and retry-safe.</b> A marked Task is Closed, so a later run never reads it again; the write is bound to the row version and
 /// the due date the miss was decided on, and its run id is deterministic over (Task, due date) (<see cref="MissRunId"/>). A conflict or a fault is
 /// counted and left for the next run (every 15 minutes).</para>
@@ -82,6 +83,9 @@ internal sealed class MissSweepService
 
     /// <summary>Task 411c-2: the TaskMissed record still faulted on the final delivery: a counted drop (Warning), and the Task is marked.</summary>
     internal const string TaskMissedDroppedCode = "miss.task_missed.dropped";
+
+    /// <summary>Task 411c-2: recording the TaskMissed Action is switched off (<see cref="MissSweepOptions.RecordTaskMissed"/>, the default).</summary>
+    internal const string TaskMissedOffCode = "miss.task_missed.off";
 
     /// <summary>Task 411c-2: a TaskMissed refusal that named no code of its own (the enqueuer always names one; kept so a count is never lost).</summary>
     internal const string TaskMissedRefusedCode = "miss.task_missed.refused";
@@ -286,6 +290,12 @@ internal sealed class MissSweepService
     private async Task<bool> RecordTaskMissedAsync(
         Guid taskId, DateOnly due, bool final, Dictionary<string, int> counts, string correlationId, CancellationToken ct)
     {
+        if (!_options.RecordTaskMissed)
+        {
+            Count(counts, TaskMissedOffCode);
+            return true;
+        }
+
         CompletionRecordResult recorded;
         try
         {
@@ -301,6 +311,8 @@ internal sealed class MissSweepService
         switch (recorded.State)
         {
             case CompletionRecordState.Enqueued:
+                if (recorded.Code is { } recordedCode)
+                    Count(counts, recordedCode); // recorded beside a squatted key (claim_untrusted): counted as well as logged
                 return true;
             case CompletionRecordState.Unavailable when !final:
                 Count(counts, TaskMissedRetryCode);

@@ -309,40 +309,125 @@ public sealed class TaskMissedTests
 
     // ── Forged rows never suppress ──
 
-    [Theory(DisplayName = "411c-2: a forged holder of the miss's claim never passes for its Action: coded, never evaluated, and the miss is still marked")]
+    [Theory(DisplayName = "411c-2 (E-1): a forged holder of the miss's key never passes for its Action and never suppresses it: coded, counted, and the miss's own Action is recorded beside it once")]
     [InlineData("person")]
     [InlineData("otherRight")]
     [InlineData("otherType")]
     [InlineData("otherParent")]
     [InlineData("otherRun")]
-    public async Task AForgedClaim_IsNeverReadAsRecorded(string forgery)
+    public async Task AForgedClaim_NeverPassesForTheAction_NorSuppressesIt(string forgery)
     {
         var logger = new CapturingLogger<CompletionActionEnqueuer>();
         _world.ActionsLogger = logger;
         var task = DeadlineTask();
-        var forged = Guid.Parse("41100000-0000-4000-8000-0000000f0f00");
-        _world.Rows[forged] = new Entity(EngineEventColumns.Table, forged)
-        {
-            [EngineEventColumns.Source] = new OptionSetValue(EngineEventColumns.EngineSourceValue),
-            [EngineEventColumns.RuleKey] = MissWorld.DeadlineRule,
-            [EngineEventColumns.RuleVersion] = "1",
-            [EngineEventColumns.ReleaseId] = RulesReleaseFiles.ReleaseId,
-            [EngineEventColumns.ContentHash] = EventOutcomeTestData.ContentHash,
-            [EngineEventColumns.IntentKey] = TaskMissedAction.KeyFor(task.Id, Yesterday),
-            [EngineEventColumns.RunId] = forgery == "otherRun" ? Guid.NewGuid().ToString("D") : MissRunId.For(task.Id, Yesterday).ToString("D"),
-            [EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, forgery == "otherParent" ? forged : MissWorld.SourceAction),
-            [EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, forgery == "otherRight" ? OtherRight : MissWorld.Right),
-            [CreateTaskHandler.TypeCodeColumn] = forgery == "otherType" ? "US.PAT.OA.MAILED" : TaskMissedAction.TypeCode,
-            ["createdby"] = new EntityReference("systemuser", forgery == "person" ? MissWorld.Person : MissWorld.App),
-        };
+        Squat(task, forgery);
 
         var run = await SweepAsync();
 
         run.Counts.Should().Contain(TaskMissedCodes.ClaimUntrusted, 1);
-        _world.Submitted.Should().BeEmpty("a forged row is never evaluated as the Action");
+        logger.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning && e.Message.Contains(TaskMissedCodes.ClaimUntrusted));
+        var own = OwnActions(task).Should().ContainSingle("the miss's own Action is recorded beside the squatted key").Subject;
+        own.GetAttributeValue<string>(EngineEventColumns.IntentKey).Should().StartWith(TaskMissedAction.KeyFor(task.Id, Yesterday) + "~");
+        RightOf(own).Should().Be(MissWorld.Right);
+        var payload = _world.Submitted.Should().ContainSingle().Subject.Payload!.Deserialize<EvaluateActionPayload>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        payload.ActionEventId.Should().Be(own.Id, "the forged row is never evaluated as the Action");
         run.Marked.Should().Be(1, "the forged row does not hold the miss back");
         _world.Status(task.Id).Should().Be(EventStatusCode.Closed);
-        logger.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning && e.Message.Contains(TaskMissedCodes.ClaimUntrusted));
+    }
+
+    [Fact(DisplayName = "411c-2 (E-1): a re-run after recording beside a squatted key finds that trusted Action by its run: no duplicate")]
+    public async Task ARerunBesideASquattedKey_FindsItsOwnAction_NoDuplicate()
+    {
+        var task = DeadlineTask();
+        Squat(task, "person");
+        _world.ChangeBeforeWrite = task.Id; // the first mark conflicts, so the second run records again
+
+        var first = await SweepAsync();
+        var second = await SweepAsync();
+
+        first.Marked.Should().Be(0);
+        second.Marked.Should().Be(1);
+        OwnActions(task).Should().ContainSingle("one TaskMissed Action per miss, even beside a squatted key");
+        _world.Creator.Creates.Should().ContainSingle();
+        _world.Submitted.Select(j => j.IdempotencyKey).Distinct().Should().ContainSingle("both runs enqueue the one Action");
+    }
+
+    [Fact(DisplayName = "411c-2 (E-1): a forged row beside the squatted key (a person's, carrying the suffix form) is not trusted; the miss's own Action is recorded")]
+    public async Task AForgedRowBesideTheKey_IsNotTrusted()
+    {
+        var task = DeadlineTask();
+        Squat(task, "person");
+        var forgedBeside = Guid.Parse("41100000-0000-4000-8000-0000000f0f01");
+        _world.Rows[forgedBeside] = ForgedRow(task, forgedBeside, TaskMissedAction.KeyFor(task.Id, Yesterday) + "~00000000000000000000000000000000", "person");
+
+        await SweepAsync();
+
+        var own = OwnActions(task).Should().ContainSingle().Subject;
+        own.Id.Should().NotBe(forgedBeside);
+        _world.Submitted.Should().ContainSingle();
+    }
+
+    private void Squat(Entity task, string forgery)
+    {
+        var forged = Guid.Parse("41100000-0000-4000-8000-0000000f0f00");
+        _world.Rows[forged] = ForgedRow(task, forged, TaskMissedAction.KeyFor(task.Id, Yesterday), forgery);
+    }
+
+    private static Entity ForgedRow(Entity task, Guid id, string intentKey, string forgery) => new(EngineEventColumns.Table, id)
+    {
+        [EngineEventColumns.Source] = new OptionSetValue(EngineEventColumns.EngineSourceValue),
+        [EngineEventColumns.RuleKey] = MissWorld.DeadlineRule,
+        [EngineEventColumns.RuleVersion] = "1",
+        [EngineEventColumns.ReleaseId] = RulesReleaseFiles.ReleaseId,
+        [EngineEventColumns.ContentHash] = EventOutcomeTestData.ContentHash,
+        [EngineEventColumns.IntentKey] = intentKey,
+        [EngineEventColumns.RunId] = forgery == "otherRun" ? Guid.NewGuid().ToString("D") : MissRunId.For(task.Id, Yesterday).ToString("D"),
+        [EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, forgery == "otherParent" ? id : MissWorld.SourceAction),
+        [EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, forgery == "otherRight" ? OtherRight : MissWorld.Right),
+        [CreateTaskHandler.TypeCodeColumn] = forgery == "otherType" ? "US.PAT.OA.MAILED" : TaskMissedAction.TypeCode,
+        ["createdby"] = new EntityReference("systemuser", forgery == "person" ? MissWorld.Person : MissWorld.App),
+    };
+
+    /// <summary>The TaskMissed Actions the engine created for <paramref name="task"/>'s miss (the creator's rows; forged rows excluded).</summary>
+    private List<Entity> OwnActions(Entity task) => _world.Creator.Created
+        .Select(id => _world.Rows[id])
+        .Where(r => r.GetAttributeValue<string>(EngineEventColumns.IntentKey)!.StartsWith(TaskMissedAction.KeyFor(task.Id, Yesterday), StringComparison.Ordinal))
+        .ToList();
+
+    // ── The switch (uac-r2 pass 1 on 411c-2): RecordTaskMissed, default off ──
+
+    [Fact(DisplayName = "411c-2: recording TaskMissed is OFF by default")]
+    public void TheSwitch_IsOffByDefault() => new MissSweepOptions().RecordTaskMissed.Should().BeFalse();
+
+    [Fact(DisplayName = "411c-2: with the switch off, nothing is recorded or read, the skip is counted, and the mark and the notice still run")]
+    public async Task SwitchOff_RecordsNothing_MarksAndNotices()
+    {
+        _world.RecordTaskMissed = false;
+        var task = DeadlineTask();
+        _world.Assign(task, MissWorld.ContactA);
+
+        var run = await SweepAsync();
+
+        run.Counts.Should().Contain(MissSweepService.TaskMissedOffCode, 1);
+        _world.MissedActions.Should().BeEmpty();
+        _world.Creator.Creates.Should().BeEmpty();
+        _world.Submitted.Should().BeEmpty();
+        _world.ReleaseReads.Should().BeEmpty();
+        run.Marked.Should().Be(1);
+        _world.Outbox.Should().ContainSingle("the notice still goes");
+    }
+
+    [Fact(DisplayName = "411c-2: with the switch on, the Action is recorded and the skip is not counted")]
+    public async Task SwitchOn_Records()
+    {
+        _world.RecordTaskMissed = true;
+        DeadlineTask();
+
+        var run = await SweepAsync();
+
+        run.Counts.Should().NotContainKey(MissSweepService.TaskMissedOffCode);
+        _world.MissedActions.Should().ContainSingle();
+        _world.Submitted.Should().ContainSingle();
     }
 
     [Fact(DisplayName = "411c-2 control: the Action this miss recorded itself is resumed as its own (must not fire)")]

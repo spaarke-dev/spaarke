@@ -21,6 +21,13 @@ internal sealed class MissSweepOptions
     /// <summary>The deployment flag. False (the default): a run returns at once and reads nothing.</summary>
     public bool Enabled { get; set; }
 
+    /// <summary>
+    /// Task 411c-2 (uac-r2 pass 1): whether a passed deadline also records its TaskMissed Action. False (the default): the sweep marks and
+    /// notices as before and counts <see cref="MissSweepService.TaskMissedOffCode"/> per row. Stays off until the evaluation job reads the
+    /// Action's member key and block (hand-off H-1), because an evaluation runs once per run id.
+    /// </summary>
+    public bool RecordTaskMissed { get; set; }
+
     /// <summary>Rows per page of the M6 query (clamped to <see cref="MinPageSize"/>..<see cref="MaxPageSize"/>).</summary>
     public int PageSize { get; set; } = 250;
 
