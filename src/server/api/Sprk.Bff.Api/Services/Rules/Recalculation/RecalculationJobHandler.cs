@@ -252,11 +252,11 @@ internal sealed class RecalculationJobHandler : IJobHandler
         foreach (var actionId in actions)
         {
             var evaluation = await evaluate(actionId, releaseId, ct).ConfigureAwait(false);
-            if (evaluation.Plan is { } plan)
+            if (evaluation.Plan is { } plan && evaluation.RightId is { } actionRight)
             {
                 if (!string.Equals(evaluation.ReleaseId, releaseId, StringComparison.Ordinal))
                     return JobOutcome.Failure(job.JobId, JobType, ActionEvaluationCodes.ReleaseChanged, job.Attempt, stopwatch.Elapsed);
-                inputs.Add(new RecalculationInput(actionId, plan, releaseId));
+                inputs.Add(new RecalculationInput(actionId, plan, releaseId, actionRight));
                 continue;
             }
 

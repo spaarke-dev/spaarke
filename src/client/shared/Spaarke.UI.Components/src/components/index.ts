@@ -378,3 +378,7 @@ export * from './RecordDecisions';
 // inline warning and optional reason for a file not recognised as the request type. Generic over the request type; hosts pass
 // rows and callbacks. spaarke-intake-pipeline-r1 task 021c-6. Main barrel only: not pcf-safe.
 export * from './DocumentSubjectPicker';
+
+// DocketClosing - quick close, bulk quick close and confirm for rules-engine Tasks, over the task 409 closure routes
+// (spaarke-rules-engine-r1 task 602, FR-19). Main barrel only: not pcf-safe.
+export * from './DocketClosing';

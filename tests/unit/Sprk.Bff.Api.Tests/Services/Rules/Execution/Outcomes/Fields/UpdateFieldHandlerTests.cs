@@ -38,6 +38,9 @@ public sealed partial class UpdateFieldHandlerTests
 
     private static readonly Guid TaskId = Guid.Parse("40400000-0000-4000-8000-0000000f0001");
     private static readonly Guid Action = Guid.Parse("40400000-0000-4000-8000-0000000f00a1");
+
+    /// <summary>Task 411c R3: the held Task's own engine right, which its held change is stamped with.</summary>
+    private static readonly Guid TaskRight = Guid.Parse("40400000-0000-4000-8000-0000000f0e11");
     private static readonly Guid Run = Guid.Parse("40400000-0000-4000-8000-0000000f0e71");
     private static readonly Guid EarlierRun = Guid.Parse("40400000-0000-4000-8000-0000000f0e70");
     private static readonly Guid Person = Guid.Parse("40400000-0000-4000-8000-0000000f05e1");
@@ -119,6 +122,21 @@ public sealed partial class UpdateFieldHandlerTests
         world.Creator.Creates.Single().SourceActionId.Should().Be(Action);
         world.Creator.Creates.Single().IsTask.Should().BeTrue("task 404: a HeldFieldChange Task follows Assigned To (owner 2026-12-10)");
         world.Creator.Creates.Single().AssigneeRoles.Should().BeNull("task 421 K4: a HeldFieldChange keeps task 404's Assigned To only, no role map");
+        world.Creator.Creates.Single().EngineRightId.Should().Be(TaskRight, "task 411c: the held change is about the held Task's own right");
+    }
+
+    [Fact(DisplayName = "411c condition 6 must-fire: a held write with no engine right raises no held change and is refused no_engine_right; nothing written")]
+    public async Task AHeldWrite_WithNoEngineRight_RaisesNothing_AndIsRefused()
+    {
+        var world = new World(Row(EngineEventColumns.FinalDueDate, Stored, FieldValueSource.Human));
+
+        var result = await world.Handler().WriteFieldAsync(Write(EngineEventColumns.FinalDueDate, Proposed) with { EngineRightId = Guid.Empty }, CancellationToken.None);
+
+        result.Outcome.Should().Be(FieldWriteOutcome.Refused);
+        result.Code.Should().Be(UpdateFieldHandler.NoEngineRightCode);
+        world.Creator.Creates.Should().BeEmpty();
+        world.Updates.Should().BeEmpty();
+        world.Value(EngineEventColumns.FinalDueDate).Should().Be(Stored);
     }
 
     [Fact]
@@ -583,7 +601,7 @@ public sealed partial class UpdateFieldHandlerTests
     [Fact]
     public void AnEngineCreate_RecordsItsAllowListedDates_AsTheEngines()
     {
-        var body = EngineEventCreator.BodyOf(Route, new EngineEventCreate(Action, "intent-1", Stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
+        var body = EngineEventCreator.BodyOf(Route, new EngineEventCreate(Action, Guid.NewGuid(), "intent-1", Stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
         {
             Columns = new Dictionary<string, object?> { ["sprk_eventname"] = "t", [EngineEventColumns.FinalDueDate] = "2027-06-30" },
         });
@@ -591,7 +609,7 @@ public sealed partial class UpdateFieldHandlerTests
         var row = new Entity(EngineEventColumns.Table, TaskId) { [EngineEventColumns.FieldProvenance] = body[EngineEventColumns.FieldProvenance] };
         FieldProvenance.Of(row, EngineEventColumns.FinalDueDate, Proposed).Should().Be(new StoredProvenance(StoredProvenanceKind.Known, FieldValueSource.Engine));
 
-        var bare = EngineEventCreator.BodyOf(Route, new EngineEventCreate(Action, "intent-2", Stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
+        var bare = EngineEventCreator.BodyOf(Route, new EngineEventCreate(Action, Guid.NewGuid(), "intent-2", Stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
         {
             Columns = new Dictionary<string, object?> { ["sprk_eventname"] = "t" },
         });
@@ -644,7 +662,7 @@ public sealed partial class UpdateFieldHandlerTests
     // ── World ──
 
     private static FieldWriteRequest Write(string field, DateOnly value) =>
-        new(Route, TaskId, field, Stamp) { Date = value, SourceActionId = Action, Derivation = "expiry = filing + 20 years" };
+        new(Route, TaskId, field, Stamp) { Date = value, SourceActionId = Action, EngineRightId = TaskRight, Derivation = "expiry = filing + 20 years" };
 
     /// <summary>A stored engine Task (origin Engine, the four stamps, a row version), optionally with one field and its provenance.</summary>
     private static Entity Row(string? column = null, DateOnly? value = null, FieldValueSource? source = null, DateOnly? stampedValue = null)

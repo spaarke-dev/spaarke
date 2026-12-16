@@ -593,7 +593,7 @@ public class EngineInvariantTests
     [Fact(DisplayName = "411-pre must-fire: an engine outcome's ordinary columns cannot carry the office zone (only the creator's stamps do)")]
     public void AnOutcomeColumn_CannotCarryTheOfficeZone()
     {
-        var create = new EngineEventCreate(Guid.NewGuid(), "intent-1", Stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
+        var create = new EngineEventCreate(Guid.NewGuid(), Guid.NewGuid(), "intent-1", Stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
         {
             Columns = new Dictionary<string, object?> { ["sprk_eventname"] = "Respond", ["sprk_officetimezone"] = "Europe/Berlin" },
         };
@@ -610,6 +610,129 @@ public class EngineInvariantTests
 
         RecordTableRules.RefuseWriterOnlyColumns("sprk_todo", ["sprk_officetimezone"]).Should().BeNull();
         RecordCreationService.CallerBlockedColumnRefusal(RecordTableRules.Get(Event), "event", ["sprk_eventname", "sprk_duedate"]).Should().BeNull();
+    }
+
+    // ── Task 411c R3: the engine right (uac-r2 conditions 1 to 3) ──────────────────────────────────────────────
+
+    /// <summary>The engine right in the key forms a writer sends, named here (not read from the list under test).</summary>
+    public static TheoryData<string> EngineRightForms() => new()
+    {
+        "sprk_engineright",
+        " SPRK_ENGINERIGHT ",
+        "sprk_EngineRight",
+        "sprk_EngineRight@odata.bind",
+        "_sprk_engineright_value",
+    };
+
+    [Fact(DisplayName = "411c condition 1: the engine right is writer-only and an identity stamp, and every stamp the block id is derived from is writer-only")]
+    public void TheEngineRight_IsWriterOnly_AndAnIdentityStamp()
+    {
+        EngineEventColumns.WriterOnly.Should().Contain("sprk_engineright");
+        EngineEventColumns.IdentityStamps.Should().Contain("sprk_engineright", "set once at create, never changed, not even by the engine");
+        RecordTableRules.Get(Event).WriterOnlyColumns.Should().Contain("sprk_engineright");
+        RecordTableRules.Get(Event).MappingProtectedColumns.Should().Contain("sprk_engineright", "a field-mapping rule never targets it");
+
+        // BlockKeys.BlockId(sourceAction, ruleKey, ruleVersion), stored as sprk_blockid: every input and the result are the engine's alone.
+        EngineEventColumns.WriterOnly.Should().Contain(["sprk_sourceaction", "sprk_rulekey", "sprk_ruleversion", "sprk_blockid"]);
+    }
+
+    [Theory(DisplayName = "411c condition 3 must-fire: the engine right is refused to every write identity, in every key form")]
+    [MemberData(nameof(EngineRightForms))]
+    public void TheEngineRight_IsRefused_ForEveryIdentity(string key)
+    {
+        var column = RecordTableRules.RefuseWriterOnlyColumns(Event, [key]);
+        column.Should().NotBeNull(key);
+        column!.RefusalCode.Should().Be(Code, key);
+        foreach (var identity in new[]
+                 {
+                     InheritedAccessPermission.WriteIdentity.AppOnly, InheritedAccessPermission.WriteIdentity.Caller,
+                     InheritedAccessPermission.WriteIdentity.Playbook,
+                 })
+        {
+            var refusal = InheritedAccessPermission.RefuseAppOnlyWrite(Event, [key], identity);
+            refusal.Should().NotBeNull($"{key} as {identity}");
+            refusal!.RefusalCode.Should().Be(Code, $"{key} as {identity}");
+        }
+    }
+
+    [Fact(DisplayName = "411c condition 3 must-fire: a person's create of an event naming the engine right is refused before anything is written")]
+    public void APersonsCreate_NamingTheEngineRight_IsRefused()
+    {
+        var refused = RecordCreationService.CallerBlockedColumnRefusal(RecordTableRules.Get(Event), "event", ["sprk_eventname", "sprk_engineright"]);
+        refused.Should().NotBeNull();
+        refused!.Code.Should().Be(Code);
+    }
+
+    [Theory(DisplayName = "411c condition 2 must-fire: the Update Record node, a confirmed proposal (AS the person) and a playbook's output mapping are refused the engine right, and nothing is written")]
+    [MemberData(nameof(EngineRightForms))]
+    public async Task EveryGenericUpdate_IsRefusedTheEngineRight(string key)
+    {
+        var value = $"/sprk_iprights({Guid.NewGuid():D})";
+        var node = () => Core().UpdateAsync(
+            new UpdateRecordActionInput(Event, Row, FieldMappings: null,
+                LegacyFields: new Dictionary<string, string?> { ["sprk_description"] = "x", [key] = value }, Lookups: null),
+            CancellationToken.None);
+        (await node.Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which.RefusalCode.Should().Be(Code, key);
+
+        var proposal = () => Core().UpdateAsync(
+            new UpdateRecordActionInput(Event, Row, FieldMappings: null,
+                LegacyFields: new Dictionary<string, string?> { [key] = value }, Lookups: null,
+                ImpersonateSystemUserId: Caller, PayloadSource: UpdateRecordPayloadSource.ConfirmedProposal),
+            CancellationToken.None);
+        (await proposal.Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which.RefusalCode.Should().Be(Code, key);
+
+        var mapping = () => Handler().UpdateAsync(
+            Event, Row, new Dictionary<string, object?> { [key] = value }, ConcurrencyMode.None, maxRetries: 1, CancellationToken.None);
+        (await mapping.Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which.RefusalCode.Should().Be(Code, key);
+
+        _writes.Invocations.Should().BeEmpty(key);
+    }
+
+    [Fact(DisplayName = "411c condition 2 must-fire: a field-mapping push rule aimed at the engine right is skipped; the rest of the push is written")]
+    public async Task TheFieldMappingPush_SkipsAnEngineRightRule()
+    {
+        var (updated, failed, skipped, errors, results) = await Push(Rule("sprk_name", "sprk_description"), Rule("sprk_name", "sprk_engineright"));
+
+        (updated, failed, skipped).Should().Be((1, 0, 0));
+        errors.Should().BeEmpty();
+        results.Should().ContainSingle(r => r.Status == FieldMappingStatus.Skipped).Which.ErrorMessage.Should().Contain("sprk_engineright");
+    }
+
+    [Fact(DisplayName = "411c condition 2 must-fire: an engine create names its right, bound once; with no right the creator throws; an outcome column cannot carry it")]
+    public void TheEngineCreate_BindsItsRight_AndRefusesNone()
+    {
+        var right = Guid.Parse("e3050000-0000-0000-0000-0000000e0e11");
+        var body = EngineEventCreator.BodyOf(Route, new EngineEventCreate(Guid.NewGuid(), right, "intent-1", Stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green));
+        body["sprk_EngineRight@odata.bind"].Should().Be($"/sprk_iprights({right:D})");
+        body.Keys.Should().NotContain("sprk_engineright", "the lookup is bound by its navigation property, never named as a value");
+
+        var none = () => EngineEventCreator.BodyOf(Route, new EngineEventCreate(Guid.NewGuid(), Guid.Empty, "intent-1", Stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green));
+        none.Should().Throw<ArgumentException>().WithMessage("*sprk_engineright*");
+
+        foreach (var key in new[] { "sprk_engineright", "sprk_EngineRight@odata.bind" })
+        {
+            var outcome = () => EngineEventCreator.BodyOf(Route, new EngineEventCreate(Guid.NewGuid(), right, "intent-1", Stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
+            {
+                Columns = new Dictionary<string, object?> { ["sprk_eventname"] = "Respond", [key] = $"/sprk_iprights({Guid.NewGuid():D})" },
+            });
+            outcome.Should().Throw<ArgumentException>(key);
+        }
+    }
+
+    [Fact(DisplayName = "411c condition 2: no engine update path writes the engine right (the writer's stamp columns never carry it)")]
+    public void TheEngineWriter_NeverStampsTheEngineRight()
+    {
+        EngineEventWriter.CreateStampColumns(Route, Stamp).Keys.Should().NotContain("sprk_engineright");
+    }
+
+    [Fact(DisplayName = "411c must-not-fire: the right a person files an event under, and neighbouring names, are not refused")]
+    public void OtherRightColumns_AreNotRefused()
+    {
+        foreach (var column in new[] { "sprk_regardingipright", "sprk_enginerights", "xsprk_engineright", "sprk_ipright" })
+            RecordTableRules.RefuseWriterOnlyColumns(Event, [column]).Should().BeNull(column);
+
+        RecordTableRules.RefuseWriterOnlyColumns("sprk_todo", ["sprk_engineright"]).Should().BeNull();
+        RecordCreationService.CallerBlockedColumnRefusal(RecordTableRules.Get(Event), "event", ["sprk_eventname", "sprk_regardingipright"]).Should().BeNull();
     }
 
     // ── Harness ──────────────────────────────────────────────────────────────────────────────────────────────────

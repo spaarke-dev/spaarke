@@ -1,0 +1,587 @@
+{
+  "schema": "spaarke.rules.migration.stage-backfill/1",
+  "assurance": "migrated-draft",
+  "statement": "Draft - not counsel-verified. The rule stage is browsing metadata taken from the legacy classification; it is not read by evaluation.",
+  "source": "classification.json",
+  "roots": [
+    "drafts/rules",
+    "rules"
+  ],
+  "counts": {
+    "rules": 1514,
+    "set": 1469,
+    "conflict": 28,
+    "none": 17
+  },
+  "setByStage": {
+    "FILING": 442,
+    "PROSECUTION": 560,
+    "GRANT": 110,
+    "MAINTENANCE": 330,
+    "APPEALS": 26,
+    "FORMALITIES": 1
+  },
+  "unset": [
+    {
+      "ruleKey": "EP-PAT-L2472",
+      "path": "drafts/rules/EP/PAT/EP-PAT-L2472.json",
+      "outcome": "conflict",
+      "reason": "disagree",
+      "legacyIdsByStage": {
+        "FILING": [
+          2472
+        ],
+        "PROSECUTION": [
+          2468
+        ]
+      }
+    },
+    {
+      "ruleKey": "MULTI-TM-C1521",
+      "path": "drafts/rules/MULTI/TM/MULTI-TM-C1521.json",
+      "outcome": "conflict",
+      "reason": "disagree",
+      "legacyIdsByStage": {
+        "MAINTENANCE": [
+          1510
+        ],
+        "PROSECUTION": [
+          1521
+        ]
+      }
+    },
+    {
+      "ruleKey": "PH-TM-L1221",
+      "path": "drafts/rules/PH/TM/PH-TM-L1221.json",
+      "outcome": "conflict",
+      "reason": "disagree",
+      "legacyIdsByStage": {
+        "MAINTENANCE": [
+          1221
+        ],
+        "PROSECUTION": [
+          4002
+        ]
+      }
+    },
+    {
+      "ruleKey": "TW-PAT-L1079",
+      "path": "drafts/rules/TW/PAT/TW-PAT-L1079.json",
+      "outcome": "conflict",
+      "reason": "disagree",
+      "legacyIdsByStage": {
+        "FILING": [
+          1079
+        ],
+        "PROSECUTION": [
+          1727
+        ]
+      }
+    },
+    {
+      "ruleKey": "US-DES-L2123",
+      "path": "drafts/rules/US/DES/US-DES-L2123.json",
+      "outcome": "conflict",
+      "reason": "disagree",
+      "legacyIdsByStage": {
+        "FILING": [
+          2123
+        ],
+        "PROSECUTION": [
+          208
+        ]
+      }
+    },
+    {
+      "ruleKey": "US-PAT-L105",
+      "path": "drafts/rules/US/PAT/US-PAT-L105.json",
+      "outcome": "conflict",
+      "reason": "disagree",
+      "legacyIdsByStage": {
+        "FILING": [
+          52
+        ],
+        "GRANT": [
+          105
+        ]
+      }
+    },
+    {
+      "ruleKey": "US-PAT-L107",
+      "path": "drafts/rules/US/PAT/US-PAT-L107.json",
+      "outcome": "conflict",
+      "reason": "disagree",
+      "legacyIdsByStage": {
+        "FILING": [
+          672
+        ],
+        "GRANT": [
+          502
+        ],
+        "PROSECUTION": [
+          107,
+          2726
+        ]
+      }
+    },
+    {
+      "ruleKey": "US-PAT-L136",
+      "path": "drafts/rules/US/PAT/US-PAT-L136.json",
+      "outcome": "conflict",
+      "reason": "disagree",
+      "legacyIdsByStage": {
+        "FILING": [
+          700
+        ],
+        "GRANT": [
+          136
+        ]
+      }
+    },
+    {
+      "ruleKey": "US-PAT-L171",
+      "path": "drafts/rules/US/PAT/US-PAT-L171.json",
+      "outcome": "conflict",
+      "reason": "disagree",
+      "legacyIdsByStage": {
+        "GRANT": [
+          577
+        ],
+        "PROSECUTION": [
+          171,
+          172,
+          173,
+          174,
+          175,
+          553
+        ]
+      }
+    },
+    {
+      "ruleKey": "US-PAT-L177",
+      "path": "drafts/rules/US/PAT/US-PAT-L177.json",
+      "outcome": "conflict",
+      "reason": "disagree",
+      "legacyIdsByStage": {
+        "FILING": [
+          177,
+          558
+        ],
+        "PROSECUTION": [
+          178,
+          179,
+          180,
+          181,
+          554
+        ]
+      }
+    },
+    {
+      "ruleKey": "US-PAT-L296",
+      "path": "drafts/rules/US/PAT/US-PAT-L296.json",
+      "outcome": "conflict",
+      "reason": "disagree",
+      "legacyIdsByStage": {
+        "FILING": [
+          644
+        ],
+        "PROSECUTION": [
+          296,
+          534
+        ]
+      }
+    },
+    {
+      "ruleKey": "US-PAT-L327",
+      "path": "drafts/rules/US/PAT/US-PAT-L327.json",
+      "outcome": "conflict",
+      "reason": "disagree",
+      "legacyIdsByStage": {
+        "FILING": [
+          509
+        ],
+        "PROSECUTION": [
+          327,
+          559,
+          560
+        ]
+      }
+    },
+    {
+      "ruleKey": "US-PAT-L3307",
+      "path": "drafts/rules/US/PAT/US-PAT-L3307.json",
+      "outcome": "conflict",
+      "reason": "disagree",
+      "legacyIdsByStage": {
+        "FILING": [
+          3307
+        ],
+        "PROSECUTION": [
+          208
+        ]
+      }
+    },
+    {
+      "ruleKey": "US-PAT-L3395",
+      "path": "drafts/rules/US/PAT/US-PAT-L3395.json",
+      "outcome": "conflict",
+      "reason": "disagree",
+      "legacyIdsByStage": {
+        "FILING": [
+          3395
+        ],
+        "PROSECUTION": [
+          3397
+        ]
+      }
+    },
+    {
+      "ruleKey": "US-PAT-L47",
+      "path": "drafts/rules/US/PAT/US-PAT-L47.json",
+      "outcome": "conflict",
+      "reason": "disagree",
+      "legacyIdsByStage": {
+        "FILING": [
+          47
+        ],
+        "PROSECUTION": [
+          208
+        ]
+      }
+    },
+    {
+      "ruleKey": "US-PAT-L745",
+      "path": "drafts/rules/US/PAT/US-PAT-L745.json",
+      "outcome": "conflict",
+      "reason": "disagree",
+      "legacyIdsByStage": {
+        "FILING": [
+          745,
+          746,
+          747,
+          748
+        ],
+        "PROSECUTION": [
+          752
+        ]
+      }
+    },
+    {
+      "ruleKey": "US-PAT-L773",
+      "path": "drafts/rules/US/PAT/US-PAT-L773.json",
+      "outcome": "conflict",
+      "reason": "disagree",
+      "legacyIdsByStage": {
+        "FILING": [
+          773,
+          774
+        ],
+        "PROSECUTION": [
+          779,
+          780,
+          781
+        ]
+      }
+    },
+    {
+      "ruleKey": "US-PAT-L775",
+      "path": "drafts/rules/US/PAT/US-PAT-L775.json",
+      "outcome": "conflict",
+      "reason": "disagree",
+      "legacyIdsByStage": {
+        "FILING": [
+          775
+        ],
+        "PROSECUTION": [
+          776,
+          777,
+          782,
+          1499
+        ]
+      }
+    },
+    {
+      "ruleKey": "US-PAT-L806",
+      "path": "drafts/rules/US/PAT/US-PAT-L806.json",
+      "outcome": "conflict",
+      "reason": "disagree",
+      "legacyIdsByStage": {
+        "FILING": [
+          671
+        ],
+        "PROSECUTION": [
+          806
+        ]
+      }
+    },
+    {
+      "ruleKey": "US-TM-L595",
+      "path": "drafts/rules/US/TM/US-TM-L595.json",
+      "outcome": "conflict",
+      "reason": "disagree",
+      "legacyIdsByStage": {
+        "GRANT": [
+          596,
+          597
+        ],
+        "MAINTENANCE": [
+          3377
+        ],
+        "PROSECUTION": [
+          595
+        ]
+      }
+    },
+    {
+      "ruleKey": "US-DES-HAGUE-IDS",
+      "path": "rules/US/DES/US-DES-HAGUE-IDS.json",
+      "outcome": "conflict",
+      "reason": "disagree",
+      "legacyIdsByStage": {
+        "FILING": [
+          2123
+        ],
+        "PROSECUTION": [
+          208
+        ]
+      }
+    },
+    {
+      "ruleKey": "US-DES-HAGUE-REFUSAL",
+      "path": "rules/US/DES/US-DES-HAGUE-REFUSAL.json",
+      "outcome": "none",
+      "reason": "no-migratedFrom",
+      "legacyIdsByStage": {}
+    },
+    {
+      "ruleKey": "US-DES-TERM-14Y",
+      "path": "rules/US/DES/US-DES-TERM-14Y.json",
+      "outcome": "none",
+      "reason": "no-migratedFrom",
+      "legacyIdsByStage": {}
+    },
+    {
+      "ruleKey": "US-DES-TERM",
+      "path": "rules/US/DES/US-DES-TERM.json",
+      "outcome": "none",
+      "reason": "no-migratedFrom",
+      "legacyIdsByStage": {}
+    },
+    {
+      "ruleKey": "US-PAT-MAINT-FEE-DISCOUNTED-NEXT",
+      "path": "rules/US/PAT-MAINT/US-PAT-MAINT-FEE-DISCOUNTED-NEXT.json",
+      "outcome": "none",
+      "reason": "no-migratedFrom",
+      "legacyIdsByStage": {}
+    },
+    {
+      "ruleKey": "US-PAT-MAINT-FEE-DISCOUNTED",
+      "path": "rules/US/PAT-MAINT/US-PAT-MAINT-FEE-DISCOUNTED.json",
+      "outcome": "none",
+      "reason": "no-migratedFrom",
+      "legacyIdsByStage": {}
+    },
+    {
+      "ruleKey": "US-PAT-MAINT-FEE-NEXT",
+      "path": "rules/US/PAT-MAINT/US-PAT-MAINT-FEE-NEXT.json",
+      "outcome": "none",
+      "reason": "no-migratedFrom",
+      "legacyIdsByStage": {}
+    },
+    {
+      "ruleKey": "US-PAT-MAINT-FEE-REISSUE-DISCOUNTED-NEXT",
+      "path": "rules/US/PAT-MAINT/US-PAT-MAINT-FEE-REISSUE-DISCOUNTED-NEXT.json",
+      "outcome": "none",
+      "reason": "no-migratedFrom",
+      "legacyIdsByStage": {}
+    },
+    {
+      "ruleKey": "US-PAT-MAINT-FEE-REISSUE-DISCOUNTED",
+      "path": "rules/US/PAT-MAINT/US-PAT-MAINT-FEE-REISSUE-DISCOUNTED.json",
+      "outcome": "none",
+      "reason": "no-migratedFrom",
+      "legacyIdsByStage": {}
+    },
+    {
+      "ruleKey": "US-PAT-MAINT-FEE-REISSUE-NEXT",
+      "path": "rules/US/PAT-MAINT/US-PAT-MAINT-FEE-REISSUE-NEXT.json",
+      "outcome": "none",
+      "reason": "no-migratedFrom",
+      "legacyIdsByStage": {}
+    },
+    {
+      "ruleKey": "US-PAT-MAINT-FEE-REISSUE",
+      "path": "rules/US/PAT-MAINT/US-PAT-MAINT-FEE-REISSUE.json",
+      "outcome": "none",
+      "reason": "no-migratedFrom",
+      "legacyIdsByStage": {}
+    },
+    {
+      "ruleKey": "US-PAT-MAINT-FEE",
+      "path": "rules/US/PAT-MAINT/US-PAT-MAINT-FEE.json",
+      "outcome": "none",
+      "reason": "no-migratedFrom",
+      "legacyIdsByStage": {}
+    },
+    {
+      "ruleKey": "US-PAT-APPEAL-BRIEF",
+      "path": "rules/US/PAT/US-PAT-APPEAL-BRIEF.json",
+      "outcome": "none",
+      "reason": "no-migratedFrom",
+      "legacyIdsByStage": {}
+    },
+    {
+      "ruleKey": "US-PAT-BENEFIT-CLAIM-PARENT",
+      "path": "rules/US/PAT/US-PAT-BENEFIT-CLAIM-PARENT.json",
+      "outcome": "none",
+      "reason": "no-migratedFrom",
+      "legacyIdsByStage": {}
+    },
+    {
+      "ruleKey": "US-PAT-IDS-FILING",
+      "path": "rules/US/PAT/US-PAT-IDS-FILING.json",
+      "outcome": "conflict",
+      "reason": "disagree",
+      "legacyIdsByStage": {
+        "FILING": [
+          47
+        ],
+        "PROSECUTION": [
+          208
+        ]
+      }
+    },
+    {
+      "ruleKey": "US-PAT-IDS-NATIONAL-STAGE",
+      "path": "rules/US/PAT/US-PAT-IDS-NATIONAL-STAGE.json",
+      "outcome": "conflict",
+      "reason": "disagree",
+      "legacyIdsByStage": {
+        "FILING": [
+          3307
+        ],
+        "PROSECUTION": [
+          208
+        ]
+      }
+    },
+    {
+      "ruleKey": "US-PAT-MISSING-PARTS",
+      "path": "rules/US/PAT/US-PAT-MISSING-PARTS.json",
+      "outcome": "conflict",
+      "reason": "disagree",
+      "legacyIdsByStage": {
+        "FILING": [
+          82,
+          83,
+          84,
+          85,
+          86,
+          292,
+          3775
+        ],
+        "PROSECUTION": [
+          743
+        ]
+      }
+    },
+    {
+      "ruleKey": "US-PAT-OATH-BEFORE-ISSUE-FEE",
+      "path": "rules/US/PAT/US-PAT-OATH-BEFORE-ISSUE-FEE.json",
+      "outcome": "conflict",
+      "reason": "disagree",
+      "legacyIdsByStage": {
+        "FILING": [
+          52
+        ],
+        "GRANT": [
+          105
+        ]
+      }
+    },
+    {
+      "ruleKey": "US-PAT-PCT-30M",
+      "path": "rules/US/PAT/US-PAT-PCT-30M.json",
+      "outcome": "none",
+      "reason": "no-migratedFrom",
+      "legacyIdsByStage": {}
+    },
+    {
+      "ruleKey": "US-PAT-PROV-12M",
+      "path": "rules/US/PAT/US-PAT-PROV-12M.json",
+      "outcome": "none",
+      "reason": "no-migratedFrom",
+      "legacyIdsByStage": {}
+    },
+    {
+      "ruleKey": "US-PAT-QUAYLE",
+      "path": "rules/US/PAT/US-PAT-QUAYLE.json",
+      "outcome": "conflict",
+      "reason": "disagree",
+      "legacyIdsByStage": {
+        "GRANT": [
+          577
+        ],
+        "PROSECUTION": [
+          171,
+          172,
+          173,
+          174,
+          175,
+          553
+        ]
+      }
+    },
+    {
+      "ruleKey": "US-PAT-RESTRICTION",
+      "path": "rules/US/PAT/US-PAT-RESTRICTION.json",
+      "outcome": "conflict",
+      "reason": "disagree",
+      "legacyIdsByStage": {
+        "FILING": [
+          177,
+          558
+        ],
+        "PROSECUTION": [
+          178,
+          179,
+          180,
+          181,
+          554
+        ]
+      }
+    },
+    {
+      "ruleKey": "US-TM-MADRID-TRANSFORMATION",
+      "path": "rules/US/TM/US-TM-MADRID-TRANSFORMATION.json",
+      "outcome": "none",
+      "reason": "no-migratedFrom",
+      "legacyIdsByStage": {}
+    },
+    {
+      "ruleKey": "US-TM-OA-FINAL-MADRID",
+      "path": "rules/US/TM/US-TM-OA-FINAL-MADRID.json",
+      "outcome": "none",
+      "reason": "no-migratedFrom",
+      "legacyIdsByStage": {}
+    },
+    {
+      "ruleKey": "US-TM-SOU",
+      "path": "rules/US/TM/US-TM-SOU.json",
+      "outcome": "conflict",
+      "reason": "disagree",
+      "legacyIdsByStage": {
+        "GRANT": [
+          596,
+          597
+        ],
+        "MAINTENANCE": [
+          3377
+        ],
+        "PROSECUTION": [
+          595
+        ]
+      }
+    }
+  ]
+}

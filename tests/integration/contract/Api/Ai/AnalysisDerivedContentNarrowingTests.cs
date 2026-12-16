@@ -7,6 +7,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Ai;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Models.Ai;
+using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Tests.AccessControl;
 using Xunit;
 
@@ -14,7 +15,7 @@ namespace Sprk.Bff.Api.Tests.Api.Ai;
 
 /// <summary>
 /// unified-access-control-r2 task 188 round 4a (security pass 2, F1-3): <c>GET /api/ai/analysis/{analysisId}</c>, the chat
-/// analysis host and <c>GET /api/ai/chat/context-mappings/analysis/{analysisId}</c> returned content DERIVED from a document
+/// analysis host and <c>GET /api/ai/chat/context-mappings/analysis/{analysisId:guid}</c> returned content DERIVED from a document
 /// (WorkingDocument, FinalOutput, ChatHistory, the analysis's chat context) for an analysis whose source document or output
 /// file the external document narrowing hides. A caller who is not a resolved internal systemuser now gets each route's
 /// existing uniform not-found instead, through ONE helper
@@ -152,7 +153,8 @@ public class AnalysisDerivedContentNarrowingTests
 
     private static void VerifyResolverNeverConsulted(AnalysisAuthHost host) =>
         host.EntityService.Verify(
-            e => e.RetrieveAsync("sprk_analysisoutput", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()),
+            e => e.RetrieveAsync("sprk_analysis", It.IsAny<Guid>(),
+                It.Is<string[]>(c => c.SequenceEqual(AnalysisChatContextResolver.AnalysisContextColumns)), It.IsAny<CancellationToken>()),
             Times.Never, "the chat-context resolver (and its cache) is never consulted for a hidden analysis");
 
     // ── GET /api/ai/analysis/{analysisId} ─────────────────────────────────────────────────────────────────────────
@@ -265,7 +267,9 @@ public class AnalysisDerivedContentNarrowingTests
 
     [Theory(DisplayName = "Task 188 r4a F1-3 (context-mappings): must not fire — the resolver is consulted for an internal user and for visible documents")]
     [InlineData(NarrowingCallerMode.Internal, "internal-restricted", 0)]
-    [InlineData(NarrowingCallerMode.External, "visible", 1)]
+    // GitHub #4309: the route now runs the analysis-read rule of GET analysis, so as GetAnalysis_MustNotFire: the two
+    // anchor-document checks plus the derived-content check.
+    [InlineData(NarrowingCallerMode.External, "visible", 3)]
     public async Task ContextMappings_MustNotFire(NarrowingCallerMode mode, string @case, int narrowingCalls)
     {
         await using var host = await AnalysisAuthHost.StartAsync();
@@ -275,7 +279,8 @@ public class AnalysisDerivedContentNarrowingTests
         await host.SendAsync(Get($"/api/ai/chat/context-mappings/analysis/{analysisId}"));
 
         host.EntityService.Verify(
-            e => e.RetrieveAsync("sprk_analysisoutput", analysisId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()),
+            e => e.RetrieveAsync("sprk_analysis", analysisId,
+                It.Is<string[]>(c => c.SequenceEqual(AnalysisChatContextResolver.AnalysisContextColumns)), It.IsAny<CancellationToken>()),
             Times.Once, "the narrowing let the request through to the resolver");
         host.World.Calls.Should().Be(narrowingCalls);
     }

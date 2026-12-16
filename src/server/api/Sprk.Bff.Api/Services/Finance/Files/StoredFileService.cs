@@ -1393,7 +1393,7 @@ internal sealed record StoredFileRow
 {
     public required Guid FileId { get; init; }
 
-    /// <summary>The display name (<c>sprk_name</c>). Shown only in the invoice file list; never logged.</summary>
+    /// <summary>The display name (<c>sprk_name</c>). Shown in the invoice file list and on a Procedure Version (task 196, <c>GET /procedures/{id}</c>); never logged.</summary>
     public string? Name { get; init; }
 
     /// <summary>The recorded size in bytes (<c>sprk_sizebytes</c>), when set.</summary>

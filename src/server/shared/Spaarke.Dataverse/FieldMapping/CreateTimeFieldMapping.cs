@@ -1,23 +1,28 @@
+using System.Collections.Frozen;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
-using Spaarke.Dataverse;
-using Sprk.Bff.Api.Services.Access;
+using Spaarke.Dataverse.Invariants;
 
-namespace Sprk.Bff.Api.Services.Dataverse.FieldMapping;
+namespace Spaarke.Dataverse.FieldMapping;
 
 /// <summary>
 /// The pure half of create-time Field Mapping Framework application: given a profile's rules and the source record
 /// already read, write each rule's value onto the new record's payload. No I/O — the calling creation service
-/// (<see cref="Sprk.Bff.Api.Services.RecordCreation.RecordCreationService"/>, step 3) owns the one profile read and the one
+/// (the BFF's <c>RecordCreationService</c>, step 3) owns the one profile read and the one
 /// source read.
 /// </summary>
 /// <remarks>
+/// <para><b>Moved to <c>Spaarke.Dataverse</c></b> from <c>Sprk.Bff.Api/Services/Dataverse/FieldMapping/</c> for the onboarding bulk
+/// writer (spaarke-data-onboarding-r1 task 015 step 2), which lives in the job and cannot reference the BFF. The code is unchanged;
+/// edits to it go to field-mapping-r1.</para>
+///
 /// <para>Extracted from the Office creation core (task 030 Step 9.5 review, CLAUDE.md §11.5; that core was deleted by
 /// field mapping task 018c): the rule engine changes when the Field Mapping Framework changes, the creation service
-/// changes when an entity's creation rules change — two reasons to change, so two files. Internal static, not a DI
-/// registration (ADR-010).</para>
+/// changes when an entity's creation rules change — two reasons to change, so two files. Static, not a DI
+/// registration (ADR-010). Public since task 015 step 2, so the BFF and the onboarding job can call it: no assembly boundary holds
+/// the entry points any more; every call under <c>src/server/**</c> is held by <c>MappingSourceCallerMaskGuardTests</c>.</para>
 ///
 /// <para><b>Semantics</b> mirror the former client engine (deleted in field-mapping-server-write-path-r1 task 035): rules in
 /// <c>ExecutionOrder</c>; Copy (scalar + lookup), Default (literal), Concat / Template (one <c>{field}</c> resolver);
@@ -33,38 +38,37 @@ namespace Sprk.Bff.Api.Services.Dataverse.FieldMapping;
 /// typed value — never a string — into a non-text target (DI-001 / #2124). The overwrite entry point (<c>Apply</c>, the
 /// Office creation core's) went with that core (field mapping task 018c).</para>
 /// </remarks>
-internal static class CreateTimeFieldMapping
+public static class CreateTimeFieldMapping
 {
     // Field Mapping Framework option-set integers (docs/architecture/SPAARKE-FIELD-MAPPING-FRAMEWORK.md).
-    internal const int MappingTypeCopy = 0;
-    internal const int MappingTypeDefault = 1;
-    internal const int MappingTypeConcat = 2;
-    internal const int MappingTypeTemplate = 3;
-    internal const int FieldTypeText = 0;
-    internal const int FieldTypeLookup = 1;
-    internal const int FieldTypeOptionSet = 2;
-    internal const int FieldTypeNumber = 3;
-    internal const int FieldTypeDateTime = 4;
-    internal const int FieldTypeBoolean = 5;
-    internal const int FieldTypeMemo = 6;
+    public const int MappingTypeCopy = 0;
+    public const int MappingTypeDefault = 1;
+    public const int MappingTypeConcat = 2;
+    public const int MappingTypeTemplate = 3;
+    public const int FieldTypeText = 0;
+    public const int FieldTypeLookup = 1;
+    public const int FieldTypeOptionSet = 2;
+    public const int FieldTypeNumber = 3;
+    public const int FieldTypeDateTime = 4;
+    public const int FieldTypeBoolean = 5;
+    public const int FieldTypeMemo = 6;
 
     /// <summary>
     /// The ADR-024 polymorphic regarding association a mapping rule may never write: the pair
-    /// (<c>sprk_regardingrecordid</c> + <c>sprk_regardingrecordtype</c>, <see cref="SecureRootInheritance.PairIdColumn"/> /
-    /// <see cref="SecureRootInheritance.PairTypeColumn"/>) and the denormalised display resolver fields ADR-024 lists beside
+    /// (<c>sprk_regardingrecordid</c> + <c>sprk_regardingrecordtype</c>, <see cref="RecordColumnSets.RegardingPairIdColumn"/> /
+    /// <see cref="RecordColumnSets.RegardingPairTypeColumn"/>, pinned equal to the BFF's <c>SecureRootInheritance</c> constants by a BFF test) and the denormalised display resolver fields ADR-024 lists beside
     /// them (name, url, number — the same three <c>OwnedChildWrite</c> treats as the pair's display columns). The caller
     /// sets the pair; <c>CallerWriteAuthorization</c> checks it; a mapping rule that aimed at it could corrupt the
     /// association and its security filing (#1617).
     /// </summary>
-    internal static readonly IReadOnlySet<string> RegardingPairAndResolverColumns =
-        new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            SecureRootInheritance.PairIdColumn,
-            SecureRootInheritance.PairTypeColumn,
-            "sprk_regardingrecordname",
-            "sprk_regardingrecordurl",
-            "sprk_regardingrecordnumber",
-        };
+    public static readonly FrozenSet<string> RegardingPairAndResolverColumns = new[]
+    {
+        RecordColumnSets.RegardingPairIdColumn,
+        RecordColumnSets.RegardingPairTypeColumn,
+        "sprk_regardingrecordname",
+        "sprk_regardingrecordurl",
+        "sprk_regardingrecordnumber",
+    }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The <c>{field}</c> placeholder token shared by Concat and Template (one resolver serves both).</summary>
     private static readonly Regex PlaceholderPattern =
@@ -74,7 +78,7 @@ internal static class CreateTimeFieldMapping
     /// The source columns every rule needs — each Copy rule's source field plus every Concat/Template placeholder —
     /// so the caller reads the source record ONCE (never once per rule).
     /// </summary>
-    internal static IReadOnlyCollection<string> CollectSourceColumns(IEnumerable<FieldMappingRuleEntity> rules)
+    public static IReadOnlyCollection<string> CollectSourceColumns(IEnumerable<FieldMappingRuleEntity> rules)
     {
         var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var rule in rules)
@@ -123,7 +127,7 @@ internal static class CreateTimeFieldMapping
     /// field) — the explicit origin set the unified create carries from step 3 to its caller checks (task 014, FR-08): a
     /// column in it is "mapped", every other column of <paramref name="target"/> is the caller's. A supplied, guarded or
     /// skipped column is never added.</param>
-    internal static void ApplyFillOnly(
+    public static void ApplyFillOnly(
         IEnumerable<FieldMappingRuleEntity> rules,
         Entity target,
         Entity? source,
@@ -158,7 +162,7 @@ internal static class CreateTimeFieldMapping
     /// <param name="faultedColumns">When given, every target column whose rule THREW (logged to <paramref name="logger"/>), so a
     /// caller can tell a fault from a refusal.</param>
     /// <returns>How many rules were NOT Copy rules and so were not applied.</returns>
-    internal static int ApplyCopyOverwrite(
+    public static int ApplyCopyOverwrite(
         IEnumerable<FieldMappingRuleEntity> rules,
         Entity target,
         Entity? source,

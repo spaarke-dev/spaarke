@@ -599,7 +599,7 @@ public class CommunicationServiceMessageSendTests
     }
 
     [Fact]
-    public async Task SendAsync_ForMessageType_IntoUnreadableThreadWithIsInternalOnlyFalse_WritesNoRegardingAndInternalOnly()
+    public async Task SendAsync_ForMessageType_IntoUnreadableThreadWithIsInternalOnlyFalse_WritesNoRegardingAndInternalOnly_AndFailsTheSend()
     {
         Entity? persisted = null;
         var entity = EntityServiceCapturing(e => persisted = e);
@@ -608,8 +608,11 @@ public class CommunicationServiceMessageSendTests
             .ThrowsAsync(new InvalidOperationException("dataverse unavailable"));
         var sut = BuildOutboundSut(new RecordingMessagingSender(), entity.Object, new FakeIdempotencyService());
 
-        await sut.SendAsync(
+        // #4212: the thread that cannot be read cannot be stamped either, so the unfiled message joins nothing and the send fails.
+        var act = () => sut.SendAsync(
             MessageRequest() with { ThreadId = TargetThreadId, IsInternalOnly = false }, AuthenticatedContext(), CancellationToken.None);
+        (await act.Should().ThrowAsync<Sprk.Bff.Api.Infrastructure.Exceptions.SdapProblemException>())
+            .Which.Code.Should().Be(CommunicationService.MessageNotSavedCode);
 
         persisted!.GetAttributeValue<bool?>("sprk_isinternalonly").Should().BeTrue();
         RegardingFieldsOf(persisted).Should().BeEmpty("a regarding is never guessed for a thread that cannot be read");
@@ -744,7 +747,7 @@ public class CommunicationServiceMessageSendTests
     }
 
     [Fact]
-    public async Task SendAsync_ForMessageType_IntoThreadWhosePrivacyReadThrows_PersistsInternalOnly()
+    public async Task SendAsync_ForMessageType_IntoThreadWhosePrivacyReadThrows_CreatesItInternalOnly_AndFailsTheSend()
     {
         Entity? persisted = null;
         var entity = EntityServiceCapturing(e => persisted = e);
@@ -753,7 +756,10 @@ public class CommunicationServiceMessageSendTests
             .ThrowsAsync(new InvalidOperationException("dataverse unavailable"));
         var sut = BuildOutboundSut(new RecordingMessagingSender(), entity.Object, new FakeIdempotencyService());
 
-        await sut.SendAsync(MessageRequest() with { ThreadId = TargetThreadId }, AuthenticatedContext(), CancellationToken.None);
+        // #4212: the same unreadable thread cannot be stamped, so the unfiled message joins nothing and the send fails.
+        var act = () => sut.SendAsync(MessageRequest() with { ThreadId = TargetThreadId }, AuthenticatedContext(), CancellationToken.None);
+        (await act.Should().ThrowAsync<Sprk.Bff.Api.Infrastructure.Exceptions.SdapProblemException>())
+            .Which.Code.Should().Be(CommunicationService.MessageNotSavedCode);
 
         persisted!.GetAttributeValue<bool?>("sprk_isinternalonly").Should().BeTrue(
             "a thread whose privacy cannot be read is not confirmed Open (fail closed)");

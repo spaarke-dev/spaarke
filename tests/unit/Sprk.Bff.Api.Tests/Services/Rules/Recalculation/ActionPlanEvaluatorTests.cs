@@ -46,6 +46,7 @@ public class ActionPlanEvaluatorTests
 
         result.Code.Should().BeNull();
         result.Plan.Should().NotBeNull();
+        result.RightId.Should().Be(Right, "task 411c S2: the evaluation carries the trusted run's right, which recalculation compares each Task's own right with");
         result.ReleaseId.Should().Be(RulesReleaseFiles.ReleaseId);
         result.Plan!.Source.ActionId.Should().Be(EvaluationRig.ActionId.ToString("D"));
         result.Plan.AsOf.Should().Be(new LocalDate(2026, 11, 2), "the plan is evaluated as of the trusted run's own as-of, not the clock (F3)");
@@ -179,6 +180,35 @@ public class ActionPlanEvaluatorTests
         var result = await rig.EvaluateAsync();
 
         result.Code.Should().Be(ActionEvaluationCodes.RightNoRun);
+    }
+
+    [Fact(DisplayName = "411c ruling B (must-fire): an Action with only an intact IP member run is unevaluated right_run_ipmember (#4340), a final, counted code")]
+    public async Task AnIpMemberRunAlone_IsUntrusted_UntilIp037b()
+    {
+        var rig = await Rig.CreateAsync(link: Right);
+        await rig.RunAsync(Right, ActionPlanEvaluator.IpMemberPassKey);
+        var writes = rig.Writes;
+
+        var result = await rig.EvaluateAsync();
+
+        result.Plan.Should().BeNull();
+        result.Code.Should().Be(ActionEvaluationCodes.RightRunIpMemberUntrusted);
+        ActionEvaluationCodes.Final.Should().Contain(ActionEvaluationCodes.RightRunIpMemberUntrusted, "recalculation counts it");
+        ActionEvaluationCodes.All.Should().OnlyContain(c => c.Length <= 50).And.OnlyHaveUniqueItems();
+        rig.Writes.Should().Be(writes, "nothing evaluated, nothing written");
+    }
+
+    [Fact(DisplayName = "411c ruling B (must-not-fire): an intact evaluate run beside an IP member run is still trusted")]
+    public async Task AnIpMemberRun_BesideAnEvaluateRun_LeavesTheEvaluateRunTrusted()
+    {
+        var rig = await Rig.CreateAsync(link: Right);
+        await rig.RunAsync(Right);
+        await rig.RunAsync(Right, ActionPlanEvaluator.IpMemberPassKey);
+
+        var result = await rig.EvaluateAsync();
+
+        result.Code.Should().BeNull();
+        result.Plan.Should().NotBeNull();
     }
 
     [Fact(DisplayName = "413a-4: the release loads once with its id; settings that cannot be read are the passing settings_unavailable; a missing Action is not_found")]
