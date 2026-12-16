@@ -1227,3 +1227,7 @@ Design: `notes/task-056-private-message-design.md`. UAC-r2 approved its access p
   3. A dev import that carries a `sprk.NativeCreate.*` change still needs the owner's go given in this session. Theme r3 may ask for both imports at once so the owner runs one Regenerate per batch, and theme r3 asks for that Regenerate.
   4. After any ribbon import by either session, both checks run (NativeCreate `-Verify`, ThemeSwitch `-Verify`), plus uac-r2's Access verify after the Regenerate. One import at a time, with the usual before/after messages.
   5. MCP-R2-049-TEST (a test Matter whose bar shows no New, Push Updates or Access) stays with this project unless it traces to a ThemeSwitch row.
+
+## 2026-12-16 — #4315: no backfill (owner)
+
+Owner answer: "No backfill". Documents created before #4335 whose own Access Permission was recorded as following their parent are not corrected by a data pass. The fix is forward-only, in line with this project's standing "No backfill: forward-only" rule. A document's record is corrected only when someone changes its access afterwards.
