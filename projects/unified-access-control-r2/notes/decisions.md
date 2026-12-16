@@ -2422,3 +2422,7 @@ Head d79a1aee2d, Opus full pass. No F1 or F2. All pass-1 items closed (M6, M8, P
   - Dependencies: RetrievePrincipalAccess 404×2, sprk_externalrecordaccesses 400×1, Organization.svc 500×1 (baseline).
 - PASS. GATE notices went to 12 sessions. 91 is the new baseline; rollback is 90 (C:/wtdep90).
 - Ai-consolidation's FR-10 path is still not exercised (no chat POST).
+
+## 2026-12-16 — 411c-4 AGREE at b4c399e7e4
+
+Scoped check of d79a1aee2d..b4c399e7e4: only a comment changed in src (a first attempt is written at most 13 days after due), and a today+1 InlineData was added. The runbook now says "14 or more"; K-21 is closed by the owner; K-22 is accepted. Both switches stay OFF. Turning them on needs the owner's go here. Turn-on prerequisites: the K-10 memo is now in, and DateOnly is checked in each environment.
