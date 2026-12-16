@@ -1765,7 +1765,7 @@ public partial class SignalWriterTests
         string? coreEntity, Guid coreId, string subjectEntity, Guid subjectId, string[] stampText)
     {
         var stamps = stampText.Select(t => t.Split(':'))
-            .Select(p => new Ownership.CoreAncestorStamp(p[0], "sprk_regarding" + p[0]["sprk_".Length..], Guid.Parse(p[1]))).ToList();
+            .Select(p => new CoreAncestorStamp(p[0], "sprk_regarding" + p[0]["sprk_".Length..], Guid.Parse(p[1]))).ToList();
         var user = Guid.NewGuid();
         var dr = new DecisionRecordRequest(Guid.NewGuid(), PolicyVersionId,
             coreEntity is null ? null : new DecisionRecordCore(coreEntity, coreId, Guid.NewGuid()),

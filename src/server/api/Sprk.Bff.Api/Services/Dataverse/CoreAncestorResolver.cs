@@ -896,29 +896,9 @@ public sealed class CoreAncestorResolver
         ArgumentNullException.ThrowIfNull(result);
         ArgumentNullException.ThrowIfNull(hostColumns);
 
-        var unstampable = new List<string>();
-        foreach (var stamp in result.Stamps)
-        {
-            if (skipEntityType is not null &&
-                string.Equals(stamp.EntityType, skipEntityType, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            if (!hostColumns.Contains(stamp.LookupAttribute))
-            {
-                unstampable.Add(stamp.LookupAttribute);
-                _logger.LogWarning(
-                    "Derived core ancestor {Entity}({Id}) cannot be stamped on {Host}: no '{Lookup}' column. " +
-                    "This record will NOT inherit that ancestor's access (FR-26 gap).",
-                    stamp.EntityType, stamp.RecordId, child.LogicalName, stamp.LookupAttribute);
-                continue;
-            }
-
-            child[stamp.LookupAttribute] = new EntityReference(stamp.EntityType, stamp.RecordId);
-        }
-
-        return unstampable;
+        var unstampable = CoreAncestorStamps.Apply(
+            result.Stamps, hostColumns, skipEntityType, (column, reference) => child[column] = reference);
+        return LogUnstampable(unstampable, child.LogicalName);
     }
 
     /// <summary>
@@ -938,29 +918,29 @@ public sealed class CoreAncestorResolver
         ArgumentNullException.ThrowIfNull(result);
         ArgumentNullException.ThrowIfNull(hostColumns);
 
-        var unstampable = new List<string>();
-        foreach (var stamp in result.Stamps)
+        var unstampable = CoreAncestorStamps.Apply(
+            result.Stamps, hostColumns, skipEntityType, (column, reference) => fields[column] = reference);
+        return LogUnstampable(unstampable, hostEntityLogicalName);
+    }
+
+    /// <summary>
+    /// Log each stamp the host cannot store (an FR-26 gap, a schema finding for the owner) and return their lookup columns.
+    /// The stamp rule itself is <see cref="CoreAncestorStamps.Apply"/> in <c>Spaarke.Dataverse</c>, shared with the
+    /// onboarding bulk path (spaarke-data-onboarding-r1 task 015 step 3).
+    /// </summary>
+    private IReadOnlyList<string> LogUnstampable(IReadOnlyList<CoreAncestorStamp> unstampable, string host)
+    {
+        var columns = new List<string>(unstampable.Count);
+        foreach (var stamp in unstampable)
         {
-            if (skipEntityType is not null &&
-                string.Equals(stamp.EntityType, skipEntityType, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            if (!hostColumns.Contains(stamp.LookupAttribute))
-            {
-                unstampable.Add(stamp.LookupAttribute);
-                _logger.LogWarning(
-                    "Derived core ancestor {Entity}({Id}) cannot be stamped on {Host}: no '{Lookup}' column. " +
-                    "This record will NOT inherit that ancestor's access (FR-26 gap).",
-                    stamp.EntityType, stamp.RecordId, hostEntityLogicalName, stamp.LookupAttribute);
-                continue;
-            }
-
-            fields[stamp.LookupAttribute] = new EntityReference(stamp.EntityType, stamp.RecordId);
+            columns.Add(stamp.LookupAttribute);
+            _logger.LogWarning(
+                "Derived core ancestor {Entity}({Id}) cannot be stamped on {Host}: no '{Lookup}' column. " +
+                "This record will NOT inherit that ancestor's access (FR-26 gap).",
+                stamp.EntityType, stamp.RecordId, host, stamp.LookupAttribute);
         }
 
-        return unstampable;
+        return columns;
     }
 
     // -------------------------------------------------------------------------
@@ -1905,9 +1885,6 @@ public enum CoreAncestorStatus
     /// <summary>Derivation failed. The caller MUST NOT create the child unstamped (NFR-01).</summary>
     Error,
 }
-
-/// <summary>One resolved core-ancestor stamp to write onto the child being saved.</summary>
-public sealed record CoreAncestorStamp(string EntityType, string LookupAttribute, Guid RecordId);
 
 /// <summary>Which record on a child row its stamp is copied from (<see cref="CoreAncestorResolver.ClassifyStampSource"/>).</summary>
 public enum StampSourceKind
