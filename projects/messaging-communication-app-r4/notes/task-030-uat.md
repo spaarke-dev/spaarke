@@ -15,7 +15,7 @@ Started 2026-12-15, after dev BFF build 89 (884d3aa147, master 098dd79cd6 incl. 
 
 | Host | Build | Contains the attach code? |
 |---|---|---|
-| BFF | 89, 884d3aa147 (live 16:51:09Z, GATE PASS) | yes: 186b3207c3 and 396ea25d18 are ancestors of 098dd79cd6 |
+| BFF | 90, 573d0f6953 (live 2026-12-16 04:21:04Z, GATE PASS; carries #4314 fdddc903f8; attach gate still ON after the restart) — was 89, 884d3aa147 | yes: 186b3207c3 and 396ea25d18 are ancestors of 098dd79cd6 |
 | Conversation Panel PCF | 1.18.16 (284ee8c530), live since 2026-12-10 | yes: f9b4a81f42 is an ancestor |
 | SpaarkeAi Console (workspace widget) | `sprk_spaarkeai`, modified 2026-12-15 11:00 | yes: served bundle (6,642,150 bytes) has the flag reader (`messageAttachments` x1, `onUploadLocalAttachment` x27) |
 | Conversation code page | `sprk_communicationconversationpage.html`, modified 2026-12-07 02:53 | was **no** (predated f9b4a81f42); **deployed 2026-12-15 20:23:39Z** from origin/master 02cf5ef66a (page + shared libs identical to 098dd79cd6): live copy byte-identical to the build (1,553,008 bytes), `messageAttachments` present |
