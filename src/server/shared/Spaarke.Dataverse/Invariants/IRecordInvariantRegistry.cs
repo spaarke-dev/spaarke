@@ -117,7 +117,8 @@ public sealed record InvariantRow(Entity Row, InvariantOperation Operation)
     /// The columns the SOURCE supplied: the writer's declaration, matched in any case. It is a declaration, not a filter: it
     /// can only ADD columns to what contract row 1 judges (<see cref="JudgedColumns"/>), never hide a key <see cref="Row"/>
     /// carries. Its one other effect is the Create seam's owner bind: on a Create whose declaration names no form of
-    /// <c>ownerid</c>, the row's <c>ownerid</c> is taken for the writer's own bind and not judged.
+    /// <c>ownerid</c>, the row key <c>ownerid</c> (ordinal) is taken for the writer's own bind and not judged, provided no OTHER
+    /// row key names the owner in any form (<see cref="ServerOwnedColumnsCheck"/>).
     /// <para><b>Who sets it.</b> The bulk writer computes it from the source row BEFORE it binds the owner, so the Create seam's
     /// own <c>ownerid</c> bind is not in it. The registry never changes it. Null means undeclared: on a Create, the
     /// <c>ownerid</c> bind is then judged as the source's and refused (fail closed). On an Update the payload IS
@@ -139,7 +140,8 @@ public sealed record InvariantRow(Entity Row, InvariantOperation Operation)
     /// The columns contract row 1 judges on this row (<see cref="ServerOwnedColumnsCheck"/>), computed by the registry from the
     /// row AS HANDED IN, before any derivation runs (<see cref="ServerOwnedColumnsCheck.JudgedColumnsOf"/>): every declared column
     /// and every key of <see cref="Row"/>, trimmed and matched in any case, less the Create seam's <c>ownerid</c> bind when the
-    /// declaration is present and names no form of <c>ownerid</c>. A derived value is never in it: derived keys are judged by
+    /// declaration is present and names no form of <c>ownerid</c>, the key is exactly <c>ownerid</c> (ordinal), and no other row
+    /// key names the owner in any form. A derived value is never in it: derived keys are judged by
     /// the registry itself, against the deriving invariant's declaration.
     /// <para><b>Registry-owned.</b> Always recomputed by the registry; any value a caller sets is ignored. The registry sets it
     /// on the row it passes to the checks. Null outside the registry; <see cref="ServerOwnedColumnsCheck"/> then computes the
