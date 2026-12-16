@@ -1,3 +1,7 @@
+using Microsoft.Extensions.Logging;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
 using Xunit;
 
@@ -14,9 +18,13 @@ namespace Spaarke.ArchTests;
 /// after the as-user AppendTo check and the Action write; under shape A it would be an IP job handler instead). A future re-raise-only sweep
 /// (it may only RE-RAISE existing app-created Actions that have no trusted run; it never creates Actions) needs its own entry, reviewed by uac-r2.
 /// Whoever adds an entry tests that caller's as-user check (or, for the sweep, its re-raise-only selection) in the same change.</para>
+/// <para><b>Receivers.</b> A call through a subclass-typed receiver references <see cref="IpActionEntry.RaiseAsync"/> itself, so it is seen.
+/// A call through an interface would reference the interface's method instead, so the entry point implements no interface and no BFF type
+/// derives from it (both pinned here): an interface could then only be bridged by a type whose own body calls the method, and the scan sees
+/// that bridge (uac-r2 pass 1 F3-1).</para>
 /// <para>Not visible to a scan: reflection, or a call assembled at run time. Tests are outside the scan (it reads the BFF assembly only).</para>
-/// Enforced by: this IL scan (CI and the Stop hook), with must-fire controls (a call, a method group, a delegate) and must-not-fire controls
-/// (the entry point itself, a name only, a test caller).
+/// Enforced by: this IL scan (CI and the Stop hook), with must-fire controls (a call, a method group, a delegate, an awaited call in an async
+/// method, a subclass-typed receiver, an interface bridge) and must-not-fire controls (the entry point itself, a name only, a test caller).
 /// </summary>
 public sealed class IpActionEntryCallerGuardTests
 {
@@ -43,13 +51,26 @@ public sealed class IpActionEntryCallerGuardTests
             "IpActionEntry.RaiseAsync never checks the user: IP's AppendTo check as the acting user is the only gate. A caller is added to " +
             "AllowedCallers only with uac-r2's review and its as-user check tested. Called by:\n" + string.Join("\n", outside.Select(o => o.FullName)));
         Assert.Empty(AllowedCallers);
+
+        // A call through an interface would not reference RaiseAsync, and a subclass could override it: neither exists in the BFF.
+        Assert.Empty(typeof(IpActionEntry).GetInterfaces());
+        Assert.DoesNotContain(BffTypes.Value, t => t != typeof(IpActionEntry) && typeof(IpActionEntry).IsAssignableFrom(t));
     }
 
-    [Fact(DisplayName = "412 ruling 1 controls: a call, a method group and a delegate fire; the entry point itself, a name only and a test caller do not")]
+    [Fact(DisplayName = "412 ruling 1 controls: a call, a method group, a delegate, an async await, a subclass receiver and an interface bridge fire; the entry point itself, a name only and a test caller do not")]
     public void TheCallerScan_MustFireAndMustNotFire()
     {
-        foreach (var control in new[] { typeof(IpEntryCallerControlDirect), typeof(IpEntryCallerControlMethodGroup), typeof(IpEntryCallerControlDelegate) })
+        foreach (var control in new[]
+                 {
+                     typeof(IpEntryCallerControlDirect), typeof(IpEntryCallerControlMethodGroup), typeof(IpEntryCallerControlDelegate),
+                     typeof(IpEntryCallerControlAsync), typeof(IpEntryCallerControlSubclassReceiver), typeof(IpEntryCallerControlInterfaceBridge),
+                 })
             Assert.Equal([control], CallersOutside(IlCallScan.WithNested(control)));
+
+        // The subclass itself (it only passes its constructor through) and the interface-typed caller do not reference RaiseAsync: the
+        // bridge above is what the scan sees, and the pins above keep the BFF from needing one.
+        Assert.Empty(CallersOutside(IlCallScan.WithNested(typeof(IpEntryControlSubclass))));
+        Assert.Empty(CallersOutside(IlCallScan.WithNested(typeof(IpEntryCallerControlThroughTheInterface))));
 
         // Must not fire: the entry point (it never calls itself), a nameof, and the BFF scan never reads a test assembly.
         Assert.Empty(CallersOutside(IlCallScan.WithNested(typeof(IpActionEntry))));
@@ -83,4 +104,46 @@ internal static class IpEntryCallerControlDelegate
 internal static class IpEntryCallerControlNameOnly
 {
     internal static string Run() => nameof(IpActionEntry.RaiseAsync);
+}
+
+/// <summary>MUST FIRE: an awaited call in an async method (the shape IP's gateway will use; the call sits in the compiler-generated state machine).</summary>
+internal static class IpEntryCallerControlAsync
+{
+    internal static async Task<bool> Run(IpActionEntry entry, Guid action, Guid right, Guid actor, CancellationToken ct)
+    {
+        var result = await entry.RaiseAsync(action, right, null, IpActionTrigger.Created, actor, ct).ConfigureAwait(false);
+        return result.State == IpActionEntryState.Enqueued;
+    }
+}
+
+/// <summary>A subclass of the entry point that only passes its constructor through (MUST NOT FIRE by itself).</summary>
+internal class IpEntryControlSubclass(IGenericEntityService dataverse, RunRecorder runs, JobSubmissionService jobs, TimeProvider time, ILogger<IpActionEntry> logger)
+    : IpActionEntry(dataverse, runs, jobs, time, logger);
+
+/// <summary>MUST FIRE: a call through a subclass-typed receiver.</summary>
+internal static class IpEntryCallerControlSubclassReceiver
+{
+    internal static Task<IpActionEntryResult> Run(IpEntryControlSubclass entry, Guid action, Guid right) =>
+        entry.RaiseAsync(action, right, null, IpActionTrigger.Created, null, CancellationToken.None);
+}
+
+/// <summary>An interface a caller could raise through.</summary>
+internal interface IIpEntryControlRaise
+{
+    Task<IpActionEntryResult> Raise(Guid action, Guid right, CancellationToken ct);
+}
+
+/// <summary>MUST FIRE: a subclass bridging an interface to the entry point (the type a call through an interface needs).</summary>
+internal sealed class IpEntryCallerControlInterfaceBridge(
+    IGenericEntityService dataverse, RunRecorder runs, JobSubmissionService jobs, TimeProvider time, ILogger<IpActionEntry> logger)
+    : IpEntryControlSubclass(dataverse, runs, jobs, time, logger), IIpEntryControlRaise
+{
+    Task<IpActionEntryResult> IIpEntryControlRaise.Raise(Guid action, Guid right, CancellationToken ct) =>
+        RaiseAsync(action, right, null, IpActionTrigger.Confirmed, null, ct);
+}
+
+/// <summary>An interface-typed caller: it references the interface's method only (MUST NOT FIRE by itself; its bridge fires).</summary>
+internal static class IpEntryCallerControlThroughTheInterface
+{
+    internal static Task<IpActionEntryResult> Run(IIpEntryControlRaise entry, Guid action, Guid right) => entry.Raise(action, right, CancellationToken.None);
 }
