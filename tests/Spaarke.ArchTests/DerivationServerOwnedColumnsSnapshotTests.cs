@@ -13,8 +13,8 @@ namespace Spaarke.ArchTests;
 /// </summary>
 /// <remarks>
 /// <para><b>What is read.</b> The production types are those of the assemblies <see cref="EventWriterOnlyColumnsRefusalOnlyGuardTests.ProductionAssemblies"/>
-/// lists (the BFF, <c>Spaarke.Dataverse</c>, <c>Spaarke.Core</c>, <c>Spaarke.Rules</c>; no onboarding job assembly exists in
-/// this tree yet). The triples come from the production registrations, <see cref="RecordInvariants.Entries"/>: a derivation is
+/// lists (the BFF and its <c>Spaarke.</c> / <c>Sprk.</c> referenced-assembly closure, pinned by name there; no onboarding job
+/// assembly exists in this tree yet). The triples come from the production registrations, <see cref="RecordInvariants.Entries"/>: a derivation is
 /// registered per table, and the registration is what scopes its declaration (the registry reads only the declarations of the
 /// table it evaluates). Both lists are empty today: no production derivation exists yet.</para>
 /// <para><b>Snapshot.</b> Each list must equal its literal expected list exactly, so a new derivation, a new registration or a

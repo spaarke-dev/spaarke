@@ -32,9 +32,10 @@ namespace Spaarke.ArchTests;
 /// outside a string or char literal (uac-r2 pass 2, bypass i: <see cref="SourceScan.CodeText"/> cuts a line at the first
 /// <c>//</c>, so <c>"https://x" + RecordColumnSets.EventWriterOnlyColumns…</c> hid the reference).</para>
 /// <para><b>Backed by an IL scan (uac-r2 pass 2, bypasses i and ii).</b> The text scan matches a NAME; the compiled code says
-/// what is actually read, whatever the source spelled. Over the production assemblies this project loads
-/// (<see cref="ProductionAssemblies"/>: the BFF, <c>Spaarke.Dataverse</c>, <c>Spaarke.Core</c>, <c>Spaarke.Rules</c>; there
-/// is no onboarding job assembly in this tree yet), with <see cref="IlCallScan"/>'s decoder, three pins hold, each exactly
+/// what is actually read, whatever the source spelled. Over the production assemblies (<see cref="ProductionAssemblies"/>: the
+/// BFF and its <c>Spaarke.</c> / <c>Sprk.</c> referenced-assembly closure, pinned by name; uac-r2 pass 3 added
+/// <c>Spaarke.Scheduling</c>; there is no onboarding job assembly in this tree yet), with <see cref="IlCallScan"/>'s decoder,
+/// four pins hold, each exactly
 /// (a new reader fails, and so does a pinned one that stops reading, so the pin cannot go stale):
 /// <list type="number">
 /// <item>Every load of the field <c>RecordColumnSets.EventWriterOnlyColumns</c> (<c>ldsfld</c>, <c>ldsflda</c>, or an
@@ -46,6 +47,9 @@ namespace Spaarke.ArchTests;
 /// <see cref="RecordTableRule"/> (whose event rule holds the same set instance), is in <see cref="WriterOnlyGetterCallers"/>:
 /// the refusal code of <c>ServerOwnedColumnRule</c>, <c>RecordCreationService</c> and <c>RecordTableRules</c>, and the
 /// reviewed readers listed there with their reasons.</item>
+/// <item>Every load or store of <c>RecordColumnSets.NeverDerivedColumns</c> (internal; a copy of every engine stamp, uac-r2
+/// pass 3) is in <see cref="NeverDerivedAccessors"/>: <c>RecordInvariantRegistry.DerivedKeyRefusal</c>, its one reader, and
+/// the static initializer that stores it.</item>
 /// </list>
 /// Pin 3 is what closes bypass ii: a policy or a rule handed out by an allowed reader still cannot have its writer-only set read
 /// anywhere new. Pin 2 narrows who may hold a policy at all. A pin is a METHOD, matched by its type's full name and its source
@@ -68,7 +72,7 @@ public class EventWriterOnlyColumnsRefusalOnlyGuardTests
     [
         (ColumnSetsFile, "public static readonly FrozenSet<string> EventWriterOnlyColumns = Of("),
         (ColumnSetsFile, "[\"sprk_event\"] = new(FrozenSet<string>.Empty, EventNumberColumn, EventWriterOnlyColumns),"),
-        (ColumnSetsFile, "public static readonly FrozenSet<string> NeverDerivedColumns = Of([.. CommonServerOwnedColumns, \"sprk_securitybu\", \"statecode\", .. EventWriterOnlyColumns]);"),
+        (ColumnSetsFile, "internal static readonly FrozenSet<string> NeverDerivedColumns = Of([.. CommonServerOwnedColumns, \"sprk_securitybu\", \"statecode\", .. EventWriterOnlyColumns]);"),
         (TableRulesFile, "WriterOnlyColumns = RecordColumnSets.EventWriterOnlyColumns,"),
     ];
 
@@ -271,22 +275,81 @@ public class EventWriterOnlyColumnsRefusalOnlyGuardTests
 
     // ── The IL scan (uac-r2 pass 2, bypasses i and ii) ─────────────────────────────────────────────────────────────
 
-    /// <summary>The production assemblies this project loads: the BFF and the shared libraries it references.</summary>
-    internal static readonly Assembly[] ProductionAssemblies =
+    /// <summary>
+    /// The production assemblies the IL pins scan (uac-r2 pass 3, F3): the BFF and every assembly in its referenced-assembly
+    /// closure (<see cref="Assembly.GetReferencedAssemblies"/>, recursively, each loaded with <see cref="Assembly.Load(AssemblyName)"/>)
+    /// whose name starts <c>Spaarke.</c> or <c>Sprk.</c>, in ordinal name order. <see cref="ExpectedProductionAssemblyNames"/> pins
+    /// the names exactly, so a new assembly shows up as a diff. <see cref="DerivationServerOwnedColumnsSnapshotTests"/> reads the
+    /// same list.
+    /// </summary>
+    internal static readonly Assembly[] ProductionAssemblies = BffClosure();
+
+    /// <summary>The names <see cref="ProductionAssemblies"/> must hold, exactly (ordinal order).</summary>
+    private static readonly string[] ExpectedProductionAssemblyNames =
     [
-        typeof(Program).Assembly,
-        typeof(RecordColumnSets).Assembly,
-        typeof(Spaarke.Core.Auth.AuthorizationService).Assembly,
-        typeof(Spaarke.Rules.PinnedTimeZoneData).Assembly,
+        "Spaarke.Core",
+        "Spaarke.Dataverse",
+        "Spaarke.Rules",
+        "Spaarke.Scheduling",
+        "Sprk.Bff.Api",
     ];
 
     private static readonly Lazy<Type[]> ProductionTypes = new(() => [.. ProductionAssemblies.Distinct().SelectMany(a => a.GetTypes())]);
+
+    /// <summary>The BFF and its <c>Spaarke.</c> / <c>Sprk.</c> referenced-assembly closure, in ordinal name order.</summary>
+    private static Assembly[] BffClosure()
+    {
+        var bff = typeof(Program).Assembly;
+        var found = new SortedDictionary<string, Assembly>(StringComparer.Ordinal) { [bff.GetName().Name!] = bff };
+        var pending = new Stack<Assembly>([bff]);
+        while (pending.Count > 0)
+        {
+            foreach (var reference in pending.Pop().GetReferencedAssemblies())
+            {
+                if (reference.Name is not { } name
+                    || !(name.StartsWith("Spaarke.", StringComparison.Ordinal) || name.StartsWith("Sprk.", StringComparison.Ordinal))
+                    || found.ContainsKey(name))
+                    continue;
+
+                var loaded = Assembly.Load(reference);
+                found[name] = loaded;
+                pending.Push(loaded);
+            }
+        }
+
+        return [.. found.Values];
+    }
+
+    [Fact(DisplayName = "uac-r2 pass 3 (F3): the IL pins scan the BFF's whole Spaarke./Sprk. referenced-assembly closure, and its names equal the pinned list")]
+    public void TheScannedProductionAssemblies_AreTheBffClosure_Exactly()
+    {
+        var names = ProductionAssemblies.Select(a => a.GetName().Name!).ToArray();
+        Assert.True(names.SequenceEqual(ExpectedProductionAssemblyNames),
+            "The BFF's Spaarke./Sprk. referenced-assembly closure changed. A new assembly must be reviewed for the IL pins it now feeds " +
+            $"(this class and DerivationServerOwnedColumnsSnapshotTests). Expected [{string.Join(", ", ExpectedProductionAssemblyNames)}], " +
+            $"found [{string.Join(", ", names)}].");
+    }
 
     private static readonly FieldInfo EventSetField =
         typeof(RecordColumnSets).GetField(nameof(RecordColumnSets.EventWriterOnlyColumns), BindingFlags.Public | BindingFlags.Static)!;
 
     private static readonly FieldInfo PolicyMapField =
         typeof(RecordColumnSets).GetField(nameof(RecordColumnSets.R1TableColumnPolicies), BindingFlags.Public | BindingFlags.Static)!;
+
+    private static readonly FieldInfo NeverDerivedField =
+        typeof(RecordColumnSets).GetField(nameof(RecordColumnSets.NeverDerivedColumns), BindingFlags.NonPublic | BindingFlags.Static)!;
+
+    /// <summary>
+    /// The methods that may touch <c>RecordColumnSets.NeverDerivedColumns</c>, a copy of every engine stamp (uac-r2 pass 3, F3):
+    /// its loads AND its stores, each with why.
+    /// </summary>
+    private static readonly IReadOnlyDictionary<string, string> NeverDerivedAccessors = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["Spaarke.Dataverse.Invariants.RecordColumnSets..cctor"] =
+            "The static initializer stores it (its declaration); it never reads it.",
+        ["Spaarke.Dataverse.Invariants.RecordInvariantRegistry.DerivedKeyRefusal"] =
+            "The registry refuses a derived key in it (derived_hard_column), whatever the derivation declares (a refusal).",
+    };
 
     /// <summary>The methods that may load <c>RecordColumnSets.EventWriterOnlyColumns</c>, each with why.</summary>
     private static readonly IReadOnlyDictionary<string, string> EventSetReaders = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -329,6 +392,7 @@ public class EventWriterOnlyColumnsRefusalOnlyGuardTests
         problems.AddRange(Diff("RecordColumnSets.EventWriterOnlyColumns", FieldLoaders(types, EventSetField), EventSetReaders));
         problems.AddRange(Diff("RecordColumnSets.R1TableColumnPolicies", FieldLoaders(types, PolicyMapField), PolicyMapReaders));
         problems.AddRange(Diff("WriterOnlyColumns getter", WriterOnlyGetterCallersOf(types), WriterOnlyGetterCallers));
+        problems.AddRange(Diff("RecordColumnSets.NeverDerivedColumns", FieldLoaders(types, NeverDerivedField, includeStores: true), NeverDerivedAccessors));
 
         Assert.True(problems.Count == 0,
             "EventWriterOnlyColumns is a refusal set (uac-r2 condition iii). In the compiled code it, the R1 policy map that holds it, and " +
@@ -362,11 +426,16 @@ public class EventWriterOnlyColumnsRefusalOnlyGuardTests
         Assert.NotEmpty(Diff("fixture", FieldLoaders(fixture, EventSetField), EventSetReaders));
         Assert.DoesNotContain(FieldLoaders(fixture, EventSetField), m => m.EndsWith(".NamesItInAString", StringComparison.Ordinal));
 
+        // uac-r2 pass 3 (F3): a compiled read of NeverDerivedColumns from a method no pin allows fires.
+        Assert.Contains(FieldLoaders(fixture, NeverDerivedField, includeStores: true), m => m.EndsWith(".ReadsTheNeverDerivedSet", StringComparison.Ordinal));
+        Assert.NotEmpty(Diff("fixture", FieldLoaders(fixture, NeverDerivedField, includeStores: true), NeverDerivedAccessors));
+
         // Must not fire: the current tree.
         var types = ProductionTypes.Value;
         Assert.Empty(Diff("tree", FieldLoaders(types, EventSetField), EventSetReaders));
         Assert.Empty(Diff("tree", FieldLoaders(types, PolicyMapField), PolicyMapReaders));
         Assert.Empty(Diff("tree", WriterOnlyGetterCallersOf(types), WriterOnlyGetterCallers));
+        Assert.Empty(Diff("tree", FieldLoaders(types, NeverDerivedField, includeStores: true), NeverDerivedAccessors));
     }
 
     /// <summary>The reviewed-list differences: a found method not in the list (a new reader) and a listed one not found (stale).</summary>
@@ -375,8 +444,9 @@ public class EventWriterOnlyColumnsRefusalOnlyGuardTests
             .Concat(allowed.Keys.Where(m => !found.Contains(m)).Select(m => $"{what}: {m} is listed but no longer reads it"))
             .Order(StringComparer.Ordinal);
 
-    /// <summary>Every method that loads <paramref name="field"/>: its value, its address or its token. A store is not a load.</summary>
-    private static IReadOnlyCollection<string> FieldLoaders(IEnumerable<Type> types, FieldInfo field)
+    /// <summary>Every method that loads <paramref name="field"/>: its value, its address or its token. A store is not a load,
+    /// unless <paramref name="includeStores"/> is set, when a method that stores it is listed too.</summary>
+    private static IReadOnlyCollection<string> FieldLoaders(IEnumerable<Type> types, FieldInfo field, bool includeStores = false)
     {
         var found = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var type in types)
@@ -385,7 +455,7 @@ public class EventWriterOnlyColumnsRefusalOnlyGuardTests
             {
                 foreach (var instruction in IlCallScan.Instructions(body))
                 {
-                    if (instruction.OpCode == OpCodes.Stsfld || instruction.OpCode == OpCodes.Stfld)
+                    if (!includeStores && (instruction.OpCode == OpCodes.Stsfld || instruction.OpCode == OpCodes.Stfld))
                         continue;
                     var kind = instruction.OpCode.OperandType;
                     if (kind != OperandType.InlineField && !(kind == OperandType.InlineTok && (instruction.Operand >> 24) is 0x04 or 0x0A))
@@ -426,4 +496,6 @@ internal static class RefusalOnlyBypassFixture
     internal static bool TakesTheSetsAddress() => Volatile.Read(ref System.Runtime.CompilerServices.Unsafe.AsRef(in RecordColumnSets.EventWriterOnlyColumns)) is not null;
 
     internal static string NamesItInAString() => "RecordColumnSets.EventWriterOnlyColumns";
+
+    internal static int ReadsTheNeverDerivedSet() => RecordColumnSets.NeverDerivedColumns.Count;
 }

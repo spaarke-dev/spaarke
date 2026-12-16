@@ -226,7 +226,8 @@ public class RecordInvariantRegistryTests
     [Fact]
     public void JudgedColumns_CannotBeSetByAWriter()
     {
-        // uac-r2 pass 2 F1: the registry owns row 1's columns; a writer outside this library cannot narrow them.
+        // uac-r2 pass 2 F1: the setter is internal to Spaarke.Dataverse. That is not the protection (the bulk writer lives in the
+        // same library): the registry always recomputes the set (Evaluate_ACallerSetJudgedColumns_IsIgnored_TheRegistryRecomputesIt).
         var setter = typeof(InvariantRow).GetProperty(nameof(InvariantRow.JudgedColumns))!.SetMethod!;
 
         setter.IsPublic.Should().BeFalse();
@@ -367,8 +368,130 @@ public class RecordInvariantRegistryTests
 
         decision.Code.Should().Be(RecordInvariantRegistry.DerivedHardColumnCode, "no declaration covers a column of the hard set");
         decision.Column.Should().Be(column);
-        bindForm.Code.Should().Be(RecordInvariantRegistry.DerivedHardColumnCode, "matched on the normalised key, in any case");
-        bindForm.Column.Should().Be(column);
+        bindForm.Code.Should().Be(RecordInvariantRegistry.NonCanonicalColumnCode, "uac-r2 pass 3: a non-canonical derived key is refused first");
+        bindForm.Column.Should().Be(column.ToUpperInvariant() + "@odata.bind");
+    }
+
+    // ── uac-r2 pass 3 F2: non-canonical key forms ───────────────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("ownerid @odata.bind")]
+    [InlineData("sprk_securitybu @odata.bind")]
+    [InlineData("sprk_rulekey @odata.bind")]
+    [InlineData("_owningbusinessunit _value")]
+    [InlineData("sprk_accesspermission @odata.bind")]
+    [InlineData("OwnerId")]
+    [InlineData(" ownerid ")]
+    public async Task Evaluate_ANonCanonicalDerivedKey_IsRefused_OnACreateDeclaringOnlyTheName(string key)
+    {
+        var registry = Registry([RowOneEntry(), new InvariantEntry(Table, 1, new Sets(key, "v"))]);
+
+        var decision = (await registry.EvaluateAsync(Table, [WithOwnerBind(CreateRow(), declared: ["sprk_name"])], Context)).Single();
+
+        decision.IsAccepted.Should().BeFalse("a derived key that is not a canonical logical name is never written");
+        decision.Code.Should().Be(RecordInvariantRegistry.NonCanonicalColumnCode);
+        decision.Column.Should().Be(key);
+    }
+
+    [Theory]
+    [InlineData("sprk_securitybu @odata.bind", "sprk_securitybu")]
+    [InlineData("sprk_accesspermission @odata.bind", "sprk_accesspermission")]
+    public async Task Evaluate_ANonCanonicalDerivedKey_IsRefused_EvenWhenItsDerivationDeclaresTheColumn(string key, string column)
+    {
+        var registry = Registry([RowOneEntry(), new InvariantEntry(Table, 1, new Sets(key, "v", declares: [column]))]);
+
+        var decision = (await registry.EvaluateAsync(Table, [WithOwnerBind(CreateRow(), declared: ["sprk_name"])], Context)).Single();
+
+        decision.Code.Should().Be(RecordInvariantRegistry.NonCanonicalColumnCode);
+        decision.Column.Should().Be(key);
+    }
+
+    [Theory]
+    [InlineData("OwnerId")]
+    [InlineData(" ownerid ")]
+    [InlineData("ownerid @odata.bind")]
+    [InlineData("_ownerid_value")]
+    [InlineData("Sprk_Description")]
+    public async Task Evaluate_ANonCanonicalRowKey_BesideTheSeamsOwnerBind_IsRefusedOnItsShape(string key)
+    {
+        var row = WithOwnerBind(CreateRow(), declared: ["sprk_name"]);
+        row.Row[key] = new EntityReference("systemuser", Guid.NewGuid());
+        var judged = new CapturesSuppliedColumns();
+
+        var decision = (await Registry([RowOneEntry(), new InvariantEntry(Table, 1, judged)]).EvaluateAsync(Table, [row], Context)).Single();
+
+        decision.Code.Should().Be(RecordInvariantRegistry.NonCanonicalColumnCode);
+        decision.Column.Should().Be(key);
+        judged.Calls.Should().Be(0, "a shape-refused row reaches no invariant");
+    }
+
+    [Fact]
+    public async Task Evaluate_ADeclarationNamingABindFormOfOwnerIdWithASpace_KeepsTheBindJudged()
+    {
+        var row = WithOwnerBind(CreateRow(), declared: ["sprk_name", "ownerid @odata.bind"]);
+
+        var decision = (await RowOneRegistry().EvaluateAsync(Table, [row], Context)).Single();
+
+        decision.Code.Should().Be(ServerOwnedColumnRule.BlockedColumnCode, "the declaration names a form of ownerid, trimmed");
+        decision.Column.Should().Be("ownerid");
+    }
+
+    [Fact]
+    public async Task Evaluate_ACanonicalRowWithTheSeamsOwnerBind_IsStillAccepted()
+    {
+        var row = WithOwnerBind(CreateRow(), declared: ["sprk_name", "sprk_description"]);
+        row.Row["sprk_description"] = "d";
+
+        var registry = new RecordInvariantRegistry(RecordInvariants.Entries, []);
+        var decision = (await registry.EvaluateAsync(Table, [row], Context)).Single();
+
+        decision.IsAccepted.Should().BeTrue("the SDK's lowercase logical names, and the seam's own ownerid bind, pass");
+    }
+
+    [Theory]
+    [InlineData("OwnerId")]
+    [InlineData(" ownerid ")]
+    [InlineData("ownerid@odata.bind")]
+    [InlineData("_ownerid_value")]
+    public void TheCheck_ExemptsOnlyTheOrdinalOwnerIdKey_AndNotWhenAnotherKeyNamesTheOwner(string other)
+    {
+        // Outside the registry (no shape refusal): the exemption itself must not drop a second owner key.
+        var check = new ServerOwnedColumnsCheck(Table, RecordColumnSets.R1TableColumnPolicies[Table]);
+        var row = WithOwnerBind(CreateRow(), declared: ["sprk_name"]);
+        row.Row[other] = new EntityReference("systemuser", Guid.NewGuid());
+        var onlyOther = new InvariantRow(new Entity(Table) { ["sprk_name"] = "row", [other] = "x" }, InvariantOperation.Create)
+        {
+            SuppliedColumns = new[] { "sprk_name" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase),
+        };
+
+        var beside = check.Check(row, Context, ReferenceSnapshot.Empty);
+
+        beside.IsAccepted.Should().BeFalse("a second key naming the owner cancels the seam's exemption");
+        beside.Code.Should().Be(ServerOwnedColumnRule.BlockedColumnCode);
+        ServerOwnedColumnsCheck.JudgedColumnsOf(onlyOther).Should().Contain(other.Trim(), "only the ordinal key ownerid is the seam's bind");
+    }
+
+    [Fact]
+    public void TheCheck_ExemptsTheSeamsOrdinalOwnerIdBind_WhenItIsTheOnlyOwnerKey()
+    {
+        var row = WithOwnerBind(CreateRow(), declared: ["sprk_name"]);
+
+        ServerOwnedColumnsCheck.JudgedColumnsOf(row).Should().BeEquivalentTo(["sprk_name"]);
+    }
+
+    // ── uac-r2 pass 3 F3: a caller-set JudgedColumns is ignored ─────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Evaluate_ACallerSetJudgedColumns_IsIgnored_TheRegistryRecomputesIt()
+    {
+        var stored = new Entity(Table) { ["sprk_name"] = "stored" };
+        var payload = new Entity(Table) { ["sprk_description"] = "d", ["ownerid"] = new EntityReference("systemuser", Guid.NewGuid()) };
+        var update = new InvariantRow(payload, InvariantOperation.Update(stored)) { JudgedColumns = FrozenSet<string>.Empty };
+
+        var decision = (await RowOneRegistry().EvaluateAsync(Table, [update], Context)).Single();
+
+        decision.Code.Should().Be(ServerOwnedColumnRule.BlockedColumnCode, "an empty caller-set JudgedColumns cannot hide the payload's ownerid");
+        decision.Column.Should().Be("ownerid");
     }
 
     [Fact]

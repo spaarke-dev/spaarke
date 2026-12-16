@@ -17,8 +17,9 @@ namespace Spaarke.Dataverse.Invariants;
 /// can add columns, never hide one the row carries: an undeclared <c>owningbusinessunit</c>, a declaration that leaves out the
 /// row's <c>sprk_securitybu</c>, and <c>"createdon "</c> declared against a <c>createdon</c> key are all judged.</para>
 /// <para><b>The one exemption: the Create seam's owner bind.</b> On a Create whose declaration is present and names no form of
-/// <c>ownerid</c> (matched on <see cref="ServerOwnedColumnRule.NormalizeColumn"/>), the row's <c>ownerid</c> is the writer's own
-/// bind, which contract row 5 proves, and it is not judged. A declaration that names <c>ownerid</c> keeps it judged (refused).
+/// <c>ownerid</c> (matched on <see cref="ServerOwnedColumnRule.NormalizeColumn"/>, trimmed), the row key <c>ownerid</c> (ordinal)
+/// is the writer's own bind, which contract row 5 proves, and it is not judged, provided no OTHER row key names the owner in any
+/// form (uac-r2 pass 3: <c>OwnerId</c> or <c>" ownerid "</c> beside the bind keeps the owner judged). A declaration that names <c>ownerid</c> keeps it judged (refused).
 /// An undeclared Create (null) keeps it judged too (fail closed). An Update has no exemption: the Update builder binds no
 /// owner, so a payload carrying <c>ownerid</c> is refused whatever is declared.</para>
 /// <para><b>Order.</b> The rule answers the first column that matches, so the judged columns are given in payload order
@@ -74,7 +75,8 @@ public sealed class ServerOwnedColumnsCheck : IRowCheck
     /// The columns contract row 1 judges on <paramref name="row"/>, as handed in (before any derivation): every declared column
     /// (<see cref="InvariantRow.SuppliedColumns"/>) and every key of <see cref="InvariantRow.Row"/>, trimmed, blank ones dropped,
     /// in <see cref="StringComparer.OrdinalIgnoreCase"/>; less <c>ownerid</c> on a Create whose declaration is present and names
-    /// no form of it (the seam's own bind). The registry calls this once per row, before it runs any derivation.
+    /// no form of it, when the row's only key naming the owner is the ordinal key <c>ownerid</c> (the seam's own bind). The
+    /// registry calls this once per row, before it runs any derivation.
     /// </summary>
     internal static FrozenSet<string> JudgedColumnsOf(InvariantRow row)
     {
@@ -89,15 +91,23 @@ public sealed class ServerOwnedColumnsCheck : IRowCheck
             }
         }
 
+        // The seam's bind is the ordinal key "ownerid" and only it (uac-r2 pass 3, F2): no other row key may name the owner in
+        // any form (another case, a space, a bind or read form), and the declaration may name no form of it.
         if (row.Operation.Kind == InvariantOperationKind.Create
             && row.SuppliedColumns is { } declared
-            && !declared.Any(column => string.Equals(ServerOwnedColumnRule.NormalizeColumn(column), OwnerColumn, StringComparison.Ordinal)))
+            && !declared.Any(NamesOwner)
+            && row.Row.Attributes.Keys.Any(key => string.Equals(key, OwnerColumn, StringComparison.Ordinal))
+            && row.Row.Attributes.Keys.Count(NamesOwner) == 1)
         {
             judged.Remove(OwnerColumn);
         }
 
         return judged.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
     }
+
+    /// <summary>Whether <paramref name="column"/> names the owner in any form (normalised, trimmed).</summary>
+    private static bool NamesOwner(string? column) =>
+        string.Equals(ServerOwnedColumnRule.NormalizeColumn(column!).Trim(), OwnerColumn, StringComparison.Ordinal);
 
     /// <summary>
     /// The columns to judge, in order: <see cref="InvariantRow.JudgedColumns"/> (or <see cref="JudgedColumnsOf"/> outside the

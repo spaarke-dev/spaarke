@@ -192,9 +192,11 @@ public static class RecordColumnSets
     /// set, like the sets it is built from: <see cref="CommonServerOwnedColumns"/> (the platform's owner, audit and import
     /// columns, so the createdon override column keeps its one mention in <c>src/server</c>), the secure business unit, the state
     /// column, and every engine stamp (<see cref="EventWriterOnlyColumns"/>). Built in this class's static initializer, so the
-    /// refusal-only guard on <see cref="EventWriterOnlyColumns"/> sees one reviewed read.
+    /// refusal-only guard on <see cref="EventWriterOnlyColumns"/> sees one reviewed read. Internal (uac-r2 pass 3): its one
+    /// production reader is <c>RecordInvariantRegistry.DerivedKeyRefusal</c>, which an ArchTest IL pin holds exactly; tests reach
+    /// it through <c>InternalsVisibleTo</c>.
     /// </summary>
-    public static readonly FrozenSet<string> NeverDerivedColumns = Of([.. CommonServerOwnedColumns, "sprk_securitybu", "statecode", .. EventWriterOnlyColumns]);
+    internal static readonly FrozenSet<string> NeverDerivedColumns = Of([.. CommonServerOwnedColumns, "sprk_securitybu", "statecode", .. EventWriterOnlyColumns]);
 
     private static FrozenSet<string> Of(params string[] columns) =>
         columns.ToFrozenSet(StringComparer.OrdinalIgnoreCase);

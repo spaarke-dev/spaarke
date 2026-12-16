@@ -29,16 +29,19 @@ namespace Spaarke.Dataverse.Invariants;
 /// <para><b>Fail closed.</b> An invariant that throws rejects its row with <see cref="FaultCode"/>; the row is never passed.</para>
 /// <para><b>Row shape.</b> Before any fact is asked for, a row is refused when its entity targets another table
 /// (<see cref="TableMismatchCode"/>; trimmed, any case), carries related entities (a deep insert the invariants never see,
-/// <see cref="RelatedEntitiesRefusedCode"/>) or carries key attributes (<see cref="KeyAttributesRefusedCode"/>; the writer
-/// resolves the operation by its keyed read, never by an alternate-key upsert). Such a row is judged by no invariant.</para>
+/// <see cref="RelatedEntitiesRefusedCode"/>), carries key attributes (<see cref="KeyAttributesRefusedCode"/>; the writer
+/// resolves the operation by its keyed read, never by an alternate-key upsert) or carries a key that is not a canonical logical
+/// name (<see cref="NonCanonicalColumnCode"/>, uac-r2 pass 3: <c>OwnerId</c>, <c>" ownerid "</c>, <c>ownerid@odata.bind</c>,
+/// <c>_ownerid_value</c>). Such a row is judged by no invariant.</para>
 /// <para><b>Row 1's columns (uac-r2 pass 2, F1).</b> Before any derivation runs, the registry computes the columns contract row
 /// 1 judges (<see cref="InvariantRow.JudgedColumns"/>, <see cref="ServerOwnedColumnsCheck.JudgedColumnsOf"/>): the writer's
 /// declaration (<see cref="InvariantRow.SuppliedColumns"/>) UNION every key of the row as handed in, trimmed, in any case. The
-/// declaration never narrows it. The one exemption is the Create seam's <c>ownerid</c> bind, and only when the declaration is
-/// present and names no form of <c>ownerid</c>; an undeclared Create's bind is judged and refused (fail closed), and an Update
+/// declaration never narrows it. The one exemption is the Create seam's <c>ownerid</c> bind (the ordinal key, and no other key
+/// naming the owner), and only when the declaration is present and names no form of <c>ownerid</c>; an undeclared Create's bind is judged and refused (fail closed), and an Update
 /// has no exemption. The checks see that set on the row; the writer's declaration is passed through unchanged.</para>
 /// <para><b>Derived keys (uac-r2 pass 2, item 2 and conditions a and c).</b> After the derivations and before any check, every
-/// key a derivation proposed is judged. A key in <see cref="RecordColumnSets.NeverDerivedColumns"/> is refused
+/// key a derivation proposed is judged. A key that is not canonical is refused first (<see cref="NonCanonicalColumnCode"/>,
+/// uac-r2 pass 3). A key in <see cref="RecordColumnSets.NeverDerivedColumns"/> is refused
 /// (<see cref="DerivedHardColumnCode"/>) whoever declares it. Any other key the table's row-1 rule calls server-owned
 /// (<see cref="ServerOwnedColumnRule.FirstServerOwnedColumn"/> over <see cref="RecordColumnSets.R1TableColumnPolicies"/>, or
 /// <see cref="TableColumnPolicy.None"/> for a table with no R1 policy; the autonumber column included) is refused with the rule's
@@ -69,6 +72,13 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
     /// can cover (uac-r2 pass 2 condition a).
     /// </summary>
     public const string DerivedHardColumnCode = "invariant.registry.derived_hard_column";
+
+    /// <summary>
+    /// The refusal when a row key, or a key a derivation proposed, is not a canonical logical name: it is not equal (ordinal) to
+    /// its own <see cref="ServerOwnedColumnRule.NormalizeColumn"/>, trimmed (uac-r2 pass 3, F2). The SDK carries only lowercase
+    /// logical names, so a real row never has one; a bind form, a read form, a space or another case is refused, with the key.
+    /// </summary>
+    public const string NonCanonicalColumnCode = "invariant.registry.non_canonical_column";
 
     private readonly IReadOnlyDictionary<string, IReadOnlyList<InvariantEntry>> _byTable;
     private readonly IReadOnlyDictionary<ReferenceFactKind, IReferenceFactLoader> _loaders;
@@ -195,8 +205,22 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
                 KeyAttributesRefusedCode, null, "The row carries key attributes; the writer targets a row by its keyed read, never by an alternate key.");
         }
 
+        if (entity.Attributes.Keys.FirstOrDefault(key => !IsCanonical(key)) is { } nonCanonical)
+        {
+            return InvariantRowDecision.Reject(
+                NonCanonicalColumnCode,
+                nonCanonical,
+                $"The row's key '{nonCanonical}' is not a canonical logical name ('{Canonical(nonCanonical)}'); the SDK carries only lowercase logical names.");
+        }
+
         return null;
     }
+
+    /// <summary>A key's canonical logical name: <see cref="ServerOwnedColumnRule.NormalizeColumn"/>, trimmed.</summary>
+    private static string Canonical(string? key) => ServerOwnedColumnRule.NormalizeColumn(key!).Trim();
+
+    /// <summary>Whether <paramref name="key"/> is its own canonical logical name (ordinal).</summary>
+    private static bool IsCanonical(string? key) => string.Equals(key, Canonical(key), StringComparison.Ordinal);
 
     private async Task<IReferenceSnapshot> LoadFactsAsync(
         IReadOnlyList<InvariantEntry> entries,
@@ -348,7 +372,8 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
         InvariantRowDecision.Reject(FaultCode, null, $"'{name}' failed ({ex.GetType().Name}); the row is not passed.");
 
     /// <summary>
-    /// The refusal of the first derived key, in ordinal order, that no derivation may propose: one in
+    /// The refusal of the first derived key, in ordinal order, that no derivation may propose: first any key that is not
+    /// canonical (<see cref="NonCanonicalColumnCode"/>); then one in
     /// <see cref="RecordColumnSets.NeverDerivedColumns"/> (<see cref="DerivedHardColumnCode"/>, whatever is declared), or one the
     /// table's row-1 rule calls server-owned that some derivation proposed without declaring it (the rule's code and column).
     /// Null when every derived key may stand. A declaration that cannot be read faults the row (fail closed).
@@ -360,10 +385,19 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
             return null;
         }
 
+        // A derived key that is not canonical is refused before any other derived-key check (uac-r2 pass 3, F2).
+        if (proposers.Keys.Order(StringComparer.Ordinal).FirstOrDefault(key => !IsCanonical(key)) is { } nonCanonical)
+        {
+            return InvariantRowDecision.Reject(
+                NonCanonicalColumnCode,
+                nonCanonical,
+                $"A derivation proposed '{nonCanonical}', which is not a canonical logical name ('{Canonical(nonCanonical)}').");
+        }
+
         var policy = RecordColumnSets.R1TableColumnPolicies.TryGetValue(table.Trim(), out var r1) ? r1 : TableColumnPolicy.None;
         foreach (var column in proposers.Keys.Order(StringComparer.Ordinal))
         {
-            var normalized = ServerOwnedColumnRule.NormalizeColumn(column);
+            var normalized = Canonical(column);
             if (RecordColumnSets.NeverDerivedColumns.Contains(normalized))
             {
                 return InvariantRowDecision.Reject(
@@ -391,11 +425,11 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
         return null;
     }
 
-    /// <summary>Whether <paramref name="derivation"/> declares <paramref name="normalizedColumn"/> (on the normalised key).</summary>
+    /// <summary>Whether <paramref name="derivation"/> declares <paramref name="normalizedColumn"/> (on the normalised, trimmed key).</summary>
     private static bool Declares(IRowDerivation derivation, string normalizedColumn) =>
         (derivation.DerivesServerOwnedColumns ?? throw new InvalidOperationException(
             $"'{derivation.Name}' declares no set of server-owned columns (null)."))
-        .Any(declared => string.Equals(ServerOwnedColumnRule.NormalizeColumn(declared), normalizedColumn, StringComparison.Ordinal));
+        .Any(declared => string.Equals(Canonical(declared), normalizedColumn, StringComparison.Ordinal));
 
     private static Entity Copy(Entity source)
     {
