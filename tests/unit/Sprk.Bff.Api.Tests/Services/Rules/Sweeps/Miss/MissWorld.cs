@@ -269,10 +269,22 @@ internal sealed class MissWorld
         }
     }
 
-    /// <summary>The run cursor's store (uac-r2 411 pass 1 F1), shared by every run of this world, as Redis is across runs.</summary>
+    /// <summary>
+    /// The sweep's distributed cache: the run cursor (uac-r2 411 pass 1 F1) and each miss's first attempt (E-3), shared by every run of this
+    /// world, as Redis is across runs.
+    /// </summary>
     public Microsoft.Extensions.Caching.Distributed.IDistributedCache Cursor { get; set; } =
         new Microsoft.Extensions.Caching.Distributed.MemoryDistributedCache(
             Options.Create(new Microsoft.Extensions.Caching.Memory.MemoryDistributedCacheOptions()));
+
+    /// <summary>E-3: records <paramref name="localDate"/> as the first attempt of the miss (Task, due date), as the sweep writes it.</summary>
+    public void FirstAttemptOn(Guid taskId, DateOnly due, DateOnly localDate) =>
+        Microsoft.Extensions.Caching.Distributed.DistributedCacheExtensions.SetString(Cursor,
+            MissSweepService.FirstAttemptKeyOf(MissRunId.For(taskId, due)), localDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+
+    /// <summary>E-3: the first attempt kept for the miss (Task, due date), as stored (null: none).</summary>
+    public string? FirstAttemptOf(Guid taskId, DateOnly due) =>
+        Microsoft.Extensions.Caching.Distributed.DistributedCacheExtensions.GetString(Cursor, MissSweepService.FirstAttemptKeyOf(MissRunId.For(taskId, due)));
 
     /// <summary>When set, a write that names this row throws a fault that is neither a conflict nor a not-found (uac-r2 411 pass 1 F2).</summary>
     public Guid? FaultOnWrite { get; set; }
@@ -409,12 +421,14 @@ internal sealed class MissWorld
     /// <param name="right">Task 411c-2: the Task's own <c>sprk_engineright</c> (null: <see cref="Right"/>; remove the column to model a Task with none).</param>
     /// <param name="ruleKey">The stamped rule key (default <see cref="EventOutcomeTestData.RuleKey"/>, which the committed release does not hold at version 3).</param>
     /// <param name="version">The stamped (and creating) rule version.</param>
+    /// <param name="source">Task 411c-4: the Task's source Action (null: <see cref="SourceAction"/>); its row must be in the store.</param>
     public Entity AddTask(
         DateOnly due, string? zone = NewYork, string member = "respond/final", int status = EventStatusCode.Open, Guid? creator = null,
         bool onBehalf = false, bool forPerson = false, Guid? id = null, Guid? right = null, string ruleKey = EventOutcomeTestData.RuleKey,
-        int version = 3)
+        int version = 3, Guid? source = null)
     {
         var taskId = id ?? Guid.Parse($"41100000-0000-4000-8000-{++_nextTask:x12}");
+        var sourceAction = source ?? SourceAction;
         var row = EventOutcomeTestData.EngineRow(taskId,
             (EngineEventColumns.RuleKey, ruleKey),
             (EngineEventColumns.RuleVersion, version.ToString(System.Globalization.CultureInfo.InvariantCulture)),
@@ -424,8 +438,8 @@ internal sealed class MissWorld
             (EventStateColumns.StatusCode, new OptionSetValue(status)),
             (EventStateColumns.StateCode, new OptionSetValue(EventStatusCode.GetStateCode(status))),
             ("createdby", new EntityReference("systemuser", creator ?? App)),
-            (EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, SourceAction)),
-            (EngineEventColumns.IntentKey, IntentId.Compute(SourceAction.ToString("D"), ruleKey, version, IntentKind.CreateTask, member)),
+            (EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, sourceAction)),
+            (EngineEventColumns.IntentKey, IntentId.Compute(sourceAction.ToString("D"), ruleKey, version, IntentKind.CreateTask, member)),
             ("versionnumber", 1L));
         row[EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, right ?? Right);
         if (zone is not null)

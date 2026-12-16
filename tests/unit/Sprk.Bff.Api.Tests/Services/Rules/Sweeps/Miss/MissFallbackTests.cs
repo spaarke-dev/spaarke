@@ -22,6 +22,10 @@ public sealed class MissFallbackTests
     private static readonly DateTimeOffset Now = MissSweepServiceTests.NewYorkFiveAfterMidnight;
     private static readonly DateOnly Due = new(2027, 3, 1);
 
+    /// <summary>E-3: the miss's first attempt (the first run, <see cref="Now"/>, 2027-03-02 in New York), and the first run that is final after it.</summary>
+    private static readonly DateOnly FirstAttempt = new(2027, 3, 2);
+    private static readonly DateTimeOffset TwoDaysAfterTheFirstAttempt = Now.AddDays(2);
+
     private readonly MissWorld _world = new() { Paralegal = MissWorld.ParalegalContact };
 
     [Fact(DisplayName = "411e (must fire): no assignee: the paralegal is told about the Task only, checked on the Task, counted; the Task is marked")]
@@ -102,7 +106,9 @@ public sealed class MissFallbackTests
         _world.Assign(task, MissWorld.ContactA);
         _world.AccessOf[MissWorld.UserA] = NotificationRecipientDecision.Unverified;
 
-        var run = await _world.Sweep(Now.AddDays(1)).RunAsync("corr-1", CancellationToken.None);
+        _world.FirstAttemptOn(task.Id, Due, FirstAttempt);
+
+        var run = await _world.Sweep(TwoDaysAfterTheFirstAttempt).RunAsync("corr-1", CancellationToken.None);
 
         run.Counts.Should().Equal(new Dictionary<string, int> { [NotifyHandler.Codes.AccessUnverified] = 1 });
         _world.RoleReads.Should().BeEmpty();
@@ -202,7 +208,7 @@ public sealed class MissFallbackTests
         first.Counts.Should().Equal(new Dictionary<string, int> { [MissSweepService.NoticeRetryCode] = 1 });
         _world.Status(task.Id).Should().Be(EventStatusCode.Open);
 
-        var final = await _world.Sweep(Now.AddDays(1)).RunAsync("corr-2", CancellationToken.None);
+        var final = await _world.Sweep(TwoDaysAfterTheFirstAttempt).RunAsync("corr-2", CancellationToken.None);
 
         final.Counts.Should().Equal(new Dictionary<string, int>
         {
@@ -264,7 +270,9 @@ public sealed class MissFallbackTests
         var task = _world.AddTask(Due);
         _world.AccessOf[MissWorld.UserP] = NotificationRecipientDecision.Unverified;
 
-        var run = await _world.Sweep(Now.AddDays(1)).RunAsync("corr-1", CancellationToken.None);
+        _world.FirstAttemptOn(task.Id, Due, FirstAttempt);
+
+        var run = await _world.Sweep(TwoDaysAfterTheFirstAttempt).RunAsync("corr-1", CancellationToken.None);
 
         run.Counts.Should().Equal(new Dictionary<string, int>
         {
@@ -283,7 +291,9 @@ public sealed class MissFallbackTests
         var task = _world.AddTask(Due);
         _world.OutboxFaults.Add(MissWorld.UserP);
 
-        var run = await _world.Sweep(Now.AddDays(1)).RunAsync("corr-1", CancellationToken.None);
+        _world.FirstAttemptOn(task.Id, Due, FirstAttempt);
+
+        var run = await _world.Sweep(TwoDaysAfterTheFirstAttempt).RunAsync("corr-1", CancellationToken.None);
 
         run.Counts.Should().Equal(new Dictionary<string, int>
         {
@@ -321,7 +331,9 @@ public sealed class MissFallbackTests
         _world.Assign(task, MissWorld.ContactA);
         _world.ExternalReadFaults.Add(MissWorld.UserA);
 
-        var run = await _world.Sweep(Now.AddDays(1)).RunAsync("corr-1", CancellationToken.None);
+        _world.FirstAttemptOn(task.Id, Due, FirstAttempt);
+
+        var run = await _world.Sweep(TwoDaysAfterTheFirstAttempt).RunAsync("corr-1", CancellationToken.None);
 
         run.Counts.Should().Equal(new Dictionary<string, int> { [NotifyHandler.Codes.RecipientExternalUnverified] = 1 });
         MissNotifier.IsSettledRefusal(NotifyHandler.Codes.RecipientExternalUnverified).Should().BeFalse();
@@ -334,10 +346,12 @@ public sealed class MissFallbackTests
     [Fact(DisplayName = "411e (b) (must fire): a paralegal whose external read throws, on the final delivery, is fallback_unreadable")]
     public async Task AParalegalIdentityFault_OnTheFinalDelivery_IsUnreadable()
     {
-        _world.AddTask(Due);
+        var task = _world.AddTask(Due);
         _world.ExternalReadFaults.Add(MissWorld.UserP);
 
-        var run = await _world.Sweep(Now.AddDays(1)).RunAsync("corr-1", CancellationToken.None);
+        _world.FirstAttemptOn(task.Id, Due, FirstAttempt);
+
+        var run = await _world.Sweep(TwoDaysAfterTheFirstAttempt).RunAsync("corr-1", CancellationToken.None);
 
         run.Counts.Should().Equal(new Dictionary<string, int>
         {

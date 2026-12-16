@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
@@ -38,7 +39,8 @@ internal sealed record MissSweepRun(
 /// filed under the Task's source Action, about the Task's own K3-checked engine right, evaluated once). Deadlines only: the enqueuer
 /// reads the class from the release (a Watch rule records nothing, W1). A refusal (no trusted right, a forged claim) is counted and logged, and
 /// the Task is still marked: the miss is never held back by the emission. A fault leaves the Task open for the next run, like the notice's, until
-/// the final delivery (<see cref="NoticeRetryDays"/>), when it is a counted drop and the Task is marked. Its own switch,
+/// the final delivery (<see cref="IsFinalDelivery"/>: <see cref="NoticeRetryDays"/> office-local days from the miss's first attempt, E-3, capped
+/// at <see cref="FinalDeliveryCapDays"/> from the due date), when it is a counted drop and the Task is marked. Its own switch,
 /// <see cref="MissSweepOptions.RecordTaskMissed"/>, defaults OFF (counted <see cref="TaskMissedOffCode"/>; the mark and the notice still run).</para>
 /// <para><b>Idempotent and retry-safe.</b> A marked Task is Closed, so a later run never reads it again; the write is bound to the row version and
 /// the due date the miss was decided on, and its run id is deterministic over (Task, due date) (<see cref="MissRunId"/>). A conflict or a fault is
@@ -70,10 +72,23 @@ internal sealed class MissSweepService
     internal const string NoticeRetryCode = "miss.notice.retry";
 
     /// <summary>
-    /// The notice's final delivery (task 411d): from this many office-local days after the due date, a notice fault is a counted drop and the
-    /// Task is marked anyway, so a recipient whose check can never be made does not hold the miss forever (about 96 runs of retries first).
+    /// The final delivery (task 411d; E-3, owner 2026-12-16, option b: "two days from first attempt"): from this many office-local days after
+    /// the miss's FIRST attempt (<see cref="IsFinalDelivery"/>), a notice fault and a TaskMissed record fault are counted drops and the Task is
+    /// marked anyway, so a recipient whose check can never be made does not hold the miss forever. Counted from the first attempt, not the due
+    /// date, so a Task first seen long after its due date (a turn-on backlog, a past-due import, a pause) still gets the whole window.
     /// </summary>
     internal const int NoticeRetryDays = 2;
+
+    /// <summary>
+    /// E-3's hard cap: from this many office-local days after the DUE date every attempt is final, whatever the first-attempt entry says. The
+    /// entry lives in a cache (<see cref="FirstAttemptKeyOf"/>); a lost, evicted or unreadable entry is read as "this is the first attempt" (a
+    /// retry, never an earlier drop), so without this bound a cache that keeps losing it would keep a faulting miss open forever. 14 days: a
+    /// pause of up to about 12 days still gets the whole window; a Task first seen later than this gets one try, as before E-3.
+    /// </summary>
+    internal const int FinalDeliveryCapDays = 14;
+
+    /// <summary>The distributed-cache key prefix of a miss's first attempt (E-3); the rest is the miss's run id (<see cref="MissRunId"/>): ids only.</summary>
+    internal const string FirstAttemptKeyPrefix = "rules:miss-sweep:first-attempt:";
 
     /// <summary>One row's read, notice or mark threw (uac-r2 411 pass 1 F2): counted, the run goes on, the next run retries the row.</summary>
     internal const string RowFaultCode = "miss.row.fault";
@@ -96,6 +111,16 @@ internal sealed class MissSweepService
     /// <summary>A cursor no run has moved for a week is dropped (the next run starts from the beginning, which is always safe).</summary>
     private static readonly DistributedCacheEntryOptions CursorEntry = new() { SlidingExpiration = TimeSpan.FromDays(7) };
 
+    /// <summary>
+    /// How long a first attempt is kept (uac-r2 411c-4 pass 1 (b)): absolute (never slid, so a later run never moves it), to the end of the cap
+    /// (the day after <see cref="FinalDeliveryCapDays"/> from the due date, counted from the office-local date it is written on), so the entry
+    /// is gone before the cap only by eviction. Never less than the window plus two days: the window ends two office-local dates (24–48 h)
+    /// after the attempt. A first attempt is written at most 13 days after the due date (from due + 14 every attempt is final and nothing is
+    /// read or recorded), so this is 4 to 14 days.
+    /// </summary>
+    internal static TimeSpan FirstAttemptLifetime(DateOnly localToday, DateOnly due) =>
+        TimeSpan.FromDays(Math.Max(due.AddDays(FinalDeliveryCapDays + 1).DayNumber - localToday.DayNumber, NoticeRetryDays + 2));
+
     private readonly IGenericEntityService _dataverse;
     private readonly EngineEventWriter _writer;
     private readonly MissNotifier _notifier;
@@ -104,7 +129,7 @@ internal sealed class MissSweepService
     private readonly MissSweepOptions _options;
     private readonly TimeProvider _time;
     private readonly ILogger<MissSweepService> _logger;
-    private readonly IDistributedCache _cursor;
+    private readonly IDistributedCache _cache;
 
     public MissSweepService(
         IGenericEntityService dataverse,
@@ -114,7 +139,7 @@ internal sealed class MissSweepService
         DocketingSettingsStore settings,
         IOptions<MissSweepOptions> options,
         TimeProvider time,
-        IDistributedCache cursor,
+        IDistributedCache cache,
         ILogger<MissSweepService> logger)
     {
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
@@ -125,7 +150,7 @@ internal sealed class MissSweepService
         _options = options?.Value ?? throw new ArgumentNullException(nameof(options));
         _time = time ?? throw new ArgumentNullException(nameof(time));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
-        _cursor = cursor ?? throw new ArgumentNullException(nameof(cursor));
+        _cache = cache ?? throw new ArgumentNullException(nameof(cache));
     }
 
     /// <summary>Test seam: the settings in force (production: <see cref="DocketingSettingsStore.ReadCurrentAsync"/>).</summary>
@@ -165,6 +190,10 @@ internal sealed class MissSweepService
         // rows after them; a short page wraps the cursor to the start.
         var after = await ReadCursorAsync(correlationId, ct).ConfigureAwait(false);
 
+        // K-10 (uac-r2 on 411c-3): the source Actions' confirmed rights this run has read, so a backlog of misses under one source Action asks
+        // once. This run only: a right can change between runs, so nothing outlives it; a fault is never kept.
+        var sourceRights = new Dictionary<Guid, Guid?>();
+
         for (var page = 1; ; page++)
         {
             if (page > _options.EffectiveMaxPages)
@@ -180,7 +209,7 @@ internal sealed class MissSweepService
                 read++;
                 try
                 {
-                    switch (await ProcessRowAsync(row, app, instant, counts, correlationId, ct).ConfigureAwait(false))
+                    switch (await ProcessRowAsync(row, app, instant, counts, sourceRights, correlationId, ct).ConfigureAwait(false))
                     {
                         case RowOutcome.Marked:
                             marked++;
@@ -225,7 +254,8 @@ internal sealed class MissSweepService
 
     /// <summary>One row: the decision, then the notice, then the mark. Counts every row not marked by its code.</summary>
     private async Task<RowOutcome> ProcessRowAsync(
-        Entity row, Guid app, Instant instant, Dictionary<string, int> counts, string correlationId, CancellationToken ct)
+        Entity row, Guid app, Instant instant, Dictionary<string, int> counts, Dictionary<Guid, Guid?> sourceRights, string correlationId,
+        CancellationToken ct)
     {
         var verdict = MissDecision.Decide(row, app, instant);
         if (!verdict.Missed)
@@ -240,14 +270,110 @@ internal sealed class MissSweepService
             return RowOutcome.Skipped;
         }
 
+        // E-3 (owner 2026-12-16, option b): the final delivery is counted from this miss's first attempt, kept per run id in the cache, with a
+        // hard cap from the due date. One `final` for the notice and the TaskMissed record alike.
+        var due = verdict.DueDate!.Value;
+        var today = verdict.LocalToday!.Value;
+        var runId = MissRunId.For(row.Id, due);
+        var first = await ReadFirstAttemptAsync(row.Id, runId, today, due, correlationId, ct).ConfigureAwait(false);
+        var final = IsFinalDelivery(today, due, first.Date);
+
+        var outcome = RowOutcome.Retry;
+        try
+        {
+            outcome = await AttemptAsync(row, verdict, runId, app, final, counts, sourceRights, correlationId, ct).ConfigureAwait(false);
+            return outcome;
+        }
+        finally
+        {
+            // A retry (a coded one, or a fault thrown to the run's per-row catch) starts the window, once: only when the read answered "none".
+            if (outcome == RowOutcome.Retry && first.RecordOnRetry && !ct.IsCancellationRequested)
+                await RecordFirstAttemptAsync(row.Id, runId, today, due, correlationId, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// E-3: whether this attempt is the final delivery. Final from <see cref="FinalDeliveryCapDays"/> office-local days after the due date
+    /// whatever the cache says (the bound); otherwise only with a first attempt on record, from <see cref="NoticeRetryDays"/> days after it. No
+    /// first attempt (none yet, lost, evicted, unreadable) is never final below the cap: a retry, never an earlier drop. A first attempt is
+    /// never taken as earlier than the day after the due date (the first day a miss can be decided), so a stray stored date cannot drop early.
+    /// </summary>
+    internal static bool IsFinalDelivery(DateOnly localToday, DateOnly due, DateOnly? firstAttempt)
+    {
+        if (localToday >= due.AddDays(FinalDeliveryCapDays))
+            return true;
+        if (firstAttempt is not { } first)
+            return false;
+
+        var earliest = due.AddDays(1);
+        return localToday >= (first < earliest ? earliest : first).AddDays(NoticeRetryDays);
+    }
+
+    /// <summary>The cache key of a miss's first attempt: the miss's run id (<see cref="MissRunId"/>, over (Task, due date)), ids only.</summary>
+    internal static string FirstAttemptKeyOf(Guid missRunId) => FirstAttemptKeyPrefix + missRunId.ToString("D");
+
+    /// <summary>A miss's first attempt as read: its office-local date (none: this is the first), and whether a retry now should record it.</summary>
+    private readonly record struct FirstAttempt(DateOnly? Date, bool RecordOnRetry);
+
+    /// <summary>
+    /// E-3: the first attempt of this miss. Past the cap nothing is read (final anyway). A read fault is "none" and records nothing (it never
+    /// moves a kept first attempt later; the cap bounds it); a malformed entry is "none" and is replaced on a retry. A date later than today is
+    /// malformed too (uac-r2 411c-4 pass 1 (a)): the sweep never writes one, and kept it would hold the miss open to the cap (or, near
+    /// <see cref="DateOnly.MaxValue"/>, throw in the window arithmetic on every run). Logged by type only.
+    /// </summary>
+    private async Task<FirstAttempt> ReadFirstAttemptAsync(
+        Guid taskId, Guid runId, DateOnly localToday, DateOnly due, string correlationId, CancellationToken ct)
+    {
+        if (localToday >= due.AddDays(FinalDeliveryCapDays))
+            return new FirstAttempt(null, false);
+
+        try
+        {
+            var stored = await _cache.GetStringAsync(FirstAttemptKeyOf(runId), ct).ConfigureAwait(false);
+            if (stored is null)
+                return new FirstAttempt(null, true);
+            return DateOnly.TryParseExact(stored, FirstAttemptFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) && date <= localToday
+                ? new FirstAttempt(date, false)
+                : new FirstAttempt(null, true);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[RULES-MISS] Task {TaskId}: its first attempt could not be read ({ExceptionType}); not the final delivery below the cap: correlation {CorrelationId}.",
+                taskId, ex.GetType().Name, correlationId);
+            return new FirstAttempt(null, false);
+        }
+    }
+
+    /// <summary>E-3: records <paramref name="localToday"/> as this miss's first attempt. A write fault is logged by type: the next run counts from itself.</summary>
+    private async Task RecordFirstAttemptAsync(Guid taskId, Guid runId, DateOnly localToday, DateOnly due, string correlationId, CancellationToken ct)
+    {
+        try
+        {
+            var entry = new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = FirstAttemptLifetime(localToday, due) };
+            await _cache.SetStringAsync(FirstAttemptKeyOf(runId), localToday.ToString(FirstAttemptFormat, CultureInfo.InvariantCulture), entry, ct)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[RULES-MISS] Task {TaskId}: its first attempt could not be recorded ({ExceptionType}); the next run counts from itself, up to the cap: correlation {CorrelationId}.",
+                taskId, ex.GetType().Name, correlationId);
+        }
+    }
+
+    private const string FirstAttemptFormat = "yyyy-MM-dd";
+
+    /// <summary>One attempt at a decided miss: the notice, the TaskMissed record, the mark.</summary>
+    private async Task<RowOutcome> AttemptAsync(
+        Entity row, MissVerdict verdict, Guid runId, Guid app, bool final, Dictionary<string, int> counts, Dictionary<Guid, Guid?> sourceRights,
+        string correlationId, CancellationToken ct)
+    {
         // The notice FIRST (task 411d): a notice fault leaves the Task open, so the next run retries both; a mark that does not land
         // after a delivered notice is retried too, and the notice's deterministic outbox row is then found delivered (never sent twice).
         var due = verdict.DueDate!.Value;
-        var final = verdict.LocalToday!.Value >= due.AddDays(NoticeRetryDays);
         MissNoticeResult notice;
         try
         {
-            notice = await _notifier.NotifyAsync(row, due, MissRunId.For(row.Id, due), app, final, ct).ConfigureAwait(false);
+            notice = await _notifier.NotifyAsync(row, due, runId, app, final, ct).ConfigureAwait(false);
         }
         catch (NotifyTransientFaultException ex)
         {
@@ -260,7 +386,7 @@ internal sealed class MissSweepService
         foreach (var (code, n) in notice.Counts)
             counts[code] = counts.GetValueOrDefault(code) + n;
 
-        if (!await RecordTaskMissedAsync(row.Id, due, final, counts, correlationId, ct).ConfigureAwait(false))
+        if (!await RecordTaskMissedAsync(row.Id, due, final, counts, sourceRights, correlationId, ct).ConfigureAwait(false))
             return RowOutcome.Retry;
 
         var result = await MarkAsync(row, verdict, ct).ConfigureAwait(false);
@@ -288,7 +414,8 @@ internal sealed class MissSweepService
     /// open for the next run (a fault before the final delivery); true otherwise, the refusals and the W1 watch hold counted by their code.
     /// </summary>
     private async Task<bool> RecordTaskMissedAsync(
-        Guid taskId, DateOnly due, bool final, Dictionary<string, int> counts, string correlationId, CancellationToken ct)
+        Guid taskId, DateOnly due, bool final, Dictionary<string, int> counts, Dictionary<Guid, Guid?> sourceRights, string correlationId,
+        CancellationToken ct)
     {
         if (!_options.RecordTaskMissed)
         {
@@ -299,7 +426,8 @@ internal sealed class MissSweepService
         CompletionRecordResult recorded;
         try
         {
-            recorded = await _actions.RecordMissAsync(new MissedTask(taskId, due, MissRunId.For(taskId, due)), correlationId, ct).ConfigureAwait(false);
+            recorded = await _actions.RecordMissAsync(new MissedTask(taskId, due, MissRunId.For(taskId, due)), correlationId, sourceRights, ct)
+                .ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -339,7 +467,7 @@ internal sealed class MissSweepService
     {
         try
         {
-            var stored = await _cursor.GetStringAsync(CursorKey, ct).ConfigureAwait(false);
+            var stored = await _cache.GetStringAsync(CursorKey, ct).ConfigureAwait(false);
             return Guid.TryParse(stored, out var id) && id != Guid.Empty ? id : null;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -356,9 +484,9 @@ internal sealed class MissSweepService
         try
         {
             if (after is { } id)
-                await _cursor.SetStringAsync(CursorKey, id.ToString("D"), CursorEntry, ct).ConfigureAwait(false);
+                await _cache.SetStringAsync(CursorKey, id.ToString("D"), CursorEntry, ct).ConfigureAwait(false);
             else
-                await _cursor.RemoveAsync(CursorKey, ct).ConfigureAwait(false);
+                await _cache.RemoveAsync(CursorKey, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

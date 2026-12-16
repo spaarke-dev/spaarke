@@ -699,7 +699,12 @@ internal sealed class CompletionActionEnqueuer
     /// (<see cref="SquattedKeyOf"/>; the sweep's lease means one runner).</para>
     /// <para><b>Logs.</b> Task, Action and right ids and codes only (ADR-015).</para>
     /// </remarks>
-    internal async Task<CompletionRecordResult> RecordMissAsync(MissedTask miss, string correlationId, CancellationToken ct)
+    /// <param name="sourceRights">
+    /// K-10 (uac-r2 on 411c-3; task 411c-4): keeps each source Action's CONFIRMED right (or "none") once read, for the caller's ONE sweep run
+    /// (the sweep makes one per run; nothing is kept across runs, a right can change between them); a fault is never kept. Null: every miss reads.
+    /// </param>
+    internal async Task<CompletionRecordResult> RecordMissAsync(
+        MissedTask miss, string correlationId, Dictionary<Guid, Guid?>? sourceRights, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(miss);
         ArgumentException.ThrowIfNullOrWhiteSpace(correlationId);
@@ -742,7 +747,11 @@ internal sealed class CompletionActionEnqueuer
         Guid? sourceRight;
         try
         {
-            sourceRight = await ConfirmedRightOfAsync(parent, app, ct).ConfigureAwait(false);
+            if (sourceRights is null || !sourceRights.TryGetValue(parent, out sourceRight))
+            {
+                sourceRight = await ConfirmedRightOfAsync(parent, app, ct).ConfigureAwait(false);
+                sourceRights?.Add(parent, sourceRight); // an answer (a right or none) only: a fault throws past this line
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
