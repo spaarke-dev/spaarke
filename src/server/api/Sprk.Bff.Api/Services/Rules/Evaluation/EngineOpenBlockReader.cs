@@ -82,10 +82,10 @@ internal static class EngineOpenBlockCodes
 
 /// <summary>
 /// The open blocks of a right (or a set of rights) for the rules engine's own DECISIONS (spaarke-rules-engine-r1 task 411c R3 S3, the task 403
-/// hand-off): the evaluate job, recalculation's evaluation and the interactive commit's evaluation list them in
-/// <see cref="EvaluationContext.OpenBlocks"/>. App-only: it reads every engine row of the right whatever any person may see, so its answer is
-/// never shown to a person, never put in a response and never reached from an endpoint except through a decision (uac-r2 condition 3; pinned
-/// by <c>EngineOpenBlockReaderGuardTests</c>). Anything shown to a person is read as that person.
+/// hand-off): the evaluate job and recalculation's evaluation list them in <see cref="EvaluationContext.OpenBlocks"/>. App-only: it reads
+/// every engine row of the right whatever any person may see, so its answer is never shown to a person, never put in a response and never
+/// reached from an endpoint (uac-r2 condition 3; pinned by <c>EngineOpenBlockReaderGuardTests</c>). The interactive preview and commit, the
+/// person's path, evaluate with no open blocks (uac-r2 ruling 1 (c)). Anything shown to a person is read as that person.
 /// </summary>
 /// <remarks>
 /// <para><b>By the engine's own stamp.</b> The rows are the <c>sprk_event</c> rows whose <see cref="EngineEventColumns.EngineRight"/> is one of
