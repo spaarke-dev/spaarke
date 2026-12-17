@@ -80,3 +80,7 @@ uac-r2 agrees: W3 writes only the sprk_iprenewal row and sprk_ipright.sprk_nextr
 ## Owner decision 2026-12-17: the renewal Tasks are the engine's
 
 Owner: "yes renewals rules should be in the rules engine". The rules engine computes the schedule and writes the renewal's deadline Tasks (its own CreateTask intents). W3 writes only the sprk_iprenewal period row and sprk_ipright.sprk_nextrenewaldate. This replaces design §9.3's "tasks written by the same BFF operation" and contract §3.3's tasks payload. uac-r2 conditions a-f apply. Design and contract text to be updated in this task.
+
+## Owner decision 2026-12-17: user-editable renewal columns (question A)
+
+Owner: "yes payer and money". Users edit the payer, money, agent confirmation and basis-fact groups directly (generic update, check as user, write as app). Decision, outcome and pipeline move only through the renewal's tasks and W5 (task 064); they are refused on the generic update with ip_renewal_column_not_user_editable, as are the engine-only groups. This settles uac-r2 condition 4's "basis facts" inconsistency: basis facts are user-editable, and are inputs to the next engine run that W3 never writes back.
