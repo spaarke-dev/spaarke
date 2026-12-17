@@ -67,20 +67,30 @@ internal static class ActionEvaluationCodes
     /// </summary>
     internal const string RightRunIpMemberUntrusted = "rules.recalc.right_run_ipmember";
 
+    /// <summary>
+    /// Task 411c R3 S4: more than <see cref="EngineOpenBlockReader.MaxRows"/> engine rows carry the Action's right, so its open blocks cannot be
+    /// listed whole; the Action is not evaluated (never with no open blocks). Final for the same docket: counted.
+    /// </summary>
+    internal const string OpenBlocksTooLarge = "rules.recalc.open_blocks_too_large";
+
+    /// <summary>Task 411c R3 S4: the right's open blocks could not be read (a fault). Passing: never stored; the run is retried.</summary>
+    internal const string OpenBlocksUnavailable = "rules.recalc.open_blocks_unavailable";
+
     /// <summary>The per-Action codes a caller may store as a count.</summary>
     internal static readonly IReadOnlyList<string> Final =
         [RightLinkMismatch, RightNoRun, RightRunUntrusted, TypeMismatch, ActionNotFound, ActionIncomplete, FactsUnavailable, EvaluationFault,
-            RightRunIpMemberUntrusted];
+            RightRunIpMemberUntrusted, OpenBlocksTooLarge];
 
-    internal static readonly IReadOnlyList<string> All = [.. Final, SettingsUnavailable, ReleaseUnavailable, ReleaseChanged];
+    internal static readonly IReadOnlyList<string> All = [.. Final, SettingsUnavailable, ReleaseUnavailable, ReleaseChanged, OpenBlocksUnavailable];
 }
 
 /// <summary>
 /// The right an Action is about, as <see cref="ActionPlanEvaluator.TrustedRightAsync"/> derives it: the right, family, as-of and Action type
 /// code of the Action's one trusted evaluate run, or the code saying why there is none. Exactly one of <see cref="RightId"/> and
-/// <see cref="Code"/> is set.
+/// <see cref="Code"/> is set. <see cref="EvaluatedAt"/> is when that run evaluated (task 411c R3 S4: the blocks created after it are not the
+/// Action's open blocks); null when the run's instant does not parse.
 /// </summary>
-internal sealed record ActionTrustedRight(Guid? RightId, Guid? FamilyId, LocalDate? AsOf, string? TypeCode, string? Code)
+internal sealed record ActionTrustedRight(Guid? RightId, Guid? FamilyId, LocalDate? AsOf, string? TypeCode, string? Code, Instant? EvaluatedAt = null)
 {
     public static ActionTrustedRight None(string code) => new(null, null, null, null, code);
 }
@@ -160,6 +170,7 @@ internal sealed class ActionPlanEvaluator
     private readonly TimeProvider _time;
     private readonly ILogger<ActionPlanEvaluator> _logger;
     private readonly DocketingRunSettingsLoader? _settings;
+    private readonly EngineOpenBlockReader _openBlocks;
 
     public ActionPlanEvaluator(
         IGenericEntityService entities,
@@ -167,7 +178,8 @@ internal sealed class ActionPlanEvaluator
         RuleStore store,
         TimeProvider time,
         ILogger<ActionPlanEvaluator> logger,
-        DocketingRunSettingsLoader? settings = null)
+        DocketingRunSettingsLoader? settings = null,
+        EngineOpenBlockReader? openBlocks = null)
     {
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
         _runs = runs ?? throw new ArgumentNullException(nameof(runs));
@@ -175,6 +187,9 @@ internal sealed class ActionPlanEvaluator
         _time = time ?? throw new ArgumentNullException(nameof(time));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _settings = settings;
+
+        // Task 411c R3 S4: the registered reader; otherwise the same reader over the same app-only service (never "no open blocks").
+        _openBlocks = openBlocks ?? new EngineOpenBlockReader(entities, Microsoft.Extensions.Logging.Abstractions.NullLogger<EngineOpenBlockReader>.Instance);
     }
 
     /// <summary>
@@ -272,6 +287,17 @@ internal sealed class ActionPlanEvaluator
         if (resolution.Snapshot is not { } snapshot)
             return ActionPlanEvaluation.Unevaluated(ActionEvaluationCodes.FactsUnavailable);
 
+        // 2b. Task 411c R3 S4 (the task 403 hand-off): the trusted right's open blocks, app-only by the engine's own stamp, as of the trusted run:
+        //     the blocks the Action created and those created after its run are not its open blocks. A read that cannot answer is a code, never
+        //     an evaluation with no open blocks (uac-r2 condition 4): passing for a fault (retried, nothing stored), final for too many rows.
+        var openBlocks = await _openBlocks.ReadAsync([right], actionId, trusted.EvaluatedAt, ct).ConfigureAwait(false);
+        if (openBlocks.Outcome != EngineOpenBlocksOutcome.Ok)
+        {
+            return ActionPlanEvaluation.Unevaluated(openBlocks.Outcome == EngineOpenBlocksOutcome.TooLarge
+                ? ActionEvaluationCodes.OpenBlocksTooLarge
+                : ActionEvaluationCodes.OpenBlocksUnavailable);
+        }
+
         // 3. Evaluate: every rule of the release goes in (the evaluator selects versions and applies scope itself), as the job does. A throw
         //    here is the engine or the content on these inputs: final.
         var content = release.Content;
@@ -289,7 +315,7 @@ internal sealed class ActionPlanEvaluator
                 Settings = new EvaluationSettings { EngineVersion = EvaluateActionJobHandler.EngineVersion, Release = content.ReleaseId },
                 AsOf = asOf,
                 CalendarKnownAt = evaluatedAt,
-                OpenBlocks = [],
+                OpenBlocks = openBlocks.Blocks,
             });
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -340,8 +366,11 @@ internal sealed class ActionPlanEvaluator
                 continue; // an intact run of another pass (interactive, docket build, IP member): not the Action's evaluate run
             }
 
+            // Task 411c R3 S4: the run's instant bounds the open blocks the re-evaluation sees, so a run without a readable one is not trusted
+            // (the evaluate job always writes it); never re-evaluated against blocks created after it.
             if (rowId != state.RunId || !RunRecorder.IsTrustedRunOf(stored, actionId, state.RightId, TrustedPassKey)
-                || state.AsOf is not { } asOfText || !LocalDatePattern.Iso.Parse(asOfText).Success)
+                || state.AsOf is not { } asOfText || !LocalDatePattern.Iso.Parse(asOfText).Success
+                || state.EvaluatedAt is not { } ranAtText || !InstantPattern.ExtendedIso.Parse(ranAtText).Success)
                 return ActionTrustedRight.None(ActionEvaluationCodes.RightRunUntrusted);
 
             trusted.Add(state);
@@ -362,7 +391,8 @@ internal sealed class ActionPlanEvaluator
         if (trusted.Any(t => t.RightId != run.RightId) || link is not { } linked || linked != run.RightId)
             return ActionTrustedRight.None(ActionEvaluationCodes.RightLinkMismatch);
 
-        return new ActionTrustedRight(run.RightId, run.FamilyId, LocalDatePattern.Iso.Parse(run.AsOf!).Value, run.ActionTypeCode, null);
+        return new ActionTrustedRight(run.RightId, run.FamilyId, LocalDatePattern.Iso.Parse(run.AsOf!).Value, run.ActionTypeCode, null,
+            InstantPattern.ExtendedIso.Parse(run.EvaluatedAt!).Value);
     }
 
     /// <summary>The settings version in force (as <c>EvaluateActionJobHandler</c> reads it); null when the settings cannot be read.</summary>

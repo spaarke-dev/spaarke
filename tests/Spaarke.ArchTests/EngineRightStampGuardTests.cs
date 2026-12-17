@@ -2,6 +2,7 @@ using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
@@ -19,7 +20,8 @@ namespace Spaarke.ArchTests;
 /// <item><b>Who names the right (IL).</b> Only the four reviewed create sites build an <see cref="EngineEventCreate"/> (whose
 /// <see cref="EngineEventCreate.EngineRightId"/> the creator binds): <see cref="PlanExecutor"/> (the job-verified right),
 /// <see cref="ClaimOnlyRow"/> and <see cref="HeldFieldChange"/> (recalculation's matched Task's own right) and
-/// <see cref="CompletionActionEnqueuer"/> (the completed Task's own right). No code re-points a create's right with a <c>with</c>.</item>
+/// <see cref="CompletionActionEnqueuer"/> (the completed Task's own right; task 411c-2: and the missed Task's own right, after K3, for its
+/// TaskMissed Action). No code re-points a create's right with a <c>with</c>.</item>
 /// <item><b>Where the column is named (source).</b> <c>sprk_engineright</c> (any casing, its constant, its bind and every helper named
 /// after it) appears in <c>src/server</c> only in the reviewed rules-engine files (<see cref="NamingFiles"/>), never in
 /// <c>EngineEventWriter.cs</c> (no update path writes it) or any other Rules file (a direct update elsewhere would re-write the stamp). So
@@ -139,6 +141,7 @@ public class EngineRightStampGuardTests
     /// </summary>
     private static readonly string[] NamingFiles =
     [
+        "Services/Rules/Evaluation/EngineOpenBlockReader.cs", // task 411c S3: reads by the stamp (the query's filter and its K3 re-check), never writes
         "Services/Rules/Evaluation/EvaluateActionJobHandler.cs",
         "Services/Rules/Execution/ClaimOnlyRow.cs",
         "Services/Rules/Execution/EngineEventColumns.cs",
@@ -149,6 +152,49 @@ public class EngineRightStampGuardTests
         "Services/Rules/Recalculation/RecalculationService.cs",
         "Services/Rules/Recalculation/RollbackService.cs",
     ];
+
+    /// <summary>
+    /// The one shared-library file that may name the column, by repo-relative path. Data-onboarding task 015 step 4 (slice 4a): the
+    /// shared copy of <c>EngineEventColumns.WriterOnly</c> (<c>RecordColumnSets.EventWriterOnlyColumns</c>), a read-only
+    /// REFUSAL set: the server-owned-columns rule refuses a payload that names it, on the BFF and the onboarding bulk path
+    /// alike. It writes nothing and files nothing. A test pins it equal to <c>EngineEventColumns.WriterOnly</c>.
+    /// </summary>
+    private const string SharedNamingFile = "src/server/shared/Spaarke.Dataverse/Invariants/RecordColumnSets.cs";
+
+    /// <summary>
+    /// Where, in <see cref="SharedNamingFile"/>, the one mention may sit: the initializer of the shared writer-only set, anchored on
+    /// the WHOLE declaration at the start of a line (uac-r2 pass 1: a substring would also match the tail of another field's name,
+    /// such as <c>WritableEventWriterOnlyColumns = Of(</c>).
+    /// </summary>
+    private static readonly System.Text.RegularExpressions.Regex SharedNamingInitializer = new(
+        @"^\s*public static readonly FrozenSet<string> EventWriterOnlyColumns = Of\(",
+        System.Text.RegularExpressions.RegexOptions.Multiline | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Whether this is the allowed shared mention: the file IS <see cref="SharedNamingFile"/> (repo-relative path equality), it holds
+    /// exactly ONE <see cref="SharedNamingInitializer"/> declaration, it names the column exactly ONCE, and that one mention sits inside
+    /// that declaration's initializer (from its opening to the <c>;</c> that ends it). A second declaration, a second mention anywhere
+    /// in the file, or the one mention outside the initializer, is not allowed.
+    /// </summary>
+    private static bool IsTheAllowedSharedMention(string path, string text)
+    {
+        if (!string.Equals(path.Replace('\\', '/'), SharedNamingFile, StringComparison.Ordinal))
+            return false;
+
+        var mentions = new List<int>();
+        for (var at = text.IndexOf("engineright", StringComparison.OrdinalIgnoreCase); at >= 0;
+             at = text.IndexOf("engineright", at + 1, StringComparison.OrdinalIgnoreCase))
+            mentions.Add(at);
+        if (mentions.Count != 1)
+            return false;
+
+        var declarations = SharedNamingInitializer.Matches(text);
+        if (declarations.Count != 1)
+            return false;
+        var start = declarations[0].Index + declarations[0].Length;
+        var end = text.IndexOf(';', start);
+        return end > start && mentions[0] > start && mentions[0] < end;
+    }
 
     [Fact(DisplayName = "411c condition 4: sprk_engineright is named in src/server only by the reviewed rules-engine files, never by the engine writer")]
     public void TheColumn_IsNamedOnlyByTheRulesEngine()
@@ -163,6 +209,7 @@ public class EngineRightStampGuardTests
         // Armed, and not stale: every reviewed file is found naming it.
         foreach (var allowed in NamingFiles)
             Assert.Contains(files, f => f.Item1.Replace('\\', '/').EndsWith("/Sprk.Bff.Api/" + allowed, StringComparison.Ordinal) && Names(f.Item2));
+        Assert.Contains(files, f => IsTheAllowedSharedMention(f.Item1, f.Item2));
     }
 
     [Fact(DisplayName = "411c condition 4 controls: the name outside the reviewed files fires (another Rules file, the engine writer, outside Rules), in any casing; in a reviewed file it does not")]
@@ -176,6 +223,20 @@ public class EngineRightStampGuardTests
             ("src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventWriter.cs", "fields[EngineEventColumns.EngineRight] = right;"),
             ("src/server/api/Sprk.Bff.Api/Services/Rules/Closures/ClosureService.cs", "fields[EngineEventColumns.EngineRight] = right;"),
             ("src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventCreator.cs.bak/Other.cs", "EngineRight"),
+            // Data-onboarding 015 step 4a: the shared allowance is the file AND its one initializer mention, nothing wider.
+            (SharedNamingFile, SharedFile(initializerMentions: 2)), // a second mention in the initializer's file
+            (SharedNamingFile, SharedFile(initializerMentions: 1) + "    const string Other = \"sprk_engineright\";\n"), // a second mention outside it
+            (SharedNamingFile, SharedFile(initializerMentions: 0) + "    private static void M() { var c = \"sprk_engineright\"; }\n"), // the one mention, in a method body
+            ("src/server/shared/Spaarke.Dataverse/Invariants/ServerOwnedColumnRule.cs", SharedFile(initializerMentions: 1)), // the same mention, another shared file
+            // uac-r2 pass 1: the locator is the whole declaration, the file is path-equal, and there is one declaration only.
+            (SharedNamingFile, // the mention in ANOTHER field whose name ends with the shared set's, which the shared set then copies
+                "public static class RecordColumnSets\n{\n"
+                + "    public static readonly FrozenSet<string> WritableEventWriterOnlyColumns = Of(\"sprk_engineright\");\n"
+                + "    public static readonly FrozenSet<string> EventWriterOnlyColumns = Of([.. WritableEventWriterOnlyColumns]);\n"),
+            (SharedNamingFile, SharedFile(initializerMentions: 1) // a second declaration of the shared set
+                + "    public static readonly FrozenSet<string> EventWriterOnlyColumns = Of(\"sprk_rulekey\");\n"),
+            ("src/server/shared/Copy/" + SharedNamingFile, SharedFile(initializerMentions: 1)), // a path that only ENDS with the file's
+            ("other/" + SharedNamingFile, SharedFile(initializerMentions: 1)),
         ];
         foreach (var file in fire)
             Assert.True(NamedOutsideTheEngine([file]).Length == 1, file.Item1 + " must fire");
@@ -184,17 +245,63 @@ public class EngineRightStampGuardTests
         [
             ("src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventCreator.cs", "body[EngineRightBind] = right;"),
             ("src/server/api/Sprk.Bff.Api/Services/Dataverse/RecordFamilyEdges.cs", "new Edge(Event, \"sprk_regardingipright\", IpRight)"),
+            (SharedNamingFile, SharedFile(initializerMentions: 1)), // the one mention, inside the initializer
         ];
         Assert.Empty(NamedOutsideTheEngine(quiet));
     }
 
+    /// <summary>A stand-in for <c>RecordColumnSets.cs</c>: the writer-only initializer, naming the column <paramref name="initializerMentions"/> times.</summary>
+    private static string SharedFile(int initializerMentions) =>
+        "public static class RecordColumnSets\n{\n    public static readonly FrozenSet<string> EventWriterOnlyColumns = Of(\n        \"sprk_rulekey\",\n"
+        + string.Concat(Enumerable.Repeat("        \"sprk_engineright\",\n", initializerMentions))
+        + "        \"sprk_blockid\");\n";
+
     private static bool Names(string text) => text.Contains("engineright", StringComparison.OrdinalIgnoreCase);
 
     private static string[] NamedOutsideTheEngine(IEnumerable<(string Path, string Text)> files) =>
-        files.Where(f => Names(f.Text))
+        files.Where(f => Names(f.Text) && !IsTheAllowedSharedMention(f.Path, f.Text))
             .Select(f => f.Path.Replace('\\', '/'))
             .Where(p => !NamingFiles.Any(allowed => p.EndsWith("/Sprk.Bff.Api/" + allowed, StringComparison.Ordinal)))
             .Order(StringComparer.Ordinal)
+            .ToArray();
+
+    // ── 2b. Who reads the engine's read set (task 412, uac-r2 pass 2) ──
+
+    /// <summary>
+    /// The only BFF types that may reference <see cref="EvaluateActionJobHandler.ClaimsEngineReadColumns"/> (with their nested types). The
+    /// property hands out the engine's read set, <c>sprk_engineright</c> included, under a name the source pin above does not match, so a file
+    /// outside <see cref="NamingFiles"/> could reach the column through it unseen (uac-r2 pass 2 mutant A03: a write dictionary built from it).
+    /// <see cref="IpActionEntry"/> selects it to refuse an engine row; it writes nothing. A new reader is a uac-r2 review item.
+    /// </summary>
+    private static readonly Type[] ReadSetReaders = [typeof(IpActionEntry), typeof(EvaluateActionJobHandler)];
+
+    [Fact(DisplayName = "412 (uac-r2 pass 2): only IpActionEntry and EvaluateActionJobHandler reference ClaimsEngineReadColumns (IL)")]
+    public void OnlyTheReviewedTypes_ReadTheEngineReadSet()
+    {
+        var readers = ReadSetReadersIn(BffTypes.Value);
+
+        Assert.True(readers.All(ReadSetReaders.Contains),
+            "EvaluateActionJobHandler.ClaimsEngineReadColumns carries sprk_engineright past the source pin. Only IpActionEntry (and the handler " +
+            "itself) may reference it. Found:\n" + string.Join("\n", readers.Where(r => !ReadSetReaders.Contains(r)).Select(r => r.FullName)));
+        Assert.Contains(typeof(IpActionEntry), readers); // armed: the known reader is found (its static column list)
+    }
+
+    [Fact(DisplayName = "412 (uac-r2 pass 2) controls: another type reading ClaimsEngineReadColumns fires (a method, a static initializer, a lambda); the two reviewed types and a name only do not")]
+    public void WhoReadsTheEngineReadSet_MustFireAndMustNotFire()
+    {
+        foreach (var control in new[] { typeof(EngineReadSetControlMethod), typeof(EngineReadSetControlStaticInitializer), typeof(EngineReadSetControlLambda) })
+            Assert.Equal([control], ReadSetReadersIn(IlCallScan.WithNested(control)));
+
+        Assert.Equal([typeof(IpActionEntry)], ReadSetReadersIn(IlCallScan.WithNested(typeof(IpActionEntry))));
+        Assert.All(ReadSetReadersIn(IlCallScan.WithNested(typeof(EvaluateActionJobHandler))), r => Assert.Equal(typeof(EvaluateActionJobHandler), r));
+        Assert.Empty(ReadSetReadersIn([typeof(EngineReadSetControlNameOnly)]));
+    }
+
+    private static Type[] ReadSetReadersIn(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types)
+            .Where(r => r.Target.DeclaringType == typeof(EvaluateActionJobHandler) && r.Target.Name == "get_" + nameof(EvaluateActionJobHandler.ClaimsEngineReadColumns))
+            .Select(r => IlCallScan.Outermost(r.Caller))
+            .Distinct()
             .ToArray();
 
     // ── 3. What it files ──
@@ -252,4 +359,28 @@ internal static class EngineRightControlOrigins
 internal static class EngineRightControlNameOnly
 {
     internal static string Name() => nameof(EngineEventCreate.EngineRightId);
+}
+
+/// <summary>MUST FIRE: a method reading the engine read set (mutant A03's shape: a write dictionary built from it).</summary>
+internal static class EngineReadSetControlMethod
+{
+    internal static Dictionary<string, object?> Run() => EvaluateActionJobHandler.ClaimsEngineReadColumns.ToDictionary(c => c, _ => (object?)null);
+}
+
+/// <summary>MUST FIRE: a static field initialized from the engine read set.</summary>
+internal static class EngineReadSetControlStaticInitializer
+{
+    internal static readonly string[] Columns = [.. EvaluateActionJobHandler.ClaimsEngineReadColumns, "sprk_name"];
+}
+
+/// <summary>MUST FIRE: a lambda reading the engine read set.</summary>
+internal static class EngineReadSetControlLambda
+{
+    internal static Func<int> Run() => () => EvaluateActionJobHandler.ClaimsEngineReadColumns.Length;
+}
+
+/// <summary>MUST NOT FIRE: only names the property.</summary>
+internal static class EngineReadSetControlNameOnly
+{
+    internal static string Name() => nameof(EvaluateActionJobHandler.ClaimsEngineReadColumns);
 }

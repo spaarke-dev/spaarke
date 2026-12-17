@@ -359,7 +359,10 @@ public sealed class CompletionActionEnqueuerTests
             });
     }
 
-    private CompletionActionEnqueuer Enqueuer() => new(_dataverse.Object, _claims, _jobs.Object, NullLogger<CompletionActionEnqueuer>.Instance);
+    private CompletionActionEnqueuer Enqueuer() => new(_dataverse.Object, _claims, _jobs.Object,
+        new Sprk.Bff.Api.Services.Rules.Store.ReleaseRulesReader(null!, null!, NullLogger<Sprk.Bff.Api.Services.Rules.Store.ReleaseRulesReader>.Instance),
+        Evaluation.TrustedRightTestSupport.Over(_dataverse.Object), // the source Action's right is read only by the TaskMissed path (task 411c-3)
+        NullLogger<CompletionActionEnqueuer>.Instance); // the release is read only by the TaskMissed path (task 411c-2)
 
     private static RecordedTaskOutcome Completed(Guid task, int? period) =>
         new(Right, task, ContentCompletionOutcome.Completed, new LocalDate(2027, 1, 15), CompletionCause.Person, period);

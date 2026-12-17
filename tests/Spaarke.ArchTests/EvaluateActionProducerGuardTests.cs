@@ -1,6 +1,8 @@
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Services.Rules.Sweeps.Miss;
 using Xunit;
 
 namespace Spaarke.ArchTests;
@@ -18,12 +20,21 @@ namespace Spaarke.ArchTests;
 /// (<c>CallerRecordAccessProbe</c>) before it enqueues, and is added to <see cref="Producers"/> in the same change, with that check tested
 /// (known limit K, notes/task-411-miss-sweep.md "411c R3 S2 pass-1 fixes"). Not visible to a scan: a payload deserialized from JSON by the
 /// runtime, or a job type assembled at run time from pieces.</para>
+/// <para>Task 411c-2: the enqueuer's TaskMissed path (<see cref="CompletionActionEnqueuer.RecordMissAsync"/>) is the same producer, about the
+/// missed Task's own K3-checked <c>sprk_engineright</c>; it is called by the miss sweep only (<see cref="MissSweepService"/>), pinned below, so a
+/// second caller cannot record a TaskMissed Action for a Task the sweep did not decide is missed.</para>
+/// <para>Task 412: <see cref="IpActionEntry"/> is the second producer, for the IP module's creating Action (an app-created, unstamped Action that
+/// the evaluate job reads as a person's, on its <c>sprk_regardingipright</c>). It satisfies the rule above by contract, not by a check of its
+/// own: IP checks AppendTo on the right as the acting user before it writes the Action (uac-r2 ruling 1, the only gate), and the entry point
+/// re-reads the Action and its right app-only before it enqueues. Its callers are pinned in turn (<c>IpActionEntryCallerGuardTests</c>: an
+/// allow-list, empty until IP task 062 adds its gateway with uac-r2's review), so the user check stays in front of every raise.</para>
 /// Enforced by: this IL scan (CI and the Stop hook), with a must-fire control per form and must-not-fire controls.
 /// </summary>
 public sealed class EvaluateActionProducerGuardTests
 {
-    /// <summary>The handler (with its partial parts and nested types), its payload record, and the one producer.</summary>
-    private static readonly Type[] Producers = [typeof(EvaluateActionJobHandler), typeof(EvaluateActionPayload), typeof(CompletionActionEnqueuer)];
+    /// <summary>The handler (with its partial parts and nested types), its payload record, and the two producers (task 412: the IP entry point).</summary>
+    private static readonly Type[] Producers =
+        [typeof(EvaluateActionJobHandler), typeof(EvaluateActionPayload), typeof(CompletionActionEnqueuer), typeof(IpActionEntry)];
 
     private static readonly Lazy<IReadOnlyList<Type>> BffTypes = new(() => typeof(Program).Assembly.GetTypes());
 
@@ -47,8 +58,8 @@ public sealed class EvaluateActionProducerGuardTests
             .ToArray();
     }
 
-    [Fact(DisplayName = "411c S2 ruling A: only CompletionActionEnqueuer produces an evaluate-action job (a person's Action is never enqueued without a user right check)")]
-    public void OnlyTheCompletionActionEnqueuer_ProducesEvaluateActionJobs()
+    [Fact(DisplayName = "411c S2 ruling A, 412: only CompletionActionEnqueuer and IpActionEntry produce an evaluate-action job (a person's Action is never enqueued without a user right check)")]
+    public void OnlyTheKnownProducers_ProduceEvaluateActionJobs()
     {
         var outside = ProducersOutside(BffTypes.Value);
         Assert.True(outside.Length == 0,
@@ -56,10 +67,14 @@ public sealed class EvaluateActionProducerGuardTests
             "(CallerRecordAccessProbe), then be added to Producers here with that check tested. Produced by:\n" +
             string.Join("\n", outside.Select(o => $"{o.Type.FullName} ({o.Form})")));
 
-        // Armed, and not stale: the one producer is found creating the job and the payload.
-        var enqueuer = IlCallScan.WithNested(typeof(CompletionActionEnqueuer)).ToArray();
-        Assert.Contains(IlCallScan.MethodReferences(enqueuer), r => r.Target.DeclaringType == typeof(EvaluateActionJobHandler) && r.Target.Name == nameof(EvaluateActionJobHandler.CreateJob));
-        Assert.Contains(IlCallScan.MethodReferences(enqueuer), r => r.Target.DeclaringType == typeof(EvaluateActionPayload) && r.Target.Name == ".ctor");
+        // Armed, and not stale: each producer is found creating the job and the payload.
+        foreach (var producer in new[] { typeof(CompletionActionEnqueuer), typeof(IpActionEntry) })
+        {
+            var types = IlCallScan.WithNested(producer).ToArray();
+            Assert.Contains(IlCallScan.MethodReferences(types), r => r.Target.DeclaringType == typeof(EvaluateActionJobHandler) && r.Target.Name == nameof(EvaluateActionJobHandler.CreateJob));
+            Assert.Contains(IlCallScan.MethodReferences(types), r => r.Target.DeclaringType == typeof(EvaluateActionPayload) && r.Target.Name == ".ctor");
+        }
+
         Assert.Contains(IlCallScan.StringLoads(IlCallScan.WithNested(typeof(EvaluateActionJobHandler))), s => s.Value == EvaluateActionJobHandler.JobTypeName);
     }
 
@@ -82,6 +97,52 @@ public sealed class EvaluateActionProducerGuardTests
             Assert.Empty(ProducersOutside(IlCallScan.WithNested(quiet)));
         Assert.DoesNotContain(typeof(EvaluateProducerControlCreateJob), Producers);
     }
+
+    /// <summary>The outermost types that reference <see cref="CompletionActionEnqueuer.RecordMissAsync"/> (call or method group).</summary>
+    private static Type[] TaskMissedCallers(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types.ToArray())
+            .Where(r => r.Target.DeclaringType == typeof(CompletionActionEnqueuer) && r.Target.Name == nameof(CompletionActionEnqueuer.RecordMissAsync))
+            .Select(r => IlCallScan.Outermost(r.Caller))
+            .Distinct()
+            .OrderBy(t => t.FullName, StringComparer.Ordinal)
+            .ToArray();
+
+    [Fact(DisplayName = "411c-2: only the miss sweep records a TaskMissed Action (CompletionActionEnqueuer.RecordMissAsync)")]
+    public void OnlyTheMissSweep_RecordsTaskMissedActions()
+    {
+        var callers = TaskMissedCallers(BffTypes.Value);
+        Assert.True(callers.SequenceEqual([typeof(MissSweepService)]),
+            "A TaskMissed Action is recorded only for a Task the miss sweep decided is missed (task 411c-2). Callers:\n" +
+            string.Join("\n", callers.Select(c => c.FullName)));
+    }
+
+    [Fact(DisplayName = "411c-2 controls: a call and a method group of RecordMissAsync fire; the completion path and a nameof do not")]
+    public void TheTaskMissedCallerScan_MustFireAndMustNotFire()
+    {
+        foreach (var control in new[] { typeof(TaskMissedCallerControlDirect), typeof(TaskMissedCallerControlMethodGroup) })
+            Assert.Equal([control], TaskMissedCallers(IlCallScan.WithNested(control)));
+        Assert.Empty(TaskMissedCallers(IlCallScan.WithNested(typeof(TaskMissedCallerControlQuiet))));
+    }
+}
+
+/// <summary>MUST FIRE (TaskMissed pin): a direct call of the TaskMissed path.</summary>
+internal static class TaskMissedCallerControlDirect
+{
+    internal static Task<CompletionRecordResult> Run(CompletionActionEnqueuer enqueuer, MissedTask miss) =>
+        enqueuer.RecordMissAsync(miss, "c", null, CancellationToken.None);
+}
+
+/// <summary>MUST FIRE (TaskMissed pin): the TaskMissed path as a method group.</summary>
+internal static class TaskMissedCallerControlMethodGroup
+{
+    internal static Func<MissedTask, string, Dictionary<Guid, Guid?>?, CancellationToken, Task<CompletionRecordResult>> Run(CompletionActionEnqueuer enqueuer) => enqueuer.RecordMissAsync;
+}
+
+/// <summary>MUST NOT FIRE (TaskMissed pin): the completion path of the same enqueuer, and the TaskMissed path named only.</summary>
+internal static class TaskMissedCallerControlQuiet
+{
+    internal static Task<CompletionRecordResult> Run(CompletionActionEnqueuer enqueuer, RecordedTaskOutcome outcome, Spaarke.Rules.Model.CatalogSet catalog) =>
+        enqueuer.RecordAsync(outcome, catalog, nameof(CompletionActionEnqueuer.RecordMissAsync), CancellationToken.None);
 }
 
 /// <summary>MUST FIRE: the plain call.</summary>

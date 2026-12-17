@@ -114,8 +114,8 @@ public static class RulesEvaluationEvents
 /// <para><b>Identity.</b> Background: the facts are read as <see cref="FactCaller.ForBackgroundRun"/> (the BFF managed identity; a
 /// walled right is readable and its result goes only into this run's own row, owned over the Action) and the rows are written app-only
 /// (uac-r2 engine identity conditions). No person is recorded. The Action's declared facts (<c>action.receivedDate</c>, a family's member
-/// list) and the right's open blocks are not supplied yet: a rule that reads one reports it missing (never defaulted), and the remedy
-/// and close rules wait for task 403's open-block reader.</para>
+/// list) are not supplied yet: a rule that reads one reports it missing (never defaulted). The right's open blocks are (task 411c R3 S4):
+/// read app-only by the engine's own stamp (<see cref="EngineOpenBlockReader"/>), and a read that cannot answer fails the run.</para>
 /// <para><b>The job is trusted, the row is not (uac-r2 access review F1).</b> The run id, Action, right and pass key come from the payload, and
 /// so does the as-of when it names one; a stored run is used only when this application alone wrote it and it agrees with the payload
 /// (<see cref="RunRecorder.Verify"/>). A run row a person created or changed is written Failed <see cref="RunRecorder.TamperedCode"/> and the
@@ -179,7 +179,12 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     /// Action reads (<see cref="Execution.EngineEventColumns.EngineRightReadColumns"/>).
     /// </summary>
     private static readonly string[] ActionColumns =
-        ["sprk_eventtypecode", "sprk_basedate", Execution.EngineEventRegardingLock.RightColumn, .. Execution.EngineEventColumns.EngineRightReadColumns];
+    [
+        "sprk_eventtypecode", "sprk_basedate", Execution.EngineEventRegardingLock.RightColumn, .. Execution.EngineEventColumns.EngineRightReadColumns,
+
+        // Task 411c-3 (H-1): what names a TaskMissed Action's missed Task (its intent key and source Action; the base date is read above).
+        Execution.EngineEventColumns.IntentKey, Execution.EngineEventColumns.SourceAction,
+    ];
 
     private readonly IServiceProvider _services;
     private readonly TimeProvider _time;
@@ -410,6 +415,27 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         var asOf = asOfDate ?? LocalDatePattern.Iso.Parse(state.AsOf!).Value;
         var evaluatedAt = InstantPattern.ExtendedIso.Parse(state.EvaluatedAt!).Value;
 
+        // 2b. Task 411c-3 (H-1): a TaskMissed Action is about one block member, named from trusted engine data only (TaskMissedRegarding; its
+        //     block and member from the open-block read below), so its on-missed remedies and a watch lapse can fire. A missed Task that cannot
+        //     be named fails the run with its code (retried only for a read fault): never evaluated without its member, nothing planned from
+        //     untrusted data.
+        Execution.Outcomes.Events.TaskMissedRegardingRead? missed = null;
+        if (string.Equals(action.TypeCode, Execution.Outcomes.Events.TaskMissedAction.TypeCode, StringComparison.Ordinal))
+        {
+            missed = await Execution.Outcomes.Events.TaskMissedRegarding.ResolveAsync(entities, action.Row, rightId, evaluatedAt, _logger, ct).ConfigureAwait(false);
+            if (missed.Code is { } missedCode)
+                return await RefuseMissedAsync(missedCode).ConfigureAwait(false);
+        }
+
+        async Task<JobOutcome> RefuseMissedAsync(string code)
+        {
+            _logger.LogWarning(
+                "[RULES-EVAL] run {RunId}: TaskMissed Action {ActionEventId}: its missed Task is not named from trusted data ({Code}); nothing evaluated.",
+                runId, payload.ActionEventId, code);
+            return await FailAsync(job, recorder, state, code, retryable: code == Execution.Outcomes.Events.TaskMissedRegardingCodes.Unavailable,
+                stopwatch, ct).ConfigureAwait(false);
+        }
+
         // 3. The facts. Resolved when the job runs (see the remarks); a resolver that cannot be built here is a configuration fault.
         IFactResolver resolver;
         try
@@ -507,6 +533,29 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         state.ReleaseContentHash = index.Key.ContentHash;
         state.EngineVersion = EngineVersion;
 
+        // 4b. Task 411c R3 S4 (the task 403 hand-off): the right's open blocks, read app-only by the engine's own stamp (EngineOpenBlockReader; a
+        //     decision, never shown). A read that cannot answer fails the run with its code, retried when it faulted and final when the right has
+        //     too many engine rows: it is never evaluated as "no open blocks" (uac-r2 condition 4).
+        //     The registered reader; otherwise the same reader over the same app-only service.
+        var openBlockReader = _services.GetService<EngineOpenBlockReader>()
+                              ?? new EngineOpenBlockReader(entities, Microsoft.Extensions.Logging.Abstractions.NullLogger<EngineOpenBlockReader>.Instance);
+        //     Task 411c-3: the missed Task's block is open for its TaskMissed Action even though the sweep closed the Task as missed.
+        var openBlocks = await openBlockReader.ReadAsync([rightId], payload.ActionEventId, createdBefore: null, missed?.TaskEventId, ct).ConfigureAwait(false);
+        if (openBlocks.RefusalCode is { } openBlocksCode)
+        {
+            return await FailAsync(job, recorder, state, openBlocksCode, retryable: openBlocks.Outcome == EngineOpenBlocksOutcome.Unavailable, stopwatch, ct)
+                .ConfigureAwait(false);
+        }
+
+        //     Task 411c-3: the missed Task's block and member as the read classified it (its identity checks, asked once); left out: refused.
+        ActionRegarding? regarding = null;
+        if (missed is not null)
+        {
+            (regarding, var identityCode) = missed.RegardingOf(openBlocks.Regarded);
+            if (identityCode is not null)
+                return await RefuseMissedAsync(identityCode).ConfigureAwait(false);
+        }
+
         // 5. Evaluate. Every rule of the release goes in: the evaluator selects versions and applies scope itself, and the rules of
         //    blocks and derivations are not all reachable by trigger (the index's lookup is not the evaluator's input).
         OutcomePlan plan;
@@ -514,7 +563,13 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         {
             plan = Evaluator.Evaluate(new EvaluationContext
             {
-                Action = new EvaluationAction { ActionId = payload.ActionEventId.ToString("D", CultureInfo.InvariantCulture), TypeCode = action.TypeCode!, BaseDate = baseDate },
+                Action = new EvaluationAction
+                {
+                    ActionId = payload.ActionEventId.ToString("D", CultureInfo.InvariantCulture),
+                    TypeCode = action.TypeCode!,
+                    BaseDate = baseDate,
+                    Regarding = regarding,
+                },
                 Facts = snapshot.Facts,
                 Rules = content.Rules,
                 Calendars = content.Calendars,
@@ -525,7 +580,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
                 Settings = new EvaluationSettings { EngineVersion = EngineVersion, Release = content.ReleaseId },
                 AsOf = asOf,
                 CalendarKnownAt = evaluatedAt,
-                OpenBlocks = [],
+                OpenBlocks = openBlocks.Blocks,
             });
         }
         catch (Exception ex) when (!IsCancellationOf(ex, ct))
@@ -989,6 +1044,13 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
                || Execution.EngineEventColumns.RequiredStamps.Any(c => !string.IsNullOrWhiteSpace(action.GetAttributeValue<string>(c)))
                || action.GetAttributeValue<EntityReference>(Execution.EngineEventColumns.EngineRight) is not null;
     }
+
+    /// <summary>
+    /// Task 412 (uac-r2 pass 1, item 4): the Action columns <see cref="ClaimsEngine"/> and the K3 check read (the origin, the required stamps,
+    /// the engine's own right and the creator columns), for a reader outside the engine's reviewed naming files (<c>IpActionEntry</c>) that must
+    /// select them to refuse an engine row without naming the engine's right column itself. A copy: a caller cannot change the engine's set.
+    /// </summary>
+    internal static string[] ClaimsEngineReadColumns => [.. Execution.EngineEventColumns.EngineRightReadColumns];
 
     private static async Task<ActionRow?> ReadActionAsync(IGenericEntityService entities, Guid actionEventId, CancellationToken ct)
     {

@@ -134,14 +134,16 @@ public sealed class MissNoticeTests
         _world.Status(task.Id).Should().Be(EventStatusCode.Closed);
     }
 
-    [Fact(DisplayName = "411d: on the final delivery (two office-local days after the due date) a check that could not be made is a counted drop, and the Task is marked")]
+    [Fact(DisplayName = "411d, E-3: on the final delivery (two office-local days after the first attempt) a check that could not be made is a counted drop, and the Task is marked")]
     public async Task OnTheFinalDelivery_AnUnverifiedCheck_IsDropped()
     {
         var task = _world.AddTask(Due);
         _world.Assign(task, MissWorld.ContactA);
         _world.AccessOf[MissWorld.UserA] = NotificationRecipientDecision.Unverified;
 
-        var run = await _world.Sweep(Now.AddDays(1)).RunAsync("corr-1", CancellationToken.None);
+        _world.FirstAttemptOn(task.Id, Due, new DateOnly(2027, 3, 2));
+
+        var run = await _world.Sweep(Now.AddDays(2)).RunAsync("corr-1", CancellationToken.None);
 
         run.Counts.Should().Equal(new Dictionary<string, int> { [NotifyHandler.Codes.AccessUnverified] = 1 });
         _world.Outbox.Should().BeEmpty();

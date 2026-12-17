@@ -61,6 +61,30 @@ public static class RecordColumnSets
     /// <summary>The event's platform autonumber column (<c>EVT-{SEQNUM:6}</c>).</summary>
     public const string EventNumberColumn = "sprk_eventnumber";
 
+    /// <summary>
+    /// A communication's access record (#4311; <c>AccessInheritance.Column</c>): the BFF binds it into the create itself, so a
+    /// caller's payload never names it (the communication's <c>TableServerOwnedColumns</c>) and no update writes it (its
+    /// <c>WriterOnlyColumns</c>). <c>RecordTableRules</c> is repointed to read it: the communication rule's
+    /// <c>TableServerOwnedColumns</c> and <c>WriterOnlyColumns</c> name this constant. <c>AccessInheritance.Column</c> stays
+    /// uac-r2's own constant, and a BFF test pins the two equal (data-onboarding task 015 step 4a).
+    /// </summary>
+    public const string CommunicationAccessRecordColumn = DocumentAccessRecordColumn;
+
+    // ── rules-engine-r1: EngineEventColumns ─────────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// The engine's stamps on an event, which only the engine route writes (the event's <c>WriterOnlyColumns</c>, spaarke-rules-engine-r1
+    /// task 305, FR-14). Equal to the BFF's <c>EngineEventColumns.WriterOnly</c>, which stays rules-engine-r1's and is not
+    /// repointed here; a BFF test pins the two equal (data-onboarding task 015 step 4a).
+    /// </summary>
+    public static readonly FrozenSet<string> EventWriterOnlyColumns = Of(
+        "sprk_rulekey", "sprk_ruleversion", "sprk_releaseid", "sprk_contenthash", "sprk_engineversion", "sprk_calendarversion",
+        "sprk_sourceaction", "sprk_runid", "sprk_fieldprovenance", "sprk_officetimezone",
+        "sprk_engineright",
+        "sprk_blockid", "sprk_memberkey", "sprk_closuregroup", "sprk_familystatus",
+        "sprk_intentkey", "sprk_candidateid", "sprk_sourcedocument", "sprk_confirmationstate",
+        "sprk_completionoutcome", "sprk_intakechannel", "sprk_confidenceband", "sprk_candidatepayload");
+
 
     // ── uac-r2: InheritedAccessPermission (ParentLineage.cs) ────────────────────────────────────────────────────
 
@@ -137,6 +161,42 @@ public static class RecordColumnSets
                 "sprk_privatecontextworkassignment",
                 "sprk_documentfilingpending"),
         }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+
+    // ── data-onboarding task 015 step 4a: contract row 1 per R1 table ───────────────────────────────────────────
+
+    /// <summary>
+    /// The server-owned column policy of each onboarding R1 table (contract row 1; <see cref="ServerOwnedColumnRule"/>), keyed by
+    /// table in any case. Built from the sets and constants above, which <c>RecordTableRules</c> reads too, so neither holds a
+    /// second literal. A BFF test pins each table's <c>RecordTableRule</c> equal to its policy. Six tables:
+    /// <c>sprk_organization</c> is not here, because it has no <c>RecordTableRule</c> yet (field-mapping-r1 Q-F5); the registry
+    /// therefore leaves it <see cref="RecordTableAdmission.Unregistered"/> until that rule lands and a policy is pinned to it.
+    /// </summary>
+    public static readonly FrozenDictionary<string, TableColumnPolicy> R1TableColumnPolicies =
+        new Dictionary<string, TableColumnPolicy>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["contact"] = TableColumnPolicy.None,
+            ["sprk_matter"] = new(RootServerOwnedColumns, MatterNumberColumn, FrozenSet<string>.Empty),
+            ["sprk_project"] = new(RootServerOwnedColumns, ProjectNumberColumn, FrozenSet<string>.Empty),
+            ["sprk_event"] = new(FrozenSet<string>.Empty, EventNumberColumn, EventWriterOnlyColumns),
+            ["sprk_communication"] = new(
+                Of(CommunicationAccessRecordColumn), null, Of(CommunicationAccessRecordColumn)),
+            ["sprk_document"] = new(Of(DocumentAccessRecordColumn), null, FrozenSet<string>.Empty),
+        }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+
+    // ── uac-r2 pass 2 condition (a): the columns no derivation may propose ─────────────────────────────────────
+
+    /// <summary>
+    /// Every column no bulk-path derivation may propose, whatever it declares (uac-r2 pass 2 condition a;
+    /// <c>IRowDerivation.DerivesServerOwnedColumns</c>): <see cref="RecordInvariantRegistry"/> refuses a derived key in this set,
+    /// matched in any case on the normalised key, with <see cref="RecordInvariantRegistry.DerivedHardColumnCode"/>. A REFUSAL
+    /// set, like the sets it is built from: <see cref="CommonServerOwnedColumns"/> (the platform's owner, audit and import
+    /// columns, so the createdon override column keeps its one mention in <c>src/server</c>), the secure business unit, the state
+    /// column, and every engine stamp (<see cref="EventWriterOnlyColumns"/>). Built in this class's static initializer, so the
+    /// refusal-only guard on <see cref="EventWriterOnlyColumns"/> sees one reviewed read. Internal (uac-r2 pass 3): its one
+    /// production reader is <c>RecordInvariantRegistry.DerivedKeyRefusal</c>, which an ArchTest IL pin holds exactly; tests reach
+    /// it through <c>InternalsVisibleTo</c>.
+    /// </summary>
+    internal static readonly FrozenSet<string> NeverDerivedColumns = Of([.. CommonServerOwnedColumns, "sprk_securitybu", "statecode", .. EventWriterOnlyColumns]);
 
     private static FrozenSet<string> Of(params string[] columns) =>
         columns.ToFrozenSet(StringComparer.OrdinalIgnoreCase);

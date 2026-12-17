@@ -5,9 +5,8 @@
   Adds wizard launcher buttons to the sprk_event form command bar:
   - Upload Documents, Summarize Files, Find Similar, Playbook Library (document/AI tools)
 
-  Note: This file adds wizard buttons alongside the existing "Update Related"
-  button defined in RibbonDiffXml_sprk_event.xml. Both sets of customizations
-  should be merged when importing into the solution.
+  Note: The former "Update Related" button (RibbonDiffXml_sprk_event.xml) was
+  removed on 2026-12-16 (#4147); this file is merged on its own.
 
   Prerequisites:
   1. Deploy sprk_wizard_commands.js web resource
@@ -25,7 +24,7 @@
           <!-- FORM BUTTONS - Wizard Launchers            -->
           <!-- Location: Form command bar (Actions area)  -->
           <!-- Sequence: 200+ to avoid conflicts with     -->
-          <!--   existing OOTB, Update Related, and       -->
+          <!--   existing OOTB and                        -->
           <!--   theme menu buttons                       -->
           <!-- ========================================== -->
 

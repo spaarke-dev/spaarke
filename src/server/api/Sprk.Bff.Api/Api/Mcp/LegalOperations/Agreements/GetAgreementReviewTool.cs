@@ -84,7 +84,7 @@ internal sealed class GetAgreementReviewTool : McpToolDefinition
             [RunIdArgument] = new JsonObject
             {
                 ["type"] = "string",
-                ["description"] = "The runId (a GUID) that spaarke_review_agreement returned.",
+                ["description"] = "The runId (a GUID) that spaarke_review_agreement or spaarke_summarize_redline returned.",
             },
         },
         ["required"] = new JsonArray(RunIdArgument),
