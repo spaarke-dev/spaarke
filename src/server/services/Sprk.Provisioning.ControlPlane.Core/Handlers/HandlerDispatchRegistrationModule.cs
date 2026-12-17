@@ -22,7 +22,8 @@
 //   of a heavy dependency graph. .NET 10 keyed DI is native; no package.
 //   The concrete-type registrations themselves are UNCHANGED and continue
 //   to live wherever they already do (mostly
-//   Sprk.Provisioning.ControlPlane.Worker/Program.cs; H12b/H12c/H13/H14
+//   HandlerFleetRegistrationModule.cs, which the Worker's Program.cs calls --
+//   those lines were inline in Program.cs until #2866; H12b/H12c/H13/H14
 //   via their own per-handler *Module.cs files under Handlers/**).
 //
 // WHY CONSOLIDATED HERE (one file) RATHER THAN DISTRIBUTED PER-HANDLER:
