@@ -2609,3 +2609,4 @@ K: the window constants are pinned to literals, not to their sources; follow-up 
 - 2026-12-17: #4388 (SpaarkeMaster 1.4.0.1, 7f24de205b) ACCEPTED.
   - One role line: Core User outbox Read Deep. The expectations file differs only in that value. The config change is text only. The guard caps Core at Deep and every other person role at Basic.
   - The ACME dispatch stays held until the updated 1.4.0.1 plan is accepted here.
+- 2026-12-17: 1.4.0.1 published: #4388 merged as 353d811eb2 (tree verified), buildId 2026.12.17-538. ACME 1.4.0.1 plan ACCEPTED. Expected diff: Core User −6 with Read unchanged at Deep (any change to Read is a stop); Basic User +Read at Basic; Ontology Service +AppendTo ×2 at Global. The dispatch go is the owner's, in provisioning's session.
