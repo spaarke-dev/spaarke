@@ -263,3 +263,7 @@ Counts after the `LeavesPlanned` no-stage change: build 0 errors, 0 warnings; Ip
 - `dotnet format whitespace . --folder --include <changed .cs>`: clean.
 
 - K (rules-engine PR #4392, 2026-12-17): IpActionEntry refuses `rules.ip_entry.base_date_mismatch` when the Action's sprk_basedate differs from the right's date for the code (filing date or national-phase entry date; compared Y/M/D), and refuses `base_date_unmapped` for any other code, NONE included. The evaluate job and recalculation repeat the check. IP writes sprk_basedate from the column BaseDateColumnOf names. A right's date corrected after its raise makes that run fail final with base_date_mismatch; picking up the correction waits on the engine's H-3 recalculation (and the #4390 sweep).
+
+Completed 2026-12-17: merged into work/spaarke-ip-module-r1 at d79ca68be3 (owner go). The merged src and tests match the reviewed tree; build 0 errors, 0 warnings. Conditions on the module merge to master: rules #4392 first; column + seed ship before this BFF; the owner question on dateless active creates.
+
+rework: fix-round-3 task 062
