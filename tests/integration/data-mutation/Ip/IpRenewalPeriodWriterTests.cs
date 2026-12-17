@@ -1,0 +1,420 @@
+using FluentAssertions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
+using NodaTime;
+using Spaarke.Dataverse;
+using Spaarke.Scheduling;
+using Sprk.Bff.Api.Services.Ip;
+using Sprk.Bff.Api.Services.Ip.Renewals;
+using Sprk.Bff.Api.Tests.Domain.Ip;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
+
+/// <summary>
+/// spaarke-ip-module-r1 task 063 (slice 063a; contract §3.3 W3, owner decisions and uac-r2 conditions 2026-12-17): the renewal period writer
+/// (<see cref="IpRenewalPeriodWriter"/>) over a scripted application Dataverse that holds the rows as state, applies a transaction all or
+/// nothing, and refuses a second create of one id (a create never overwrites). The per-right lease is the process-local one. KEEP path:
+/// tests/integration/data-mutation (ADR-038).
+/// </summary>
+public sealed class IpRenewalPeriodWriterTests
+{
+    private static readonly Guid Right = IpRenewalSamples.Right;
+    private static readonly Guid Family = IpRenewalSamples.Family;
+    private static readonly Guid Me = IpRenewalSamples.Me;
+    private static readonly Guid Person = IpRenewalSamples.Person;
+    private static readonly DateTime OldNextRenewal = new(2025, 6, 1);
+
+    private readonly Dictionary<Guid, Entity> _renewals = [];
+    private readonly Dictionary<Guid, Entity> _rights = [];
+    private readonly List<IReadOnlyList<OrganizationRequest>> _transactions = [];
+    private readonly Mock<IGenericEntityService> _entities = new(MockBehavior.Strict);
+    private readonly RecordOwnershipResolverDouble _resolver = new();
+    private readonly ProcessLocalScheduledJobLease _lease = new();
+    private readonly IpCreatingActionRaiseTests.ListLogger<IpRenewalPeriodWriter> _log = new();
+
+    /// <summary>Runs inside a transaction before it applies (a concurrent writer, or a fault).</summary>
+    private Action<IReadOnlyList<OrganizationRequest>>? _beforeApply;
+
+    public IpRenewalPeriodWriterTests()
+    {
+        _rights[Right] = new Entity(IpRenewalPeriodWriter.RightTable, Right)
+        {
+            [IpRenewalPeriodWriter.RightStateColumn] = new OptionSetValue(0),
+            [IpRenewalPeriodWriter.RightFamilyColumn] = new EntityReference("sprk_ipfamily", Family),
+            [IpRenewalPeriodWriter.NextRenewalDateColumn] = OldNextRenewal,
+        };
+
+        _entities.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Me);
+        _entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryExpression q, CancellationToken _) => Query(q));
+        _entities.Setup(e => e.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<OrganizationRequest>>(), It.IsAny<CancellationToken>()))
+            .Returns((IReadOnlyList<OrganizationRequest> requests, CancellationToken _) =>
+            {
+                _transactions.Add(requests);
+                _beforeApply?.Invoke(requests);
+                Apply(requests);
+                return Task.CompletedTask;
+            });
+    }
+
+    private IpRenewalPeriodWriter Writer() => new(_entities.Object, _resolver, _lease, _log);
+
+    private static Guid IdOf(int period) => IpRenewalPeriodRules.RowIdOf(Right, null, period);
+
+    // =====================================================================================
+    // Create, re-send, update
+    // =====================================================================================
+
+    [Fact]
+    public async Task AFirstPeriod_IsWritten_WithTheRightsNextRenewalDate_InOneTransaction()
+    {
+        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4, through: 5), CancellationToken.None);
+
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Written, IdOf(4), IpRenewalPeriodRules.WrittenCode));
+        _transactions.Should().ContainSingle().Which.Should().HaveCount(2);
+        _transactions[0][0].Should().BeOfType<CreateRequest>();
+
+        var row = _renewals[IdOf(4)];
+        row.GetAttributeValue<EntityReference>("sprk_rightid").Id.Should().Be(Right);
+        row.GetAttributeValue<int>("sprk_periodnumber").Should().Be(4);
+        row.GetAttributeValue<int>("sprk_periodscovered").Should().Be(2);
+        row.GetAttributeValue<DateTime>("sprk_basisdate").Should().Be(new DateTime(2022, 6, 1));
+        row.GetAttributeValue<OptionSetValue>("sprk_basiskind").Value.Should().Be(100000001, "GRANT is the Grant date option");
+        row.GetAttributeValue<DateTime>("sprk_duedate").Should().Be(new DateTime(2026, 6, 1));
+        row.GetAttributeValue<DateTime>("sprk_originalduedate").Should().Be(new DateTime(2026, 6, 1));
+        row.GetAttributeValue<DateTime>("sprk_graceperiodend").Should().Be(new DateTime(2026, 12, 1));
+        row.GetAttributeValue<DateTime>("sprk_instructiondeadline").Should().Be(new DateTime(2026, 4, 1));
+        row.GetAttributeValue<string>("sprk_engineruleref").Should().Be("EP-PAT-ANNUITY");
+        row.GetAttributeValue<string>("sprk_engineruleversion").Should().Be("3");
+        row.GetAttributeValue<string>("sprk_name").Should().Be("Year 4-5");
+        row.GetAttributeValue<EntityReference>("sprk_regardingipfamily").Id.Should().Be(Family);
+        row.GetAttributeValue<EntityReference>("ownerid").Id.Should().Be(RecordOwnershipResolverDouble.DefaultTeamId);
+        row.Contains("sprk_outcome").Should().BeFalse("an ordinary period is written open");
+
+        // Never written: basis facts, decision, payer, money, pipeline, agent confirmation, the creator person.
+        foreach (var never in new[]
+                 {
+                     "sprk_entitysizeapplied", "sprk_claimscount", "sprk_classordesigncount", "sprk_decision", "sprk_payerkind", "sprk_officialfee",
+                     "sprk_pipeline", "sprk_agentconfirmation", "sprk_invoiceid", "sprk_createdbyperson", "sprk_sourcesystem",
+                 })
+            ((Entity)((CreateRequest)_transactions[0][0]).Target).Contains(never).Should().BeFalse(never);
+
+        _rights[Right].GetAttributeValue<DateTime>("sprk_nextrenewaldate").Should().Be(new DateTime(2026, 6, 1));
+
+        // The owner was asked as a child of the right and its family, at write time; no requester (nobody asked).
+        var asked = _resolver.Requests.Should().ContainSingle().Subject;
+        asked.RequestedBy.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task TheSamePeriodAgain_IsAlreadyWritten_AndWritesNothing()
+    {
+        await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+
+        var again = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+
+        again.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.AlreadyWritten, IdOf(4), IpRenewalPeriodRules.AlreadyWrittenCode));
+        _transactions.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task TheSameOpenPeriod_WithNewDates_UpdatesOnlyTheEngineColumns_AndTheNextRenewalDate()
+    {
+        await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+
+        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4, due: new LocalDate(2026, 7, 1)), CancellationToken.None);
+
+        result.Outcome.Should().Be(IpRenewalWriteOutcome.Updated);
+        var update = _transactions[1][0].Should().BeOfType<UpdateRequest>().Subject.Target;
+        update.Attributes.Keys.Should().BeEquivalentTo(IpRenewalPeriodWriter.EngineColumns);
+        _renewals[IdOf(4)].GetAttributeValue<DateTime>("sprk_duedate").Should().Be(new DateTime(2026, 7, 1));
+        _renewals[IdOf(4)].GetAttributeValue<DateTime>("sprk_originalduedate").Should().Be(new DateTime(2026, 6, 1), "set on create only");
+        _rights[Right].GetAttributeValue<DateTime>("sprk_nextrenewaldate").Should().Be(new DateTime(2026, 7, 1));
+        _log.Entries.Should().NotContain(e => e.Message.Contains(IpRenewalPeriodRules.EngineValueRestoredCode));
+    }
+
+    [Fact]
+    public async Task AUsersBasisFactAndUserColumns_SurviveARerunWithNewDates_WhileTheEngineColumnsUpdate()
+    {
+        await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        var row = _renewals[IdOf(4)];
+        row["sprk_entitysizeapplied"] = new OptionSetValue(100000001);
+        row["sprk_claimscount"] = 24;
+        row["sprk_payerreference"] = "PAYER-1";
+        row["modifiedby"] = new EntityReference("systemuser", Person);
+
+        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4, due: new LocalDate(2026, 9, 1)), CancellationToken.None);
+
+        result.Outcome.Should().Be(IpRenewalWriteOutcome.Updated);
+        row = _renewals[IdOf(4)];
+        row.GetAttributeValue<OptionSetValue>("sprk_entitysizeapplied").Value.Should().Be(100000001);
+        row.GetAttributeValue<int>("sprk_claimscount").Should().Be(24);
+        row.GetAttributeValue<string>("sprk_payerreference").Should().Be("PAYER-1");
+        row.GetAttributeValue<EntityReference>("ownerid").Id.Should().Be(RecordOwnershipResolverDouble.DefaultTeamId);
+        row.GetAttributeValue<DateTime>("sprk_duedate").Should().Be(new DateTime(2026, 9, 1));
+        _resolver.Requests.Should().ContainSingle("an update never asks for, or writes, an owner");
+    }
+
+    [Fact]
+    public async Task AUsersNativeEditOfThePeriodNumberOrDueDate_IsRestored_WithAWarning_AndTheEnginesPeriodIsNotRefused()
+    {
+        await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        var row = _renewals[IdOf(4)];
+        row["sprk_periodnumber"] = 9;
+        row["sprk_duedate"] = new DateTime(2030, 1, 1);
+        row["modifiedby"] = new EntityReference("systemuser", Person);
+
+        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+
+        result.Outcome.Should().Be(IpRenewalWriteOutcome.Updated);
+        _renewals[IdOf(4)].GetAttributeValue<int>("sprk_periodnumber").Should().Be(4);
+        _renewals[IdOf(4)].GetAttributeValue<DateTime>("sprk_duedate").Should().Be(new DateTime(2026, 6, 1));
+        var warning = _log.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning).Subject.Message;
+        warning.Should().Contain(IpRenewalPeriodRules.EngineValueRestoredCode).And.Contain(Right.ToString()).And.Contain(IdOf(4).ToString());
+    }
+
+    // =====================================================================================
+    // The invariant
+    // =====================================================================================
+
+    [Fact]
+    public async Task ADifferentPeriod_WhileOneIsOpen_IsRefused_WithAWarning()
+    {
+        await Writer().WriteAsync(IpRenewalSamples.Period(3), CancellationToken.None);
+
+        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(4), IpRenewalPeriodRules.PeriodNotOpenCode));
+        _renewals.Should().NotContainKey(IdOf(4));
+        _log.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains(IpRenewalPeriodRules.PeriodNotOpenCode));
+    }
+
+    [Fact]
+    public async Task APeriodAtOrBelowTheLastRecorded_IsRefused()
+    {
+        await Writer().WriteAsync(IpRenewalSamples.Period(3, through: 4), CancellationToken.None);
+        _renewals[IdOf(3)]["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomePaid);
+
+        (await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None)).Code.Should().Be(IpRenewalPeriodRules.PeriodRecordedCode);
+        (await Writer().WriteAsync(IpRenewalSamples.Period(5), CancellationToken.None)).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+    }
+
+    [Fact]
+    public async Task PaidByAnotherChannel_IsWrittenRecorded_SoTheNextPeriodIsNotBlocked()
+    {
+        var result = await Writer().WriteAsync(IpRenewalSamples.Period(1, paidOtherChannel: true), CancellationToken.None);
+
+        result.Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+        _renewals[IdOf(1)].GetAttributeValue<OptionSetValue>("sprk_outcome").Value.Should().Be((int)IpFactCodes.OutcomePaidOtherChannel);
+        (await Writer().WriteAsync(IpRenewalSamples.Period(1, paidOtherChannel: true), CancellationToken.None)).Outcome
+            .Should().Be(IpRenewalWriteOutcome.AlreadyWritten);
+        (await Writer().WriteAsync(IpRenewalSamples.Period(2), CancellationToken.None)).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+    }
+
+    [Fact]
+    public async Task ARowAtTheIdThatAPersonCreated_IsRefusedAsForeign_AndLeftUntouched()
+    {
+        _renewals[IdOf(4)] = new Entity(IpRenewalPeriodWriter.Table, IdOf(4))
+        {
+            ["createdby"] = new EntityReference("systemuser", Person),
+            ["modifiedby"] = new EntityReference("systemuser", Person),
+            ["sprk_rightid"] = new EntityReference("sprk_ipright", Right),
+            ["sprk_periodnumber"] = 4,
+        };
+
+        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(4), IpRenewalPeriodRules.IdForeignCode));
+        _transactions.Should().BeEmpty();
+        _log.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains(IpRenewalPeriodRules.IdForeignCode));
+    }
+
+    [Fact]
+    public async Task AnUnknownOrInactiveRight_IsRefusedGenerically()
+    {
+        (await Writer().WriteAsync(IpRenewalSamples.Period(4, right: Guid.NewGuid()), CancellationToken.None)).Code
+            .Should().Be(IpRenewalPeriodRules.RightUnavailableCode);
+
+        _rights[Right][IpRenewalPeriodWriter.RightStateColumn] = new OptionSetValue(1);
+        (await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None)).Code.Should().Be(IpRenewalPeriodRules.RightUnavailableCode);
+        _transactions.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ADesignItem_IsRefused_BeforeAnyRead()
+    {
+        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4, designItem: "D-1"), CancellationToken.None);
+
+        result.Code.Should().Be(IpRenewalPeriodRules.DesignItemUnsupportedCode);
+        result.Outcome.Should().Be(IpRenewalWriteOutcome.Refused);
+        _entities.Verify(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task AnOwnerTheResolverRefuses_IsRefused_AndNothingIsWritten()
+    {
+        _resolver.TeamId = null;
+
+        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(4), IpRenewalPeriodRules.OwnerUnresolvedCode));
+        _transactions.Should().BeEmpty();
+    }
+
+    // =====================================================================================
+    // The race and the transaction
+    // =====================================================================================
+
+    [Fact]
+    public async Task ACreateThatMeetsTheApplicationsOwnRow_IsJudgedAgain_AndIsAlreadyWritten()
+    {
+        var period = IpRenewalSamples.Period(4);
+        _beforeApply = _ => { _beforeApply = null; _renewals[IdOf(4)] = StoredRowFor(period, Me); };
+
+        var result = await Writer().WriteAsync(period, CancellationToken.None);
+
+        result.Outcome.Should().Be(IpRenewalWriteOutcome.AlreadyWritten);
+        _rights[Right].GetAttributeValue<DateTime>("sprk_nextrenewaldate").Should().Be(OldNextRenewal, "the failed transaction applied nothing");
+    }
+
+    [Fact]
+    public async Task ACreateThatMeetsARowAPersonCreated_IsRefusedAsForeign()
+    {
+        var period = IpRenewalSamples.Period(4);
+        _beforeApply = _ => { _beforeApply = null; _renewals[IdOf(4)] = StoredRowFor(period, Person); };
+
+        var result = await Writer().WriteAsync(period, CancellationToken.None);
+
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(4), IpRenewalPeriodRules.IdForeignCode));
+        _renewals[IdOf(4)].GetAttributeValue<EntityReference>("createdby").Id.Should().Be(Person, "never adopted or overwritten");
+    }
+
+    [Fact]
+    public async Task AHeldLease_IsUnavailableBusy_AndReadsNothing()
+    {
+        var held = await _lease.TryAcquireAsync(IpRenewalPeriodWriter.LeaseIdOf(Right), null, TimeSpan.FromMinutes(1), CancellationToken.None);
+        held.Status.Should().Be(ScheduledJobLeaseStatus.Granted);
+
+        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, IdOf(4), IpRenewalPeriodRules.BusyCode));
+        _log.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains(IpRenewalPeriodRules.BusyCode));
+        _entities.Verify(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>()), Times.Never);
+
+        // Released by its holder, the next delivery writes; and the writer releases its own lease.
+        await _lease.ReleaseAsync(IpRenewalPeriodWriter.LeaseIdOf(Right), held.Token!, CancellationToken.None);
+        (await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None)).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+        (await _lease.TryAcquireAsync(IpRenewalPeriodWriter.LeaseIdOf(Right), null, TimeSpan.FromMinutes(1), CancellationToken.None)).Status
+            .Should().Be(ScheduledJobLeaseStatus.Granted);
+    }
+
+    [Fact]
+    public async Task AFailedRowWrite_LeavesTheNextRenewalDateUnchanged_AndIsUnavailable()
+    {
+        _beforeApply = _ => throw new InvalidOperationException("transient fault");
+
+        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, IdOf(4), IpRenewalPeriodRules.UnavailableCode));
+        _renewals.Should().BeEmpty();
+        _rights[Right].GetAttributeValue<DateTime>("sprk_nextrenewaldate").Should().Be(OldNextRenewal);
+        _log.Entries.Should().NotContain(e => e.Message.Contains("transient fault"), "logs carry ids and codes only");
+    }
+
+    [Fact]
+    public async Task AFaultedRead_IsUnavailable()
+    {
+        _entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException());
+
+        (await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None)).Code.Should().Be(IpRenewalPeriodRules.UnavailableCode);
+    }
+
+    // =====================================================================================
+    // The scripted Dataverse
+    // =====================================================================================
+
+    private static Entity StoredRowFor(IpRenewalPeriod p, Guid creator) => new(IpRenewalPeriodWriter.Table, IdOf(p.PeriodNumber))
+    {
+        ["createdby"] = new EntityReference("systemuser", creator),
+        ["modifiedby"] = new EntityReference("systemuser", creator),
+        ["sprk_rightid"] = new EntityReference("sprk_ipright", p.RightId),
+        ["sprk_periodnumber"] = p.PeriodNumber,
+        ["sprk_periodscovered"] = p.PeriodsCovered,
+        ["sprk_basisdate"] = p.BasisDate.ToDateTime(TimeOnly.MinValue),
+        ["sprk_basiskind"] = new OptionSetValue((int)IpRenewalPeriodRules.BasisKindOf(p.BasisDateKind)!.Value),
+        ["sprk_duedate"] = p.DueDate.ToDateTime(TimeOnly.MinValue),
+        ["sprk_graceperiodend"] = p.GraceEnd!.Value.ToDateTime(TimeOnly.MinValue),
+        ["sprk_instructiondeadline"] = p.InstructionDeadline!.Value.ToDateTime(TimeOnly.MinValue),
+        ["sprk_engineruleref"] = p.RuleKey,
+        ["sprk_engineruleversion"] = IpRenewalPeriodRules.RuleVersionText(p.RuleVersion),
+    };
+
+    private EntityCollection Query(QueryExpression q)
+    {
+        var condition = q.Criteria.Conditions.Single();
+        var value = (Guid)condition.Values.Single();
+        IEnumerable<Entity> rows = q.EntityName switch
+        {
+            IpRenewalPeriodWriter.RightTable when condition.AttributeName == IpRenewalPeriodWriter.RightIdColumn =>
+                _rights.TryGetValue(value, out var r) ? [r] : [],
+            IpRenewalPeriodWriter.Table when condition.AttributeName == IpRenewalPeriodWriter.IdColumn =>
+                _renewals.TryGetValue(value, out var r) ? [r] : [],
+            IpRenewalPeriodWriter.Table when condition.AttributeName == IpRenewalPeriodWriter.RightColumn =>
+                _renewals.Values.Where(r => r.GetAttributeValue<EntityReference>("sprk_rightid")?.Id == value),
+            _ => throw new InvalidOperationException($"Unexpected query {q.EntityName}.{condition.AttributeName}"),
+        };
+        return new EntityCollection(rows.Select(Copy).ToList());
+    }
+
+    /// <summary>All or nothing: every request is checked against a copy of the state, and the copy replaces the state only at the end.</summary>
+    private void Apply(IReadOnlyList<OrganizationRequest> requests)
+    {
+        var renewals = _renewals.ToDictionary(kv => kv.Key, kv => Copy(kv.Value));
+        var rights = _rights.ToDictionary(kv => kv.Key, kv => Copy(kv.Value));
+        foreach (var request in requests)
+        {
+            switch (request)
+            {
+                case CreateRequest { Target: var row } when row.LogicalName == IpRenewalPeriodWriter.Table:
+                    if (row.Id == Guid.Empty || renewals.ContainsKey(row.Id))
+                        throw new InvalidOperationException("Duplicate key: a record with that id already exists.");
+                    var created = Copy(row);
+                    created["createdby"] = new EntityReference("systemuser", Me);
+                    created["modifiedby"] = new EntityReference("systemuser", Me);
+                    renewals[row.Id] = created;
+                    break;
+                case UpdateRequest { Target: var row }:
+                    var table = row.LogicalName == IpRenewalPeriodWriter.Table ? renewals : rights;
+                    if (!table.TryGetValue(row.Id, out var stored))
+                        throw new InvalidOperationException("Does not exist.");
+                    foreach (var (k, v) in row.Attributes)
+                        stored[k] = v;
+                    stored["modifiedby"] = new EntityReference("systemuser", Me);
+                    break;
+                default:
+                    throw new InvalidOperationException($"Unexpected request {request.GetType().Name}.");
+            }
+        }
+
+        _renewals.Clear();
+        foreach (var kv in renewals)
+            _renewals[kv.Key] = kv.Value;
+        _rights.Clear();
+        foreach (var kv in rights)
+            _rights[kv.Key] = kv.Value;
+    }
+
+    private static Entity Copy(Entity e)
+    {
+        var copy = new Entity(e.LogicalName, e.Id);
+        foreach (var (k, v) in e.Attributes)
+            copy[k] = v;
+        return copy;
+    }
+}

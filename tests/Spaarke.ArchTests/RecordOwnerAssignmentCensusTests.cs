@@ -69,8 +69,8 @@ public class RecordOwnerAssignmentCensusTests
         // spaarke-ip-module-r1 task 050: the right's class rows and design item rows. No server create exists yet; task 051's
         // write path creates them through RecordCreationService, like the rows above.
         "sprk_iptrademarkclass", "sprk_ipdesignitem",
-        // spaarke-ip-module-r1 task 060: the right's renewal period rows. No server create exists yet; task 063's engine-output
-        // path creates them through RecordCreationService, like the rows above.
+        // spaarke-ip-module-r1 task 060: the right's renewal period rows. Task 063's W3 writer (IpRenewalPeriodWriter, Routed below)
+        // creates them as the application with a deterministic id, through the resolver.
         "sprk_iprenewal",
         // spaarke-ip-module-r1 task 037b (b1): the family's wizard run rows, created only by IpWizardRunWriter as the application,
         // owned through the resolver as the family's child (Routed below).
@@ -243,6 +243,12 @@ public class RecordOwnerAssignmentCensusTests
             + "IpCreatingActionWriterGuardTests). The Action is the right's child (RecordOwnershipContext.ForChild over sprk_regardingipright, "
             + "secure-if-any), so a Secure family's Action is the Secure owners'; any answer that is not Owned throws RecordOwnerUnresolvedException "
             + "and nothing is written. No requester is named, so no creator person is stamped."),
+        new CensusEntry("IpRenewalPeriodWriter.cs", "sprk_iprenewal", 1, Disposition.Routed,
+            "spaarke-ip-module-r1 task 063 (slice 063a; contract §3.3 W3, uac-r2 conditions 2026-12-17): THE app-only writer of the rules engine's "
+            + "renewal period row (createdonbehalfby null; no principal; its callers pinned empty until rules task 405, "
+            + "IpRenewalPeriodWriterCallerGuardTests). The row is the right's child (RecordOwnershipContext.ForChild over sprk_rightid and the family "
+            + "stamp, secure-if-any), resolved at write time; an answer that is not Owned is refused (ip_renewal.owner_unresolved) and nothing is "
+            + "written. No requester is named, so no creator person is stamped."),
         new CensusEntry("CommunicationParticipantIndexer.cs", "sprk_communicationparticipant", 1, Disposition.Routed,
             "Participant index rows name the people on a message — content of it (ContentOf); a refusal writes none "
             + "(best-effort index, self-heals next pass)."),
@@ -4609,6 +4615,8 @@ public class RecordOwnerAssignmentCensusTests
         ["TodoGenerationService.cs"] = "scheduled to-do generation: system work",
         ["DataverseObservationMirror.cs"] = "insight observation mirror: system work",
         ["DirectThreadAccessService.cs"] = "Direct thread (E2): owned by the caller themselves, never filed under a record",
+        ["IpRenewalPeriodWriter.cs"] = "scheduled renewal periods: nobody asked (the rules engine's W3 output, app-only, no principal; "
+            + "spaarke-ip-module-r1 task 063, uac-r2 condition f)",
         ["SignalReevaluationJob.cs"] = "job-raised Signals (the nightly pass and the event triggers, through the same evaluate-plan-write path): "
             + "nobody asked, so SignalWriteRequest.RequestedBy is null (ontology task 143)",
     };
