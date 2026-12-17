@@ -450,6 +450,23 @@ public sealed class IpCreatingActionRaiseTests
     // =====================================================================================
 
     [Fact]
+    public async Task AnUnavailableEngine_IsLoggedByItsCode_AndTheCreateHookLeavesTheResponseUnchanged()
+    {
+        // Owner decision B, 2026-12-17: Unavailable (a retryable engine fault) is logged like a refusal and never changes the right write's answer.
+        AddRight(FilingTypeFiling, filing: FilingDay);
+        _engine.Outcome = new IpRaiseOutcome(IpRaiseOutcomeKind.Unavailable, "rules.ip_entry.unavailable");
+        var context = ContextWith(Raiser());
+
+        await IpCreatingActionRaiser.AfterCreateHookAsync(context, "sprk_ipright", Right, NullLogger.Instance);
+
+        _engine.Calls.Should().ContainSingle();
+        _events.Should().ContainSingle("the Action stands; only the engine could not take it now");
+        _log.Messages.Should().Contain(m => m.Contains("rules.ip_entry.unavailable") && m.Contains(Right.ToString()));
+        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+        context.Response.HasStarted.Should().BeFalse();
+    }
+
+    [Fact]
     public async Task TheCreateHook_RunsForARightOnly()
     {
         AddRight(FilingTypeFiling, filing: FilingDay);

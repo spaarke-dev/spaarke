@@ -22,8 +22,14 @@ internal enum IpRaiseOutcomeKind
     /// <summary>The engine had already accepted this Action (its own idempotency).</summary>
     AlreadyEnqueued,
 
-    /// <summary>The engine refused the Action; <see cref="IpRaiseOutcome.Code"/> names why.</summary>
+    /// <summary>The engine refused the Action for good; <see cref="IpRaiseOutcome.Code"/> names why (server logs only).</summary>
     Refused,
+
+    /// <summary>
+    /// The engine could not answer now (a retryable read or submit fault): nothing was enqueued, and a retry may succeed. It is logged by the
+    /// raiser like a refusal and never changes the right write's result (owner decision B). Added with <c>RulesEngineIpGateway</c>.
+    /// </summary>
+    Unavailable,
 }
 
 /// <summary>The gateway's answer to one raise: a kind and a stable code (never content).</summary>
@@ -42,10 +48,10 @@ internal sealed record IpRaiseOutcome(IpRaiseOutcomeKind Kind, string Code)
 /// written (<see cref="IpCreatingActionRaiser"/>, its one caller). In-process; no public endpoint (OQ-2).
 /// </summary>
 /// <remarks>
-/// <para><b>Implementations.</b> <see cref="NoEngineGateway"/> is the default (the engine is not live in R1): it raises nothing. The
-/// engine-backed implementation, <c>RulesEngineIpGateway</c>, is rules-engine-r1 task 412's: it will be the ONE pinned caller of
-/// <c>Sprk.Bff.Api.Services.Rules.Evaluation.IpActionEntry.RaiseAsync</c> (notes/task-062-notes.md, owner decision 2026-12-16) and lands
-/// once 412 is on this branch. Until then nothing here calls the engine.</para>
+/// <para><b>Implementations.</b> <see cref="NoEngineGateway"/> is the default when no rules engine is wired: it raises nothing.
+/// <see cref="RulesEngineIpGateway"/> is the engine-backed one (task 062, owner decision 2026-12-17): it is the ONE pinned caller of
+/// <c>Sprk.Bff.Api.Services.Rules.Evaluation.Ip.IpActionEntry.RaiseAsync</c> (<c>IpActionEntryCallerGuardTests</c>). <c>IpModule</c> picks one
+/// per request scope: the engine's when its entry point is registered, else the default.</para>
 /// <para><b>Contract.</b> <paramref name="actionEventId"/> names an Action the BFF wrote app-only (<c>createdonbehalfby</c> null) through
 /// <see cref="IpCreatingActionWriter"/>; the engine re-reads it and refuses one that is not that shape. <paramref name="actingUserId"/> is the
 /// user who acted on the right, for the engine's record only (uac-r2 ruling 1b): never impersonated. A throw or a refusal never changes the
