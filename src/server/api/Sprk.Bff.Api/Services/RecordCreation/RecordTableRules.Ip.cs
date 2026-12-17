@@ -107,14 +107,18 @@ internal static partial class RecordTableRules
             // never sets or clears it, and a mapping rule never targets it; a user's edit adds to it and a confirmed push removes from it.
             // Task 037b (uac-r2 b2b pass 1, F4 (b)): the family wizard's run key (IpWizardRunKeyRoute.Columns) is the member writer's alone:
             // refused to every generic create and update and never mapped; the member create reaches it through the typed route only.
+            // Task 063 (uac-r2 pass 1 F3): the next renewal date is the W3 renewal writer's alone (IpRenewalPeriodWriter, with the period's row
+            // in one transaction): refused to every generic create and update and never mapped. A native edit is restored by the engine's
+            // next re-send of the open period.
             WriterOnlyColumns = Columns(
             [
                 .. IpStatusRules.DerivedColumns, .. referenceNumber, IpFieldOwnership.LocalFieldsColumn, .. landing, .. IpWizardRunKeyRoute.Columns,
+                Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter.NextRenewalDateColumn,
             ]),
             MappingProtectedColumns = Columns(
             [
                 .. IpStatusRules.DerivedColumns, familyStamp, .. referenceNumber, .. IpIdentity.DerivedColumns, IpFieldOwnership.LocalFieldsColumn,
-                .. landing, .. IpWizardRunKeyRoute.Columns,
+                .. landing, .. IpWizardRunKeyRoute.Columns, Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter.NextRenewalDateColumn,
             ]),
             // Task 023 (DEF-8, decided 2026-12-08 on the owner's E1 pattern: lock + typed change, no generic update hook): the stage and
             // closed reason move only through the typed stage change; the procedural parent and the fact columns the classification reads

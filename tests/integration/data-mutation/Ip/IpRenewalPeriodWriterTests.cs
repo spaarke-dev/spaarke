@@ -179,6 +179,101 @@ public sealed class IpRenewalPeriodWriterTests
     }
 
     // =====================================================================================
+    // uac-r2 pass 1 (task 063a): the right's next renewal date, paid by another channel, the restore Warning, a dead period
+    // =====================================================================================
+
+    [Fact]
+    public async Task AUsersEditOfTheRightsNextRenewalDate_IsRestoredByAReSend_AsOneRightUpdate()
+    {
+        await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        _rights[Right][IpRenewalPeriodWriter.NextRenewalDateColumn] = new DateTime(2031, 1, 1); // a native edit
+        _rights[Right]["modifiedby"] = new EntityReference("systemuser", Person);
+
+        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Updated, IdOf(4), IpRenewalPeriodRules.UpdatedCode));
+        _rights[Right].GetAttributeValue<DateTime>(IpRenewalPeriodWriter.NextRenewalDateColumn).Should().Be(new DateTime(2026, 6, 1));
+        var update = _transactions[^1].Should().ContainSingle("the row needs nothing: one right update").Subject.Should().BeOfType<UpdateRequest>().Subject;
+        update.Target.LogicalName.Should().Be(IpRenewalPeriodWriter.RightTable);
+        update.Target.Attributes.Keys.Should().Equal(IpRenewalPeriodWriter.NextRenewalDateColumn);
+        _log.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains(IpRenewalPeriodRules.EngineValueRestoredCode));
+
+        // Nothing differs now: the next re-send writes nothing.
+        (await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None)).Outcome.Should().Be(IpRenewalWriteOutcome.AlreadyWritten);
+        _transactions.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task AReSendOfARecordedPeriod_NeverMovesTheRightsDateBack()
+    {
+        await Writer().WriteAsync(IpRenewalSamples.Period(3, due: new LocalDate(2025, 6, 1)), CancellationToken.None);
+        _renewals[IdOf(3)]["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomePaid);
+        await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+
+        var result = await Writer().WriteAsync(IpRenewalSamples.Period(3, due: new LocalDate(2025, 6, 1)), CancellationToken.None);
+
+        result.Outcome.Should().Be(IpRenewalWriteOutcome.AlreadyWritten);
+        _rights[Right].GetAttributeValue<DateTime>(IpRenewalPeriodWriter.NextRenewalDateColumn).Should().Be(new DateTime(2026, 6, 1));
+        _transactions.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task APeriodPaidByAnotherChannel_NeverWritesTheRightsNextRenewalDate()
+    {
+        // Its due date is before the renewal service start (in the past); task 064's completion raise moves the series on.
+        var result = await Writer().WriteAsync(IpRenewalSamples.Period(1, paidOtherChannel: true), CancellationToken.None);
+
+        result.Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+        _transactions.Should().ContainSingle().Which.Should().ContainSingle().Which.Should().BeOfType<CreateRequest>();
+        _rights[Right].GetAttributeValue<DateTime>(IpRenewalPeriodWriter.NextRenewalDateColumn).Should().Be(OldNextRenewal);
+    }
+
+    [Fact]
+    public async Task APaidOtherChannelReSend_ToAnOpenRow_NeverSetsTheOutcomeOnUpdate()
+    {
+        // U2: the outcome is W5's; W3 sets it at create only (K7). The re-send updates the engine columns only.
+        await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+
+        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4, due: new LocalDate(2026, 7, 1), paidOtherChannel: true), CancellationToken.None);
+
+        result.Outcome.Should().Be(IpRenewalWriteOutcome.Updated);
+        var update = _transactions[^1].Should().ContainSingle("no right update for a period paid by another channel").Subject
+            .Should().BeOfType<UpdateRequest>().Subject.Target;
+        update.Attributes.Keys.Should().BeEquivalentTo(IpRenewalPeriodWriter.EngineColumns);
+        update.Contains(IpRenewalPeriodWriter.OutcomeColumn).Should().BeFalse();
+        _renewals[IdOf(4)].Contains(IpRenewalPeriodWriter.OutcomeColumn).Should().BeFalse("the row stays open");
+        _rights[Right].GetAttributeValue<DateTime>(IpRenewalPeriodWriter.NextRenewalDateColumn).Should().Be(new DateTime(2026, 6, 1));
+    }
+
+    [Fact]
+    public async Task TheRestoreWarning_FiresWhenOnlyModifiedOnBehalfOfIsSet()
+    {
+        // U1: modifiedby is the application, but the edit was on a person's behalf.
+        await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        _renewals[IdOf(4)]["sprk_duedate"] = new DateTime(2030, 1, 1);
+        _renewals[IdOf(4)]["modifiedonbehalfby"] = new EntityReference("systemuser", Person);
+
+        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+
+        result.Outcome.Should().Be(IpRenewalWriteOutcome.Updated);
+        _renewals[IdOf(4)].GetAttributeValue<EntityReference>("modifiedby").Id.Should().Be(Me);
+        _log.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning).Which.Message.Should().Contain(IpRenewalPeriodRules.EngineValueRestoredCode);
+    }
+
+    [Fact]
+    public async Task AReplannedCancelledPeriod_IsAlreadyWritten_WithAClosedPeriodWarning()
+    {
+        await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        _renewals[IdOf(4)]["sprk_outcome"] = new OptionSetValue(100000004); // Cancelled (an undo, contract §3.4 step 6)
+
+        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+
+        result.Outcome.Should().Be(IpRenewalWriteOutcome.AlreadyWritten);
+        _log.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains(IpRenewalPeriodRules.ClosedPeriodReplannedCode));
+        _transactions.Should().ContainSingle("nothing is written for a dead period, the right's date included");
+    }
+
+    // =====================================================================================
     // The invariant
     // =====================================================================================
 
@@ -273,13 +368,19 @@ public sealed class IpRenewalPeriodWriterTests
     [Fact]
     public async Task ACreateThatMeetsTheApplicationsOwnRow_IsJudgedAgain_AndIsAlreadyWritten()
     {
+        // A concurrent W3 delivery (outside the lease) commits the row and the right's date in its own transaction first.
         var period = IpRenewalSamples.Period(4);
-        _beforeApply = _ => { _beforeApply = null; _renewals[IdOf(4)] = StoredRowFor(period, Me); };
+        _beforeApply = _ =>
+        {
+            _beforeApply = null;
+            _renewals[IdOf(4)] = StoredRowFor(period, Me);
+            _rights[Right][IpRenewalPeriodWriter.NextRenewalDateColumn] = new DateTime(2026, 6, 1);
+        };
 
         var result = await Writer().WriteAsync(period, CancellationToken.None);
 
-        result.Outcome.Should().Be(IpRenewalWriteOutcome.AlreadyWritten);
-        _rights[Right].GetAttributeValue<DateTime>("sprk_nextrenewaldate").Should().Be(OldNextRenewal, "the failed transaction applied nothing");
+        result.Outcome.Should().Be(IpRenewalWriteOutcome.AlreadyWritten, "the right is read again with the row it met, so nothing is re-asserted");
+        _transactions.Should().ContainSingle("only the failed create, which applied nothing");
     }
 
     [Fact]

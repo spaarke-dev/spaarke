@@ -194,6 +194,22 @@ internal sealed class IpRenewalPeriodWriter
                 case IpRenewalDecisionKind.Refuse:
                     return Refused(period, id, decision.Code);
                 case IpRenewalDecisionKind.AlreadyWritten:
+                    if (decision.ClosedReplanned)
+                    {
+                        _logger.LogWarning("[IP-RENEWAL] closed period re-planned | RightId: {RightId} | RenewalId: {RenewalId} | RunId: {RunId} | Code: {Code}",
+                            period.RightId, id, period.RunId, IpRenewalPeriodRules.ClosedPeriodReplannedCode);
+                    }
+
+                    // uac-r2 pass 1 F3: the row needs nothing, but a user's edit of the right's next renewal date is restored by a re-send,
+                    // as a single right update.
+                    if (IpRenewalPeriodRules.RightDateToRestore(period, atId, right.NextRenewalDate))
+                    {
+                        await _entities.ExecuteTransactionAsync([.. RightUpdate(period)], ct).ConfigureAwait(false);
+                        _logger.LogWarning("[IP-RENEWAL] engine values restored | RightId: {RightId} | RenewalId: {RenewalId} | Code: {Code}",
+                            period.RightId, id, IpRenewalPeriodRules.EngineValueRestoredCode);
+                        return Done(IpRenewalWriteOutcome.Updated, period, id, IpRenewalPeriodRules.UpdatedCode);
+                    }
+
                     return Done(IpRenewalWriteOutcome.AlreadyWritten, period, id, decision.Code);
                 case IpRenewalDecisionKind.Update:
                     await _entities.ExecuteTransactionAsync(
@@ -219,6 +235,11 @@ internal sealed class IpRenewalPeriodWriter
                 // id the fault was something else, and the delivery is retryable.
                 if (await RowAtAsync(id, ct).ConfigureAwait(false) is null)
                     throw;
+
+                // The row it met came with its writer's own right update: the right is read again before the row is judged.
+                if (await ActiveRightFamilyAsync(period.RightId, ct).ConfigureAwait(false) is not { } fresh)
+                    return Refused(period, id, IpRenewalPeriodRules.RightUnavailableCode);
+                right = fresh;
             }
         }
     }
@@ -274,10 +295,13 @@ internal sealed class IpRenewalPeriodWriter
         row[RuleVersionColumn] = IpRenewalPeriodRules.RuleVersionText(period.RuleVersion);
     }
 
-    /// <summary>The right's next renewal date, in the same transaction; nothing when the engine gives none.</summary>
+    /// <summary>
+    /// The right's next renewal date, in the same transaction; nothing when the engine gives none, and nothing for a period paid by another
+    /// channel (uac-r2 pass 1: its due date is in the past, before the renewal service start; task 064's completion raise moves the series on).
+    /// </summary>
     private static IEnumerable<OrganizationRequest> RightUpdate(IpRenewalPeriod period)
     {
-        if (period.NextRenewalDate is not { } next)
+        if (period.PaidOtherChannel || period.NextRenewalDate is not { } next)
             yield break;
         yield return new UpdateRequest
         {
@@ -287,16 +311,20 @@ internal sealed class IpRenewalPeriodWriter
 
     private static DateTime DateValue(DateOnly date) => date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified);
 
-    private sealed record RightFacts(Guid? FamilyId);
+    private sealed record RightFacts(Guid? FamilyId, DateOnly? NextRenewalDate);
 
     private async Task<RightFacts?> ActiveRightFamilyAsync(Guid rightId, CancellationToken ct)
     {
-        var query = new QueryExpression(RightTable) { ColumnSet = new ColumnSet(RightStateColumn, RightFamilyColumn), TopCount = 1 };
+        var query = new QueryExpression(RightTable)
+        {
+            ColumnSet = new ColumnSet(RightStateColumn, RightFamilyColumn, NextRenewalDateColumn),
+            TopCount = 1,
+        };
         query.Criteria.AddCondition(RightIdColumn, ConditionOperator.Equal, rightId);
         var row = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities.FirstOrDefault();
         if (row is null || row.GetAttributeValue<OptionSetValue>(RightStateColumn)?.Value != 0)
             return null;
-        return new RightFacts(row.GetAttributeValue<EntityReference>(RightFamilyColumn)?.Id);
+        return new RightFacts(row.GetAttributeValue<EntityReference>(RightFamilyColumn)?.Id, DateOf(row, NextRenewalDateColumn));
     }
 
     private async Task<IpRenewalRow?> RowAtAsync(Guid id, CancellationToken ct)

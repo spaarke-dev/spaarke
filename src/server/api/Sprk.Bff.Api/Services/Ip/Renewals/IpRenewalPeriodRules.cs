@@ -46,7 +46,10 @@ internal enum IpRenewalDecisionKind
 
 /// <summary>The decision, its code, and for <see cref="IpRenewalDecisionKind.Update"/> whether someone other than the application had
 /// touched the row since W3 wrote it (the update then restores the engine's values, <see cref="IpRenewalPeriodRules.EngineValueRestoredCode"/>).</summary>
-internal sealed record IpRenewalDecision(IpRenewalDecisionKind Kind, string Code, bool Restored = false);
+/// <remarks><c>ClosedReplanned</c>: an <see cref="IpRenewalDecisionKind.AlreadyWritten"/> for a period whose row is not payable or
+/// cancelled (not recorded, contract 1.3.0 §3.4 step 5): the engine re-planned a dead period, which W3 never reopens (Warning
+/// <see cref="IpRenewalPeriodRules.ClosedPeriodReplannedCode"/>).</remarks>
+internal sealed record IpRenewalDecision(IpRenewalDecisionKind Kind, string Code, bool Restored = false, bool ClosedReplanned = false);
 
 /// <summary>
 /// spaarke-ip-module-r1 task 063 (slice 063a): the pure rules of W3, the one-open-period invariant and the row identity. No I/O.
@@ -106,6 +109,19 @@ internal static class IpRenewalPeriodRules
     /// <summary>Warning on an Update: the row had been touched by someone other than the application, and W3 restored the engine's values.</summary>
     internal const string EngineValueRestoredCode = "ip_renewal.engine_value_restored";
 
+    /// <summary>
+    /// Warning on an AlreadyWritten: the engine re-planned a period whose row at the id is not payable or cancelled. Contract 1.3.0 counts only
+    /// paid, paid by another channel and abandoned as recorded (§3.4 step 5; §2.4 raises nothing for not payable or cancelled), so the dead row
+    /// is not history and W3 does not reopen it: without this Warning the engine would get AlreadyWritten for it forever, silently.
+    /// </summary>
+    internal const string ClosedPeriodReplannedCode = "ip_renewal.closed_period_replanned";
+
+    /// <summary>The length of <c>sprk_engineruleref</c> (Set-IpRenewalSchema.ps1): a longer rule key is refused, never truncated.</summary>
+    internal const int RuleRefMaxLength = 100;
+
+    /// <summary>The length of <c>sprk_engineruleversion</c> (Set-IpRenewalSchema.ps1).</summary>
+    internal const int RuleVersionMaxLength = 50;
+
     /// <summary>The basis kind choice (<c>sprk_basiskind</c>, Set-IpRenewalSchema.ps1) by W3 <c>basisDateKind</c> code.</summary>
     private static readonly IReadOnlyDictionary<string, long> BasisKinds = new Dictionary<string, long>(StringComparer.Ordinal)
     {
@@ -130,6 +146,10 @@ internal static class IpRenewalPeriodRules
         if (period.ThroughPeriodNumber is { } through && (through < period.PeriodNumber || through > MaxPeriod))
             return PayloadInvalidCode;
         if (period.BasisDateKind is { } kind && !BasisKinds.ContainsKey(kind))
+            return PayloadInvalidCode;
+        // uac-r2 pass 1 known limit (fixed): a value longer than its column would fail the transaction every time, a retryable fault that
+        // never clears. It is refused (final) instead.
+        if (period.RuleKey.Length > RuleRefMaxLength || RuleVersionText(period.RuleVersion).Length > RuleVersionMaxLength)
             return PayloadInvalidCode;
         return null;
     }
@@ -210,9 +230,14 @@ internal static class IpRenewalPeriodRules
                     : new IpRenewalDecision(IpRenewalDecisionKind.Update, UpdatedCode, Restored: TouchedByOthers(atId, me));
             }
 
-            // Not open (recorded, not payable, cancelled): history stays. The same values are a re-send; other values are refused.
+            // Not open (recorded, not payable, cancelled): history stays. The same values are a re-send; other values are refused. A not
+            // payable or cancelled row is not recorded (contract 1.3.0), so a re-send of it is the engine re-planning a dead period: said.
             if (matches)
-                return new IpRenewalDecision(IpRenewalDecisionKind.AlreadyWritten, AlreadyWrittenCode);
+            {
+                return new IpRenewalDecision(IpRenewalDecisionKind.AlreadyWritten, AlreadyWrittenCode,
+                    ClosedReplanned: !IpFactCodes.IsRecordedOutcome(atId.Outcome));
+            }
+
             return new IpRenewalDecision(IpRenewalDecisionKind.Refuse,
                 IpFactCodes.IsRecordedOutcome(atId.Outcome) ? PeriodRecordedCode : PeriodNotOpenCode);
         }
@@ -229,6 +254,16 @@ internal static class IpRenewalPeriodRules
 
         return new IpRenewalDecision(IpRenewalDecisionKind.Create, WrittenCode);
     }
+
+    /// <summary>
+    /// Whether an AlreadyWritten re-send must re-assert the right's <c>sprk_nextrenewaldate</c> (uac-r2 pass 1 F3): only for the OPEN row at
+    /// the id (the current period; a recorded row's re-send must not move the right back to an older date), only when the engine gives a date
+    /// and the period is not paid by another channel (its date is past; task 064's completion raise moves the series on), and only when the
+    /// stored date differs.
+    /// </summary>
+    internal static bool RightDateToRestore(IpRenewalPeriod period, IpRenewalRow? atId, DateOnly? storedNextRenewalDate) =>
+        atId is not null && IpFactCodes.IsOpenOutcome(atId.Outcome) && !period.PaidOtherChannel
+        && period.NextRenewalDate is { } next && storedNextRenewalDate != next;
 
     /// <summary>The readable title W3 gives a new row (<c>sprk_name</c>): "Year 4", "Term 2", "Maintenance 3", "Period 5".</summary>
     internal static string NameOf(IpRenewalPeriod period)

@@ -209,6 +209,80 @@ public class IpRenewalPeriodRulesTests
 }
 
 /// <summary>Shared samples for the W3 tests (domain and data-mutation).</summary>
+public class IpRenewalPeriodRulesPass1Tests
+{
+    private static readonly Guid Me = IpRenewalSamples.Me;
+    private static readonly Guid Person = IpRenewalSamples.Person;
+    private const long NotPayable = 100000002;
+    private const long Cancelled = 100000004;
+
+    [Fact]
+    public void ARuleKeyLongerThanItsColumn_IsRefusedFinal_NotRetried()
+    {
+        // uac-r2 pass 1 known limit (fixed): sprk_engineruleref holds 100 characters. A longer key would fail every transaction (retryable,
+        // never clearing); it is refused as a payload W3 cannot write.
+        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(4, ruleKey: new string('K', 101)), Me, null, [])
+            .Should().Be(new IpRenewalDecision(IpRenewalDecisionKind.Refuse, IpRenewalPeriodRules.PayloadInvalidCode));
+        IpRenewalPeriodRules.ShapeProblem(IpRenewalSamples.Period(4, ruleKey: new string('K', IpRenewalPeriodRules.RuleRefMaxLength))).Should().BeNull();
+        IpRenewalPeriodRules.RuleVersionText(int.MinValue).Length.Should().BeLessThanOrEqualTo(IpRenewalPeriodRules.RuleVersionMaxLength,
+            "an int version always fits its column; the check stays for a future text version");
+    }
+
+    [Theory]
+    [InlineData(NotPayable)]
+    [InlineData(Cancelled)]
+    public void AReSendOfANotPayableOrCancelledPeriod_IsAlreadyWritten_AndSaysTheClosedPeriodWasReplanned(long outcome)
+    {
+        // Contract 1.3.0 §3.4 step 5: recorded = paid, paid by another channel, abandoned. A not payable or cancelled row is dead, not history.
+        var p = IpRenewalSamples.Period(4);
+        var dead = IpRenewalSamples.RowFor(p) with { Outcome = outcome };
+
+        IpRenewalPeriodRules.Decide(p, Me, dead, []).Should().Be(
+            new IpRenewalDecision(IpRenewalDecisionKind.AlreadyWritten, IpRenewalPeriodRules.AlreadyWrittenCode, ClosedReplanned: true));
+        IpRenewalPeriodRules.Decide(p, Me, dead with { Outcome = IpFactCodes.OutcomePaid }, []).ClosedReplanned
+            .Should().BeFalse("a recorded period's re-send is an ordinary re-send");
+        IpRenewalPeriodRules.LastRecordedPeriod([(4, dead)]).Should().BeNull("not counted as recorded");
+    }
+
+    [Fact]
+    public void TheRestoreWarning_FiresWhenOnlyModifiedOnBehalfOfIsSet()
+    {
+        // U1: the application last modified the row, but on someone's behalf: that is a person's edit too.
+        var p = IpRenewalSamples.Period(4);
+        var row = IpRenewalSamples.RowFor(p) with { ModifiedBy = Me, ModifiedOnBehalfBy = Person, PeriodNumber = 9 };
+
+        IpRenewalPeriodRules.Decide(p, Me, row, []).Should().Be(
+            new IpRenewalDecision(IpRenewalDecisionKind.Update, IpRenewalPeriodRules.UpdatedCode, Restored: true));
+    }
+
+    [Fact]
+    public void TheRightsDate_IsReassertedOnlyForTheOpenRow_WhenItDiffers_AndNeverForAPeriodPaidByAnotherChannel()
+    {
+        var p = IpRenewalSamples.Period(4);
+        var open = IpRenewalSamples.RowFor(p);
+
+        IpRenewalPeriodRules.RightDateToRestore(p, open, new DateOnly(2031, 1, 1)).Should().BeTrue();
+        IpRenewalPeriodRules.RightDateToRestore(p, open, null).Should().BeTrue();
+        IpRenewalPeriodRules.RightDateToRestore(p, open, p.NextRenewalDate).Should().BeFalse("nothing differs");
+        IpRenewalPeriodRules.RightDateToRestore(p, open with { Outcome = IpFactCodes.OutcomePaid }, new DateOnly(2031, 1, 1))
+            .Should().BeFalse("a recorded period's re-send never moves the right back to its older date");
+        IpRenewalPeriodRules.RightDateToRestore(p, null, new DateOnly(2031, 1, 1)).Should().BeFalse();
+        IpRenewalPeriodRules.RightDateToRestore(IpRenewalSamples.Period(4, paidOtherChannel: true), open, new DateOnly(2031, 1, 1))
+            .Should().BeFalse("a period paid by another channel never writes the right's date");
+    }
+
+    [Fact]
+    public void TheNextRenewalDate_IsTheWritersAlone_RefusedToEveryGenericWrite_AndNeverMapped()
+    {
+        // uac-r2 pass 1 F3: the right's sprk_nextrenewaldate is writer-only and mapping-protected.
+        Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.RefuseWriterOnlyColumns("sprk_ipright", ["sprk_nextrenewaldate"])
+            .Should().NotBeNull();
+        Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.RefuseWriterOnlyColumns("sprk_ipright", ["sprk_expirydate"])
+            .Should().BeNull("must not fire: an ordinary column");
+        Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.Get("sprk_ipright").MappingProtectedColumns.Should().Contain("sprk_nextrenewaldate");
+    }
+}
+
 internal static class IpRenewalSamples
 {
     internal static readonly Guid Right = Guid.Parse("06300000-0000-4000-8000-0000000000a1");
@@ -220,7 +294,7 @@ internal static class IpRenewalSamples
     /// <summary>A period as the engine raises it: by default year 4 of an annuity, basis grant date 2022-06-01, due 2026-06-01.</summary>
     internal static IpRenewalPeriod Period(
         int period, int? through = null, string? kind = "GRANT", LocalDate? due = null, string? designItem = null, bool? paidOtherChannel = null,
-        Guid? right = null)
+        Guid? right = null, string ruleKey = "EP-PAT-ANNUITY")
     {
         var dueDate = due ?? new LocalDate(2026, 6, 1);
         var intent = new RaiseRenewalIntent
@@ -230,7 +304,7 @@ internal static class IpRenewalSamples
             Gate = ContentGate.Auto,
             Trace = new DerivationTrace
             {
-                Rule = new PlanRuleReference { RuleKey = "EP-PAT-ANNUITY", Version = 3, ContentHash = "sha256:" + new string('0', 64) },
+                Rule = new PlanRuleReference { RuleKey = ruleKey, Version = 3, ContentHash = "sha256:" + new string('0', 64) },
                 EffectiveDate = new LocalDate(2026, 1, 1),
                 Steps = [],
                 Facts = [],
