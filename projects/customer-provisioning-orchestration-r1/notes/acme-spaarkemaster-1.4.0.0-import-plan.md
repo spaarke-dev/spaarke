@@ -1,5 +1,19 @@
 # ACME: SpaarkeMaster 1.4.0.0 import plan (2026-12-16)
 
+> **Amended 2026-12-17: the package is now 1.4.0.1. 1.4.0.0 will not be imported.**
+>
+> - **Why:** the owner decided that Core User keeps outbox Read at Deep, so it reads its unit's notices ("We do want core users to be able to read and reply to messages (and all records) in their business unit/team"; uac-r2 session: "Notices too"). 1.4.0.1 (PR #4388, `7f24de205b`, uac-r2 ACCEPT) changes only that line from 1.4.0.0.
+> - **Package identity:** `dataverse-solutions-latest.json` must read SpaarkeMaster **1.4.0.1**, buildId **2026.12.17-538** (PR #4388 merged as `353d811eb2`; publish run 50066827416; managed SHA-256 `31fc2d40…5f85a0`). The dispatch script checks both and refuses anything else. The BFF stays at intake `buildId` 2026.12.09-256.
+> - **Expectations file:** `spaarkemaster-1.4.0.1.json`, wherever this plan says 1.4.0.0's.
+> - **Expected diff from the baseline (replaces step 3's):**
+>   - Core User loses the 6 non-Read outbox privileges, and its outbox **Read stays at Deep, unchanged**;
+>   - Basic User gains outbox Read at Basic;
+>   - Ontology Service gains AppendTo on `sprk_ipfamily` and `sprk_ipright` at Global;
+>   - nothing else changes.
+> - **Step 6a:** no change, since nobody loses Read.
+> - **The Active-layer fallback stays:** if Core User keeps the 6 privileges, stop and report to uac-r2.
+> - **Everything else below still applies:** pre-checks, rollback script, conditions and after-run checks.
+
 The owner asked for this plan on 2026-12-16 ("Yes, plan it"). uac-r2 reviews it. Each live step below needs its own owner OK. This session runs every step; uac-r2 runs none.
 
 Evidence files (member ids, role snapshots) stay in the session scratchpad, never in git. This file records counts and role names only.
