@@ -76,3 +76,7 @@ uac-r2 agrees: W3 writes only the sprk_iprenewal row and sprk_ipright.sprk_nextr
 - **d.** Task updates and ownership are the engine's (checked in rules 405's review, not here).
 - **e.** The in-request path (InteractiveRulesService.CommitAsync → IPlanExecutor) is acceptable only while RightSource is unset (RightSourceWiringGuardTests). **If RightSource is ever wired, W3 and 405 go back to uac-r2 first.** An in-request commit must run on the engine's app-only facts (2b), and the user's own check must be added. The W3 caller pin names the 405 executor method only, never CommitAsync.
 - **f.** WriteAsync takes no principal. RequestedBy and sprk_createdbyperson stay null (the PersonLessWriters entry).
+
+## Owner decision 2026-12-17: the renewal Tasks are the engine's
+
+Owner: "yes renewals rules should be in the rules engine". The rules engine computes the schedule and writes the renewal's deadline Tasks (its own CreateTask intents). W3 writes only the sprk_iprenewal period row and sprk_ipright.sprk_nextrenewaldate. This replaces design §9.3's "tasks written by the same BFF operation" and contract §3.3's tasks payload. uac-r2 conditions a-f apply. Design and contract text to be updated in this task.
