@@ -361,10 +361,11 @@ internal sealed class IpFactSource : IIpFactSource
         var renewalOwners = new List<Guid> { subject.Id };
         if (parent is not null)
             renewalOwners.Add(parent.Id);
-        var renewals = (await WhereAsync("sprk_iprenewal", ["sprk_rightid", "sprk_periodnumber", "sprk_outcome", "sprk_paidon"],
+        var renewals = (await WhereAsync("sprk_iprenewal", ["sprk_rightid", "sprk_periodnumber", "sprk_outcome", "sprk_paidon", "sprk_periodscovered"],
             q => q.Criteria.AddCondition("sprk_rightid", ConditionOperator.In, renewalOwners.Cast<object>().ToArray()), ct).ConfigureAwait(false))
             .Where(e => Ref(e, "sprk_rightid") is not null)
-            .Select(e => new IpFactRenewal(Ref(e, "sprk_rightid")!.Value, Int(e, "sprk_periodnumber"), Opt(e, "sprk_outcome"), Date(e, "sprk_paidon")))
+            .Select(e => new IpFactRenewal(Ref(e, "sprk_rightid")!.Value, Int(e, "sprk_periodnumber"), Opt(e, "sprk_outcome"), Date(e, "sprk_paidon"),
+                Int(e, "sprk_periodscovered")))
             .ToList();
 
         IReadOnlyList<IpPartyRules.OwnershipRow> familyOwners = [];

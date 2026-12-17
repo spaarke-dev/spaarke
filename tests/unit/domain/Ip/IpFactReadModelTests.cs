@@ -335,6 +335,22 @@ public class IpFactReadModelTests
     }
 
     [Fact]
+    public void Renewal_LastRecordedPeriod_CountsThroughThePeriodsARecordedBlockCovers()
+    {
+        // Task 063: a recorded block (periods 3 to 5, covered 3) records through 5; an open block counts nothing; null covered reads as 1.
+        var doc = Fixtures.Build("patent-family.json", "pat-ep-up", coveredRenewals:
+        [
+            (1, 100000000, null), (3, 100000001, 3), (6, null, 4),
+        ]);
+
+        doc["renewal"]!["lastRecordedPeriod"]!.GetValue<int>().Should().Be(5);
+        doc["renewal"]!["openPeriodNumber"]!.GetValue<int>().Should().Be(6);
+        IpFactCodes.LastPeriodCovered(4, null).Should().Be(4);
+        IpFactCodes.LastPeriodCovered(4, 0).Should().Be(4, "a stored 0 never counts backwards");
+        IpFactCodes.LastPeriodCovered(4, 2).Should().Be(5);
+    }
+
+    [Fact]
     public void Renewal_WithNoRows_IsNull_AndTheParentsLastPaidTermIsReadFromTheParentsRows()
     {
         var doc = Fixtures.Build("patent-family.json", "pat-ep-up", parentRenewals: [(4, 100000000, "2026-03-03"), (5, 100000001, "2026-09-09")]);
@@ -484,7 +500,8 @@ public class IpFactReadModelTests
             (int Period, long? Outcome, string? PaidOn)[]? renewals = null, (int Period, long? Outcome, string? PaidOn)[]? parentRenewals = null,
             (long Instruction, int FromPeriod, string ServiceStart)? rightInstruction = null, long? parentInstruction = null,
             long? familyInstruction = null,
-            (bool IsRight, long Role, string Org, string From, string? To)[]? extraOwners = null)
+            (bool IsRight, long Role, string Org, string From, string? To)[]? extraOwners = null,
+            (int Period, long? Outcome, int? Covered)[]? coveredRenewals = null)
         {
             using var json = JsonDocument.Parse(File.ReadAllText(System.IO.Path.Combine(FindFixtureDirectory(), file)));
             var root = json.RootElement;
@@ -533,7 +550,8 @@ public class IpFactReadModelTests
                 Links = links.Where(l => l.FromRightId == subjectId || l.ToRightId == subjectId || (parentKey is not null && l.FromRightId == Stable(parentKey))).ToList(),
                 Classes = ClassesOf(root, key),
                 DesignItems = DesignItemsOf(root, key),
-                Renewals = RenewalsOf(subjectId, renewals).Concat(parentKey is null ? [] : RenewalsOf(Stable(parentKey), parentRenewals)).ToList(),
+                Renewals = RenewalsOf(subjectId, renewals).Concat(parentKey is null ? [] : RenewalsOf(Stable(parentKey), parentRenewals))
+                    .Concat((coveredRenewals ?? []).Select(r => new IpFactRenewal(subjectId, r.Period, r.Outcome, null, r.Covered))).ToList(),
                 FamilyOwnership = owners.Where(o => o.RightId is null).ToList(),
                 RightOwnership = owners.Where(o => o.RightId == subjectId).ToList(),
                 LinksPending = linksPending,

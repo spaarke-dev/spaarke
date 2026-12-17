@@ -391,7 +391,9 @@ internal static class IpFactReadModel
     {
         if (rows.Count == 0)
             return null;
-        var recorded = rows.Where(r => IpFactCodes.IsRecordedOutcome(r.Outcome) && r.PeriodNumber is not null).Select(r => r.PeriodNumber!.Value).ToList();
+        // Task 063: a recorded block counts through the periods it covers.
+        var recorded = rows.Where(r => IpFactCodes.IsRecordedOutcome(r.Outcome) && r.PeriodNumber is not null)
+            .Select(r => IpFactCodes.LastPeriodCovered(r.PeriodNumber!.Value, r.PeriodsCovered)).ToList();
         var (lastPaid, paidOn) = LastPaid(rows);
         var open = rows.Where(r => IpFactCodes.IsOpenOutcome(r.Outcome) && r.PeriodNumber is not null).Select(r => r.PeriodNumber!.Value).ToList();
         return new JsonObject
@@ -503,8 +505,8 @@ internal sealed record IpFactClass(
 /// <summary>A <c>sprk_ipdesignitem</c> row.</summary>
 internal sealed record IpFactDesignItem(Guid Id, int? ItemNumber, string? LocarnoClass, long? Status);
 
-/// <summary>A <c>sprk_iprenewal</c> row (period, outcome choice value and paid date).</summary>
-internal sealed record IpFactRenewal(Guid RightId, int? PeriodNumber, long? Outcome, DateOnly? PaidOn);
+/// <summary>A <c>sprk_iprenewal</c> row (period, outcome choice value, paid date and, task 063, <c>sprk_periodscovered</c>: null reads as 1).</summary>
+internal sealed record IpFactRenewal(Guid RightId, int? PeriodNumber, long? Outcome, DateOnly? PaidOn, int? PeriodsCovered = null);
 
 /// <summary>
 /// Everything the document of <see cref="Subject"/> is built from. <see cref="Rights"/> holds the subject, its procedural ancestors and the
@@ -716,6 +718,12 @@ internal static class IpFactCodes
 
     /// <summary>An open period: no outcome yet, or on hold. Not payable and cancelled periods are dead, not open.</summary>
     internal static bool IsOpenOutcome(long? v) => v is null or OutcomeOnHold;
+
+    /// <summary>
+    /// The last period a row covers: <c>period + covered − 1</c>, where covered (<c>sprk_periodscovered</c>) counts at least 1 (task 063: a
+    /// block payment records every term it covers). One count for the read model's <c>lastRecordedPeriod</c> and W3's invariant.
+    /// </summary>
+    internal static int LastPeriodCovered(int period, int? covered) => period + Math.Max(covered ?? 1, 1) - 1;
 
     /// <summary>The contract treaty codes of the Yes flags, in the contract's order (the flags are the office row's treaty columns).</summary>
     internal static IReadOnlyList<string> Treaties(bool pct, bool epc, bool up, bool madrid, bool hague, bool paris, bool eu)
