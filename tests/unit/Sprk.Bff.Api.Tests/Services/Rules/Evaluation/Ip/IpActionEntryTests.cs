@@ -33,6 +33,7 @@ public class IpActionEntryTests
     private static readonly Guid ActionId = EvaluationRig.ActionId;
     private const string Filing = "ASSET.FILING.RECORDED";
     private const string NationalPhase = "ASSET.NATIONAL_PHASE_ENTRY.RECORDED";
+    private static readonly DateTime BaseDate = new(2026, 11, 2);
 
     // ── Happy paths ──
 
@@ -441,6 +442,172 @@ public class IpActionEntryTests
         rig.Log.Entries.Should().Contain(e => e.Level == LogLevel.Information && e.Message.Contains("actor sweep"));
     }
 
+    // ── uac-r2 IP 062 pass 2 F2: the base date is the right's own date for the code, at the raise and again in the job ──
+
+    [Theory(DisplayName = "F2 refusal: the Action's base date is not the right's date for its code (a person's edit, or the right's date changed)")]
+    [InlineData(Filing, "action")]
+    [InlineData(Filing, "right")]
+    [InlineData(NationalPhase, "action")]
+    [InlineData(NationalPhase, "right")]
+    public async Task ABaseDateThatIsNotTheRightsDate_IsRefused(string code, string edited)
+    {
+        var rig = await Rig.CreateAsync(code);
+        if (edited == "action")
+            rig.Action[EngineEventColumns.BaseDate] = BaseDate.AddDays(-30);
+        else
+            rig.RightRow[IpCreatingActionBaseDate.RightDateColumnOf(code)!] = BaseDate.AddYears(-1);
+
+        await AssertRefusedAsync(rig, IpActionEntryCodes.BaseDateMismatch);
+    }
+
+    [Theory(DisplayName = "F2 refusal: the right's date for the code is empty or not read (fail closed)")]
+    [InlineData(Filing)]
+    [InlineData(NationalPhase)]
+    public async Task AnEmptyRightDate_IsRefused(string code)
+    {
+        var rig = await Rig.CreateAsync(code);
+        rig.RightRow.Attributes.Remove(IpCreatingActionBaseDate.RightDateColumnOf(code)!);
+
+        await AssertRefusedAsync(rig, IpActionEntryCodes.BaseDateMismatch);
+    }
+
+    [Theory(DisplayName = "F2: each code is checked against its own column only (the other column's date neither passes nor refuses it)")]
+    [InlineData(Filing, IpCreatingActionColumns.RightNationalPhaseEntryDate, IpCreatingActionColumns.RightFilingDate)]
+    [InlineData(NationalPhase, IpCreatingActionColumns.RightFilingDate, IpCreatingActionColumns.RightNationalPhaseEntryDate)]
+    public async Task EachCode_IsCheckedAgainstItsOwnColumn(string code, string otherColumn, string ownColumn)
+    {
+        // Must-not-fire: the other column differs, the own one matches.
+        var rig = await Rig.CreateAsync(code);
+        rig.RightRow[otherColumn] = BaseDate.AddYears(-3);
+        (await rig.RaiseAsync(IpActionTrigger.Created)).State.Should().Be(IpActionEntryState.Enqueued);
+
+        // Must-fire: the other column matches, the own one differs.
+        var refused = await Rig.CreateAsync(code);
+        refused.RightRow[ownColumn] = BaseDate.AddYears(-3);
+        await AssertRefusedAsync(refused, IpActionEntryCodes.BaseDateMismatch);
+    }
+
+    [Theory(DisplayName = "F2 refusal: a code IP maps to no right date (even when it is the filing type's creating code, NONE included) is never exempt")]
+    [InlineData("ASSET.REGISTRATION.RECORDED")]
+    [InlineData("NONE")]
+    public async Task AnUnmappedCode_IsRefused(string code) => await AssertRefusedAsync(await Rig.CreateAsync(code), IpActionEntryCodes.BaseDateUnmapped);
+
+    [Fact(DisplayName = "F2 (must-not-fire): the same calendar date stored with a time or as UTC is the same date (compared as stored, never converted)")]
+    public async Task TheSameCalendarDate_WithATimeOrKind_Matches()
+    {
+        var rig = await Rig.CreateAsync(Filing);
+        rig.Action[EngineEventColumns.BaseDate] = DateTime.SpecifyKind(BaseDate.AddHours(23), DateTimeKind.Utc);
+        rig.RightRow[IpCreatingActionColumns.RightFilingDate] = DateTime.SpecifyKind(BaseDate, DateTimeKind.Unspecified);
+
+        (await rig.RaiseAsync(IpActionTrigger.Created)).State.Should().Be(IpActionEntryState.Enqueued);
+    }
+
+    [Fact(DisplayName = "F2: the right is retrieved with both date columns (the fake answers every column, so the request is what is checked)")]
+    public async Task TheRight_IsRetrievedWithItsDateColumns()
+    {
+        var rig = await Rig.CreateAsync(Filing);
+
+        (await rig.RaiseAsync(IpActionTrigger.Created)).State.Should().Be(IpActionEntryState.Enqueued);
+
+        rig.Eval.Rows.Mock.Invocations
+            .Where(i => i.Method.Name == nameof(IGenericEntityService.RetrieveAsync) && (string)i.Arguments[0] == IpCreatingActionColumns.RightTable)
+            .Should().ContainSingle().Which.Arguments[2].Should().BeAssignableTo<string[]>()
+            .Which.Should().Contain([IpCreatingActionColumns.RightFilingType, IpCreatingActionColumns.RightFilingDate, IpCreatingActionColumns.RightNationalPhaseEntryDate]);
+    }
+
+    [Theory(DisplayName = "F2 (job): a base date edited, or a right date changed, after the raise fails the run (not retried) and evaluates nothing")]
+    [InlineData("action")]
+    [InlineData("right")]
+    [InlineData("right-cleared")]
+    public async Task TheJob_RefusesABaseDateChangedAfterTheRaise(string edited)
+    {
+        var rig = await Rig.CreateAsync(Filing);
+        var raised = await rig.RaiseAsync(IpActionTrigger.Created);
+        raised.State.Should().Be(IpActionEntryState.Enqueued);
+        switch (edited)
+        {
+            case "action": rig.Action[EngineEventColumns.BaseDate] = BaseDate.AddDays(1); break;
+            case "right": rig.RightRow[IpCreatingActionColumns.RightFilingDate] = BaseDate.AddDays(1); break;
+            default: rig.RightRow.Attributes.Remove(IpCreatingActionColumns.RightFilingDate); break;
+        }
+
+        var outcome = await rig.Eval.Handler().ProcessAsync(rig.Submitted.Single(), CancellationToken.None);
+
+        outcome.Status.Should().NotBe(JobStatus.Completed);
+        var state = rig.Eval.StoredState(raised.RunId!.Value);
+        state.Status.Should().Be(RulesRunStatus.Failed, "a mismatch is final on the first delivery");
+        state.ErrorCode.Should().Be(EvaluateActionJobHandler.BaseDateMismatchCode);
+        rig.Eval.Executor.Requests.Should().BeEmpty("nothing is planned from a date the person wrote");
+    }
+
+    [Fact(DisplayName = "F2 (job): the right deleted after the raise is a mismatch, not 'not IP's'")]
+    public async Task TheJob_RefusesWhenTheRightIsGone()
+    {
+        var rig = await Rig.CreateAsync(Filing);
+        var raised = await rig.RaiseAsync(IpActionTrigger.Created);
+        rig.Eval.Rows.Rows.TryRemove(Right, out _);
+
+        await rig.Eval.Handler().ProcessAsync(rig.Submitted.Single(), CancellationToken.None);
+
+        rig.Eval.StoredState(raised.RunId!.Value).ErrorCode.Should().Be(EvaluateActionJobHandler.BaseDateMismatchCode);
+        rig.Eval.Executor.Requests.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "F2 (job): a fault reading the right's date is retryable (base_date_unavailable), never a pass")]
+    public async Task TheJob_ARightReadFault_IsRetryable()
+    {
+        var rig = await Rig.CreateAsync(Filing);
+        var raised = await rig.RaiseAsync(IpActionTrigger.Created);
+        rig.Eval.Rows.Mock.Setup(e => e.RetrieveAsync(IpCreatingActionColumns.RightTable, It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("down"));
+
+        var outcome = await rig.Eval.Handler().ProcessAsync(rig.Submitted.Single(), CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Failed);
+        var state = rig.Eval.StoredState(raised.RunId!.Value);
+        state.Status.Should().Be(RulesRunStatus.InProgress, "a retryable failure keeps the run open for the next delivery");
+        state.ErrorCode.Should().Be(EvaluateActionJobHandler.BaseDateUnavailableCode);
+        rig.Eval.Executor.Requests.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "F2 (job, must-not-fire): an unchanged IP Action evaluates and completes; the job reads only the code's own column")]
+    public async Task TheJob_AnUnchangedAction_Completes()
+    {
+        var rig = await Rig.CreateAsync(NationalPhase);
+        rig.RightRow[IpCreatingActionColumns.RightFilingDate] = BaseDate.AddYears(-2);
+        await rig.RaiseAsync(IpActionTrigger.Created);
+
+        (await rig.Eval.Handler().ProcessAsync(rig.Submitted.Single(), CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        rig.Eval.Rows.Mock.Invocations
+            .Where(i => i.Method.Name == nameof(IGenericEntityService.RetrieveAsync) && (string)i.Arguments[0] == IpCreatingActionColumns.RightTable)
+            .Select(i => (string[])i.Arguments[2]).Should().ContainEquivalentOf(new[] { IpCreatingActionColumns.RightNationalPhaseEntryDate });
+    }
+
+    [Fact(DisplayName = "F2 (job, must-not-fire): an Action this application did not create (a person's, from any other producer) is outside the check")]
+    public async Task TheJob_APersonsAction_IsNotChecked()
+    {
+        var rig = await Rig.CreateAsync(Filing);
+        await rig.RaiseAsync(IpActionTrigger.Created);
+        rig.Action["createdby"] = new EntityReference("systemuser", RunRowsFake.Person);
+        rig.RightRow.Attributes.Remove(IpCreatingActionColumns.RightFilingDate);
+
+        (await rig.Eval.Handler().ProcessAsync(rig.Submitted.Single(), CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+    }
+
+    [Fact(DisplayName = "F2: the job's codes are distinct and fit sprk_errorcode (50)")]
+    public void TheJobBaseDateCodes_FitTheColumn() =>
+        EvaluateActionJobHandler.BaseDateCodes.Should().OnlyContain(c => c.Length <= 50 && c.StartsWith("rules.evaluate.", StringComparison.Ordinal)).And.OnlyHaveUniqueItems();
+
+    private static async Task AssertRefusedAsync(Rig rig, string code)
+    {
+        var result = await rig.RaiseAsync(IpActionTrigger.Created);
+
+        result.State.Should().Be(IpActionEntryState.Refused);
+        result.Code.Should().Be(code);
+        rig.Submitted.Should().BeEmpty();
+    }
+
     [Fact(DisplayName = "412: every code is distinct and fits sprk_errorcode (50)")]
     public void TheCodes_FitTheColumn()
     {
@@ -502,6 +669,8 @@ public class IpActionEntryTests
 
         public Entity Action => Eval.Rows.Rows[ActionId];
 
+        public Entity RightRow => Eval.Rows.Rows[Right];
+
         public IpActionEntry Entry => new(Eval.Rows.Service, Eval.Recorder, Jobs.Object, Eval.Time, Log);
 
         public DateTimeOffset Now => Eval.Time.GetUtcNow();
@@ -515,7 +684,7 @@ public class IpActionEntryTests
         public static async Task<Rig> CreateAsync(string code)
         {
             var rig = new Rig(await EvaluationRig.CreateAsync());
-            var action = rig.Eval.Rows.AddAction(ActionId, code, new DateTime(2026, 11, 2));
+            var action = rig.Eval.Rows.AddAction(ActionId, code, BaseDate);
             action[EventStateColumns.StateCode] = new OptionSetValue(EventStatusCode.StateActive);
             action["createdby"] = new EntityReference("systemuser", RunRowsFake.AppIdentity);
             action["modifiedby"] = new EntityReference("systemuser", RunRowsFake.AppIdentity);
@@ -523,6 +692,8 @@ public class IpActionEntryTests
             rig.Eval.Rows.Rows[Right] = new Entity(IpCreatingActionColumns.RightTable, Right)
             {
                 [IpCreatingActionColumns.RightFilingType] = new EntityReference(IpCreatingActionColumns.FilingTypeTable, FilingType),
+                [IpCreatingActionColumns.RightFilingDate] = BaseDate,
+                [IpCreatingActionColumns.RightNationalPhaseEntryDate] = BaseDate,
             };
             rig.Eval.Rows.Rows[FilingType] = new Entity(IpCreatingActionColumns.FilingTypeTable, FilingType)
             {

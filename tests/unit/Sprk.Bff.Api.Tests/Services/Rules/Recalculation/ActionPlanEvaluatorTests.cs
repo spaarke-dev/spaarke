@@ -7,6 +7,7 @@ using NodaTime;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Interactive;
@@ -285,6 +286,7 @@ public class ActionPlanEvaluatorTests
         action["modifiedby"] = new EntityReference("systemuser", RunRowsFake.AppIdentity);
         action[EventStateColumns.StateCode] = new OptionSetValue(EventStatusCode.StateActive);
         EvaluateActionJobHandler.ClaimsEngine(action).Should().BeFalse("IP's creating Action is not an engine row");
+        rig.AddIpRight(Right, action.GetAttributeValue<DateTime>("sprk_basedate")); // uac-r2 IP 062 F2: the base date is the right's own
 
         // Its run, as the job IP's raise enqueues makes it (the default pass; no pass key, no as-of).
         var outcome = await rig.Eval.Handler().ProcessAsync(EvaluationRig.Job(new EvaluateActionPayload(EvaluationRig.ActionId, Right)), CancellationToken.None);
@@ -310,6 +312,68 @@ public class ActionPlanEvaluatorTests
         rig.Writes.Should().Be(writes, "nothing written, no run started");
     }
 
+    [Theory(DisplayName = "uac-r2 IP 062 F2 (must-fire): IP's creating Action whose base date a person edited after its run, or whose right's date changed, is base_date_mismatch (final) and not evaluated")]
+    [InlineData("action")]
+    [InlineData("right")]
+    [InlineData("right-cleared")]
+    public async Task AnIpAction_WhoseBaseDateIsNotItsRightsDate_IsNotEvaluated(string edited)
+    {
+        var rig = await IpShapedRigAsync();
+        switch (edited)
+        {
+            case "action": rig.Rows.Rows[EvaluationRig.ActionId]["sprk_basedate"] = new DateTime(2020, 1, 1); break;
+            case "right": rig.Rows.Rows[Right][IpCreatingActionColumns.RightFilingDate] = new DateTime(2020, 1, 1); break;
+            default: rig.Rows.Rows[Right].Attributes.Remove(IpCreatingActionColumns.RightFilingDate); break;
+        }
+
+        var evaluated = await rig.EvaluateAsync();
+
+        evaluated.Plan.Should().BeNull();
+        evaluated.Code.Should().Be(ActionEvaluationCodes.BaseDateMismatch);
+        ActionEvaluationCodes.Final.Should().Contain(evaluated.Code!, "recalculation counts it");
+    }
+
+    [Fact(DisplayName = "uac-r2 IP 062 F2: a fault reading the right's date is base_date_unavailable (passing: retried, nothing stored), never an evaluation")]
+    public async Task AnIpAction_ARightDateReadFault_IsPassing()
+    {
+        var rig = await IpShapedRigAsync();
+        rig.Rows.Mock.Setup(e => e.RetrieveAsync(IpCreatingActionColumns.RightTable, It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("down"));
+
+        var evaluated = await rig.EvaluateAsync();
+
+        evaluated.Plan.Should().BeNull();
+        evaluated.Code.Should().Be(ActionEvaluationCodes.BaseDateUnavailable);
+        ActionEvaluationCodes.Final.Should().NotContain(evaluated.Code!);
+        ActionEvaluationCodes.All.Should().Contain(evaluated.Code!);
+    }
+
+    [Fact(DisplayName = "uac-r2 IP 062 F2 (must-not-fire): an unchanged IP Action evaluates; an Action this application did not create is not checked")]
+    public async Task AnUnchangedIpAction_Evaluates_AndAPersonsActionIsNotChecked()
+    {
+        var rig = await IpShapedRigAsync();
+        (await rig.EvaluateAsync()).Code.Should().BeNull();
+
+        rig.Rows.Rows[EvaluationRig.ActionId]["createdby"] = new EntityReference("systemuser", RunRowsFake.Person);
+        rig.Rows.Rows[Right].Attributes.Remove(IpCreatingActionColumns.RightFilingDate);
+        (await rig.EvaluateAsync()).Code.Should().BeNull("only IP's creating Action (app-created) is checked");
+    }
+
+    /// <summary>An IP-shaped creating Action (app-created, unstamped, ASSET.FILING.RECORDED) with its completed default-pass run and its right's filing date.</summary>
+    private static async Task<Rig> IpShapedRigAsync()
+    {
+        var rig = await Rig.CreateAsync(link: Right);
+        var action = rig.Rows.Rows[EvaluationRig.ActionId];
+        action["sprk_eventtypecode"] = IpCreatingActionBaseDate.FilingCode;
+        action["createdby"] = new EntityReference("systemuser", RunRowsFake.AppIdentity);
+        action[EventStateColumns.StateCode] = new OptionSetValue(EventStatusCode.StateActive);
+        rig.AddIpRight(Right, action.GetAttributeValue<DateTime>("sprk_basedate"));
+        (await rig.Eval.Handler().ProcessAsync(EvaluationRig.Job(new EvaluateActionPayload(EvaluationRig.ActionId, Right)), CancellationToken.None))
+            .Status.Should().Be(Sprk.Bff.Api.Services.Jobs.JobStatus.Completed);
+        (await rig.EvaluateAsync()).Code.Should().BeNull("the precondition: an unchanged IP Action evaluates");
+        return rig;
+    }
+
     /// <summary>The evaluator over <see cref="EvaluationRig"/>'s rows, recorder, facts and store; the run search answered over the rows.</summary>
     internal sealed class Rig
     {
@@ -324,6 +388,10 @@ public class ActionPlanEvaluatorTests
         public RunRowsFake Rows => Eval.Rows;
 
         public List<QueryExpression> Queries { get; } = [];
+
+        /// <summary>The IP right row with its filing date (the base date of <see cref="IpCreatingActionBaseDate.FilingCode"/>).</summary>
+        public void AddIpRight(Guid right, DateTime filingDate) =>
+            Rows.Rows[right] = new Entity(IpCreatingActionColumns.RightTable, right) { [IpCreatingActionColumns.RightFilingDate] = filingDate };
 
         public ActionPlanEvaluator Evaluator =>
             new(Rows.Service, Eval.Recorder, Eval.Store.Store, Eval.Time, NullLogger<ActionPlanEvaluator>.Instance);

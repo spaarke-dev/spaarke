@@ -7,6 +7,7 @@ using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Admin;
+using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Interactive;
@@ -76,12 +77,22 @@ internal static class ActionEvaluationCodes
     /// <summary>Task 411c R3 S4: the right's open blocks could not be read (a fault). Passing: never stored; the run is retried.</summary>
     internal const string OpenBlocksUnavailable = "rules.recalc.open_blocks_unavailable";
 
+    /// <summary>
+    /// uac-r2 IP 062 pass 2 F2: IP's creating Action carries a base date that is not its right's date for its code (a person's edit of
+    /// <c>sprk_basedate</c>, or the right's date changed): not evaluated, never on a date the person wrote.
+    /// </summary>
+    internal const string BaseDateMismatch = "rules.recalc.base_date_mismatch";
+
+    /// <summary>uac-r2 IP 062 pass 2 F2: the right's date could not be read for that check. Passing: never stored; the run is retried.</summary>
+    internal const string BaseDateUnavailable = "rules.recalc.base_date_unavailable";
+
     /// <summary>The per-Action codes a caller may store as a count.</summary>
     internal static readonly IReadOnlyList<string> Final =
         [RightLinkMismatch, RightNoRun, RightRunUntrusted, TypeMismatch, ActionNotFound, ActionIncomplete, FactsUnavailable, EvaluationFault,
-            RightRunIpMemberUntrusted, OpenBlocksTooLarge];
+            RightRunIpMemberUntrusted, OpenBlocksTooLarge, BaseDateMismatch];
 
-    internal static readonly IReadOnlyList<string> All = [.. Final, SettingsUnavailable, ReleaseUnavailable, ReleaseChanged, OpenBlocksUnavailable];
+    internal static readonly IReadOnlyList<string> All =
+        [.. Final, SettingsUnavailable, ReleaseUnavailable, ReleaseChanged, OpenBlocksUnavailable, BaseDateUnavailable];
 }
 
 /// <summary>
@@ -264,6 +275,16 @@ internal sealed class ActionPlanEvaluator
         // uac-r2 pass 1 F1-2: the type code is a BFF-locked column a direct edit can still change; it must be the one the run evaluated.
         if (!string.Equals(typeCode, trusted.TypeCode?.Trim(), StringComparison.Ordinal))
             return ActionPlanEvaluation.Unevaluated(ActionEvaluationCodes.TypeMismatch);
+
+        // 1b. uac-r2 IP 062 pass 2 F2: IP's creating Action is evaluated only on its right's own date for its code (people can edit
+        //     sprk_basedate). Any other Action is not checked. A fault is passing (retried, nothing stored), as for the open blocks below.
+        switch (await IpActionEntry.CheckBaseDateAsync(_entities, actionId, null, typeCode, right, base0, ct).ConfigureAwait(false))
+        {
+            case IpBaseDateCheck.Mismatch:
+                return ActionPlanEvaluation.Unevaluated(ActionEvaluationCodes.BaseDateMismatch);
+            case IpBaseDateCheck.Unavailable:
+                return ActionPlanEvaluation.Unevaluated(ActionEvaluationCodes.BaseDateUnavailable);
+        }
 
         // 2. The facts of the trusted right, as the caller. A read fault propagates (passing); a contract version this build cannot read is final.
         var evaluatedAt = Instant.FromDateTimeOffset(_time.GetUtcNow());
