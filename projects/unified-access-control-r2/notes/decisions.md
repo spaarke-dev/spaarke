@@ -2617,3 +2617,4 @@ K: the window constants are pinned to literals, not to their sources; follow-up 
   - F3: four ForUser pins; RightSourceWiringGuardTests already covers RightSource.
   - Accepted: the sprk_event/sprk_engineright citation, with a naming-scan exemption for exactly one mention; email-document IP links refused as NonMappable.
   - K: KnownPurposes → FrozenSet.
+- 2026-12-17: IP master sync AGREE at 4ccec56089 (8d0600e9f7 is notes only). Scoped check: profile rows correct; the numbering change is braces only; derivations declared; snapshot covers the IP entries; ForUser pins; one-tuple naming exemption; FrozenSet. #4389 filed (sprk_importbatch). K: the re-file test stops at WhoAmI. The push is OK.
