@@ -34,6 +34,7 @@ internal sealed class RecalculationWorld
     public static readonly Guid Action = Guid.Parse("413a3000-0000-4000-8000-0000000000a1");
     public static readonly Guid OtherAction = Guid.Parse("413a3000-0000-4000-8000-0000000000a2");
     public static readonly Guid Right = Guid.Parse("413a3000-0000-4000-8000-0000000000b1");
+    public static readonly Guid Family = Guid.Parse("413a3000-0000-4000-8000-0000000000b2");
     public static readonly Guid App = Guid.Parse("413a3000-0000-4000-8000-000000000a99");
     public static readonly Guid Person = Guid.Parse("413a3000-0000-4000-8000-0000000005e1");
     public static readonly Guid SecureUnit = Guid.Parse("413a3000-0000-4000-8000-000000000b01");
@@ -62,6 +63,9 @@ internal sealed class RecalculationWorld
         Matters[SecureMatter] = new Entity("sprk_matter", SecureMatter) { ["owningteam"] = new EntityReference("team", SecureTeam), ["sprk_issecure"] = true };
         Matters[OtherSecureMatter] = new Entity("sprk_matter", OtherSecureMatter) { ["owningteam"] = new EntityReference("team", SecureTeam), ["sprk_issecure"] = true };
         Matters[OrdinaryMatter] = new Entity("sprk_matter", OrdinaryMatter) { ["owningteam"] = new EntityReference("team", OrdinaryTeam), ["sprk_issecure"] = false };
+        // The IP right and family are ownership parents of an event (RecordOwnershipResolver): the secure-root walk reads them, as it does a matter.
+        IpRights[Right] = new Entity("sprk_ipright", Right) { ["owningteam"] = new EntityReference("team", OrdinaryTeam), ["sprk_issecure"] = false };
+        IpFamilies[Family] = new Entity("sprk_ipfamily", Family) { ["owningteam"] = new EntityReference("team", OrdinaryTeam), ["sprk_issecure"] = false };
 
         _dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .Returns<QueryExpression, CancellationToken>((query, _) => Task.FromResult(Query(query)));
@@ -90,6 +94,11 @@ internal sealed class RecalculationWorld
     public Dictionary<Guid, Entity> Rows { get; } = new();
 
     public Dictionary<Guid, Entity> Matters { get; } = new();
+
+    /// <summary>The IP rights (the engine right <see cref="Right"/> among them) and families, ordinary-owned: ownership parents of an event.</summary>
+    public Dictionary<Guid, Entity> IpRights { get; } = new();
+
+    public Dictionary<Guid, Entity> IpFamilies { get; } = new();
 
     public List<(Guid Id, Dictionary<string, object> Fields)> Updates { get; } = [];
 
@@ -242,6 +251,10 @@ internal sealed class RecalculationWorld
                 return new EntityCollection([new Entity("team", SecureTeam)]);
             case "sprk_matter":
                 return new EntityCollection(Matters.Values.Where(m => Matches(m, query)).Select(m => Copy(m, query.ColumnSet)).ToList());
+            case "sprk_ipright":
+                return new EntityCollection(IpRights.Values.Where(r => Matches(r, query)).Select(r => Copy(r, query.ColumnSet)).ToList());
+            case "sprk_ipfamily":
+                return new EntityCollection(IpFamilies.Values.Where(r => Matches(r, query)).Select(r => Copy(r, query.ColumnSet)).ToList());
             case EngineEventColumns.Table:
                 var found = Rows.Values.Where(r => Matches(r, query)).OrderBy(r => r.GetAttributeValue<int>("test_order")).ToList();
                 if (ReverseReads)

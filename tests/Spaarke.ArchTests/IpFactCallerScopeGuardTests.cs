@@ -17,11 +17,12 @@ namespace Spaarke.ArchTests;
 /// <list type="number">
 /// <item>the route's caller-scoped read (<c>IpFactSource.ReadAfterAccessCheckAsync</c>) is referenced only by the route handler
 /// (<c>IpFactEndpoints.GetFactsAsync</c>);</item>
-/// <item>the user batch (<c>IpFactSource.ReadManyAsync</c>) and the user caller (<c>FactCaller.ForUser</c>) have NO caller in <c>src</c> yet: nothing
-/// can ask the port as a user, so every engine read is a background read. The docket build, the impact preview and the rules timeline's
-/// <c>IFamilyMemberSource</c> adapter (branch <c>work/spaarke-rules-engine-r1-t420</c>; its uniform right-level 404 relies on the
-/// <c>ForUser</c> caller check, so it is a listed consumer of that check) add themselves here, with uac-r2's sign-off and the reason in a
-/// comment, and never as the source of a write;</item>
+/// <item>the user batch (<c>IpFactSource.ReadManyAsync</c>) has NO caller in <c>src</c> yet, and the user caller (<c>FactCaller.ForUser</c>) has
+/// exactly four, each listed in <see cref="Pins"/> with its reason: the rules timeline (<c>TimelineService</c>, both call sites: display only,
+/// feeds no write), the intake gate's <c>FactResolverCandidateAccess.CanCallerReadAsync</c> (a fail-closed boolean, narrow-only) and
+/// <c>InteractiveRulesService.EvaluateAsync</c> (preview only while <c>RightSource</c> is unset, <c>RightSourceWiringGuardTests</c>; commit must
+/// re-evaluate with background facts before <c>RightSource</c> is wired, uac-r2 precondition 2026-12-13). The docket build and the impact
+/// preview add themselves here, with uac-r2's sign-off and the reason in a comment, and never as the source of a write;</item>
 /// <item>no method of <c>Sprk.Bff.Api.Services.Rules</c> (the engine) references the concrete <c>IpFactSource</c>: the engine goes through its port.</item>
 /// </list>
 /// Enforced by: this guard (<c>Spaarke.ArchTests</c>, Stop hook and CI). Not covered: reflection and <c>dynamic</c> (code review), and the
@@ -42,12 +43,43 @@ public class IpFactCallerScopeGuardTests
     internal static readonly MemberSig ForUser = Sig(Caller, "ForUser", "System.Security.Claims.ClaimsPrincipal");
     internal static readonly MemberSig GetFactsAsync = Sig(Endpoints, "GetFactsAsync", Guid, "Microsoft.AspNetCore.Http.HttpContext", FactSource, Ct);
 
+    private const string User = "System.Security.Claims.ClaimsPrincipal";
+    private const string NullableGuid = "System.Nullable`1<System.Guid>";
+
+    // The four reviewed FactCaller.ForUser callers (uac-r2 pass 2, 2026-12-17). Each reads as the caller, so none may feed a write.
+
+    /// <summary>The family timeline's member listing: display only; feeds no write.</summary>
+    internal static readonly MemberSig TimelineGetFamilyAsync =
+        Sig("Sprk.Bff.Api.Services.Rules.Timeline.TimelineService", "GetFamilyAsync", Guid, "System.Boolean", User, Ct);
+
+    /// <summary>The family timeline's per-right fact read: display only; feeds no write.</summary>
+    internal static readonly MemberSig TimelineResolveAsync =
+        Sig("Sprk.Bff.Api.Services.Rules.Timeline.TimelineService", "ResolveAsync",
+            "System.Collections.Generic.IReadOnlyList`1<System.Guid>", NullableGuid, User, Instant, Ct);
+
+    /// <summary>The intake gate's candidate-access check: reduces to a fail-closed boolean; narrow-only.</summary>
+    internal static readonly MemberSig CanCallerReadAsync =
+        Sig("Sprk.Bff.Api.Services.Rules.Intake.Gate.FactResolverCandidateAccess", "CanCallerReadAsync", Guid, User, Ct);
+
+    /// <summary>The interactive evaluation: preview only while RightSource is unset (RightSourceWiringGuardTests); commit must re-evaluate
+    /// with background facts before RightSource is wired (uac-r2 precondition, 2026-12-13).</summary>
+    internal static readonly MemberSig InteractiveEvaluateAsync =
+        Sig("Sprk.Bff.Api.Services.Rules.Interactive.InteractiveRulesService", "EvaluateAsync", Guid, NullableGuid, NullableGuid, "System.String", User, Ct);
+
     /// <summary>Each caller-scoped member and the methods allowed to reference it. Empty means nobody yet (add with uac-r2's sign-off).</summary>
     internal static readonly IReadOnlyList<(MemberSig Target, IReadOnlySet<MemberSig> Allowed)> Pins =
     [
         (ReadAfterAccessCheckAsync, new HashSet<MemberSig> { GetFactsAsync }),
         (ReadManyAsync, new HashSet<MemberSig>()),
-        (ForUser, new HashSet<MemberSig>()),
+        (ForUser, new HashSet<MemberSig>
+        {
+            TimelineGetFamilyAsync, // display only; feeds no write
+            TimelineResolveAsync, // display only; feeds no write
+            CanCallerReadAsync, // reduces to a fail-closed boolean; narrow-only
+            // preview only while RightSource is unset (RightSourceWiringGuardTests); commit must re-evaluate with background facts before
+            // RightSource is wired (2026-12-13 precondition)
+            InteractiveEvaluateAsync,
+        }),
     ];
 
     private static ModuleDefinition Bff() => ModuleDefinition.ReadModule(typeof(Program).Assembly.Location);

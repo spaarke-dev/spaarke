@@ -435,3 +435,13 @@ In one uncommon permission configuration on `sprk_ipright`, the IP rules step (R
 **Failure scenario if dropped**: in that configuration a caller could tell an unavailable parent right from a non-existent one (NFR-01). No Spaarke role or share template is known to produce it.
 
 **Suggested fix**: in step 5½, treat an unreadable parent right like an unknown id; trace the wizard member path. **Blockers**: none.
+
+## DEF-28: sprk_importbatch secured person columns have no field profile rows in source (found in the master sync review)
+
+**Found**: 2026-12-17, uac-r2's review of the IP branch master sync 2f0af4327a (pre-existing on master; onboarding's table). **GitHub Issue**: https://github.com/spaarke-dev/spaarke/issues/4389. **Status**: Open. **Urgency**: medium; owner is data-onboarding-r1.
+
+Five secured columns on `sprk_importbatch` have no "BFF-Managed Field Readers/Writers" rows in `FieldSecurityProfiles.xml`. The same gap on `sprk_ipwizardrun.sprk_createdbyperson` is fixed on the IP branch in the sync fix.
+
+**Failure scenario if dropped**: on an environment built from a SpaarkeMaster import, the BFF cannot write or read those columns on import batches.
+
+**Suggested fix**: add the profile rows and cover the table in the source guard. **Blockers**: none.

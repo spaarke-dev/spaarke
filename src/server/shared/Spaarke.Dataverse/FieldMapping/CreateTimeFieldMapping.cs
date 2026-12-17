@@ -77,7 +77,7 @@ public static class CreateTimeFieldMapping
     /// the shared contract: the IP fact contract's <c>purpose</c> and the rules engine's <c>CreateFamilyMembers</c> use the
     /// same codes. Adding a purpose is a change here.
     /// </summary>
-    public static readonly IReadOnlySet<string> KnownPurposes = new HashSet<string>(StringComparer.Ordinal)
+    public static readonly IReadOnlySet<string> KnownPurposes = new[]
     {
         "paris-filing",
         "pct-national-entry",
@@ -89,7 +89,7 @@ public static class CreateTimeFieldMapping
         "divisional",
         "continuation",
         "continuation-in-part",
-    };
+    }.ToFrozenSet(StringComparer.Ordinal);
 
     /// <summary>
     /// Task 034: the purpose a flow named, as its code (trimmed, lower case), when it is on <see cref="KnownPurposes"/>.

@@ -300,7 +300,8 @@ internal sealed class EngineEventCreator : IEngineEventCreator
         body[SourceActionBind] = $"/sprk_events({create.SourceActionId:D})";
 
         // Task 411c R3: the right, set once here and never by an update (an identity stamp). Not a filing: the row stays filed under its source
-        // Action, and the one server create never treats this lookup as a parent (it is in no filing, ownership or family registry).
+        // Action, and the one server create never treats this lookup as a parent (it is in no filing registry, ownership parent map or family edge;
+        // it is a CITATION lookup in the ownership resolver, RecordOwnershipResolver.CitationLookups, which leaves it out of the row's parents).
         body[EngineRightBind] = $"/{EngineRightEntitySet}({create.EngineRightId:D})";
         return body;
     }
