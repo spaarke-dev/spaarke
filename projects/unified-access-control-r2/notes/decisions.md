@@ -2606,3 +2606,6 @@ K: the window constants are pinned to literals, not to their sources; follow-up 
   - InteractiveRulesService.EvaluateAsync is allowed only while RightSource is unset, because its commit would feed user-read facts into an engine write (ruling 2b). This is already enforced by RightSourceWiringGuardTests (f366c81edf).
   - Wiring RightSource comes back here with the background-facts precondition and the open preview-differs ruling.
   - IP sync merge 2f0af4327a: Opus review running.
+- 2026-12-17: #4388 (SpaarkeMaster 1.4.0.1, 7f24de205b) ACCEPTED.
+  - One role line: Core User outbox Read Deep. The expectations file differs only in that value. The config change is text only. The guard caps Core at Deep and every other person role at Basic.
+  - The ACME dispatch stays held until the updated 1.4.0.1 plan is accepted here.
