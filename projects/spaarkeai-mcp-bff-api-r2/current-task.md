@@ -102,3 +102,4 @@ Dev state: workspace `spe-logs-dev-67e2xz` daily cap 4 GB (set 21:20Z 2026-12-06
 - Commits: `export PATH="/c/code_files/spaarke/node_modules/.bin:$PATH"`; end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - App Insights: query from PowerShell; single-quoted literals doubled; no double quotes in the KQL; avoid `first`/`last` as names.
 - The user works over Remote Control: put questions in the closing text too.
+- **contracts-r2 pre-merge review (2026-12-17):** c8b87157cd vs b8a4d868f9 (Agreements tools, McpProfileNarrowing, catalog, McpModule, ledger, governed guard, plugin 1.4.0 + Contracts agent). OK, no F-class. N1 runId schema text; N2 branch lacks #4372. Own finding: PresentOnceNote's no-list sentence reads as unconditional and could suppress the Contracts agent's 'which document?' question. A rewording PR waits on the owner's go.
