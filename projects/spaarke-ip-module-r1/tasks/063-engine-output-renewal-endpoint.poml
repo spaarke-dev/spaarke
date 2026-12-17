@@ -4,7 +4,7 @@
     <title>Engine-output renewal endpoint: next-period row, its tasks and next renewal date in one operation; completion Action on record (FR-21)</title>
     <phase>3 Renewals (write path)</phase>
     <gate>060 and 062 complete</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>New BFF endpoint accepting writes from a machine caller; auth and security tags.</rigor-reason>
     <model-tier>opus</model-tier>
