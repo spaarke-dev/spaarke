@@ -96,4 +96,15 @@ public class FinanceRollupPayloadTests
         fields["sprk_pendingspend"].Should().Be(77.25m);
         fields["sprk_pendinginvoicecount"].Should().Be(4);
     }
+
+    [Fact(DisplayName = "Timeline keeps month and spend as stored before task 207 and adds pending only when it was read")]
+    public void BuildTimelineJson_KeepsTheOldKeys_AndAddsPendingOnlyWhenRead()
+    {
+        var counted = new SortedDictionary<string, decimal> { ["2026-07"] = 0m, ["2026-08"] = 200.00m };
+
+        FinanceRollupService.BuildTimelineJson(counted, pendingRows: null)
+            .Should().Be("""[{"month":"2026-07","spend":0},{"month":"2026-08","spend":200.00}]""", "a failed pending read writes the pre-207 shape");
+        FinanceRollupService.BuildTimelineJson(counted, pendingRows: [])
+            .Should().Be("""[{"month":"2026-07","spend":0,"pending":0},{"month":"2026-08","spend":200.00,"pending":0}]""");
+    }
 }

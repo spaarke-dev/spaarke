@@ -2,6 +2,7 @@ import { IInputs, IOutputs } from './generated/ManifestTypes';
 import * as React from 'react';
 import { RecordSectionHost } from './RecordSectionHost';
 import { resolveSectionEntityContext } from './entityContext';
+import { toReloadStamp } from './sectionOptions';
 
 /**
  * RecordSection PCF Control — `Spaarke.Records.RecordSection` (ebilling-r1
@@ -45,6 +46,8 @@ export class RecordSection implements ComponentFramework.ReactControl<IInputs, I
       refreshApiPath: p.refreshApiPath?.raw ?? null,
       refreshEntityPathMap: p.refreshEntityPathMap?.raw ?? null,
       refreshOnSubgrids: p.refreshOnSubgrids?.raw ?? null,
+      // Optional bound DateAndTime (Modified On): a change re-reads the values. Unbound = null = no watch.
+      reloadOnChange: toReloadStamp(p.reloadOnChange?.raw),
       showAiSummary: p.showAiSummary?.raw !== false,
       showTodos: p.showTodos?.raw !== false,
       showNotepad: p.showNotepad?.raw !== false,

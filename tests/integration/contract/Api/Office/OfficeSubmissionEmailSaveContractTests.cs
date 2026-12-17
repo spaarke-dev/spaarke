@@ -7,6 +7,7 @@ using MimeKit;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Office;
@@ -22,7 +23,15 @@ namespace Sprk.Bff.Api.Tests.Api.Office;
 /// </list>
 /// </summary>
 public class OfficeSubmissionEmailSaveContractTests
+    : SharedHostTest<OfficeVersionSaveSharedHost>, IClassFixture<OfficeVersionSaveSharedHost>
 {
+    // bff-test-host-sharing-r1 task 023: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
+    // fixture empties the distributed cache and the ownership double between tests (copy of OfficeVersionSaveRevertTests).
+    public OfficeSubmissionEmailSaveContractTests(OfficeVersionSaveSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string MessageId = "<inv-1001@firm.example>";
     private static readonly Guid CommunicationId = Guid.Parse("09509509-0950-4950-8950-0000000000c9");
     private static readonly byte[] PdfBytes = Encoding.ASCII.GetBytes("%PDF-1.7 invoice 1001");
@@ -81,11 +90,10 @@ public class OfficeSubmissionEmailSaveContractTests
     [Fact]
     public async Task SubmissionSave_CreatesTheEmlLinked_OwnRestrictedNonProvisional_AndMarked_InTheOneCreate()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         world.CommunicationsByMessageId[MessageId] = CommunicationId;
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
 
-        var outcome = await SaveAsync(factory, SubmissionSave(selected: new List<string>()));
+        var outcome = await SaveAsync(Fixture, SubmissionSave(selected: new List<string>()));
 
         outcome.Refusal.Should().BeNull();
         outcome.Response!.Success.Should().BeTrue();
@@ -115,10 +123,9 @@ public class OfficeSubmissionEmailSaveContractTests
     [Fact]
     public async Task SubmissionSave_WithNoCommunicationForTheEmail_IsRefusedBeforeTheJobRowAndTheUpload()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
 
-        var outcome = await SaveAsync(factory, SubmissionSave(selected: new List<string>()));
+        var outcome = await SaveAsync(Fixture, SubmissionSave(selected: new List<string>()));
 
         outcome.Refusal.Should().Be(SubmissionEmailSaveRefusal.NoCommunication);
         outcome.Response!.Success.Should().BeFalse();
@@ -130,10 +137,9 @@ public class OfficeSubmissionEmailSaveContractTests
     [Fact]
     public async Task OrdinarySave_OfTheSameEmail_IsNeverMarked()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         world.CommunicationsByMessageId[MessageId] = CommunicationId;
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        using var scope = factory.Services.CreateScope();
+        using var scope = Fixture.Services.CreateScope();
 
         var response = await scope.ServiceProvider.GetRequiredService<IOfficeService>().SaveAsync(
             SubmissionSave(), "test-user-oid", new DefaultHttpContext { RequestServices = scope.ServiceProvider }, CancellationToken.None);
@@ -187,9 +193,8 @@ public class OfficeSubmissionEmailSaveContractTests
     [Fact]
     public async Task SubmissionSave_AMarkedPartTheBuiltEmlDoesNotCarry_IsRefused_BeforeTheUploadAndTheCreate()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         world.CommunicationsByMessageId[MessageId] = CommunicationId;
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
         var forwarded = Encoding.ASCII.GetBytes("From: a@b.c\r\nSubject: original\r\n\r\nbody\r\n");
         var request = SubmissionSave(selected: new List<string>());
         request = request with
@@ -200,7 +205,7 @@ public class OfficeSubmissionEmailSaveContractTests
             },
         };
 
-        var outcome = await SaveAsync(factory, request, Marked.Append(EmlMimeParts.Sha256Hex(forwarded)).ToList());
+        var outcome = await SaveAsync(Fixture, request, Marked.Append(EmlMimeParts.Sha256Hex(forwarded)).ToList());
 
         outcome.Refusal.Should().Be(SubmissionEmailSaveRefusal.AttachmentNotPreserved);
         outcome.Response!.Success.Should().BeFalse();
@@ -217,9 +222,8 @@ public class OfficeSubmissionEmailSaveContractTests
     [Fact]
     public async Task SubmissionSave_AMarkedLfTextFile_ReachesStorageByteForByte()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         world.CommunicationsByMessageId[MessageId] = CommunicationId;
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
         var csv = Encoding.ASCII.GetBytes("date,hours\n2026-10-01,7.5\n2026-10-02,8\n");
         var request = SubmissionSave(selected: new List<string>());
         request = request with
@@ -230,7 +234,7 @@ public class OfficeSubmissionEmailSaveContractTests
             },
         };
 
-        var outcome = await SaveAsync(factory, request, new[] { EmlMimeParts.Sha256Hex(PdfBytes), EmlMimeParts.Sha256Hex(csv) });
+        var outcome = await SaveAsync(Fixture, request, new[] { EmlMimeParts.Sha256Hex(PdfBytes), EmlMimeParts.Sha256Hex(csv) });
 
         outcome.Refusal.Should().BeNull();
         outcome.Response!.Success.Should().BeTrue();
@@ -242,11 +246,10 @@ public class OfficeSubmissionEmailSaveContractTests
     [Fact]
     public async Task SubmissionSave_TwoIdenticalMarkedFiles_NeedTwoParts()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         world.CommunicationsByMessageId[MessageId] = CommunicationId;
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
 
-        var outcome = await SaveAsync(factory, SubmissionSave(selected: new List<string>()),
+        var outcome = await SaveAsync(Fixture, SubmissionSave(selected: new List<string>()),
             new[] { EmlMimeParts.Sha256Hex(PdfBytes), EmlMimeParts.Sha256Hex(PdfBytes) });
 
         outcome.Refusal.Should().Be(SubmissionEmailSaveRefusal.AttachmentNotPreserved, "the .eml carries the PDF once");
@@ -265,11 +268,10 @@ public class OfficeSubmissionEmailSaveContractTests
     [MemberData(nameof(NotASubmissionSave))]
     public async Task SubmissionSave_OfAnythingButAnEmailWithNoSelectionAndNoBodyKey_IsADefect_RefusedBeforeAnyWrite(SaveRequest request)
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         world.CommunicationsByMessageId[MessageId] = CommunicationId;
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
 
-        await FluentActions.Awaiting(() => SaveAsync(factory, request)).Should().ThrowAsync<ArgumentException>();
+        await FluentActions.Awaiting(() => SaveAsync(Fixture, request)).Should().ThrowAsync<ArgumentException>();
         world.DocumentCreates.Should().Be(0);
         world.Jobs.Should().BeEmpty();
     }

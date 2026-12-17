@@ -4,7 +4,7 @@
     <title>Move the IP invariant registration and fact loaders (029e) into Spaarke.Dataverse/Ip so onboarding's import job can register them</title>
     <phase>1 Patents end to end (write path)</phase>
     <gate>029 complete (done). No external gate.</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Moves BFF write-path code into a shared library, with the read seams turned into delegates; integrity-relevant, touches Sprk.Bff.Api.</rigor-reason>
     <model-tier>sonnet</model-tier>

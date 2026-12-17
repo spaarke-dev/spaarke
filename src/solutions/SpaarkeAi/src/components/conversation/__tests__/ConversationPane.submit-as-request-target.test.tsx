@@ -126,6 +126,7 @@ jest.mock('../../shell/ThreePaneShell', () => ({
 // Import AFTER mocks.
 import { ConversationPane } from '../ConversationPane';
 import { httpError } from '../../../__tests__/helpers/httpError';
+import { NDA_REQUEST_TYPE } from '../../../services/intakeSubmitService';
 
 const bridgeRef: { current: ComposeActionBridgeValue | null } = { current: null };
 function BridgeCapture(): null {
@@ -234,7 +235,12 @@ describe('task 022: Submit as a request is offered only for a chat upload of the
     await screen.findByTestId('submit-as-request-success');
 
     expect(intakePostBodies).toHaveLength(1);
-    expect(intakePostBodies[0]).toEqual({ sessionId: CHAT_SESSION, sessionFileId: 'chat-file-1' });
+    // A .docx chat upload keeps "NDA review" preselected (097128de1d, e721effcfb), so the body carries its type.
+    expect(intakePostBodies[0]).toEqual({
+      sessionId: CHAT_SESSION,
+      sessionFileId: 'chat-file-1',
+      requestType: NDA_REQUEST_TYPE,
+    });
   });
 
   it('re-mounts per file: the success bar of file A does not survive a newer chat upload B', async () => {

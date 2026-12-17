@@ -197,9 +197,10 @@ public sealed partial class SecureChildOwnershipAiToolTests
         // A share the ordinary message carried (a #1629 grant to the ordinary matter's members): not the secure matter's mirror.
         _shareTable.Seed("sprk_communication", JoiningMessage, DataversePrincipalRef.User(StaleSharee), CollaborateMask);
 
-        // The step every re-file writer runs, its thread reconcile the REAL resolver. A strict scope factory: a join that ran a
-        // step of its own would open a scope, and the join would fail.
-        await Children(JoiningResolver(new Mock<IServiceScopeFactory>(MockBehavior.Strict).Object)).AfterRefileAsync(
+        // The step every re-file writer runs, its thread reconcile the REAL resolver. #4311 F2-1: the join opens a scope for its
+        // Access Permission refresh (it added a parent); that scope also holds the step's reconciler, so a join that ran a step
+        // of its own would run the gate step a second time (asserted once below).
+        await Children(JoiningResolver(StepScopesWithTheAncestorServices())).AfterRefileAsync(
             "sprk_communication", JoiningMessage, () => Task.FromResult(false), CancellationToken.None);
 
         _threadStamps.Should().ContainSingle("the reconcile joined the thread its conversation key found, running no step of its own");
@@ -238,8 +239,9 @@ public sealed partial class SecureChildOwnershipAiToolTests
         AMessageFiledUnderTheOrdinaryMatter_AndAThreadOf(OrdinaryMatter);
         AThreadlessEmail();
 
-        // A strict scope factory: a step would open a scope, and the join would fail.
-        await JoiningResolver(new Mock<IServiceScopeFactory>(MockBehavior.Strict).Object).ReconcileThreadForFilingAsync(
+        // #4311 F2-1: the join adds the thread as a filing parent, so it opens a scope for its Access Permission refresh; that
+        // scope also holds the step's reconciler, so a step this join ran would show in the gate step's count below.
+        await JoiningResolver(StepScopesWithTheAncestorServices()).ReconcileThreadForFilingAsync(
             JoiningMessage, FilingReconcileHost.Standalone, CancellationToken.None);
 
         _threadStamps.Should().ContainSingle("the email joined the thread");
@@ -451,7 +453,7 @@ public sealed partial class SecureChildOwnershipAiToolTests
             .GetRequiredService<IServiceScopeFactory>();
 
     /// <summary>A thread resolver whose channel key JOINS <see cref="JoinedThread"/>, over the REAL resolver.</summary>
-    private ThreadResolver JoiningResolver(IServiceScopeFactory scopes)
+    private ThreadResolver JoiningResolver(IServiceScopeFactory scopes, ILogger<ThreadResolver>? logger = null)
     {
         var strategy = new Mock<IThreadKeyStrategy>();
         strategy.SetupGet(s => s.SupportedType).Returns(CommunicationType.Email);
@@ -459,7 +461,8 @@ public sealed partial class SecureChildOwnershipAiToolTests
             .Setup(s => s.ResolveAsync(It.IsAny<ThreadResolutionRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ThreadKeyResolution(JoinedThread, CreateWhenAbsent: false));
         return new ThreadResolver(
-            new[] { strategy.Object }, JoinRows().Object, _world.Resolver(), NullLogger<ThreadResolver>.Instance, scopeFactory: scopes);
+            new[] { strategy.Object }, JoinRows().Object, _world.Resolver(), logger ?? NullLogger<ThreadResolver>.Instance,
+            scopeFactory: scopes);
     }
 
     private static ThreadResolutionRequest JoinRequest() => new()

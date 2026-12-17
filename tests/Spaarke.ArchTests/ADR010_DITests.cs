@@ -496,7 +496,26 @@ public class ADR010_DITests
         // run-binding item 1). The rules engine implements it (task 406); until then the fail-closed default (TryAdd) answers NotKnown,
         // and the auth tests double it (IpWizardRunBindingTests FakeEngine). Accepted: a genuine cross-project seam. Falsifiable: when
         // the engine's implementation is registered beside the default the mapping is no longer 1:1 and the ceiling drops by 1.
-        const int knownOneToOneCeiling = 178;
+        // ───────── Ceiling 176 → 179, 2026-12-11 (spaarke-rules-engine-r1 task 500; +3 interfaces) ─────────
+        // ICandidateStore -> UnavailableCandidateStore, ICandidateActionRecorder -> UnavailableCandidateActionRecorder, ICandidateAccess ->
+        // FactResolverCandidateAccess (Services/Rules/Intake/Gate). The first two are seams the engine's write guard FORCES: their Dataverse adapters
+        // call the engine create route, which EngineEventWriterCallerGuardTests allows only from Services/Rules/Execution, so the gate in
+        // Services/Rules/Intake cannot depend on the concrete adapters; today only the fail-closed Null Objects (ADR-032) implement them, the
+        // adapters follow (task 500 notes, open decisions 1 and 2). The third has a planned second implementation (a reader of a system user's
+        // access, for reassign) and is doubled in tests. Accepted. Falsifiable: each drops out of the 1:1 list the moment its second implementation
+        // lands, and the ceiling drops by 1 each time.
+        // ───────── Ceiling 179 → 181, 2026-12-11 (spaarke-rules-engine-r1 task 505; +2 interfaces) ─────────
+        // IOfficeNumberMatcher -> UnavailableOfficeNumberMatcher and IOfficeAssetSuggester -> NullOfficeAssetSuggester (Services/Rules/Intake/OfficeNotice).
+        // The first mirrors the IP module's IpRightNumberMatcher (spec U-18, one matcher, reused): that class is on the IP project's branch only, and
+        // the Rules area must not take its code before it is on master, so the seam holds today's only implementation, the fail-closed default
+        // (ADR-032); the adapter that calls the IP matcher is the second implementation and drops this entry from the 1:1 list when it lands
+        // (task 505 notes, "Wiring"). The second is the AI Null Object (ADR-018, ADR-032) for the last, suggestion-only asset step; task 508
+        // registers the real one. Accepted. Falsifiable: each drops out of the list the moment its second implementation lands, and the ceiling
+        // drops by 1 each time.
+        // ───────── Ceiling 178 / 181 → 183, 2026-12-17 (spaarke-ip-module-r1 merge of origin/master) ─────────
+        // Both sides' entries are kept: the IP branch's +2 over 176 (IIpEngineTasksPreview, IEngineRunConfirmation) and master's +5 over 176
+        // (rules-engine tasks 500 and 505). 176 + 2 + 5 = 183.
+        const int knownOneToOneCeiling = 183;
 
         Assert.True(
             oneToOneInterfaces.Count <= knownOneToOneCeiling,

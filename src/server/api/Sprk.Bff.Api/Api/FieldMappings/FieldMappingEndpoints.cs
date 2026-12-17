@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Core.Auth;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Api.FieldMappings.Dtos;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Auth;
@@ -442,6 +443,53 @@ public static class FieldMappingEndpoints
     /// </summary>
     private const int MaxChildRecordsPerPush = 500;
 
+    /// <summary>DI-045 (#2098): the configuration key of the seconds a push may spend before it stops starting children.</summary>
+    internal const string ChildWriteBudgetConfigKey = "FieldMappingPush:ChildWriteBudgetSeconds";
+
+    /// <summary>DI-045 (#2098): the default budget. The host's request limit is 230 s; this leaves room for the child in progress
+    /// (about 17 Dataverse calls) and the response.</summary>
+    internal const int DefaultChildWriteBudgetSeconds = 150;
+
+    /// <summary>DI-045 (#2098): the most the budget setting may read as; a larger value is read as this, so a mistyped setting cannot
+    /// put the push back over the host's 230 s request limit.</summary>
+    internal const int MaxChildWriteBudgetSeconds = 180;
+
+    /// <summary>
+    /// DI-045 (#2098): the time a push may spend before it stops starting children, from <see cref="ChildWriteBudgetConfigKey"/>.
+    /// Absent, not a whole number, or not above zero: <see cref="DefaultChildWriteBudgetSeconds"/>. Above
+    /// <see cref="MaxChildWriteBudgetSeconds"/>: that maximum, with one Warning naming the setting and the value.
+    /// </summary>
+    internal static TimeSpan ResolveChildWriteBudget(IConfiguration configuration, ILogger? logger = null)
+    {
+        if (!int.TryParse(configuration[ChildWriteBudgetConfigKey], System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out var seconds) || seconds <= 0)
+            return TimeSpan.FromSeconds(DefaultChildWriteBudgetSeconds);
+
+        if (seconds > MaxChildWriteBudgetSeconds)
+        {
+            logger?.LogWarning(
+                "Setting {Setting} is {Value} s, above the maximum of {Max} s; the push budget is {Max} s",
+                ChildWriteBudgetConfigKey, seconds, MaxChildWriteBudgetSeconds, MaxChildWriteBudgetSeconds);
+            return TimeSpan.FromSeconds(MaxChildWriteBudgetSeconds);
+        }
+
+        return TimeSpan.FromSeconds(seconds);
+    }
+
+    /// <summary>
+    /// DI-045 (#2098): the request time budget of one apply, with the place it reports the children it stopped before. One
+    /// object, so a caller cannot give the check without somewhere for the remainder to go (or the reverse).
+    /// </summary>
+    /// <param name="isSpent">Answers true once the budget is spent; asked only before a child other than the first.</param>
+    internal sealed class PushChildBudget(Func<bool> isSpent)
+    {
+        /// <summary>True once the budget is spent.</summary>
+        public bool IsSpent() => isSpent();
+
+        /// <summary>The ids of the children the apply never started, in order; empty when every child was attempted.</summary>
+        public List<Guid> NotAttempted { get; } = [];
+    }
+
     /// <summary>
     /// Pushes field mappings from a parent record to its related child records: the Copy rules of Manual Refresh, through the
     /// canonical engine (task 040, FR-23), with an optional preview, a confirmed child list and the Assigned-To rules (FR-34).
@@ -480,8 +528,15 @@ public static class FieldMappingEndpoints
         // Task 022 fix round 4: the Secure Record owner team's configuration, for the mapping-source rule.
         [FromServices] IConfiguration configuration,
         // Task 067: the app-only read of the one source row a Filing-edge push copies from (the existing app-only seam).
-        [FromServices] IAppOnlyCommunicationQuery appOnlyQuery)
+        [FromServices] IAppOnlyCommunicationQuery appOnlyQuery,
+        // DI-045 (#2098): the clock the request's child-write time budget runs on. Optional so a host that registers none (tests)
+        // measures on the system clock; the BFF registers it (several modules, TryAddSingleton).
+        [FromServices] TimeProvider? time = null)
     {
+        // DI-045 (#2098): the budget runs from here, so the reads before the child loop count against it.
+        var clock = time ?? TimeProvider.System;
+        var pushStarted = clock.GetTimestamp();
+
         logger.LogInformation(
             "Pushing field mappings. SourceEntity={SourceEntity}, SourceRecordId={SourceRecordId}, TargetEntity={TargetEntity}, "
             + "Preview={Preview}, IncludeAssignedTo={IncludeAssignedTo}",
@@ -891,6 +946,11 @@ public static class FieldMappingEndpoints
             var writtenTargets = new HashSet<string>(StringComparer.Ordinal);
             var emailDocumentSkips = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
             var confirmList = new List<PushConfirmItem>();
+            // DI-045 (#2098): a push writes one child at a time and must answer before the host's request limit, so it stops
+            // starting children once the budget is spent and returns the ones it never started (the client sends them again).
+            var childWriteBudget = ResolveChildWriteBudget(configuration, logger);
+            var budget = new PushChildBudget(() => clock.GetElapsedTime(pushStarted) >= childWriteBudget);
+            var notAttemptedChildIds = budget.NotAttempted;
             var (updatedCount, failedCount, skippedCount, errors, fieldResults) = await ApplyMappingsToChildRecordsAsync(
                 sourceGate,
                 dataverseService,
@@ -916,7 +976,15 @@ public static class FieldMappingEndpoints
                     probe, TokenHelper.ExtractBearerTokenOrNull(httpContext), entityService, request.TargetEntity, ids, token),
                 // Task 035: the local fields the person confirmed, and where the ones kept are reported.
                 confirmedOverwrites: request.ConfirmedOverwrites,
-                confirmItems: confirmList);
+                confirmItems: confirmList,
+                budget: budget);
+
+            if (notAttemptedChildIds.Count > 0)
+            {
+                logger.LogInformation(
+                    "Push stopped at its time budget. BudgetSeconds={BudgetSeconds}, Attempted={Attempted}, NotAttempted={NotAttempted}",
+                    (int)childWriteBudget.TotalSeconds, childIds.Length - notAttemptedChildIds.Count, notAttemptedChildIds.Count);
+            }
 
             // Task 080: each column a rule did not write on at least one email-document child is named once (the column only).
             sourceRuleWarnings = [.. sourceRuleWarnings, .. emailDocumentSkips.Select(EmailDocumentMappingTargets.SkipWarning)];
@@ -935,15 +1003,17 @@ public static class FieldMappingEndpoints
             failedCount += refusals.Length;
             var success = updatedCount > 0 || (failedCount == 0 && childIds.Length > 0);
 
+            // DI-045 (#2098): the counts are over the children the push attempted; the ones it never started are listed apart.
+            var attemptedTotal = childIds.Length - notAttemptedChildIds.Count + refusals.Length;
             logger.LogInformation(
                 "Push completed. Total={Total}, Updated={Updated}, Failed={Failed}, Skipped={Skipped}, SkippedRules={SkippedRules}",
-                childIds.Length + refusals.Length, updatedCount, failedCount, skippedCount, skippedRuleCount);
+                attemptedTotal, updatedCount, failedCount, skippedCount, skippedRuleCount);
 
             return TypedResults.Ok(new PushFieldMappingsResponse
             {
                 Success = success,
                 TargetEntity = request.TargetEntity,
-                TotalRecords = childIds.Length + refusals.Length,
+                TotalRecords = attemptedTotal,
                 UpdatedCount = updatedCount,
                 FailedCount = failedCount,
                 SkippedCount = skippedCount,
@@ -953,6 +1023,7 @@ public static class FieldMappingEndpoints
                 SkippedRuleCount = skippedRuleCount,
                 OneTimeRuleColumns = [.. selection.OneTimeRuleColumns],
                 ConfirmItems = IpFieldOwnership.TracksLocalFields(request.TargetEntity) ? [.. confirmList] : null,
+                NotAttemptedChildIds = notAttemptedChildIds.Count > 0 ? [.. notAttemptedChildIds] : null,
             });
         }
         catch (Exception ex)
@@ -1551,7 +1622,10 @@ public static class FieldMappingEndpoints
     /// <para>Task 022 fix round 4: <paramref name="sourceGate"/> is the mapping-source rule for the push's source. It is a
     /// required, non-nullable parameter, so the compiler holds every caller to pass one.</para>
     /// <para>Task 067 (C7): when <paramref name="writtenTargets"/> is given, the target column of each rule that a WRITTEN child's
-    /// write carried is added to it (a rule mapped on a child that was refused, or whose key was dropped, is not).</para></remarks>
+    /// write carried is added to it (a rule mapped on a child that was refused, or whose key was dropped, is not).</para>
+    /// <para>DI-045 (#2098): when <paramref name="budget"/> says it is spent before a child other than the first, no child from that
+    /// one on is started; their ids are added to <see cref="PushChildBudget.NotAttempted"/> and are in none of the counts. With no
+    /// <paramref name="budget"/> every child is attempted, as before.</para></remarks>
     internal static async Task<(int Updated, int Failed, int Skipped, PushFieldMappingsError[] Errors, FieldMappingResultDto[] FieldResults)> ApplyMappingsToChildRecordsAsync(
         FieldMappingPushSourceGate sourceGate,
         IFieldMappingDataverseService dataverseService,
@@ -1573,7 +1647,8 @@ public static class FieldMappingEndpoints
         ISet<string>? emailDocumentSkippedColumns = null,
         Func<IReadOnlyList<Guid>, CancellationToken, Task<IReadOnlyCollection<Guid>>>? writableAmong = null,
         IReadOnlyCollection<PushConfirmedOverwrite>? confirmedOverwrites = null,
-        IList<PushConfirmItem>? confirmItems = null)
+        IList<PushConfirmItem>? confirmItems = null,
+        PushChildBudget? budget = null)
     {
         var errors = new List<PushFieldMappingsError>();
         var fieldResults = new List<FieldMappingResultDto>();
@@ -1606,9 +1681,20 @@ public static class FieldMappingEndpoints
             ct,
             notWritable: notWritable);
 
-        foreach (var childRecordId in childRecordIds)
+        for (var childIndex = 0; childIndex < childRecordIds.Length; childIndex++)
         {
             ct.ThrowIfCancellationRequested();
+
+            // DI-045 (#2098): checked between children, never inside one, so a child that starts always finishes its follow-up steps
+            // (re-file owner step, core-ancestor restamp). The first child is always attempted, so every request makes progress. The
+            // children left are reported, not failed: none of them was written, and sending them again continues the push.
+            if (childIndex > 0 && budget?.IsSpent() == true)
+            {
+                budget.NotAttempted.AddRange(childRecordIds[childIndex..]);
+                break;
+            }
+
+            var childRecordId = childRecordIds[childIndex];
 
             // Task 080 (UAC-r2 F1): a child the caller may not write (asked as the caller, above) fails here, before any rule, as
             // the preview counts it: it is never written, and nothing about it is reported but the refusal. Never left to the
@@ -1930,6 +2016,38 @@ public static class FieldMappingEndpoints
                             RecordId = childRecordId,
                             Error = PrivateMessageRefusedMessage(privateRefusal.RefusalCode),
                             ReasonCode = privateRefusal.RefusalCode,
+                        });
+                        continue;
+                    }
+
+                    // rules-engine task 408b (uac-r2 ruling 2026-12-11): an engine or system event's right, family and type are fixed after
+                    // create, asked on the columns this child's write sends, before anything is written (app-only read of the stored
+                    // origin; a fault, or no app-only reader, refuses). A refused child is not written; the push goes on to the next child.
+                    if (await Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.RefuseUpdateAsync(
+                            appOnlyEntities, targetEntity, childRecordId, updatePayload.Keys, logger, ct) is { } lockRefusal)
+                    {
+                        LogRefileRefusal(logger, "engine-event lock", targetEntity, childRecordId, lockRefusal);
+                        failed++;
+                        if (lockRefusal.RefusalCode == Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.NotFound)
+                        {
+                            // uac-r2 pass 1 (F1-a): a child the lock's read did not find gets the push's usual not-found entry (as the
+                            // update-only write's KeyNotFoundException below), never a retryable answer.
+                            var notFound = Sprk.Bff.Api.Services.Dataverse.DataverseUpdateHandler.RecordNotFoundPhrase(
+                                personWording: false,
+                                refersToOtherRecord: Sprk.Bff.Api.Services.Dataverse.DataverseUpdateHandler.CarriesLookupBind(updatePayload.Keys));
+                            errors.Add(new PushFieldMappingsError
+                            {
+                                RecordId = childRecordId,
+                                Error = $"Not written: the {notFound}; nothing was written for it ({Sprk.Bff.Api.Services.Dataverse.RecordOwnerRefusal.RecordMissing})."
+                            });
+                            continue;
+                        }
+
+                        errors.Add(new PushFieldMappingsError
+                        {
+                            RecordId = childRecordId,
+                            Error = EngineEventLockRefusedMessage(lockRefusal.RefusalCode),
+                            ReasonCode = lockRefusal.RefusalCode,
                         });
                         continue;
                     }
@@ -2287,6 +2405,12 @@ public static class FieldMappingEndpoints
         refusalCode == Sprk.Bff.Api.Services.Communication.Access.PrivateMessageWriteGuard.CheckUnavailable
             ? $"Not written: whether this record is a private message could not be checked now, so nothing was written for it; try again ({refusalCode})."
             : $"Not written: this record is a private message, which is never filed, so nothing was written for it ({refusalCode}).";
+
+    /// <summary>rules-engine task 408b: the push's words for a child the engine-event lock refused (<see cref="Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock"/>).</summary>
+    internal static string EngineEventLockRefusedMessage(string? refusalCode) =>
+        refusalCode == Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.CheckUnavailable
+            ? $"Not written: whether this event's right, family and type may change could not be checked now, so nothing was written for it; try again ({refusalCode})."
+            : $"Not written: this is an engine or system event, whose right, family and type are fixed when it is created, so nothing was written for it ({refusalCode}).";
 
     /// <summary>Logs a refused re-file's reason with a correlation id; the response carries the code only.</summary>
     private static void LogRefileRefusal(

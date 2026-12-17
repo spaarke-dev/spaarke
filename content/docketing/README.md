@@ -17,7 +17,7 @@ The official docketing rule library, kept as canonical JSON in this repository s
 | `golden/` | Golden test cases: `date-edge-cases/` (date library), `facts/` (IP fact fixtures, contract 1.3.0), `{JUR}/{AREA}/` (per-rule cases) | `golden/golden-case-v1.schema.json` (002) | 002, 011, content tasks |
 | `releases/{release}/` | Built release bundles: `manifest.json`, `bundle.json`, `RELEASE-NOTES.md` | built by the CLI | 212 onward |
 | `drafts/` | Machine-assembled drafts not yet in `rules/`: `spike/` (migration spike), `{JUR}/` (full migration), `_deferred/` (areas awaiting an owner decision) | as for `rules/` | 004, 203 |
-| `migration/reports/` | Migration reports — aggregates, codes and ids only, never a raw legacy row | — | 003–006, 203 |
+| `migration/reports/` | Migration reports — aggregates, codes and ids only, never a raw legacy row. `stage-backfill.json` (606b) lists the rules the stage backfill left unset | — | 003–006, 203, 606b |
 | `settings/` | Default docketing settings (`default-settings.json`), seeded by task 418 as version 1 of the `DK-SETTINGS` policy. Tenant configuration, not release content | `schema/settings.schema.json` (303) | 303 |
 | `synthetic/dev-portfolio/` | The development-only synthetic IP portfolio (IP fact contract 1.3.0, the `golden/facts/` format; every name `SYNTHETIC-*`): embedded in the BFF and served only behind `Rules:Facts:SyntheticPortfolio` (switch AND this BFF's Dataverse environment on the allowlist). Removed when IP 061 lands | as for `golden/facts/` | DEV slice, `projects/spaarke-rules-engine-r1/notes/dev-synthetic-portfolio.md` |
 
@@ -63,6 +63,18 @@ The content folder defaults to this folder, found from `Spaarke.sln`. Findings a
 | `assemble` | Task 213: one release tree from this folder and the migration drafts (`drafts/`), written to `--out` (outside this folder) with `coverage.json` and `coverage.md` (`--report`): the curated content unchanged, every draft rule not superseded by a curated rule and not deferred (U-14), the draft catalogs without the entries the curated catalogs define (Action types a draft rule triggers on widened to its offices and IP types), the draft signal maps no curated map replaces; each draft rule with a validation or analysis error is left out with its findings. Build the tree with `build-bundle {out} --allow-uncited-drafts`: a `migrated-draft` or `helios-draft` rule with no citation (RV026) is then a warning, not an error; nothing else is relaxed. See `releases/2027.Q1-full-draft/RELEASE-NOTES.md`. |
 
 The JSON Schema check is not part of the CLI: the core has no schema engine (ADR-029), so CI runs Ajv over every content file (owner question Q-105-1; task 202). Task 211 adds `diff` to this CLI.
+
+## Rule stage (task 606b)
+
+A rule may declare `stage`: `FILING`, `PROSECUTION`, `GRANT`, `MAINTENANCE`, `APPEALS` or `FORMALITIES` (the legacy classification; `rule.schema.json` `/properties/stage`). It is **optional browsing and grouping metadata only**: the rules browser filters and facets by it (`GET /api/rules/releases/current/rules?stage=`; a rule with none is `unset`), and a future workflow may group by it. **Matching, evaluation and planning never read it**: automation keys on the trigger and on asset facts such as `asset.status.stageCode`. `tests/Spaarke.ArchTests/RuleStageNotReadGuardTests.cs` fails if evaluation or planning code touches it, so do not use it in a `match` test or a formula.
+
+`stage` is content: adding or changing it changes the rule's hash, and a released bundle is immutable, so it reaches a user only with the next release cut. The migrated rules get theirs from `migration/reports/classification.json` through their `migratedFrom` ids:
+
+```
+dotnet run --project src/server/tools/Spaarke.Rules.Migration -- backfill-stage [--check] [--content folder] [--root folder]...
+```
+
+A rule gets a stage only when every legacy id it came from is classified and all of them agree. A rule whose ids disagree, a rule with no `migratedFrom` (authored or Helios content) and a rule with an unclassified id stay unset and are listed in `migration/reports/stage-backfill.json`. The command is idempotent and edits one line per rule file; `--check` writes nothing and fails when a rule file or the report is stale (a unit test runs it over the committed content). A `migrate` run regenerates `drafts/rules` without stages: run `backfill-stage` after it. Set the stage of an unset rule by hand only as a content decision, in the rule file.
 
 ## Rules for every file
 

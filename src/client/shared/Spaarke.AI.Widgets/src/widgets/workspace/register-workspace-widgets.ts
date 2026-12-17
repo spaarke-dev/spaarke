@@ -225,7 +225,8 @@ safeRegisterWidget(
 // ---------------------------------------------------------------------------
 // 2. SearchResults
 //    Category: search — displays ranked AI search result cards.
-//    allowMultiple=true — different queries can produce parallel result tabs.
+//    allowMultiple=false — one results tab per workspace; the next search from the Assistant refreshes it
+//    (WorkspacePane's widget_load reuse rule) instead of stacking a tab per query (#4237).
 // ---------------------------------------------------------------------------
 
 safeRegisterWidget(
@@ -234,7 +235,7 @@ safeRegisterWidget(
     displayName: 'Search Results',
     category: 'search',
     icon: 'SearchRegular',
-    allowMultiple: true,
+    allowMultiple: false,
     defaultOrder: 20,
     // FR-15 (task 050): R1 output widget — see OUTPUT_WIDGET_OPT_OUT.
     assistantContract: OUTPUT_WIDGET_OPT_OUT,

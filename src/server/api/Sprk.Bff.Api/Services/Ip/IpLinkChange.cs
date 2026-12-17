@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Ip.Registration;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.RecordCreation;

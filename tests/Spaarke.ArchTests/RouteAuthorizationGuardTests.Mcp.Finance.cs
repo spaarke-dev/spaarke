@@ -14,7 +14,9 @@ public partial class RouteAuthorizationGuardTests
             "FR-11, model-visible, read-only, no widget: one matter's finance summary through IFinanceSummaryService.GetSummaryAsync, the call "
             + "GET /api/finance/matters/{matterId}/summary makes, after FinanceAuthorizationFilter.AuthorizeMatterFinanceReadAsync (task 008): step 0 "
             + "(internal callers only) then finance.read on the matter as the caller, the route's own rule. A refusal carries the route's reasonCode; "
-            + "the tool adds no check and offers no invoice workflow (EB-D-194). Bare [Authorize]."),
+            + "the tool adds no check and offers no invoice workflow (EB-D-194). Task 201: after that allow, the tool also reads the caller's own finance "
+            + "alerts through IMatterFinanceAlertReader, which calls SignalReadService.ReadAsync as the caller (no app-only Signal read); a fault or no "
+            + "resolvable caller is \"not available here\", never a fallback. Bare [Authorize]."),
         // --- end task 033 ---
     };
 }

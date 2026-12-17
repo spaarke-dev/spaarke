@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -22,6 +23,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Services.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Office;
@@ -48,15 +50,28 @@ namespace Sprk.Bff.Api.Tests.Api.Office;
 /// </para>
 /// </remarks>
 [Trait("status", "repaired")]
-public class CommunicationsEndpointsContractTests : IClassFixture<OfficeCommunicationsTestWebAppFactory>
+public class CommunicationsEndpointsContractTests
+    : SharedHostTest<OfficeCommunicationsSharedHost>, IClassFixture<OfficeCommunicationsSharedHost>
 {
-    private readonly OfficeCommunicationsTestWebAppFactory _factory;
+    // bff-test-host-sharing-r1 task 025: one host for the class. The fixture empties what a test leaves behind before the next
+    // one (both Dataverse doubles, the scripted rung, the caches), and a test that needs an unauthenticated caller sends
+    // X-Test-Unauthenticated on its own client instead of building a deny-all host.
+    private readonly OfficeCommunicationsSharedHost _factory;
     private readonly HttpClient _client;
 
-    public CommunicationsEndpointsContractTests(OfficeCommunicationsTestWebAppFactory factory)
+    public CommunicationsEndpointsContractTests(OfficeCommunicationsSharedHost factory)
+        : base(factory)
     {
         _factory = factory;
         _client = factory.CreateClient();
+    }
+
+    /// <summary>A client the host treats as unauthenticated (the auth handler refuses a request that carries the header).</summary>
+    private HttpClient AnonymousClient()
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Test-Unauthenticated", "true");
+        return client;
     }
 
     // ────────────────────────────────────────────────────────────────────────
@@ -67,8 +82,7 @@ public class CommunicationsEndpointsContractTests : IClassFixture<OfficeCommunic
     public async Task GetByMessageId_WithoutAuth_Returns401()
     {
         // Arrange
-        using var anonFactory = OfficeCommunicationsTestWebAppFactory.CreateAnonymous();
-        var anonClient = anonFactory.CreateClient();
+        var anonClient = AnonymousClient();
 
         // Act
         var response = await anonClient.GetAsync(
@@ -140,8 +154,7 @@ public class CommunicationsEndpointsContractTests : IClassFixture<OfficeCommunic
     public async Task GetSuggestions_WithoutAuth_Returns401()
     {
         // Arrange
-        using var anonFactory = OfficeCommunicationsTestWebAppFactory.CreateAnonymous();
-        var anonClient = anonFactory.CreateClient();
+        var anonClient = AnonymousClient();
 
         // Act
         var response = await anonClient.GetAsync(
@@ -246,8 +259,7 @@ public class CommunicationsEndpointsContractTests : IClassFixture<OfficeCommunic
     public async Task GetLinkedTodos_WithoutAuth_Returns401()
     {
         // Arrange
-        using var anonFactory = OfficeCommunicationsTestWebAppFactory.CreateAnonymous();
-        var anonClient = anonFactory.CreateClient();
+        var anonClient = AnonymousClient();
         var commId = Guid.NewGuid();
 
         // Act
@@ -329,7 +341,14 @@ public class CommunicationsEndpointsContractTests : IClassFixture<OfficeCommunic
 /// <see cref="IGenericEntityService"/> mock so tests can program Dataverse responses
 /// per-test.
 /// </summary>
-public sealed class OfficeCommunicationsTestWebAppFactory : WebApplicationFactory<Program>
+/// <remarks>
+/// Two modes. <c>new OfficeCommunicationsTestWebAppFactory()</c> (or a class fixture of it, as
+/// <c>CommunicationsDelegatedAuthFailureContractTests</c> takes it) is one host whose state the tests share.
+/// <see cref="OfficeCommunicationsSharedHost"/> is the shared-host mode (bff-test-host-sharing-r1 task 025): one host for a
+/// test class that derives from <c>SharedHostTest&lt;TFixture&gt;</c>, with the state below emptied before every test
+/// (<see cref="EnableSharedHost"/>).
+/// </remarks>
+public class OfficeCommunicationsTestWebAppFactory : WebApplicationFactory<Program>
 {
     public Mock<IGenericEntityService> EntityServiceMock { get; } = new();
 
@@ -382,17 +401,48 @@ public sealed class OfficeCommunicationsTestWebAppFactory : WebApplicationFactor
                 return DataverseUserResponse.Ok(200, doc.RootElement.Clone());
             });
 
-    private readonly bool _disableAuth;
+    // -- Shared-host mode (bff-test-host-sharing-r1 task 025) ----------------------------------------------------------------
+    // Off unless a derived fixture's constructor calls EnableSharedHost; then the host is built once for a test class and the
+    // state below is reset before every test. Without it, nothing here changes what the host registers.
 
-    public OfficeCommunicationsTestWebAppFactory() : this(disableAuth: false) { }
+    private SharedHostFixture? _sharedHost;
+    private ResettableDistributedCache? _distributedCache;
+    private IServiceProvider? _hostServices;
 
-    private OfficeCommunicationsTestWebAppFactory(bool disableAuth)
+    public OfficeCommunicationsTestWebAppFactory()
     {
         SetupEmptyUserQueryDefault();
-        _disableAuth = disableAuth;
     }
 
-    public static OfficeCommunicationsTestWebAppFactory CreateAnonymous() => new(disableAuth: true);
+    /// <summary>
+    /// Shared-host mode: registers with <paramref name="sharedHost"/> the resets of what a test writes to this host, so one host
+    /// serves every test of a class. Call it from the derived constructor, before the host is built (the first
+    /// <c>CreateClient()</c>).
+    /// </summary>
+    /// <remarks>
+    /// <para>Reset before every test (<see cref="SharedHostFixture.BeginTest"/>):</para>
+    /// <list type="bullet">
+    /// <item><see cref="EntityServiceMock"/> and <see cref="UserClientMock"/> - every setup and recorded call dropped, then the
+    /// delegated client's default (an empty, successful page) programmed again, as the constructor does.</item>
+    /// <item><see cref="Rung"/> - its scripted matches and evaluation count.</item>
+    /// <item><c>IDistributedCache</c> and <c>IMemoryCache</c> - emptied: they hold what one request caches under ids a test chose.</item>
+    /// </list>
+    /// <para>Per-test identity needs no reset: the auth handler reads it from each request (<c>X-Test-Unauthenticated</c>), so a
+    /// test that needs an unauthenticated caller sets it on its own client.</para>
+    /// </remarks>
+    protected void EnableSharedHost(SharedHostFixture sharedHost)
+    {
+        _sharedHost = sharedHost;
+        sharedHost.Register(EntityServiceMock.Reset);
+        sharedHost.Register(() =>
+        {
+            UserClientMock.Reset();
+            SetupEmptyUserQueryDefault();
+        });
+        sharedHost.Register(Rung.Reset);
+        sharedHost.Register(() => _distributedCache?.Reset());
+        sharedHost.Register(() => (_hostServices?.GetService<IMemoryCache>() as MemoryCache)?.Clear());
+    }
 
     protected override IHost CreateHost(IHostBuilder builder)
     {
@@ -459,7 +509,17 @@ public sealed class OfficeCommunicationsTestWebAppFactory : WebApplicationFactor
             config.AddInMemoryCollection(dict!);
         });
 
-        return base.CreateHost(builder);
+        // A shared host is built once. WithWebHostBuilder on it would run CreateHost/ConfigureWebHost again on this instance
+        // and repoint the caches the reset clears; vary the configuration with a fixture of its own instead.
+        if (_sharedHost is not null && _hostServices is not null)
+        {
+            throw new InvalidOperationException(
+                $"{GetType().Name} is a shared host and is built once; use a separate fixture instead of WithWebHostBuilder.");
+        }
+
+        var host = base.CreateHost(builder);
+        _hostServices = host.Services; // shared-host mode clears its IMemoryCache between tests
+        return host;
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -478,22 +538,23 @@ public sealed class OfficeCommunicationsTestWebAppFactory : WebApplicationFactor
             // Test hosts must not authenticate for real — see TestTokenCredential.
             services.UseStubTokenCredential();
 
-            // Add the test authentication scheme. When _disableAuth is true, we register
-            // a deny-all handler so that hitting an authenticated endpoint without a
-            // bearer token results in a 401, exercising the .RequireAuthorization()
-            // group filter.
-            if (_disableAuth)
-            {
-                services.AddAuthentication("Test")
-                    .AddScheme<AuthenticationSchemeOptions, DenyAllAuthHandler>("Test", _ => { });
-            }
-            else
-            {
-                services.AddAuthentication("Test")
-                    .AddScheme<AuthenticationSchemeOptions, AllowAllAuthHandler>("Test", _ => { });
-            }
+            // Add the test authentication scheme. The handler authenticates every request, except one that carries
+            // X-Test-Unauthenticated: that one is refused, so hitting an authenticated endpoint without a bearer token
+            // results in a 401, exercising the .RequireAuthorization() group filter.
+            services.AddAuthentication("Test")
+                .AddScheme<AuthenticationSchemeOptions, AllowAllAuthHandler>("Test", _ => { });
 
             services.AddDistributedMemoryCache();
+
+            // Shared-host mode: the same in-memory distributed cache (behind the same metrics decorator CacheModule adds), but
+            // one the fixture can empty between tests (EnableSharedHost).
+            if (_sharedHost is not null)
+            {
+                _distributedCache = new ResettableDistributedCache();
+                services.RemoveAll<IDistributedCache>();
+                services.AddSingleton<IDistributedCache>(
+                    new Sprk.Bff.Api.Infrastructure.Cache.MetricsDistributedCache(_distributedCache));
+            }
 
             services.Configure<OfficeRateLimitOptions>(o => o.Enabled = false);
 
@@ -531,7 +592,9 @@ public sealed class OfficeCommunicationsTestWebAppFactory : WebApplicationFactor
 }
 
 /// <summary>
-/// Always-authenticate handler used for the happy-path tests.
+/// Always-authenticate handler used for the happy-path tests. A request that carries <c>X-Test-Unauthenticated</c> is not
+/// authenticated (<c>AuthenticateResult.NoResult</c>, so <c>RequireAuthorization()</c> answers 401), the same signal
+/// <c>TestAuthHandler</c> gives the other Office fixtures.
 /// </summary>
 internal sealed class AllowAllAuthHandler : AuthenticationHandler<AuthenticationSchemeOptions>
 {
@@ -545,6 +608,11 @@ internal sealed class AllowAllAuthHandler : AuthenticationHandler<Authentication
 
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()
     {
+        if (Request.Headers.ContainsKey("X-Test-Unauthenticated"))
+        {
+            return Task.FromResult(AuthenticateResult.NoResult());
+        }
+
         var claims = new[]
         {
             new Claim("oid", "test-user-oid"),
@@ -560,25 +628,17 @@ internal sealed class AllowAllAuthHandler : AuthenticationHandler<Authentication
 }
 
 /// <summary>
-/// Deny-all handler that returns <c>AuthenticateResult.NoResult</c> so
-/// <c>RequireAuthorization()</c> triggers a 401 challenge.
+/// bff-test-host-sharing-r1 task 025: <see cref="OfficeCommunicationsTestWebAppFactory"/> in its shared-host mode, as the class
+/// fixture of a test class that derives from <c>SharedHostTest&lt;TFixture&gt;</c> (copy <c>CommunicationsEndpointsContractTests</c>).
 /// </summary>
-internal sealed class DenyAllAuthHandler : AuthenticationHandler<AuthenticationSchemeOptions>
+public sealed class OfficeCommunicationsSharedHost : OfficeCommunicationsTestWebAppFactory, ISharedHostFixture
 {
-    public DenyAllAuthHandler(
-        IOptionsMonitor<AuthenticationSchemeOptions> options,
-        ILoggerFactory logger,
-        System.Text.Encodings.Web.UrlEncoder encoder)
-        : base(options, logger, encoder)
+    public OfficeCommunicationsSharedHost()
     {
+        SharedHost = new SharedHostFixture(GetType());
+        EnableSharedHost(SharedHost);
     }
 
-    protected override Task<AuthenticateResult> HandleAuthenticateAsync()
-        => Task.FromResult(AuthenticateResult.NoResult());
-
-    protected override Task HandleChallengeAsync(AuthenticationProperties properties)
-    {
-        Response.StatusCode = 401;
-        return Task.CompletedTask;
-    }
+    /// <summary>The reset registry and overlap guard.</summary>
+    public SharedHostFixture SharedHost { get; }
 }

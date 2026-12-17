@@ -65,6 +65,36 @@ describe('usePublicFeatureFlag', () => {
     expect(result.current).toBe(false);
   });
 
+  it('a false answer does not re-render the host: the value it returns is unchanged (#1906)', async () => {
+    fetchMock.mockResolvedValue(configResponse({ [MESSAGE_ATTACHMENTS_FEATURE_FLAG]: false }));
+    let renders = 0;
+    const { result } = renderHook(() => {
+      renders += 1;
+      return usePublicFeatureFlag(HOST, MESSAGE_ATTACHMENTS_FEATURE_FLAG);
+    });
+    // The hook attached its `.then` to the shared per-host request first, so once this resolves it has applied the answer.
+    await act(async () => {
+      await fetchPublicFeatureFlags(HOST);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(result.current).toBe(false);
+    expect(renders).toBe(1);
+  });
+
+  it('a true answer re-renders the host once, with the flag on', async () => {
+    fetchMock.mockResolvedValue(configResponse({ [MESSAGE_ATTACHMENTS_FEATURE_FLAG]: true }));
+    let renders = 0;
+    const { result } = renderHook(() => {
+      renders += 1;
+      return usePublicFeatureFlag(HOST, MESSAGE_ATTACHMENTS_FEATURE_FLAG);
+    });
+    await act(async () => {
+      await fetchPublicFeatureFlags(HOST);
+    });
+    expect(result.current).toBe(true);
+    expect(renders).toBe(2);
+  });
+
   it('is false when the flag is explicitly false', async () => {
     fetchMock.mockResolvedValue(configResponse({ [MESSAGE_ATTACHMENTS_FEATURE_FLAG]: false }));
     const { result } = renderHook(() => usePublicFeatureFlag(HOST, MESSAGE_ATTACHMENTS_FEATURE_FLAG));

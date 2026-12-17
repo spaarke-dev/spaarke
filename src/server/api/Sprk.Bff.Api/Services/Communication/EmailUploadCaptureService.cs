@@ -9,7 +9,7 @@ namespace Sprk.Bff.Api.Services.Communication;
 
 /// <summary>
 /// FR-B3 (email-communication-intelligence-r2 task 043): the <b>user-upload (Outlook "Save to Spaarke")</b>
-/// capture entry point — the email sibling of <see cref="Channels.MessagingIngestor"/> and the Graph-webhook
+/// capture entry point — the email sibling of the Graph-webhook
 /// <see cref="IncomingCommunicationProcessor"/>. It routes a hand-filed email through the SAME Association
 /// Engine as mailbox intake, so a saved email is <b>associated + triaged + provenance-stamped</b> and becomes
 /// an intelligence-bearing <c>sprk_communication</c> — not merely a <c>sprk_document</c> archive. This resolves
@@ -20,10 +20,10 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// <b>ADR-045 extension, not a fork.</b> The engine's real entry contract is the channel-neutral
 /// <see cref="NormalizedMessage"/> envelope (<see cref="IncomingAssociationResolver.ResolveAsync"/> operates
 /// over it, NEVER over <c>Microsoft.Graph.Message</c>). <see cref="IncomingCommunicationProcessor.ProcessAsync"/>
-/// is only the Graph-webhook adapter; <see cref="Channels.MessagingIngestor"/> is the proven non-Graph peer
-/// (<see cref="Channels.ICommunicationChannelIngestor"/>). This service is a third peer entry: it maps the
+/// is only the Graph-webhook adapter; the ingestor seam
+/// (<see cref="Channels.ICommunicationChannelIngestor"/>) is its channel-neutral peer. This service is a second peer entry: it maps the
 /// upload DTO (<see cref="SaveRequest.Email"/>) → envelope ONCE at the boundary (exactly as
-/// <see cref="GraphMessageNormalizer"/> / <c>AcsEventNormalizer</c> do for their channels) and REUSES the same
+/// <see cref="GraphMessageNormalizer"/> does for its channel) and REUSES the same
 /// shared seams — it re-implements neither the engine nor dedup.
 /// </para>
 /// <para>
@@ -233,7 +233,7 @@ public sealed class EmailUploadCaptureService
             //    References (optional EmailMetadata fields; the current add-in sends none): then the SAME rule as the mailbox
             //    path applies (CommunicationInternalOnlyFloor.HasParentNotExplicitlyShareableAsync). With no headers the
             //    capture follows CommunicationInternalOnlyFloor.AddInSaveWithoutReplyHeadersIsShareable. Fail closed, non-fatal. ──
-            //    Fix round 6 (K2): cancellation is caught here, as MessagingIngestor does: the row exists, so it stays internal-only
+            //    Fix round 6 (K2): cancellation is caught here, as IncomingCommunicationProcessor does: the row exists, so it stays internal-only
             //    (true), a warning is logged and the capture continues to enrichment, rather than escaping to the outer catch,
             //    which would skip enrichment. ──
             if (_genericEntityService is not null && threadId is not null)

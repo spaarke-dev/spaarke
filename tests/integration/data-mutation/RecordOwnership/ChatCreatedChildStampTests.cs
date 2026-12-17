@@ -477,7 +477,7 @@ public sealed partial class SecureChildOwnershipAiToolTests
         http.RequestServices = services.BuildServiceProvider();
         var email = new RecordingInquirySender();
         return (new BudgetInquiryExecutor(
-            _user, ownership, email, new HttpContextAccessor { HttpContext = http }, NullLogger<BudgetInquiryExecutor>.Instance), email);
+            _user, email, new HttpContextAccessor { HttpContext = http }, NullLogger<BudgetInquiryExecutor>.Instance), email);
     }
 
     /// <summary>The Graph boundary, recorded: the inquiry email is never sent here.</summary>
@@ -594,6 +594,43 @@ public sealed partial class SecureChildOwnershipAiToolTests
         email.Sent.Should().BeEmpty();
     }
 
+    /// <summary>
+    /// DI-010 (#2484): over the real resolver, gate, restamper and caller checks, the preflight (decide-only) and the create give
+    /// the same outcome AND words for the same request, and the preflight writes nothing. The old hand-written preflight gave its
+    /// own text for a secure matter and an AppendTo denial, and threw on an owner fault.
+    /// </summary>
+    [Theory]
+    [InlineData("allowed")]
+    [InlineData("no-appendto")]
+    [InlineData("owner-fault")]
+    [InlineData("secure-matter")]
+    public async Task BudgetInquiry_ThePreflightAnswersExactlyAsTheCreate_AndWritesNothing_Di010(string scenario)
+    {
+        if (scenario == "no-appendto")
+            _user.NoAppendTo.Add(OrdinaryMatter);
+        var (executor, email) = InquiryExecutor(scenario == "owner-fault" ? _world.Resolver(fault: new TimeoutException("throttled")) : null);
+        var request = InquiryRequest(scenario == "secure-matter" ? SecureMatter : OrdinaryMatter);
+
+        var pre = await executor.PreflightAsync(request, CancellationToken.None);
+
+        _appCreates.Should().BeEmpty("the preflight decides only");
+        _user.Posts.Should().BeEmpty();
+        email.Sent.Should().BeEmpty();
+
+        var exec = await executor.ExecuteAsync(request, CancellationToken.None);
+        if (scenario == "allowed")
+        {
+            pre.Should().BeNull();
+            exec.Outcome.Should().Be(BudgetInquiryOutcome.Sent, exec.Error);
+            return;
+        }
+
+        pre.Should().NotBeNull();
+        pre!.Outcome.Should().Be(exec.Outcome);
+        pre.Error.Should().Be(exec.Error);
+        _appCreates.Should().BeEmpty();
+    }
+
     [Fact]
     public void BudgetInquiry_EveryRefusalKind_MapsToItsExistingOutcome_WithTheSharedMapsText()
     {
@@ -612,7 +649,9 @@ public sealed partial class SecureChildOwnershipAiToolTests
 
         var result = BudgetInquiryExecutor.RefusalResult(refusal, "corr-1");
 
-        result.Outcome.Should().Be(kind == RecordCreationRefusalKind.Unavailable
+        // DI-010 (#2484): the Upstream case here is a 429, a temporary failure a retry may clear, so it is CreateFailed (a check
+        // that could not run) as Unavailable is; a permanent Upstream status stays Refused (BudgetInquiryExecutorTests).
+        result.Outcome.Should().Be(kind is RecordCreationRefusalKind.Unavailable or RecordCreationRefusalKind.Upstream
             ? BudgetInquiryOutcome.CreateFailed
             : BudgetInquiryOutcome.Refused, kind.ToString());
         result.Error.Should().Be(RecordCreationProblemMap.ToProblemDetails(refusal, BudgetInquiryExecutor.Table, "corr-1").Detail);

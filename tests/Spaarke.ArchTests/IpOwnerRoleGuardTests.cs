@@ -33,8 +33,9 @@ public class IpOwnerRoleGuardTests
     private const string FileName = "ip-owner-role.json";
     private const string RoleName = "IP Record Owner";
 
-    /// <summary>IP tables whose SpaarkeMaster <c>Entity.xml</c> has not shipped (task 060's renewal, task 037's run table).</summary>
-    internal static readonly string[] PendingTables = ["sprk_iprenewal", "sprk_ipwizardrun"];
+    /// <summary>IP tables whose SpaarkeMaster <c>Entity.xml</c> has not shipped. Empty since the merge of origin/master (2026-12-17):
+    /// SpaarkeMaster 1.4.0.0 (#4227, #4378) ships task 060's renewal and task 037's run table.</summary>
+    internal static readonly string[] PendingTables = [];
 
     /// <summary>The ONE allowed privilege per table: its metadata Read privilege name (the IP schema names are lower case).</summary>
     private static readonly IReadOnlyDictionary<string, string> ReadPrivileges = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -137,22 +138,23 @@ public class IpOwnerRoleGuardTests
             Assert.DoesNotContain("sprk_ipthing_ref", seeded);
 
             // Must fire: a pending table whose Entity.xml has shipped is reported, so the pending list only shrinks.
-            Assert.Empty(ShippedPending(root, PendingTables));
+            // A fixture pending list (the live one is empty): not reported until its Entity.xml exists, then reported.
+            string[] fixturePending = ["sprk_ipwizardrun"];
+            Assert.Empty(ShippedPending(root, fixturePending));
             Directory.CreateDirectory(Path.Combine(root, "sprk_ipwizardrun"));
             File.WriteAllText(Path.Combine(root, "sprk_ipwizardrun", "Entity.xml"), "<Entity><OwnershipTypeMask>UserOwned</OwnershipTypeMask></Entity>");
-            Assert.Equal(new[] { "sprk_ipwizardrun" }, ShippedPending(root, PendingTables));
+            Assert.Equal(new[] { "sprk_ipwizardrun" }, ShippedPending(root, fixturePending));
         }
         finally
         {
             Directory.Delete(root, recursive: true);
         }
 
-        // The pending tables are pending (design §7: kept until each has an Entity.xml): no SpaarkeMaster UserOwned entity names
-        // them, yet each is in the union. Since task 037b the run table is also a lineage table, so the union no longer depends on
-        // the pending list for it; the list stays until the release ships its Entity.xml.
-        Assert.Equal(new[] { "sprk_iprenewal", "sprk_ipwizardrun" }, PendingTables.Order(StringComparer.Ordinal));
-        Assert.Empty(UserOwnedIpEntities(EntitiesRoot).Intersect(PendingTables, StringComparer.Ordinal));
-        Assert.Empty(PendingTables.Except(LiveUnion(), StringComparer.Ordinal));
+        // The formerly pending tables have shipped (SpaarkeMaster 1.4.0.0, merged from origin/master 2026-12-17): the list is empty
+        // and both are SpaarkeMaster UserOwned entities, so the union holds them without it.
+        Assert.Empty(PendingTables);
+        Assert.Contains("sprk_iprenewal", UserOwnedIpEntities(EntitiesRoot));
+        Assert.Contains("sprk_ipwizardrun", UserOwnedIpEntities(EntitiesRoot));
     }
 
     [Fact(DisplayName = "Task 038: the IP owner tables are disjoint from the restricted-content and product-content sets")]

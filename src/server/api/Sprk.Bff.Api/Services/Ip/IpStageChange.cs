@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Ip.Registration;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse;
@@ -174,7 +175,7 @@ internal static class IpStageChange
         values[IpStatusRules.ClosedReasonColumn] = change.ClosedReasonId;
         var row = new IpRuleRow(entity, values)
         {
-            FilingTypeSiblings = IpFilingTypeReader.CallerSiblings(user),
+            FilingTypeSiblings = IpCallerFilingTypeReads.CallerSiblings(user),
             LinkTypeCodes = stored.LinkTypeCodes,
         };
         var read = OwnedChildWrite.CallerDisplayRecords(entities, OwnedChildWrite.CallerRecordDisplay(user));

@@ -58,6 +58,7 @@
     <constraint source="ADR-038">Scope: tests. Unit tests under tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Execution/; seam tests next to RecordCreationServicePipelineSeamTests.EngineCreate.cs. No DI non-null assertions (ADR-038 B3).</constraint>
     <constraint source="bff-extensions">Scope: this task's notes and PR. State the Placement Justification (cite .claude/constraints/bff-extensions.md), the compressed publish-size delta against a fresh master build, and a clean dotnet list package --vulnerable.</constraint>
     <constraint source="project">Scope: content. A schema change keeps every existing rule valid (the map is optional). Run the content validator over the full release (content/docketing/releases/2027.Q1-full-draft) and the Spaarke.Rules content tests.</constraint>
+    <constraint source="uac-r2 K4 (2026-12-11, binding)">Scope: HeldFieldChange Tasks. Any assignee on them comes from AssignedToDefaults; a role map that would reach them is re-reviewed by uac-r2 with this task's diff.</constraint>
   </constraints>
 
   <knowledge>

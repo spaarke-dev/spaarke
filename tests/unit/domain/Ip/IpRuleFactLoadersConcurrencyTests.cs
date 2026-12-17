@@ -2,21 +2,20 @@ using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse.Invariants;
 using Spaarke.Dataverse.Ip;
-using Sprk.Bff.Api.Services.Dataverse;
-using Sprk.Bff.Api.Services.Ip;
+using Spaarke.Dataverse.Ip.Registration;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Domain.Ip;
 
 /// <summary>
-/// spaarke-ip-module-r1 task 029e (deferred item 3): the filing-type cache <see cref="IpRuleFactLoaders"/> shares between its
+/// spaarke-ip-module-r1 task 029e (deferred item 3), at its task 029f home in <c>Spaarke.Dataverse</c> (no BFF type): the filing-type cache <see cref="IpRuleFactLoaders"/> shares between its
 /// filing-type and siblings loaders holds every read when a registry host runs the loaders in parallel, and a miss is never cached.
 /// </summary>
 public class IpRuleFactLoadersConcurrencyTests
 {
     private static readonly InvariantWriteContext Context = new(new InvariantPrincipal.SystemPrincipal("test"), correlationId: null);
 
-    private static Entity FilingTypeRow(Guid id) => new(IpIdentity.FilingTypeTable, id)
+    private static Entity FilingTypeRow(Guid id) => new(IpNumbering.FilingTypeTable, id)
     {
         ["sprk_code"] = "US-PAT-APP",
         ["sprk_iptype"] = 659490000L,
@@ -30,7 +29,7 @@ public class IpRuleFactLoadersConcurrencyTests
         const int Count = 4000;
         var ids = Enumerable.Range(0, Count).Select(_ => Guid.NewGuid()).ToArray();
         var reads = 0;
-        InvoiceFamilyCoreRecordGuard.RecordLookup read = async (_, id, _, _) =>
+        IpRecordLookup read = async (_, id, _, _) =>
         {
             Interlocked.Increment(ref reads);
             await Task.Yield();
@@ -54,7 +53,7 @@ public class IpRuleFactLoadersConcurrencyTests
     {
         var id = Guid.NewGuid();
         var reads = 0;
-        InvoiceFamilyCoreRecordGuard.RecordLookup read = (_, _, _, _) =>
+        IpRecordLookup read = (_, _, _, _) =>
         {
             Interlocked.Increment(ref reads);
             return Task.FromResult<Entity?>(null);

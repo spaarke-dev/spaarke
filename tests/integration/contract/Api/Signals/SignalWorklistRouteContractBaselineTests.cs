@@ -196,11 +196,20 @@ public sealed partial class SignalReadRouteTests
         return (world, unclaimed, mine, other, matter);
     }
 
+    /// <summary>The items in the lanes ("To decide" and Do), by title, with their claim member.</summary>
     private static Dictionary<string, JsonElement?> ClaimsByTitle(string body) =>
         JsonDocument.Parse(body).RootElement.GetProperty("lanes").EnumerateArray()
             .SelectMany(l => l.GetProperty("groups").EnumerateArray())
             .SelectMany(g => g.GetProperty("items").EnumerateArray())
             .ToDictionary(i => i.GetProperty("title").GetString()!, i => i.TryGetProperty("claim", out var c) ? c : (JsonElement?)null);
+
+    /// <summary>Owner 2026-12-11: the items the response lists as waiting on someone else (out of the lanes), by title, with their claim.</summary>
+    private static Dictionary<string, JsonElement?> WaitingByTitle(string body) =>
+        JsonDocument.Parse(body).RootElement.TryGetProperty("waiting", out var waiting)
+            ? waiting.EnumerateArray()
+                .SelectMany(g => g.GetProperty("items").EnumerateArray())
+                .ToDictionary(i => i.GetProperty("title").GetString()!, i => i.TryGetProperty("claim", out var c) ? c : (JsonElement?)null)
+            : new Dictionary<string, JsonElement?>();
 
     [Fact]
     public async Task ContractBaseline_Worklist_200_Lanes_IntakeItemsCarryTheirClaimState()
@@ -215,8 +224,11 @@ public sealed partial class SignalReadRouteTests
         claims["My request"]!.Value.GetProperty("state").GetString().Should().Be(WorkItemClaimStates.Mine);
         claims["My request"]!.Value.TryGetProperty("claimedByName", out _).Should().BeFalse();
         claims["My request"]!.Value.TryGetProperty("canClaim", out _).Should().BeFalse("only an unclaimed item the caller could claim carries it");
-        claims["Their request"]!.Value.TryGetProperty("canClaim", out _).Should().BeFalse();
-        claims["Their request"]!.Value.GetProperty("claimedByName").GetString().Should().Be("Team Member B");
+        // Owner 2026-12-11: someone else's item is not the caller's to decide: it leaves the lanes (and their counts) for "waiting".
+        claims.Should().NotContainKey("Their request");
+        var waiting = WaitingByTitle(observed.Body);
+        waiting["Their request"]!.Value.TryGetProperty("canClaim", out _).Should().BeFalse();
+        waiting["Their request"]!.Value.GetProperty("claimedByName").GetString().Should().Be("Team Member B");
         claims["Fee change without a budget revision"].Should().BeNull("a matter item needs no claim, so it carries no member");
         world.Claims.Asked.Should().ContainSingle("ONE describe for all of the handler's items").Which.Should().BeEquivalentTo(new[] { unclaimed, mine, other });
         VerifyWorklist("worklist.200.lanes.claims", observed, 200);
@@ -232,8 +244,78 @@ public sealed partial class SignalReadRouteTests
 
         observed.Status.Should().Be(200, observed.Body);
         var claims = ClaimsByTitle(observed.Body);
-        claims.Should().HaveCount(4, "every item is still listed");
+        claims.Should().HaveCount(4, "every item is still listed: a claim that could not be read never hides an item (fail visible)");
         claims.Values.Should().OnlyContain(c => c == null, "a state that could not be read is omitted, never guessed");
+        JsonDocument.Parse(observed.Body).RootElement.TryGetProperty("waiting", out _).Should().BeFalse("nothing is known to be someone else's");
+    }
+
+    /// <summary>
+    /// Owner 2026-12-11 (task 029 sitting): "To decide" lists an item with a claim handler only when the caller can act on it: unclaimed
+    /// AND claimable by the caller, or claimed by the caller. Someone else's, and an unclaimed one the caller cannot claim, move to
+    /// <c>waiting</c> with their claim, so the counts follow and a record's own page can still say who holds it. An item whose core
+    /// table has no claim handler (a matter) is untouched.
+    /// </summary>
+    [Fact]
+    public async Task Worklist_ToDecide_ListsOnlyTheItemsTheCallerCanActOn_AndTheRestAsWaiting_2026_12_11()
+    {
+        var (world, _, _, _, _) = ClaimWorld();
+        var notClaimable = world.Record("sprk_servicerequest", readers: [Alice]);
+        world.Signal(Decide, core: (ServiceRequestType, notClaimable), shortName: "Intake approval", title: "Another team's request", firstDetected: "2026-11-05T09:00:00Z");
+        world.Claims.Claims![notClaimable] = new WorklistClaim(WorkItemClaimStates.Unclaimed);
+
+        var observed = await ObserveAsync(await GetAsync(world, Alice));
+
+        observed.Status.Should().Be(200, observed.Body);
+        ClaimsByTitle(observed.Body).Keys.Should().BeEquivalentTo(
+            ["Unclaimed request", "My request", "Fee change without a budget revision"],
+            "unclaimed and claimable, mine, and an item with no claim handler are the caller's to decide");
+        var waiting = WaitingByTitle(observed.Body);
+        waiting.Keys.Should().BeEquivalentTo(["Their request", "Another team's request"]);
+        waiting["Their request"]!.Value.GetProperty("state").GetString().Should().Be(WorkItemClaimStates.Other);
+        waiting["Another team's request"]!.Value.GetProperty("state").GetString().Should().Be(WorkItemClaimStates.Unclaimed);
+        waiting["Another team's request"]!.Value.TryGetProperty("canClaim", out _).Should().BeFalse();
+        JsonDocument.Parse(observed.Body).RootElement.GetProperty("waiting").EnumerateArray()
+            .Select(g => g.GetProperty("core").GetProperty("recordType").GetString()).Should().OnlyContain(t => t == "sprk_servicerequest",
+                "a waiting item keeps its core record, so a record's page can find it");
+    }
+
+    [Fact]
+    public async Task Worklist_AnItemWhoseClaimabilityCouldNotBeRead_StaysInTheDecideLane_WithNoClaimMember_NotWaiting_2026_12_11()
+    {
+        // Re-check F1: the intake handler answers Unclaimed / CanClaim=false marked "claimability unknown" on a faulted team read or rights
+        // probe (so the plan keeps its claim gate). The worklist must read that as "no answer", not as "cannot claim": the item stays in
+        // the lane with no claim member (the existing claim-read-fault rule), the marker is never serialized, and a real "cannot claim"
+        // (the control) still moves to waiting.
+        var (world, _, _, _, _) = ClaimWorld();
+        var unknown = world.Record("sprk_servicerequest", readers: [Alice]);
+        world.Signal(Decide, core: (ServiceRequestType, unknown), shortName: "Intake approval", title: "Unknown claimability", firstDetected: "2026-11-05T09:00:00Z");
+        world.Claims.Claims![unknown] = new WorklistClaim(WorkItemClaimStates.Unclaimed, ClaimabilityUnknown: true);
+
+        var observed = await ObserveAsync(await GetAsync(world, Alice));
+
+        observed.Status.Should().Be(200, observed.Body);
+        var claims = ClaimsByTitle(observed.Body);
+        claims.Should().ContainKey("Unknown claimability", "an item whose claimability is unknown stays in the Decide lane");
+        claims["Unknown claimability"].Should().BeNull("no claim member: a state nobody could read is omitted, never guessed");
+        WaitingByTitle(observed.Body).Should().NotContainKey("Unknown claimability");
+        WaitingByTitle(observed.Body).Should().ContainKey("Their request", "control: a real 'someone else holds it' answer still waits");
+        observed.Body.Should().NotContain("laimabilityUnknown", "the marker is server-side only");
+    }
+
+    [Fact]
+    public async Task Worklist_ASecondarySet_IsNotFilteredByClaim_2026_12_11()
+    {
+        var world = new World();
+        var request = world.Record("sprk_servicerequest", readers: [Alice]);
+        world.Signal(Decide, core: (ServiceRequestType, request), shortName: "Intake approval", title: "Approved request",
+            sets: ["closedToday", "closedEarlier"], resolvedOn: world.Now.AddSeconds(-1));
+        world.Claims.Claims = new() { [request] = new WorklistClaim(WorkItemClaimStates.Other, "Team Member B") };
+
+        var observed = await ObserveAsync(await GetAsync(world, Alice, "?set=closedToday"));
+
+        observed.Status.Should().Be(200, observed.Body);
+        ClaimsByTitle(observed.Body).Should().ContainKey("Approved request");
+        JsonDocument.Parse(observed.Body).RootElement.TryGetProperty("waiting", out _).Should().BeFalse();
     }
 
     [Fact]

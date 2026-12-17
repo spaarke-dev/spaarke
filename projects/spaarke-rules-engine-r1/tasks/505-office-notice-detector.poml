@@ -4,7 +4,7 @@
     <title>Office-notice detector and asset match</title>
     <phase>2 Phase 2 email and document auto docketing (workstream E)</phase>
     <gate>BLOCKED until IP 033 is merged and PR #3907 is settled; needs 209 and 500</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api; edits a shared Communication engine registration and uses AI as a last-resort suggestion.</rigor-reason>
     <model-tier>sonnet</model-tier>

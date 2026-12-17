@@ -15,7 +15,7 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// <summary>
 /// The BFF read model for the polling timeline (task 050 / FR-11): thread-read (a thread's messages) and
 /// unread-count (readable messages since a caller's last-seen marker). Both are the ~5s poll surface for every
-/// open form, so both are lightweight by construction — projected columns, paged, NO ACS call (Dataverse is the
+/// open form, so both are lightweight by construction — projected columns, paged, no channel-provider call (Dataverse is the
 /// record), and bounded to a FIXED number of impersonated queries per read regardless of message count (NFR-07 —
 /// no per-row fan-out). Thread-read issues at most three O(1) queries: the message page, one bulk attachment query
 /// for the visible page, and (R3 task 002 / FR-18) one thread-name projection for the inline label. For a caller who is

@@ -998,7 +998,7 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
         var refiled = world.AppCommunication(secureOwned: true,
             ("sprk_regardingmatter", "sprk_matter", m), ("sprk_regardingproject", "sprk_project", secureProject));
         var cased = world.Signal(Decide, core: (MatterType, m), evidence:
-            $"[{{\"ref\":\"sprk_communication:{refiled:D}\",\"Text\":\"{WitnessSubject}\",\"SOURCE\":\"{WitnessSender}\",\"asOf\":\"2026-10-05T09:15:00Z\"}}]");
+            $"[{{\"ref\":\"sprk_communication:{refiled:D}\",\"Text\":\"{WitnessSubject}\",\"SOURCE\":\"{WitnessSender}\",\"asOf\":\"2026-10-05T09:15:00Z\",\"clause\":\"all[0]\"}}]");
         world.AppSignal(cased, m, secureOwned: false);
         var colliding = world.Signal(Decide, core: (MatterType, m), evidence:
             $"[{{\"ref\":\"sprk_communication:{refiled:D}\",\"text\":\"a\",\"Text\":\"{WitnessSubject}\"}}]");
@@ -1062,6 +1062,43 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
     }
 
     [Fact]
+    public async Task D142_AContextLineWithoutAClause_WhoseRowTheCallerCannotRead_IsLeftOut_AndAClauseLineStaysWithheld()
+    {
+        // A context line (a sprk_document ref with a label and no clause) the caller cannot read is absent from the response: no ref,
+        // no text. A line with a clause keeps the withheld shape (D-142). The readable context lines keep their label and ref, in order.
+        var world = new World { SecureTeamExists = false };
+        var m = world.Matter(readers: [Alice]);
+        var readable = world.Record("sprk_document", readers: [Alice]);
+        var unreadable = world.Record("sprk_document", readers: [Bob]);
+        var later = world.Record("sprk_document", readers: [Alice]);
+        var hiddenWitness = world.AppCommunication(secureOwned: false, ("sprk_regardingmatter", "sprk_matter", m));
+        world.OnlyReadableBy(hiddenWitness, Bob);
+        var evidence = JsonSerializer.Serialize(new object[]
+        {
+            new { kind = "document", @ref = $"sprk_document:{readable:D}", tier = "Fact", text = "External Redline" },
+            new { kind = "document", @ref = $"sprk_document:{unreadable:D}", tier = "Fact", text = "Clean copy" },
+            new { kind = "communication", @ref = $"sprk_communication:{hiddenWitness:D}", tier = "Fact", text = WitnessSubject, source = WitnessSender, clause = "all[0]" },
+            new { kind = "document", @ref = $"sprk_document:{later:D}", tier = "Fact", text = "Submitted document" },
+        });
+        var s = world.Signal(Decide, core: (MatterType, m), evidence: evidence);
+
+        var body = await OkAsync(world, Alice);
+        var raw = AllItems(body).Single(i => i.GetProperty("signalId").GetGuid() == s).GetProperty("evidenceRefs").GetString()!;
+        raw.Should().NotContain(unreadable.ToString("D")).And.NotContain("Clean copy").And.NotContain(WitnessSubject).And.NotContain(WitnessSender);
+        var lines = EvidenceOf(body, s);
+        lines.Should().HaveCount(3, "the unreadable context line is not in the evidence array at all");
+        lines[0].GetProperty("text").GetString().Should().Be("External Redline");
+        lines[0].GetProperty("ref").GetString().Should().Be($"sprk_document:{readable:D}");
+        lines[0].TryGetProperty("withheld", out _).Should().BeFalse();
+        lines[1].GetProperty("withheld").GetBoolean().Should().BeTrue("a line with a clause keeps the D-142 withheld shape");
+        lines[1].GetProperty("ref").GetString().Should().Be($"sprk_communication:{hiddenWitness:D}");
+        lines[1].GetProperty("clause").GetString().Should().Be("all[0]");
+        lines[1].TryGetProperty("text", out _).Should().BeFalse();
+        lines[2].GetProperty("text").GetString().Should().Be("Submitted document");
+        lines[2].GetProperty("ref").GetString().Should().Be($"sprk_document:{later:D}");
+    }
+
+    [Fact]
     public async Task D142_AnUnfiledPrivatelyOwnedWitness_IsWithheld_FromACallerWhoCannotReadIt()
     {
         // No Secure team in this environment: every family is ordinary, so only the caller's own read decides.
@@ -1108,7 +1145,7 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
         // A witness in another table whose read succeeds: still withheld, because a fault withholds every detail on the page.
         var document = world.Record("sprk_document", readers: [Alice]);
         var onDocument = world.Signal(Decide, core: (MatterType, m),
-            evidence: JsonSerializer.Serialize(new[] { new { @ref = $"sprk_document:{document:D}", text = "Engagement letter" } }));
+            evidence: JsonSerializer.Serialize(new[] { new { @ref = $"sprk_document:{document:D}", text = "Engagement letter", clause = "all[0]" } }));
         world.FaultingTables.Add("sprk_communication");
         _factory.Logs.Warnings.Clear();
 
@@ -1132,7 +1169,7 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
         var plain = world.Signal(Decide, core: (MatterType, m));
         var document = world.Record("sprk_document", readers: [Alice]);
         var onDocument = world.Signal(Decide, core: (MatterType, m),
-            evidence: JsonSerializer.Serialize(new[] { new { @ref = $"sprk_document:{document:D}", text = "Engagement letter" } }));
+            evidence: JsonSerializer.Serialize(new[] { new { @ref = $"sprk_document:{document:D}", text = "Engagement letter", clause = "all[0]" } }));
         world.TableDenied[Alice] = ["sprk_communication"];
         _factory.Logs.Warnings.Clear();
 
@@ -1157,7 +1194,7 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
         var plain = world.Signal(Decide, core: (MatterType, m));
         var document = world.Record("sprk_document", readers: [Alice]);
         var onDocument = world.Signal(Decide, core: (MatterType, m),
-            evidence: JsonSerializer.Serialize(new[] { new { @ref = $"sprk_document:{document:D}", text = "Engagement letter" } }));
+            evidence: JsonSerializer.Serialize(new[] { new { @ref = $"sprk_document:{document:D}", text = "Engagement letter", clause = "all[0]" } }));
         world.ThrowingTables.Add("sprk_document");
         _factory.Logs.Warnings.Clear();
 
@@ -1180,7 +1217,7 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
         var s = world.Signal(Decide, core: (MatterType, m), evidence: EvidenceQuoting(witness));
         var document = world.Record("sprk_document", readers: [Alice]);
         var onDocument = world.Signal(Decide, core: (MatterType, m),
-            evidence: JsonSerializer.Serialize(new[] { new { @ref = $"sprk_document:{document:D}", text = "Engagement letter" } }));
+            evidence: JsonSerializer.Serialize(new[] { new { @ref = $"sprk_document:{document:D}", text = "Engagement letter", clause = "all[0]" } }));
         world.UnauthorizedTables.Add("sprk_communication");
         _factory.Logs.Warnings.Clear();
 
@@ -2449,6 +2486,9 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
         /// <summary>Task 222: the "sprk_signals" fetch of this set (decide, do, ...) answers 500.</summary>
         public string? FaultSignalSet { get; set; }
 
+        /// <summary>Task 201b: a "sprk_signals" fetch this returns true for answers 500 (a test faults one chunk of a chunked read).</summary>
+        public Func<XDocument, bool>? FaultSignalQuery { get; set; }
+
         private int _inFlight;
         private int _peakInFlight;
 
@@ -3258,7 +3298,8 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
                 : text.Contains("\"sprk_lane\" operator=\"eq\" value=\"100000000\"") ? "decide"
                 : text.Contains("\"sprk_lane\" operator=\"eq\" value=\"100000001\"") ? "do"
                 : throw new InvalidOperationException("unrecognised worklist query");
-            if (FaultSignalSet == set) return DataverseUserResponse.Fail(500, DataverseUserClientErrorCodes.ServiceError, "boom");
+            if (FaultSignalSet == set || FaultSignalQuery?.Invoke(fetch) == true)
+                return DataverseUserResponse.Fail(500, DataverseUserClientErrorCodes.ServiceError, "boom");
 
             // Task 222 (B): like Dataverse, a sprk_signalid condition narrows the query to that one Signal (the single-row read).
             var only = fetch.Descendants("condition")
@@ -3267,8 +3308,21 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
             var ids = fetch.Descendants("condition")
                 .Where(c => (string?)c.Attribute("attribute") == "sprk_signalid" && (string?)c.Attribute("operator") == "in")
                 .SelectMany(c => c.Elements("value")).Select(v => Guid.Parse(v.Value)).ToHashSet();
+            // ebilling-r1 task 201: like Dataverse, the narrowing's core-record pair (a lookup eq, a text eq) and policy (in) conditions
+            // narrow the query too. Only a narrowed read carries them (the configuration's queries never filter on these columns).
+            string? Eq(string attribute) => fetch.Descendants("condition")
+                .Where(c => (string?)c.Attribute("attribute") == attribute && (string?)c.Attribute("operator") == "eq")
+                .Select(c => (string?)c.Attribute("value")).SingleOrDefault();
+            var coreType = Eq("sprk_corerecordtype");
+            var coreId = Eq("sprk_corerecordid");
+            var policyIn = fetch.Descendants("condition")
+                .Where(c => (string?)c.Attribute("attribute") == "sprk_policy" && (string?)c.Attribute("operator") == "in")
+                .Select(c => c.Elements("value").Select(v => Guid.Parse(v.Value)).ToHashSet()).SingleOrDefault();
             var all = Signals.Where(s => set == "decided-ids" ? ids.Contains(s.Id) : s.Sets.Contains(set))
                 .Where(s => only.All(id => id == s.Id))
+                .Where(s => coreType is null || (s.Row.GetValueOrDefault("_sprk_corerecordtype_value") is Guid t && t == Guid.Parse(coreType)))
+                .Where(s => coreId is null || string.Equals(s.Row.GetValueOrDefault("sprk_corerecordid") as string, coreId, StringComparison.OrdinalIgnoreCase))
+                .Where(s => policyIn is null || (s.Row.GetValueOrDefault("_sprk_policy_value") is Guid p && policyIn.Contains(p)))
                 .Where(s => !SignalReaders.TryGetValue(s.Id, out var readers) || readers.Contains(me))
                 .Select(s => s.Row)
                 // Task 045: the Decided query asks for Signals that HAVE a Decision Record, like Dataverse evaluating not-null.
@@ -3434,6 +3488,13 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
                     {
                         ["sprk_configjson"] = World.ConfigJson ?? config, ["statecode"] = new OptionSetValue(0),
                     }]),
+                    // ebilling-r1 task 201b: a catalog read fault (the catalog lookups are answered here, not by World.AppOnly).
+                    "sprk_recordtype_ref" when World.FaultAppOnlyTables.Contains("sprk_recordtype_ref") =>
+                        throw new TimeoutException("app-only read of sprk_recordtype_ref timed out"),
+                    // ebilling-r1 task 201: the catalog looked up by logical name (SignalReadService.CoreRecordTypeRefIdAsync).
+                    "sprk_recordtype_ref" when q.Criteria.Conditions[0].AttributeName == "sprk_recordlogicalname" => new EntityCollection(
+                        World.Catalog.Where(c => c.Value.Logical == (string)q.Criteria.Conditions[0].Values[0])
+                            .Select(c => new Entity("sprk_recordtype_ref", c.Key) { ["sprk_recordlogicalname"] = c.Value.Logical }).ToList()),
                     "sprk_recordtype_ref" => new EntityCollection(q.Criteria.Conditions[0].Values.Cast<Guid>()
                         .Where(World.Catalog.ContainsKey)
                         .Select(id => new Entity("sprk_recordtype_ref", id)

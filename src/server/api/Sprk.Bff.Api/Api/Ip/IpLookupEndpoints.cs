@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse.Ip;
+using Spaarke.Dataverse.Ip.Registration;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
@@ -530,7 +531,7 @@ public static class IpLookupEndpoints
         if (answer.Body is not { ValueKind: JsonValueKind.Object } body
             || !body.TryGetProperty("value", out var value) || value.ValueKind != JsonValueKind.Array
             || body.TryGetProperty("@odata.nextLink", out _)
-            || IpFilingTypeReader.ToEntities(value, table, idColumn, columns) is not { } entities)
+            || IpCallerFilingTypeReads.ToEntities(value, table, idColumn, columns) is not { } entities)
         {
             return new ListRead(null, Unreadable($"A read of {entitySet} could not be completed in one page, so the list could not be decided.", traceId));
         }

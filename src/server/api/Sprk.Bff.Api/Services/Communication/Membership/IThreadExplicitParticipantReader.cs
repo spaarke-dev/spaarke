@@ -4,19 +4,18 @@ namespace Sprk.Bff.Api.Services.Communication.Membership;
 /// Reads the EXPLICIT participant/grant rows declared on a thread — the Direct-thread two-participant list
 /// (task 043) and the Private-thread overlay grants (spike 002 option B; task 042). Kept behind a seam
 /// (ADR-010) because the persisted grant-row shape is owned by tasks 042/043, which land in parallel with
-/// this task on the shared tree. Task 041's derivation consumes this contract so the WRITE side (ACS
-/// reconcile) and the READ side (task 042's query-filter) compute the SAME authorized set (design §5).
+/// this task on the shared tree. Task 041's derivation (<c>DeriveAuthorizedSetAsync</c>) consumes this contract.
+/// Since r4 task 023 removed the ACS membership reconcile, that derivation has no production caller; the seam is
+/// kept by decision for a future live channel (ADR-046 A1 decision 8).
 /// </summary>
 /// <remarks>
 /// <para><b>Shared authorized-set contract.</b> The derivation is
 /// <c>authorized = MembershipResolver(anchor) ∪ activeExplicitGrants</c>. This reader supplies the
 /// <c>activeExplicitGrants</c> half; ADR-034 reverse-membership supplies the other half. When task 042
-/// finalizes the overlay-grant schema binding, it registers the real implementation behind this seam and
-/// both sides agree by construction.</para>
+/// finalizes the overlay-grant schema binding, it registers the real implementation behind this seam.</para>
 /// <para><b>Default is the ADR-032 Null-Object</b> (<see cref="NullThreadExplicitParticipantReader"/>):
 /// until the grant-row binding lands, a Private/Direct thread contributes no explicit participants, so the
-/// reconcile projects only the ADR-034-derived open set. The projection-never-exceeds invariant holds under
-/// either implementation because the reconcile only ever projects what derivation returns.</para>
+/// derived set is only the ADR-034 open set.</para>
 /// </remarks>
 public interface IThreadExplicitParticipantReader
 {
@@ -30,8 +29,8 @@ public interface IThreadExplicitParticipantReader
 /// <summary>
 /// ADR-032 Null-Object default: no explicit participants/grants. Registered by
 /// <c>CommunicationModule</c> until task 042 wires the concrete overlay-grant reader. With this default the
-/// reconcile projects only the ADR-034-derived open membership — a Private thread's overlay grants become
-/// effective the moment task 042's reader is registered, with NO change to task 041's derivation or reconcile.
+/// derived set is only the ADR-034 open membership; a Private thread's overlay grants join it once task 042's
+/// reader is registered, with no change to task 041's derivation.
 /// </summary>
 public sealed class NullThreadExplicitParticipantReader : IThreadExplicitParticipantReader
 {

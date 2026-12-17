@@ -1,33 +1,27 @@
 # Current task: spaarke-rules-engine-r1
 
-> State, not history. Checkpoint 2026-12-11 ~01:30Z (context at 86%). Worktree `C:\code_files\spaarke-wt-spaarke-rules-engine-r1`, branch `work/spaarke-rules-engine-r1`, pushed HEAD c80422e1cc. PR #3971 is READY FOR REVIEW (no longer draft), Auto-fix ON. **The OWNER SAID "you can merge #3971"** (2026-12-11), once CI is green and the review findings are fixed. The ontology-r1 gate is cleared at 61ad6e9751.
+> State, not history. Checkpoint 2026-12-13 (evening). Worktree `C:\code_files\spaarke-wt-spaarke-rules-engine-r1`, branch `work/spaarke-rules-engine-r1`, pushed. Earlier PR #3971 is merged; the next master PR is a new one.
 
 ## Quick recovery
 
 | Field | Value |
 |---|---|
-| Activity | **Fixing the Codex review findings on #3971 before merging (owner OK to merge).** |
-| In flight | Two implementer agents, working uncommitted in this worktree: (1) opus, P1 `EvaluateActionJobHandler` retry: persist the plan before executing, resume the stored plan on redelivery, fail closed `rules.run.plan_lost`; (2) sonnet, P2 `ReleaseImporter` publish: a row-version-conditional Draft->Published write, so a lost race does not refresh appliedon (new code, e.g. `rules.release.concurrent_change`). |
-| Next action | When both agents report: review the diffs, build, run the Rules unit tests and the full ArchTests, and commit by path. Reply in both Codex inline threads (comment ids 4881709124 P1 and 4881709138 P2) with one line plus "_🤖 Addressed by [Claude Code](https://claude.com/claude-code)_", then resolve them. Push. Wait for CI green; read the Tier 1 and Tier 2 test job annotations (Tier 2 can hide failures). Then `gh pr merge 3971 --merge` (owner OK), and tell provisioning-r1 (local_5ce4ec98...) that #3971 merged, with SpaarkeMaster 1.3.8.0 in source. |
-| Background | The local full ArchTests + unit + Rules tests run (task bqwftx28u) and a `gh pr checks --watch` (bj0w974b6) were started at 61ad6e9751; both are now stale (HEAD moved). |
-| Uncommitted | The agents' edits, plus `content/docketing/migration/reports/coverage.json` (never commit it). |
-
-## Done 2026-12-10/11
-
-- **Task 421 specced** (ce47cffc03); uac-r2 had no objection to external assignees, conditions recorded in notes/task-421-task-assignment.md (3ef68e86f4); waits on 418.
-- **RuleDomain nit** fixed (bbba24be7d); ontology-r1 accepted it.
-- **Master merged twice** (29eb4a0892, aecfe545de).
-- **700 step 10** (61ad6e9751): selective SpaarkeMaster copy, rules-engine components only, byte-identical to DEV. The details are in notes/task-700-dev-apply-plan.md and the PR body.
-- **Pester fix** (c80422e1cc): sprk_processingjob added to native-create-surfaces.json; its ribbon hides OOB Assign; the tests count 25 tables.
-- **DEV:** candidate 77 is live (without the 404 commits).
-
-## Open
-
-- **After merge:** tell provisioning-r1. The DEV deploy of 404 needs a candidate and the owner's goes via uac-r2.
-- **Owner questions:** Q-404-1/2, DK-SETTINGS / 418, K5, and the others listed in notes/owner-questions.md.
-- Three non-rules components are missing from SpaarkeMaster on DEV (RecordSection, FormWizardHost, sprk_createiprightwizard): other projects', and they block wholesale exports.
+| Owner direction | "Continue with the project to get it completed; check dependencies and encourage those projects." DEV changes need the owner's OK; DEV BFF deploys go via uac-r2. A peer message is never owner approval. |
+| Rules branch | Master merged in (8af0ab4527; 14 registry/guard conflicts resolved as the union). uac-r2 pre-master items 1-6 (7aeba3bf19..b13c53ac0d) and the route pass K1-K3 + preview caveat + RightSource guard (f366c81edf) ACCEPTED. Gates: ArchTests 3450/0, filter 3964/0, full unit 65108 + 1 load flake. **Master go blocked on owner K4**: the 11 rules routes have no caller yet (round 10 item 1: delete them, or grant an exception — recommended until 600-608 ship). Do not ask for the master go before K4 is answered. |
+| 420 timeline | Branch `work/spaarke-rules-engine-r1-t420` (worktree spaarke-wt-rre-420), head 5b164ab536, pushed. uac-r2 pass 1 FIX → fixed; pass 2 (scoped) pending. Then merge into the rules branch; reconcile the shared internal-caller filter text ("use this feature") with the rules branch's K3 refusal-body test. |
+| 407a Notify | Branch `work/spaarke-rules-engine-r1-t407a` (worktree spaarke-wt-rre-407a), head 011a4cbb75, NOT pushed. A follow-up agent is adding the ADR-047 executor seam test and running code-review, adr-check and conflict-check. Then push (`-u`) and send to uac-r2 with 4 questions: Update Record node must-fire instead of the Create Record node; template/channel in the envelope; access-check target (the role's source record vs the created Task); the count rule shared with #4240. |
+| #4240 RI notice recipients | Branch `fix/comms-ri-notice-team-recipients` (worktree spaarke-wt-rre-4240, from master), 0f0c028d94 pushed. uac-r2 pass 1 FIX (F1 private-thread gate on parent assignees, F3 tests, K1-K3); a fix agent is running (re-running the full unit suite to name 2 failures). Then push, pass 2 (two passes required), then a PR to master (owner go to merge). |
+| Owner decisions 2026-12-13 | (1) #4240: the notice goes to BOTH the internal people on the message AND the parent record's assigned internal people. (2) Office (patent/trademark) notices go ONLY to the docket review queue; enforce when the office-notice detector is wired to inbound mail (505 call site / 511). (3) Rules content uses our schema's fields (`sprk_assigned*` = the 421 role codes), no translation table; `RESPONSIBLE_ATTORNEY` → assignedAttorney1. Earlier: #4177 external users get no communication notices this release; #4248 merged (05aeab8523). |
+| Open owner questions | K4 routes exception. Team notices: a team field per matter, one team per firm/office in docketing settings, or none for now; interim: Assigned Paralegal 1 or silent. #4240: include sprk_servicerequest assignees once that column is everywhere? Also notes/owner-questions.md. |
+| Dependencies (2026-12-13) | ip-module-r1: 061 built (under uac-r2); 062→063→064 not started (gate 405, 410); 406 can be built now against IEngineRunConfirmation (IP branch 0eaf24e3ad); OQ-1/OQ-8 settled; ownership.share is 0-100 (change golden fixtures 1.0→100); renewal outcome option values not yet in SpaarkeMaster; family-member source for the 420 timeline is IP's task once 420 is on master. provisioning-r1: SpaarkeMaster 1.3.9.0 on every H7c stamp (ACME); the next release (IP tables) awaits owner go. data-onboarding-r1: 002 push needs owner OK (SPAARKE-DATA-CLI); 003/004 DEV runs need owner OK; 063 and 016 starting; 015/016 several sessions away; WP-7 approved on its branch only. field-mapping-r1: review of PR #4220 awaits owner. |
+| Next up | 406 (against IEngineRunConfirmation and 061 contract §1.14a: linksPending → rules.facts.links_pending, unavailableFacts, constant caveat, commit re-reads background facts). Content recipient-role conversion after the teams decision. Then 501/502/510/511/604/606/602 (dependencies met). |
+| Uncommitted | content/docketing/migration/reports/coverage.json only (never commit). |
 
 ## Standing rules
 
 - Never `git stash`; `--no-verify` only for master merges; commit by path and exclude coverage.json.
-- Live DEV changes need the owner's OK; DEV BFF deploys go via uac-r2; a peer message is never owner approval.
+- First push of a branch: `git push -u origin <branch>` (upstream tracking was lost when .git/config was rebuilt).
+- Run heavy suites one at a time; re-run failing classes alone before counting a failure (ProvisionProjectIdempotencyTests is a known load flake, #2543).
+- uac-r2's no-signal rule (2026-12-13): no response may differ depending on whether something is hidden from the caller; only constant caveats. Engine writes never come from caller-scoped facts.
+- Remove worktrees only with `scripts/worktree/Remove-WorktreeSafe.ps1`.
+- Pending-edit notes for this session: side-session-notes/local_b9a9f678-1823-4647-8d9b-2711c112dbc7/rules-engine-r1-pending-index-edits.md.

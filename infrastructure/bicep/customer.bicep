@@ -114,17 +114,6 @@ param signalrEnabled bool = false
 @allowed(['Free_F1', 'Standard_S1', 'Premium_P1'])
 param signalrSku string = 'Free_F1'
 
-// --- ACS messaging options (messaging-communication-app-r1, task 012, FR-18) ---
-
-@description('Deploy the per-boundary ACS resource + Event Grid system topic/subscription (messaging). Default false — existing customer provisioning is unchanged until messaging is enabled for the boundary.')
-param deployAcsMessaging bool = false
-
-@description('ACS data location for this boundary. IMMUTABLE at create time (design §8.7 / D-01) — residency is achieved by a separate ACS resource per boundary. Choose deliberately at onboarding.')
-param acsDataLocation string = 'UnitedStates'
-
-@description('BFF inbound webhook URL the Event Grid chat-event subscription delivers to (task 030 ingress). Required when deployAcsMessaging is true.')
-param acsWebhookEndpointUrl string = ''
-
 // --- App Service options (Phase C — customer-provisioning-orchestration-r1, task 127) ---
 
 @description('SKU for the BFF App Service Plan. Default S1 (Standard) per design.md §7.2 Resource Catalog row 7.')
@@ -207,9 +196,6 @@ param keyVaultName string = take('sprk-${customerId}-${environmentName}-kv', 24)
 // Service Bus: spaarke-{customer}-{env}-sbus (Note: '-sb' suffix is reserved by Azure)
 var serviceBusName = 'spaarke-${customerId}-${environmentName}-sbus'
 
-// ACS resource: sprk-{customer}-{env}-acs (per boundary; data location immutable — D-01)
-var acsResourceName = 'sprk-${customerId}-${environmentName}-acs'
-
 // Cosmos DB account: spaarke-{customer}-{env}-cosmos (per-customer; max 44 chars per naming convention)
 // Serverless SQL API; hosts the `spaarke-ai` database (sessions/prompts/audit/memory/feedback) per
 // docs/architecture/AZURE-RESOURCE-NAMING-CONVENTION.md. BFF is per-customer's dedicated data plane.
@@ -248,9 +234,6 @@ var contentUnderstandingName = 'sprk-${customerId}-${environmentName}-cu'
 // Azure Managed Redis: sprk-{customer}-{env}-redis (task 128b naming; Managed Redis since task 242).
 var redisCacheName = 'sprk-${customerId}-${environmentName}-redis'
 
-// Dead-letter blob container for the ACS Event Grid subscription (task 012 / §8.3).
-var acsDeadLetterContainerName = 'acs-eventgrid-deadletter'
-
 // Containers the stamp UAMI is granted Storage Blob Data Contributor on, each at container scope
 // (owner 2026-10-21, ebilling-r1 re-plan Q5: no account-scope data role). Inventory in
 // projects/ebilling-r1/notes/091-storage-provisioning.md §2: the BFF's only blob consumer today is
@@ -259,10 +242,7 @@ var acsDeadLetterContainerName = 'acs-eventgrid-deadletter'
 var bffBlobContainerNames = ['ai-chunks']
 
 // The granted containers always exist, even if a caller overrides storageContainers without them.
-// When messaging is enabled for the boundary, ensure the dead-letter container exists in the
-// customer Storage account (reuse — §11 default-to-reuse; no separate storage account).
-var baseStorageContainers = union(storageContainers, bffBlobContainerNames)
-var effectiveStorageContainers = deployAcsMessaging ? union(baseStorageContainers, [acsDeadLetterContainerName]) : baseStorageContainers
+var effectiveStorageContainers = union(storageContainers, bffBlobContainerNames)
 
 // ============================================================================
 // RESOURCE GROUP
@@ -397,9 +377,7 @@ module storage 'modules/storage-account.bicep' = {
     userAssignedIdentityPrincipalId: uami.outputs.principalId
     userAssignedIdentityContainerNames: bffBlobContainerNames
     // Keyless (owner D13, task 244): no shared-key access. Any caller uses the blob endpoint with an
-    // identity — the stamp UAMI holds Storage Blob Data Contributor on its containers (above); Event
-    // Grid dead-letters with its system topic's identity, granted on the dead-letter container only
-    // (acs-communication.bicep).
+    // identity — the stamp UAMI holds Storage Blob Data Contributor on its containers (above).
     disableSharedKeyAccess: true
     tags: tags
   }
@@ -644,30 +622,6 @@ module membershipTopic 'modules/membership-topic.bicep' = {
   }
   dependsOn: [
     serviceBus
-  ]
-}
-
-// ============================================================================
-// ACS MESSAGING (messaging-communication-app-r1 — task 012 / FR-18)
-// Per-boundary ACS resource + Event Grid system topic + chat-event subscription
-// -> BFF webhook + dead-letter Storage. EXTENSION of the ADR-027 per-customer
-// orchestrator (mirrors membership-topic module), gated per boundary.
-// Data location is IMMUTABLE at create (D-01) — the residency mechanism.
-// ============================================================================
-
-module acsCommunication 'modules/acs-communication.bicep' = if (deployAcsMessaging) {
-  scope: rg
-  name: 'acs-${baseName}'
-  params: {
-    acsResourceName: acsResourceName
-    acsDataLocation: acsDataLocation
-    webhookEndpointUrl: acsWebhookEndpointUrl
-    deadLetterStorageAccountResourceId: storage.outputs.storageAccountId
-    deadLetterContainerName: acsDeadLetterContainerName
-    tags: tags
-  }
-  dependsOn: [
-    storage
   ]
 }
 
@@ -1079,14 +1033,6 @@ output redisEndpoint string = redisCache.outputs.redisEndpoint
 // --- Membership topic (R3 Phase 2) ---
 output membershipTopicName string = membershipTopic.outputs.topicName
 output membershipReconSubscriptionName string = membershipTopic.outputs.subscriptionName
-
-// --- ACS messaging (task 012 / FR-18) — populated only when deployAcsMessaging=true ---
-output acsMessagingDeployed bool = deployAcsMessaging
-output acsResourceId string = deployAcsMessaging ? acsCommunication.outputs.acsResourceId : ''
-output acsHostName string = deployAcsMessaging ? acsCommunication.outputs.acsHostName : ''
-output acsDataLocation string = deployAcsMessaging ? acsCommunication.outputs.acsDataLocation : ''
-output acsSystemTopicName string = deployAcsMessaging ? acsCommunication.outputs.systemTopicName : ''
-output acsEventSubscriptionName string = deployAcsMessaging ? acsCommunication.outputs.eventSubscriptionName : ''
 
 // --- SignalR (optional; task 027 / ADR-032 / ADR-034) — populated only when signalrEnabled=true ---
 // Uses Bicep null-safe access + coalesce to satisfy BCP318 on conditional module outputs.

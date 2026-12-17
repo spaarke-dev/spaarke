@@ -394,6 +394,35 @@ public sealed partial class DecisionCommitServiceTests
             }
         }
 
+        [Theory]
+        [InlineData("team-read-fault")]
+        [InlineData("rights-probe-fault")]
+        [InlineData("rights-probe-unknown")]
+        public async Task Plan_200_IntakeApproval_WhenTheCallersClaimabilityCouldNotBeRead_KeepsTheClaimGate_AndReadsTheRefusedEdits(string fault)
+        {
+            // Re-check F1: the claim fact the REAL intake handler answers on a faulted team read or rights probe (Unclaimed, Claim not offered,
+            // marked unknown so the WORKLIST keeps the item in Decide) must reach the plan as before: the claim prerequisite present and
+            // unsatisfied, Claim not offered, and the refused edits read. Never a plan with no gate.
+            var bed = await new Sprk.Bff.Api.Tests.Integration.DataMutation.Intake.IntakeApprovalTestBed().AwaitingApprovalAsync();
+            if (fault == "team-read-fault") bed.TeamsFault.Add(Sprk.Bff.Api.Tests.Integration.DataMutation.Intake.IntakeApprovalTestBed.Alice.UserId); else if (fault == "rights-probe-unknown") bed.RightsUnknown.Add(Sprk.Bff.Api.Tests.Integration.DataMutation.Intake.IntakeApprovalTestBed.Alice.Token); else bed.RightsFault.Add(Sprk.Bff.Api.Tests.Integration.DataMutation.Intake.IntakeApprovalTestBed.Alice.Token);
+            var claim = await Sprk.Bff.Api.Tests.Integration.Auth.Intake.IntakeWorkItemClaimHandlerTests.RealClaimOfTheRequestAsync(bed, Sprk.Bff.Api.Tests.Integration.DataMutation.Intake.IntakeApprovalTestBed.Alice);
+            claim.ClaimabilityUnknown.Should().BeTrue("the precondition: the real handler marks the fault");
+            var claims = RequestClaims(claim);
+            claims.RefusedEdits = new WorkItemRefusedEditsRead(true, new DecisionPlanRefusedEdits(1, 1, [new DecisionPlanRefusedEdit(2, "not_unique", "nda.a")]));
+
+            var observed = await GetAsync(IntakeOnItsOwnRequestRig(), PlanRoute, claims: claims);
+
+            observed.Status.Should().Be(200, observed.Body);
+            var root = JsonDocument.Parse(observed.Body).RootElement;
+            var prerequisite = root.GetProperty("prerequisites").EnumerateArray().Should().ContainSingle("the plan keeps its claim gate on a fault").Subject;
+            prerequisite.GetProperty("kind").GetString().Should().Be(DecisionPlanPrerequisite.ClaimKind);
+            prerequisite.GetProperty("satisfied").GetBoolean().Should().BeFalse();
+            prerequisite.TryGetProperty("canClaim", out _).Should().BeFalse("Claim is not offered when nobody could say the caller can claim");
+            prerequisite.TryGetProperty("claimedByOther", out _).Should().BeFalse("nobody holds it");
+            root.GetProperty("refusedEdits").GetProperty("count").GetInt32().Should().Be(1, "the refused-edits notice is still shown");
+            claims.RefusedAsked.Should().ContainSingle().Which.Should().Be(IntakeRequest);
+        }
+
         // ── spaarke-intake-pipeline-r1 task 015b (FR-09f): the approval item's "changes to make by hand" ──────────────────────────────
 
         [Fact]

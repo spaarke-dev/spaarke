@@ -425,3 +425,13 @@ A completion refused after its creates writes no progress. The rights it created
 **Failure scenario if dropped**: such rights stay `linksPending: true`, and their links and creating Actions are never written.
 
 **Suggested fix**: in b3, the job takes members by run key; add an ADR-036 sweep for runs left Started or Completing. **Blockers**: b3.
+
+## DEF-27: IP right create gives one answer for an unavailable or unknown parent right (from task 029f review)
+
+**Found**: 2026-12-16, uac-r2's review of task 029f (pre-existing). **GitHub Issue**: https://github.com/spaarke-dev/spaarke/issues/4383. **Status**: Open. **Urgency**: low; known limit (uac-r2).
+
+In one uncommon permission configuration on `sprk_ipright`, the IP rules step (RecordCreationService step 5½) answers a parent right that is unavailable to the caller differently from an unknown id. Step 5 makes the two look the same in every other configuration. The family wizard member path (`IpWizardMemberWriter`) is not traced.
+
+**Failure scenario if dropped**: in that configuration a caller could tell an unavailable parent right from a non-existent one (NFR-01). No Spaarke role or share template is known to produce it.
+
+**Suggested fix**: in step 5½, treat an unreadable parent right like an unknown id; trace the wizard member path. **Blockers**: none.

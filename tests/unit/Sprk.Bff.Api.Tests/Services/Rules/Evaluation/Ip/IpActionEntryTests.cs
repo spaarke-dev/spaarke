@@ -1,0 +1,534 @@
+using System.ServiceModel;
+using System.Text.Json;
+using Azure.Messaging.ServiceBus;
+using FluentAssertions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Microsoft.Xrm.Sdk;
+using Moq;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
+using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Tests.Services.Rules.Admin;
+using Sprk.Bff.Api.Tests.Shared.RulesFacts;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Services.Rules.Evaluation.Ip;
+
+/// <summary>
+/// spaarke-rules-engine-r1 task 412: the engine-owned entry point IP calls after it writes a creating Action (<see cref="IpActionEntry"/>). Over
+/// the evaluation rig's in-memory rows (the real <see cref="RunRecorder"/> and, for the repeat, the real evaluate job): every refusal has its
+/// own code and enqueues nothing; a read fault is Unavailable; a good raise enqueues the default-pass evaluate job once.
+/// </summary>
+public class IpActionEntryTests
+{
+    private static readonly Guid Right = RulesFactTestSupport.RightIdOf("patent-us-continuation");
+    private static readonly Guid OtherRight = RulesFactTestSupport.RightIdOf("renewal-due-trademark-us");
+    private static readonly Guid FilingType = Guid.Parse("f1100000-0000-4000-8000-000000000412");
+    private static readonly Guid Family = Guid.Parse("fa000000-0000-4000-8000-000000000412");
+    private static readonly Guid ActingUser = Guid.Parse("acd00000-0000-4000-8000-000000000412");
+    private static readonly Guid ActionId = EvaluationRig.ActionId;
+    private const string Filing = "ASSET.FILING.RECORDED";
+    private const string NationalPhase = "ASSET.NATIONAL_PHASE_ENTRY.RECORDED";
+
+    // ── Happy paths ──
+
+    [Fact(DisplayName = "412: a Created FILING raise enqueues the default-pass evaluate job (no pass key, no as-of from IP)")]
+    public async Task ACreatedFilingRaise_EnqueuesTheEvaluateJob()
+    {
+        var rig = await Rig.CreateAsync(Filing);
+
+        var result = await rig.RaiseAsync(IpActionTrigger.Created);
+
+        var runId = RunRecorder.RunIdFor(ActionId, Right, EvaluateActionJobHandler.DefaultPassKey);
+        result.Should().Be(IpActionEntryResult.Enqueued(runId));
+        var job = rig.Submitted.Should().ContainSingle().Subject;
+        job.JobType.Should().Be(EvaluateActionJobHandler.JobTypeName);
+        job.IdempotencyKey.Should().Be(RunRecorder.KeyFor(runId));
+        var payload = job.Payload!.Deserialize<EvaluateActionPayload>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        payload.Should().Be(new EvaluateActionPayload(ActionId, Right, Family));
+        payload.PassKey.Should().BeNull("ruling 2: the default pass, so the run is the one recalculation trusts");
+        payload.AsOfDate.Should().BeNull();
+    }
+
+    [Fact(DisplayName = "412: a Confirmed NATIONAL_PHASE_ENTRY raise (no family) is enqueued")]
+    public async Task AConfirmedNationalPhaseRaise_IsEnqueued()
+    {
+        var rig = await Rig.CreateAsync(NationalPhase);
+
+        var result = await rig.RaiseAsync(IpActionTrigger.Confirmed, withFamily: false);
+
+        result.State.Should().Be(IpActionEntryState.Enqueued);
+        rig.Submitted.Should().ContainSingle().Which.Payload!.Deserialize<EvaluateActionPayload>(new JsonSerializerOptions(JsonSerializerDefaults.Web))
+            .Should().Be(new EvaluateActionPayload(ActionId, Right));
+    }
+
+    [Fact(DisplayName = "412: a repeat raise after the job ran is AlreadyEnqueued and submits no second job; the job evaluated the IP Action as a person's on its link")]
+    public async Task ARepeatRaise_IsAlreadyEnqueued()
+    {
+        var rig = await Rig.CreateAsync(Filing);
+        var first = await rig.RaiseAsync(IpActionTrigger.Created);
+        (await rig.Eval.Handler().ProcessAsync(rig.Submitted.Single(), CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+        rig.Eval.StoredState(first.RunId!.Value).RightId.Should().Be(Right);
+
+        var again = await rig.RaiseAsync(IpActionTrigger.Confirmed);
+
+        again.Should().Be(IpActionEntryResult.AlreadyEnqueued(first.RunId.Value));
+        rig.Submitted.Should().ContainSingle("no second job once the run exists");
+    }
+
+    [Fact(DisplayName = "412 (known limit): a repeat raise before the first delivery submits the same run's message again (same idempotency key); both deliveries can execute, and the sprk_event_intentkey claim stops the same plan creating Tasks twice (#4382)")]
+    public async Task ARepeatRaiseBeforeTheFirstDelivery_SubmitsTheSameRun()
+    {
+        var rig = await Rig.CreateAsync(Filing);
+
+        await rig.RaiseAsync(IpActionTrigger.Created);
+        await rig.RaiseAsync(IpActionTrigger.Created);
+
+        rig.Submitted.Select(j => j.IdempotencyKey).Distinct().Should().ContainSingle();
+    }
+
+    // ── Refusals (must-fire): each its own code, nothing enqueued ──
+
+    [Fact(DisplayName = "412 refusal: the Action does not exist")]
+    public async Task NotFound() => await RefusedAsync(rig => rig.Eval.Rows.Rows.TryRemove(ActionId, out _), IpActionEntryCodes.ActionNotFound);
+
+    [Fact(DisplayName = "412 refusal: the Action is inactive")]
+    public async Task Inactive() => await RefusedAsync(rig => rig.Action[EventStateColumns.StateCode] = new OptionSetValue(1), IpActionEntryCodes.ActionInactive);
+
+    [Fact(DisplayName = "412 refusal: an Action with no state read is not active (fail closed)")]
+    public async Task NoState() => await RefusedAsync(rig => rig.Action.Attributes.Remove(EventStateColumns.StateCode), IpActionEntryCodes.ActionInactive);
+
+    [Fact(DisplayName = "412 refusal (ruling 1d): a person-created Action with IP's id, type and right")]
+    public async Task PersonCreated() =>
+        await RefusedAsync(rig => rig.Action["createdby"] = new EntityReference("systemuser", RunRowsFake.Person), IpActionEntryCodes.ActionNotAppCreated);
+
+    [Fact(DisplayName = "412 refusal (ruling 1d): an Action the application created on a person's behalf")]
+    public async Task OnBehalf() =>
+        await RefusedAsync(rig => rig.Action["createdonbehalfby"] = new EntityReference("systemuser", RunRowsFake.Person), IpActionEntryCodes.ActionNotAppCreated);
+
+    [Fact(DisplayName = "412 refusal: an Action with no creator read is not app-created (fail closed)")]
+    public async Task NoCreator() => await RefusedAsync(rig => rig.Action.Attributes.Remove("createdby"), IpActionEntryCodes.ActionNotAppCreated);
+
+    [Fact(DisplayName = "412 refusal: an engine-stamped Action (origin Engine and the stamps)")]
+    public async Task EngineStamped() => await RefusedAsync(rig =>
+    {
+        rig.Action[EngineEventColumns.Source] = new OptionSetValue(EngineEventColumns.EngineSourceValue);
+        foreach (var stamp in EngineEventColumns.RequiredStamps)
+            rig.Action[stamp] = "x";
+    }, IpActionEntryCodes.ActionEngineRow);
+
+    [Fact(DisplayName = "412 refusal: an Action carrying an engine right alone claims to be the engine's")]
+    public async Task EngineRightAlone() =>
+        await RefusedAsync(rig => rig.Action[EngineEventColumns.EngineRight] = new EntityReference("sprk_ipright", Right), IpActionEntryCodes.ActionEngineRow);
+
+    [Fact(DisplayName = "412 refusal: the Action is about another right")]
+    public async Task RightMismatch() =>
+        await RefusedAsync(rig => rig.Action[EngineEventRegardingLock.RightColumn] = new EntityReference("sprk_ipright", OtherRight), IpActionEntryCodes.RightMismatch);
+
+    [Fact(DisplayName = "412 refusal: the Action is about no right")]
+    public async Task NoRight() => await RefusedAsync(rig => rig.Action.Attributes.Remove(EngineEventRegardingLock.RightColumn), IpActionEntryCodes.RightMismatch);
+
+    [Fact(DisplayName = "412 refusal: the Action has no base date")]
+    public async Task NoBaseDate() => await RefusedAsync(rig => rig.Action.Attributes.Remove(EngineEventColumns.BaseDate), IpActionEntryCodes.NoBaseDate);
+
+    [Fact(DisplayName = "412 refusal: the Action's type code is blank")]
+    public async Task EmptyCode() => await RefusedAsync(rig => rig.Action["sprk_eventtypecode"] = "  ", IpActionEntryCodes.NoTypeCode);
+
+    [Fact(DisplayName = "412 refusal: the right does not exist")]
+    public async Task RightNotFound() => await RefusedAsync(rig => rig.Eval.Rows.Rows.TryRemove(Right, out _), IpActionEntryCodes.RightNotFound);
+
+    [Fact(DisplayName = "412 refusal: the right names no filing type")]
+    public async Task NoFilingType() =>
+        await RefusedAsync(rig => rig.Eval.Rows.Rows[Right].Attributes.Remove(IpCreatingActionColumns.RightFilingType), IpActionEntryCodes.NoFilingType);
+
+    [Fact(DisplayName = "412 refusal: the right's filing type does not exist")]
+    public async Task FilingTypeNotFound() => await RefusedAsync(rig => rig.Eval.Rows.Rows.TryRemove(FilingType, out _), IpActionEntryCodes.FilingTypeNotFound);
+
+    [Theory(DisplayName = "412 refusal: a filing type with an empty creating code (EP-PAT-UP) raises nothing")]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task EmptyCreatingCode(string? code) => await RefusedAsync(rig =>
+    {
+        if (code is null)
+            rig.Eval.Rows.Rows[FilingType].Attributes.Remove(IpCreatingActionColumns.CreatingActionCode);
+        else
+            rig.Eval.Rows.Rows[FilingType][IpCreatingActionColumns.CreatingActionCode] = code;
+    }, IpActionEntryCodes.CreatingCodeEmpty);
+
+    [Theory(DisplayName = "412 refusal: the Action's code is not its filing type's creating code (ordinal)")]
+    [InlineData(NationalPhase)]
+    [InlineData("asset.filing.recorded")]
+    [InlineData("ASSET.REGISTRATION.RECORDED")]
+    public async Task CodeMismatch(string actionCode) => await RefusedAsync(rig => rig.Action["sprk_eventtypecode"] = actionCode, IpActionEntryCodes.CodeMismatch);
+
+    [Fact(DisplayName = "412 (must-not-fire): the codes are compared trimmed")]
+    public async Task CodesAreTrimmed()
+    {
+        var rig = await Rig.CreateAsync(Filing);
+        rig.Action["sprk_eventtypecode"] = $" {Filing} ";
+        rig.Eval.Rows.Rows[FilingType][IpCreatingActionColumns.CreatingActionCode] = $"{Filing}  ";
+
+        (await rig.RaiseAsync(IpActionTrigger.Created)).State.Should().Be(IpActionEntryState.Enqueued);
+    }
+
+    [Fact(DisplayName = "412 refusal: a person's row at the evaluate run id is never 'already enqueued'")]
+    public async Task AnUntrustedRunRow_IsRefused()
+    {
+        var rig = await Rig.CreateAsync(Filing);
+        var runId = RunRecorder.RunIdFor(ActionId, Right, EvaluateActionJobHandler.DefaultPassKey);
+        rig.Eval.Rows.PersonCreate(new Entity(RunRecorder.RunEntity, runId)
+        {
+            [RunRecorder.JobTypeColumn] = new OptionSetValue((int)Sprk.Bff.Api.Models.ProcessingJobType.RulesEvaluation),
+            [RunRecorder.StatusColumn] = new OptionSetValue(2),
+        });
+
+        var result = await rig.RaiseAsync(IpActionTrigger.Created);
+
+        result.State.Should().Be(IpActionEntryState.Refused);
+        result.Code.Should().Be(IpActionEntryCodes.RunUntrusted);
+        rig.Submitted.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "412 refusal: a person's row of another job type at the evaluate run id (the recorder refuses it) is run_untrusted")]
+    public async Task AForeignRowOfAnotherJobType_IsRefused()
+    {
+        var rig = await Rig.CreateAsync(Filing);
+        rig.Eval.Rows.PersonCreate(new Entity(RunRecorder.RunEntity, RunIdOf())
+        {
+            [RunRecorder.JobTypeColumn] = new OptionSetValue(1),
+        });
+
+        (await rig.RaiseAsync(IpActionTrigger.Created)).Should().Be(new IpActionEntryResult(IpActionEntryState.Refused, IpActionEntryCodes.RunUntrusted, RunIdOf()));
+        rig.Submitted.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "412 refusal: the Action's own run, marked tampered, is run_untrusted (never 'already enqueued', never resubmitted)")]
+    public async Task ARunMarkedTampered_IsRefused()
+    {
+        var rig = await Rig.CreateAsync(Filing);
+        await rig.Eval.Recorder.StartAsync(RunSeed(), "corr-412", CancellationToken.None);
+        await rig.Eval.Recorder.MarkTamperedAsync(RunSeed(), CancellationToken.None);
+
+        (await rig.RaiseAsync(IpActionTrigger.Created)).Code.Should().Be(IpActionEntryCodes.RunUntrusted);
+        rig.Submitted.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "412 (adversarial F1): the Action's own Failed run (deliveries ran out) is submitted again, never 'already enqueued'")]
+    public async Task AFailedRun_IsSubmittedAgain()
+    {
+        var rig = await Rig.CreateAsync(Filing);
+        var start = await rig.Eval.Recorder.StartAsync(RunSeed(), "corr-412", CancellationToken.None);
+        start.State.Status = RulesRunStatus.Failed;
+        start.State.ErrorCode = "rules.release.pending";
+        await rig.Eval.Recorder.FinishAsync(start.State, CancellationToken.None);
+
+        (await rig.RaiseAsync(IpActionTrigger.Confirmed)).Should().Be(IpActionEntryResult.Enqueued(RunIdOf()));
+        rig.Submitted.Should().ContainSingle().Which.IdempotencyKey.Should().Be(RunRecorder.KeyFor(RunIdOf()));
+
+        // The job takes the Failed run up again and completes it; a raise after that is AlreadyEnqueued.
+        (await rig.Eval.Handler().ProcessAsync(rig.Submitted.Single(), CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+        (await rig.RaiseAsync(IpActionTrigger.Confirmed)).State.Should().Be(IpActionEntryState.AlreadyEnqueued);
+        rig.Submitted.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "412 (uac-r2 F2-1, pass 2): the stale-after window is derived from the job's retry policy: 15 minutes of back-off plus 5 deliveries each holding the message 10 + 5 minutes")]
+    public void TheStaleWindow_IsDerivedFromTheRetryPolicy()
+    {
+        IpActionEntry.DeliveryBound.Should().Be(IpActionEntry.ProcessorLockRenewal + IpActionEntry.QueueLockDuration);
+        IpActionEntry.ProcessorLockRenewal.Should().Be(TimeSpan.FromMinutes(10));
+        IpActionEntry.QueueLockDuration.Should().Be(TimeSpan.FromMinutes(5));
+        IpActionEntry.InProgressStaleAfter.Should().Be(JobContract.RetryWindow + (JobContract.MaxDeliveryCount * IpActionEntry.DeliveryBound));
+        IpActionEntry.InProgressStaleAfter.Should().Be(TimeSpan.FromMinutes(90));
+    }
+
+    [Fact(DisplayName = "412 (uac-r2 pass 2 F3): the Action is retrieved with every column a check reads (the fake answers every column, so a dropped one would pass open)")]
+    public async Task TheRaise_RetrievesTheActionWithEveryCheckedColumn()
+    {
+        // GetAttributeValue on a column not read is null: a dropped createdonbehalfby would pass ruling 1d, a dropped stamp ClaimsEngine.
+        var rig = await Rig.CreateAsync(Filing);
+
+        (await rig.RaiseAsync(IpActionTrigger.Created)).State.Should().Be(IpActionEntryState.Enqueued);
+
+        rig.Eval.Rows.Mock.Invocations
+            .Where(i => i.Method.Name == nameof(IGenericEntityService.RetrieveAsync) && (string)i.Arguments[0] == RunRecorder.ActionEntity)
+            .Should().ContainSingle().Which.Arguments[2].Should().BeAssignableTo<string[]>()
+            .Which.Should().Contain([
+                "createdby", "createdonbehalfby", "statecode", "sprk_basedate", "sprk_regardingipright", "sprk_eventtypecode", "sprk_engineright",
+                .. EngineEventColumns.EngineRightReadColumns,
+            ]);
+    }
+
+    [Fact(DisplayName = "412 (uac-r2 F2-1): an InProgress run last written inside the window (a delivery may be live) is not submitted again, though its first delivery is old")]
+    public async Task ALiveInProgressRun_IsNotSubmittedAgain()
+    {
+        var rig = await Rig.CreateAsync(Filing);
+        await rig.Eval.Recorder.StartAsync(RunSeed(), "corr-412", CancellationToken.None);
+        rig.LastWrite(rig.Now - IpActionEntry.InProgressStaleAfter + TimeSpan.FromMinutes(1));
+
+        (await rig.RaiseAsync(IpActionTrigger.Created)).Should().Be(IpActionEntryResult.AlreadyEnqueued(RunIdOf()));
+        rig.Submitted.Should().BeEmpty();
+
+        // The run's last write is read (the fake answers every column, so the request is what is checked).
+        rig.Eval.Rows.Mock.Invocations
+            .Where(i => i.Method.Name == nameof(IGenericEntityService.RetrieveAsync) && (string)i.Arguments[0] == RunRecorder.RunEntity)
+            .Should().NotBeEmpty().And.AllSatisfy(i => ((string[])i.Arguments[2]).Should().Contain(RunRecorder.ModifiedOnColumn));
+    }
+
+    [Theory(DisplayName = "412 (uac-r2 F2-1): an InProgress run last written the window or more ago (its message dead-lettered) is submitted again")]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(600)]
+    public async Task AStaleInProgressRun_IsSubmittedAgain(int minutesPastTheWindow)
+    {
+        var rig = await Rig.CreateAsync(Filing);
+        await rig.Eval.Recorder.StartAsync(RunSeed(), "corr-412", CancellationToken.None);
+        rig.LastWrite(rig.Now - IpActionEntry.InProgressStaleAfter - TimeSpan.FromMinutes(minutesPastTheWindow));
+
+        (await rig.RaiseAsync(IpActionTrigger.Created)).Should().Be(IpActionEntryResult.Enqueued(RunIdOf()));
+        rig.Submitted.Should().ContainSingle().Which.IdempotencyKey.Should().Be(RunRecorder.KeyFor(RunIdOf()));
+    }
+
+    [Fact(DisplayName = "412 (uac-r2 F2-1): an InProgress run whose last write cannot be read is not submitted again (no double execution)")]
+    public async Task AnInProgressRun_WithNoReadableLastWrite_IsNotSubmittedAgain()
+    {
+        var rig = await Rig.CreateAsync(Filing);
+        await rig.Eval.Recorder.StartAsync(RunSeed(), "corr-412", CancellationToken.None);
+        rig.Eval.Rows.Rows[RunIdOf()].Attributes.Remove(RunRecorder.ModifiedOnColumn);
+
+        (await rig.RaiseAsync(IpActionTrigger.Created)).Should().Be(IpActionEntryResult.AlreadyEnqueued(RunIdOf()));
+        rig.Submitted.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "412 (uac-r2 F2-1): an InProgress run whose first delivery is inside the window is not stale, whatever modifiedon says")]
+    public async Task AnInProgressRun_WithARecentFirstDelivery_IsNotStale()
+    {
+        var rig = await Rig.CreateAsync(Filing);
+        var recent = rig.Now - TimeSpan.FromMinutes(5);
+        await rig.Eval.Recorder.StartAsync(
+            RunSeed(RulesRunState.FormatInstant(NodaTime.Instant.FromDateTimeOffset(recent))), "corr-412", CancellationToken.None);
+        rig.LastWrite(rig.Now - IpActionEntry.InProgressStaleAfter - TimeSpan.FromMinutes(1));
+
+        (await rig.RaiseAsync(IpActionTrigger.Created)).State.Should().Be(IpActionEntryState.AlreadyEnqueued);
+        rig.Submitted.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "412 (must-not-fire): an IP Action carrying the acting person in sprk_createdbyperson is still app-created (ruling 1d reads createdby and createdonbehalfby only)")]
+    public async Task ACreatorPersonStamp_IsNotARefusal()
+    {
+        var rig = await Rig.CreateAsync(Filing);
+        rig.Action[RecordCreatorPersonColumn.LogicalName] = new EntityReference("systemuser", ActingUser);
+
+        (await rig.RaiseAsync(IpActionTrigger.Created)).State.Should().Be(IpActionEntryState.Enqueued);
+    }
+
+    private static Guid RunIdOf() => RunRecorder.RunIdFor(ActionId, Right, EvaluateActionJobHandler.DefaultPassKey);
+
+    /// <summary>The Action's own default-pass run, as the evaluate job seeds it.</summary>
+    private static RulesRunState RunSeed(string evaluatedAt = "2026-12-09T09:00:00Z") => new()
+    {
+        RunId = RunIdOf(),
+        ActionEventId = ActionId,
+        RightId = Right,
+        PassKey = EvaluateActionJobHandler.DefaultPassKey,
+        ActionTypeCode = Filing,
+        AsOf = "2026-12-01",
+        EvaluatedAt = evaluatedAt,
+    };
+
+    [Fact(DisplayName = "412 refusal: an empty id, an empty acting user or an undefined trigger is an invalid request; nothing is read")]
+    public async Task InvalidRequests()
+    {
+        var rig = await Rig.CreateAsync(Filing);
+        var entry = rig.Entry;
+
+        foreach (var call in new Func<Task<IpActionEntryResult>>[]
+                 {
+                     () => entry.RaiseAsync(Guid.Empty, Right, null, IpActionTrigger.Created, ActingUser, CancellationToken.None),
+                     () => entry.RaiseAsync(ActionId, Guid.Empty, null, IpActionTrigger.Created, ActingUser, CancellationToken.None),
+                     () => entry.RaiseAsync(ActionId, Right, Guid.Empty, IpActionTrigger.Created, ActingUser, CancellationToken.None),
+                     () => entry.RaiseAsync(ActionId, Right, null, IpActionTrigger.Created, Guid.Empty, CancellationToken.None),
+                     () => entry.RaiseAsync(ActionId, Right, null, (IpActionTrigger)7, ActingUser, CancellationToken.None),
+                 })
+        {
+            (await call()).Should().Be(IpActionEntryResult.Refused(IpActionEntryCodes.InvalidRequest));
+        }
+
+        rig.Eval.Rows.Calls.Should().BeEmpty();
+        rig.Submitted.Should().BeEmpty();
+    }
+
+    // ── Faults: Unavailable (retryable) ──
+
+    [Theory(DisplayName = "412: a read fault (a missing IP column or table, a timeout) is Unavailable and retryable; nothing enqueued")]
+    [InlineData(IpCreatingActionColumns.RightTable)]
+    [InlineData(IpCreatingActionColumns.FilingTypeTable)]
+    [InlineData(RunRecorder.ActionEntity)]
+    [InlineData(RunRecorder.RunEntity)]
+    public async Task AReadFault_IsUnavailable(string table)
+    {
+        var rig = await Rig.CreateAsync(Filing);
+        rig.Eval.Rows.Mock.Setup(e => e.RetrieveAsync(table, It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new FaultException<OrganizationServiceFault>(new OrganizationServiceFault
+            {
+                ErrorCode = -2147217149, // the attribute (or table) does not exist: a schema fault, never "not found"
+                Message = "does not contain attribute",
+            }));
+
+        var result = await rig.RaiseAsync(IpActionTrigger.Created);
+
+        result.Should().Be(IpActionEntryResult.Unavailable(IpActionEntryCodes.Unavailable));
+        result.Retryable.Should().BeTrue();
+        rig.Submitted.Should().BeEmpty();
+        rig.Log.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains(IpActionEntryCodes.Unavailable)
+                                              && e.Message.Contains(nameof(FaultException)) && !e.Message.Contains("does not contain attribute"));
+    }
+
+    [Fact(DisplayName = "412: a submit fault is Unavailable")]
+    public async Task ASubmitFault_IsUnavailable()
+    {
+        var rig = await Rig.CreateAsync(Filing);
+        rig.Jobs.Setup(j => j.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>())).ThrowsAsync(new ServiceBusException("down", ServiceBusFailureReason.ServiceTimeout));
+
+        (await rig.RaiseAsync(IpActionTrigger.Created)).State.Should().Be(IpActionEntryState.Unavailable);
+    }
+
+    [Fact(DisplayName = "412: the caller's cancellation propagates")]
+    public async Task Cancellation_Propagates()
+    {
+        var rig = await Rig.CreateAsync(Filing);
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+        rig.Eval.Rows.Mock.Setup(e => e.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new OperationCanceledException(cts.Token));
+
+        await FluentActions.Awaiting(() => rig.Entry.RaiseAsync(ActionId, Right, Family, IpActionTrigger.Created, ActingUser, cts.Token))
+            .Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    // ── The acting user: logged, never used for access ──
+
+    [Fact(DisplayName = "412: actingUserId is logged (ids only) and never passed to a read, a write or the job; the answer does not depend on it")]
+    public async Task TheActingUser_IsLoggedAndNeverUsed()
+    {
+        var rig = await Rig.CreateAsync(Filing);
+
+        var result = await rig.RaiseAsync(IpActionTrigger.Created);
+
+        result.State.Should().Be(IpActionEntryState.Enqueued);
+        rig.Log.Entries.Should().Contain(e => e.Message.Contains(ActingUser.ToString("D")) && e.Message.Contains(ActionId.ToString("D")));
+        rig.Eval.Rows.Mock.Invocations.SelectMany(i => i.Arguments).Should().NotContain(a => ArgumentNames(a, ActingUser),
+            "no Dataverse call names the acting user: no impersonation, no as-user check");
+        rig.Submitted.Single().Payload!.RootElement.GetRawText().Should().NotContain(ActingUser.ToString("D"));
+
+        // Another acting user, or none, gets the same answer.
+        var other = await Rig.CreateAsync(Filing);
+        (await other.Entry.RaiseAsync(ActionId, Right, Family, IpActionTrigger.Created, RunRowsFake.Person, CancellationToken.None)).Should().Be(result);
+    }
+
+    [Fact(DisplayName = "412: a null acting user is the re-raise sweep, logged as 'sweep'")]
+    public async Task ANullActingUser_IsLoggedAsTheSweep()
+    {
+        var rig = await Rig.CreateAsync(Filing);
+
+        var result = await rig.Entry.RaiseAsync(ActionId, Right, Family, IpActionTrigger.Created, null, CancellationToken.None);
+
+        result.State.Should().Be(IpActionEntryState.Enqueued);
+        rig.Log.Entries.Should().Contain(e => e.Level == LogLevel.Information && e.Message.Contains("actor sweep"));
+    }
+
+    [Fact(DisplayName = "412: every code is distinct and fits sprk_errorcode (50)")]
+    public void TheCodes_FitTheColumn()
+    {
+        IpActionEntryCodes.All.Should().OnlyHaveUniqueItems();
+        IpActionEntryCodes.All.Should().AllSatisfy(c => (c.Length <= 50 && c.StartsWith("rules.ip_entry.", StringComparison.Ordinal)).Should().BeTrue(c));
+    }
+
+    private static bool ArgumentNames(object? argument, Guid id) => argument switch
+    {
+        Guid g => g == id,
+        Entity e => e.Id == id || e.Attributes.Values.Any(v => v is EntityReference r && r.Id == id),
+        Microsoft.Xrm.Sdk.Query.QueryExpression q => q.Criteria.Conditions.Any(c => c.Values.Contains(id)),
+        Dictionary<string, object> d => d.Values.Any(v => Equals(v, id) || (v is EntityReference r && r.Id == id)),
+        _ => false,
+    };
+
+    private static async Task RefusedAsync(Action<Rig> breakIt, string code)
+    {
+        var rig = await Rig.CreateAsync(Filing);
+        breakIt(rig);
+
+        var result = await rig.RaiseAsync(IpActionTrigger.Created);
+
+        result.State.Should().Be(IpActionEntryState.Refused);
+        result.Code.Should().Be(code);
+        rig.Submitted.Should().BeEmpty();
+        rig.Log.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains(code) && e.Message.Contains(ActingUser.ToString("D")));
+    }
+
+    /// <summary>
+    /// An IP-shaped creating Action (app-created for nobody, active, unstamped, about <see cref="Right"/>, a base date and a dotted code), its
+    /// right and its filing type (whose creating code matches), over <see cref="EvaluationRig"/>'s rows.
+    /// </summary>
+    private sealed class Rig
+    {
+        private Rig(EvaluationRig eval)
+        {
+            Eval = eval;
+            var options = new Mock<IOptions<ServiceBusOptions>>();
+            options.Setup(o => o.Value).Returns(new ServiceBusOptions
+            {
+                QueueName = "test-jobs",
+                CommunicationQueueName = "test-comms",
+                ConnectionString = "Endpoint=sb://test.servicebus.windows.net/;SharedAccessKeyName=k;SharedAccessKey=v",
+            });
+            Jobs = new Mock<JobSubmissionService>(MockBehavior.Strict, options.Object, Mock.Of<ILogger<JobSubmissionService>>(), new Mock<ServiceBusClient>().Object);
+            Jobs.Setup(j => j.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>()))
+                .Callback<JobContract, CancellationToken>((job, _) => Submitted.Add(job))
+                .Returns(Task.CompletedTask);
+        }
+
+        public EvaluationRig Eval { get; }
+
+        public Mock<JobSubmissionService> Jobs { get; }
+
+        public List<JobContract> Submitted { get; } = [];
+
+        public CapturingLogger<IpActionEntry> Log { get; } = new();
+
+        public Entity Action => Eval.Rows.Rows[ActionId];
+
+        public IpActionEntry Entry => new(Eval.Rows.Service, Eval.Recorder, Jobs.Object, Eval.Time, Log);
+
+        public DateTimeOffset Now => Eval.Time.GetUtcNow();
+
+        /// <summary>Sets the run row's <c>modifiedon</c> (the fake does not stamp it), as Dataverse returns it: UTC.</summary>
+        public void LastWrite(DateTimeOffset at) => Eval.Rows.Rows[RunIdOf()][RunRecorder.ModifiedOnColumn] = at.UtcDateTime;
+
+        public Task<IpActionEntryResult> RaiseAsync(IpActionTrigger trigger, bool withFamily = true) =>
+            Entry.RaiseAsync(ActionId, Right, withFamily ? Family : null, trigger, ActingUser, CancellationToken.None);
+
+        public static async Task<Rig> CreateAsync(string code)
+        {
+            var rig = new Rig(await EvaluationRig.CreateAsync());
+            var action = rig.Eval.Rows.AddAction(ActionId, code, new DateTime(2026, 11, 2));
+            action[EventStateColumns.StateCode] = new OptionSetValue(EventStatusCode.StateActive);
+            action["createdby"] = new EntityReference("systemuser", RunRowsFake.AppIdentity);
+            action["modifiedby"] = new EntityReference("systemuser", RunRowsFake.AppIdentity);
+            action[EngineEventRegardingLock.RightColumn] = new EntityReference(IpCreatingActionColumns.RightTable, Right);
+            rig.Eval.Rows.Rows[Right] = new Entity(IpCreatingActionColumns.RightTable, Right)
+            {
+                [IpCreatingActionColumns.RightFilingType] = new EntityReference(IpCreatingActionColumns.FilingTypeTable, FilingType),
+            };
+            rig.Eval.Rows.Rows[FilingType] = new Entity(IpCreatingActionColumns.FilingTypeTable, FilingType)
+            {
+                [IpCreatingActionColumns.CreatingActionCode] = code,
+            };
+            return rig;
+        }
+    }
+}

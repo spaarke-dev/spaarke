@@ -77,6 +77,8 @@ Candidate topics worth checking against actual usage:
 - _Tenant policy blocking key-based access on storage accounts (called out in `samples/kb-over-blob-and-web/README.md`)._
 - _SDK package: `azure-search-documents==11.7.0b2` for preview features. The iq-series samples pin this version._
 
+- > ⚠️ REVIEW (2026-12-11 refresh): `microsoft/iq-series` now pins `azure-search-documents==12.1.0b1` (and imports `KnowledgeRetrievalOutputMode` from `azure.search.documents.knowledgebases.models`); the curated notebooks and READMEs under `samples/agent-grounding-wiring/` and `samples/kb-over-blob-and-web/` were updated to match. `samples/kb-over-ai-search/requirements.txt` (from `FoundryIQ-kb-Sample1`, unchanged upstream) still pins `11.7.0b2`. Confirm which version Spaarke targets.
+
 ---
 
 ## Cross-references

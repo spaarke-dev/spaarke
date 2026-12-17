@@ -34,8 +34,12 @@ public enum RunIntegrity
     ForeignModified,
 }
 
-/// <summary>A run row as stored: its status, its parsed result document (null when the stored text is not a rules run document), its row version (the guard of every later write) and who wrote it.</summary>
-public sealed record StoredRun(RulesRunStatus Status, RulesRunState? State, string? RowVersion = null, RunIntegrity Integrity = RunIntegrity.Unverified)
+/// <summary>
+/// A run row as stored: its status, its parsed result document (null when the stored text is not a rules run document), its row version (the
+/// guard of every later write), who wrote it, and (task 412) when it was last written (<c>modifiedon</c>, set by Dataverse on every write; null
+/// when the read did not return it).
+/// </summary>
+public sealed record StoredRun(RulesRunStatus Status, RulesRunState? State, string? RowVersion = null, RunIntegrity Integrity = RunIntegrity.Unverified, DateTime? ModifiedOn = null)
 {
     /// <summary>True only when this application alone created and modified the row.</summary>
     public bool IsIntact => Integrity == RunIntegrity.Intact;
@@ -43,6 +47,9 @@ public sealed record StoredRun(RulesRunStatus Status, RulesRunState? State, stri
     /// <summary>True when this application marked the run tampered (<see cref="RunRecorder.TamperedCode"/>): it is never taken up again.</summary>
     public bool IsMarkedTampered => Status == RulesRunStatus.Failed && string.Equals(State?.ErrorCode, RunRecorder.TamperedCode, StringComparison.Ordinal);
 }
+
+/// <summary>A rules run row found by <see cref="RunRecorder.FindRunsOfActionAsync"/>: its row id and what it holds, judged on its own stamps.</summary>
+public sealed record FoundRun(Guid RowId, StoredRun Run);
 
 /// <summary>
 /// The stored run cannot be trusted or disagrees with the job (uac-r2 access review F1). <see cref="MarkFailed"/>: the row is not this
@@ -119,7 +126,7 @@ public sealed class RulesRunOwnerRefusedException(Guid runId, string refusalCode
 /// result), and the Office service must not see these rows; the table is reused, not a new one. <i>Cost of doing nothing</i> - a retried
 /// evaluation would have no run to find, so a duplicate delivery would evaluate and execute twice with nothing recorded.</para>
 /// </remarks>
-public class RunRecorder
+public partial class RunRecorder
 {
     internal const string RunEntity = "sprk_processingjob";
     internal const string ActionEntity = "sprk_event";
@@ -141,6 +148,9 @@ public class RunRecorder
     internal const string CreatedOnBehalfByColumn = "createdonbehalfby";
     internal const string ModifiedOnBehalfByColumn = "modifiedonbehalfby";
 
+    /// <summary>When the row was last written (Dataverse sets it on every write): task 412 reads it to tell a live InProgress run from a stale one.</summary>
+    internal const string ModifiedOnColumn = "modifiedon";
+
     /// <summary>The run row is not this application's work (a foreign creator or modifier, or a state no delivery wrote): the run is Failed and never completed.</summary>
     public const string TamperedCode = "rules.run.tampered";
 
@@ -155,8 +165,14 @@ public class RunRecorder
     /// <summary>How many times a guarded write re-reads and retries when another delivery changed the row between its read and its write.</summary>
     private const int ConflictAttempts = 3;
 
+    /// <summary>
+    /// The most run rows <see cref="FindRunsOfActionAsync"/> reads for one Action. One right gives one run per pass (its id is derived), so
+    /// more means rows no delivery wrote; the query asks for one more, so a caller can tell "more than this" and refuse.
+    /// </summary>
+    internal const int MaxRunsOfAction = 50;
+
     private static readonly string[] ReadColumns =
-        [JobTypeColumn, StatusColumn, ResultColumn, VersionNumberColumn, CreatedByColumn, ModifiedByColumn, CreatedOnBehalfByColumn, ModifiedOnBehalfByColumn];
+        [JobTypeColumn, StatusColumn, ResultColumn, VersionNumberColumn, CreatedByColumn, ModifiedByColumn, CreatedOnBehalfByColumn, ModifiedOnBehalfByColumn, ModifiedOnColumn];
 
     private readonly IGenericEntityService _entities;
     private readonly IRecordOwnershipResolver _owners;
@@ -229,7 +245,7 @@ public class RunRecorder
         seed.Status = RulesRunStatus.InProgress;
         var row = new Entity(RunEntity, runId)
         {
-            [NameColumn] = $"Rules evaluation {runId:N}",
+            [NameColumn] = seed.Confirmation is { } confirmation ? ConfirmationNamePrefix + confirmation.IntentId : $"Rules evaluation {runId:N}",
             [JobTypeColumn] = new OptionSetValue((int)ProcessingJobType.RulesEvaluation),
             [StatusColumn] = new OptionSetValue((int)ProcessingJobStatus.InProgress),
             [StartedColumn] = now,
@@ -418,11 +434,43 @@ public class RunRecorder
                 : new RulesRunRefusedException(runId, TamperedCode, "job_type", markFailed: false);
         }
 
+        return StoredOf(row, integrity);
+    }
+
+    /// <summary>
+    /// The rules run rows whose payload names <paramref name="actionEventId"/>, every pass (task 413a-4; uac-r2 2026-12-12 ruling (b)). A run
+    /// row has no lookup to its Action, so it is found by the payload's first member, the Action id (<see cref="PayloadOf"/>), with a
+    /// begins-with condition (no leading wildcard). The payload is text, so a row found here is only a candidate: each comes with its own
+    /// integrity, and a reader trusts only what <see cref="IsTrustedRunOf"/> accepts. At most <see cref="MaxRunsOfAction"/> + 1 rows. Reads only.
+    /// </summary>
+    public virtual async Task<IReadOnlyList<FoundRun>> FindRunsOfActionAsync(Guid actionEventId, CancellationToken ct)
+    {
+        if (actionEventId == Guid.Empty)
+            return [];
+
+        var query = new Microsoft.Xrm.Sdk.Query.QueryExpression(RunEntity)
+        {
+            ColumnSet = new Microsoft.Xrm.Sdk.Query.ColumnSet(ReadColumns),
+            TopCount = MaxRunsOfAction + 1,
+        };
+        query.Criteria.AddCondition(JobTypeColumn, Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal, (int)ProcessingJobType.RulesEvaluation);
+        query.Criteria.AddCondition(PayloadColumn, Microsoft.Xrm.Sdk.Query.ConditionOperator.BeginsWith, PayloadPrefixOf(actionEventId));
+        var rows = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+        var app = await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        return rows.Entities.Select(row => new FoundRun(row.Id, StoredOf(row, IntegrityOf(row, app)))).ToList();
+    }
+
+    /// <summary>How every payload <see cref="PayloadOf"/> writes for <paramref name="actionEventId"/> begins.</summary>
+    internal static string PayloadPrefixOf(Guid actionEventId) =>
+        $"{{\"actionEventId\":\"{actionEventId.ToString("D", CultureInfo.InvariantCulture)}\"";
+
+    private static StoredRun StoredOf(Entity row, RunIntegrity integrity)
+    {
         var state = RulesRunState.TryParse(row.GetAttributeValue<string>(ResultColumn));
         var status = state?.Status ?? StatusOfRow(row.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value);
         var version = row.RowVersion
             ?? (row.GetAttributeValue<long?>(VersionNumberColumn) is { } number ? number.ToString(CultureInfo.InvariantCulture) : null);
-        return new StoredRun(status, state, version, integrity);
+        return new StoredRun(status, state, version, integrity, row.GetAttributeValue<DateTime?>(ModifiedOnColumn));
     }
 
     /// <summary>Who wrote <paramref name="row"/>, against <paramref name="app"/> (this application's own systemuser). Fail closed.</summary>
@@ -510,7 +558,7 @@ public class RunRecorder
         {
             // The stored state is used only when this application wrote it and it is this job's run (uac-r2 access review F1).
             Verify(runId, existing, seed, asOfFromJob);
-            var (status, stored, version, _) = existing;
+            var (status, stored, version, _, _) = existing;
             if (status != RulesRunStatus.Failed)
             {
                 return new RunStart(runId, Created: false, stored ?? seed, status);

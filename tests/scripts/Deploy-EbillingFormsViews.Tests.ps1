@@ -821,3 +821,95 @@ Describe 'Navigation step against a fake Dataverse (DEF-046 fix round 1)' {
         $script:FakePatches.Count | Should -Be 0
     }
 }
+
+# ebilling-r1 task 196: the "Procedures" entry in the sprk_SpaarkeAdministration eBilling group (opens the sprk_procedurespage code page), after
+# "Rule Review", added only once the web resource exists. Pure XML plus one web resource read, driven against a fake Invoke-Dv.
+Describe 'Procedures sitemap entry (task 196)' {
+    BeforeAll {
+        $script:Root = (Resolve-Path (Join-Path $PSScriptRoot '..' '..')).Path
+        $script:ScriptPath = Join-Path $script:Root 'scripts' 'ebilling' 'Deploy-EbillingFormsViews.ps1'
+        $tokens = $null; $errors = $null
+        $script:scriptAst = [System.Management.Automation.Language.Parser]::ParseFile($script:ScriptPath, [ref]$tokens, [ref]$errors)
+        if ($errors.Count -gt 0) { throw "The script does not parse: $($errors[0].Message)" }
+        foreach ($fn in $script:scriptAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) { Invoke-Expression $fn.Extent.Text }
+
+        # The web resources on the fake environment: the filter's name decides the answer.
+        function Invoke-Dv {
+            param([string]$Path, [string]$Method = 'GET', $Body, $ExtraHeaders)
+            if ($Method -eq 'GET' -and $Path -like 'webresourceset?*' -and $Path -match "name eq '([^']+)'") {
+                if ($script:FakeWebResources -contains $Matches[1]) { return [pscustomobject]@{ value = @([pscustomobject]@{ webresourceid = [guid]::NewGuid().ToString() }) } }
+                return [pscustomobject]@{ value = @() }
+            }
+            throw "fake Invoke-Dv: unexpected call $Method $Path"
+        }
+        $script:BaseAdmin = '<SiteMap><Area Id="area_ebilling"><Group Id="group_ebilling">' +
+            '<SubArea Id="subarea_eb_setting" Entity="sprk_ebillingsetting" /><SubArea Id="subarea_eb_timekeeper" Entity="sprk_timekeeper" />' +
+            '<SubArea Id="subarea_eb_ratecard" Entity="sprk_ratecard" /><SubArea Id="subarea_eb_codeset" Entity="sprk_billingcodeset" />' +
+            '<SubArea Id="subarea_eb_ruleset" Entity="sprk_ruleset" />' +
+            '<SubArea Id="subarea_eb_rulereview" Url="$webresource:sprk_rulereviewpage" />' +
+            '<SubArea Id="subarea_eb_other" Entity="sprk_other" />' +
+            '</Group></Area></SiteMap>'
+        function Get-GroupIds($Doc) { @($Doc.SelectNodes("//Group[@Id='group_ebilling']/SubArea") | ForEach-Object { $_.GetAttribute('Id') }) }
+    }
+
+    It 'MUST FIRE: the page exists -> the entry is added right after Rule Review, as a web resource SubArea titled Procedures, and the function returns true' {
+        $script:FakeWebResources = @('sprk_rulereviewpage', 'sprk_procedurespage')
+        $doc = [xml]$script:BaseAdmin
+        $script:r = $null
+        { $script:r = Update-AdministrationSiteMap $doc } | Should -Not -Throw
+        $script:r | Should -BeTrue
+        $ids = Get-GroupIds $doc
+        $ids[($ids.IndexOf('subarea_eb_rulereview') + 1)] | Should -Be 'subarea_eb_procedures'
+        $sub = $doc.SelectSingleNode("//SubArea[@Id='subarea_eb_procedures']")
+        $sub.GetAttribute('Url') | Should -Be '$webresource:sprk_procedurespage'
+        $sub.GetAttribute('AvailableOffline') | Should -Be 'false'
+        $sub.SelectSingleNode('Titles/Title').GetAttribute('Title') | Should -Be 'Procedures'
+        $sub.HasAttribute('Entity') | Should -BeFalse
+    }
+
+    It 'idempotent: a second run on what the first wrote changes nothing and adds no second entry' {
+        $script:FakeWebResources = @('sprk_rulereviewpage', 'sprk_procedurespage')
+        $doc = [xml]$script:BaseAdmin
+        [void](Update-AdministrationSiteMap $doc)
+        $before = $doc.OuterXml
+        (Update-AdministrationSiteMap $doc) | Should -BeFalse
+        $doc.OuterXml | Should -Be $before
+        @($doc.SelectNodes("//SubArea[@Id='subarea_eb_procedures']")).Count | Should -Be 1
+    }
+
+    It 'MUST NOT FIRE: the page is not on the environment -> no entry, nothing changes, and a WARN names the page (none under -Quiet)' {
+        $script:FakeWebResources = @('sprk_rulereviewpage')
+        $doc = [xml]$script:BaseAdmin
+        $before = $doc.OuterXml
+        $out = (Update-AdministrationSiteMap $doc 6>&1 | Out-String)
+        $doc.OuterXml | Should -Be $before
+        $out | Should -Match 'WARN.*sprk_procedurespage'
+        (Update-AdministrationSiteMap ([xml]$script:BaseAdmin) -Quiet 6>&1 | Out-String) | Should -Not -Match 'WARN'
+    }
+
+    It 'without a Rule Review entry the Procedures entry goes after the Rule Sets entry' {
+        $script:FakeWebResources = @('sprk_procedurespage')
+        $doc = [xml]($script:BaseAdmin.Replace('<SubArea Id="subarea_eb_rulereview" Url="$webresource:sprk_rulereviewpage" />', ''))
+        [void](Update-AdministrationSiteMap $doc)
+        $ids = Get-GroupIds $doc
+        $ids[($ids.IndexOf('subarea_eb_ruleset') + 1)] | Should -Be 'subarea_eb_procedures'
+    }
+
+    # The checked-in SpaarkeMaster sitemaps do NOT carry the entry yet: Find-MissingWebResourceReferences (SpaarkePackageScope.Tests.ps1, used by
+    # Assemble-SpaarkeMasterSolution / Import-SpaarkeMasterPackage) refuses a source that references a web resource it does not package, and
+    # sprk_procedurespage is packaged only by the next SpaarkeMaster release. Until then this script is the way the entry gets onto dev.
+    It 'the checked-in sitemaps do not reference sprk_procedurespage until the release packages the page (SpaarkePackageScope guard)' -ForEach @(@{ file = 'AppModuleSiteMap.xml' }, @{ file = 'AppModuleSiteMap_managed.xml' }) {
+        $page = Join-Path $script:Root 'src' 'dataverse' 'solutions' 'SpaarkeMaster' 'WebResources' 'sprk_procedurespage.data.xml'
+        $sitemap = Get-Content -LiteralPath (Join-Path $script:Root 'src' 'dataverse' 'solutions' 'SpaarkeMaster' 'AppModuleSiteMaps' 'sprk_SpaarkeAdministration' $file) -Raw
+        if (-not (Test-Path -LiteralPath $page)) { $sitemap | Should -Not -Match 'sprk_procedurespage' }
+    }
+
+    It '-SiteMapOnly: a parameter of the script, and refused together with -FormsOnly or -Tables before anything is read' {
+        $names = @($script:scriptAst.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
+        $names | Should -Contain 'SiteMapOnly'
+        foreach ($other in @('-FormsOnly'), @('-Tables', 'sprk_matter')) {
+            $out = & pwsh -NoProfile -File $script:ScriptPath -SiteMapOnly @other -WhatIf 2>&1 | Out-String
+            $out | Should -Match 'SiteMapOnly cannot be combined'
+        }
+    }
+}

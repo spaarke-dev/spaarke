@@ -76,8 +76,17 @@
       | Timed out twice (10 s, then 20 s)       | A slow third-party host. It is retried once; a dead host fails fast with DNS/TLS/refused instead. (#2720 review: one slow pricing page turned the run red at random.) |
       | URL starts with an -UnverifiableUrlPrefixes entry | Private-by-design pages. Default: the spaarke-dev GitHub Projects boards (the portfolio board, project #2), which return 404 to anyone not signed in. |
 
+      | Host is localhost, 127.0.0.1, [::1], 0.0.0.0 or *.localhost | A local dev server in a tutorial (e.g. http://localhost:5173/). Only the reader's own machine can answer; never requested. (2026-12-12: two such links failed every run.) |
+
     Keep the allowlist short and specific: add a prefix only for pages that are
     private by design, with the reason in this table.
+
+    An external link is OK when the host answers with a redirect to an app link
+    (vscode:, vscode-insiders:, vsweb+mcp:, ...). PowerShell cannot follow such a
+    redirect and throws NotSupportedException "The '<scheme>' scheme is not
+    supported", but the host did answer: the "install in VS Code" buttons copied
+    from Microsoft Learn (vscode.dev/redirect, aka.ms/vs/mcp-install) work that
+    way. (2026-12-12: four such links failed every run.)
 
 .PARAMETER MaxExternalChecks
     Cap on external requests to DISTINCT URLs (default 200) to bound runtime on large repos;
@@ -95,6 +104,18 @@
 .PARAMETER RotationDay
     The rotation day index (default: whole days since 1970-01-01 UTC). Pass a number to reproduce
     a particular day's window.
+
+.PARAMETER ExternalBudgetSeconds
+    BUDGET (2026-12-12): wall-clock limit (default 120 s) for the external checks of one run.
+    Until then the window's URLs were requested one at a time; on the GitHub runner that took
+    more than the job's 5-minute limit, so every run was cancelled and reported nothing - not
+    even its broken local links (#4191, #4208 and the four PRs merged before them). Now they are
+    requested -ExternalParallelism (default 12) at a time, and a URL whose turn comes after the
+    budget is not requested. Such a URL is NOT a failure: like one outside the rotation window
+    it is counted in the summary with a ::warning:: line, and it is checked on a later day's
+    run. The phase ends at most one request chain (10 s + 10 s + 20 s) after the budget, so the
+    job keeps time for its checkout, the corpus scan and the steps after it. The log lists the
+    10 slowest checks so a slow run can be diagnosed.
 
 .EXAMPLE
     pwsh ./scripts/validate-markdown-links.ps1 -Path projects/ci-cd-unit-test-remediation-r1
@@ -132,6 +153,12 @@ param(
 
     # See ROTATION under -MaxExternalChecks in the header.
     [int]$RotationDay = [int][Math]::Floor(([DateTime]::UtcNow - [DateTime]::new(1970, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)).TotalDays),
+
+    # See BUDGET under -ExternalBudgetSeconds in the header.
+    [int]$ExternalBudgetSeconds = 120,
+
+    # Concurrent external requests. See BUDGET in the header.
+    [int]$ExternalParallelism = 12,
 
     # Private-by-design URL prefixes: reported as unverifiable, never requested.
     # See EXTERNAL VERDICTS in the header for the reason behind each entry.
@@ -172,6 +199,25 @@ function Test-UnverifiableUrl([string]$Url) {
     return $false
 }
 
+# A link to a local dev server (EXTERNAL VERDICTS in the header): unverifiable, never requested.
+function Test-IsLocalDevUrl([string]$Url) {
+    $uri = $null
+    if (-not [Uri]::TryCreate($Url, [UriKind]::Absolute, [ref]$uri)) { return $false }
+    $h = $uri.Host.Trim('[', ']').ToLowerInvariant()
+    return ($h -in @('localhost', '127.0.0.1', '::1', '0.0.0.0')) -or $h.EndsWith('.localhost')
+}
+
+# True when the host answered with a redirect to an app link (vscode: and the like), which
+# PowerShell cannot follow (EXTERNAL VERDICTS in the header). The host answered, so the link is live.
+function Test-IsAppSchemeRedirect($ErrorRecord) {
+    $ex = $ErrorRecord.Exception
+    while ($ex) {
+        if ($ex -is [System.NotSupportedException] -and $ex.Message -match "^The '[a-z][a-z0-9+.-]*' scheme is not supported") { return $true }
+        $ex = $ex.InnerException
+    }
+    return $false
+}
+
 function Get-ErrorStatusCode($ErrorRecord) {
     $response = $ErrorRecord.Exception.Response
     if ($response -and $response.StatusCode) { return [int]$response.StatusCode }
@@ -202,6 +248,61 @@ function Get-RotationWindow([string[]]$Urls, [int]$Cap, [int]$Day) {
     return , $set
 }
 
+# One external URL: HEAD, then GET (range 0-0) for servers that reject HEAD, then one longer GET for a
+# slow host. Verdicts: EXTERNAL VERDICTS in the header. Runs inside ForEach-Object -Parallel, which
+# recreates this function and the four above it that it calls (fnDefs list) from their source, so it may use only those and its
+# parameters.
+function Invoke-ExternalCheck([string]$Url, [hashtable]$RedirectArgs) {
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $status = 'ok'
+    $reason = ''
+    try {
+        $resp = Invoke-WebRequest -Uri $Url -Method Head -TimeoutSec 10 -UseBasicParsing -ErrorAction Stop -MaximumRedirection 5 @RedirectArgs
+        $status = Get-StatusVerdict $resp.StatusCode
+        if ($status -ne 'ok') { $reason = "HTTP $($resp.StatusCode)" }
+    } catch {
+        # Some servers reject HEAD; retry once with GET (range 0-0) before failing.
+        try {
+            $resp = Invoke-WebRequest -Uri $Url -Method Get -TimeoutSec 10 -UseBasicParsing -ErrorAction Stop -MaximumRedirection 5 @RedirectArgs -Headers @{Range='bytes=0-0'}
+            $status = Get-StatusVerdict $resp.StatusCode
+            if ($status -ne 'ok') { $reason = "HTTP $($resp.StatusCode)" }
+        } catch {
+            $code = Get-ErrorStatusCode $_
+            if (Test-IsAppSchemeRedirect $_) {
+                $status = 'ok'   # the host answered with a redirect to an app link (vscode: ...)
+            } elseif ($null -ne $code) {
+                $status = Get-StatusVerdict $code
+                $reason = "HTTP $code"
+            } elseif (Test-IsTimeoutError $_) {
+                # Slow host: one more try with a longer timeout before calling it unverifiable.
+                try {
+                    $resp = Invoke-WebRequest -Uri $Url -Method Get -TimeoutSec 20 -UseBasicParsing -ErrorAction Stop -MaximumRedirection 5 @RedirectArgs -Headers @{Range='bytes=0-0'}
+                    $status = Get-StatusVerdict $resp.StatusCode
+                    if ($status -ne 'ok') { $reason = "HTTP $($resp.StatusCode)" }
+                } catch {
+                    $code = Get-ErrorStatusCode $_
+                    if ($null -ne $code) {
+                        $status = Get-StatusVerdict $code
+                        $reason = "HTTP $code"
+                    } elseif (Test-IsTimeoutError $_) {
+                        $status = 'unverifiable'
+                        $reason = 'timed out twice (10 s, 20 s)'
+                    } else {
+                        $status = 'broken'
+                        $reason = $_.Exception.Message -replace '\s+', ' '
+                        if ($reason.Length -gt 80) { $reason = $reason.Substring(0, 80) + '...' }
+                    }
+                }
+            } else {
+                $status = 'broken'   # no response at all (DNS, TLS, connection refused)
+                $reason = $_.Exception.Message -replace '\s+', ' '
+                if ($reason.Length -gt 80) { $reason = $reason.Substring(0, 80) + '...' }
+            }
+        }
+    }
+    return @{ Status = $status; Reason = $reason; Seconds = [Math]::Round($sw.Elapsed.TotalSeconds, 1) }
+}
+
 # Self-test (must-fire / must-not-fire), root CLAUDE.md §16: a platform quirk or a refactor must not
 # silently stop dot-folders being scanned, or start failing runs on unverifiable links.
 function Invoke-SelfTest {
@@ -214,6 +315,23 @@ function Invoke-SelfTest {
     if (-not (Test-UnverifiableUrl 'https://github.com/users/spaarke-dev/projects/2')) { throw 'Self-test failed: the private spaarke-dev project board is not on the unverifiable allowlist.' }
     if (Test-UnverifiableUrl 'https://github.com/users/someone-else/projects/2') { throw 'Self-test failed: the allowlist matches a project board outside spaarke-dev.' }
     if (Test-UnverifiableUrl 'https://github.com/spaarke-dev/spaarke') { throw 'Self-test failed: the allowlist matches a non-project spaarke-dev URL.' }
+    # Local dev servers: unverifiable, never requested. Must not match a real host that merely contains "localhost".
+    foreach ($u in 'http://localhost:5173/', 'http://127.0.0.1:8080/x', 'http://[::1]:3000', 'http://app.localhost/') {
+        if (-not (Test-IsLocalDevUrl $u)) { throw "Self-test failed (must-fire): $u was not recognised as a local dev server." }
+    }
+    foreach ($u in 'https://localhost.example.com/', 'https://example.com/localhost', 'https://learn.microsoft.com/') {
+        if (Test-IsLocalDevUrl $u) { throw "Self-test failed (must-not-fire): $u was treated as a local dev server and would never be checked." }
+    }
+    # A redirect to an app link (vscode:) is a live host; any other NotSupportedException is not.
+    $appRedirect = [System.Management.Automation.ErrorRecord]::new(
+        [System.NotSupportedException]::new("The 'vscode' scheme is not supported."), 'selftest', 'NotImplemented', $null)
+    $otherNotSupported = [System.Management.Automation.ErrorRecord]::new(
+        [System.NotSupportedException]::new('Specified method is not supported.'), 'selftest', 'NotImplemented', $null)
+    $dnsFail = [System.Management.Automation.ErrorRecord]::new(
+        [System.Net.Http.HttpRequestException]::new('No such host is known.'), 'selftest', 'ConnectionError', $null)
+    if (-not (Test-IsAppSchemeRedirect $appRedirect)) { throw 'Self-test failed (must-fire): a redirect to a vscode: link was not recognised; VS Code install buttons would fail the run.' }
+    if (Test-IsAppSchemeRedirect $otherNotSupported) { throw 'Self-test failed (must-not-fire): an unrelated NotSupportedException was treated as a live app-link redirect.' }
+    if (Test-IsAppSchemeRedirect $dnsFail) { throw 'Self-test failed (must-not-fire): a DNS failure was treated as a live app-link redirect and would be hidden.' }
     # Timeout vs dead host: a timeout is retried and then unverifiable; DNS/TLS/refused stays broken.
     $timeout = [System.Management.Automation.ErrorRecord]::new(
         [System.Threading.Tasks.TaskCanceledException]::new('The request was canceled due to the configured HttpClient.Timeout of 10 seconds elapsing.', [System.TimeoutException]::new('timeout')),
@@ -258,10 +376,22 @@ function Invoke-SelfTest {
         }
         # Must fire: a URL outside the day's window is reported as not checked (and not requested -
         # .invalid never resolves, so a request would fail the run).
-        Set-Content -LiteralPath (Join-Path $tmp 'external.md') -Value '[x](https://example.invalid/not-requested)'
+        Set-Content -LiteralPath (Join-Path $tmp 'external.md') -Value '[x](https://example.invalid/selftest)'
         $out = & pwsh -NoProfile -File $PSCommandPath -Path $tmp -MaxExternalChecks 0 -SkipSelfTest 2>&1 | Out-String
         if ($LASTEXITCODE -ne 0 -or $out -notmatch 'External links NOT checked this run: 1 ') {
             throw "Self-test failed (must-fire): a URL outside the rotation window was requested or not reported (exit $LASTEXITCODE). Skipped links would be silent again."
+        }
+        # Must fire (BUDGET): a URL in the window but past the time budget is not requested and is
+        # reported as not reached.
+        $out = & pwsh -NoProfile -File $PSCommandPath -Path $tmp -MaxExternalChecks 1 -ExternalBudgetSeconds 0 -SkipSelfTest 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0 -or $out -notmatch 'NOT reached within the 0 s budget: 1 ') {
+            throw "Self-test failed (must-fire): a URL past the time budget was requested or not reported (exit $LASTEXITCODE). Unchecked links would be silent."
+        }
+        # Must not fire (BUDGET): with time left, the URL IS requested by the parallel checker and its
+        # dead host (.invalid never resolves) fails the run.
+        $out = & pwsh -NoProfile -File $PSCommandPath -Path $tmp -MaxExternalChecks 1 -ExternalBudgetSeconds 60 -SkipSelfTest 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 1 -or $out -notmatch '\[external\] https://example\.invalid/selftest') {
+            throw "Self-test failed (must-not-fire): a URL inside the budget was not checked, or a dead host did not fail the run (exit $LASTEXITCODE)."
         }
     } finally {
         Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
@@ -353,6 +483,7 @@ $results = [System.Collections.Generic.List[object]]::new()
 $unverifiable = [System.Collections.Generic.List[object]]::new()
 $externalCheckCount = 0
 $externalSkipped = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+$externalNotReached = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)  # subset of $externalSkipped: in the window, out of budget
 $externalCache = @{}  # URL -> result (avoid duplicate HEAD)
 
 # Pass 1: collect every link, so the external cap can choose WHICH distinct URLs to check
@@ -381,7 +512,7 @@ foreach ($file in $mdFiles) {
             continue
         }
         $targets.Add($target)
-        if ($target -match '^https?://' -and -not (Test-UnverifiableUrl $target)) { [void]$distinctExternal.Add($target) }
+        if ($target -match '^https?://' -and -not (Test-UnverifiableUrl $target) -and -not (Test-IsLocalDevUrl $target)) { [void]$distinctExternal.Add($target) }
     }
     if ($targets.Count) { $fileLinks.Add([pscustomobject]@{ File = $file; Targets = $targets }) }
 }
@@ -389,6 +520,39 @@ foreach ($file in $mdFiles) {
 $sortedExternal = [string[]]@($distinctExternal)
 [Array]::Sort($sortedExternal, [StringComparer]::Ordinal)
 $checkThisRun = Get-RotationWindow $sortedExternal $MaxExternalChecks $RotationDay
+
+# External checks: today's window, in parallel, inside -ExternalBudgetSeconds (BUDGET in the header).
+# Checked one at a time, 200 URLs took 61 s on a dev machine but more than the job's 5 minutes on the
+# GitHub runner, so the check was cancelled and reported nothing (2026-12-12, e.g. #4191, #4208).
+$externalTimings = @()
+if (-not $NoNetwork -and $checkThisRun.Count -gt 0) {
+    $windowUrls = [string[]]@($checkThisRun)
+    [Array]::Sort($windowUrls, [StringComparer]::Ordinal)
+    $deadline = [DateTime]::UtcNow.AddSeconds($ExternalBudgetSeconds)
+    $fnDefs = @{}
+    foreach ($fn in 'Get-StatusVerdict', 'Get-ErrorStatusCode', 'Test-IsTimeoutError', 'Test-IsAppSchemeRedirect', 'Invoke-ExternalCheck') {
+        $fnDefs[$fn] = (Get-Item "function:$fn").ScriptBlock.ToString()
+    }
+    $phase = [Diagnostics.Stopwatch]::StartNew()
+    $checked = $windowUrls | ForEach-Object -ThrottleLimit ([Math]::Max(1, $ExternalParallelism)) -Parallel {
+        # A URL whose turn comes after the deadline is not requested (not reached), so the phase ends
+        # at most one request chain (10 s + 10 s + 20 s) after the budget.
+        if ([DateTime]::UtcNow -ge $using:deadline) { return [pscustomobject]@{ Url = $_; Status = 'notreached' } }
+        $defs = $using:fnDefs
+        foreach ($k in $defs.Keys) { Set-Item -Path "function:$k" -Value ([scriptblock]::Create($defs[$k])) }
+        $UnverifiableStatusCodes = $using:UnverifiableStatusCodes
+        $r = Invoke-ExternalCheck -Url $_ -RedirectArgs $using:redirectArgs
+        [pscustomobject]@{ Url = $_; Status = $r.Status; Reason = $r.Reason; Seconds = $r.Seconds }
+    }
+    $phase.Stop()
+    foreach ($c in $checked) {
+        if ($c.Status -eq 'notreached') { continue }
+        $externalCache[$c.Url] = @{ Status = $c.Status; Reason = $c.Reason }
+        $externalCheckCount++
+    }
+    $externalTimings = @($checked | Where-Object { $_.Status -ne 'notreached' } | Sort-Object Seconds -Descending)
+    Write-Host ("External checks: {0} of {1} URLs in today's window in {2:n0} s ({3} at a time, budget {4} s)" -f $externalCheckCount, $windowUrls.Count, $phase.Elapsed.TotalSeconds, $ExternalParallelism, $ExternalBudgetSeconds)
+}
 
 # Pass 2: validate.
 foreach ($entry in $fileLinks) {
@@ -406,6 +570,10 @@ foreach ($entry in $fileLinks) {
                 # Private by design — never requested, always listed (EXTERNAL VERDICTS in the header).
                 $status = 'unverifiable'
                 $reason = 'private by design (allowlisted prefix)'
+            } elseif (Test-IsLocalDevUrl $target) {
+                # A local dev server - never requested (EXTERNAL VERDICTS in the header).
+                $status = 'unverifiable'
+                $reason = 'local dev server (only the reader''s machine can answer)'
             } elseif ($externalCache.ContainsKey($target)) {
                 # A repeated URL is answered from the cache and does not count against the cap.
                 $cached = $externalCache[$target]
@@ -415,50 +583,11 @@ foreach ($entry in $fileLinks) {
                 [void]$externalSkipped.Add($target)
                 continue  # outside today's rotation window; counted and reported in the summary
             } else {
-                $externalCheckCount++
-                try {
-                    $resp = Invoke-WebRequest -Uri $target -Method Head -TimeoutSec 10 -UseBasicParsing -ErrorAction Stop -MaximumRedirection 5 @redirectArgs
-                    $status = Get-StatusVerdict $resp.StatusCode
-                    if ($status -ne 'ok') { $reason = "HTTP $($resp.StatusCode)" }
-                } catch {
-                    # Some servers reject HEAD; retry once with GET (range 0-0) before failing.
-                    try {
-                        $resp = Invoke-WebRequest -Uri $target -Method Get -TimeoutSec 10 -UseBasicParsing -ErrorAction Stop -MaximumRedirection 5 @redirectArgs -Headers @{Range='bytes=0-0'}
-                        $status = Get-StatusVerdict $resp.StatusCode
-                        if ($status -ne 'ok') { $reason = "HTTP $($resp.StatusCode)" }
-                    } catch {
-                        $code = Get-ErrorStatusCode $_
-                        if ($null -ne $code) {
-                            $status = Get-StatusVerdict $code
-                            $reason = "HTTP $code"
-                        } elseif (Test-IsTimeoutError $_) {
-                            # Slow host: one more try with a longer timeout before calling it unverifiable.
-                            try {
-                                $resp = Invoke-WebRequest -Uri $target -Method Get -TimeoutSec 20 -UseBasicParsing -ErrorAction Stop -MaximumRedirection 5 @redirectArgs -Headers @{Range='bytes=0-0'}
-                                $status = Get-StatusVerdict $resp.StatusCode
-                                if ($status -ne 'ok') { $reason = "HTTP $($resp.StatusCode)" }
-                            } catch {
-                                $code = Get-ErrorStatusCode $_
-                                if ($null -ne $code) {
-                                    $status = Get-StatusVerdict $code
-                                    $reason = "HTTP $code"
-                                } elseif (Test-IsTimeoutError $_) {
-                                    $status = 'unverifiable'
-                                    $reason = 'timed out twice (10 s, 20 s)'
-                                } else {
-                                    $status = 'broken'
-                                    $reason = $_.Exception.Message -replace '\s+', ' '
-                                    if ($reason.Length -gt 80) { $reason = $reason.Substring(0, 80) + '...' }
-                                }
-                            }
-                        } else {
-                            $status = 'broken'   # no response at all (DNS, TLS, connection refused)
-                            $reason = $_.Exception.Message -replace '\s+', ' '
-                            if ($reason.Length -gt 80) { $reason = $reason.Substring(0, 80) + '...' }
-                        }
-                    }
-                }
-                $externalCache[$target] = @{ Status = $status; Reason = $reason }
+                [void]$externalNotReached.Add($target)
+                # In today's window but not reached before -ExternalBudgetSeconds ran out (BUDGET in the
+                # header). Every requested URL is already in the cache, so it was never requested.
+                [void]$externalSkipped.Add($target)
+                continue
             }
         } else {
             # Local link — drop fragment then resolve
@@ -514,9 +643,22 @@ if ($externalSkipped.Count -gt 0) {
     Write-Host "  External links NOT checked this run: $($externalSkipped.Count) of $($sortedExternal.Count) distinct URLs (rotation day $RotationDay; every URL is checked once per $cycleDays day(s))"
     Write-Host "::warning title=Markdown Link Validator::$($externalSkipped.Count) of $($sortedExternal.Count) distinct external URLs were not checked this run (cap $MaxExternalChecks, daily rotation; full cycle $cycleDays day(s))."
 }
+if ($externalNotReached.Count -gt 0) {
+    Write-Host "  Of those, NOT reached within the $ExternalBudgetSeconds s budget: $($externalNotReached.Count) of today's window (they are not failures; BUDGET in the script header)"
+    Write-Host "::warning title=Markdown Link Validator::$($externalNotReached.Count) external URL(s) in today's window were not reached within the $ExternalBudgetSeconds s budget; slowest checks are listed in the log."
+}
 Write-Host "  Broken links found:  $($results.Count)"
 Write-Host "  Unverifiable links:  $($unverifiable.Count) (listed, not failing - EXTERNAL VERDICTS in the script header)"
 Write-Host ""
+
+if ($externalTimings.Count -gt 0) {
+    # Where the external time went, so a slow run can be diagnosed from its log.
+    Write-Host "Slowest external checks:"
+    foreach ($t in ($externalTimings | Select-Object -First 10)) {
+        Write-Host ("  {0,6:n1} s  {1,-12} {2}" -f $t.Seconds, $t.Status, $t.Url)
+    }
+    Write-Host ""
+}
 
 if ($unverifiable.Count -gt 0) {
     Write-Host "Unverifiable (an anonymous checker cannot tell; a signed-in reader may open them):"

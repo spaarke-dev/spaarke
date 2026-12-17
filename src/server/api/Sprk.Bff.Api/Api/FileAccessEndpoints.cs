@@ -325,7 +325,21 @@ public static class FileAccessEndpoints
                 request?.InternetMessageId, request?.ExchangeItemId);
             var savedAttachments = await DocumentEmailIdentityFilter.ReadSavedAttachmentsAsync(
                 identity.DocumentId, excludedDocumentId: null, keys, context, logger, ct);
-            return TypedResults.Ok(response with { SavedAttachmentNames = savedAttachments?.Names, SavedAttachmentCounts = savedAttachments?.Counts });
+
+            // Task 157a (S16): the .eml's communication id, so the pane can call the filing PATCH — only when the caller may read that
+            // communication (DocumentEmailIdentityFilter.ReadableCommunicationAsync); omitted otherwise, the rest of the answer unchanged.
+            // Fix round 1 (D-R1): with it, the communication's OWN record when the caller may also read that record, the filing Change
+            // and Clear act on.
+            var communication = await DocumentEmailIdentityFilter.ReadableCommunicationAsync(
+                identity.RelatedCommunication, dataverse, context, logger, ct);
+            return TypedResults.Ok(response with
+            {
+                SavedAttachmentNames = savedAttachments?.Names,
+                SavedAttachmentCounts = savedAttachments?.Counts,
+                SavedAttachmentFiles = savedAttachments?.Files,
+                CommunicationId = communication?.Id,
+                CommunicationRecord = communication?.Record,
+            });
         }
 
         /// <summary>
@@ -442,44 +456,6 @@ public static class FileAccessEndpoints
                 RelatedRecord: relatedRecordResponse,
                 Reason: null,
                 RelatedRecordWithheld: relatedRecordWithheld ? true : null);
-        }
-
-        /// <summary>
-        /// Task 132: whether the CALLER holds Read on a record derived through the document's communication. Fail closed:
-        /// a type outside <see cref="EntityAccessFilter"/>'s entity-set table, no rights answer, or a throw is "no". Not an
-        /// authorization gate (nothing is refused; the optional card is only left out), so it asks the plain
-        /// <see cref="Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe.GetCallerRightsAsync"/>.
-        /// </summary>
-        static async Task<bool> CallerMayReadDerivedRecordAsync(
-            Microsoft.Xrm.Sdk.EntityReference record,
-            Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe callerAccessProbe,
-            HttpContext context,
-            ILogger logger,
-            CancellationToken ct)
-        {
-            if (!EntityAccessFilter.TryResolveEntitySet(record.LogicalName, out var entitySet))
-            {
-                logger.LogWarning(
-                    "Document identity: the communication's record type {EntityType} has no entity set in " +
-                    "EntityAccessFilter's table, so the caller's access cannot be checked; the related-record card is omitted.",
-                    record.LogicalName);
-                return false;
-            }
-
-            try
-            {
-                var rights = await callerAccessProbe.GetCallerRightsAsync(
-                    Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(context), entitySet, record.Id, ct);
-                return (rights & AccessRights.Read) == AccessRights.Read;
-            }
-            catch (Exception ex) when (!ct.IsCancellationRequested)
-            {
-                logger.LogWarning(ex,
-                    "Document identity: the caller's access to {EntitySet}({RecordId}) could not be checked; the " +
-                    "related-record card is omitted.",
-                    entitySet, record.Id);
-                return false;
-            }
         }
 
         /// <summary>
@@ -1470,6 +1446,45 @@ public static class FileAccessEndpoints
                 $"Item ID '{itemId}' is too short (expected at least 20 characters)",
                 400
             );
+        }
+    }
+
+    /// <summary>
+    /// Task 132: whether the CALLER holds Read on a record derived through the document's communication (shared with
+    /// <see cref="Filters.DocumentEmailIdentityFilter"/> since task 157a, for the communication-only answer). Fail closed:
+    /// a type outside <see cref="EntityAccessFilter"/>'s entity-set table, no rights answer, or a throw is "no". Not an
+    /// authorization gate (nothing is refused; the optional card is only left out), so it asks the plain
+    /// <see cref="Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe.GetCallerRightsAsync"/>.
+    /// </summary>
+    internal static async Task<bool> CallerMayReadDerivedRecordAsync(
+        Microsoft.Xrm.Sdk.EntityReference record,
+        Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe callerAccessProbe,
+        HttpContext context,
+        ILogger logger,
+        CancellationToken ct)
+    {
+        if (!EntityAccessFilter.TryResolveEntitySet(record.LogicalName, out var entitySet))
+        {
+            logger.LogWarning(
+                "Document identity: the communication's record type {EntityType} has no entity set in " +
+                "EntityAccessFilter's table, so the caller's access cannot be checked; the related-record card is omitted.",
+                record.LogicalName);
+            return false;
+        }
+
+        try
+        {
+            var rights = await callerAccessProbe.GetCallerRightsAsync(
+                Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(context), entitySet, record.Id, ct);
+            return (rights & AccessRights.Read) == AccessRights.Read;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex,
+                "Document identity: the caller's access to {EntitySet}({RecordId}) could not be checked; the " +
+                "related-record card is omitted.",
+                entitySet, record.Id);
+            return false;
         }
     }
 }

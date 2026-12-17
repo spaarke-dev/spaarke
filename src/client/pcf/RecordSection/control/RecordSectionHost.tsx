@@ -6,8 +6,8 @@
  *   (pcf-build-scaffold gotcha 6).
  * - Resolves the theme through the shared `themeStorage` utility, with the OS
  *   high-contrast mode taking precedence.
- * - Owns the collapse and Refresh state. A successful refresh bumps a reload
- *   counter; the view re-reads its values in place, so nothing remounts and
+ * - Owns the collapse and Refresh state. A successful refresh, or a change of the
+ *   bound `reloadOnChange` value, bumps a reload counter; the view re-reads its values in place, so nothing remounts and
  *   focus, the toolbar and an open popover are kept.
  */
 
@@ -16,10 +16,10 @@ import { FluentProvider, teamsHighContrastTheme, type Theme } from '@fluentui/re
 import {
   getColorSchemeClassName,
   resolveThemeWithUserPreference,
-  setupThemeListener,
 } from '@spaarke/ui-components/dist/utils/themeStorage';
+import { useResolvedPcfTheme } from '@spaarke/ui-components/dist/hooks/useResolvedPcfTheme';
 import { RecordSectionView } from './RecordSectionView';
-import { useSectionCollapse, useSectionRefresh } from './useRecordSection';
+import { useReloadOnChange, useSectionCollapse, useSectionRefresh } from './useRecordSection';
 import { layoutTitle, nonBlank, parseSubgridNames } from './sectionOptions';
 
 /** The section manifest properties (design note 200 section 3.1). */
@@ -30,6 +30,8 @@ export interface IRecordSectionOptions {
   refreshApiPath?: string | null;
   refreshEntityPathMap?: string | null;
   refreshOnSubgrids?: string | null;
+  /** Epoch ms of the bound `reloadOnChange` DateAndTime value (see `toReloadStamp`); null or absent = not watched. */
+  reloadOnChange?: number | null;
   showAiSummary?: boolean;
   showTodos?: boolean;
   showNotepad?: boolean;
@@ -98,22 +100,12 @@ export const RecordSectionHost: React.FC<IRecordSectionHostProps> = ({
     onReloaded,
   });
 
-  const [theme, setTheme] = React.useState<Theme>(() => resolveTheme(context));
-  React.useEffect(() => {
-    const cleanupShared = setupThemeListener(() => setTheme(resolveTheme(context)), context);
-    let hcQuery: MediaQueryList | null = null;
-    const handleHc = (): void => setTheme(resolveTheme(context));
-    try {
-      hcQuery = window.matchMedia('(forced-colors: active)');
-      hcQuery.addEventListener('change', handleHc);
-    } catch {
-      // matchMedia unavailable
-    }
-    return () => {
-      cleanupShared();
-      if (hcQuery) hcQuery.removeEventListener('change', handleHc);
-    };
-  }, [context]);
+  // A change of the bound reloadOnChange value (Modified On: every form save) re-reads the values through the same
+  // reload counter as a successful Refresh; nothing else fetches.
+  useReloadOnChange(section?.reloadOnChange, recordId, onReloaded);
+
+  // Live theme: re-resolved on a stored theme change and on a forced-colors change (shared hook, #2866).
+  const theme = useResolvedPcfTheme(resolveTheme, context);
 
   return (
     <FluentProvider theme={theme} className={getColorSchemeClassName()} style={{ width: '100%' }}>

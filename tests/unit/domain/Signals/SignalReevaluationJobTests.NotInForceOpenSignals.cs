@@ -190,7 +190,7 @@ public partial class SignalReevaluationJobTests
         signals.Take(2).Should().OnlyContain(s => !IsOpen(h, s));
         signals.Skip(2).Should().OnlyContain(s => IsOpen(h, s));
         h.Log.Should().Contain(e => e.Level == LogLevel.Error && e.EventId.Id == OntologyWriterEvents.EvaluatorPolicyFailed.Id
-            && e.Exception is TimeoutException && e.Message.Contains("could not be read on page 2") && e.Message.Contains("2 were read in all"));
+            && e.Exception == null && e.Message.Contains(nameof(TimeoutException)) && e.Message.Contains("could not be read on page 2") && e.Message.Contains("2 were read in all"));
     }
 
     [Fact]

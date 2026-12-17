@@ -20,6 +20,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Models.Ai.PublicContracts;
 using Sprk.Bff.Api.Models.Insights;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Insights;
@@ -76,8 +77,11 @@ namespace Sprk.Bff.Api.Tests.Api.Insights;
 /// </list>
 /// </para>
 /// </remarks>
-public class InsightEndpointsContractTests : IClassFixture<InsightEndpointsTestFixture>
+public class InsightEndpointsContractTests : SharedHostTest<InsightEndpointsTestFixture>, IClassFixture<InsightEndpointsTestFixture>
 {
+    // bff-test-host-sharing-r1 task 030: one host for the class (the fixture). SharedHostTest resets the fixture's doubles before each
+    // test; the caller's identity (with or without a tenant claim) comes from a request header the fixture's test auth handler reads,
+    // and the insights-ask Binding catalog a test wants is set up on the fixture's one routing mock.
     private readonly InsightEndpointsTestFixture _fixture;
     private readonly JsonSerializerOptions _jsonOptions = new(JsonSerializerDefaults.Web);
     private static readonly Guid SampleQuestion = Guid.Parse("11111111-2222-3333-4444-555555555555");
@@ -87,6 +91,7 @@ public class InsightEndpointsContractTests : IClassFixture<InsightEndpointsTestF
     private const string SampleSubject = "matter:6a1c0f3e-1234-4cde-8f00-000000001234";
 
     public InsightEndpointsContractTests(InsightEndpointsTestFixture fixture)
+        : base(fixture)
     {
         _fixture = fixture;
     }
@@ -641,8 +646,42 @@ public class InsightEndpointsContractTests : IClassFixture<InsightEndpointsTestF
 /// deterministic facade behavior, and provides clients with / without a
 /// <c>tid</c> claim so the handler's tid extraction can be exercised.
 /// </summary>
-public class InsightEndpointsTestFixture : WebApplicationFactory<Program>
+/// <remarks>
+/// <b>Shared-host mode</b> (bff-test-host-sharing-r1 task 030): this fixture is the one host of
+/// <see cref="InsightEndpointsContractTests"/>. Before it, each test's client came from <c>WithWebHostBuilder</c>, a new host per
+/// test, to choose whether the fake auth handler emits a <c>tid</c> claim and, for the Binding tests, to swap the routing service.
+/// The fake handler is now registered once and reads that choice from a request header (<see cref="OmitTenantClaimHeader"/>), and
+/// <see cref="CreateAuthenticatedTenantClientWithInsightsAskBindings"/> sets the catalog up on <see cref="ConsumerRoutingMock"/>, the
+/// routing double every test already shared. <see cref="SharedHostFixture.BeginTest"/> resets what one test leaves behind: both
+/// mocks (the routing mock gets its class default back) and the recorded access checks.
+/// </remarks>
+public class InsightEndpointsTestFixture : WebApplicationFactory<Program>, ISharedHostFixture
 {
+    /// <summary>Request header that makes the fake auth handler leave the <c>tid</c> claim out.</summary>
+    public const string OmitTenantClaimHeader = "X-Test-Omit-Tid";
+
+    private readonly Sprk.Bff.Api.Tests.Api.Ai.CallerAccessSeam _callerAccess =
+        Sprk.Bff.Api.Tests.Api.Ai.CallerAccessSeam.ReaderOfEverything();
+
+    public InsightEndpointsTestFixture()
+    {
+        SharedHost = new SharedHostFixture(GetType());
+        SharedHost.Register(InsightsAiMock.Reset);
+        SharedHost.Register(() =>
+        {
+            ConsumerRoutingMock.Reset();
+            ApplyRoutingDefaults();
+        });
+        SharedHost.Register(() =>
+        {
+            _callerAccess.RecordChecks.Clear();
+            _callerAccess.DocumentChecks.Clear();
+        });
+    }
+
+    /// <summary>The reset registry and overlap guard for this host.</summary>
+    public SharedHostFixture SharedHost { get; }
+
     public Mock<IInsightsAi> InsightsAiMock { get; } = new(MockBehavior.Loose);
 
     /// <summary>
@@ -768,24 +807,17 @@ public class InsightEndpointsTestFixture : WebApplicationFactory<Program>
 
             // FR-P3-01: /ask resolves canonical names through IConsumerRoutingService
             // (insights-ask Binding rows). The default loose mock resolves nothing —
-            // the "no registered rows in this environment" baseline; per-test clients
-            // built via CreateAuthenticatedTenantClientWithInsightsAskBindings overlay
-            // a catalog-shaped mock.
+            // the "no registered rows in this environment" baseline; a test that wants a catalog
+            // calls CreateAuthenticatedTenantClientWithInsightsAskBindings, which sets one up on this mock
             services.RemoveAll<IConsumerRoutingService>();
             services.AddSingleton(ConsumerRoutingMock.Object);
 
-            // Task 163: a raw playbook GUID is accepted only when it is bound as insights-ask. The base
-            // client models "every GUID these tests send is a bound insights-ask playbook".
-            ConsumerRoutingMock
-                .Setup(r => r.GetBindingByPlaybookIdAsync(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((Guid id, string? _, CancellationToken _) =>
-                    new Binding { BindingId = Guid.NewGuid(), ConsumerType = ConsumerTypes.InsightsAsk, PlaybookId = id });
 
             // Task 163: the route now asks Dataverse, as the caller, for Read on the subject matter. These
             // tests cover the authorized caller, so the caller reads everything (deny paths:
             // InsightsRouteAuthorizationContractTests).
             services.RemoveAll<IAccessDataSource>();
-            services.AddSingleton<IAccessDataSource>(Sprk.Bff.Api.Tests.Api.Ai.CallerAccessSeam.ReaderOfEverything());
+            services.AddSingleton<IAccessDataSource>(_callerAccess);
 
             // Task 163 (owner round 16 item 1): the route reads the playbook's node list to decide whether the run
             // can write to the subject (then Write is asked, not Read). These wire-contract tests drive a reader, so
@@ -803,7 +835,36 @@ public class InsightEndpointsTestFixture : WebApplicationFactory<Program>
             dataverseMock.Setup(d => d.TestConnectionAsync()).ReturnsAsync(true);
             services.RemoveAll<IDataverseService>();
             services.AddSingleton(dataverseMock.Object);
+
+            // The fake caller, registered once for the shared host (it was added per test by WithWebHostBuilder). Whether the
+            // token carries a tid claim is read from the request (OmitTenantClaimHeader), so one host serves every client.
+            services.AddAuthentication(options =>
+            {
+                options.DefaultAuthenticateScheme = InsightsAskTenantFakeAuthHandler.SchemeName;
+                options.DefaultChallengeScheme = InsightsAskTenantFakeAuthHandler.SchemeName;
+            })
+            .AddScheme<AuthenticationSchemeOptions, InsightsAskTenantFakeAuthHandler>(
+                InsightsAskTenantFakeAuthHandler.SchemeName, _ => { });
+
+            services.PostConfigure<Microsoft.AspNetCore.Authentication.AuthenticationOptions>(options =>
+            {
+                options.DefaultAuthenticateScheme = InsightsAskTenantFakeAuthHandler.SchemeName;
+                options.DefaultChallengeScheme = InsightsAskTenantFakeAuthHandler.SchemeName;
+            });
         });
+    }
+
+    /// <summary>
+    /// The routing mock's class default, applied by the reset that BeginTest() runs before every test (a Moq reset drops it). Task 163: a
+    /// raw playbook GUID is accepted only when it is bound as insights-ask. The base client models "every GUID these tests send
+    /// is a bound insights-ask playbook".
+    /// </summary>
+    private void ApplyRoutingDefaults()
+    {
+        ConsumerRoutingMock
+            .Setup(r => r.GetBindingByPlaybookIdAsync(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid id, string? _, CancellationToken _) =>
+                new Binding { BindingId = Guid.NewGuid(), ConsumerType = ConsumerTypes.InsightsAsk, PlaybookId = id });
     }
 
     /// <summary>
@@ -828,7 +889,7 @@ public class InsightEndpointsTestFixture : WebApplicationFactory<Program>
         => CreateClientWithTid(includeTid: true, includeAuth: false);
 
     /// <summary>
-    /// Authenticated tenant client with a routing mock shaped like a seeded insights-ask
+    /// Authenticated tenant client, after shaping the fixture's routing mock like a seeded insights-ask
     /// Binding catalog (FR-P3-01 — replaces the deleted <c>Insights:Playbooks:Map</c>
     /// config overlay): each dictionary entry is one enabled <c>sprk_playbookconsumer</c>
     /// row (<c>sprk_consumercode</c> = key, <c>sprk_playbook</c> = value). The mock
@@ -838,13 +899,8 @@ public class InsightEndpointsTestFixture : WebApplicationFactory<Program>
     /// </summary>
     public HttpClient CreateAuthenticatedTenantClientWithInsightsAskBindings(Dictionary<string, Guid> bindings)
     {
-        var routingMock = new Mock<IConsumerRoutingService>();
-        // Task 163: raw playbook GUIDs must be bound as insights-ask (see the base fixture).
-        routingMock
-            .Setup(r => r.GetBindingByPlaybookIdAsync(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((Guid id, string? _, CancellationToken _) =>
-                new Binding { BindingId = Guid.NewGuid(), ConsumerType = ConsumerTypes.InsightsAsk, PlaybookId = id });
-        routingMock
+        // The shared routing mock already answers raw playbook GUIDs as insights-ask (ApplyRoutingDefaults); this adds the catalog.
+        ConsumerRoutingMock
             .Setup(r => r.ResolveBindingAsync(
                 ConsumerTypes.InsightsAsk,
                 It.IsAny<string?>(),
@@ -871,61 +927,17 @@ public class InsightEndpointsTestFixture : WebApplicationFactory<Program>
                 };
             });
 
-        var factory = this.WithWebHostBuilder(builder =>
-        {
-            builder.ConfigureTestServices(services =>
-            {
-                services.RemoveAll<IConsumerRoutingService>();
-                services.AddSingleton(routingMock.Object);
-
-                services.AddSingleton(new InsightsAskAuthOptions(true));
-
-                services.AddAuthentication(options =>
-                {
-                    options.DefaultAuthenticateScheme = InsightsAskTenantFakeAuthHandler.SchemeName;
-                    options.DefaultChallengeScheme = InsightsAskTenantFakeAuthHandler.SchemeName;
-                })
-                .AddScheme<AuthenticationSchemeOptions, InsightsAskTenantFakeAuthHandler>(
-                    InsightsAskTenantFakeAuthHandler.SchemeName, _ => { });
-
-                services.PostConfigure<Microsoft.AspNetCore.Authentication.AuthenticationOptions>(options =>
-                {
-                    options.DefaultAuthenticateScheme = InsightsAskTenantFakeAuthHandler.SchemeName;
-                    options.DefaultChallengeScheme = InsightsAskTenantFakeAuthHandler.SchemeName;
-                });
-            });
-        });
-
-        var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", TestBearerToken);
-        return client;
+        return CreateClientWithTid(includeTid: true, includeAuth: true);
     }
 
     private HttpClient CreateClientWithTid(bool includeTid, bool includeAuth)
     {
-        var factory = this.WithWebHostBuilder(builder =>
+        var client = CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+
+        if (!includeTid)
         {
-            builder.ConfigureTestServices(services =>
-            {
-                services.AddSingleton(new InsightsAskAuthOptions(includeTid));
-
-                services.AddAuthentication(options =>
-                {
-                    options.DefaultAuthenticateScheme = InsightsAskTenantFakeAuthHandler.SchemeName;
-                    options.DefaultChallengeScheme = InsightsAskTenantFakeAuthHandler.SchemeName;
-                })
-                .AddScheme<AuthenticationSchemeOptions, InsightsAskTenantFakeAuthHandler>(
-                    InsightsAskTenantFakeAuthHandler.SchemeName, _ => { });
-
-                services.PostConfigure<Microsoft.AspNetCore.Authentication.AuthenticationOptions>(options =>
-                {
-                    options.DefaultAuthenticateScheme = InsightsAskTenantFakeAuthHandler.SchemeName;
-                    options.DefaultChallengeScheme = InsightsAskTenantFakeAuthHandler.SchemeName;
-                });
-            });
-        });
-
-        var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+            client.DefaultRequestHeaders.Add(OmitTenantClaimHeader, "true");
+        }
 
         if (includeAuth)
         {
@@ -938,36 +950,23 @@ public class InsightEndpointsTestFixture : WebApplicationFactory<Program>
 }
 
 /// <summary>
-/// Toggle injected by <see cref="InsightEndpointsTestFixture"/> to control
-/// whether the test auth handler emits a <c>tid</c> claim. Required because
-/// the D-P15 endpoint additionally requires <c>tid</c> on top of <c>oid</c>.
-/// </summary>
-internal sealed class InsightsAskAuthOptions
-{
-    public bool IncludeTid { get; }
-    public InsightsAskAuthOptions(bool includeTid) => IncludeTid = includeTid;
-}
-
-/// <summary>
 /// Fake auth handler that emits <c>oid</c> (+ optional <c>tid</c>) for D-P15
 /// endpoint tests. Used exclusively here so tests can exercise both the
 /// tid-present (200 OK) and tid-absent (401) paths without disturbing other
-/// suites that use <see cref="CustomWebAppFactory"/>.
+/// suites that use <see cref="CustomWebAppFactory"/>. The tid claim is left out
+/// when the request carries <see cref="InsightEndpointsTestFixture.OmitTenantClaimHeader"/>
+/// (the D-P15 endpoint additionally requires <c>tid</c> on top of <c>oid</c>).
 /// </summary>
 internal sealed class InsightsAskTenantFakeAuthHandler : AuthenticationHandler<AuthenticationSchemeOptions>
 {
     public const string SchemeName = "InsightsAskTenantFakeAuth";
 
-    private readonly InsightsAskAuthOptions _opts;
-
     public InsightsAskTenantFakeAuthHandler(
         IOptionsMonitor<AuthenticationSchemeOptions> options,
         ILoggerFactory logger,
-        UrlEncoder encoder,
-        InsightsAskAuthOptions opts)
+        UrlEncoder encoder)
         : base(options, logger, encoder)
     {
-        _opts = opts;
     }
 
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()
@@ -987,7 +986,7 @@ internal sealed class InsightsAskTenantFakeAuthHandler : AuthenticationHandler<A
             new("name", "Insights Ask Test User"),
         };
 
-        if (_opts.IncludeTid)
+        if (!Request.Headers.ContainsKey(InsightEndpointsTestFixture.OmitTenantClaimHeader))
         {
             claims.Add(new Claim("tid", InsightEndpointsTestFixture.TestTenantId));
         }

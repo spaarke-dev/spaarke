@@ -4,7 +4,7 @@
     <title>Converge record lookup on one component</title>
     <phase>5 Pairs</phase>
     <gate>after 050</gate>
-    <status>not-started</status>
+    <status>cancelled</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api; refactors a live Assistant tool handler (.cs).</rigor-reason>
     <model-tier>opus</model-tier>
@@ -111,7 +111,10 @@
     <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
   </acceptance-criteria>
 
-  <notes>Spec FR-23, NFR-06; #3664. A parity gap caused by missing index data (012, 042) is a data issue, not a reason to keep both paths.</notes>
+  <notes>Spec FR-23, NFR-06; #3664. A parity gap caused by missing index data (012, 042) is a data issue, not a reason to keep both paths.
+
+Closed 2026-12-12 without a code change, on the owner's decision after the Step 1 escalation (notes/decisions.md#task-051). Step 1 found no Assistant record lookup other than the generic `dataverse.search_data` (Dataverse Search API as the user, any search-enabled table), which is a different engine from Copilot's records index (`SearchRecordsAsCallerAsync` over `IRecordSearchService`), not a second copy of one component; the FR-08 baseline held no `DataverseSearchDataHandler` entry; and task 044 (dev RecordSync) was still open. No defect found; nothing filed.
+rework: none task 051</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

@@ -64,6 +64,20 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
     public Mock<IEmailTemplateService> Templates { get; } = new();
     public Mock<IGraphClientFactory> Graph { get; } = new();
 
+    /// <summary>
+    /// #4211: the record share seam. The real one calls a Dataverse this host does not have, so every call faulted; the Message
+    /// send's sender-read check (an unfiled reply into a thread not anchored to a record) would read that fault as "could not be
+    /// checked" and fail the send. Answers Read by default: who can read the message is not this suite's subject.
+    /// </summary>
+    public Mock<Sprk.Bff.Api.Services.Access.IDataverseRecordShareService> Shares { get; } = new();
+
+    /// <summary>
+    /// The host's <see cref="Sprk.Bff.Api.Infrastructure.Cache.ITenantCache"/>: the email tool's idempotency entries and in-flight lock live here, so one test's send under a
+    /// key would otherwise make the next test's send under the same key a replay ("Email already sent with this key"). A process-local
+    /// stand-in (the real TenantCache over the in-memory distributed cache has no clear), emptied by <see cref="Reset"/>.
+    /// </summary>
+    public Sprk.Bff.Api.Tests.Infrastructure.Cache.InMemoryTenantCache TenantCache { get; } = new();
+
     /// <summary>The impersonated record-write boundary behind <c>IActionSeam.UpdateRecordAsync</c> (the Job B/C writes).</summary>
     public Mock<IFieldMappingDataverseService> FieldMapping { get; } = new();
 
@@ -123,6 +137,10 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
         Templates.Reset();
         Graph.Reset();
         FieldMapping.Reset();
+        Shares.Reset();
+        Shares.Setup(s => s.GetPrincipalRightsOrUnknownAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((AccessRights?)AccessRights.Read);
+        TenantCache.Clear();
         Downloads.Clear();
         SubmittedJobs.Clear();
         World = new AppOnlyDocumentWorld();
@@ -130,7 +148,7 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
 
     // ── Request helpers ───────────────────────────────────────────────────────────────────────
 
-    public static HttpRequestMessage Request(HttpMethod method, string url, object? body = null, bool withToken = true, bool withOid = true, bool appShaped = false)
+    public static HttpRequestMessage Request(HttpMethod method, string url, object? body = null, bool withToken = true, bool withOid = true, bool appShaped = false, bool anonymous = false)
     {
         var request = new HttpRequestMessage(method, url);
         if (withToken)
@@ -146,6 +164,11 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
         if (appShaped)
         {
             request.Headers.Add(RecordAuthTestAuthHandler.AppShapedHeader, "1");
+        }
+
+        if (anonymous)
+        {
+            request.Headers.Add(RecordAuthTestAuthHandler.AnonymousHeader, "1");
         }
 
         if (body is not null)
@@ -289,6 +312,8 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
             services.AddAuthentication("Test")
                 .AddScheme<AuthenticationSchemeOptions, RecordAuthTestAuthHandler>("Test", _ => { });
             services.AddDistributedMemoryCache();
+            services.RemoveAll<Sprk.Bff.Api.Infrastructure.Cache.ITenantCache>();
+            services.AddSingleton<Sprk.Bff.Api.Infrastructure.Cache.ITenantCache>(TenantCache);
             services.PostConfigure<AuthenticationOptions>(o =>
             {
                 o.DefaultAuthenticateScheme = "Test";
@@ -307,6 +332,8 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
             services.AddSingleton(Identity.Object);
             services.RemoveAll<CallerRecordAccessProbe>();
             services.AddSingleton<CallerRecordAccessProbe>(Probe);
+            services.RemoveAll<Sprk.Bff.Api.Services.Access.IDataverseRecordShareService>();
+            services.AddSingleton(Shares.Object);
             services.RemoveAll<IAccessDataSource>();
             services.AddSingleton<IAccessDataSource>(Access);
             services.RemoveAll<InternalRouteDocumentNarrowing>();
@@ -379,6 +406,13 @@ internal sealed class RecordAuthTestAuthHandler : AuthenticationHandler<Authenti
     /// <summary>An app-only token's shape: sub == oid and an app role, no scp, no idtyp (the shape this tenant issues).</summary>
     public const string AppShapedHeader = "X-Test-App-Shaped";
 
+    /// <summary>
+    /// No authenticated caller at all (owner decision 2026-12-12, bff-test-host-sharing-r1 task 036): the handler answers
+    /// <see cref="AuthenticateResult.NoResult"/>, so the route's own challenge answers 401. Keyed on this header only, never on a missing
+    /// Authorization header: a request with no token is still authenticated here (the no-bearer-token contract case relies on it).
+    /// </summary>
+    public const string AnonymousHeader = "X-Test-Anonymous";
+
     public RecordAuthTestAuthHandler(
         IOptionsMonitor<AuthenticationSchemeOptions> options,
         ILoggerFactory logger,
@@ -387,6 +421,11 @@ internal sealed class RecordAuthTestAuthHandler : AuthenticationHandler<Authenti
 
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()
     {
+        if (Request.Headers.ContainsKey(AnonymousHeader))
+        {
+            return Task.FromResult(AuthenticateResult.NoResult());
+        }
+
         var claims = new List<Claim>
         {
             new("tid", "test-tenant-id"),

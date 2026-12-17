@@ -35,7 +35,7 @@ Tasks created together as one block (3 members):
       3. Cap the date so far at the asset date asset.dates.grant (when it has no date, it is ignored)
       4. Do not roll the date: it stays as computed
   3. Member revivalReview: Task type PAT.REVIVAL.REVIEW, Recommended, closure group REVIEW.
-    Created: when member issueFee is missed; gate Auto (applied without a person)
+    Created: when member issueFee's date has passed; gate Auto (applied without a person)
     Close mode: quick (one-click close)
     How the date is worked out:
       1. Start from the rolled due date of member issueFee

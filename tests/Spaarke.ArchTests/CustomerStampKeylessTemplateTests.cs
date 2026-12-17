@@ -25,10 +25,7 @@ namespace Spaarke.ArchTests;
 /// any module change.</para>
 /// <para><b>Exclusions</b> (key-capable types in the stamp that are deliberately not in <see cref="LocalAuthTypes"/>):
 /// <c>Microsoft.Insights/components</c> — telemetry ingestion uses the connection string's instrumentation key, and
-/// Entra-only ingestion needs agent configuration on the App Service (not a data-access key; out of D13's scope);
-/// <c>Microsoft.Communication/communicationServices</c> — the BFF already authenticates to ACS with its credential, but
-/// <c>disableLocalAuth</c> is not verified on the pinned API version (2023-04-01); revisit when the module's API is
-/// raised.</para>
+/// Entra-only ingestion needs agent configuration on the App Service (not a data-access key; out of D13's scope).</para>
 /// <para>Per <c>tests/CLAUDE.md</c> "Structural fitness functions" this file is MAINTAIN-class.</para>
 /// </remarks>
 public class CustomerStampKeylessTemplateTests
@@ -129,15 +126,6 @@ public class CustomerStampKeylessTemplateTests
         Assert.All(grants, g => Assert.Equal("[not(empty(parameters('controlPlaneUamiPrincipalId')))]", g.Condition));
     }
 
-    [Fact(DisplayName = "D13/T244: Event Grid dead-letters with the system topic's managed identity, never with a storage key")]
-    public void EventGridDeadLetter_UsesResourceIdentity()
-    {
-        var violations = DeadLetterViolations(CustomerTemplate(), out var subscriptions);
-
-        Assert.True(subscriptions >= 1, "customer.json has no Event Grid subscription — the scan is no longer seeing the ACS module.");
-        Assert.True(violations.Count == 0, "Event Grid dead-lettering is not keyless: " + string.Join("; ", violations));
-    }
-
     [Fact(DisplayName = "D13/T230b: H13's ARM keyless check reads every keyed type this test pins on the template")]
     public void RuntimeArmCheck_CoversEveryKeyedTemplateType()
     {
@@ -205,25 +193,6 @@ public class CustomerStampKeylessTemplateTests
 
         Assert.Empty(LocalAuthViolations(template));
         Assert.Single(Resources(template));
-    }
-
-    [Fact(DisplayName = "D13/T244: negative control — a dead-letter with no identity is flagged")]
-    public void DeadLetter_NegativeControl()
-    {
-        var template = JsonNode.Parse("""
-            { "resources": [
-              { "type": "Microsoft.EventGrid/systemTopics/eventSubscriptions", "name": "keyed",
-                "properties": { "deadLetterDestination": { "endpointType": "StorageBlob" } } },
-              { "type": "Microsoft.EventGrid/systemTopics/eventSubscriptions", "name": "keyless",
-                "properties": { "deadLetterWithResourceIdentity": { "identity": { "type": "SystemAssigned" }, "deadLetterDestination": { "endpointType": "StorageBlob" } } } }
-            ] }
-            """)!;
-
-        var violations = DeadLetterViolations(template, out var subscriptions);
-
-        Assert.Equal(2, subscriptions);
-        Assert.Single(violations);
-        Assert.Contains("'keyed'", violations[0], StringComparison.Ordinal);
     }
 
     [Fact(DisplayName = "D13/T244: negative control — a storage deployment passing disableSharedKeyAccess=false is flagged, true is not")]
@@ -608,27 +577,6 @@ public class CustomerStampKeylessTemplateTests
         }
 
         return grants;
-    }
-
-    private static List<string> DeadLetterViolations(JsonNode template, out int subscriptions)
-    {
-        var violations = new List<string>();
-        subscriptions = 0;
-        foreach (var (resource, _) in Resources(template).Where(r => IsType(r.Resource, "Microsoft.EventGrid/systemTopics/eventSubscriptions")))
-        {
-            subscriptions++;
-            var properties = resource["properties"];
-            if (properties?["deadLetterDestination"] is not null)
-            {
-                violations.Add($"subscription '{Name(resource)}' uses deadLetterDestination (no identity; fails on a shared-key-disabled account)");
-            }
-            else if (properties?["deadLetterWithResourceIdentity"]?["identity"]?["type"] is null)
-            {
-                violations.Add($"subscription '{Name(resource)}' has no dead-letter identity");
-            }
-        }
-
-        return violations;
     }
 
     /// <summary>Role assignments of Storage Blob Data Contributor / Owner / Reader, or of a custom role defined in the same

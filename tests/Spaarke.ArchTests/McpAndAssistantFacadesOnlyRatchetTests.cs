@@ -82,7 +82,7 @@ namespace Spaarke.ArchTests
         private static readonly IReadOnlyDictionary<string, string> Baseline = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             [AiNamespace + ".Handlers.DocumentSearchHandler -> " + RagComponent] =
-                "the Assistant's document discovery; task 050 switches it to the Copilot component and deletes this path",
+                "discovery moved to the Copilot component in task 050; only SearchDocuments (playbook knowledge-source scope, no equivalent on the as-caller search) still reads IRagService; a task 050 follow-up removes it",
             [AiNamespace + ".Handlers.KnowledgeRetrievalHandler -> " + RagComponent] =
                 "knowledge retrieval over the same index; task 050 converges document discovery and removes this dependency",
             [AiNamespace + ".Handlers.RecallSessionFileHandler -> " + RagComponent] =

@@ -1,6 +1,6 @@
 ---
 source: https://devblogs.microsoft.com/microsoft365dev/mcp-apps-now-available-in-copilot-chat/
-fetched: 2026-05-14
+fetched: 2026-12-11
 ---
 
 # MCP Apps Now Available in Copilot Chat (Microsoft 365 Dev Blog)

@@ -6,6 +6,8 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 
 /// <summary>One held field change to raise: the field the engine (or a feed) could not write, the values and why.</summary>
 /// <param name="SourceActionId">The run's source Action: the held change is filed under it, as every engine row (task 402, C4).</param>
+/// <param name="EngineRightId">Task 411c R3 (uac-r2 ruling C): the right the held change is about, stamped as its <c>sprk_engineright</c>:
+/// the held Task's own stamp, read K3-checked by the caller (recalculation's apply and rollback). Empty: refused, never another lookup.</param>
 /// <param name="Stamp">The stamp of the write that was held (its rule, version, release and hash: the derivation's provenance).</param>
 /// <param name="TargetId">The row whose field was held.</param>
 /// <param name="Column">The held field (an allow-list key).</param>
@@ -13,7 +15,7 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 /// <param name="ProposedValue">The value the writer proposed.</param>
 /// <param name="ReasonCode">Why it was held (<see cref="FieldTrustOrder"/> codes).</param>
 internal sealed record HeldFieldChangeRequest(
-    Guid SourceActionId, EngineEventStamp Stamp, Guid TargetId, string Column, object? CurrentValue, object ProposedValue, string? ReasonCode)
+    Guid SourceActionId, Guid EngineRightId, EngineEventStamp Stamp, Guid TargetId, string Column, object? CurrentValue, object ProposedValue, string? ReasonCode)
 {
     /// <summary>How the proposed value was derived (readable text; client data, so it goes into the Task's description only, never a log).</summary>
     public string? Derivation { get; init; }
@@ -134,7 +136,16 @@ internal sealed class HeldFieldChange
         if (KeyFor(request.TargetId, request.Column, request.CurrentValue, request.ProposedValue) is not { } key)
             return new HeldFieldChangeResult(HeldFieldChangeOutcome.Refused, null, UpdateFieldHandler.ProposalUnkeyableCode);
 
-        var create = new EngineEventCreate(request.SourceActionId, key, request.Stamp, EngineConfirmationState.Pending, EngineConfidenceBand.Yellow)
+        // Task 411c R3 (uac-r2 ruling C): no right, no held change (the creator would throw); refused with a code, never another lookup.
+        if (request.EngineRightId == Guid.Empty)
+        {
+            _logger.LogWarning("[RULES-FIELD] No held change raised for event {TargetId}, run {RunId}: no engine right ({Code}).",
+                request.TargetId, route.RunId, UpdateFieldHandler.NoEngineRightCode);
+            return new HeldFieldChangeResult(HeldFieldChangeOutcome.Refused, null, UpdateFieldHandler.NoEngineRightCode);
+        }
+
+        var create = new EngineEventCreate(
+            request.SourceActionId, request.EngineRightId, key, request.Stamp, EngineConfirmationState.Pending, EngineConfidenceBand.Yellow)
         {
             Columns = Columns(request),
             IsTask = true, // task 404: a HeldFieldChange Task follows Assigned To (owner 2026-12-10)

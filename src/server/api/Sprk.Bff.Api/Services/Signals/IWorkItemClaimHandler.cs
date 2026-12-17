@@ -46,10 +46,14 @@ public static class WorkItemClaimStates
 /// <param name="CanClaim">Meaningful only for <see cref="WorkItemClaimStates.Unclaimed"/>: true when the caller could claim the item
 /// right now (the same checks the claim write runs: record Read and Write, owning team, one linked contact, a claimable stage), so a client
 /// offers Claim only to someone who can use it. The claim write stays the authority. Not serialized when false.</param>
+/// <param name="ClaimabilityUnknown">True on an <see cref="WorkItemClaimStates.Unclaimed"/> claim whose "can the caller claim it" answer could not be read
+/// (a faulted owning-team read or rights probe): <c>CanClaim</c> is then false, so the decision plan keeps its unsatisfied claim gate, but the worklist
+/// must NOT treat the item as "waiting on others": it stays in the Decide lane with no claim member. Never serialized (server-side only).</param>
 public sealed record WorklistClaim(
     string State,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ClaimedByName = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CanClaim = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CanClaim = false,
+    [property: JsonIgnore] bool ClaimabilityUnknown = false);
 
 /// <summary>
 /// One prerequisite of a decision plan (task 025): something the caller must do before the plan's actions can be taken. The plan's

@@ -4,7 +4,7 @@
     <title>Remove ACS from provisioning: Bicep module and parameters, readiness entry, H1 tests, resource inventory (FR-16 infra)</title>
     <phase>3 Transport (ACS retirement)</phase>
     <gate>after 022; customer-provisioning-orchestration-r1 reviews the PR</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies production .cs (SubscriptionReadinessOptions) and its tests, plus Bicep; depends on the transport chain.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -103,4 +103,6 @@
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
   </execution>
+  <completion-notes>2026-12-11: ACS removed from provisioning (customer.bicep params/module/outputs, acs-communication.bicep deleted, customer.json regenerated and checked against a fresh bicep build, readiness providers Microsoft.EventGrid and Microsoft.Communication removed with an H1 test, PRQ-S-03, docs). ControlPlane.Tests 5176/0, Pester 102/0, CustomerStampKeyless 45/0. Review F3: the detached DeadLetter negative control and its helper deleted. customer-provisioning-orchestration-r1 reviews in the PR. Notes: notes/task-024-notes.md.
+rework: fix-round-1 task 024</completion-notes>
 </task>

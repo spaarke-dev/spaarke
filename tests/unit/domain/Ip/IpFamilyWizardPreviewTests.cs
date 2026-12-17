@@ -1,6 +1,7 @@
 using System.Text.Json;
 using FluentAssertions;
 using Spaarke.Dataverse.Ip;
+using Spaarke.Dataverse.Ip.Registration;
 using Sprk.Bff.Api.Services.Ip;
 using Xunit;
 
@@ -333,7 +334,7 @@ public class IpFamilyWizardPreviewTests
         private static List<Microsoft.Xrm.Sdk.Entity> Rows(string folder, string table, string idColumn, IEnumerable<string> columns)
         {
             using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, table + ".json")));
-            return IpFilingTypeReader.ToEntities(document.RootElement.GetProperty("rows"), table, idColumn, columns)!;
+            return IpCallerFilingTypeReads.ToEntities(document.RootElement.GetProperty("rows"), table, idColumn, columns)!;
         }
     }
 }

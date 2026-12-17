@@ -5,6 +5,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Ai.Membership;
 using Sprk.Bff.Api.Services.Communication;
@@ -65,12 +66,14 @@ internal sealed partial class RecordCreationService
     /// does not create (<see cref="RecordRepairReason.TableUnsupported"/>, neutral wording; not "append-only", which it is not).
     /// spaarke-ai-platform-consolidation-r1 task 062 (uac-r2 review): and <c>sprk_playbookrun</c>, registered only for its two writer-only person
     /// columns; a run row is created, owned and changed by <c>PlaybookRunRecordStore</c> alone.
+    /// spaarke-rules-engine-r1 task 418 (uac-r2 pass 1 item 2): and <c>sprk_policy</c> / <c>sprk_policyversion</c>, registered only for the columns that
+    /// decide which rule is in force; their rows are created, owned and changed by their typed writers alone.
     /// <para>spaarke-ip-module-r1 task 021 (FR-04): and the IP reference tables (<see cref="RecordTableRules.IpReferenceTables"/>),
     /// registered only so a create is refused and their Spaarke-maintained columns are fixed. They are organisation-owned seed data:
     /// Repair has no owner, mapping or stamp to give them.</para>
     /// </summary>
     internal static readonly IReadOnlySet<string> NotCreatedHereTables =
-        new HashSet<string>(["sprk_procedureversion", "sprk_playbookrun", .. RecordTableRules.IpReferenceTables], StringComparer.OrdinalIgnoreCase);
+        new HashSet<string>(["sprk_procedureversion", "sprk_playbookrun", "sprk_policy", "sprk_policyversion", .. RecordTableRules.IpReferenceTables], StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Task 052b (owner 2026-11-08): the chat create's <c>task</c> and <c>account</c> are registered for the create only. Repair
@@ -263,6 +266,20 @@ internal sealed partial class RecordCreationService
             return privateRefusal.RefusalCode == Sprk.Bff.Api.Services.Communication.Access.PrivateMessageWriteGuard.CheckUnavailable
                 ? Outcome(RecordRepairStatus.Failed, privateRefusal.RefusalCode)
                 : Outcome(RecordRepairStatus.Skipped, privateRefusal.RefusalCode);
+        }
+
+        // rules-engine task 408b (uac-r2 ruling 2026-12-11): an engine or system event's right, family and type are fixed after create, so
+        // a mapping into one is skipped with the code (an unreadable origin fails the row); nothing is written either way.
+        if (await Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.RefuseUpdateAsync(
+                _entities, table, id, patch.Keys, _logger, ct).ConfigureAwait(false) is { } lockRefusal)
+        {
+            // uac-r2 pass 1 (F1-a): a row gone since it was read is Repair's usual not-found answer, nothing written.
+            if (lockRefusal.RefusalCode == Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.NotFound)
+                return RecordRepairOutcome.Row(table, id, RecordRepairStatus.Skipped, RecordRepairReason.RowNotFound);
+
+            return lockRefusal.RefusalCode == Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.CheckUnavailable
+                ? Outcome(RecordRepairStatus.Failed, lockRefusal.RefusalCode)
+                : Outcome(RecordRepairStatus.Skipped, lockRefusal.RefusalCode);
         }
 
         var ownerWritten = patch.ContainsKey(OwnerColumn);
@@ -2056,7 +2073,8 @@ internal static class RecordRepairReason
     internal const string MappedValueIsDisplayCopy = "record_repair.mapped_value_display_copy";
 
     /// <summary>Task 080: a record lookup of an email document (<see cref="EmailDocumentMappingTargets"/>) — it follows the
-    /// document's email and has one writer, so Repair's mapping never fills it.</summary>
+    /// document's email and has one writer, so Repair's mapping never fills it. Also the code for a document's source type
+    /// (<c>sprk_sourcetype</c>), refused on every document; the code is stable, it carries no user-visible text.</summary>
     internal const string MappedValueEmailDocumentLink = "record_repair.mapped_value_email_document_link";
 
     internal const string OwnerUnknown = "record_repair.owner_unknown";

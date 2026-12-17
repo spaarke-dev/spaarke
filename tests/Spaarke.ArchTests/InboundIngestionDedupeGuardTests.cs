@@ -8,31 +8,29 @@ namespace Spaarke.ArchTests;
 /// ingestors. A concurrent or repeated delivery of one message must resolve to ONE communication row, whichever path delivers it.
 /// </summary>
 /// <remarks>
-/// <para><b>Three dedupe authorities, each pinned.</b> (1) The mailbox path (<c>IncomingCommunicationProcessor</c>): the Graph
+/// <para><b>Two dedupe authorities, each pinned.</b> (1) The mailbox path (<c>IncomingCommunicationProcessor</c>): the Graph
 /// message id, then the canonical internet message id, then the race-proof create keyed on the internet message id; a delivery
 /// that loses the race returns before any side effect (attachments, archive, thread, association, enrichment). (2) The upload
 /// capture (<c>EmailUploadCaptureService</c>): the same race-proof create, and a reconciled save skips the association, thread
-/// and enrichment. (3) The chat path: <c>IncomingMessagingJobHandler</c> checks an idempotency key built from the ACS message id,
-/// takes a lock, re-checks, ingests, and only then marks the key; <c>MessagingIngestor.IngestAsync</c> has that one caller.</para>
+/// and enrichment. The former chat path (<c>IncomingMessagingJobHandler</c> + <c>MessagingIngestor</c>, ACS) was removed with ACS
+/// (messaging-communication-app-r4 task 023; ADR-046 A1 retires its dedupe invariant): the Message channel has no inbound transport.</para>
 /// <para>The race-proof create itself (<c>DataverseServiceClientImpl.CreateCommunicationRaceProofAsync</c>) is pinned for the
 /// behaviour the callers rely on: a UNIQUE-key duplicate reconciles to the existing row and reports <c>true</c>; a blank id
 /// creates unguarded; the failure to re-read the canonical row surfaces; there is no retry loop (NFR-03, never retry blindly
 /// after an ambiguous failure).</para>
 /// <para><b>Known limit.</b> The rules read source text (line comments stripped). They prove the order and the keys; the
 /// alternate key itself is Dataverse metadata (task 020) and the duplicate-fault classifier has its own unit tests
-/// (<c>AlternateKeyDuplicateClassifierTests</c>). Behaviour tests cover the chat handler
-/// (<c>IncomingMessagingJobHandlerTests</c>) and the upload reconcile (<c>EmailUploadCaptureSeamTests</c>).</para>
+/// (<c>AlternateKeyDuplicateClassifierTests</c>). Behaviour tests cover the upload reconcile
+/// (<c>EmailUploadCaptureSeamTests</c>).</para>
 /// <para><b>Controls.</b> As <see cref="InboundIngestionCreatorsGuardTests"/>: each rule has must-fire mutations of the real source
 /// and must-not-fire changes that leave the rule intact. Enforced by: this guard (ArchTests in CI and the Stop hook). No
 /// baseline: there are no violations today.</para>
 /// </remarks>
 public class InboundIngestionDedupeGuardTests
 {
-    private const string HandlerFile = "src/server/api/Sprk.Bff.Api/Services/Jobs/Handlers/IncomingMessagingJobHandler.cs";
     private const string DataverseClientFile = InboundIngestionCreatorsGuardTests.DataverseClientFile;
 
     private static readonly Regex PlainCommunicationCreate = new(@"\.CreateAsync\(\s*communication\b", RegexOptions.Compiled);
-    private static readonly Regex IngestCall = new(@"\.IngestAsync\(", RegexOptions.Compiled);
 
     // ── Rules ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -212,52 +210,6 @@ public class InboundIngestionDedupeGuardTests
         return violations;
     }
 
-    /// <summary>The chat path: key from the ACS message id, check, lock, re-check, ingest, then mark; the lock is always released.</summary>
-    internal static IReadOnlyList<string> ChatHandlerViolations(string code)
-    {
-        var violations = new List<string>();
-        violations.AddRange(InboundIngestionCreatorsGuardTests.InOrder("IncomingMessagingJobHandler", code,
-            "var idempotencyKey = IdempotencyKeyFor(acsMessageId);",
-            "IsEventProcessedAsync(idempotencyKey",
-            "TryAcquireProcessingLockAsync(idempotencyKey",
-            "IsEventProcessedAsync(idempotencyKey",
-            "ingestor.IngestAsync(",
-            "MarkEventAsProcessedAsync(idempotencyKey",
-            "ReleaseProcessingLockAsync(idempotencyKey"));
-
-        var firstMark = code.IndexOf("MarkEventAsProcessedAsync(", StringComparison.Ordinal);
-        var ingest = code.IndexOf("ingestor.IngestAsync(", StringComparison.Ordinal);
-        if (firstMark >= 0 && ingest >= 0 && firstMark < ingest)
-        {
-            violations.Add("IncomingMessagingJobHandler marks the message processed before the ingest. Mark after the persist so a crash in between "
-                + "re-processes (at-least-once) instead of dropping the message.");
-        }
-
-        return violations;
-    }
-
-    /// <summary>The chat ingestor writes the id the handler dedupes on.</summary>
-    internal static IReadOnlyList<string> ChatKeyViolations(string code) =>
-        Regex.IsMatch(code, @"communication\[""sprk_acsmessageid""\]\s*=\s*request\.ProviderMessageId")
-            ? []
-            : ["MessagingIngestor must write sprk_acsmessageid from the request's ProviderMessageId: it is the id the job handler dedupes on."];
-
-    /// <summary>Only the job handler ingests a chat message, so only it can skip the dedupe.</summary>
-    internal static IReadOnlyList<string> IngestCallerViolations(IEnumerable<(string Path, string Code)> files)
-    {
-        var callers = files.Where(f => IngestCall.IsMatch(f.Code)).Select(f => f.Path).Order(StringComparer.Ordinal).ToList();
-        var violations = new List<string>();
-        foreach (var caller in callers.Where(c => !string.Equals(c, HandlerFile, StringComparison.Ordinal)))
-        {
-            violations.Add($"{caller} calls an ingestor's IngestAsync. The chat ingestor is deduped by IncomingMessagingJobHandler (idempotency key, "
-                + "lock, re-check, mark); a second caller would skip it. Route through the handler.");
-        }
-
-        if (!callers.Contains(HandlerFile, StringComparer.Ordinal))
-            violations.Add("IncomingMessagingJobHandler no longer calls IngestAsync; update the dedupe rules with the new entry point.");
-        return violations;
-    }
-
     // ── The guard, against the real source ─────────────────────────────────────────────────────────────────────────────
 
     [Fact]
@@ -281,16 +233,6 @@ public class InboundIngestionDedupeGuardTests
         Assert.True(violations.Count == 0, string.Join("\n", violations));
     }
 
-    [Fact]
-    public void TheChatPath_DedupesOnTheAcsMessageId_BeforeAndAfterTheIngest()
-    {
-        var violations = new List<string>();
-        violations.AddRange(ChatHandlerViolations(InboundIngestionCreatorsGuardTests.Code(HandlerFile)));
-        violations.AddRange(ChatKeyViolations(InboundIngestionCreatorsGuardTests.Code(InboundIngestionCreatorsGuardTests.MessagingIngestorFile)));
-        violations.AddRange(IngestCallerViolations(InboundIngestionCreatorsGuardTests.ServerFiles()));
-        Assert.True(violations.Count == 0, string.Join("\n", violations));
-    }
-
     // ── Controls: the block reader ─────────────────────────────────────────────────────────────────────────────────────
 
     [Theory]
@@ -306,9 +248,7 @@ public class InboundIngestionDedupeGuardTests
     {
         InboundIngestionCreatorsGuardTests.IncomingProcessorFile => MailboxViolations(code),
         InboundIngestionCreatorsGuardTests.UploadCaptureFile => UploadViolations(code),
-        InboundIngestionCreatorsGuardTests.MessagingIngestorFile => ChatKeyViolations(code),
         DataverseClientFile => RaceProofImplementationViolations(code),
-        HandlerFile => ChatHandlerViolations(code),
         _ => throw new ArgumentOutOfRangeException(nameof(file), file, "no dedupe rule for this file"),
     };
 
@@ -329,11 +269,6 @@ public class InboundIngestionDedupeGuardTests
         // The race-proof create itself.
         { DataverseClientFile, "catch (Exception ex) when (IsAlternateKeyDuplicate(ex))", "catch (Exception ex) when (false)", "IsAlternateKeyDuplicate" },
         { DataverseClientFile, "return (existing.Id, true);", "return (existing.Id, false);", "return (existing.Id, true);" },
-        // Chat path.
-        { HandlerFile, "var normalized = _normalizer.Normalize(payload);", "await _idempotency.MarkEventAsProcessedAsync(idempotencyKey, expiration: null, ct); var normalized = _normalizer.Normalize(payload);", "before the ingest" },
-        { HandlerFile, "TryAcquireProcessingLockAsync(idempotencyKey, lockDuration: null, ct)", "TryAcquireProcessingLockAsync(acsMessageId, lockDuration: null, ct)", "TryAcquireProcessingLockAsync(idempotencyKey" },
-        { HandlerFile, "var idempotencyKey = IdempotencyKeyFor(acsMessageId);", "var idempotencyKey = acsMessageId;", "IdempotencyKeyFor(acsMessageId)" },
-        { InboundIngestionCreatorsGuardTests.MessagingIngestorFile, "communication[\"sprk_acsmessageid\"] = request.ProviderMessageId;", "// dropped", "must write sprk_acsmessageid" },
     };
 
     [Theory]
@@ -354,11 +289,9 @@ public class InboundIngestionDedupeGuardTests
         { InboundIngestionCreatorsGuardTests.IncomingProcessorFile, "public sealed class IncomingCommunicationProcessor", "// _genericEntityService.CreateAsync(communication, ct) while (true) Retry\npublic sealed class IncomingCommunicationProcessor" },
         { InboundIngestionCreatorsGuardTests.UploadCaptureFile, "public sealed class EmailUploadCaptureService", "// .CreateAsync(communication, ct)\npublic sealed class EmailUploadCaptureService" },
         { DataverseClientFile, "public async Task<(Guid Id, bool WasDuplicate)> CreateCommunicationRaceProofAsync(", "// while (true) { Task.Delay(1); } Retry\n    public async Task<(Guid Id, bool WasDuplicate)> CreateCommunicationRaceProofAsync(" },
-        { HandlerFile, "public string JobType => JobTypeName;", "// MarkEventAsProcessedAsync( before ingestor.IngestAsync(\n    public string JobType => JobTypeName;" },
         // A whitespace-only change (blank lines before the class) changes nothing the rules read, and does not tie a control to log wording.
         { InboundIngestionCreatorsGuardTests.IncomingProcessorFile, "public sealed class IncomingCommunicationProcessor", "\n\n   \n\npublic sealed class IncomingCommunicationProcessor" },
         { InboundIngestionCreatorsGuardTests.UploadCaptureFile, "public sealed class EmailUploadCaptureService", "\n\n   \n\npublic sealed class EmailUploadCaptureService" },
-        { InboundIngestionCreatorsGuardTests.MessagingIngestorFile, "public sealed class MessagingIngestor", "\n\n   \n\npublic sealed class MessagingIngestor" },
     };
 
     [Theory]
@@ -371,18 +304,5 @@ public class InboundIngestionDedupeGuardTests
         var violations = RulesFor(file, InboundIngestionCreatorsGuardTests.CodeOf(source.Replace(from, to, StringComparison.Ordinal)));
 
         Assert.Empty(violations);
-    }
-
-    [Fact]
-    public void IngestCallers_FireOnASecondCaller_AndWhenTheHandlerStopsCalling()
-    {
-        var second = IngestCallerViolations(
-            [(HandlerFile, "await ingestor.IngestAsync(r, ct);"), ("src/server/api/Sprk.Bff.Api/Api/X.cs", "await i.IngestAsync(r, ct);")]);
-        Assert.Contains(second, v => v.Contains("X.cs", StringComparison.Ordinal));
-
-        var none = IngestCallerViolations([("src/server/api/Sprk.Bff.Api/Api/Y.cs", "var ok = 1;")]);
-        Assert.Contains(none, v => v.Contains("no longer calls IngestAsync", StringComparison.Ordinal));
-
-        Assert.Empty(IngestCallerViolations([(HandlerFile, "await ingestor.IngestAsync(r, ct);")]));
     }
 }

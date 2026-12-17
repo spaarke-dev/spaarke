@@ -2053,6 +2053,62 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
         _logger.LogDebug("Existing record updated: {Entity}({Id})", entityLogicalName, recordId);
     }
 
+    /// <summary>
+    /// spaarke-rules-engine-r1 task 407b (uac-r2 F1-a): the Dataverse error code a create-only PATCH answers when its id is already held,
+    /// as the F1-a DEV probe reported it (<c>scripts/Probe-CreateOnlyCommunication.ps1</c> on spaarkedev1, 2026-12-13: 412,
+    /// <c>0x80040237</c>, "A record with matching key values already exists."). Only a 412 with this code is "id taken"; any other 412, or
+    /// one with no readable code, is a create fault (fail closed: never id taken, never an upsert). The same code is also Dataverse's
+    /// alternate-key duplicate, so an alternate-key 412 would still read as id taken (also fail closed; <c>sprk_communication</c> has no
+    /// alternate key today).
+    /// </summary>
+    internal const string CreateOnlyIdTakenErrorCode = "0x80040237";
+
+    /// <summary>
+    /// F1-a: the ONE check that turns a create-only PATCH's failure into <see cref="RecordIdTakenException"/>: HTTP 412 AND exactly the
+    /// <paramref name="expectedErrorCode"/> (hex, compared case-insensitively).
+    /// </summary>
+    internal static bool IsCreateOnlyIdTaken(
+        System.Net.HttpStatusCode status, string? errorCode, string expectedErrorCode = CreateOnlyIdTakenErrorCode) =>
+        status == System.Net.HttpStatusCode.PreconditionFailed
+        && string.Equals(errorCode, expectedErrorCode, StringComparison.OrdinalIgnoreCase);
+
+    /// <inheritdoc />
+    public async Task CreateRecordFieldsOnlyAsync(
+        string entityLogicalName,
+        Guid recordId,
+        Dictionary<string, object?> fields,
+        CancellationToken ct = default)
+    {
+        if (recordId == Guid.Empty)
+            throw new ArgumentException("A create-only write names its id.", nameof(recordId));
+        if (fields.Count == 0)
+            throw new ArgumentException("A create-only write has fields.", nameof(fields));
+
+        var entitySetName = await GetEntitySetNameAsync(entityLogicalName, ct);
+        using var request = await CreateAuthenticatedRequestAsync(HttpMethod.Patch, $"{DataverseIdentifier.RequireTableName(entitySetName, nameof(entitySetName))}({recordId})", ct);
+        request.Headers.IfNoneMatch.Add(EntityTagHeaderValue.Any); // create-only: an existing row is refused with 412, never updated
+        request.Content = JsonContent.Create(fields);
+
+        using var response = await _httpClient.SendAsync(request, ct);
+        if (!response.IsSuccessStatusCode)
+        {
+            var errorCode = await ReadLoggableErrorCodeAsync(response, ct);
+            if (IsCreateOnlyIdTaken(response.StatusCode, errorCode))
+            {
+                _logger.LogWarning("Create-only PATCH refused: {Entity}({Id}) already exists ({ErrorCode}); nothing was written",
+                    entityLogicalName, recordId, errorCode);
+                throw new RecordIdTakenException(entityLogicalName, recordId);
+            }
+
+            _logger.LogError(
+                "CreateRecordFieldsOnlyAsync PATCH failed: {StatusCode} for {Entity}({Id}). Fields: [{FieldNames}]. ErrorCode: {ErrorCode}",
+                response.StatusCode, entityLogicalName, recordId, string.Join(", ", fields.Keys), errorCode);
+            response.EnsureSuccessStatusCode(); // still throw for the caller
+        }
+
+        _logger.LogDebug("Record created by its fixed id: {Entity}({Id})", entityLogicalName, recordId);
+    }
+
     /// <inheritdoc />
     public async Task UpdateRecordFieldsIfUnchangedAsync(
         string entityLogicalName,
