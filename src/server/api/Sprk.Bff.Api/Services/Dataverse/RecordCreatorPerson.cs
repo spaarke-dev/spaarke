@@ -146,7 +146,8 @@ public static class RecordCreatorPerson
         "sprk_iprightlink",
         // spaarke-ip-module-r1 task 063: the W3 renewal period writer (IpRenewalPeriodWriter) creates sprk_iprenewal rows app-only and routes
         // their owner through IRecordOwnershipResolver. It acts for nobody, so the column stays empty on its rows; it is listed because every
-        // child table the BFF creates app-only carries it. scripts/Set-IpRenewalSchema.ps1 creates the column with the table (SpaarkeMaster);
+        // child table the BFF creates app-only carries it. PROVENANCE ONLY (uac-r2 ruling 1): it is in ProvenanceOnlyTables, so no reader,
+        // filter or notice uses it for access. scripts/Set-IpRenewalSchema.ps1 creates the column with the table (SpaarkeMaster);
         // scripts/Set-ChildRecordCreatorPersonSchema.ps1 lists it (secures, grants, verifies).
         "sprk_iprenewal",
     };
@@ -159,6 +160,9 @@ public static class RecordCreatorPerson
     public static readonly IReadOnlySet<string> ProvenanceOnlyTables = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         "sprk_iprightlink",
+        // spaarke-ip-module-r1 task 063 (uac-r2 ruling 1, pass 1): a renewal period's creator person is provenance only. W3 leaves it
+        // empty; nothing that writes it may make it access evidence (the F3 move out of a secure record, the people-targeting term).
+        "sprk_iprenewal",
     };
 
     /// <summary>Whether <paramref name="entityLogicalName"/> carries the column: a secure root or a stamped child table.</summary>
