@@ -144,6 +144,11 @@ public static class RecordCreatorPerson
         // ProvenanceOnlyTables, so no reader, filter or notice uses it for access. scripts/Set-IpLinkSchema.ps1 creates the column
         // with the table (SpaarkeMaster); scripts/Set-ChildRecordCreatorPersonSchema.ps1 lists it (secures, grants, verifies).
         "sprk_iprightlink",
+        // spaarke-ip-module-r1 task 063: the W3 renewal period writer (IpRenewalPeriodWriter) creates sprk_iprenewal rows app-only and routes
+        // their owner through IRecordOwnershipResolver. It acts for nobody, so the column stays empty on its rows; it is listed because every
+        // child table the BFF creates app-only carries it. scripts/Set-IpRenewalSchema.ps1 creates the column with the table (SpaarkeMaster);
+        // scripts/Set-ChildRecordCreatorPersonSchema.ps1 lists it (secures, grants, verifies).
+        "sprk_iprenewal",
     };
 
     /// <summary>

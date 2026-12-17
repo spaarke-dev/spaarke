@@ -203,6 +203,11 @@ $RenewalColumns = @(
     # Engine output reference (traceability only: the key and the version of the rule that produced the period, never its content)
     S 'sprk_engineruleref' 'sprk_EngineRuleRef' 'Engine Rule Reference' 100 'Traceability: the key of the engine schedule rule that produced this period. A reference only; the rule itself lives in the rules engine.'
     S 'sprk_engineruleversion' 'sprk_EngineRuleVersion' 'Engine Rule Version' 50 'Traceability: the version (release) of that rule when the period was written.'
+    # Creator person (task 063): the standard creator-person column (task 146 c1-r1). Every child table the BFF creates as the application
+    # carries it (RecordOwnerAssignmentCensusTests). The W3 writer acts for nobody, so it stays empty on every row W3 writes. Created here,
+    # unsecured and empty, in this table's solution (the sprk_ipwizardrun precedent); scripts/Set-ChildRecordCreatorPersonSchema.ps1 then
+    # secures it (its empty-before-securing gate), grants its profiles and verifies it.
+    L 'sprk_createdbyperson' 'sprk_CreatedByPerson' 'Created By (Person)' 'systemuser' 'The PERSON a renewal row was created for. Stamped by the BFF only (field-secured by scripts/Set-ChildRecordCreatorPersonSchema.ps1); empty for a period the rules engine wrote (nobody asked).' -Delete 'RemoveLink' -Rel 'sprk_systemuser_sprk_iprenewal_createdbyperson'
     # Access stamp
     L 'sprk_regardingipfamily' 'sprk_RegardingIPFamily' 'Regarding IP Family' $Family 'The family core-ancestor stamp (ADR-034): the family of the right. Written by the BFF.' -Rel 'sprk_ipfamily_iprenewal_regardingipfamily'
 ) + (Get-LandingColumns)

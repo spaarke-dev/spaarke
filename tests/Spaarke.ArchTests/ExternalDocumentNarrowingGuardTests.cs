@@ -1936,8 +1936,8 @@ public class ExternalDocumentNarrowingGuardTests
                 ["sprk_emailreviewlog"],
                 "#2253: the access-deciding columns per table that an app-only generic write refuses; a write guard, not an external-visibility map."),
             ["Sprk.Bff.Api.Services.Dataverse.RecordCreatorPerson::StampedChildTables"] = new(
-                ["sprk_attachmentartifact", "sprk_emailartifact", "sprk_emailreviewlog", "sprk_iprightlink", "sprk_ipwizardrun"],
-                "Task 146: the child tables the BFF creates as the application that carry the creator column; a stamp list, not an external-visibility map. IP task 037b b3a added the right link (owner-approved column)."),
+                ["sprk_attachmentartifact", "sprk_emailartifact", "sprk_emailreviewlog", "sprk_iprenewal", "sprk_iprightlink", "sprk_ipwizardrun"],
+                "Task 146: the child tables the BFF creates as the application that carry the creator column; a stamp list, not an external-visibility map. IP task 037b b3a added the right link (owner-approved column); IP task 063 the renewal period (the W3 writer's table; the column stays empty on its rows)."),
             ["Sprk.Bff.Api.Services.Dataverse.RecordCreatorPerson::ProvenanceOnlyTables"] = new(
                 ["sprk_iprightlink"],
                 "IP task 037b b3a (uac-r2 condition c): the stamped tables whose creator person is provenance only, so no access reader trusts it (CreatorPersonProvenanceOnlyGuardTests); a narrowing of the creator column's trust, not an external-visibility map."),

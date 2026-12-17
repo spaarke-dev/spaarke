@@ -161,7 +161,7 @@ $Column = 'sprk_createdbyperson'
 $ColumnSchemaName = 'sprk_CreatedByPerson'
 $NavigationProperty = 'sprk_CreatedByPerson'
 $TargetEntity = 'systemuser'
-$Tables = @('sprk_document', 'sprk_todo', 'sprk_event', 'sprk_eventlog', 'sprk_communication', 'sprk_communicationthread', 'sprk_communicationattachment', 'sprk_communicationparticipant', 'sprk_emailreviewlog', 'sprk_analysis', 'sprk_analysisoutput', 'sprk_emailartifact', 'sprk_attachmentartifact', 'sprk_fileversion', 'sprk_invoice', 'sprk_spendsignal', 'sprk_spendsnapshot', 'sprk_memo', 'sprk_reportcard', 'sprk_budget', 'sprk_kpiassessment', 'sprk_billingevent', 'sprk_budgetrevision', 'sprk_decisionrecord', 'sprk_signal', 'sprk_invoicesubmission', 'sprk_invoiceapproval', 'sprk_externalidentifier', 'sprk_invoicecorrection', 'sprk_procedure', 'sprk_procedureversion', 'sprk_policy', 'sprk_policyversion', 'sprk_ruleset', 'sprk_procedureassignment', 'sprk_storedfile', 'sprk_processingjob', 'sprk_ipwizardrun', 'sprk_iprightlink')
+$Tables = @('sprk_document', 'sprk_todo', 'sprk_event', 'sprk_eventlog', 'sprk_communication', 'sprk_communicationthread', 'sprk_communicationattachment', 'sprk_communicationparticipant', 'sprk_emailreviewlog', 'sprk_analysis', 'sprk_analysisoutput', 'sprk_emailartifact', 'sprk_attachmentartifact', 'sprk_fileversion', 'sprk_invoice', 'sprk_spendsignal', 'sprk_spendsnapshot', 'sprk_memo', 'sprk_reportcard', 'sprk_budget', 'sprk_kpiassessment', 'sprk_billingevent', 'sprk_budgetrevision', 'sprk_decisionrecord', 'sprk_signal', 'sprk_invoicesubmission', 'sprk_invoiceapproval', 'sprk_externalidentifier', 'sprk_invoicecorrection', 'sprk_procedure', 'sprk_procedureversion', 'sprk_policy', 'sprk_policyversion', 'sprk_ruleset', 'sprk_procedureassignment', 'sprk_storedfile', 'sprk_processingjob', 'sprk_ipwizardrun', 'sprk_iprightlink', 'sprk_iprenewal')
 # ebilling-r1 task 081 (procedure model 13, O-23; ontology F4-1 / D-173; UAC #2276): before this script secures ANY unsecured column, on any
 # table, it asserts the column holds no value yet (Test-ColumnEmptyBeforeSecuring, section (c)). 080 created the four Procedure/policy
 # columns unsecured; the owner created sprk_budgetrevision's, sprk_decisionrecord's and sprk_signal's by hand. ebilling-r1 task 090 (UAC
@@ -213,6 +213,9 @@ $SolutionHomes = @{
     # scripts/Set-IpLinkSchema.ps1 creates the link table's sprk_createdbyperson lookup in SpaarkeMaster (canonical relationship name);
     # this script secures the column and checks it, never creates it.
     sprk_iprightlink        = @('SpaarkeMaster')
+    # spaarke-ip-module-r1 task 063: scripts/Set-IpRenewalSchema.ps1 creates the renewal table's sprk_createdbyperson lookup in SpaarkeMaster;
+    # this script secures the column and checks it, never creates it. The W3 writer leaves it empty (nobody asked).
+    sprk_iprenewal          = @('SpaarkeMaster')
     # ebilling-r1 task 081: the Procedure tables live only in SpaarkeMaster (task 080's Deploy-ProcedureSchema created each one, its
     # sprk_createdbyperson lookup included); this script secures the column and checks it, never creates it.
     sprk_procedure          = @('SpaarkeMaster')

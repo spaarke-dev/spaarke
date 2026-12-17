@@ -55,6 +55,10 @@ public class CreatorPersonColumnSecuredGuardTests
         new("sprk_ruleset", EbillingScriptReason, ChildCreatorPersonScript),
         new("sprk_procedureassignment", EbillingScriptReason, ChildCreatorPersonScript),
         new("sprk_storedfile", EbillingScriptReason, ChildCreatorPersonScript),
+        // spaarke-ip-module-r1 task 063: scripts/Set-IpRenewalSchema.ps1 creates the column with the table (not yet in dev); the SpaarkeMaster
+        // Entity.xml is synchronised in task 067, and the entry leaves this list then (as sprk_ipwizardrun's did).
+        new("sprk_iprenewal", "column created by scripts/Set-IpRenewalSchema.ps1 with the table (IP task 063); secured by the script's "
+            + "empty-before-securing gate; the Entity.xml declaration lands with the solution sync (IP task 067)", ChildCreatorPersonScript),
     ];
 
     private const string ChildCreatorPersonScript = "scripts/Set-ChildRecordCreatorPersonSchema.ps1";
