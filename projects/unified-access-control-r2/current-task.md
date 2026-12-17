@@ -18,7 +18,7 @@
 60a033bfa1 = 884d3aa147 + master 126bbf399b. GATE PASS 2026-12-16 (started 16:08:56Z). Rollback 90 (C:/wtdep90). Worktree C:\wtdep91.
 
 ## Queued for build 92
-#4381 (411c-4) 5c5a18eed4; #4387 (412-ip) 352e4e860d, no live caller until IP 062; plus anything merged since. Miss-sweep switches stay OFF until the owner's go here, after 92 is live.
+#4381 (411c-4) 5c5a18eed4; #4380 (onboarding 4a) 01c71f12e5; #4387 (412-ip) 352e4e860d, no live caller until IP 062; plus anything merged since. Miss-sweep switches stay OFF until the owner's go here, after 92 is live.
 
 ## Reviews
 - 412-ip: AGREE at 013be08344 (follow-up: source-scan of the window constants). Allow-list empty until IP 062.

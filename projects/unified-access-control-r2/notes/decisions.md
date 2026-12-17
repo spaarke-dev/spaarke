@@ -2594,3 +2594,4 @@ Scoped check of 92371bea01..013be08344:
 
 K: the window constants are pinned to literals, not to their sources; follow-up filing requested. The allow-list stays empty until the IP 062 PR, which comes here for review.
 - #4387 (412-ip) merged as 352e4e860d on the owner's go in rules-engine's session. Tree identical to merge-tree(0b2a817178, 013be08344) = 95e3e1438a. Queued for the next DEV build. No live caller until IP 062.
+- #4380 merged as 01c71f12e5 on the owner's go in field-mapping's session. The pinned head 4c2005be22 differs from the agreed 4a2722413f only in /// docs (K4). Tree identical to the merge-tree. Queued for the next DEV build.
