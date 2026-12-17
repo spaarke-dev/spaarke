@@ -98,6 +98,7 @@ internal sealed class AgentProfileTestRig
 
     public AgentProfileResolver Resolver => _resolver ??= new AgentProfileResolver(
         new CallerSystemUserResolver(_identity, NullLogger<CallerSystemUserResolver>.Instance),
+        _identity,
         new AgentProfileStore(Data.Service, NullLogger<AgentProfileStore>.Instance),
         new AgentProfileCompiler(),
         Cache,
@@ -299,6 +300,12 @@ internal sealed class ProfileDataverse
     /// <summary>When set, called with each query; a returned exception is thrown for that query only.</summary>
     public Func<QueryExpression, Exception?>? QueryFault { get; set; }
 
+    /// <summary>
+    /// When set, a query it answers true for is answered with every row of its table regardless of its criteria (a data layer that ignores one
+    /// query's filter); every other query still applies its criteria. Rows come back in the order they were added.
+    /// </summary>
+    public Func<QueryExpression, bool>? IgnoreCriteriaWhen { get; set; }
+
     /// <summary>When true, rows are returned without a row version (a data layer that does not supply one).</summary>
     public bool OmitRowVersion { get; set; }
 
@@ -330,7 +337,7 @@ internal sealed class ProfileDataverse
 
         var matches = _rows
             .Where(r => r.LogicalName == query.EntityName)
-            .Where(r => _ignoreCriteria || Matches(r, query.Criteria))
+            .Where(r => _ignoreCriteria || IgnoreCriteriaWhen?.Invoke(query) == true || Matches(r, query.Criteria))
             .ToList();
         matches = Page(matches, query);
         var projected = matches
@@ -406,17 +413,38 @@ internal sealed class ProfileDataverse
     };
 }
 
-/// <summary>A hand-written oid-to-systemuser map: the boundary double under the real <c>CallerSystemUserResolver</c>.</summary>
+/// <summary>
+/// A hand-written oid-to-systemuser map and <c>sprk_isexternal</c> store: the boundary double under the real <c>CallerSystemUserResolver</c>
+/// and <c>CallerExternality</c> (uac-r2 F1). A user is internal unless listed in <see cref="External"/> (a stored <c>true</c>);
+/// <see cref="LookupFault"/> and <see cref="ExternalityFault"/> model a Dataverse fault on either read.
+/// </summary>
 internal sealed class FakeIdentityResolver : ISystemUserIdentityResolver
 {
     public Dictionary<string, Guid> Users { get; } = new();
 
+    /// <summary>The <c>systemuserid</c>s whose <c>sprk_isexternal</c> is stored true.</summary>
+    public HashSet<Guid> External { get; } = new();
+
+    /// <summary>When set, the oid lookup throws it (the caller resolver swallows it as <c>lookup-failed</c>).</summary>
+    public Exception? LookupFault { get; set; }
+
+    /// <summary>When set, the externality read throws it.</summary>
+    public Exception? ExternalityFault { get; set; }
+
+    /// <summary>How many externality reads were made.</summary>
+    public int ExternalityReads { get; private set; }
+
     public Task<Guid?> ResolveSystemUserIdAsync(string oid, CancellationToken ct = default) =>
-        Task.FromResult(Users.TryGetValue(oid, out var id) ? (Guid?)id : null);
+        LookupFault is { } fault
+            ? throw fault
+            : Task.FromResult(Users.TryGetValue(oid, out var id) ? (Guid?)id : null);
 
     public Task<string?> ResolveOidAsync(Guid systemUserId, CancellationToken ct = default) =>
         throw new NotSupportedException("The profile resolver only maps oid to systemuserid.");
 
-    public Task<bool> IsExternalAsync(Guid systemUserId, CancellationToken ct = default) =>
-        throw new NotSupportedException("The profile resolver only maps oid to systemuserid.");
+    public Task<bool> IsExternalAsync(Guid systemUserId, CancellationToken ct = default)
+    {
+        ExternalityReads++;
+        return ExternalityFault is { } fault ? throw fault : Task.FromResult(External.Contains(systemUserId));
+    }
 }

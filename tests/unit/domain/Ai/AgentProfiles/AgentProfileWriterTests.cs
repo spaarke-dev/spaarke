@@ -46,6 +46,7 @@ public class AgentProfileWriterTests
         new AgentProfileStore(rig.Data.Service, NullLogger<AgentProfileStore>.Instance),
         new AgentProfileCompiler(),
         new CallerSystemUserResolver(rig.Identity, NullLogger<CallerSystemUserResolver>.Instance),
+        rig.Identity,
         rig.Cache,
         NullLogger<AgentProfileWriter>.Instance);
 
@@ -384,6 +385,106 @@ public class AgentProfileWriterTests
         rig.AddFirm();
         (await PutPerson(writer, Person, Principal(UnknownOid))).RefusalCode.Should().Be(AgentProfileResolutionCodes.CallerUnresolved);
         (await PutPerson(writer, Person, new ClaimsPrincipal())).RefusalCode.Should().Be(AgentProfileResolutionCodes.CallerUnresolved);
+        rig.Data.Transactions.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task EveryWrite_ForACallerFlaggedExternal_IsCallerExternal_AndWritesAndReadsNothing()
+    {
+        // uac-r2 F1: a flagged sprk_isexternal caller never creates or changes a profile row (person or matter), by put, rollback or import.
+        var rig = new AgentProfileTestRig();
+        rig.AddFirm();
+        rig.Identity.External.Add(CallerAUser);
+        var writer = WriterFor(rig);
+        var queriesBefore = rig.Data.Queries;
+
+        var results = new[]
+        {
+            await PutPerson(writer, Person),
+            await writer.PutAsync(Principal(CallerAOid), ProfileLayerKind.Matter, MatterOne, Body(MatterLayer), null, CancellationToken.None),
+            await writer.RollbackAsync(Principal(CallerAOid), ProfileLayerKind.Person, null, Guid.NewGuid(), CancellationToken.None),
+            await writer.RollbackAsync(Principal(CallerAOid), ProfileLayerKind.Matter, MatterOne, Guid.NewGuid(), CancellationToken.None),
+            await writer.ImportAsync(Principal(CallerAOid), "## House positions\n\n- nda.term: One year.\n", "mutual", CancellationToken.None),
+        };
+
+        results.Should().OnlyContain(r => !r.IsWritten && r.RefusalCode == AgentProfileResolutionCodes.CallerExternal);
+        rig.Data.Transactions.Should().BeEmpty();
+        rig.Data.Queries.Should().Be(queriesBefore, "the caller is refused before any profile row is read");
+    }
+
+    [Theory]
+    [InlineData("externality-read")]
+    [InlineData("systemuser-lookup")]
+    public async Task Put_WhenTheCallersExternalityCannotBeRead_IsProfileUnavailable_AndWritesNothing(string fault)
+    {
+        var rig = new AgentProfileTestRig();
+        rig.AddFirm();
+        if (fault == "externality-read")
+        {
+            rig.Identity.ExternalityFault = new InvalidOperationException("Dataverse unavailable (test).");
+        }
+        else
+        {
+            rig.Identity.LookupFault = new InvalidOperationException("Dataverse unavailable (test).");
+        }
+
+        var result = await PutPerson(WriterFor(rig), Person);
+
+        result.RefusalCode.Should().Be(AgentProfileResolutionCodes.ProfileUnavailable);
+        rig.Data.Transactions.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Put_ForAGuestNotFlaggedExternal_IsWrittenAsBefore()
+    {
+        // Only a stored true is external: a B2B guest (#EXT# in the UPN) whose flag is not set writes their own person layer.
+        var rig = new AgentProfileTestRig();
+        rig.AddFirm();
+        var guest = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim("oid", CallerAOid.ToString("D")), new Claim("upn", "alpha_partner.example#EXT#@firm.onmicrosoft.example")], "test"));
+
+        var result = await PutPerson(WriterFor(rig), Person, guest);
+
+        result.IsWritten.Should().BeTrue(result.Detail);
+        rig.Identity.ExternalityReads.Should().BeGreaterThan(0);
+    }
+
+    // ---- FindRowAsync's own re-check (the query filter is not trusted alone) -------------------------------------------------
+
+    /// <summary>The writer's row lookup (the only sprk_agentprofile query that selects sprk_name) answered with every row, whatever its filter.</summary>
+    private static bool IsTheWritersRowLookup(Microsoft.Xrm.Sdk.Query.QueryExpression query) =>
+        query.EntityName == "sprk_agentprofile" && query.ColumnSet.Columns.Contains("sprk_name");
+
+    [Fact]
+    public async Task Put_PersonWhenTheRowLookupReturnsAnotherAttorneysPersonRow_IsProfileInvalid_AndWritesNothing()
+    {
+        var rig = new AgentProfileTestRig();
+        var theirs = rig.AddPerson(CallerBUser, Layer(ProfileLayerKind.Person, Position("nda.term", "Bravo person position.", "person")));
+        rig.AddFirm();
+        rig.Data.IgnoreCriteriaWhen = IsTheWritersRowLookup;
+
+        var result = await PutPerson(WriterFor(rig), Person);
+
+        result.IsWritten.Should().BeFalse();
+        result.RefusalCode.Should().Be(AgentProfileResolutionCodes.ProfileInvalid);
+        result.Detail.Should().Be($"profile-row-not-the-targets:{theirs.ProfileId}", "B's person row is caught by the owner re-check, not written as A's");
+        rig.Data.Transactions.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Put_MatterWhenTheRowLookupReturnsAnotherMattersRow_IsProfileInvalid_AndWritesNothing()
+    {
+        var rig = new AgentProfileTestRig();
+        var other = rig.AddMatter(MatterTwo, MatterLayer);
+        rig.AddFirm();
+        rig.Data.IgnoreCriteriaWhen = IsTheWritersRowLookup;
+
+        var result = await WriterFor(rig).PutAsync(
+            Principal(CallerAOid), ProfileLayerKind.Matter, MatterOne, Body(MatterLayer), null, CancellationToken.None);
+
+        result.IsWritten.Should().BeFalse();
+        result.RefusalCode.Should().Be(AgentProfileResolutionCodes.ProfileInvalid);
+        result.Detail.Should().Be($"profile-row-not-the-targets:{other.ProfileId}", "matter two's row is caught by the matter re-check, not written as matter one's");
         rig.Data.Transactions.Should().BeEmpty();
     }
 

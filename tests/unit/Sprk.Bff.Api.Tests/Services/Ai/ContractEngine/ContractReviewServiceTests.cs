@@ -231,6 +231,20 @@ public sealed class ContractReviewServiceTests
     }
 
     [Fact]
+    public async Task Start_ACallerFlaggedExternal_RefusesCallerExternal_AndNothingElseHappens()
+    {
+        // uac-r2 F1: a flagged sprk_isexternal caller has no profile, so no governed contract function starts for them.
+        var rig = new ContractReviewRig();
+        rig.Profiles.Identity.External.Add(AgentProfileTestData.CallerAUser);
+
+        var start = await rig.Service.StartAsCallerAsync(ContractReviewRig.CallerContext(), "msa", "customer", ContractReviewRig.DocumentId, CancellationToken.None);
+
+        start.Outcome.Should().Be(ContractReviewStartOutcome.Refused);
+        start.Code.Should().Be(AgentProfileResolutionCodes.CallerExternal).And.Be("CALLER_EXTERNAL");
+        AssertNothingHappened(rig);
+    }
+
+    [Fact]
     public async Task Start_ACallerWithNoOidClaim_RefusesCallerUnresolved()
     {
         var rig = new ContractReviewRig();

@@ -10,6 +10,7 @@ using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Identity;
 
 namespace Sprk.Bff.Api.Services.Ai.AgentProfiles;
 
@@ -21,7 +22,8 @@ namespace Sprk.Bff.Api.Services.Ai.AgentProfiles;
 //     nothing writes sprk_agentprofile or sprk_agentprofileversion, and the tables give users no Create or Write privilege (docs/data-model).
 //   Extension: it is the one write path and adds no second compiler, ratchet or caller resolver. It validates the layer body against the schema's
 //     shape, calls AgentProfileCompiler.Compile over the layers above the one being written, and refuses the write when the compiler reports
-//     a violation attributed to the new layer. The caller comes from ICallerSystemUserResolver, the same as the resolver's. Its reads reuse the
+//     a violation attributed to the new layer. The caller comes from the resolver's own caller step (ICallerSystemUserResolver, then
+//     CallerExternality: internal users only, uac-r2 F1). Its reads reuse the
 //     store's column and layer constants.
 //   Cost of doing nothing: the profile page (FR-26) can show a profile but not change it, and an edit cannot be checked on the server: a client
 //     write would be the only guard, so a lower layer could loosen a firm position (FR-15).
@@ -235,6 +237,7 @@ public sealed class AgentProfileWriter
     private readonly AgentProfileStore _store;
     private readonly AgentProfileCompiler _compiler;
     private readonly ICallerSystemUserResolver _callers;
+    private readonly ISystemUserIdentityResolver _identities;
     private readonly ITenantCache _cache;
     private readonly ILogger<AgentProfileWriter> _logger;
 
@@ -243,6 +246,7 @@ public sealed class AgentProfileWriter
         AgentProfileStore store,
         AgentProfileCompiler compiler,
         ICallerSystemUserResolver callers,
+        ISystemUserIdentityResolver identities,
         ITenantCache cache,
         ILogger<AgentProfileWriter> logger)
     {
@@ -250,6 +254,7 @@ public sealed class AgentProfileWriter
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _compiler = compiler ?? throw new ArgumentNullException(nameof(compiler));
         _callers = callers ?? throw new ArgumentNullException(nameof(callers));
+        _identities = identities ?? throw new ArgumentNullException(nameof(identities));
         _cache = cache ?? throw new ArgumentNullException(nameof(cache));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
@@ -460,12 +465,15 @@ public sealed class AgentProfileWriter
             return Refuse(AgentProfileWriteCodes.SchemaInvalid, "matter-id-required-for-a-matter-layer-and-only-for-it");
         }
 
-        // ---- 2. Who. The only input that selects whose person layer is written is the token's user. -------------------------------
-        var identity = await _callers.ResolveAsync(caller, ct).ConfigureAwait(false);
-        if (!identity.IsResolved || !Guid.TryParse(identity.SystemUserId, out var systemUserId) || systemUserId == Guid.Empty)
+        // ---- 2. Who. The only input that selects whose person layer is written is the token's user, and only an internal user writes ----
+        //         (uac-r2 F1: the resolver's caller step, the one externality definition; external is CALLER_EXTERNAL, a fault PROFILE_UNAVAILABLE).
+        var who = await AgentProfileResolver.ClassifyProfileCallerAsync(caller, _callers, _identities, _logger, ct).ConfigureAwait(false);
+        if (who.RefusalCode is not null)
         {
-            return Refuse(AgentProfileResolutionCodes.CallerUnresolved, identity.UnresolvedReason ?? "no-systemuser");
+            return Refuse(who.RefusalCode, who.Detail!);
         }
+
+        var systemUserId = who.SystemUserId;
 
         // ---- 3. The rows being written: the target layer's row, and the caller's own person row (whose faults are not this write's, K4). ----
         RowLookup lookup;

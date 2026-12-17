@@ -245,8 +245,9 @@ public class FeatureRolePrivilegeGuardTests
         .. For("Analysis from a playbook (Basic User + AI Analysis User)", [Basic, AiUser], "Deep",
             Bff + "Api/Filters/AnalysisAuthorizationFilter.cs:152,781-788 (analysis.attach)", "prvReadsprk_Document", "prvAppendTosprk_Document"),
         // Agent profile tables (specialist-legal-agents-contracts-r2 task 040, gap CR2-AGENTPROFILE): owner 2026-12-07 "User/Basic". Users
-        // read only their own profile rows (User depth follows ownerid; the profile page assigns a Person row to its attorney); every write
-        // is the BFF's. Read only, never Global, never Create/Write/Delete/Assign/Share.
+        // could read only rows they own (User depth follows ownerid), but the writer never sets ownerid and never assigns: every Person and
+        // Matter row stays owned by the BFF application user, so User depth grants an attorney no profile row directly (the safer state;
+        // the profile page reads through the BFF). Every write is the BFF's. Read only, never Global, never Create/Write/Delete/Assign/Share.
         .. For("Agent profile tables, Read at User depth (Core User)", [Core], "Basic",
             "docs/data-model/sprk_agentprofile.md:82,87 (Security-role intent: Read at User depth only, owner 2026-12-07)",
             "prvReadsprk_agentprofile", "prvReadsprk_agentprofileversion"),

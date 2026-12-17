@@ -93,6 +93,7 @@ public class McpProfileNarrowingRuleTests
 
     [Theory]
     [InlineData(AgentProfileResolutionCodes.CallerUnresolved)]
+    [InlineData(AgentProfileResolutionCodes.CallerExternal)]
     [InlineData(AgentProfileResolutionCodes.NoProfile)]
     [InlineData(AgentProfileResolutionCodes.ProfileInvalid)]
     [InlineData(AgentProfileResolutionCodes.ProfileUnavailable)]

@@ -24,6 +24,7 @@ using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ai.AgentProfiles;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Tests.Domain.Ai.AgentProfiles;
 using Xunit;
 
@@ -66,6 +67,99 @@ public sealed class AgentProfileEndpointsTests
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         host.Rig.Data.Queries.Should().Be(0);
         host.Probe.Asked.Should().BeEmpty();
+    }
+
+    // ---- internal users only (uac-r2 F1) -------------------------------------------------------------------------------------------------
+
+    /// <summary>A body each route accepts past its own shape checks, so a refusal can only be the caller's.</summary>
+    private static string ValidBodyFor(string method, string path) =>
+        method == "GET" ? string.Empty
+        : path.EndsWith("/rollback", StringComparison.Ordinal) ? "{\"versionId\":\"" + Guid.NewGuid() + "\"}"
+        : path.EndsWith("/import", StringComparison.Ordinal) ? new JsonObject { ["markdown"] = Profile, ["side"] = "mutual" }.ToJsonString()
+        : path.Contains("/matter/", StringComparison.Ordinal) ? MatterBody()
+        : PersonBody();
+
+    [Theory]
+    [InlineData("GET", "/api/agent-profile")]
+    [InlineData("PUT", "/api/agent-profile/person")]
+    [InlineData("POST", "/api/agent-profile/person/rollback")]
+    [InlineData("POST", "/api/agent-profile/person/import")]
+    [InlineData("GET", "/api/agent-profile/matter/31000000-0000-4000-8000-000000000001")]
+    [InlineData("PUT", "/api/agent-profile/matter/31000000-0000-4000-8000-000000000001")]
+    [InlineData("POST", "/api/agent-profile/matter/31000000-0000-4000-8000-000000000001/rollback")]
+    public async Task EveryRoute_ForACallerFlaggedExternal_Is403CallerExternal_AndReadsAndWritesNoProfileRow(string method, string path)
+    {
+        await using var host = await Host.StartAsync();
+        host.Rig.Identity.External.Add(AgentProfileTestData.CallerAUser);
+
+        var response = await host.SendAsync(method, path, AgentProfileTestData.CallerAOid, ValidBodyFor(method, path));
+        var json = await Json(response);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden, json.ToJsonString());
+        json["errorCode"]!.GetValue<string>().Should().Be(AgentProfileResolutionCodes.CallerExternal);
+        json["correlationId"]!.GetValue<string>().Should().NotBeNullOrEmpty();
+        json.ToJsonString().Should().NotContain("Two years from disclosure.", "no firm position reaches an external caller");
+        host.Rig.Data.Queries.Should().Be(0, "the caller is refused before any profile row is read");
+        host.Rig.Data.Transactions.Should().BeEmpty("no Person or Matter row is created or changed");
+    }
+
+    [Theory]
+    [InlineData("GET", "/api/agent-profile")]
+    [InlineData("PUT", "/api/agent-profile/person")]
+    [InlineData("POST", "/api/agent-profile/person/rollback")]
+    [InlineData("POST", "/api/agent-profile/person/import")]
+    [InlineData("GET", "/api/agent-profile/matter/31000000-0000-4000-8000-000000000001")]
+    [InlineData("PUT", "/api/agent-profile/matter/31000000-0000-4000-8000-000000000001")]
+    [InlineData("POST", "/api/agent-profile/matter/31000000-0000-4000-8000-000000000001/rollback")]
+    public async Task EveryRoute_WhenTheCallersExternalityCannotBeRead_Is503ProfileUnavailable_AndWritesNothing(string method, string path)
+    {
+        await using var host = await Host.StartAsync();
+        host.Rig.Identity.ExternalityFault = new InvalidOperationException("Dataverse unavailable (test).");
+
+        var response = await host.SendAsync(method, path, AgentProfileTestData.CallerAOid, ValidBodyFor(method, path));
+        var json = await Json(response);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable, json.ToJsonString());
+        json["errorCode"]!.GetValue<string>().Should().Be(AgentProfileResolutionCodes.ProfileUnavailable);
+        host.Rig.Data.Transactions.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("GET", "/api/agent-profile", false)]
+    [InlineData("PUT", "/api/agent-profile/person", false)]
+    [InlineData("POST", "/api/agent-profile/person/import", false)]
+    [InlineData("GET", "/api/agent-profile/matter/31000000-0000-4000-8000-000000000001", false)]
+    [InlineData("PUT", "/api/agent-profile/matter/31000000-0000-4000-8000-000000000001", false)]
+    [InlineData("GET", "/api/agent-profile", true)]
+    [InlineData("PUT", "/api/agent-profile/person", true)]
+    [InlineData("POST", "/api/agent-profile/person/import", true)]
+    [InlineData("GET", "/api/agent-profile/matter/31000000-0000-4000-8000-000000000001", true)]
+    [InlineData("PUT", "/api/agent-profile/matter/31000000-0000-4000-8000-000000000001", true)]
+    public async Task Routes_ForACallerNotFlaggedExternal_AreAdmittedAsBefore(string method, string path, bool guestUpn)
+    {
+        // Must not fire: a flag stored false (the default here), and a Model-1 B2B guest whose UPN carries #EXT# but whose flag is not set.
+        await using var host = await Host.StartAsync();
+        host.Rig.Identity.External.Add(AgentProfileTestData.CallerBUser); // another user's flag never reaches A
+
+        var response = await host.SendAsync(
+            method, path, AgentProfileTestData.CallerAOid, ValidBodyFor(method, path),
+            upn: guestUpn ? "alpha_partner.example#EXT#@firm.onmicrosoft.example" : null);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        host.Rig.Identity.ExternalityReads.Should().BeGreaterThan(0, "the caller was classified, then admitted");
+    }
+
+    [Theory]
+    [InlineData("/api/agent-profile/person/rollback")]
+    [InlineData("/api/agent-profile/matter/31000000-0000-4000-8000-000000000001/rollback")]
+    public async Task Rollback_ForACallerNotFlaggedExternal_ReachesTheVersionCheck(string path)
+    {
+        await using var host = await Host.StartAsync();
+
+        var response = await host.SendAsync("POST", path, AgentProfileTestData.CallerAOid, ValidBodyFor("POST", path));
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound, "admitted: an unknown version is the writer's VERSION_NOT_FOUND, not a caller refusal");
+        (await Json(response))["errorCode"]!.GetValue<string>().Should().Be(AgentProfileWriteCodes.VersionNotFound);
     }
 
     // ---- matter access (must fire) -------------------------------------------------------------------------------------------------
@@ -356,7 +450,13 @@ public sealed class AgentProfileEndpointsTests
                 return Task.FromResult(AuthenticateResult.NoResult());
             }
 
-            var identity = new ClaimsIdentity([new Claim("oid", oid.ToString()), new Claim("tid", AgentProfileTestData.TenantId)], SchemeName);
+            var claims = new List<Claim> { new("oid", oid.ToString()), new("tid", AgentProfileTestData.TenantId) };
+            if (Request.Headers.TryGetValue("X-Test-Upn", out var upn))
+            {
+                claims.Add(new Claim("upn", upn.ToString()));
+            }
+
+            var identity = new ClaimsIdentity(claims, SchemeName);
             return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName)));
         }
     }
@@ -388,6 +488,7 @@ public sealed class AgentProfileEndpointsTests
             builder.Services.AddSingleton<CallerRecordAccessProbe>(host.Probe);
             builder.Services.AddSingleton(host.Rig.Data.Service);
             builder.Services.AddSingleton(host.Rig.Cache);
+            builder.Services.AddSingleton<ISystemUserIdentityResolver>(host.Rig.Identity);
             builder.Services.AddScoped<ICallerSystemUserResolver>(
                 sp => new CallerSystemUserResolver(host.Rig.Identity, NullLogger<CallerSystemUserResolver>.Instance));
             builder.Services.AddSingleton<AgentProfileCompiler>();
@@ -406,12 +507,17 @@ public sealed class AgentProfileEndpointsTests
             return host;
         }
 
-        public Task<HttpResponseMessage> SendAsync(string method, string path, Guid? oid = null, string? body = null)
+        public Task<HttpResponseMessage> SendAsync(string method, string path, Guid? oid = null, string? body = null, string? upn = null)
         {
             var request = new HttpRequestMessage(new HttpMethod(method), path);
             if (oid is { } id)
             {
                 request.Headers.Add("X-Test-Oid", id.ToString("D"));
+                if (upn is not null)
+                {
+                    request.Headers.Add("X-Test-Upn", upn);
+                }
+
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "caller-token");
             }
 

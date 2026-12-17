@@ -179,6 +179,7 @@ public sealed class ReviewAgreementToolTests
 
     [Theory]
     [InlineData("CALLER_UNRESOLVED", ContractReviewStartOutcome.Refused, 403)]
+    [InlineData("CALLER_EXTERNAL", ContractReviewStartOutcome.Refused, 403)]
     [InlineData("NO_PROFILE", ContractReviewStartOutcome.Refused, 403)]
     [InlineData("PROFILE_INVALID", ContractReviewStartOutcome.Refused, 409)]
     [InlineData("PROFILE_UNAVAILABLE", ContractReviewStartOutcome.Unavailable, 503)]

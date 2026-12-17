@@ -4,6 +4,7 @@ using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Identity;
 
 namespace Sprk.Bff.Api.Services.Ai.AgentProfiles;
 
@@ -70,6 +71,8 @@ public sealed record AgentProfileResolution
 /// </summary>
 /// <remarks>
 /// <para><b>Fail closed.</b> <see cref="AgentProfileResolutionCodes.CallerUnresolved"/> when the token maps to no active Dataverse user;
+/// <see cref="AgentProfileResolutionCodes.CallerExternal"/> when that user is flagged <c>sprk_isexternal</c> (uac-r2 F1: the one externality
+/// definition, <see cref="CallerExternality.ClassifyCallerAsync"/>; a lookup fault is <see cref="AgentProfileResolutionCodes.ProfileUnavailable"/>);
 /// <see cref="AgentProfileResolutionCodes.NoProfile"/> when no firm layer is in force (a Person or Matter layer alone is not a
 /// profile, and a caller with only the firm layer gets the firm's profile: the firm baseline is every caller's);
 /// <see cref="AgentProfileResolutionCodes.ProfileInvalid"/> when data exists that cannot be used (a body that does not parse, a body whose
@@ -109,6 +112,7 @@ public sealed class AgentProfileResolver : IAgentProfileToolAccess
     internal static readonly TimeSpan ProfileGenerationTtl = TimeSpan.FromMinutes(5);
 
     private readonly ICallerSystemUserResolver _callers;
+    private readonly ISystemUserIdentityResolver _identities;
     private readonly AgentProfileStore _store;
     private readonly AgentProfileCompiler _compiler;
     private readonly ITenantCache _cache;
@@ -116,12 +120,14 @@ public sealed class AgentProfileResolver : IAgentProfileToolAccess
 
     public AgentProfileResolver(
         ICallerSystemUserResolver callers,
+        ISystemUserIdentityResolver identities,
         AgentProfileStore store,
         AgentProfileCompiler compiler,
         ITenantCache cache,
         ILogger<AgentProfileResolver> logger)
     {
         _callers = callers ?? throw new ArgumentNullException(nameof(callers));
+        _identities = identities ?? throw new ArgumentNullException(nameof(identities));
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _compiler = compiler ?? throw new ArgumentNullException(nameof(compiler));
         _cache = cache ?? throw new ArgumentNullException(nameof(cache));
@@ -153,12 +159,14 @@ public sealed class AgentProfileResolver : IAgentProfileToolAccess
 
     private async Task<AgentProfileResolution> ResolveCallerAsync(ClaimsPrincipal? caller, Guid? matterId, bool useCache, CancellationToken ct)
     {
-        // ---- 1. Who. The only input that selects a profile is the token's user. -------------------------------------------
-        var identity = await _callers.ResolveAsync(caller, ct).ConfigureAwait(false);
-        if (!identity.IsResolved || !Guid.TryParse(identity.SystemUserId, out var systemUserId) || systemUserId == Guid.Empty)
+        // ---- 1. Who. The only input that selects a profile is the token's user, and only an internal user has one (uac-r2 F1). ----
+        var who = await ClassifyProfileCallerAsync(caller, _callers, _identities, _logger, ct).ConfigureAwait(false);
+        if (who.RefusalCode is not null)
         {
-            return Refuse(AgentProfileResolutionCodes.CallerUnresolved, identity.UnresolvedReason ?? "no-systemuser");
+            return Refuse(who.RefusalCode, who.Detail!);
         }
+
+        var systemUserId = who.SystemUserId;
 
         if (matterId == Guid.Empty)
         {
@@ -166,6 +174,41 @@ public sealed class AgentProfileResolver : IAgentProfileToolAccess
         }
 
         return await ResolveForSubjectAsync(systemUserId, matterId, useCache ? TenantResolution.ResolveTenantId(caller) : null, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The caller step of every principal-driven profile path (this resolver and <see cref="AgentProfileWriter"/>; uac-r2 F1): the one externality
+    /// definition, <see cref="CallerExternality.ClassifyCallerAsync"/>, reduced as <c>RulesFieldOutcomesEndpoints.IsInternalCaller</c> reduces it
+    /// (internal = not external and a non-empty <c>systemuserid</c>). No active systemuser is <see cref="AgentProfileResolutionCodes.CallerUnresolved"/>;
+    /// a flagged <c>sprk_isexternal</c> caller (only a stored <c>true</c>) is <see cref="AgentProfileResolutionCodes.CallerExternal"/>; a fault of either
+    /// lookup is <see cref="AgentProfileResolutionCodes.ProfileUnavailable"/>, never an admission. Only the caller's own cancellation propagates.
+    /// </summary>
+    /// <returns>The internal caller's <c>systemuserid</c> with no refusal, or a refusal code and an identifier-only detail.</returns>
+    internal static async Task<(Guid SystemUserId, string? RefusalCode, string? Detail)> ClassifyProfileCallerAsync(
+        ClaimsPrincipal? caller, ICallerSystemUserResolver callers, ISystemUserIdentityResolver identities, ILogger logger, CancellationToken ct)
+    {
+        CallerExternalityVerdict verdict;
+        try
+        {
+            verdict = await CallerExternality.ClassifyCallerAsync(caller, callers, identities, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // "Could not tell" is never "internal". Type only; the message may name a query.
+            logger.LogWarning(
+                "AgentProfiles: the caller's externality could not be read ({ExceptionType}); the caller gets no profile.", ex.GetType().Name);
+            return (Guid.Empty, AgentProfileResolutionCodes.ProfileUnavailable, "caller-externality-unverified");
+        }
+
+        var systemUserId = verdict.SystemUserId ?? Guid.Empty;
+        if (!verdict.IsExternal && systemUserId != Guid.Empty)
+        {
+            return (systemUserId, null, null);
+        }
+
+        return systemUserId == Guid.Empty
+            ? (Guid.Empty, AgentProfileResolutionCodes.CallerUnresolved, "no-systemuser")
+            : (Guid.Empty, AgentProfileResolutionCodes.CallerExternal, "caller-external");
     }
 
     /// <summary>

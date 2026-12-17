@@ -15,6 +15,10 @@ namespace Sprk.Bff.Api.Api.AgentProfiles;
 /// <remarks>
 /// <para><b>Closest existing group: <c>Api/Memory/PinnedMemoryEndpoints.cs</c></b> (group <c>RequireAuthorization()</c> + <c>ai-context</c> rate
 /// limit, per-route record filters, <c>Results.Problem</c> with <c>errorCode</c> and <c>correlationId</c>, ids-only logs).</para>
+/// <para><b>Internal users only</b> (uac-r2 F1). Every route resolves the caller through <see cref="AgentProfileResolver"/> or
+/// <see cref="AgentProfileWriter"/>, which classify the caller with the one externality definition (<c>CallerExternality.ClassifyCallerAsync</c>):
+/// a flagged <c>sprk_isexternal</c> caller is the 403 <see cref="AgentProfileResolutionCodes.CallerExternal"/>, a caller with no active systemuser
+/// the 403 <see cref="AgentProfileResolutionCodes.CallerUnresolved"/>, and a lookup fault the 503 <see cref="AgentProfileResolutionCodes.ProfileUnavailable"/>.</para>
 /// <para><b>Routes.</b> The person routes act on the TOKEN's user only; no route or body value names another user. The matter routes carry
 /// <c>{matterId}</c> and are gated by <c>AddRecordRouteAccessAuthorizationFilter</c> on <c>sprk_matters</c> (Read to view, Write to change, as the
 /// caller over OBO, fail closed: no Read is the uniform 404, Read without Write is a 403): the existing matter-access check, not a new one.</para>
@@ -238,6 +242,7 @@ public static class AgentProfileEndpoints
     private static int StatusFor(string code) => code switch
     {
         AgentProfileResolutionCodes.CallerUnresolved => StatusCodes.Status403Forbidden,
+        AgentProfileResolutionCodes.CallerExternal => StatusCodes.Status403Forbidden,
         AgentProfileWriteCodes.LayerReadOnly => StatusCodes.Status403Forbidden,
         AgentProfileResolutionCodes.NoProfile => StatusCodes.Status409Conflict,
         AgentProfileResolutionCodes.ProfileInvalid => StatusCodes.Status409Conflict,

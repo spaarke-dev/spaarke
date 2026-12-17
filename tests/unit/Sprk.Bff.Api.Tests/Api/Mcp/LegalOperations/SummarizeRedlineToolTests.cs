@@ -202,6 +202,7 @@ public sealed class SummarizeRedlineToolTests
 
     [Theory]
     [InlineData("CALLER_UNRESOLVED", ContractReviewStartOutcome.Refused, 403)]
+    [InlineData("CALLER_EXTERNAL", ContractReviewStartOutcome.Refused, 403)]
     [InlineData("NO_PROFILE", ContractReviewStartOutcome.Refused, 403)]
     [InlineData("PROFILE_INVALID", ContractReviewStartOutcome.Refused, 409)]
     [InlineData("PROFILE_UNAVAILABLE", ContractReviewStartOutcome.Unavailable, 503)]
@@ -234,7 +235,7 @@ public sealed class SummarizeRedlineToolTests
     {
         string[] codes =
         [
-            "CALLER_UNRESOLVED", "NO_PROFILE", "PROFILE_INVALID", "PROFILE_UNAVAILABLE", "SIDE_MISMATCH", "NO_POSITIONS_FOR_TYPE", "PRACTICE_UNKNOWN", "INVALID_INPUT",
+            "CALLER_UNRESOLVED", "CALLER_EXTERNAL", "NO_PROFILE", "PROFILE_INVALID", "PROFILE_UNAVAILABLE", "SIDE_MISMATCH", "NO_POSITIONS_FOR_TYPE", "PRACTICE_UNKNOWN", "INVALID_INPUT",
             "DOCUMENT_NOT_READABLE", "DOCUMENT_UNSUPPORTED", "DOCUMENT_LOOKUP_FAILED", "ACCESS_CHECK_FAILED", "contract.engine_disabled", "RUN_RECORD_UNAVAILABLE", "DISPATCH_FAILED",
         ];
 

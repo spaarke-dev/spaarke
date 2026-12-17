@@ -4,7 +4,8 @@
 // shape): a tool marked [McpProfileGoverned] is listed, and callable, only for a caller whose compiled agent profile names it, and the
 // profile is the SIGNED-IN caller's (the token's oid), never another caller's:
 //   * the REAL AgentProfileResolver (real CallerSystemUserResolver, store, compiler) over an in-memory Dataverse: two attorneys of one firm
-//     see their own lists, also when their requests are in flight at once; a caller with no Dataverse user (CALLER_UNRESOLVED) and a
+//     see their own lists, also when their requests are in flight at once; a caller with no Dataverse user (CALLER_UNRESOLVED), a caller
+//     flagged sprk_isexternal (CALLER_EXTERNAL, uac-r2 F1), a caller whose externality cannot be read (PROFILE_UNAVAILABLE) and a
 //     firm with no profile (NO_PROFILE) see no governed tool, cannot call one, and the handler never runs;
 //   * a profile never adds a tool: a name the catalogue does not list, or that belongs to another area, lists nothing;
 //   * a tool not marked governed is listed to every signed-in caller; with no governed tool the profile service is never consulted;
@@ -117,6 +118,46 @@ public sealed class McpProfileNarrowingTests
         var call = async () => await host.CallToolAsync(Nda, new { }, token);
 
         Listed(list, "CALLER_UNRESOLVED: no identity, no profile, so every governed tool is hidden", Open);
+        (await call.Should().ThrowAsync<InvalidOperationException>()).WithMessage("*JSON-RPC error*");
+        calls.Count(Nda).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ToolsListAndCall_CallerFlaggedExternal_SeesAndCanCallNoGovernedTool_WhileAnInternalCallerStillDoes()
+    {
+        // uac-r2 F1: CALLER_EXTERNAL. A's profile would list NDA review; A is flagged sprk_isexternal, so A sees no governed tool and cannot call
+        // one. B (not flagged) on the same host keeps their list: the flag is per caller.
+        var rig = FirmWithTwoNarrowedAttorneys();
+        rig.Identity.External.Add(CallerAUser);
+        var calls = new ProfileProbeCalls();
+        await using var host = await StartWithResolver(rig, calls);
+        var tokenA = McpTestHost.MintToken(CallerAOid);
+
+        var forA = ToolNames(await host.RpcAsync("tools/list", new { }, tokenA));
+        var forB = ToolNames(await ListAsync(host, CallerBOid));
+        var call = async () => await host.CallToolAsync(Nda, new { }, tokenA);
+        var open = await host.CallToolAsync(Open, new { }, tokenA);
+
+        Listed(forA, "CALLER_EXTERNAL: every governed tool is hidden from a flagged external caller", Open);
+        Listed(forB, "B is internal: their own list, as before", Contract, Open);
+        (await call.Should().ThrowAsync<InvalidOperationException>()).WithMessage("*JSON-RPC error*");
+        calls.Count(Nda).Should().Be(0);
+        (open.TryGetProperty("isError", out var openError) && openError.GetBoolean()).Should().BeFalse("an ungoverned tool is not this guard's to hide");
+    }
+
+    [Fact]
+    public async Task ToolsListAndCall_TheCallersExternalityCannotBeRead_SeesAndCanCallNoGovernedTool()
+    {
+        var rig = FirmWithTwoNarrowedAttorneys();
+        rig.Identity.ExternalityFault = new InvalidOperationException("Dataverse unavailable (test).");
+        var calls = new ProfileProbeCalls();
+        await using var host = await StartWithResolver(rig, calls);
+        var token = McpTestHost.MintToken(CallerAOid);
+
+        var list = ToolNames(await host.RpcAsync("tools/list", new { }, token));
+        var call = async () => await host.CallToolAsync(Nda, new { }, token);
+
+        Listed(list, "PROFILE_UNAVAILABLE: could not tell is never internal", Open);
         (await call.Should().ThrowAsync<InvalidOperationException>()).WithMessage("*JSON-RPC error*");
         calls.Count(Nda).Should().Be(0);
     }

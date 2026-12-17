@@ -29,6 +29,14 @@ public static class AgentProfileResolutionCodes
     public const string CallerUnresolved = "CALLER_UNRESOLVED";
 
     /// <summary>
+    /// The signed-in caller is an external user: their Dataverse user is flagged <c>sprk_isexternal</c> (the one externality definition,
+    /// <c>CallerExternality.ClassifyCallerAsync</c>; uac-r2 F1). Agent profiles hold the firm's, role's and attorneys' positions and govern the
+    /// contract functions: they are internal-only, so an external caller is refused on every profile path (read, write, MCP list and call).
+    /// Only a stored <c>true</c> counts; a guest whose flag is false or blank is internal.
+    /// </summary>
+    public const string CallerExternal = "CALLER_EXTERNAL";
+
+    /// <summary>
     /// No profile is in force for the caller: no activated firm layer. The firm layer is the authority every other layer is checked
     /// against, so a person or matter layer alone is never a profile.
     /// </summary>

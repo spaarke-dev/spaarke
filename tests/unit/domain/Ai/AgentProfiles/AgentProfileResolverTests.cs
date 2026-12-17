@@ -572,4 +572,118 @@ public class AgentProfileResolverTests
         result.RefusalCode.Should().Be(expectedCode);
         result.AllowedTools.Should().BeEmpty();
     }
+
+    // =========================================================================================
+    // CALLER_EXTERNAL (uac-r2 F1): agent profiles are internal-only
+    // =========================================================================================
+
+    /// <summary>A principal with an oid and, when given, a B2B-guest style UPN (<c>#EXT#</c>).</summary>
+    private static ClaimsPrincipal GuestPrincipal(Guid oid, string upn) =>
+        new(new ClaimsIdentity([new Claim("oid", oid.ToString("D")), new Claim("upn", upn), new Claim("tid", TenantId)], "test"));
+
+    [Fact]
+    public async Task ResolveAsync_ACallerFlaggedExternal_RefusesCallerExternal_AndReadsNoProfileRow()
+    {
+        var rig = new AgentProfileTestRig();
+        rig.AddFirm();
+        rig.AddPerson(CallerAUser, Layer(ProfileLayerKind.Person, Position("nda.residuals", "Alpha person position.", "person")));
+        rig.Identity.External.Add(CallerAUser);
+
+        var result = await rig.Resolver.ResolveAsync(TenantPrincipal(CallerAOid), matterId: MatterOne, CancellationToken.None);
+        var uncached = await rig.Resolver.ResolveUncachedAsync(Principal(CallerAOid), matterId: null, CancellationToken.None);
+
+        result.IsResolved.Should().BeFalse();
+        result.Profile.Should().BeNull("a flagged external caller is never given the firm's, a role's or an attorney's positions");
+        result.Versions.Should().BeEmpty();
+        result.RefusalCode.Should().Be(AgentProfileResolutionCodes.CallerExternal).And.Be("CALLER_EXTERNAL");
+        uncached.RefusalCode.Should().Be(AgentProfileResolutionCodes.CallerExternal);
+        rig.Data.Queries.Should().Be(0, "the caller is refused before any profile row is read");
+    }
+
+    [Fact]
+    public async Task ResolveToolAccessAsync_ACallerFlaggedExternal_ListsNoTool()
+    {
+        var rig = new AgentProfileTestRig();
+        rig.AddFirm();
+        rig.Identity.External.Add(CallerAUser);
+
+        var result = await rig.Resolver.ResolveToolAccessAsync(Principal(CallerAOid), CancellationToken.None);
+
+        result.IsResolved.Should().BeFalse();
+        result.RefusalCode.Should().Be(AgentProfileResolutionCodes.CallerExternal);
+        result.AllowedTools.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ResolveAsync_ACallerFlaggedExternal_IsRefusedEvenWithACachedEntryFromBeforeTheFlag()
+    {
+        var rig = new AgentProfileTestRig();
+        rig.AddFirm();
+        (await rig.Resolver.ResolveAsync(TenantPrincipal(CallerAOid), matterId: null, CancellationToken.None)).IsResolved.Should().BeTrue();
+
+        rig.Identity.External.Add(CallerAUser);
+        var result = await rig.Resolver.ResolveAsync(TenantPrincipal(CallerAOid), matterId: null, CancellationToken.None);
+
+        result.RefusalCode.Should().Be(AgentProfileResolutionCodes.CallerExternal, "the externality check runs before the cache is read");
+    }
+
+    [Theory]
+    [InlineData("externality-read")]
+    [InlineData("systemuser-lookup")]
+    public async Task ResolveAsync_WhenTheCallersExternalityCannotBeRead_IsProfileUnavailable_NeverAdmitted(string fault)
+    {
+        var rig = new AgentProfileTestRig();
+        rig.AddFirm();
+        if (fault == "externality-read")
+        {
+            rig.Identity.ExternalityFault = new InvalidOperationException("Dataverse unavailable (test).");
+        }
+        else
+        {
+            rig.Identity.LookupFault = new InvalidOperationException("Dataverse unavailable (test).");
+        }
+
+        var result = await rig.Resolver.ResolveAsync(Principal(CallerAOid), matterId: null, CancellationToken.None);
+        var tools = await rig.Resolver.ResolveToolAccessAsync(Principal(CallerAOid), CancellationToken.None);
+
+        result.IsResolved.Should().BeFalse();
+        result.RefusalCode.Should().Be(AgentProfileResolutionCodes.ProfileUnavailable, "could not tell is never internal, and never CALLER_UNRESOLVED");
+        tools.IsResolved.Should().BeFalse();
+        tools.RefusalCode.Should().Be(AgentProfileResolutionCodes.ProfileUnavailable);
+        rig.Data.Queries.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_TheCallersOwnCancellationDuringTheExternalityRead_Propagates()
+    {
+        var rig = new AgentProfileTestRig();
+        rig.AddFirm();
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        rig.Identity.ExternalityFault = new OperationCanceledException(cts.Token);
+
+        var act = async () => await rig.Resolver.ResolveAsync(Principal(CallerAOid), matterId: null, cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Theory]
+    [InlineData("flagged-false")]
+    [InlineData("guest-upn-not-flagged")]
+    public async Task ResolveAsync_ACallerNotFlaggedExternal_IsAdmittedAsBefore(string scenario)
+    {
+        // Only a stored true is external: a Model-1 B2B guest (#EXT# in the UPN) whose flag is not set is an internal user.
+        var rig = new AgentProfileTestRig();
+        rig.AddFirm();
+        rig.Identity.External.Add(CallerBUser); // someone else's flag never reaches A
+        var caller = scenario == "flagged-false"
+            ? Principal(CallerAOid)
+            : GuestPrincipal(CallerAOid, "alpha_partner.example#EXT#@firm.onmicrosoft.example");
+
+        var result = await rig.Resolver.ResolveAsync(caller, matterId: null, CancellationToken.None);
+
+        result.IsResolved.Should().BeTrue(result.Detail);
+        result.SystemUserId.Should().Be(CallerAUser);
+        rig.Identity.ExternalityReads.Should().BeGreaterThan(0, "the caller was classified, then admitted");
+    }
 }

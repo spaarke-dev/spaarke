@@ -213,6 +213,10 @@ internal sealed class SummarizeRedlineTool : McpToolDefinition
                 AgentProfileResolutionCodes.CallerUnresolved,
                 "Spaarke could not match the signed-in user to a Spaarke user, so no contract positions apply. Contact your administrator.",
                 StatusCodes.Status403Forbidden),
+            AgentProfileResolutionCodes.CallerExternal => new McpToolError(
+                AgentProfileResolutionCodes.CallerExternal,
+                "Contract agent functions are available to internal users only, so no summary was started.",
+                StatusCodes.Status403Forbidden),
             AgentProfileResolutionCodes.NoProfile => new McpToolError(
                 AgentProfileResolutionCodes.NoProfile,
                 "No contract agent profile is set up for the signed-in user, so no summary was started. Ask an administrator to set one up.",

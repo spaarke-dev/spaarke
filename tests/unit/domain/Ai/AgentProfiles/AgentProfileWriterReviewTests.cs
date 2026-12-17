@@ -34,6 +34,7 @@ public class AgentProfileWriterReviewTests
         new AgentProfileStore(rig.Data.Service, NullLogger<AgentProfileStore>.Instance),
         new AgentProfileCompiler(),
         new CallerSystemUserResolver(rig.Identity, NullLogger<CallerSystemUserResolver>.Instance),
+        rig.Identity,
         rig.Cache,
         NullLogger<AgentProfileWriter>.Instance);
 
