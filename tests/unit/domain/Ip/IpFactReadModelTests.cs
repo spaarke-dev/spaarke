@@ -379,6 +379,87 @@ public class IpFactReadModelTests
     }
 
     // =====================================================================================
+    // uac-r2 pass 1 F1 (task 063): a paid block counts as paid through its last period, so planning continues
+    // =====================================================================================
+
+    [Fact]
+    public void Renewal_APaidBlock_IsPaidThroughItsLastPeriod_TheSameCountAsRecorded()
+    {
+        // A block paid for periods 3 to 5 (covered 3). Before the fix lastPaidPeriod was 3 (the block's first term) while
+        // lastRecordedPeriod was 5, which the planner reads as an abandon (paid < recorded) and stops the series.
+        var doc = Fixtures.Build("patent-family.json", "pat-ep-up", coveredRenewals: [(1, IpFactCodes.OutcomePaid, null), (3, IpFactCodes.OutcomePaid, 3)]);
+
+        doc["renewal"]!["lastRecordedPeriod"]!.GetValue<int>().Should().Be(5);
+        doc["renewal"]!["lastPaidPeriod"]!.GetValue<int>().Should().Be(5, "a paid block is paid through every period it covers");
+
+        var parent = Fixtures.Build("patent-family.json", "pat-ep-up", parentCoveredRenewals: [(3, IpFactCodes.OutcomePaidOtherChannel, 3)]);
+        parent["parent"]!["lastPaidPeriod"]!.GetValue<int>().Should().Be(5, "parameter 14a reads the parent's last paid period the same way");
+    }
+
+    [Fact]
+    public void Planner_AfterAPaidBlock_PlansTheNextPeriod()
+    {
+        // The real engine (Evaluator, CyclePlanner) over the committed release, reading the document this read model builds. A US utility
+        // patent's maintenance fees 1 and 2 paid as one block: the next fee is the third. Before the fix: nothing (read as an abandon).
+        var doc = Fixtures.Build("patent-family.json", "pat-us-ns", coveredRenewals: [(1, IpFactCodes.OutcomePaid, 2)]);
+        Granted(doc, "2015-03-10");
+
+        var renewal = PlannedRenewal(doc).Should().ContainSingle("the series continues after a paid block").Subject;
+        renewal.PeriodNumber.Should().Be(3);
+    }
+
+    [Fact]
+    public void Planner_AfterAPaidBlockAtTheParent_PlansTheNextPeriodOfTheChild()
+    {
+        // Parameter 14a: a US reissue counts the fees paid on the original patent (its procedural parent). The parent paid fees 1 and 2
+        // as one block; the reissue's next fee is the third. Before the fix the parent's last paid period was 1, so fee 2 was planned again.
+        var doc = Fixtures.Build("patent-family.json", "pat-us-con", parentCoveredRenewals: [(1, IpFactCodes.OutcomePaid, 2)]);
+        Granted(doc, "2015-03-10");
+        doc["filingType"]!["code"] = "US-PAT-RE";
+        doc["parent"]!["dates"]!["grant"] = "2015-03-10";
+
+        var renewal = PlannedRenewal(doc).Should().ContainSingle().Subject;
+        renewal.PeriodNumber.Should().Be(3);
+    }
+
+    /// <summary>The document of a granted right (the maintenance-fee series starts at a granted stage).</summary>
+    private static void Granted(JsonObject doc, string grant)
+    {
+        doc["status"]!["stageCode"] = "GRANTED";
+        doc["status"]!["lifecycle"] = "IN_FORCE";
+        doc["dates"]!["grant"] = grant;
+    }
+
+    /// <summary>The renewal periods the committed release plans for <paramref name="doc"/> when a maintenance fee is recorded as paid.</summary>
+    private static List<Spaarke.Rules.Plans.RaiseRenewalIntent> PlannedRenewal(JsonObject doc)
+    {
+        var release = Sprk.Bff.Api.Services.Rules.Store.ReleaseBundleReader.Read(
+            Sprk.Bff.Api.Tests.Services.Rules.Store.RulesReleaseFiles.CanonicalBundle).Content!;
+        var facts = Sprk.Bff.Api.Services.Rules.Facts.IpFactMapper.Map(
+            IpFactReadModel.ToElement(doc), AsOf, "action-063", Sprk.Bff.Api.Services.Rules.Facts.FactSource.Ip);
+        var plan = Evaluator.Evaluate(new EvaluationContext
+        {
+            Action = new EvaluationAction
+            {
+                ActionId = "action-063",
+                TypeCode = "US.PAT.MAINT.FEE.PAID",
+                BaseDate = new LocalDate(2022, 9, 1),
+                Facts = FactSnapshot.Empty,
+            },
+            Facts = facts.Facts,
+            Rules = release.Rules,
+            Calendars = release.Calendars,
+            Parameters = release.Parameters,
+            Catalog = release.Catalog,
+            Settings = new EvaluationSettings { EngineVersion = "1.0.0", Release = release.ReleaseId },
+            AsOf = new LocalDate(2026, 12, 13),
+            CalendarKnownAt = AsOf,
+        });
+        plan.Diagnostics.Should().BeEmpty();
+        return plan.Intents.OfType<Spaarke.Rules.Plans.RaiseRenewalIntent>().ToList();
+    }
+
+    // =====================================================================================
     // Parties
     // =====================================================================================
 
@@ -501,7 +582,8 @@ public class IpFactReadModelTests
             (long Instruction, int FromPeriod, string ServiceStart)? rightInstruction = null, long? parentInstruction = null,
             long? familyInstruction = null,
             (bool IsRight, long Role, string Org, string From, string? To)[]? extraOwners = null,
-            (int Period, long? Outcome, int? Covered)[]? coveredRenewals = null)
+            (int Period, long? Outcome, int? Covered)[]? coveredRenewals = null,
+            (int Period, long? Outcome, int? Covered)[]? parentCoveredRenewals = null)
         {
             using var json = JsonDocument.Parse(File.ReadAllText(System.IO.Path.Combine(FindFixtureDirectory(), file)));
             var root = json.RootElement;
@@ -551,7 +633,9 @@ public class IpFactReadModelTests
                 Classes = ClassesOf(root, key),
                 DesignItems = DesignItemsOf(root, key),
                 Renewals = RenewalsOf(subjectId, renewals).Concat(parentKey is null ? [] : RenewalsOf(Stable(parentKey), parentRenewals))
-                    .Concat((coveredRenewals ?? []).Select(r => new IpFactRenewal(subjectId, r.Period, r.Outcome, null, r.Covered))).ToList(),
+                    .Concat((coveredRenewals ?? []).Select(r => new IpFactRenewal(subjectId, r.Period, r.Outcome, null, r.Covered)))
+                    .Concat(parentKey is null ? [] : (parentCoveredRenewals ?? []).Select(r => new IpFactRenewal(Stable(parentKey), r.Period, r.Outcome, null, r.Covered)))
+                    .ToList(),
                 FamilyOwnership = owners.Where(o => o.RightId is null).ToList(),
                 RightOwnership = owners.Where(o => o.RightId == subjectId).ToList(),
                 LinksPending = linksPending,

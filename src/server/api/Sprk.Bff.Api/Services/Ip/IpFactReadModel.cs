@@ -405,13 +405,19 @@ internal static class IpFactReadModel
         };
     }
 
-    /// <summary>The highest period with outcome paid or paid by another channel, and its paid date.</summary>
+    /// <summary>
+    /// The highest period a row with outcome paid or paid by another channel covers, and that row's paid date. uac-r2 pass 1 F1 (task 063):
+    /// a paid block (periods 3 to 5) is paid through 5, the same count as <c>lastRecordedPeriod</c>, so the planner never reads the block's
+    /// first term as "paid below recorded" (an abandon) and stops the series.
+    /// </summary>
     private static (int? Period, DateOnly? PaidOn) LastPaid(IReadOnlyList<IpFactRenewal> rows)
     {
         var last = rows.Where(r => IpFactCodes.IsPaidOutcome(r.Outcome) && r.PeriodNumber is not null)
-            .OrderByDescending(r => r.PeriodNumber).ThenByDescending(r => r.PaidOn ?? DateOnly.MinValue)
+            .Select(r => (Through: IpFactCodes.LastPeriodCovered(r.PeriodNumber!.Value, r.PeriodsCovered), r.PaidOn))
+            .OrderByDescending(r => r.Through).ThenByDescending(r => r.PaidOn ?? DateOnly.MinValue)
+            .Select(r => ((int, DateOnly?)?)r)
             .FirstOrDefault();
-        return last is null ? (null, null) : (last.PeriodNumber, last.PaidOn);
+        return last is { } paid ? (paid.Item1, paid.Item2) : (null, null);
     }
 
     // ── Wire helpers ────────────────────────────────────────────────────────────────────────────
