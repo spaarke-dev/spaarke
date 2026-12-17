@@ -2,7 +2,7 @@
 <Role id="{a1d8bbef-8a68-4347-818d-8862cf87c755}" name="Spaarke IP User" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <IsCustomizable>1</IsCustomizable>
   <IsAutoAssigned>0</IsAutoAssigned>
-  <Description>IP User (spaarke-ip-module-r1 task 014, FR-27): create, read, write, append and append-to on the IP record tables (Deep, as Spaarke Core User holds on sprk_matter), read on the IP reference tables. People get it by joining the owner team Spaarke IP Users; never on a default team.</Description>
+  <Description>IP User (spaarke-ip-module-r1 task 014, FR-27): create, read, write, append and append-to on the IP record tables (Deep, as Spaarke Core User holds on sprk_matter; no create on sprk_iprenewal, task 063), read on the IP reference tables. People get it by joining the owner team Spaarke IP Users; never on a default team.</Description>
   <RolePrivileges>
     <RolePrivilege name="prvAppendsprk_ipdesignitem" level="Deep" />
     <RolePrivilege name="prvAppendsprk_ipfamily" level="Deep" />

@@ -1,6 +1,6 @@
 # IP Renewal (`sprk_iprenewal`)
 
-> **Last Updated**: 2026-12-11
+> **Last Updated**: 2026-12-17
 > **Solution**: SpaarkeMaster (to be created in dev by `scripts/Set-IpRenewalSchema.ps1 -Apply`; the unpacked solution source and version are synchronised once, in spaarke-ip-module-r1 task 067)
 > **Project**: spaarke-ip-module-r1, task 060 (FR-21, D-IP-04). Design: `projects/spaarke-ip-module-r1/design.md` sections 9.1 to 9.4; fact contract `notes/ip-fact-contract-v1.md` sections 2.4, 3.3 and 3.6; R-07 note `notes/r07-renewal-instruction-proposal.md`
 > **Source of truth**: live Dataverse metadata (`spaarkedev1`) once applied; `scripts/Set-IpRenewalSchema.ps1 -Verify` checks every column, relationship and key below. Until the owner's go for the dev run the table does not exist in dev.
@@ -141,7 +141,7 @@ None is hierarchical. A right or design item with renewal rows cannot be deleted
 
 ## Access
 
-The renewal row is a child of the right and reaches the family through the stamp `sprk_regardingipfamily`, like the class and design item rows (design 10.2, ADR-034). It is registered in the secure lists in the same change set as the table (uac-r2 condition 3a): `SecureChildLineage.Children` (lookups `sprk_rightid` and `sprk_regardingipfamily`, never externally visible; `sprk_designitemid`, `sprk_decidedbyid` and `sprk_invoiceid` are citations or a user and are left out), `RecordOwnershipResolver.CitationLookups` (`sprk_iprenewal.sprk_invoiceid`, task 060b), `config/secure-record-owner-role.json`, the owner-assignment census and the edge registry. See `projects/spaarke-ip-module-r1/notes/task-060-notes.md`. The IP User and IP Administrator roles hold their privileges on the table through `scripts/Set-IpPartySchema.ps1 -ApplyRoles` (task 014).
+The renewal row is a child of the right and reaches the family through the stamp `sprk_regardingipfamily`, like the class and design item rows (design 10.2, ADR-034). It is registered in the secure lists in the same change set as the table (uac-r2 condition 3a): `SecureChildLineage.Children` (lookups `sprk_rightid` and `sprk_regardingipfamily`, never externally visible; `sprk_designitemid`, `sprk_decidedbyid` and `sprk_invoiceid` are citations or a user and are left out), `RecordOwnershipResolver.CitationLookups` (`sprk_iprenewal.sprk_invoiceid`, task 060b), `config/secure-record-owner-role.json`, the owner-assignment census and the edge registry. See `projects/spaarke-ip-module-r1/notes/task-060-notes.md`. The IP User and IP Administrator roles hold their privileges on the table through `scripts/Set-IpPartySchema.ps1 -ApplyRoles` (task 014): Read, Write, Append and AppendTo at Deep, and **no Create and no Delete** (task 063, uac-r2 condition 2, owner's OK 2026-12-17). Renewal rows come only from the BFF's app-only writers (the rules engine's renewal writer and onboarding's import writer); the script lists the table in `$EngineCreatedTables`, and `IpRoleSecureRecordDepthGuardTests` fails the build if either role file or the script grants Create or Delete on it.
 
 ## Behaviour owned elsewhere
 
