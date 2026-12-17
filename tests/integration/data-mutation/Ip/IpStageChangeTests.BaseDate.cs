@@ -42,8 +42,7 @@ public partial class IpStageChangeTests
         var result = await ChangeAndRaise(new { sprk_stageid = Filed.ToString("D") }, RaiserForStage());
 
         var problem = Problem(result, StatusCodes.Status400BadRequest, IpErrorCodes.BaseDateRequired);
-        problem.ProblemDetails.Detail.Should().Contain(
-            "Set the filing date or the national-phase entry date before moving the right out of Planned. Nothing was changed.");
+        problem.ProblemDetails.Detail.Should().Contain("Set the filing date before moving the right out of Planned. Nothing was changed.");
         _caller.Patches.Should().BeEmpty("a refused move writes nothing");
         _raiseActions.Should().BeEmpty();
         _raiseEngine.Calls.Should().BeEmpty();
@@ -60,8 +59,11 @@ public partial class IpStageChangeTests
         _caller.Patches.Should().BeEmpty();
     }
 
+    private const string FilingCode = "ASSET.FILING.RECORDED";
+    private const string NpeCode = "ASSET.NATIONAL_PHASE_ENTRY.RECORDED";
+
     [Fact]
-    public async Task BaseDate_WithAFilingDate_IsAllowed_AndNeedsNoFilingTypeRead()
+    public async Task BaseDate_AFilingCodeRightWithAFilingDate_IsAllowed_AndTheCodeIsAlwaysRead()
     {
         NoBaseDate();
         StoredRight["sprk_filingdate"] = "2026-03-14";
@@ -69,14 +71,61 @@ public partial class IpStageChangeTests
         (await Change(new { sprk_stageid = Filed.ToString("D") })).Should().BeOfType<NoContent>();
 
         _caller.Patches.Should().ContainSingle();
-        FilingTypeCodeWasRead.Should().BeFalse("a stored base date decides it; the filing type's code is not needed");
+        FilingTypeCodeWasRead.Should().BeTrue("the code names the date that is needed, so it is read even when a date is set");
     }
 
     [Fact]
-    public async Task BaseDate_WithOnlyANationalPhaseEntryDate_IsAllowed()
+    public async Task BaseDate_AnNpeCodeRightWithOnlyItsNationalPhaseEntryDate_IsAllowed()
+    {
+        NoBaseDate();
+        StoredFilingType[CreatingCodeColumn] = NpeCode;
+        StoredRight["sprk_nationalphaseentrydate"] = "2026-06-01";
+
+        (await Change(new { sprk_stageid = Filed.ToString("D") })).Should().BeOfType<NoContent>();
+
+        _caller.Patches.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task BaseDate_AFilingCodeRightWithOnlyTheNationalPhaseEntryDate_IsRefused_NamingTheFilingDate()
     {
         NoBaseDate();
         StoredRight["sprk_nationalphaseentrydate"] = "2026-06-01";
+
+        var problem = Problem(await Change(new { sprk_stageid = Filed.ToString("D") }), StatusCodes.Status400BadRequest, IpErrorCodes.BaseDateRequired);
+
+        problem.ProblemDetails.Detail.Should().Contain("Set the filing date before moving the right out of Planned. Nothing was changed.");
+        _caller.Patches.Should().BeEmpty("the raise reads the filing date only, so this right would leave Planned and never be docketed");
+    }
+
+    [Fact]
+    public async Task BaseDate_AnNpeCodeRightWithOnlyAFilingDate_IsRefused_NamingTheNationalPhaseEntryDate()
+    {
+        NoBaseDate();
+        StoredFilingType[CreatingCodeColumn] = NpeCode;
+        StoredRight["sprk_filingdate"] = "2026-03-14";
+
+        var problem = Problem(await Change(new { sprk_stageid = Filed.ToString("D") }), StatusCodes.Status400BadRequest, IpErrorCodes.BaseDateRequired);
+
+        problem.ProblemDetails.Detail.Should().Contain("Set the national-phase entry date before moving the right out of Planned. Nothing was changed.");
+        _caller.Patches.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task BaseDate_ACodePaddedWithWhitespace_StillNamesItsDate()
+    {
+        NoBaseDate();
+        StoredFilingType[CreatingCodeColumn] = "  " + NpeCode + " ";
+        StoredRight["sprk_nationalphaseentrydate"] = "2026-06-01";
+
+        (await Change(new { sprk_stageid = Filed.ToString("D") })).Should().BeOfType<NoContent>();
+    }
+
+    [Fact]
+    public async Task BaseDate_ACodeThatNamesNoKnownDate_IsAllowed_BecauseItRaisesNoAction()
+    {
+        NoBaseDate();
+        StoredFilingType[CreatingCodeColumn] = "SOMETHING.ELSE";
 
         (await Change(new { sprk_stageid = Filed.ToString("D") })).Should().BeOfType<NoContent>();
 

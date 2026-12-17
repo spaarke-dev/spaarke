@@ -1,6 +1,7 @@
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Ip.Registration;
 using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
@@ -10,7 +11,7 @@ namespace Sprk.Bff.Api.Services.Ip.Engine;
 
 /// <summary>A right as the raise decides on it, read by the server (app-only), never from a payload.</summary>
 internal sealed record IpRightRaiseFacts(
-    Guid RightId, Guid? FamilyId, Guid? FilingTypeId, DateOnly? FilingDate, DateOnly? NationalPhaseEntryDate);
+    Guid RightId, Guid? FamilyId, Guid? FilingTypeId, DateOnly? FilingDate, DateOnly? NationalPhaseEntryDate, long? Lifecycle = null);
 
 /// <summary>Whether to raise, with which trigger and base date, and the reason code (ids and codes only).</summary>
 internal sealed record IpRaiseDecision(IpCreatingTrigger? Trigger, DateOnly? BaseDate, string Code)
@@ -24,20 +25,22 @@ internal sealed record IpCreatingRaiseResult(string Code, Guid? ActionId = null,
 /// <summary>
 /// spaarke-ip-module-r1 task 062 (FR-23; owner decision B, 2026-12-16; uac-r2 ruling 1, 2026-12-16): raises a right's creating Action in the
 /// request, AFTER the right's write committed. Called only from two hooks: the child-record create of a <c>sprk_ipright</c>
-/// (<see cref="AfterCreateHookAsync"/>, CREATED) and the stage change that moves a right out of Planned into an active stage
+/// (<see cref="AfterCreateHookAsync"/>, CREATED, only for a right created outside Planned: a Planned right raises nothing until it leaves Planned,
+/// because the engine evaluates an Action once and an Action raised at create would run against Planned facts) and the stage change that moves a right out of Planned into an active stage
 /// (<see cref="AfterStageMoveHookAsync"/> from <c>IpStageChange.ApplyAsync</c>, CONFIRMED; contract §2.1 "Planned → Pending"). Pinned by
 /// <c>IpCreatingActionWriterGuardTests</c>.
 /// </summary>
 /// <remarks>
 /// <para><b>Order (uac-r2 ruling 1a).</b> (0) Reload the right app-only and decide (<see cref="Decide"/>): the trigger the hook names, only when the
-/// filing type's code names a base date and that date is set; nothing for a right with only <c>sprk_targetfilingdate</c>, or an empty code
-/// (EP-PAT-UP). A migration import never reaches this type: onboarding's import job writes rights in its own host, not
+/// filing type's code names a base date and that date is set; nothing for a right with only <c>sprk_targetfilingdate</c>, an empty code
+/// (EP-PAT-UP), or (CREATED) a right in Planned. A migration import never reaches this type: onboarding's import job writes rights in its own host, not
 /// through the child-record routes, and the landing columns are never read on the user path (task 029d, <c>IpLandingColumnGuardTests</c>). (1) AppendTo on the right AS THE ACTING USER
 /// (<see cref="CallerRecordAccessProbe.GetCallerRightsForAuthorizationGateAsync"/>, which takes the same time for an unknown and a denied
 /// record): a denied or unknown right fails closed, writes nothing, and both log the one code <see cref="NotAuthorizedCode"/>.
 /// (2) The Action, through <see cref="IpCreatingActionWriter"/> (app-only, deterministic id). (3) <see cref="IIpRulesEngineGateway"/> with the
-/// acting user's id, only for an Action written now: a duplicate delivery or a second move out of Planned finds the writer's Action and raises
-/// nothing.</para>
+/// acting user's id, for the Action written now or the one this writer already holds for the right (CREATED or CONFIRMED): a duplicate
+/// delivery, a second move out of Planned or a right that went back to Planned writes nothing new, and the engine (idempotent per Action) is asked
+/// again about the existing Action, so a transient Unavailable is retried by the next trigger.</para>
 /// <para><b>Never changes the right's result.</b> Every outcome, fault included, is logged with ids and a code and returned; nothing throws
 /// (the hooks catch anyway). A failed raise is not retried here: the re-raise sweep (uac-r2 G5) is a follow-up; until it exists a raise lost
 /// after the Action was written stays lost (accepted K).</para>
@@ -70,6 +73,10 @@ internal sealed class IpCreatingActionRaiser
     internal const string NoCodeCode = "ip_creating_action.no_code";
     internal const string UnknownCodeCode = "ip_creating_action.unknown_code";
     internal const string NoBaseDateCode = "ip_creating_action.no_base_date";
+
+    /// <summary>A right created in Planned raises no Action: CONFIRMED does, when it leaves Planned (an Action raised at create would be evaluated
+    /// against Planned facts, and the engine never re-evaluates the same Action).</summary>
+    internal const string PlannedCode = "ip_creating_action.planned";
     internal const string NotAuthorizedCode = "ip_creating_action.not_authorized";
     internal const string RaiseFailedCode = "ip_creating_action.raise_failed";
     internal const string FaultCode = "ip_creating_action.fault";
@@ -99,8 +106,22 @@ internal sealed class IpCreatingActionRaiser
     // =====================================================================================
 
     /// <summary>
+    /// THE one mapping from a filing type's <c>sprk_creatingactioncode</c> to the right's base-date column: <see cref="FilingCode"/> to
+    /// <c>sprk_filingdate</c>, <see cref="NationalPhaseEntryCode"/> to <c>sprk_nationalphaseentrydate</c>. The code is trimmed first. <c>null</c> for an
+    /// empty or unknown code (no base date; no Action). Used by <see cref="Decide"/> and by the stage change's base-date rule
+    /// (<c>IpStageChange</c>), so the date a move out of Planned requires is the date the raise runs from.
+    /// </summary>
+    internal static string? BaseDateColumnOf(string? actionCode) => actionCode?.Trim() switch
+    {
+        FilingCode => FilingDateColumn,
+        NationalPhaseEntryCode => NationalPhaseEntryDateColumn,
+        _ => null,
+    };
+
+    /// <summary>
     /// Whether the right raises its creating Action for <paramref name="trigger"/>: only when the filing type's code is one of the two known
-    /// codes and the right's base date for it (filing date, or national phase entry date) is set. Never <c>sprk_targetfilingdate</c>. Pure.
+    /// codes and the right's base date for it (<see cref="BaseDateColumnOf"/>) is set. Never <c>sprk_targetfilingdate</c>. A CREATED raise is
+    /// never made for a right in Planned (<see cref="PlannedCode"/>): it waits for CONFIRMED. Pure.
     /// </summary>
     internal static IpRaiseDecision Decide(IpRightRaiseFacts right, string? actionCode, IpCreatingTrigger trigger)
     {
@@ -108,19 +129,14 @@ internal sealed class IpCreatingActionRaiser
         if (string.IsNullOrWhiteSpace(actionCode))
             return new IpRaiseDecision(null, null, NoCodeCode);
 
-        DateOnly? baseDate;
-        switch (actionCode.Trim())
-        {
-            case FilingCode:
-                baseDate = right.FilingDate;
-                break;
-            case NationalPhaseEntryCode:
-                baseDate = right.NationalPhaseEntryDate;
-                break;
-            default:
-                return new IpRaiseDecision(null, null, UnknownCodeCode);
-        }
+        var column = BaseDateColumnOf(actionCode);
+        if (column is null)
+            return new IpRaiseDecision(null, null, UnknownCodeCode);
 
+        if (trigger == IpCreatingTrigger.Created && right.Lifecycle == IpFilingTypeReader.PlannedLifecycle)
+            return new IpRaiseDecision(null, null, PlannedCode);
+
+        var baseDate = column == FilingDateColumn ? right.FilingDate : right.NationalPhaseEntryDate;
         return baseDate is null
             ? new IpRaiseDecision(null, null, NoBaseDateCode)
             : new IpRaiseDecision(trigger, baseDate, RaiseCode);
@@ -147,45 +163,60 @@ internal sealed class IpCreatingActionRaiser
             // 0. The right, reloaded from the server, and the decision.
             var right = await ReadRightAsync(rightId, ct).ConfigureAwait(false);
             if (right is null)
-                return Done(rightId, NotAuthorizedCode); // an unknown right looks like a denied one
+                return Done(rightId, NotAuthorizedCode, warn: true); // an unknown right looks like a denied one
             var code = right.FilingTypeId is { } filingType ? await ReadCodeAsync(filingType, ct).ConfigureAwait(false) : null;
             var decision = Decide(right, code, trigger);
             if (!decision.Raises)
-                return Done(rightId, decision.Code);
+            {
+                // Expected quiet outcomes (no code, Planned at create, no date at create) are Information; the rest are not (uac-r2 pass 1 F3).
+                var quiet = decision.Code is NoCodeCode or PlannedCode || (decision.Code == NoBaseDateCode && trigger == IpCreatingTrigger.Created);
+                return Done(rightId, decision.Code, warn: !quiet);
+            }
 
             // 1. AppendTo on the right, as the acting user; then who that user is (the route's answer, else the token's). Denied, unknown or
             //    unnamed: one code, nothing written.
             var rights = await _probe.GetCallerRightsForAuthorizationGateAsync(callerToken, RightEntitySet, rightId, ct).ConfigureAwait(false);
             if (!rights.HasFlag(AccessRights.AppendTo))
-                return Done(rightId, NotAuthorizedCode);
+                return Done(rightId, NotAuthorizedCode, warn: true);
             var actingUser = actingUserId is { } given && given != Guid.Empty
                 ? given
                 : await _probe.GetCallerSystemUserIdAsync(callerToken, ct).ConfigureAwait(false) ?? Guid.Empty;
             if (actingUser == Guid.Empty)
-                return Done(rightId, NotAuthorizedCode);
+                return Done(rightId, NotAuthorizedCode, warn: true);
 
-            // 2. The Action, app-only, once.
+            // 2. The Action, app-only, once per right. An Action this writer already wrote for the right (either trigger's) is not written again.
             var written = await _writer.WriteAsync(
                 new IpCreatingActionSpec(rightId, decision.Trigger!.Value, code!.Trim(), decision.BaseDate!.Value), ct).ConfigureAwait(false);
-            if (written.Outcome != IpCreatingActionWriteOutcome.Created)
-                return Done(rightId, written.Code, written.ActionId);
+            if (written.Outcome is not (IpCreatingActionWriteOutcome.Created or IpCreatingActionWriteOutcome.AlreadyRaised))
+                return Done(rightId, written.Code, written.ActionId, warn: true);
 
-            // 3. The engine, with the acting user's id. A failure never reaches the right's result.
+            // 3. The engine, with the acting user's id, for the Action written now OR the one already there: the engine is idempotent per Action,
+            //    so a delivery that finds the Action still reaches it (a transient Unavailable is retried by the next trigger). A failure never
+            //    reaches the right's result.
             IpRaiseOutcome raised;
             try
             {
-                raised = await _gateway.RaiseCreatingActionAsync(written.ActionId, rightId, right.FamilyId, decision.Trigger.Value, actingUser, ct)
+                raised = await _gateway.RaiseCreatingActionAsync(written.ActionId, rightId, right.FamilyId, written.Trigger, actingUser, ct)
                     .ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                _logger.LogWarning("[IP-ENGINE] creating action raise failed | RightId: {RightId} | ActionId: {ActionId} | Code: {Code} | Fault: {Fault}",
+                _logger.LogWarning("[IP-ENGINE] creating action not raised | RightId: {RightId} | ActionId: {ActionId} | Code: {Code} | Fault: {Fault}",
                     rightId, written.ActionId, RaiseFailedCode, ex.GetType().Name);
                 return new IpCreatingRaiseResult(RaiseFailedCode, written.ActionId);
             }
 
-            _logger.LogInformation("[IP-ENGINE] creating action raised | RightId: {RightId} | ActionId: {ActionId} | Trigger: {Trigger} | Outcome: {Outcome}",
-                rightId, written.ActionId, decision.Trigger.Value, raised.Code);
+            if (raised.Kind is IpRaiseOutcomeKind.Refused or IpRaiseOutcomeKind.Unavailable)
+            {
+                _logger.LogWarning("[IP-ENGINE] creating action not raised | RightId: {RightId} | ActionId: {ActionId} | Trigger: {Trigger} | Outcome: {Outcome}",
+                    rightId, written.ActionId, written.Trigger, raised.Code);
+            }
+            else
+            {
+                _logger.LogInformation("[IP-ENGINE] creating action raised | RightId: {RightId} | ActionId: {ActionId} | Trigger: {Trigger} | Outcome: {Outcome}",
+                    rightId, written.ActionId, written.Trigger, raised.Code);
+            }
+
             return new IpCreatingRaiseResult(raised.Code, written.ActionId, raised);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -196,9 +227,17 @@ internal sealed class IpCreatingActionRaiser
         }
     }
 
-    private IpCreatingRaiseResult Done(Guid rightId, string code, Guid? actionId = null)
+    private IpCreatingRaiseResult Done(Guid rightId, string code, Guid? actionId = null, bool warn = false)
     {
-        _logger.LogInformation("[IP-ENGINE] creating action | RightId: {RightId} | ActionId: {ActionId} | Code: {Code}", rightId, actionId, code);
+        if (warn)
+        {
+            _logger.LogWarning("[IP-ENGINE] creating action not raised | RightId: {RightId} | ActionId: {ActionId} | Code: {Code}", rightId, actionId, code);
+        }
+        else
+        {
+            _logger.LogInformation("[IP-ENGINE] creating action | RightId: {RightId} | ActionId: {ActionId} | Code: {Code}", rightId, actionId, code);
+        }
+
         return new IpCreatingRaiseResult(code, actionId);
     }
 
@@ -206,7 +245,7 @@ internal sealed class IpCreatingActionRaiser
     {
         var query = new QueryExpression(RightTable)
         {
-            ColumnSet = new ColumnSet(FamilyColumn, FilingTypeColumn, FilingDateColumn, NationalPhaseEntryDateColumn),
+            ColumnSet = new ColumnSet(FamilyColumn, FilingTypeColumn, FilingDateColumn, NationalPhaseEntryDateColumn, IpStatusRules.LifecycleColumn),
             TopCount = 1,
         };
         query.Criteria.AddCondition(RightIdColumn, ConditionOperator.Equal, rightId);
@@ -218,7 +257,8 @@ internal sealed class IpCreatingActionRaiser
                 row.GetAttributeValue<EntityReference>(FamilyColumn)?.Id,
                 row.GetAttributeValue<EntityReference>(FilingTypeColumn)?.Id,
                 DateOf(row, FilingDateColumn),
-                DateOf(row, NationalPhaseEntryDateColumn));
+                DateOf(row, NationalPhaseEntryDateColumn),
+                IpFilingTypeReader.NumberOf(row, IpStatusRules.LifecycleColumn));
     }
 
     private async Task<string?> ReadCodeAsync(Guid filingTypeId, CancellationToken ct)
@@ -255,15 +295,19 @@ internal sealed class IpCreatingActionRaiser
     /// <summary>
     /// After <c>PATCH /api/ip/rights/{id}/stage</c> committed a move of right <paramref name="id"/> out of Planned into an active stage
     /// (<c>IpStageChange.ApplyAsync</c> decides that). <paramref name="actingUserId"/> is the route's answer, or <see cref="Guid.Empty"/> when it
-    /// did not ask (then <c>WhoAmI</c> on the caller's client <paramref name="user"/>). No raiser wired: nothing.
+    /// did not ask (then <c>WhoAmI</c> on the caller's client <paramref name="user"/>). <paramref name="resolveRaiser"/> is called INSIDE the
+    /// try, as the create hook resolves its raiser, so a fault building the raiser is logged with a code and the move still answers. No raiser
+    /// wired (null, or it answers null): nothing.
     /// </summary>
     internal static async Task AfterStageMoveHookAsync(
-        IpCreatingActionRaiser? raiser, Guid id, Guid actingUserId, IDataverseUserClient user, string? callerToken, ILogger logger)
+        Func<IpCreatingActionRaiser?>? resolveRaiser, Guid id, Guid actingUserId, IDataverseUserClient user, string? callerToken, ILogger logger)
     {
-        if (raiser is null)
+        if (resolveRaiser is null)
             return;
         try
         {
+            if (resolveRaiser() is not { } raiser)
+                return;
             if (actingUserId == Guid.Empty)
             {
                 var me = await CallerWriteAuthorization.WhoAmIAsync(user, CancellationToken.None).ConfigureAwait(false);

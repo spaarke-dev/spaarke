@@ -90,7 +90,7 @@ public partial class IpStageChangeTests
 
     private Task<IResult> ChangeAndRaise(object body, IpCreatingActionRaiser raiser) =>
         IpStageChange.ApplyAsync(RightId, System.Text.Json.JsonSerializer.SerializeToElement(body), _caller, _appOnly.Object, NullLogger.Instance,
-            "trace-062", CancellationToken.None, new FixedClock(Now), confirmed: new IpStageChange.ConfirmedRaise(raiser, RaiseToken));
+            "trace-062", CancellationToken.None, new FixedClock(Now), confirmed: new IpStageChange.ConfirmedRaise(() => raiser, RaiseToken));
 
     private void StoredAt(Guid stage, long lifecycle)
     {
@@ -122,7 +122,9 @@ public partial class IpStageChangeTests
         again.Should().BeOfType<NoContent>();
         _caller.Patches.Should().HaveCount(2);
         _raiseActions.Should().ContainSingle("the Action's id is the right's and the trigger's");
-        _raiseEngine.Calls.Should().ContainSingle();
+        // The existing Action is handed to the engine again (idempotent there): same id both times.
+        var id = IpCreatingActionWriter.ActionIdOf(RightId, IpCreatingTrigger.Confirmed);
+        _raiseEngine.Calls.Should().HaveCount(2).And.OnlyContain(c => c.ActionEventId == id);
     }
 
     [Fact]
@@ -224,6 +226,31 @@ public partial class IpStageChangeTests
         result.Should().BeOfType<NoContent>();
         _caller.Patches.Should().ContainSingle();
         _raiseEngine.Calls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Raise_AResolutionThatThrows_IsLoggedAndTheMoveStillAnswers()
+    {
+        // uac-r2 pass 1 F3: the raiser is resolved inside the hook's try, so a construction fault never 500s the stage move.
+        var result = await IpStageChange.ApplyAsync(RightId, System.Text.Json.JsonSerializer.SerializeToElement(new { sprk_stageid = Filed.ToString("D") }),
+            _caller, _appOnly.Object, NullLogger.Instance, "trace-062", CancellationToken.None, new FixedClock(Now),
+            confirmed: new IpStageChange.ConfirmedRaise(() => throw new InvalidOperationException("container broke"), RaiseToken));
+
+        result.Should().BeOfType<NoContent>();
+        _caller.Patches.Should().ContainSingle("the move is the caller's own committed write");
+        _raiseEngine.Calls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Raise_AResolutionThatThrows_IsLoggedWithACodeAndIdsOnly()
+    {
+        var log = new IpCreatingActionRaiseTests.ListLogger<IpCreatingActionRaiser>();
+
+        await IpCreatingActionRaiser.AfterStageMoveHookAsync(
+            () => throw new InvalidOperationException("container broke: secret"), RightId, ActingUser, _caller, RaiseToken, log);
+
+        log.Entries.Should().ContainSingle().Which.Message.Should()
+            .Contain(IpCreatingActionRaiser.FaultCode).And.Contain(RightId.ToString()).And.NotContain("secret");
     }
 
     [Fact]

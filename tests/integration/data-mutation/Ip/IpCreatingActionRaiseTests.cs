@@ -32,6 +32,7 @@ public sealed class IpCreatingActionRaiseTests
     private static readonly Guid FilingTypeFiling = Guid.Parse("06200000-0000-4000-8000-0000000000c1");
     private static readonly Guid FilingTypeNpe = Guid.Parse("06200000-0000-4000-8000-0000000000c2");
     private static readonly Guid FilingTypeUp = Guid.Parse("06200000-0000-4000-8000-0000000000c3");
+    private static readonly Guid FilingTypeUnknown = Guid.Parse("06200000-0000-4000-8000-0000000000c4");
     private static readonly Guid Me = Guid.Parse("06200000-0000-4000-8000-0000000000ee");
     private static readonly Guid ActingUser = Guid.Parse("06200000-0000-4000-8000-0000000000d1");
     private static readonly Guid SomeoneElse = Guid.Parse("06200000-0000-4000-8000-0000000000bb");
@@ -81,7 +82,9 @@ public sealed class IpCreatingActionRaiseTests
 
     private IpCreatingActionWriter Writer() => new(_entities.Object, _resolver, _writerLog);
 
-    private void AddRight(Guid filingType, DateOnly? filing = null, DateOnly? npe = null)
+    private const long PlannedLifecycle = Spaarke.Dataverse.Ip.Registration.IpFilingTypeReader.PlannedLifecycle;
+
+    private void AddRight(Guid filingType, DateOnly? filing = null, DateOnly? npe = null, long? lifecycle = null)
     {
         var row = new Entity("sprk_ipright", Right)
         {
@@ -89,6 +92,8 @@ public sealed class IpCreatingActionRaiseTests
             ["sprk_filingtypeid"] = new EntityReference("sprk_ipfilingtype_ref", filingType),
             ["sprk_targetfilingdate"] = FilingDay.AddDays(30).ToDateTime(TimeOnly.MinValue),
         };
+        if (lifecycle is { } l)
+            row["sprk_lifecycle"] = new OptionSetValue((int)l);
         if (filing is { } f)
             row["sprk_filingdate"] = f.ToDateTime(TimeOnly.MinValue);
         if (npe is { } n)
@@ -113,6 +118,7 @@ public sealed class IpCreatingActionRaiseTests
         var code = id == FilingTypeFiling ? IpCreatingActionRaiser.FilingCode
             : id == FilingTypeNpe ? IpCreatingActionRaiser.NationalPhaseEntryCode
             : id == FilingTypeUp ? null
+            : id == FilingTypeUnknown ? "SOMETHING.ELSE"
             : "missing";
         if (code == "missing")
             return null;
@@ -195,31 +201,32 @@ public sealed class IpCreatingActionRaiseTests
     }
 
     [Fact]
-    public async Task ADuplicateDelivery_RaisesNoSecondAction_AndNoSecondEngineCall()
+    public async Task ADuplicateDelivery_RaisesNoSecondAction_AndAsksTheEngineAgainAboutTheSameAction()
     {
         AddRight(FilingTypeFiling, filing: FilingDay);
 
         await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
         var again = await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
 
-        again.Code.Should().Be(IpCreatingActionWriter.AlreadyRaisedCode);
+        again.Code.Should().Be(StubRulesEngine.EnqueuedCode, "the existing Action is handed to the engine again");
         again.ActionId.Should().Be(IpCreatingActionWriter.ActionIdOf(Right, IpCreatingTrigger.Created));
         _events.Should().ContainSingle();
-        _engine.Calls.Should().ContainSingle();
         _steps.Count(s => s == "write").Should().Be(1, "the second delivery finds the writer's Action before any create");
+        // uac-r2 pass 1 F3: the engine is asked again about the existing Action (idempotent there), so a transient Unavailable is retried.
+        _engine.Calls.Should().HaveCount(2).And.OnlyContain(c => c.ActionEventId == IpCreatingActionWriter.ActionIdOf(Right, IpCreatingTrigger.Created));
     }
 
     [Fact]
-    public async Task ASecondConfirm_RaisesNoSecondAction_AndNoSecondEngineCall()
+    public async Task ASecondConfirm_RaisesNoSecondAction_AndAsksTheEngineAgainAboutTheSameAction()
     {
         AddRight(FilingTypeFiling, filing: FilingDay);
 
         await Raiser().AfterConfirmAsync(Right, ActingUser, Token, CancellationToken.None);
         var again = await Raiser().AfterConfirmAsync(Right, ActingUser, Token, CancellationToken.None);
 
-        again.Code.Should().Be(IpCreatingActionWriter.AlreadyRaisedCode);
+        again.Code.Should().Be(StubRulesEngine.EnqueuedCode, "the existing Action is handed to the engine again");
         _events.Should().ContainSingle();
-        _engine.Calls.Should().ContainSingle();
+        _engine.Calls.Should().HaveCount(2).And.OnlyContain(c => c.ActionEventId == IpCreatingActionWriter.ActionIdOf(Right, IpCreatingTrigger.Confirmed));
     }
 
     [Fact]
@@ -247,8 +254,10 @@ public sealed class IpCreatingActionRaiseTests
 
         var result = await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
 
-        result.Code.Should().Be(IpCreatingActionWriter.AlreadyRaisedCode);
-        _engine.Calls.Should().BeEmpty("the delivery that created it raises it; this one does not");
+        result.Code.Should().Be(StubRulesEngine.EnqueuedCode);
+        _events.Should().ContainSingle("the other delivery's row is the one Action");
+        _engine.Calls.Should().ContainSingle("this delivery hands the existing Action to the engine; the engine is idempotent per Action")
+            .Which.ActionEventId.Should().Be(id);
     }
 
     // =====================================================================================
@@ -256,11 +265,11 @@ public sealed class IpCreatingActionRaiseTests
     // =====================================================================================
 
     [Theory]
-    [InlineData("another_creator")]
-    [InlineData("on_behalf_of_a_user")]
-    [InlineData("another_right")]
-    [InlineData("another_code")]
-    public async Task AForeignRowAtTheActionsId_IsLeftUntouched_NeverCounted_NeverRaised(string shape)
+    [InlineData("another_creator", IpCreatingActionWriter.IdForeignCode)]
+    [InlineData("on_behalf_of_a_user", IpCreatingActionWriter.IdForeignCode)]
+    [InlineData("another_right", IpCreatingActionWriter.IdTakenCode)]
+    [InlineData("another_code", IpCreatingActionWriter.IdTakenCode)]
+    public async Task AForeignRowAtTheActionsId_IsLeftUntouched_NeverCounted_NeverRaised_AndCountedApart(string shape, string expectedCode)
     {
         AddRight(FilingTypeFiling, filing: FilingDay);
         var id = IpCreatingActionWriter.ActionIdOf(Right, IpCreatingTrigger.Created);
@@ -277,13 +286,35 @@ public sealed class IpCreatingActionRaiseTests
 
         var result = await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
 
-        result.Code.Should().Be(IpCreatingActionWriter.IdTakenCode);
+        result.Code.Should().Be(expectedCode);
         result.ActionId.Should().Be(id);
         _events.Should().ContainSingle().Which.Value.Should().BeSameAs(foreign, "left untouched");
         _steps.Should().NotContain("write");
         _engine.Calls.Should().BeEmpty();
-        _writerLog.Messages.Should().Contain(m => m.Contains(IpCreatingActionWriter.IdTakenCode, StringComparison.Ordinal)
-                                                  && m.Contains(Right.ToString(), StringComparison.Ordinal));
+        _writerLog.Entries.Should().Contain(e => e.Level == LogLevel.Warning
+                                                 && e.Message.Contains(expectedCode, StringComparison.Ordinal)
+                                                 && e.Message.Contains(Right.ToString(), StringComparison.Ordinal));
+        IpCreatingActionWriter.IdForeignCode.Should().Be("ip_creating_action.id_foreign").And.NotBe(IpCreatingActionWriter.IdTakenCode);
+    }
+
+    [Fact]
+    public async Task AForeignRowAtTheConfirmedId_IsCountedAsForeignToo_AndNothingIsRaised()
+    {
+        AddRight(FilingTypeFiling, filing: FilingDay);
+        var id = IpCreatingActionWriter.ActionIdOf(Right, IpCreatingTrigger.Confirmed);
+        var foreign = Stored(new Entity("sprk_event", id)
+        {
+            ["sprk_eventtypecode"] = "ASSET.FILING.RECORDED",
+            ["sprk_regardingipright"] = new EntityReference("sprk_ipright", Right),
+        });
+        foreign["createdby"] = new EntityReference("systemuser", SomeoneElse);
+        _events[id] = foreign;
+
+        var result = await Raiser().AfterConfirmAsync(Right, ActingUser, Token, CancellationToken.None);
+
+        result.Code.Should().Be(IpCreatingActionWriter.IdForeignCode);
+        _engine.Calls.Should().BeEmpty();
+        _events.Should().ContainSingle();
     }
 
     // =====================================================================================
@@ -443,6 +474,212 @@ public sealed class IpCreatingActionRaiseTests
         result.Code.Should().Be(IpCreatingActionRaiser.FaultCode);
         _events.Should().BeEmpty();
         _engine.Calls.Should().BeEmpty();
+    }
+
+    // =====================================================================================
+    // One creating Action per right (uac-r2 pass 1 F1, coordinator rule 2026-12-17)
+    // =====================================================================================
+
+    [Fact]
+    public async Task ACreateInPlanned_WithADate_RaisesNothing_ThenLeavingPlannedRaisesExactlyOneConfirmed()
+    {
+        AddRight(FilingTypeFiling, filing: FilingDay, lifecycle: PlannedLifecycle);
+
+        var created = await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
+
+        created.Code.Should().Be(IpCreatingActionRaiser.PlannedCode);
+        _events.Should().BeEmpty("an Action raised at create would be evaluated against Planned facts, and never again");
+        _engine.Calls.Should().BeEmpty();
+        _steps.Should().BeEmpty("nothing to raise: no access question, no write");
+        _log.Entries.Should().OnlyContain(e => e.Level < LogLevel.Warning, "a Planned create is the expected path, not a fault");
+
+        // The right leaves Planned (the stage route then holds an active lifecycle).
+        AddRight(FilingTypeFiling, filing: FilingDay, lifecycle: PlannedLifecycle + 1);
+        var confirmed = await Raiser().AfterConfirmAsync(Right, ActingUser, Token, CancellationToken.None);
+
+        confirmed.Code.Should().Be(StubRulesEngine.EnqueuedCode);
+        var action = IpCreatingActionWriter.ActionIdOf(Right, IpCreatingTrigger.Confirmed);
+        TheAction.Id.Should().Be(action);
+        _engine.Calls.Should().ContainSingle().Which.Should().Be(new StubRaiseCall(action, Right, Family, IpCreatingTrigger.Confirmed, ActingUser));
+    }
+
+    [Fact]
+    public async Task AConfirmOfARightStillInPlannedFacts_IsNotBlockedByThePlannedRule()
+    {
+        // The Planned rule is for CREATED only: a CONFIRMED raise for a right whose row still reads Planned (a stale read) is decided by its date.
+        AddRight(FilingTypeFiling, filing: FilingDay, lifecycle: PlannedLifecycle);
+
+        var result = await Raiser().AfterConfirmAsync(Right, ActingUser, Token, CancellationToken.None);
+
+        result.Code.Should().Be(StubRulesEngine.EnqueuedCode);
+    }
+
+    [Fact]
+    public async Task ACreateActive_ThenBackToPlannedAndOutAgain_WritesNoSecondAction_AndHandsTheCreatedIdToTheEngine()
+    {
+        AddRight(FilingTypeFiling, filing: FilingDay, lifecycle: PlannedLifecycle + 1);
+        await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
+        var createdId = IpCreatingActionWriter.ActionIdOf(Right, IpCreatingTrigger.Created);
+        _events.Should().ContainSingle().Which.Key.Should().Be(createdId);
+
+        // Back to Planned and out again: CONFIRMED is raised for the move out.
+        var again = await Raiser().AfterConfirmAsync(Right, ActingUser, Token, CancellationToken.None);
+
+        again.ActionId.Should().Be(createdId);
+        _events.Should().ContainSingle("no second creating Action for the right").Which.Key.Should().Be(createdId);
+        _events.ContainsKey(IpCreatingActionWriter.ActionIdOf(Right, IpCreatingTrigger.Confirmed)).Should().BeFalse();
+        _steps.Count(s => s == "write").Should().Be(1);
+        _engine.Calls.Should().HaveCount(2);
+        _engine.Calls.Last().Should().Be(new StubRaiseCall(createdId, Right, Family, IpCreatingTrigger.Created, ActingUser),
+            "the engine is called with the CREATED Action's id (and its trigger), so its per-Action idempotency holds");
+    }
+
+    [Fact]
+    public async Task AConfirmedActionAlreadyThere_IsNotFollowedByACreated()
+    {
+        // The other direction: the writer already holds the CONFIRMED Action, then a CREATED raise arrives for the same right.
+        AddRight(FilingTypeFiling, filing: FilingDay, lifecycle: PlannedLifecycle + 1);
+        await Raiser().AfterConfirmAsync(Right, ActingUser, Token, CancellationToken.None);
+
+        var created = await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
+
+        created.ActionId.Should().Be(IpCreatingActionWriter.ActionIdOf(Right, IpCreatingTrigger.Confirmed));
+        _events.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task AForeignRowAtTheCreatedId_DoesNotStopAConfirmed()
+    {
+        // The CREATED id holds a person's row, which is not ours: the quiet look at the other id finds no Action of ours, so CONFIRMED is written.
+        AddRight(FilingTypeFiling, filing: FilingDay, lifecycle: PlannedLifecycle + 1);
+        var createdId = IpCreatingActionWriter.ActionIdOf(Right, IpCreatingTrigger.Created);
+        var foreign = Stored(new Entity("sprk_event", createdId)
+        {
+            ["sprk_eventtypecode"] = "ASSET.FILING.RECORDED",
+            ["sprk_regardingipright"] = new EntityReference("sprk_ipright", Right),
+        });
+        foreign["createdby"] = new EntityReference("systemuser", SomeoneElse);
+        _events[createdId] = foreign;
+
+        var result = await Raiser().AfterConfirmAsync(Right, ActingUser, Token, CancellationToken.None);
+
+        result.Code.Should().Be(StubRulesEngine.EnqueuedCode);
+        _events.Should().HaveCount(2);
+        _writerLog.Entries.Should().BeEmpty("the other id is looked at quietly");
+    }
+
+    // =====================================================================================
+    // Retry reaches the engine; every non-success is a Warning (uac-r2 pass 1 F3)
+    // =====================================================================================
+
+    [Fact]
+    public async Task ATransientUnavailable_IsRetriedByTheNextDelivery_ThroughTheExistingAction()
+    {
+        AddRight(FilingTypeFiling, filing: FilingDay);
+        _engine.Outcome = new IpRaiseOutcome(IpRaiseOutcomeKind.Unavailable, "rules.ip_entry.unavailable");
+        var first = await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
+        first.Code.Should().Be("rules.ip_entry.unavailable");
+
+        _engine.Outcome = new IpRaiseOutcome(IpRaiseOutcomeKind.Enqueued, StubRulesEngine.EnqueuedCode);
+        var retry = await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
+
+        retry.Code.Should().Be(StubRulesEngine.EnqueuedCode);
+        retry.Raise!.Kind.Should().Be(IpRaiseOutcomeKind.Enqueued);
+        _events.Should().ContainSingle("the retry found the Action and wrote no second one");
+        var id = IpCreatingActionWriter.ActionIdOf(Right, IpCreatingTrigger.Created);
+        _engine.Calls.Should().HaveCount(2).And.OnlyContain(c => c.ActionEventId == id);
+    }
+
+    [Theory]
+    [InlineData("not_authorized")]
+    [InlineData("unknown_code")]
+    [InlineData("refused")]
+    [InlineData("unavailable")]
+    [InlineData("no_base_date_on_confirmed")]
+    public async Task EveryNonSuccess_IsLoggedAtWarning_WithItsCodeAndIdsOnly(string shape)
+    {
+        AddRight(shape == "unknown_code" ? FilingTypeUnknown : FilingTypeFiling, filing: shape == "no_base_date_on_confirmed" ? null : FilingDay);
+        if (shape == "not_authorized")
+            _callerRights = AccessRights.Read;
+        if (shape == "refused")
+            _engine.Outcome = new IpRaiseOutcome(IpRaiseOutcomeKind.Refused, "rules.ip_entry.refused");
+        if (shape == "unavailable")
+            _engine.Outcome = new IpRaiseOutcome(IpRaiseOutcomeKind.Unavailable, "rules.ip_entry.unavailable");
+        var code = shape switch
+        {
+            "not_authorized" => IpCreatingActionRaiser.NotAuthorizedCode,
+            "unknown_code" => IpCreatingActionRaiser.UnknownCodeCode,
+            "refused" => "rules.ip_entry.refused",
+            "unavailable" => "rules.ip_entry.unavailable",
+            _ => IpCreatingActionRaiser.NoBaseDateCode,
+        };
+
+        if (shape == "no_base_date_on_confirmed")
+            await Raiser().AfterConfirmAsync(Right, ActingUser, Token, CancellationToken.None);
+        else
+            await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
+
+        var line = _log.Entries.Should().ContainSingle().Subject;
+        line.Level.Should().Be(LogLevel.Warning);
+        line.Message.Should().Contain(code).And.Contain(Right.ToString()).And.NotContain(Token);
+    }
+
+    [Theory]
+    [InlineData("enqueued")]
+    [InlineData("already_enqueued")]
+    [InlineData("no_base_date_on_created")]
+    [InlineData("no_code")]
+    public async Task SuccessAndTheExpectedQuietCases_AreLoggedAtInformation(string shape)
+    {
+        AddRight(shape == "no_code" ? FilingTypeUp : FilingTypeFiling, filing: shape == "no_base_date_on_created" ? null : FilingDay);
+        if (shape == "already_enqueued")
+            _engine.Outcome = new IpRaiseOutcome(IpRaiseOutcomeKind.AlreadyEnqueued, "rules.ip_entry.already_enqueued");
+
+        await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
+
+        _log.Entries.Should().ContainSingle().Which.Level.Should().Be(LogLevel.Information);
+    }
+
+    // =====================================================================================
+    // The code to date mapping, shared by the raise and the stage rule (uac-r2 pass 1 F1, F3)
+    // =====================================================================================
+
+    [Theory]
+    [InlineData("ASSET.FILING.RECORDED", "sprk_filingdate")]
+    [InlineData("ASSET.NATIONAL_PHASE_ENTRY.RECORDED", "sprk_nationalphaseentrydate")]
+    [InlineData("  ASSET.FILING.RECORDED ", "sprk_filingdate")]
+    [InlineData("\tASSET.NATIONAL_PHASE_ENTRY.RECORDED\n", "sprk_nationalphaseentrydate")]
+    [InlineData("asset.filing.recorded", null)]
+    [InlineData("SOMETHING.ELSE", null)]
+    [InlineData("", null)]
+    [InlineData("   ", null)]
+    [InlineData(null, null)]
+    public void TheCodeToBaseDateColumnMapping_IsOneFunction_TrimsAndIsCaseSensitive(string? code, string? column) =>
+        IpCreatingActionRaiser.BaseDateColumnOf(code).Should().Be(column);
+
+    [Theory]
+    [InlineData("  ASSET.FILING.RECORDED ", true)]
+    [InlineData("ASSET.NATIONAL_PHASE_ENTRY.RECORDED  ", false)]
+    public void Decide_MapsACodeThatArrivesPaddedWithWhitespace(string padded, bool filing)
+    {
+        var facts = new IpRightRaiseFacts(Right, Family, FilingTypeFiling,
+            filing ? FilingDay : null, filing ? null : FilingDay);
+
+        var decision = IpCreatingActionRaiser.Decide(facts, padded, IpCreatingTrigger.Created);
+
+        decision.Raises.Should().BeTrue("the code is trimmed before it is matched");
+        decision.BaseDate.Should().Be(FilingDay);
+        decision.Code.Should().Be(IpCreatingActionRaiser.RaiseCode);
+    }
+
+    [Fact]
+    public void Decide_ReadsOnlyTheMatchingDate()
+    {
+        var onlyNpe = new IpRightRaiseFacts(Right, Family, FilingTypeFiling, null, FilingDay);
+        var onlyFiling = new IpRightRaiseFacts(Right, Family, FilingTypeNpe, FilingDay, null);
+
+        IpCreatingActionRaiser.Decide(onlyNpe, IpCreatingActionRaiser.FilingCode, IpCreatingTrigger.Confirmed).Code.Should().Be(IpCreatingActionRaiser.NoBaseDateCode);
+        IpCreatingActionRaiser.Decide(onlyFiling, IpCreatingActionRaiser.NationalPhaseEntryCode, IpCreatingTrigger.Confirmed).Code.Should().Be(IpCreatingActionRaiser.NoBaseDateCode);
     }
 
     // =====================================================================================

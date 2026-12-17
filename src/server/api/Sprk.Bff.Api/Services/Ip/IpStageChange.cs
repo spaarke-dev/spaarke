@@ -34,9 +34,9 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <see cref="IpStatusRules.ApprovedToFileStageCode"/> stamps the approver and date the caller gave none of
 /// (<see cref="IpStatusRules.StampApproval"/>). The one write is the caller's own version-conditional PATCH.</para>
 /// <para><b>Leaving Planned needs a base date (task 062, owner decision 2026-12-17).</b> A routine move out of Planned is refused with
-/// <see cref="IpErrorCodes.BaseDateRequired"/> (400, nothing written) unless the stored right has <c>sprk_filingdate</c> or
-/// <c>sprk_nationalphaseentrydate</c>. A close needs no date, and neither does a right whose filing type has an empty
-/// <c>sprk_creatingactioncode</c> (EP-PAT-UP): see <see cref="BaseDateRefusalAsync"/>. It runs after the classification and status checks, before
+/// <see cref="IpErrorCodes.BaseDateRequired"/> (400, nothing written) unless the stored right has the base date its filing type's creating
+/// Action code names (<c>sprk_filingdate</c> or <c>sprk_nationalphaseentrydate</c>, the raiser's own mapping). A close needs no date, and neither
+/// does a right whose filing type has an empty <c>sprk_creatingactioncode</c> (EP-PAT-UP): see <see cref="BaseDateRefusalAsync"/>. It runs after the classification and status checks, before
 /// the non-routine close and any write.</para>
 /// <para><b>A non-routine close is a Decision (task 023 criterion 4, owner option a, 2026-12-09; uac-r2 conditions).</b> A close for a
 /// non-routine reason (abandon, withdraw, surrender, stop prosecution) is written with its Decision Record entry in ONE transaction on the
@@ -285,7 +285,7 @@ internal static class IpStageChange
             if (LeavesPlanned(stored.Values, derived))
             {
                 await Engine.IpCreatingActionRaiser.AfterStageMoveHookAsync(
-                    confirmed?.Raiser, id, acting, user, confirmed?.CallerBearerToken, logger).ConfigureAwait(false);
+                    confirmed?.ResolveRaiser, id, acting, user, confirmed?.CallerBearerToken, logger).ConfigureAwait(false);
             }
 
             return Results.NoContent();
@@ -310,20 +310,20 @@ internal static class IpStageChange
         [Engine.IpCreatingActionRaiser.FilingDateColumn, Engine.IpCreatingActionRaiser.NationalPhaseEntryDateColumn];
 
     /// <summary>
-    /// Task 062 (owner decision 2026-12-17: "yes required to move out of planned"): a routine move OUT of Planned needs a base date on the
-    /// stored right, <c>sprk_filingdate</c> or <c>sprk_nationalphaseentrydate</c>, because the creating Action is raised from it
-    /// (<c>IpCreatingActionRaiser.Decide</c>) and a right that leaves Planned without one is never docketed. Called only for a move
-    /// <see cref="LeavesPlanned"/> decides, so a close never gets here. A right with a date is allowed without another read. Without one, the
-    /// filing type's <c>sprk_creatingactioncode</c> is read AS THE CALLER: empty (EP-PAT-UP raises no Action) is allowed, a code is
-    /// <see cref="IpErrorCodes.BaseDateRequired"/> (400), and a read that fails, a right with no filing type or a malformed answer is
-    /// <see cref="IpErrorCodes.CheckFailed"/> (500; fail closed). <c>null</c> = allowed. Nothing has been written when this answers.
+    /// Task 062 (owner decision 2026-12-17: "yes required to move out of planned"; uac-r2 pass 1 F1): a routine move OUT of Planned needs THE base
+    /// date its filing type's creating Action runs from, on the stored right. The filing type's <c>sprk_creatingactioncode</c> is ALWAYS read, as
+    /// the caller, and mapped to the date by the one shared function (<see cref="Engine.IpCreatingActionRaiser.BaseDateColumnOf"/>, the raiser's
+    /// own): <c>ASSET.FILING.RECORDED</c> needs <c>sprk_filingdate</c>, <c>ASSET.NATIONAL_PHASE_ENTRY.RECORDED</c> needs
+    /// <c>sprk_nationalphaseentrydate</c>; the other date does not count (the raise never reads it, so a right with only that one would leave Planned
+    /// and never be docketed). An empty code (EP-PAT-UP raises no Action) is exempt. A missing matching date is
+    /// <see cref="IpErrorCodes.BaseDateRequired"/> (400, naming the date); a read that fails, a right with no filing type or a malformed answer is
+    /// <see cref="IpErrorCodes.CheckFailed"/> (500; fail closed). A code that names no known date raises no Action either (the raiser logs
+    /// <c>unknown_code</c>), so it is allowed here and logged. Called only for a move <see cref="LeavesPlanned"/> decides, so a close never gets
+    /// here. <c>null</c> = allowed. Nothing has been written when this answers.
     /// </summary>
     private static async Task<IResult?> BaseDateRefusalAsync(
         Guid id, IpKeyFieldChange.StoredRow stored, IDataverseUserClient user, ILogger logger, string traceId, CancellationToken ct)
     {
-        if (BaseDateColumns.Any(column => HasValue(stored.Row, column)))
-            return null;
-
         IResult CheckFailed() => IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
             "A check could not be completed, so nothing was changed.", traceId);
 
@@ -356,12 +356,27 @@ internal static class IpStageChange
             return CheckFailed();
         }
 
-        if (string.IsNullOrWhiteSpace(code.GetString()))
+        var actionCode = code.GetString();
+        if (string.IsNullOrWhiteSpace(actionCode))
+            return null;
+
+        var column = Engine.IpCreatingActionRaiser.BaseDateColumnOf(actionCode);
+        if (column is null)
+        {
+            logger.LogWarning("[IP-STAGE-CHANGE] {Id}: the filing type's creating action code names no base date, so none is required: {Code} (traceId={TraceId})",
+                id, Engine.IpCreatingActionRaiser.UnknownCodeCode, traceId);
+            return null;
+        }
+
+        if (HasValue(stored.Row, column))
             return null;
 
         logger.LogWarning("[IP-STAGE-CHANGE] {Id} refused: {Code} (traceId={TraceId})", id, IpErrorCodes.BaseDateRequired, traceId);
+        var date = string.Equals(column, Engine.IpCreatingActionRaiser.FilingDateColumn, StringComparison.Ordinal)
+            ? "filing date"
+            : "national-phase entry date";
         return IpKeyFieldChange.Problem(StatusCodes.Status400BadRequest, IpErrorCodes.BaseDateRequired,
-            "Set the filing date or the national-phase entry date before moving the right out of Planned. Nothing was changed.", traceId);
+            $"Set the {date} before moving the right out of Planned. Nothing was changed.", traceId);
     }
 
     /// <summary>Whether <paramref name="column"/> is on the stored row with a value (not absent, null or an empty string).</summary>
@@ -371,8 +386,9 @@ internal static class IpStageChange
         && !(value.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(value.GetString()));
 
     /// <summary>Task 062: what the CONFIRMED raise needs beyond the caller's client: the raiser and the caller's own bearer token (its
-    /// AppendTo check runs as the caller). <c>null</c> (not wired): no raise.</summary>
-    internal sealed record ConfirmedRaise(Engine.IpCreatingActionRaiser Raiser, string? CallerBearerToken);
+    /// AppendTo check runs as the caller). The raiser is resolved lazily, inside the hook's try, so a fault building it never fails the move.
+    /// <c>null</c> (not wired): no raise.</summary>
+    internal sealed record ConfirmedRaise(Func<Engine.IpCreatingActionRaiser?> ResolveRaiser, string? CallerBearerToken);
 
     /// <summary>
     /// Task 062 (contract §2.1, "Planned → Pending"): whether a committed routine move takes the right OUT of Planned into an active stage — the

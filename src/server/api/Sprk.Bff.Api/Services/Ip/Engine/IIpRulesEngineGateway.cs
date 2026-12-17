@@ -3,10 +3,11 @@ namespace Sprk.Bff.Api.Services.Ip.Engine;
 /// <summary>Why a right's creating Action is raised (contract notes/ip-fact-contract-v1.md §2.1).</summary>
 internal enum IpCreatingTrigger
 {
-    /// <summary>The right was created with its base date (<c>sprk_filingdate</c> or <c>sprk_nationalphaseentrydate</c>) set.</summary>
+    /// <summary>The right was created OUTSIDE Planned with the base date its filing type's code names (<c>sprk_filingdate</c> or <c>sprk_nationalphaseentrydate</c>) set.
+    /// A right created in Planned raises nothing at create: it waits for <see cref="Confirmed"/>.</summary>
     Created,
 
-    /// <summary>The right's base date went from empty to set on an update (a Planned right, e.g. a wizard member, confirmed).</summary>
+    /// <summary>The right moved out of Planned into an active stage (a Planned right, e.g. a wizard member, confirmed).</summary>
     Confirmed,
 }
 
