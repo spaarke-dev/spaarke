@@ -261,3 +261,5 @@ Counts after the `LeavesPlanned` no-stage change: build 0 errors, 0 warnings; Ip
 - `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Ip`: 10420 passed, 0 failed, 10 skipped (the first run found one failure, the seed test that still expected a null code for EP-PAT-UP; it now expects NONE).
 - Full `dotnet test tests/Spaarke.ArchTests`: 3788 passed, 0 failed.
 - `dotnet format whitespace . --folder --include <changed .cs>`: clean.
+
+- K (rules-engine PR #4392, 2026-12-17): IpActionEntry refuses `rules.ip_entry.base_date_mismatch` when the Action's sprk_basedate differs from the right's date for the code (filing date or national-phase entry date; compared Y/M/D), and refuses `base_date_unmapped` for any other code, NONE included. The evaluate job and recalculation repeat the check. IP writes sprk_basedate from the column BaseDateColumnOf names. A right's date corrected after its raise makes that run fail final with base_date_mismatch; picking up the correction waits on the engine's H-3 recalculation (and the #4390 sweep).
