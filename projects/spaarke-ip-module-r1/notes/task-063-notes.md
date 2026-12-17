@@ -42,3 +42,16 @@ The POML predates OQ-2. Owner, 2026-12-08: an in-process seam with **no public e
 - **Owner, A: which renewal columns may a user edit directly?** FR-21 says decision, payer, money and pipeline. Contract 1.3.0 §3.5/§3.6 says decision, outcome and pipeline go only through W5, the decision closure on the instruction task (task 064). Proposal: users edit payer, money, agent confirmation and basis facts directly; decision, outcome and pipeline go only through W5. Alternative: users also edit the pipeline steps after a decision (paid → awaiting receipt → receipt received → closed) directly, with decision and outcome through W5.
 - **Rules engine:** does 405 call a concrete `IpRenewalPeriodWriter` (pin-listed, like 062)? Does the payload above match `RaiseRenewalIntent`, including `throughPeriodNumber`?
 - **uac-r2:** agree the background identity, census and resolver wiring above before code (OQ-2: "the wiring is agreed with unified-access-control-r2 before task 063").
+
+## Rules engine answer (2026-12-17)
+
+- **Seam agreed:** a concrete, scoped writer with no interface, and an empty caller pin; 405's RaiseRenewalHandler adds itself under uac-r2 review.
+- **Correction on identity.** The writer is not "background only". The handler runs inside IPlanExecutor, which has two callers: EvaluateActionJobHandler (queue) and InteractiveRulesService.CommitAsync (inside a user request). The second is unreachable today (RightSource unset, 503, pinned by RightSourceWiringGuardTests). The writer therefore takes NO principal and is described as "app-only, no user identity", never "never in a request".
+- **Payload changes:**
+  - Add `paidOtherChannel` (bool?; contract 1.2.0). When it is set, the engine raises no Tasks.
+  - Add `throughPeriodNumber`. The lastRecordedPeriod check then counts through it.
+  - `designItemId` is Guid?. Nothing sets it today; the open-period rule is per (right, design item).
+  - `classIds` is dropped: IP reads the classes from the right.
+  - `rightNextRenewalDate` = DueDate.
+  - The idempotency key is the engine IntentId. It is the same for a re-evaluation of the same Action and differs when another Action raises the same period; that second case is the "same open period, new dates → update" path.
+- **Tasks: a design conflict.** The engine already writes the renewal's Tasks as its own CreateTask intents (period:N/instruction, period:N/due, and sometimes period:N/grace). Those carry the claim key, the K3 engine-right stamp and the miss sweep. If W3 also wrote them, every period would get duplicate, unstamped Tasks. The rules engine recommends that W3 write the period row and the right's next renewal date only, and optionally take the Task intent ids to link them. That changes design §9.3 ("tasks written by the same BFF operation"), contract §3.3 and the 063 acceptance criterion 1. **Owner decision needed; uac-r2 to agree.**
