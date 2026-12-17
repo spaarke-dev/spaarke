@@ -1,6 +1,6 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-16 (015 steps 1-3 merged; step 4 slice 4a PR #4380 open)
+> **Last Updated**: 2026-12-17 (015 step 4 slice 4a merged as 01c71f12e5)
 > **Format**: CURRENT state only; rewritten at each checkpoint.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -8,8 +8,8 @@
 | Field | Value |
 |-------|-------|
 | **Branch** | `work/spaarke-data-onboarding-r1`. Master was merged 2026-12-13 at 9ec6ae2537 (31 conflicts, both sides kept). 063 was merged at ce159bc7db and pushed. 016 was merged at 165372061d and pushed (head 48c7ea250d). |
-| **Active** | 015 step 4 slice 4a: PR #4380 OPEN (branch work/onboarding-015-registry-columns, head 8ed8f5b338, worktree C:\code_files\spaarke-wt-onboarding-015-registry). Registry + row 1 (ServerOwnedColumnRule) + review fixes. ArchTests 3541/3541, filtered unit 6570 pass, publish +6,880 B. Plan + decisions: notes/015-invariant-registry.md "Step 4: plan" and "Slice 4a review conditions". |
-| **Next action** | Send #4380 for review: field-mapping-r1 (RecordTableRules, RecordCreationService), uac-r2 (3 helper delegations, S2 guard allowance, contract row-1 clarification in notes/invariant-registry-contract.md), rules-engine-r1 (conditions 1-4, asked for the link). Merge only on the owner's go. Then slice 4b. OPEN OWNER QUESTION: make the 063 Bicep edit (customer.bicep/json) after 4a? (asked 2026-12-16, unanswered). Old worktrees to remove with Remove-WorktreeSafe.ps1: spaarke-wt-onboarding-015-mapping, -015-stamps, -column-sets. |
+| **Active** | 015 step 4: slice 4a MERGED (PR #4380 -> master 01c71f12e5, head 4c2005be22, owner go given in the field-mapping-r1 session, all checks green). Reviewers agreed: rules-engine-r1, field-mapping-r1, uac-r2 (3 passes; contract rev. 4.4). Goes live in a uac-r2 candidate build. Next slice: 4b (row 2, NEW-3, U2/U4/U10). |
+| **Next action** | Start slice 4b off fresh master in a new worktree. Carry-overs: #4384 (IL pin overload bypass, K1); 4d gets K2 (Declares trim test), K3 (optional canonical regex), the sprk_accesspermission declaration proof vs the BFF writer, and the snapshot update; when the job lands add its assembly to guard + snapshot lists and an ArchTest that the host builds the registry only from RecordInvariants.Entries. rules-engine-r1 updates the EngineEventColumns.cs:9-12 comment post-merge. Slice 4c refuses renumbering on Update (owner 2026-12-16). OPEN OWNER QUESTION: make the 063 Bicep edit (customer.bicep/json) now or hold? Old worktrees to remove with Remove-WorktreeSafe.ps1: spaarke-wt-onboarding-015-mapping, -015-stamps, -column-sets, and now -015-registry. |
 
 ## Tasks
 
