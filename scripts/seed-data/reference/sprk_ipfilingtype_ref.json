@@ -927,7 +927,7 @@
       "sprk_allowedparentcodes": "EP-PAT-APP,EP-PAT-EPCT,EP-PAT-DIV",
       "sprk_code": "EP-PAT-UP",
       "sprk_contentversion": "1.0.0",
-      "sprk_creatingactioncode": null,
+      "sprk_creatingactioncode": "NONE",
       "sprk_expectedchildrows": 659490000,
       "sprk_filingkind": 659490000,
       "sprk_formsections": "Core,Numbers,Dates,Parties,Parent,Priority,PatentFacts",
