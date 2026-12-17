@@ -18,6 +18,7 @@ BeforeAll {
         'sprk_matter.sprk_accesspermission', 'sprk_project.sprk_accesspermission', 'sprk_workassignment.sprk_accesspermission',
         'sprk_document.sprk_accesspermission', 'sprk_communication.sprk_accesspermission', 'sprk_event.sprk_accesspermission',
         'sprk_todo.sprk_accesspermission', 'sprk_agreement.sprk_accesspermission',
+        'sprk_ipright.sprk_accesspermission', 'sprk_ipfamily.sprk_accesspermission',
         'sprk_communication.sprk_isinternalonly', 'sprk_communicationthread.sprk_privacystate')
     $script:Tables = @($script:Pairs | ForEach-Object { ($_ -split '\.')[0] } | Select-Object -Unique)
     $script:BffAppId = 'aaaaaaaa-0000-4000-8000-000000000001'
