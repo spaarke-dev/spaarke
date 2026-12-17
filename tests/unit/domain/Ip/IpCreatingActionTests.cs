@@ -68,8 +68,23 @@ public class IpCreatingActionTests
     // When a right raises
     // =====================================================================================
 
-    private static IpRightRaiseFacts RightWith(DateOnly? filing = null, DateOnly? npe = null) =>
-        new(Right, Guid.NewGuid(), Guid.NewGuid(), filing, npe);
+    /// <summary>A right in an active stage (Pending) by default; <c>lifecycle: null</c> is a right created with no stage.</summary>
+    private const long Pending = Spaarke.Dataverse.Ip.Registration.IpFilingTypeReader.PlannedLifecycle + 1;
+
+    private static IpRightRaiseFacts RightWith(DateOnly? filing = null, DateOnly? npe = null, long? lifecycle = Pending) =>
+        new(Right, Guid.NewGuid(), Guid.NewGuid(), filing, npe, lifecycle);
+
+    [Fact]
+    public void ACreate_OfARightInPlanned_OrWithNoLifecycle_DecidesNothing_ButAConfirmStillRaises()
+    {
+        var planned = RightWith(filing: Day, lifecycle: Spaarke.Dataverse.Ip.Registration.IpFilingTypeReader.PlannedLifecycle);
+        var none = RightWith(filing: Day, lifecycle: null);
+
+        IpCreatingActionRaiser.Decide(planned, Filing, IpCreatingTrigger.Created).Should().Be(new IpRaiseDecision(null, null, IpCreatingActionRaiser.PlannedCode));
+        IpCreatingActionRaiser.Decide(none, Filing, IpCreatingTrigger.Created).Should().Be(new IpRaiseDecision(null, null, IpCreatingActionRaiser.NoLifecycleCode));
+        IpCreatingActionRaiser.Decide(planned, Filing, IpCreatingTrigger.Confirmed).Raises.Should().BeTrue();
+        IpCreatingActionRaiser.Decide(none, Filing, IpCreatingTrigger.Confirmed).Raises.Should().BeTrue();
+    }
 
     [Fact]
     public void ACreate_WithTheCodesBaseDate_RaisesCreated_OnThatDate()

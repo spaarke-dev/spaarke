@@ -121,15 +121,22 @@ public partial class IpStageChangeTests
         (await Change(new { sprk_stageid = Filed.ToString("D") })).Should().BeOfType<NoContent>();
     }
 
-    [Fact]
-    public async Task BaseDate_ACodeThatNamesNoKnownDate_IsAllowed_BecauseItRaisesNoAction()
+    [Theory]
+    [InlineData("SOMETHING.ELSE")]
+    [InlineData("asset.filing.recorded")]
+    public async Task BaseDate_ANonEmptyCodeThatNamesNoKnownDate_IsRefusedAsCheckFailed_AndLogged_EvenWithADate(string code)
     {
-        NoBaseDate();
-        StoredFilingType[CreatingCodeColumn] = "SOMETHING.ELSE";
+        // Such a right could never be docketed, so it must not leave Planned silently; the default stored right even has a filing date.
+        StoredFilingType[CreatingCodeColumn] = code;
+        var log = new IpCreatingActionRaiseTests.ListLogger<object>();
 
-        (await Change(new { sprk_stageid = Filed.ToString("D") })).Should().BeOfType<NoContent>();
+        var result = await IpStageChange.ApplyAsync(RightId, System.Text.Json.JsonSerializer.SerializeToElement(new { sprk_stageid = Filed.ToString("D") }),
+            _caller, _appOnly.Object, log, "trace-062c", CancellationToken.None, new FixedClock(Now));
 
-        _caller.Patches.Should().ContainSingle();
+        Problem(result, StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
+        _caller.Patches.Should().BeEmpty("fail closed: nothing is written");
+        var line = log.Entries.Should().ContainSingle(e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning).Subject.Message;
+        line.Should().Contain("ip_creating_action.unknown_code").And.Contain(RightId.ToString("D")).And.NotContain(code);
     }
 
     [Theory]

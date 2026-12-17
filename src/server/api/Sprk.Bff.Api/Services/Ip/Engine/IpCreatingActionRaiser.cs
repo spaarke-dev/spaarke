@@ -33,7 +33,7 @@ internal sealed record IpCreatingRaiseResult(string Code, Guid? ActionId = null,
 /// <remarks>
 /// <para><b>Order (uac-r2 ruling 1a).</b> (0) Reload the right app-only and decide (<see cref="Decide"/>): the trigger the hook names, only when the
 /// filing type's code names a base date and that date is set; nothing for a right with only <c>sprk_targetfilingdate</c>, an empty code
-/// (EP-PAT-UP), or (CREATED) a right in Planned. A migration import never reaches this type: onboarding's import job writes rights in its own host, not
+/// (EP-PAT-UP), or (CREATED) a right in Planned or with no lifecycle (no stage). A migration import never reaches this type: onboarding's import job writes rights in its own host, not
 /// through the child-record routes, and the landing columns are never read on the user path (task 029d, <c>IpLandingColumnGuardTests</c>). (1) AppendTo on the right AS THE ACTING USER
 /// (<see cref="CallerRecordAccessProbe.GetCallerRightsForAuthorizationGateAsync"/>, which takes the same time for an unknown and a denied
 /// record): a denied or unknown right fails closed, writes nothing, and both log the one code <see cref="NotAuthorizedCode"/>.
@@ -77,6 +77,10 @@ internal sealed class IpCreatingActionRaiser
     /// <summary>A right created in Planned raises no Action: CONFIRMED does, when it leaves Planned (an Action raised at create would be evaluated
     /// against Planned facts, and the engine never re-evaluates the same Action).</summary>
     internal const string PlannedCode = "ip_creating_action.planned";
+
+    /// <summary>A right created with no stage has no lifecycle (<c>IpStatus.Evaluate</c>: no stage, no status), so it is not known to be outside
+    /// Planned: nothing is decided at create; its first stage, or the move out of Planned, covers it.</summary>
+    internal const string NoLifecycleCode = "ip_creating_action.no_lifecycle";
     internal const string NotAuthorizedCode = "ip_creating_action.not_authorized";
     internal const string RaiseFailedCode = "ip_creating_action.raise_failed";
     internal const string FaultCode = "ip_creating_action.fault";
@@ -121,7 +125,7 @@ internal sealed class IpCreatingActionRaiser
     /// <summary>
     /// Whether the right raises its creating Action for <paramref name="trigger"/>: only when the filing type's code is one of the two known
     /// codes and the right's base date for it (<see cref="BaseDateColumnOf"/>) is set. Never <c>sprk_targetfilingdate</c>. A CREATED raise is
-    /// never made for a right in Planned (<see cref="PlannedCode"/>): it waits for CONFIRMED. Pure.
+    /// never made for a right in Planned (<see cref="PlannedCode"/>) or with no lifecycle yet (<see cref="NoLifecycleCode"/>): it waits for CONFIRMED. Pure.
     /// </summary>
     internal static IpRaiseDecision Decide(IpRightRaiseFacts right, string? actionCode, IpCreatingTrigger trigger)
     {
@@ -133,8 +137,13 @@ internal sealed class IpCreatingActionRaiser
         if (column is null)
             return new IpRaiseDecision(null, null, UnknownCodeCode);
 
-        if (trigger == IpCreatingTrigger.Created && right.Lifecycle == IpFilingTypeReader.PlannedLifecycle)
-            return new IpRaiseDecision(null, null, PlannedCode);
+        if (trigger == IpCreatingTrigger.Created)
+        {
+            if (right.Lifecycle is null)
+                return new IpRaiseDecision(null, null, NoLifecycleCode);
+            if (right.Lifecycle == IpFilingTypeReader.PlannedLifecycle)
+                return new IpRaiseDecision(null, null, PlannedCode);
+        }
 
         var baseDate = column == FilingDateColumn ? right.FilingDate : right.NationalPhaseEntryDate;
         return baseDate is null
@@ -169,7 +178,7 @@ internal sealed class IpCreatingActionRaiser
             if (!decision.Raises)
             {
                 // Expected quiet outcomes (no code, Planned at create, no date at create) are Information; the rest are not (uac-r2 pass 1 F3).
-                var quiet = decision.Code is NoCodeCode or PlannedCode || (decision.Code == NoBaseDateCode && trigger == IpCreatingTrigger.Created);
+                var quiet = decision.Code is NoCodeCode or PlannedCode or NoLifecycleCode || (decision.Code == NoBaseDateCode && trigger == IpCreatingTrigger.Created);
                 return Done(rightId, decision.Code, warn: !quiet);
             }
 

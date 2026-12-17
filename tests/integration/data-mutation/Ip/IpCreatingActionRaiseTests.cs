@@ -84,7 +84,10 @@ public sealed class IpCreatingActionRaiseTests
 
     private const long PlannedLifecycle = Spaarke.Dataverse.Ip.Registration.IpFilingTypeReader.PlannedLifecycle;
 
-    private void AddRight(Guid filingType, DateOnly? filing = null, DateOnly? npe = null, long? lifecycle = null)
+    /// <summary>A right created in an active stage (Pending): the default. <c>lifecycle: null</c> is a right with no stage, so no lifecycle.</summary>
+    private const long ActiveLifecycle = PlannedLifecycle + 1;
+
+    private void AddRight(Guid filingType, DateOnly? filing = null, DateOnly? npe = null, long? lifecycle = ActiveLifecycle)
     {
         var row = new Entity("sprk_ipright", Right)
         {
@@ -504,6 +507,26 @@ public sealed class IpCreatingActionRaiseTests
     }
 
     [Fact]
+    public async Task ACreateWithNoStage_HasNoLifecycle_DecidesNothing_AndAConfirmStillRaises()
+    {
+        // A stage is optional at create (IpStatus.Evaluate: "a right with no stage has no status"), so the right has no sprk_lifecycle.
+        AddRight(FilingTypeFiling, filing: FilingDay, lifecycle: null);
+
+        var created = await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
+
+        created.Code.Should().Be(IpCreatingActionRaiser.NoLifecycleCode).And.Be("ip_creating_action.no_lifecycle");
+        _events.Should().BeEmpty();
+        _engine.Calls.Should().BeEmpty();
+        _steps.Should().BeEmpty("nothing to raise: no access question, no write");
+        _log.Entries.Should().ContainSingle().Which.Level.Should().Be(LogLevel.Information);
+
+        // The first stage / the move out of Planned covers it.
+        var confirmed = await Raiser().AfterConfirmAsync(Right, ActingUser, Token, CancellationToken.None);
+        confirmed.Code.Should().Be(StubRulesEngine.EnqueuedCode);
+        _events.Should().ContainSingle();
+    }
+
+    [Fact]
     public async Task AConfirmOfARightStillInPlannedFacts_IsNotBlockedByThePlannedRule()
     {
         // The Planned rule is for CREATED only: a CONFIRMED raise for a right whose row still reads Planned (a stale read) is decided by its date.
@@ -663,7 +686,7 @@ public sealed class IpCreatingActionRaiseTests
     public void Decide_MapsACodeThatArrivesPaddedWithWhitespace(string padded, bool filing)
     {
         var facts = new IpRightRaiseFacts(Right, Family, FilingTypeFiling,
-            filing ? FilingDay : null, filing ? null : FilingDay);
+            filing ? FilingDay : null, filing ? null : FilingDay, ActiveLifecycle);
 
         var decision = IpCreatingActionRaiser.Decide(facts, padded, IpCreatingTrigger.Created);
 

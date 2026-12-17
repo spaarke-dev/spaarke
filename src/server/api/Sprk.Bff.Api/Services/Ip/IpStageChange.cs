@@ -317,8 +317,8 @@ internal static class IpStageChange
     /// <c>sprk_nationalphaseentrydate</c>; the other date does not count (the raise never reads it, so a right with only that one would leave Planned
     /// and never be docketed). An empty code (EP-PAT-UP raises no Action) is exempt. A missing matching date is
     /// <see cref="IpErrorCodes.BaseDateRequired"/> (400, naming the date); a read that fails, a right with no filing type or a malformed answer is
-    /// <see cref="IpErrorCodes.CheckFailed"/> (500; fail closed). A code that names no known date raises no Action either (the raiser logs
-    /// <c>unknown_code</c>), so it is allowed here and logged. Called only for a move <see cref="LeavesPlanned"/> decides, so a close never gets
+    /// <see cref="IpErrorCodes.CheckFailed"/> (500; fail closed), and so is a non-empty code that names no known date (logged at Warning as
+    /// <c>ip_creating_action.unknown_code</c>): such a right could never be docketed, so it must not leave Planned silently. Called only for a move <see cref="LeavesPlanned"/> decides, so a close never gets
     /// here. <c>null</c> = allowed. Nothing has been written when this answers.
     /// </summary>
     private static async Task<IResult?> BaseDateRefusalAsync(
@@ -360,12 +360,13 @@ internal static class IpStageChange
         if (string.IsNullOrWhiteSpace(actionCode))
             return null;
 
+        // A code that names no known date can never be docketed: refuse (fail closed), never pass the right silently out of Planned.
         var column = Engine.IpCreatingActionRaiser.BaseDateColumnOf(actionCode);
         if (column is null)
         {
-            logger.LogWarning("[IP-STAGE-CHANGE] {Id}: the filing type's creating action code names no base date, so none is required: {Code} (traceId={TraceId})",
+            logger.LogWarning("[IP-STAGE-CHANGE] {Id}: the filing type's creating action code names no known base date; nothing was changed | Code: {Code} (traceId={TraceId})",
                 id, Engine.IpCreatingActionRaiser.UnknownCodeCode, traceId);
-            return null;
+            return CheckFailed();
         }
 
         if (HasValue(stored.Row, column))
