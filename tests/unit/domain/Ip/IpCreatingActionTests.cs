@@ -39,11 +39,13 @@ public class IpCreatingActionTests
         {
             var code = row.GetProperty("sprk_code").GetString()!;
             row.TryGetProperty(IpCreatingActionRaiser.CreatingActionCodeColumn, out var value).Should().BeTrue($"{code} names the column");
-            var expected = code == "EP-PAT-UP" ? null : NationalPhaseEntryTypes.Contains(code) ? Npe : Filing;
+            // EP-PAT-UP carries the explicit NONE sentinel; a null or empty code fails closed, so no row may be left null.
+            var expected = code == "EP-PAT-UP" ? IpCreatingActionRaiser.NoActionSentinel : NationalPhaseEntryTypes.Contains(code) ? Npe : Filing;
             (value.ValueKind == JsonValueKind.Null ? null : value.GetString()).Should().Be(expected, code);
         }
 
-        rows.Count(r => r.GetProperty(IpCreatingActionRaiser.CreatingActionCodeColumn).ValueKind == JsonValueKind.Null).Should().Be(1);
+        rows.Count(r => r.GetProperty(IpCreatingActionRaiser.CreatingActionCodeColumn).ValueKind == JsonValueKind.Null).Should().Be(0);
+        rows.Count(r => r.GetProperty(IpCreatingActionRaiser.CreatingActionCodeColumn).GetString() == IpCreatingActionRaiser.NoActionSentinel).Should().Be(1);
         rows.Count(r => r.GetProperty(IpCreatingActionRaiser.CreatingActionCodeColumn).GetString() == Npe).Should().Be(6);
         rows.Count(r => r.GetProperty(IpCreatingActionRaiser.CreatingActionCodeColumn).GetString() == Filing).Should().Be(43);
     }
@@ -68,8 +70,23 @@ public class IpCreatingActionTests
     // When a right raises
     // =====================================================================================
 
-    private static IpRightRaiseFacts RightWith(DateOnly? filing = null, DateOnly? npe = null) =>
-        new(Right, Guid.NewGuid(), Guid.NewGuid(), filing, npe);
+    /// <summary>A right in an active stage (Pending) by default; <c>lifecycle: null</c> is a right created with no stage.</summary>
+    private const long Pending = Spaarke.Dataverse.Ip.Registration.IpFilingTypeReader.PlannedLifecycle + 1;
+
+    private static IpRightRaiseFacts RightWith(DateOnly? filing = null, DateOnly? npe = null, long? lifecycle = Pending) =>
+        new(Right, Guid.NewGuid(), Guid.NewGuid(), filing, npe, lifecycle);
+
+    [Fact]
+    public void ACreate_OfARightInPlanned_OrWithNoLifecycle_DecidesNothing_ButAConfirmStillRaises()
+    {
+        var planned = RightWith(filing: Day, lifecycle: Spaarke.Dataverse.Ip.Registration.IpFilingTypeReader.PlannedLifecycle);
+        var none = RightWith(filing: Day, lifecycle: null);
+
+        IpCreatingActionRaiser.Decide(planned, Filing, IpCreatingTrigger.Created).Should().Be(new IpRaiseDecision(null, null, IpCreatingActionRaiser.PlannedCode));
+        IpCreatingActionRaiser.Decide(none, Filing, IpCreatingTrigger.Created).Should().Be(new IpRaiseDecision(null, null, IpCreatingActionRaiser.NoLifecycleCode));
+        IpCreatingActionRaiser.Decide(planned, Filing, IpCreatingTrigger.Confirmed).Raises.Should().BeTrue();
+        IpCreatingActionRaiser.Decide(none, Filing, IpCreatingTrigger.Confirmed).Raises.Should().BeTrue();
+    }
 
     [Fact]
     public void ACreate_WithTheCodesBaseDate_RaisesCreated_OnThatDate()
@@ -103,6 +120,37 @@ public class IpCreatingActionTests
 
         decision.Raises.Should().BeFalse();
         decision.Code.Should().Be(IpCreatingActionRaiser.NoCodeCode);
+    }
+
+    [Theory]
+    [InlineData("NONE")]
+    [InlineData("  NONE ")]
+    public void TheNoneCode_DecidesNoAction_ForEitherTrigger(string code)
+    {
+        // NONE is the explicit "this filing type creates no Action" (EP-PAT-UP), even when the right has both dates.
+        var right = RightWith(filing: Day, npe: Day);
+
+        IpCreatingActionRaiser.Decide(right, code, IpCreatingTrigger.Created).Should().Be(new IpRaiseDecision(null, null, IpCreatingActionRaiser.NoActionCode));
+        IpCreatingActionRaiser.Decide(right, code, IpCreatingTrigger.Confirmed).Should().Be(new IpRaiseDecision(null, null, IpCreatingActionRaiser.NoActionCode));
+        IpCreatingActionRaiser.BaseDateColumnOf(code).Should().BeNull("NONE names no date");
+    }
+
+    [Fact]
+    public void ANullOrEmptyCode_IsNotTheNoneExemption()
+    {
+        IpCreatingActionRaiser.NoActionCode.Should().NotBe(IpCreatingActionRaiser.NoCodeCode);
+        IpCreatingActionRaiser.Decide(RightWith(filing: Day), null, IpCreatingTrigger.Confirmed).Code.Should().Be(IpCreatingActionRaiser.NoCodeCode);
+        IpCreatingActionRaiser.Decide(RightWith(filing: Day), "none", IpCreatingTrigger.Confirmed).Code
+            .Should().Be(IpCreatingActionRaiser.UnknownCodeCode, "the sentinel is case sensitive, like the two catalog codes");
+    }
+
+    [Fact]
+    public void ACreate_OfAClosedRight_DecidesNothing_ButAConfirmStillDecidesByItsDate()
+    {
+        var closed = RightWith(filing: Day, lifecycle: Spaarke.Dataverse.Ip.IpStatus.ClosedLifecycle);
+
+        IpCreatingActionRaiser.Decide(closed, Filing, IpCreatingTrigger.Created).Should().Be(new IpRaiseDecision(null, null, IpCreatingActionRaiser.ClosedCode));
+        IpCreatingActionRaiser.Decide(closed, Filing, IpCreatingTrigger.Confirmed).Raises.Should().BeTrue("the Closed rule is for CREATED only");
     }
 
     [Fact]

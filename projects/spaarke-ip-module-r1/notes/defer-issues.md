@@ -445,3 +445,13 @@ Five secured columns on `sprk_importbatch` have no "BFF-Managed Field Readers/Wr
 **Failure scenario if dropped**: on an environment built from a SpaarkeMaster import, the BFF cannot write or read those columns on import batches.
 
 **Suggested fix**: add the profile rows and cover the table in the source guard. **Blockers**: none.
+
+## DEF-29: re-raise sweep for creating Actions that did not reach the rules engine (from task 062 review)
+
+**Found**: 2026-12-17, uac-r2 pass 1 on task 062. **GitHub Issue**: https://github.com/spaarke-dev/spaarke/issues/4390. **Status**: Open. **Urgency**: medium (accepted as not built in 062; each later trigger retries).
+
+A creating Action written but not accepted by the engine (Unavailable, or the request ended between the write and the call) is retried only by a later trigger on the same right.
+
+**Failure scenario if dropped**: a right whose raise was lost and that sees no later trigger is never docketed.
+
+**Suggested fix**: an ADR-036 scheduled sweep that only re-raises existing Actions, under uac-r2's amended criterion. It must not create Actions; it reports dated rights with no Action, and repairs `ip_creating_action.id_foreign` rows. It needs uac-r2 review before its caller-pin entry. **Blockers**: 062 merged.

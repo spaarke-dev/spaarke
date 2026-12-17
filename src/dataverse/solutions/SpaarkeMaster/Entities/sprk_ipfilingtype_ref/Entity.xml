@@ -498,7 +498,7 @@
           <IsCustomField>1</IsCustomField>
           <IsAuditEnabled>1</IsAuditEnabled>
           <IsSecured>0</IsSecured>
-          <IntroducedVersion>1.4.0.0</IntroducedVersion>
+          <IntroducedVersion>1.4.1.0</IntroducedVersion>
           <IsCustomizable>1</IsCustomizable>
           <IsRenameable>1</IsRenameable>
           <CanModifySearchSettings>1</CanModifySearchSettings>
@@ -522,7 +522,7 @@
             <displayname description="Creating Action code" languagecode="1033" />
           </displaynames>
           <Descriptions>
-            <Description description="Rules engine catalog code of the Action raised when a right of this type gets its base date (task 062): ASSET.FILING.RECORDED or ASSET.NATIONAL_PHASE_ENTRY.RECORDED; empty raises none. Spaarke-maintained, NOT firm-editable." languagecode="1033" />
+            <Description description="Rules engine catalog code of the Action raised when a right of this type gets its base date (task 062): ASSET.FILING.RECORDED or ASSET.NATIONAL_PHASE_ENTRY.RECORDED; NONE means this filing type creates no Action (EP-PAT-UP); a null or empty value is a missing value and fails closed, never the exemption. Spaarke-maintained, NOT firm-editable." languagecode="1033" />
           </Descriptions>
         </attribute>
         <attribute PhysicalName="sprk_expectedchildrows">

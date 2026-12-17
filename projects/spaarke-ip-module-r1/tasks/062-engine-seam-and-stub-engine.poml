@@ -4,7 +4,7 @@
     <title>Rules engine seam: gateway, creating-Action raise, no-engine default, stub engine (FR-23)</title>
     <phase>3 Renewals (engine seam)</phase>
     <gate>061 and 037 complete</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>New BFF interface, DI registration and a test stub; integration contract with another project.</rigor-reason>
     <model-tier>opus</model-tier>

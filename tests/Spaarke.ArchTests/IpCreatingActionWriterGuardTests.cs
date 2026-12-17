@@ -50,7 +50,22 @@ public class IpCreatingActionWriterGuardTests
     internal static readonly MemberSig AfterCreateHook = Sig(Raiser, "AfterCreateHookAsync",
         HttpContext, "System.String", "System.Guid", "Microsoft.Extensions.Logging.ILogger");
     internal static readonly MemberSig AfterStageMoveHook = Sig(Raiser, "AfterStageMoveHookAsync",
-        Raiser, "System.Guid", "System.Guid", UserClient, "System.String", "Microsoft.Extensions.Logging.ILogger");
+        "System.Func`1<" + Raiser + ">", "System.Guid", "System.Guid", UserClient, "System.String", "Microsoft.Extensions.Logging.ILogger");
+
+    // The gateway seam (uac-r2 pass 1 F3): the engine is reached only through the raiser's RaiseAsync, after the acting user's AppendTo check
+    // and the Action write. The interface method and each implementation's own method are pinned (a call through a concrete type would not
+    // reference the interface's).
+    internal const string Gateway = "Sprk.Bff.Api.Services.Ip.Engine.IIpRulesEngineGateway";
+    internal const string EngineGateway = "Sprk.Bff.Api.Services.Ip.Engine.RulesEngineIpGateway";
+    internal const string NoEngine = "Sprk.Bff.Api.Services.Ip.Engine.NoEngineGateway";
+    private const string Trigger = "Sprk.Bff.Api.Services.Ip.Engine.IpCreatingTrigger";
+
+    private static MemberSig RaiseCreatingAction(string type) =>
+        Sig(type, "RaiseCreatingActionAsync", "System.Guid", "System.Guid", "System.Nullable`1<System.Guid>", Trigger, "System.Guid", Ct);
+
+    /// <summary>The gateway's interface method and its two implementations' methods; each has the raiser's <c>RaiseAsync</c> as its ONE caller.</summary>
+    internal static readonly IReadOnlyList<MemberSig> GatewayRaiseMembers =
+        [RaiseCreatingAction(Gateway), RaiseCreatingAction(EngineGateway), RaiseCreatingAction(NoEngine)];
 
     /// <summary>The child-record create (<c>POST /api/v1/child-records/{table}</c>).</summary>
     internal static readonly MemberSig ChildRecordCreate = Sig("Sprk.Bff.Api.Api.ChildRecordEndpoints", "CreateAsync",
@@ -73,6 +88,9 @@ public class IpCreatingActionWriterGuardTests
 
     /// <summary>uac-r2 ruling Q1-4: the writer's only caller is the raiser.</summary>
     internal static readonly IReadOnlySet<MemberSig> WriterCallers = new HashSet<MemberSig> { RaiserRaise };
+
+    /// <summary>uac-r2 pass 1 F3: the gateway's only caller is the same method.</summary>
+    internal static readonly IReadOnlySet<MemberSig> GatewayCallers = new HashSet<MemberSig> { RaiserRaise };
 
     /// <summary>The <c>IGenericEntityService</c> members each type may reference (by name).</summary>
     internal static readonly IReadOnlyDictionary<string, IReadOnlySet<string>> DataverseMembers = new Dictionary<string, IReadOnlySet<string>>(StringComparer.Ordinal)
@@ -102,6 +120,56 @@ public class IpCreatingActionWriterGuardTests
 
         Assert.True(problems.Count == 0, "uac-r2 ruling Q1-4: a right's creating Action is written as the application only by the raiser:\n  "
                                          + string.Join("\n  ", problems));
+    }
+
+    [Fact(DisplayName = "IP creating Action: the rules engine gateway is called only by the raiser's RaiseAsync")]
+    public void TheGatewayIsCalledOnlyByTheRaiser()
+    {
+        using var module = Bff();
+        var references = References(module);
+
+        var problems = new List<string>();
+        foreach (var member in GatewayRaiseMembers)
+        {
+            problems.AddRange(DeclarationProblems(module, member, "pinned target"));
+            // Only the interface method is called by the raiser (callvirt through the interface); a call through a concrete type must not exist.
+            problems.AddRange(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(
+                references, member, GatewayCallers, callers: member.Type == Gateway ? module : null));
+        }
+
+        problems.AddRange(DeclarationProblems(module, RaiserRaise, "pinned caller"));
+        Assert.True(problems.Count == 0,
+            "uac-r2 pass 1 F3: the gateway hands an Action to the rules engine, so it is called only after the acting user's AppendTo check and the "
+            + "Action write, that is, only by IpCreatingActionRaiser.RaiseAsync:\n  " + string.Join("\n  ", problems));
+    }
+
+    [Fact(DisplayName = "IP creating Action guard control (must fire): a gateway call outside the raiser, through the interface and through a concrete type")]
+    public void FiresOnAGatewayCallOutsideTheRaiser()
+    {
+        using var module = Controls();
+        var references = References(module).Where(r => r.Outer == Fixtures).ToList();
+
+        var viaInterface = IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, RaiseCreatingAction(Gateway), GatewayCallers);
+        var viaConcrete = IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, RaiseCreatingAction(EngineGateway), GatewayCallers);
+
+        Assert.Contains(viaInterface, p => p.StartsWith($"{Fixtures}::{nameof(IpCreatingActionWriterGuardControlFixtures.ForeignGatewayCall)}(", StringComparison.Ordinal));
+        Assert.Contains(viaConcrete, p => p.StartsWith($"{Fixtures}::{nameof(IpCreatingActionWriterGuardControlFixtures.ForeignConcreteGatewayCall)}(", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "IP creating Action guard control (must not fire): the allowed gateway caller passes; a method that only names the gateway does not fire")]
+    public void AnAllowedGatewayCallerPasses_AndANameOnlyDoesNotFire()
+    {
+        using var module = Controls();
+        var references = References(module).Where(r => r.Outer == Fixtures).ToList();
+        var allowed = new HashSet<MemberSig>
+        {
+            Sig(Fixtures, nameof(IpCreatingActionWriterGuardControlFixtures.ForeignGatewayCall), Gateway, "System.Guid"),
+        };
+
+        Assert.Empty(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, RaiseCreatingAction(Gateway), allowed, callers: module));
+        Assert.DoesNotContain(
+            IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, RaiseCreatingAction(Gateway), new HashSet<MemberSig>()),
+            p => p.Contains(nameof(IpCreatingActionWriterGuardControlFixtures.NameOnly), StringComparison.Ordinal));
     }
 
     [Fact(DisplayName = "IP creating Action: the writer and the raiser use only their pinned Dataverse members")]
@@ -237,9 +305,17 @@ internal static class IpCreatingActionWriterGuardControlFixtures
     internal static async Task ForeignRaise(IpCreatingActionRaiser raiser, Sprk.Bff.Api.Infrastructure.Dataverse.IDataverseUserClient user)
     {
         await raiser.AfterConfirmAsync(System.Guid.Empty, System.Guid.Empty, null, CancellationToken.None);
-        await IpCreatingActionRaiser.AfterStageMoveHookAsync(raiser, System.Guid.Empty, System.Guid.Empty, user, null,
+        await IpCreatingActionRaiser.AfterStageMoveHookAsync(() => raiser, System.Guid.Empty, System.Guid.Empty, user, null,
             Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
     }
+
+    internal static Task<IpRaiseOutcome> ForeignGatewayCall(IIpRulesEngineGateway gateway, System.Guid right) =>
+        gateway.RaiseCreatingActionAsync(right, right, null, IpCreatingTrigger.Created, right, CancellationToken.None);
+
+    internal static Task<IpRaiseOutcome> ForeignConcreteGatewayCall(RulesEngineIpGateway gateway, System.Guid right) =>
+        gateway.RaiseCreatingActionAsync(right, right, null, IpCreatingTrigger.Confirmed, right, CancellationToken.None);
+
+    internal static string NameOnly() => nameof(IIpRulesEngineGateway.RaiseCreatingActionAsync);
 
     internal static Task Update(Spaarke.Dataverse.IGenericEntityService entities) =>
         entities.UpdateAsync("sprk_event", System.Guid.Empty, [], CancellationToken.None);

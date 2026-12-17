@@ -307,6 +307,8 @@ public partial class IpStageChangeTests
     {
         _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"] =
             IpKeyFieldChangeTests.FilingTypeRow("TEST-PAT-UP", requiredFacts: null, requiredLinks: "MADRID_BASIC");
+        // Leaving Planned always reads the code (task 062): this type's code names the filing date, which the right has.
+        _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"]["sprk_creatingactioncode"] = "ASSET.FILING.RECORDED";
 
         Problem(await Change(new { sprk_stageid = Filed.ToString("D") }), StatusCodes.Status400BadRequest, IpErrorCodes.RequiredLinkMissing);
         _caller.Patches.Should().BeEmpty();

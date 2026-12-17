@@ -23,12 +23,21 @@ internal enum IpCreatingActionWriteOutcome
     /// <summary>This writer had already created this Action (a duplicate delivery, a second update): nothing written.</summary>
     AlreadyRaised,
 
-    /// <summary>A row the writer did not create holds the Action's id: left untouched, never counted, never raised.</summary>
+    /// <summary>A row the application wrote, but not this Action (another right or code), holds the Action's id: left untouched, never counted, never raised.</summary>
     IdTaken,
+
+    /// <summary>
+    /// A row the application did NOT write (another creator, or created on a user's behalf) holds the Action's id: left untouched, never counted,
+    /// never raised. Its own outcome so a later re-raise sweep can count and repair it (uac-r2 pass 1 F2: Core User and Office Add In User hold
+    /// Create on <c>sprk_event</c> at Deep depth, so a person can create a row at the deterministic id).
+    /// </summary>
+    IdForeign,
 }
 
-/// <summary>The write's outcome, the Action's id and a stable code (ids and codes only, ADR-015).</summary>
-internal sealed record IpCreatingActionWriteResult(IpCreatingActionWriteOutcome Outcome, Guid ActionId, string Code);
+/// <summary>The write's outcome, the Action's id, the trigger that id belongs to and a stable code (ids and codes only, ADR-015).</summary>
+/// <remarks>For <see cref="IpCreatingActionWriteOutcome.AlreadyRaised"/> the id and trigger are the EXISTING Action's, which may be the other
+/// trigger's than the one asked for (a right already docketed by its CREATED Action is not docketed again by a CONFIRMED one).</remarks>
+internal sealed record IpCreatingActionWriteResult(IpCreatingActionWriteOutcome Outcome, Guid ActionId, string Code, IpCreatingTrigger Trigger);
 
 /// <summary>
 /// spaarke-ip-module-r1 task 062 (uac-r2 rulings 2026-12-15 Q1/Q2, ruling 1d of 2026-12-16): THE fixed-body, app-only writer of a right's
@@ -51,7 +60,9 @@ internal sealed record IpCreatingActionWriteResult(IpCreatingActionWriteOutcome 
 /// <para><b>Idempotent (ruling Q2, option b, no schema).</b> The id is derived from (right, trigger) (<see cref="ActionIdOf"/>). Before the
 /// create the row at that id is read as the application: a row this writer created (<c>createdby</c> = the BFF's identity,
 /// <c>createdonbehalfby</c> null, the same right and code) is <see cref="IpCreatingActionWriteOutcome.AlreadyRaised"/>; any other row is
-/// <see cref="IdTakenCode"/>, left untouched. A create that fails is judged the same way (a race), and with no row at the id it is rethrown.</para>
+/// <see cref="IdForeignCode"/> (the application did not write it) or <see cref="IdTakenCode"/> (it did, for another right or code), left untouched.
+/// Before the create the OTHER trigger's id is read too: a creating Action this writer already wrote for the right (CREATED or CONFIRMED) is
+/// <see cref="IpCreatingActionWriteOutcome.AlreadyRaised"/> and no second one is written. A create that fails is judged the same way (a race), and with no row at the id it is rethrown.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <c>RecordCreationService</c> (no caller-chosen id; see above),
 /// <c>EngineEventCreator</c> (the engine's own Task writer: it needs a source Action and is pinned to the engine), and
 /// <c>IpWizardLinkWriter</c> (the shape copied here, for links). (2) Extension: none of them writes an Action for a right with a deterministic
@@ -79,8 +90,11 @@ internal sealed class IpCreatingActionWriter
     /// <summary>This writer's Action is already there.</summary>
     internal const string AlreadyRaisedCode = "ip_creating_action.already_raised";
 
-    /// <summary>A row this writer did not create holds the Action's id.</summary>
+    /// <summary>A row the application wrote, but not this Action, holds the Action's id.</summary>
     internal const string IdTakenCode = "ip_creating_action.id_taken";
+
+    /// <summary>A row the application did not write (another creator, or on a user's behalf) holds the Action's id; countable apart from <see cref="IdTakenCode"/>.</summary>
+    internal const string IdForeignCode = "ip_creating_action.id_foreign";
 
     private readonly IGenericEntityService _entities;
     private readonly IRecordOwnershipResolver _ownership;
@@ -111,6 +125,13 @@ internal sealed class IpCreatingActionWriter
         if (await HolderAsync(id, ct).ConfigureAwait(false) is { } existing)
             return Judge(existing, spec, id, me);
 
+        // One creating Action per right (uac-r2 pass 1 F1): when this writer already holds the OTHER trigger's Action for the right (own row,
+        // by the same judgment), write nothing. The caller hands that existing Action to the engine again (idempotent there).
+        var other = spec.Trigger == IpCreatingTrigger.Created ? IpCreatingTrigger.Confirmed : IpCreatingTrigger.Created;
+        var otherId = ActionIdOf(spec.RightId, other);
+        if (await HolderAsync(otherId, ct).ConfigureAwait(false) is { } otherHeld && IsOurs(otherHeld, spec, me))
+            return new IpCreatingActionWriteResult(IpCreatingActionWriteOutcome.AlreadyRaised, otherId, AlreadyRaisedCode, other);
+
         var row = new Entity(Table, id)
         {
             [TypeCodeColumn] = spec.ActionCode,
@@ -128,7 +149,7 @@ internal sealed class IpCreatingActionWriter
         try
         {
             await _entities.CreateAsync(row, ct).ConfigureAwait(false);
-            return new IpCreatingActionWriteResult(IpCreatingActionWriteOutcome.Created, id, CreatedCode);
+            return new IpCreatingActionWriteResult(IpCreatingActionWriteOutcome.Created, id, CreatedCode, spec.Trigger);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -140,19 +161,30 @@ internal sealed class IpCreatingActionWriter
         }
     }
 
+    /// <summary>Whether this writer wrote <paramref name="held"/> for <paramref name="spec"/>: created by the application's identity, not on a
+    /// user's behalf, for the same right and code.</summary>
+    private static bool IsOurs(Entity held, IpCreatingActionSpec spec, Guid me) =>
+        WrittenByApplication(held, me)
+        && held.GetAttributeValue<EntityReference>(RightColumn)?.Id == spec.RightId
+        && string.Equals(held.GetAttributeValue<string>(TypeCodeColumn), spec.ActionCode, StringComparison.Ordinal);
+
+    private static bool WrittenByApplication(Entity held, Guid me) =>
+        me != Guid.Empty
+        && held.GetAttributeValue<EntityReference>(CreatedByColumn)?.Id == me
+        && held.GetAttributeValue<EntityReference>(CreatedOnBehalfByColumn) is null;
+
     private IpCreatingActionWriteResult Judge(Entity held, IpCreatingActionSpec spec, Guid id, Guid me)
     {
-        var ours = me != Guid.Empty
-                   && held.GetAttributeValue<EntityReference>(CreatedByColumn)?.Id == me
-                   && held.GetAttributeValue<EntityReference>(CreatedOnBehalfByColumn) is null
-                   && held.GetAttributeValue<EntityReference>(RightColumn)?.Id == spec.RightId
-                   && string.Equals(held.GetAttributeValue<string>(TypeCodeColumn), spec.ActionCode, StringComparison.Ordinal);
-        if (ours)
-            return new IpCreatingActionWriteResult(IpCreatingActionWriteOutcome.AlreadyRaised, id, AlreadyRaisedCode);
+        if (IsOurs(held, spec, me))
+            return new IpCreatingActionWriteResult(IpCreatingActionWriteOutcome.AlreadyRaised, id, AlreadyRaisedCode, spec.Trigger);
 
+        // Foreign = not written by the application (a person can: Core User and Office Add In User hold Create on sprk_event). Counted apart.
+        var foreign = !WrittenByApplication(held, me);
+        var code = foreign ? IdForeignCode : IdTakenCode;
         _logger.LogWarning("[IP-ENGINE] creating action id held by another row; left untouched | RightId: {RightId} | ActionId: {ActionId} | Code: {Code}",
-            spec.RightId, id, IdTakenCode);
-        return new IpCreatingActionWriteResult(IpCreatingActionWriteOutcome.IdTaken, id, IdTakenCode);
+            spec.RightId, id, code);
+        return new IpCreatingActionWriteResult(
+            foreign ? IpCreatingActionWriteOutcome.IdForeign : IpCreatingActionWriteOutcome.IdTaken, id, code, spec.Trigger);
     }
 
     /// <summary>

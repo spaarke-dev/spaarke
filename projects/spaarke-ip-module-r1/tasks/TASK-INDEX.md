@@ -59,7 +59,7 @@
 | 056 | Phase 2 deploy: schema sync, BFF through the uac-r2 gate, wizard page, verification | 2 | 🔲 [open] | 050-055, 048 | W15 |
 | 060 | Schema: sprk_iprenewal (next period only, no rule columns), form, subgrid, views (FR-21) | 3 | 🟡 [merged 2026-12-11; uac-r2 accepted; live steps (schema, roles, probe, Read grant, UI deploy) need owner go; quote/order/invoice link type open] | 050, 040 | W13 |
 | 061 | IP fact read model endpoint (FR-23) | 3 | ✅ [completed 2026-12-13: uac-r2 pass 2 accepted at 8f8e4828b3; merged 4378a9eba9 (owner go); #4259, #4260 filed] | 003, 023, 026, 051 | W13 |
-| 062 | Rules engine seam: gateway, creating-Action raise (incl. the wizard-member creating Action, moved from 037 b4, owner 2026-12-15), no-engine default, stub engine (FR-23) | 3 | 🔲 [open] | 061, 037 | W14 |
+| 062 | Rules engine seam: gateway, creating-Action raise (incl. the wizard-member creating Action, moved from 037 b4, owner 2026-12-15), no-engine default, stub engine (FR-23) | 3 | ✅ [merged d79ca68be3, uac-r2 AGREE at 6dfdafada9] | 061, 037 | W14 |
 | 063 | Engine-output renewal endpoint: next-period row, tasks, next renewal date; completion Action (FR-21) | 3 | 🔲 [open] | 060, 062 | W16 |
 | 064 | Pay/abandon decision closure and provider-managed renewal scope (FR-22) | 3 | 🔲 [open] | 063, 023 | W17 |
 | 065 | Stub-engine end-to-end tests and schema review (FR-21, FR-22, FR-23) | 3 | 🔲 [open] | 064 | W18 |
