@@ -84,3 +84,110 @@ Owner: "yes renewals rules should be in the rules engine". The rules engine comp
 ## Owner decision 2026-12-17: user-editable renewal columns (question A)
 
 Owner: "yes payer and money". Users edit the payer, money, agent confirmation and basis-fact groups directly (generic update, check as user, write as app). Decision, outcome and pipeline move only through the renewal's tasks and W5 (task 064); they are refused on the generic update with ip_renewal_column_not_user_editable, as are the engine-only groups. This settles uac-r2 condition 4's "basis facts" inconsistency: basis facts are user-editable, and are inputs to the next engine run that W3 never writes back.
+
+## 063a: the writer (2026-12-17, branch ip-r1/task-063)
+
+Slice 063a builds W3's writer only. Later slices: the user paths (RecordTableRules entry, `IpRenewalRules`, invoice lookup, delete refusal) and the design/contract/data-model docs.
+
+### Design
+
+- **Payload.** `Services/Ip/Renewals/IpRenewalPeriod.cs` is a sealed class (no record copy constructor) with one private constructor and ONE factory, `FromIntent(RaiseRenewalIntent intent, Guid rightId, string releaseId, Guid runId)`. Every value comes from the engine's intent and run (uac-r2 ruling 2b). `PeriodsCovered` = through − period + 1, or 1. `DesignItemId` (Guid?) is kept for later and is always null. The intent's `DesignItem` (string?) is carried as `DesignItemKey`; a non-null key is Refused `ip_renewal.design_item_unsupported` until rules task 405 resolves it to a Guid.
+- **Writer.** `IpRenewalPeriodWriter.WriteAsync(IpRenewalPeriod, CancellationToken)`: concrete, scoped (IpModule), sealed, no interface, no principal. App-only: `createdonbehalfby` null, no requester, `sprk_createdbyperson` null.
+- **Results.** Written, Updated, AlreadyWritten, Refused(code) (final; Warning) and Unavailable(code) (retryable; Warning: `ip_renewal.busy` for a held lease, `ip_renewal.unavailable` for a lease-store, read or write fault). Logs carry ids and codes only (exception type name, never its message).
+- **One transaction.** `IGenericEntityService.ExecuteTransactionAsync` with the row's Create or Update and the `UpdateRequest` of `sprk_ipright.sprk_nextrenewaldate` (skipped when the intent gives no next renewal date). The writer writes no `sprk_event` Tasks: they are the engine's CreateTask intents.
+- **Pure rules.** `IpRenewalPeriodRules.Decide` (no I/O) holds the invariant. The writer reloads the right, reads the row at the period's id and the right's rows, and applies the decision.
+- **Reload.** The right is reloaded app-only by id (`statecode`, `sprk_familyid`). An unknown, inactive or non-IP right is Refused `ip_renewal.right_unavailable`, one generic code.
+- **Owner.** `IRecordOwnershipResolver` over `RecordOwnershipContext.ForChild(row)` (the right and the family stamp, secure-if-any), resolved at write time. Not Owned: Refused `ip_renewal.owner_unresolved`, nothing written. An update never asks for, or writes, an owner.
+- **Race.** A per-right lease `ip-renewal-write:{right}` (2 minutes) through `IScheduledJobLease`, the task 143 / `AssignedAccessCreateGrantJobHandler` pattern, without its wait loop: a held lease is Unavailable `ip_renewal.busy` at once and the engine retries. The row id is deterministic (`RowIdOf`: SHA-256 v8 of right, design item, period; the creating-Action writer's derivation) and created with Create, never upserted. A collision fails the whole transaction (the right is untouched); the row at the id is re-read and judged once more. With no row at the id, the fault is Unavailable.
+
+### The invariant (uac-r2 binding additions (a) and (b))
+
+The checks key only on what W3 can verify: the row id and `createdby` = the BFF identity with `createdonbehalfby` empty. They never rely on a stored period number, due date or other engine-only value matching.
+
+- **Row at the period's id, not written by the app** (a person created it, or on someone's behalf): Refused `ip_renewal.id_foreign`, Warning, never adopted or touched.
+- **Row at the id, the app's, open** (`IpFactCodes.IsOpenOutcome`): AlreadyWritten when the stored engine values equal the payload; otherwise Updated. The update overwrites `EngineColumns` only, and the right's next renewal date. When someone other than the app modified the row last (`modifiedby` not the app, or `modifiedonbehalfby` set), the update logs Warning `ip_renewal.engine_value_restored` (ids and code). A user-edited engine value is restored; it never refuses the engine's period. A plain engine recalculation (row last modified by the app) logs Information only.
+- **Row at the id, the app's, not open** (recorded, not payable, cancelled): AlreadyWritten with the same values (a re-send), otherwise Refused `ip_renewal.period_recorded` (recorded) or `ip_renewal_period_not_open` (not payable, cancelled). History is not rewritten. Here the stored values only choose between two no-write answers.
+- **No row at the id.** The right's other rows are scanned. Only rows the app wrote count; rows a person created natively are ignored by the invariant. A W3 row's period is the one its id encodes (the ids of periods 1 to 200 are recomputed), never its stored number. An app row at no W3 id (onboarding's import writer, task 070) counts at its stored period, the only evidence.
+  - A period ≤ lastRecordedPeriod is Refused `ip_renewal.period_recorded`. lastRecordedPeriod is the max over recorded rows of period + covered − 1 (`IpFactCodes.LastPeriodCovered`).
+  - Any other open period is Refused `ip_renewal_period_not_open` (the existing `IpRefusalCodes.RenewalPeriodNotOpen`).
+  - Otherwise the period is Written.
+- **Shape.** A period outside 1 to 200, a through period below the period or above 200, or an unknown `basisDateKind` is Refused `ip_renewal.payload_invalid`.
+
+### Columns
+
+- **Engine-only** (`IpRenewalPeriodWriter.EngineColumns`; written on create, overwritten on update): `sprk_rightid`, `sprk_designitemid` (null), `sprk_periodnumber`, `sprk_periodscovered`, `sprk_basisdate`, `sprk_basiskind` (FILING 100000000, GRANT …01, REGISTRATION …02, IR_DATE …03, EXPIRY …04), `sprk_duedate`, `sprk_graceperiodend`, `sprk_instructiondeadline`, `sprk_engineruleref` (rule key), `sprk_engineruleversion` (rule version, invariant text).
+- **Create only:** `sprk_name` ("Year 4", "Term 2", "Year 4-6" for a block), `sprk_regardingipfamily` (the right's family), `sprk_originalduedate` (= due date) and the resolver's owner. `sprk_outcome` = Paid by another channel when `paidOtherChannel` is set (contract 1.2.0), so the row is recorded at once.
+- **No column, so not stored:** the period kind (used in the name only), the release and the run id (logged), the intent id (the row id is the idempotency key), and the Task intent ids.
+- **Never written by W3:** the basis facts (`sprk_entitysizeapplied`, `sprk_claimscount`, `sprk_classordesigncount`), decision, decision actor, decided by and on, reason, payer, paid on, money, amount basis, quote and order links, invoice, pipeline, agent confirmation, classes renewed, manually pinned, due with grant fee, the landing columns and `sprk_createdbyperson`.
+
+### Census, creator column and guards
+
+- The task 038 IP create census (`IpOwnerRuleCensusTests.Census`) lists `IpRenewalPeriodWriter.CreateAsync` (`ForChild(row)`, `if (!owner.IsOwned)`).
+- `RecordOwnerAssignmentCensusTests`: a Routed entry (`IpRenewalPeriodWriter.cs`, `sprk_iprenewal`, 1) and a PersonLessWriters entry ("scheduled renewal periods: nobody asked"). The row is built and handed to its `CreateRequest` in one member (`CreateAsync`), because the census does not see a create handed over in another member.
+- **Creator column (scope addition, forced by an existing guard).** A Routed child table must carry `sprk_createdbyperson` (`EveryChildTableTheServerCreatesCarriesTheCreatorPersonColumn`, no exemptions). `sprk_iprenewal` had no such column. Following `sprk_ipwizardrun`:
+  - `Set-IpRenewalSchema.ps1` creates the column;
+  - `Set-ChildRecordCreatorPersonSchema.ps1` lists the table (`$Tables`, `$SolutionHomes` SpaarkeMaster) and secures it;
+  - `RecordCreatorPerson.StampedChildTables` lists it;
+  - `CreatorPersonColumnSecuredGuardTests.SecuredOnlyByDeployScript` carries it until the task 067 Entity.xml sync;
+  - the `ExternalDocumentNarrowingGuardTests` snapshot includes it.
+
+  W3 leaves the column empty. The column is not in `ProvenanceOnlyTables`, the default for children: **uac-r2 to confirm.**
+- `IpRenewalPeriodWriterCallerGuardTests` (IL scan, the 062 shape):
+  - `WriteAsync` and `FromIntent` each have an EMPTY allow-list;
+  - the payload has one private, parameterless constructor and no `<Clone>$`, and `FromIntent` is its only static method returning it;
+  - the writer is sealed, has no interfaces and no subclass;
+  - must-fire controls: a call, an await, a method group, a lambda, and a factory call plus a factory lambda;
+  - must-not-fire controls: an allowed caller, a name only;
+  - documented: rules task 405's executor adds itself under uac-r2 review; `InteractiveRulesService.CommitAsync` is never listed.
+- `DerivationServerOwnedColumnsSnapshotTests` does not apply: it pins `IRowDerivation` declarations (the bulk path), and W3 is not a derivation.
+- **W5-only column guard (uac-r2 addition (d)):** none exists today (grep of tests/Spaarke.ArchTests for `sprk_outcome`, `sprk_decision`, `sprk_pipeline`, W5). **For 064:** the guard 064 adds for who writes the W5-only columns must list `IpRenewalPeriodWriter` (the `sprk_outcome` = Paid by another channel at create) as the only other writer.
+
+### Dependencies and follow-ups
+
+- **064:** the completion raise `IpRenewalCompletion` (§2.4) for a period W3 writes as Paid by another channel (W3 records it; it raises nothing). The W5-only column guard above.
+- **405:** resolve the intent's design item key to a `sprk_ipdesignitem` id; add the executor method to both pins under uac-r2 review.
+- **Docs slice:** contract §2.4 / 1.3.0 G-2 `lastRecordedPeriod` wording (now counts through periods covered); §3.3 payload (no tasks, `paidOtherChannel`, `throughPeriodNumber`); design §9.3; `docs/data-model/sprk_iprenewal.md` (the creator column; who writes the outcome at create).
+
+### Tests and counts
+
+- New tests: `tests/unit/domain/Ip/IpRenewalPeriodRulesTests.cs` (pure rules) and `tests/integration/data-mutation/Ip/IpRenewalPeriodWriterTests.cs`. The latter is compiled into `tests/unit/Sprk.Bff.Api.Tests` as 062's are, and runs the writer over a scripted application Dataverse whose transaction is all or nothing and refuses a second create of one id. Together they are 37 tests (filter `IpRenewal`), all passing.
+  - They cover every invariant branch, the id collision (own row: AlreadyWritten; foreign row: id_foreign), the busy lease (Unavailable `ip_renewal.busy`, nothing read; the writer releases its own lease), basis-fact survival, a user's native edit of the period number and due date (restored, Warning, not refused), paidOtherChannel (recorded, re-send AlreadyWritten, the next period not blocked), and a failed row write (no next-renewal-date change; Unavailable).
+- `IpFactReadModelTests.Renewal_LastRecordedPeriod_CountsThroughThePeriodsARecordedBlockCovers`: lastRecordedPeriod counts through the periods covered.
+- `tests/Spaarke.ArchTests/IpRenewalPeriodWriterCallerGuardTests.cs`: 10 tests (the pins and their controls).
+- **Guards updated:** the census (Routed and PersonLessWriters), the task 038 IP create census (`IpOwnerRuleCensusTests`), `CreatorPersonColumnSecuredGuardTests.SecuredOnlyByDeployScript` and the `ExternalDocumentNarrowingGuardTests` StampedChildTables snapshot.
+- **Final counts:**
+  - `dotnet build src/server/api/Sprk.Bff.Api/`: 0 errors, 0 warnings.
+  - `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter "FullyQualifiedName~Ip"`: 10,458 passed, 0 failed, 10 skipped.
+  - Full `dotnet test tests/Spaarke.ArchTests`: 3,798 passed, 0 failed (after the task 038 census entry; the run before it had 1 failure, which that entry fixed).
+
+### Mutation evidence
+
+Each mutation was applied alone, the named tests run, and the file restored with git (scratchpad script, not committed). Every mutation fails at least one test:
+
+| # | Mutation | Failing tests |
+|---|---|---|
+| M1 | The `period <= lastRecorded` refusal removed | Rules `APeriodAtOrBelowTheLastRecorded_IsRefused_CountingThroughThePeriodsCovered`, `AnApplicationRowAtNoW3Id_CountsAtItsStoredPeriod`; writer `APeriodAtOrBelowTheLastRecorded_IsRefused` |
+| M2 | The other-open-period refusal disabled | Rules `ADifferentPeriod_WhileOneIsOpen_IsRefused`, `TheOpenPeriodScan_ReadsAW3RowsPeriodFromItsId_NotFromTheStoredNumber`; writer `ADifferentPeriod_WhileOneIsOpen_IsRefused_WithAWarning` |
+| M3 | A W3 row's period read from the stored number, not the id | Rules `TheOpenPeriodScan_ReadsAW3RowsPeriodFromItsId_NotFromTheStoredNumber` |
+| M4 | Periods covered ignored in W3's lastRecorded | Rules `APeriodAtOrBelowTheLastRecorded_…CountingThroughThePeriodsCovered`; writer `APeriodAtOrBelowTheLastRecorded_IsRefused` |
+| M5 | The foreign-id check removed | Rules `ARowAtTheIdTheApplicationDidNotWrite_IsRefusedAsForeign_NeverAdopted`; writer `ARowAtTheIdThatAPersonCreated_IsRefusedAsForeign_AndLeftUntouched`, `ACreateThatMeetsARowAPersonCreated_IsRefusedAsForeign` |
+| M6 | The update also clears a basis fact (`sprk_claimscount`) | Writer `AUsersBasisFactAndUserColumns_SurviveARerunWithNewDates_WhileTheEngineColumnsUpdate`, `TheSameOpenPeriod_WithNewDates_UpdatesOnlyTheEngineColumns_AndTheNextRenewalDate` |
+| M7 | The restore Warning dropped | Rules `AUserEditedPeriodNumberOrDueDate_IsRestored_AndNeverRefusesTheEnginesPeriod`; writer `AUsersNativeEditOfThePeriodNumberOrDueDate_IsRestored_WithAWarning_AndTheEnginesPeriodIsNotRefused` |
+| M8 | A BFF method in the writer calling `FromIntent` and `WriteAsync` | ArchTests "no BFF method calls IpRenewalPeriod.FromIntent outside the (empty) allow-list", "no BFF method calls IpRenewalPeriodWriter.WriteAsync outside the (empty) allow-list" |
+| M9 | The read model's lastRecordedPeriod reverted to the period only | `IpFactReadModelTests.Renewal_LastRecordedPeriod_CountsThroughThePeriodsARecordedBlockCovers` |
+
+The first M2 (`if (false)`) did not compile (CS0162 is an error here); it was re-run as `Outcome == -1`.
+
+### Known limits
+
+- **K1. A recorded row's span is its stored `sprk_periodscovered`.** No other evidence of a block payment exists. A native user edit of that column on a recorded row moves lastRecordedPeriod, and can refuse an engine period (`ip_renewal.period_recorded`). The user-path slice refuses the column on the generic update; native Write on the table is uac-r2's exposure.
+- **K2. An app row at no W3 id** (an onboarding import) counts at its stored period number.
+- **K3. A row whose `sprk_rightid` a person natively re-pointed:**
+  - a W3 row moved away from the right drops out of the right's scan, but is still found and restored at its id when its period is re-sent;
+  - a W3 row moved in from another right counts at its stored period (it is at no W3 id of this right).
+- **K4. The restore Warning keys on `modifiedby`.** A user edit of a user-editable column (a basis fact) followed by an engine recalculation also logs `engine_value_restored`. A false positive in a Warning only; no write differs.
+- **K5. The currency is not set.** W3 writes no money column, so it sets no `transactioncurrencyid`; whoever first writes money sets it (the user-path slice).
+- **K6. Not read by W3:** `sprk_manuallypinned` and `sprk_duewithgrantfee` (R-07). The engine owns pinning and grant-fee anchoring; W3 overwrites the engine-only dates it is given.
+- **K7. A re-send with `paidOtherChannel` for an already open row** updates its engine columns but does not set the outcome (outcome is W5's; W3 sets it at create only).
+- **K8. Per-design renewals** are refused until 405 (design item null only). With a non-null design item, the alternate key also applies.
+- **K9. BFF hygiene (§10):** the publish-size delta was not measured in this slice. The change is three source files, with no package.
