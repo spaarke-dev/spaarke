@@ -207,7 +207,7 @@ $RenewalColumns = @(
     # carries it (RecordOwnerAssignmentCensusTests). The W3 writer acts for nobody, so it stays empty on every row W3 writes. Created here,
     # unsecured and empty, in this table's solution (the sprk_ipwizardrun precedent); scripts/Set-ChildRecordCreatorPersonSchema.ps1 then
     # secures it (its empty-before-securing gate), grants its profiles and verifies it.
-    L 'sprk_createdbyperson' 'sprk_CreatedByPerson' 'Created By (Person)' 'systemuser' 'The PERSON a renewal row was created for. Stamped by the BFF only (field-secured by scripts/Set-ChildRecordCreatorPersonSchema.ps1); empty for a period the rules engine wrote (nobody asked).' -Delete 'RemoveLink' -Rel 'sprk_systemuser_sprk_iprenewal_createdbyperson'
+    L 'sprk_createdbyperson' 'sprk_CreatedByPerson' 'Created By (Person)' 'systemuser' 'The PERSON a renewal row was created for. Stamped by the BFF only (field-secured by scripts/Set-ChildRecordCreatorPersonSchema.ps1); empty for a period the rules engine wrote (nobody asked). Provenance only: never read for access (ProvenanceOnlyTables).' -Delete 'RemoveLink' -Rel 'sprk_systemuser_sprk_iprenewal_createdbyperson'
     # Access stamp
     L 'sprk_regardingipfamily' 'sprk_RegardingIPFamily' 'Regarding IP Family' $Family 'The family core-ancestor stamp (ADR-034): the family of the right. Written by the BFF.' -Rel 'sprk_ipfamily_iprenewal_regardingipfamily'
 ) + (Get-LandingColumns)
