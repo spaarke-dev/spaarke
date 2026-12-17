@@ -274,6 +274,42 @@ public class ActionPlanEvaluatorTests
         (await rig.EvaluateAsync()).Code.Should().Be(ActionEvaluationCodes.RightRunUntrusted);
     }
 
+    [Fact(DisplayName = "412 ruling 2 (must-fire): an IP-shaped Action (app-created, unstamped) is re-evaluated on its evaluate run's right; a changed current right is right_link_mismatch")]
+    public async Task AnIpShapedAction_IsReEvaluatedOnItsRunsRight_AndAChangedRightIsRefused()
+    {
+        // The creating Action as IP writes it: app-only for nobody, active, no origin 5, no stamps, no engine right, its right link set.
+        var rig = await Rig.CreateAsync(link: Right);
+        var action = rig.Rows.Rows[EvaluationRig.ActionId];
+        action["sprk_eventtypecode"] = "ASSET.FILING.RECORDED";
+        action["createdby"] = new EntityReference("systemuser", RunRowsFake.AppIdentity);
+        action["modifiedby"] = new EntityReference("systemuser", RunRowsFake.AppIdentity);
+        action[EventStateColumns.StateCode] = new OptionSetValue(EventStatusCode.StateActive);
+        EvaluateActionJobHandler.ClaimsEngine(action).Should().BeFalse("IP's creating Action is not an engine row");
+
+        // Its run, as the job IP's raise enqueues makes it (the default pass; no pass key, no as-of).
+        var outcome = await rig.Eval.Handler().ProcessAsync(EvaluationRig.Job(new EvaluateActionPayload(EvaluationRig.ActionId, Right)), CancellationToken.None);
+        outcome.Status.Should().Be(Sprk.Bff.Api.Services.Jobs.JobStatus.Completed);
+
+        var evaluated = await rig.EvaluateAsync();
+        evaluated.Code.Should().BeNull();
+        evaluated.RightId.Should().Be(Right, "re-evaluated on the right its trusted run recorded");
+
+        // The Action's current right changes (a re-file through the BFF, the application's own write): never evaluated on the new right.
+        rig.Rows.ForeignWrite(EvaluationRig.ActionId, new Dictionary<string, object>
+        {
+            [EngineEventRegardingLock.RightColumn] = new EntityReference("sprk_ipright", OtherRight),
+        });
+        var writes = rig.Writes;
+
+        var refiled = await rig.EvaluateAsync();
+
+        refiled.Plan.Should().BeNull();
+        refiled.RightId.Should().BeNull();
+        refiled.Code.Should().Be(ActionEvaluationCodes.RightLinkMismatch);
+        (await rig.Evaluator.TrustedRightAsync(EvaluationRig.ActionId, CancellationToken.None)).Code.Should().Be(ActionEvaluationCodes.RightLinkMismatch);
+        rig.Writes.Should().Be(writes, "nothing written, no run started");
+    }
+
     /// <summary>The evaluator over <see cref="EvaluationRig"/>'s rows, recorder, facts and store; the run search answered over the rows.</summary>
     internal sealed class Rig
     {
