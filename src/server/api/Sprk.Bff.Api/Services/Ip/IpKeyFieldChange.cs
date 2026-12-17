@@ -395,18 +395,20 @@ internal static class IpKeyFieldChange
     /// the row's version and owning team, and for a right its links (the required-link check asks for their link-type codes). Shared
     /// by the key-field change and the stage change (<see cref="IpStageChange"/>). The failure is the HTTP answer: a row the caller
     /// cannot read and a missing row are one 404; a read that did not answer is 500 <see cref="IpErrorCodes.CheckFailed"/>.
+    /// <paramref name="extraColumns"/> (task 062): plain column names also selected and left on <see cref="StoredRow.Row"/> only.
     /// </summary>
     internal static async Task<(StoredRow? Stored, IResult? Failure)> ReadStoredAsync(
-        string entity, Guid id, IDataverseUserClient user, string traceId, CancellationToken ct)
+        string entity, Guid id, IDataverseUserClient user, string traceId, CancellationToken ct, IReadOnlyList<string>? extraColumns = null)
     {
         var fields = FieldsByTable[entity];
         var contextFields = entity == IpFamilyInvariant.RightTable ? ContextFields : [];
         var path = $"{EntitySetByTable[entity]}({id:D})";
 
         // Task 030: the owning team too, as read before the write — whether a moved right WAS isolated (the after-re-file step).
-        var stored = await user.GetAsync(
-                $"{path}?$select={string.Join(",", fields.Concat(contextFields).Select(SelectName))},versionnumber,{OwningTeamValue}", ct)
-            .ConfigureAwait(false);
+        // Task 062: extraColumns are plain columns a caller wants on StoredRow.Row only (the stage change reads the right's two base dates);
+        // they are never merged into Values, so no rule check sees them.
+        var select = string.Join(",", fields.Concat(contextFields).Select(SelectName).Concat(extraColumns ?? []));
+        var stored = await user.GetAsync($"{path}?$select={select},versionnumber,{OwningTeamValue}", ct).ConfigureAwait(false);
         if (!stored.IsSuccess)
         {
             return (null, stored.StatusCode is StatusCodes.Status403Forbidden or StatusCodes.Status404NotFound

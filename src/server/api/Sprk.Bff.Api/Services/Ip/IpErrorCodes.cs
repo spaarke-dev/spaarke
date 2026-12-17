@@ -151,6 +151,10 @@ public static class IpErrorCodes
     /// AppendTo on the stage and the closed reason) could not be established, so nothing was written. Never treated as allowed. 403.</summary>
     public const string CloseAccessUnverified = IpRefusalCodes.CloseAccessUnverified;
 
+    /// <summary>Task 062 (owner decision 2026-12-17): a routine move out of Planned for a right with neither a filing date nor a national
+    /// phase entry date, whose filing type raises a creating Action. Nothing was written. 400.</summary>
+    public const string BaseDateRequired = IpRefusalCodes.BaseDateRequired;
+
     /// <summary>Task 023 criterion 4 (slice C): a right written ALREADY closed for a non-routine reason (abandoned, withdrawn,
     /// surrendered, stop prosecution) on a path that cannot record the Decision (the create). Create the right open, then close it
     /// through <c>PATCH /api/ip/rights/{id}/stage</c>, which writes the close and its Decision Record together. Nothing was written. 400.</summary>

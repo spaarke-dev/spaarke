@@ -58,8 +58,12 @@ public partial class IpStageChangeTests
             ["_sprk_familyid_value"] = Family.ToString("D"),
             ["_owningteam_value"] = Guid.NewGuid().ToString("D"),
             ["versionnumber"] = Version,
+            // Task 062 (owner decision 2026-12-17): leaving Planned needs a base date, so the default right has its filing date.
+            ["sprk_filingdate"] = "2026-03-14",
+            ["sprk_nationalphaseentrydate"] = null,
         };
         _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"] = IpKeyFieldChangeTests.FilingTypeRow("TEST-PAT-UP", requiredFacts: null);
+        _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"]["sprk_creatingactioncode"] = "ASSET.FILING.RECORDED";
         _caller.Rows[$"sprk_countryregion_refs({Office:D})"] = IpKeyFieldChangeTests.OfficeRow("TT");
         _caller.Rows["sprk_iprightlinks"] = new Dictionary<string, object?> { ["value"] = Array.Empty<object>() };
         _caller.Rows["WhoAmI()"] = new Dictionary<string, object?> { ["UserId"] = ActingUser.ToString("D") };

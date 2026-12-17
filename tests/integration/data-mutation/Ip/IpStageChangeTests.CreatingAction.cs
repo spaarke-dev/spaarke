@@ -126,9 +126,11 @@ public partial class IpStageChangeTests
     }
 
     [Fact]
-    public async Task Raise_PlannedToPending_WithNoBaseDate_IsAllowed_AndRaisesNothing()
+    public async Task Raise_WhenTheServerReadFindsNoBaseDate_TheMoveStands_AndRaisesNothing()
     {
-        // No filing type's required facts can name a base date (IpClassification.FactColumns), so the classification admits this move.
+        // Owner decision 2026-12-17: the caller's read of the stored right must show a base date for a move out of Planned (see
+        // IpStageChangeTests.BaseDate.cs). This is the narrow window after it: the application's later read finds none (the date was
+        // cleared in between), the move stands and the raiser declines with no_base_date.
         _raiseFilingDate = null;
 
         var result = await ChangeAndRaise(new { sprk_stageid = Filed.ToString("D") }, RaiserForStage());
@@ -188,6 +190,20 @@ public partial class IpStageChangeTests
         result.Should().BeOfType<NoContent>();
         _caller.Patches.Should().ContainSingle();
         _raiseActions.Should().ContainSingle("the Action stands; only the engine call failed");
+    }
+
+    [Fact]
+    public async Task Raise_AnUnavailableEngine_LeavesTheResultUnchanged()
+    {
+        // Owner decision B, 2026-12-17: a retryable engine fault is logged like a refusal and never changes the move's 204.
+        _raiseEngine.Outcome = new IpRaiseOutcome(IpRaiseOutcomeKind.Unavailable, "rules.ip_entry.unavailable");
+
+        var result = await ChangeAndRaise(new { sprk_stageid = Filed.ToString("D") }, RaiserForStage());
+
+        result.Should().BeOfType<NoContent>();
+        _caller.Patches.Should().ContainSingle();
+        _raiseEngine.Calls.Should().ContainSingle();
+        _raiseActions.Should().ContainSingle("the Action stands");
     }
 
     [Fact]
