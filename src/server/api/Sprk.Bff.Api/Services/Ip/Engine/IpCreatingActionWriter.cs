@@ -39,7 +39,7 @@ internal sealed record IpCreatingActionWriteResult(IpCreatingActionWriteOutcome 
 /// <para><b>Fixed body (ruling Q1).</b> Exactly <see cref="BodyColumns"/>: the type code, the base date (date only), the right
 /// (<c>sprk_regardingipright</c>) and the name (the code), plus the owner the resolver answers. <c>RecordTableRules</c> asks no ADR-024 resolver
 /// field of a <c>sprk_event</c>, so none is written. Never written: the origin (<c>sprk_source</c>, 5 is the engine's), the engine's writer-only
-/// stamps, <c>sprk_engineright</c>, <c>sprk_eventtype_ref</c>, <c>sprk_regardingevent</c>, and any assignee, owner (other than the resolver's),
+/// stamps, the engine-right lookup, <c>sprk_eventtype_ref</c>, <c>sprk_regardingevent</c>, and any assignee, owner (other than the resolver's),
 /// access or landing column. No <c>RecordRequester</c> is named, so no creator person is stamped either.</para>
 /// <para><b>App-only, never on a user's behalf (ruling 1d).</b> It creates through <see cref="IGenericEntityService"/> as the application, so
 /// <c>createdonbehalfby</c> stays null. It is not a <c>RecordCreationService</c> create: that path takes no caller-chosen id
