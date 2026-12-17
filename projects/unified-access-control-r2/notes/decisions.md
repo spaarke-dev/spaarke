@@ -2601,3 +2601,8 @@ K: the window constants are pinned to literals, not to their sources; follow-up 
   - The Console notices list stays owner-scoped. The wider Read applies to model-driven views and Advanced Find.
   - Source fix: role XML plus feature-role-privileges.json, as 1.4.0.1, reviewed here before the ACME import.
   - ACME expected diff: Core User −6 privileges with Read unchanged; Basic User +Read at Basic; Ontology Service +AppendTo ×2 at Global.
+- 2026-12-17: FactCaller.ForUser callers on master (IP sync question).
+  - TimelineService ×2 and FactResolverCandidateAccess are allowed: display only, or narrow-only.
+  - InteractiveRulesService.EvaluateAsync is allowed only while RightSource is unset, because its commit would feed user-read facts into an engine write (ruling 2b). This is already enforced by RightSourceWiringGuardTests (f366c81edf).
+  - Wiring RightSource comes back here with the background-facts precondition and the open preview-differs ruling.
+  - IP sync merge 2f0af4327a: Opus review running.
