@@ -379,16 +379,37 @@ public class EngineEventRegardingLockPathTests
         _ownership.Invocations.Should().BeEmpty();
     }
 
-    [Theory(DisplayName = "408b must not fire: the re-file core lets a person's event be re-filed and re-typed")]
-    [MemberData(nameof(Changes))]
-    public async Task RefileCore_APersonsEvent_GoesOn(string change)
+    [Theory(DisplayName = "408b must not fire: the re-file core lets a person's event be re-typed (no ownership parent, so the caller's own PATCH follows)")]
+    [InlineData("re-type code")]
+    [InlineData("re-type lookup")]
+    public async Task RefileCore_APersonsEvent_ReTyped_GoesOn(string change)
     {
         _origin = 0;
 
         var outcome = await Refile(change, App());
 
         outcome.OwnerRefusal.Should().BeNull();
-        outcome.NotARefile.Should().BeTrue("none of these columns is an ownership parent, so the caller's own PATCH follows");
+        outcome.NotARefile.Should().BeTrue("neither column is an ownership parent, so the caller's own PATCH follows");
+        _lockReads.Should().Be(1);
+        _user.Invocations.Should().BeEmpty("no caller read is needed for a change that files nothing");
+    }
+
+    [Theory(DisplayName = "408b must not fire: the re-file core lets a person's event be re-filed; the IP right and family are ownership parents, so it takes the reparent path (the caller's WhoAmI first)")]
+    [InlineData("re-file right")]
+    [InlineData("re-file family")]
+    public async Task RefileCore_APersonsEvent_ReFiled_TakesTheReparentPath(string change)
+    {
+        _origin = 0;
+        var unavailable = DataverseUserResponse.Fail(503, "test_whoami_unavailable", "Test: WhoAmI is unavailable.");
+        _user.Setup(u => u.GetAsync("WhoAmI()", It.IsAny<CancellationToken>())).ReturnsAsync(unavailable);
+
+        var outcome = await Refile(change, App());
+
+        outcome.OwnerRefusal.Should().BeNull("the lock does not refuse a person's event");
+        outcome.NotARefile.Should().BeFalse("the right and the family are ownership parents, so this is a re-file, not an ordinary update");
+        outcome.ClientFailure.Should().BeSameAs(unavailable, "the reparent path asks WhoAmI as the caller before anything else, and answers its failure");
+        _user.Verify(u => u.GetAsync("WhoAmI()", It.IsAny<CancellationToken>()), Times.Once());
+        _user.Invocations.Should().ContainSingle("nothing else is read or written as the caller once WhoAmI fails");
         _lockReads.Should().Be(1);
     }
 

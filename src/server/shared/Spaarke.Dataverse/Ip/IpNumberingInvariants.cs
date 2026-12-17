@@ -25,6 +25,11 @@ public sealed class IpReferenceNumberDerivation : IRowDerivation
     /// <inheritdoc />
     public string Name => RegistrationName;
 
+    /// <summary>Exactly the columns <see cref="Derive"/> proposes: the number and its key copy. Both are writer-only
+    /// (<c>RecordTableRules.Ip</c>), so the registry accepts them from this derivation and from no other.</summary>
+    public IReadOnlySet<string> DerivesServerOwnedColumns { get; } =
+        System.Collections.Frozen.FrozenSet.ToFrozenSet([IpNumbering.NumberColumn, IpNumbering.NormColumn], StringComparer.Ordinal);
+
     /// <inheritdoc />
     public IEnumerable<ReferenceFactRequest> FactsNeeded(InvariantRow row, InvariantWriteContext context)
     {
@@ -43,34 +48,34 @@ public sealed class IpReferenceNumberDerivation : IRowDerivation
         switch (IpNumbering.Plan(IpNumberingRowValues.InputOf(row), refs))
         {
             case IpNumberingStep.Named named:
-            {
-                var norm = IpNumberPattern.Normalize(named.Number);
-                if (row.GetMergedValue(IpNumbering.NormColumn) is { } supplied)
                 {
-                    return string.Equals(supplied as string, norm, StringComparison.Ordinal)
-                        ? DerivationResult.None
-                        : DerivationResult.Reject(IpRefusalCodes.NumberInvalid, IpNumbering.NormColumn,
-                            "The reference number's key copy does not match the reference number.");
-                }
+                    var norm = IpNumberPattern.Normalize(named.Number);
+                    if (row.GetMergedValue(IpNumbering.NormColumn) is { } supplied)
+                    {
+                        return string.Equals(supplied as string, norm, StringComparison.Ordinal)
+                            ? DerivationResult.None
+                            : DerivationResult.Reject(IpRefusalCodes.NumberInvalid, IpNumbering.NormColumn,
+                                "The reference number's key copy does not match the reference number.");
+                    }
 
-                return DerivationResult.Propose(new Dictionary<string, object?> { [IpNumbering.NormColumn] = norm });
-            }
+                    return DerivationResult.Propose(new Dictionary<string, object?> { [IpNumbering.NormColumn] = norm });
+                }
 
             case IpNumberingStep.Computed computed:
-            {
-                if (!refs.Lookup(IpFacts.SequenceHighest, computed.Scope).TryGetValue(out var highest))
                 {
-                    return DerivationResult.Reject(IpRefusalCodes.NumberUndecided, IpNumbering.NumberColumn,
-                        $"The reference number could not be computed: the fact '{IpFacts.SequenceHighest.Name}' was not loaded.");
-                }
+                    if (!refs.Lookup(IpFacts.SequenceHighest, computed.Scope).TryGetValue(out var highest))
+                    {
+                        return DerivationResult.Reject(IpRefusalCodes.NumberUndecided, IpNumbering.NumberColumn,
+                            $"The reference number could not be computed: the fact '{IpFacts.SequenceHighest.Name}' was not loaded.");
+                    }
 
-                var number = computed.Render(highest.Highest + 1);
-                return DerivationResult.Propose(new Dictionary<string, object?>
-                {
-                    [IpNumbering.NumberColumn] = number,
-                    [IpNumbering.NormColumn] = IpNumberPattern.Normalize(number),
-                });
-            }
+                    var number = computed.Render(highest.Highest + 1);
+                    return DerivationResult.Propose(new Dictionary<string, object?>
+                    {
+                        [IpNumbering.NumberColumn] = number,
+                        [IpNumbering.NormColumn] = IpNumberPattern.Normalize(number),
+                    });
+                }
 
             case IpNumberingStep.Refused refused:
                 return DerivationResult.Reject(CodeOf(refused.Fault), IpNumbering.NumberColumn,

@@ -25,9 +25,12 @@ namespace Spaarke.ArchTests;
 /// <item><b>Where the column is named (source).</b> <c>sprk_engineright</c> (any casing, its constant, its bind and every helper named
 /// after it) appears in <c>src/server</c> only in the reviewed rules-engine files (<see cref="NamingFiles"/>), never in
 /// <c>EngineEventWriter.cs</c> (no update path writes it) or any other Rules file (a direct update elsewhere would re-write the stamp). So
-/// no family edge, ownership map, membership allow-list or filing map names it.</item>
+/// no family edge, ownership map, membership allow-list or filing map names it. One exception, accepted by uac-r2 (2026-12-17): the
+/// <c>("sprk_event", "sprk_engineright")</c> entry of <c>RecordOwnershipResolver.CitationLookups</c>, exactly ONE mention in that file
+/// (<see cref="IsTheAllowedCitationMention"/>).</item>
 /// <item><b>What it files (runtime).</b> The bind the creator sends is no filing lookup, no family edge, no lineage or core-ancestor lookup,
-/// and <c>sprk_ipright</c> is no ownership parent (a lookup to one would file the engine row under the right).</item>
+/// and, because <c>sprk_ipright</c> IS an ownership parent (spaarke-ip-module-r1 task 030), it is declared a citation lookup on
+/// <c>sprk_event</c> (<c>RecordOwnershipResolver.IsCitation</c>), so it files the engine row under nothing.</item>
 /// </list>
 /// </summary>
 public class EngineRightStampGuardTests
@@ -196,6 +199,35 @@ public class EngineRightStampGuardTests
         return end > start && mentions[0] > start && mentions[0] < end;
     }
 
+    /// <summary>The ownership resolver, whose <c>CitationLookups</c> declares the engine right a citation (uac-r2, 2026-12-17: accepted).</summary>
+    private const string CitationFile = "src/server/api/Sprk.Bff.Api/Services/Dataverse/RecordOwnershipResolver.cs";
+
+    /// <summary>The one allowed mention, as written: the tuple of the <c>CitationLookups</c> entry, the literal in plain sight (never behind a constant).</summary>
+    private static readonly System.Text.RegularExpressions.Regex CitationEntry = new(
+        @"\(\s*""sprk_event""\s*,\s*""sprk_engineright""\s*\)",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Whether this is the allowed citation mention: the file IS <see cref="CitationFile"/> (repo-relative path equality), it names the column
+    /// (any casing, in code or a comment) exactly ONCE, and that one mention is the <c>("sprk_event", "sprk_engineright")</c> tuple. A
+    /// second mention anywhere in the file, or the one mention in another shape (a constant, another table's tuple), is not allowed.
+    /// </summary>
+    private static bool IsTheAllowedCitationMention(string path, string text)
+    {
+        if (!string.Equals(path.Replace('\\', '/'), CitationFile, StringComparison.Ordinal))
+            return false;
+
+        var mentions = new List<int>();
+        for (var at = text.IndexOf("engineright", StringComparison.OrdinalIgnoreCase); at >= 0;
+             at = text.IndexOf("engineright", at + 1, StringComparison.OrdinalIgnoreCase))
+            mentions.Add(at);
+        if (mentions.Count != 1)
+            return false;
+
+        var entries = CitationEntry.Matches(text);
+        return entries.Count == 1 && mentions[0] > entries[0].Index && mentions[0] < entries[0].Index + entries[0].Length;
+    }
+
     [Fact(DisplayName = "411c condition 4: sprk_engineright is named in src/server only by the reviewed rules-engine files, never by the engine writer")]
     public void TheColumn_IsNamedOnlyByTheRulesEngine()
     {
@@ -210,6 +242,7 @@ public class EngineRightStampGuardTests
         foreach (var allowed in NamingFiles)
             Assert.Contains(files, f => f.Item1.Replace('\\', '/').EndsWith("/Sprk.Bff.Api/" + allowed, StringComparison.Ordinal) && Names(f.Item2));
         Assert.Contains(files, f => IsTheAllowedSharedMention(f.Item1, f.Item2));
+        Assert.Contains(files, f => IsTheAllowedCitationMention(f.Item1, f.Item2));
     }
 
     [Fact(DisplayName = "411c condition 4 controls: the name outside the reviewed files fires (another Rules file, the engine writer, outside Rules), in any casing; in a reviewed file it does not")]
@@ -237,6 +270,15 @@ public class EngineRightStampGuardTests
                 + "    public static readonly FrozenSet<string> EventWriterOnlyColumns = Of(\"sprk_rulekey\");\n"),
             ("src/server/shared/Copy/" + SharedNamingFile, SharedFile(initializerMentions: 1)), // a path that only ENDS with the file's
             ("other/" + SharedNamingFile, SharedFile(initializerMentions: 1)),
+            // uac-r2 2026-12-17: the ownership resolver may name it exactly once, as the CitationLookups tuple, and nowhere else.
+            (CitationFile, CitationFileText() + "         // sprk_engineright names the right the row is about\n"), // a second mention, in a comment
+            (CitationFile, CitationFileText() + "    private const string EngineRight = \"sprk_engineright\";\n"), // a second mention, behind a constant
+            (CitationFile, CitationFileText() + "    (\"sprk_event\", \"sprk_engineright\"),\n"), // a second tuple
+            (CitationFile, CitationFileText().Replace("(\"sprk_event\", \"sprk_engineright\")", "(\"sprk_task\", \"sprk_engineright\")")), // the one mention, on another table
+            (CitationFile, "private const string EngineRight = \"sprk_engineright\";\n"), // the one mention, behind a constant
+            ("src/server/api/Sprk.Bff.Api/Services/Dataverse/RecordOwnershipResolver.cs.bak/Other.cs", CitationFileText()), // a path that only STARTS with the file's
+            ("src/server/api/Sprk.Bff.Api/Services/Dataverse/RecordFamilyEdges.cs", CitationFileText()), // the same mention, another file
+            ("other/" + CitationFile, CitationFileText()),
         ];
         foreach (var file in fire)
             Assert.True(NamedOutsideTheEngine([file]).Length == 1, file.Item1 + " must fire");
@@ -246,9 +288,15 @@ public class EngineRightStampGuardTests
             ("src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventCreator.cs", "body[EngineRightBind] = right;"),
             ("src/server/api/Sprk.Bff.Api/Services/Dataverse/RecordFamilyEdges.cs", "new Edge(Event, \"sprk_regardingipright\", IpRight)"),
             (SharedNamingFile, SharedFile(initializerMentions: 1)), // the one mention, inside the initializer
+            (CitationFile, CitationFileText()), // the one mention, the CitationLookups tuple
         ];
         Assert.Empty(NamedOutsideTheEngine(quiet));
     }
+
+    /// <summary>A stand-in for <c>RecordOwnershipResolver.cs</c>: the citation set, naming the column once, as its tuple.</summary>
+    private static string CitationFileText() =>
+        "public sealed class RecordOwnershipResolver\n{\n    private static readonly HashSet<(string Table, string Column)> CitationLookups = new(\n"
+        + "        [(\"sprk_signal\", \"sprk_policy\"),\n         (\"sprk_event\", \"sprk_engineright\")], CitationComparer.Instance);\n";
 
     /// <summary>A stand-in for <c>RecordColumnSets.cs</c>: the writer-only initializer, naming the column <paramref name="initializerMentions"/> times.</summary>
     private static string SharedFile(int initializerMentions) =>
@@ -259,7 +307,7 @@ public class EngineRightStampGuardTests
     private static bool Names(string text) => text.Contains("engineright", StringComparison.OrdinalIgnoreCase);
 
     private static string[] NamedOutsideTheEngine(IEnumerable<(string Path, string Text)> files) =>
-        files.Where(f => Names(f.Text) && !IsTheAllowedSharedMention(f.Path, f.Text))
+        files.Where(f => Names(f.Text) && !IsTheAllowedSharedMention(f.Path, f.Text) && !IsTheAllowedCitationMention(f.Path, f.Text))
             .Select(f => f.Path.Replace('\\', '/'))
             .Where(p => !NamingFiles.Any(allowed => p.EndsWith("/Sprk.Bff.Api/" + allowed, StringComparison.Ordinal)))
             .Order(StringComparer.Ordinal)

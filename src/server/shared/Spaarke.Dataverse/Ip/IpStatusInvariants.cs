@@ -32,6 +32,13 @@ public sealed class IpStatusDerivation : IRowDerivation
     /// <inheritdoc />
     public string Name => RegistrationName;
 
+    /// <summary>Exactly the columns <see cref="Derive"/> proposes (<see cref="IpStatusValues.ToColumns"/>): the lifecycle and the two ST.27
+    /// columns. All three are writer-only (<c>RecordTableRules.Ip</c>), so the registry accepts them from this derivation and from no
+    /// other.</summary>
+    public IReadOnlySet<string> DerivesServerOwnedColumns { get; } =
+        System.Collections.Frozen.FrozenSet.ToFrozenSet(
+            [IpStatus.LifecycleColumn, IpStatus.St27StateColumn, IpStatus.St27StageColumn], StringComparer.Ordinal);
+
     /// <inheritdoc />
     public IEnumerable<ReferenceFactRequest> FactsNeeded(InvariantRow row, InvariantWriteContext context)
     {

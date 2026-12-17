@@ -2673,8 +2673,8 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
          // only parent (SecureChildLineage leaves the lookup out too); read as a parent the right would only repeat its own family.
          ("sprk_ipwizardrun", "sprk_basisrightid"),
          // spaarke-rules-engine-r1 task 411c R3 (uac-r2 ruling C) with spaarke-ip-module-r1 task 030 (merge 2026-12-17): an engine row's
-         // sprk_engineright names the right the row is ABOUT, stamped once by EngineEventCreator; the row is filed under its source Action
-         // only. Once the IP right is an ownership parent (task 030) the stamp would otherwise be read as filing. SecureChildLineage
+         // right stamp (its engine-right lookup, named once, in the entry below) names the right the row is ABOUT, stamped once by
+         // EngineEventCreator; the row is filed under its source Action only. Once the IP right is an ownership parent (task 030) the stamp would otherwise be read as filing. SecureChildLineage
          // leaves the lookup out too (sprk_event files under its sprk_regarding* lookups only).
          ("sprk_event", "sprk_engineright")], CitationComparer.Instance);
 

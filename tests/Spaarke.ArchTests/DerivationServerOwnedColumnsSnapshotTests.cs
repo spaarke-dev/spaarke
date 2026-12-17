@@ -1,6 +1,7 @@
 using System.Collections.Frozen;
 using System.Reflection;
 using Spaarke.Dataverse.Invariants;
+using Spaarke.Dataverse.Ip.Registration;
 using Xunit;
 
 namespace Spaarke.ArchTests;
@@ -14,9 +15,11 @@ namespace Spaarke.ArchTests;
 /// <remarks>
 /// <para><b>What is read.</b> The production types are those of the assemblies <see cref="EventWriterOnlyColumnsRefusalOnlyGuardTests.ProductionAssemblies"/>
 /// lists (the BFF and its <c>Spaarke.</c> / <c>Sprk.</c> referenced-assembly closure, pinned by name there; no onboarding job
-/// assembly exists in this tree yet). The triples come from the production registrations, <see cref="RecordInvariants.Entries"/>: a derivation is
-/// registered per table, and the registration is what scopes its declaration (the registry reads only the declarations of the
-/// table it evaluates). Both lists are empty today: no production derivation exists yet.</para>
+/// assembly exists in this tree yet). The triples come from the production registrations, <see cref="RecordInvariants.Entries"/> and
+/// <see cref="IpInvariantRegistration.Entries"/> (the IP module's): a derivation is registered per table, and the registration is
+/// what scopes its declaration (the registry reads only the declarations of the table it evaluates). Today the four IP derivations
+/// exist; <c>IpIdentityDerivation</c> and <c>IpLinkDerivation</c> declare nothing, the reference-number and status derivations declare
+/// the writer-only columns they propose (uac-r2, 2026-12-17).</para>
 /// <para><b>Snapshot.</b> Each list must equal its literal expected list exactly, so a new derivation, a new registration or a
 /// new declared column fails until uac-r2 reviews it and the literal is updated. Enforced by: this ArchTest (CLAUDE.md §16
 /// ladder), with must-fire controls over a compiled fixture.</para>
@@ -25,11 +28,28 @@ public sealed class DerivationServerOwnedColumnsSnapshotTests
 {
     private const string ReviewMessage = "a change to this snapshot needs uac-r2 review";
 
-    /// <summary>The production types that implement <see cref="IRowDerivation"/>, by full name. Empty: none exists yet.</summary>
-    private static readonly string[] ExpectedDerivationTypes = [];
+    /// <summary>The production types that implement <see cref="IRowDerivation"/>, by full name: the IP module's four.</summary>
+    private static readonly string[] ExpectedDerivationTypes =
+    [
+        "Spaarke.Dataverse.Ip.IpIdentityDerivation",
+        "Spaarke.Dataverse.Ip.IpLinkDerivation",
+        "Spaarke.Dataverse.Ip.IpReferenceNumberDerivation",
+        "Spaarke.Dataverse.Ip.IpStatusDerivation",
+    ];
 
-    /// <summary>The (derivation type, table, declared server-owned column) triples of the production registrations. Empty today.</summary>
-    private static readonly string[] ExpectedDeclarations = [];
+    /// <summary>The (derivation type, table, declared server-owned column) triples of the production registrations. The IP identity and
+    /// link derivations declare nothing; the reference-number derivation declares the number and its key copy on the family and the
+    /// right, the status derivation the lifecycle and the two ST.27 columns on the right (all writer-only, <c>RecordTableRules.Ip</c>).</summary>
+    private static readonly string[] ExpectedDeclarations =
+    [
+        "Spaarke.Dataverse.Ip.IpReferenceNumberDerivation | sprk_ipfamily | sprk_referencenumber",
+        "Spaarke.Dataverse.Ip.IpReferenceNumberDerivation | sprk_ipfamily | sprk_referencenumbernorm",
+        "Spaarke.Dataverse.Ip.IpReferenceNumberDerivation | sprk_ipright | sprk_referencenumber",
+        "Spaarke.Dataverse.Ip.IpReferenceNumberDerivation | sprk_ipright | sprk_referencenumbernorm",
+        "Spaarke.Dataverse.Ip.IpStatusDerivation | sprk_ipright | sprk_lifecycle",
+        "Spaarke.Dataverse.Ip.IpStatusDerivation | sprk_ipright | sprk_st27stage",
+        "Spaarke.Dataverse.Ip.IpStatusDerivation | sprk_ipright | sprk_st27state",
+    ];
 
     [Fact(DisplayName = "uac-r2 pass 2 condition b: the production derivations and their declared server-owned columns equal the reviewed snapshot")]
     public void TheDeclaredServerOwnedColumns_EqualTheReviewedSnapshot()
@@ -39,7 +59,7 @@ public sealed class DerivationServerOwnedColumnsSnapshotTests
             $"{ReviewMessage}. The production IRowDerivation implementations changed. Expected [{string.Join(", ", ExpectedDerivationTypes)}], " +
             $"found [{string.Join(", ", types)}].");
 
-        var declarations = Declarations(RecordInvariants.Entries);
+        var declarations = Declarations([.. RecordInvariants.Entries, .. IpInvariantRegistration.Entries]);
         Assert.True(declarations.SequenceEqual(ExpectedDeclarations),
             $"{ReviewMessage}. The (derivation type, table, declared server-owned column) triples changed. Expected " +
             $"[{string.Join("; ", ExpectedDeclarations)}], found [{string.Join("; ", declarations)}].");
