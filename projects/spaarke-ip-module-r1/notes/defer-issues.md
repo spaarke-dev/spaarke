@@ -455,3 +455,13 @@ A creating Action written but not accepted by the engine (Unavailable, or the re
 **Failure scenario if dropped**: a right whose raise was lost and that sees no later trigger is never docketed.
 
 **Suggested fix**: an ADR-036 scheduled sweep that only re-raises existing Actions, under uac-r2's amended criterion. It must not create Actions; it reports dated rights with no Action, and repairs `ip_creating_action.id_foreign` rows. It needs uac-r2 review before its caller-pin entry. **Blockers**: 062 merged.
+
+## DEF-30: sprk_iprenewal engine and decision columns writable only by the BFF (from task 063)
+
+**Found**: 2026-12-17, uac-r2 on task 063 (option b: generic PATCH as user). **GitHub Issue**: https://github.com/spaarke-dev/spaarke/issues/4395. **Status**: Open. **Urgency**: medium; known limit accepted by uac-r2. **Blockers**: #4228.
+
+Users hold native Write on sprk_iprenewal, so engine-only and W5-only columns are enforced only on the BFF path.
+
+**Failure scenario if dropped**: an edit outside the BFF changes a renewal's dates or decision without the engine or a Decision Record.
+
+**Suggested fix**: access-marker field security on those columns, with sprk_iprenewal as a new target, once #4228 ships the profile in source. Until then W3 keys on the payload and creator, and restores engine values.

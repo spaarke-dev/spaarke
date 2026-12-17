@@ -40,6 +40,8 @@
       IP User            Create, Read, Write, Append, AppendTo at Deep on the IP record tables (the depth Spaarke Core User holds on
                          sprk_matter); Read at Global on the IP reference tables and on sprk_countryregion_ref (self-contained: no dependence on Core User); AppendTo at Global on sprk_countryregion_ref,
                          sprk_ipfilingtype_ref and sprk_ipstage_ref (the Create IP Right wizard binds them; task 046). Never Delete, Assign or Share.
+                         sprk_iprenewal is the exception to Create: Read, Write, Append, AppendTo at Deep and NO Create, NO Delete (task 063; the BFF's
+                         app-only writers create the rows; see $EngineCreatedTables). -Verify and -ApplyRoles FAIL on a held Create; apply never removes it.
       IP Administrator   everything IP User holds, plus Write at Global on sprk_ipfilingtype_ref (a marker; the BFF enforces what an
                          administrator may change, task 027).
       Tables not created yet (013, 050, 060) are reported as NOT YET and picked up by the next -ApplyRoles / -Verify run.
@@ -154,7 +156,17 @@ $SecuredColumns = @(
 $SystemAdminProfileId = '572329c1-a042-4e22-be47-367c6374ea45'
 
 # Role privileges. Core record tables: user-owned. Reference tables: organisation-owned (Read only, Global).
-$CoreTables = @($Family, $Right, 'sprk_iprightlink', $Inventor, $Link, $Ownership, 'sprk_iptrademarkclass', 'sprk_ipdesignitem', 'sprk_iprenewal')
+$CoreTables = @($Family, $Right, 'sprk_iprightlink', $Inventor, $Link, $Ownership, 'sprk_iptrademarkclass', 'sprk_ipdesignitem')
+# Task 063 (uac-r2 condition 2; owner's OK 2026-12-17): tables whose rows only the BFF's app-only writers create (the rules engine's renewal writer, W3, and
+# onboarding's import writer), so a person never creates one. The IP roles hold Read, Write, Append and AppendTo on them at Deep (people still edit the
+# payer and money fields, record a decision and attach the row to a right) and NO Create and NO Delete (Delete is in no verb set; Create is not in
+# $EngineCreatedVerbs): each is asserted absent, in -Verify and -ApplyRoles, as for $ServerWrittenTables. Guarded in source by
+# tests/Spaarke.ArchTests/IpRoleSecureRecordDepthGuardTests.cs.
+# Apply only ADDS privileges; it never removes one. A role that still holds Create on one of these (every environment where -ApplyRoles ran before task 063
+# did) therefore FAILs here until the operator removes it: RemovePrivilegeRole on each IP role (a1d8bbef-8a68-4347-818d-8862cf87c755 IP User,
+# 9a226331-2a32-4523-9250-6ca94ae02d35 IP Administrator) and on each business-unit copy of it, for prvCreatesprk_iprenewal (read the privilege id from the
+# role's privilege map, never from a name), then re-run -Verify. Owner's go first; see projects/spaarke-ip-module-r1/notes/task-063-notes.md.
+$EngineCreatedTables = @('sprk_iprenewal')
 # Task 037b (b1; uac-r2 pass 2 K7): tables the BFF alone writes AND reads, as the application (IpWizardRunWriter). The IP roles hold NO privilege
 # on them (each is asserted absent), so the stored inputs and member lists are never readable in Dataverse outside the BFF; family readers get a
 # run's status from a BFF read that rebuilds it from rows they can read (tracked on #4128).
@@ -164,6 +176,7 @@ $RefTables = @('sprk_countryregion_ref', 'sprk_ipfilingtype_ref', 'sprk_iplinkty
 # Both IP roles hold Read (Global) and AppendTo (Global) on these three themselves, so they do not depend on Spaarke Core User being assigned.
 $BindAppendToTables = @('sprk_countryregion_ref', 'sprk_ipfilingtype_ref', 'sprk_ipstage_ref')
 $CoreVerbs = @('Create', 'Read', 'Write', 'Append', 'AppendTo')
+$EngineCreatedVerbs = @('Read', 'Write', 'Append', 'AppendTo')
 $AllVerbs = @('Create', 'Read', 'Write', 'Delete', 'Append', 'AppendTo', 'Assign', 'Share')
 $PlatformDefaults = @('prvReadPluginAssembly', 'prvReadPluginType', 'prvReadSdkMessage', 'prvReadSdkMessageProcessingStep', 'prvReadSdkMessageProcessingStepImage',
     'prvCreateSharePointData', 'prvReadSharePointData', 'prvWriteSharePointData', 'prvReadSharePointDocument')
@@ -429,20 +442,22 @@ function Get-TablePrivileges([string]$Table) {
 # The wanted privileges (name, id, depth) of one role over the tables that exist now; the second list names tables not created yet.
 function Get-WantedPrivileges([bool]$IsAdmin) {
     $wanted = [System.Collections.Generic.List[object]]::new(); $notYet = [System.Collections.Generic.List[string]]::new(); $forbidden = [System.Collections.Generic.List[object]]::new()
-    foreach ($t in @($CoreTables) + @($ServerWrittenTables) + @($RefTables)) {
+    foreach ($t in @($CoreTables) + @($EngineCreatedTables) + @($ServerWrittenTables) + @($RefTables)) {
         $tp = Get-TablePrivileges $t
         if (-not $tp) { $notYet.Add($t); continue }
         $isCore = $t -in $CoreTables
+        $isEngineCreated = $t -in $EngineCreatedTables
         $isServerWritten = $t -in $ServerWrittenTables
-        if (($isCore -or $isServerWritten) -and $tp.Ownership -ne 'UserOwned') { throw [EscalationException]::new("$t is $($tp.Ownership), expected UserOwned. Owner decision needed.") }
+        if (($isCore -or $isEngineCreated -or $isServerWritten) -and $tp.Ownership -ne 'UserOwned') { throw [EscalationException]::new("$t is $($tp.Ownership), expected UserOwned. Owner decision needed.") }
         foreach ($v in $AllVerbs) {
             if (-not $tp.Privs.Contains($v)) { continue }
             $p = $tp.Privs[$v]
             $want = $null
             if ($isCore -and $v -in $CoreVerbs) { $want = 'Deep' }
-            elseif (-not $isCore -and $v -eq 'Read' -and $t -in $RefTables) { $want = 'Global' }
-            elseif (-not $isCore -and $v -eq 'AppendTo' -and $t -in $BindAppendToTables) { $want = 'Global' }
-            elseif (-not $isCore -and $v -eq 'Write' -and $IsAdmin -and $t -eq 'sprk_ipfilingtype_ref') { $want = 'Global' }
+            elseif ($isEngineCreated -and $v -in $EngineCreatedVerbs) { $want = 'Deep' }
+            elseif (-not $isCore -and -not $isEngineCreated -and $v -eq 'Read' -and $t -in $RefTables) { $want = 'Global' }
+            elseif (-not $isCore -and -not $isEngineCreated -and $v -eq 'AppendTo' -and $t -in $BindAppendToTables) { $want = 'Global' }
+            elseif (-not $isCore -and -not $isEngineCreated -and $v -eq 'Write' -and $IsAdmin -and $t -eq 'sprk_ipfilingtype_ref') { $want = 'Global' }
             if ($want) {
                 if (-not $p.$want) { throw [EscalationException]::new("$($p.Name) cannot be held at $want. Owner decision needed.") }
                 $wanted.Add([pscustomobject]@{ Name = $p.Name; Id = $p.Id; Depth = $want })
@@ -497,7 +512,7 @@ function Sync-Role([string]$RoleId, [string]$RoleName, [bool]$IsAdmin, [string]$
     $deeper = @($set.Wanted | Where-Object { $have.ContainsKey($_.Id) -and $Rank[$have[$_.Id].Depth] -gt $Rank[$_.Depth] })
     foreach ($d in $deeper) { Report 'FAIL' "'$RoleName' holds $($d.Name) at $($have[$d.Id].Depth), wanted $($d.Depth) (never lowered by this script)" }
     $over = @($set.Forbidden | Where-Object { $have.ContainsKey($_.Id) })
-    foreach ($o in $over) { Report 'FAIL' "'$RoleName' holds $($o.Name) ($($have[$o.Id].Depth)); this role never holds it (no Delete, Assign, Share; no Write on reference tables except the filing type for the administrator)" }
+    foreach ($o in $over) { Report 'FAIL' "'$RoleName' holds $($o.Name) ($($have[$o.Id].Depth)); this role never holds it (no Delete, Assign, Share; no Create on the engine-created tables ($($EngineCreatedTables -join ', ')); no Write on reference tables except the filing type for the administrator)" }
     $toAdd = @($set.Wanted | Where-Object { -not $have.ContainsKey($_.Id) -or $Rank[$have[$_.Id].Depth] -lt $Rank[$_.Depth] })
     foreach ($a in $toAdd) {
         if ($Write) { continue }
@@ -1096,7 +1111,7 @@ try {
 
     if ($ApplyRoles) {
         Write-Host ''; Write-Host 'Roles' -ForegroundColor Cyan
-        Sync-Role $IpUserRoleId $IpUserRoleName $false 'IP User (spaarke-ip-module-r1 task 014, FR-27): create, read, write, append and append-to on the IP record tables (Deep, as Spaarke Core User holds on sprk_matter), read on the IP reference tables. People get it by joining the owner team Spaarke IP Users; never on a default team.' $true
+        Sync-Role $IpUserRoleId $IpUserRoleName $false 'IP User (spaarke-ip-module-r1 task 014, FR-27): create, read, write, append and append-to on the IP record tables (Deep, as Spaarke Core User holds on sprk_matter; no create on sprk_iprenewal, task 063), read on the IP reference tables. People get it by joining the owner team Spaarke IP Users; never on a default team.' $true
         Sync-Role $IpAdminRoleId $IpAdministratorRoleName $true 'IP Administrator (spaarke-ip-module-r1 task 014, FR-27): everything IP User holds, plus write on filing types; the BFF enforces what an administrator may change (task 027). Assign to users directly, never to a team, and add each holder to the team Spaarke IP Users.' $true
         Write-Host ''; Write-Host 'Team and profile membership' -ForegroundColor Cyan
         Sync-IpTeam $true
