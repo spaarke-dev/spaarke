@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Invariants;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Access;
@@ -2512,36 +2513,42 @@ internal sealed partial class RecordCreationService
     internal static RecordCreationRefusal? CallerBlockedColumnRefusal(
         RecordTableRule rule, string noun, IEnumerable<string> columns, IReadOnlySet<string>? serverSet = null)
     {
+        // Data-onboarding task 015 step 4a: the decision is contract row 1's one pure function, which the onboarding bulk path
+        // asks too (ServerOwnedColumnsCheck); this path refuses the autonumber column (numberAllowed: false). Each reason keeps
+        // its words and code.
         var named = columns as IReadOnlyCollection<string> ?? columns.ToList();
-        if (named.FirstOrDefault(c => rule.TableServerOwnedColumns.Contains(c) || IsNumberColumn(rule, c)) is { } tableColumn)
+        var hit = ServerOwnedColumnRule.FirstServerOwnedColumn(rule.Table, ColumnPolicyOf(rule), named, numberAllowed: false, serverSet);
+        return hit switch
         {
-            return new RecordCreationRefusal(RecordCreationRefusalKind.BlockedColumn,
-                RecordCreationRefusal.BlockedColumnCode, $"Column '{tableColumn}' of a {noun} is set by Spaarke — omit it.");
-        }
-
-        if (named.FirstOrDefault(c => RecordTableRules.CommonServerOwnedColumns.Contains(c) || RecordCreatorPerson.NamesColumn(c))
-            is { } serverColumn)
-        {
-            return new RecordCreationRefusal(RecordCreationRefusalKind.BlockedColumn,
+            // field-mapping-r1 review F1: the registry's writer-only check is asked whatever rule was passed (as before the move), so
+            // an injected rule that leaves those columns out still refuses them.
+            null => RecordTableRules.RefuseWriterOnlyColumns(rule.Table, named) is { } writerOnlyOfTheTable
+                ? WriterOnlyColumnRefusal(noun, writerOnlyOfTheTable)
+                : null,
+            { Reason: ServerOwnedColumnReason.TableOwned or ServerOwnedColumnReason.Number } =>
+                new RecordCreationRefusal(RecordCreationRefusalKind.BlockedColumn,
+                    RecordCreationRefusal.BlockedColumnCode, $"Column '{hit.Column}' of a {noun} is set by Spaarke — omit it."),
+            // ebilling-r1 task 165d fix round (EB-D-207): a column only the table's typed writer sets (RecordTableRule.WriterOnlyColumns:
+            // the invoice's AP export claim): a create naming it would make an invoice that is already claimed. The refusal's code and
+            // reason are RecordTableRules.RefuseWriterOnlyColumns', asked over the same payload.
+            // Fail closed (K4): the shared rule found a writer-only column but this rule's own check did not (only an injected rule
+            // whose WriterOnlyColumns differ from the registry's): refuse with the shared code, never accept the row.
+            { Reason: ServerOwnedColumnReason.WriterOnly } =>
+                RecordTableRules.RefuseWriterOnlyColumns(rule.Table, named) is { } writerOnly
+                    ? WriterOnlyColumnRefusal(noun, writerOnly)
+                    : new RecordCreationRefusal(RecordCreationRefusalKind.BlockedColumn,
+                        ServerOwnedColumnRule.WriterOnlyColumnCode,
+                        $"The {noun} was not created: {hit.Column} of a {rule.Table} is changed only by Spaarke itself and can't be changed by this write"),
+            // The common set and the creator person, and (fm task 054b) a BFF-owned column of a communication or its thread.
+            _ => new RecordCreationRefusal(RecordCreationRefusalKind.BlockedColumn,
                 RecordCreationRefusal.BlockedColumnCode,
-                $"Column '{serverColumn}' is set by the server on a record the application creates for you — omit it.");
-        }
-
-        if (InheritedAccessPermission.BffOwnedCommunicationColumnIn(
-                rule.Table, named.Where(c => serverSet?.Contains(SecureRootInheritance.NormalizeColumn(c).Trim()) != true))
-            is { } bffColumn)
-        {
-            return new RecordCreationRefusal(RecordCreationRefusalKind.BlockedColumn,
-                RecordCreationRefusal.BlockedColumnCode,
-                $"Column '{bffColumn}' is set by the server on a record the application creates for you — omit it.");
-        }
-
-        // ebilling-r1 task 165d fix round (EB-D-207): and a column only the table's typed writer sets (RecordTableRule.WriterOnlyColumns:
-        // the invoice's AP export claim): a create naming it would make an invoice that is already claimed.
-        return RecordTableRules.RefuseWriterOnlyColumns(rule.Table, named) is { } writerOnly
-            ? WriterOnlyColumnRefusal(noun, writerOnly)
-            : null;
+                $"Column '{hit.Column}' is set by the server on a record the application creates for you — omit it."),
+        };
     }
+
+    /// <summary>Contract row 1's view of <paramref name="rule"/> (<see cref="TableColumnPolicy"/>).</summary>
+    private static TableColumnPolicy ColumnPolicyOf(RecordTableRule rule) =>
+        new(rule.TableServerOwnedColumns, rule.AutonumberColumn, rule.WriterOnlyColumns);
 
     /// <summary>The create-side refusal of a <see cref="RecordTableRule.WriterOnlyColumns"/> column: blocked (403 / access denied), with the
     /// column refusal's own code (it extends the <c>changed_only_by_its_writer</c> marker) and its reason.</summary>
@@ -2550,7 +2557,7 @@ internal sealed partial class RecordCreationService
 
     /// <summary>The table's autonumber column (<see cref="RecordTableRule.AutonumberColumn"/>), which the platform fills.</summary>
     private static bool IsNumberColumn(RecordTableRule rule, string column) =>
-        rule.AutonumberColumn is { } number && string.Equals(column, number, StringComparison.OrdinalIgnoreCase);
+        ServerOwnedColumnRule.NamesAutonumberColumn(rule.AutonumberColumn, column);
 
     /// <summary>
     /// Whether the row names a record it is filed under — the plan's own test before it reads anything

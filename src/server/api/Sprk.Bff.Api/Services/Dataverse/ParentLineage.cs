@@ -794,15 +794,10 @@ internal static class InheritedAccessPermission
     /// fm task 054b: the first BFF-owned column of <paramref name="table"/> (<see cref="BffOwnedCommunicationColumns"/>) that
     /// <paramref name="keys"/> names, in any form a writer sends (any case, surrounding space, <c>{nav}@odata.bind</c>,
     /// <c>_{column}_value</c>), or <see langword="null"/>. The table is matched trimmed and in any case. Shape only: reads nothing.
+    /// The rule lives in Spaarke.Dataverse ServerOwnedColumnRule (data-onboarding 015 step 4a).
     /// </summary>
-    internal static string? BffOwnedCommunicationColumnIn(string? table, IEnumerable<string> keys)
-    {
-        ArgumentNullException.ThrowIfNull(keys);
-        if (table is null || !BffOwnedCommunicationColumns.TryGetValue(table.Trim(), out var owned))
-            return null;
-
-        return keys.Select(k => SecureRootInheritance.NormalizeColumn(k).Trim()).FirstOrDefault(owned.Contains);
-    }
+    internal static string? BffOwnedCommunicationColumnIn(string? table, IEnumerable<string> keys) =>
+        Spaarke.Dataverse.Invariants.ServerOwnedColumnRule.BffOwnedCommunicationColumnIn(table, keys);
 
     /// <summary>
     /// fm task 054b: the refusal when a payload names a BFF-owned column of a communication or its thread
