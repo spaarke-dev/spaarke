@@ -112,6 +112,16 @@ public class WriterOnlyTablesWritersGuardTests
         "Sprk.Bff.Api.Workers.Office.UploadFinalizationWorker",
     ];
 
+    /// <summary>
+    /// The typed writer of <c>sprk_rulesimulation</c>, which is writer-only (spaarke-rules-engine-r1 task 413a-2, D4): the recalculation change-set
+    /// store, through <c>IGenericEntityService</c> (the row) and <c>StoredFileService</c> (the report). The impact-report writer (task 414) joins
+    /// it when it is built.
+    /// </summary>
+    internal static readonly string[] RuleSimulationWriters =
+    [
+        "Sprk.Bff.Api.Services.Rules.Recalculation.ChangeSetStore",
+    ];
+
     private static readonly string[] GeneralCreateNames =
         ["RecordCreationService", "RecordCreationRequest", "ChildRecordEndpoints", "DecisionRouteCores", "CreateChildAsync",
          "DataverseCreateRecordHandler"];
@@ -242,6 +252,53 @@ public class WriterOnlyTablesWritersGuardTests
             "sprk_processingjob is writer-only (RecordTableRule.CreatedOnlyByItsWriter): its typed writers write through IProcessingJobService or "
             + "IGenericEntityService, which ask no generic refusal. One that reached a generic path would be refused: "
             + string.Join(", ", found));
+    }
+
+    [Fact(DisplayName = "413a-2 D4 (must not fire): the typed writer of sprk_rulesimulation never depends on a generic create or update path, and the table it writes is the writer-only one")]
+    public void TheRuleSimulationWriters_NeverDependOnAGenericPath_AndWriteTheWriterOnlyTable()
+    {
+        var bff = typeof(RecordCreationService).Assembly;
+
+        foreach (var writer in RuleSimulationWriters)
+            Assert.True(bff.GetType(writer) is not null, $"{writer} is not a type of the BFF: the guard lost its signal.");
+        foreach (var table in new[]
+        {
+            Sprk.Bff.Api.Services.Rules.Recalculation.ChangeSetStore.Table,
+            Sprk.Bff.Api.Services.Finance.Files.StoredFileSchema.RuleSimulationTable,
+        })
+        {
+            Assert.Equal("sprk_rulesimulation", table);
+            Assert.NotNull(RecordTableRules.RefuseWriterOnlyTableUpdate(table));
+            Assert.NotNull(RecordTableRules.RefuseWriterOnlyTableDelete(table));
+            Assert.True(RecordTableRules.Find(table)!.GenericCreateRefused);
+        }
+
+        var found = WritersThatDependOnAny(bff, RuleSimulationWriters, [.. GeneralCreate, .. GeneralUpdate]);
+        Assert.True(found.Count == 0,
+            "sprk_rulesimulation is writer-only (RecordTableRule.CreatedOnlyByItsWriter): its typed writer writes through IGenericEntityService "
+            + "and StoredFileService, which ask no generic refusal. One that reached a generic path would be refused: " + string.Join(", ", found));
+    }
+
+    /// <summary>The one writer of <c>sprk_notificationoutbox</c>, which is writer-only (see #4168): it creates and dismisses rows through
+    /// <c>IGenericEntityService</c>, the app-only connection, which asks no generic refusal.</summary>
+    internal static readonly string[] NotificationOutboxWriters = ["Sprk.Bff.Api.Services.Notifications.OutboxService"];
+
+    [Fact(DisplayName = "#4168 (must not fire): the notification outbox's writer never depends on a generic create or update path, and the table it writes is writer-only")]
+    public void TheNotificationOutboxWriter_NeverDependsOnAGenericPath_AndWritesTheWriterOnlyTable()
+    {
+        var bff = typeof(RecordCreationService).Assembly;
+
+        // Non-vacuity: the writer is a type of the BFF, and the registry refuses its table to every generic path.
+        foreach (var writer in NotificationOutboxWriters)
+            Assert.True(bff.GetType(writer) is not null, $"{writer} is not a type of the BFF: the guard lost its signal.");
+        Assert.NotNull(RecordTableRules.RefuseWriterOnlyTableUpdate("sprk_notificationoutbox"));
+        Assert.NotNull(RecordTableRules.RefuseWriterOnlyTableDelete("sprk_notificationoutbox"));
+        Assert.True(RecordTableRules.Find("sprk_notificationoutbox")!.GenericCreateRefused);
+
+        var found = WritersThatDependOnAny(bff, NotificationOutboxWriters, [.. GeneralCreate, .. GeneralUpdate]);
+        Assert.True(found.Count == 0,
+            "sprk_notificationoutbox is writer-only (RecordTableRule.CreatedOnlyByItsWriter): OutboxService writes it through IGenericEntityService, "
+            + "which asks no generic refusal. A writer that reached a generic path would be refused: " + string.Join(", ", found));
     }
 
     [Fact(DisplayName = "042c fix round 4 (D-204): the writers' source never names the general create")]

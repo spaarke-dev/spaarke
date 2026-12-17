@@ -160,5 +160,6 @@ internal static class CycleScheduleEvaluator
         RollReason = RuleExplainer.ExplainRollReason(PlanRollReason.From(date.Reason)),
         FinalDueDate = finalDue,
         Reminders = cycle.Reminders,
+        Assignees = cycle.Assignees,
     };
 }

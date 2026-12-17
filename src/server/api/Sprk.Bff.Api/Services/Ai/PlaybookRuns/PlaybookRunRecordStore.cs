@@ -200,6 +200,26 @@ public sealed class PlaybookRunRecordStore
     }
 
     /// <summary>
+    /// Task 063f (mcp-r2's binding, 2026-12-11): the <c>onBehalfOfScope</c> stored for <paramref name="run"/>. A person's run stores none
+    /// (its reads ignore the key), so its input context is byte-identical to before. Every other run stores it explicitly:
+    /// <see cref="RunOnBehalfOfScope.Full"/> only when the run names an on-behalf-of person (<see cref="EffectiveOnBehalfOf"/>) AND its
+    /// server-side producer passed Full (<see cref="PlaybookRunRecord.OnBehalfOfScope"/>, from <c>RunOnBehalfOfResolver</c>); otherwise
+    /// <see cref="RunOnBehalfOfScope.Status"/>. Every upsert writes the whole record, so a terminal write built from the start record stores
+    /// the same bytes; it never re-decides.
+    /// </summary>
+    internal static RunOnBehalfOfScope? StoredOnBehalfOfScope(PlaybookRunRecord run)
+    {
+        if (run.TriggerSource == PlaybookRunTriggerSource.Person)
+        {
+            return null;
+        }
+
+        return EffectiveOnBehalfOf(run) is not null && run.OnBehalfOfScope == RunOnBehalfOfScope.Full
+            ? RunOnBehalfOfScope.Full
+            : RunOnBehalfOfScope.Status;
+    }
+
+    /// <summary>
     /// Creates or updates the run's <c>sprk_playbookrun</c> row, keyed by the run id (an upsert on the primary key).
     /// </summary>
     /// <remarks>
@@ -215,7 +235,9 @@ public sealed class PlaybookRunRecordStore
             // FR-14 (task 030): every row says why the run started. A row written before the column existed has none and reads as Person.
             [TriggerSourceColumn] = new OptionSetValue(ToTriggerSourceOption(run.TriggerSource)),
             // Task 061: sprk_inputcontextjson v1 (RunInputContext). Its documentIds member is the v0 one, so this file's v0 reader reads it.
-            [InputContextColumn] = DurableWorkflows.RunInputContext.Serialize(run.DocumentIds, run.Arguments),
+            // Task 063f: a run no person started also stores its on-behalf-of scope (StoredOnBehalfOfScope); a person's run stores none.
+            [InputContextColumn] = DurableWorkflows.RunInputContext.Serialize(
+                run.DocumentIds, run.Arguments, review: null, onBehalfOfScope: StoredOnBehalfOfScope(run)),
         };
 
         // sprk_playbookid is optional since the run-record decision: a prompted or coded run has no playbook.
@@ -597,7 +619,9 @@ public sealed class PlaybookRunRecordStore
     /// FR-15 seam for task 062 ("on behalf of"): the lookup columns to <c>systemuser</c> whose person reads a run as its starter does. Today
     /// the starter, and (task 062) <see cref="OnBehalfOfColumn"/>; every read selects them (<see cref="ReadColumns"/>) and
     /// <see cref="DecideReadAsync"/> grants an on-behalf-of person <see cref="PlaybookRunReadGrant.OnBehalfOf"/>. That grant is
-    /// starter-equivalent for status and for detail and results (<c>Full</c>), and never for cancel (starter only).
+    /// starter-equivalent for status and for detail and results (<c>Full</c>), and never for cancel (starter only). Task 063f: on a run no
+    /// person started, only when the stored scope is Full (<see cref="OnBehalfOfScopeOf"/>); otherwise the person reads the status only
+    /// (<see cref="PlaybookRunReadGrant.OnBehalfOfStatus"/>). A disabled or unreadable user reaches nothing.
     /// </summary>
     internal static readonly IReadOnlyList<string> PersonReaderColumns = [TriggeredByColumn, OnBehalfOfColumn];
 
@@ -615,7 +639,11 @@ public sealed class PlaybookRunRecordStore
     ///   <item>the starter (<c>sprk_triggeredby</c>): <see cref="PlaybookRunReadGrant.Starter"/>. The same lookup and comparison as before
     ///   task 031, so the starter's read and answer are unchanged and cost no further call;</item>
     ///   <item>the person the run acts on behalf of (<c>sprk_onbehalfofuser</c>, task 062): <see cref="PlaybookRunReadGrant.OnBehalfOf"/>.
-    ///   For a person's run that user is the starter, so nothing new opens; for a run no person started, that person reads it as a starter does;</item>
+    ///   For a person's run that user is the starter, so nothing new opens. Task 063f: for a run no person started, that person reads it
+    ///   as a starter does only when the run's stored scope is Full (<see cref="OnBehalfOfScopeOf"/>); otherwise a Status read is
+    ///   <see cref="PlaybookRunReadGrant.OnBehalfOfStatus"/> and a Full read goes on to step 3. The person's lookup reads
+    ///   <c>isdisabled</c> too (K-a: a disabled or unreadable user matches nobody) and is bounded by <see cref="ReadAccessCheckBudget"/>
+    ///   and caught (K-b: a fault matches nobody and is logged);</item>
     ///   <item>an administrator (the <see cref="AdminPolicy"/> policy, evaluated on the principal's claims): <see cref="PlaybookRunReadGrant.Admin"/>,
     ///   any run;</item>
     ///   <item>for a <see cref="PlaybookRunReadScope.Status"/> read of a run no person started only (<see cref="IsUnattended"/>: trigger source
@@ -648,6 +676,9 @@ public sealed class PlaybookRunRecordStore
         }
 
         var starterId = row.GetAttributeValue<EntityReference>(TriggeredByColumn)?.Id ?? Guid.Empty;
+        // Task 063f (uac-r2 F1): a status-scope on-behalf-of person is remembered, not answered at once, so an administrator who is also that
+        // person still gets the admin step's answer.
+        var statusScopePerson = false;
         foreach (var column in PersonReaderColumns.Where(c => c != TriggeredByColumn))
         {
             var reader = row.GetAttributeValue<EntityReference>(column);
@@ -657,22 +688,45 @@ public sealed class PlaybookRunRecordStore
                 continue;
             }
 
-            var personOid = await ReadTriggeredByOidAsync(reader, cancellationToken).ConfigureAwait(false);
-            if (IsSameOid(personOid, callerOid))
+            // Task 063f (uac-r2, second pass): the person's lookup and the read-time No Access step share ONE ReadAccessCheckBudget, so the
+            // person's step never runs past it (the engine bounds the whole store call at 5 s).
+            var personStepStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (!await IsOnBehalfOfCallerAsync(runId, reader, callerOid, cancellationToken).ConfigureAwait(false))
+            {
+                continue;
+            }
+
+            // Task 063f (uac-r2 and mcp-r2, 2026-12-11): how far the on-behalf-of person reads is the scope decided at the start. A
+            // person's run reads Full as before (the key is ignored; no further check). Any other run reads Full only when its stored key
+            // says "full" AND, at this read, no No Access entry walls the person off the run's subject (uac-r2 F2); a wall, an unverifiable
+            // answer, a fault or the budget passing leaves the person at status scope.
+            if (OnBehalfOfScopeOf(row) == RunOnBehalfOfScope.Full
+                && (ReadTriggerSource(row) == PlaybookRunTriggerSource.Person
+                    || await IsNotWalledOffSubjectAsync(
+                        runId, row, reader.Id, ReadAccessCheckBudget - System.Diagnostics.Stopwatch.GetElapsedTime(personStepStarted),
+                        cancellationToken).ConfigureAwait(false)))
             {
                 return (PlaybookRunReadGrant.OnBehalfOf, startedByOid);
             }
+
+            // A status-scope person: a Status read is granted below, after the admin step; a Full read is not on this grant.
+            statusScopePerson |= scope == PlaybookRunReadScope.Status;
         }
 
         var http = _httpContextAccessor?.HttpContext;
         if (http?.RequestServices is null || !IsSameOid(CallerResolution.ResolveObjectId(http.User), callerOid))
         {
-            return (PlaybookRunReadGrant.None, startedByOid);
+            return (statusScopePerson ? PlaybookRunReadGrant.OnBehalfOfStatus : PlaybookRunReadGrant.None, startedByOid);
         }
 
         if (await IsAdminAsync(runId, http, caller).ConfigureAwait(false))
         {
             return (PlaybookRunReadGrant.Admin, startedByOid);
+        }
+
+        if (statusScopePerson)
+        {
+            return (PlaybookRunReadGrant.OnBehalfOfStatus, startedByOid);
         }
 
         if (scope != PlaybookRunReadScope.Status || !IsUnattended(row) || SubjectOf(row) is not { } subject)
@@ -692,6 +746,17 @@ public sealed class PlaybookRunRecordStore
     internal static bool IsUnattended(Entity row) =>
         ReadTriggerSource(row) != PlaybookRunTriggerSource.Person
         && (row.GetAttributeValue<EntityReference>(TriggeredByColumn)?.Id ?? Guid.Empty) == Guid.Empty;
+
+    /// <summary>
+    /// Task 063f (mcp-r2's binding, 2026-12-11): how far the on-behalf-of person of <paramref name="row"/> reads it. A person's run (030: a
+    /// row with no trigger source reads as Person) ignores the key and reads Full, as before. Any other run reads Full only when its
+    /// <c>sprk_inputcontextjson</c> says exactly <c>"full"</c>; a missing, unreadable or unknown value is Status (fail closed).
+    /// </summary>
+    internal static RunOnBehalfOfScope OnBehalfOfScopeOf(Entity row) =>
+        ReadTriggerSource(row) == PlaybookRunTriggerSource.Person
+        || RunInputContext.Read(row.GetAttributeValue<string>(InputContextColumn)).OnBehalfOfScope == RunOnBehalfOfScope.Full
+            ? RunOnBehalfOfScope.Full
+            : RunOnBehalfOfScope.Status;
 
     /// <summary>
     /// FR-15: the ONE record whose access decides a non-starter's read of a run no person started (mcp-r2's budget condition: one check per
@@ -888,6 +953,128 @@ public sealed class PlaybookRunRecordStore
         var users = await _dataverse.RetrieveMultipleAsync(query, cancellationToken).ConfigureAwait(false);
         var oid = users.Entities.FirstOrDefault()?.GetAttributeValue<Guid?>(SystemUserOidColumn);
         return oid is { } value && value != Guid.Empty ? value.ToString("D") : null;
+    }
+
+    /// <summary>Check name logged when the read-time No Access veto faults or runs past its budget (uac-r2 F2).</summary>
+    internal const string OnBehalfOfNoAccessCheck = "on_behalf_of_no_access";
+
+    /// <summary>
+    /// Task 063f (uac-r2 F2, 2026-12-11): whether THE No Access decision still lets <paramref name="personId"/> reach the run's stored subject:
+    /// the record it is regarding and every document in <c>sprk_inputcontextjson</c>, each asked through the evaluator's shared No Access
+    /// step (<see cref="Sprk.Bff.Api.Services.Ai.Nodes.NotificationRecipientAccess.CheckNoAccessAsync"/>: every governing root, a document's
+    /// core ancestors included, and every secure record they are filed under), as the start decision asked it. All of them, one after
+    /// another, inside what is left of the person's one <see cref="ReadAccessCheckBudget"/> after the lookup (<paramref name="remaining"/>;
+    /// a linked token and <c>WaitAsync</c>). Anything but Allowed on every one
+    /// (a wall, an unverifiable answer, no subject, no request or evaluator to ask with, a fault, the budget passing) is <c>false</c>; a
+    /// fault or timeout is logged with the outcome code, run id, check and error type only. A lost Read with no wall is NOT checked here
+    /// (accepted as K1: the results body is still read as the caller). Only the caller's own cancellation propagates.
+    /// </summary>
+    private async Task<bool> IsNotWalledOffSubjectAsync(
+        Guid runId, Entity row, Guid personId, TimeSpan remaining, CancellationToken cancellationToken)
+    {
+        var targets = new List<(string Table, Guid Id)>();
+        if (ReadRegarding(row) is { } regarding)
+        {
+            targets.Add((regarding.EntityLogicalName.Trim().ToLowerInvariant(), regarding.RecordId));
+        }
+
+        foreach (var documentId in RunInputContext.Read(row.GetAttributeValue<string>(InputContextColumn)).DocumentIds)
+        {
+            if (documentId != Guid.Empty && !targets.Contains((DocumentEntity, documentId)))
+            {
+                targets.Add((DocumentEntity, documentId));
+            }
+        }
+
+        if (targets.Count == 0)
+        {
+            return false;
+        }
+
+        using var bound = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        try
+        {
+            if (remaining <= TimeSpan.Zero)
+            {
+                // The lookup used the whole shared budget: nothing is left to ask with.
+                throw new TimeoutException();
+            }
+
+            bound.CancelAfter(remaining);
+            var access = _httpContextAccessor?.HttpContext?.RequestServices?
+                .GetService<Sprk.Bff.Api.Services.Ai.Nodes.NotificationRecipientAccess>();
+            if (access is null)
+            {
+                return false;
+            }
+
+            return await AllNotWalledAsync(access, personId, targets, bound.Token)
+                .WaitAsync(remaining, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            LogCheckFailed(runId, OnBehalfOfNoAccessCheck, ex);
+            return false;
+        }
+    }
+
+    private static async Task<bool> AllNotWalledAsync(
+        Sprk.Bff.Api.Services.Ai.Nodes.NotificationRecipientAccess access, Guid personId, List<(string Table, Guid Id)> targets,
+        CancellationToken token)
+    {
+        foreach (var (table, id) in targets)
+        {
+            if (await access.CheckNoAccessAsync(personId, table, id, token).ConfigureAwait(false)
+                != Sprk.Bff.Api.Services.Ai.Nodes.NotificationRecipientDecision.Allowed)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>The <c>systemuser</c> column K-a reads with the on-behalf-of person's oid.</summary>
+    internal const string SystemUserDisabledColumn = "isdisabled";
+
+    /// <summary>Check name logged when the on-behalf-of lookup faults or runs past its budget (K-b).</summary>
+    internal const string OnBehalfOfCheck = "on_behalf_of";
+
+    /// <summary>
+    /// Task 063f (uac-r2 K-a and K-b, 2026-12-11): whether <paramref name="person"/> is the caller. One app-only lookup of the person's oid
+    /// and <c>isdisabled</c>, bounded by <see cref="ReadAccessCheckBudget"/> (a linked token and <c>WaitAsync</c>, so a client that ignores
+    /// its token is still cut off) and caught. A person who is disabled, whose flag cannot be read, or who is not there matches nobody (K-a).
+    /// A fault or timeout matches nobody and is logged with the outcome code, run id, check and error type only (K-b); the decision then goes
+    /// on to the admin and subject steps. Only the caller's own cancellation propagates.
+    /// </summary>
+    private async Task<bool> IsOnBehalfOfCallerAsync(Guid runId, EntityReference person, string callerOid, CancellationToken cancellationToken)
+    {
+        using var bound = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        bound.CancelAfter(ReadAccessCheckBudget);
+        try
+        {
+            var query = new QueryExpression(SystemUserEntity)
+            {
+                ColumnSet = new ColumnSet(SystemUserOidColumn, SystemUserDisabledColumn),
+                TopCount = 1,
+            };
+            query.Criteria.AddCondition("systemuserid", ConditionOperator.Equal, person.Id);
+
+            var users = await _dataverse.RetrieveMultipleAsync(query, bound.Token)
+                .WaitAsync(ReadAccessCheckBudget, cancellationToken).ConfigureAwait(false);
+            var user = users?.Entities?.FirstOrDefault();
+            if (user?.GetAttributeValue<bool?>(SystemUserDisabledColumn) is not false)
+            {
+                return false;
+            }
+
+            return user.GetAttributeValue<Guid?>(SystemUserOidColumn) is { } oid && oid != Guid.Empty && IsSameOid(oid.ToString("D"), callerOid);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            LogCheckFailed(runId, OnBehalfOfCheck, ex);
+            return false;
+        }
     }
 
     private static IEnumerable<(string Column, object Value)> RunStateFields(PlaybookRunRecord run)
@@ -1110,6 +1297,14 @@ public sealed record PlaybookRunRecord
     /// </summary>
     public Guid? OnBehalfOf { get; init; }
 
+    /// <summary>
+    /// Task 063f (uac-r2 and mcp-r2 bindings, 2026-12-11): how far the on-behalf-of person may read a run no person started, decided once at
+    /// the start by server code (<c>RunOnBehalfOfResolver</c>) and stored as <c>onBehalfOfScope</c> in <c>sprk_inputcontextjson</c>
+    /// (<see cref="PlaybookRunRecordStore.StoredOnBehalfOfScope"/>). <c>null</c> stores Status. Ignored for a person's run. Never read from a
+    /// request, a tool input or a run argument; a terminal write carries the start record's value, it never re-decides.
+    /// </summary>
+    public RunOnBehalfOfScope? OnBehalfOfScope { get; init; }
+
     public string? CorrelationId { get; init; }
 
     public PlaybookRunRegarding? Regarding { get; init; }
@@ -1186,6 +1381,12 @@ internal enum PlaybookRunReadGrant
 
     /// <summary>A run no person started, and the caller can open the document or record it worked on.</summary>
     SubjectReader,
+
+    /// <summary>
+    /// Task 063f: the on-behalf-of person (<c>sprk_onbehalfofuser</c>) of a run no person started whose stored scope is Status: a Status
+    /// read only, with the subject reader's fields (no free-text error); never the detail, the results or cancel.
+    /// </summary>
+    OnBehalfOfStatus,
 }
 
 /// <summary>
@@ -1388,8 +1589,8 @@ public sealed record StoredPlaybookRun(
         CompletedAt = CompletedAt,
         CurrentNodeId = Nodes.Count == 0 ? null : Nodes[^1].NodeId,
         // FR-15: a document or record reader gets the status without the run's free-text error (it can quote the run's inputs); the
-        // failure category says why it failed.
-        ErrorMessage = ReadGrant == PlaybookRunReadGrant.SubjectReader ? null : ErrorMessage,
+        // failure category says why it failed. Task 063f: so does an on-behalf-of person at Status scope.
+        ErrorMessage = ReadGrant is PlaybookRunReadGrant.SubjectReader or PlaybookRunReadGrant.OnBehalfOfStatus ? null : ErrorMessage,
         Metrics = GetMetrics(now),
         Outputs = null,
         StartedByOid = StartedByOid,

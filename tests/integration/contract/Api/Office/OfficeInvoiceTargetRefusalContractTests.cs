@@ -21,6 +21,7 @@ using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Office;
 using Sprk.Bff.Api.Tests.Services.Compose;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Office;
@@ -43,7 +44,35 @@ namespace Sprk.Bff.Api.Tests.Api.Office;
 /// <c>OfficeQuickCreateFieldsContractTests</c>.</para>
 /// </remarks>
 public class OfficeInvoiceTargetRefusalContractTests
+    : SharedHostTest<OfficeInvoiceTargetRefusalContractTests.InvoiceSaveRefusalWebAppFactory>,
+        IClassFixture<OfficeInvoiceTargetRefusalContractTests.InvoiceSaveRefusalWebAppFactory>,
+        IClassFixture<OfficeQuickCreateSharedHost>
 {
+    // bff-test-host-sharing-r1 task 021: one host per harness, not one per test. The class has two harnesses whose boundary doubles
+    // conflict (the save leg's IDataverseService composite also answers IGenericEntityService, the quick-create leg's Entities mock
+    // does; the two legs register different CallerRecordAccessProbe doubles, and both legs assert that those very doubles saw nothing),
+    // so each keeps its own host: the save tests share Fixture, the quick-create tests share _quickCreate. Each fixture starts every
+    // test from the defaults a new factory had.
+    private readonly OfficeQuickCreateSharedHost _quickCreate;
+
+    public OfficeInvoiceTargetRefusalContractTests(InvoiceSaveRefusalWebAppFactory saveHost, OfficeQuickCreateSharedHost quickCreate)
+        : base(saveHost)
+    {
+        _quickCreate = quickCreate;
+        try
+        {
+            quickCreate.SharedHost.BeginTest(GetType().FullName);
+        }
+        catch
+        {
+            // xUnit never disposes an instance whose constructor threw: do not leave the first fixture's test open.
+            saveHost.SharedHost.EndTest();
+            throw;
+        }
+    }
+
+    protected override void OnTestEnd() => _quickCreate.SharedHost.EndTest();
+
     private const string RefusalCode = "OFFICE_023";
 
     // ── POST /api/office/save ─────────────────────────────────────────────────────────────────────────────
@@ -57,7 +86,7 @@ public class OfficeInvoiceTargetRefusalContractTests
     [MemberData(nameof(InvoiceSpellings))]
     public async Task Post_OfficeSave_WithAnInvoiceTarget_Returns400Office023_AndNothingIsReadOrWritten(string entityType)
     {
-        using var factory = new InvoiceSaveRefusalWebAppFactory();
+        var factory = Fixture;
 
         var response = await factory.CreateClient().PostAsJsonAsync("/api/office/save", EmailSave(entityType));
 
@@ -69,7 +98,7 @@ public class OfficeInvoiceTargetRefusalContractTests
     [Fact]
     public async Task Post_OfficeSave_WithAnInvoiceTarget_ForADocument_Returns400Office023_AndNothingIsReadOrWritten()
     {
-        using var factory = new InvoiceSaveRefusalWebAppFactory();
+        var factory = Fixture;
 
         var response = await factory.CreateClient().PostAsJsonAsync("/api/office/save", new SaveRequest
         {
@@ -88,7 +117,7 @@ public class OfficeInvoiceTargetRefusalContractTests
     [InlineData("workassignment")]
     public async Task Post_OfficeSave_MustNotFire_ToAnotherTarget_IsStillAccepted_AndTheJobRowIsWritten(string entityType)
     {
-        using var factory = new InvoiceSaveRefusalWebAppFactory();
+        var factory = Fixture;
 
         var response = await factory.CreateClient().PostAsJsonAsync("/api/office/save", EmailSave(entityType));
 
@@ -110,7 +139,7 @@ public class OfficeInvoiceTargetRefusalContractTests
     [MemberData(nameof(InvoiceRouteSpellings))]
     public async Task Post_QuickCreate_OfAnInvoice_Returns400Office023_AndNothingIsReadOrWritten(string entityType)
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = _quickCreate;
         var contactId = Guid.NewGuid();
 
         // The richest request the retired leg took: a name, a description, an Assigned To contact and a record context. The filter
@@ -138,7 +167,7 @@ public class OfficeInvoiceTargetRefusalContractTests
     [Fact]
     public async Task Post_QuickCreate_OfAnInvoice_WithNoName_StillAnswersTheRefusal_NotAFieldValidation()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = _quickCreate;
 
         var response = await factory.CreateClient().PostAsJsonAsync("/api/office/quickcreate/invoice", new QuickCreateRequest());
 
@@ -148,7 +177,7 @@ public class OfficeInvoiceTargetRefusalContractTests
     [Fact]
     public async Task Post_QuickCreate_MustNotFire_ForAMatter_StillAsksItsCreatePrivilege()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = _quickCreate;
         factory.HeldPrivileges.Remove("prvCreatesprk_Matter");
 
         var response = await factory.CreateClient().PostAsJsonAsync(
@@ -190,20 +219,28 @@ public class OfficeInvoiceTargetRefusalContractTests
 
     /// <summary>
     /// The Office host with every boundary the save reaches substituted by a recording double. Layered over
-    /// <see cref="OfficeTestWebAppFactory"/>, whose own doubles it replaces (registered later, so they win).
+    /// <see cref="OfficeTestWebAppFactory"/>, whose own doubles it replaces (registered later, so they win). One host for the class's
+    /// save tests (bff-test-host-sharing-r1 task 021): before every test the four doubles are new (or reset and given their setups
+    /// again) and the base factory's per-test state (ownership double, caches) is reset (<see cref="SharedHost"/>).
     /// </summary>
-    private sealed class InvoiceSaveRefusalWebAppFactory : OfficeTestWebAppFactory
+    public sealed class InvoiceSaveRefusalWebAppFactory : OfficeTestWebAppFactory, ISharedHostFixture
     {
+        public SharedHostFixture SharedHost { get; }
+
         public Mock<IDataverseService> Dataverse { get; } = new(MockBehavior.Loose);
 
-        /// <summary>The caller-rights probe <c>EntityAccessFilter</c> reads through (its designated virtual seam).</summary>
-        public Mock<CallerRecordAccessProbe> Probe { get; } = ComposeServiceCollaborators.Probe();
+        /// <summary>
+        /// The caller-rights probe <c>EntityAccessFilter</c> reads through (its designated virtual seam). A new one before every test:
+        /// the host resolves it per request, so a request always reaches the current test's.
+        /// </summary>
+        public Mock<CallerRecordAccessProbe> Probe { get; private set; } = ComposeServiceCollaborators.Probe();
 
         private readonly Mock<ServiceBusSender> _sender = new();
         private readonly Mock<SpeFileStore> _spe;
 
         public InvoiceSaveRefusalWebAppFactory()
         {
+            SharedHost = new SharedHostFixture(GetType());
             var graph = Mock.Of<IGraphClientFactory>();
             _spe = new Mock<SpeFileStore>(
                 MockBehavior.Loose,
@@ -213,6 +250,24 @@ public class OfficeInvoiceTargetRefusalContractTests
                 new UserOperations(graph, Mock.Of<ILogger<UserOperations>>()),
                 null!);
 
+            ApplyDefaults();
+            EnableSharedHost(SharedHost);
+            SharedHost.Register(ResetDoubles);
+        }
+
+        /// <summary>Shared host: back to what a new per-test factory holds, before every test.</summary>
+        private void ResetDoubles()
+        {
+            Dataverse.Reset();
+            _spe.Reset();
+            _sender.Reset();
+            Probe = ComposeServiceCollaborators.Probe();
+            ApplyDefaults();
+        }
+
+        /// <summary>What a new factory holds (the constructor's setups); run by the constructor and again before every test.</summary>
+        private void ApplyDefaults()
+        {
             // The same answers the shared host's Dataverse double gives, so an ACCEPTED save (the control) runs to its job row.
             Dataverse.Setup(d => d.TestConnectionAsync()).ReturnsAsync(true);
             Dataverse.Setup(d => d.CreateDocumentAsync(It.IsAny<CreateDocumentRequest>(), It.IsAny<CancellationToken>()))

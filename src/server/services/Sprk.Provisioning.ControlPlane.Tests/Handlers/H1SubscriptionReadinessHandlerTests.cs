@@ -59,17 +59,27 @@ public sealed class H1SubscriptionReadinessHandlerTests
     [Fact]
     public void DefaultRequiredResourceProviders_IncludeEveryNamespaceCustomerBicepDeploys()
     {
-        // T186: the first live run found the DEMO subscription with Microsoft.EventGrid unregistered. customer.bicep's
-        // modules deploy Microsoft.OperationalInsights (monitoring), Microsoft.EventGrid + Microsoft.Communication
-        // (acs-communication, conditional) and Microsoft.SignalRService (signalr, conditional); none was in the default list,
-        // so H2a would fail MissingSubscriptionRegistration ~20 min in the first time a customer turned a module on.
-        // The existing entries stay (Microsoft.ManagedServices is the Model 2 Lighthouse registration).
+        // T186: the first live run found the DEMO subscription with an unregistered namespace. customer.bicep's
+        // modules deploy Microsoft.OperationalInsights (monitoring) and Microsoft.SignalRService (signalr, conditional);
+        // neither was in the default list, so H2a would fail MissingSubscriptionRegistration ~20 min in the first time a
+        // customer turned a module on. The existing entries stay (Microsoft.ManagedServices is the Model 2 Lighthouse registration).
+        // messaging-communication-app-r4 task 024: Microsoft.EventGrid and Microsoft.Communication left with the ACS module.
         new SubscriptionReadinessOptions().RequiredResourceProviders.Should().Contain(new[]
         {
-            "Microsoft.OperationalInsights", "Microsoft.EventGrid", "Microsoft.SignalRService", "Microsoft.Communication",
+            "Microsoft.OperationalInsights", "Microsoft.SignalRService",
             "Microsoft.KeyVault", "Microsoft.Storage", "Microsoft.ServiceBus", "Microsoft.DocumentDB", "Microsoft.CognitiveServices",
             "Microsoft.Search", "Microsoft.Web", "Microsoft.ManagedIdentity", "Microsoft.ManagedServices", "Microsoft.Insights", "Microsoft.Cache",
         });
+    }
+
+    [Fact]
+    public void DefaultRequiredResourceProviders_ExcludeTheRetiredAcsNamespaces()
+    {
+        // Must-not-fire control (messaging-communication-app-r4 task 024, ADR-046 amendment): no stamp deploys Azure
+        // Communication Services or Event Grid any more, so H1 must not register them. Event Grid's only user was the
+        // retired acs-communication module.
+        new SubscriptionReadinessOptions().RequiredResourceProviders.Should().NotContain(
+            new[] { "Microsoft.Communication", "Microsoft.EventGrid" });
     }
 
     [Fact]

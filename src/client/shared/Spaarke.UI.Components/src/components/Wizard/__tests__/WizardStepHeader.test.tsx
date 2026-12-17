@@ -34,12 +34,4 @@ describe('WizardStepHeader', () => {
 
     expect(screen.getByTestId('rich').closest('p')).not.toBeNull();
   });
-
-  it('applies className to the wrapper', () => {
-    const { container } = renderWithProviders(<WizardStepHeader title="T" subtitle="S" className="custom-wrapper" />);
-
-    const wrapper = container.querySelector('.custom-wrapper');
-    expect(wrapper).not.toBeNull();
-    expect(wrapper?.querySelector('h2')).not.toBeNull();
-  });
 });

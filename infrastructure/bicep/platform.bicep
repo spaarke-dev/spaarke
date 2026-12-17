@@ -40,7 +40,7 @@
 //         monolith.
 //   * Env-scope Redis (per Q-E FR-12)
 //         → `scripts/Deploy-RedisCache.ps1` (per-env, shared across customers)
-//   * Per-customer Service Bus + Storage + Key Vault + membership topic + ACS + SignalR
+//   * Per-customer Service Bus + Storage + Key Vault + membership topic + SignalR
 //         → `customer.bicep`
 //
 // TOPOLOGY DECISION (per CLAUDE.md §6.5 — documented in `notes/task-031-topology-decision.md`)

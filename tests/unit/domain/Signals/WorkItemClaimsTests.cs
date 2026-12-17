@@ -123,4 +123,18 @@ public sealed class WorkItemClaimsTests
     [InlineData(DecisionLane.Decide, " ")]
     public void HandlerFor_AnotherLane_OrATableWithNoHandler_HasNoClaim(DecisionLane lane, string? table) =>
         WorkItemClaims.HandlerFor([new TableOnly("sprk_servicerequest")], lane, table).Should().BeNull();
+
+    /// <summary>Owner 2026-12-11: the worklist's "To decide" keeps an item only when the caller can act on it; a claim that could not be
+    /// read (no member) keeps it, so a fault never hides an item.</summary>
+    [Theory]
+    [InlineData(WorkItemClaimStates.Unclaimed, true, false)]
+    [InlineData(WorkItemClaimStates.Unclaimed, false, true)]
+    [InlineData(WorkItemClaimStates.Mine, false, false)]
+    [InlineData(WorkItemClaimStates.Other, false, true)]
+    public void IsWaitingOnOthers_OnlyAnItemTheCallerCannotActOn(string state, bool canClaim, bool waiting) =>
+        SignalReadService.IsWaitingOnOthers(new WorklistClaim(state, CanClaim: canClaim)).Should().Be(waiting);
+
+    [Fact]
+    public void IsWaitingOnOthers_NoClaimMember_NoHandlerOrAFaultedRead_IsNeverWaiting() =>
+        SignalReadService.IsWaitingOnOthers(null).Should().BeFalse();
 }

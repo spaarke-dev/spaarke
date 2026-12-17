@@ -86,7 +86,7 @@
         "role": "OWNER",
         "partyKind": "ORGANIZATION",
         "partyId": "0e9a2d3e-0000-4000-8000-000000000004",
-        "share": 1.0,
+        "share": 100,
         "fromDate": "2016-08-01",
         "recordedAtOfficeDate": null,
         "inherited": false

@@ -35,9 +35,10 @@ public sealed class FileIndexingService : IFileIndexingService
     private readonly DocumentMatterTypeResolver _matterTypeResolver;
     private readonly IGenericEntityService? _dataverse;
 
-    private const string DocumentTable = "sprk_document";
-    private const string OrganizationColumn = "sprk_extractorganization";
-    private const string PeopleColumn = "sprk_extractpeople";
+    // internal: RagIndexingJobHandler reads the same two columns before and after an index (GitHub #3667).
+    internal const string DocumentTable = "sprk_document";
+    internal const string OrganizationColumn = "sprk_extractorganization";
+    internal const string PeopleColumn = "sprk_extractpeople";
 
     /// <summary>
     /// The <see cref="FileIndexingResult.SkipReason"/> for a file in a container that is never indexed. This service skips no container

@@ -479,7 +479,7 @@ internal sealed class ParentLineageWalk
 /// <remarks>
 /// <para><b>Display only on To Do and Event; on Communication, two readers.</b> No access decision reads a To Do's or an
 /// Event's value (round 2 Q6; round 81): enforcement keeps reading the roots. A COMMUNICATION's own value is read by exactly
-/// two decisions, and the communication itself is still decided by its roots: (1) <c>RestrictedFilingShareBar</c> (uac-r2
+/// two decisions: (1) <c>RestrictedFilingShareBar</c> (uac-r2
 /// task 198) withholds a share from a user flagged external when the message's own value is Restricted or no known level, and
 /// removes such shares on it only when the message is filed under nothing (#3707: a filed message's removal follows what it
 /// inherits); (2) THE external document narrowing
@@ -488,7 +488,8 @@ internal sealed class ParentLineageWalk
 /// column, a non-integer or an unknown option). A parentless child's own value is recorded only (owner, 2026-10-08: "This is fine
 /// (BUT in future we might need to revisit)"). A DOCUMENT may narrow: under D7 (#2126) its own Restricted hides it from
 /// partners, so its stored value is max(own, inherited) and is never lowered below its own narrowing (task 189,
-/// <see cref="DecideDocument"/>).</para>
+/// <see cref="DecideDocument"/>). Since #4311 (owner, 2026-12-15) a COMMUNICATION narrows the same way, by the same decision
+/// (<see cref="RecordTables"/>); this replaces D7's "a filed communication's value equals its roots'".</para>
 /// <para><b>The rule.</b> Restricted over Limited over Standard; a null value, or a top whose table has no such column,
 /// counts as Standard. A row with no non-null filing lookup has no inherited value: its own value is the user's and is
 /// never overwritten. Written by the shared stamp path (<see cref="CoreAncestorResolver"/>) and kept in step by
@@ -649,13 +650,22 @@ internal static class InheritedAccessPermission
 
     /// <summary>
     /// Task 189 (D7 T7a, #2126): the tables whose rows RECORD their own narrowing in <see cref="AccessInheritance.Column"/>.
-    /// Only documents do: under D7 a document's own Restricted hides it from partners. On these tables the stored value is
-    /// max(own, inherited) (<see cref="DecideDocument"/>), and the BFF never lowers it below the own narrowing. On the other
-    /// three tables it stays equal to the inherited value, as before.
+    /// Documents (under D7 a document's own Restricted hides it from partners) and, since #4311 (owner, 2026-12-15),
+    /// communications: a filed communication a user set stricter by hand keeps that level when it is re-filed under a looser
+    /// parent, as a document does. On these tables the stored value is max(own, inherited) (<see cref="DecideDocument"/>), and
+    /// the BFF never lowers it below the own narrowing. On To Do and Event it stays equal to the inherited value, as before.
+    /// <para>Known limit (#4311, accepted 2026-12-15, as task 189's): a communication created before its record column existed
+    /// has no record, so the first decision reads a stored value stricter than its parents as the communication's OWN
+    /// (<see cref="AccessInheritance.OwnPermissionOf"/>), including one that was only inherited from a stricter parent it
+    /// has since left. It then stays at that level until someone lowers it by hand. Fail closed: too strict, never too open.</para>
+    /// <para>The record column is field-secured to the BFF's writer profile on communications (scripts/Set-AccessInheritanceSchema.ps1),
+    /// so it is written only as the app: the app-only creates (RecordCreationService, CommunicationService, the inbound create
+    /// fields of IncomingAssociationResolver) and the refresh and reconcile writers. A caller's payload naming it is refused
+    /// (RecordTableRules, the sprk_communication entry).</para>
     /// </summary>
     internal static readonly IReadOnlySet<string> RecordTables = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
-        "sprk_document",
+        "sprk_document", "sprk_communication",
     };
 
     /// <summary>True when rows of <paramref name="table"/> record their own narrowing (<see cref="RecordTables"/>).</summary>
@@ -664,7 +674,8 @@ internal static class InheritedAccessPermission
     /// <summary>
     /// Task 189 fix round C (K5): the reason code when an app-only generic writer names a document's Access Permission, its
     /// own-narrowing record, or (ebilling-r1 task 088) its invoice-submission marker <see cref="SubmissionMarkerColumn"/>
-    /// (<see cref="RefuseAppOnlyWrite"/>).
+    /// (<see cref="RefuseAppOnlyWrite"/>). #4311: also a communication's Access Permission or own-narrowing record (every
+    /// <see cref="RecordTables"/> table); the code is unchanged, so callers that map it keep working.
     /// </summary>
     internal const string AppOnlyDocumentWriteReasonCode = "sdap.access.document_access_server_only";
 
@@ -773,40 +784,23 @@ internal static class InheritedAccessPermission
     /// model or configuration chose, so this refusal is what stops them. The script's list and this set are equal
     /// (<c>CommunicationBffOwnedColumnRefusalTests</c> reads the script). Built from the owners' constants, so it cannot drift
     /// from them.
+    /// <para>Data-onboarding task 015 step 3b (uac-r2, 2026-12-11): the sets live in
+    /// <see cref="Spaarke.Dataverse.Invariants.RecordColumnSets.BffOwnedCommunicationColumns"/>, which the onboarding bulk checks
+    /// read too; this is that dictionary, not a copy. <c>RecordColumnSetsTests</c> pins its tables and columns equal to the
+    /// owners' constants (<see cref="DirectMessageParticipantShares"/>, <c>PrivateContextColumns</c>,
+    /// <c>EmailDocumentFilingMirror.PendingMarkerColumn</c>), so it still cannot drift from them.</para>
     /// </summary>
     internal static readonly IReadOnlyDictionary<string, IReadOnlySet<string>> BffOwnedCommunicationColumns =
-        new Dictionary<string, IReadOnlySet<string>>(StringComparer.OrdinalIgnoreCase)
-        {
-            [DirectMessageParticipantShares.ThreadTable] = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            {
-                DirectMessageParticipantShares.ThreadTypeColumn,
-                DirectMessageParticipantShares.DefaultThreadColumn,
-            },
-            [DirectMessageParticipantShares.CommunicationTable] = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            {
-                DirectMessageParticipantShares.SentByColumn,
-                DirectMessageParticipantShares.DirectRecipientColumn,
-                DirectMessageParticipantShares.ThreadLookup,
-                Sprk.Bff.Api.Services.Communication.Access.PrivateContextColumns.Matter,
-                Sprk.Bff.Api.Services.Communication.Access.PrivateContextColumns.Project,
-                Sprk.Bff.Api.Services.Communication.Access.PrivateContextColumns.WorkAssignment,
-                Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.PendingMarkerColumn,
-            },
-        };
+        Spaarke.Dataverse.Invariants.RecordColumnSets.BffOwnedCommunicationColumns;
 
     /// <summary>
     /// fm task 054b: the first BFF-owned column of <paramref name="table"/> (<see cref="BffOwnedCommunicationColumns"/>) that
     /// <paramref name="keys"/> names, in any form a writer sends (any case, surrounding space, <c>{nav}@odata.bind</c>,
     /// <c>_{column}_value</c>), or <see langword="null"/>. The table is matched trimmed and in any case. Shape only: reads nothing.
+    /// The rule lives in Spaarke.Dataverse ServerOwnedColumnRule (data-onboarding 015 step 4a).
     /// </summary>
-    internal static string? BffOwnedCommunicationColumnIn(string? table, IEnumerable<string> keys)
-    {
-        ArgumentNullException.ThrowIfNull(keys);
-        if (table is null || !BffOwnedCommunicationColumns.TryGetValue(table.Trim(), out var owned))
-            return null;
-
-        return keys.Select(k => SecureRootInheritance.NormalizeColumn(k).Trim()).FirstOrDefault(owned.Contains);
-    }
+    internal static string? BffOwnedCommunicationColumnIn(string? table, IEnumerable<string> keys) =>
+        Spaarke.Dataverse.Invariants.ServerOwnedColumnRule.BffOwnedCommunicationColumnIn(table, keys);
 
     /// <summary>
     /// fm task 054b: the refusal when a payload names a BFF-owned column of a communication or its thread
@@ -839,14 +833,10 @@ internal static class InheritedAccessPermission
     /// record; under a secure root the reconciler puts it back within minutes). Its writers are the BFF's typed ones (the
     /// create's owner step, the reparent, the reconciler, Repair's owner step), none of which asks this refusal over it. The
     /// other three are read-only in Dataverse; they are listed so a configuration naming them is refused, not sent.
+    /// <para>Data-onboarding task 015 step 3b (uac-r2, 2026-12-11): the members live in
+    /// <see cref="Spaarke.Dataverse.Invariants.RecordColumnSets.OwnerColumns"/>; this is that set, not a copy.</para>
     /// </summary>
-    internal static readonly IReadOnlySet<string> OwnerColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-    {
-        "ownerid",
-        "owninguser",
-        "owningteam",
-        "owningbusinessunit",
-    };
+    internal static readonly IReadOnlySet<string> OwnerColumns = Spaarke.Dataverse.Invariants.RecordColumnSets.OwnerColumns;
 
     /// <summary>
     /// #2247: a row's creator. <c>sprk_createdbyperson</c> (<see cref="RecordCreatorPerson.Column"/>, on 38 tables on dev) is read by
@@ -858,13 +848,12 @@ internal static class InheritedAccessPermission
     /// intake create, <c>ExternalDataService.BuildServiceRequestCreatePayload</c>), none of which uses these paths. Every
     /// column of <c>ExternalDataService.CreatorColumns</c> is refused here or is a platform audit column
     /// (<c>OwnerCreatorColumnAppOnlyWriterTests</c>).
+    /// <para>Data-onboarding task 015 step 3b (uac-r2, 2026-12-11): the members live in
+    /// <see cref="Spaarke.Dataverse.Invariants.RecordColumnSets.CreatorColumns"/>; this is that set, not a copy.
+    /// <c>RecordColumnSetsTests</c> pins it equal to <see cref="RecordCreatorPerson.Column"/>,
+    /// <c>ExternalDataService.CreatedByContactColumn</c> and <c>sprk_requestedby</c>.</para>
     /// </summary>
-    internal static readonly IReadOnlySet<string> CreatorColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-    {
-        RecordCreatorPerson.Column,
-        Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalDataService.CreatedByContactColumn,
-        "sprk_requestedby",
-    };
+    internal static readonly IReadOnlySet<string> CreatorColumns = Spaarke.Dataverse.Invariants.RecordColumnSets.CreatorColumns;
 
     /// <summary>
     /// #2251: the reason code when an app-only generic writer names a table whose rows are access
@@ -1027,11 +1016,11 @@ internal static class InheritedAccessPermission
     /// <item>#2253 fix round 3 (K, the wider reader scan). <c>sprk_communicationparticipant</c>: the message-grain audience
     /// index (ADR-048). Its rows are the candidate set a message fans out to (<c>CommunicationFanOutTargetingService</c>) and
     /// the thread's participant roll-up (<c>ThreadResolver</c>). <c>sprk_communicationchannelref</c>: the binding of a thread
-    /// to its ACS chat thread (<c>sprk_externalref</c>); <c>MembershipReconciler</c> projects the thread's authorized set onto
-    /// the chat it names, so a re-pointed row would add one thread's audience to another chat. <c>sprk_specontainertypeconfig</c>
+    /// to its former ACS chat thread (<c>sprk_externalref</c>; kept as history, ADR-046 A1, no writer since r4 task 023). It was read by
+    /// the membership reconcile that projected a thread onto the chat it names, so a re-pointed row could have added one thread's audience to another chat; it stays refused. <c>sprk_specontainertypeconfig</c>
     /// and <c>sprk_speenvironment</c>: which app registration, Key Vault secret and tenant act on a container type, and the
     /// unit a type serves (<c>SpeAdminGraphService</c>, <c>ConfigEndpoints</c>). Each is written only by its typed writer
-    /// (the participant indexer, the thread key strategy, the SPE admin endpoints); no playbook, output mapping or
+    /// (the participant indexer, the SPE admin endpoints; the channel-ref table has no writer now); no playbook, output mapping or
     /// field-mapping rule writes them (live dev, read-only, 2026-10-22).</item>
     /// <item>#2253 fix round 4. <c>sprk_communicationaccount</c> (F-2): mailbox configuration. Receive-enabled accounts are
     /// read app-only (<c>IncomingCommunicationProcessor</c>, <c>GraphSubscriptionManager</c>,
@@ -1074,7 +1063,7 @@ internal static class InheritedAccessPermission
         Sprk.Bff.Api.Services.ExternalAccess.AssignedAccessStore.EntityLogicalName,
         Sprk.Bff.Api.Services.Access.SecureRootInheritance.RecordTypeRefEntity,
         Sprk.Bff.Api.Services.Communication.CommunicationFanOutTargetingService.ParticipantEntity,
-        Sprk.Bff.Api.Services.Communication.Membership.MembershipReconciler.ChannelRefEntity,
+        "sprk_communicationchannelref", // history table (ADR-046 A1): no writer since r4 task 023; stays refused as a write target
         "sprk_specontainertypeconfig",
         "sprk_speenvironment",
         "sprk_communicationaccount",
@@ -1288,32 +1277,14 @@ internal static class InheritedAccessPermission
     internal static readonly IReadOnlyDictionary<string, IReadOnlySet<string>> AccessColumns =
         new Dictionary<string, IReadOnlySet<string>>(StringComparer.OrdinalIgnoreCase)
         {
-            [Sprk.Bff.Api.Infrastructure.ExternalAccess.SubjectStandingGrantReader.ContactEntity] = new HashSet<string>(
-                StringComparer.OrdinalIgnoreCase)
-            {
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.ContactBindingDecision.ExternalObjectIdColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.ContactBindingDecision.KeyMirrorColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.ContactBindingDecision.IdentityPlaneColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.ContactBindingDecision.ExternalTenantIdColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.ContactBindingDecision.ExternalInvitedOnColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.ContactBindingDecision.ExternalInviteCodeHashColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.ContactBindingDecision.ExternalAccessRemovedOnColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.ContactBindingDecision.ExternalInvitedEmailHashColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.ContactBindingDecision.ExternalInvitedTenantIdColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.DataverseContactIdentityStore.FlagOnColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.DataverseContactIdentityStore.FlagOidColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.DataverseContactIdentityStore.FlagPlaneColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.DataverseContactIdentityStore.FlagReasonColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.DataverseContactIdentityStore.FlagPartiesColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.SubjectStandingGrantReader.StandingGrantAttribute,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.SubjectStandingGrantReader.BaselineAttribute,
-            },
-            [Sprk.Bff.Api.Infrastructure.ExternalAccess.SubjectStandingGrantReader.OrganizationEntity] = new HashSet<string>(
-                StringComparer.OrdinalIgnoreCase)
-            {
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.SubjectStandingGrantReader.StandingGrantAttribute,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.SubjectStandingGrantReader.BaselineAttribute,
-            },
+            // Data-onboarding task 015 step 3b (uac-r2, 2026-12-11): a contact's and an organization's sets live in
+            // Spaarke.Dataverse.Invariants.RecordColumnSets, which the onboarding bulk checks read too; these entries are those sets,
+            // not copies. RecordColumnSetsTests pins them equal to the ContactBindingDecision, DataverseContactIdentityStore and
+            // SubjectStandingGrantReader constants they were built from.
+            [Sprk.Bff.Api.Infrastructure.ExternalAccess.SubjectStandingGrantReader.ContactEntity] =
+                Spaarke.Dataverse.Invariants.RecordColumnSets.ContactAccessColumns,
+            [Sprk.Bff.Api.Infrastructure.ExternalAccess.SubjectStandingGrantReader.OrganizationEntity] =
+                Spaarke.Dataverse.Invariants.RecordColumnSets.OrganizationAccessColumns,
             [Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.SystemUserEntity] = new HashSet<string>(
                 StringComparer.OrdinalIgnoreCase)
             {
@@ -1431,8 +1402,8 @@ internal static class InheritedAccessPermission
         };
 
     /// <summary>
-    /// Task 189 fix round C (K5): an APP-ONLY generic writer never writes a document's <see cref="Column"/> or its
-    /// own-narrowing record (<see cref="AccessInheritance.Column"/>), nor its submission marker
+    /// Task 189 fix round C (K5): an APP-ONLY generic writer never writes a document's or (#4311) a communication's
+    /// <see cref="Column"/> or its own-narrowing record (<see cref="AccessInheritance.Column"/>), nor a document's submission marker
     /// (<see cref="SubmissionMarkerColumn"/>, ebilling-r1 task 088). These writers are the Update Record playbook node
     /// (<c>UpdateRecordActionCore</c>) and an AI output mapping (<c>DataverseUpdateHandler</c>) WHATEVER identity the run
     /// writes as (#2257 fix round 1: a person's run writes AS that person, and is still asked), and the action seam when it
@@ -1486,7 +1457,7 @@ internal static class InheritedAccessPermission
     /// <see cref="WriteIdentity.AppOnly"/> refusal and, last, a grant root's Assigned-To columns
     /// (<see cref="IsAssignedToGrantColumn"/>, refused with <see cref="PlaybookAssignedToWriteReasonCode"/>).</para>
     /// <para><b>Precedence</b> (the first match decides the code): a table that is not an identifier; then an access table;
-    /// then, on a document, its Access Permission or own-narrowing record, then its D7 links, then its BFF-owned columns;
+    /// then, on a document or a communication, its Access Permission or own-narrowing record, then a document's D7 links, then its BFF-owned columns;
     /// then a secure root's columns; then a non-root table's access columns; then, on every table and for every identity, a
     /// writer-only column (<c>RecordTableRule.WriterOnlyColumns</c>, task 165d); then, on a communication or its thread, its
     /// BFF-owned columns (fm task 054b, every identity); then, on every table, the owner, then the creator; then, for a
@@ -1523,11 +1494,14 @@ internal static class InheritedAccessPermission
         }
 
         var columns = keys.Select(SecureRootInheritance.NormalizeColumn).ToList();
-        if (narrows && columns.FirstOrDefault(k => k is Column or AccessInheritance.Column or SubmissionMarkerColumn) is { } named)
+        // #4311: a communication records its own narrowing too (RecordTables), so its value and record are refused the same way.
+        // The submission marker exists on a document only.
+        if (narrows && columns.FirstOrDefault(k => k is Column or AccessInheritance.Column || (links && k == SubmissionMarkerColumn)) is { } named)
         {
+            var noun = links ? "document" : "communication";
             return RecordOwnerResolution.Refused(AppOnlyDocumentWriteReasonCode, named == SubmissionMarkerColumn
                 ? $"{named} of a document is set by Spaarke (only the invoice submission writes it, with the narrowing), so it was not written"
-                : $"{named} of a document is set by Spaarke (it keeps the document's own narrowing), so it was not written");
+                : $"{named} of a {noun} is set by Spaarke (it keeps the {noun}'s own narrowing), so it was not written");
         }
 
         var link = links ? columns.FirstOrDefault(DocumentLinkColumns.Contains) : null;
@@ -1671,7 +1645,8 @@ internal static class InheritedAccessPermission
 
     /// <summary>
     /// Task 189 (D7 T7a): the ONE decision for a document's Access Permission, made by both of its BFF writers (the
-    /// reconcile job and the child-records create refresh). The stored value is max(own, inherited): inherited values follow
+    /// reconcile job and the child-records create refresh). #4311: the same decision, unchanged, for a communication (every
+    /// <see cref="RecordTables"/> table); "document" below reads as either. The stored value is max(own, inherited): inherited values follow
     /// the parents both ways, and an own narrowing is never widened.
     /// </summary>
     /// <remarks>

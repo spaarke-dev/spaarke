@@ -928,7 +928,9 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
     /// <summary>FR-15: whether a read decision for a caller who did not start the run lets them see it in <paramref name="mode"/>.</summary>
     private static bool NonStarterMay(RunReadMode mode, PlaybookRunReadGrant grant) => mode switch
     {
-        RunReadMode.Status => grant is PlaybookRunReadGrant.OnBehalfOf or PlaybookRunReadGrant.Admin or PlaybookRunReadGrant.SubjectReader,
+        // Task 063f: an on-behalf-of person at Status scope (OnBehalfOfStatus) reads the status only; StarterOrAdmin refuses it.
+        RunReadMode.Status => grant is PlaybookRunReadGrant.OnBehalfOf or PlaybookRunReadGrant.OnBehalfOfStatus
+            or PlaybookRunReadGrant.Admin or PlaybookRunReadGrant.SubjectReader,
         RunReadMode.StarterOrAdmin => grant is PlaybookRunReadGrant.OnBehalfOf or PlaybookRunReadGrant.Admin,
         _ => false,
     };

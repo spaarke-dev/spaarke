@@ -6,6 +6,7 @@ using FluentAssertions;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Office;
 using Sprk.Bff.Api.Tests.Shared.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Office;
@@ -26,7 +27,15 @@ namespace Sprk.Bff.Api.Tests.Api.Office;
 /// </remarks>
 [Trait("status", "repaired")]
 public class OfficeSaveDocumentStampContractTests
+    : SharedHostTest<OfficeVersionSaveSharedHost>, IClassFixture<OfficeVersionSaveSharedHost>
 {
+    // bff-test-host-sharing-r1 task 023: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
+    // fixture empties the distributed cache and the ownership double between tests (copy of OfficeVersionSaveRevertTests).
+    public OfficeSaveDocumentStampContractTests(OfficeVersionSaveSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string DocumentDrive = "b!doc-drive";
 
     private static async Task<string?> ErrorCodeOf(HttpResponseMessage response)
@@ -40,10 +49,9 @@ public class OfficeSaveDocumentStampContractTests
     [Fact]
     public async Task Post_OfficeSave_DocumentCreate_StampsTheCreatedRowsOwnIdIntoTheStoredBytes()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.NewDocumentSave("Brief.docx", MinimalDocx.Create("first draft")));
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -60,11 +68,10 @@ public class OfficeSaveDocumentStampContractTests
     [Fact]
     public async Task Post_OfficeSave_VersionSave_StampsTheTargetDocumentsIdIntoTheNewVersion()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, itemId) = world.SeedDocument(DocumentDrive, "Brief.docx", MinimalDocx.Create("v1"));
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.VersionSave(documentId, MinimalDocx.Create("v2")));
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -79,10 +86,9 @@ public class OfficeSaveDocumentStampContractTests
     {
         // The round-trip case FR-02 exists for: a document downloaded from Spaarke, edited locally and
         // re-uploaded. Its bytes already carry the stamp, so parts must not accumulate on each save.
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, itemId) = world.SeedDocument(DocumentDrive, "Brief.docx", MinimalDocx.Create("v1"));
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var client = Fixture.CreateClient();
 
         (await client.PostAsJsonAsync("/api/office/save", OfficeVersionSaveWorld.VersionSave(documentId, MinimalDocx.Create("v2"))))
             .StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -104,12 +110,11 @@ public class OfficeSaveDocumentStampContractTests
     {
         // Forward-only (owner decision 2026-09-04): the seeded version stands for bytes stored before FR-02.
         // It is never rewritten — only the version this save writes carries a stamp.
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var preRelease = MinimalDocx.Create("pre-release");
         var (documentId, itemId) = world.SeedDocument(DocumentDrive, "Brief.docx", preRelease);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.VersionSave(documentId, MinimalDocx.Create("after release")));
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -128,11 +133,10 @@ public class OfficeSaveDocumentStampContractTests
     public async Task Post_OfficeSave_DocumentWithANonOoxmlPayload_StoresTheBytesUnmodified_AndDoesNotFail(
         string fileName, string payload)
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
         var bytes = Encoding.UTF8.GetBytes(payload);
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.NewDocumentSave(fileName, bytes));
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted, "a non-Word payload is stored, never refused");
@@ -147,11 +151,10 @@ public class OfficeSaveDocumentStampContractTests
     [Fact]
     public async Task Post_OfficeSave_DocumentWithCorruptPackageBytes_Returns400Office021_AndWritesNothingToStorage()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
 
         // A zip signature with nothing readable behind it: claims to be a package, is not one.
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.NewDocumentSave("Broken.docx", new byte[] { 0x50, 0x4B, 0x03, 0x04, 0x11 }));
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
@@ -169,12 +172,11 @@ public class OfficeSaveDocumentStampContractTests
     [Fact]
     public async Task Post_OfficeSave_VersionSaveWithCorruptPackageBytes_IsRefused_AndLeavesTheExistingVersionIntact()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var intact = MinimalDocx.Create("intact");
         var (documentId, itemId) = world.SeedDocument(DocumentDrive, "Brief.docx", intact);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.VersionSave(documentId, new byte[] { 0x50, 0x4B, 0x03, 0x04, 0x11 }));
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
@@ -190,10 +192,9 @@ public class OfficeSaveDocumentStampContractTests
     public async Task Post_OfficeSave_EmailSave_IsNeverStamped()
     {
         // Email and Attachment are immutable captures, not Word documents: they are not even inspected.
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
 
-        var response = await factory.CreateClient().PostAsJsonAsync("/api/office/save", new SaveRequest
+        var response = await Fixture.CreateClient().PostAsJsonAsync("/api/office/save", new SaveRequest
         {
             ContentType = SaveContentType.Email,
             TargetEntity = new SaveEntityReference { EntityType = "matter", EntityId = Guid.NewGuid() },

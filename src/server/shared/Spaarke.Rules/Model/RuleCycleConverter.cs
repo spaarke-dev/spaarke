@@ -170,7 +170,24 @@ internal sealed class RuleCycleConverter : JsonConverter<ParametersCycleSchedule
         writer.WriteString("closeMode", ContentEnumNames.ToSchemaName(value.CloseMode));
         WriteOptional(writer, "decisionFlow", value.DecisionFlow);
         WriteOptional(writer, "reminders", value.Reminders);
+        if (value.Assignees is { } assignees)
+        {
+            writer.WriteStartObject("assignees");
+            WriteOptional(writer, "assignedTo", assignees.AssignedTo);
+            WriteOptional(writer, "assignedTo1", assignees.AssignedTo1);
+            WriteOptional(writer, "assignedTo2", assignees.AssignedTo2);
+            writer.WriteEndObject();
+        }
+
         writer.WriteEndObject();
+    }
+
+    private static void WriteOptional(Utf8JsonWriter writer, string name, RuleAssigneeRole? value)
+    {
+        if (value is { } role)
+        {
+            writer.WriteString(name, ContentEnumNames.ToSchemaName(role));
+        }
     }
 
     private static void WriteOptional(Utf8JsonWriter writer, string name, string? value)

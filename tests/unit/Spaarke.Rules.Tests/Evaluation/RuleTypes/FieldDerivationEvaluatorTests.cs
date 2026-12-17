@@ -123,7 +123,7 @@ public sealed class FieldDerivationEvaluatorTests
     public void ContentDefects_PlanNothing()
     {
         var foreign = GrantFields();
-        foreign["outcomes"]!.AsArray().Add(JsonNode.Parse("""{ "type": "Notify", "gate": "Auto", "template": "T", "recipientRole": "R", "channel": "inApp" }"""));
+        foreign["outcomes"]!.AsArray().Add(JsonNode.Parse("""{ "type": "Notify", "gate": "Auto", "template": "T", "recipientRole": "assignedAttorney1", "channel": "inApp" }"""));
         var wrongKind = GrantFields();
         wrongKind["outcomes"]![0]!["valueKind"] = "integer";
 

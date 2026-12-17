@@ -124,6 +124,31 @@ public class ContentDedupDetector
         }
     }
 
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 162 (#4105): the current CANONICAL <c>sprk_document</c> for a content hash the caller
+    /// computed itself (<see cref="SpeQuickXorHash.Compute"/> over the exact bytes it is about to upload), with the same query as
+    /// <see cref="ResolveContentIdentityAsync"/> (hash-linked copies excluded). Lets a save learn the canonical BEFORE it uploads.
+    /// Never throws (NFR-04). Three answers (fix round 1, item 4): <c>(true, id)</c> a canonical was found; <c>(true, null)</c>
+    /// none (also for a blank hash, which no row can match); <c>(false, null)</c> the lookup failed, so whether a canonical
+    /// exists is UNDECIDED and the caller must not treat it as none. <c>virtual</c> for substitution at the module boundary in
+    /// tests.
+    /// </summary>
+    public virtual async Task<(bool Decided, Guid? CanonicalId)> FindCanonicalForHashAsync(string? hash, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(hash))
+            return (true, null);
+
+        try
+        {
+            return (true, await FindCanonicalByHashAsync(hash, ct));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Content-dedup lookup by a computed hash failed; whether a canonical exists is undecided.");
+            return (false, null);
+        }
+    }
+
     private async Task<Guid?> FindCanonicalByHashAsync(string hash, CancellationToken ct)
     {
         var query = new QueryExpression("sprk_document")
@@ -137,6 +162,10 @@ public class ContentDedupDetector
         // exclude it so dedup always resolves to the TRUE canonical (never links a third upload to a copy that
         // is about to graduate). A true canonical has sprk_canonicaldocument null.
         query.Criteria.AddCondition("sprk_canonicaldocument", ConditionOperator.Null);
+        // Task 162 fix round 1 (item 3): when several active canonicals share the hash, the OLDEST one is the canonical, every
+        // time (an unordered top-1 could answer a different row on each read, so the lookups before and after an upload could
+        // disagree).
+        query.AddOrder("createdon", OrderType.Ascending);
         var result = await _genericEntityService.RetrieveMultipleAsync(query, ct);
         return result.Entities.Count > 0 ? result.Entities[0].Id : null;
     }

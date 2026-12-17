@@ -11,6 +11,7 @@ using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Services.Communication.Access;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Communication.Models;
 
@@ -476,6 +477,7 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
         private readonly string? _token;
         private readonly CancellationToken _ct;
         private Guid? _callerSystemUserId;
+        private IRecordRightsSource? _callerRights;
 
         public Gate(HttpContext http, CommunicationRecordRoute route, IEnumerable<object?> arguments, CancellationToken ct)
         {
@@ -725,8 +727,13 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
 
         public async Task<Denial?> AuthorizeMessageWriteAsync()
         {
+            // Task 156: THE Write-on-C rule (CommunicationWriteRule), asked with the caller's token; the delegated re-file of an
+            // email document asks the same rule.
             var id = RouteGuid("id");
-            return await HasRightsAsync(CommunicationEntitySet, id, AccessRights.Write) ? null : RouteDenial();
+            return await Safely($"rights on {CommunicationEntitySet}", () =>
+                    CommunicationWriteRule.MayWriteCommunicationAsync(CallerRights, id, Ct))
+                ? null
+                : RouteDenial();
         }
 
         /// <summary>The thread handlers' own visibility-deny body, so "cannot write" and "cannot see / does not exist" read alike.</summary>
@@ -970,13 +977,12 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
             Safely("thread visibility", () => Required<CommunicationThreadReadService>().CanCallerSeeThreadAsync(threadId, User, Ct));
 
         private Task<bool> HasRightsAsync(string entitySet, Guid recordId, AccessRights required) =>
-            Safely($"rights on {entitySet}", async () =>
-            {
-                if (recordId == Guid.Empty)
-                    return false;
-                var rights = await Required<CallerRecordAccessProbe>().GetCallerRightsAsync(_token, entitySet, recordId, Ct);
-                return (rights & required) == required;
-            });
+            Safely($"rights on {entitySet}", () => CommunicationWriteRule.HoldsAsync(CallerRights, entitySet, recordId, required, Ct));
+
+        /// <summary>The caller's rights, asked with their bearer token; the probe is resolved only when a question is asked (an
+        /// empty id never resolves it, so a missing probe is logged only where it always was).</summary>
+        private IRecordRightsSource CallerRights =>
+            _callerRights ??= new CallerTokenRightsSource(Required<CallerRecordAccessProbe>, _token);
 
         private Task<bool> HaveRightsOnAllAsync(IReadOnlyList<(string EntitySet, Guid RecordId)> targets, AccessRights required) =>
             Safely("rights on the body records", async () =>

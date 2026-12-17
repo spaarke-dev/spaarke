@@ -50,6 +50,33 @@ public sealed class SearchToolsPagingTests
         Text(records).Should().StartWith("Showing 1 record(s), best match first.").And.NotContain("matched");
     }
 
+    // ---- present once (#4238) --------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task BothTools_APageWithHits_SaysPresentOnce_OnTheSecondLine_BeforeTheHits()
+    {
+        await using var host = await SearchToolsHost.StartAsync();
+        var parent = Guid.NewGuid();
+        host.Access.Grant(SearchToolsHost.Matters, parent, AccessRights.Read);
+        host.DocumentIndex.Returns(Doc(parent), Doc(parent));
+        host.RecordIndex.Returns(Record(parent), Record(parent));
+
+        var documents = await host.CallToolAsync(DocumentsTool, new { query = "q", entityType = "matter", entityId = parent });
+        var overEveryRecord = await host.CallToolAsync(DocumentsTool, new { query = "q" });
+        var records = await host.CallToolAsync(RecordsTool, new { query = "q" });
+
+        foreach (var result in new[] { documents, overEveryRecord, records })
+        {
+            var lines = Text(result).Split('\n');
+            lines[1].Should().Be(SearchToolSupport.PresentOnceNote, "the note follows the header and comes before the hits");
+            lines.Count(l => l == SearchToolSupport.PresentOnceNote).Should().Be(1);
+            lines.Skip(2).Where(l => l.Length > 0).Should().OnlyContain(l => l.StartsWith("- ", StringComparison.Ordinal), "every line after the note is a hit");
+        }
+
+        SearchToolSupport.PresentOnceNote.Should().Contain("widget").And.Contain("whole reply is one sentence").And.Contain("categorize, summarize")
+            .And.Contain("one table").And.NotContain("matched");
+    }
+
     // ---- a short page hedges ---------------------------------------------------------------------------------------
 
     [Fact]
@@ -266,6 +293,7 @@ public sealed class SearchToolsPagingTests
 
         foreach (var result in new[] { documentsPast, recordsPast, documentsFirst, recordsFirst })
         {
+            Text(result).Should().NotContain(SearchToolSupport.PresentOnceNote, "a page with no hits has nothing to present (#4238)");
             Items(result).Should().BeEmpty();
             HasMore(result).Should().BeFalse();
             NextOffset(result).Should().BeNull();

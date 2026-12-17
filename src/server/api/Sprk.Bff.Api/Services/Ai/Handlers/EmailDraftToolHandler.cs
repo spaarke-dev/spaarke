@@ -358,7 +358,7 @@ internal sealed class EmailDraftToolHandler : IToolHandler
             // regarding tables this tool accepts are child-class (sprk_analysis, sprk_invoice), so a draft
             // filed against an invoice would otherwise carry no matter stamp and be invisible to everyone
             // whose access comes from that matter.
-            IReadOnlyList<Sprk.Bff.Api.Services.Dataverse.CoreAncestorStamp> ancestorStamps = [];
+            IReadOnlyList<Spaarke.Dataverse.CoreAncestorStamp> ancestorStamps = [];
             Guid? caller = null;
             if (args.RegardingTable is not null && args.RegardingRecordId is { } ancestorTargetId)
             {
@@ -1003,7 +1003,7 @@ internal sealed class EmailDraftToolHandler : IToolHandler
 
     /// <summary>True when the draft's regarding, or an FR-26 stamp of it, is a record the resolver files children under.</summary>
     private static bool IsFiledUnderAnOwnershipParent(
-        EmailDraftArgs args, IReadOnlyList<Sprk.Bff.Api.Services.Dataverse.CoreAncestorStamp> ancestorStamps) =>
+        EmailDraftArgs args, IReadOnlyList<Spaarke.Dataverse.CoreAncestorStamp> ancestorStamps) =>
         (args.RegardingTable is { } table && args.RegardingRecordId is not null
             && Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.IsOwnershipParent(table))
         || ancestorStamps.Any(s => Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.IsOwnershipParent(s.EntityType));
@@ -1011,7 +1011,7 @@ internal sealed class EmailDraftToolHandler : IToolHandler
     private static JsonElement BuildCommunicationItem(
         EmailDraftArgs args,
         ChatInvocationContext context,
-        IReadOnlyList<Sprk.Bff.Api.Services.Dataverse.CoreAncestorStamp> ancestorStamps,
+        IReadOnlyList<Spaarke.Dataverse.CoreAncestorStamp> ancestorStamps,
         Guid? sender = null)
     {
         using var stream = new MemoryStream();

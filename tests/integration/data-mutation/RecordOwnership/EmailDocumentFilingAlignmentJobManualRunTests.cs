@@ -2,7 +2,7 @@
 //   - Category: `data-mutation`
 //   - Path:     `tests/integration/data-mutation/RecordOwnership/**`
 //   - Justification: spaarkeai-word-add-in-r1 task 158 part 2C2 (uac-r2 M8, M9, conditions f-i, m; owner rulings 2026-12-06) — the
-//     manual run of the email-document filing job: it walks EMAIL communications in id order after afterId, capped per run, and for
+//     manual run of the email-document filing job: it walks EMAIL and (#3880) MESSAGE communications in id order after afterId, capped per run, and for
 //     each runs the parent-only child stamp and then the fill-empty backfill. Report mode writes nothing; the result carries the
 //     per-document decisions, the C-level skips, resumeAfter / passComplete and the enrichment (external path, Restricted,
 //     container), ids only.
@@ -40,6 +40,9 @@ public sealed partial class EmailDocumentFilingAlignmentJobManualRunTests
     private static readonly Guid Before2 = Guid.Parse("15415415-0000-4000-8000-000000000102");
     private static readonly Guid After1 = Guid.Parse("15415415-0000-4000-8000-000000000301");
     private static readonly Guid Chat = Guid.Parse("15415415-0000-4000-8000-000000000302");
+    private static readonly Guid Message = Guid.Parse("15415415-0000-4000-8000-000000000103");
+    private static readonly Guid Sms = Guid.Parse("15415415-0000-4000-8000-000000000303");
+    private static readonly Guid Notification = Guid.Parse("15415415-0000-4000-8000-000000000304");
     private static readonly Guid SubmissionDocument = Guid.Parse("15415415-0000-4000-8000-000000000a02");
 
     private static readonly DateTimeOffset Now = new(2026, 12, 6, 12, 0, 0, TimeSpan.Zero);
@@ -68,7 +71,7 @@ public sealed partial class EmailDocumentFilingAlignmentJobManualRunTests
         _world.AppOnly
             .Setup(e => e.RetrieveMultipleAsync(
                 It.Is<QueryExpression>(q => q.EntityName == "sprk_communication"
-                    && q.Criteria.Conditions.Any(c => c.AttributeName == "sprk_communicationtype" && c.Operator == ConditionOperator.Equal)),
+                    && q.Criteria.Conditions.Any(c => c.AttributeName == "sprk_communicationtype" && c.Operator == ConditionOperator.In)),
                 It.IsAny<CancellationToken>()))
             .Returns((QueryExpression query, CancellationToken _) =>
             {
@@ -76,13 +79,13 @@ public sealed partial class EmailDocumentFilingAlignmentJobManualRunTests
                 if (_listingFault is not null)
                     return Task.FromException<EntityCollection>(_listingFault);
 
-                var type = (int)query.Criteria.Conditions.Single(c => c.AttributeName == "sprk_communicationtype").Values.Single();
+                var types = query.Criteria.Conditions.Single(c => c.AttributeName == "sprk_communicationtype").Values.Cast<int>().ToHashSet();
                 var after = query.Criteria.Conditions
                     .Where(c => c.AttributeName == "sprk_communicationid" && c.Operator == ConditionOperator.GreaterThan)
                     .Select(c => (Guid?)c.Values.Single()).SingleOrDefault();
                 var rows = _communications
                     .Select(id => _world.Directory.Row("sprk_communication", id))
-                    .Where(r => r.GetAttributeValue<OptionSetValue>("sprk_communicationtype")?.Value == type)
+                    .Where(r => r.GetAttributeValue<OptionSetValue>("sprk_communicationtype")?.Value is { } type && types.Contains(type))
                     .Where(r => after is null || r.Id.CompareTo(after.Value) > 0)
                     .OrderBy(r => r.Id)
                     .Take(query.TopCount ?? int.MaxValue)
@@ -257,21 +260,51 @@ public sealed partial class EmailDocumentFilingAlignmentJobManualRunTests
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
 
     [Fact]
-    public async Task ARun_ListsEmailCommunicationsOnly_InIdOrder_AndAChatIsNeverCovered()
+    public async Task ARun_ListsEmailAndMessageCommunications_InIdOrder_AndATeamsMessageOrAnotherChatTypeIsNeverCovered()
     {
+        // #3880 (owner 2026-12-14): a Message's attachments follow it as an email's do, so the backfill lists Message
+        // communications too (EmailDocumentClassifier.HasFollowers). This pin listed Email only before (task 158).
         AddCommunication(Before1, (int)Sprk.Bff.Api.Services.Communication.Models.CommunicationType.Email, ("sprk_regardingmatter", MatterRef(NewMatter)));
+        AddCommunication(Message, (int)Sprk.Bff.Api.Services.Communication.Models.CommunicationType.Message, ("sprk_regardingmatter", MatterRef(NewMatter)));
         CWithEmptyDocuments();
-        AddCommunication(Chat, 100000001);
+        AddCommunication(Chat, (int)Sprk.Bff.Api.Services.Communication.Models.CommunicationType.TeamsMessage);
+        AddCommunication(Sms, (int)Sprk.Bff.Api.Services.Communication.Models.CommunicationType.SMS);
+        AddCommunication(Notification, (int)Sprk.Bff.Api.Services.Communication.Models.CommunicationType.Notification);
 
         var (_, json) = await ManualAsync(NewJob());
 
         var query = _listings.Should().ContainSingle().Subject;
-        query.Criteria.Conditions.Should().Contain(c => c.AttributeName == "sprk_communicationtype" && c.Operator == ConditionOperator.Equal);
+        var type = query.Criteria.Conditions.Should().ContainSingle(c => c.AttributeName == "sprk_communicationtype").Subject;
+        type.Operator.Should().Be(ConditionOperator.In);
+        type.Values.Cast<int>().Should().BeEquivalentTo(new[]
+        {
+            (int)Sprk.Bff.Api.Services.Communication.Models.CommunicationType.Email,
+            (int)Sprk.Bff.Api.Services.Communication.Models.CommunicationType.Message,
+        });
         query.Orders.Should().ContainSingle(o => o.AttributeName == "sprk_communicationid" && o.OrderType == OrderType.Ascending);
         query.TopCount.Should().Be(EmailDocumentFilingAlignmentJob.DefaultManualMaxPerRun);
-        json.GetProperty("examined").GetInt32().Should().Be(2, "the chat message is not an email");
+        json.GetProperty("examined").GetInt32().Should().Be(3, "two emails and a message; a Teams message, an SMS and a notification are not covered");
         json.GetProperty("resumeAfter").GetGuid().Should().Be(CommunicationId);
-        json.GetProperty("communications").EnumerateArray().Select(c => c.GetProperty("id").GetGuid()).Should().NotContain(Chat);
+        var covered = json.GetProperty("communications").EnumerateArray().Select(c => c.GetProperty("id").GetGuid()).ToList();
+        covered.Should().NotContain(new[] { Chat, Sms, Notification });
+    }
+
+    [Fact]
+    public async Task ARun_CoversAMessage_AndFillsItsEmptyAttachment()
+    {
+        // #3880: a Resolved Message filed to a matter, with a Message Attachment document filed to nothing: the run lists it and
+        // the backfill fills the attachment as it would an email's.
+        _world.EmailCommunication(
+            ("sprk_communicationtype", new OptionSetValue((int)Sprk.Bff.Api.Services.Communication.Models.CommunicationType.Message)),
+            ("sprk_regardingmatter", MatterRef(NewMatter)));
+        _world.Document(Attachment,
+            ("sprk_sourcetype", new OptionSetValue(EmailDocumentClassifier.SourceTypeMessageAttachment)), LinkedToC);
+        _communications.Add(CommunicationId);
+
+        var (_, json) = await ManualAsync(NewJob(), mode: "apply");
+
+        json.GetProperty("examined").GetInt32().Should().Be(1, "the message is listed");
+        Held(_world.Row(Attachment), "sprk_matter").Should().Be(NewMatter, "its attachment is filled like the message");
     }
 
     [Fact]

@@ -38,6 +38,27 @@ public class OfficeDocumentPersistence
     // deliberately, so reporting the filename back would tell the user nothing they did not just type.
     internal const string DocumentNameAttribute = "sprk_documentname";
 
+    // Task 162 (#4105): an attachment row holds its own drive item in sprk_graphitemid (the upload-removal reference check).
+    private const string CommunicationAttachmentLogicalName = "sprk_communicationattachment";
+    private const string CommunicationAttachmentIdAttribute = "sprk_communicationattachmentid";
+
+    /// <summary>
+    /// Task 162 fix round 1 (item 7): every <c>sprk_document</c> column that holds a drive item id, so a row naming the upload in
+    /// ANY of them keeps it (the own-upload removal's reference re-check). Each is proven from code:
+    /// <c>sprk_graphitemid</c> (the pointer); <c>sprk_graphitemidbound</c> (<c>DocumentPointerBinding.BoundItemIdColumn</c>, the
+    /// field-secured copy of the pointer); <c>sprk_driveitemid</c> and <c>spk_fileviewerid</c> (the legacy copies of the item id
+    /// <c>DocumentContainerRelocator.ReKeyedOwnColumns</c> re-keys); <c>sprk_parentgraphitemid</c> (a child attachment document's
+    /// parent item, written by <c>UploadFinalizationWorker</c> through <c>CreateDocumentRequest.ParentGraphItemId</c>).
+    /// </summary>
+    internal static readonly string[] DocumentItemReferenceColumns =
+    [
+        GraphItemIdAttribute,
+        DocumentPointerBinding.BoundItemIdColumn,
+        "sprk_driveitemid",
+        "spk_fileviewerid",
+        "sprk_parentgraphitemid",
+    ];
+
     /// <summary>
     /// Task 055: the FOUR direct association slots, in task 012's shipped precedence order. Closed set —
     /// `notes/026-slot-scope-decision.md` §1: the Office save path writes ONLY this family, never any of the
@@ -295,7 +316,8 @@ public class OfficeDocumentPersistence
         bool emailCommunicationResolved = false,
         EditableContentIdentity? editableContentIdentity = null,
         bool submissionNarrowing = false,
-        EmailFilingAtCreate? emailFilingAtCreate = null)
+        EmailFilingAtCreate? emailFilingAtCreate = null,
+        Sprk.Bff.Api.Infrastructure.Dataverse.OwningSecureRecord? secureContainerRecord = null)
     {
         // Task 095: only an Email save carries the submission narrowing (the from-email route's .eml).
         if (submissionNarrowing && request.ContentType != SaveContentType.Email)
@@ -474,6 +496,27 @@ public class OfficeDocumentPersistence
                 + "before any write.");
         }
 
+        // Task 162 gate F1 (option A): a copy stored in its canonical's secure container is ALSO linked to the secure record S that
+        // claims that container (sprk_related{type} = S), in this same create, never a follow-up write: the document-pointer
+        // check then finds the copy hanging off S (DocumentLinkFields). The caller decided S server-side, only for that placement,
+        // and checked the column before any write, so a refusal here is a defect and nothing is created.
+        if (secureContainerRecord is not null)
+        {
+            if (request.ContentType != SaveContentType.Document || linkedCanonicalId is null || filedLikeCommunication
+                || SecureContainerRecordLinkOf(secureContainerRecord.EntityLogicalName) is not { } secureLink
+                || !EmailDocumentFilingMap.TryApply(
+                    createRequest,
+                    new Dictionary<string, XrmEntityReference?>(StringComparer.Ordinal)
+                    {
+                        [secureLink.LogicalName] = new XrmEntityReference(secureLink.TargetEntityLogicalName, secureContainerRecord.RecordId),
+                    }))
+            {
+                throw new InvalidOperationException(
+                    "The secure container's record could not be linked in the copy's create (task 162 gate F1); it was checked before "
+                    + "any write.");
+            }
+        }
+
         var documentIdString = await _documentService.CreateDocumentAsync(createRequest, cancellationToken);
         var documentId = Guid.Parse(documentIdString);
 
@@ -613,6 +656,94 @@ public class OfficeDocumentPersistence
             "Duplicate cleanup skipped: uploaded drive item {ItemId} is the file of sprk_document {DocumentId} ({Owner}). " +
             "A same-name upload under ConflictBehavior.Replace landed on an existing item, so it is not a transient blob.",
             itemId, referencingId, referencingId == canonicalDocumentId ? "the canonical" : "another document");
+        return false;
+    }
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 162 (#4105): may THIS request's own upload be deleted for good? <c>true</c> ONLY when
+    /// successful reads show that no row references the drive item: no <c>sprk_document</c> names it in any
+    /// <see cref="DocumentItemReferenceColumns"/> column (fix round 1, item 7: one read, the columns ORed, any state), and no
+    /// <c>sprk_communicationattachment</c> (whose <c>sprk_graphitemid</c> holds an attachment's own item). A version row
+    /// (<c>sprk_fileversion</c>) carries no drive-item column; it reaches a file only through its <c>sprk_document</c>, which the
+    /// first read covers. Fail-safe: a failed read answers <c>false</c>, and nothing is deleted. Ids only in the log.
+    /// (The dedup cleanup keeps <see cref="IsUploadUnreferencedAsync"/>, the pointer column only, unchanged.)
+    /// </summary>
+    public async Task<bool> IsUploadUnreferencedByAnyRowAsync(
+        string itemId,
+        Guid canonicalDocumentId,
+        CancellationToken cancellationToken)
+    {
+        if (_genericEntityService is null || string.IsNullOrWhiteSpace(itemId))
+        {
+            _logger.LogWarning(
+                "Upload removal skipped for drive item {ItemId}: no reference lookup is available, so it cannot be proven " +
+                "unreferenced (fail-safe; the item is kept).",
+                itemId);
+            return false;
+        }
+
+        EntityCollection referencingDocuments;
+        try
+        {
+            var query = new QueryExpression(DocumentLogicalName)
+            {
+                ColumnSet = new ColumnSet(DocumentIdAttribute),
+                TopCount = 1,
+                Criteria = new FilterExpression(LogicalOperator.Or),
+            };
+            foreach (var column in DocumentItemReferenceColumns)
+            {
+                query.Criteria.AddCondition(column, ConditionOperator.Equal, itemId);
+            }
+
+            referencingDocuments = await _genericEntityService.RetrieveMultipleAsync(query, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex,
+                "Upload removal skipped for drive item {ItemId}: the document-reference lookup failed, so it cannot be proven " +
+                "unreferenced (fail-safe; the item is kept).",
+                itemId);
+            return false;
+        }
+
+        if (referencingDocuments.Entities.Count > 0)
+        {
+            var referencingId = referencingDocuments.Entities[0].Id;
+            _logger.LogWarning(
+                "Upload removal skipped: drive item {ItemId} is referenced by sprk_document {DocumentId} ({Owner}); the item is kept.",
+                itemId, referencingId, referencingId == canonicalDocumentId ? "the canonical" : "another document");
+            return false;
+        }
+
+        EntityCollection referencing;
+        try
+        {
+            var query = new QueryExpression(CommunicationAttachmentLogicalName)
+            {
+                ColumnSet = new ColumnSet(CommunicationAttachmentIdAttribute),
+                TopCount = 1,
+            };
+            query.Criteria.AddCondition(GraphItemIdAttribute, ConditionOperator.Equal, itemId);
+            referencing = await _genericEntityService!.RetrieveMultipleAsync(query, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex,
+                "Upload removal skipped for drive item {ItemId}: the attachment-reference lookup failed, so it cannot be proven " +
+                "unreferenced (fail-safe; the item is kept).",
+                itemId);
+            return false;
+        }
+
+        if (referencing.Entities.Count == 0)
+        {
+            return true;
+        }
+
+        _logger.LogWarning(
+            "Upload removal skipped: drive item {ItemId} is referenced by sprk_communicationattachment {AttachmentId}; the item is kept.",
+            itemId, referencing.Entities[0].Id);
         return false;
     }
 
@@ -1171,6 +1302,26 @@ public class OfficeDocumentPersistence
 
     /// <summary>The <c>sprk_document</c> column an email-derived document's communication is written to (task 130).</summary>
     internal const string RelatedCommunicationColumn = "sprk_relatedcommunication";
+
+    /// <summary>
+    /// Task 162 gate F1 (option A): the <c>sprk_related{type}</c> column a copy stored in a secure record's container is linked to
+    /// that record through: the <see cref="DocumentLinkFields.All"/> entry named <c>sprk_related</c> + the table's name (without
+    /// its <c>sprk_</c> prefix) whose target is that table, and only when the create can write it
+    /// (<see cref="EmailDocumentFilingMap.RelatedFieldFor"/>, the columns <see cref="CreateDocumentRequest.RelatedFiling"/>'s stager
+    /// accepts). <see langword="null"/>: none, and the save is refused before any write.
+    /// </summary>
+    internal static DocumentLinkField? SecureContainerRecordLinkOf(string? secureTable)
+    {
+        if (string.IsNullOrWhiteSpace(secureTable))
+            return null;
+
+        var table = secureTable.Trim();
+        var column = "sprk_related" + (table.StartsWith("sprk_", StringComparison.Ordinal) ? table["sprk_".Length..] : table);
+        var field = DocumentLinkFields.All.SingleOrDefault(f =>
+            string.Equals(f.LogicalName, column, StringComparison.Ordinal)
+            && string.Equals(f.TargetEntityLogicalName, table, StringComparison.Ordinal));
+        return field is not null && Equals(EmailDocumentFilingMap.RelatedFieldFor(table), field) ? field : null;
+    }
 
     /// <summary>
     /// UAC task 194b R4-2: the owner question for a document an Office save creates, over the lookups the document is

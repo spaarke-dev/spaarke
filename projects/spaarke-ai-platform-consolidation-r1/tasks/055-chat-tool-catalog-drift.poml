@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="055" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>Chat tool catalog: seed rows agree with handler code; quiet per-turn noise (#4234, #4235)</title>
+    <phase>5 Pairs</phase>
+    <gate>startable</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .cs in Sprk.Bff.Api (hot path) and adds an ArchTest and a regression test.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Scoped data/code alignment with a guard; no security decision.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Touches chat services shared with other AI projects.</parallel-reason>
+    <deps>none</deps>
+    <tags>bff-api, ai, testing</tags>
+    <estimated-effort>0.5 day</estimated-effort>
+  </metadata>
+
+  <prompt>Every Console chat turn on dev logs 3 InvalidOperationExceptions (three Playbook-only handlers whose sprk_analysistool rows say Both), 5 warnings (rows naming handlers deleted in July 2026) and 2 FormatExceptions (an empty document id parsed as a Guid). Align the seeds with the code, add a guard so they cannot drift again, make the projector skip a mismatched row without exception telemetry, stop the empty-id lookups, and prepare the dev data change for the owner's go. Proposed 2026-12-13; owner go 2026-12-15 ("proceed with next work items").</prompt>
+  <role>SPAARKE BFF developer, expert in the chat tool catalog (AgentToolCatalogProjector, ToolHandlerToAIFunctionAdapter, IToolHandler).</role>
+  <goal>Seed rows in infra/dataverse/sprk_analysistool-*-row.json name compiled handlers, and chat-available rows name chat-capable handlers, enforced by an ArchTest; a chat turn with no document makes no GetDocumentAsync call; a drifted row in an environment is skipped with one warning and no exception.</goal>
+
+  <constraints>
+    <constraint source="project">Dev Dataverse row changes (3 rows to Playbook, 5 orphan rows deactivated) run only on the owner's go; the BFF deploy goes through uac-r2 with the owner's go per SHA.</constraint>
+    <constraint source="ADR-015">Logs carry ids and names of catalog rows only; no document content.</constraint>
+    <constraint source="project">Guards live in tests/Spaarke.ArchTests with must-fire and must-not-fire controls and a shrink-only baseline.</constraint>
+    <constraint source="project">Behaviour for non-empty document ids is unchanged (tests and callers use non-GUID handles).</constraint>
+  </constraints>
+
+  <justification>
+    <existing>The FR-10 guard in ToolHandlerToAIFunctionAdapter and the projector's per-row catch already refuse the rows; the generic branch of PlaybookChatContextProvider already skips empty ids.</existing>
+    <extension>Yes: the projector checks the handler's contexts before the adapter; the playbook branch and DocumentContextService get the generic branch's empty-id check; one new ArchTest, no new runtime component.</extension>
+    <cost-of-doing-nothing>Each chat turn logs 10 exceptions/warnings that hide real failures (#4234, #4235), and the seeds can reintroduce the drift in any new environment.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/Chat/AgentToolCatalogProjector.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/Chat/PlaybookChatContextProvider.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/Chat/DocumentContextService.cs</output>
+    <output type="data">infra/dataverse/sprk_analysistool-{clause-comparison,financial-calculation,financial-calculator}-row.json</output>
+    <output type="data">scripts/seed-data/ai-content/sprk_analysistool.json</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/Chat/SprkChatAgentFactory.cs</output>
+    <output type="test">tests/Spaarke.ArchTests/AnalysisToolSeedRowHandlerGuardTests.cs</output>
+    <output type="test">tests/integration/regression/Issue4235_ChatTurnCatalogAndEmptyDocumentNoiseTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The three seed rows are Playbook (100000000); the ArchTest passes on master seeds and fails when one is set back to Both.</criterion>
+    <criterion testable="true">The ArchTest fails on a row naming a handler that is not compiled in.</criterion>
+    <criterion testable="true">A Chat/Both row whose handler is Playbook-only is excluded from the tool list with one warning and no exception object; other rows still project.</criterion>
+    <criterion testable="true">An empty document id makes no GetDocumentAsync call in either chat context path; a GUID id still makes one.</criterion>
+    <criterion testable="false">Dev data change prepared and listed for the owner's go (not run).</criterion>
+  </acceptance-criteria>
+
+  <notes>Completed 2026-12-15. Commits be70eb4cdf and the review-fix commit. Cause (#4234/#4235 A): three seed rows said Both while their handlers declare Playbook only; the adapter's FR-10 guard threw per row per turn. Cause (C): an empty document id reached GetDocumentAsync (Guid.Parse) from PlaybookChatContextProvider's playbook branch and DocumentContextService, and from multi-document mode when only pinned documents are present. B (5 orphan rows): not in any repo seed; dev data change prepared in notes/055-dev-data-change.md for the owner's go (deactivate alone is not enough: ListToolsAsync does not filter statecode).
+One adversarial review (opus): 2 F1 found and fixed (provisioning AI content seed still Both and not scanned; multi-document path still looked up the empty id), re-checked on the fix diff with the guard's must-fire run against both seeds. Known limits: K2 the guard reads HandlerId/SupportedInvocationContexts from uninitialized instances (all are constants today; a computed one would break the reading, stated in the guard); K1 the projector's InvalidOperationException catch is now defensive only; K2 the 500 ms PromptShield fail-open in #4235 C is not addressed (recurrence to watch, as the issue says).
+Not done: dev data change and the BFF deploy (owner go; uac-r2).
+rework: fix-round-1 task 055</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+  </execution>
+</task>

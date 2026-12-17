@@ -67,7 +67,7 @@ export type CommunicationBodyFormat = 'html' | 'text';
  * Channel to send on. Matches BFF `CommunicationType` (string form via
  * JsonStringEnumConverter — see `Sprk.Bff.Api/Services/Communication/Models/CommunicationType.cs`).
  * Defaults to `'email'` when omitted (BFF default `CommunicationType.Email`).
- * `'message'` = ACS Chat (`CommunicationType.Message` = 100000004; task 062).
+ * `'message'` = the Spaarke-native Message channel (`CommunicationType.Message` = 100000004; task 062; no ACS transport since r4 task 023).
  */
 export type CommunicationChannelType = 'email' | 'message';
 
@@ -108,7 +108,7 @@ export interface ICommunicationPrivateContext {
 export interface SendCommunicationOptions {
   /**
    * Recipient email addresses. Required (≥ 1) when `communicationType` is
-   * `'email'` (default). Not required for `'message'` — ACS Chat addresses by
+   * `'email'` (default). Not required for `'message'` — a Message addresses by
    * thread, not by recipient list (the BFF's `MessagingChannelSender` does
    * not read `to`); omit or pass `[]`.
    */
@@ -119,8 +119,8 @@ export interface SendCommunicationOptions {
   bcc?: string[];
   /**
    * Subject line. Required when `communicationType` is `'email'` (default).
-   * Optional for `'message'` (ACS Chat has no subject concept — the BFF
-   * defaults an internal topic when creating a new ACS thread).
+   * Optional for `'message'` (a Message has no subject concept — the BFF
+   * defaults an internal topic when it creates a new thread).
    */
   subject?: string;
   /**
@@ -134,8 +134,8 @@ export interface SendCommunicationOptions {
   /** Body content format. Default `'html'`. */
   bodyFormat?: CommunicationBodyFormat;
   /**
-   * Channel to send on. Default `'email'`. Set to `'message'` to send an ACS
-   * Chat message (task 062) — dispatches server-side by `sprk_communicationtype`,
+   * Channel to send on. Default `'email'`. Set to `'message'` to send a Spaarke
+   * Message (task 062) — dispatches server-side by `sprk_communicationtype`,
    * NOT a second send contract.
    */
   communicationType?: CommunicationChannelType;
@@ -145,7 +145,7 @@ export interface SendCommunicationOptions {
    * BFF binds it to `Guid?`, so braces/composite keys are rejected at
    * deserialization with a 400). Honored on BOTH branches:
    *   - `'message'` (task 062, FR-12): stamps the sent message's thread lookup
-   *     directly (Dataverse grouping only; NOT ACS-thread session reuse — R2).
+   *     directly (Dataverse grouping only; NOT thread-session reuse — R2).
    *   - `'email'` (R3 task 005/020, **FR-19**): pins the sent email to this
    *     thread, bypassing the server find-or-create — the same send path
    *     (`AssignExplicitThreadAsync`), NOT a new branch (ADR-045).
@@ -212,7 +212,7 @@ export interface IAttachmentNotAttached {
   documentId: string;
   fileName: string;
   /**
-   * Why: `MESSAGE_NOT_RECORDED`, `ATTACHMENT_NOT_STORED`, `ATTACHMENT_DOWNLOAD_FAILED`, or a code the attachment store
+   * Why: `ATTACHMENT_NOT_STORED`, `ATTACHMENT_DOWNLOAD_FAILED`, or a code the attachment store
    * refused with (for example `ATTACHMENT_UPLOAD_FAILED`, `ATTACHMENT_TOO_LARGE`). An unknown code still means "not attached".
    */
   reason: string;
@@ -221,9 +221,9 @@ export interface IAttachmentNotAttached {
 /**
  * Successful result of a Message send. Other BFF fields are discarded.
  *
- * `communicationId` is absent when the server SENT the message but did not record it (the non-fatal record-create
- * failure: a 2xx with `communicationId: null`). That is a sent message, not a failure: every named file is then in
- * `attachmentsNotAttached` with reason `MESSAGE_NOT_RECORDED`. Resending would duplicate the message.
+ * `communicationId` is absent only if a 2xx Message response carries none. The server no longer produces that: since r4
+ * task 022 a failed record create fails the send with a 503 (`sdap.communication.message_not_saved`), nothing is sent and the
+ * caller keeps the draft. The client still tolerates it (a sent message, not a failure) so it never invites a duplicate resend.
  */
 export interface SendMessageResult {
   /** GUID of the created `sprk_communication` record; absent when the message was sent without a record. */
@@ -470,7 +470,7 @@ export async function sendCommunication(
 ): Promise<SendMessageResult> {
   const isMessage = opts.communicationType === 'message';
 
-  // Email (default) keeps its original required-field contract exactly. Message (ACS Chat) only
+  // Email (default) keeps its original required-field contract exactly. Message only
   // requires a body — `to`/`subject` are email concepts the BFF's messaging send path does not
   // read (see SendCommunicationOptions.to/.subject docs; task 062).
   if (!isMessage) {

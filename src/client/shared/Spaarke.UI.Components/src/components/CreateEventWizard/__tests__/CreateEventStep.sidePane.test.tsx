@@ -68,11 +68,16 @@ describe('CreateEventStep — side-pane lookups (with a navigationService)', () 
     expect(nav.openLookup).toHaveBeenCalledWith({
       entityType: 'sprk_eventtype_ref',
       filters: [
-        { entityLogicalName: 'sprk_eventtype_ref', filterXml: '<filter><condition attribute="sprk_catalogkind" operator="null"/></filter>' },
+        {
+          entityLogicalName: 'sprk_eventtype_ref',
+          filterXml: '<filter><condition attribute="sprk_catalogkind" operator="null"/></filter>',
+        },
       ],
       disableMru: true,
     });
-    expect(nav.openLookup).toHaveBeenCalledWith(expect.objectContaining({ filters: PICKABLE_EVENT_TYPE_LOOKUP_FILTERS }));
+    expect(nav.openLookup).toHaveBeenCalledWith(
+      expect.objectContaining({ filters: PICKABLE_EVENT_TYPE_LOOKUP_FILTERS })
+    );
   });
 
   it('Assigned To opens the contact pane limited to active contacts and writes the pick unchanged', async () => {

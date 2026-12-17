@@ -1006,6 +1006,11 @@
                   <label description="Intake run" languagecode="1033" />
                 </labels>
               </option>
+              <option value="9" IsHidden="0">
+                <labels>
+                  <label description="Rules evaluation" languagecode="1033" />
+                </labels>
+              </option>
             </options>
           </optionset>
           <displaynames>

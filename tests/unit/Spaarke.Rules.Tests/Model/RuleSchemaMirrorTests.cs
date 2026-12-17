@@ -35,6 +35,7 @@ public class RuleSchemaMirrorTests : IDisposable
         [typeof(RuleBlockClosingAction), "/$defs/blockClosingAction"],
         [typeof(RuleClosureGroup), "/$defs/closureGroup"],
         [typeof(RuleWatch), "/$defs/watch"],
+        [typeof(RuleTaskAssignees), "/$defs/taskAssignees"],
         [typeof(RuleFilingTypeOverride), "/$defs/outcome/properties/filingTypeOverrides/items"],
     ];
 
@@ -202,6 +203,7 @@ public class RuleSchemaMirrorTests : IDisposable
     public static IEnumerable<object[]> ClosedSets() =>
     [
         [typeof(RuleType), "/properties/ruleType/enum", Array.Empty<string>()],
+        [typeof(RuleStage), "/properties/stage/enum", Array.Empty<string>()],
         [typeof(ContentAssurance), "/$defs/assurance/enum", Array.Empty<string>()],
         [typeof(RuleMigrationConfidence), "/properties/migrationConfidence/enum", Array.Empty<string>()],
         [typeof(RuleHitPolicy), "/properties/hitPolicy/enum", Array.Empty<string>()],
@@ -236,6 +238,8 @@ public class RuleSchemaMirrorTests : IDisposable
         [typeof(RuleValueKind), "/$defs/outcome/properties/valueKind/enum", Array.Empty<string>()],
         [typeof(RuleFamilyMemberKey), "/$defs/outcome/properties/memberKey/enum", Array.Empty<string>()],
         [typeof(RuleNotifyChannel), "/$defs/outcome/properties/channel/enum", Array.Empty<string>()],
+        [typeof(RuleAssigneeRole), "/$defs/assigneeRole/enum", Array.Empty<string>()],
+        [typeof(RuleNoticeTeamRole), "/$defs/teamRole/enum", Array.Empty<string>()],
     ];
 
     [Theory(DisplayName = "Closed set: the enum has exactly the schema's values, spelled as the schema spells them")]

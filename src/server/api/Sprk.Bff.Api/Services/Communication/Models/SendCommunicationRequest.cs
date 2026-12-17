@@ -112,10 +112,10 @@ public sealed record SendCommunicationRequest
     /// R1 "respond into the current thread" target (FR-12, task 062): the target
     /// <c>sprk_communicationthread</c> record id. When provided on a <see cref="Models.CommunicationType.Message"/>
     /// send, the outbound thread-resolution step stamps <c>sprk_communication.sprk_communicationthread</c>
-    /// directly to this id instead of running the ACS-thread find-or-create resolver (<c>ThreadResolver</c> /
+    /// directly to this id instead of running the thread find-or-create resolver (<c>ThreadResolver</c> /
     /// <c>MessagingThreadKeyStrategy</c>). R1 has no live channel (design §6.2/§8.5): the polling timeline
     /// reads persisted <c>sprk_communication</c> rows grouped by this lookup, so "respond into the thread"
-    /// is satisfied by the Dataverse stamp alone — ACS-thread-session reuse (posting into the SAME ACS chat
+    /// is satisfied by the Dataverse stamp alone — thread-session reuse (posting into the SAME provider chat
     /// thread for live delivery) is explicitly out of scope for R1 (deferred to R2). Also honored on Email
     /// sends (R3 FR-19): the outbound resolver pins the email to this thread (<c>AssignExplicitThreadAsync</c>)
     /// instead of find-or-create — same send path, not a new branch. When the request carries no association of its own, the

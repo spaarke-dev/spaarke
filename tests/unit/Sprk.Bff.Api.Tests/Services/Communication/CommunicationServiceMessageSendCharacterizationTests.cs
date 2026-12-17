@@ -66,7 +66,7 @@ public class CommunicationServiceMessageSendCharacterizationTests
 
     private readonly Mock<IGenericEntityService> _entities = new();
     private readonly Mock<IDirectThreadAccessService> _directAccess = new();
-    private readonly Mock<IDataverseRecordShareService> _shares = new();
+    private readonly Mock<IDataverseRecordShareService> _shares = RecordShareDoubles.SenderCanRead();
     private readonly Mock<IDocumentDataverseService> _documents = new();
     private readonly Mock<ICommunicationEnrichmentService> _enrichment = new();
     private readonly RecordingSender _sender;
@@ -342,7 +342,7 @@ public class CommunicationServiceMessageSendCharacterizationTests
     // ── Call order ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
-    public async Task SendMessage_OnTheDirectPairRoute_RunsPrepareSendCreateJoinEnrichOwnDirectArrivedInThatOrder()
+    public async Task SendMessage_OnTheDirectPairRoute_RunsPrepareSendCreateJoinOwnDirectEnrichGrantArrivedInThatOrder()
     {
         PairThreadAsStored();
         var step = new DirectMessageOwnerStep(
@@ -357,8 +357,10 @@ public class CommunicationServiceMessageSendCharacterizationTests
             "create:sprk_communication",  // CreatePreparedRecordAsync, after the send
             "file:thread",                // the join (ResolveSentMessageThreadAsync) ...
             "grant",                      // ... and its grant at the join (GrantAtJoinAsync)
+            "ownDirect",                  // OwnDirectAfterContentAsync, after the participant index; #4211: before enrichment, so
+                                          // the pair recheck comes before anything a failed send cannot take back
             "enrich",                     // direction-symmetric enrichment
-            "ownDirect",                  // OwnDirectAfterContentAsync, after enrichment (and the participant index)
+            "grant",                      // #4211: the join's grant again, so the rows enrichment wrote are granted
             "arrived");                   // communication-arrived, last
     }
 
@@ -430,7 +432,7 @@ public class CommunicationServiceMessageSendCharacterizationTests
     // ── Rig ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
     private ThreadResolver RealResolver() =>
-        new(new IThreadKeyStrategy[] { new MessagingThreadKeyStrategy(_entities.Object) }, _entities.Object, new RecordOwnershipResolverDouble(),
+        new(new IThreadKeyStrategy[] { new MessagingThreadKeyStrategy() }, _entities.Object, new RecordOwnershipResolverDouble(),
             NullLogger<ThreadResolver>.Instance, _directAccess.Object, recordShares: _shares.Object);
 
     private CommunicationService Service(
@@ -591,6 +593,7 @@ public class CommunicationServiceMessageSendCharacterizationTests
             Unused<Sprk.Bff.Api.Services.Notifications.OutboxService>(),
             Unused<Sprk.Bff.Api.Services.Notifications.SignalRDeliveryService>(),
             Mock.Of<Sprk.Bff.Api.Services.Ai.PublicContracts.IActionSeam>(),
+            Mock.Of<Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>(), // never reached: the producer stops at the thread read
             NullLogger<CommunicationArrivedProducer>.Instance);
     }
 

@@ -1388,6 +1388,10 @@ public class FinanceEndpointsAuthorizationContractTests
 
         public void Release(string privilege) => _held.Remove(privilege);
 
+        /// <summary>
+        /// The two-state question, as the real probe answers it: true only when the three-state answer would be Held, so a privilege in
+        /// <see cref="FaultFor"/> is false here too (task 196: the fake used to ignore it and answer held).
+        /// </summary>
         public override Task<bool> CallerHoldsPrivilegeAsync(
             string? callerBearerToken, string privilegeName, CancellationToken ct = default)
         {
@@ -1397,7 +1401,7 @@ public class FinanceEndpointsAuthorizationContractTests
                 return Task.FromException<bool>(ThrowOnEveryCall);
             }
 
-            return Task.FromResult(!string.IsNullOrEmpty(callerBearerToken) && _held.Contains(privilegeName));
+            return Task.FromResult(!string.IsNullOrEmpty(callerBearerToken) && !FaultFor.Contains(privilegeName) && _held.Contains(privilegeName));
         }
 
         /// <summary>Privileges whose question answers <see cref="CallerPrivilegeAnswer.Faulted"/> (an OBO, WhoAmI or privilege-read fault).</summary>

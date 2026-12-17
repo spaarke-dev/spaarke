@@ -1921,6 +1921,22 @@ public partial class RouteAuthorizationGuardTests
                            && !ConsultsAny(body, PlaybookRecordDecisionCalls);
                 }
 
+            case "AddEndpointFilter(RequireInternalCallerAsync)":
+                {
+                    // spaarke-rules-engine-r1 task 422 (uac-r2 K1): an identity precondition by design. It asks the one externality
+                    // definition and passes an internal caller to next; it asks nothing about a record (the route's record decisions are
+                    // its two AddRecordRouteAccessAuthorizationFilter calls after it).
+                    // Task 604 (uac-r2 pass 1 K1): the classification lives in ONE method the filter calls, ClassifyInternalCallerAsync, which
+                    // the MCP rules tools reach too; both bodies are held to the same evidence.
+                    var body = MethodBody(code, "RequireInternalCallerAsync");
+                    var classify = MethodBody(code, "ClassifyInternalCallerAsync");
+                    return Regex.IsMatch(body, @"ClassifyInternalCallerAsync\s*\(")
+                           && Regex.IsMatch(classify, @"CallerExternality\s*\.\s*ClassifyCallerAsync\s*\(")
+                           && Regex.IsMatch(body, @"return\s+await\s+next\s*\(")
+                           && !ConsultsAny(body, RecordLevelTokens)
+                           && !ConsultsAny(classify, RecordLevelTokens);
+                }
+
             case "AddEndpointFilter<CommunicationAuthorizationFilter>":
             case "AddEndpointFilter<WorkspaceAuthorizationFilter>":
             case "AddCallerPrincipalAuthorizationFilter":
@@ -5076,7 +5092,8 @@ public partial class RouteAuthorizationGuardTests
         Assert.Contains(WebhookSignatureControl(), ActualControls(byKey["POST /api/communications/incoming-webhook"]).Controls);
         Assert.Contains(DevelopmentOnlyControl(), ActualControls(byKey["POST /api/office/save-debug"]).Controls);
         // 16 -> 15 at the task-167 integration (2026-10-05): task 166 deleted GET /healthz/dataverse/doc/{id}.
-        Assert.Equal(15, ExplicitlyAnonymousRoutes.Count);
+        // 15 -> 14 (2026-12-11): POST /api/communications/acs/eventgrid deleted with the ACS removal (messaging-communication-app-r4 task 023).
+        Assert.Equal(14, ExplicitlyAnonymousRoutes.Count);
     }
 
     [Fact(DisplayName = "Task 167 f2-v1 controls: a removed, swapped, unpinned, doubled or unseen anonymous-route control fails; the pinned shapes pass")]
@@ -6875,6 +6892,9 @@ public partial class RouteAuthorizationGuardTests
         "AddPlaybookPublicFlagShareFilter" => Regex.Replace(raw,
             @"AuthorizeCallerTablePrivilegeAsync\s*\(\s*context\s*,\s*next\s*,\s*SharePlaybookPrivilege\s*\)",
             "AuthorizeRecordRightsAsync(context, next, GetCallerRecordAccessAsync)"),
+        "AddEndpointFilter(RequireInternalCallerAsync)" => Regex.Replace(raw,
+            @"(http\.Items\[InternalCallerItemKey\]\s*=\s*systemUserId\s*;\s*)",
+            "$1var rights = await http.RequestServices.GetRequiredService<CallerRecordAccessProbe>().GetCallerRightsAsync(token, set, id, ct);\n        "),
         _ => raw + "\ninternal sealed class SeededDecision { private readonly CallerRecordAccessProbe _probe = null!; "
                  + "private readonly AuthorizationService _authorizationService = null!; void M() { _ = RetrievePrincipalAccess; } }",
     };
@@ -6953,8 +6973,16 @@ public partial class RouteAuthorizationGuardTests
             Assert.Equal(PermanentBasis.CallerScopedOnly, WaiverOf(key)!.Basis);
         }
 
-        // The task-167 UNOWNED-NEW findings were assigned at the integration (2026-10-05).
-        Assert.Equal("164", WaiverOf("GET /api/ai/chat/context-mappings/analysis/{analysisId}")!.OwningTask);
+        // The task-167 UNOWNED-NEW findings were assigned at the integration (2026-10-05). GitHub #4309 resolved the
+        // analysis chat-context route: re-keyed to {analysisId:guid} behind the analysis-read rule of GET
+        // /api/ai/analysis/{analysisId:guid} — credited per resource, no waiver, and the old key is gone.
+        var chatContext = "GET /api/ai/chat/context-mappings/analysis/{analysisId:guid}";
+        Assert.Equal(Credit.PerResource, byKey[chatContext].Credit);
+        Assert.Contains(byKey[chatContext].Route.Chain, c => c.Name == "AddAnalysisRecordAuthorizationFilter");
+        Assert.DoesNotContain(byKey[chatContext].Route.Chain, c => c.Name == "AddAiAuthorizationFilter");
+        Assert.Null(WaiverOf(chatContext));
+        Assert.False(byKey.ContainsKey("GET /api/ai/chat/context-mappings/analysis/{analysisId}"));
+        Assert.Null(WaiverOf("GET /api/ai/chat/context-mappings/analysis/{analysisId}"));
         // GET /api/reporting/reports: task 166 r1 runs its query AS THE CALLER — a verified HandlerDecision, no waiver.
         Assert.Equal(Credit.HandlerDecision, byKey["GET /api/reporting/reports"].Credit);
         Assert.Null(WaiverOf("GET /api/reporting/reports"));

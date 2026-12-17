@@ -1,56 +1,108 @@
 ---
 source: https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/copilot-apis-overview
-fetched: 2026-05-14
-ms_date: 2025-10-24
-ms_updated_at: 2026-04-02
+fetched: 2026-12-11
+ms_date: 2026-11-09
+ms_updated_at: 2026-11-16
 note: This is the canonical Microsoft Learn doc for the "Work IQ API" surface — referenced in copilot-camp lab BAF6.
 ---
 
-# Microsoft 365 Copilot APIs Overview
+# Microsoft 365 Copilot APIs Overview | Microsoft Learn
 
-> **Terminology**: copilot-camp Lab BAF6 calls this the "Work IQ API". On Microsoft Learn it's documented as the "Microsoft 365 Copilot APIs" under the `graph.microsoft.com/v1.0/copilot` namespace.
+The Microsoft 365 Copilot APIs enable you to securely access Microsoft 365 Copilot capabilities in your own applications and custom engine agents, while aligning with compliance standards of Microsoft 365. Whether you're building a [custom engine agent](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/overview-custom-engine-agent) for Microsoft 365 Copilot with your own models or orchestrator or a conversational experience in your own applications, the Copilot APIs provide access to components that power Microsoft 365 Copilot experiences.
 
-The Microsoft 365 Copilot APIs enable you to securely access Microsoft 365 Copilot capabilities in your own applications and custom engine agents, while aligning with compliance standards of Microsoft 365. Whether you're building a custom engine agent for Microsoft 365 Copilot with your own models or orchestrator or a conversational experience in your own applications, the Copilot APIs provide access to components that power Microsoft 365 Copilot experiences.
+Enterprise developers face a critical challenge today: how to harness the power of AI while maintaining secure access to organizational knowledge, without compromising compliance or governance. Traditional approaches force you to build complex AI systems from scratch and extract sensitive data into external sources. The Microsoft 365 Copilot APIs offer access to production-ready AI capabilities that work directly with your Microsoft 365 data.
+
+By accessing or using the Microsoft 365 Copilot APIs, you're agreeing to the [Microsoft 365 Copilot APIs Terms of Use (preview)](https://learn.microsoft.com/en-us/legal/m365-copilot-apis/terms-of-use?context=/microsoft-365/copilot/extensibility/context).
+
+> **Tip**
+Do you want to explore the APIs before writing code? Try the [Interactive Demo](https://aka.ms/copilot.dev?k=API) to see live API requests and responses with your Microsoft 365 data.
 
 ## Copilot API capabilities
 
+The Copilot APIs provide a comprehensive set of capabilities that enable you to build AI-powered applications grounded in enterprise data.
+
+The following table lists the APIs and describes their capabilities and scenarios.
+
 | API | Use it to | Example scenario |
 | --- | --- | --- |
-| **Retrieval API** | Retrieve relevant information from Microsoft 365 content in a secure and compliant way. | Connect your own AI models to M365 content without data extraction. Build specialized assistants grounded in your org's docs, policies, KBs while respecting access controls and sensitivity labels. |
-| **Search API (preview)** | Hybrid search (semantic + lexical) across OneDrive content with natural language queries. | AI-powered search apps for users to discover relevant documents using natural language vs exact keywords. |
-| **Interaction Export API** | Compliance solutions to capture and archive user-Copilot interactions across M365. | Maintain comprehensive AI interaction records, enable monitoring, ensure compliance with org policies and regulatory requirements. |
-| **AI Interactions Change Notifications API (preview)** | Subscribe to change notifications for Copilot interactions across M365. | Real-time monitoring/logging of AI interactions for proactive compliance checks, anomaly detection, auditing. |
-| **Meeting Insights API** | Extract AI-generated meeting notes, action items, discussion topics for Teams meetings. | Auto-extract action items, decisions, summaries; link to PM tools, CRM, custom workflows. |
-| **AI Insights Change Notifications API (preview)** | Subscribe to change notifications for Copilot AI Insights of Teams meetings. | Apps that consume Teams meeting AI Insights for consistent capture of key details. |
-| **Chat API (preview)** | Conversational experiences powered by M365 Copilot in custom apps. | Integrate M365 Copilot into enterprise apps that can answer questions, perform tasks, provide guidance based on M365 data + user context. |
-| **Copilot usage reports API** | Query user counts and usage data for M365 Copilot in your organization. | Build adoption reports. |
-| **Package management API** | View and manage apps and agents across M365. | Inventory all agents and apps within your org. |
+| [Retrieval API](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/api/ai-services/retrieval/overview) | Retrieve relevant information from Microsoft 365 content in a secure and compliant way. | Connect your own AI models to Microsoft 365 content without data extraction. Build specialized assistants that respond based on your organization's up-to-date documentation, policies, and knowledge bases. These applications can provide contextually relevant information to users across departments while respecting document access controls and sensitivity labels. |
+| [Search API (preview)](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/api/ai-services/search/overview) | Perform hybrid search (semantic and lexical) across OneDrive for work or school content using natural language queries with contextual understanding and intelligent results. | Build AI-powered search applications that help users discover relevant documents and files using natural language queries rather than exact keyword matches, while maintaining security and compliance. |
+| [Interaction Export API](https://learn.microsoft.com/en-us/microsoftteams/export-teams-content#microsoft-365-copilot-interactions--microsoft-365-chat-preview) | Enable compliance solutions to capture and archive user interactions with Copilot across Microsoft 365 applications. | Develop systems that maintain comprehensive records of AI interactions, enable monitoring of AI usage, and ensure compliance with organizational policies and regulatory requirements. These solutions are valuable for regulated industries where documenting and reviewing AI-assisted content generation is necessary. |
+| [AI Interactions Change Notifications API (preview)](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/api/ai-services/change-notifications/aiinteraction-changenotifications) | Subscribe to change notifications for Copilot interactions across Microsoft 365. | Build applications that monitor and log AI interactions in real time, enabling proactive compliance checks, anomaly detection, and auditing. |
+| [Meeting Insights API](https://learn.microsoft.com/en-us/microsoftteams/platform/graph-api/meeting-transcripts/meeting-insights) | Extract AI-generated meeting notes, action items, and discussion topics for Teams meetings. | Create applications that automatically extract and organize action items, decisions, and summaries from Teams meetings. Link these with project management tools, CRM systems, or custom workflows. These systems can transform meetings from time spent to value created by capturing, organizing, and activating meeting outcomes automatically. |
+| [AI Insights Change Notifications API (preview)](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/api/ai-services/change-notifications/aiinsights-changenotifications) | Subscribe to change notifications for Copilot AI Insights of Teams meetings. | Build applications that use Teams meeting AI Insights, ensuring consistent capture of key details and promoting alignment. |
+| [Chat API (preview)](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/api/ai-services/chat/overview) | Enable conversational experiences powered by Microsoft 365 Copilot in your custom applications. | Integrate Microsoft 365 Copilot into your enterprise applications that can answer questions, perform tasks, and provide guidance based on Microsoft 365 data and user context. These interfaces can improve user productivity by bringing AI capabilities directly into the tools they use every day, from custom portals to mobile apps. |
+| [Copilot usage reports API](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/api/admin-settings/reports/resources/copilotreportroot) | Query user counts and usage data for Microsoft 365 Copilot in your organization. | Build reports to track the adoption of Microsoft 365 Copilot by your users. |
+| [Package management API](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/api/admin-settings/package/overview) | View and manage agents across your organization. | Create an inventory of all agents within your organization. |
+| [Cost Management API (preview)](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/api/admin-settings/cost-management/overview) | View your organization's Copilot credit balance, manage spending policies and threshold alerts, check per-user consumption, and review users' requests for Copilot credits. | Build a cost governance dashboard that caps Copilot credit spending for a pilot group, alerts admins as usage approaches the limit, diagnoses why a user can't consume a service, and approves pending credit requests in bulk. |
+
+> **Note**
+The Chat API returns textual responses; it answers questions and provides guidance but doesn't perform actions like creating files, sending emails, or scheduling meetings. For details, see the Chat API [known limitations](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/api/ai-services/chat/overview#known-limitations).
 
 ## Key benefits
 
-- **Secure grounding, governance and compliance** — Access Microsoft 365's knowledge index directly. All existing permissions, sensitivity labels, compliance controls, audit, logging, monitoring, and policy enforcement are automatically respected.
-- **Production-ready AI** — Same production-grade AI capabilities that power Microsoft 365 Copilot. Integrated into Azure AI Foundry, Microsoft Copilot Studio, Microsoft Agents SDK.
-- **Responsible AI** — RAI validation checks protect against harmful content.
+The Copilot APIs provide the following benefits for your applications:
+
+- **Secure grounding, governance and compliance** - Access Microsoft 365's knowledge index directly. All existing permissions, sensitivity labels, compliance controls, audit, logging, monitoring, and policy enforcement are automatically respected. For more information about the security and authentication model, see [Security and authentication for Microsoft 365 Copilot APIs](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/copilot-apis-security-authentication).
+- **Production-ready AI** - Accelerate the development of your custom Retrieval Augmented Generation (RAG) pipelines and meeting transcription processing by using the same production-grade AI capabilities that power Microsoft 365 Copilot. Whether you develop your solutions using Azure AI Foundry, Microsoft Copilot Studio, or the Microsoft Agents SDK, the Copilot APIs are seamlessly integrated into the platform.
+- **Responsible AI** - When you use these Copilot and intelligent experiences, you're protected against harmful content via RAI validation checks.
 
 ## Requirements
 
-- **Microsoft 365 Copilot license** required per user accessing M365 Copilot functionality via these APIs.
-- **Microsoft 365 subscription**: E3 or E5 (or equivalent) foundation for M365 Copilot.
+To integrate and unlock the full potential of the Copilot APIs in your applications and custom engine agents, you need access to the following:
+
+- Microsoft 365 Copilot license - Required for each user who accesses Microsoft 365 Copilot functionality via these APIs. This license provides access to the AI capabilities that power the APIs.
+
+- Microsoft 365 subscription: An E3 or E5 subscription (or equivalent) is the foundation for Microsoft 365 Copilot. This subscription provides access to the Microsoft 365 services and data that Copilot builds upon.
+
+## From app registration to API client
+
+Building an agent or application for Microsoft 365 follows a chain that connects the App Model to the Copilot APIs:
+
+1. You create an **app package** — the bundle of manifest, icons, and metadata defined by the Microsoft 365 App Model.
+2. As part of that package you perform an **app registration** in [Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-register-app), which produces an **Application (client) ID**.
+3. At runtime, you supply that Application (client) ID to an **authentication provider** (such as MSAL) to acquire access tokens on behalf of the signed-in user.
+4. You pass the resulting token when you **call the Copilot APIs** (for example, the [Retrieval API](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/api/ai-services/retrieval/overview)).
+
+The app registration is the bridge between the packaging model and the API-consumption model — it is where your app package identity becomes the credential that authorizes Copilot API calls.
+
+The `id` field in the [app manifest](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/agents-are-apps#app-manifest) and the Entra Application (client) ID are different identifiers that serve different purposes. The manifest `id` identifies your app within the Microsoft 365 packaging and distribution system and is used for app lifecycle management (publishing, updating, sideloading). The Entra Application (client) ID is used for OAuth authentication when your app calls the Copilot APIs.
+
+For details on the app package, manifest fields, and distribution, see [Agents are apps for Microsoft 365](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/agents-are-apps). For a full explanation of how authentication and organizational policies apply to Copilot API calls, see [Security and authentication for Microsoft 365 Copilot APIs](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/copilot-apis-security-authentication).
+
+> **Note**
+**Work IQ Dev Tools** — If you're building a declarative agent, `wiqd` can reduce this setup step: with named environments, `wiqd agent provision` performs the Microsoft 365 app registration for the agent and writes the resulting IDs back into the environment file, so app registration isn't a manual first step. This process applies to declarative agent provisioning, not to Copilot API clients in general. For more information, see the [Work IQ Dev Tools documentation](https://aka.ms/wiqd/docs).
 
 ## REST API integration
 
-Available as standard REST APIs under the Microsoft Graph namespace:
-
-- `graph.microsoft.com/v1.0/copilot`
-- `graph.microsoft.com/beta/copilot`
-
-Uses the same authentication/authorization process as other Microsoft Graph APIs. All Copilot APIs respect existing org policies (identity access, conditional access, sensitivity labels, permission trimming) by default.
+The Copilot APIs are available as standard REST APIs under the Microsoft Graph namespace (`graph.microsoft.com/v1.0/copilot` and `graph.microsoft.com/beta/copilot`). This integration makes the APIs accessible from any programming language or platform that supports HTTP requests. The APIs use the same [authentication and authorization](https://learn.microsoft.com/en-us/graph/auth/) process that other Microsoft Graph APIs use. All Copilot APIs respect your organization's existing policies, including identity access, conditional access, sensitivity labels, and permission trimming, by default.
 
 ## Copilot APIs vs. Microsoft Graph APIs
 
-Microsoft Graph APIs generally provide CRUD operations on Microsoft 365 data. The Copilot APIs deliver AI-powered capabilities built on Microsoft 365 data.
+Microsoft Graph APIs generally provide CRUD operations on Microsoft 365 data. The Copilot APIs deliver AI-powered capabilities built on Microsoft 365 data. Use Microsoft Graph APIs when you need to manipulate and access data; use the Copilot APIs when you need AI to reason over that data. This fundamental difference is reflected in the licensing model: the Microsoft Graph APIs are available under standard Microsoft 365 license terms; the Copilot APIs require a Microsoft 365 Copilot license. This licensing model delivers higher-value AI capabilities beyond standard data access.
 
-- **Microsoft Graph APIs** — manipulate/access data, available under standard M365 license terms
-- **Copilot APIs** — AI reasoning over data, require a Microsoft 365 Copilot license
+## Related content
 
-This licensing model delivers higher-value AI capabilities beyond standard data access.
+- [Try with Graph Explorer](https://developer.microsoft.com/graph/graph-explorer)
+- [Find out how to get an auth token in your app](https://learn.microsoft.com/en-us/graph/auth/auth-concepts)
+- [Get all enterprise interactions](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/api/ai-services/interaction-export/aiinteractionhistory-getallenterpriseinteractions)
+- [Call AI insight](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/api/ai-services/meeting-insights/resources/callaiinsight)
+- [Custom engine agents for Microsoft 365](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/overview-custom-engine-agent)
+- [Security and authentication for Microsoft 365 Copilot APIs](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/copilot-apis-security-authentication)
+- [Licensing and cost considerations for Copilot extensibility options](https://learn.microsoft.com/en-us/plugins/cost-considerations)
+- [Connect to other agents from a declarative agent](https://learn.microsoft.com/en-us/plugins/declarative-agent-connected-agent)
+
+---
+
+## Feedback
+
+ Was this page helpful?
+         No
+
+ Need help with this topic?
+
+ Want to try using Ask Learn to clarify or guide you through this topic?
+
+---
+
+-   Last updated on  2026-11-09

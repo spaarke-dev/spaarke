@@ -49,6 +49,8 @@ _TODO: `.AsBuilder().UseOpenTelemetry(sourceName: ...).Build()` integration, sou
 
 ## Multi-agent handoff patterns
 
+> ⚠️ REVIEW (2026-12-11 refresh): the curated Handoff sample changed upstream - agents now need a stable `Id` (`ChatClientAgentOptions`) so executor identity and checkpoints survive workflow reconstruction, and the run must be kicked with an explicit `TurnToken` after sending user input. Env vars are now `FOUNDRY_PROJECT_ENDPOINT` / `FOUNDRY_MODEL`. The `01-get-started/02_add_tools` sample is now a single-file app (`02_add_tools.cs`). Also: `docs/agents.md` and `docs/workflows.md` now point to the `/concepts/...` pages because the old `/agents/` and `/workflows/` pages became capability indexes.
+
 _TODO: `AgentWorkflowBuilder.CreateHandoffBuilderWith(...)`, `WithHandoffs`, `EnableReturnToPrevious`. When (if ever) Spaarke needs in-process handoff workflows vs. delegating multi-agent composition to Foundry Agent Service._
 
 ## Gotchas to capture from real implementation

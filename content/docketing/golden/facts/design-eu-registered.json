@@ -104,7 +104,7 @@
         "role": "APPLICANT",
         "partyKind": "ORGANIZATION",
         "partyId": "0e9a2d3e-0000-4000-8000-000000000003",
-        "share": 1.0,
+        "share": 100,
         "fromDate": "2025-02-01",
         "recordedAtOfficeDate": null,
         "inherited": true

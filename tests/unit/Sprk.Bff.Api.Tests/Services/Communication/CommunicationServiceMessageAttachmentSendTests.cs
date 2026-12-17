@@ -75,7 +75,8 @@ public class CommunicationServiceMessageAttachmentSendTests
 
     private readonly Mock<IGenericEntityService> _entities = new();
     private readonly Mock<IDirectThreadAccessService> _directAccess = new();
-    private readonly Mock<IDataverseRecordShareService> _shares = new();
+    // #4211: the sender reads what they sent (the Direct pair route checks it after the owner step).
+    private readonly Mock<IDataverseRecordShareService> _shares = RecordShareDoubles.SenderCanRead();
     private readonly Mock<IDocumentDataverseService> _documents = new();
     private readonly Mock<ICommunicationEnrichmentService> _enrichment = new();
     private readonly Mock<ISpeFileOperations> _uploads = new();
@@ -336,8 +337,9 @@ public class CommunicationServiceMessageAttachmentSendTests
             "create:sprk_communicationattachment",  // ... and its link row
             "file:thread",                          // the Direct join ...
             "grant",                                // ... and its grant
+            "ownDirect",                            // OwnDirectAfterContentAsync (#4211: before enrichment)
             "enrich",
-            "ownDirect",                            // OwnDirectAfterContentAsync
+            "grant",                                // #4211: the join's grant again, after enrichment
             "arrived");
     }
 
@@ -733,6 +735,7 @@ public class CommunicationServiceMessageAttachmentSendTests
             Unused<Sprk.Bff.Api.Services.Notifications.OutboxService>(),
             Unused<Sprk.Bff.Api.Services.Notifications.SignalRDeliveryService>(),
             Mock.Of<Sprk.Bff.Api.Services.Ai.PublicContracts.IActionSeam>(),
+            Mock.Of<Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>(), // never reached: the producer stops at the thread read
             NullLogger<CommunicationArrivedProducer>.Instance);
     }
 

@@ -1343,6 +1343,53 @@ public sealed partial class SignalWriter
     }
 
     /// <summary>
+    /// spaarke-intake-pipeline-r1 (owner, 2026-12-11): fills an open Signal's EMPTY stored <c>sprk_evidencerefs</c> with
+    /// <paramref name="lines"/>, the raiser's context lines for a Signal the nightly pass raised before the event trigger ran (a Signal's
+    /// evidence is otherwise written once, at create). Writes ONLY that column, conditional on <paramref name="rowVersion"/> exactly as
+    /// <see cref="RedactEvidenceAsync"/> does: a Signal changed since the read returns false and writes nothing, so a concurrent update
+    /// is never overwritten. The CALLER has established that the stored evidence is empty (it never replaces a line) and has applied the
+    /// secure-family detail rule to <paramref name="lines"/>. A failure is logged at Error, metered and rethrown.
+    /// </summary>
+    internal async Task<bool> FillEmptyEvidenceAsync(
+        Guid signalId, string? rowVersion, IReadOnlyList<SignalEvidenceRef> lines, string policyCode, CancellationToken ct = default)
+    {
+        if (signalId == Guid.Empty)
+            throw new ArgumentException("signalId must not be Guid.Empty.", nameof(signalId));
+        if (string.IsNullOrWhiteSpace(rowVersion))
+            throw new ArgumentException("rowVersion is required: the fill must not overwrite a Signal changed since it was read.", nameof(rowVersion));
+        ArgumentNullException.ThrowIfNull(lines);
+        if (lines.Count == 0) return false;
+
+        var fields = new Dictionary<string, object>
+        {
+            [SignalSuppressionService.EvidenceColumn] = JsonSerializer.Serialize(lines, EvidenceRefJsonOptions),
+        };
+        try
+        {
+            await _writerClient.UpdateIfRowVersionMatchesAsync("sprk_signal", signalId, rowVersion, fields, ct).ConfigureAwait(false);
+            _logger.LogInformation(
+                "Signal {SignalId} (policy {PolicyCode}): its empty stored evidence was filled with {Count} context line(s).",
+                signalId, policyCode, lines.Count);
+            return true;
+        }
+        catch (Exception ex) when (IsConcurrencyVersionMismatch(ex))
+        {
+            _logger.LogInformation(
+                "Signal {SignalId} changed since the evaluator read it; its evidence fill waits for the next trigger (policy {PolicyCode}).",
+                signalId, policyCode);
+            return false;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            var reason = IsDataverseAccessDenied(ex) ? OntologyWriterFailureReason.DataverseAccessDenied : OntologyWriterFailureReason.SignalEvidenceFillFailed;
+            _logger.LogError(OntologyWriterEvents.WriteRefused, ex,
+                "Evidence fill refused for policy {PolicyCode}, signal {SignalId} (reason={Reason}).", policyCode, signalId, reason);
+            OntologyWriterTelemetry.RecordFailure(reason);
+            throw;
+        }
+    }
+
+    /// <summary>
     /// Task 031 (task 037 hand-off, D-35), task 143 (D-130, D-134): a no-core Signal follows its item's owner answer. When that
     /// answer changes after the Signal was written (the item's own team, or a personal To Do's Assigned To), the Signal is
     /// re-owned to <paramref name="owner"/> — the team <see cref="DeriveCoreRecordAsync"/> resolved, never a user — through
@@ -1574,9 +1621,12 @@ public sealed partial class SignalWriter
         return current is null || current.LogicalName != "team" || current.Id != owner.OwningTeamId;
     }
 
-    /// <summary>D-37: more than one stamp. The record the subject is DIRECTLY filed under (its regarding pair names one of
-    /// the stamps, the DirectRootLink case of <c>CoreAncestorResolver.ClassifyStampSource</c>) wins; then matter over
-    /// project; any other remaining tie stops the write.</summary>
+    /// <summary>D-37 as amended by D-243 (<see cref="CoreRecordTieBreak"/>): more than one stamp. The record the subject is
+    /// DIRECTLY filed under (its regarding pair names one of the stamps, the DirectRootLink case of
+    /// <c>CoreAncestorResolver.ClassifyStampSource</c>) wins; then matter over project; then a candidate filed under another
+    /// candidate yields to it; any other remaining tie stops the write. A fault reading the candidate rows refuses this item only,
+    /// as <c>CoreRecordUnresolved</c> wrapping the fault (as <see cref="CoreAncestorStatus.Error"/> does), so a retry can clear it
+    /// and the policy's other items are still written; it never picks a core record.</summary>
     private async Task<CoreAncestorStamp> PickStampAsync(
         string subjectEntity, Guid subjectId, IReadOnlyList<CoreAncestorStamp> stamps, CancellationToken ct)
     {
@@ -1588,27 +1638,31 @@ public sealed partial class SignalWriter
         var row = await _sysadminClient
             .RetrieveAsync(subjectEntity, subjectId, new[] { CoreAncestorResolver.RegardingRecordIdColumn }, ct)
             .ConfigureAwait(false);
-        if (Guid.TryParse(row.GetAttributeValue<string>(CoreAncestorResolver.RegardingRecordIdColumn)?.Trim(), out var pairId)
-            && stamps.Where(s => s.RecordId == pairId).ToList() is [var direct])
+        Guid? pairId = Guid.TryParse(row.GetAttributeValue<string>(CoreAncestorResolver.RegardingRecordIdColumn)?.Trim(), out var parsed)
+            ? parsed
+            : null;
+
+        CoreAncestorStamp? pick;
+        try
         {
-            return direct;
+            pick = await CoreRecordTieBreak.PickAsync(
+                    stamps, pairId, _coreAncestors.ProbeColumnsAsync,
+                    (table, id, columns, token) => _sysadminClient.RetrieveAsync(table, id, columns, token), ct)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            throw new SignalWriterEscalationException(
+                $"Cannot read the candidate core records of {subjectEntity} {subjectId:D} ({ex.GetType().Name}).",
+                OntologyWriterFailureReason.CoreRecordUnresolved, ex);
         }
 
-        var remaining = stamps.ToList();
-        if (remaining.Any(s => s.EntityType == "sprk_matter"))
-        {
-            remaining.RemoveAll(s => s.EntityType == "sprk_project");
-        }
-
-        if (remaining.Count == 1)
-        {
-            return remaining[0];
-        }
-
-        throw new SignalWriterEscalationException(
-            $"{subjectEntity} {subjectId:D} names {stamps.Count} core records ({string.Join(", ", stamps.Select(s => s.EntityType))}) " +
-            "and neither its direct filed-under record nor matter-over-project decides between them (D-37). Refusing to guess.",
-            OntologyWriterFailureReason.CoreRecordAmbiguous);
+        return pick
+            ?? throw new SignalWriterEscalationException(
+                $"{subjectEntity} {subjectId:D} names {stamps.Count} core records ({string.Join(", ", stamps.Select(s => s.EntityType))}) " +
+                "and neither its direct filed-under record, matter-over-project nor one filed under another decides between them " +
+                "(D-37, D-243). Refusing to guess.",
+                OntologyWriterFailureReason.CoreRecordAmbiguous);
     }
 
     /// <summary>D-35: no core record. Only a Do-lane item may have none; its owner is resolved by <see cref="ResolveOwnerAsync"/>.</summary>

@@ -129,6 +129,29 @@ public class ParametersCycleScheduleTests
         Assert.Equal("rule.invalid.cycle-without-until.json#/cycle/until", error.Location);
     }
 
+    [Fact(DisplayName = "Task 421: the cycle's assignee map loads by role code and is optional")]
+    public void AssigneesLoad()
+    {
+        var mapped = ParametersCycleScheduleLoader.Load(EditCycle(Maintenance, c => c["assignees"] = JsonNode.Parse(
+            "{\"assignedTo\":\"assignedAttorney1\",\"assignedTo1\":\"assignedParalegal2\",\"assignedTo2\":\"assignedToExternal\"}")));
+
+        Assert.True(mapped.Succeeded, string.Join("; ", mapped.Diagnostics));
+        Assert.Equal(RuleAssigneeRole.AssignedAttorney1, mapped.Value!.Assignees!.AssignedTo);
+        Assert.Equal(RuleAssigneeRole.AssignedParalegal2, mapped.Value.Assignees.AssignedTo1);
+        Assert.Equal(RuleAssigneeRole.AssignedToExternal, mapped.Value.Assignees.AssignedTo2);
+        Assert.Null(LoadCycle(Maintenance, out _).Assignees);
+    }
+
+    [Fact(DisplayName = "Task 421 negative: an assignee role outside the closed set, an unknown slot, or an empty map is not loaded")]
+    public void AssigneesAreClosed()
+    {
+        Assert.Equal("UNKNOWN-VALUE", Only(Maintenance, c => c["assignees"] = JsonNode.Parse("{\"assignedTo\":\"assignedLawFirm1\"}")));
+        Assert.Equal("UNKNOWN-VALUE", Only(Maintenance, c => c["assignees"] = JsonNode.Parse("{\"assignedTo\":\"sprk_assignedattorney1\"}")));
+        Assert.Equal("UNKNOWN-VALUE", Only(Maintenance, c => c["assignees"] = JsonNode.Parse("{\"assignedTo1\":\"0b0c2f53-8d2e-4f8b-9a43-3e0d6b0f6c11\"}")));
+        Assert.Equal("UNKNOWN-PROPERTY", Only(Maintenance, c => c["assignees"] = JsonNode.Parse("{\"assignedTo\":\"assignedAttorney1\",\"assignedTo3\":\"assignedAttorney1\"}")));
+        Assert.Equal("CYCLE-ASSIGNEES-EMPTY", Only(Maintenance, c => c["assignees"] = new JsonObject()));
+    }
+
     [Fact(DisplayName = "FR-04: the instalment table replaces the period; both or neither is an error")]
     public void PeriodXorInstalments()
     {

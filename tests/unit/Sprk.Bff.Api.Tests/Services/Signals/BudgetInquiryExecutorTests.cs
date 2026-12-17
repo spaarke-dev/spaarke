@@ -8,6 +8,7 @@ using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Services.Communication.Channels;
 using Sprk.Bff.Api.Services.Communication.Models;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Services.Signals.Actions;
 using Xunit;
 
@@ -35,11 +36,16 @@ public sealed class BudgetInquiryExecutorTests
         /// <summary>Every GET the core made, so a test can prove which records were asked about as the caller.</summary>
         public List<string> Gets { get; } = [];
 
+        /// <summary>DI-010 K1: answers (or throws for) a GET before the scripted answers; null falls through to them.</summary>
+        public Func<string, DataverseUserResponse?>? Override { get; init; }
+
         private static JsonElement J(string json) => JsonDocument.Parse(json).RootElement.Clone();
 
         public Task<DataverseUserResponse> GetAsync(string p, CancellationToken ct)
         {
             Gets.Add(p);
+            if (Override?.Invoke(p) is { } overridden)
+                return Task.FromResult(overridden);
             if (p.StartsWith("WhoAmI"))
                 return Ok($"{{\"UserId\":\"{Me}\"}}");
             // uac-r2 #1612: a service request is a core table with no pair agreement column, so its ADR-024 pair must be TYPED.
@@ -134,19 +140,21 @@ public sealed class BudgetInquiryExecutorTests
     }
 
     private static (BudgetInquiryExecutor Sut, Rig Rig) Build(
-        FakeUser user, FakeSender sender, bool secure = false, Microsoft.Extensions.Logging.ILogger<BudgetInquiryExecutor>? logger = null)
+        FakeUser user, FakeSender sender, bool secure = false, Microsoft.Extensions.Logging.ILogger<BudgetInquiryExecutor>? logger = null,
+        Func<string, RecordTableRule?>? tableRules = null)
     {
         var rig = new Rig(secure);
         // Field mapping task 017 (2d-3): the executor creates through the ONE server create, resolved from the request's
         // services (as DecisionRouteCores does); the rig's resolver and app-only writer are the service's.
         var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
         Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(services,
-            Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.RouteRecordCreation.Default(rig.Ownership.Object, rig.AppOnly.Object));
+            Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.RouteRecordCreation.Default(
+                rig.Ownership.Object, rig.AppOnly.Object, tableRules: tableRules));
         var http = new Microsoft.AspNetCore.Http.DefaultHttpContext
         {
             RequestServices = Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(services),
         };
-        var sut = new BudgetInquiryExecutor(user, rig.Ownership.Object, sender,
+        var sut = new BudgetInquiryExecutor(user, sender,
             new Microsoft.AspNetCore.Http.HttpContextAccessor { HttpContext = http }, logger ?? NullLogger<BudgetInquiryExecutor>.Instance);
         return (sut, rig);
     }
@@ -376,7 +384,7 @@ public sealed class BudgetInquiryExecutorTests
     {
         var sender = new FakeSender();
         var rig = new Rig();
-        var sut = new BudgetInquiryExecutor(new FakeUser(true, "AppendToAccess"), rig.Ownership.Object, sender,
+        var sut = new BudgetInquiryExecutor(new FakeUser(true, "AppendToAccess"), sender,
             new Microsoft.AspNetCore.Http.HttpContextAccessor(), NullLogger<BudgetInquiryExecutor>.Instance);
 
         var result = await sut.ExecuteAsync(Req(), default);
@@ -629,6 +637,8 @@ public sealed class BudgetInquiryExecutorTests
 
         pre!.Outcome.Should().Be(BudgetInquiryOutcome.Refused);
         exec.Outcome.Should().Be(pre.Outcome);
+        // DI-010 (#2484): the preflight IS the create's decision now, so the person reads the same words from either.
+        pre.Error.Should().Be(exec.Error);
         rig.Writes.Should().BeEmpty();
         sender.Sends.Should().Be(0);
     }
@@ -641,6 +651,129 @@ public sealed class BudgetInquiryExecutorTests
         (await sut.PreflightAsync(Req(confirmed: false), default))!.Outcome.Should().Be(BudgetInquiryOutcome.NotConfirmed);
         (await sut.PreflightAsync(new BudgetInquiryRequest(Matter, [], "s", "b", true), default))!.Outcome
             .Should().Be(BudgetInquiryOutcome.Invalid);
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // DI-010 (#2484): the preflight asks the create's own steps 1-10 (decide-only), never a looser hand-written copy.
+    // ---------------------------------------------------------------------------------------------------------------
+
+    /// <summary>The service request's real table rule with a fixture pre-write rule that refuses every row (the service's seam).</summary>
+    private static Func<string, RecordTableRule?> ServiceRequestPreWriteRefuses(PreWriteRefusal refusal) => table =>
+        table == BudgetInquiryExecutor.Table
+            ? RecordTableRules.Get(BudgetInquiryExecutor.Table) with
+            {
+                PreWriteRules =
+                [
+                    new PreWriteRule(new NamedRule("Di010FixtureRule", "A fixture rule the old preflight never asked."),
+                        (_, _) => Task.FromResult(PreWriteResult.Of(refusal))),
+                ],
+            }
+            : RecordTableRules.Find(table);
+
+    [Fact]
+    public async Task Preflight_refuses_what_the_creates_pre_write_rule_refuses_with_Executes_outcome_and_words_di010()
+    {
+        // The regression: a refusal at the create's step 5½ that the old hand-written preflight (WhoAmI, Create/AppendTo, owner)
+        // passed, so the decision was recorded with no service request and no email.
+        var sender = new FakeSender();
+        var (sut, rig) = Build(new FakeUser(true, "AppendToAccess"), sender,
+            tableRules: ServiceRequestPreWriteRefuses(PreWriteRefusal.Refused("di010.fixture_refused", "The fixture rule refuses this row.")));
+
+        var pre = await sut.PreflightAsync(Req(), default);
+        var exec = await sut.ExecuteAsync(Req(), default);
+
+        pre.Should().NotBeNull("the create would refuse, so the preflight must too");
+        pre!.Outcome.Should().Be(BudgetInquiryOutcome.Refused).And.Be(exec.Outcome);
+        pre.Error.Should().Be(exec.Error).And.Be("The fixture rule refuses this row.");
+        rig.Writes.Should().BeEmpty();
+        sender.Sends.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Preflight_refuses_a_server_owned_column_the_creates_column_policy_refuses_di010()
+    {
+        // Step 2: a column the table's rule says only Spaarke sets. The old preflight never asked the column policy.
+        var sender = new FakeSender();
+        var (sut, rig) = Build(new FakeUser(true, "AppendToAccess"), sender, tableRules: table =>
+            table == BudgetInquiryExecutor.Table
+                ? RecordTableRules.Get(table) with { TableServerOwnedColumns = new HashSet<string>(["sprk_direction"], StringComparer.OrdinalIgnoreCase) }
+                : RecordTableRules.Find(table));
+
+        var pre = await sut.PreflightAsync(Req(), default);
+        var exec = await sut.ExecuteAsync(Req(), default);
+
+        pre!.Outcome.Should().Be(BudgetInquiryOutcome.Refused).And.Be(exec.Outcome);
+        pre.Error.Should().Be(exec.Error).And.Contain("sprk_direction");
+        rig.Writes.Should().BeEmpty();
+        sender.Sends.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Preflight_whose_owner_decision_faults_is_CreateFailed_like_Execute_and_writes_nothing_di010()
+    {
+        // A faulted check is answered, never thrown and never a pass: the action executor reads CreateFailed as a check that could not run.
+        var sender = new FakeSender();
+        var (sut, rig) = Build(new FakeUser(true, "AppendToAccess"), sender);
+        rig.Ownership.Setup(o => o.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("no answer from 10.0.0.9"));
+
+        var pre = await sut.PreflightAsync(Req(), default);
+        var exec = await sut.ExecuteAsync(Req(), default);
+
+        pre!.Outcome.Should().Be(BudgetInquiryOutcome.CreateFailed).And.Be(exec.Outcome);
+        pre.Error.Should().Be(exec.Error).And.NotContain("10.0.0.9");
+        rig.AppOnly.Verify(a => a.UpdateRecordFieldsAsync(It.IsAny<string>(), It.IsAny<Guid>(),
+            It.IsAny<Dictionary<string, object?>>(), It.IsAny<CancellationToken>(), It.IsAny<Guid?>()), Times.Never);
+        sender.Sends.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Preflight_with_no_request_to_create_in_refuses_and_never_passes_di010()
+    {
+        var sender = new FakeSender();
+        var rig = new Rig();
+        var sut = new BudgetInquiryExecutor(new FakeUser(true, "AppendToAccess"), sender,
+            new Microsoft.AspNetCore.Http.HttpContextAccessor(), NullLogger<BudgetInquiryExecutor>.Instance);
+
+        var pre = await sut.PreflightAsync(Req(), default);
+
+        pre.Should().NotBeNull("without the create's checks nothing may pass");
+        pre!.Outcome.Should().Be(BudgetInquiryOutcome.CreateFailed).And.Be((await sut.ExecuteAsync(Req(), default)).Outcome);
+        rig.Writes.Should().BeEmpty();
+        sender.Sends.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Preflight_with_no_create_service_registered_refuses_and_never_passes_di010()
+    {
+        var sender = new FakeSender();
+        var http = new Microsoft.AspNetCore.Http.DefaultHttpContext
+        {
+            RequestServices = Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(
+                new Microsoft.Extensions.DependencyInjection.ServiceCollection()),
+        };
+        var sut = new BudgetInquiryExecutor(new FakeUser(true, "AppendToAccess"), sender,
+            new Microsoft.AspNetCore.Http.HttpContextAccessor { HttpContext = http }, NullLogger<BudgetInquiryExecutor>.Instance);
+
+        (await sut.PreflightAsync(Req(), default))!.Outcome.Should().Be(BudgetInquiryOutcome.CreateFailed);
+        sender.Sends.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Preflight_asks_the_create_as_the_caller_and_writes_nothing_anywhere_di010()
+    {
+        var user = new FakeUser(true, "AppendToAccess");
+        var sender = new FakeSender();
+        var (sut, rig) = Build(user, sender);
+
+        (await sut.PreflightAsync(Req(), default)).Should().BeNull();
+
+        user.Gets.Should().Contain(g => g.StartsWith("WhoAmI"), "step 1 names the caller under their own token");
+        rig.Ownership.Verify(o => o.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()), Times.Once,
+            "step 7 decided the owner");
+        rig.AppOnly.Invocations.Should().BeEmpty("the decision makes no app-only write");
+        user.Posts.Should().BeEmpty("nor a write as the caller");
+        sender.Sends.Should().Be(0);
     }
 
     [Fact]
@@ -780,5 +913,216 @@ public sealed class BudgetInquiryExecutorTests
         rig.Writes.Should().ContainSingle("the retry never creates a second service request");
         sender.ServiceRequestsSeen.Should().Equal(serviceRequest, serviceRequest);
         retried.Written[0].Should().Be(new DecisionRecordRef(BudgetInquiryExecutor.Table, serviceRequest));
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // DI-010 (#2484) review fixes: a resume's preflight checks what send-only checks; a temporary Dataverse failure is
+    // CreateFailed (a check that could not run), never a permanent "cannot be sent".
+    // ---------------------------------------------------------------------------------------------------------------
+
+    private static DecisionActionRequest ActionRequest() =>
+        new(new Microsoft.AspNetCore.Http.DefaultHttpContext(), Guid.NewGuid(), null, null, Matter,
+            new Dictionary<string, string?> { ["to"] = "firm@example.com", ["subject"] = "Budget inquiry", ["body"] = "Please explain." });
+
+    [Theory]
+    [InlineData(false, false)] // the caller's Create on service requests was removed since the first attempt
+    [InlineData(true, true)]   // the matter was made secure since the first attempt
+    public async Task Resume_preflight_checks_send_only_and_the_callers_AppendTo_and_passes_where_the_create_decision_would_refuse_di010(
+        bool canCreate, bool secure)
+    {
+        var user = new FakeUser(canCreate, "AppendToAccess");
+        var sender = new FakeSender();
+        var (sut, rig) = Build(user, sender, secure: secure);
+        var action = new BudgetInquiryActionExecutor(sut);
+        var first = ActionRequest();
+
+        // Control (must fire): the FIRST send's preflight asks the create's decision, which refuses.
+        var firstPreflight = await action.PreflightAsync(first, default);
+        firstPreflight.Should().NotBeNull("the create would refuse, so a first send's preflight must");
+        firstPreflight!.Status.Should().Be(DecisionActionStatus.Refused);
+        user.Gets.Should().Contain(g => g.StartsWith("WhoAmI"), "the first send's preflight asked the create's step 1");
+        user.Gets.Clear();
+        rig.Ownership.Invocations.Clear();
+
+        // A resume: the service request landed on an earlier attempt, so ExecuteAsync only sends. Its preflight must not refuse
+        // "nothing was created or sent" for an inquiry whose service request exists.
+        var resume = first with { Landed = [new DecisionRecordRef(BudgetInquiryExecutor.Table, Guid.NewGuid())] };
+        var resumePreflight = await action.PreflightAsync(resume, default);
+
+        resumePreflight.Should().BeNull("the caller may still file the communication under the matter and the service request");
+        // DI-010 K1: as the caller, who they are and AppendTo on the two records the communication is filed under; nothing of the
+        // create's decision (no record-type read, no table privileges, no column security, no owner decision).
+        var landed = resume.Landed![0].Id;
+        user.Gets.Should().HaveCount(3);
+        user.Gets[0].Should().StartWith("WhoAmI");
+        user.Gets.Skip(1).Should().OnlyContain(g => g.Contains("RetrievePrincipalAccess"));
+        user.Gets.Select(Uri.UnescapeDataString).Should().Contain(g => g.Contains($"sprk_matters({Matter:D})"), "AppendTo on the matter, as the caller");
+        user.Gets.Select(Uri.UnescapeDataString).Should().Contain(g => g.Contains($"sprk_servicerequests({landed:D})"), "AppendTo on the landed service request, as the caller");
+        user.Gets.Should().NotContain(g => g.StartsWith("sprk_recordtype_refs") || g.StartsWith("EntityDefinitions")
+            || g.Contains("RetrieveUserSetOfPrivilegesByNames") || g.Contains("/Attributes?"), "no create-decision read");
+        rig.Ownership.Invocations.Should().BeEmpty("no owner decision");
+        rig.AppOnly.Invocations.Should().BeEmpty();
+        user.Posts.Should().BeEmpty();
+        sender.Sends.Should().Be(0, "the preflight sends nothing");
+
+        // And the step the preflight passed then runs as send-only: the email goes, on the landed row, with no create.
+        var resumed = await action.ExecuteAsync(resume, default);
+        resumed.Status.Should().Be(DecisionActionStatus.Done);
+        rig.Writes.Should().BeEmpty();
+        sender.ServiceRequestsSeen.Should().Equal(resume.Landed![0].Id);
+    }
+
+    [Theory]
+    [InlineData(true)]  // the caller lost AppendTo on the matter since the first attempt
+    [InlineData(false)] // the caller may not append to the landed service request
+    public async Task Resume_preflight_refuses_a_caller_who_may_not_file_the_communication_under_its_records_uniformly_and_sends_nothing_di010_k1(
+        bool onMatter)
+    {
+        var landed = Guid.NewGuid();
+        var user = new FakeUser(true, "AppendToAccess", noAppendToOn: onMatter ? Matter : landed);
+        var sender = new FakeSender();
+        var (sut, rig) = Build(user, sender);
+        var action = new BudgetInquiryActionExecutor(sut);
+        var resume = ActionRequest() with { Landed = [new DecisionRecordRef(BudgetInquiryExecutor.Table, landed)] };
+
+        var refused = await action.PreflightAsync(resume, default);
+
+        refused.Should().NotBeNull("the send writes the communication app-only under both records, so the caller's AppendTo is asked first");
+        refused!.Status.Should().Be(DecisionActionStatus.Refused);
+        refused.Written.Should().BeEmpty();
+        // Uniform: one fixed text for both rows (the matter or the service request; missing, unreadable or not appendable all read
+        // the same), with the first send's reason code. The service request exists, so it must not say "nothing was created", and
+        // it names the way out.
+        refused.ReasonCode.Should().Be(DecisionActionReasons.InvalidState);
+        refused.Detail.Should().Be($"{BudgetInquiryActionExecutor.ResumeRefusedMessage} ({DecisionActionReasons.InvalidState})");
+        refused.Detail.Should().NotContain("nothing was created").And.Contain("record the decision without sending");
+        refused.Detail.Should().NotContain(landed.ToString("D")).And.NotContain(Matter.ToString("D"));
+
+        sender.Sends.Should().Be(0, "nothing is sent");
+        sender.ServiceRequestsSeen.Should().BeEmpty();
+        rig.Writes.Should().BeEmpty("nothing is written");
+        rig.AppOnly.Invocations.Should().BeEmpty();
+        user.Posts.Should().BeEmpty();
+        rig.Ownership.Invocations.Should().BeEmpty("no owner decision");
+    }
+
+    private static Func<string, DataverseUserResponse?> ResumeCheckFault(string fault) => fault switch
+    {
+        "WhoAmI 503" => p => p.StartsWith("WhoAmI") ? DataverseUserResponse.Fail(503, "unavailable", "down") : null,
+        "WhoAmI 429" => p => p.StartsWith("WhoAmI") ? DataverseUserResponse.Fail(429, "throttled", "busy") : null,
+        "WhoAmI 408" => p => p.StartsWith("WhoAmI") ? DataverseUserResponse.Fail(408, "timeout", "slow") : null,
+        "WhoAmI throws" => p => p.StartsWith("WhoAmI") ? throw new HttpRequestException("transport") : null,
+        "AppendTo question throws" => p => p.Contains("RetrievePrincipalAccess") ? throw new TimeoutException("no answer") : null,
+        _ => throw new ArgumentOutOfRangeException(nameof(fault)),
+    };
+
+    [Theory]
+    [InlineData("WhoAmI 503")]
+    [InlineData("WhoAmI 429")]
+    [InlineData("WhoAmI 408")]
+    [InlineData("WhoAmI throws")]
+    [InlineData("AppendTo question throws")]
+    public async Task Resume_preflight_whose_AppendTo_check_faults_is_a_temporary_failure_and_sends_nothing_di010_k1(string fault)
+    {
+        var user = new FakeUser(true, "AppendToAccess") { Override = ResumeCheckFault(fault) };
+        var sender = new FakeSender();
+        var (sut, rig) = Build(user, sender);
+        var action = new BudgetInquiryActionExecutor(sut);
+        var landed = Guid.NewGuid();
+        var resume = ActionRequest() with { Landed = [new DecisionRecordRef(BudgetInquiryExecutor.Table, landed)] };
+
+        var refused = await action.PreflightAsync(resume, default);
+        var direct = await sut.SendOnlyPreflightAsync(Req(), landed, default);
+
+        refused.Should().NotBeNull(fault + ": a check that could not run never passes");
+        refused!.Status.Should().Be(DecisionActionStatus.Refused);
+        refused.ReasonCode.Should().Be(Sprk.Bff.Api.Services.Signals.DecisionCommitReasons.StepFailed,
+            "the commit route answers step_failed as a check that could not run (503); a retry may clear it");
+        direct!.Outcome.Should().Be(BudgetInquiryOutcome.CreateFailed);
+        refused.Written.Should().BeEmpty();
+        sender.Sends.Should().Be(0);
+        sender.ServiceRequestsSeen.Should().BeEmpty();
+        rig.Writes.Should().BeEmpty();
+        user.Posts.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Resume_preflight_lets_the_callers_own_cancellation_propagate_di010_k1()
+    {
+        using var cts = new CancellationTokenSource();
+        var user = new FakeUser(true, "AppendToAccess") { Override = p => { cts.Cancel(); cts.Token.ThrowIfCancellationRequested(); return null; } };
+        var (sut, _) = Build(user, new FakeSender());
+
+        var act = () => sut.SendOnlyPreflightAsync(Req(), Guid.NewGuid(), cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Fact]
+    public void SendOnlyRefusal_refuses_what_SendOnly_refuses_and_nothing_else_di010()
+    {
+        BudgetInquiryExecutor.SendOnlyRefusal(Req(), Guid.NewGuid()).Should().BeNull();
+        BudgetInquiryExecutor.SendOnlyRefusal(Req(), Guid.Empty)!.Outcome.Should().Be(BudgetInquiryOutcome.Invalid);
+        BudgetInquiryExecutor.SendOnlyRefusal(Req(confirmed: false), Guid.NewGuid())!.Outcome.Should().Be(BudgetInquiryOutcome.NotConfirmed);
+    }
+
+    private static RecordCreationRefusal UpstreamRefusal(int status) =>
+        new(RecordCreationRefusalKind.Upstream, RecordCreationRefusal.UpstreamCode, "Dataverse refused or failed a check made as you.")
+        {
+            ClientFailure = DataverseUserResponse.Fail(status, "upstream", "Dataverse said something at 10.0.0.5"),
+        };
+
+    [Theory]
+    [InlineData(429)]
+    [InlineData(503)]
+    [InlineData(504)]
+    [InlineData(408)] // read as 504 by the shared map
+    [InlineData(500)] // read as 503 by the shared map
+    public void An_upstream_refusal_that_a_retry_may_clear_is_CreateFailed_a_check_that_could_not_run_di010(int status)
+    {
+        var result = BudgetInquiryExecutor.RefusalResult(UpstreamRefusal(status), "corr");
+
+        result.Outcome.Should().Be(BudgetInquiryOutcome.CreateFailed);
+        result.Error.Should().NotContain("10.0.0.5");
+        var outcome = BudgetInquiryActionExecutor.ToOutcome(result);
+        outcome.Status.Should().Be(DecisionActionStatus.Refused);
+        outcome.ReasonCode.Should().Be(Sprk.Bff.Api.Services.Signals.DecisionCommitReasons.StepFailed,
+            "the commit route answers step_failed as a step that could not run (503), never 422 invalid_state");
+        outcome.Written.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(400)]
+    [InlineData(401)]
+    [InlineData(403)]
+    [InlineData(404)]
+    public void An_upstream_refusal_a_retry_will_not_clear_stays_Refused_di010(int status)
+    {
+        var result = BudgetInquiryExecutor.RefusalResult(UpstreamRefusal(status), "corr");
+
+        result.Outcome.Should().Be(BudgetInquiryOutcome.Refused);
+        BudgetInquiryActionExecutor.ToOutcome(result).ReasonCode.Should().Be(DecisionActionReasons.InvalidState);
+    }
+
+    [Theory]
+    [InlineData(429)]
+    [InlineData(503)]
+    public async Task A_temporary_Dataverse_failure_in_the_creates_checks_is_step_failed_from_the_preflight_and_CreateFailed_from_Execute_di010(int status)
+    {
+        // End to end: the caller's Dataverse answers a pre-write rule's read with a temporary failure (the service's Upstream refusal).
+        var sender = new FakeSender();
+        var (sut, rig) = Build(new FakeUser(true, "AppendToAccess"), sender,
+            tableRules: ServiceRequestPreWriteRefuses(PreWriteRefusal.Failed(DataverseUserResponse.Fail(status, "throttled", "busy"))));
+        var action = new BudgetInquiryActionExecutor(sut);
+
+        var preflight = await action.PreflightAsync(ActionRequest(), default);
+        var executed = await sut.ExecuteAsync(Req(), default);
+
+        preflight.Should().NotBeNull();
+        preflight!.Status.Should().Be(DecisionActionStatus.Refused);
+        preflight.ReasonCode.Should().Be(Sprk.Bff.Api.Services.Signals.DecisionCommitReasons.StepFailed);
+        executed.Outcome.Should().Be(BudgetInquiryOutcome.CreateFailed);
+        rig.Writes.Should().BeEmpty();
+        sender.Sends.Should().Be(0);
     }
 }

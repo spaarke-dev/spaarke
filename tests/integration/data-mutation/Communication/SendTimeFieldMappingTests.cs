@@ -13,6 +13,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.Exceptions;
@@ -579,7 +580,7 @@ public class SendTimeFieldMappingTests
         _callerExternal = true;
         _entities
             .Setup(s => s.RetrieveAsync(
-                "sprk_analysis", AnalysisId, It.Is<string[]>(c => c.SequenceEqual(AnalysisAuthorizationFilter.AnalysisDocumentColumns)),
+                "sprk_analysis", AnalysisId, It.Is<string[]>(c => c.SequenceEqual(AnalysisAuthorizationFilter.AnalysisWithholdingColumns)),
                 It.IsAny<CancellationToken>()))
             .ThrowsAsync(new HttpRequestException("link read failed: upstream-secret"));
 
@@ -797,7 +798,7 @@ public class SendTimeFieldMappingTests
     private void NothingOfTheAnalysisWasReadBeyondItsDocumentLinks() => _entities.Verify(
         e => e.RetrieveAsync(
             "sprk_analysis", It.IsAny<Guid>(),
-            It.Is<string[]>(c => !c.SequenceEqual(AnalysisAuthorizationFilter.AnalysisDocumentColumns)), It.IsAny<CancellationToken>()),
+            It.Is<string[]>(c => !c.SequenceEqual(AnalysisAuthorizationFilter.AnalysisWithholdingColumns)), It.IsAny<CancellationToken>()),
         Times.Never);
 
     // ── Doubles ──────────────────────────────────────────────────────────────────────────────────────────────

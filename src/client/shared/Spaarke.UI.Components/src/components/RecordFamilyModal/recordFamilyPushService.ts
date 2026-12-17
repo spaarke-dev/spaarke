@@ -203,6 +203,12 @@ export interface IPushResponse {
   errors: IPushError[];
   /** Preview: ticked ids the server will not update (not children of the source for this person). */
   refusedChildIds: string[];
+  /**
+   * DI-045 (#2098), apply: the children the server stopped before because the request ran out of its time budget. None of them
+   * was written; sending them again as `childIds` continues the push ({@link pushFieldMappingsInRounds}). Empty when every child
+   * was attempted. The counts above are over the attempted children only.
+   */
+  notAttemptedChildIds: string[];
 }
 
 /** The stable code on the push route's 404 when no profile maps the (source, target) pair (`FieldMappingEndpoints.ProfileMissingReasonCode`). */
@@ -353,6 +359,9 @@ export function parsePushResponse(body: unknown): IPushResponse {
     refusedChildIds: Array.isArray(b.refusedChildIds)
       ? b.refusedChildIds.filter((id): id is string => typeof id === 'string')
       : [],
+    notAttemptedChildIds: Array.isArray(b.notAttemptedChildIds)
+      ? b.notAttemptedChildIds.filter((id): id is string => typeof id === 'string')
+      : [],
   };
 }
 
@@ -365,4 +374,96 @@ export async function pushFieldMappings(fetchFn: ResponseFetchFn, request: IPush
   });
   if (!res.ok) throw new PushRequestError(res.status, res.status === 404 ? await readReasonCode(res) : undefined);
   return parsePushResponse(await res.json());
+}
+
+/** DI-045 (#2098): the most requests one apply makes for one table: the first, and at most nine continuations. */
+export const MAX_PUSH_ROUNDS = 10;
+
+/** The combined result of an apply that may have taken several requests. */
+export interface IPushRoundsResult extends IPushResponse {
+  /**
+   * Children never pushed: the ones left when the continuation stopped (no progress, {@link MAX_PUSH_ROUNDS} reached, a later
+   * request failed, or the request carried no `childIds` and so was not continued). Zero when every child was attempted.
+   * Pushing again continues with them.
+   */
+  notPushedCount: number;
+  /**
+   * True when a later request (round 2 or after) failed, so the children left were not stopped by the time budget: whether
+   * they were written is not known to this client. False for the no-progress and round-cap stops, and when no request failed.
+   */
+  continuationFailed: boolean;
+}
+
+/** Adds one round's result to the running total. Per-push counts (skipped rules) are not summed: every round reports the same. */
+function addRound(total: IPushResponse, round: IPushResponse): IPushResponse {
+  const oneTimeRuleColumns = [...total.oneTimeRuleColumns];
+  for (const column of round.oneTimeRuleColumns) {
+    if (!oneTimeRuleColumns.some(c => c.toLowerCase() === column.toLowerCase())) oneTimeRuleColumns.push(column);
+  }
+  const emailDocumentLinkSkips = [...total.emailDocumentLinkSkips];
+  for (const skip of round.emailDocumentLinkSkips) {
+    const same = (s: IEmailDocumentLinkSkip) =>
+      s.recordId.toLowerCase() === skip.recordId.toLowerCase() && s.column.toLowerCase() === skip.column.toLowerCase();
+    if (!emailDocumentLinkSkips.some(same)) emailDocumentLinkSkips.push(skip);
+  }
+  const updatedCount = total.updatedCount + round.updatedCount;
+  return {
+    success: updatedCount > 0 || (total.success && round.success),
+    preview: total.preview,
+    updatedCount,
+    failedCount: total.failedCount + round.failedCount,
+    skippedNoWriteCount: total.skippedNoWriteCount + round.skippedNoWriteCount,
+    truncated: total.truncated || round.truncated,
+    skippedRuleCount: Math.max(total.skippedRuleCount, round.skippedRuleCount),
+    oneTimeRuleColumns,
+    emailDocumentLinkSkips,
+    changes: [...total.changes, ...round.changes],
+    errors: [...total.errors, ...round.errors],
+    refusedChildIds: [...total.refusedChildIds, ...round.refusedChildIds],
+    notAttemptedChildIds: round.notAttemptedChildIds,
+  };
+}
+
+/**
+ * DI-045 (#2098): an apply, continued until the server has attempted every child. The server stops starting children once a
+ * request has used its time budget and returns the rest as `notAttemptedChildIds`; this sends the same request again with
+ * `childIds` = exactly those, and adds each round's counts, errors, field skips and refused ids into one result.
+ *
+ * It stops, and reports the children left as {@link IPushRoundsResult.notPushedCount}, when a round leaves as many children
+ * as it was sent (no progress), after {@link MAX_PUSH_ROUNDS} requests, or when a later request fails (what the earlier rounds
+ * wrote is kept; {@link IPushRoundsResult.continuationFailed} is then true). A failure of the FIRST request rejects, as
+ * {@link pushFieldMappings} does. A preview is never continued.
+ *
+ * It continues only a request that carried `childIds` (a family-mode push). Sending `childIds` to a request that had none would
+ * switch the server to family mode and its different child discovery, so a request without them is sent once and the children
+ * the server did not start are reported as not pushed.
+ *
+ * @param onProgress Called before each continuation with the children done so far and the total of the first request.
+ */
+export async function pushFieldMappingsInRounds(
+  fetchFn: ResponseFetchFn,
+  request: IPushRequest,
+  onProgress?: (done: number, total: number) => void
+): Promise<IPushRoundsResult> {
+  const total = request.childIds?.length ?? 0;
+  let combined = await pushFieldMappings(fetchFn, request);
+  let rounds = 1;
+  let continuationFailed = false;
+  const continuable = (request.childIds?.length ?? 0) > 0;
+  while (continuable && !request.preview && combined.notAttemptedChildIds.length > 0 && rounds < MAX_PUSH_ROUNDS) {
+    const sent = combined.notAttemptedChildIds;
+    if (total > 0) onProgress?.(Math.max(0, total - sent.length), total);
+    let round: IPushResponse;
+    try {
+      round = await pushFieldMappings(fetchFn, { ...request, childIds: sent });
+    } catch (error) {
+      console.warn('[recordFamilyPushService] a continuation request failed', error);
+      continuationFailed = true;
+      break;
+    }
+    rounds++;
+    combined = addRound(combined, round);
+    if (round.notAttemptedChildIds.length >= sent.length) break; // no progress
+  }
+  return { ...combined, notPushedCount: combined.notAttemptedChildIds.length, continuationFailed };
 }

@@ -248,7 +248,7 @@ internal static class RuleText
     {
         TriggerActivation => "together with the block, when the trigger fires",
         ActionActivation action => "when the Action " + action.ActionTypeCode + " is recorded",
-        MissedActivation missed => "when member " + missed.Member + " is missed",
+        MissedActivation missed => "when member " + missed.Member + "'s date has passed", // owner decision 2026-12-14: never "missed"
         OutcomeActivation outcome => "when member " + outcome.Member + " is closed as " + ExplanationFormat.Outcome(outcome.Outcome),
         _ => throw new ExplanationException("There is no template for the activation type " + activation.GetType().Name + "."),
     };

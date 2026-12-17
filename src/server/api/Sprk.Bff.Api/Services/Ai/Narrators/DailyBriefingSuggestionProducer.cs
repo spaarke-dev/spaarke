@@ -155,14 +155,26 @@ public sealed class DailyBriefingSuggestionProducer
                 // (outbox FIRST), then best-effort ping.
                 var envelope = BuildEnvelope(item, recordId);
 
-                var outboxRowId = await _outbox.WriteAsync(
-                    systemUserId,
-                    NotificationKind.Suggestion,
-                    envelope,
-                    regardingRecordId: recordId.ToString(),
-                    regardingRecordType: string.IsNullOrWhiteSpace(item.EntityType) ? null : item.EntityType,
-                    expiresAt: envelope.ExpiresAt,
-                    cancellationToken: ct).ConfigureAwait(false);
+                Guid outboxRowId;
+                try
+                {
+                    outboxRowId = await _outbox.WriteAsync(
+                        systemUserId,
+                        NotificationKind.Suggestion,
+                        envelope,
+                        regardingRecordId: recordId.ToString(),
+                        regardingRecordType: string.IsNullOrWhiteSpace(item.EntityType) ? null : item.EntityType,
+                        expiresAt: envelope.ExpiresAt,
+                        cancellationToken: ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (NotificationOwnerRefusal.IsOwnerReadRefusal(ex))
+                {
+                    // #4177: Dataverse refused the caller as the row's owner (no Read on the outbox). Coded and counted, not lost
+                    // silently; every candidate has the same owner, so the rest would be refused too: stop here, once.
+                    NotificationOwnerRefusal.ReportOwnerReadMissing(
+                        _logger, NotificationOwnerRefusal.ProducerDailyBriefingSuggestion, systemUserId, NotificationKind.Suggestion, ex);
+                    break;
+                }
 
                 await _delivery
                     .PingUserAsync(outboxRowId, systemUserId, NotificationKind.Suggestion, ct)

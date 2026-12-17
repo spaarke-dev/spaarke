@@ -1,7 +1,9 @@
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
+using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Services.Ai.Context;
+using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Store;
 
 namespace Sprk.Bff.Api.Api.Rules;
@@ -9,9 +11,18 @@ namespace Sprk.Bff.Api.Api.Rules;
 // The Store area of the docketing rules engine (spaarke-rules-engine-r1 task 210, FR-13):
 //   POST /api/rules/releases          import a rules release (bundle.json + manifest.json) and apply it; administrators.
 //   GET  /api/rules/releases/current  the applied release's manifest row; administrators.
+//   GET  /api/rules/releases/current/rules                 one page of the applied release's rules (slim items, filters, facets); administrators (task 606a, FR-39).
+//   GET  /api/rules/releases/{releaseId}/rules/{ruleKey}   one rule version in controlled English with its sources; administrators (task 606a, FR-39).
 // Authorization is the existing administrator policy "SystemAdmin" (Admin or SystemAdmin app role; ADR-028): a non-admin is 403 and an
-// anonymous caller 401. Task 418 later adds the docketing-admin marker. Errors are ProblemDetails with a stable errorCode (ADR-019); logs
+// anonymous caller 401. Task 418 adds the docketing administrator marker on every route (RequireDocketingAdministrator: the caller's own
+// prvReadsprk_RuleSimulation, asked of Dataverse as the caller; not held is 403, a fault is 403 system_failure). Errors are ProblemDetails with a stable errorCode (ADR-019); logs
 // carry ids only (ADR-044, ADR-015).
+// Task 606a placement (bff-extensions.md): in the BFF, beside the release routes, because the release content is read through the BFF's own rules store
+// and compiled index (the only reader of the release files; no other host holds them), behind the same administrator gate; no new package, job or store.
+// Component justification (CLAUDE.md section 11) for the two read routes: (1) Existing: GET /releases/current returns the release header only, and
+// GET /api/rules/tasks/{id}/provenance explains one rule only from a Task's stamp; no route lists or reads a release's rules. (2) Extension: the
+// releases/current route is extended by a sub-resource here rather than made to return 1,500 rule bodies (its contract stays the header). (3) Cost of
+// doing nothing: the rules browser (task 606, FR-39) cannot list or show a rule.
 public static partial class RulesEndpoints
 {
     /// <summary>The envelope (form fields and part headers) allowed above the two files.</summary>
@@ -21,6 +32,7 @@ public static partial class RulesEndpoints
     {
         group.MapPost("/releases", ImportRelease)
             .RequireAuthorization("SystemAdmin")
+            .RequireDocketingAdministrator()
             .DisableAntiforgery() // multipart upload; auth is the JWT and the administrator policy, not a form token
             .Accepts<IFormFile>("multipart/form-data")
             .WithMetadata(new RequestSizeLimitAttribute(ReleaseImporter.MaxBundleBytes + ReleaseImporter.MaxManifestBytes + EnvelopeBytes))
@@ -40,6 +52,7 @@ public static partial class RulesEndpoints
 
         group.MapGet("/releases/current", GetCurrentRelease)
             .RequireAuthorization("SystemAdmin")
+            .RequireDocketingAdministrator()
             .WithName("GetCurrentRulesRelease")
             .WithSummary("The applied rules release's manifest row")
             .Produces<AppliedReleaseResponse>(StatusCodes.Status200OK)
@@ -47,7 +60,134 @@ public static partial class RulesEndpoints
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
+        group.MapGet("/releases/current/rules", ListCurrentReleaseRules)
+            .RequireAuthorization("SystemAdmin")
+            .RequireDocketingAdministrator()
+            .WithName("ListCurrentReleaseRules")
+            .WithSummary("One page of the applied rules release's rules, with the release's facets")
+            .WithDescription("Query: jurisdiction (office code), ipType (PATENT, UTILITY_MODEL, DESIGN, TRADEMARK), ruleType, trigger (Action type code), stage (FILING, PROSECUTION, GRANT, "
+                + "MAINTENANCE, APPEALS, FORMALITIES, or unset for the rules with no stage; any other value is 400), q (text in the "
+                + "rule key or title), skip (default 0), top (default 50, at most 500; a lazy-scroll client asks page by page, ADR-051). Items are in rule key then version order; facets cover the whole release.")
+            .Produces<ReleaseRulesPageResponse>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
+        group.MapGet("/releases/{releaseId}/rules/{ruleKey}", GetReleaseRule)
+            .RequireAuthorization("SystemAdmin")
+            .RequireDocketingAdministrator()
+            .WithName("GetReleaseRule")
+            .WithSummary("One rule version of an applied rules release, in controlled English with its sources")
+            .WithDescription("releaseId is the release id, URL-encoded (it contains '/'). Query: version (optional; default the highest version in the release).")
+            .Produces<ReleaseRuleDetailResponse>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
     }
+
+    internal static async Task<IResult> ListCurrentReleaseRules(
+        HttpContext http, ReleaseRulesReader reader, ILogger<ReleaseRulesReader> logger, CancellationToken ct,
+        string? jurisdiction = null, string? ipType = null, string? ruleType = null, string? trigger = null, string? stage = null, string? q = null, string? skip = null, string? top = null)
+    {
+        if (!TryWhole(skip, 0, 0, int.MaxValue, out var skipValue) || !TryWhole(top, ReleaseRulesQuery.DefaultTop, 1, ReleaseRulesQuery.MaxTop, out var topValue))
+        {
+            return Problem(StatusCodes.Status400BadRequest, ReleaseRulesErrors.QueryInvalid,
+                $"skip must be a whole number of 0 or more, and top a whole number from 1 to {ReleaseRulesQuery.MaxTop}.", http);
+        }
+
+        var stageValue = Blank(stage);
+        if (stageValue is not null && !string.Equals(stageValue, ReleaseRulesQuery.UnsetStage, StringComparison.OrdinalIgnoreCase) && !RuleStageNames.TryParse(stageValue, out _))
+        {
+            return Problem(StatusCodes.Status400BadRequest, ReleaseRulesErrors.QueryInvalid,
+                $"stage must be one of {string.Join(", ", RuleStageNames.All)}, or {ReleaseRulesQuery.UnsetStage}.", http);
+        }
+
+        ReleaseRulesResult<ReleaseRulesPageResponse> result;
+        try
+        {
+            result = await reader.ListCurrentAsync(
+                new ReleaseRulesQuery(Blank(jurisdiction), Blank(ipType), Blank(ruleType), Blank(trigger), stageValue, Blank(q), skipValue, topValue), ct);
+        }
+        catch (Exception ex) when (IsStoreFault(ex, ct))
+        {
+            logger.LogWarning(ex, "Rules browser list faulted reading the store ({ExceptionType}); answered 503", ex.GetType().Name);
+            return Problem(StatusCodes.Status503ServiceUnavailable, ReleaseImportErrors.StoreUnavailable, "The rules store cannot be read now. Try again later.", http);
+        }
+
+        return result.Outcome switch
+        {
+            ReleaseRulesOutcome.Found => Results.Ok(result.Value),
+            ReleaseRulesOutcome.NotFound => Problem(StatusCodes.Status404NotFound, result.ErrorCode!, "No rules release has been applied.", http),
+            _ => Problem(StatusCodes.Status503ServiceUnavailable, result.ErrorCode!, "The applied release cannot be read as a loadable release.", http),
+        };
+    }
+
+    internal static async Task<IResult> GetReleaseRule(
+        HttpContext http, string releaseId, string ruleKey, ReleaseRulesReader reader, ILogger<ReleaseRulesReader> logger, CancellationToken ct, string? version = null)
+    {
+        int? versionValue = null;
+        if (!string.IsNullOrWhiteSpace(version))
+        {
+            if (!TryWhole(version, 0, 1, int.MaxValue, out var parsed))
+            {
+                return Problem(StatusCodes.Status400BadRequest, ReleaseRulesErrors.QueryInvalid, "version must be a whole number of 1 or more.", http);
+            }
+
+            versionValue = parsed;
+        }
+
+        // A release id contains '/', so the caller URL-encodes it; the router leaves an encoded '/' (%2F) encoded in the route value.
+        var id = Uri.UnescapeDataString(releaseId);
+        ReleaseRulesResult<ReleaseRuleDetailResponse> result;
+        try
+        {
+            result = await reader.ReadRuleAsync(id, ruleKey, versionValue, ct);
+        }
+        catch (Exception ex) when (IsStoreFault(ex, ct))
+        {
+            logger.LogWarning(ex, "Rules browser read faulted reading the store ({ExceptionType}); answered 503", ex.GetType().Name);
+            return Problem(StatusCodes.Status503ServiceUnavailable, ReleaseImportErrors.StoreUnavailable, "The rules store cannot be read now. Try again later.", http);
+        }
+
+        return result.Outcome switch
+        {
+            ReleaseRulesOutcome.Found => Results.Ok(result.Value),
+            ReleaseRulesOutcome.NotFound when result.ErrorCode == ReleaseRulesErrors.ReleaseNotFound =>
+                Problem(StatusCodes.Status404NotFound, result.ErrorCode, "No applied rules release has that id.", http),
+            ReleaseRulesOutcome.NotFound => Problem(StatusCodes.Status404NotFound, result.ErrorCode!, "The release holds no rule of that key and version.", http),
+            ReleaseRulesOutcome.Faulted => Problem(StatusCodes.Status500InternalServerError, result.ErrorCode!, "The rule cannot be explained.", http),
+            _ => Problem(StatusCodes.Status503ServiceUnavailable, result.ErrorCode!, "The release cannot be read now. Try again later.", http),
+        };
+    }
+
+    /// <summary>
+    /// A fault of what the reader reads through: Dataverse (<see cref="HttpRequestException"/>, an SDK <see cref="System.ServiceModel.FaultException"/>), the file store
+    /// (<see cref="Azure.RequestFailedException"/>, <see cref="IOException"/>), or a timeout. Those answer 503 (the caller retries). Anything else is a code bug and
+    /// reaches the global 500; a cancellation by the caller is not a fault.
+    /// </summary>
+    private static bool IsStoreFault(Exception ex, CancellationToken ct) =>
+        ex is HttpRequestException or System.ServiceModel.FaultException or Azure.RequestFailedException or IOException or TimeoutException
+        || ex is OperationCanceledException && !ct.IsCancellationRequested;
+
+    /// <summary>A whole number from <paramref name="min"/> to <paramref name="max"/>, or <paramref name="fallback"/> when absent.</summary>
+    private static bool TryWhole(string? text, int fallback, int min, int max, out int value)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            value = fallback;
+            return true;
+        }
+
+        return int.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out value) && value >= min && value <= max;
+    }
+
+    private static string? Blank(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
 
     internal static async Task<IResult> ImportRelease(
         HttpContext http, ReleaseImporter importer, ICallerSystemUserResolver callers, ILogger<ReleaseImporter> logger, CancellationToken ct)
@@ -158,7 +298,8 @@ public static partial class RulesEndpoints
         ReleaseImportErrors.EffectiveFromInvalid => StatusCodes.Status400BadRequest,
         ReleaseImportErrors.BundleTooLarge => StatusCodes.Status413PayloadTooLarge,
         ReleaseImportErrors.ManifestInvalid or ReleaseImportErrors.BundleUnreadable or ReleaseImportErrors.BundleMismatch
-            or ReleaseImportErrors.ContentInvalid or ReleaseImportErrors.BundleQuarantined => StatusCodes.Status422UnprocessableEntity,
+            or ReleaseImportErrors.ContentInvalid or ReleaseImportErrors.BundleQuarantined
+            or ReleaseImportErrors.HeldChangeUnsafe => StatusCodes.Status422UnprocessableEntity, // HeldChangeUnsafe: temporary, until 413c
         ReleaseImportErrors.ContentConflict or ReleaseImportErrors.Retired or ReleaseImportErrors.Superseded or ReleaseImportErrors.OwnerUnresolved
             or ReleaseImportErrors.ConcurrentChange => StatusCodes.Status409Conflict,
         ReleaseImportErrors.StoreUnavailable or ReleaseImportErrors.FileStoreNotConfigured => StatusCodes.Status503ServiceUnavailable,

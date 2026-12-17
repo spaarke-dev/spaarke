@@ -523,7 +523,7 @@ public class BudgetInquiryReplyToTests
     }
 
     private static BudgetInquiryExecutor Executor(InquirySendResult sends) =>
-        new(Mock.Of<IDataverseUserClient>(), Mock.Of<IRecordOwnershipResolver>(), new StubSender(sends), new HttpContextAccessor(),
+        new(Mock.Of<IDataverseUserClient>(), new StubSender(sends), new HttpContextAccessor(),
             NullLogger<BudgetInquiryExecutor>.Instance);
 
     [Fact(DisplayName = "DI-195: the executor's Sent result carries RepliesNotTracked, and the commit warning is the fixed code")]

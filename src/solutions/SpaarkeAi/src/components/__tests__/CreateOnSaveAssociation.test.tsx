@@ -35,6 +35,7 @@ import { useCreateOnSaveAssociation } from '../compose/useCreateOnSaveAssociatio
 import { useCreateOnSaveAssociationGate } from '../compose/useCreateOnSaveAssociationGate';
 import { CreateOnSaveAssociationGateDialog } from '../compose/CreateOnSaveAssociationGateDialog';
 import { httpError } from '../../__tests__/helpers/httpError';
+import { installLayout, uninstallLayout } from '../../__tests__/helpers/jsdomLayout';
 
 // ---------------------------------------------------------------------------
 // Test helpers
@@ -275,6 +276,11 @@ function GateHarness(props: {
 }
 
 describe('CreateOnSaveAssociationGate (Tier-2c gate hosting)', () => {
+  // Without browser geometry the Dialog's modalizer never activates and tabster hides the surface (aria-hidden) 250 ms after
+  // it opens, so role queries inside it pass only on a fast machine (see jsdomLayout.ts).
+  beforeEach(() => installLayout());
+  afterEach(() => uninstallLayout());
+
   describe('picker-renders-in-gate', () => {
     it('gateIsClosedUntilCreateOnSaveCompletes', () => {
       renderLight(
@@ -305,7 +311,7 @@ describe('CreateOnSaveAssociationGate (Tier-2c gate hosting)', () => {
       // The gate dialog is now open and HOSTS the FR-05 picker (all five choices),
       // inside the real Tier-2c dialog surface — not a bespoke banner.
       expect(await screen.findByTestId('create-on-save-association-gate')).toBeInTheDocument();
-      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      expect(await screen.findByRole('dialog', { name: 'Link this document (optional)' })).toBeInTheDocument();
       expect(screen.getByTestId('create-on-save-association-prompt')).toBeInTheDocument();
       expect(screen.getByTestId('association-choice-none')).toBeInTheDocument();
       expect(screen.getByTestId('association-choice-sprk_matter')).toBeInTheDocument();

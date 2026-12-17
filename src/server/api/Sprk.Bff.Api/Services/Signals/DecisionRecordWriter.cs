@@ -1506,7 +1506,8 @@ public sealed class DecisionRecordWriter
     /// or null when it has none, cannot be decided, or the <c>sprk_recordtype_ref</c> catalog has no row for it. A derivation that
     /// FAILS returns null here: the filing step (<see cref="FileUnderSubjectAsync"/>) derives it again and gives the classified refusal.
     /// </summary>
-    /// <exception cref="DecisionRecordRefusedException"><see cref="DecisionRecordRefusalReason.FilingFailed"/>: the catalog read faulted.</exception>
+    /// <exception cref="DecisionRecordRefusedException"><see cref="DecisionRecordRefusalReason.FilingFailed"/>: the catalog read, or the
+    /// tie-break's read of the candidate core records (D-243), faulted.</exception>
     private async Task<(DecisionRecordCore? Core, CoreAncestorResult? Derived)> ResolveGateCoreAsync(GateDecisionRecordRequest g, CancellationToken ct)
     {
         var derived = await _coreAncestors.ResolveStampsAsync(GateSubjectEntity, g.CommunicationId, ct).ConfigureAwait(false);
@@ -1521,35 +1522,29 @@ public sealed class DecisionRecordWriter
         }
 
         var stamps = derived.Stamps;
-        CoreAncestorStamp? pick = null;
-        if (stamps.Count == 1)
+        // D-37 as amended by D-243: the same tie-break as SignalWriter (CoreRecordTieBreak), so a Signal and its Decision Record group
+        // under one core record. Its read of the candidate core rows faulting is a filing failure (the gate job retries it), never a
+        // record written without a core pair on a fault.
+        CoreAncestorStamp? pick;
+        try
         {
-            pick = stamps[0];
+            pick = await CoreRecordTieBreak.PickAsync(
+                    stamps, g.DirectFiledUnderId, _coreAncestors.ProbeColumnsAsync,
+                    (table, id, columns, token) => _entities.RetrieveAsync(table, id, columns, token), ct)
+                .ConfigureAwait(false);
         }
-        else if (g.DirectFiledUnderId is { } direct && stamps.Where(s => s.RecordId == direct).ToList() is [var filedUnder])
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            pick = filedUnder; // D-37: the record it is directly filed under wins
-        }
-        else
-        {
-            var remaining = stamps.ToList();
-            if (remaining.Any(s => s.EntityType == "sprk_matter"))
-            {
-                remaining.RemoveAll(s => s.EntityType == "sprk_project"); // D-37: matter over project
-            }
-
-            if (remaining.Count == 1)
-            {
-                pick = remaining[0];
-            }
+            throw FilingFailed(new DecisionRecordRef(GateSubjectEntity, g.CommunicationId),
+                $"the candidate core records could not be read ({ex.GetType().Name})", ex);
         }
 
         if (pick is not { } core)
         {
             _logger.LogWarning(
-                "Gate decision {EvaluationId}: the communication names {Count} core records and neither its direct filed-under record nor " +
-                "matter-over-project decides between them (D-37); the Decision Record is written without a core pair and stays queryable " +
-                "by every stamp.", g.EvaluationId, stamps.Count);
+                "Gate decision {EvaluationId}: the communication names {Count} core records and neither its direct filed-under record, " +
+                "matter-over-project nor one filed under another decides between them (D-37, D-243); the Decision Record is written " +
+                "without a core pair and stays queryable by every stamp.", g.EvaluationId, stamps.Count);
             return (null, derived);
         }
 

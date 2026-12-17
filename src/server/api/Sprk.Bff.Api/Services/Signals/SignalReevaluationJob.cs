@@ -228,7 +228,10 @@ public sealed class SignalReevaluationJob : IScheduledJob
 
     /// <param name="scope">An event trigger's one subject (task 032), or null for the whole policy. A policy's OWN matter scope (task
     /// 102b) is read from <paramref name="policy"/>, never from here.</param>
-    private async Task EvaluatePolicyAsync(PolicyRow policy, RunCounts counts, CancellationToken ct, SubjectScope? scope = null)
+    /// <param name="contextEvidence">An event trigger's context lines for its ONE subject and ONE policy (<see cref="EvaluateSubjectAsync"/>); null
+    /// on every other pass, and for every other policy.</param>
+    private async Task EvaluatePolicyAsync(
+        PolicyRow policy, RunCounts counts, CancellationToken ct, SubjectScope? scope = null, IReadOnlyList<SignalEvidenceRef>? contextEvidence = null)
     {
         if (policy.TenantScoped)
         {
@@ -361,6 +364,13 @@ public sealed class SignalReevaluationJob : IScheduledJob
                 return;
             }
 
+            if (scope is { } subject && contextEvidence is { Count: > 0 })
+            {
+                // Context lines (no clause) only: appended after the witnesses, never twice for one ref. Applied after the confinement
+                // check, so they can only ever join the trigger's own subject.
+                evaluation = evaluation with { Hits = WithContextEvidence(evaluation.Hits, subject, contextEvidence) };
+            }
+
             counts.Hits += evaluation.Hits.Count;
             // D-120 (task 025b): a subject the rule could not judge (an input absent) is neither a hit nor observed false.
             var unjudged = new HashSet<(string, Guid)>();
@@ -488,6 +498,11 @@ public sealed class SignalReevaluationJob : IScheduledJob
             // Last, so its conditional writes never invalidate the version this pass's own closes and reconciles were planned on.
             await RedactStoredEvidenceAsync(policy.Code, outOfScope.Count == 0 ? existing : existing.Concat(outOfScope).ToList(), counts, ct)
                 .ConfigureAwait(false);
+            if (scope is { } trigger2 && contextEvidence is { Count: > 0 })
+            {
+                await FillEmptyEvidenceAsync(policy, trigger2, evaluation.Hits, existing, counts, ct).ConfigureAwait(false);
+            }
+
             if (lane == SignalWriter.LaneDo)
             {
                 // Task 153 (D-145b): after the redaction, whose conditional writes are planned on the versions read; each link below reads
@@ -869,10 +884,10 @@ public sealed class SignalReevaluationJob : IScheduledJob
     }
 
     /// <summary>Task 232 (D-230): the subject table whose stored roll-up a raise of this evaluation's Signals recalculates: the matter or
-    /// project of a base-derived Threshold (spend, budget or utilization), else null.</summary>
+    /// project of a base-derived Threshold (spend, budget or utilization), else null. The test is <see cref="FinanceSignalPolicies.IsFinanceThreshold"/>
+    /// (ebilling-r1 task 201), the one definition the finance alert read also uses.</summary>
     internal static string? RollupSubjectOf(SignalEvaluation evaluation) =>
-        evaluation.DerivedThresholdField is not null
-        && evaluation.SubjectEntity is FinanceBaseValues.MatterEntity or FinanceBaseValues.ProjectEntity
+        FinanceSignalPolicies.IsFinanceThreshold(evaluation.SubjectEntity, evaluation.DerivedThresholdField)
             ? evaluation.SubjectEntity
             : null;
 
@@ -1423,6 +1438,87 @@ public sealed class SignalReevaluationJob : IScheduledJob
         }
     }
 
+    /// <summary>
+    /// spaarke-intake-pipeline-r1 (owner, 2026-12-11), the cheap fix for the limit "a Signal the nightly pass creates before the trigger runs
+    /// carries no lines": when the trigger's subject already has an OPEN Signal of the policy whose stored evidence is EMPTY, the hit's lines
+    /// (witnesses and the trigger's context lines, after the same secure-family rule a create applies) are written once, through
+    /// <see cref="SignalWriter.FillEmptyEvidenceAsync"/>, conditional on the version read. Never overwrites a stored line: any non-empty
+    /// (or unreadable) stored evidence is left exactly as it is. A Signal changed since the read is counted and left for the next trigger;
+    /// a write failure is logged and metered by the writer, warned here and never escapes or counts toward a retry.
+    /// </summary>
+    private async Task FillEmptyEvidenceAsync(
+        PolicyRow policy, SubjectScope subject, IReadOnlyList<SignalHit> hits, IReadOnlyList<ExistingSignal> existing, RunCounts counts, CancellationToken ct)
+    {
+        var hit = hits.FirstOrDefault(h => string.Equals(h.SubjectEntity, subject.Entity, StringComparison.Ordinal) && h.SubjectId == subject.Id);
+        if (hit is null || hit.Evidence.Count == 0) return;
+
+        var open = existing
+            .Where(s => s.IsOpen && string.Equals(s.SubjectEntity, subject.Entity, StringComparison.Ordinal) && s.SubjectId == subject.Id)
+            .OrderByDescending(s => s.Episode)
+            .FirstOrDefault();
+        // A Signal whose stored evidence was not read, or is anything but an empty list, is left alone.
+        if (open?.LineageRow is not { } row || !IsEmptyStoredEvidence(row.GetAttributeValue<string>(SignalSuppressionService.EvidenceColumn))) return;
+
+        if (string.IsNullOrWhiteSpace(open.RowVersion))
+        {
+            _logger.LogWarning(
+                "Policy {PolicyCode}: Signal {SignalId} has empty stored evidence but no version was read, so it cannot be filled conditionally.",
+                policy.Code, open.Id);
+            return;
+        }
+
+        var written = await _suppression.EvidenceWithinPartitionAsync(policy.Code, [hit], ct).ConfigureAwait(false);
+        var lines = written.TryGetValue((hit.SubjectEntity, hit.SubjectId), out var filtered) ? filtered : hit.Evidence;
+        if (lines.Count == 0) return;
+
+        try
+        {
+            if (!await _writer.FillEmptyEvidenceAsync(open.Id, open.RowVersion, lines, policy.Code, ct).ConfigureAwait(false)) counts.ChangedSinceRead++;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // Best effort: the fill only adds evidence lines to a Signal that already exists, so a failure must never fail the trigger or
+            // redeliver it (the Signal is raised either way). The writer has already logged the failure and metered it (SignalEvidenceFillFailed
+            // or DataverseAccessDenied); this warning names no content.
+            _logger.LogWarning(
+                "Policy {PolicyCode}: the evidence fill of Signal {SignalId} failed ({ExceptionType}); the Signal is unchanged and the trigger is not retried for it.",
+                policy.Code, open.Id, ex.GetType().Name);
+        }
+    }
+
+    /// <summary>True for a stored evidence value that is nothing (blank) or an empty JSON list; any other value (lines, or something that
+    /// is not a list) is not empty and is never replaced.</summary>
+    private static bool IsEmptyStoredEvidence(string? stored)
+    {
+        if (string.IsNullOrWhiteSpace(stored)) return true;
+        try
+        {
+            return System.Text.Json.Nodes.JsonNode.Parse(stored) is System.Text.Json.Nodes.JsonArray { Count: 0 };
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Whether the trigger's context lines belong to <paramref name="policy"/>: only the policy the raiser named (a subject can hold
+    /// several Decide-lane policies at once, and another policy's Signal must not read another raiser's lines). No code: none.</summary>
+    internal static bool IsContextPolicy(PolicyRow policy, string? contextPolicyCode) =>
+        !string.IsNullOrWhiteSpace(contextPolicyCode)
+        && string.Equals(policy.Code, contextPolicyCode.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The trigger's context lines appended to <paramref name="subject"/>'s hits (a line whose ref the hit already carries is
+    /// not added again). Each is a context line: its clause is cleared, so it can never read as a tested witness.</summary>
+    internal static IReadOnlyList<SignalHit> WithContextEvidence(
+        IReadOnlyList<SignalHit> hits, SubjectScope subject, IReadOnlyList<SignalEvidenceRef> context) =>
+        hits.Select(h =>
+        {
+            if (!string.Equals(h.SubjectEntity, subject.Entity, StringComparison.Ordinal) || h.SubjectId != subject.Id) return h;
+            var refs = new HashSet<string>(h.Evidence.Select(e => e.Ref), StringComparer.OrdinalIgnoreCase);
+            var added = context.Where(c => refs.Add(c.Ref)).Select(c => c with { Clause = null }).ToList();
+            return added.Count == 0 ? h : h with { Evidence = [.. h.Evidence, .. added] };
+        }).ToList();
+
     // ── Event triggers (task 032) ─────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>The one subject an event trigger evaluates (task 032).</summary>
@@ -1439,10 +1535,16 @@ public sealed class SignalReevaluationJob : IScheduledJob
     /// <para>Task 228 (#1991): <paramref name="includeDoLane"/> also evaluates the Do-lane policies about the subject (the inquiry
     /// disposition trigger, whose subject is the To Do it just completed), through the same path: a Do-lane Signal closed as
     /// ConditionCleared gets D-145b's one Routine closure record, exactly as on the nightly run.</para>
+    /// <para>spaarke-intake-pipeline-r1 (owner, 2026-12-11): <paramref name="contextEvidence"/>, the trigger's context lines
+    /// (<see cref="SignalEvaluationTrigger.EnqueueWithContextAsync"/>), are added to the subject's hit of the ONE Decide-lane policy named by
+    /// <paramref name="contextPolicyCode"/> (no other policy's hit gets them) when it holds,
+    /// as context lines (no clause): they are written on a Signal this pass CREATES (the writer writes evidence on create only), and never
+    /// decide a hit, a re-raise (<see cref="SignalEpisodePlanner"/> reads clause lines only) or a close. Null or empty: exactly as before.</para>
     /// </summary>
     /// <exception cref="InvalidOperationException">The enabled policies could not be read; the caller must retry.</exception>
     internal async Task<SubjectEvaluationResult> EvaluateSubjectAsync(
-        string subjectEntity, Guid subjectId, CancellationToken ct, bool includeDoLane = false)
+        string subjectEntity, Guid subjectId, CancellationToken ct, bool includeDoLane = false,
+        IReadOnlyList<SignalEvidenceRef>? contextEvidence = null, string? contextPolicyCode = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(subjectEntity);
         if (subjectId == Guid.Empty) throw new ArgumentException("A subject id is required.", nameof(subjectId));
@@ -1467,7 +1569,8 @@ public sealed class SignalReevaluationJob : IScheduledJob
         foreach (var policy in policies.Where(p => p.Lane == SignalWriter.LaneDecide || (includeDoLane && p.Lane == SignalWriter.LaneDo)))
         {
             ct.ThrowIfCancellationRequested();
-            await EvaluatePolicyAsync(policy, counts, ct, scope).ConfigureAwait(false);
+            await EvaluatePolicyAsync(policy, counts, ct, scope,
+                policy.Lane == SignalWriter.LaneDecide && IsContextPolicy(policy, contextPolicyCode) ? contextEvidence : null).ConfigureAwait(false);
         }
 
         return new SubjectEvaluationResult(
@@ -1513,28 +1616,14 @@ public sealed class SignalReevaluationJob : IScheduledJob
     /// (logged at Error with the counts); the callers count a policy failure. The result is sorted by policy code in memory, ordinal and
     /// case-insensitive (<see cref="StringComparer.OrdinalIgnoreCase"/>; task 204), because the cursor reads in id order. That is not Dataverse's
     /// collation, so codes with punctuation can come out in a different order than before; nothing depends on the order.
+    /// ebilling-r1 task 201 (ontology-r1 answer 2): the query is <see cref="FinanceSignalPolicies.ReadEnabledPoliciesAsync"/>, the one copy
+    /// the finance alert read also uses; this job's logger logs it, as before.
     /// </remarks>
     /// <param name="pageSize">Policies per read; a test lowers it. Production uses <see cref="SignalClosureService.NotInForcePageSize"/> (5,000).</param>
     /// <param name="maxPages">Pages before the read is reported truncated; a test lowers it.</param>
-    internal async Task<EnabledPolicies> ReadEnabledPoliciesAsync(
-        CancellationToken ct, int pageSize = SignalClosureService.NotInForcePageSize, int maxPages = SignalEvaluator.MaxPages)
-    {
-        var read = await SignalClosureService.ReadPolicyPagesAsync(
-            _entities, _logger, "enabled policies",
-            new ColumnSet("sprk_policycode", "sprk_lane", "sprk_severity", "sprk_shortname", "sprk_name",
-                "sprk_currentversion", "sprk_tenant", "sprk_matter", "sprk_countstowardsuppression", RuleDomains.PolicyDomainColumn),
-            query =>
-            {
-                query.Criteria.AddCondition("sprk_enabled", ConditionOperator.Equal, true);
-                query.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
-                RuleDomains.AddOntologyPolicyAllowlist(query);
-            },
-            pageSize, maxPages, ct).ConfigureAwait(false);
-
-        var policies = read.Rows.Where(RuleDomains.IsOntologyPolicy).Select(ToPolicyRow)
-            .OrderBy(p => p.Code, StringComparer.OrdinalIgnoreCase).ToList();
-        return new EnabledPolicies(policies, read.IsComplete);
-    }
+    internal Task<EnabledPolicies> ReadEnabledPoliciesAsync(
+        CancellationToken ct, int pageSize = SignalClosureService.NotInForcePageSize, int maxPages = SignalEvaluator.MaxPages) =>
+        FinanceSignalPolicies.ReadEnabledPoliciesAsync(_entities, _logger, ct, pageSize, maxPages);
 
     /// <summary>The enabled policies read, and whether the read reached the end (false: a page faulted or the page bound was hit).</summary>
     internal sealed record EnabledPolicies(IReadOnlyList<PolicyRow> Policies, bool IsComplete);
@@ -1545,7 +1634,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
         "sprk_matter", "sprk_enabled", "statecode", "sprk_countstowardsuppression", RuleDomains.PolicyDomainColumn,
     };
 
-    private static PolicyRow ToPolicyRow(Entity row)
+    internal static PolicyRow ToPolicyRow(Entity row)
     {
         var code = row.GetAttributeValue<string>("sprk_policycode") ?? string.Empty;
         var headline = row.GetAttributeValue<string>("sprk_shortname") is { Length: > 0 } s ? s
