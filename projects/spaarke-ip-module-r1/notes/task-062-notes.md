@@ -145,3 +145,7 @@ uac-r2 AGREE at 013be08344; awaiting the rules-engine owner's merge go. Changes 
 - **This 062 PR** (not rules task 412) adds `Sprk.Bff.Api.Services.Ip.Engine.RulesEngineIpGateway` and its entry in `IpActionEntryCallerGuardTests.AllowedCallers`. uac-r2 reviews it. Fix the doc comments in IIpRulesEngineGateway.cs and IpModule.cs that say "rules-engine task 412's RulesEngineIpGateway".
 - Sequencing: build the gateway once #4387 is on master and merged here, so uac-r2's two passes cover it with the rest of 062.
 - The sweep allow-list entry needs uac-r2's amended criterion (above).
+
+## Owner decision 2026-12-17: leaving Planned requires a base date
+
+Owner: "yes required to move out of planned". The stage route refuses a move out of Planned unless sprk_filingdate or sprk_nationalphaseentrydate is set. Exceptions: filing types with an empty creating-action code (EP-PAT-UP), and a close (e.g. NOT_FILED), which needs no date. This replaces the known limit "a right can leave Planned without a date, and no Action is ever raised". To build after the master sync, with the gateway.
