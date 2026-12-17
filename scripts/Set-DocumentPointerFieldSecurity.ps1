@@ -272,13 +272,14 @@ $Targets = @{
     # mask never opens a document; (p2) still keeps users and forms reading them (defence in depth).
     DocumentNarrowingLinks = @{ Table = 'sprk_document'; Columns = @('sprk_relatedcommunication', 'sprk_parentdocument'); What = 'the document narrowing links (related communication, parent document)' }
     # Task 191f (#2179 design §3.6, owner Q1 = a): the access markers, one 'table.column' per pair. sprk_accesspermission on
-    # EVERY table that carries it (read on spaarkedev1 2026-11-11: these eight; (p9) fails on a ninth), the communication's
+    # EVERY table that carries it (read on spaarkedev1 2026-11-11: eight; the IP module's sprk_ipright and sprk_ipfamily added 2026-12-17, SpaarkeMaster 1.4.0.x; (p9) fails on any further one), the communication's
     # internal-only flag and the thread's privacy. Its own writer profile (internal units' default teams + the BFF users).
     AccessMarkerColumns = @{
         Pairs             = @(
             'sprk_matter.sprk_accesspermission', 'sprk_project.sprk_accesspermission', 'sprk_workassignment.sprk_accesspermission',
             'sprk_document.sprk_accesspermission', 'sprk_communication.sprk_accesspermission', 'sprk_event.sprk_accesspermission',
             'sprk_todo.sprk_accesspermission', 'sprk_agreement.sprk_accesspermission',
+            'sprk_ipright.sprk_accesspermission', 'sprk_ipfamily.sprk_accesspermission',
             'sprk_communication.sprk_isinternalonly', 'sprk_communicationthread.sprk_privacystate')
         What              = 'the access markers (Access Permission on every table that carries it, internal-only, thread privacy)'
         WriterProfileName = 'Spaarke Access Marker Writers'
