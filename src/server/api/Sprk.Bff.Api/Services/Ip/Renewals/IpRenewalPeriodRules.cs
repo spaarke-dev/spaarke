@@ -7,7 +7,7 @@ using Spaarke.Rules.Model;
 namespace Sprk.Bff.Api.Services.Ip.Renewals;
 
 /// <summary>The stored values of one <c>sprk_iprenewal</c> row that W3 judges. Read as the application; choices hold the stored option value.</summary>
-internal sealed record IpRenewalRow
+internal sealed record IpRenewalRow : IIpRenewalHistoryRow
 {
     public required Guid Id { get; init; }
     public Guid? CreatedBy { get; init; }
@@ -153,9 +153,9 @@ internal static class IpRenewalPeriodRules
     internal static IReadOnlyDictionary<Guid, int> PeriodsById(Guid rightId, Guid? designItemId) =>
         Enumerable.Range(1, MaxPeriod).ToDictionary(p => RowIdOf(rightId, designItemId, p), p => p);
 
-    /// <summary>Whether the application wrote <paramref name="row"/>: created by <paramref name="me"/>, not on anyone's behalf.</summary>
-    internal static bool WrittenByApplication(IpRenewalRow row, Guid me) =>
-        me != Guid.Empty && row.CreatedBy == me && row.CreatedOnBehalfBy is null;
+    /// <summary>Whether the application wrote <paramref name="row"/>: created by <paramref name="me"/>, not on anyone's behalf (the shared
+    /// judgement, <see cref="IpRenewalHistory.CreatedByApplication"/>).</summary>
+    internal static bool WrittenByApplication(IpRenewalRow row, Guid me) => IpRenewalHistory.CreatedByApplication(row, me);
 
     /// <summary>Whether someone other than the application changed <paramref name="row"/> last.</summary>
     internal static bool TouchedByOthers(IpRenewalRow row, Guid me) => row.ModifiedBy != me || row.ModifiedOnBehalfBy is not null;
@@ -178,13 +178,10 @@ internal static class IpRenewalPeriodRules
         && string.Equals(row.EngineRuleVersion, RuleVersionText(period.RuleVersion), StringComparison.Ordinal);
 
     /// <summary>
-    /// The last recorded period of the trusted rows: the highest last period a recorded row covers (period + covered − 1). The same count as
-    /// the fact read model's <c>lastRecordedPeriod</c> (<see cref="IpFactCodes.LastPeriodCovered"/>).
+    /// The last recorded period of the trusted rows: the highest last period a recorded row covers (period + covered − 1). The fact read
+    /// model's <c>lastRecordedPeriod</c> is the same call (<see cref="IpRenewalHistory.LastRecordedPeriod{T}"/>).
     /// </summary>
-    internal static int? LastRecordedPeriod(IEnumerable<(int Period, IpRenewalRow Row)> trusted) =>
-        trusted.Where(t => IpFactCodes.IsRecordedOutcome(t.Row.Outcome))
-            .Select(t => (int?)IpFactCodes.LastPeriodCovered(t.Period, t.Row.PeriodsCovered))
-            .Max();
+    internal static int? LastRecordedPeriod(IEnumerable<(int Period, IpRenewalRow Row)> trusted) => IpRenewalHistory.LastRecordedPeriod(trusted);
 
     /// <summary>
     /// The W3 decision for <paramref name="period"/>, given the row at its id (if any) and the right's other rows, read as the application by
@@ -220,14 +217,10 @@ internal static class IpRenewalPeriodRules
                 IpFactCodes.IsRecordedOutcome(atId.Outcome) ? PeriodRecordedCode : PeriodNotOpenCode);
         }
 
-        // No row at the id: the invariant over the right's trusted rows (the application's), each at its trusted period.
-        var byId = PeriodsById(period.RightId, period.DesignItemId);
-        var trusted = rightRows
-            .Where(r => r.Id != id && WrittenByApplication(r, me) && r.DesignItemId == period.DesignItemId)
-            .Select(r => byId.TryGetValue(r.Id, out var p) ? (Period: (int?)p, Row: r) : (Period: r.PeriodNumber, Row: r))
-            .Where(t => t.Period is not null)
-            .Select(t => (Period: t.Period!.Value, t.Row))
-            .ToList();
+        // No row at the id: the invariant over the right's trusted rows (the application's), each at its trusted period. The fact read model
+        // judges the same history with the same helper (uac-r2 pass 1 F2), so the engine plans from what W3 enforces.
+        var trusted = IpRenewalHistory.Trusted(
+            rightRows.Where(r => r.Id != id && r.DesignItemId == period.DesignItemId), period.RightId, period.DesignItemId, me);
 
         if (LastRecordedPeriod(trusted) is { } last && period.PeriodNumber <= last)
             return new IpRenewalDecision(IpRenewalDecisionKind.Refuse, PeriodRecordedCode);

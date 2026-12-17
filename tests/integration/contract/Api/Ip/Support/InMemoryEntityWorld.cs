@@ -20,7 +20,11 @@ public sealed class InMemoryEntityWorld
         Entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
         Entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((QueryExpression query, CancellationToken _) => Run(query));
+        Entities.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(ApplicationIdentity);
     }
+
+    /// <summary>The BFF's own systemuser (WhoAmI): the <c>createdby</c> of a row the application wrote (task 063, renewal history).</summary>
+    public static readonly Guid ApplicationIdentity = Guid.Parse("a0630000-0000-4000-8000-0000000000ee");
 
     /// <summary>The mock the code under test is given.</summary>
     public Mock<IGenericEntityService> Entities { get; }
