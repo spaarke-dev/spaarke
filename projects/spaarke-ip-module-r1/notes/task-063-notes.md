@@ -66,3 +66,13 @@ Agreed, subject to these conditions, which uac-r2 checks in the PR (two passes):
 5. **Secure over time.** sprk_iprenewal is registered under the right in RecordFamilyEdges as secure-if-any, with the ancestor stamp and sprk_accesspermission. A family walled after the write re-owns the renewal row and its tasks through the reconcile (a must-fire test).
 6. **User paths.** Update is check-as-user, write-as-app (G5 Write on the renewal), with the invoice and 060 conditions. A user delete of an engine-written renewal is refused (proposed). Unknown and denied give the same answer.
 7. **Results.** Logged with ids only; Refused logs a Warning.
+
+## uac-r2 on the task split (2026-12-17)
+
+uac-r2 agrees: W3 writes only the sprk_iprenewal row and sprk_ipright.sprk_nextrenewaldate, and the renewal Tasks stay the engine's own CreateTask intents (one writer per invariant). Changing design §9.3 is the owner's call. Under the split, these conditions replace conditions 1, 3 and 5 where they concerned Tasks:
+- **a.** Kept from condition 1: the empty pin with must-fire and must-not-fire controls, an engine-only payload, and ruling 2b. Conditions 2, 4, 6 and 7 stand. Condition 5 applies to the renewal row (secure-if-any edge, ancestor stamp, accesspermission, a test for walling after the write).
+- **b.** Partial states. State the order of the row and Tasks writes. A row with no Tasks is repaired by the engine's miss sweep (re-raise), never left silent. A Task whose row failed is either written idempotently by the next run, or is a counted Warning. Test one of each.
+- **c.** If W3 stores Task intent ids on the row, those columns are writer-only: refused on user update, never an access source, and never re-pointable at another right's Tasks.
+- **d.** Task updates and ownership are the engine's (checked in rules 405's review, not here).
+- **e.** The in-request path (InteractiveRulesService.CommitAsync → IPlanExecutor) is acceptable only while RightSource is unset (RightSourceWiringGuardTests). **If RightSource is ever wired, W3 and 405 go back to uac-r2 first.** An in-request commit must run on the engine's app-only facts (2b), and the user's own check must be added. The W3 caller pin names the 405 executor method only, never CommitAsync.
+- **f.** WriteAsync takes no principal. RequestedBy and sprk_createdbyperson stay null (the PersonLessWriters entry).
