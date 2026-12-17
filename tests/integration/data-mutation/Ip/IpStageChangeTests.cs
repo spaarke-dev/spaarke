@@ -19,7 +19,7 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 /// </summary>
 /// <remarks>The caller's client is the module boundary (a scripted <see cref="IDataverseUserClient"/> that answers by path and records
 /// each write); the same script the key-field change tests use.</remarks>
-public class IpStageChangeTests
+public partial class IpStageChangeTests
 {
     private const long Patent = 100000000;
     private const long Planned = 659490000, Pending = 659490001, InForce = 659490002, Closed = 659490003;
@@ -58,8 +58,12 @@ public class IpStageChangeTests
             ["_sprk_familyid_value"] = Family.ToString("D"),
             ["_owningteam_value"] = Guid.NewGuid().ToString("D"),
             ["versionnumber"] = Version,
+            // Task 062 (owner decision 2026-12-17): leaving Planned needs a base date, so the default right has its filing date.
+            ["sprk_filingdate"] = "2026-03-14",
+            ["sprk_nationalphaseentrydate"] = null,
         };
         _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"] = IpKeyFieldChangeTests.FilingTypeRow("TEST-PAT-UP", requiredFacts: null);
+        _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"]["sprk_creatingactioncode"] = "ASSET.FILING.RECORDED";
         _caller.Rows[$"sprk_countryregion_refs({Office:D})"] = IpKeyFieldChangeTests.OfficeRow("TT");
         _caller.Rows["sprk_iprightlinks"] = new Dictionary<string, object?> { ["value"] = Array.Empty<object>() };
         _caller.Rows["WhoAmI()"] = new Dictionary<string, object?> { ["UserId"] = ActingUser.ToString("D") };
@@ -303,6 +307,8 @@ public class IpStageChangeTests
     {
         _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"] =
             IpKeyFieldChangeTests.FilingTypeRow("TEST-PAT-UP", requiredFacts: null, requiredLinks: "MADRID_BASIC");
+        // Leaving Planned always reads the code (task 062): this type's code names the filing date, which the right has.
+        _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"]["sprk_creatingactioncode"] = "ASSET.FILING.RECORDED";
 
         Problem(await Change(new { sprk_stageid = Filed.ToString("D") }), StatusCodes.Status400BadRequest, IpErrorCodes.RequiredLinkMissing);
         _caller.Patches.Should().BeEmpty();

@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Ip.Engine;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
@@ -13,9 +14,10 @@ namespace Spaarke.ArchTests;
 /// checked before IP writes the Action. So a raise is exactly as trusted as its caller, and its callers are pinned here, read from the COMPILED
 /// IL (<see cref="IlCallScan"/>): no BFF method outside <see cref="AllowedCallers"/> references <see cref="IpActionEntry.RaiseAsync"/>, whether as
 /// a call, a method group or a delegate.
-/// <para><b>The allow-list is empty in task 412.</b> It will hold exactly one pinned caller, added by IP task 062 with uac-r2's review: IP chose
-/// shape B, so the expected entry is <c>Sprk.Bff.Api.Services.Ip.Engine.RulesEngineIpGateway</c> (the IP raise path, which runs in the request
-/// after the as-user AppendTo check and the Action write; under shape A it would be an IP job handler instead). A future re-raise-only sweep
+/// <para><b>The allow-list holds exactly one pinned caller</b> (IP task 062, with uac-r2's review): IP chose shape B, so it is
+/// <see cref="RulesEngineIpGateway"/> (<c>Sprk.Bff.Api.Services.Ip.Engine</c>), the IP raise path, which runs in the request after the as-user
+/// AppendTo check and the Action write (<c>IpCreatingActionRaiser</c>, whose own callers <c>IpCreatingActionWriterGuardTests</c> pins). It landed
+/// empty in task 412. A future re-raise-only sweep
 /// (it may only RE-RAISE existing app-created Actions that have no trusted run; it never creates Actions) needs its own entry, reviewed by
 /// uac-r2. Whoever adds an entry tests that caller's as-user check (or, for the sweep, its selection) in the same change.</para>
 /// <para><b>Before a sweep is added to <see cref="AllowedCallers"/></b> (uac-r2's amended criterion, pass 1), its path must also require:
@@ -33,11 +35,12 @@ namespace Spaarke.ArchTests;
 public sealed class IpActionEntryCallerGuardTests
 {
     /// <summary>
-    /// The BFF types allowed to call <see cref="IpActionEntry.RaiseAsync"/>. EMPTY until IP task 062 (see the class summary). A sweep entry
+    /// The BFF types allowed to call <see cref="IpActionEntry.RaiseAsync"/>: <see cref="RulesEngineIpGateway"/> only (IP task 062; see the class
+    /// summary). It is the sole caller: the IP raiser reaches the engine only through it. A sweep entry
     /// needs (a) a positive IP marker, (b) <c>modifiedby</c> the application with <c>modifiedonbehalfby</c> empty, and (c) an active right and
     /// filing type, each tested, before it is added here.
     /// </summary>
-    private static readonly Type[] AllowedCallers = [];
+    private static readonly Type[] AllowedCallers = [typeof(RulesEngineIpGateway)];
 
     private static readonly Lazy<IReadOnlyList<Type>> BffTypes = new(() => typeof(Program).Assembly.GetTypes());
 
@@ -51,14 +54,22 @@ public sealed class IpActionEntryCallerGuardTests
             .OrderBy(t => t.FullName, StringComparer.Ordinal)
             .ToArray();
 
-    [Fact(DisplayName = "412 ruling 1: no BFF method calls IpActionEntry.RaiseAsync except the allow-list (empty until IP 062)")]
+    [Fact(DisplayName = "412 ruling 1: no BFF method calls IpActionEntry.RaiseAsync except the allow-list (the one engine-backed IP gateway, IP 062)")]
     public void OnlyTheAllowList_CallsTheIpEntryPoint()
     {
         var outside = CallersOutside(BffTypes.Value);
         Assert.True(outside.Length == 0,
             "IpActionEntry.RaiseAsync never checks the user: IP's AppendTo check as the acting user is the only gate. A caller is added to " +
             "AllowedCallers only with uac-r2's review and its as-user check tested. Called by:\n" + string.Join("\n", outside.Select(o => o.FullName)));
-        Assert.Empty(AllowedCallers);
+        Assert.Equal([typeof(RulesEngineIpGateway)], AllowedCallers);
+
+        // The entry is live, not stale: the unfiltered scan does see the gateway call the entry point, and sees nothing else (IP 062: ONE caller).
+        var all = IlCallScan.MethodReferences(BffTypes.Value.ToArray())
+            .Where(r => r.Target.DeclaringType == typeof(IpActionEntry) && r.Target.Name == nameof(IpActionEntry.RaiseAsync))
+            .Select(r => IlCallScan.Outermost(r.Caller))
+            .Distinct()
+            .ToArray();
+        Assert.Equal([typeof(RulesEngineIpGateway)], all);
 
         // A call through an interface would not reference RaiseAsync, and a subclass could override it: neither exists in the BFF.
         Assert.Empty(typeof(IpActionEntry).GetInterfaces());

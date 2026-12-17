@@ -28,7 +28,7 @@ public static class IpModule
 
         // Task 036 (FR-19): the family wizard's preview (task 037 adds the commit to the same class). Scoped: it reads as the caller
         // through the request's IDataverseUserClient. The rules engine's tasks preview is a seam (the engine is not live in R1): the
-        // no-engine default answers "no tasks" unless a host registers an engine first (TryAdd); task 062 owns the gateway.
+        // no-engine default answers "no tasks" unless a host registers an engine first (TryAdd); task 062 owns the raise gateway (below).
         services.AddScoped<Sprk.Bff.Api.Services.Ip.IpFamilyWizardService>();
         services.TryAddSingleton<Sprk.Bff.Api.Services.Ip.IIpEngineTasksPreview, Sprk.Bff.Api.Services.Ip.NoEngineTasksPreview>();
         // Task 037b (b1): the one writer of the wizard run table (sprk_ipwizardrun), as the application. Scoped like the wizard service
@@ -57,6 +57,23 @@ public static class IpModule
         // as the request's caller. Justification (CLAUDE.md section 11) in IpFactSource's remarks and notes/task-061-notes.md.
         services.AddScoped<Sprk.Bff.Api.Services.Ip.IpFactSource>();
         services.AddScoped<Sprk.Bff.Api.Services.Rules.Facts.IIpFactSource>(sp => sp.GetRequiredService<Sprk.Bff.Api.Services.Ip.IpFactSource>());
+
+        // Task 062 (FR-23; owner decision B, 2026-12-16): the rules engine seam. The gateway is chosen per request scope: the engine-backed
+        // RulesEngineIpGateway (the ONE caller of IpActionEntry.RaiseAsync, pinned by IpActionEntryCallerGuardTests) when the engine's entry
+        // point Sprk.Bff.Api.Services.Rules.Evaluation.Ip.IpActionEntry is registered (RulesModule.IpIntegration registers it, scoped, and the
+        // rules engine has no other on/off switch: a kill switch is a null object, RulesModule remarks), else the no-engine default, which
+        // raises nothing (FR-23: records work with no engine). The choice is made when the gateway is resolved, so it does not depend on
+        // whether AddIpModule or AddRulesModule runs first. TryAdd: a host that registers a gateway first keeps it. NoEngineGateway stays a
+        // singleton, so its one "seam: none" line is logged once, only when it is the one used. THE fixed-body app-only writer of a right's
+        // creating Action and the in-request raiser the child-record hooks call after a right's write commits (scoped: it asks as the
+        // request's caller). Justifications (CLAUDE.md section 11) in each type's remarks and notes/task-062-notes.md.
+        services.TryAddSingleton<Sprk.Bff.Api.Services.Ip.Engine.NoEngineGateway>();
+        services.TryAddScoped<Sprk.Bff.Api.Services.Ip.Engine.IIpRulesEngineGateway>(sp =>
+            sp.GetService<Sprk.Bff.Api.Services.Rules.Evaluation.Ip.IpActionEntry>() is { } entry
+                ? new Sprk.Bff.Api.Services.Ip.Engine.RulesEngineIpGateway(entry)
+                : sp.GetRequiredService<Sprk.Bff.Api.Services.Ip.Engine.NoEngineGateway>());
+        services.AddScoped<Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionWriter>();
+        services.AddScoped<Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionRaiser>();
 
         return services;
     }

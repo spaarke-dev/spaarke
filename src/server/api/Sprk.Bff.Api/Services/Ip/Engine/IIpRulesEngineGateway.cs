@@ -1,0 +1,70 @@
+namespace Sprk.Bff.Api.Services.Ip.Engine;
+
+/// <summary>Why a right's creating Action is raised (contract notes/ip-fact-contract-v1.md §2.1).</summary>
+internal enum IpCreatingTrigger
+{
+    /// <summary>The right was created OUTSIDE Planned with the base date its filing type's code names (<c>sprk_filingdate</c> or <c>sprk_nationalphaseentrydate</c>) set.
+    /// A right created in Planned raises nothing at create: it waits for <see cref="Confirmed"/>.</summary>
+    Created,
+
+    /// <summary>The right moved out of Planned into an active stage (a Planned right, e.g. a wizard member, confirmed).</summary>
+    Confirmed,
+}
+
+/// <summary>What the gateway did with one raise. Ids and codes only (ADR-015).</summary>
+internal enum IpRaiseOutcomeKind
+{
+    /// <summary>No rules engine is configured (<see cref="NoEngineGateway"/>): nothing was raised, and that is not a failure (FR-23).</summary>
+    NoEngine,
+
+    /// <summary>The engine accepted the Action for evaluation.</summary>
+    Enqueued,
+
+    /// <summary>The engine had already accepted this Action (its own idempotency).</summary>
+    AlreadyEnqueued,
+
+    /// <summary>The engine refused the Action for good; <see cref="IpRaiseOutcome.Code"/> names why (server logs only).</summary>
+    Refused,
+
+    /// <summary>
+    /// The engine could not answer now (a retryable read or submit fault): nothing was enqueued, and a retry may succeed. It is logged by the
+    /// raiser like a refusal and never changes the right write's result (owner decision B). Added with <c>RulesEngineIpGateway</c>.
+    /// </summary>
+    Unavailable,
+}
+
+/// <summary>The gateway's answer to one raise: a kind and a stable code (never content).</summary>
+internal sealed record IpRaiseOutcome(IpRaiseOutcomeKind Kind, string Code)
+{
+    /// <summary>The code of <see cref="IpRaiseOutcomeKind.NoEngine"/>.</summary>
+    internal const string NoEngineCode = "ip_engine.none";
+
+    /// <summary>The answer of the no-engine default.</summary>
+    internal static IpRaiseOutcome NoEngine { get; } = new(IpRaiseOutcomeKind.NoEngine, NoEngineCode);
+}
+
+/// <summary>
+/// spaarke-ip-module-r1 task 062 (FR-23; owner decision B, 2026-12-16): THE seam through which the BFF hands a right's creating Action to the
+/// rules engine, in the request, after the right's write committed, the acting user's AppendTo check on the right passed and the Action was
+/// written (<see cref="IpCreatingActionRaiser"/>, its one caller). In-process; no public endpoint (OQ-2).
+/// </summary>
+/// <remarks>
+/// <para><b>Implementations.</b> <see cref="NoEngineGateway"/> is the default when no rules engine is wired: it raises nothing.
+/// <see cref="RulesEngineIpGateway"/> is the engine-backed one (task 062, owner decision 2026-12-17): it is the ONE pinned caller of
+/// <c>Sprk.Bff.Api.Services.Rules.Evaluation.Ip.IpActionEntry.RaiseAsync</c> (<c>IpActionEntryCallerGuardTests</c>). <c>IpModule</c> picks one
+/// per request scope: the engine's when its entry point is registered, else the default.</para>
+/// <para><b>Contract.</b> <paramref name="actionEventId"/> names an Action the BFF wrote app-only (<c>createdonbehalfby</c> null) through
+/// <see cref="IpCreatingActionWriter"/>; the engine re-reads it and refuses one that is not that shape. <paramref name="actingUserId"/> is the
+/// user who acted on the right, for the engine's record only (uac-r2 ruling 1b): never impersonated. A throw or a refusal never changes the
+/// right write's result; the caller logs it with ids and a code.</para>
+/// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <c>IIpEngineTasksPreview</c> (task 036, the wizard's read-only tasks
+/// preview) is the only IP-to-engine seam; it previews and raises nothing. (2) Extension: adding a raise to a preview contract would mix a
+/// write into a read seam; this interface is the point the engine implements. (3) Cost of doing nothing: the BFF has no way to hand a
+/// creating Action to the engine, and FR-23's "records work with no engine" cannot be tested.</para>
+/// </remarks>
+internal interface IIpRulesEngineGateway
+{
+    /// <summary>Hands the written creating Action <paramref name="actionEventId"/> of right <paramref name="rightId"/> to the engine.</summary>
+    Task<IpRaiseOutcome> RaiseCreatingActionAsync(
+        Guid actionEventId, Guid rightId, Guid? familyId, IpCreatingTrigger trigger, Guid actingUserId, CancellationToken ct);
+}
