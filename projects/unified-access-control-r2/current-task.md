@@ -20,14 +20,15 @@
 ## Queued for build 92
 #4381 (411c-4) 5c5a18eed4; #4380 (onboarding 4a) 01c71f12e5; #4387 (412-ip) 352e4e860d; #4392 (IP Action base-date check) 9b1ac1975b; plus anything merged since. Scripts only: #4391 b8d0609a2f, #4393 5bb8c0d819. Miss-sweep switches stay OFF until the owner's go here, after 92 is live.
 
-## Reviews
-- 412-ip: AGREE at 013be08344 (follow-up: source-scan of the window constants). Allow-list empty until IP 062.
-- #4380: AGREE at 4a2722413f; contract rev 4.4 AGREE. K1-K5 to fix or file. Renumbering on Update refused (owner). Conditions: job assembly in guard lists + host-builds-from-Entries ArchTest; 4d declaration proof; 4c renumber refusal.
-- IP 029f: AGREE at c82f5f8a33 (branch now a99524ac3a, notes only). #4383 filed (NFR-01, K).
-- 411c-4: AGREE, merged #4381.
-- IP 062: coming (the gateway pin goes into IpActionEntryCallerGuardTests).
-- Provisioning: ACME 1.4.0.0 plan ACCEPTED with conditions (dispatch go goes to the owner in provisioning). DEV: 1.3.7.0 unmanaged; Core User outbox Read Deep, source says Basic.
-- ai-consolidation FR-10 chat check not yet exercised.
+## Reviews (state 2026-12-17 evening; details in notes/decisions.md)
+- IP 062: AGREE at 6dfdafada9. Module-merge conditions: #4392 first (DONE, 9b1ac1975b; IP sync 68ed096f5e verified); column + seed (NONE for EP-PAT-UP) ship before the BFF; dateless active-create slice (owner said refuse) reviewed before merge; full module review.
+- IP 063a (W3 writer): pass 1 CHANGES at 476cdc9d89 (fact-source LastPaid; 2b trust rules in the read model; IL pins; nextrenewaldate writer-only; provenance-only creator column; U1/U2 tests). Next: scoped check of the fix, then pass 2 with 063b (user paths + role Create removal on ip-r1/task-063-roles).
+- IP 063 design: AGREE with conditions; renewal Tasks are the engine's; basis facts user-editable, never written by W3.
+- rules #4392: merged 9b1ac1975b (= AGREE head 2c915e23fc), queued for build 92.
+- contracts-r2 030/011: AGREE at 7b8aa47543 (external callers refused). Master merge = their owner.
+- ACME 1.4.0.1: COMPLETE (O-6 restored, H13 passed). Access-marker lock still OFF on ACME: #4391 (IP tables) and #4393 (managed p1) merged; re-lock from 5bb8c0d819 needs the owner go in provisioning; then review its -Verify counts. #4228 widened (ship the lock in the release).
+- 412-ip / #4380 / 411c-4: AGREE, merged, queued. ai-consolidation FR-10 chat check not yet exercised.
+- Worktree C:/wtam (branch fix/access-marker-p1-managed, merged) is removable via Remove-WorktreeSafe.
 
 ## Gate baseline noise
 SECURE-CENSUS warnings 24–48 per 30 min; start-up Redis timeout; Organization.svc 500 (~1); incoming-webhook 401 ~2/day; anonymous GET / and robots 401; #2197 403 by-analysis; #3005 triggerphrases fault; sprk_externalrecordaccesses 400 (~20/day); RetrievePrincipalAccess 404. A restart overlaps old/new process ~20 s.
