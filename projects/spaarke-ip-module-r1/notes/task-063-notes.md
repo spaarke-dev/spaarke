@@ -191,3 +191,54 @@ The first M2 (`if (false)`) did not compile (CS0162 is an error here); it was re
 - **K7. A re-send with `paidOtherChannel` for an already open row** updates its engine columns but does not set the outcome (outcome is W5's; W3 sets it at create only).
 - **K8. Per-design renewals** are refused until 405 (design item null only). With a non-null design item, the alternate key also applies.
 - **K9. BFF hygiene (§10):** the publish-size delta was not measured in this slice. The change is three source files, with no package.
+
+## uac-r2 pass 1 fixes (063a) (2026-12-17)
+
+### Fix-now findings
+
+- **F1. A paid block stopped planning.** `IpFactReadModel.LastPaid` returned a paid block's first term while `lastRecordedPeriod` counted through `sprk_periodscovered`; `CyclePlanner` (`paid < recorded`) read it as an abandon. `LastPaid` (now `IpRenewalHistory.LastPaid`) orders by, and returns, the last period covered, for the right and for `parent.lastPaidPeriod` (parameter 14a). Proven with the real engine (`Evaluator` over the committed release, the read model's own document): after a paid block of fees 1-2, fee 3 is planned, for a utility patent and for a reissue whose parent paid the block.
+- **F2. One judgement of renewal history (ruling 2b).** `Services/Ip/Renewals/IpRenewalHistory.cs` is used by W3's `Decide` and by the read model (`renewal.*`, `parent.lastPaidPeriod`):
+  - only rows the application created with no on-behalf-of count (`createdby` = the BFF identity, `createdonbehalfby` empty): W3's rows and the import writer's (task 070);
+  - a W3 row's period is the one its deterministic id encodes; an application row at no W3 id counts at its stored period and span;
+  - a person-created row is ignored entirely; a right whose only rows a person created has `renewal: null`.
+  - `IpFactSource` selects `createdby`, `createdonbehalfby` and the row id (`RenewalColumns`) and reads the application identity (`GetCurrentIdentityIdAsync`, the cached WhoAmI W3 uses). An empty identity fails the read rather than trusting nothing silently.
+- **F3. The pins cannot be bypassed.** `IpRenewalPeriodWriterCallerGuardTests`:
+  - `newobj IpRenewalPeriod::.ctor` only inside `FromIntent` (IL scan);
+  - `InternalPath`: only `WriteAsync` reaches `WriteUnderLeaseAsync`; only that reaches `CreateAsync`, `UpdateTarget`; `RightUpdate` from those two; `SetEngineColumns` from `CreateAsync`/`UpdateTarget`; any `IGenericEntityService` write (anything but `RetrieveMultipleAsync`, `GetCurrentIdentityIdAsync`) from `WriteUnderLeaseAsync`/`CreateAsync` only. Targets are pinned by NAME (any overload), callers by full signature, so a new member, private or not, fails.
+  - Controls: lookalike types in the test assembly (the real constructor is private): a second construction site and a lambda one (must fire), the factory (must not); a new member, a private member, a lambda and a direct Dataverse write calling the path (must fire, exactly four), the real path's shape (must not); and the real assembly.
+- **F3. `sprk_ipright.sprk_nextrenewaldate`** is in the right's `WriterOnlyColumns` and `MappingProtectedColumns` (`RecordTableRules.Ip.cs`; no snapshot lists the right's sets). An AlreadyWritten re-send of the OPEN row re-asserts the right's date when it differs, as one right update (Updated, `engine_value_restored` Warning) (`IpRenewalPeriodRules.RightDateToRestore`). A recorded row's re-send never moves the date back. After an id collision the right is read again with the row it met, so a concurrent W3 delivery's date is not re-asserted.
+- **F3 tests U1, U2:** the restore Warning fires when only `modifiedonbehalfby` is set (rules and writer); a `paidOtherChannel` re-send to an open row updates the engine columns only, never the outcome.
+- **Ruling 1: `sprk_createdbyperson` on `sprk_iprenewal` is provenance only.** The table is in `RecordCreatorPerson.ProvenanceOnlyTables`, the `ExternalDocumentNarrowingGuardTests` snapshot and `CreatorPersonProvenanceOnlyGuardTests`. `MembershipResolverService` (people-targeting term) and `RecordOwnershipResolver` (F3 secure exit) already ask `IsTrustedForAccess`, so both now refuse it. `RecordOwnershipResolverTests.Reparent_OutOfASecureRoot_OnAnIpRenewal_TheCallerNamedInItsCreatorPerson_IsNotAdmitted`.
+
+### Known limits
+
+- **W5 race (note only).** A W3 update can race W5 (no row version on the update). Task 064 adds `IfRowVersionMatches`, a mismatch answering Unavailable.
+- **Lease (note only).** The 2-minute lease is never renewed and is process-local without Redis. The deterministic id still blocks a duplicate of the same period (Create, never upsert).
+- **Over-length values (fixed).** `ShapeProblem` refuses (final, `payload_invalid`) a rule key over 100 characters (`sprk_engineruleref`) and a version text over 50 (`sprk_engineruleversion`; an int always fits). **Release: not checked.** The release id has no column on `sprk_iprenewal` (it is logged only), so there is no column maximum to check it against.
+- **Not payable or cancelled period at the id (decided: Warning, not recorded).** Contract 1.3.0 §3.4 step 5 defines recorded as a terminal outcome: paid, paid by another channel, abandoned; §2.4 raises nothing for not payable or cancelled; §3.4 step 6 cancels period N+1 on an undo. So such a row is not history, and the helper does not count it. A re-send with the same values is AlreadyWritten with Warning `ip_renewal.closed_period_replanned`, so the engine re-planning a dead period is visible; other values stay Refused `period_not_open`.
+- **paidOtherChannel** never writes the right's `sprk_nextrenewaldate` (create, update or re-send): its date is past; 064's completion raise moves the series on.
+- **#4395 (accepted K).** A recorded row's span is its stored `sprk_periodscovered`; a user's native edit of it moves `lastRecordedPeriod`/`lastPaidPeriod` (commented at `IpRenewalHistory` and its test).
+- **Design items in the read model.** The fact source does not read `sprk_designitemid`; a per-design row (none until 405) is judged at the right's W3 ids, so it counts at its stored period if the application created it.
+- **Doc drift (fixed).** `config/secure-record-owner-role.json` (`sprk_iprenewal`): created only by the W3 writer, app-only, never through `RecordCreationService`. `Set-IpRenewalSchema.ps1`: the relationship INFO line names the creator-person lookup.
+
+### Counts
+
+- `dotnet build src/server/api/Sprk.Bff.Api/`: 0 errors, 0 warnings.
+- `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter "FullyQualifiedName~Ip"`: 10,520 passed, 0 failed, 10 skipped (was 10,458).
+- Full `dotnet test tests/Spaarke.ArchTests`: 3,804 passed, 0 failed (was 3,798).
+- `dotnet format whitespace --folder --include <changed .cs>`: no WHITESPACE findings. ENDOFLINE findings are reported on every file (the working copies are LF, the editorconfig asks CRLF) and were left alone, as in the existing files.
+
+### Mutation evidence (pass 1)
+
+Each mutation applied alone, the named tests run, the file restored (scratchpad script, not committed):
+
+| # | Mutation | Failing tests |
+|---|---|---|
+| F1 | `IpFactReadModel.LastPaid` back to the block's first term | `Renewal_APaidBlock_IsPaidThroughItsLastPeriod_TheSameCountAsRecorded`, `Planner_AfterAPaidBlock_PlansTheNextPeriod`, `Planner_AfterAPaidBlockAtTheParent_PlansTheNextPeriodOfTheChild` |
+| F2a | The helper takes the stored period, not the id's | `History_AUsersNativeEditOfTheOpenW3RowsPeriodNumber_IsNotSeenByTheFacts_AndW3RestoresIt`, `RenewalRows_MapTheirIdCreatorOnBehalfOfAndPeriodsCovered_IntoTheRenewalHistory`, `TheOpenPeriodScan_ReadsAW3RowsPeriodFromItsId_NotFromTheStoredNumber` |
+| F2b | The helper ignores the creator | `History_ARowAPersonCreated_IsIgnoredByTheFactsAndByW3`, the mapping test, `RowsAPersonCreated_AreIgnoredByTheInvariant`, `ARowAtTheIdTheApplicationDidNotWrite_IsRefusedAsForeign_NeverAdopted`, writer `ARowAtTheIdThatAPersonCreated_…`, `ACreateThatMeetsARowAPersonCreated_…` |
+| F3a | A second construction site (`internal static object Blank() => new IpRenewalPeriod()`) | ArchTests "the payload is constructed only inside FromIntent" |
+| F3b | A new writer member calling `WriteUnderLeaseAsync` | ArchTests "only WriteAsync reaches the writer's internal write path" |
+| 4a | No re-assert of the right's date (`RightDateToRestore` false) | `TheRightsDate_IsReassertedOnlyForTheOpenRow_…`, writer `AUsersEditOfTheRightsNextRenewalDate_IsRestoredByAReSend_AsOneRightUpdate` |
+| 4b | `sprk_nextrenewaldate` out of the right's WriterOnlyColumns | `TheNextRenewalDate_IsTheWritersAlone_RefusedToEveryGenericWrite_AndNeverMapped` |
+| 6 | `sprk_iprenewal` out of ProvenanceOnlyTables | `Reparent_OutOfASecureRoot_OnAnIpRenewal_TheCallerNamedInItsCreatorPerson_IsNotAdmitted`; ArchTests "the link's and the renewal's creator person are provenance only", "uac-r2 191b: no type but the lineage registry lists …" (the narrowing snapshot) |

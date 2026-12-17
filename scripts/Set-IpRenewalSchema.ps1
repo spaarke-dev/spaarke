@@ -341,7 +341,7 @@ function Read-Checks {
             if (-not $r) { continue }
             if ($c.Delete -and $r.CascadeConfiguration.Delete -ne $c.Delete) { Report 'FAIL' "$Renewal.$($c.N) delete behaviour is $($r.CascadeConfiguration.Delete), expected $($c.Delete)" }
         }
-        Report 'INFO' 'relationship delete behaviours match the specification (Restrict on the right, design item and family lookups, RemoveLink on the deciding user and the invoice)'
+        Report 'INFO' 'relationship delete behaviours match the specification (Restrict on the right, design item and family lookups, RemoveLink on the deciding user, the invoice and the creator person)'
 
         Write-Host '  -- currency' -ForegroundColor White
         if (Get-Attr $Renewal 'transactioncurrencyid') { Report 'OK' "$Renewal.transactioncurrencyid (the row's currency; the three money columns share it)" }
