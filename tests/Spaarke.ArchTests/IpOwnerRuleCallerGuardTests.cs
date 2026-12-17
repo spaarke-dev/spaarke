@@ -327,6 +327,12 @@ public class IpOwnerRuleCensusTests
         // same question as a caller-made link; any answer that is not Owned throws and nothing is written.
         new("IpWizardLinkWriter.cs", "sprk_iprightlink", 1, "IpWizardLinkWriter.WriteOneAsync",
             "RecordOwnershipContext.ForChild(row)", "if (!owner.IsOwned)"),
+        // Task 063 (slice 063a; contract §3.3 W3): the rules engine's renewal period row, written app-only by the W3 writer (its callers
+        // pinned empty until rules task 405, IpRenewalPeriodWriterCallerGuardTests). Its owner comes from the resolver over ForChild(row) (the
+        // right and the family stamp, secure-if-any), resolved at write time; any answer that is not Owned is refused
+        // (ip_renewal.owner_unresolved) and nothing is written.
+        new("IpRenewalPeriodWriter.cs", "sprk_iprenewal", 1, "IpRenewalPeriodWriter.CreateAsync",
+            "RecordOwnershipContext.ForChild(row)", "if (!owner.IsOwned)"),
     ];
 
     /// <summary>The IP writers the scanner cannot see, each with the resolver call it must make.</summary>
