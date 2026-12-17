@@ -32,8 +32,8 @@ internal sealed record IpCreatingRaiseResult(string Code, Guid? ActionId = null,
 /// </summary>
 /// <remarks>
 /// <para><b>Order (uac-r2 ruling 1a).</b> (0) Reload the right app-only and decide (<see cref="Decide"/>): the trigger the hook names, only when the
-/// filing type's code names a base date and that date is set; nothing for a right with only <c>sprk_targetfilingdate</c>, an empty code
-/// (EP-PAT-UP), or (CREATED) a right in Planned or with no lifecycle (no stage). A migration import never reaches this type: onboarding's import job writes rights in its own host, not
+/// filing type's code names a base date and that date is set; nothing for a right with only <c>sprk_targetfilingdate</c>, the code
+/// <c>NONE</c> (EP-PAT-UP: the deliberate "no Action"), a null or empty code (a missing value: Warning), or (CREATED) a right in Planned, with no lifecycle (no stage) or Closed. A migration import never reaches this type: onboarding's import job writes rights in its own host, not
 /// through the child-record routes, and the landing columns are never read on the user path (task 029d, <c>IpLandingColumnGuardTests</c>). (1) AppendTo on the right AS THE ACTING USER
 /// (<see cref="CallerRecordAccessProbe.GetCallerRightsForAuthorizationGateAsync"/>, which takes the same time for an unknown and a denied
 /// record): a denied or unknown right fails closed, writes nothing, and both log the one code <see cref="NotAuthorizedCode"/>.
@@ -70,6 +70,14 @@ internal sealed class IpCreatingActionRaiser
     internal const string NationalPhaseEntryCode = "ASSET.NATIONAL_PHASE_ENTRY.RECORDED";
 
     internal const string RaiseCode = "ip_creating_action.raise";
+    /// <summary>The code value that says, on purpose, "this filing type creates no Action" (EP-PAT-UP). A null, empty or whitespace code is NOT this:
+    /// it is a missing value and fails closed (<see cref="NoCodeCode"/>).</summary>
+    internal const string NoActionSentinel = "NONE";
+
+    /// <summary>A filing type whose code is <see cref="NoActionSentinel"/> creates no Action: the expected, quiet outcome (Information).</summary>
+    internal const string NoActionCode = "ip_creating_action.no_action";
+
+    /// <summary>A filing type with a null, empty or whitespace code: a missing value, never the "no Action" exemption. Warning; nothing raised.</summary>
     internal const string NoCodeCode = "ip_creating_action.no_code";
     internal const string UnknownCodeCode = "ip_creating_action.unknown_code";
     internal const string NoBaseDateCode = "ip_creating_action.no_base_date";
@@ -81,6 +89,9 @@ internal sealed class IpCreatingActionRaiser
     /// <summary>A right created with no stage has no lifecycle (<c>IpStatus.Evaluate</c>: no stage, no status), so it is not known to be outside
     /// Planned: nothing is decided at create; its first stage, or the move out of Planned, covers it.</summary>
     internal const string NoLifecycleCode = "ip_creating_action.no_lifecycle";
+
+    /// <summary>A right created already Closed (create admits routine closed stages) is a dead right: nothing is written or raised at create.</summary>
+    internal const string ClosedCode = "ip_creating_action.closed";
     internal const string NotAuthorizedCode = "ip_creating_action.not_authorized";
     internal const string RaiseFailedCode = "ip_creating_action.raise_failed";
     internal const string FaultCode = "ip_creating_action.fault";
@@ -112,7 +123,7 @@ internal sealed class IpCreatingActionRaiser
     /// <summary>
     /// THE one mapping from a filing type's <c>sprk_creatingactioncode</c> to the right's base-date column: <see cref="FilingCode"/> to
     /// <c>sprk_filingdate</c>, <see cref="NationalPhaseEntryCode"/> to <c>sprk_nationalphaseentrydate</c>. The code is trimmed first. <c>null</c> for an
-    /// empty or unknown code (no base date; no Action). Used by <see cref="Decide"/> and by the stage change's base-date rule
+    /// empty or unknown code, and for <see cref="NoActionSentinel"/> (no base date; no Action). Used by <see cref="Decide"/> and by the stage change's base-date rule
     /// (<c>IpStageChange</c>), so the date a move out of Planned requires is the date the raise runs from.
     /// </summary>
     internal static string? BaseDateColumnOf(string? actionCode) => actionCode?.Trim() switch
@@ -124,14 +135,18 @@ internal sealed class IpCreatingActionRaiser
 
     /// <summary>
     /// Whether the right raises its creating Action for <paramref name="trigger"/>: only when the filing type's code is one of the two known
-    /// codes and the right's base date for it (<see cref="BaseDateColumnOf"/>) is set. Never <c>sprk_targetfilingdate</c>. A CREATED raise is
-    /// never made for a right in Planned (<see cref="PlannedCode"/>) or with no lifecycle yet (<see cref="NoLifecycleCode"/>): it waits for CONFIRMED. Pure.
+    /// codes and the right's base date for it (<see cref="BaseDateColumnOf"/>) is set. Never <c>sprk_targetfilingdate</c>. The sentinel
+    /// <see cref="NoActionSentinel"/> is the one deliberate "no Action" (<see cref="NoActionCode"/>); a null, empty or whitespace code is a missing value
+    /// (<see cref="NoCodeCode"/>, fail closed). A CREATED raise is never made for a right in Planned (<see cref="PlannedCode"/>), with no lifecycle
+    /// yet (<see cref="NoLifecycleCode"/>) or already Closed (<see cref="ClosedCode"/>): the first two wait for CONFIRMED. Pure.
     /// </summary>
     internal static IpRaiseDecision Decide(IpRightRaiseFacts right, string? actionCode, IpCreatingTrigger trigger)
     {
         ArgumentNullException.ThrowIfNull(right);
         if (string.IsNullOrWhiteSpace(actionCode))
             return new IpRaiseDecision(null, null, NoCodeCode);
+        if (string.Equals(actionCode.Trim(), NoActionSentinel, StringComparison.Ordinal))
+            return new IpRaiseDecision(null, null, NoActionCode);
 
         var column = BaseDateColumnOf(actionCode);
         if (column is null)
@@ -143,6 +158,8 @@ internal sealed class IpCreatingActionRaiser
                 return new IpRaiseDecision(null, null, NoLifecycleCode);
             if (right.Lifecycle == IpFilingTypeReader.PlannedLifecycle)
                 return new IpRaiseDecision(null, null, PlannedCode);
+            if (right.Lifecycle == IpStatusRules.ClosedLifecycle)
+                return new IpRaiseDecision(null, null, ClosedCode);
         }
 
         var baseDate = column == FilingDateColumn ? right.FilingDate : right.NationalPhaseEntryDate;
@@ -177,8 +194,10 @@ internal sealed class IpCreatingActionRaiser
             var decision = Decide(right, code, trigger);
             if (!decision.Raises)
             {
-                // Expected quiet outcomes (no code, Planned at create, no date at create) are Information; the rest are not (uac-r2 pass 1 F3).
-                var quiet = decision.Code is NoCodeCode or PlannedCode or NoLifecycleCode || (decision.Code == NoBaseDateCode && trigger == IpCreatingTrigger.Created);
+                // Expected quiet outcomes (NONE, Planned / no lifecycle / Closed at create) are Information; the rest are not (uac-r2 pass 1 F3).
+                // no_base_date is a Warning for both triggers: past the Planned and no-lifecycle checks it means an active right that is never docketed.
+                // A null or empty code (no_code) is a Warning too: it is a missing value, not the exemption.
+                var quiet = decision.Code is NoActionCode or PlannedCode or NoLifecycleCode or ClosedCode;
                 return Done(rightId, decision.Code, warn: !quiet);
             }
 

@@ -33,6 +33,7 @@ public sealed class IpCreatingActionRaiseTests
     private static readonly Guid FilingTypeNpe = Guid.Parse("06200000-0000-4000-8000-0000000000c2");
     private static readonly Guid FilingTypeUp = Guid.Parse("06200000-0000-4000-8000-0000000000c3");
     private static readonly Guid FilingTypeUnknown = Guid.Parse("06200000-0000-4000-8000-0000000000c4");
+    private static readonly Guid FilingTypeNoCode = Guid.Parse("06200000-0000-4000-8000-0000000000c5");
     private static readonly Guid Me = Guid.Parse("06200000-0000-4000-8000-0000000000ee");
     private static readonly Guid ActingUser = Guid.Parse("06200000-0000-4000-8000-0000000000d1");
     private static readonly Guid SomeoneElse = Guid.Parse("06200000-0000-4000-8000-0000000000bb");
@@ -120,7 +121,8 @@ public sealed class IpCreatingActionRaiseTests
     {
         var code = id == FilingTypeFiling ? IpCreatingActionRaiser.FilingCode
             : id == FilingTypeNpe ? IpCreatingActionRaiser.NationalPhaseEntryCode
-            : id == FilingTypeUp ? null
+            : id == FilingTypeUp ? IpCreatingActionRaiser.NoActionSentinel
+            : id == FilingTypeNoCode ? null
             : id == FilingTypeUnknown ? "SOMETHING.ELSE"
             : "missing";
         if (code == "missing")
@@ -414,17 +416,58 @@ public sealed class IpCreatingActionRaiseTests
         line.Should().Contain(IpCreatingActionRaiser.RaiseFailedCode).And.Contain(Right.ToString()).And.NotContain("secret detail");
     }
 
-    [Fact]
-    public async Task AFilingTypeWithNoCode_RaisesNoAction()
+    [Theory]
+    [InlineData("create")]
+    [InlineData("confirm")]
+    public async Task AFilingTypeWithTheNoneCode_EpPatUp_DecidesNoAction_AndRaisesNothing(string hook)
     {
         AddRight(FilingTypeUp, filing: FilingDay);
 
-        var result = await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
+        var result = hook == "create"
+            ? await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None)
+            : await Raiser().AfterConfirmAsync(Right, ActingUser, Token, CancellationToken.None);
+
+        result.Code.Should().Be(IpCreatingActionRaiser.NoActionCode).And.Be("ip_creating_action.no_action");
+        _events.Should().BeEmpty();
+        _engine.Calls.Should().BeEmpty();
+        _steps.Should().BeEmpty("nothing to raise: no access question, no write");
+        var line = _log.Entries.Should().ContainSingle().Subject;
+        line.Level.Should().Be(LogLevel.Information);
+        line.Message.Should().Contain(IpCreatingActionRaiser.NoActionCode);
+    }
+
+    [Theory]
+    [InlineData("create")]
+    [InlineData("confirm")]
+    public async Task AFilingTypeWithANullCode_FailsClosed_RaisesNothing_AndLogsAWarning(string hook)
+    {
+        // A missing code is no longer the "no Action" exemption (uac-r2 pass 2 item 3): it is a Warning, nothing is written or raised.
+        AddRight(FilingTypeNoCode, filing: FilingDay);
+
+        var result = hook == "create"
+            ? await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None)
+            : await Raiser().AfterConfirmAsync(Right, ActingUser, Token, CancellationToken.None);
+
+        result.Code.Should().Be(IpCreatingActionRaiser.NoCodeCode).And.Be("ip_creating_action.no_code");
+        _events.Should().BeEmpty();
+        _engine.Calls.Should().BeEmpty();
+        _steps.Should().BeEmpty();
+        var line = _log.Entries.Should().ContainSingle().Subject;
+        line.Level.Should().Be(LogLevel.Warning);
+        line.Message.Should().Contain(IpCreatingActionRaiser.NoCodeCode).And.Contain(Right.ToString());
+    }
+
+    [Fact]
+    public async Task ARightWithNoFilingType_FailsClosed_LikeANullCode()
+    {
+        AddRight(FilingTypeFiling, filing: FilingDay);
+        _rights[Right].Attributes.Remove("sprk_filingtypeid");
+
+        var result = await Raiser().AfterConfirmAsync(Right, ActingUser, Token, CancellationToken.None);
 
         result.Code.Should().Be(IpCreatingActionRaiser.NoCodeCode);
         _events.Should().BeEmpty();
-        _engine.Calls.Should().BeEmpty();
-        _log.Messages.Should().Contain(m => m.Contains(IpCreatingActionRaiser.NoCodeCode, StringComparison.Ordinal));
+        _log.Entries.Should().ContainSingle().Which.Level.Should().Be(LogLevel.Warning);
     }
 
     // =====================================================================================
@@ -527,6 +570,21 @@ public sealed class IpCreatingActionRaiseTests
     }
 
     [Fact]
+    public async Task ACreateAlreadyClosed_WithAFilingDate_DecidesNothing_AndWritesAndRaisesNothing()
+    {
+        // Create admits routine closed stages (a dead right): CREATED must not docket it (uac-r2 pass 2 item 1).
+        AddRight(FilingTypeFiling, filing: FilingDay, lifecycle: Spaarke.Dataverse.Ip.IpStatus.ClosedLifecycle);
+
+        var created = await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
+
+        created.Code.Should().Be(IpCreatingActionRaiser.ClosedCode).And.Be("ip_creating_action.closed");
+        _events.Should().BeEmpty();
+        _engine.Calls.Should().BeEmpty();
+        _steps.Should().BeEmpty("nothing to raise: no access question, no write");
+        _log.Entries.Should().ContainSingle().Which.Level.Should().Be(LogLevel.Information);
+    }
+
+    [Fact]
     public async Task AConfirmOfARightStillInPlannedFacts_IsNotBlockedByThePlannedRule()
     {
         // The Planned rule is for CREATED only: a CONFIRMED raise for a right whose row still reads Planned (a stale read) is decided by its date.
@@ -570,10 +628,13 @@ public sealed class IpCreatingActionRaiseTests
         _events.Should().ContainSingle();
     }
 
-    [Fact]
-    public async Task AForeignRowAtTheCreatedId_DoesNotStopAConfirmed()
+    [Theory]
+    [InlineData("another_creator")]
+    [InlineData("on_behalf_of_a_user")]
+    public async Task AForeignRowAtTheCreatedId_DoesNotStopAConfirmed(string shape)
     {
-        // The CREATED id holds a person's row, which is not ours: the quiet look at the other id finds no Action of ours, so CONFIRMED is written.
+        // The CREATED id holds a row that is not ours (another creator, or the application acting on a user's behalf): the quiet look at the
+        // other id finds no Action of ours, so CONFIRMED is written. The on-behalf-of case is the second half of "written by the application".
         AddRight(FilingTypeFiling, filing: FilingDay, lifecycle: PlannedLifecycle + 1);
         var createdId = IpCreatingActionWriter.ActionIdOf(Right, IpCreatingTrigger.Created);
         var foreign = Stored(new Entity("sprk_event", createdId)
@@ -581,7 +642,16 @@ public sealed class IpCreatingActionRaiseTests
             ["sprk_eventtypecode"] = "ASSET.FILING.RECORDED",
             ["sprk_regardingipright"] = new EntityReference("sprk_ipright", Right),
         });
-        foreign["createdby"] = new EntityReference("systemuser", SomeoneElse);
+        if (shape == "another_creator")
+        {
+            foreign["createdby"] = new EntityReference("systemuser", SomeoneElse);
+        }
+        else
+        {
+            // Created by the application's identity, but on a user's behalf.
+            foreign["createdonbehalfby"] = new EntityReference("systemuser", SomeoneElse);
+        }
+
         _events[createdId] = foreign;
 
         var result = await Raiser().AfterConfirmAsync(Right, ActingUser, Token, CancellationToken.None);
@@ -619,9 +689,12 @@ public sealed class IpCreatingActionRaiseTests
     [InlineData("refused")]
     [InlineData("unavailable")]
     [InlineData("no_base_date_on_confirmed")]
+    [InlineData("no_base_date_on_created")]
+    [InlineData("no_code")]
     public async Task EveryNonSuccess_IsLoggedAtWarning_WithItsCodeAndIdsOnly(string shape)
     {
-        AddRight(shape == "unknown_code" ? FilingTypeUnknown : FilingTypeFiling, filing: shape == "no_base_date_on_confirmed" ? null : FilingDay);
+        var noDate = shape is "no_base_date_on_confirmed" or "no_base_date_on_created";
+        AddRight(shape == "unknown_code" ? FilingTypeUnknown : shape == "no_code" ? FilingTypeNoCode : FilingTypeFiling, filing: noDate ? null : FilingDay);
         if (shape == "not_authorized")
             _callerRights = AccessRights.Read;
         if (shape == "refused")
@@ -634,6 +707,7 @@ public sealed class IpCreatingActionRaiseTests
             "unknown_code" => IpCreatingActionRaiser.UnknownCodeCode,
             "refused" => "rules.ip_entry.refused",
             "unavailable" => "rules.ip_entry.unavailable",
+            "no_code" => IpCreatingActionRaiser.NoCodeCode,
             _ => IpCreatingActionRaiser.NoBaseDateCode,
         };
 
@@ -650,11 +724,13 @@ public sealed class IpCreatingActionRaiseTests
     [Theory]
     [InlineData("enqueued")]
     [InlineData("already_enqueued")]
-    [InlineData("no_base_date_on_created")]
-    [InlineData("no_code")]
+    [InlineData("no_action")]
+    [InlineData("planned_at_create")]
+    [InlineData("closed_at_create")]
     public async Task SuccessAndTheExpectedQuietCases_AreLoggedAtInformation(string shape)
     {
-        AddRight(shape == "no_code" ? FilingTypeUp : FilingTypeFiling, filing: shape == "no_base_date_on_created" ? null : FilingDay);
+        AddRight(shape == "no_action" ? FilingTypeUp : FilingTypeFiling, filing: FilingDay,
+            lifecycle: shape == "planned_at_create" ? PlannedLifecycle : shape == "closed_at_create" ? Spaarke.Dataverse.Ip.IpStatus.ClosedLifecycle : ActiveLifecycle);
         if (shape == "already_enqueued")
             _engine.Outcome = new IpRaiseOutcome(IpRaiseOutcomeKind.AlreadyEnqueued, "rules.ip_entry.already_enqueued");
 

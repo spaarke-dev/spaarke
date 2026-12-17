@@ -36,7 +36,8 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para><b>Leaving Planned needs a base date (task 062, owner decision 2026-12-17).</b> A routine move out of Planned is refused with
 /// <see cref="IpErrorCodes.BaseDateRequired"/> (400, nothing written) unless the stored right has the base date its filing type's creating
 /// Action code names (<c>sprk_filingdate</c> or <c>sprk_nationalphaseentrydate</c>, the raiser's own mapping). A close needs no date, and neither
-/// does a right whose filing type has an empty <c>sprk_creatingactioncode</c> (EP-PAT-UP): see <see cref="BaseDateRefusalAsync"/>. It runs after the classification and status checks, before
+/// does a right whose filing type's <c>sprk_creatingactioncode</c> is <c>NONE</c> (EP-PAT-UP); a right with no filing type is 400
+/// <see cref="IpErrorCodes.FilingTypeRequired"/>, a null or empty code 500 <see cref="IpErrorCodes.CheckFailed"/>: see <see cref="BaseDateRefusalAsync"/>. It runs after the classification and status checks, before
 /// the non-routine close and any write.</para>
 /// <para><b>A non-routine close is a Decision (task 023 criterion 4, owner option a, 2026-12-09; uac-r2 conditions).</b> A close for a
 /// non-routine reason (abandon, withdraw, surrender, stop prosecution) is written with its Decision Record entry in ONE transaction on the
@@ -315,10 +316,12 @@ internal static class IpStageChange
     /// the caller, and mapped to the date by the one shared function (<see cref="Engine.IpCreatingActionRaiser.BaseDateColumnOf"/>, the raiser's
     /// own): <c>ASSET.FILING.RECORDED</c> needs <c>sprk_filingdate</c>, <c>ASSET.NATIONAL_PHASE_ENTRY.RECORDED</c> needs
     /// <c>sprk_nationalphaseentrydate</c>; the other date does not count (the raise never reads it, so a right with only that one would leave Planned
-    /// and never be docketed). An empty code (EP-PAT-UP raises no Action) is exempt. A missing matching date is
-    /// <see cref="IpErrorCodes.BaseDateRequired"/> (400, naming the date); a read that fails, a right with no filing type or a malformed answer is
-    /// <see cref="IpErrorCodes.CheckFailed"/> (500; fail closed), and so is a non-empty code that names no known date (logged at Warning as
-    /// <c>ip_creating_action.unknown_code</c>): such a right could never be docketed, so it must not leave Planned silently. Called only for a move <see cref="LeavesPlanned"/> decides, so a close never gets
+    /// and never be docketed). The code <c>NONE</c> (<see cref="Engine.IpCreatingActionRaiser.NoActionSentinel"/>; EP-PAT-UP creates no Action) is the
+    /// one exemption. A missing matching date is <see cref="IpErrorCodes.BaseDateRequired"/> (400, naming the date); a right with no filing type is
+    /// <see cref="IpErrorCodes.FilingTypeRequired"/> (400: the type decides the date, and <c>sprk_filingtypeid</c> is not required on a right);
+    /// a read that fails, a malformed answer, a null, empty or whitespace code (a missing value, never the exemption; logged at Warning as
+    /// <c>ip_creating_action.no_code</c>) is <see cref="IpErrorCodes.CheckFailed"/> (500; fail closed), and so is a code that names no known date
+    /// (logged at Warning as <c>ip_creating_action.unknown_code</c>): such a right could never be docketed, so it must not leave Planned silently. Called only for a move <see cref="LeavesPlanned"/> decides, so a close never gets
     /// here. <c>null</c> = allowed. Nothing has been written when this answers.
     /// </summary>
     private static async Task<IResult?> BaseDateRefusalAsync(
@@ -327,10 +330,12 @@ internal static class IpStageChange
         IResult CheckFailed() => IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
             "A check could not be completed, so nothing was changed.", traceId);
 
+        // sprk_filingtypeid is not required on a right, so "no filing type" is a state the user can fix: say so (400), never a 500.
         if (!stored.Values.TryGetValue(IpIdentity.FilingTypeColumn, out var filingType) || filingType is not Guid filingTypeId || filingTypeId == Guid.Empty)
         {
-            logger.LogWarning("[IP-STAGE-CHANGE] {Id}: the filing type is unknown, so the base date check cannot decide (traceId={TraceId})", id, traceId);
-            return CheckFailed();
+            logger.LogWarning("[IP-STAGE-CHANGE] {Id} refused: {Code} (traceId={TraceId})", id, IpErrorCodes.FilingTypeRequired, traceId);
+            return IpKeyFieldChange.Problem(StatusCodes.Status400BadRequest, IpErrorCodes.FilingTypeRequired,
+                "Set the filing type before moving the right out of Planned. Nothing was changed.", traceId);
         }
 
         DataverseUserResponse answer;
@@ -346,6 +351,7 @@ internal static class IpStageChange
         }
 
         // The column must be in the answer (a selected column comes back, null when empty): a missing property is a malformed answer, not "empty".
+        // With the column absent from the environment EVERY move out of Planned reaches here and is a 500, dated or not (see the deploy note).
         if (!answer.IsSuccess
             || answer.Body is not { ValueKind: JsonValueKind.Object } body
             || !body.TryGetProperty(Engine.IpCreatingActionRaiser.CreatingActionCodeColumn, out var code)
@@ -356,8 +362,16 @@ internal static class IpStageChange
             return CheckFailed();
         }
 
+        // NONE is the one deliberate exemption (EP-PAT-UP creates no Action). A null, empty or whitespace code is a missing value: fail closed.
         var actionCode = code.GetString();
         if (string.IsNullOrWhiteSpace(actionCode))
+        {
+            logger.LogWarning("[IP-STAGE-CHANGE] {Id}: the filing type's creating action code is empty; nothing was changed | Code: {Code} (traceId={TraceId})",
+                id, Engine.IpCreatingActionRaiser.NoCodeCode, traceId);
+            return CheckFailed();
+        }
+
+        if (string.Equals(actionCode.Trim(), Engine.IpCreatingActionRaiser.NoActionSentinel, StringComparison.Ordinal))
             return null;
 
         // A code that names no known date can never be docketed: refuse (fail closed), never pass the right silently out of Planned.

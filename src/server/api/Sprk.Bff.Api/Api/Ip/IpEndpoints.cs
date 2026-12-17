@@ -89,7 +89,7 @@ public static class IpEndpoints
                 "(required), sprk_closedreasonid (a closing stage needs one), and optionally sprk_approvedbyuserid or " +
                 "sprk_approvedbycontactid and sprk_approvedtofileon. A move to Approved to file stamps the acting user and today when " +
                 "none is given. A move out of Planned needs the right's filing date or national-phase entry date (400 ip_base_date_required " +
-                "and nothing written, unless it is a close or the filing type raises no creating Action). Read and written as the caller; the classification and status checks run on the right as it will be. " +
+                "and nothing written, unless it is a close or the filing type's creating Action code is NONE) and a filing type (400 ip_filing_type_required). Read and written as the caller; the classification and status checks run on the right as it will be. " +
                 "A close without a reason is 400 ip_close_without_reason. A close for a non-routine reason (abandoned, withdrawn, " +
                 "surrendered, stop prosecution) is written with its Decision Record in one transaction, after the caller's Write and Append " +
                 "on the right and AppendTo on the stage and closed reason are confirmed; when they cannot be, it is 403 " +
