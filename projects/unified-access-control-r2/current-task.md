@@ -2,7 +2,7 @@
 
 > **Format:** CURRENT state only; rewrite at each checkpoint, keep ≤ 10 KB. Standing rules: project `CLAUDE.md`. Every ruling: `notes/decisions.md`.
 
-> **Last Updated**: 2026-12-16 evening (uac-r2). **LIVE 91 60a033bfa1** (GATE PASS). Rollback = 90.
+> **Last Updated**: 2026-12-17 evening (uac-r2). **LIVE 91 60a033bfa1** (GATE PASS). Rollback = 90.
 >
 > **Environment:** az device-code sign-in, subscription 484bc857 (dev). Prepend `C:\nvm\v22.18.0` to PATH for every commit (husky). Never `--no-verify`.
 
@@ -11,14 +11,14 @@
 | Field | Value |
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy and dev BFF setting change. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Don't merge other sessions' PRs. |
-| **Owner question (open)** | Asked: lower DEV Core User outbox Read Deep→Basic (dry run, then apply)? Waiting. Later: miss-sweep switch turn-on (only after build 92 is live). |
-| **NEXT ACTION** | Wait on: the owner answer on outbox; provisioning ACME 1.4.0.0 run results (counts); IP 062 PR (two passes, gateway pin). Build 92 when asked: 884d3aa147 + master (includes #4381, plus 412-ip/#4380 if merged). |
+| **Owner question (open)** | None here. Pending elsewhere: ACME access-marker re-lock from 5bb8c0d819 (owner go in provisioning-r1). |
+| **NEXT ACTION** | Wait on: provisioning ACME re-lock counts; IP 063a/063b and the dateless-create slice (two passes each); the IP module PR (full review). Build 92 when asked: 884d3aa147 + master. |
 
 ## Live: build 91
 60a033bfa1 = 884d3aa147 + master 126bbf399b. GATE PASS 2026-12-16 (started 16:08:56Z). Rollback 90 (C:/wtdep90). Worktree C:\wtdep91.
 
 ## Queued for build 92
-#4381 (411c-4) 5c5a18eed4; #4380 (onboarding 4a) 01c71f12e5; #4387 (412-ip) 352e4e860d, no live caller until IP 062; plus anything merged since. Miss-sweep switches stay OFF until the owner's go here, after 92 is live.
+#4381 (411c-4) 5c5a18eed4; #4380 (onboarding 4a) 01c71f12e5; #4387 (412-ip) 352e4e860d; #4392 (IP Action base-date check) 9b1ac1975b; plus anything merged since. Scripts only: #4391 b8d0609a2f, #4393 5bb8c0d819. Miss-sweep switches stay OFF until the owner's go here, after 92 is live.
 
 ## Reviews
 - 412-ip: AGREE at 013be08344 (follow-up: source-scan of the window constants). Allow-list empty until IP 062.
