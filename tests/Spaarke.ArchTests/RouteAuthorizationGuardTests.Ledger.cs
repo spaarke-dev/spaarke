@@ -3020,13 +3020,13 @@ public partial class RouteAuthorizationGuardTests
             + "generic delete refuses the table (RecordTableRule.GenericDeleteOnlyRefused), so this is the only BFF path."),
         new HandlerDecision("PATCH /api/ip/rights/{id:guid}/stage", "ChangeStageAsync", "IDataverseUserClient",
             new[] { "IpStageChange.ApplyAsync" },
-            "spaarke-ip-module-r1 task 023 (FR-14; owner E1 typed change): the shape is refused before any I/O (IpStageChange.cs:155 ParseChange: the stage, "
+            "spaarke-ip-module-r1 task 023 (FR-14; owner E1 typed change): the shape is refused before any I/O (IpStageChange.cs:161 ParseChange: the stage, "
             + "the closed reason and the approval columns only; the lifecycle is refused by name); the stored right is read AS THE CALLER through "
-            + "IDataverseUserClient (IpStageChange.cs:166, IpKeyFieldChange.ReadStoredAsync; a 403 or 404 is the one 404); the classification and status checks read the "
-            + "stage, closed-reason and linked records as the caller (IpStageChange.cs:180, OwnedChildWrite.CallerDisplayRecords); the acting user for the approval stamp is "
-            + "WhoAmI as the caller (IpStageChange.cs:232); the routine write is the caller's own PATCH through IDataverseUserClient (IpStageChange.cs:262), conditional on the version read, so Dataverse "
+            + "IDataverseUserClient (IpStageChange.cs:173, IpKeyFieldChange.ReadStoredAsync; a 403 or 404 is the one 404); the classification and status checks read the "
+            + "stage, closed-reason and linked records as the caller (IpStageChange.cs:187, OwnedChildWrite.CallerDisplayRecords); a move out of Planned with no base date reads the filing type's creating-action code as the caller (task 062, owner 2026-12-17; a failed read refuses); the acting user for the approval stamp is "
+            + "WhoAmI as the caller (IpStageChange.cs:247); the routine write is the caller's own PATCH through IDataverseUserClient (IpStageChange.cs:277), conditional on the version read, so Dataverse "
             + "decides Write and Append on the right and on every record it binds. Task 023 criterion 4 slice B (owner option a; uac-r2 conditions): a NON-ROUTINE close "
-            + "(IpStageChange.cs:220, after every check above) is checked AS THE CALLER through CallerRecordAccessProbe (OBO RetrievePrincipalAccess, IpStageChange.cs:425: "
+            + "(IpStageChange.cs:235, after every check above) is checked AS THE CALLER through CallerRecordAccessProbe (OBO RetrievePrincipalAccess, IpStageChange.cs:433: "
             + "Write and Append on the right, AppendTo on the stage and closed reason; a denial is 403, an unknown answer 403 ip_close_access_unverified, nothing written), "
             + "approval columns in its body are refused (:345), the acting person is WhoAmI as the caller (:367), and only then the writer identity (Spaarke Ontology "
             + "Service, DecisionRecordWriter.CommitIpCloseAsync :389) sends the right's version-conditional update (the fixed NonRoutineCloseColumns, built server-side, "
