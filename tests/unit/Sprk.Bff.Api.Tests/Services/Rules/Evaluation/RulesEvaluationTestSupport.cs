@@ -4,6 +4,7 @@ using System.ServiceModel;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Microsoft.Xrm.Sdk;
@@ -336,7 +337,7 @@ internal sealed class EvaluationRig
 
     public RunRecorder Recorder => new(Rows.Service, Owners.Object, Time, NullLogger<RunRecorder>.Instance);
 
-    public EvaluateActionJobHandler Handler(IServiceProvider? services = null)
+    public EvaluateActionJobHandler Handler(IServiceProvider? services = null, ILogger<EvaluateActionJobHandler>? logger = null)
     {
         var provider = services ?? new ServiceCollection()
             .AddSingleton(Rows.Service)
@@ -345,7 +346,7 @@ internal sealed class EvaluationRig
             .AddSingleton(Facts)
             .AddSingleton<IPlanExecutor>(Executor)
             .BuildServiceProvider();
-        return new EvaluateActionJobHandler(provider, Time, NullLogger<EvaluateActionJobHandler>.Instance);
+        return new EvaluateActionJobHandler(provider, Time, logger ?? NullLogger<EvaluateActionJobHandler>.Instance);
     }
 
     public static JobContract Job(EvaluateActionPayload payload, int deliveryCount = 1)

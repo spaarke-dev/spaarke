@@ -12,6 +12,7 @@ using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Admin;
+using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Release;
 using Sprk.Bff.Api.Services.Rules.Store;
@@ -83,6 +84,15 @@ public static class RulesEvaluationEvents
     /// evaluated or written and no run row was created. The code says why; ids only.
     /// </summary>
     public static readonly EventId ActionRightRefused = new(50513, nameof(ActionRightRefused));
+
+    /// <summary>
+    /// Warning (uac-r2 IP 062 pass 2 F2): IP's creating Action is not evaluated: its code is not its right's mapped creating code or its base
+    /// date is not the right's own (a person's edit), or an engine row carries an IP code. The run is failed, never retried. Ids and the code only.
+    /// </summary>
+    public static readonly EventId BaseDateRefused = new(50514, nameof(BaseDateRefused));
+
+    /// <summary>Warning (uac-r2 IP 062 pass 2 F2): the base-date check could not read what it needs (the fault's type name only). The delivery is retried.</summary>
+    public static readonly EventId BaseDateUnavailable = new(50515, nameof(BaseDateUnavailable));
 }
 
 /// <summary>
@@ -168,6 +178,18 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     /// Task 411c R3: the payload names another right than the Action's own (the payload's right is a cross-check only). Poisoned; no run row.
     /// </summary>
     internal const string RightMismatchCode = "rules.evaluate.right_mismatch";
+
+    /// <summary>
+    /// uac-r2 IP 062 pass 2 F2: IP's creating Action carries a base date that is not its right's date for its code (a person's edit of
+    /// <c>sprk_basedate</c> between the raise and the run, or the right's date changed or cleared). Failed, never retried; nothing evaluated.
+    /// </summary>
+    internal const string BaseDateMismatchCode = "rules.evaluate.base_date_mismatch";
+
+    /// <summary>uac-r2 IP 062 pass 2 F2: the right's date (or the application's identity) could not be read for the check. Retried.</summary>
+    internal const string BaseDateUnavailableCode = "rules.evaluate.base_date_unavailable";
+
+    /// <summary>The base-date codes (uac-r2 IP 062 pass 2 F2), for the length test (each fits <c>sprk_errorcode</c>, 50).</summary>
+    internal static readonly IReadOnlyList<string> BaseDateCodes = [BaseDateMismatchCode, BaseDateUnavailableCode];
 
     /// <summary>The right-source codes (task 411c R3), for the length test (each fits <c>sprk_errorcode</c>, 50).</summary>
     internal static readonly IReadOnlyList<string> RightCodes = [EngineActionUntrustedCode, EngineRightMissingCode, RightAbsentCode, RightMismatchCode];
@@ -409,6 +431,28 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         if (string.IsNullOrWhiteSpace(action.TypeCode) || action.BaseDate is not { } baseDate)
         {
             return await FailAsync(job, recorder, state, "rules.action.incomplete", retryable: false, stopwatch, ct).ConfigureAwait(false);
+        }
+
+        // 2a. uac-r2 IP 062 pass 2 F2: IP's creating Action is evaluated only on its right's filing type's creating code and the right's own
+        //     date. People hold Write on sprk_event, so the code and date IpActionEntry checked at the raise may have been edited since; they
+        //     are checked again here, on the values this delivery evaluates. Scoped by identity, never by code (review F1): every app-created
+        //     Action that is not the engine's is IP's (IpActionEntry.CheckBaseDateAsync). A resumed plan (above) was checked when evaluated.
+        var baseDateCheck = await IpActionEntry.CheckBaseDateAsync(entities, payload.ActionEventId, action.Row, action.TypeCode, rightId, baseDate, ct)
+            .ConfigureAwait(false);
+        if (baseDateCheck.Check == IpBaseDateCheck.Mismatch)
+        {
+            _logger.LogWarning(RulesEvaluationEvents.BaseDateRefused,
+                "[RULES-EVAL] run {RunId}: Action {ActionEventId}: its code or base date is not its right's own ({Code}); nothing evaluated; not retried.",
+                runId, payload.ActionEventId, BaseDateMismatchCode);
+            return await FailAsync(job, recorder, state, BaseDateMismatchCode, retryable: false, stopwatch, ct).ConfigureAwait(false);
+        }
+
+        if (baseDateCheck.Check == IpBaseDateCheck.Unavailable)
+        {
+            _logger.LogWarning(RulesEvaluationEvents.BaseDateUnavailable,
+                "[RULES-EVAL] run {RunId}: Action {ActionEventId}: its base date could not be checked ({ExceptionType}, {Code}); nothing evaluated; retried.",
+                runId, payload.ActionEventId, baseDateCheck.FaultType, BaseDateUnavailableCode);
+            return await FailAsync(job, recorder, state, BaseDateUnavailableCode, retryable: true, stopwatch, ct).ConfigureAwait(false);
         }
 
         // The payload's as-of when it names one (StartAsync refused a run that holds another); else the first delivery's, from a verified row.
