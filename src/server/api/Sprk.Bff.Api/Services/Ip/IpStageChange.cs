@@ -392,15 +392,27 @@ internal static class IpStageChange
     internal sealed record ConfirmedRaise(Func<Engine.IpCreatingActionRaiser?> ResolveRaiser, string? CallerBearerToken);
 
     /// <summary>
-    /// Task 062 (contract §2.1, "Planned → Pending"): whether a committed routine move takes the right OUT of Planned into an active stage — the
-    /// stored lifecycle (derived from the stored stage, read with the row) was Planned, and the new one is neither Planned nor Closed. A close of
-    /// a Planned right (e.g. not filed) is not a confirmation. Pure.
+    /// Task 062 (contract §2.1, "Planned → Pending"): whether a committed routine move takes the right OUT of Planned into an active stage. The
+    /// stored right was Planned (its lifecycle, derived from the stored stage and read with the row) OR has no stage and so no lifecycle (a right
+    /// created with no stage derives nothing, <c>IpStatus.Evaluate</c>; its first stage move is its first status, so a move straight into an active
+    /// stage leaves "Planned" for the base-date rule and the CONFIRMED raise, or it would never be docketed); and the new lifecycle is neither
+    /// Planned nor Closed. A close (e.g. not filed) and a move into Planned are not a confirmation, from either start. A stored stage with no
+    /// readable lifecycle is not "no stage": it is not treated as Planned. Pure.
     /// </summary>
     internal static bool LeavesPlanned(IReadOnlyDictionary<string, object?> storedValues, IpStatusRules.Derived moved) =>
-        storedValues.TryGetValue(IpStatusRules.LifecycleColumn, out var storedLifecycle)
-        && storedLifecycle is long lifecycle && lifecycle == IpFilingTypeReader.PlannedLifecycle
+        StoredIsPlannedOrHasNoStage(storedValues)
         && moved.Lifecycle != IpFilingTypeReader.PlannedLifecycle
         && !moved.IsClosed;
+
+    private static bool StoredIsPlannedOrHasNoStage(IReadOnlyDictionary<string, object?> storedValues)
+    {
+        if (storedValues.TryGetValue(IpStatusRules.LifecycleColumn, out var storedLifecycle) && storedLifecycle is not null)
+            return storedLifecycle is long lifecycle && lifecycle == IpFilingTypeReader.PlannedLifecycle;
+
+        // No stored lifecycle: only a right with no stored stage either has no status yet.
+        return !storedValues.TryGetValue(IpClassificationRules.StageColumn, out var storedStage) || storedStage is null
+            || storedStage is Guid stage && stage == Guid.Empty;
+    }
 
     // =====================================================================================
     // The non-routine close (task 023 criterion 4 slice B; owner option a, 2026-12-09; uac-r2 conditions 1-7)

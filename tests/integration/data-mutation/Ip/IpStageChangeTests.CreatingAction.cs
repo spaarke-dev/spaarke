@@ -229,6 +229,67 @@ public partial class IpStageChangeTests
     }
 
     [Fact]
+    public void LeavesPlanned_ARightWithAStageButNoReadableLifecycle_IsNotTreatedAsHavingNoStage()
+    {
+        var values = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase) { ["sprk_stageid"] = Guid.NewGuid() };
+
+        IpStageChange.LeavesPlanned(values, new IpStatusRules.Derived(Pending, null, null)).Should().BeFalse();
+        values["sprk_lifecycle"] = null;
+        IpStageChange.LeavesPlanned(values, new IpStatusRules.Derived(Pending, null, null)).Should().BeFalse();
+    }
+
+    private void NoStage()
+    {
+        // A right created with no stage derives nothing (IpStatus.Evaluate): no stage, no lifecycle.
+        _caller.Rows[$"sprk_iprights({RightId:D})"]["_sprk_stageid_value"] = null;
+        _caller.Rows[$"sprk_iprights({RightId:D})"]["sprk_lifecycle"] = null;
+    }
+
+    [Fact]
+    public async Task Raise_NoStageToPending_WithoutTheMatchingDate_IsRefused_And400BaseDateRequired()
+    {
+        NoStage();
+        NoBaseDate();
+
+        var result = await ChangeAndRaise(new { sprk_stageid = Filed.ToString("D") }, RaiserForStage());
+
+        Problem(result, StatusCodes.Status400BadRequest, IpErrorCodes.BaseDateRequired);
+        _caller.Patches.Should().BeEmpty("the first move into an active stage is a move out of Planned: it needs the base date");
+        _raiseActions.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Raise_NoStageToPending_WithTheDate_Is204_AndRaisesExactlyOneConfirmed()
+    {
+        NoStage();
+
+        var result = await ChangeAndRaise(new { sprk_stageid = Filed.ToString("D") }, RaiserForStage());
+
+        result.Should().BeOfType<NoContent>();
+        _caller.Patches.Should().ContainSingle();
+        var id = IpCreatingActionWriter.ActionIdOf(RightId, IpCreatingTrigger.Confirmed);
+        _raiseActions.Should().ContainSingle().Which.Id.Should().Be(id);
+        _raiseEngine.Calls.Should().ContainSingle().Which.Should().Be(new StubRaiseCall(id, RightId, Family, IpCreatingTrigger.Confirmed, ActingUser));
+    }
+
+    [Fact]
+    public async Task Raise_NoStageToPlanned_OrToAClose_RaisesNothing_AndNeedsNoDate()
+    {
+        NoStage();
+        NoBaseDate();
+        var raiser = RaiserForStage();
+
+        (await ChangeAndRaise(new { sprk_stageid = ApprovedToFile.ToString("D") }, raiser)).Should().BeOfType<NoContent>();
+        NoStage();
+        (await ChangeAndRaise(new { sprk_stageid = ClosedStage.ToString("D"), sprk_closedreasonid = NotFiled.ToString("D") }, raiser))
+            .Should().BeOfType<NoContent>();
+
+        _caller.Patches.Should().HaveCount(2);
+        _raiseActions.Should().BeEmpty();
+        _raiseEngine.Calls.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task Raise_AResolutionThatThrows_IsLoggedAndTheMoveStillAnswers()
     {
         // uac-r2 pass 1 F3: the raiser is resolved inside the hook's try, so a construction fault never 500s the stage move.
@@ -284,8 +345,11 @@ public partial class IpStageChangeTests
     [InlineData(Planned, Planned, false, false)]
     [InlineData(Planned, Closed, true, false)]
     [InlineData(Pending, InForce, false, false)]
-    [InlineData(null, Pending, false, false)]
-    public void LeavesPlanned_IsAStoredPlannedRight_MovedToAnActiveStage(long? stored, long moved, bool closed, bool leaves)
+    [InlineData(null, Pending, false, true)]
+    [InlineData(null, InForce, false, true)]
+    [InlineData(null, Planned, false, false)]
+    [InlineData(null, Closed, true, false)]
+    public void LeavesPlanned_IsAStoredPlannedRight_OrOneWithNoStage_MovedToAnActiveStage(long? stored, long moved, bool closed, bool leaves)
     {
         var values = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
         if (stored is { } lifecycle)

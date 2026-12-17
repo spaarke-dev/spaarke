@@ -3023,14 +3023,14 @@ public partial class RouteAuthorizationGuardTests
             "spaarke-ip-module-r1 task 023 (FR-14; owner E1 typed change): the shape is refused before any I/O (IpStageChange.cs:161 ParseChange: the stage, "
             + "the closed reason and the approval columns only; the lifecycle is refused by name); the stored right is read AS THE CALLER through "
             + "IDataverseUserClient (IpStageChange.cs:173, IpKeyFieldChange.ReadStoredAsync; a 403 or 404 is the one 404); the classification and status checks read the "
-            + "stage, closed-reason and linked records as the caller (IpStageChange.cs:187, OwnedChildWrite.CallerDisplayRecords); every move out of Planned reads the filing type's creating-action code as the caller and needs the base date that code names (task 062, owner 2026-12-17; a failed read refuses); the acting user for the approval stamp is "
+            + "stage, closed-reason and linked records as the caller (IpStageChange.cs:187, OwnedChildWrite.CallerDisplayRecords); every move out of Planned (or from no stage into an active one) reads the filing type's creating-action code as the caller and needs the base date that code names (task 062, owner 2026-12-17; a failed read refuses); the acting user for the approval stamp is "
             + "WhoAmI as the caller (IpStageChange.cs:247); the routine write is the caller's own PATCH through IDataverseUserClient (IpStageChange.cs:277), conditional on the version read, so Dataverse "
             + "decides Write and Append on the right and on every record it binds. Task 023 criterion 4 slice B (owner option a; uac-r2 conditions): a NON-ROUTINE close "
-            + "(IpStageChange.cs:235, after every check above) is checked AS THE CALLER through CallerRecordAccessProbe (OBO RetrievePrincipalAccess, IpStageChange.cs:560: "
+            + "(IpStageChange.cs:235, after every check above) is checked AS THE CALLER through CallerRecordAccessProbe (OBO RetrievePrincipalAccess, IpStageChange.cs:572: "
             + "Write and Append on the right, AppendTo on the stage and closed reason; a denial is 403, an unknown answer 403 ip_close_access_unverified, nothing written), "
-            + "approval columns in its body are refused (:466), the acting person is WhoAmI as the caller (:488), and only then the writer identity (Spaarke Ontology "
-            + "Service, DecisionRecordWriter.CommitIpCloseAsync :510) sends the right's version-conditional update (the fixed NonRoutineCloseColumns, built server-side, "
-            + "BuildCloseUpdate :622) and the Decision Record's create in ONE ExecuteTransaction. Known limit: rights checked before the write can change in between. "
+            + "approval columns in its body are refused (:478), the acting person is WhoAmI as the caller (:500), and only then the writer identity (Spaarke Ontology "
+            + "Service, DecisionRecordWriter.CommitIpCloseAsync :522) sends the right's version-conditional update (the fixed NonRoutineCloseColumns, built server-side, "
+            + "BuildCloseUpdate :634) and the Decision Record's create in ONE ExecuteTransaction. Known limit: rights checked before the write can change in between. "
             + "Task 062: after the committed move out of Planned, the creating Action (CONFIRMED) is written app-only as an sprk_event (a fixed body; AppendTo on the right is checked as the caller first, IpCreatingActionRaiser) and handed to the rules engine; a failure never changes this answer."),
         // ---- IP module lookups: added by spaarke-ip-module-r1 task 028 (allowed-parents is credited by its record filter, so it has no entry) ----
         new HandlerDecision("GET /api/ip/lookups/offices", "OfficesAsync", "IDataverseUserClient", Array.Empty<string>(),
