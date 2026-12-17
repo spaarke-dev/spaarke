@@ -570,7 +570,7 @@ public class IpActionEntryTests
         rig.Eval.Executor.Requests.Should().BeEmpty();
     }
 
-    [Fact(DisplayName = "F2 (job, must-not-fire): an unchanged IP Action evaluates and completes; the job reads only the code's own column")]
+    [Fact(DisplayName = "F2 (job, must-not-fire): an unchanged IP Action evaluates and completes, though the other column differs; the job re-reads the right's filing type and the filing type's creating code")]
     public async Task TheJob_AnUnchangedAction_Completes()
     {
         var rig = await Rig.CreateAsync(NationalPhase);
@@ -581,7 +581,10 @@ public class IpActionEntryTests
 
         rig.Eval.Rows.Mock.Invocations
             .Where(i => i.Method.Name == nameof(IGenericEntityService.RetrieveAsync) && (string)i.Arguments[0] == IpCreatingActionColumns.RightTable)
-            .Select(i => (string[])i.Arguments[2]).Should().ContainEquivalentOf(new[] { IpCreatingActionColumns.RightNationalPhaseEntryDate });
+            .Should().HaveCount(2, "once at the raise, once in the job");
+        rig.Eval.Rows.Mock.Invocations
+            .Where(i => i.Method.Name == nameof(IGenericEntityService.RetrieveAsync) && (string)i.Arguments[0] == IpCreatingActionColumns.FilingTypeTable)
+            .Should().HaveCount(2, "the creating code is re-read in the job (review F1), never taken from the Action");
     }
 
     [Fact(DisplayName = "F2 (job, must-not-fire): an Action this application did not create (a person's, from any other producer) is outside the check")]
@@ -594,6 +597,92 @@ public class IpActionEntryTests
 
         (await rig.Eval.Handler().ProcessAsync(rig.Submitted.Single(), CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
     }
+
+    [Theory(DisplayName = "F2 review F1 (job): a person who edits the code after the raise (to an unmapped code, a case variant, or the other mapped code; with the date edited, set to the other column's, or unchanged) is refused, never evaluated")]
+    [InlineData("ASSET.REGISTRATION.RECORDED", "edited")]
+    [InlineData("asset.filing.recorded", "edited")]
+    [InlineData(NationalPhase, "otherColumn")]
+    [InlineData("ASSET.REGISTRATION.RECORDED", "unchanged")]
+    [InlineData("asset.filing.recorded", "unchanged")]
+    [InlineData(NationalPhase, "unchanged")]
+    public async Task TheJob_RefusesACodeEditedAfterTheRaise(string editedCode, string date)
+    {
+        var rig = await Rig.CreateAsync(Filing);
+        rig.RightRow[IpCreatingActionColumns.RightNationalPhaseEntryDate] = BaseDate.AddYears(2);
+        var raised = await rig.RaiseAsync(IpActionTrigger.Created);
+        raised.State.Should().Be(IpActionEntryState.Enqueued);
+        rig.Action["sprk_eventtypecode"] = editedCode;
+        // "unchanged": the code alone is edited and the date still is the right's filing date (only the creating-code check refuses it).
+        rig.Action[EngineEventColumns.BaseDate] = date switch { "otherColumn" => BaseDate.AddYears(2), "edited" => BaseDate.AddDays(-9), _ => BaseDate };
+
+        await rig.Eval.Handler().ProcessAsync(rig.Submitted.Single(), CancellationToken.None);
+
+        var state = rig.Eval.StoredState(raised.RunId!.Value);
+        state.Status.Should().Be(RulesRunStatus.Failed);
+        state.ErrorCode.Should().Be(EvaluateActionJobHandler.BaseDateMismatchCode);
+        rig.Eval.Executor.Requests.Should().BeEmpty("nothing is planned from a code or date the person wrote");
+    }
+
+    [Fact(DisplayName = "F2 review F2 (job): a mismatch and a fault are logged apart, each with its own event id; the fault carries its type name, never its message")]
+    public async Task TheJob_LogsAMismatchAndAFaultApart()
+    {
+        var mismatch = await Rig.CreateAsync(Filing);
+        await mismatch.RaiseAsync(IpActionTrigger.Created);
+        mismatch.Action[EngineEventColumns.BaseDate] = BaseDate.AddDays(1);
+        var mismatchLog = new CapturingLogger<EvaluateActionJobHandler>();
+        await mismatch.Eval.Handler(logger: mismatchLog).ProcessAsync(mismatch.Submitted.Single(), CancellationToken.None);
+        mismatchLog.Entries.Should().ContainSingle(e => e.Event == RulesEvaluationEvents.BaseDateRefused)
+            .Which.Message.Should().Contain(EvaluateActionJobHandler.BaseDateMismatchCode);
+        mismatchLog.Entries.Should().NotContain(e => e.Event == RulesEvaluationEvents.BaseDateUnavailable);
+
+        var fault = await Rig.CreateAsync(Filing);
+        await fault.RaiseAsync(IpActionTrigger.Created);
+        fault.Eval.Rows.Mock.Setup(e => e.RetrieveAsync(IpCreatingActionColumns.RightTable, It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("secret detail"));
+        var faultLog = new CapturingLogger<EvaluateActionJobHandler>();
+        await fault.Eval.Handler(logger: faultLog).ProcessAsync(fault.Submitted.Single(), CancellationToken.None);
+        var entry = faultLog.Entries.Should().ContainSingle(e => e.Event == RulesEvaluationEvents.BaseDateUnavailable).Subject;
+        entry.Message.Should().Contain(nameof(TimeoutException)).And.Contain(EvaluateActionJobHandler.BaseDateUnavailableCode).And.NotContain("secret detail");
+        faultLog.Entries.Should().NotContain(e => e.Event == RulesEvaluationEvents.BaseDateRefused);
+    }
+
+    [Fact(DisplayName = "F2 review F3: an unknown application identity is Unavailable (retryable), never 'not IP's' (fail closed)")]
+    public async Task TheCheck_AnEmptyApplicationIdentity_IsUnavailable()
+    {
+        var rig = await Rig.CreateAsync(Filing);
+        rig.Eval.Rows.Mock.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Guid.Empty);
+
+        var result = await CheckAsync(rig, Filing);
+
+        result.Check.Should().Be(IpBaseDateCheck.Unavailable);
+        result.FaultType.Should().NotBeNullOrEmpty();
+    }
+
+    [Theory(DisplayName = "F2 review known limit: an engine row carrying an IP code is a mismatch; an engine row with any other code is not checked (must-not-fire)")]
+    [InlineData(Filing, true)]
+    [InlineData(NationalPhase, true)]
+    [InlineData("US.PAT.MAINT.FEE.PAID", false)]
+    public async Task TheCheck_AnEngineRow(string code, bool refused)
+    {
+        var expected = refused ? IpBaseDateCheck.Mismatch : IpBaseDateCheck.NotIpAction;
+        var rig = await Rig.CreateAsync(Filing);
+        rig.Action[EngineEventColumns.Source] = new OptionSetValue(EngineEventColumns.EngineSourceValue);
+
+        (await CheckAsync(rig, code)).Check.Should().Be(expected);
+    }
+
+    [Fact(DisplayName = "F2 review F1 (must-not-fire): an unchanged IP Action matches; an Action this application did not create is not IP's whatever its code")]
+    public async Task TheCheck_Scope()
+    {
+        var rig = await Rig.CreateAsync(Filing);
+        (await CheckAsync(rig, Filing)).Check.Should().Be(IpBaseDateCheck.Matches);
+
+        rig.Action["createdby"] = new EntityReference("systemuser", RunRowsFake.Person);
+        (await CheckAsync(rig, Filing)).Check.Should().Be(IpBaseDateCheck.NotIpAction);
+    }
+
+    private static Task<IpBaseDateResult> CheckAsync(Rig rig, string code) =>
+        IpActionEntry.CheckBaseDateAsync(rig.Eval.Rows.Service, ActionId, null, code, Right, new NodaTime.LocalDate(BaseDate.Year, BaseDate.Month, BaseDate.Day), CancellationToken.None);
 
     [Fact(DisplayName = "F2: the job's codes are distinct and fit sprk_errorcode (50)")]
     public void TheJobBaseDateCodes_FitTheColumn() =>

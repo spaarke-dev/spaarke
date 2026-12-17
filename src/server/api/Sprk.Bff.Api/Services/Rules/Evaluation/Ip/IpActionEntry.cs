@@ -130,16 +130,31 @@ internal static class IpActionEntryCodes
     ];
 }
 
-/// <summary>The answer of <see cref="IpActionEntry.CheckBaseDateAsync"/> (uac-r2 IP 062 pass 2 F2).</summary>
+/// <summary>The answer of <see cref="IpActionEntry.CheckBaseDateAsync"/>: its state and, when <see cref="IpBaseDateCheck.Unavailable"/>, the fault's type name.</summary>
+internal sealed record IpBaseDateResult(IpBaseDateCheck Check, string? FaultType = null)
+{
+    internal static readonly IpBaseDateResult NotIpAction = new(IpBaseDateCheck.NotIpAction);
+
+    internal static readonly IpBaseDateResult Matches = new(IpBaseDateCheck.Matches);
+
+    internal static readonly IpBaseDateResult Mismatch = new(IpBaseDateCheck.Mismatch);
+
+    internal static IpBaseDateResult Unavailable(string faultType) => new(IpBaseDateCheck.Unavailable, faultType);
+}
+
+/// <summary>The state of <see cref="IpActionEntry.CheckBaseDateAsync"/> (uac-r2 IP 062 pass 2 F2).</summary>
 internal enum IpBaseDateCheck
 {
-    /// <summary>Not IP's creating Action (an engine row, one this application did not create, or a code IP maps to no right date): not checked.</summary>
+    /// <summary>Not IP's creating Action (an engine row with no IP code, or an Action this application did not create): not checked.</summary>
     NotIpAction,
 
     /// <summary>IP's creating Action, and its base date is its right's date for its code.</summary>
     Matches,
 
-    /// <summary>IP's creating Action, and its base date is not its right's date for its code (or that date is empty, or the right is gone).</summary>
+    /// <summary>
+    /// IP's creating Action whose code is not its right's filing type's mapped creating code, or whose base date is not the right's date for it
+    /// (that date empty, the right or filing type gone included); or an engine row carrying an IP code.
+    /// </summary>
     Mismatch,
 
     /// <summary>A read faulted, or the application's identity is unknown: never read as "not IP's"; the caller retries.</summary>
@@ -443,23 +458,30 @@ internal class IpActionEntry
     }
 
     /// <summary>
-    /// uac-r2 IP 062 pass 2 F2: whether <paramref name="baseDate"/>, the date a caller is about to evaluate Action
-    /// <paramref name="actionEventId"/> on, is its right's own date, for IP's creating Action, read app-only now. Used by the evaluate job (again
-    /// after the raise) and by recalculation (<see cref="ActionPlanEvaluator"/>), both of which evaluate on the Action's stored
-    /// <c>sprk_basedate</c>, which people with Write on <c>sprk_event</c> can edit. IP's creating Action is one that is not an engine row
-    /// (<see cref="EvaluateActionJobHandler.ClaimsEngine"/>), was created by this application, and has a code IP maps to a right date
-    /// (<see cref="IpCreatingActionBaseDate.RightDateColumnOf"/>); every other Action is <see cref="IpBaseDateCheck.NotIpAction"/>.
+    /// uac-r2 IP 062 pass 2 F2 (and its review, F1): whether Action <paramref name="actionEventId"/> may be evaluated on
+    /// <paramref name="typeCode"/> and <paramref name="baseDate"/>, the code and date a caller is about to evaluate it on, read app-only now.
+    /// Used by the evaluate job (again after the raise) and by recalculation (<see cref="ActionPlanEvaluator"/>), both of which evaluate on the
+    /// Action's stored <c>sprk_eventtypecode</c> and <c>sprk_basedate</c>, which people with Write on <c>sprk_event</c> can edit.
+    /// <list type="bullet">
+    /// <item><b>Scope by identity, never by code</b> (review F1: a person can edit the code out of a mapped value): every Action that is not an
+    /// engine row (<see cref="EvaluateActionJobHandler.ClaimsEngine"/>) and was created by this application is IP's creating Action, the only
+    /// such Action any evaluate producer submits (<c>EvaluateActionProducerGuardTests</c>). Its code must be, ordinally after trimming, its
+    /// right's filing type's creating Action code; that code must map to a right date column
+    /// (<see cref="IpCreatingActionBaseDate.RightDateColumnOf"/>); and the date must be the right's date in that column. Anything else is
+    /// <see cref="IpBaseDateCheck.Mismatch"/> (final), the right, filing type or code being gone included.</item>
+    /// <item>An engine row carrying a code IP maps is <see cref="IpBaseDateCheck.Mismatch"/> too (review known limit: a person who writes the
+    /// engine stamps onto IP's Action would otherwise skip the check; no engine completion Action records an IP creating code). Any other
+    /// engine row, and any Action this application did not create, is <see cref="IpBaseDateCheck.NotIpAction"/>.</item>
+    /// </list>
     /// <paramref name="actionRow"/> is the caller's own read of the Action when it selected <see cref="ActionColumns"/>' engine and creator
-    /// columns (the job); null reads them here (recalculation, whose read does not select the engine's columns). Never throws except for the
-    /// caller's cancellation.
+    /// columns (the job); null reads them here (recalculation, whose read does not select the engine's columns). A fault, or an unknown
+    /// application identity, is <see cref="IpBaseDateCheck.Unavailable"/> with the exception's type name (never its message). Never throws
+    /// except for the caller's cancellation.
     /// </summary>
-    internal static async Task<IpBaseDateCheck> CheckBaseDateAsync(
+    internal static async Task<IpBaseDateResult> CheckBaseDateAsync(
         IGenericEntityService entities, Guid actionEventId, Entity? actionRow, string? typeCode, Guid rightId, NodaTime.LocalDate baseDate, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(entities);
-        if (IpCreatingActionBaseDate.RightDateColumnOf(typeCode) is not { } column)
-            return IpBaseDateCheck.NotIpAction;
-
         try
         {
             Entity action;
@@ -470,33 +492,48 @@ internal class IpActionEntry
             }
             catch (Exception ex) when (RecordContainerResolver.IsRecordNotFoundInChain(ex))
             {
-                return IpBaseDateCheck.Mismatch; // gone since the caller read it: nothing to evaluate on
+                return IpBaseDateResult.Mismatch; // gone since the caller read it: nothing to evaluate on
             }
 
             if (EvaluateActionJobHandler.ClaimsEngine(action))
-                return IpBaseDateCheck.NotIpAction;
+                return IpCreatingActionBaseDate.RightDateColumnOf(typeCode) is null ? IpBaseDateResult.NotIpAction : IpBaseDateResult.Mismatch;
 
             var app = await entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
             if (app == Guid.Empty)
-                return IpBaseDateCheck.Unavailable;
+                return IpBaseDateResult.Unavailable("NoApplicationIdentity");
             if (action.GetAttributeValue<EntityReference>(RunRecorder.CreatedByColumn)?.Id != app)
-                return IpBaseDateCheck.NotIpAction;
+                return IpBaseDateResult.NotIpAction;
 
-            Entity right;
-            try
-            {
-                right = await entities.RetrieveAsync(IpCreatingActionColumns.RightTable, rightId, [column], ct).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (RecordContainerResolver.IsRecordNotFoundInChain(ex))
-            {
-                return IpBaseDateCheck.Mismatch;
-            }
+            // IP's creating Action: its code is its right's filing type's creating code, mapped, and its date is the right's own.
+            var right = await RetrieveOrNullAsync(entities, IpCreatingActionColumns.RightTable, rightId,
+                [IpCreatingActionColumns.RightFilingType, .. IpCreatingActionBaseDate.RightDateColumns], ct).ConfigureAwait(false);
+            if (right?.GetAttributeValue<EntityReference>(IpCreatingActionColumns.RightFilingType)?.Id is not { } filingTypeId || filingTypeId == Guid.Empty)
+                return IpBaseDateResult.Mismatch;
 
-            return IpCreatingActionBaseDate.Matches(right, typeCode, baseDate) ? IpBaseDateCheck.Matches : IpBaseDateCheck.Mismatch;
+            var filingType = await RetrieveOrNullAsync(entities, IpCreatingActionColumns.FilingTypeTable, filingTypeId, [IpCreatingActionColumns.CreatingActionCode], ct)
+                .ConfigureAwait(false);
+            var creatingCode = filingType?.GetAttributeValue<string>(IpCreatingActionColumns.CreatingActionCode)?.Trim();
+            if (creatingCode is not { Length: > 0 } || !string.Equals(typeCode?.Trim(), creatingCode, StringComparison.Ordinal))
+                return IpBaseDateResult.Mismatch;
+
+            return IpCreatingActionBaseDate.Matches(right, creatingCode, baseDate) ? IpBaseDateResult.Matches : IpBaseDateResult.Mismatch;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return IpBaseDateCheck.Unavailable;
+            return IpBaseDateResult.Unavailable(ex.GetType().Name);
+        }
+    }
+
+    /// <summary>The row app-only, or null when it does not exist (any other fault propagates).</summary>
+    private static async Task<Entity?> RetrieveOrNullAsync(IGenericEntityService entities, string table, Guid id, string[] columns, CancellationToken ct)
+    {
+        try
+        {
+            return await entities.RetrieveAsync(table, id, columns, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (RecordContainerResolver.IsRecordNotFoundInChain(ex))
+        {
+            return null;
         }
     }
 

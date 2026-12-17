@@ -276,14 +276,17 @@ internal sealed class ActionPlanEvaluator
         if (!string.Equals(typeCode, trusted.TypeCode?.Trim(), StringComparison.Ordinal))
             return ActionPlanEvaluation.Unevaluated(ActionEvaluationCodes.TypeMismatch);
 
-        // 1b. uac-r2 IP 062 pass 2 F2: IP's creating Action is evaluated only on its right's own date for its code (people can edit
-        //     sprk_basedate). Any other Action is not checked. A fault is passing (retried, nothing stored), as for the open blocks below.
-        switch (await IpActionEntry.CheckBaseDateAsync(_entities, actionId, null, typeCode, right, base0, ct).ConfigureAwait(false))
+        // 1b. uac-r2 IP 062 pass 2 F2: IP's creating Action (scoped by identity, review F1) is evaluated only on its right's filing type's
+        //     creating code and the right's own date (people can edit both columns). A fault is passing (retried, nothing stored), as for the
+        //     open blocks below.
+        var baseDateCheck = await IpActionEntry.CheckBaseDateAsync(_entities, actionId, null, typeCode, right, base0, ct).ConfigureAwait(false);
+        if (baseDateCheck.Check == IpBaseDateCheck.Mismatch)
+            return ActionPlanEvaluation.Unevaluated(ActionEvaluationCodes.BaseDateMismatch);
+        if (baseDateCheck.Check == IpBaseDateCheck.Unavailable)
         {
-            case IpBaseDateCheck.Mismatch:
-                return ActionPlanEvaluation.Unevaluated(ActionEvaluationCodes.BaseDateMismatch);
-            case IpBaseDateCheck.Unavailable:
-                return ActionPlanEvaluation.Unevaluated(ActionEvaluationCodes.BaseDateUnavailable);
+            _logger.LogWarning("[RULES-RIGHT] Action {ActionId}: its base date could not be checked ({ExceptionType}, {Code}).",
+                actionId, baseDateCheck.FaultType, ActionEvaluationCodes.BaseDateUnavailable);
+            return ActionPlanEvaluation.Unevaluated(ActionEvaluationCodes.BaseDateUnavailable);
         }
 
         // 2. The facts of the trusted right, as the caller. A read fault propagates (passing); a contract version this build cannot read is final.

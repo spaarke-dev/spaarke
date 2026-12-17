@@ -333,6 +333,32 @@ public class ActionPlanEvaluatorTests
         ActionEvaluationCodes.Final.Should().Contain(evaluated.Code!, "recalculation counts it");
     }
 
+    [Theory(DisplayName = "uac-r2 IP 062 F2 review F1 (must-fire): a person who edits the code after the run (unmapped, a case variant, or the other mapped code with the right's date for it) is base_date_mismatch, not accepted on the edited code")]
+    [InlineData("ASSET.REGISTRATION.RECORDED", "edited")]
+    [InlineData("asset.filing.recorded", "edited")]
+    [InlineData("ASSET.NATIONAL_PHASE_ENTRY.RECORDED", "otherColumn")]
+    [InlineData("ASSET.REGISTRATION.RECORDED", "unchanged")]
+    [InlineData("ASSET.NATIONAL_PHASE_ENTRY.RECORDED", "unchanged")]
+    public async Task AnIpAction_WhoseCodeWasEdited_IsNotEvaluated(string editedCode, string date)
+    {
+        var rig = await IpShapedRigAsync();
+        rig.Rows.Rows[Right][IpCreatingActionColumns.RightNationalPhaseEntryDate] = new DateTime(2029, 5, 5);
+        var action = rig.Rows.Rows[EvaluationRig.ActionId];
+        action["sprk_eventtypecode"] = editedCode;
+        action["sprk_basedate"] = date switch
+        {
+            "otherColumn" => new DateTime(2029, 5, 5),
+            "edited" => new DateTime(2020, 1, 1),
+            _ => action["sprk_basedate"], // the code alone is edited
+        };
+
+        var evaluated = await rig.EvaluateAsync();
+
+        evaluated.Plan.Should().BeNull();
+        evaluated.Code.Should().BeOneOf(ActionEvaluationCodes.BaseDateMismatch, ActionEvaluationCodes.TypeMismatch);
+        ActionEvaluationCodes.Final.Should().Contain(evaluated.Code!);
+    }
+
     [Fact(DisplayName = "uac-r2 IP 062 F2: a fault reading the right's date is base_date_unavailable (passing: retried, nothing stored), never an evaluation")]
     public async Task AnIpAction_ARightDateReadFault_IsPassing()
     {
@@ -390,8 +416,19 @@ public class ActionPlanEvaluatorTests
         public List<QueryExpression> Queries { get; } = [];
 
         /// <summary>The IP right row with its filing date (the base date of <see cref="IpCreatingActionBaseDate.FilingCode"/>).</summary>
-        public void AddIpRight(Guid right, DateTime filingDate) =>
-            Rows.Rows[right] = new Entity(IpCreatingActionColumns.RightTable, right) { [IpCreatingActionColumns.RightFilingDate] = filingDate };
+        public void AddIpRight(Guid right, DateTime filingDate)
+        {
+            var filingType = Guid.Parse("f1100000-0000-4000-8000-000000000413");
+            Rows.Rows[right] = new Entity(IpCreatingActionColumns.RightTable, right)
+            {
+                [IpCreatingActionColumns.RightFilingType] = new EntityReference(IpCreatingActionColumns.FilingTypeTable, filingType),
+                [IpCreatingActionColumns.RightFilingDate] = filingDate,
+            };
+            Rows.Rows[filingType] = new Entity(IpCreatingActionColumns.FilingTypeTable, filingType)
+            {
+                [IpCreatingActionColumns.CreatingActionCode] = IpCreatingActionBaseDate.FilingCode,
+            };
+        }
 
         public ActionPlanEvaluator Evaluator =>
             new(Rows.Service, Eval.Recorder, Eval.Store.Store, Eval.Time, NullLogger<ActionPlanEvaluator>.Instance);

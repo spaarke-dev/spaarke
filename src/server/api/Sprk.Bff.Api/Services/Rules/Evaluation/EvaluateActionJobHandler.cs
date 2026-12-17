@@ -84,6 +84,15 @@ public static class RulesEvaluationEvents
     /// evaluated or written and no run row was created. The code says why; ids only.
     /// </summary>
     public static readonly EventId ActionRightRefused = new(50513, nameof(ActionRightRefused));
+
+    /// <summary>
+    /// Warning (uac-r2 IP 062 pass 2 F2): IP's creating Action is not evaluated: its code is not its right's mapped creating code or its base
+    /// date is not the right's own (a person's edit), or an engine row carries an IP code. The run is failed, never retried. Ids and the code only.
+    /// </summary>
+    public static readonly EventId BaseDateRefused = new(50514, nameof(BaseDateRefused));
+
+    /// <summary>Warning (uac-r2 IP 062 pass 2 F2): the base-date check could not read what it needs (the fault's type name only). The delivery is retried.</summary>
+    public static readonly EventId BaseDateUnavailable = new(50515, nameof(BaseDateUnavailable));
 }
 
 /// <summary>
@@ -424,23 +433,26 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             return await FailAsync(job, recorder, state, "rules.action.incomplete", retryable: false, stopwatch, ct).ConfigureAwait(false);
         }
 
-        // 2a. uac-r2 IP 062 pass 2 F2: IP's creating Action is evaluated only on its right's own date. People hold Write on sprk_event, so
-        //     the date IpActionEntry checked at the raise may have been edited since; it is checked again here, on the date this delivery
-        //     evaluates. Scope: an Action that is not the engine's, was created by this application and has a code IP maps to a right date
-        //     (the only person-side Actions any producer submits today come from IpActionEntry). A resumed plan (above) was checked when evaluated.
+        // 2a. uac-r2 IP 062 pass 2 F2: IP's creating Action is evaluated only on its right's filing type's creating code and the right's own
+        //     date. People hold Write on sprk_event, so the code and date IpActionEntry checked at the raise may have been edited since; they
+        //     are checked again here, on the values this delivery evaluates. Scoped by identity, never by code (review F1): every app-created
+        //     Action that is not the engine's is IP's (IpActionEntry.CheckBaseDateAsync). A resumed plan (above) was checked when evaluated.
         var baseDateCheck = await IpActionEntry.CheckBaseDateAsync(entities, payload.ActionEventId, action.Row, action.TypeCode, rightId, baseDate, ct)
             .ConfigureAwait(false);
-        if (baseDateCheck switch
+        if (baseDateCheck.Check == IpBaseDateCheck.Mismatch)
         {
-            IpBaseDateCheck.Mismatch => BaseDateMismatchCode,
-            IpBaseDateCheck.Unavailable => BaseDateUnavailableCode,
-            _ => null,
-        } is { } baseDateCode)
+            _logger.LogWarning(RulesEvaluationEvents.BaseDateRefused,
+                "[RULES-EVAL] run {RunId}: Action {ActionEventId}: its code or base date is not its right's own ({Code}); nothing evaluated; not retried.",
+                runId, payload.ActionEventId, BaseDateMismatchCode);
+            return await FailAsync(job, recorder, state, BaseDateMismatchCode, retryable: false, stopwatch, ct).ConfigureAwait(false);
+        }
+
+        if (baseDateCheck.Check == IpBaseDateCheck.Unavailable)
         {
-            _logger.LogWarning(
-                "[RULES-EVAL] run {RunId}: Action {ActionEventId}: its base date is not its right's own date for its code ({Code}); nothing evaluated.",
-                runId, payload.ActionEventId, baseDateCode);
-            return await FailAsync(job, recorder, state, baseDateCode, retryable: baseDateCode == BaseDateUnavailableCode, stopwatch, ct).ConfigureAwait(false);
+            _logger.LogWarning(RulesEvaluationEvents.BaseDateUnavailable,
+                "[RULES-EVAL] run {RunId}: Action {ActionEventId}: its base date could not be checked ({ExceptionType}, {Code}); nothing evaluated; retried.",
+                runId, payload.ActionEventId, baseDateCheck.FaultType, BaseDateUnavailableCode);
+            return await FailAsync(job, recorder, state, BaseDateUnavailableCode, retryable: true, stopwatch, ct).ConfigureAwait(false);
         }
 
         // The payload's as-of when it names one (StartAsync refused a run that holds another); else the first delivery's, from a verified row.
