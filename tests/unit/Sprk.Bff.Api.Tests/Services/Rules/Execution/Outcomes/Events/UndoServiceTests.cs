@@ -71,6 +71,38 @@ public sealed class UndoServiceTests
     }
 
     [Fact]
+    public async Task Undo_LeavesOutATaskMissedChild_ButStillListsAnOrdinaryOne()
+    {
+        // #4365: SYS.TASK.MISSED records that a deadline passed; undoing the completion must not cancel that record.
+        var missed = Guid.Parse("40300000-0000-4000-8000-000000000204");
+        _created.Add(Untouched(NextRenewal, (CreateTaskHandler.TypeCodeColumn, "RENEWAL.NEXT")));
+        _created.Add(Untouched(missed, (CreateTaskHandler.TypeCodeColumn, TaskMissedAction.TypeCode)));
+
+        var decision = await Service().DecideAsync(Completion, Right, CancellationToken.None);
+
+        decision.State.Should().Be(UndoState.Ready);
+        decision.Rows.Should().Equal([NextRenewal], "the ordinary child is listed and the missed record is not");
+        // The fake ignores column sets, so pin that the read asks for the type code the filter reads.
+        _dataverse.Verify(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.Criteria.Conditions.Single().AttributeName == EngineEventColumns.SourceAction
+            && q.ColumnSet.Columns.Contains(CreateTaskHandler.TypeCodeColumn)), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Undo_ATaskMissedChildAPersonChanged_DoesNotRefuseTheUndo()
+    {
+        // The record is left out whether touched or not: a person's edit of it must not hold the undo of the real children.
+        var missed = Guid.Parse("40300000-0000-4000-8000-000000000204");
+        _created.Add(Untouched(NextRenewal));
+        _created.Add(Untouched(missed, (CreateTaskHandler.TypeCodeColumn, TaskMissedAction.TypeCode), (UndoService.ModifiedByColumn, new EntityReference("systemuser", Person))));
+
+        var decision = await Service().DecideAsync(Completion, Right, CancellationToken.None);
+
+        decision.State.Should().Be(UndoState.Ready);
+        decision.Rows.Should().Equal([NextRenewal]);
+        decision.Touched.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task Undo_RefusesWhenThatRenewalHasBeenEdited_AndNamesIt()
     {
         _created.Add(Untouched(NextRenewal, (UndoService.ModifiedByColumn, new EntityReference("systemuser", Person))));

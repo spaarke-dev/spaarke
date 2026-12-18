@@ -276,13 +276,15 @@ internal class IpActionEntry
 
     /// <summary>
     /// How long <c>ServiceBusJobProcessor</c> renews a message's lock: its <c>MaxAutoLockRenewalDuration</c> (10 minutes,
-    /// <c>Services/Jobs/ServiceBusJobProcessor.cs</c>, an inline value there, so it is restated here).
+    /// <c>Services/Jobs/ServiceBusJobProcessor.cs</c>, an inline value there, so it is restated here and pinned to it by
+    /// <c>IpActionEntryStaleWindowSourcePinTests</c>, #4386).
     /// </summary>
     internal static readonly TimeSpan ProcessorLockRenewal = TimeSpan.FromMinutes(10);
 
     /// <summary>
     /// The jobs queue's own lock duration, which a lock keeps after its last renewal: <c>lockDuration: 'PT5M'</c>
-    /// (<c>infrastructure/bicep/modules/service-bus.bicep</c>, line 41, every queue of the namespace, <c>sdap-jobs</c> included).
+    /// (<c>infrastructure/bicep/modules/service-bus.bicep</c>, line 41, every queue of the namespace, <c>sdap-jobs</c> included;
+    /// pinned to it by <c>IpActionEntryStaleWindowSourcePinTests</c>, #4386).
     /// </summary>
     internal static readonly TimeSpan QueueLockDuration = TimeSpan.FromMinutes(5);
 
