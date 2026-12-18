@@ -93,6 +93,13 @@ public static class RulesEvaluationEvents
 
     /// <summary>Warning (uac-r2 IP 062 pass 2 F2): the base-date check could not read what it needs (the fault's type name only). The delivery is retried.</summary>
     public static readonly EventId BaseDateUnavailable = new(50515, nameof(BaseDateUnavailable));
+
+    /// <summary>
+    /// Warning (counted; H-4, uac-r2 pass 1 F2): a completion Action's completed Task could not be named from trusted data (a Task-side code,
+    /// <c>CompletionRegardingCodes.TaskSide</c>). The Action is evaluated with no regarding, as before H-4, so only its <c>on: outcome</c> remedies
+    /// are lost; every other rule its code triggers (a next period, a close) is still planned. Ids and the code only.
+    /// </summary>
+    public static readonly EventId CompletionRegardingDropped = new(50516, nameof(CompletionRegardingDropped));
 }
 
 /// <summary>
@@ -580,16 +587,29 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
 
         // 4a. H-4: a completion Action (an engine Action, K3-trusted above, whose type code is a completion Action code of this release's catalog)
         //     is about the Task a person completed, named from trusted engine data only (CompletionRegarding; its block and member from the
-        //     open-block read below), so the release's on-outcome remedies fire. A completed Task that cannot be named fails the run with its code
-        //     (retried only for a read fault): never evaluated without its member, nothing planned from untrusted data.
+        //     open-block read below), so the release's on-outcome remedies fire. Nothing is regarded from untrusted data. uac-r2 pass 1 F2: a
+        //     completed Task that cannot be named (a Task-side code: deleted, re-opened, re-pointed, edited) is evaluated with NO regarding, as
+        //     before H-4 (counted Warning), so only its on-outcome remedies are lost, never the other rules its code triggers (FR-07's next
+        //     period). An untrusted Action still fails the run; a read fault is retried.
         Execution.Outcomes.Events.CompletionRegardingRead? completed = null;
         if (missed is null && ClaimsEngine(action.Row) && Execution.Outcomes.Events.CompletionRegarding.IsCompletionCode(content.Catalog, action.TypeCode))
         {
             completed = await Execution.Outcomes.Events.CompletionRegarding.ResolveAsync(entities, action.Row, action.TypeCode!, rightId, _logger, ct)
                 .ConfigureAwait(false);
             if (completed.Code is { } completedCode)
-                return await RefuseCompletedAsync(completedCode).ConfigureAwait(false);
+            {
+                if (!Execution.Outcomes.Events.CompletionRegardingCodes.TaskSide.Contains(completedCode))
+                    return await RefuseCompletedAsync(completedCode).ConfigureAwait(false);
+
+                DropCompletedRegarding(completedCode);
+                completed = null;
+            }
         }
+
+        void DropCompletedRegarding(string code) =>
+            _logger.LogWarning(RulesEvaluationEvents.CompletionRegardingDropped,
+                "[RULES-EVAL] run {RunId}: completion Action {ActionEventId}: its completed Task is not named from trusted data ({Code}); evaluated with no regarding (no on-outcome remedy).",
+                runId, payload.ActionEventId, code);
 
         async Task<JobOutcome> RefuseCompletedAsync(string code)
         {
@@ -626,10 +646,11 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         }
         else if (completed is not null)
         {
-            //  H-4: the completed Task's block and member as the read classified it, with the outcome its Action's key binds; left out: refused.
+            //  H-4: the completed Task's block and member as the read classified it, with the outcome its Action's key binds; left out: no
+            //  regarding (a Task-side code, uac-r2 pass 1 F2). The read had no member to force open, so its blocks are what master lists.
             (regarding, var identityCode) = completed.RegardingOf(openBlocks.Regarded);
             if (identityCode is not null)
-                return await RefuseCompletedAsync(identityCode).ConfigureAwait(false);
+                DropCompletedRegarding(identityCode);
         }
 
         // 5. Evaluate. Every rule of the release goes in: the evaluator selects versions and applies scope itself, and the rules of

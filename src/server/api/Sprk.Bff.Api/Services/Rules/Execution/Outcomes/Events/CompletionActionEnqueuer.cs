@@ -393,8 +393,9 @@ internal static class TaskMissedRegarding
 }
 
 /// <summary>
-/// H-4: why the evaluation of a completion Action was refused: its completed Task could not be named from trusted data (ADR-015; each fits
-/// <c>sprk_errorcode</c>, 50). Only <see cref="Unavailable"/> is retried; the rest fail the run.
+/// H-4: why a completion Action's completed Task could not be named from trusted data (ADR-015; each fits <c>sprk_errorcode</c>, 50).
+/// <see cref="ActionUntrusted"/> fails the run; <see cref="Unavailable"/> is retried; the Task-side codes (<see cref="TaskSide"/>) leave the
+/// Action evaluated with no regarding, as before H-4 (uac-r2 pass 1 F2: a refusal there would drop every other rule its code triggers).
 /// </summary>
 internal static class CompletionRegardingCodes
 {
@@ -434,6 +435,13 @@ internal static class CompletionRegardingCodes
     /// <summary>Every code, for the length test.</summary>
     internal static readonly IReadOnlyList<string> All =
         [ActionUntrusted, TaskNotFound, TaskUntrusted, OtherRight, NotCompleted, NoBlock, Identity, TooMany, Unavailable];
+
+    /// <summary>
+    /// uac-r2 pass 1 F2: the final codes about the completed Task (not the Action): the Action is evaluated with no regarding (a counted
+    /// Warning, <c>RulesEvaluationEvents.CompletionRegardingDropped</c>), so only its <c>on: outcome</c> remedies are lost.
+    /// </summary>
+    internal static readonly IReadOnlySet<string> TaskSide =
+        new HashSet<string>(StringComparer.Ordinal) { TaskNotFound, TaskUntrusted, OtherRight, NotCompleted, Identity, TooMany };
 }
 
 /// <summary>
@@ -472,8 +480,9 @@ internal sealed record CompletionRegardingRead(Guid? TaskEventId, bool InBlock, 
 /// <see cref="MaxCandidates"/> refuses), K3 again in memory, on the same right. (3) It really is this completion: closed with that outcome (the
 /// status and <c>sprk_completionoutcome</c> the closure writes) on the Action's base date (<c>ClosureService.StoredCloseDate</c>, the date the
 /// closure records the Action with). (4) Its block and member: the caller asks the open-block reader (the one owner of those checks); a Task the
-/// reader leaves out is refused <see cref="CompletionRegardingCodes.Identity"/>. A Task with no block id gives no regarding and no refusal. Any
-/// failure refuses the evaluation with a code (<see cref="CompletionRegardingCodes"/>); a read fault is retried.</para>
+/// reader leaves out is <see cref="CompletionRegardingCodes.Identity"/>. A Task with no block id gives no regarding and no code. Any failure is
+/// a code (<see cref="CompletionRegardingCodes"/>): an untrusted Action fails the run, a read fault is retried, and a Task-side code leaves the
+/// Action evaluated with no regarding (uac-r2 pass 1 F2).</para>
 /// <para><b>Which Actions.</b> The caller asks only for an Action the job trusts as the engine's (K3) whose type code is a completion Action code
 /// of the run's release catalog (<see cref="IsCompletionCode"/>). Today the only engine Actions enqueued for evaluation are completion and
 /// TaskMissed Actions (<c>EvaluateActionProducerGuardTests</c>).</para>
