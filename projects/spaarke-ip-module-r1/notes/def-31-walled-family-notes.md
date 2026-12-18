@@ -110,3 +110,7 @@ uac-r2 approved the lock half (a). The fixes to the containment half (b):
 | M11: ordinary-root catch disabled (filter matches only `ObjectDisposedException`) | `#4398: an ordinary root whose move pass throws is reported Failed; ...` (the run threw) |
 
 **Docs.** DEF-12 narrowed (here, the `defer-issues.md` index row and its section) to `sprk_securitybu` plus the live applies. `docs/guides/SECURE-PROJECT-ENVIRONMENT-SETUP.md` §7d has an IP paragraph beside the invoice one. The live-apply plan has a read-only step 0.
+
+## Dead removal deleted (uac-r2 AGREE at 733c050289, M5 equivalent)
+
+The modifiedon removal for roots with no described cascade in ListSecureRootsAsync is deleted. It had no effect: ChangedSince reads ModifiedOn only for records in Roots. After the change, the SecureChild and Issue4398 tests pass 1,725/0 and the build is 0/0.

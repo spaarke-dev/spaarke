@@ -2736,11 +2736,9 @@ public sealed class SecureChildReconciliationJob : IScheduledJob
 
             if (!AssignCascadeChildOwners.Describes(table))
             {
-                // #4398: counted, never reconciled (its pass would throw); its modifiedon goes too, so the recent-changes pass
-                // does not take it from the listing either.
+                // #4398: counted, never reconciled (its pass would throw). Not in Roots, so ChangedSince never reads its modifiedon;
+                // the recent-changes route filters it through Describes separately.
                 var distinct = ids.Distinct().ToList();
-                foreach (var id in distinct)
-                    modifiedOn.Remove((table, id));
                 if (distinct.Count > 0)
                     notDescribed[table] = distinct;
                 continue;
