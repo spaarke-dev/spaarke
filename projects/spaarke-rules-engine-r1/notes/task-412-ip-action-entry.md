@@ -218,3 +218,44 @@ All run in the t412 worktree at 29117bc727 (code) on 2026-12-16.
 | `IpActionEntryTests` + `ActionPlanEvaluatorTests` | 68 / 68 |
 | Seam `Sprk.Bff.Api.Tests.Seam.Rules` | 62 / 62 |
 | Full ArchTests | 3545 / 3545 (two new facts: the read-set pin and its controls) |
+
+## #4382 run lease (2026-12-17)
+
+Branch `work/spaarke-rules-engine-r1-runlease`. K1 and K11 above cite #4382 as the open lease; this section records the fix. The text above is left as written at the time.
+
+**Fix.** `RunRecorder.NoteExecutionStartedAsync(state, resumesStoredPlan, ct)` now refuses (`RunWriteOutcome.Superseded`, nothing written) when the STORED run already shows execution began, as well as when it is not InProgress. "Began" is one shared predicate, `RunRecorder.ExecutionBegan(RulesRunState)` (an Execution whose state is not `NothingToExecute`), moved from the handler's private `ExecutionBegan`; the handler and `InteractiveRulesService` both call it. The stored state is the one `ReadAsync` parses from `sprk_result` inside `WriteGuardedAsync`, so the decision and the write stay under the same row-version conditional update: a start that lands between this delivery's read and its write changes the version, the re-read sees it, and this delivery is refused. A stored result that does not parse as a run is refused too (fail closed: Superseded, nothing written, no execution; the next delivery's `StartAsync` then refuses the row as tampered, `Verify` "unreadable").
+
+**The resume exception (a design point the brief did not foresee).** The brief assumed `ResumeStoredPlanAsync` never calls `NoteExecutionStartedAsync`; it does (through `ExecuteAsync`), and so does the interactive commit that takes up a run whose earlier commit failed mid-execution. A plain "began → refuse" guard would have stopped every redelivery after a crash or a partial failure (7 existing resume tests and 1 interactive test go red, seeds S3/S4). So the caller says whether it resumes the stored plan: `resumesStoredPlan: true` from `ResumeStoredPlanAsync` and from a commit that took up a began run (`RunRecorder.ExecutionBegan(state)` before the commit overwrites the marker), `false` from a fresh evaluation. A resume is written over a began run only while the stored plan hash is still the one it resumes. A fresh evaluation is never written over a began run, even when its plan hash is the same.
+
+**Callers checked.**
+- `EvaluateActionJobHandler.ExecuteAsync` (first execution and resume): on Superseded it logs (`RunSuperseded`, ids only; wording now "is no longer open, or another delivery began executing it") and returns Success without executing. The run's plan belongs to the delivery that wrote the start, or to its redelivery, which resumes the stored plan.
+- `InteractiveRulesService.CommitAsync`: on Superseded it returns `RunConflict()` (409, "cannot take this commit. Preview again."), which stays true. The interactive pass key (`interactive`) is not the job's (`evaluate`), so a job delivery never shares a run with a commit; the case that now gets 409 is two concurrent commits of one run where the other wrote its start first. Before, both executed and the claims made the second a no-op.
+- `IpActionEntry`: the InProgress-not-stale check stays as it is (a second delivery would now evaluate for nothing); the comment and the class remarks say the recorder refuses a second execution start.
+- `RunRecorder.WriteGuardedAsync` shared Superseded log: now "({Status}) does not take this delivery's write (completed, failed, or executing under another delivery)", since an InProgress run can now refuse.
+
+**Tests.** New `tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Evaluation/RunExecutionLeaseTests.cs` (recorder: a began run refuses a fresh start for Started/Executed/Failed/NotExecuted, the same plan without resuming, a resume of another plan, an unreadable stored result, and a start that races another start through the row version; must-not-fire: no execution and NothingToExecute are written, and a resume of the stored plan is written; job: two live deliveries that both evaluated, with a release applied between them, execute once and the other returns success; the stored plan stays the executing delivery's). `InteractiveRulesServiceTests`: a commit whose run another commit began executing after this one took it up → 409 run_conflict, executor called once (by the other commit). `IpActionEntryTests`: one display name reworded (behaviour unchanged).
+
+**Seeding** (each break in real code, the run red, the file restored byte-equal; md5 checked after every seed):
+
+| Seed | Break | Red |
+|---|---|---|
+| S1 | guard back to `Status == InProgress` only (no `MayStartExecution`) | 11: every new must-fire (9 recorder cases, the job test, the interactive test) |
+| S2 | resume exception ignores the stored plan hash | 1: `Resuming_another_plan_than_the_stored_one_is_superseded` |
+| S3 | `ResumeStoredPlanAsync` passes `resumesStoredPlan: false` | 7 existing resume tests (crash resume, partial resume, final-delivery flag, the 411-pre zone tests) |
+| S4 | the interactive commit passes `resumesStoredPlan: false` | 1: `Commit_WhenTheExecutorFails_LeavesTheRunOpen_AndTheNextCommitFinishesIt` |
+| S5 | `ExecutionBegan` counts `NothingToExecute` as begun | 1: the must-not-fire `NothingToExecute` case |
+
+**Known limits.**
+- **L1** Two deliveries that both RESUME the same stored plan (two redeliveries of a crashed run, or a commit re-tried while another commit of the same plan is still running) can both execute it. Both run the same plan, so the intent-key claims stop duplicate Tasks; the lease forbids only a second, different plan.
+- **L2** A delivery refused by the new guard returns Success, so its message is completed. The delivery that wrote the start owns the run; if it then dies with its own message already settled, the run stays InProgress with the marker until it is re-raised (for IP's Actions: `IpActionEntry` after `InProgressStaleAfter`); a re-raise resumes the stored plan. This is the brief's choice (return Success on Superseded); a retryable outcome instead would trade this for L1-style concurrent resumes.
+- **L3** A second commit that loses the race gets 409 run_conflict where it used to get the committed result. The user previews again and the next commit resumes or finds the run complete.
+- §11: no new surface. `ExecutionBegan` moved from a private handler method to an internal static on `RunRecorder`; `NoteExecutionStartedAsync` gained a parameter (2 callers, both updated; no test double overrides it).
+
+**Gates** (2026-12-17):
+
+| Gate | Result |
+|---|---|
+| `dotnet format whitespace --folder --verify-no-changes` on the 7 changed .cs files | exit 0 |
+| BFF build `-warnaserror --no-incremental` | 0 warnings, 0 errors |
+| Unit `FullyQualifiedName~Services.Rules` | 2299 / 2299 |
+| Full ArchTests | 3552 / 3552 |
