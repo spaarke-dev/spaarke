@@ -15,11 +15,14 @@
 | DEF-9 | `sprk_purposekey` must reach every environment before the BFF build that reads it (task 034) | [#3964](https://github.com/spaarke-dev/spaarke/issues/3964) | OPEN: task 046 |
 | DEF-10 | Two `RecordTableRulesTests` pinned lists lacked the IP tables (tasks 034, 022) | none: fixed the same day | Resolved (task 030; checked at the wave-5 merge) |
 | DEF-11 | Atomic family + right create (E2) not built; needs a decision on deciding a right over a family not yet created (task 030) | to file | OPEN: owner decision; option (c) compensation stands meanwhile |
-| DEF-12 | Field security on the family's and right's access columns not applied in dev (task 030) | to file | OPEN: task 046, then a uac-r2-agreed lock-script extension; before task 031 |
+| DEF-12 | Field security on the family's and right's `sprk_securitybu` (task 030); the live applies of the #4391 and #4398 locks | to file | OPEN (narrowed 2026-12-18): `sprk_securitybu` decision, then the live applies; before task 031 |
 | DEF-13 | Core User linking ratchet and AccessPermissionTablesGuard fail until the IP tables are in SpaarkeMaster (task 030) | [#3954](https://github.com/spaarke-dev/spaarke/issues/3954) | OPEN: task 046 (same cause as DEF-4) |
 | DEF-14 | Storage under a family or right; documents regarding a right (task 030) | none: planned in task 032 | 1a BUILT (task 032c, notes/task-032c-notes.md); 2b open with task 031 |
 | DEF-15 | A right's own family copy is not re-derived outside the BFF; `sprk_familyid` not form-locked (task 030) | to file | OPEN: IP forms task + uac-r2 reconciliation |
 | DEF-16 | Deploy steps for the family as a core record (task 030) | to file | OPEN: IP release (main session with the owner) |
+| DEF-39 | A walled IP family aborted the secure-child reconciliation run (task 063); fixed in source on ip-r1/def-31-walled-family, live apply pending | IP module; uac-r2 reviews the reconciler change. Blocks the module merge | #4398 |
+| DEF-38 | sprk_iprenewal engine and decision columns writable only by the BFF (task 063) | IP module after #4228 | #4395 |
+| DEF-37 | Re-raise sweep for creating Actions that did not reach the rules engine (task 062) | IP module | #4390 |
 | DEF-36 | IP Right form trademark/design gaps: language, dates by type, goods text in class view, DesignFacts section (task 054) | IP module (forms) | #4115 |
 | DEF-35 | IP create wizard: family lookup cannot search by reference number (task 042) | IP module (wizard / lookups) | #4097 |
 | DEF-34 | International-number identity keys still office-blind outside WO (PCT/ at national offices, Madrid IR); follows DEF-27 | IP module (before onboarding imports with international-only rights) | #4091 |
@@ -229,6 +232,14 @@ Owner decision pending (asked 2026-12-09). Until then option (c) stands.
 **Failure scenario if dropped**: once task 031 lets a family be made secure, a user with Write on the family could change its flag or Access Permission outside the BFF's typed writer.
 
 **Owner of the next step**: task 046 (SpaarkeMaster), then a uac-r2-agreed extension of both lock scripts, their pins and the standing assertion, then `-Apply` / `-Verify` in dev (owner-approved step). Must land before task 031 ships.
+
+**Update 2026-12-18 (narrowed; DEF-39 #4398, uac-r2 pass 1):** two of the three columns are now locked in source.
+- `sprk_accesspermission` on `sprk_ipfamily` and `sprk_ipright`: #4391 (commit `b8d0609a2f`) added both to `AccessMarkerColumns` in `scripts/Set-DocumentPointerFieldSecurity.ps1`.
+- `sprk_issecure` on both tables: #4398 (`notes/def-31-walled-family-notes.md`, part (a)).
+
+What stays open under DEF-12:
+1. `sprk_securitybu` on both tables. It is not secured on `sprk_matter` either, so this needs a decision for every root, not an IP-only lock.
+2. The live applies of both locks in each environment with the IP module (`Set-AccessMarkerFieldSecurity.ps1` and `Set-SecureFlagFieldSecurity.ps1`, `-Apply` then `-Verify`; owner-approved steps). The order for the flag is in `notes/def-31-walled-family-notes.md`, "Live apply".
 
 ## DEF-13 — Two ArchTests fail until the IP tables are in SpaarkeMaster
 
@@ -446,7 +457,7 @@ Five secured columns on `sprk_importbatch` have no "BFF-Managed Field Readers/Wr
 
 **Suggested fix**: add the profile rows and cover the table in the source guard. **Blockers**: none.
 
-## DEF-29: re-raise sweep for creating Actions that did not reach the rules engine (from task 062 review)
+## DEF-37: re-raise sweep for creating Actions that did not reach the rules engine (from task 062 review)
 
 **Found**: 2026-12-17, uac-r2 pass 1 on task 062. **GitHub Issue**: https://github.com/spaarke-dev/spaarke/issues/4390. **Status**: Open. **Urgency**: medium (accepted as not built in 062; each later trigger retries).
 
@@ -456,7 +467,7 @@ A creating Action written but not accepted by the engine (Unavailable, or the re
 
 **Suggested fix**: an ADR-036 scheduled sweep that only re-raises existing Actions, under uac-r2's amended criterion. It must not create Actions; it reports dated rights with no Action, and repairs `ip_creating_action.id_foreign` rows. It needs uac-r2 review before its caller-pin entry. **Blockers**: 062 merged.
 
-## DEF-30: sprk_iprenewal engine and decision columns writable only by the BFF (from task 063)
+## DEF-38: sprk_iprenewal engine and decision columns writable only by the BFF (from task 063)
 
 **Found**: 2026-12-17, uac-r2 on task 063 (option b: generic PATCH as user). **GitHub Issue**: https://github.com/spaarke-dev/spaarke/issues/4395. **Status**: Open. **Urgency**: medium; known limit accepted by uac-r2. **Blockers**: #4228.
 
@@ -466,10 +477,16 @@ Users hold native Write on sprk_iprenewal, so engine-only and W5-only columns ar
 
 **Suggested fix**: access-marker field security on those columns, with sprk_iprenewal as a new target, once #4228 ships the profile in source. Until then W3 keys on the payload and creator, and restores engine values.
 
-## DEF-31: secure-child sweep would fail on a walled IP family (from task 063)
+## DEF-39: secure-child sweep would fail on a walled IP family (from task 063)
 
 **Found**: 2026-12-17, task 063b. **GitHub Issue**: https://github.com/spaarke-dev/spaarke/issues/4398. **Status**: Open. **Urgency**: blocks the IP module merge to master: (a) field-secure sprk_issecure on IP tables; (b) per-root containment in the reconciler. Full fix with task 031.
 
 **Failure scenario**: an IP user natively sets sprk_issecure on a family (the flag has no field security and IP User has Write); then `SecureChildReconciliationJob` lists it as a secure root, and `AssignCascadeChildOwners.TablesFor` throws "Not a secure root". The sweep fails.
 
 **Suggested fix**: register the IP family as a secure root, with its child tables, in task 031. Then enable the must-fire half of `IpRenewalWallAfterWriteTests`.
+
+**Merge blockers fixed in source on `ip-r1/def-31-walled-family` (2026-12-18; detail in `notes/def-31-walled-family-notes.md`)**:
+- (a) `sprk_issecure` is field-secured on `sprk_ipfamily` and `sprk_ipright` (both carry it; no other IP table does): `IsSecured` 1 in both Entity.xml files, reader and writer rows in `Other/FieldSecurityProfiles.xml`, both tables in `$Tables` of `Set-SecureFlagFieldSecurity.ps1` and `Repair-SecureFlagNulls.ps1`, the standing assertion's `Tables`, and the ArchTest source guard (`ScriptSecuredColumnsSourceGuardTests`, now reading the lock script). No BFF or client path writes the flag on either table.
+- (b) The sweep contains a failing root: the listing leaves out a root table `AssignCascadeChildOwners` does not describe, with one `secure_child.root_not_described` Warning per run per table; a pass that throws ends that root Failed (`secure_child.root_pass_faulted`) and the run goes on.
+
+**Still open**: the live apply in each environment (owner go needed; see the notes file), and the full fix with task 031. Status stays Open until the live apply is done.

@@ -13,7 +13,9 @@ namespace Spaarke.ArchTests;
 /// <item>the DocumentNarrowingLinks target of <c>scripts/Set-DocumentPointerFieldSecurity.ps1</c> (read from the script, so a
 /// column added there and not to the source fails here);</item>
 /// <item>the stage column of <c>scripts/Add-ServiceRequestIntakeColumns.ps1</c> (<c>$Table</c>, <c>$StageColumn</c>);</item>
-/// <item><c>sprk_processingjob.sprk_createdbyperson</c>, <c>sprk_ipwizardrun.sprk_createdbyperson</c> and <c>sprk_iprightlink.sprk_createdbyperson</c> (<c>scripts/Set-ChildRecordCreatorPersonSchema.ps1</c>).</item>
+/// <item><c>sprk_processingjob.sprk_createdbyperson</c>, <c>sprk_ipwizardrun.sprk_createdbyperson</c> and <c>sprk_iprightlink.sprk_createdbyperson</c> (<c>scripts/Set-ChildRecordCreatorPersonSchema.ps1</c>);</item>
+/// <item>the secure flag on every table of <c>scripts/Set-SecureFlagFieldSecurity.ps1</c> (<c>$Column</c> on each of <c>$Tables</c>,
+/// read from the script: #4398 added the IP family and right, whose flag a user could set natively).</item>
 /// </list>
 /// The platform System Administrator profile also holds a row on each column on dev; it is not in the source (the platform grants
 /// it), as for every other secured column in <c>Other/FieldSecurityProfiles.xml</c>.
@@ -53,6 +55,18 @@ public class ScriptSecuredColumnsSourceGuardTests
         pairs.Add("sprk_ipwizardrun.sprk_createdbyperson");
         pairs.Add("sprk_iprightlink.sprk_createdbyperson");
         return pairs;
+    }
+
+    /// <summary>#4398: the (table.column) pairs <c>Set-SecureFlagFieldSecurity.ps1</c> locks — its <c>$Column</c> on each of its <c>$Tables</c>.</summary>
+    internal static IReadOnlySet<string> SecureFlagPairs(string secureFlagScript)
+    {
+        var column = Regex.Match(secureFlagScript, @"^\$Column\s*=\s*'([^']+)'", RegexOptions.Multiline);
+        var tables = Regex.Match(secureFlagScript, @"^\$Tables\s*=\s*@\(([^)]*)\)", RegexOptions.Multiline);
+        if (!column.Success || !tables.Success)
+            return new HashSet<string>(StringComparer.Ordinal);
+        return Regex.Matches(tables.Groups[1].Value, @"'([^']+)'")
+            .Select(t => $"{t.Groups[1].Value}.{column.Groups[1].Value}")
+            .ToHashSet(StringComparer.Ordinal);
     }
 
     /// <summary>Every way the source differs from the locks. Empty when the source ships them.</summary>
@@ -100,17 +114,21 @@ public class ScriptSecuredColumnsSourceGuardTests
 
     private static (IReadOnlySet<string> Pairs, InvoiceFamilyFieldLockSourceGuardTests.SourceInput Source) Real()
     {
-        var pairs = ScriptPairs(Script("Set-DocumentPointerFieldSecurity.ps1"), Script("Add-ServiceRequestIntakeColumns.ps1"));
+        var pairs = ScriptPairs(Script("Set-DocumentPointerFieldSecurity.ps1"), Script("Add-ServiceRequestIntakeColumns.ps1"))
+            .Union(SecureFlagPairs(Script("Set-SecureFlagFieldSecurity.ps1")))
+            .ToHashSet(StringComparer.Ordinal);
         return (pairs, InvoiceFamilyFieldLockSourceGuardTests.LoadSource(pairs.Select(p => p.Split('.', 2)[0])));
     }
 
-    [Fact(DisplayName = "ISS-069: the script-applied BFF column locks (document narrowing links, intake stage, processing job creator) ship in SpaarkeMaster")]
+    [Fact(DisplayName = "ISS-069: the script-applied BFF column locks (document narrowing links, intake stage, processing job creator, the secure flag) ship in SpaarkeMaster")]
     public void TheSolutionSource_ShipsTheScriptAppliedLocks()
     {
         var (pairs, source) = Real();
         Assert.True(pairs.SetEquals(["sprk_document.sprk_parentdocument", "sprk_document.sprk_relatedcommunication",
                 "sprk_servicerequest.sprk_intakestage", "sprk_processingjob.sprk_createdbyperson",
-                "sprk_ipwizardrun.sprk_createdbyperson", "sprk_iprightlink.sprk_createdbyperson"]),
+                "sprk_ipwizardrun.sprk_createdbyperson", "sprk_iprightlink.sprk_createdbyperson",
+                "sprk_project.sprk_issecure", "sprk_matter.sprk_issecure", "sprk_workassignment.sprk_issecure", "sprk_invoice.sprk_issecure",
+                "sprk_ipfamily.sprk_issecure", "sprk_ipright.sprk_issecure"]),
             "the scripts' lists parsed to " + string.Join(", ", pairs.Order(StringComparer.Ordinal)) + " — a list changed or its format did");
 
         var problems = SourceProblems(pairs, source);
@@ -154,6 +172,25 @@ public class ScriptSecuredColumnsSourceGuardTests
 
         var problems = SourceProblems(pairs, InvoiceFamilyFieldLockSourceGuardTests.LoadSource(pairs.Select(p => p.Split('.', 2)[0])));
         Assert.Contains("sprk_document.sprk_notlocked: 0 attribute definitions in Entity.xml, expected 1", problems);
+    }
+
+    [Fact(DisplayName = "#4398 control: the IP family's secure flag unsecured in Entity.xml, or its writer row removed, fails (must fire)")]
+    public void TheIpFamilySecureFlag_UnsecuredOrUngranted_Fails()
+    {
+        var (pairs, source) = Real();
+        Assert.Contains("sprk_ipfamily.sprk_issecure", pairs);
+        Assert.Empty(SourceProblems(pairs, source));
+
+        var family = new XDocument(source.Entities["sprk_ipfamily"]);
+        family.Descendants("attribute").Single(a => (string?)a.Element("LogicalName") == "sprk_issecure").Element("IsSecured")!.Value = "0";
+        var entities = new Dictionary<string, XDocument>(source.Entities, StringComparer.Ordinal) { ["sprk_ipfamily"] = family };
+        Assert.Equal(["sprk_ipfamily.sprk_issecure is IsSecured=0 in Entity.xml, expected 1"],
+            SourceProblems(pairs, source with { Entities = entities }));
+
+        var withoutRow = new XDocument(source.Profiles);
+        RowsOn(withoutRow, InvoiceFamilyFieldLockSourceGuardTests.WriterProfileName, "sprk_ipfamily", "sprk_issecure").Single().Remove();
+        Assert.Equal(["sprk_ipfamily.sprk_issecure: 'Spaarke BFF-Managed Field Writers' has 0 permissions, expected 1"],
+            SourceProblems(pairs, source with { Profiles = withoutRow }));
     }
 
     private static IEnumerable<XElement> RowsOn(XDocument profiles, string profile, string table, string column) =>
