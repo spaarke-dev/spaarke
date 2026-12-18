@@ -395,6 +395,9 @@ public sealed class SecureChildReconciler
     private const string IsSecureColumn = "sprk_issecure";
     private const string CommunicationTable = "sprk_communication";
 
+    /// <summary>spaarke-ip-module-r1 DEF-31 (#4398): the Error code for a root whose pass threw; the root is reported Failed.</summary>
+    internal const string PassFaultedCode = "secure_child.root_pass_faulted";
+
     /// <summary>
     /// UAC task 099b review round 2: the grant table. Its rows of the root, in EVERY state (review round 3, F1), are owned by
     /// the root's team (D-11), so they follow the root across the isolation boundary in this pass. Not a lineage child (no row
@@ -594,7 +597,21 @@ public sealed class SecureChildReconciler
                 "the record's related records could not be read");
         }
 
-        var report = await pass.RunAsync().ConfigureAwait(false);
+        // spaarke-ip-module-r1 DEF-31 (#4398): a pass that throws ends THIS root Failed, so a caller walking several roots (the
+        // sweep job) goes on to the next one. Cancellation still propagates. Logged with the exception type only (ADR-015).
+        SecureChildReconcileReport report;
+        try
+        {
+            report = await pass.RunAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogError(
+                "[SECURE-CHILD-RECONCILE] {Code} {Table} {RootId}: the pass threw {ExceptionType}; this record is reported " +
+                "Failed and left for the next pass.", PassFaultedCode, rootTable, rootId, ex.GetType().Name);
+            return SecureChildReconcileReport.Ended(SecureChildReconcileStatus.Failed, mode, rootTable, rootId,
+                $"the pass faulted ({ex.GetType().Name}); rows it reached before the fault may already be written");
+        }
 
         // Task 191c (L1): a Make Secure / Unsecure transition brings the External Collaborators team's shares on the root and its
         // family into line now (a record that became Secure loses them at once). The sweep is left to the two-minute pass, which

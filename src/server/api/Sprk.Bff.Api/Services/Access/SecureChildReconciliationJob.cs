@@ -223,6 +223,12 @@ public sealed class SecureChildReconciliationJob : IScheduledJob
     internal const string ModeWrite = "write";
 
     /// <summary>
+    /// spaarke-ip-module-r1 DEF-31 (#4398): the Warning code for flagged records of a secure-root table whose Assign cascade
+    /// <see cref="AssignCascadeChildOwners"/> does not describe; they are left out of the run (logged once per run per table).
+    /// </summary>
+    internal const string RootNotDescribedCode = "secure_child.root_not_described";
+
+    /// <summary>
     /// Task 147: how far back the FIRST run on an instance looks for recently changed children, before it has a watermark.
     /// A child changed before that is still reached by the full sweep.
     /// </summary>
@@ -333,6 +339,16 @@ public sealed class SecureChildReconciliationJob : IScheduledJob
         // The secure records, in a fixed order. A listing that cannot complete decides nothing: ADR-036 A1 rule 4.
         var listing = await ListSecureRootsAsync(dataverse, cancellationToken).ConfigureAwait(false);
         var roots = listing.Roots;
+
+        // spaarke-ip-module-r1 DEF-31 (#4398): flagged records of a root table the reconciler cannot reconcile are left out,
+        // once per run per table, with a coded Warning. Not an error: the run goes on with every other secure record.
+        foreach (var (notDescribedTable, notDescribedCount) in listing.NotDescribed.OrderBy(n => n.Key, StringComparer.Ordinal))
+        {
+            _logger.LogWarning(
+                "[SECURE-CHILD-RECONCILE] {Code} run={RunId} table={Table} count={Count}: records of this table are flagged " +
+                "secure, but its Assign cascade is not described, so they are not reconciled.",
+                RootNotDescribedCode, context.RunId, notDescribedTable, notDescribedCount);
+        }
 
         // Task 147, the RECENT-CHANGES pass: the secure records whose children changed since the last run (the watermark),
         // and those that themselves changed (#1943). This catches children written outside the product (out-of-the-box
@@ -2657,11 +2673,16 @@ public sealed class SecureChildReconciliationJob : IScheduledJob
     /// Every record flagged <c>sprk_issecure = true</c>, as (table, id, key), ordered by table then id. Paged; past the page
     /// ceiling it throws rather than sweep part of a table.
     /// </summary>
+    /// <remarks>spaarke-ip-module-r1 DEF-31 (#4398): a root table whose Assign cascade
+    /// <see cref="AssignCascadeChildOwners"/> does not describe (the IP family until task 031) is listed and counted, but its
+    /// records are left out of <see cref="SecureRootListing.Roots"/> (<see cref="SecureRootListing.NotDescribed"/>): the
+    /// reconciler cannot reconcile one, and the run reports them with <see cref="RootNotDescribedCode"/>.</remarks>
     private static async Task<SecureRootListing> ListSecureRootsAsync(
         IGenericEntityService dataverse, CancellationToken ct)
     {
         var roots = new List<(string, Guid, string)>();
         var modifiedOn = new Dictionary<(string Table, Guid Id), DateTime?>();
+        var notDescribed = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var table in SecureChildLineage.Roots.OrderBy(t => t, StringComparer.Ordinal))
         {
             var query = new QueryExpression(table)
@@ -2699,10 +2720,22 @@ public sealed class SecureChildReconciliationJob : IScheduledJob
                 query.PageInfo.PagingCookie = result.PagingCookie;
             }
 
+            if (!AssignCascadeChildOwners.Describes(table))
+            {
+                // #4398: counted, never reconciled (its pass would throw); its modifiedon goes too, so the recent-changes pass
+                // does not take it from the listing either.
+                var distinct = ids.Distinct().ToList();
+                foreach (var id in distinct)
+                    modifiedOn.Remove((table, id));
+                if (distinct.Count > 0)
+                    notDescribed[table] = distinct.Count;
+                continue;
+            }
+
             roots.AddRange(ids.Distinct().OrderBy(id => id).Select(id => (table, id, $"{table}:{id:D}")));
         }
 
-        return new SecureRootListing(roots, modifiedOn);
+        return new SecureRootListing(roots, modifiedOn) { NotDescribed = notDescribed };
     }
 
     /// <summary>
@@ -2712,6 +2745,9 @@ public sealed class SecureChildReconciliationJob : IScheduledJob
     private sealed record SecureRootListing(
         List<(string Table, Guid Id, string Key)> Roots, IReadOnlyDictionary<(string Table, Guid Id), DateTime?> ModifiedOn)
     {
+        /// <summary>#4398: per root table whose Assign cascade is not described, how many flagged records were left out.</summary>
+        public IReadOnlyDictionary<string, int> NotDescribed { get; init; } = new Dictionary<string, int>();
+
         /// <summary>
         /// The secure records whose own <c>modifiedon</c> is at or after <paramref name="since"/>, oldest change first, then
         /// table (ordinal), then id. A record with no <c>modifiedon</c> counts as changed: it is included, first, never
