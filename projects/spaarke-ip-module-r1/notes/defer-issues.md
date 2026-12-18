@@ -473,3 +473,9 @@ Users hold native Write on sprk_iprenewal, so engine-only and W5-only columns ar
 **Failure scenario**: an IP user natively sets sprk_issecure on a family (the flag has no field security and IP User has Write); then `SecureChildReconciliationJob` lists it as a secure root, and `AssignCascadeChildOwners.TablesFor` throws "Not a secure root". The sweep fails.
 
 **Suggested fix**: register the IP family as a secure root, with its child tables, in task 031. Then enable the must-fire half of `IpRenewalWallAfterWriteTests`.
+
+**Merge blockers fixed in source on `ip-r1/def-31-walled-family` (2026-12-18; detail in `notes/def-31-walled-family-notes.md`)**:
+- (a) `sprk_issecure` is field-secured on `sprk_ipfamily` and `sprk_ipright` (both carry it; no other IP table does): `IsSecured` 1 in both Entity.xml files, reader and writer rows in `Other/FieldSecurityProfiles.xml`, both tables in `$Tables` of `Set-SecureFlagFieldSecurity.ps1` and `Repair-SecureFlagNulls.ps1`, the standing assertion's `Tables`, and the ArchTest source guard (`ScriptSecuredColumnsSourceGuardTests`, now reading the lock script). No BFF or client path writes the flag on either table.
+- (b) The sweep contains a failing root: the listing leaves out a root table `AssignCascadeChildOwners` does not describe, with one `secure_child.root_not_described` Warning per run per table; a pass that throws ends that root Failed (`secure_child.root_pass_faulted`) and the run goes on.
+
+**Still open**: the live apply in each environment (owner go needed; see the notes file), and the full fix with task 031. Status stays Open until the live apply is done.
