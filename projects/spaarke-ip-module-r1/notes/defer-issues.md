@@ -465,3 +465,11 @@ Users hold native Write on sprk_iprenewal, so engine-only and W5-only columns ar
 **Failure scenario if dropped**: an edit outside the BFF changes a renewal's dates or decision without the engine or a Decision Record.
 
 **Suggested fix**: access-marker field security on those columns, with sprk_iprenewal as a new target, once #4228 ships the profile in source. Until then W3 keys on the payload and creator, and restores engine values.
+
+## DEF-31: secure-child sweep would fail on a walled IP family (from task 063)
+
+**Found**: 2026-12-17, task 063b. **GitHub Issue**: https://github.com/spaarke-dev/spaarke/issues/4398. **Status**: Open. **Urgency**: needed before task 031 (walling) ships. **Blockers**: task 031.
+
+**Failure scenario**: once any IP family has sprk_issecure set, `SecureChildReconciliationJob` lists it as a secure root, and `AssignCascadeChildOwners.TablesFor` throws "Not a secure root". The sweep fails.
+
+**Suggested fix**: register the IP family as a secure root, with its child tables, in task 031. Then enable the must-fire half of `IpRenewalWallAfterWriteTests`.
