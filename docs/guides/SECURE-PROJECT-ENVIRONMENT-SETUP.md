@@ -842,7 +842,7 @@ and record the reverse (children on the business unit's team, no child shares, t
 
 ## 7d. Locking `sprk_issecure` — field-level security (task 150, owner round 2 item 2)
 
-`sprk_issecure` on `sprk_project`, `sprk_matter` and `sprk_workassignment` (and `sprk_invoice` — below) is
+`sprk_issecure` on `sprk_project`, `sprk_matter` and `sprk_workassignment` (and `sprk_invoice` — below; and, with the IP module, `sprk_ipfamily` and `sprk_ipright`, #4398) is
 **field-secured**: only the BFF, inside
 the secure (`/provision-project`) and unsecure (`/unsecure-project`) endpoints, sets or clears it. A user with Write can
 no longer clear it on a secure record (which would bypass the unsecure endpoint's ownership move and share sweep and

@@ -1,4 +1,4 @@
-# DEF-31 (#4398): walled IP family aborted the secure-child sweep
+# DEF-39 (#4398): walled IP family aborted the secure-child sweep
 
 Branch `ip-r1/def-31-walled-family` (from the IP module branch at `f072eb8a03`). Fixes the two merge blockers; the full fix (the family as a described secure root, with its child tables) stays with task 031.
 
@@ -74,5 +74,5 @@ DEF-12 (field security on the family's and right's other access columns, `sprk_a
 ## Known limits and notes
 
 - The recent-changes pass can still reach a flagged family through a changed row filed under it (`SecureRootsAboveAsync`). The catch then reports it Failed, and the run goes on; that is the route the "throwing root" test uses. Later the retry set drops it with the existing "no longer flagged secure" log line, which is inaccurate for a family that is flagged but not described. With the lock in place, only System Administrator can flag a family, so this is bounded. Task 031 removes it by describing the family.
-- ID collision: the index table's `DEF-31` row is a different issue (#4072, task 035 D2); the `## DEF-31` section is #4398. This was not renumbered here.
+- ID: renumbered DEF-39 (it was first filed as DEF-31, which collided with #4072). DEF-29 and DEF-30 of tasks 062/063 are now DEF-37 (#4390) and DEF-38 (#4395).
 - The #4380 snapshot (`CreatorPersonProvenanceOnlyGuardTests`) is about creator-person columns and is not affected.
