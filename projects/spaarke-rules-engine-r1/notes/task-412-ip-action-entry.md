@@ -219,6 +219,10 @@ All run in the t412 worktree at 29117bc727 (code) on 2026-12-16.
 | Seam `Sprk.Bff.Api.Tests.Seam.Rules` | 62 / 62 |
 | Full ArchTests | 3545 / 3545 (two new facts: the read-set pin and its controls) |
 
+## Update 2026-12-17 (#4386): the stale-window constants are now pinned
+
+The known limit in K11 (the 10-minute renewal and the 5-minute lock duration were restated as literals, so a change at either source failed no test) is closed. `tests/Spaarke.ArchTests/IpActionEntryStaleWindowSourcePinTests.cs` reads `MaxAutoLockRenewalDuration` from `ServiceBusJobProcessor.cs` and the `lockDuration` of the `queues` loop in `service-bus.bicep` and asserts they equal `IpActionEntry.ProcessorLockRenewal` and `QueueLockDuration`. Details and seeding table: `fixes-2026-12-17.md`.
+
 ## #4382 run lease (2026-12-17)
 
 Branch `work/spaarke-rules-engine-r1-runlease`. K1 and K11 above cite #4382 as the open lease; this section records the fix. The text above is left as written at the time.

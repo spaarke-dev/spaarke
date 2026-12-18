@@ -41,7 +41,8 @@ public sealed record ActualEvent(
     int? RuleVersion,
     string? MemberKey,
     string? BlockId,
-    Guid? SourceActionId);
+    Guid? SourceActionId,
+    string? IntentKey = null);
 
 /// <summary>How an actual-events read ended.</summary>
 public enum ActualEventsOutcome
@@ -122,7 +123,7 @@ public sealed class ActualEventReader
         EventIdColumn, NameColumn, TypeCodeColumn, StatusColumn, "sprk_basedate", EventStateColumns.DueDate, EngineEventColumns.FinalDueDate,
         EventStateColumns.CompletedDate, EngineEventColumns.Source, EngineEventColumns.RuleKey, EngineEventColumns.RuleVersion,
         EngineEventColumns.ReleaseId, EngineEventColumns.ContentHash, EngineEventColumns.MemberKey, EngineEventColumns.BlockId,
-        EngineEventColumns.SourceAction, EngineEventRegardingLock.RightColumn, EventTypeLookup,
+        EngineEventColumns.SourceAction, EngineEventRegardingLock.RightColumn, EventTypeLookup, EngineEventColumns.IntentKey,
     ];
 
     private readonly IDataverseUserClient _user;
@@ -320,7 +321,8 @@ public sealed class ActualEventReader
         return new ActualEvent(
             eventId, rightId, kind, TextOf(row, TypeCodeColumn), TextOf(row, NameColumn), IntOf(row, StatusColumn),
             DateOf(row, "sprk_basedate"), DateOf(row, EventStateColumns.DueDate), DateOf(row, EngineEventColumns.FinalDueDate), DateOf(row, EventStateColumns.CompletedDate),
-            stamped, ruleKey, ruleVersion, TextOf(row, EngineEventColumns.MemberKey), TextOf(row, EngineEventColumns.BlockId), GuidOf(row, SourceActionValueColumn));
+            stamped, ruleKey, ruleVersion, TextOf(row, EngineEventColumns.MemberKey), TextOf(row, EngineEventColumns.BlockId), GuidOf(row, SourceActionValueColumn),
+            TextOf(row, EngineEventColumns.IntentKey));
     }
 
     /// <summary>

@@ -275,6 +275,12 @@ internal static class ValidatorCases
         cases.Add(Fire(DiagnosticCodes.MemberDateCycle, "a trigger member bounded by its own date", DeadlineFamily, r => JsonEdit.Insert(r, "/members/1/formula", 2, Step("""{ "op": "cap", "kind": "memberDate", "member": "ext1", "date": "due", "basis": "computed", "whenNull": "ignore" }""")), "/members/1/formula"));
         cases.Add(Quiet(DiagnosticCodes.MemberDateCycle, "a chain of memberDate references with no cycle, in any declaration order", DeadlineFamily, r => JsonEdit.Insert(r, "/members/0/formula", 2, Step("""{ "op": "cap", "kind": "memberDate", "member": "bar", "date": "due", "basis": "computed", "whenNull": "ignore" }"""))));
         cases.Add(Quiet(DiagnosticCodes.MemberDateCycle, "a remedy anchored on a trigger member it is activated by", ClosedByAction));
+        cases.Add(Fire(DiagnosticCodes.MemberKeyReserved, "a deadline member keyed watch", DeadlineFamily, Set("/members/0/key", "watch"), "/members/0/key"));
+        cases.Add(Fire(DiagnosticCodes.MemberKeyReserved, "a remedy member keyed watch", ClosedByAction, Set("/members/2/key", "watch"), "/members/2/key"));
+        cases.Add(Quiet(DiagnosticCodes.MemberKeyReserved, "a watch rule (its item is keyed watch by the engine and is not a listed member)", Watch));
+        cases.Add(Quiet(DiagnosticCodes.MemberKeyReserved, "a deadline member keyed watcher (only the exact key is the watch item's)", DeadlineFamily, Set("/members/0/key", "watcher")));
+        cases.Add(Quiet(DiagnosticCodes.MemberKeyReserved, "a deadline member keyed Watch (the sweep compares ordinally, so another case is not the key)", DeadlineFamily, Set("/members/0/key", "Watch")));
+        cases.Add(Quiet(DiagnosticCodes.MemberKeyReserved, "the deadline family example as written", DeadlineFamily));
         cases.Add(Fire(DiagnosticCodes.CycleDueDaysWithMonthPeriod, "a first period in days with a 6-month grace and window counted from the anchor", Cycle, Set("/cycle/firstPeriod", "P90D"), "/cycle/firstPeriod"));
         cases.Add(Fire(DiagnosticCodes.CycleDueDaysWithMonthPeriod, "a recurrence in days with a month window only, origin anchor stated", Cycle, All2(Set("/cycle/period", "P400D"), Remove("/cycle/grace"), Set("/cycle/graceAndWindowFrom", "anchor")), "/cycle/period"));
         cases.Add(Fire(DiagnosticCodes.CycleDueDaysWithMonthPeriod, "an instalment offset in days with a month grace", Cycle, All2(Remove("/cycle/period"), Set("/cycle/instalments", Step("""[{ "term": 2, "offset": "P2000D" }]"""))), "/cycle/instalments/0/offset"));

@@ -112,6 +112,35 @@ public sealed class AssembleCommandTests
             .Count(a => a.Kind == ReleaseArtifactKinds.Rule).Should().Be(3);
     }
 
+    [Fact(DisplayName = "4352: assemble stops when a draft writes a field and --updatable-field was not given (RV057), and includes the draft when it was")]
+    public void Assemble_WithoutTheFieldAllowList_StopsInsteadOfLeavingDraftsOut()
+    {
+        using var content = TempContent.WithValidRule();
+        using var drafts = Drafts();
+        var field = JsonNode.Parse(File.ReadAllText(RepoContent.Example("rule.valid.field-derivation.json")))!.AsObject();
+        field["ruleKey"] = "US-PAT-DRAFT-FIELD";
+        field["slot"] = "US-PAT-DRAFT-FIELD";
+        field["sources"] = new JsonArray();
+        field["assurance"] = "migrated-draft";
+        field["migratedFrom"] = new JsonArray(9002);
+        drafts.Write("rules/US/PAT/US-PAT-DRAFT-FIELD.json", field.ToJsonString());
+        var fields = field["outcomes"]!.AsArray().Select(o => o!["field"]?.GetValue<string>()).Where(f => f is not null).Cast<string>().Distinct(StringComparer.Ordinal).ToList();
+        using var output = new TempFolder();
+
+        var without = Cli.Run("assemble", content.Root, "--drafts", drafts.Root, "--out", Path.Combine(output.Path, "without"), "--label", "test-full");
+
+        without.Exit.Should().Be(ExitCodes.Errors, without.Out + without.Err);
+        without.Out.Should().Contain("RV057").And.Contain("No coverage report was written");
+        File.Exists(Path.Combine(output.Path, "without", "coverage.json")).Should().BeFalse();
+
+        var with = Cli.Run(["assemble", content.Root, "--drafts", drafts.Root, "--out", Path.Combine(output.Path, "with"), "--label", "test-full", .. fields.SelectMany(f => new[] { "--updatable-field", f })]);
+
+        with.Exit.Should().Be(ExitCodes.Ok, with.Out + with.Err);
+        var coverage = JsonNode.Parse(File.ReadAllText(Path.Combine(output.Path, "with", "coverage.json")))!.AsObject();
+        var draft = coverage["rules"]!.AsArray().Select(r => r!.AsObject()).Single(r => r["ruleKey"]!.GetValue<string>() == "US-PAT-DRAFT-FIELD");
+        draft["included"]!.GetValue<bool>().Should().BeTrue(draft.ToJsonString());
+    }
+
     [Fact(DisplayName = "213 review F2: every warning left on an included draft is listed per rule in coverage.json and coverage.md, and does not leave it out")]
     public void Assemble_ListsTheWarningsOfEachIncludedDraft()
     {
