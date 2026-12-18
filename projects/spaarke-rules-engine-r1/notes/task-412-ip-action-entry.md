@@ -259,3 +259,51 @@ Branch `work/spaarke-rules-engine-r1-runlease`. K1 and K11 above cite #4382 as t
 | BFF build `-warnaserror --no-incremental` | 0 warnings, 0 errors |
 | Unit `FullyQualifiedName~Services.Rules` | 2299 / 2299 |
 | Full ArchTests | 3552 / 3552 |
+
+## uac-r2 pass 1 fixes (2026-12-17)
+
+uac-r2 reviewed the #4382 branch at 80d09d1d18: CHANGES. The start-write guard was sound; the other run writes could still bypass the lease. The sections above are left as written.
+
+**F1, fixed.** `FinishAsync` (guard `!IsComplete`) and `NoteAttemptFailureAsync` (guard `InProgress`) now also require `RunRecorder.MayOverwriteBegunRun(stored, state)`: when execution began on the STORED run, the write passes only if `state` began too and carries the stored plan hash (`ExecutionBegan(state) && state.PlanHash == stored.PlanHash`). A delivery B that read the run before delivery A wrote its marker (and then ran `ResetForAttempt`) can no longer (a) erase A's plan, hash and execution with a retryable pre-execution failure, (b) write Completed/NothingToExecute over A's run so that A's partial-failure write is then refused and its remaining intents never run, or (c) drop the plan with a terminal failure. A's own writes, a resume's (its state is the stored one) and a plan-lost failure (stored state, stored hash) still pass. `FailAsync` and `FailOpenRunAsync` Superseded logs now read "another delivery completed the run or began executing it".
+
+**Every RunRecorder write that takes a state (decision for each).**
+
+| Write | Decision |
+|---|---|
+| `NoteExecutionStartedAsync` | Already guarded (first pass): began → refused unless `resumesStoredPlan` and the stored hash. Unchanged. |
+| `FinishAsync` | F1 rule added. Covers the handler's `CompleteAsync`, `FinishFailedAsync` (from `FailAsync` and `FailOpenRunAsync`), the facts-unavailable finish, the interactive commit's finish and plan-too-large finish, and `CompleteConfirmationAsync` (a confirmation row never has an execution, so the rule never fires there). |
+| `NoteAttemptFailureAsync` | F1 rule added (job `FailAsync`, interactive commit). |
+| `MarkTamperedAsync` | Unchanged, as uac-r2 ruled (the row is not trusted; the payload's seed is written). |
+| `StartAsync` create | No change: it writes only when no row exists. |
+| `StartAsync` → `ResumeAsync` (a Failed run back to InProgress) | No change: it writes the STORED state back (status and error code only change), never the caller's, so a begun run keeps its plan. |
+| `BeginConfirmationAsync` | No change: it is `StartAsync` on a confirmation row. |
+
+**F3, fixed (test).** `A_fresh_delivery_with_the_same_plan_hash_does_not_execute`: B evaluates, A evaluates the same inputs (same release, as-of and instant, so the same plan hash), writes its start and executes between B's read and B's write; the executor is called once. Mutant M3 (`resumesStoredPlan: true` on the fresh path) is red on it (N4 below). The same hash is shown by M3 itself: B's write passes only when the hashes are equal.
+
+**K-1, fixed.** `WriteGuardedAsync(readsState: true)` for the three writes that read the stored state: an intact row whose result does not parse as a run is Superseded and logged at Warning, event `RulesEvaluationEvents.RunStateUnreadable` (50516), code `RunRecorder.StateUnreadableCode` = `rules.run.state_unreadable`, ids only. Before, the start write returned Superseded at Information with the generic text, and Finish/NoteAttemptFailure wrote over it.
+
+**Tests** (`RunExecutionLeaseTests`, 42 cases): F1 must-fire, 12 cases (B's state reset, another plan not started, the same plan not started, nothing to execute; each written by attempt failure, terminal failure and Completed). Nothing is written, and A's plan hash, execution and status stay. F1 must-not-fire: A's own attempt-failure, failure and completion writes, a resume's attempt failure and completion, a plan-lost resume's failure, and a reset delivery's writes on a run that has not begun. K-1: all three writes log Warning with the code, and no generic Information log. Job (a): B's facts read faults after A executed partially; B returns success, and A's plan, hash, execution (Failed) and error code are kept. Job (b): B evaluates zero intents while A executes (gated). B's Completed write is refused (the run stays InProgress with A's marker), A's partial failure is written and retried, and A's redelivery resumes A's plan (the remaining intents run) and completes the run with Execution Executed and A's hash. Before the fix the run ended Completed/NothingToExecute, A returned Success and the remaining intents never ran (N1 red on this test). Job F3: see above.
+
+**Seeding** (each break in real code, the run filtered to the lease, handler and interactive tests (173), the file restored byte-equal; md5 checked after every seed):
+
+| Seed | Break | Red |
+|---|---|---|
+| N1 | `FinishAsync` guard back to `!IsComplete` | 9: the 8 finish must-fire cases and job (b) |
+| N2 | `NoteAttemptFailureAsync` guard back to `InProgress` | 5: the 4 attempt-failure must-fire cases and job (a) |
+| N3 | rule drops `ExecutionBegan(state)` (hash only) | 3: the same-plan-not-started cases |
+| N4 (M3) | fresh path passes `resumesStoredPlan: true` | 1: the F3 job test |
+| N5 | unreadable state logged at Information | 3: the K-1 cases |
+| N6 (must-not-fire control) | rule refuses every write over a begun run | 26: the 6 own/resume must-not-fire cases, the job tests, the existing resume, plan-lost, null-executor and interactive tests |
+
+**K-3, L2 restated.** L2 above overstated the window. A refused delivery returns Success, but the executing delivery's own message is still live: it settles on that delivery's own outcome, and a failure it writes is retried (resume). The run is left InProgress with its marker and no live message only when that delivery's FINAL failure write itself faults (`FailAsync` returns a retryable Failure on the final delivery, so the message dead-letters). That predates #4382. IP's Actions are re-raised by `IpActionEntry` after `InProgressStaleAfter`. Runs from other producers have no stale-run sweep: their run stays InProgress until a re-drive from the dead-letter queue, which resumes the stored plan.
+
+**K-4.** uac-r2 is filing an issue: `TryReadPayload` accepts a job pass key of `interactive`. Not fixed here.
+
+**Gates** (uac-r2 pass 1 fixes, 2026-12-18):
+
+| Gate | Result |
+|---|---|
+| `dotnet format whitespace --folder --verify-no-changes` on the 3 changed .cs files | exit 0 |
+| BFF build `-warnaserror --no-incremental` | 0 warnings, 0 errors |
+| Unit `FullyQualifiedName~Services.Rules` | 2327 / 2327 |
+| Full ArchTests | 3552 / 3552 |
