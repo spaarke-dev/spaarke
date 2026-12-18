@@ -2,7 +2,7 @@
 
 > **Format:** CURRENT state only; rewrite at each checkpoint, keep ≤ 10 KB. Standing rules: project `CLAUDE.md`. Every ruling: `notes/decisions.md`.
 
-> **Last Updated**: 2026-12-17 evening (uac-r2). **LIVE 91 60a033bfa1** (GATE PASS). Rollback = 90.
+> **Last Updated**: 2026-12-17 evening (uac-r2). **LIVE 92 80ad7015c0** (GATE PASS 2026-12-18). Rollback = 91.
 >
 > **Environment:** az device-code sign-in, subscription 484bc857 (dev). Prepend `C:\nvm\v22.18.0` to PATH for every commit (husky). Never `--no-verify`.
 
@@ -12,17 +12,17 @@
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy and dev BFF setting change. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Don't merge other sessions' PRs. |
 | **Owner question (open)** | None here. Pending elsewhere: ACME access-marker re-lock from 5bb8c0d819 (owner go in provisioning-r1). |
-| **NEXT ACTION** | Wait on: provisioning ACME re-lock counts; IP 063a/063b and the dateless-create slice (two passes each); the IP module PR (full review). Build 92 when asked: 884d3aa147 + master. |
+| **NEXT ACTION** | Wait on: provisioning ACME re-lock counts; IP 063a/063b and the dateless-create slice (two passes each); the IP module PR (full review). Build 93 when asked. |
 
-## Live: build 91
-60a033bfa1 = 884d3aa147 + master 126bbf399b. GATE PASS 2026-12-16 (started 16:08:56Z). Rollback 90 (C:/wtdep90). Worktree C:\wtdep91.
+## Live: build 92
+80ad7015c0 = 884d3aa147 + master 9b1ac1975b (the guard-test conflict was resolved with the contracts branch's file). GATE PASS 2026-12-18 (started 02:34:42Z). Rollback 91 (C:/wtdep91). Worktree C:\wtdep92.
 
-## Queued for build 92
-#4381 (411c-4) 5c5a18eed4; #4380 (onboarding 4a) 01c71f12e5; #4387 (412-ip) 352e4e860d; #4392 (IP Action base-date check) 9b1ac1975b; plus anything merged since. Scripts only: #4391 b8d0609a2f, #4393 5bb8c0d819. Miss-sweep switches stay OFF until the owner's go here, after 92 is live.
+## Queued for build 93
+Anything merged to master after 9b1ac1975b. Miss-sweep switches stay OFF until the owner's go here (92 is live).
 
 ## Reviews (state 2026-12-17 evening; details in notes/decisions.md)
 - IP 062: AGREE at 6dfdafada9. Module-merge conditions: #4392 first (DONE, 9b1ac1975b; IP sync 68ed096f5e verified); column + seed (NONE for EP-PAT-UP) ship before the BFF; dateless active-create slice (owner said refuse) reviewed before merge; full module review.
-- IP 063a (W3 writer): pass 1 CHANGES at 476cdc9d89 (fact-source LastPaid; 2b trust rules in the read model; IL pins; nextrenewaldate writer-only; provenance-only creator column; U1/U2 tests). Next: scoped check of the fix, then pass 2 with 063b (user paths + role Create removal on ip-r1/task-063-roles).
+- IP 063 (a+b+c): AGREE at d11caede64. New module-merge conditions: (a) field-lock issecure on the IP tables; (b) per-root containment in the secure-child reconciliation (uac-r2 reviews it); (c) #4398 re-filed; the role-XML export of Read/Write/Append/AppendTo on sprk_iprenewal (needs the owner go for a release).
 - IP 063 design: AGREE with conditions; renewal Tasks are the engine's; basis facts user-editable, never written by W3.
 - rules #4392: merged 9b1ac1975b (= AGREE head 2c915e23fc), queued for build 92.
 - contracts-r2 030/011: AGREE at 7b8aa47543 (external callers refused). Master merge = their owner.
