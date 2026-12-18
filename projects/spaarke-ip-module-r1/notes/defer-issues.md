@@ -15,7 +15,7 @@
 | DEF-9 | `sprk_purposekey` must reach every environment before the BFF build that reads it (task 034) | [#3964](https://github.com/spaarke-dev/spaarke/issues/3964) | OPEN: task 046 |
 | DEF-10 | Two `RecordTableRulesTests` pinned lists lacked the IP tables (tasks 034, 022) | none: fixed the same day | Resolved (task 030; checked at the wave-5 merge) |
 | DEF-11 | Atomic family + right create (E2) not built; needs a decision on deciding a right over a family not yet created (task 030) | to file | OPEN: owner decision; option (c) compensation stands meanwhile |
-| DEF-12 | Field security on the family's and right's access columns not applied in dev (task 030) | to file | OPEN: task 046, then a uac-r2-agreed lock-script extension; before task 031 |
+| DEF-12 | Field security on the family's and right's `sprk_securitybu` (task 030); the live applies of the #4391 and #4398 locks | to file | OPEN (narrowed 2026-12-18): `sprk_securitybu` decision, then the live applies; before task 031 |
 | DEF-13 | Core User linking ratchet and AccessPermissionTablesGuard fail until the IP tables are in SpaarkeMaster (task 030) | [#3954](https://github.com/spaarke-dev/spaarke/issues/3954) | OPEN: task 046 (same cause as DEF-4) |
 | DEF-14 | Storage under a family or right; documents regarding a right (task 030) | none: planned in task 032 | 1a BUILT (task 032c, notes/task-032c-notes.md); 2b open with task 031 |
 | DEF-15 | A right's own family copy is not re-derived outside the BFF; `sprk_familyid` not form-locked (task 030) | to file | OPEN: IP forms task + uac-r2 reconciliation |
@@ -232,6 +232,14 @@ Owner decision pending (asked 2026-12-09). Until then option (c) stands.
 **Failure scenario if dropped**: once task 031 lets a family be made secure, a user with Write on the family could change its flag or Access Permission outside the BFF's typed writer.
 
 **Owner of the next step**: task 046 (SpaarkeMaster), then a uac-r2-agreed extension of both lock scripts, their pins and the standing assertion, then `-Apply` / `-Verify` in dev (owner-approved step). Must land before task 031 ships.
+
+**Update 2026-12-18 (narrowed; DEF-39 #4398, uac-r2 pass 1):** two of the three columns are now locked in source.
+- `sprk_accesspermission` on `sprk_ipfamily` and `sprk_ipright`: #4391 (commit `b8d0609a2f`) added both to `AccessMarkerColumns` in `scripts/Set-DocumentPointerFieldSecurity.ps1`.
+- `sprk_issecure` on both tables: #4398 (`notes/def-31-walled-family-notes.md`, part (a)).
+
+What stays open under DEF-12:
+1. `sprk_securitybu` on both tables. It is not secured on `sprk_matter` either, so this needs a decision for every root, not an IP-only lock.
+2. The live applies of both locks in each environment with the IP module (`Set-AccessMarkerFieldSecurity.ps1` and `Set-SecureFlagFieldSecurity.ps1`, `-Apply` then `-Verify`; owner-approved steps). The order for the flag is in `notes/def-31-walled-family-notes.md`, "Live apply".
 
 ## DEF-13 — Two ArchTests fail until the IP tables are in SpaarkeMaster
 

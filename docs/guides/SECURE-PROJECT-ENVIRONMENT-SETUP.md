@@ -885,6 +885,13 @@ matter). Its value is **not a security input** anywhere in the BFF: the securabl
 under is, decided by the ancestor walk. Nothing writes it; the lock (same profiles, same script, same window) only stops a
 user setting a value that looks meaningful. Its NULL rows are part of step 0.
 
+**`sprk_ipfamily` and `sprk_ipright` carry the column too, and are locked the same way** (#4398). Until task 031 (a
+secure IP family), **nothing writes the flag on the IP tables**: the BFF refuses it in every create and update, and no
+client sends it. A wrong value, set before the lock or by a System Administrator, **can only be cleared by a System
+Administrator**. A flagged family is skipped by the secure-child reconciliation, with one Warning per run
+(`secure_child.root_not_described`, the table and a count), and creates under it are refused (a family flagged but not
+isolated). Their NULL rows are part of step 0.
+
 **Order — every step dry-run first, then `-Apply`, then `-Verify` (each must exit 0):**
 
 ```powershell
