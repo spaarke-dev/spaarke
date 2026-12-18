@@ -468,8 +468,8 @@ Users hold native Write on sprk_iprenewal, so engine-only and W5-only columns ar
 
 ## DEF-31: secure-child sweep would fail on a walled IP family (from task 063)
 
-**Found**: 2026-12-17, task 063b. **GitHub Issue**: https://github.com/spaarke-dev/spaarke/issues/4398. **Status**: Open. **Urgency**: needed before task 031 (walling) ships. **Blockers**: task 031.
+**Found**: 2026-12-17, task 063b. **GitHub Issue**: https://github.com/spaarke-dev/spaarke/issues/4398. **Status**: Open. **Urgency**: blocks the IP module merge to master: (a) field-secure sprk_issecure on IP tables; (b) per-root containment in the reconciler. Full fix with task 031.
 
-**Failure scenario**: once any IP family has sprk_issecure set, `SecureChildReconciliationJob` lists it as a secure root, and `AssignCascadeChildOwners.TablesFor` throws "Not a secure root". The sweep fails.
+**Failure scenario**: an IP user natively sets sprk_issecure on a family (the flag has no field security and IP User has Write); then `SecureChildReconciliationJob` lists it as a secure root, and `AssignCascadeChildOwners.TablesFor` throws "Not a secure root". The sweep fails.
 
 **Suggested fix**: register the IP family as a secure root, with its child tables, in task 031. Then enable the must-fire half of `IpRenewalWallAfterWriteTests`.
