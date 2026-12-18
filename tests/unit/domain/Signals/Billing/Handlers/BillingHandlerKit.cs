@@ -33,10 +33,10 @@ internal static class BillingHandlerKit
 
     internal static BillingRuleOrigin Origin { get; } = new(PolicyId, Clause, ClauseLocation);
 
-    internal static PolicyVersionValidator Gate() =>
+    internal static PolicyVersionValidator Gate(Microsoft.Extensions.Logging.ILogger<PolicyVersionValidator>? logger = null) =>
         new(new RuleBodySchemaValidator(),
             new PredicateCompiler(new RuleBodySchemaValidator(), new FakeTimeProvider(DateTimeOffset.UtcNow)),
-            NullLogger<PolicyVersionValidator>.Instance);
+            logger ?? NullLogger<PolicyVersionValidator>.Instance);
 
     /// <summary>The rule for <paramref name="body"/> as the billing gate parses it. The body must carry its own <c>type</c>.</summary>
     internal static BillingRuleDefinition Rule(string body)
