@@ -204,7 +204,8 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     [
         "sprk_eventtypecode", "sprk_basedate", Execution.EngineEventRegardingLock.RightColumn, .. Execution.EngineEventColumns.EngineRightReadColumns,
 
-        // Task 411c-3 (H-1): what names a TaskMissed Action's missed Task (its intent key and source Action; the base date is read above).
+        // Task 411c-3 (H-1): what names a TaskMissed Action's missed Task (its intent key and source Action; the base date is read above), and
+        // (H-4) a completion Action's completed Task.
         Execution.EngineEventColumns.IntentKey, Execution.EngineEventColumns.SourceAction,
     ];
 
@@ -577,14 +578,38 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         state.ReleaseContentHash = index.Key.ContentHash;
         state.EngineVersion = EngineVersion;
 
+        // 4a. H-4: a completion Action (an engine Action, K3-trusted above, whose type code is a completion Action code of this release's catalog)
+        //     is about the Task a person completed, named from trusted engine data only (CompletionRegarding; its block and member from the
+        //     open-block read below), so the release's on-outcome remedies fire. A completed Task that cannot be named fails the run with its code
+        //     (retried only for a read fault): never evaluated without its member, nothing planned from untrusted data.
+        Execution.Outcomes.Events.CompletionRegardingRead? completed = null;
+        if (missed is null && ClaimsEngine(action.Row) && Execution.Outcomes.Events.CompletionRegarding.IsCompletionCode(content.Catalog, action.TypeCode))
+        {
+            completed = await Execution.Outcomes.Events.CompletionRegarding.ResolveAsync(entities, action.Row, action.TypeCode!, rightId, _logger, ct)
+                .ConfigureAwait(false);
+            if (completed.Code is { } completedCode)
+                return await RefuseCompletedAsync(completedCode).ConfigureAwait(false);
+        }
+
+        async Task<JobOutcome> RefuseCompletedAsync(string code)
+        {
+            _logger.LogWarning(
+                "[RULES-EVAL] run {RunId}: completion Action {ActionEventId}: its completed Task is not named from trusted data ({Code}); nothing evaluated.",
+                runId, payload.ActionEventId, code);
+            return await FailAsync(job, recorder, state, code, retryable: code == Execution.Outcomes.Events.CompletionRegardingCodes.Unavailable,
+                stopwatch, ct).ConfigureAwait(false);
+        }
+
         // 4b. Task 411c R3 S4 (the task 403 hand-off): the right's open blocks, read app-only by the engine's own stamp (EngineOpenBlockReader; a
         //     decision, never shown). A read that cannot answer fails the run with its code, retried when it faulted and final when the right has
         //     too many engine rows: it is never evaluated as "no open blocks" (uac-r2 condition 4).
         //     The registered reader; otherwise the same reader over the same app-only service.
         var openBlockReader = _services.GetService<EngineOpenBlockReader>()
                               ?? new EngineOpenBlockReader(entities, Microsoft.Extensions.Logging.Abstractions.NullLogger<EngineOpenBlockReader>.Instance);
-        //     Task 411c-3: the missed Task's block is open for its TaskMissed Action even though the sweep closed the Task as missed.
-        var openBlocks = await openBlockReader.ReadAsync([rightId], payload.ActionEventId, createdBefore: null, missed?.TaskEventId, ct).ConfigureAwait(false);
+        //     Task 411c-3: the missed Task's block is open for its TaskMissed Action even though the sweep closed the Task as missed; H-4: so is the
+        //     completed Task's for its completion Action, though the person closed it.
+        var openBlocks = await openBlockReader.ReadAsync([rightId], payload.ActionEventId, createdBefore: null, missed?.TaskEventId ?? completed?.TaskEventId, ct)
+            .ConfigureAwait(false);
         if (openBlocks.RefusalCode is { } openBlocksCode)
         {
             return await FailAsync(job, recorder, state, openBlocksCode, retryable: openBlocks.Outcome == EngineOpenBlocksOutcome.Unavailable, stopwatch, ct)
@@ -598,6 +623,13 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             (regarding, var identityCode) = missed.RegardingOf(openBlocks.Regarded);
             if (identityCode is not null)
                 return await RefuseMissedAsync(identityCode).ConfigureAwait(false);
+        }
+        else if (completed is not null)
+        {
+            //  H-4: the completed Task's block and member as the read classified it, with the outcome its Action's key binds; left out: refused.
+            (regarding, var identityCode) = completed.RegardingOf(openBlocks.Regarded);
+            if (identityCode is not null)
+                return await RefuseCompletedAsync(identityCode).ConfigureAwait(false);
         }
 
         // 5. Evaluate. Every rule of the release goes in: the evaluator selects versions and applies scope itself, and the rules of
