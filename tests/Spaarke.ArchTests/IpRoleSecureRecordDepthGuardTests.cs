@@ -189,6 +189,48 @@ public class IpRoleSecureRecordDepthGuardTests
         Assert.True(script.Count == 0, "scripts/Set-IpPartySchema.ps1 would grant Create on sprk_iprenewal (task 063):\n  " + string.Join("\n  ", script));
     }
 
+    /// <summary>
+    /// Task 063 (uac-r2 063a AGREE, K2; ruling 2026-12-17 (2)): the IP roles' Create and Delete on <c>sprk_iprenewal</c> that the expectations
+    /// <paramref name="expectations"/> do not list as absent, as "role: privilege". A stamp is checked against the newest file
+    /// (<c>Test-RolePrivilegeExpectations.ps1</c>), so a Create added there by hand is caught only when the file lists it.
+    /// </summary>
+    internal static List<string> RenewalCreateDeleteNotExpectedAbsent(IReadOnlyDictionary<string, FeatureRolePrivilegeGuardTests.RoleExpectation> expectations)
+    {
+        var problems = new List<string>();
+        foreach (var role in IpRoles)
+            foreach (var table in EngineCreatedTables)
+                foreach (var privilege in new[] { $"prvCreate{table}", $"prvDelete{table}" })
+                    if (!(expectations.TryGetValue(role, out var e) && e.Absent.Contains(privilege)))
+                        problems.Add($"{role}: {privilege}");
+        return problems;
+    }
+
+    [Fact(DisplayName = "IP roles: the newest role-privilege expectations file lists Create and Delete on sprk_iprenewal as absent for both IP roles (task 063, K2)")]
+    public void NewestExpectationsListRenewalCreateAndDeleteAbsent()
+    {
+        var directory = Path.Combine(SourceScan.RepoRoot, "scripts", "provisioning", "role-privilege-expectations");
+        var newest = FeatureRolePrivilegeGuardTests.NewestExpectationsFile(directory);
+        var problems = RenewalCreateDeleteNotExpectedAbsent(FeatureRolePrivilegeGuardTests.LoadExpectations(newest));
+        Assert.True(problems.Count == 0,
+            $"{Path.GetFileName(newest)} must list these as absent (renewal rows come only from the BFF's app-only writers):\n  " + string.Join("\n  ", problems));
+    }
+
+    [Fact(DisplayName = "IP roles expectations controls: an IP role without the renewal Create or Delete in its absent list is reported (must fire); the newest file is not (must not fire)")]
+    public void RenewalExpectationsControlsFireAndStaySilent()
+    {
+        var directory = Path.Combine(SourceScan.RepoRoot, "scripts", "provisioning", "role-privilege-expectations");
+        var real = FeatureRolePrivilegeGuardTests.LoadExpectations(FeatureRolePrivilegeGuardTests.NewestExpectationsFile(directory));
+        Assert.Empty(RenewalCreateDeleteNotExpectedAbsent(real));
+
+        var withoutDelete = real.ToDictionary(kv => kv.Key, kv => kv.Key == "Spaarke IP Administrator"
+            ? kv.Value with { Absent = kv.Value.Absent.Where(p => !p.Equals("prvDeletesprk_iprenewal", StringComparison.OrdinalIgnoreCase)).ToHashSet(StringComparer.OrdinalIgnoreCase) }
+            : kv.Value);
+        Assert.Equal(["Spaarke IP Administrator: prvDeletesprk_iprenewal"], RenewalCreateDeleteNotExpectedAbsent(withoutDelete));
+
+        var withoutRole = real.Where(kv => kv.Key != "Spaarke IP User").ToDictionary(kv => kv.Key, kv => kv.Value);
+        Assert.Equal(["Spaarke IP User: prvCreatesprk_iprenewal", "Spaarke IP User: prvDeletesprk_iprenewal"], RenewalCreateDeleteNotExpectedAbsent(withoutRole));
+    }
+
     [Fact(DisplayName = "IP roles renewal guard controls: Create or Delete on sprk_iprenewal, in a role file or in the script's lists, is reported (must fire); Read, Write, Append and AppendTo are not (must not fire)")]
     public void RenewalControlsFireAndStaySilent()
     {
