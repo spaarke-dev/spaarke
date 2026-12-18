@@ -217,6 +217,8 @@ module.exports = async (env, options) => {
       // Commands (function files)
       'outlook/commands': './outlook/commands/index.ts',
       'word/commands': './word/commands/index.ts',
+      // Task 157b: the Change / Clear filing dialog page (one bundle, served per host below).
+      'shared/refile-dialog': './shared/commands/refile-dialog/index.tsx',
     },
     output: {
       path: path.resolve(__dirname, 'dist'),
@@ -355,6 +357,18 @@ module.exports = async (env, options) => {
         template: './word/commands/commands.html',
         filename: 'word/commands.html',
         chunks: ['word/commands'],
+      }),
+      // Task 157b: the Outlook Change / Clear filing dialog page (`shared/commands/refileDialog.ts` opens it). Same origin
+      // as the pane, one page per host folder as Quick Save's notify page; no manifest change.
+      new HtmlWebpackPlugin({
+        template: './shared/commands/refile-dialog/refile-dialog.html',
+        filename: 'outlook/refile-dialog.html',
+        chunks: ['shared/refile-dialog'],
+      }),
+      new HtmlWebpackPlugin({
+        template: './shared/commands/refile-dialog/refile-dialog.html',
+        filename: 'word/refile-dialog.html',
+        chunks: ['shared/refile-dialog'],
       }),
       // Copy manifests and assets
       new CopyWebpackPlugin({

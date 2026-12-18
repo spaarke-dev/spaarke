@@ -915,6 +915,9 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
                 ("sprk_regardinginvoice", "sprk_invoice", "sprk_RegardingInvoice"),
                 // #2091 (b): a communication's project filing (SecureChildLineage: sprk_communication.sprk_regardingproject).
                 ("sprk_regardingproject", "sprk_project", "sprk_RegardingProject"),
+                // spaarkeai-word-add-in-r1 task 157 fix round 1: the work assignment filing (live: docs/data-model/sprk_communication.md,
+                // sprk_RegardingWorkAssignment), which the Outlook dialog's Clear nulls with the other three typed lookups.
+                ("sprk_regardingworkassignment", "sprk_workassignment", "sprk_RegardingWorkAssignment"),
                 // #2110: a communication's thread — a lineage parent, not an ownership parent (SecureChildLineage).
                 ("sprk_communicationthread", "sprk_communicationthread", "sprk_CommunicationThread"),
                 // Field mapping task 045b: the communication's ADR-024 pair type (live: SpaarkeMaster sprk_Communication
@@ -1072,6 +1075,9 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
                 // spaarke-rules-engine-r1 task 403: the engine's provenance self-lookup (task 300 script: schema sprk_SourceAction;
                 // live casing checked by task 700 when the column is applied).
                 ("sprk_sourceaction", "sprk_event", "sprk_SourceAction"),
+                // spaarke-rules-engine-r1 task 411c (R3): the engine's own right lookup (scripts/rules/Deploy-RulesEventSchema.ps1: schema
+                // sprk_EngineRight, a lookup to sprk_ipright; live casing checked by task 700 when the column is applied).
+                ("sprk_engineright", "sprk_ipright", "sprk_EngineRight"),
                 // Field mapping task 031: the typed event route's analysis regarding and event type (live navigation properties:
                 // Spaarke.Dataverse.Models GetEventNavigationProperty).
                 ("sprk_regardinganalysis", "sprk_analysis", "sprk_RegardingAnalysis"),

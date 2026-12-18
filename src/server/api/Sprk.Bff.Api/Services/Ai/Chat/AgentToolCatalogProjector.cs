@@ -314,6 +314,21 @@ internal sealed class AgentToolCatalogProjector
                         continue;
                     }
 
+                    // Task 055 (#4234/#4235): a row marked Chat/Both whose handler is
+                    // Playbook-only is a data drift, not an exception. Skip it with one
+                    // warning (no exception object, so no exception telemetry per turn)
+                    // instead of letting the adapter's FR-10 guard throw. The seed-row
+                    // ArchTest (AnalysisToolSeedRowHandlerGuardTests) keeps the seeds aligned.
+                    if ((handler.SupportedInvocationContexts & InvocationContextKind.Chat) == 0)
+                    {
+                        _logger.LogWarning(
+                            "[FR-10] Tool row '{ToolName}' (id={ToolId}) is marked for chat but " +
+                            "handler '{HandlerClass}' supports {Supported} only. Skipping.",
+                            row.Name, row.Id, row.HandlerClass, handler.SupportedInvocationContexts);
+                        dataDrivenFailedRows.Add(row.Name);
+                        continue;
+                    }
+
                     // Build a context factory closure capturing the captured chat-session
                     // metadata. The adapter calls this per LLM invocation to get a fresh
                     // decision id (Guid.NewGuid per call).

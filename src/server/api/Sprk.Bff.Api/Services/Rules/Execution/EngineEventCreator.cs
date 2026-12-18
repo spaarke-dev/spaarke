@@ -6,6 +6,7 @@ using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.RecordCreation;
+using Sprk.Bff.Api.Services.Rules.Catalog;
 
 namespace Sprk.Bff.Api.Services.Rules.Execution;
 
@@ -41,12 +42,16 @@ internal enum EngineConfidenceBand
 /// <param name="SourceActionId">The run's source Action: the row is filed under it (<c>sprk_regardingevent</c>), so it is that Action's
 /// child and is owned and walled as the Action is (uac-r2 absent-record rule 2; condition C4: the one parent a system run may file under,
 /// because the run is the evaluation of that Action).</param>
+/// <param name="EngineRightId">Task 411c R3 (uac-r2 ruling C): the right the row is about, stamped once as <c>sprk_engineright</c>. Required
+/// (<see cref="EngineEventCreator.BodyOf"/> throws on an empty one): the executor passes the job-verified right; recalculation's claim row and
+/// held change, and a completion Action, pass the matched or completed Task's own stamp (<see cref="EngineEventColumns.ReadEngineRight"/>).
+/// Never <c>sprk_regardingipright</c> or any other lookup. Its four construction sites are pinned (ArchTest <c>EngineRightStampGuardTests</c>).</param>
 /// <param name="IntentKey">The intent id (task 106): the alternate key <c>sprk_event_intentkey</c>, the atomic claim.</param>
 /// <param name="Stamp">The provenance stamps (rule key, version, release, content hash; engine and calendar versions when known).</param>
 /// <param name="Confirmation">Where the row stands at the gate.</param>
 /// <param name="Band">The gate colour.</param>
 internal sealed record EngineEventCreate(
-    Guid SourceActionId, string IntentKey, EngineEventStamp Stamp, EngineConfirmationState Confirmation, EngineConfidenceBand Band)
+    Guid SourceActionId, Guid EngineRightId, string IntentKey, EngineEventStamp Stamp, EngineConfirmationState Confirmation, EngineConfidenceBand Band)
 {
     /// <summary>
     /// The row's ordinary columns (Web API names and JSON values: a name, a type code, a date as <c>yyyy-MM-dd</c>, a choice as its number).
@@ -174,6 +179,16 @@ internal sealed class EngineEventCreator : IEngineEventCreator
     internal const string SourceActionBind = "sprk_SourceAction@odata.bind";
 
     /// <summary>
+    /// Task 411c R3: the navigation property of the identity stamp <c>sprk_engineright</c> (task 411c S1 script: schema
+    /// <c>sprk_EngineRight</c>, a lookup to <c>sprk_ipright</c>). Writer-only: set here, once, to <see cref="EngineEventCreate.EngineRightId"/>
+    /// on every engine row; the only place in the BFF that writes the column (ArchTest <c>EngineRightStampGuardTests</c>).
+    /// </summary>
+    internal const string EngineRightBind = "sprk_EngineRight@odata.bind";
+
+    /// <summary>The entity set of <see cref="EngineEventColumns.EngineRightTable"/>.</summary>
+    internal const string EngineRightEntitySet = "sprk_iprights";
+
+    /// <summary>
     /// Task 404: the navigation property of <c>sprk_event.sprk_assignedto</c> (a contact lookup). Set here only, to the contact
     /// <see cref="DecideAssigneesAsync"/> names, never from an outcome's columns. Task 421: the three slots and their binds are
     /// <see cref="TaskAssigneeRoles.Slots"/> (this is the first).
@@ -186,9 +201,42 @@ internal sealed class EngineEventCreator : IEngineEventCreator
     /// <summary>The engine's gate colour column (writer-only).</summary>
     internal const string ConfidenceBandColumn = EngineEventColumns.ConfidenceBand;
 
+    /// <summary>
+    /// Task 411c R3 S2b (uac-r2 ruling 2026-12-15): the navigation property of <c>sprk_event.sprk_eventtype_ref</c> (the same case-sensitive name
+    /// the external create binds; <see cref="EngineEventRegardingLock.TypeLookupColumn"/> is the column). Set here only, at create, from the row's
+    /// <c>sprk_eventtypecode</c>; never on an update (the lookup is locked after create, and <c>EngineEventWriter.ConfirmAsync</c> writes the code
+    /// text only).
+    /// </summary>
+    internal const string EventTypeBind = "sprk_EventType_Ref@odata.bind";
+
+    /// <summary>The code has no <c>sprk_eventtype_ref</c> row (a <c>SYS.*</c> code by design, or a catalog the sync has not applied): the row is created without the bind.</summary>
+    internal const string EventTypeNotFoundCode = "rules.event_type.not_found";
+
+    /// <summary>More than one row holds the code (the table's alternate key is missing): none is bound, so a Task is never bound to the wrong kind.</summary>
+    internal const string EventTypeAmbiguousCode = "rules.event_type.ambiguous";
+
+    /// <summary>The type row could not be read (a fault): nothing was written and the create is retryable (the lookup cannot be bound after create).</summary>
+    internal const string EventTypeReadFailedCode = "rules.event_type.read_failed";
+
+    /// <summary>
+    /// The row has a type row, but of the other kind than the create is (a Task create bound to an Action-kind row, or the reverse): it is created
+    /// without the bind, so a row is never counted or shown under the wrong kind (uac-r2 pass 2 K-b). Ids and a code only in the log.
+    /// </summary>
+    internal const string EventTypeKindMismatchCode = "rules.event_type.kind_mismatch";
+
+    /// <summary>
+    /// The engine's own type codes (<c>SYS.HELD_FIELD_CHANGE</c>, <c>SYS.DOCKET_CANDIDATE</c>): catalog Task types from release 2027.Q1-draft2, with no
+    /// row before it. Not a rule's Task: <c>ReportByVersionService</c> does not count them.
+    /// </summary>
+    internal const string SystemTypeCodePrefix = "SYS.";
+
     private readonly RecordCreationService _records;
     private readonly IGenericEntityService _dataverse;
     private readonly ILogger<EngineEventCreator> _logger;
+
+    // The type rows already read by this instance (scoped: one job delivery), by code without case: one read per distinct code, found or not.
+    // A fault is never kept, so the next create asks again.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, EventTypeResolution> _typeRows = new(StringComparer.OrdinalIgnoreCase);
 
     public EngineEventCreator(RecordCreationService records, IGenericEntityService dataverse, ILogger<EngineEventCreator> logger)
     {
@@ -208,6 +256,10 @@ internal sealed class EngineEventCreator : IEngineEventCreator
         ArgumentNullException.ThrowIfNull(create);
         if (create.SourceActionId == Guid.Empty)
             throw new ArgumentException("An engine row is filed under its run's source Action: the id is required.", nameof(create));
+
+        // Task 411c R3 (uac-r2 ruling C): never a bare engine row, so every create path (the 415/417 bulk path included) stamps its right.
+        if (create.EngineRightId == Guid.Empty)
+            throw new ArgumentException("An engine row names the right it is about (sprk_engineright): the id is required.", nameof(create));
         if (string.IsNullOrWhiteSpace(create.IntentKey) || create.IntentKey.Length > IntentKeyMaxLength)
             throw new ArgumentException($"The intent key is required, at most {IntentKeyMaxLength} characters.", nameof(create));
         if (!Enum.IsDefined(create.Confirmation) || !Enum.IsDefined(create.Band))
@@ -246,6 +298,10 @@ internal sealed class EngineEventCreator : IEngineEventCreator
         // Task 403 (402 hand-off): the provenance stamp names the Action whose evaluation made the row, so undo and the docket can find
         // what an Action (a completion Action included) created.
         body[SourceActionBind] = $"/sprk_events({create.SourceActionId:D})";
+
+        // Task 411c R3: the right, set once here and never by an update (an identity stamp). Not a filing: the row stays filed under its source
+        // Action, and the one server create never treats this lookup as a parent (it is in no filing, ownership or family registry).
+        body[EngineRightBind] = $"/{EngineRightEntitySet}({create.EngineRightId:D})";
         return body;
     }
 
@@ -255,7 +311,42 @@ internal sealed class EngineEventCreator : IEngineEventCreator
         // The body first: it throws for a row that would be bare, unfiled or name what the creator owns, before anything is read.
         var body = BodyOf(route, create);
         List<DataverseWriteItemMapper.MappedLookup> lookups =
-            [new DataverseWriteItemMapper.MappedLookup(RegardingEventColumn, EngineEventColumns.Table, "sprk_events", create.SourceActionId)];
+        [
+            new DataverseWriteItemMapper.MappedLookup(RegardingEventColumn, EngineEventColumns.Table, "sprk_events", create.SourceActionId),
+            new DataverseWriteItemMapper.MappedLookup(EngineEventColumns.EngineRight, EngineEventColumns.EngineRightTable, EngineRightEntitySet, create.EngineRightId),
+        ];
+
+        // Task 411c R3 S2b (uac-r2 ruling 2026-12-15): the type lookup, bound at create when the type code has a row. Without one the row is created
+        // unbound (never a block on docketing); a fault reading the row is retryable, since the lookup is locked after create.
+        if (create.Columns.TryGetValue(EngineEventRegardingLock.TypeCodeColumn, out var typeCodeValue) && typeCodeValue is string typeCode
+            && !string.IsNullOrWhiteSpace(typeCode))
+        {
+            var type = await EventTypeOfAsync(typeCode, ct).ConfigureAwait(false);
+            if (type.Id is not null && type.Kind != ExpectedKindOf(create))
+            {
+                // K-b (uac-r2 pass 2): a Task is never bound to an Action-kind row, nor an Action to a Task-kind row. The row stays unbound.
+                type = new EventTypeResolution(null, EventTypeKindMismatchCode);
+            }
+
+            if (type.Id is { } typeId)
+            {
+                body[EventTypeBind] = $"/{EventTypeRef.EntitySet}({typeId:D})";
+                lookups.Add(new DataverseWriteItemMapper.MappedLookup(EngineEventRegardingLock.TypeLookupColumn, EventTypeColumns.Table, EventTypeRef.EntitySet, typeId));
+            }
+            else if (type.Code == EventTypeReadFailedCode)
+            {
+                _logger.LogWarning("[RULES-EXEC] Engine create for run {RunId} not written: the type row could not be read ({Code}); source Action {ActionId}.",
+                    route.RunId, type.Code, create.SourceActionId);
+                return new EngineEventCreateResult(EngineEventCreateOutcome.Unavailable, null, type.Code);
+            }
+            else
+            {
+                // Ids and a code only (ADR-015). The engine's own SYS.* codes have no row by design: information, not a warning.
+                _logger.Log(typeCode.StartsWith(SystemTypeCodePrefix, StringComparison.Ordinal) ? LogLevel.Information : LogLevel.Warning,
+                    "[RULES-EXEC] Engine create for run {RunId} without sprk_eventtype_ref ({Code}); source Action {ActionId}.",
+                    route.RunId, type.Code, create.SourceActionId);
+            }
+        }
 
         // Task 404 (owner 2026-12-10, uac-r2 conditions): a Task's assignee, decided once from the source Action the row is filed under.
         // Task 421: a Task with a role map also fills its slots from the record it is about (DecideAssigneesAsync). Any other engine row
@@ -287,8 +378,8 @@ internal sealed class EngineEventCreator : IEngineEventCreator
         };
 
         _logger.LogInformation(
-            "[RULES-EXEC] Engine create for run {RunId} ({Kind}): filed under its source Action {ActionId} (the Action the run evaluates; system run, no person); assigned: {Assigned}; assignee slots filled: {AssignedSlots}.",
-            route.RunId, route.Kind, create.SourceActionId, assignees.ContainsKey(TaskAssigneeSlot.AssignedTo), assignees.Count);
+            "[RULES-EXEC] Engine create for run {RunId} ({Kind}): filed under its source Action {ActionId} (the Action the run evaluates; system run, no person), right {RightId}; assigned: {Assigned}; assignee slots filled: {AssignedSlots}.",
+            route.RunId, route.Kind, create.SourceActionId, create.EngineRightId, assignees.ContainsKey(TaskAssigneeSlot.AssignedTo), assignees.Count);
         var outcome = await _records.CreateAsync(request, RecordCreationPrincipal.ForSystem(), ct).ConfigureAwait(false);
         if (outcome.CreatedId is { } created)
             return new EngineEventCreateResult(EngineEventCreateOutcome.Created, created);
@@ -304,6 +395,59 @@ internal sealed class EngineEventCreator : IEngineEventCreator
             or RecordCreationRefusalKind.Upstream;
         return new EngineEventCreateResult(
             transient ? EngineEventCreateOutcome.Unavailable : EngineEventCreateOutcome.Refused, null, outcome.Refusal?.Code);
+    }
+
+    /// <summary>The catalog kind a create's type row must have: a Task row for a Task (<see cref="EngineEventCreate.IsTask"/>), an Action row for any other typed row.</summary>
+    private static int ExpectedKindOf(EngineEventCreate create) => (int)(create.IsTask ? EventTypeCatalogKind.Task : EventTypeCatalogKind.Action);
+
+    /// <summary>The type row of <paramref name="typeCode"/> as this instance has it: one read per distinct code (<see cref="ResolveEventTypeAsync"/>), found or not; a fault is never kept.</summary>
+    private async Task<EventTypeResolution> EventTypeOfAsync(string typeCode, CancellationToken ct)
+    {
+        if (_typeRows.TryGetValue(typeCode, out var known))
+            return known;
+
+        var resolution = await ResolveEventTypeAsync(_dataverse, typeCode, _logger, ct).ConfigureAwait(false);
+        if (resolution.Code != EventTypeReadFailedCode)
+            _typeRows[typeCode] = resolution;
+        return resolution;
+    }
+
+    /// <summary>
+    /// Task 411c R3 S2b: the <c>sprk_eventtype_ref</c> row of <paramref name="typeCode"/>, app-only, by the table's alternate key
+    /// (<c>sprk_eventtypecode</c>: one row per code, compared without case, whatever the kind). Not by the deterministic id
+    /// (<c>ReleaseManifestRow.EventTypeIdFor</c>): the catalog sync adopts a hand-maintained row of the same code and keeps its id, and the Task
+    /// row has a fixed one, so the id of a code is the row's only when the sync created it. One read. The row's state is not asked: a code the
+    /// catalog has since dropped still names the row its earlier Tasks were counted under.
+    /// </summary>
+    internal static async Task<EventTypeResolution> ResolveEventTypeAsync(IGenericEntityService dataverse, string typeCode, ILogger logger, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(dataverse);
+        ArgumentNullException.ThrowIfNull(logger);
+        ArgumentException.ThrowIfNullOrWhiteSpace(typeCode);
+
+        var query = new QueryExpression(EventTypeColumns.Table) { ColumnSet = new ColumnSet(EventTypeColumns.Code, EventTypeColumns.Kind), TopCount = 2 };
+        query.Criteria.AddCondition(EventTypeColumns.Code, ConditionOperator.Equal, typeCode);
+        EntityCollection? rows;
+        try
+        {
+            rows = await dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning("[RULES-EXEC] The event type row could not be read ({Code}): {ExceptionType}.", EventTypeReadFailedCode, ex.GetType().Name);
+            return new EventTypeResolution(null, EventTypeReadFailedCode);
+        }
+
+        return (rows?.Entities.Count ?? 0) switch
+        {
+            0 => new EventTypeResolution(null, EventTypeNotFoundCode),
+            1 => new EventTypeResolution(rows!.Entities[0].Id, null, rows.Entities[0].GetAttributeValue<OptionSetValue>(EventTypeColumns.Kind)?.Value),
+            _ => new EventTypeResolution(null, EventTypeAmbiguousCode),
+        };
     }
 
     /// <summary>
@@ -596,6 +740,8 @@ internal sealed class EngineEventCreator : IEngineEventCreator
             return "the origin";
         if (string.Equals(column, "ownerid", StringComparison.OrdinalIgnoreCase))
             return "the owner, decided by the ownership resolver";
+        if (string.Equals(column, EngineEventRegardingLock.TypeLookupColumn, StringComparison.OrdinalIgnoreCase))
+            return "the event type lookup, bound by the creator from the type code";
         if (TaskAssigneeRoles.Slots.Any(s => string.Equals(column, s.Column, StringComparison.OrdinalIgnoreCase)))
             return "the assignee, a slot the creator decides (AssignedToDefaults; the task 421 role map)";
         return Sprk.Bff.Api.Services.Access.SecureChildLineage.Children.TryGetValue(EngineEventColumns.Table, out var lineage)
@@ -613,3 +759,9 @@ internal sealed record TaskAssigneeDecision(IReadOnlyDictionary<TaskAssigneeSlot
 
 /// <summary>The row holding a claim: its id, the run that claimed it and its gate state.</summary>
 internal sealed record EngineClaimHolder(Guid EventId, string? RunId, int? ConfirmationState);
+
+/// <summary>
+/// Task 411c R3 S2b: the type row of a code (<see cref="Id"/>, with its catalog <see cref="Kind"/>), or why there is none (<see cref="Code"/>: not found,
+/// ambiguous, read failed, or, from <c>CreateAsync</c>, a kind that is not the create's).
+/// </summary>
+internal sealed record EventTypeResolution(Guid? Id, string? Code, int? Kind = null);

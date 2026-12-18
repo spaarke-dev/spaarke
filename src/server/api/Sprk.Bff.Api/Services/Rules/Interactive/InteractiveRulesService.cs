@@ -556,6 +556,9 @@ internal sealed class InteractiveRulesService
                 Settings = new EvaluationSettings { EngineVersion = EvaluateActionJobHandler.EngineVersion, Release = content.ReleaseId },
                 AsOf = asOf,
                 CalendarKnownAt = evaluatedAt,
+                // Task 411c R3 (uac-r2 ruling 1, revised to (c), 2026-12-15): preview and commit both evaluate with no open blocks. This is the
+                // person's path, so it never reads the engine's app-only open blocks; closes and remedies of earlier blocks are left to the
+                // background evaluate job. Pinned by EngineOpenBlockReaderGuardTests; any change here goes back to uac-r2.
                 OpenBlocks = [],
             });
         }

@@ -275,6 +275,15 @@ public sealed class DataverseUpdateRecordHandlerTests : TypedToolHandlerTestFixt
                 It.Is<string>(p => p.Contains("RetrievePrincipalAccess") && p.Contains("sprk_invoices") && p.Contains(Invoice.ToString("D"))),
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(DataverseUserResponse.Ok(200, ParseJson("""{ "AccessRights": "ReadAccess, AppendToAccess" }""")));
+
+        // spaarkeai-word-add-in-r1 task 157, planner rule 5: the move sends a new pair id with no type and one lookup the row
+        // keeps (the invoice) names it, so the planner asks the catalog (as the caller) for the invoice's type. This world's
+        // catalog has no invoice row, so nothing is filled and the move is written as these task 156 tests expect.
+        _dataverse
+            .Setup(d => d.GetAsync(
+                It.Is<string>(p => p.StartsWith("sprk_recordtype_refs?") && p.Contains("'sprk_invoice'")),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(DataverseUserResponse.Ok(200, ParseJson("""{ "value": [] }""")));
     }
 
     private static string MoveThePairToTheInvoice() => $$$"""

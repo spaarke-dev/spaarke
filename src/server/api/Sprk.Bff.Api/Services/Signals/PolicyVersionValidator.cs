@@ -359,11 +359,44 @@ public sealed class PolicyVersionValidator
                 "subjectId must not be Guid.Empty; pass null to evaluate every subject.", nameof(subjectId));
         }
 
-        PolicyVersionValidationResult result;
-        CompiledPredicate? candidate;
+        var (result, candidate) = ValidateForPrepare(pv, subjectId);
+        return Conclude(pv, result, candidate, out compiled);
+    }
+
+    /// <summary>
+    /// ebilling-r1 task 201 fix round 1 (ontology-r1): the Ontology gate's decision for a READ-SIDE caller only, such as the per-request finance
+    /// alert read (<see cref="FinanceSignalPolicies.ReadAsync"/>). It refuses exactly what <see cref="TryPrepareForEvaluation"/> refuses (one
+    /// shared validation, <see cref="ValidateForPrepare"/>, for every subject), but a refusal is silent: no <see cref="OntologyWriterEvents.PolicyVersionInvalid"/>
+    /// log (so no policy id or code reaches a per-request log) and no <c>ontology.policy.invalid</c> meter, so a Copilot read does not turn the
+    /// nightly job's refusal into per-call noise. The nightly job and every evaluation keep <see cref="TryPrepareForEvaluation"/>, which always
+    /// logs and meters. Its predicate must NEVER feed an evaluation, and only <see cref="FinanceSignalPolicies"/> may call it
+    /// (<c>BillingGateForReadCallerGuardTests</c>).
+    /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="pv"/> is null (a caller bug).</exception>
+    internal bool TryPrepareForRead(PolicyVersionSnapshot pv, [NotNullWhen(true)] out CompiledPredicate? compiled)
+    {
+        ArgumentNullException.ThrowIfNull(pv);
+
+        var (result, candidate) = ValidateForPrepare(pv, subjectId: null);
+        if (result.IsValid && candidate is not null)
+        {
+            compiled = candidate;
+            return true;
+        }
+
+        compiled = null;
+        return false;
+    }
+
+    /// <summary>
+    /// The two-layer, never-throwing validation shared by <see cref="TryPrepareForEvaluation"/> and <see cref="TryPrepareForRead"/>: no log and
+    /// no meter (each caller does its own).
+    /// </summary>
+    private (PolicyVersionValidationResult Result, CompiledPredicate? Compiled) ValidateForPrepare(PolicyVersionSnapshot pv, Guid? subjectId)
+    {
         try
         {
-            (result, candidate) = ValidateInternal(
+            return ValidateInternal(
                 pv.RuleType, pv.RuleBody, pv.MessageTemplate, subjectId, forOntologyEvaluation: true, expectedDomain: null, authoring: false);
         }
         catch (Exception)
@@ -372,13 +405,10 @@ public sealed class PolicyVersionValidator
             // name a reason for -- this exists only so a future bug inside that catch-all, or in this method's
             // own tuple deconstruction, still cannot escape as an unhandled exception from the evaluator's
             // one-call-per-policy-version seam.
-            result = PolicyVersionValidationResult.Failure(
+            return (PolicyVersionValidationResult.Failure(
                 OntologyWriterFailureReason.InternalError,
-                "Unexpected failure preparing this policy version for evaluation.");
-            candidate = null;
+                "Unexpected failure preparing this policy version for evaluation."), null);
         }
-
-        return Conclude(pv, result, candidate, out compiled);
     }
 
     /// <summary>The most characters of the refusal message the evaluation-time log line carries (ISS-064).</summary>

@@ -34,8 +34,12 @@ public enum RunIntegrity
     ForeignModified,
 }
 
-/// <summary>A run row as stored: its status, its parsed result document (null when the stored text is not a rules run document), its row version (the guard of every later write) and who wrote it.</summary>
-public sealed record StoredRun(RulesRunStatus Status, RulesRunState? State, string? RowVersion = null, RunIntegrity Integrity = RunIntegrity.Unverified)
+/// <summary>
+/// A run row as stored: its status, its parsed result document (null when the stored text is not a rules run document), its row version (the
+/// guard of every later write), who wrote it, and (task 412) when it was last written (<c>modifiedon</c>, set by Dataverse on every write; null
+/// when the read did not return it).
+/// </summary>
+public sealed record StoredRun(RulesRunStatus Status, RulesRunState? State, string? RowVersion = null, RunIntegrity Integrity = RunIntegrity.Unverified, DateTime? ModifiedOn = null)
 {
     /// <summary>True only when this application alone created and modified the row.</summary>
     public bool IsIntact => Integrity == RunIntegrity.Intact;
@@ -144,6 +148,9 @@ public partial class RunRecorder
     internal const string CreatedOnBehalfByColumn = "createdonbehalfby";
     internal const string ModifiedOnBehalfByColumn = "modifiedonbehalfby";
 
+    /// <summary>When the row was last written (Dataverse sets it on every write): task 412 reads it to tell a live InProgress run from a stale one.</summary>
+    internal const string ModifiedOnColumn = "modifiedon";
+
     /// <summary>The run row is not this application's work (a foreign creator or modifier, or a state no delivery wrote): the run is Failed and never completed.</summary>
     public const string TamperedCode = "rules.run.tampered";
 
@@ -165,7 +172,7 @@ public partial class RunRecorder
     internal const int MaxRunsOfAction = 50;
 
     private static readonly string[] ReadColumns =
-        [JobTypeColumn, StatusColumn, ResultColumn, VersionNumberColumn, CreatedByColumn, ModifiedByColumn, CreatedOnBehalfByColumn, ModifiedOnBehalfByColumn];
+        [JobTypeColumn, StatusColumn, ResultColumn, VersionNumberColumn, CreatedByColumn, ModifiedByColumn, CreatedOnBehalfByColumn, ModifiedOnBehalfByColumn, ModifiedOnColumn];
 
     private readonly IGenericEntityService _entities;
     private readonly IRecordOwnershipResolver _owners;
@@ -463,7 +470,7 @@ public partial class RunRecorder
         var status = state?.Status ?? StatusOfRow(row.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value);
         var version = row.RowVersion
             ?? (row.GetAttributeValue<long?>(VersionNumberColumn) is { } number ? number.ToString(CultureInfo.InvariantCulture) : null);
-        return new StoredRun(status, state, version, integrity);
+        return new StoredRun(status, state, version, integrity, row.GetAttributeValue<DateTime?>(ModifiedOnColumn));
     }
 
     /// <summary>Who wrote <paramref name="row"/>, against <paramref name="app"/> (this application's own systemuser). Fail closed.</summary>
@@ -551,7 +558,7 @@ public partial class RunRecorder
         {
             // The stored state is used only when this application wrote it and it is this job's run (uac-r2 access review F1).
             Verify(runId, existing, seed, asOfFromJob);
-            var (status, stored, version, _) = existing;
+            var (status, stored, version, _, _) = existing;
             if (status != RulesRunStatus.Failed)
             {
                 return new RunStart(runId, Created: false, stored ?? seed, status);

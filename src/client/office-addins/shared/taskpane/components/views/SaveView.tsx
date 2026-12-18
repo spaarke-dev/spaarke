@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   makeStyles,
   tokens,
@@ -20,7 +20,7 @@ import {
 import { subscribeToDocumentChanges } from '../../services/documentChangeDetectionService';
 import { canOpenSpaarkeRecords } from '../../services/openRecordLauncher';
 import type { ContactOption } from './CreateTodoView';
-import type { SavedAttachmentCounts } from '../../services/savedEmailAttachments';
+import type { SavedAttachmentCounts, SavedAttachmentFile } from '../../services/savedEmailAttachments';
 import { EmailContentCaptureContext, type CaptureEmailContent } from '../../hooks/emailContentCaptureContext';
 import {
   captureEmailContent as captureEmailContentFromReader,
@@ -98,6 +98,10 @@ export interface SaveViewProps {
   standaloneSavedAttachmentNames?: string[];
   /** Task 145: the per-name counts of those attachments (two same-name attachments are told apart by count). */
   standaloneSavedAttachmentCounts?: SavedAttachmentCounts;
+  /** Task 157c: those attachments with their sizes (S17: the email save skips one only by name AND size). */
+  standaloneSavedAttachmentFiles?: SavedAttachmentFile[];
+  /** Task 157c: the C-only answer — the email's Communication and the record it is filed to (no readable .eml). */
+  emailCommunication?: { communicationId: string; record: ResolvedRelatedRecord };
   /** Re-runs identity resolution for the "Check again" / "Try again" actions. */
   onRetryDocumentIdentity?: () => void;
   /** Task 111: the pane filed the open document to a record — `App` puts it into the identity state. */
@@ -153,6 +157,8 @@ export const SaveView: React.FC<SaveViewProps> = ({
   documentIdentity,
   standaloneSavedAttachmentNames,
   standaloneSavedAttachmentCounts,
+  standaloneSavedAttachmentFiles,
+  emailCommunication,
   onRetryDocumentIdentity,
   onDocumentFiled,
   savedState,
@@ -351,6 +357,13 @@ export const SaveView: React.FC<SaveViewProps> = ({
     [hostAdapter]
   );
 
+  // Task 157 fix round 1 (D-R3): the same content read the save uses, so the "already saved" skip compares the decoded
+  // content length with the stored size. Only where the save can read content (the same capability gate).
+  const readAttachmentContent = useMemo(
+    () => (hostAdapter && canCaptureEmailContent ? hostAdapterEmailReader(hostAdapter).getAttachmentContent : undefined),
+    [hostAdapter, canCaptureEmailContent]
+  );
+
   // Task 089 (UAT-9): after EVERY successful pane save — create or version, first save or a later save — mark
   // the open document with the id it was saved as, so its next save (pane or ribbon, now or after reopening the
   // file) resolves it instead of colliding with its own record. The server stamps only the stored copy (task 014).
@@ -467,6 +480,9 @@ export const SaveView: React.FC<SaveViewProps> = ({
       {...(documentIdentity !== undefined ? { documentIdentity } : {})}
       {...(standaloneSavedAttachmentNames !== undefined ? { standaloneSavedAttachmentNames } : {})}
       {...(standaloneSavedAttachmentCounts !== undefined ? { standaloneSavedAttachmentCounts } : {})}
+      {...(standaloneSavedAttachmentFiles !== undefined ? { standaloneSavedAttachmentFiles } : {})}
+      {...(emailCommunication ? { emailCommunication } : {})}
+      {...(readAttachmentContent ? { readAttachmentContent } : {})}
       {...(onRetryDocumentIdentity ? { onRetryDocumentIdentity } : {})}
       {...(onDocumentFiled ? { onDocumentFiled } : {})}
       {...(onSearchContacts ? { onSearchContacts } : {})}

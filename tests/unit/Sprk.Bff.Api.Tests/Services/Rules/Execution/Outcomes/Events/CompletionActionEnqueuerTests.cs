@@ -256,6 +256,56 @@ public sealed class CompletionActionEnqueuerTests
         EngineTaskOrigin.IsCreateTaskIntentOf(v2, SourceAction, EventOutcomeTestData.RuleKey, EngineTaskOrigin.MaxRuleVersion + 1, "m").Should().BeFalse();
     }
 
+    // ── Task 411c R3, uac-r2 ruling C (condition 6): the completion Action is about the completed Task's own engine right ──
+
+    [Fact(DisplayName = "411c condition 6 must-fire: a caller's right that is not the completed Task's engine right is refused right_mismatch; nothing claimed or enqueued")]
+    public async Task ACallersRight_ThatIsNotTheTasksEngineRight_IsRefused()
+    {
+        _rows[RenewalTask][EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, Guid.Parse("40300000-0000-4000-8000-0000000000f2"));
+
+        var result = await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-403", CancellationToken.None);
+
+        result.Should().Be(new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.RightMismatch));
+        _claims.Rows.Should().BeEmpty();
+        _submitted.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "411c condition 6 must-fire: a completed Task with no engine right is refused engine_right_untrusted; nothing claimed or enqueued (no other lookup)")]
+    public async Task ATaskWithNoEngineRight_IsRefused_WithNoFallback()
+    {
+        _rows[RenewalTask].Attributes.Remove(EngineEventColumns.EngineRight);
+        _rows[RenewalTask][EngineEventRegardingLock.RightColumn] = new EntityReference(EngineEventColumns.EngineRightTable, Right);
+
+        var result = await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-403", CancellationToken.None);
+
+        result.Should().Be(new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.EngineRightUntrusted));
+        _claims.Rows.Should().BeEmpty();
+        _submitted.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "411c condition 6 must-not-fire: the Task read selects the engine right; the completion Action is stamped with it and evaluated for it")]
+    public async Task TheCompletionAction_IsStampedWithTheTasksEngineRight()
+    {
+        // Answer only the columns the read asks for, so a read that forgot the engine right would be refused.
+        _dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryExpression q, CancellationToken _) =>
+            {
+                var id = (Guid)q.Criteria.Conditions.Single().Values.Single();
+                if (!_rows.TryGetValue(id, out var row))
+                    return new EntityCollection();
+                var copy = new Entity(row.LogicalName, row.Id);
+                foreach (var (column, value) in row.Attributes.Where(a => q.ColumnSet.AllColumns || q.ColumnSet.Columns.Contains(a.Key)))
+                    copy[column] = value;
+                return new EntityCollection([copy]);
+            });
+
+        var result = await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-403", CancellationToken.None);
+
+        result.State.Should().Be(CompletionRecordState.Enqueued, result.Code);
+        _claims.Rows.Values.Should().ContainSingle().Which.Create.EngineRightId.Should().Be(Right);
+        _submitted.Should().ContainSingle();
+    }
+
     [Fact]
     public void TheKey_IsDeterministic_AndDiffersByRightCodeAndPeriod()
     {
@@ -288,6 +338,7 @@ public sealed class CompletionActionEnqueuerTests
         (EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, SourceAction)),
         (EngineEventColumns.MemberKey, MemberOf(id)),
         (EngineEventColumns.IntentKey, IntentKeyOf(id)),
+        (EngineEventColumns.EngineRight, new EntityReference(EngineEventColumns.EngineRightTable, Right)), // task 411c R3: the creator's stamp
         (EngineTaskOrigin.CreatedByColumn, new EntityReference("systemuser", App)));
 
     /// <summary>An engine Action row created by <paramref name="creator"/>.</summary>
@@ -308,7 +359,10 @@ public sealed class CompletionActionEnqueuerTests
             });
     }
 
-    private CompletionActionEnqueuer Enqueuer() => new(_dataverse.Object, _claims, _jobs.Object, NullLogger<CompletionActionEnqueuer>.Instance);
+    private CompletionActionEnqueuer Enqueuer() => new(_dataverse.Object, _claims, _jobs.Object,
+        new Sprk.Bff.Api.Services.Rules.Store.ReleaseRulesReader(null!, null!, NullLogger<Sprk.Bff.Api.Services.Rules.Store.ReleaseRulesReader>.Instance),
+        Evaluation.TrustedRightTestSupport.Over(_dataverse.Object), // the source Action's right is read only by the TaskMissed path (task 411c-3)
+        NullLogger<CompletionActionEnqueuer>.Instance); // the release is read only by the TaskMissed path (task 411c-2)
 
     private static RecordedTaskOutcome Completed(Guid task, int? period) =>
         new(Right, task, ContentCompletionOutcome.Completed, new LocalDate(2027, 1, 15), CompletionCause.Person, period);

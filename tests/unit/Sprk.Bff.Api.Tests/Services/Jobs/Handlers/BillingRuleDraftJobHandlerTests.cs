@@ -525,7 +525,9 @@ public sealed class BillingRuleDraftJobHandlerTests
         rig.Files.Gateway.Calls.Should().BeEmpty("the source file is never read");
         rig.Ai.VerifyNoOtherCalls();
         rig.Stored.Should().BeNull();
-        rig.Lock.Verify(l => l.ReleaseProcessingLockAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never, "a lock this delivery never held is not released");
+        rig.Lock.Verify(l => l.ReleaseProcessingLockAsync(BillingRuleDraftJobHandler.LockKeyFor(VersionId), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never, "a lock this delivery never held is not released");
+        // ISS-074: the first (transient) delivery keeps the pending key; the last (Poisoned) one ends the job, so it releases it.
+        rig.Lock.Verify(l => l.ReleaseProcessingLockAsync(BillingRuleDraftJobHandler.PendingKeyFor(VersionId), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -709,5 +711,173 @@ public sealed class BillingRuleDraftJobHandlerTests
             rig.Log.Messages.Should().NotBeEmpty();
             rig.Log.Messages.Should().NotContain(m => m.Contains(SecretText) || m.Contains(SecretQuote) || m.Contains("Staff sensibly"));
         }
+    }
+
+    // ── ISS-074 (#4284): the pending key ────────────────────────────────────────────────────────
+
+    private static void VerifyPendingReleased(Rig rig, JobContract job, Times times) =>
+        rig.Lock.Verify(l => l.ReleaseProcessingLockAsync(
+            BillingRuleDraftJobHandler.PendingKeyFor(VersionId), BillingRuleDraftJobHandler.PendingOwnerFor(job.JobId), CancellationToken.None), times);
+
+    [Fact(DisplayName = "ISS-074 must-fire: a drafted run releases the version's pending key under its own job's owner, never on the job's token")]
+    public async Task Process_Success_ReleasesThePendingKey()
+    {
+        var rig = new Rig();
+        var job = Job();
+        using var cts = new CancellationTokenSource();
+
+        var outcome = await rig.Handler().ProcessAsync(job, cts.Token);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        VerifyPendingReleased(rig, job, Times.Once());
+    }
+
+    [Fact(DisplayName = "ISS-074 must-fire: the already-drafted no-op (an idempotent redelivery) releases the pending key")]
+    public async Task Process_AlreadyDrafted_ReleasesThePendingKey()
+    {
+        var rig = new Rig();
+        rig.RuleSets.Setup(r => r.GetDraftSourceAsync(VersionId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RuleSetOutcome<DraftSource>.Done(new DraftSource(VersionId, ProcedureId, SetId, FileId, "ocg.pdf", true)));
+        var job = Job();
+
+        var outcome = await rig.Handler().ProcessAsync(job, CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        rig.Ai.VerifyNoOtherCalls();
+        VerifyPendingReleased(rig, job, Times.Once());
+    }
+
+    [Theory(DisplayName = "ISS-074 must-fire: a refused or poisoned run releases the pending key")]
+    [InlineData("refused")]
+    [InlineData("ai-off")]
+    [InlineData("final-transient")]
+    public async Task Process_Poisoned_ReleasesThePendingKey(string path)
+    {
+        var rig = new Rig();
+        var job = Job();
+        switch (path)
+        {
+            case "refused":
+                rig.RuleSets.Setup(r => r.GetDraftSourceAsync(VersionId, It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(RuleSetOutcome<DraftSource>.Refused(404, "procedure.version_not_found", "gone"));
+                break;
+            case "ai-off":
+                rig.Ai.Setup(a => a.DraftRulesAsync(It.IsAny<BillingRuleDraftRequest>(), It.IsAny<CancellationToken>()))
+                    .ThrowsAsync(new FeatureDisabledException("ai.disabled", "off"));
+                break;
+            default:
+                job = Job(delivery: JobContract.MaxDeliveryCount);
+                rig.Ai.Setup(a => a.DraftRulesAsync(It.IsAny<BillingRuleDraftRequest>(), It.IsAny<CancellationToken>()))
+                    .ThrowsAsync(new InvoiceAiException(InvoiceAiException.OutputInvalid, ConsumerTypes.BillingRuleDraft, "bad output"));
+                break;
+        }
+
+        var outcome = await rig.Handler().ProcessAsync(job, CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Poisoned);
+        VerifyPendingReleased(rig, job, Times.Once());
+    }
+
+    [Theory(DisplayName = "ISS-074 must-not-fire: a transient outcome (a retry) keeps the pending key, so publish stays refused")]
+    [InlineData("ai")]
+    [InlineData("lock")]
+    [InlineData("throws")]
+    public async Task Process_Transient_KeepsThePendingKey(string path)
+    {
+        var rig = new Rig { LockAvailable = path != "lock" };
+        if (path == "ai")
+        {
+            rig.Ai.Setup(a => a.DraftRulesAsync(It.IsAny<BillingRuleDraftRequest>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new InvoiceAiException(InvoiceAiException.OutputInvalid, ConsumerTypes.BillingRuleDraft, "bad output"));
+        }
+        else if (path == "throws")
+        {
+            rig.Text.Setup(t => t.ExtractAsync(It.IsAny<Stream>(), "ocg.pdf", It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new InvalidOperationException("extractor failed"));
+        }
+
+        var outcome = await rig.Handler().ProcessAsync(Job(), CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Failed);
+        rig.Lock.Verify(l => l.ReleaseProcessingLockAsync(BillingRuleDraftJobHandler.PendingKeyFor(VersionId), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact(DisplayName = "ISS-074 must-not-fire: a cancelled run keeps the pending key (the message is redelivered)")]
+    public async Task Process_Cancelled_KeepsThePendingKey()
+    {
+        var rig = new Rig();
+        using var cts = new CancellationTokenSource();
+        rig.RuleSets.Setup(r => r.GetDraftSourceAsync(VersionId, It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                cts.Cancel();
+                return Task.FromCanceled<RuleSetOutcome<DraftSource>>(cts.Token);
+            });
+
+        var act = () => rig.Handler().ProcessAsync(Job(), cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        rig.Lock.Verify(l => l.ReleaseProcessingLockAsync(BillingRuleDraftJobHandler.PendingKeyFor(VersionId), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact(DisplayName = "ISS-074 (ontology-r1 D) must-fire: a run refused because its version is no longer a Draft logs a Warning with the run-lost code, the version and the job")]
+    public async Task Process_AVersionNoLongerADraft_LogsTheLostRun()
+    {
+        var rig = new Rig();
+        rig.RuleSets.Setup(r => r.GetDraftSourceAsync(VersionId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RuleSetOutcome<DraftSource>.Refused(409, RuleSetService.CodeVersionNotDraft, "not a draft"));
+        var job = Job();
+
+        var outcome = await rig.Handler().ProcessAsync(job, CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Poisoned);
+        rig.Log.Messages.Should().ContainSingle(m => m.Contains(BillingRuleDraftJobHandler.RunLostReasonCode)
+            && m.Contains(VersionId.ToString()) && m.Contains(job.JobId.ToString()));
+        BillingRuleDraftJobHandler.RunLostReasonCode.Should().Be("billing_rule_draft.run_lost");
+    }
+
+    [Fact(DisplayName = "ISS-074 must-not-fire: another refusal is not reported as a lost run")]
+    public async Task Process_AnotherRefusal_IsNotALostRun()
+    {
+        var rig = new Rig();
+        rig.RuleSets.Setup(r => r.GetDraftSourceAsync(VersionId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RuleSetOutcome<DraftSource>.Refused(404, "procedure.version_not_found", "gone"));
+
+        await rig.Handler().ProcessAsync(Job(), CancellationToken.None);
+
+        rig.Log.Messages.Should().NotContain(m => m.Contains(BillingRuleDraftJobHandler.RunLostReasonCode));
+    }
+
+    [Fact(DisplayName = "ISS-074 (uac-r2 condition 2): the pending key outlives every delivery of the job plus the back-off between them")]
+    public void ThePendingKey_OutlivesTheJobsLongestLife()
+    {
+        var longest = BillingRuleDraftJobHandler.LockDuration * JobContract.MaxDeliveryCount + JobContract.RetryWindow;
+
+        BillingRuleDraftJobHandler.PendingKeyDuration.Should().BeGreaterThan(longest);
+        BillingRuleDraftJobHandler.PendingKeyDuration.Should().Be(TimeSpan.FromHours(4));
+        BillingRuleDraftJobHandler.PendingKeyFor(VersionId).Should().Be($"billing-rule-draft-pending:{VersionId:N}");
+        BillingRuleDraftJobHandler.PendingOwnerFor(FileId).Should().Be($"draft-pending:{FileId:N}");
+    }
+
+    [Fact(DisplayName = "ISS-074 (ontology-r1 B) must-fire: a run cannot take over the run lock a publish holds, however old: takeover is same-owner only and a run's owner is unique per delivery")]
+    public async Task Process_CannotTakeOverAPublishsRunLock()
+    {
+        var rig = new Rig();
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(DateTimeOffset.UtcNow);
+        var locks = new IdempotencyService(
+            new Microsoft.Extensions.Caching.Distributed.MemoryDistributedCache(
+                Microsoft.Extensions.Options.Options.Create(new Microsoft.Extensions.Caching.Memory.MemoryDistributedCacheOptions())),
+            NullLogger<IdempotencyService>.Instance, clock);
+        var key = BillingRuleDraftJobHandler.LockKeyFor(VersionId);
+        (await locks.TryAcquireProcessingLockAsync(key, "publish:abc", TimeSpan.FromMinutes(5), CancellationToken.None)).Should().BeTrue();
+        clock.Advance(IdempotencyService.OwnerTakeoverAge * 4);
+        var handler = new BillingRuleDraftJobHandler(rig.RuleSets.Object, rig.Ai.Object, rig.Files.Service, rig.Text.Object, locks, rig.Log);
+
+        var outcome = await handler.ProcessAsync(Job(), CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Failed, "the run is retried; it never runs under the publish");
+        rig.RuleSets.Verify(r => r.GetDraftSourceAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        (await locks.RenewProcessingLockAsync(key, "publish:abc", TimeSpan.FromMinutes(5), CancellationToken.None))
+            .Should().BeTrue("the publish still holds its lock");
     }
 }

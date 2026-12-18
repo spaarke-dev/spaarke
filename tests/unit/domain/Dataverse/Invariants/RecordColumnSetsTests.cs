@@ -39,6 +39,35 @@ public class RecordColumnSetsTests
             "modifiedby", "modifiedon", "modifiedonbehalfby",
             "overriddencreatedon", "importsequencenumber");
 
+    [Fact(DisplayName = "Task 015 4a (uac-r2 pass 2 condition a; uac-r2 owns): NeverDerivedColumns holds exactly the platform columns and every engine stamp")]
+    public void NeverDerivedColumns_Snapshot() =>
+        AssertFrozenAndExactly(RecordColumnSets.NeverDerivedColumns,
+            [
+                "ownerid", "owninguser", "owningteam", "owningbusinessunit",
+                "createdby", "createdon", "createdonbehalfby",
+                "modifiedby", "modifiedon", "modifiedonbehalfby",
+                "overriddencreatedon", "importsequencenumber",
+                "sprk_securitybu", "statecode",
+                "sprk_rulekey", "sprk_ruleversion", "sprk_releaseid", "sprk_contenthash", "sprk_engineversion", "sprk_calendarversion",
+                "sprk_sourceaction", "sprk_runid", "sprk_fieldprovenance", "sprk_officetimezone",
+                "sprk_engineright",
+                "sprk_blockid", "sprk_memberkey", "sprk_closuregroup", "sprk_familystatus",
+                "sprk_intentkey", "sprk_candidateid", "sprk_sourcedocument", "sprk_confirmationstate",
+                "sprk_completionoutcome", "sprk_intakechannel", "sprk_confidenceband", "sprk_candidatepayload",
+            ]);
+
+    [Fact(DisplayName = "Task 015 4a (uac-r2 pass 2 condition a): NeverDerivedColumns covers every engine stamp, and uac-r2's listed platform columns")]
+    public void NeverDerivedColumns_CoversTheEngineStampsAndTheListedPlatformColumns()
+    {
+        RecordColumnSets.NeverDerivedColumns.Should().Contain(RecordColumnSets.EventWriterOnlyColumns);
+        RecordColumnSets.NeverDerivedColumns.Should().Contain(
+        [
+            "ownerid", "owninguser", "owningteam", "owningbusinessunit", "sprk_securitybu", "createdon", "createdby",
+            "modifiedon", "modifiedby", "overriddencreatedon", "createdonbehalfby", "statecode",
+        ]);
+        RecordColumnSets.NeverDerivedColumns.Should().NotContain("sprk_accesspermission", "slice 4d's row-7 derivation sets it, declared");
+    }
+
     [Fact(DisplayName = "Task 015 3b (field-mapping-r1 owns): RootServerOwnedColumns holds exactly the pre-move list")]
     public void RootServerOwnedColumns_Snapshot() =>
         AssertFrozenAndExactly(RecordColumnSets.RootServerOwnedColumns,
@@ -140,8 +169,10 @@ public class RecordColumnSetsTests
     [Fact(DisplayName = "Task 015 3b (field-mapping-r1 condition 2): the regarding pair names equal SecureRootInheritance's")]
     public void RegardingPairNames_EqualSecureRootInheritance()
     {
-        RecordColumnSets.RegardingPairIdColumn.Should().Be(SecureRootInheritance.PairIdColumn);
-        RecordColumnSets.RegardingPairTypeColumn.Should().Be(SecureRootInheritance.PairTypeColumn);
+        const string because = "SecureRootInheritance is uac-r2's file and is not repointed at the shared name: if the two differ, the "
+            + "edit goes to uac-r2, and RecordColumnSets (field-mapping-r1, used by the mapping core and the onboarding job) moves with it";
+        RecordColumnSets.RegardingPairIdColumn.Should().Be(SecureRootInheritance.PairIdColumn, because);
+        RecordColumnSets.RegardingPairTypeColumn.Should().Be(SecureRootInheritance.PairTypeColumn, because);
     }
 
     [Fact(DisplayName = "Task 015 3b: the uac-r2 sets equal the BFF constants they were built from")]

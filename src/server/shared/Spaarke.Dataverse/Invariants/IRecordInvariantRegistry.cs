@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using Microsoft.Xrm.Sdk;
 
 namespace Spaarke.Dataverse.Invariants;
@@ -20,10 +21,12 @@ public interface IRecordInvariantRegistry
 {
     /// <summary>
     /// Whether the bulk writer may write rows of <paramref name="tableLogicalName"/> at all (contract §2.4, §2.8 "Tables"). The
-    /// answer carries the BFF's record-table list (<c>RecordTableRules.All</c> and its <c>GenericCreateRefused</c> flag) to the
-    /// shared library: <c>RecordTableRules</c> lives in the BFF and this library cannot reach it, so the registry (task 015, in
-    /// the BFF) answers from it and no second table list exists here. The writer refuses every answer but
-    /// <see cref="RecordTableAdmission.Admitted"/> before any I/O: a table is never loaded unchecked.
+    /// registry (task 015: <c>RecordInvariantRegistry</c>, here in <c>Spaarke.Dataverse</c>) admits exactly the tables it has
+    /// invariants registered for (<c>RecordInvariants.Entries</c>, one per table in <c>RecordColumnSets.R1TableColumnPolicies</c>)
+    /// and answers <see cref="RecordTableAdmission.Unregistered"/> for every other. It does not read the BFF's
+    /// <c>RecordTableRules.All</c>, which this library cannot reach; a BFF test pins each registered table's policy equal to its
+    /// <c>RecordTableRule</c>. The writer refuses every answer but <see cref="RecordTableAdmission.Admitted"/> before any I/O: a
+    /// table is never loaded unchecked.
     /// </summary>
     RecordTableAdmission GetTableAdmission(string tableLogicalName);
 
@@ -33,9 +36,14 @@ public interface IRecordInvariantRegistry
     /// </summary>
     /// <param name="tableLogicalName">The table every row targets (admitted).</param>
     /// <param name="rows">The rows as the writer will send them (caller columns plus the writer's landing stamps), each with its
-    /// operation, resolved by the writer's keyed read BEFORE this call (contract §2.1 rev. 4: never "Upsert"). A
-    /// <see cref="InvariantOperationKind.Update"/> row carries the stored row; its payload never holds <c>ownerid</c>
-    /// (§2.7). The implementation must not mutate them.</param>
+    /// operation, resolved by the writer's keyed read BEFORE this call (contract §2.1 rev. 4: never "Upsert"). On a
+    /// <see cref="InvariantOperationKind.Create"/> row the writer sets <see cref="InvariantRow.SuppliedColumns"/> to the source's
+    /// columns, declared before it binds the owner; left null, the Create seam's own <c>ownerid</c> bind is judged as the
+    /// source's and refused (fail closed). A <see cref="InvariantOperationKind.Update"/> row carries the stored row, and its
+    /// <see cref="InvariantRow.Row"/> IS the payload, so the declaration is optional there: every payload key is judged
+    /// whatever is declared. The Update builder binds no owner, so a payload that holds <c>ownerid</c> is refused (§2.7). Every
+    /// row must target <paramref name="tableLogicalName"/> and carry no related entities and no key attributes, or it is
+    /// refused. The implementation must not mutate them.</param>
     /// <param name="context">Who is writing and under which approval (contract §2.1 <c>WriteContext</c>).</param>
     /// <param name="ct">Cancellation.</param>
     /// <returns>One <see cref="InvariantRowDecision"/> per row. A different count, or a fault, fails the write closed: nothing is
@@ -100,10 +108,48 @@ public sealed record InvariantOperation
 }
 
 /// <summary>One row handed to <see cref="IRecordInvariantRegistry.EvaluateAsync"/>: the target the writer will send, and its operation.</summary>
-/// <param name="Row">The target: the Create seam's row (with its <c>ownerid</c> bind) or the Update builder's (never <c>ownerid</c>).</param>
+/// <param name="Row">The target: the Create seam's row (with its <c>ownerid</c> bind) or the Update builder's payload (the builder
+/// binds no owner; a payload that carries <c>ownerid</c> is refused by contract row 1).</param>
 /// <param name="Operation">Create, or Update with the stored row.</param>
 public sealed record InvariantRow(Entity Row, InvariantOperation Operation)
 {
+    /// <summary>
+    /// The columns the SOURCE supplied: the writer's declaration, matched in any case. It is a declaration, not a filter: it
+    /// can only ADD columns to what contract row 1 judges (<see cref="JudgedColumns"/>), never hide a key <see cref="Row"/>
+    /// carries. Its one other effect is the Create seam's owner bind: on a Create whose declaration names no form of
+    /// <c>ownerid</c>, the row key <c>ownerid</c> (ordinal) is taken for the writer's own bind and not judged, provided no OTHER
+    /// row key names the owner in any form (<see cref="ServerOwnedColumnsCheck"/>).
+    /// <para><b>Who sets it.</b> The bulk writer computes it from the source row BEFORE it binds the owner, so the Create seam's
+    /// own <c>ownerid</c> bind is not in it. The registry never changes it. Null means undeclared: on a Create, the
+    /// <c>ownerid</c> bind is then judged as the source's and refused (fail closed). On an Update the payload IS
+    /// <see cref="Row"/>, so the declaration is optional there and changes nothing.</para>
+    /// <para><b>Immutable.</b> A <see cref="FrozenSet{T}"/>. A set in another comparer is copied into
+    /// <see cref="StringComparer.OrdinalIgnoreCase"/> on init; one already in that comparer is kept as given.</para>
+    /// </summary>
+    public FrozenSet<string>? SuppliedColumns
+    {
+        get => _suppliedColumns;
+        init => _suppliedColumns = value is null || ReferenceEquals(value.Comparer, StringComparer.OrdinalIgnoreCase)
+            ? value
+            : value.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private readonly FrozenSet<string>? _suppliedColumns;
+
+    /// <summary>
+    /// The columns contract row 1 judges on this row (<see cref="ServerOwnedColumnsCheck"/>), computed by the registry from the
+    /// row AS HANDED IN, before any derivation runs (<see cref="ServerOwnedColumnsCheck.JudgedColumnsOf"/>): every declared column
+    /// and every key of <see cref="Row"/>, trimmed and matched in any case, less the Create seam's <c>ownerid</c> bind when the
+    /// declaration is present and names no form of <c>ownerid</c>, the key is exactly <c>ownerid</c> (ordinal), and no other row
+    /// key names the owner in any form. A derived value is never in it: derived keys are judged by
+    /// the registry itself, against the deriving invariant's declaration.
+    /// <para><b>Registry-owned.</b> Always recomputed by the registry; any value a caller sets is ignored. The registry sets it
+    /// on the row it passes to the checks. Null outside the registry; <see cref="ServerOwnedColumnsCheck"/> then computes the
+    /// same set itself. A separate property (not a recomputed <see cref="SuppliedColumns"/>), so the declaration a check sees
+    /// is still the writer's own and <see cref="InvariantRow"/> stays additive.</para>
+    /// </summary>
+    public FrozenSet<string>? JudgedColumns { get; internal init; }
+
     /// <summary>
     /// The value a check judges for <paramref name="column"/>: the <b>merged row</b> (contract §2.1 rev. 4.1, §2.7). A supplied
     /// payload value wins; otherwise, on <see cref="InvariantOperationKind.Update"/>, the stored row's supplied value; otherwise

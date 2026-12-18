@@ -123,7 +123,7 @@ public sealed partial class UpdateFieldHandlerTests
     [Fact]
     public void AnEngineCreate_RecordsItsWorkingDueDate_AsTheEngines()
     {
-        var body = EngineEventCreator.BodyOf(Route, new EngineEventCreate(Action, "intent-1", Stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
+        var body = EngineEventCreator.BodyOf(Route, new EngineEventCreate(Action, Guid.NewGuid(), "intent-1", Stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
         {
             Columns = new Dictionary<string, object?> { ["sprk_eventname"] = "t", [EventStateColumns.DueDate] = DataverseDateOnly.Format(Proposed) },
         });
