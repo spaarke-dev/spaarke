@@ -93,6 +93,9 @@ public static class RulesEvaluationEvents
 
     /// <summary>Warning (uac-r2 IP 062 pass 2 F2): the base-date check could not read what it needs (the fault's type name only). The delivery is retried.</summary>
     public static readonly EventId BaseDateUnavailable = new(50515, nameof(BaseDateUnavailable));
+
+    /// <summary>Warning (#4382, uac-r2 pass 1 K-1): an intact run row's stored result does not read as a run; the write that needed it was not applied (ids and code only).</summary>
+    public static readonly EventId RunStateUnreadable = new(50516, nameof(RunStateUnreadable));
 }
 
 /// <summary>
@@ -870,9 +873,10 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
                 : await recorder.NoteAttemptFailureAsync(state, code, ct).ConfigureAwait(false);
             if (written == RunWriteOutcome.Superseded)
             {
-                // Another delivery completed the run while this one failed: the run is done, so this delivery is too (never retried, never dead-lettered).
+                // Another delivery completed the run, or (#4382) began executing it, while this one failed: the run is that delivery's now (or
+                // done), so this delivery is done too (never retried, never dead-lettered; the executing delivery or its redelivery owns the run).
                 _logger.LogInformation(RulesEvaluationEvents.RunSuperseded,
-                    "[RULES-EVAL] run {RunId}: the failure ({Code}) was not written; another delivery already completed the run.", state.RunId, code);
+                    "[RULES-EVAL] run {RunId}: the failure ({Code}) was not written; another delivery completed the run or began executing it.", state.RunId, code);
                 return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
             }
         }
@@ -949,7 +953,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
                 if (await FinishFailedAsync(recorder, state, code, ct).ConfigureAwait(false) == RunWriteOutcome.Superseded)
                 {
                     _logger.LogInformation(RulesEvaluationEvents.RunSuperseded,
-                        "[RULES-EVAL] run {RunId}: the failure ({Code}) was not written; another delivery already completed the run.", runId, code);
+                        "[RULES-EVAL] run {RunId}: the failure ({Code}) was not written; another delivery completed the run or began executing it.", runId, code);
                     return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
                 }
             }
