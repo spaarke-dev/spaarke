@@ -690,6 +690,66 @@ public class TimelineServiceTests(Xunit.Abstractions.ITestOutputHelper output)
         block.Members.Select(m => m.MemberKey).Should().Equal("period:1/due", "period:1/window");
     }
 
+    private const string FeeRule = "US-PAT-MAINT-FEE";
+
+    /// <summary>An engine Task of <see cref="FeeRule"/> under <see cref="GrantAction"/>: created at <paramref name="created"/>, stamped <paramref name="stamped"/> (a re-stamp by recalculation moves only the stamp).</summary>
+    private static ActualEvent BlockTask(string block, string member, int created, int stamped) => new(
+        Guid.NewGuid(), RightA, ActualEventKind.Task, "PAT.MAINT.FEE", null, 659490001, null, new NodaTime.LocalDate(2029, 12, 3), null, null,
+        true, FeeRule, stamped, member, block, GrantAction,
+        Spaarke.Rules.Plans.IntentId.Compute(GrantAction.ToString("D"), FeeRule, created, Spaarke.Rules.Plans.IntentKind.CreateTask, member));
+
+    [Fact(DisplayName = "4360: a block whose Tasks recalculation partly re-stamped is one block, grouped by the version that created the rows")]
+    public void OpenBlocks_APartlyRestampedBlock_IsOneBlock()
+    {
+        var blocks = TimelineService.OpenBlocksOf([
+            BlockTask("blk", "period:1/due", created: 1, stamped: 2),
+            BlockTask("blk", "period:1/window", created: 1, stamped: 1),
+            BlockTask("blk", "period:1/final", created: 1, stamped: 3),
+        ]);
+
+        var block = blocks.Should().ContainSingle("a re-stamp moves the stamp, never the version that created the row").Subject;
+        block.BlockId.Should().Be("blk");
+        block.RuleVersion.Should().Be(1);
+        block.Members.Select(m => m.MemberKey).Should().Equal("period:1/due", "period:1/final", "period:1/window");
+    }
+
+    [Fact(DisplayName = "4360: the caller's events read carries each Task's intent key, which is what the creating version is read from")]
+    public async Task ActualEventReader_CarriesTheIntentKey()
+    {
+        var store = new FetchXmlEventStore();
+        var user = new UserClientFake { OnGet = store.Answer };
+        var row = TimelineHarness.EngineTask(RightA, EngineTaskId, "PAT.MAINT.FEE", FeeRule, 2, "period:1/due", "blk", "2029-12-03", sourceAction: GrantAction);
+        row["sprk_intentkey"] = "sha256:intent-1";
+        store.Add(row);
+
+        var read = await new ActualEventReader(user, Microsoft.Extensions.Logging.Abstractions.NullLogger<ActualEventReader>.Instance).ReadAsync([RightA], CancellationToken.None);
+
+        read.Events.Should().ContainSingle(e => e.EventId == EngineTaskId).Which.IntentKey.Should().Be("sha256:intent-1");
+    }
+
+    [Fact(DisplayName = "4360 must-not-fire: rows created by two different versions stay two blocks, even when both carry the same stamp")]
+    public void OpenBlocks_TwoCreatingVersions_StayTwoBlocks()
+    {
+        var blocks = TimelineService.OpenBlocksOf([
+            BlockTask("blk", "period:1/due", created: 1, stamped: 2),
+            BlockTask("blk", "period:1/window", created: 2, stamped: 2),
+        ]);
+
+        blocks.Select(b => b.RuleVersion).Should().Equal(1, 2);
+        blocks.Should().OnlyContain(b => b.Members.Count == 1);
+    }
+
+    [Fact(DisplayName = "4360: a Task whose intent key does not bind to its Action keeps its stamped version (the timeline does not drop a row the caller can read)")]
+    public void OpenBlocks_ATaskWithNoReadableIntentKey_KeepsItsStampedVersion()
+    {
+        var plain = BlockTask("blk", "period:1/due", created: 1, stamped: 1) with { IntentKey = null };
+        var restamped = BlockTask("blk", "period:1/window", created: 1, stamped: 2) with { IntentKey = "sha256:not-its-key" };
+
+        var blocks = TimelineService.OpenBlocksOf([plain, restamped]);
+
+        blocks.Select(b => b.RuleVersion).Should().Equal(1, 2);
+    }
+
     [Fact(DisplayName = "420 F3b (uac-r2 pass 1): a Task the caller cannot read is not in the OBO read, so it suppresses nothing and the projected entry stays")]
     public async Task Right_TaskTheCallerCannotRead_SuppressesNothing()
     {
