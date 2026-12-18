@@ -11,7 +11,7 @@
 | Field | Value |
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy and dev BFF setting change. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Don't merge other sessions' PRs. |
-| **Owner question (open)** | None here. Pending elsewhere: ACME access-marker re-lock from 5bb8c0d819 (owner go in provisioning-r1). |
+| **Owner question (open)** | None here. None pending elsewhere (the ACME re-lock is done; -Verify passes). |
 | **NEXT ACTION** | Wait on: provisioning ACME re-lock counts; IP 063a/063b and the dateless-create slice (two passes each); the IP module PR (full review). Build 93 when asked. |
 
 ## Live: build 92
