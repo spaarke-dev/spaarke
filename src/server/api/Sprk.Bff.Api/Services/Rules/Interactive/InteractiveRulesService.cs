@@ -90,13 +90,15 @@ internal sealed class InteractiveRulesService
     private static readonly string[] ActionColumns = ["sprk_eventtypecode", "sprk_basedate"];
 
     /// <summary>
-    /// The only right source today (review F1, option 2): the <c>sprk_event</c> Action row has no link to its right, so the server cannot tell
-    /// whether the right a commit names is the Action's own, and every commit is refused (<see cref="InteractiveCodes.CommitUnavailable"/>).
+    /// The only right source today (review F1, option 2): every commit is refused (<see cref="InteractiveCodes.CommitUnavailable"/>). The
+    /// <c>sprk_event</c> Action row now carries a right link (<c>sprk_regardingipright</c>), but a person can write it, so it never decides alone;
+    /// the Action's own right is the one its intact evaluate run recorded (<c>ActionPlanEvaluator.CheckRightAsync</c>), wired only under the
+    /// preconditions <c>RightSourceWiringGuardTests</c> lists.
     /// </summary>
     internal static ActionRightSource NoActionRightSource { get; } = (_, _, _) => Task.FromResult(ActionRightCheck.Unavailable);
 
     /// <summary>
-    /// The source <see cref="CommitAsync"/> asks before it reads or writes anything. Production never sets it (no Action-to-right link exists);
+    /// The source <see cref="CommitAsync"/> asks before it reads or writes anything. Production never sets it (not wired until the preconditions in <c>RightSourceWiringGuardTests</c> are met);
     /// the tests set it to drive the executor and run-record path, which option 1 enables in production by replacing this source.
     /// </summary>
     internal ActionRightSource RightSource { get; init; } = NoActionRightSource;
