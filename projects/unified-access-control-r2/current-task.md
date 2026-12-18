@@ -18,7 +18,7 @@
 80ad7015c0 = 884d3aa147 + master 9b1ac1975b (the guard-test conflict was resolved with the contracts branch's file). GATE PASS 2026-12-18 (started 02:34:42Z). Rollback 91 (C:/wtdep91). Worktree C:\wtdep92.
 
 ## Queued for build 93
-Anything merged to master after 9b1ac1975b. Miss-sweep switches stay OFF until the owner's go here (92 is live).
+Anything merged to master after 9b1ac1975b. Miss sweep OFF until rules-engine tasks 700/702 (owner 2026-12-18); then the settings seed and both flags, with the owner go here.
 
 ## Reviews (state 2026-12-17 evening; details in notes/decisions.md)
 - IP 062: AGREE at 6dfdafada9. Module-merge conditions: #4392 first (DONE, 9b1ac1975b; IP sync 68ed096f5e verified); column + seed (NONE for EP-PAT-UP) ship before the BFF; dateless active-create slice (owner said refuse) reviewed before merge; full module review.
