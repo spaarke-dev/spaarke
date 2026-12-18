@@ -75,11 +75,12 @@ public class IpRenewalReadAccessTests
         scenario.World.Queried.Should().NotContain("sprk_iprenewal", "the right's access is decided before any renewal row is read");
     }
 
-    [Fact(DisplayName = "063b: an unanswered access question on the right fails closed: no document and no renewal read")]
+    [Fact(DisplayName = "063b: an unanswered access question on the parent fails closed: no document and no renewal read (never read as access)")]
     public async Task AnUnansweredQuestion_FailsClosed()
     {
         var scenario = WalledParentWithRenewals();
-        var (source, _) = SourceFor(scenario, _ => new CallerRecordAccessProbeDouble());
+        var (source, _) = SourceFor(scenario,
+            s => s.Insider().AnswerAppOnly(IpFactsScenario.CallerSystemUser, RightSet, IpFactsScenario.Walled, null));
 
         (await source.ReadAsync(IpFactsScenario.Open, Now, UserCaller())).Status.Should().Be(IpFactReadStatus.Forbidden);
         scenario.World.Queried.Should().NotContain("sprk_iprenewal");
