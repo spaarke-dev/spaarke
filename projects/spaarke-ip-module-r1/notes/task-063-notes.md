@@ -289,7 +289,7 @@ No BFF route lists renewals by invoice. New test `tests/integration/auth/Ip/IpRe
 ### 063c: secure over time
 
 - **Must not fire (built):** `tests/integration/data-mutation/ExternalAccess/IpRenewalWallAfterWriteTests.cs`. The reconciler's ordinary pass over an ordinary family leaves a W3 renewal (and its right) on the IP owner team, with no owner write and no change reported.
-- **Must fire: BLOCKED (infeasible today; task 031).** The secure pass of an IP family throws `ArgumentOutOfRangeException` ("Not a secure root: its Assign cascade is not described") in `AssignCascadeChildOwners.TablesFor` (`Infrastructure/Dataverse/AssignCascadeChildOwners.cs:97-101`), called from `SecureChildReconciler.PlaceCascadeRowsAsync` (`:3298`). The family is a secure root in `SecureChildLineage.Roots` but not a Make Secure root, and walls on the family are task 031. **Latent defect to file:** `SecureChildReconciliationJob.ListSecureRootsAsync` (`:2665`) lists every `SecureChildLineage.Roots` table with `sprk_issecure = true`, so the sweep would throw on the first walled IP family. Not reachable in R1 (a family's access columns are server-owned and it is always created ordinary), and fixing it is task 031's access-model change, not this task's.
+- **Must fire: BLOCKED (infeasible today; task 031).** The secure pass of an IP family throws `ArgumentOutOfRangeException` ("Not a secure root: its Assign cascade is not described") in `AssignCascadeChildOwners.TablesFor` (`Infrastructure/Dataverse/AssignCascadeChildOwners.cs:97-101`), called from `SecureChildReconciler.PlaceCascadeRowsAsync` (`:3298`). The family is a secure root in `SecureChildLineage.Roots` but not a Make Secure root, and walls on the family are task 031. **Latent defect to file:** `SecureChildReconciliationJob.ListSecureRootsAsync` (`:2665`) lists every `SecureChildLineage.Roots` table with `sprk_issecure = true`, so the sweep would throw on the first walled IP family. REACHABLE (uac-r2 pass 2 correction): sprk_ipfamily.sprk_issecure has no field security and IP User holds Write on the family, so a user can set the flag natively; the whole reconciliation run then aborts, stopping secure matter and project reconciling too. Walling an IP family is blocked until task 031 / #4398. Module-merge conditions: (a) field-secure sprk_issecure on the IP tables; (b) contain a throwing root per root in the reconciler.
 - The write-time half holds already: W3 resolves the owner through `RecordOwnershipResolver` (secure-if-any) at write time (063a).
 
 ### Docs (ada8dfdf39)
@@ -325,3 +325,16 @@ Each mutation applied alone, the named tests run, the file restored with git (sc
 | R2 | Read path: no answer read as access (`IpFactSource.cs:216`) | `AnUnansweredQuestion_FailsClosed` (first version survived: the probe double answers an unknown pair with None, a definite no; the test now gives the parent no answer, d1b9871acd) |
 | — | The invoice probe | not built (UNRESOLVED above) |
 | — | Wall after write | must-fire half blocked (task 031); the must-not-fire control has no code to mutate in this task |
+
+## uac-r2 pass 2 fixes (063)
+
+- **Docs:** design.md §9.3 and the notes now say walling an IP family is blocked until task 031 / #4398. The earlier "not reachable in R1" was wrong.
+- **IpRenewalRules remark reworded:** on the Update Record node, RefuseAppOnlyWrite and RefuseWriterOnlyColumns answer first for the landing columns and sprk_decidedbyid.
+- **Exact-match test (mutant A2):** RefusedKeys now include sprk_officialfee_base and sprk_payerkindx.
+  - Mutation: a prefix match → 8 of 128 IpRenewalUserPath tests fail. Restored: 128/128 pass.
+- **Invoice lookup:** deferred to 064 (uac-r2 accepted). 064 must check the caller's Read and AppendTo on both the renewal and the invoice through CallerRecordAccessProbe before it writes.
+- **Known limit:** sprk_quoteurl and sprk_orderurl have no scheme check. They render only on the native form today; validate the scheme if a custom renderer is ever added.
+- **Module-merge conditions (uac-r2 pass 2):**
+  - (a) field-secure sprk_issecure on sprk_ipfamily (and on sprk_ipright if it carries the flag), through Set-SecureFlagFieldSecurity.ps1 $Tables and Entity.xml IsSecured=1;
+  - (b) contain a throwing root per root in SecureChildReconciliationJob/SecureChildReconciler, with a test that the matter and project roots after it still run (UAC-owned code, uac-r2 reviews);
+  - (c) #4398 re-filed with the corrected reachability.

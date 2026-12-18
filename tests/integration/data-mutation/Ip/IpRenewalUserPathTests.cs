@@ -52,6 +52,8 @@ public sealed class IpRenewalUserPathTests
                      "sprk_decision", "sprk_decisionreason", "sprk_outcome", "sprk_pipeline", "sprk_paidon", "sprk_invoiceid",
                      "sprk_periodnumber", "sprk_periodscovered", "sprk_basisdate", "sprk_duedate", "sprk_instructiondeadline",
                      "sprk_engineruleref", "sprk_manuallypinned", "sprk_name", "sprk_nextrenewaldate", "ownerid", "statecode",
+                     // Look-alikes of allowed columns: the allow-list is an exact match, never a prefix (uac-r2 pass 2, mutant A2).
+                     "sprk_officialfee_base", "sprk_payerkindx",
                  }.Concat(IpLanding.Columns))
         {
             data.Add(column);

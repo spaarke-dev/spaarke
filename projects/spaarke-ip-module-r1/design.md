@@ -597,7 +597,7 @@ A renewal has money, a decision with an approver, an exchange with an outside pa
   - **decision, outcome and pipeline** move only through the renewal's tasks and W5 (task 064);
   - the right is fixed after create; the engine-only groups (what, when, engine bookkeeping) are W3's;
   - the invoice link stays refused on every generic path until a caller-checked path exists (Read and AppendTo on the invoice as the caller; no secure, Restricted or walled invoice).
-- **Access.** A renewal has no access column of its own: its Secure or Restricted state is the right's, through the family stamp and the lineage edge (uac-r2 ruling 2026-12-17 (1)). A family walled after the row was written re-owns it on the next reconcile.
+- **Access.** A renewal has no access column of its own: its Secure or Restricted state is the right's, through the family stamp and the lineage edge (uac-r2 ruling 2026-12-17 (1)). Walling an IP family is blocked until task 031 (#4398): the secure-child reconciler cannot yet place an IP family's children, so a family walled after the row was written is not re-owned today.
 - The **pay / abandon decision** is a `decision` closure (rules engine §8.7) on the renewal's instruction task, recorded in the Decision Record (W5, task 064, which also raises the completion Action `IpRenewalCompletion`, contract §2.4). Abandoning closes the right's renewal block and, when the office confirms, moves the right to Closed.
 - **Administrator scope** (rules engine §14.1): a client whose renewals an annuity provider handles can have renewal creation switched off or set to "monitor only".
 
