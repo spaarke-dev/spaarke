@@ -4,7 +4,7 @@
     <title>Engine-output renewal endpoint: next-period row, its tasks and next renewal date in one operation; completion Action on record (FR-21)</title>
     <phase>3 Renewals (write path)</phase>
     <gate>060 and 062 complete</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>New BFF endpoint accepting writes from a machine caller; auth and security tags.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -103,17 +103,26 @@
     <output type="test">tests/integration/Sprk.Bff.Api.IntegrationTests/Ip/IpRenewalEngineEndpointTests.cs</output>
   </outputs>
 
+  <!-- Recorded deviation (2026-12-17; notes/task-063-notes.md "Shape", owner decisions of 2026-12-08 OQ-2 and 2026-12-17, rules engine answer
+       2026-12-17, uac-r2 agreement with conditions 1-7 and a-f). The criteria below REPLACE the original ones:
+       - no endpoint: owner OQ-2 (2026-12-08) puts engine writes behind an in-process seam (IpRenewalPeriodWriter.WriteAsync), the 062 shape, so
+         there is no POST /api/ip/engine/renewals and no 401/403 criterion; the seam's caller pins land EMPTY and rules task 405's executor adds
+         itself under uac-r2 review;
+       - no tasks: the renewal's sprk_event Tasks are the engine's own CreateTask intents (owner 2026-12-17); W3 writes the period row and the
+         right's next renewal date only;
+       - users edit payer, money, agent confirmation and basis facts (owner 2026-12-17, question A), not decision or pipeline (W5, task 064);
+       - the completion raise (IpRenewalCompletion, contract 2.4) moves to task 064 with W5, where the terminal outcome is set;
+       - the stub-engine chain (a second row only after the first is recorded) needs 405 and 064, and is tested there. -->
   <acceptance-criteria>
-    <criterion testable="true">One engine write creates the renewal row, its instruction-deadline and due-date sprk_event tasks and the right's next renewal date; a failure in any part leaves none of them.</criterion>
-    <criterion testable="true">With the stub engine: after creating a right there is exactly one renewal row; a second row appears only after the first is recorded, and its basis date is the asset date (term expiry), not the completion date.</criterion>
-    <criterion testable="true">Recording a renewal raises the completion Action (TM.RENEWAL → TM.RENEWAL.FILED) through the gateway exactly once.</criterion>
-    <criterion testable="true">Negative: an engine write for a later period while one is open is refused with ip_renewal_period_not_open; a repeated write of the same period changes nothing.</criterion>
-    <criterion testable="true">Negative: a user update of a date, period or basis column is refused with ip_renewal_column_not_user_editable; decision, payer, money and pipeline updates succeed.</criterion>
-    <criterion testable="true">Negative (authorization): a user token calling the engine endpoint gets 403; no token gets 401.</criterion>
-    <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
-    <criterion testable="true">Engine identity (OQ-2, owner 2026-12-08) is settled as in task 062; the OQ-2 escalation trigger no longer fires.</criterion>
-    <criterion testable="true">Walled families (uac-r2 conditions §2b, §3b, §3d, notes/engine-identity-uac-r2-conditions-2026-12.md): a renewal row and its tasks written in the background on a walled family are owned by the Secure team (must-fire test) and on an ordinary family by the family's team (must-not-fire); ownership is resolved at write time, never cached across a run. If a needed privilege is missing from the BFF app user, stop for an owner go (no self-grant).</criterion>
-    <criterion testable="true">Stored outputs (uac-r2 §3c in code, notes/engine-identity-uac-r2-conditions-2026-12.md): renewal rows and tasks written about a walled right are children of that right, owned through RecordOwnershipResolver (Secure Record team when the source is secure), with sprk_createdbyperson set only when a person started the chain; no combined multi-record row is stored.</criterion>
+    <criterion testable="true">W3 (IpRenewalPeriodWriter.WriteAsync, in-process, app-only, no principal) writes the sprk_iprenewal row of the next period and sprk_ipright.sprk_nextrenewaldate in one transaction; a failure in either leaves neither. It writes no sprk_event task.</criterion>
+    <criterion testable="true">The payload is built only from the engine's RaiseRenewalIntent (IpRenewalPeriod.FromIntent); the caller pins of WriteAsync and FromIntent are empty, with must-fire and must-not-fire controls (IpRenewalPeriodWriterCallerGuardTests).</criterion>
+    <criterion testable="true">Negative: a write for another period while one is open is refused with ip_renewal_period_not_open; a period at or below lastRecordedPeriod (counted through the periods covered) is refused; a re-send of the same period with the same values changes nothing; a row at the period's id that the application did not write is refused, never adopted.</criterion>
+    <criterion testable="true">Only rows the application wrote at a W3 id count as renewal history, for W3 and for the fact read model (IpRenewalHistory).</criterion>
+    <criterion testable="true">User paths: the generic create and delete of a renewal are refused; the generic update allows only the payer, money, agent confirmation and basis-fact columns (a closed allow-list pinned by IpRenewalUserEditableColumnsGuardTests); every other column, the right included, is refused with ip_renewal_column_not_user_editable; an unknown and a denied renewal get the same answer.</criterion>
+    <criterion testable="true">Reads: a renewal's Secure or Restricted state is its right's (through the family stamp and the lineage edge), failing closed; a family walled after the write re-owns the row to the Secure team on reconcile (must fire), and an ordinary family keeps its owner (must not fire).</criterion>
+    <criterion testable="true">OPEN (needs a caller decision; not built): the invoice citation (uac-r2 2026-12-11) with Read and AppendTo as the caller. Until a caller-checked path exists, sprk_invoiceid is refused, set or cleared, on every generic update path (fail closed).</criterion>
+    <criterion testable="true">Moved to task 064: recording a renewal raises the completion Action through the gateway exactly once.</criterion>
+    <criterion testable="true">BFF builds with 0 errors and 0 warnings; the IP unit tests and the full ArchTests pass.</criterion>
   </acceptance-criteria>
 
   <execution>

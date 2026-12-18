@@ -45,8 +45,11 @@ public class IpFactSourceRowMappingTests
             ("sprk_firstusedate", InMemoryEntityWorld.Day("2024-06-01")));
         w.Add("sprk_ipdesignitem", Guid.NewGuid(), ("sprk_rightid", InMemoryEntityWorld.Ref("sprk_ipright", IpFactsScenario.Open)), ("sprk_itemnumber", 1),
             ("sprk_locarnoclass", "02-02"), ("sprk_status", InMemoryEntityWorld.Opt(100000000)));
-        w.Add("sprk_iprenewal", Guid.NewGuid(), ("sprk_rightid", InMemoryEntityWorld.Ref("sprk_ipright", IpFactsScenario.Open)), ("sprk_periodnumber", 3),
-            ("sprk_outcome", InMemoryEntityWorld.Opt(100000000)), ("sprk_paidon", InMemoryEntityWorld.Day("2026-10-05")));
+        // Task 063 (uac-r2 063a AGREE follow-up 1): a W3 row, at its W3 id (only those count).
+        w.Add("sprk_iprenewal", Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodRules.RowIdOf(IpFactsScenario.Open, null, 3),
+            ("sprk_rightid", InMemoryEntityWorld.Ref("sprk_ipright", IpFactsScenario.Open)), ("sprk_periodnumber", 3),
+            ("sprk_outcome", InMemoryEntityWorld.Opt(100000000)), ("sprk_paidon", InMemoryEntityWorld.Day("2026-10-05")),
+            ("createdby", InMemoryEntityWorld.Ref("systemuser", InMemoryEntityWorld.ApplicationIdentity)));
         var source = new IpFactSource(w.Entities.Object, new CallerRecordAccessProbeDouble(),
             new IpWizardRunWriter(w.Entities.Object, new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<IpWizardRunWriter>.Instance),
             NullLogger<IpFactSource>.Instance);
@@ -74,6 +77,38 @@ public class IpFactSourceRowMappingTests
         doc.GetProperty("renewalInstruction").GetProperty("source").GetString().Should().Be("RIGHT");
         doc.GetProperty("referenceRelease").GetString().Should().Contain("ip-ref-test.1").And.Contain("ip-ref-test.2");
         IpFactDocument.Read(doc).RightId.Should().Be(IpFactsScenario.Open);
+    }
+
+    [Fact]
+    public async Task RenewalRows_MapTheirIdCreatorOnBehalfOfAndPeriodsCovered_IntoTheRenewalHistory()
+    {
+        // Task 063 (uac-r2 pass 1 F2): the fact source selects the row id, createdby, createdonbehalfby and sprk_periodscovered, and the read
+        // model judges them as W3 does. A W3 row at the id of period 3 (stored number edited to 9) paid as a block of 2 records through 4; a
+        // row created on a person's behalf (period 20) and a row a person created (period 30) count for nothing. Each column, unmapped, moves
+        // a number below.
+        var scenario = new IpFactsScenario();
+        var w = scenario.World;
+        var me = InMemoryEntityWorld.ApplicationIdentity;
+        var person = Guid.Parse("a0630000-0000-4000-8000-0000000000d1");
+        var right = InMemoryEntityWorld.Ref("sprk_ipright", IpFactsScenario.Open);
+        w.Add("sprk_iprenewal", Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodRules.RowIdOf(IpFactsScenario.Open, null, 3), ("sprk_rightid", right),
+            ("sprk_periodnumber", 9), ("sprk_periodscovered", 2), ("sprk_outcome", InMemoryEntityWorld.Opt(100000000)),
+            ("sprk_paidon", InMemoryEntityWorld.Day("2026-10-05")), ("createdby", InMemoryEntityWorld.Ref("systemuser", me)));
+        w.Add("sprk_iprenewal", Guid.NewGuid(), ("sprk_rightid", right), ("sprk_periodnumber", 20), ("sprk_outcome", InMemoryEntityWorld.Opt(100000000)),
+            ("createdby", InMemoryEntityWorld.Ref("systemuser", me)), ("createdonbehalfby", InMemoryEntityWorld.Ref("systemuser", person)));
+        w.Add("sprk_iprenewal", Guid.NewGuid(), ("sprk_rightid", right), ("sprk_periodnumber", 30),
+            ("createdby", InMemoryEntityWorld.Ref("systemuser", person)));
+        var source = new IpFactSource(w.Entities.Object, new CallerRecordAccessProbeDouble(),
+            new IpWizardRunWriter(w.Entities.Object, new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<IpWizardRunWriter>.Instance),
+            NullLogger<IpFactSource>.Instance);
+
+        var doc = (await source.ReadAsync(IpFactsScenario.Open, Now, FactCaller.ForBackgroundRun())).Document!.Value;
+
+        var renewal = doc.GetProperty("renewal");
+        renewal.GetProperty("lastRecordedPeriod").GetInt32().Should().Be(4, "period 3 from the row's id (not its stored 9), through sprk_periodscovered 2");
+        renewal.GetProperty("lastPaidPeriod").GetInt32().Should().Be(4);
+        renewal.GetProperty("openPeriodNumber").ValueKind.Should().Be(JsonValueKind.Null, "the person's row at period 30 is not an open period");
+        IpFactSource.RenewalColumns.Should().Contain(["sprk_periodscovered", "createdby", "createdonbehalfby"]);
     }
 
     [Fact]

@@ -75,6 +75,11 @@ public static class IpModule
         services.AddScoped<Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionWriter>();
         services.AddScoped<Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionRaiser>();
 
+        // Task 063 (slice 063a; contract §3.3 W3, owner decisions 2026-12-17): THE app-only writer of the rules engine's renewal period row and
+        // the right's next renewal date, one transaction. Concrete and scoped, no interface; its callers are pinned (empty until rules task 405's
+        // executor adds itself, IpRenewalPeriodWriterCallerGuardTests). Justification (CLAUDE.md section 11) in the type's remarks.
+        services.AddScoped<Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter>();
+
         return services;
     }
 }

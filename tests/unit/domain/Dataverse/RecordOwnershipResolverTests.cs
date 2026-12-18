@@ -3756,7 +3756,7 @@ public class RecordOwnershipResolverTests
     // real resolver on a link row, not only IsTrustedForAccess on the static list.
 
     /// <summary>An IP right link filed under the secure project, owned by the named team, with <paramref name="columns"/> set.</summary>
-    private static (FakeDirectory Directory, Guid RowId) SecureLinkWorld(Dictionary<string, object> columns)
+    private static (FakeDirectory Directory, Guid RowId) SecureLinkWorld(Dictionary<string, object> columns, string table = Spaarke.Dataverse.Ip.IpLinks.LinkTable)
     {
         var rowId = Guid.NewGuid();
         var all = new Dictionary<string, object> { ["sprk_project"] = new EntityReference("sprk_project", SecureProjectId) };
@@ -3766,13 +3766,37 @@ public class RecordOwnershipResolverTests
         var directory = Directory().WithIpOwnerTeams()
             .WithRecord("sprk_project", SecureProjectId, SecureBu, isSecure: true, owningTeam: SecureNamedTeam)
             .WithRecord("sprk_matter", MatterId, ChildBu, owningTeam: ChildTeam)
-            .WithRecord(Spaarke.Dataverse.Ip.IpLinks.LinkTable, rowId, SecureBu, owningTeam: SecureNamedTeam, extra: all);
+            .WithRecord(table, rowId, SecureBu, owningTeam: SecureNamedTeam, extra: all);
         return (directory, rowId);
     }
 
-    private static RecordReparent MoveLinkToOrdinaryMatter(Guid rowId) => MoveToOrdinaryMatter(rowId, CallerHolding(Collaborate))
-        with
-    { EntityLogicalName = Spaarke.Dataverse.Ip.IpLinks.LinkTable };
+    private static RecordReparent MoveLinkToOrdinaryMatter(Guid rowId, string table = Spaarke.Dataverse.Ip.IpLinks.LinkTable) =>
+        MoveToOrdinaryMatter(rowId, CallerHolding(Collaborate)) with { EntityLogicalName = table };
+
+    [Fact]
+    public async Task Reparent_OutOfASecureRoot_OnAnIpRenewal_TheCallerNamedInItsCreatorPerson_IsNotAdmitted()
+    {
+        // spaarke-ip-module-r1 task 063 (uac-r2 ruling 1, pass 1): a renewal period's creator person is PROVENANCE ONLY, as on the link. A row
+        // the application created whose column names the caller (a native write, or a future writer) grants the caller nothing.
+        const string renewal = "sprk_iprenewal";
+        RecordCreatorPerson.IsStamped(renewal).Should().BeTrue("the column exists on every child table the BFF creates app-only");
+        RecordCreatorPerson.IsTrustedForAccess(renewal).Should().BeFalse();
+        var (directory, rowId) = SecureLinkWorld(new()
+        {
+            ["createdby"] = new EntityReference("systemuser", ApplicationUser),
+            ["sprk_createdbyperson"] = new EntityReference("systemuser", CallerUserId),
+        }, renewal);
+        var applied = false;
+
+        var resolution = await Build(directory).ReparentAsync(
+            MoveLinkToOrdinaryMatter(rowId, renewal), _ => { applied = true; return Task.CompletedTask; }, CancellationToken.None);
+
+        resolution.IsRefused.Should().BeTrue("a renewal's creator person is provenance only and admits nobody");
+        resolution.RefusalCode.Should().Be(Sprk.Bff.Api.Services.Access.SecureDesignationRemoval.NotPermittedReasonCode);
+        resolution.SecureRemovalRefusal!.Basis.Should().Be(Sprk.Bff.Api.Services.Access.SecureRemovalBasis.NotFullAccessOrCreator);
+        applied.Should().BeFalse();
+        directory.Assignments.Should().BeEmpty();
+    }
 
     [Fact]
     public async Task Reparent_OutOfASecureRoot_OnAnIpRightLink_TheCallerNamedInItsCreatorPerson_IsNotAdmitted()

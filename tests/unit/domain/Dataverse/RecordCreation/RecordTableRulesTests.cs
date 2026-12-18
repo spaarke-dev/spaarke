@@ -235,6 +235,8 @@ public class RecordTableRulesTests
                 "sprk_ipinventor",
                 // task 051: the class rows and design items (the family stamp, and the same landing columns).
                 "sprk_iptrademarkclass", "sprk_ipdesignitem",
+                // task 063b: the renewal period (the family stamp, the landing columns, who decided).
+                "sprk_iprenewal",
                 // #4311: a communication's access record, as a document's.
                 "sprk_communication");
     }
@@ -405,13 +407,16 @@ public class RecordTableRulesTests
         // ebilling-r1 DEF-061: and a Procedure Version, which only ProcedureService creates (registered for its writer-only publish stamp).
         // Consolidation task 062 (uac-r2 review): and the playbook run row, which only PlaybookRunRecordStore writes (registered for its two
         // writer-only person columns). Task 418 (uac-r2 pass 1 item 2): and the policy and policy version (their rule columns).
+        // spaarke-ip-module-r1 task 063b: and the renewal period, created only by its app-only writers (W3, the import).
         RecordTableRules.All.Where(r => r.GenericCreateOnlyRefused).Select(r => r.Table)
-            .Should().Equal("sprk_billingevent", "sprk_procedureversion", "sprk_playbookrun", "sprk_policy", "sprk_policyversion");
+            .Should().Equal("sprk_billingevent", "sprk_procedureversion", "sprk_playbookrun", "sprk_iprenewal", "sprk_policy", "sprk_policyversion");
         RecordTableRules.All.Where(r => r.GenericCreateRefused).Select(r => r.Table)
             .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_processingjob", "sprk_rulesimulation",
                 "sprk_notificationoutbox", "sprk_billingevent", "sprk_procedureversion", "sprk_playbookrun", "sprk_policy", "sprk_policyversion",
                 // spaarke-ip-module-r1 task 037b (b1): the family wizard run row, written only by IpWizardRunWriter.
-                "sprk_ipwizardrun");
+                "sprk_ipwizardrun",
+                // task 063b: the renewal period.
+                "sprk_iprenewal");
 
         var line = RecordTableRules.Get("sprk_billingevent");
         line.CreatedOnlyByItsWriter.Should().BeFalse("the update and delete refusals read this flag alone");
@@ -853,5 +858,7 @@ public class RecordTableRulesTests
                 "sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership",
                 // task 051: the class rows and design items fix the right, the number and (a class row) the filing basis.
                 "sprk_iptrademarkclass", "sprk_ipdesignitem",
+                // task 063b: the renewal period fixes its right (and the family stamp).
+                "sprk_iprenewal",
                 "sprk_ipfilingtype_ref", "sprk_iplinktype_ref", "sprk_ipstage_ref", "sprk_ipclosedreason_ref");
 }

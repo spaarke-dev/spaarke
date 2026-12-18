@@ -297,17 +297,24 @@ public class CreatorPersonProvenanceOnlyGuardTests
 
     // ── The real source (must not fire) ─────────────────────────────────────────────────────────────
 
-    [Fact(DisplayName = "037b b3a (c): the link's creator person is provenance only; every other stamped table is unchanged")]
-    public void TheLinkTable_IsProvenanceOnly_AndNoOtherStampedTableIs()
+    /// <summary>The renewal period table (task 063): its creator person is provenance only too (uac-r2 ruling 1).</summary>
+    private const string RenewalTable = "sprk_iprenewal";
+
+    [Fact(DisplayName = "037b b3a (c) / 063 (ruling 1): the link's and the renewal's creator person are provenance only; every other stamped table is unchanged")]
+    public void TheLinkAndRenewalTables_AreProvenanceOnly_AndNoOtherStampedTableIs()
     {
         Assert.Contains(IpLinks.LinkTable, RecordCreatorPerson.StampedChildTables);
-        Assert.Equal([IpLinks.LinkTable], RecordCreatorPerson.ProvenanceOnlyTables.Order(StringComparer.Ordinal));
-        Assert.True(RecordCreatorPerson.IsStamped(IpLinks.LinkTable), "the BFF stamps it (the c1-r1 census needs it)");
-        Assert.False(RecordCreatorPerson.IsTrustedForAccess(IpLinks.LinkTable));
-        Assert.False(RecordCreatorPerson.IsTrustedForAccess(IpLinks.LinkTable.ToUpperInvariant()));
+        Assert.Contains(RenewalTable, RecordCreatorPerson.StampedChildTables);
+        Assert.Equal([RenewalTable, IpLinks.LinkTable], RecordCreatorPerson.ProvenanceOnlyTables.Order(StringComparer.Ordinal));
+        foreach (var provenanceOnly in new[] { IpLinks.LinkTable, RenewalTable })
+        {
+            Assert.True(RecordCreatorPerson.IsStamped(provenanceOnly), "the BFF stamps it (the c1-r1 census needs it)");
+            Assert.False(RecordCreatorPerson.IsTrustedForAccess(provenanceOnly));
+            Assert.False(RecordCreatorPerson.IsTrustedForAccess(provenanceOnly.ToUpperInvariant()));
+        }
 
         // Must not fire: every other stamped table, root or child, still decides access as before.
-        foreach (var table in RecordCreatorPerson.StampedTables.Concat(RecordCreatorPerson.StampedChildTables).Where(t => t != IpLinks.LinkTable))
+        foreach (var table in RecordCreatorPerson.StampedTables.Concat(RecordCreatorPerson.StampedChildTables).Where(t => t != IpLinks.LinkTable && t != RenewalTable))
             Assert.True(RecordCreatorPerson.IsTrustedForAccess(table), table);
         Assert.False(RecordCreatorPerson.IsTrustedForAccess("sprk_notstamped"));
         Assert.False(RecordCreatorPerson.IsTrustedForAccess(null));

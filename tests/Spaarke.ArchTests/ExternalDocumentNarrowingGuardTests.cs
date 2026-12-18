@@ -1936,17 +1936,20 @@ public class ExternalDocumentNarrowingGuardTests
                 ["sprk_emailreviewlog"],
                 "#2253: the access-deciding columns per table that an app-only generic write refuses; a write guard, not an external-visibility map."),
             ["Sprk.Bff.Api.Services.Dataverse.RecordCreatorPerson::StampedChildTables"] = new(
-                ["sprk_attachmentartifact", "sprk_emailartifact", "sprk_emailreviewlog", "sprk_iprightlink", "sprk_ipwizardrun"],
-                "Task 146: the child tables the BFF creates as the application that carry the creator column; a stamp list, not an external-visibility map. IP task 037b b3a added the right link (owner-approved column)."),
+                ["sprk_attachmentartifact", "sprk_emailartifact", "sprk_emailreviewlog", "sprk_iprenewal", "sprk_iprightlink", "sprk_ipwizardrun"],
+                "Task 146: the child tables the BFF creates as the application that carry the creator column; a stamp list, not an external-visibility map. IP task 037b b3a added the right link (owner-approved column); IP task 063 the renewal period (the W3 writer's table; the column stays empty on its rows)."),
             ["Sprk.Bff.Api.Services.Dataverse.RecordCreatorPerson::ProvenanceOnlyTables"] = new(
-                ["sprk_iprightlink"],
-                "IP task 037b b3a (uac-r2 condition c): the stamped tables whose creator person is provenance only, so no access reader trusts it (CreatorPersonProvenanceOnlyGuardTests); a narrowing of the creator column's trust, not an external-visibility map."),
+                ["sprk_iprenewal", "sprk_iprightlink"],
+                "IP task 037b b3a (uac-r2 condition c): the stamped tables whose creator person is provenance only, so no access reader trusts it (CreatorPersonProvenanceOnlyGuardTests); a narrowing of the creator column's trust, not an external-visibility map. IP task 063 (uac-r2 ruling 1) added the renewal period."),
             ["Sprk.Bff.Api.Services.Dataverse.RecordFamilyEdges::DetailTables"] = new(
                 ["sprk_attachmentartifact", "sprk_emailartifact", "sprk_emailreviewlog"],
                 "The record family's display-only detail tables; display data, not an external-visibility map."),
             ["Sprk.Bff.Api.Services.Dataverse.RecordFamilyReader::NameColumnsBeyondTheRegardingMap"] = new(
                 ["sprk_attachmentartifact", "sprk_emailartifact", "sprk_emailreviewlog", "sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_iprenewal", "sprk_iprightlink", "sprk_iptrademarkclass", "sprk_ipwizardrun"],
                 "The display-name column of each family table (display data only); not an external-visibility map."),
+            ["Sprk.Bff.Api.Services.RecordCreation.RecordCreationService::NotCreatedHereTables"] = new(
+                ["sprk_iprenewal"],
+                "IP task 063b: the registered tables the generic create path never creates, which Repair therefore never re-owns, maps or stamps; the renewal period is created only by its app-only writers (W3, the import). A repair exclusion, not an external-visibility map."),
             ["Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver::CitationLookups"] = new(
                 ["sprk_ipdesignitem", "sprk_iprenewal", "sprk_ipright", "sprk_ipwizardrun"],
                 "Task 030: the ownership parents, citation lookups and secure-only lookups name the IP right; ownership, not an external-visibility map."),

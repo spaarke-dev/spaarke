@@ -16,6 +16,12 @@ namespace Spaarke.ArchTests;
 /// <c>config/secure-record-owner-role.json</c>; this guard shows that every IP table the roles read at Deep is one the census grades,
 /// so a new IP table the roles read is not silently outside it.</item>
 /// </list>
+/// <para><b>Task 063 (uac-r2 condition 2; owner's OK 2026-12-17): no Create and no Delete on <c>sprk_iprenewal</c>.</b> Renewal rows come only
+/// from the BFF's app-only writers (the rules engine's renewal writer and onboarding's import writer), so neither IP role holds Create or Delete
+/// on it; Read, Write, Append and AppendTo stay. Two parts: the role files (<see cref="CreateOrDeleteOnEngineCreatedTables"/>; the files carry no
+/// renewal privilege today, so this stays true when the table's privileges are next exported) and the one list the roles are applied from,
+/// <c>scripts/Set-IpPartySchema.ps1</c> (<see cref="ScriptProblems"/>: the table is in <c>$EngineCreatedTables</c>, not in <c>$CoreTables</c>, and
+/// <c>$EngineCreatedVerbs</c> holds exactly Read, Write, Append, AppendTo).</para>
 /// Enforced by: this guard (<c>Spaarke.ArchTests</c>, Stop hook and CI), with must-fire and must-not-fire controls below.
 /// </summary>
 public class IpRoleSecureRecordDepthGuardTests
@@ -39,6 +45,12 @@ public class IpRoleSecureRecordDepthGuardTests
         ["sprk_ipinventor"] = "a person record the Secure Record owner team does not own (task 051 probe: only the family, class row, design family and design item); "
             + "it is not in config/secure-record-owner-role.json",
     };
+
+    /// <summary>Tables only the BFF's app-only writers create (task 063): no IP role holds Create or Delete on them.</summary>
+    internal static readonly string[] EngineCreatedTables = ["sprk_iprenewal"];
+
+    /// <summary>The verbs the roles keep on an engine-created table (task 063).</summary>
+    internal static readonly string[] EngineCreatedKeptVerbs = ["Read", "Write", "Append", "AppendTo"];
 
     private static readonly Regex Privilege = new(
         "^prv(?<verb>AppendTo|Append|Create|Read|Write|Delete|Assign|Share)(?<table>.+)$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -74,6 +86,46 @@ public class IpRoleSecureRecordDepthGuardTests
     /// <summary>Delete, Assign or Share held at any depth.</summary>
     internal static List<string> DeleteAssignShare(string roleXml) =>
         Held(roleXml).Where(p => p.Verb is "Delete" or "Assign" or "Share").Select(p => $"{p.Name} at {p.Level}").ToList();
+
+    /// <summary>Create or Delete held at any depth on an engine-created table (task 063).</summary>
+    internal static List<string> CreateOrDeleteOnEngineCreatedTables(string roleXml) =>
+        Held(roleXml)
+            .Where(p => p.Verb is "Create" or "Delete" && EngineCreatedTables.Contains(p.Table, StringComparer.OrdinalIgnoreCase))
+            .Select(p => $"{p.Name} at {p.Level}")
+            .ToList();
+
+    private static string SetIpPartySchemaScript() =>
+        File.ReadAllText(Path.Combine(SourceScan.RepoRoot, "scripts", "Set-IpPartySchema.ps1"));
+
+    /// <summary>The quoted names of a one-line <c>$Name = @(...)</c> list in the script, or null when the line is not there.</summary>
+    private static List<string>? ScriptList(string script, string name)
+    {
+        var m = Regex.Match(script, @"^\s*\$" + name + @"\s*=\s*@\((?<items>[^)]*)\)", RegexOptions.Multiline | RegexOptions.CultureInvariant);
+        return m.Success ? Regex.Matches(m.Groups["items"].Value, "'(?<n>[^']+)'").Select(x => x.Groups["n"].Value).ToList() : null;
+    }
+
+    /// <summary>What is wrong with how <c>Set-IpPartySchema.ps1</c> grants an engine-created table (task 063): in <c>$CoreTables</c> (which get
+    /// Create), missing from <c>$EngineCreatedTables</c>, or <c>$EngineCreatedVerbs</c> not exactly Read, Write, Append, AppendTo.</summary>
+    internal static List<string> ScriptProblems(string script)
+    {
+        var problems = new List<string>();
+        var core = ScriptList(script, "CoreTables");
+        var engine = ScriptList(script, "EngineCreatedTables");
+        var verbs = ScriptList(script, "EngineCreatedVerbs");
+        if (core is null) problems.Add("$CoreTables list not found in the script");
+        if (engine is null) problems.Add("$EngineCreatedTables list not found in the script");
+        if (verbs is null) problems.Add("$EngineCreatedVerbs list not found in the script");
+        if (problems.Count > 0) return problems;
+
+        foreach (var t in EngineCreatedTables)
+        {
+            if (core!.Contains(t, StringComparer.OrdinalIgnoreCase)) problems.Add($"{t} is in $CoreTables, whose verbs include Create");
+            if (!engine!.Contains(t, StringComparer.OrdinalIgnoreCase)) problems.Add($"{t} is not in $EngineCreatedTables");
+        }
+        if (!EngineCreatedKeptVerbs.OrderBy(v => v, StringComparer.Ordinal).SequenceEqual(verbs!.OrderBy(v => v, StringComparer.Ordinal), StringComparer.Ordinal))
+            problems.Add("$EngineCreatedVerbs is [" + string.Join(", ", verbs!) + "], expected exactly [" + string.Join(", ", EngineCreatedKeptVerbs) + "] (no Create, no Delete)");
+        return problems;
+    }
 
     /// <summary>IP record tables (not reference tables) the role reads at Deep or Global that are neither graded nor declared ungraded.</summary>
     internal static List<string> IpTablesReadOutsideTheCensus(string roleXml, ISet<string> graded) =>
@@ -120,6 +172,96 @@ public class IpRoleSecureRecordDepthGuardTests
         // A declared-ungraded table that no role reads, or that the census now grades, is a stale exception.
         var stale = UngradedIpTables.Keys.Where(t => !read.Contains(t) || graded.Contains(t)).ToList();
         Assert.True(stale.Count == 0, "Stale ungraded-table exception(s), remove: " + string.Join(", ", stale));
+    }
+
+    [Fact(DisplayName = "IP roles: Spaarke IP User and Spaarke IP Administrator hold no Create and no Delete on sprk_iprenewal, and Set-IpPartySchema.ps1 grants it Read, Write, Append and AppendTo only (task 063)")]
+    public void IpRolesHoldNoCreateOrDeleteOnRenewal()
+    {
+        foreach (var role in IpRoles)
+        {
+            var problems = CreateOrDeleteOnEngineCreatedTables(File.ReadAllText(RolePath(role)));
+            Assert.True(problems.Count == 0,
+                $"{role} holds Create or Delete on sprk_iprenewal; renewal rows come only from the BFF's app-only writers (task 063, uac-r2 condition 2):\n  "
+                + string.Join("\n  ", problems));
+        }
+
+        var script = ScriptProblems(SetIpPartySchemaScript());
+        Assert.True(script.Count == 0, "scripts/Set-IpPartySchema.ps1 would grant Create on sprk_iprenewal (task 063):\n  " + string.Join("\n  ", script));
+    }
+
+    /// <summary>
+    /// Task 063 (uac-r2 063a AGREE, K2; ruling 2026-12-17 (2)): the IP roles' Create and Delete on <c>sprk_iprenewal</c> that the expectations
+    /// <paramref name="expectations"/> do not list as absent, as "role: privilege". A stamp is checked against the newest file
+    /// (<c>Test-RolePrivilegeExpectations.ps1</c>), so a Create added there by hand is caught only when the file lists it.
+    /// </summary>
+    internal static List<string> RenewalCreateDeleteNotExpectedAbsent(IReadOnlyDictionary<string, FeatureRolePrivilegeGuardTests.RoleExpectation> expectations)
+    {
+        var problems = new List<string>();
+        foreach (var role in IpRoles)
+            foreach (var table in EngineCreatedTables)
+                foreach (var privilege in new[] { $"prvCreate{table}", $"prvDelete{table}" })
+                    if (!(expectations.TryGetValue(role, out var e) && e.Absent.Contains(privilege)))
+                        problems.Add($"{role}: {privilege}");
+        return problems;
+    }
+
+    [Fact(DisplayName = "IP roles: the newest role-privilege expectations file lists Create and Delete on sprk_iprenewal as absent for both IP roles (task 063, K2)")]
+    public void NewestExpectationsListRenewalCreateAndDeleteAbsent()
+    {
+        var directory = Path.Combine(SourceScan.RepoRoot, "scripts", "provisioning", "role-privilege-expectations");
+        var newest = FeatureRolePrivilegeGuardTests.NewestExpectationsFile(directory);
+        var problems = RenewalCreateDeleteNotExpectedAbsent(FeatureRolePrivilegeGuardTests.LoadExpectations(newest));
+        Assert.True(problems.Count == 0,
+            $"{Path.GetFileName(newest)} must list these as absent (renewal rows come only from the BFF's app-only writers):\n  " + string.Join("\n  ", problems));
+    }
+
+    [Fact(DisplayName = "IP roles expectations controls: an IP role without the renewal Create or Delete in its absent list is reported (must fire); the newest file is not (must not fire)")]
+    public void RenewalExpectationsControlsFireAndStaySilent()
+    {
+        var directory = Path.Combine(SourceScan.RepoRoot, "scripts", "provisioning", "role-privilege-expectations");
+        var real = FeatureRolePrivilegeGuardTests.LoadExpectations(FeatureRolePrivilegeGuardTests.NewestExpectationsFile(directory));
+        Assert.Empty(RenewalCreateDeleteNotExpectedAbsent(real));
+
+        var withoutDelete = real.ToDictionary(kv => kv.Key, kv => kv.Key == "Spaarke IP Administrator"
+            ? kv.Value with { Absent = kv.Value.Absent.Where(p => !p.Equals("prvDeletesprk_iprenewal", StringComparison.OrdinalIgnoreCase)).ToHashSet(StringComparer.OrdinalIgnoreCase) }
+            : kv.Value);
+        Assert.Equal(["Spaarke IP Administrator: prvDeletesprk_iprenewal"], RenewalCreateDeleteNotExpectedAbsent(withoutDelete));
+
+        var withoutRole = real.Where(kv => kv.Key != "Spaarke IP User").ToDictionary(kv => kv.Key, kv => kv.Value);
+        Assert.Equal(["Spaarke IP User: prvCreatesprk_iprenewal", "Spaarke IP User: prvDeletesprk_iprenewal"], RenewalCreateDeleteNotExpectedAbsent(withoutRole));
+    }
+
+    [Fact(DisplayName = "IP roles renewal guard controls: Create or Delete on sprk_iprenewal, in a role file or in the script's lists, is reported (must fire); Read, Write, Append and AppendTo are not (must not fire)")]
+    public void RenewalControlsFireAndStaySilent()
+    {
+        var real = File.ReadAllText(RolePath("Spaarke IP User"));
+        string With(params string[] added)
+        {
+            var d = XDocument.Parse(real);
+            var privileges = d.Descendants().First(e => e.Name.LocalName == "RolePrivileges");
+            foreach (var name in added)
+                privileges.Add(new XElement("RolePrivilege", new XAttribute("name", name), new XAttribute("level", "Deep")));
+            return d.ToString();
+        }
+
+        // Must not fire: the real file, and the verbs the roles keep (also on a table that merely shares the prefix).
+        Assert.Empty(CreateOrDeleteOnEngineCreatedTables(real));
+        Assert.Empty(CreateOrDeleteOnEngineCreatedTables(With(
+            "prvReadsprk_iprenewal", "prvWritesprk_iprenewal", "prvAppendsprk_iprenewal", "prvAppendTosprk_iprenewal", "prvCreatesprk_iprightlink")));
+        // Must fire: Create and Delete on the renewal table, at any depth, whatever the case.
+        Assert.Equal(["prvCreatesprk_iprenewal at Deep"], CreateOrDeleteOnEngineCreatedTables(With("prvCreatesprk_iprenewal")));
+        Assert.Equal(["prvDeletesprk_IpRenewal at Deep"], CreateOrDeleteOnEngineCreatedTables(With("prvDeletesprk_IpRenewal")));
+
+        // The script: must not fire on the real text, must fire on each way Create gets back in.
+        var script = SetIpPartySchemaScript();
+        Assert.Empty(ScriptProblems(script));
+        Assert.Equal(["$EngineCreatedVerbs"], ScriptProblems(script.Replace("$EngineCreatedVerbs = @('Read', 'Write', 'Append', 'AppendTo')", "$EngineCreatedVerbs = @('Create', 'Read', 'Write', 'Append', 'AppendTo')"))
+            .Select(p => p.Split(' ')[0]));
+        Assert.NotEmpty(ScriptProblems(script.Replace("$EngineCreatedVerbs = @('Read', 'Write', 'Append', 'AppendTo')", "$EngineCreatedVerbs = @('Read', 'Write', 'Delete', 'Append', 'AppendTo')")));
+        Assert.Contains(ScriptProblems(script.Replace("'sprk_ipdesignitem')", "'sprk_ipdesignitem', 'sprk_iprenewal')")), p => p.Contains("$CoreTables", StringComparison.Ordinal));
+        Assert.Contains(ScriptProblems(script.Replace("$EngineCreatedTables = @('sprk_iprenewal')", "$EngineCreatedTables = @()")), p => p.Contains("not in $EngineCreatedTables", StringComparison.Ordinal));
+        // Must fire: the list is gone (a rename must not turn the guard into a pass).
+        Assert.NotEmpty(ScriptProblems(script.Replace("$EngineCreatedVerbs", "$Renamed")));
     }
 
     [Fact(DisplayName = "IP roles guard controls: Global on a record table, a Delete, and an IP table outside the census are reported (must fire); reference-table Global, platform defaults and graded Deep reads are not (must not fire)")]

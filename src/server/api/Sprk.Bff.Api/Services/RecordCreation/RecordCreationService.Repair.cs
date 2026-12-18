@@ -71,9 +71,12 @@ internal sealed partial class RecordCreationService
     /// <para>spaarke-ip-module-r1 task 021 (FR-04): and the IP reference tables (<see cref="RecordTableRules.IpReferenceTables"/>),
     /// registered only so a create is refused and their Spaarke-maintained columns are fixed. They are organisation-owned seed data:
     /// Repair has no owner, mapping or stamp to give them.</para>
+    /// <para>spaarke-ip-module-r1 task 063b: and <c>sprk_iprenewal</c>, registered for its user update allow-list and its create and delete
+    /// refusals. Its rows are created only by the BFF's app-only writers (W3 and onboarding's import), which set the owner through
+    /// <c>RecordOwnershipResolver</c> and the family stamp themselves.</para>
     /// </summary>
     internal static readonly IReadOnlySet<string> NotCreatedHereTables =
-        new HashSet<string>(["sprk_procedureversion", "sprk_playbookrun", "sprk_policy", "sprk_policyversion", .. RecordTableRules.IpReferenceTables], StringComparer.OrdinalIgnoreCase);
+        new HashSet<string>(["sprk_procedureversion", "sprk_playbookrun", "sprk_policy", "sprk_policyversion", "sprk_iprenewal", .. RecordTableRules.IpReferenceTables], StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Task 052b (owner 2026-11-08): the chat create's <c>task</c> and <c>account</c> are registered for the create only. Repair

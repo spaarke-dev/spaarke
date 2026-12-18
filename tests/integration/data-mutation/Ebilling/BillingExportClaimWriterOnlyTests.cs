@@ -126,6 +126,8 @@ public class BillingExportClaimWriterOnlyTests
                 "sprk_iprightlink", "sprk_ipinventor", "sprk_ipinventorlink", "sprk_ipownership",
                 // spaarke-ip-module-r1 task 051: the class rows and design items (landing columns; a design item's normalised number).
                 "sprk_iptrademarkclass", "sprk_ipdesignitem",
+                // spaarke-ip-module-r1 task 063b: the renewal period (landing columns; who decided, W5's).
+                "sprk_iprenewal",
                 "sprk_policy", "sprk_policyversion");
 
         RecordTableRules.RefuseWriterOnlyColumns(Invoice, ["sprk_description"]).Should().BeNull();
