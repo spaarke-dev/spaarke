@@ -393,6 +393,223 @@ internal static class TaskMissedRegarding
 }
 
 /// <summary>
+/// H-4: why a completion Action's completed Task could not be named from trusted data (ADR-015; each fits <c>sprk_errorcode</c>, 50).
+/// <see cref="ActionUntrusted"/> fails the run; <see cref="Unavailable"/> is retried; the Task-side codes (<see cref="TaskSide"/>) leave the
+/// Action evaluated with no regarding, as before H-4 (uac-r2 pass 1 F2: a refusal there would drop every other rule its code triggers).
+/// </summary>
+internal static class CompletionRegardingCodes
+{
+    /// <summary>The completion Action is not an engine row this application created for nobody (K3) about the run's right, or it lacks its intent key, source Action or base date.</summary>
+    internal const string ActionUntrusted = "rules.evaluate.completion_action_untrusted";
+
+    /// <summary>No engine row of the Action's source Action, created by this application for nobody and closed with an outcome, is the Task its intent key names.</summary>
+    internal const string TaskNotFound = "rules.evaluate.completed_task_not_found";
+
+    /// <summary>The completed Task is not engine-stamped, or has no <c>sprk_engineright</c> (K3).</summary>
+    internal const string TaskUntrusted = "rules.evaluate.completed_task_untrusted";
+
+    /// <summary>The completed Task's <c>sprk_engineright</c> is not the completion Action's (the Task was re-pointed since).</summary>
+    internal const string OtherRight = "rules.evaluate.completed_task_other_right";
+
+    /// <summary>
+    /// The Task named is not this completion: it is not closed with the outcome the intent key binds (its status and <c>sprk_completionoutcome</c>,
+    /// as the closure writes them), or its close date is not the Action's base date (re-opened, closed otherwise, or an edited Action).
+    /// </summary>
+    internal const string NotCompleted = "rules.evaluate.completed_task_not_completed";
+
+    /// <summary>Not a refusal, logged at Information: the completed Task carries no block id (a cycle's Task), so nothing is regarded, as <c>CompletionActions.Decide</c>.</summary>
+    internal const string NoBlock = "rules.evaluate.completed_task_no_block";
+
+    /// <summary>
+    /// The completed Task carries a block id, but the open-block reader did not keep it as a member (its intent key binds no creating version, its
+    /// block id is not the one that version computes, or a remedy with no anchor): the reader's checks, asked once.
+    /// </summary>
+    internal const string Identity = "rules.evaluate.completed_task_identity";
+
+    /// <summary>More than <see cref="CompletionRegarding.MaxCandidates"/> closed engine rows are filed under the source Action: none is named (fails closed).</summary>
+    internal const string TooMany = "rules.evaluate.completed_task_too_many";
+
+    /// <summary>The read faulted: retried.</summary>
+    internal const string Unavailable = "rules.evaluate.completed_task_unavailable";
+
+    /// <summary>Every code, for the length test.</summary>
+    internal static readonly IReadOnlyList<string> All =
+        [ActionUntrusted, TaskNotFound, TaskUntrusted, OtherRight, NotCompleted, NoBlock, Identity, TooMany, Unavailable];
+
+    /// <summary>
+    /// uac-r2 pass 1 F2: the final codes about the completed Task (not the Action): the Action is evaluated with no regarding (a counted
+    /// Warning, <c>RulesEvaluationEvents.CompletionRegardingDropped</c>), so only its <c>on: outcome</c> remedies are lost.
+    /// </summary>
+    internal static readonly IReadOnlySet<string> TaskSide =
+        new HashSet<string>(StringComparer.Ordinal) { TaskNotFound, TaskUntrusted, OtherRight, NotCompleted, Identity, TooMany };
+}
+
+/// <summary>
+/// What <see cref="CompletionRegarding.ResolveAsync"/> read: the completed Task's id, whether it carries a block id and the outcome the Action's
+/// intent key binds, or the code that refuses the evaluation. The block and member are the open-block reader's classification of that Task.
+/// </summary>
+internal sealed record CompletionRegardingRead(Guid? TaskEventId, bool InBlock, ContentCompletionOutcome? Outcome, string? Code)
+{
+    /// <summary>A refusal; never a Task.</summary>
+    internal static CompletionRegardingRead Refused(string code) => new(null, false, null, code);
+
+    /// <summary>
+    /// The regarding for the planner, the one <c>CompletionActions.Decide</c> builds (block, member, the recorded outcome), from the reader's
+    /// classification of the completed Task (<paramref name="member"/>, null when the reader left it out), or the refusal code. A Task in no block
+    /// gives no regarding and no refusal (Decide gives none either).
+    /// </summary>
+    internal (ActionRegarding? Regarding, string? Code) RegardingOf(EngineRegardedMember? member) =>
+        !InBlock || Outcome is not { } outcome ? (null, null)
+        : member is not { } m ? (null, CompletionRegardingCodes.Identity)
+        : (new ActionRegarding { BlockId = m.BlockId, MemberKey = m.MemberKey, Outcome = outcome }, null);
+}
+
+/// <summary>
+/// H-4: which Task a completion Action (<see cref="CompletionActionEnqueuer.RecordAsync"/>) is about, and with which outcome, so its evaluation
+/// carries the regarding <c>CompletionActions.Decide</c> builds (<see cref="EvaluationAction.Regarding"/>) and the release's <c>on: outcome</c>
+/// remedies fire (<c>DeadlineFamilyEvaluator.Remedies</c>). From TRUSTED engine data only, as <see cref="TaskMissedRegarding"/> (H-1).
+/// </summary>
+/// <remarks>
+/// <para><b>The link.</b> The completion Action carries no member key or block id. Its intent key is the identity stamp the creator set once:
+/// <c>CompletionActions.ActionId</c>(completed Task, outcome, Action type code) (the closure passes no period); its <c>sprk_sourceaction</c> is the
+/// completed Task's source Action and its base date the completion date. So the completed Task is the engine row filed under that source Action,
+/// created by this application for nobody, for which that hash over its own id, an outcome and the Action's type code IS the intent key. The
+/// outcome is the one the hash binds, never a column a person writes.</para>
+/// <para><b>Checks.</b> (1) The Action: K3 (<see cref="EngineEventColumns.ReadEngineRight"/>) and its right is the run's. (2) The Task: re-read
+/// app-only (the candidates are filtered on the server to this application's own closed rows, so forged rows cannot crowd the page; more than
+/// <see cref="MaxCandidates"/> refuses), K3 again in memory, on the same right. (3) It really is this completion: closed with that outcome (the
+/// status and <c>sprk_completionoutcome</c> the closure writes) on the Action's base date (<c>ClosureService.StoredCloseDate</c>, the date the
+/// closure records the Action with). (4) Its block and member: the caller asks the open-block reader (the one owner of those checks); a Task the
+/// reader leaves out is <see cref="CompletionRegardingCodes.Identity"/>. A Task with no block id gives no regarding and no code. Any failure is
+/// a code (<see cref="CompletionRegardingCodes"/>): an untrusted Action fails the run, a read fault is retried, and a Task-side code leaves the
+/// Action evaluated with no regarding (uac-r2 pass 1 F2).</para>
+/// <para><b>Which Actions.</b> The caller asks only for an Action the job trusts as the engine's (K3) whose type code is a completion Action code
+/// of the run's release catalog (<see cref="IsCompletionCode"/>). Today the only engine Actions enqueued for evaluation are completion and
+/// TaskMissed Actions (<c>EvaluateActionProducerGuardTests</c>).</para>
+/// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="TaskMissedRegarding"/> (the same shape for a TaskMissed
+/// Action), <c>CompletionActions.ActionId</c> (the key it inverts), the open-block reader (the identity checks), <c>ClosureService.StoredCloseDate</c>
+/// (the close date). (2) Extension: TaskMissed's key binds a due date and its checks are the sweep's "missed"; this key binds an outcome and its
+/// checks are the closure's, so it sits beside it and shares the reader and the record shape. (3) Cost of doing nothing: every completion Action
+/// evaluates with no regarding, so no <c>on: outcome</c> remedy ever fires (H-4).</para>
+/// </remarks>
+internal static class CompletionRegarding
+{
+    /// <summary>The most closed engine rows filed under one source Action that the lookup reads (a block's closed Tasks: tens).</summary>
+    internal const int MaxCandidates = 500;
+
+    /// <summary>The outcomes a completion Action records (<c>CompletionActions.Decide</c> records none for Missed or NotApplicable).</summary>
+    private static readonly ContentCompletionOutcome[] RecordedOutcomes =
+        [.. Enum.GetValues<ContentCompletionOutcome>().Where(o => o is not (ContentCompletionOutcome.Missed or ContentCompletionOutcome.NotApplicable))];
+
+    private static readonly string[] TaskColumns =
+    [
+        .. EngineEventColumns.EngineRightReadColumns, EngineEventColumns.BlockId, EngineEventColumns.MemberKey, EventStateColumns.StatusCode,
+        EngineEventColumns.CompletionOutcome, EventStateColumns.CompletedDate, EngineEventColumns.FieldProvenance,
+    ];
+
+    /// <summary>Whether <paramref name="typeCode"/> is a completion Action code of <paramref name="catalog"/> (some Task type's outcome records it).</summary>
+    internal static bool IsCompletionCode(CatalogSet catalog, string? typeCode)
+    {
+        ArgumentNullException.ThrowIfNull(catalog);
+        return !string.IsNullOrWhiteSpace(typeCode)
+               && catalog.TaskTypes.Any(t => t.CompletionOutcomes.Any(o => string.Equals(o.CompletionActionCode, typeCode, StringComparison.Ordinal)));
+    }
+
+    /// <summary>
+    /// The Task <paramref name="action"/> (a completion Action of type <paramref name="typeCode"/>, read with its intent key, source Action, base
+    /// date and the K3 columns) is about, and its outcome, for <paramref name="rightId"/>, the run's verified right. Reads app-only; writes nothing;
+    /// logs ids and codes only. A fault is <see cref="CompletionRegardingCodes.Unavailable"/> (Warning); the caller's cancellation propagates.
+    /// </summary>
+    internal static async Task<CompletionRegardingRead> ResolveAsync(
+        IGenericEntityService dataverse, Entity action, string typeCode, Guid rightId, ILogger logger, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(dataverse);
+        ArgumentNullException.ThrowIfNull(action);
+        ArgumentException.ThrowIfNullOrWhiteSpace(typeCode);
+        ArgumentNullException.ThrowIfNull(logger);
+        try
+        {
+            var app = await dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+            if (EngineEventColumns.ReadEngineRight(action, app).RightId is not { } actionRight || actionRight != rightId
+                || action.GetAttributeValue<string>(EngineEventColumns.IntentKey) is not { Length: > 0 } key
+                || action.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id is not { } source || source == Guid.Empty
+                || action.GetAttributeValue<DateTime?>(EngineEventColumns.BaseDate) is not { } baseDate)
+            {
+                return CompletionRegardingRead.Refused(CompletionRegardingCodes.ActionUntrusted);
+            }
+
+            var query = new QueryExpression(EngineEventColumns.Table) { ColumnSet = new ColumnSet(TaskColumns), TopCount = MaxCandidates + 1 };
+            query.Criteria.AddCondition(EngineEventColumns.SourceAction, ConditionOperator.Equal, source);
+            query.Criteria.AddCondition(EngineEventColumns.Source, ConditionOperator.Equal, EngineEventColumns.EngineSourceValue);
+            query.Criteria.AddCondition(RunRecorder.CreatedByColumn, ConditionOperator.Equal, app);
+            query.Criteria.AddCondition(RunRecorder.CreatedOnBehalfByColumn, ConditionOperator.Null);
+            query.Criteria.AddCondition(RecordCreatorPersonColumn.LogicalName, ConditionOperator.Null);
+            query.Criteria.AddCondition(EngineEventColumns.CompletionOutcome, ConditionOperator.NotNull);
+            query.AddOrder($"{EngineEventColumns.Table}id", OrderType.Ascending);
+            var rows = (await dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities
+                       ?? throw new InvalidOperationException("The completed Task read answered no result.");
+            if (rows.Count > MaxCandidates)
+                return CompletionRegardingRead.Refused(CompletionRegardingCodes.TooMany);
+
+            Entity? task = null;
+            var outcome = default(ContentCompletionOutcome);
+            foreach (var row in rows)
+            {
+                if (row.Id == action.Id || row.Id == Guid.Empty)
+                    continue;
+                var id = row.Id.ToString("D", CultureInfo.InvariantCulture);
+                foreach (var candidate in RecordedOutcomes)
+                {
+                    if (string.Equals(CompletionActions.ActionId(id, candidate, typeCode), key, StringComparison.Ordinal))
+                    {
+                        (task, outcome) = (row, candidate);
+                        break;
+                    }
+                }
+
+                if (task is not null)
+                    break;
+            }
+
+            if (task is null)
+                return CompletionRegardingRead.Refused(CompletionRegardingCodes.TaskNotFound);
+
+            // K3 again on what came back (the query's bound held in memory), then the same right as the Action.
+            if (EngineEventColumns.ReadEngineRight(task, app).RightId is not { } taskRight)
+                return CompletionRegardingRead.Refused(CompletionRegardingCodes.TaskUntrusted);
+            if (taskRight != rightId)
+                return CompletionRegardingRead.Refused(CompletionRegardingCodes.OtherRight);
+
+            // It really is this completion: closed with the outcome the key binds (status and outcome as the closure writes them), on the date the
+            // closure recorded the Action with.
+            var choice = CompletionOutcomeChoice.Of(outcome);
+            var status = task.GetAttributeValue<OptionSetValue>(EventStateColumns.StatusCode)?.Value;
+            if (status != EngineEventWriter.ClosureStatusFor(choice)
+                || task.GetAttributeValue<OptionSetValue>(EngineEventColumns.CompletionOutcome)?.Value != choice
+                || Closures.ClosureService.StoredCloseDate(task, status.Value) != DateOnly.FromDateTime(baseDate))
+            {
+                return CompletionRegardingRead.Refused(CompletionRegardingCodes.NotCompleted);
+            }
+
+            var inBlock = !string.IsNullOrWhiteSpace(task.GetAttributeValue<string>(EngineEventColumns.BlockId));
+            if (!inBlock)
+            {
+                logger.LogInformation("[RULES-COMPLETION] Completion Action {ActionId}: its completed Task {TaskId} carries no block id ({Code}); nothing regarded.",
+                    action.Id, task.Id, CompletionRegardingCodes.NoBlock);
+            }
+
+            return new CompletionRegardingRead(task.Id, inBlock, outcome, null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogWarning("[RULES-COMPLETION] Completion Action {ActionId}: its completed Task could not be read ({ExceptionType}, {Code}); retried.",
+                action.Id, ex.GetType().Name, CompletionRegardingCodes.Unavailable);
+            return CompletionRegardingRead.Refused(CompletionRegardingCodes.Unavailable);
+        }
+    }
+}
+
+/// <summary>
 /// Task 411c-2: the system Action a passed deadline records (design 8.3, FR-21: <c>TaskMissed</c>; catalog <c>GENERIC.json</c>), and the key of its
 /// claim: one per (Task, due date), so a re-run of the same miss holds the same claim and a due date that moved and passed again is a new one.
 /// </summary>
