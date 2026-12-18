@@ -117,7 +117,9 @@ public class ProcedureVersionPublishedOnWriterOnlyTests
                 // spaarke-ip-module-r1 task 029d: onboarding's landing columns are writer-only on every IP record table.
                 "sprk_iprightlink", "sprk_ipinventor", "sprk_ipinventorlink", "sprk_ipownership",
                 // spaarke-ip-module-r1 task 051: the class rows and design items (landing columns; a design item's normalised number).
-                "sprk_iptrademarkclass", "sprk_ipdesignitem"]);
+                "sprk_iptrademarkclass", "sprk_ipdesignitem",
+                // spaarke-ip-module-r1 task 063b: the renewal period (landing columns; who decided, W5's).
+                "sprk_iprenewal"]);
         RecordTableRules.Get("sprk_invoice").WriterOnlyColumns.Should().BeEquivalentTo([ApExportService.BatchLookup], "the AP claim is still the invoice's only");
     }
 

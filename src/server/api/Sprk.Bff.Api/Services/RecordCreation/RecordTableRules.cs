@@ -721,6 +721,13 @@ internal static partial class RecordTableRules
     {
         ArgumentNullException.ThrowIfNull(keys);
         var keyList = keys as IReadOnlyCollection<string> ?? keys.ToList();
+
+        // spaarke-ip-module-r1 task 063b (owner decision 2026-12-17, question A): a renewal's generic update names only its payer, money,
+        // agent confirmation and basis facts (a closed allow-list); every other column, its fixed right included, is refused with the IP
+        // code. Asked first, so every refused renewal column answers that one code on every generic update path.
+        if (Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalRules.RefuseNotUserEditable(table, keyList) is { } renewal)
+            return renewal;
+
         if (Find(table) is not { FixedAfterCreateColumns.Count: > 0 } rule)
             return InheritedAccessPermission.RefuseBffOwnedCommunicationColumn(table, keyList);
 

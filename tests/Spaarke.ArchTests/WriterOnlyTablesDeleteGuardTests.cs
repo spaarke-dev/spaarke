@@ -46,6 +46,7 @@ public class WriterOnlyTablesDeleteGuardTests
         ["sprk_policy"] = "task 418 (uac-r2 A.1): a policy decides which rule is in force; its rule columns are writer-only, its rows are removed only on its administration page.",
         ["sprk_policyversion"] = "task 418 (uac-r2 A.1): removing a version changes which rule is in force as surely as rewriting its columns.",
         ["sprk_iprightlink"] = "spaarke-ip-module-r1 task 025 (coordinator 2026-12-09): a link is removed only by DELETE /api/ip/iprightlinks/{id}, which keeps the links a filing type requires.",
+        ["sprk_iprenewal"] = "spaarke-ip-module-r1 task 063b (uac-r2 ruling 2026-12-17 (2)): a renewal period is written only by the BFF's app-only writers (W3, the import); no person deletes one, and the IP roles hold no Delete.",
     };
 
     /// <summary>Members that send a delete through a scanned API without the check, each with the reason its table is fixed in code.</summary>

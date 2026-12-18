@@ -222,6 +222,27 @@ internal static partial class RecordTableRules
                 "This right already has a design item with that item number, so the new design item was not created."),
         };
 
+        // Task 063 (slice 063b; FR-21; owner decision 2026-12-17, question A; uac-r2 rulings 2026-12-17 (2) and (3)): a renewal period. Its rows
+        // come only from the BFF's app-only writers (W3, IpRenewalPeriodWriter; onboarding's import writer, task 070), so the generic create is
+        // refused (GenericCreateOnlyRefused: record_creation.table_unsupported, as for sprk_procedureversion and sprk_playbookrun) and so is
+        // the generic delete (GenericDeleteOnlyRefused: record_delete.changed_only_by_its_writer). The generic update stays open, as the user,
+        // for the closed allow-list of IpRenewalRules (payer, money, agent confirmation, basis facts), asked first in
+        // RefuseFixedAfterCreateColumns: every other column is refused with ip_renewal_column_not_user_editable. The right and the family stamp
+        // are fixed after create (declared here too, as on the other IP children); the stamp is the server's; the landing columns are the
+        // import writer's; who decided (sprk_decidedbyid) is W5's (uac-r2 060 condition 2). Repair never touches a renewal: its writers set the
+        // owner (RecordOwnershipResolver) and the stamp (RecordCreationService.NotCreatedHereTables).
+        yield return new RecordTableRule
+        {
+            Table = "sprk_iprenewal",
+            Kind = RecordTableKind.Child,
+            TableServerOwnedColumns = Columns(familyStamp),
+            WriterOnlyColumns = Columns([.. landing, "sprk_decidedbyid"]),
+            MappingProtectedColumns = Columns([familyStamp, .. landing, "sprk_decidedbyid"]),
+            FixedAfterCreateColumns = Columns([familyStamp, Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalRules.RightColumn]),
+            GenericCreateOnlyRefused = true,
+            GenericDeleteOnlyRefused = true,
+        };
+
         // Task 037b (slice b1; coordinator decision 1, 2026-12-11): a family wizard commit run, the commit's audit anchor (uac-r2 037b
         // condition 1). Created and changed only by its writer (IpWizardRunWriter, as the application): the generic create, update
         // and delete paths refuse the table, Repair never sweeps it, and no field mapping is applied to it. A child of the family:

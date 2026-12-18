@@ -1947,6 +1947,9 @@ public class ExternalDocumentNarrowingGuardTests
             ["Sprk.Bff.Api.Services.Dataverse.RecordFamilyReader::NameColumnsBeyondTheRegardingMap"] = new(
                 ["sprk_attachmentartifact", "sprk_emailartifact", "sprk_emailreviewlog", "sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_iprenewal", "sprk_iprightlink", "sprk_iptrademarkclass", "sprk_ipwizardrun"],
                 "The display-name column of each family table (display data only); not an external-visibility map."),
+            ["Sprk.Bff.Api.Services.RecordCreation.RecordCreationService::NotCreatedHereTables"] = new(
+                ["sprk_iprenewal"],
+                "IP task 063b: the registered tables the generic create path never creates, which Repair therefore never re-owns, maps or stamps; the renewal period is created only by its app-only writers (W3, the import). A repair exclusion, not an external-visibility map."),
             ["Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver::CitationLookups"] = new(
                 ["sprk_ipdesignitem", "sprk_iprenewal", "sprk_ipright", "sprk_ipwizardrun"],
                 "Task 030: the ownership parents, citation lookups and secure-only lookups name the IP right; ownership, not an external-visibility map."),
