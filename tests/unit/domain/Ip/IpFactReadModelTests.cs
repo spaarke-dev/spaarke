@@ -487,19 +487,19 @@ public class IpFactReadModelTests
     }
 
     [Fact]
-    public void History_AnApplicationRecordedRowAtNoW3Id_CountsAtItsStoredPeriodAndSpan()
+    public void History_AnApplicationRowAtNoW3Id_IsIgnoredByTheFactsAndByW3()
     {
-        // (c) Onboarding's import writer (task 070) records a block paid for periods 3 to 5 at an id W3 never derives: its stored period and
-        // span are the only evidence, and both the facts and W3 use them. Accepted known limit (#4395): a user's native edit of
-        // sprk_periodscovered on a recorded row moves this count; nothing else records a block payment.
+        // (c) uac-r2 063a AGREE follow-up 1: an application row at an id W3 never derives (onboarding's import writer, task 070) no longer
+        // counts. Its stored period number is user-editable, so it is no evidence until task 070 gives import rows a discriminator users
+        // cannot edit (#4395).
         var right = Fixtures.Stable("pat-ep-up");
         var import = new IpFactRenewal(right, 3, IpFactCodes.OutcomePaid, new DateOnly(2026, 3, 1), 3) { Id = Guid.NewGuid(), CreatedBy = Fixtures.AppIdentity };
 
-        var doc = Fixtures.Build("patent-family.json", "pat-ep-up", extraRenewals: [import]);
-
-        doc["renewal"]!["lastRecordedPeriod"]!.GetValue<int>().Should().Be(5);
-        doc["renewal"]!["lastPaidPeriod"]!.GetValue<int>().Should().Be(5);
-        At(doc, "renewal.lastPaidOn").Should().Be("2026-03-01");
+        Fixtures.Build("patent-family.json", "pat-ep-up", extraRenewals: [import])["renewal"]
+            .Should().BeNull("an application row at no W3 id is not history");
+        var withW3 = Fixtures.Build("patent-family.json", "pat-ep-up", coveredRenewals: [(1, IpFactCodes.OutcomePaid, null)], extraRenewals: [import]);
+        withW3["renewal"]!["lastRecordedPeriod"]!.GetValue<int>().Should().Be(1, "only the W3 row of period 1 counts");
+        withW3["renewal"]!["lastPaidPeriod"]!.GetValue<int>().Should().Be(1);
 
         var row = new IpRenewalRow
         {
@@ -511,10 +511,38 @@ public class IpFactReadModelTests
             PeriodsCovered = 3,
             Outcome = IpFactCodes.OutcomePaid,
         };
-        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(5, right: right), Fixtures.AppIdentity, null, [row]).Code
-            .Should().Be(IpRenewalPeriodRules.PeriodRecordedCode);
-        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(6, right: right), Fixtures.AppIdentity, null, [row]).Kind
-            .Should().Be(IpRenewalDecisionKind.Create);
+        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(5, right: right), Fixtures.AppIdentity, null, [row])
+            .Should().Be(new IpRenewalDecision(IpRenewalDecisionKind.Create, IpRenewalPeriodRules.WrittenCode), "W3 judges it the same way");
+    }
+
+    [Fact]
+    public void History_AW3RowRePointedFromAnotherRight_IsIgnoredByTheFactsAndByW3()
+    {
+        // uac-r2 063a AGREE follow-up 1 (K3): a person natively re-points another right's W3 row (recorded, period 7) at this right. Its id is
+        // the OTHER right's W3 id, so it sits at no W3 id of this right and counts nowhere here.
+        var right = Fixtures.Stable("pat-ep-up");
+        var other = Fixtures.Stable("pat-us-ns");
+        var moved = new IpFactRenewal(right, 7, IpFactCodes.OutcomePaid, new DateOnly(2026, 3, 1))
+        {
+            Id = IpRenewalPeriodRules.RowIdOf(other, null, 7),
+            CreatedBy = Fixtures.AppIdentity,
+        };
+
+        Fixtures.Build("patent-family.json", "pat-ep-up", extraRenewals: [moved])["renewal"]
+            .Should().BeNull("a re-pointed W3 row is not this right's history");
+
+        var row = new IpRenewalRow
+        {
+            Id = moved.Id,
+            CreatedBy = Fixtures.AppIdentity,
+            ModifiedBy = Person,
+            RightId = right,
+            PeriodNumber = 7,
+            Outcome = IpFactCodes.OutcomePaid,
+        };
+        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(4, right: right), Fixtures.AppIdentity, null, [row])
+            .Should().Be(new IpRenewalDecision(IpRenewalDecisionKind.Create, IpRenewalPeriodRules.WrittenCode),
+                "period 4 is neither refused as recorded (7) nor blocked by the moved row");
     }
 
     /// <summary>The document of a granted right (the maintenance-fee series starts at a granted stage).</summary>
@@ -826,8 +854,12 @@ public class IpFactReadModelTests
         /// <summary>The BFF's own identity in these documents: the creator of every fixture renewal row (task 063, uac-r2 pass 1 F2).</summary>
         internal static readonly Guid AppIdentity = Guid.Parse("a0630000-0000-4000-8000-0000000000ee");
 
-        /// <summary>A row the application created (an import's id: no W3 id, so it counts at its stored period).</summary>
-        internal static IpFactRenewal AppRow(IpFactRenewal row) => row with { Id = Guid.NewGuid(), CreatedBy = AppIdentity };
+        /// <summary>
+        /// A row W3 wrote: the application created it, at the W3 id of its right and period (uac-r2 063a AGREE follow-up 1: only a row at a
+        /// W3 id counts).
+        /// </summary>
+        internal static IpFactRenewal AppRow(IpFactRenewal row) =>
+            row with { Id = IpRenewalPeriodRules.RowIdOf(row.RightId, null, row.PeriodNumber!.Value), CreatedBy = AppIdentity };
 
         private static List<IpPartyRules.OwnershipRow> OwnershipOf(
             JsonElement root, string familyKey, (bool IsRight, long Role, string Org, string From, string? To)[]? extra)

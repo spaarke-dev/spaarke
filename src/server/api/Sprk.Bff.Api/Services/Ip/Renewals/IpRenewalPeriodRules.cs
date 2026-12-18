@@ -62,8 +62,9 @@ internal sealed record IpRenewalDecision(IpRenewalDecisionKind Kind, string Code
 /// <item>A row counts only when the application wrote it (<c>createdby</c> = the BFF identity, <c>createdonbehalfby</c> empty). Rows a person
 /// created natively are ignored by the invariant; one at the period's id is refused (<see cref="IdForeignCode"/>), never adopted.</item>
 /// <item>The period of a W3 row is the one its id encodes (ids of periods 1 to <see cref="MaxPeriod"/> are recomputed), so a user-edited
-/// period number never moves it. An application row at no W3 id (onboarding's import writer, task 070) has only its stored period as
-/// evidence, and that is used.</item>
+/// period number never moves it. An application row at no W3 id (onboarding's import writer, task 070, or a W3 row re-pointed from
+/// another right) is ignored: its stored period is user-editable, so it is no evidence until task 070 gives import rows a discriminator users
+/// cannot edit (#4395; <see cref="IpRenewalHistory"/>).</item>
 /// <item>A W3 row at the period's id whose stored engine values differ from the engine's is overwritten (Updated), never a reason to refuse
 /// (addition (b)). Only a recorded row at the id is left as it is (history is not rewritten).</item>
 /// </list>

@@ -12,7 +12,7 @@ internal interface IIpRenewalHistoryRow
     /// <summary><c>createdonbehalfby</c>.</summary>
     Guid? CreatedOnBehalfBy { get; }
 
-    /// <summary>The stored <c>sprk_periodnumber</c>: evidence only for an application row at no W3 id.</summary>
+    /// <summary>The stored <c>sprk_periodnumber</c>: never evidence (a trusted row's period is the one its W3 id encodes).</summary>
     int? PeriodNumber { get; }
 
     /// <summary>The stored <c>sprk_periodscovered</c> (null reads as 1).</summary>
@@ -29,14 +29,20 @@ internal interface IIpRenewalHistoryRow
 /// </summary>
 /// <remarks>
 /// <para><b>Which rows count.</b> Only rows the application created with no on-behalf-of (<c>createdby</c> = the BFF identity,
-/// <c>createdonbehalfby</c> empty): W3's own rows and onboarding's import writer's (task 070). A row a person created natively is ignored
+/// <c>createdonbehalfby</c> empty) AND that sit at a W3 id of this right (and design item). A row a person created natively is ignored
 /// entirely; users hold native Write on the table, so its stored values are not engine evidence. An unknown application identity
 /// (<see cref="Guid.Empty"/>) trusts nothing.</para>
-/// <para><b>At which period.</b> A W3 row's period is the one its deterministic id encodes (<see cref="IpRenewalPeriodRules.RowIdOf"/>,
+/// <para><b>At which period.</b> A row's period is the one its deterministic W3 id encodes (<see cref="IpRenewalPeriodRules.RowIdOf"/>,
 /// periods 1 to <see cref="IpRenewalPeriodRules.MaxPeriod"/> recomputed), never its stored number, so a user's native edit of the number
-/// never moves it. An application row at no W3 id (an import) has only its stored period as evidence, and that is used.</para>
-/// <para><b>How far (accepted known limit, #4395).</b> A recorded row's span is its stored <c>sprk_periodscovered</c>: no other evidence of a
-/// block payment exists, so a native user edit of that column on a recorded row moves <c>lastRecordedPeriod</c> and <c>lastPaidPeriod</c>.</para>
+/// never moves it. An application row at NO W3 id is ignored (uac-r2 063a AGREE, follow-up 1): its stored period would be the only evidence,
+/// and that number is user-editable, as is <c>sprk_rightid</c> (a W3 row re-pointed from another right sits at no W3 id of this one).
+/// Onboarding's import writer (task 070) must give its rows a discriminator users cannot edit (for example a deterministic import-id
+/// namespace) before its rows count; until then they do not (#4395).</para>
+/// <para><b>User-editable values that still feed the facts (accepted known limit, #4395).</b> On a trusted row: <c>sprk_rightid</c> (a
+/// person re-pointing a W3 row away from its right drops it from that right's history; it is still found and restored at its id by W3),
+/// <c>sprk_outcome</c>, <c>sprk_paidon</c> and <c>sprk_periodscovered</c> (a recorded row's span: no other evidence of a block payment
+/// exists, so a native edit moves <c>lastRecordedPeriod</c> and <c>lastPaidPeriod</c>). The BFF's generic update refuses all four
+/// (<c>IpRenewalRules</c>); native Write reaches them until #4395 closes them.</para>
 /// </remarks>
 internal static class IpRenewalHistory
 {
@@ -45,9 +51,9 @@ internal static class IpRenewalHistory
         me != Guid.Empty && row.CreatedBy == me && row.CreatedOnBehalfBy is null;
 
     /// <summary>
-    /// The rows of right <paramref name="rightId"/> (and <paramref name="designItemId"/>) that count, each at its trusted period: the period
-    /// its W3 id encodes, else (an application row at no W3 id) its stored period. Rows a person created, and application rows with no period
-    /// at all, are left out.
+    /// The rows of right <paramref name="rightId"/> (and <paramref name="designItemId"/>) that count, each at the period its W3 id encodes.
+    /// Rows a person created, and application rows at no W3 id of this right (an import, or a W3 row re-pointed from another right), are
+    /// left out.
     /// </summary>
     internal static IReadOnlyList<(int Period, T Row)> Trusted<T>(IEnumerable<T> rows, Guid rightId, Guid? designItemId, Guid me)
         where T : IIpRenewalHistoryRow
@@ -57,10 +63,11 @@ internal static class IpRenewalHistory
         var trusted = new List<(int Period, T Row)>();
         foreach (var row in rows.Where(r => CreatedByApplication(r, me)))
         {
+            // uac-r2 063a AGREE follow-up 1: only a W3 id is evidence. An application row at no W3 id (the import writer's, task 070, or a
+            // W3 row re-pointed here from another right) is ignored until task 070 gives import rows a discriminator users cannot edit
+            // (#4395); its stored period number is user-editable.
             if (byId.TryGetValue(row.Id, out var period))
                 trusted.Add((period, row));
-            else if (row.PeriodNumber is { } stored)
-                trusted.Add((stored, row));
         }
 
         return trusted;

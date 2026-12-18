@@ -198,13 +198,33 @@ public class IpRenewalPeriodRulesTests
     }
 
     [Fact]
-    public void AnApplicationRowAtNoW3Id_CountsAtItsStoredPeriod()
+    public void AnApplicationRowAtNoW3Id_IsIgnored_OpenOrRecorded()
     {
-        // Onboarding's import writer (task 070) writes as the application, at no W3 id: its stored period is the only evidence.
+        // uac-r2 063a AGREE follow-up 1: an application row at no W3 id (onboarding's import writer, task 070) is no evidence; its stored
+        // period number is user-editable. Neither a recorded one (refusing period 6 as recorded) nor an open one (blocking period 8) counts.
         var imported = new IpRenewalRow { Id = Guid.NewGuid(), CreatedBy = Me, ModifiedBy = Me, RightId = Right, PeriodNumber = 7, Outcome = IpFactCodes.OutcomePaid };
+        var importedOpen = imported with { Id = Guid.NewGuid(), PeriodNumber = 9, Outcome = null };
 
-        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(6), Me, null, [imported]).Code.Should().Be(IpRenewalPeriodRules.PeriodRecordedCode);
-        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(8), Me, null, [imported]).Kind.Should().Be(IpRenewalDecisionKind.Create);
+        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(6), Me, null, [imported]).Kind.Should().Be(IpRenewalDecisionKind.Create);
+        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(8), Me, null, [imported, importedOpen]).Kind.Should().Be(IpRenewalDecisionKind.Create);
+    }
+
+    [Fact]
+    public void AW3RowRePointedFromAnotherRight_IsIgnored()
+    {
+        // uac-r2 063a AGREE follow-up 1: another right's W3 row (open, period 3), its sprk_rightid natively re-pointed here, sits at no W3 id
+        // of this right, so it does not block this right's period 4.
+        var otherRight = Guid.Parse("a0630000-0000-4000-8000-0000000000f2");
+        var moved = new IpRenewalRow
+        {
+            Id = IpRenewalPeriodRules.RowIdOf(otherRight, null, 3),
+            CreatedBy = Me,
+            ModifiedBy = Person,
+            RightId = Right,
+            PeriodNumber = 3,
+        };
+
+        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(4), Me, null, [moved]).Kind.Should().Be(IpRenewalDecisionKind.Create);
     }
 }
 
