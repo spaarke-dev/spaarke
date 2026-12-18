@@ -338,3 +338,7 @@ Each mutation applied alone, the named tests run, the file restored with git (sc
   - (a) field-secure sprk_issecure on sprk_ipfamily (and on sprk_ipright if it carries the flag), through Set-SecureFlagFieldSecurity.ps1 $Tables and Entity.xml IsSecured=1;
   - (b) contain a throwing root per root in SecureChildReconciliationJob/SecureChildReconciler, with a test that the matter and project roots after it still run (UAC-owned code, uac-r2 reviews);
   - (c) #4398 re-filed with the corrected reachability.
+
+Completed 2026-12-17: merged into work/spaarke-ip-module-r1 at a40ef76630 (owner go). Merged tree: build 0/0; full ArchTests 3,810/0; full Sprk.Bff.Api.Tests 69,519/0. Out-of-scope defects filed: #4395 (DEF-30, renewal columns field security, after #4228); #4398 (DEF-31, a walled IP family aborts the secure-child reconciliation; blocks the module merge). Deferred to 064: invoice link (caller Read+AppendTo on both records), W5 row-version check, guard on W5-only columns listing W3, completion raise incl. paidOtherChannel.
+
+rework: fix-round-2 task 063
