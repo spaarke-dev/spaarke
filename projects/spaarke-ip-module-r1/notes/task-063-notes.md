@@ -242,3 +242,86 @@ Each mutation applied alone, the named tests run, the file restored (scratchpad 
 | 4a | No re-assert of the right's date (`RightDateToRestore` false) | `TheRightsDate_IsReassertedOnlyForTheOpenRow_…`, writer `AUsersEditOfTheRightsNextRenewalDate_IsRestoredByAReSend_AsOneRightUpdate` |
 | 4b | `sprk_nextrenewaldate` out of the right's WriterOnlyColumns | `TheNextRenewalDate_IsTheWritersAlone_RefusedToEveryGenericWrite_AndNeverMapped` |
 | 6 | `sprk_iprenewal` out of ProvenanceOnlyTables | `Reparent_OutOfASecureRoot_OnAnIpRenewal_TheCallerNamedInItsCreatorPerson_IsNotAdmitted`; ArchTests "the link's and the renewal's creator person are provenance only", "uac-r2 191b: no type but the lineage registry lists …" (the narrowing snapshot) |
+
+## 063b and 063c (2026-12-17, branch ip-r1/task-063)
+
+The user paths (063b), the docs and the secure-over-time test (063c), and uac-r2's follow-ups from its 063a AGREE.
+
+### uac-r2 063a AGREE follow-ups
+
+- **1. The stored-period branch is gone** (913a8c5a76). `IpRenewalHistory.Trusted` counts only rows the application wrote at a W3 id; an application row at no W3 id (onboarding's import, task 070, or a W3 row re-pointed from another right) counts for nothing until task 070 gives import rows a discriminator users cannot edit (#4395). The remark names the user-editable values that still feed the facts on a trusted row: `sprk_rightid` (re-pointing), `sprk_outcome`, `sprk_paidon`, `sprk_periodscovered`. 063a's known limits K2 and K3 (second bullet) no longer apply.
+- **2. K2, roles** (1fb82e6036). The next expectations file, `scripts/provisioning/role-privilege-expectations/spaarkemaster-1.4.0.2.json` (1.4.0.1 is published and not edited), lists `prvCreatesprk_iprenewal` and `prvDeletesprk_iprenewal` as absent for "Spaarke IP User" and "Spaarke IP Administrator"; `IpRoleSecureRecordDepthGuardTests` pins it, with controls. Role XML was not re-exported.
+  - **How Read on `sprk_iprenewal` reaches the IP roles on a stamp: it does not.** The SpaarkeMaster role XML of both IP roles has no `sprk_iprenewal` privilege (the other 8 IP record tables have 5 each). Read, Write, Append and AppendTo at Deep come only from `scripts/Set-IpPartySchema.ps1 -ApplyRoles` (`$EngineCreatedTables` / `$EngineCreatedVerbs`, lines about 163-176), and no provisioning script runs it. **Before the module merges:** export the 4 privileges at Deep into the role XML (from dev after `-ApplyRoles`, with the owner's go) in a SpaarkeMaster release, and add them to that release's expectations file as present.
+- **3. K4, history keyed to the app identity.** The history is judged against the application's own identity (`GetCurrentIdentityIdAsync`, the cached WhoAmI). It fails closed both ways: if the identity is unknown, the fact read throws (no document that silently trusts no row), and a row at a W3 id the application did not write is never adopted: W3 answers `ip_renewal.id_foreign` and the facts ignore it. A change of the BFF's identity (a new managed identity) would make every earlier W3 row foreign: no renewal facts and `id_foreign` on re-sends, never a wrong period. Re-keying is a deploy step if the identity ever changes.
+
+### 063b: the user paths (3112ac4039)
+
+- **Registry** (`RecordTableRules.Ip.cs`, the `sprk_iprenewal` entry): Child; `TableServerOwnedColumns` the family stamp; `WriterOnlyColumns` the landing columns and `sprk_decidedbyid`; `MappingProtectedColumns` the stamp, the landing columns and `sprk_decidedbyid`; `FixedAfterCreateColumns` the stamp and `sprk_rightid`.
+  - **Create refused** with `GenericCreateOnlyRefused`: `RecordCreationService` answers `record_creation.table_unsupported` (the server-only-table refusal, as for `sprk_procedureversion` and `sprk_playbookrun`); the chat create tool refuses through `DataverseCreateRecordHandler.IsCreatedOnlyByItsWriter`; the child-records route does not list the table.
+  - **Delete refused** with `GenericDeleteOnlyRefused`: `record_delete.changed_only_by_its_writer` (`RefuseWriterOnlyTableDelete`); `WriterOnlyTablesDeleteGuardTests.DeleteOnlyRefusedTables` lists the table.
+  - **Repair** never touches a renewal (`RecordCreationService.NotCreatedHereTables`, so `RecordRepairPassJob.ExcludedTables`); the 191b snapshot lists that set with its reason.
+- **Update: a closed allow-list** (`Services/Ip/Renewals/IpRenewalRules.cs`). `RecordTableRules.RefuseFixedAfterCreateColumns`, the one check every generic BFF update path asks (`CoreRecordPairUpdateCheckGuardTests`), asks `IpRenewalRules.RefuseNotUserEditable` first, on the payload's keys only (nothing is read), so an unknown and a denied renewal get the same answer.
+  - **User-editable** (owner 2026-12-17, question A):
+    - payer: `sprk_payerkind`, `sprk_payerreference`;
+    - money: `sprk_officialfee`, `sprk_servicefee`, `sprk_surcharge`, `sprk_amountbasis`, `transactioncurrencyid`, `sprk_quoteurl`, `sprk_orderurl`. **Flag for uac-r2 and the owner:** the brief says "amounts and currency"; the quote and order links are in design §9.2's Money group, so they are on the list. Taking them off is a one-line change and a guard update;
+    - agent confirmation: `sprk_agentconfirmation`, `sprk_agentconfirmedby`, `sprk_agentconfirmedon`;
+    - basis facts: `sprk_entitysizeapplied`, `sprk_claimscount`, `sprk_classordesigncount`.
+  - **Refused** with `ip_renewal_column_not_user_editable`, every other column: `sprk_rightid` (also fixed after create), `sprk_designitemid`, the engine-only columns (`sprk_periodnumber`, `sprk_periodscovered`, `sprk_basisdate`, `sprk_basiskind`, `sprk_duedate`, `sprk_graceperiodend`, `sprk_instructiondeadline`, `sprk_originalduedate`, `sprk_engineruleref`, `sprk_engineruleversion`), R-07 (`sprk_manuallypinned`, `sprk_duewithgrantfee`), W5 (`sprk_decision`, `sprk_decisionactor`, `sprk_decidedbyid`, `sprk_decidedon`, `sprk_decisionreason`, `sprk_outcome`, `sprk_pipeline`, `sprk_paidon`), `sprk_invoiceid`, `sprk_classesrenewed`, `sprk_name`, the stamps (`sprk_regardingipfamily`, `sprk_createdbyperson`), the landing columns, and the platform columns.
+  - **`sprk_nextrenewaldate`** is not a renewal column: it is on `sprk_ipright`, writer-only and mapping-protected there since 063a. The guard's refusal test names it as well (a renewal update naming it is refused like any unknown column).
+  - **Guard:** `tests/Spaarke.ArchTests/IpRenewalUserEditableColumnsGuardTests.cs`. The allow-list equals the owner's four groups, spelled out; every `Entity.xml` attribute plus `sprk_createdbyperson` (script-only until 067) is on the list or classified (`IpRenewalRules.NotUserEditableColumns`, and in the guard the stamps, landing and platform columns, which the BFF type may not name: the landing and creator-person guards); no column on both sides; no stale name. Must fire: a column added to the list, one taken off, a new unclassified column. Must not fire: the real lists.
+- **Invoice lookup: UNRESOLVED (needs a caller decision; fails closed).** The uac-r2 condition asks Read and AppendTo on the invoice AS THE CALLER (`CallerRecordAccessProbe`). No BFF path updates a renewal as a checked caller: users edit IP children natively; `ChildRecordEndpoints.RefileTables` holds no IP table; the app-only generic writers (playbook output, field-mapping push, Update Record node) have no caller to probe. So `sprk_invoiceid` is refused, set or cleared, on every generic path (fail closed), and the four invoice tests and the probe mutation were not built. Options: (a) add `sprk_iprenewal` to the child-records PATCH with a pre-write invoice check in `UpdateAsync`; (b) check it in the chat update tool (OBO caller) and refuse it on the app-only paths; (c) a typed IP route. `InvoiceLookupCoverageGuardTests` keeps the column excluded, with the reason updated.
+- **Tests:** `tests/integration/data-mutation/Ip/IpRenewalUserPathTests.cs` (registry facts; create and delete refusals; every refused column in four key forms; the four groups pass; the right with the renewal code; the invoice set and cleared; the Update Record node refused with nothing written, the same answer for an unknown row, and a payer plus basis-fact write that lands).
+
+### 063b: read and list paths (a299bdb827, d1b9871acd)
+
+A renewal has no `sprk_accesspermission` (uac-r2 ruling 2026-12-17 (1)); its effective state is the right's. Every BFF path that reads renewal rows:
+
+| Path | file:line | Identity | Access |
+|---|---|---|---|
+| Fact document (`GET /api/ip/rights/{id}/facts`, the engine's port) | `Services/Ip/IpFactSource.cs:376` (rows), `:112` (subject gate), `:269` (parent gate), `:216` (no answer throws) | app-only rows, after the caller's check | rows are read only for the subject (Read checked first) and a parent the caller may read; an unanswered question is Forbidden. **App-only read noted:** the rows themselves are read as the application; the caller's check is on the right, never on a renewal column |
+| Family view | `Services/Dataverse/RecordFamilyReader.cs:225` (name column) | impersonated caller | Dataverse returns only rows the caller may read (the owner team is the Secure team once walled) |
+| Family edges | `Services/Dataverse/RecordFamilyEdges.cs:403` | registry | secure-if-any under the right and the family stamp |
+| Secure lineage | `Services/Access/SecureChildLineage.cs:364` | registry | lookups `sprk_rightid` and `sprk_regardingipfamily`; Never externally visible |
+| Generic read tools (chat read query, search) | `Services/Ai/Handlers/DataverseReadQueryHandler.cs`, `DataverseSearchDataHandler.cs` | user OBO | Dataverse security; no table list names the renewal |
+
+No BFF route lists renewals by invoice. New test `tests/integration/auth/Ip/IpRenewalReadAccessTests.cs` (the only read path without one): a walled parent's renewal history is absent for an outsider and shown to an insider and to a reader granted the parent; a right the caller cannot read, or an unanswered question, reads no renewal row; the renewal read selects no access, owner or stamp column.
+
+### 063c: secure over time
+
+- **Must not fire (built):** `tests/integration/data-mutation/ExternalAccess/IpRenewalWallAfterWriteTests.cs`. The reconciler's ordinary pass over an ordinary family leaves a W3 renewal (and its right) on the IP owner team, with no owner write and no change reported.
+- **Must fire: BLOCKED (infeasible today; task 031).** The secure pass of an IP family throws `ArgumentOutOfRangeException` ("Not a secure root: its Assign cascade is not described") in `AssignCascadeChildOwners.TablesFor` (`Infrastructure/Dataverse/AssignCascadeChildOwners.cs:97-101`), called from `SecureChildReconciler.PlaceCascadeRowsAsync` (`:3298`). The family is a secure root in `SecureChildLineage.Roots` but not a Make Secure root, and walls on the family are task 031. **Latent defect to file:** `SecureChildReconciliationJob.ListSecureRootsAsync` (`:2665`) lists every `SecureChildLineage.Roots` table with `sprk_issecure = true`, so the sweep would throw on the first walled IP family. Not reachable in R1 (a family's access columns are server-owned and it is always created ordinary), and fixing it is task 031's access-model change, not this task's.
+- The write-time half holds already: W3 resolves the owner through `RecordOwnershipResolver` (secure-if-any) at write time (063a).
+
+### Docs (ada8dfdf39)
+
+- `design.md` §9.3: W3 writes the period row and the next renewal date, no tasks; the Tasks are the engine's CreateTask intents; who may change a renewal; access through the right.
+- `notes/ip-fact-contract-v1.md`: §1.12 (which rows count; lastRecorded and lastPaid count through the periods covered), §2.4 (counting), §3.3 (in-process seam; no `tasks`, no `classIds`; `throughPeriodNumber` stored as `sprk_periodscovered`; `paidOtherChannel`; result kinds; the user-editable groups), version row "1.4.0 (clarification, task 063)", owner 2026-12-17.
+- `tasks/063-engine-output-renewal-endpoint.poml`: acceptance criteria replaced, with the deviation recorded (no endpoint, no 401/403, the in-process seam with empty pins, no tasks, the completion raise to 064, the invoice criterion OPEN).
+- `docs/data-model/sprk_iprenewal.md`: the writer, the user-editable columns, the refusals, the K2 role gap, access through the right.
+
+### Counts (063b and 063c)
+
+- `dotnet build src/server/api/Sprk.Bff.Api/`: 0 errors, 0 warnings.
+- `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter "FullyQualifiedName~Ip"`: 10,647 passed, 0 failed, 10 skipped (was 10,520).
+- Full `dotnet test tests/Spaarke.ArchTests`: 3,810 passed, 0 failed (was 3,804).
+- New tests: `IpRenewalUserPathTests` 120, `IpRenewalReadAccessTests` 4, `IpRenewalWallAfterWriteTests` 1 (unit project); `IpRenewalUserEditableColumnsGuardTests` 4 (ArchTests). Snapshots updated: `RecordTableRulesTests` (3), `BillingExportClaimWriterOnlyTests`, `ProcedureVersionPublishedOnWriterOnlyTests`, `IpLandingColumnGuardTests`, `WriterOnlyTablesDeleteGuardTests`, `InvoiceLookupCoverageGuardTests` (reason), `ExternalDocumentNarrowingGuardTests` (191b: `NotCreatedHereTables`).
+- No script touched, so no Pester run. The client registry guard (`noClientRegistryCreate.test.ts`, which reads `RecordTableRules.Ip.cs`) was not run: the worktree has no `node_modules`. No client code names `sprk_iprenewal`.
+- `dotnet format whitespace --folder --include <changed .cs>`: only line-ending findings (LF working copies), as in 063a.
+
+### Mutation evidence (063b and 063c)
+
+Each mutation applied alone, the named tests run, the file restored with git (scratchpad script, not committed):
+
+| # | Mutation | Failing tests |
+|---|---|---|
+| M1 | Stored-period branch restored in `IpRenewalHistory.Trusted` | `History_AnApplicationRowAtNoW3Id_IsIgnoredByTheFactsAndByW3`, `History_AW3RowRePointedFromAnotherRight_IsIgnoredByTheFactsAndByW3`, `AnApplicationRowAtNoW3Id_IsIgnored_OpenOrRecorded`, `AW3RowRePointedFromAnotherRight_IsIgnored` |
+| M2 | `sprk_outcome` added to the allow-list | user-path must-fire (4 key forms), the Update Record node (`sprk_outcome`), the unknown-renewal answer; ArchTests: all 4 of `IpRenewalUserEditableColumnsGuardTests` |
+| M3 | `sprk_rightid` added to the allow-list | user-path must-fire (4 key forms), the four-groups test, `TheRight_IsFixedAfterCreate_WithTheRenewalCode`; ArchTests: all 4 |
+| M4 | `GenericCreateOnlyRefused = false` | `TheGenericCreate_IsRefused`; ArchTests `TheNamedColumns_AreRefused_AndTheRegistryAgrees` |
+| M5 | `GenericDeleteOnlyRefused = false` | `TheGenericDelete_IsRefused`; ArchTests `TheNamedColumns_…`, the two 418 delete-guard-split tests |
+| M6 | `sprk_invoiceid` added to the allow-list (fail-closed refusal removed) | user-path must-fire (4 key forms), `TheInvoice_IsRefused_SetOrCleared` |
+| M7 | The allow-list check not asked by `RefuseFixedAfterCreateColumns` | 116 of 120 user-path tests |
+| R1 | Read path: the parent's access check removed (`IpFactSource.cs:269`) | `AWalledParentsRenewals_AreShownOnlyToAReaderOfTheParent` |
+| R2 | Read path: no answer read as access (`IpFactSource.cs:216`) | `AnUnansweredQuestion_FailsClosed` (first version survived: the probe double answers an unknown pair with None, a definite no; the test now gives the parent no answer, d1b9871acd) |
+| — | The invoice probe | not built (UNRESOLVED above) |
+| — | Wall after write | must-fire half blocked (task 031); the must-not-fire control has no code to mutate in this task |
