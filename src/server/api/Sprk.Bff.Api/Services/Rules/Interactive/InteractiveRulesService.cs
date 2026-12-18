@@ -357,6 +357,8 @@ internal sealed class InteractiveRulesService
             return (await ExecuteAsync(request0, ct).ConfigureAwait(false), null);
         }
 
+        // #4382: a commit that took up a run whose execution began resumes that stored plan (its hash is this plan's: checked above).
+        var resumesStoredPlan = RunRecorder.ExecutionBegan(state);
         try
         {
             if (state.Execution is null)
@@ -399,8 +401,9 @@ internal sealed class InteractiveRulesService
                 return (null, Refusal(StatusCodes.Status422UnprocessableEntity, InteractiveCodes.PlanTooLarge, "The plan is too large to record, so it is not applied."));
             }
 
-            // Written before any effect (the job's order). A run another commit completed or failed meanwhile is not executed by this one.
-            if (await _runs.NoteExecutionStartedAsync(state, ct).ConfigureAwait(false) == RunWriteOutcome.Superseded)
+            // Written before any effect (the job's order). A run another commit completed, failed or (#4382) began executing meanwhile is not
+            // executed by this one.
+            if (await _runs.NoteExecutionStartedAsync(state, resumesStoredPlan, ct).ConfigureAwait(false) == RunWriteOutcome.Superseded)
                 return (null, RunConflict());
 
             var result = await ExecuteAsync(request0, ct).ConfigureAwait(false);

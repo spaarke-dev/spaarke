@@ -78,7 +78,10 @@ public enum RunWriteOutcome
     /// <summary>The row was updated.</summary>
     Written,
 
-    /// <summary>Another delivery already took the run past this write (it is complete, or no longer open); nothing was written.</summary>
+    /// <summary>
+    /// Another delivery already took the run past this write (it is complete, or no longer open, or (#4382) another delivery began executing
+    /// it); nothing was written.
+    /// </summary>
     Superseded,
 }
 
@@ -350,16 +353,44 @@ public partial class RunRecorder
     /// (InProgress) row is written; a run another delivery completed or failed is <see cref="RunWriteOutcome.Superseded"/> and the caller
     /// does not execute. The caller checks first that the plan fits the row (<see cref="RulesRunState.Serialize"/> drops a plan that does not).
     /// </summary>
-    public virtual async Task<RunWriteOutcome> NoteExecutionStartedAsync(RulesRunState state, CancellationToken ct)
+    /// <remarks>
+    /// <b>One execution start per run (#4382).</b> The stored row decides, read under the same row-version guard as the write: a run whose
+    /// stored state shows execution began (<see cref="ExecutionBegan"/>) is <see cref="RunWriteOutcome.Superseded"/>, so a second live delivery
+    /// that evaluated before the first one wrote its marker never overwrites the first one's plan and never executes. The one exception is
+    /// <paramref name="resumesStoredPlan"/>: a delivery that took the run up after execution began and resumes the stored plan itself (the job's
+    /// redelivery after a crash or a failed execution, a commit of the same plan) is written only while the stored plan hash is still the one
+    /// it resumes. A stored state that does not read as a run (no execution can be ruled out) is Superseded: fail closed, nothing written.
+    /// </remarks>
+    /// <param name="state">The run state to store, with the plan and the execution-started marker.</param>
+    /// <param name="resumesStoredPlan">True only when <paramref name="state"/> was taken up from a run whose execution had begun and its plan is that stored plan.</param>
+    /// <param name="ct">The cancellation token.</param>
+    public virtual async Task<RunWriteOutcome> NoteExecutionStartedAsync(RulesRunState state, bool resumesStoredPlan, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(state);
         return await WriteGuardedAsync(
             state.RunId,
-            stored => stored.Status == RulesRunStatus.InProgress,
+            stored => stored.Status == RulesRunStatus.InProgress && MayStartExecution(stored.State, state, resumesStoredPlan),
             () => new Dictionary<string, object> { [ResultColumn] = state.Serialize() },
             trustedOnly: true,
             ct).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// #4382: true when the stored state allows <paramref name="state"/>'s execution start: execution has not begun on the stored run, or this
+    /// delivery resumes the very plan stored there. An unreadable stored state is false (fail closed).
+    /// </summary>
+    private static bool MayStartExecution(RulesRunState? stored, RulesRunState state, bool resumesStoredPlan) =>
+        stored is not null
+        && (!ExecutionBegan(stored)
+            || (resumesStoredPlan && stored.PlanHash is { } storedHash && string.Equals(storedHash, state.PlanHash, StringComparison.Ordinal)));
+
+    /// <summary>
+    /// True when a delivery of the run began executing its plan: the execution-started marker, or any stored execution result but
+    /// "nothing to execute" (<see cref="EvaluateActionJobHandler.NothingToExecute"/>). Effects may exist, so the run's plan is fixed.
+    /// </summary>
+    internal static bool ExecutionBegan(RulesRunState state) =>
+        state.Execution is { State: var executionState }
+        && !string.Equals(executionState, EvaluateActionJobHandler.NothingToExecute, StringComparison.Ordinal);
 
     /// <summary>True when the run ended with a plan recorded (Completed or CompletedWithDiagnostics): the one state no later write may change.</summary>
     internal static bool IsComplete(RulesRunStatus status) => status is RulesRunStatus.Completed or RulesRunStatus.CompletedWithDiagnostics;
@@ -387,7 +418,8 @@ public partial class RunRecorder
             if (!mayWrite(stored))
             {
                 _logger.LogInformation(RulesEvaluationEvents.RunSuperseded,
-                    "[RULES-EVAL] run {RunId} is already {Status}; this delivery's write was not applied.", runId, stored.Status);
+                    "[RULES-EVAL] run {RunId} ({Status}) does not take this delivery's write (completed, failed, or executing under another delivery); it was not applied.",
+                    runId, stored.Status);
                 return RunWriteOutcome.Superseded;
             }
 
