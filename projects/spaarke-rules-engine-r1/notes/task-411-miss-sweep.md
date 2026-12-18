@@ -947,3 +947,105 @@ Restored byte-equal (md5 checked).
 | BFF and unit-test builds, `-warnaserror` | 0 warnings, 0 errors |
 | `Sweeps.Miss` | 272 / 272 |
 | Unit, filtered (`MissSweep\|TaskMissed\|Miss`) | 7,896 passed, 4 skipped, 0 failed |
+
+### H-4 (2026-12-17): completion Actions get their regarding
+
+Branch `work/spaarke-rules-engine-r1-h4` (worktree `spaarke-wt-rre-h4`), from origin/master 9b1ac1975b. Nothing pushed, nothing live, no Api/Mcp change. Code and tests in `29efb4773c`; these notes in the commit after it.
+
+**The gap, proven first (fact a).** A completion Action (what `CompletionActionEnqueuer.RecordAsync` records when a person closes an engine Task with an outcome) was evaluated with `Regarding = null`. `CompletionActions.Decide` builds the regarding (block, member, outcome), but `RecordAsync` writes only the type code, base date and intent key, and the job set a regarding only for `SYS.TASK.MISSED`. So no `on: outcome` remedy could fire. When the completed Task was its block's last open member, the block was not even listed. The new must-fire test (`Job_TheCompletedMember_FiresItsOnOutcomeRemedy`, the released US-DES-CPA re-cut with an `on: outcome` remedy `followUp` on `ssp` Completed; no released rule has one yet) ran red on master: the run Completed and no remedy was planned. It passes with the change.
+
+**No decision stop (fact b).** Each question had an answer in the code or the notes:
+- **Which Actions.** The job asks only for an Action it already trusts as the engine's (`ClaimsEngine` and K3 passed, ruling A) whose type code is a completion Action code of the run's release catalog (`CompletionRegarding.IsCompletionCode`: some Task type's outcome records it). Today the only engine Actions enqueued for evaluation are completion and TaskMissed Actions (`EvaluateActionProducerGuardTests`); `SYS.TASK.MISSED` keeps H-1's path. Gating on the catalog code mirrors H-1's gate on its type code. It also keeps an engine Action of any other code (H-1's `SYS.COMPLETION` must-not-fire) with no lookup.
+- **A re-pointed Task** (its `sprk_engineright` changed natively since the record): refused `completed_task_other_right`, as H-1's `missed_task_other_right`.
+- **A block with no open member:** the completed Task is forced open by the reader's existing `regardedMemberId` overload, exactly as the missed Task for H-1 (the person's close made it non-open).
+
+**What changed.**
+- `CompletionRegarding.ResolveAsync`, beside `TaskMissedRegarding` in `CompletionActionEnqueuer.cs` (already a `NamingFiles` entry). App-only; writes nothing; ids and codes in logs.
+  1. **The Action.** K3 (`ReadEngineRight`), on the run's right, with its intent key, source Action and base date. Else `completion_action_untrusted`.
+  2. **Candidates.** Engine rows under that source Action, created by this application for nobody, with a `sprk_completionoutcome`, all filtered on the server. More than 500: `completed_task_too_many` (fails closed).
+  3. **The Task and the outcome are the hash's.** The completed Task is the row for which `CompletionActions.ActionId(row id, outcome, the Action's type code)` IS the intent key, for one of the outcomes Decide records (Completed, Extended, Waived, Abandoned). The closure passes no period, so this is the key the enqueuer wrote. The outcome is never read from a column a person writes. None: `completed_task_not_found`.
+  4. **K3 again in memory, same right.** No trusted right: `completed_task_untrusted`. Another right: `completed_task_other_right`.
+  5. **Really this completion (the H-1 F1 analogue).** The Task must be closed with that outcome: the status `EngineEventWriter.ClosureStatusFor` gives and the `sprk_completionoutcome` choice the closure writes. Its close date (`ClosureService.StoredCloseDate`, the date the closure records the Action with, a repeated close included) must be the Action's base date. Else `completed_task_not_completed`.
+  6. **No block id** (a cycle's Task): no regarding and no refusal, as Decide gives none. Logged at Information, `completed_task_no_block`, ids only.
+  7. **A read fault:** `completed_task_unavailable`, Warning with the exception type only. Retried.
+- **The job (`EvaluateActionJobHandler`).**
+  - New step 4a, after the release is loaded (the catalog gate needs it) and before the open-block read: the Task is named. A code fails the run through `FailAsync`, retried only for `completed_task_unavailable`. Nothing is evaluated or planned from untrusted data.
+  - The open-block read gets `missed?.TaskEventId ?? completed?.TaskEventId`. This changes the argument at the existing call; it adds no call site.
+  - The regarding comes from `CompletionRegardingRead.RegardingOf(openBlocks.Regarded)`: the reader's block and member, with the key's outcome. A Task the reader leaves out is refused `completed_task_identity`.
+  - No new Action columns (H-1 already reads the intent key and source Action).
+
+**§10 placement.** BFF, inside the existing rules components: the enqueuer file and the evaluate job. No endpoint, package, job, setting or DI registration. No new reader call site and no reader change. Publish-size delta not measured for this hand-off: one static class, one record and about 25 job lines, the same order as 411c-3's +5,041 bytes. Measure at the PR if the gate requires it. No package change, so no new CVE.
+
+**§11.**
+- **`CompletionRegarding` (with `CompletionRegardingRead`, `CompletionRegardingCodes`):**
+  - (1) Existing: `TaskMissedRegarding` (the same shape for TaskMissed), `CompletionActions.ActionId` (the key it inverts), the open-block reader (the identity checks, asked, not copied), `ClosureService.StoredCloseDate` (the close date, reused).
+  - (2) Extension: TaskMissed's key binds a due date and its checks are the sweep's "missed"; this key binds an outcome and its checks are the closure's. Folding both into one resolver would branch every step, so it sits beside it and shares the reader and the record shape.
+  - (3) Cost of doing nothing: every completion Action evaluates with no regarding, so no `on: outcome` remedy ever fires, and a block whose last member was completed is not listed.
+- **`IsCompletionCode`:**
+  - (1) Existing: the catalog's `CompletionOutcomes`, the data Decide reads.
+  - (2) Extension: a one-line query over it, beside its only caller's resolver.
+  - (3) Cost of doing nothing: without a gate, every engine Action of any other code would be looked up and refused.
+
+**ArchTests.** No new create site, create field, naming file, open-block reader call site or `ClaimsEngineReadColumns` reader. The resolver reads `EngineEventColumns.EngineRightReadColumns`, as H-1 does. No pin changed.
+
+**Tests (new, `tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Evaluation/CompletionRegardingEvaluationTests.cs`, through `EvaluationRig`).**
+- **Must fire, the remedy.** The completion Action of the closed `ssp` member (its block's last open member) fires `followUp`, due on the completion date + 1 month.
+- **Must not fire:**
+  - a person's Action of the completion code, carrying the key and source: no lookup, no remedy;
+  - an engine Action of a non-completion code: no lookup;
+  - a completed Task with no block id: no regarding, no refusal, the run Completed.
+- **Must fire, each refusal** (Poisoned, Failed, no plan, nothing executed):
+  - `noKey`, `noSource`: `completion_action_untrusted`;
+  - `keyEdited`, `deleted`, `person` (a person-created Task): `completed_task_not_found`;
+  - `unstamped`: `completed_task_untrusted`;
+  - `otherRight`: `completed_task_other_right`;
+  - `reopened`, `otherOutcome` (key binds Waived, the Task is closed Completed), `otherDate`: `completed_task_not_completed`;
+  - `identity` (block id edited): `completed_task_identity`;
+  - `tooMany` (501 closed rows): `completed_task_too_many`;
+  - a lookup fault: `completed_task_unavailable`, retried (InProgress).
+- **Pieces:**
+  - `RegardingOf` (the reader's member with the key's outcome; left out: identity; no block: none);
+  - `IsCompletionCode` against the committed catalog;
+  - the code lengths (at most 50) and uniqueness.
+
+**Seeding** (each break in real code; the run filtered to `CompletionRegardingEvaluationTests|TaskMissedEvaluationTests` went red; the code was restored byte-equal, md5 checked; `git status` clean after).
+
+| Seed | Break | Red |
+|---|---|---|
+| H1 | the job drops the completion regarding | the on-outcome remedy |
+| H2 | the open-block read is not given the completed Task | the on-outcome remedy |
+| H3 | the gate drops `ClaimsEngine` | a person's Action of the completion code |
+| H4 | `IsCompletionCode` always true | an engine Action of another code (H-4 and H-1's `SYS.COMPLETION`), the catalog test |
+| H5a | an empty intent key accepted | `noKey` |
+| H5b | a missing source Action accepted | `noSource` |
+| H6 | no server-side `createdby` filter | `person` (then refused untrusted in memory, not not_found) |
+| H7 | no in-memory K3 on the Task | `unstamped` |
+| H8 | no same-right check | `otherRight` |
+| H9 | no status/outcome check | `otherOutcome` |
+| H10 | no close-date check | `otherDate` |
+| H11 | a member the reader left out is not refused | `identity`, the `RegardingOf` test |
+| H12 | the cap off by one | `tooMany` |
+| H13 | a fault not retried | the fault test |
+| H14 | the job evaluates despite a resolver code | every resolver refusal case and the fault test |
+| H15 | the outcome not taken from the key (always Completed) | `otherOutcome` |
+
+Not seeded (K3): the resolver's own Action right check. It cannot be reached through the job, whose ruling-A check refuses a payload of another right first. `reopened` is not killed by H9 alone: the close-date check refuses it too, because an open Task has no stored close date. The `no_block` Information log has no test.
+
+**Known limits and hand-offs.**
+- **H-5 (hand-off), a periodic completion key.** `RecordAsync` keys a completion Action `CompletionActionKey.For(right, code, period)` when a period is passed. That key does not bind the Task, so `CompletionRegarding` names no Task for it and refuses `completed_task_not_found`. No caller passes a period today (`ClosureService` does not; the IP raise, task 405, is not built). When one does, name the Task through the Action's run id (`CompletionActionKey.RunIdFor(key, Task id)`) and take the outcome from the trusted record, with uac-r2 review. Until then such a run fails closed, coded.
+- **K-23 (K under E-1), the edited-Action window.** The Action's intent key, source and base date are not field-secured (task 700 section 8). An edited completion Action can name only a Task of the same right, created by the engine under the named source Action, closed with the outcome the key binds on the Action's base date: a Task that IS really completed that way. A redirect to another such Task remains possible until the stamps are field-secured (same class as K-11).
+- **K-24 (K2), final refusals lose that completion's remedy.** Every code except `completed_task_unavailable` poisons the run (coded, ids only). That includes a completed Task deleted or undone (re-opened) before its Action is evaluated. Fails closed.
+- **K-25 (K), the catalog gate reads the run's release.** A completion Action whose code was dropped from the catalog after the close evaluates as an ordinary engine Action (no lookup, no regarding), as before H-4. The key match itself does not consult the catalog: it binds the code the engine used at the close.
+- **K-26 (K, no write today), the forced-open block also meets the completion code's closes.** A completion code that is a closing Action of the completed member's group or block now also plans a CloseTask intent for that block when the member was its last open one. Before, it planned one only while another member was open. CloseTask intents are held (`HeldNoHandler`, Q-404-1), so nothing is written. Revisit with the CloseTask handler. This is the side effect H-1 flagged, now with content behind it: completion codes are often closing codes.
+- **K-15 / K-16 apply as for H-1.** The resolver and the reader read the Task separately, and the forced Open re-checks no status; the resolver's status check is the one asked.
+- **H-3 unchanged.** Recalculation never re-evaluates an engine Action, so it sets no regarding for completion Actions either.
+
+**Gates (code at `29efb4773c`).**
+
+| Gate | Result |
+|---|---|
+| Format (`dotnet format whitespace . --folder --include <3 changed .cs> --verify-no-changes`) | exit 0 |
+| BFF build (`dotnet build src/server/api/Sprk.Bff.Api/ -warnaserror`) | 0 warnings, 0 errors |
+| Unit, filtered `FullyQualifiedName~Services.Rules` | 2,304 / 2,304 |
+| ArchTests, full (`tests/Spaarke.ArchTests`) | 3,552 / 3,552 |
+| Packages, DI, endpoints | no change |
