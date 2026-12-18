@@ -21,7 +21,17 @@ This is the rule that shapes the table (FR-21, design 9.3, rules engine 8.8):
 
 The table holds **no renewal or annuity rule**: no term length, fee table, period count, schedule definition or cycle (FR-21). Helios kept annuity rules as columns on each country row; here the schedules are the engine's `CycleSchedule` rules in its own library. `Set-IpRenewalSchema.ps1 -Verify` fails on any rule-, schedule-, annuity- or later-period-named column on `sprk_iprenewal`, `sprk_ipright`, `sprk_ipfamily` and the office table `sprk_countryregion_ref`, and on any table whose name says annuity or renewal rule. Exactly two rule-named columns are allowed and are plain text: `sprk_engineruleref` and `sprk_engineruleversion` (traceability: which engine rule, at which version, produced the period).
 
-Who writes what: the engine writes the period, basis, due date, grace end, instruction deadline and original due date through the BFF (task 063). Users edit the payer and money fields; the decision, outcome and pipeline are recorded through the BFF decision path (fact contract 3.6, W5, task 064). Plugins are not used (ADR-002); the editable-column rule is BFF code.
+Who writes what:
+
+- **The writer (W3).** `IpRenewalPeriodWriter` (task 063), an in-process seam the rules engine's renewal executor calls (no public endpoint; its caller pin is empty until rules task 405). It writes app-only, with no user identity, the row (period, periods covered, basis date and kind, due date, grace end, instruction deadline, original due date, rule stamps, name, family stamp, owner) and the right's `sprk_nextrenewaldate`, in one transaction. It writes no task (the renewal's Tasks are the engine's own CreateTask intents), no money, payer, basis fact or decision. A period paid by another channel is created with outcome Paid by another channel. Onboarding's import writer (task 070) is the only other creator.
+- **Users** change only these columns, through the generic update (owner 2026-12-17, question A; `IpRenewalRules.UserEditableColumns`, pinned by `IpRenewalUserEditableColumnsGuardTests`):
+  - payer: `sprk_payerkind`, `sprk_payerreference`;
+  - money: `sprk_officialfee`, `sprk_servicefee`, `sprk_surcharge`, `sprk_amountbasis`, `transactioncurrencyid`, `sprk_quoteurl`, `sprk_orderurl`;
+  - agent confirmation: `sprk_agentconfirmation`, `sprk_agentconfirmedby`, `sprk_agentconfirmedon`;
+  - basis facts: `sprk_entitysizeapplied`, `sprk_claimscount`, `sprk_classordesigncount` (inputs to the next engine run; W3 never writes them back).
+
+  Every other column is refused with `ip_renewal_column_not_user_editable`: the right (fixed after create), the design item, the engine-only columns, the decision, outcome, pipeline and paid date (W5, task 064), who decided, the invoice (until a caller-checked path exists: Read and AppendTo on the invoice as the caller, no secure, Restricted or walled invoice), the family stamp, the creator person and the landing columns. A generic create and a generic delete of a renewal are refused (`record_creation.table_unsupported`, `record_delete.changed_only_by_its_writer`).
+- Plugins are not used (ADR-002); the editable-column rule is BFF code (`RecordTableRules.RefuseFixedAfterCreateColumns`, asked by every generic BFF update path). A native Dataverse edit by a role holding Write is not checked by the BFF (#4395).
 
 ## Table
 
@@ -124,7 +134,7 @@ Display names are the form labels. "Written by" is who sets the column in normal
 | Source As Of | `sprk_sourceasof` | Date and time | Landing contract |
 | Import Batch | `sprk_importbatchid` | Lookup to `sprk_importbatch` | Landing contract. Added because onboarding's table exists in dev. RemoveLink, hidden from the batch's Related menu |
 
-The four landing columns are optional; the BFF write path never requires them, and a user request never sets them (writer-only and mapping-protected once the table has a create-registry entry, task 063; until then listed by name in `IpLandingColumnGuardTests`). The choices are local to each column. The table has **no IP type, lifecycle or ST.27 column**, so it holds no copy of the `sprk_iptype`, `sprk_iplifecycle`, `sprk_ipst27state` or `sprk_ipst27stage` value sets (task 010).
+The four landing columns are optional; the BFF write path never requires them, and a user request never sets them (writer-only and mapping-protected in the create registry since task 063b; `IpLandingColumnGuardTests`). The choices are local to each column. The table has **no IP type, lifecycle or ST.27 column**, so it holds no copy of the `sprk_iptype`, `sprk_iplifecycle`, `sprk_ipst27state` or `sprk_ipst27stage` value sets (task 010).
 
 ## Relationships
 
@@ -141,11 +151,13 @@ None is hierarchical. A right or design item with renewal rows cannot be deleted
 
 ## Access
 
-The renewal row is a child of the right and reaches the family through the stamp `sprk_regardingipfamily`, like the class and design item rows (design 10.2, ADR-034). It is registered in the secure lists in the same change set as the table (uac-r2 condition 3a): `SecureChildLineage.Children` (lookups `sprk_rightid` and `sprk_regardingipfamily`, never externally visible; `sprk_designitemid`, `sprk_decidedbyid` and `sprk_invoiceid` are citations or a user and are left out), `RecordOwnershipResolver.CitationLookups` (`sprk_iprenewal.sprk_invoiceid`, task 060b), `config/secure-record-owner-role.json`, the owner-assignment census and the edge registry. See `projects/spaarke-ip-module-r1/notes/task-060-notes.md`. The IP User and IP Administrator roles hold their privileges on the table through `scripts/Set-IpPartySchema.ps1 -ApplyRoles` (task 014): Read, Write, Append and AppendTo at Deep, and **no Create and no Delete** (task 063, uac-r2 condition 2, owner's OK 2026-12-17). Renewal rows come only from the BFF's app-only writers (the rules engine's renewal writer and onboarding's import writer); the script lists the table in `$EngineCreatedTables`, and `IpRoleSecureRecordDepthGuardTests` fails the build if either role file or the script grants Create or Delete on it.
+The renewal row is a child of the right and reaches the family through the stamp `sprk_regardingipfamily`, like the class and design item rows (design 10.2, ADR-034). It is registered in the secure lists in the same change set as the table (uac-r2 condition 3a): `SecureChildLineage.Children` (lookups `sprk_rightid` and `sprk_regardingipfamily`, never externally visible; `sprk_designitemid`, `sprk_decidedbyid` and `sprk_invoiceid` are citations or a user and are left out), `RecordOwnershipResolver.CitationLookups` (`sprk_iprenewal.sprk_invoiceid`, task 060b), `config/secure-record-owner-role.json`, the owner-assignment census and the edge registry. See `projects/spaarke-ip-module-r1/notes/task-060-notes.md`. The IP User and IP Administrator roles hold their privileges on the table through `scripts/Set-IpPartySchema.ps1 -ApplyRoles` (task 014): Read, Write, Append and AppendTo at Deep, and **no Create and no Delete** (task 063, uac-r2 condition 2, owner's OK 2026-12-17). Renewal rows come only from the BFF's app-only writers (the rules engine's renewal writer and onboarding's import writer); the script lists the table in `$EngineCreatedTables`, and `IpRoleSecureRecordDepthGuardTests` fails the build if either role file or the script grants Create or Delete on it. **Open (task 063, K2):** the SpaarkeMaster role XML carries no `sprk_iprenewal` privilege yet, and no provisioning script runs `-ApplyRoles`, so on a stamped environment the IP roles cannot read renewals until a SpaarkeMaster release exports Read, Write, Append and AppendTo at Deep (expectations file `spaarkemaster-1.4.0.2.json` already lists Create and Delete as absent).
+
+A renewal has **no `sprk_accesspermission`** (uac-r2 ruling 2026-12-17 (1)): its Secure or Restricted state is its right's, through the family stamp and the lineage edge. The fact document reads renewal rows only for a right the caller may read (`IpFactSource`, app-only rows after the caller's check; `IpRenewalReadAccessTests`).
 
 ## Behaviour owned elsewhere
 
-- The engine-output endpoint (W3), the editable-column rule, the one-open-period invariant, the family stamp and the currency: BFF (task 063, ADR-002).
+- The renewal period writer (W3), the editable-column rule, the one-open-period invariant and the family stamp: BFF (task 063, ADR-002). The currency is set by whoever first writes money (the user update).
 - The decision, outcome and pipeline write (W5), pay/abandon, provider scope: BFF (task 064).
 - The form, the Renewals subgrid on the right form and the renewal views: `scripts/Deploy-IpMatterManagementUi.ps1`.
 - Source sync of the unpacked solution: task 067.
