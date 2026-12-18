@@ -99,7 +99,7 @@ public static class RulesEvaluationEvents
     /// <c>CompletionRegardingCodes.TaskSide</c>). The Action is evaluated with no regarding, as before H-4, so only its <c>on: outcome</c> remedies
     /// are lost; every other rule its code triggers (a next period, a close) is still planned. Ids and the code only.
     /// </summary>
-    public static readonly EventId CompletionRegardingDropped = new(50516, nameof(CompletionRegardingDropped));
+    public static readonly EventId CompletionRegardingDropped = new(50517, nameof(CompletionRegardingDropped));
 }
 
 /// <summary>
