@@ -2,7 +2,7 @@
 
 > **Format:** CURRENT state only; rewrite at each checkpoint, keep ≤ 10 KB. Standing rules: project `CLAUDE.md`. Every ruling: `notes/decisions.md`.
 
-> **Last Updated**: 2026-12-17 evening (uac-r2). **LIVE 92 80ad7015c0** (GATE PASS 2026-12-18). Rollback = 91.
+> **Last Updated**: 2026-12-19 (uac-r2). **LIVE 92 80ad7015c0** (GATE PASS 2026-12-18). Rollback = 91.
 >
 > **Environment:** az device-code sign-in, subscription 484bc857 (dev). Prepend `C:\nvm\v22.18.0` to PATH for every commit (husky). Never `--no-verify`.
 
@@ -20,15 +20,16 @@
 ## Queued for build 93
 #4401 (rules small fixes), #4404 (H-4) 8e9231f676, #4403 (run lease) 1565d30415, plus anything merged to master after 9b1ac1975b. Miss sweep OFF until rules-engine tasks 700/702 (owner 2026-12-18); then the settings seed and both flags, with the owner go here.
 
-## Reviews (state 2026-12-17 evening; details in notes/decisions.md)
-- IP 062: AGREE at 6dfdafada9. Module-merge conditions: #4392 first (DONE, 9b1ac1975b; IP sync 68ed096f5e verified); column + seed (NONE for EP-PAT-UP) ship before the BFF; dateless active-create slice (owner said refuse) reviewed before merge; full module review.
-- IP 063 (a+b+c): AGREE at d11caede64. New module-merge conditions: (a) field-lock issecure on the IP tables; (b) per-root containment in the secure-child reconciliation (uac-r2 reviews it); (c) #4398 re-filed; the role-XML export of Read/Write/Append/AppendTo on sprk_iprenewal (needs the owner go for a release).
-- IP 063 design: AGREE with conditions; renewal Tasks are the engine's; basis facts user-editable, never written by W3.
-- rules #4392: merged 9b1ac1975b (= AGREE head 2c915e23fc), queued for build 92.
-- contracts-r2 030/011: AGREE at 7b8aa47543 (external callers refused). Master merge = their owner.
-- ACME 1.4.0.1: COMPLETE (O-6 restored, H13 passed). Access-marker lock still OFF on ACME: #4391 (IP tables) and #4393 (managed p1) merged; re-lock from 5bb8c0d819 needs the owner go in provisioning; then review its -Verify counts. #4228 widened (ship the lock in the release).
-- 412-ip / #4380 / 411c-4: AGREE, merged, queued. ai-consolidation FR-10 chat check not yet exercised.
-- Worktree C:/wtam (branch fix/access-marker-p1-managed, merged) is removable via Remove-WorktreeSafe.
+## Reviews (state 2026-12-19; details in notes/decisions.md)
+- **Build 93 queue:** #4401, #4403 1565d30415, #4404 8e9231f676 (rules engine; all on master). Waiting on the owner's go here.
+- **Miss sweep:** OFF until rules-engine tasks 700/702 (owner 2026-12-18). Dev has 0 engine Tasks and DK-SETTINGS is not seeded.
+- **IP module merge conditions:** #4392 first (done); column + seed before the BFF; 063 AGREE d11caede64; #4398 (a)+(b) AGREE 733c050289 (live applies need the IP owner go: step 0, Repair, Lock); role-XML export of the sprk_iprenewal privileges; dateless slice (below); full module review.
+- **IP dateless active-create** (ip-r1/dateless-active-create): pass 1 CHANGES at 3d273f74e4. Fixes at 88a5b5fda0: item 2 closed; item 3 needs 3a (caller identity equals the HttpContext user, else caller_mismatch) and 3b (no_request Warning) plus an explicit guard allow entry; item 4 (reopen) agreed, being built; item 5 option (b) (dates fixed after create + typed set-base-date + key-field re-run) as its own slice; item 1 (wizard) waits on the IP owner. NEXT: scoped check of 3a/3b + item 4; then item 5 slice.
+- **IP 064 shape:** AGREE with rulings U1-U8 (ff51425f42). 064a and 064d get two passes when they come.
+- **Rules:** H-4, #4382 run lease and the small fixes are all AGREE and merged. K-26 gates the future CloseTask handler.
+- **contracts-r2 030/011:** AGREE 7b8aa47543.
+- **ACME:** 1.4.0.1 closed; access-marker re-lock done (-Verify PASS).
+- **Worktrees removable** via Remove-WorktreeSafe: C:/wtam, C:/wtdep90.
 
 ## Gate baseline noise
 SECURE-CENSUS warnings 24–48 per 30 min; start-up Redis timeout; Organization.svc 500 (~1); incoming-webhook 401 ~2/day; anonymous GET / and robots 401; #2197 403 by-analysis; #3005 triggerphrases fault; sprk_externalrecordaccesses 400 (~20/day); RetrievePrincipalAccess 404. A restart overlaps old/new process ~20 s.
