@@ -81,7 +81,7 @@ public class IpActionEntryTests
         rig.Submitted.Should().ContainSingle("no second job once the run exists");
     }
 
-    [Fact(DisplayName = "412 (known limit): a repeat raise before the first delivery submits the same run's message again (same idempotency key); both deliveries can execute, and the sprk_event_intentkey claim stops the same plan creating Tasks twice (#4382)")]
+    [Fact(DisplayName = "412 (known limit): a repeat raise before the first delivery submits the same run's message again (same idempotency key); only one delivery starts executing a plan (#4382), and the sprk_event_intentkey claim stops the same plan creating Tasks twice")]
     public async Task ARepeatRaiseBeforeTheFirstDelivery_SubmitsTheSameRun()
     {
         var rig = await Rig.CreateAsync(Filing);

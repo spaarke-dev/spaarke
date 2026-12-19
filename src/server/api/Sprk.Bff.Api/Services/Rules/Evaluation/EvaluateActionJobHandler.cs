@@ -94,6 +94,9 @@ public static class RulesEvaluationEvents
     /// <summary>Warning (uac-r2 IP 062 pass 2 F2): the base-date check could not read what it needs (the fault's type name only). The delivery is retried.</summary>
     public static readonly EventId BaseDateUnavailable = new(50515, nameof(BaseDateUnavailable));
 
+    /// <summary>Warning (#4382, uac-r2 pass 1 K-1): an intact run row's stored result does not read as a run; the write that needed it was not applied (ids and code only).</summary>
+    public static readonly EventId RunStateUnreadable = new(50516, nameof(RunStateUnreadable));
+
     /// <summary>
     /// Warning (counted; H-4, uac-r2 pass 1 F2): a completion Action's completed Task could not be named from trusted data (a Task-side code,
     /// <c>CompletionRegardingCodes.TaskSide</c>). The Action is evaluated with no regarding, as before H-4, so only its <c>on: outcome</c> remedies
@@ -428,7 +431,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
 
         // An earlier delivery began executing its plan: its effects may exist, so this delivery executes that plan and no other (never
         // evaluated again on the release applied now). Decided before the reset, which clears the stored plan.
-        if (ExecutionBegan(state))
+        if (RunRecorder.ExecutionBegan(state))
         {
             return await ResumeStoredPlanAsync(job, recorder, state, payload, rightId, correlationId, stopwatch, ct).ConfigureAwait(false);
         }
@@ -719,17 +722,13 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             state.Execution = new RunExecution(NothingToExecute);
         }
         else if (await ExecuteAsync(job, recorder, state, payload, rightId, plan, content.ReleaseId, settingsVersion, correlationId, stopwatch, ct,
-                     PlanExecutionRequest.OfficeZonesOf(content.Calendars)).ConfigureAwait(false) is { } ended)
+                     PlanExecutionRequest.OfficeZonesOf(content.Calendars), resumesStoredPlan: false).ConfigureAwait(false) is { } ended)
         {
             return ended;
         }
 
         return await CompleteAsync(job, recorder, state, status, stopwatch, ct).ConfigureAwait(false);
     }
-
-    /// <summary>True when an earlier delivery of the run began executing its plan: the marker, or any stored execution result but "nothing to execute".</summary>
-    private static bool ExecutionBegan(RulesRunState state) =>
-        state.Execution is { State: var executionState } && !string.Equals(executionState, NothingToExecute, StringComparison.Ordinal);
 
     /// <summary>
     /// A redelivery of a run whose earlier delivery began executing: the stored plan goes to the executor again with the release and settings
@@ -758,7 +757,8 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         // The stored diagnostics are capped review-first, so they hold every review item and decide the status as the full list did.
         var status = RunDiagnostics.StatusOf(state.Diagnostics ?? []);
         var officeZones = await OfficeZonesOfReleaseAsync(state.RunId, releaseId, state.ReleaseContentHash, ct).ConfigureAwait(false);
-        if (await ExecuteAsync(job, recorder, state, payload, rightId, plan, releaseId, settingsVersion, correlationId, stopwatch, ct, officeZones).ConfigureAwait(false) is { } ended)
+        if (await ExecuteAsync(job, recorder, state, payload, rightId, plan, releaseId, settingsVersion, correlationId, stopwatch, ct, officeZones,
+                resumesStoredPlan: true).ConfigureAwait(false) is { } ended)
         {
             return ended;
         }
@@ -836,10 +836,12 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     /// Records that execution begins, with the plan, then hands the plan to the executor. Null when the executor applied (or held) the plan and
     /// the run is to be completed; otherwise the delivery's outcome. A plan that would not fit the run row is not executed
     /// (<see cref="PlanTooLargeCode"/>, never retried): a later delivery could not find it and would have to evaluate again.
+    /// <paramref name="resumesStoredPlan"/>: the plan is the one an earlier delivery began executing (<see cref="ResumeStoredPlanAsync"/>); a
+    /// freshly evaluated plan is never written over a run whose execution began (#4382, <see cref="RunRecorder.NoteExecutionStartedAsync"/>).
     /// </summary>
     private async Task<JobOutcome?> ExecuteAsync(
         JobContract job, RunRecorder recorder, RulesRunState state, EvaluateActionPayload payload, Guid rightId, OutcomePlan plan, string releaseId, string settingsVersion,
-        string correlationId, Stopwatch stopwatch, CancellationToken ct, IReadOnlyDictionary<string, string>? officeZones)
+        string correlationId, Stopwatch stopwatch, CancellationToken ct, IReadOnlyDictionary<string, string>? officeZones, bool resumesStoredPlan)
     {
         var runId = state.RunId;
 
@@ -863,11 +865,12 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         }
 
         // Written before any effect. The write is guarded: a row that is gone is a fault of this delivery (the next one creates it anew), one a
-        // person created or changed is refused, and a run another delivery completed or failed is not executed by this one.
-        if (await recorder.NoteExecutionStartedAsync(state, ct).ConfigureAwait(false) == RunWriteOutcome.Superseded)
+        // person created or changed is refused, and a run another delivery completed, failed or (#4382) began executing is not executed by this
+        // one (that delivery, or its redelivery, owns the run's plan).
+        if (await recorder.NoteExecutionStartedAsync(state, resumesStoredPlan, ct).ConfigureAwait(false) == RunWriteOutcome.Superseded)
         {
             _logger.LogInformation(RulesEvaluationEvents.RunSuperseded,
-                "[RULES-EVAL] run {RunId} is no longer open (another delivery completed or failed it); this one does not execute.", runId);
+                "[RULES-EVAL] run {RunId} is no longer open, or another delivery began executing it; this one does not execute.", runId);
             return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
         }
 
@@ -923,9 +926,10 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
                 : await recorder.NoteAttemptFailureAsync(state, code, ct).ConfigureAwait(false);
             if (written == RunWriteOutcome.Superseded)
             {
-                // Another delivery completed the run while this one failed: the run is done, so this delivery is too (never retried, never dead-lettered).
+                // Another delivery completed the run, or (#4382) began executing it, while this one failed: the run is that delivery's now (or
+                // done), so this delivery is done too (never retried, never dead-lettered; the executing delivery or its redelivery owns the run).
                 _logger.LogInformation(RulesEvaluationEvents.RunSuperseded,
-                    "[RULES-EVAL] run {RunId}: the failure ({Code}) was not written; another delivery already completed the run.", state.RunId, code);
+                    "[RULES-EVAL] run {RunId}: the failure ({Code}) was not written; another delivery completed the run or began executing it.", state.RunId, code);
                 return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
             }
         }
@@ -1002,7 +1006,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
                 if (await FinishFailedAsync(recorder, state, code, ct).ConfigureAwait(false) == RunWriteOutcome.Superseded)
                 {
                     _logger.LogInformation(RulesEvaluationEvents.RunSuperseded,
-                        "[RULES-EVAL] run {RunId}: the failure ({Code}) was not written; another delivery already completed the run.", runId, code);
+                        "[RULES-EVAL] run {RunId}: the failure ({Code}) was not written; another delivery completed the run or began executing it.", runId, code);
                     return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
                 }
             }
