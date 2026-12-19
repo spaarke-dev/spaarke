@@ -429,6 +429,11 @@ These answer the OWNER items above. Where a decision differs from the recommenda
 - The engine re-verifies everything: K3, the Action's base date against the right's date and the filing type's code, and the Action's intact run. It then computes an anchor-change recalculation change set for review; apply waits on 413b.
 - This is new engine work (it ties to H-3). uac-r2 reviews the entry and its pin.
 - Until it exists, a corrected base date leaves the old Tasks in place and the engine refuses the Action (`base_date_mismatch`). IP logs its typed change with a coded Warning, "engine not told".
+- **uac-r2's conditions for BaseDateChanged (2026-12-19; agreed as a design):**
+  - **The Action's `sprk_basedate`:** the app writes it from the right as stored after the commit, never from the request body, through one pinned writer (IP's typed base-date change). The write is version-conditional and keeps the Action's K3 stamps.
+  - **The gateway call:** ids only. The engine re-reads the right and the Action app-only and re-checks K3 before computing. The recalculation is reviewed before it applies (413b).
+  - **Pins:** one caller pin entry, with must-fire and must-not-fire controls. Must-not-fire: a generic updater cannot reach the Action's `sprk_basedate`, which joins the Action's writer-only columns.
+  - **Failure:** a failed raise is coded and counted, and the re-raise sweep picks it up. A corrected date is never silently left unrecalculated.
 
 ## Contradictions found
 
