@@ -2,7 +2,7 @@
 
 > **Format:** CURRENT state only; rewrite at each checkpoint, keep ≤ 10 KB. Standing rules: project `CLAUDE.md`. Every ruling: `notes/decisions.md`.
 
-> **Last Updated**: 2026-12-19 (uac-r2). **LIVE 92 80ad7015c0** (GATE PASS 2026-12-18). Rollback = 91.
+> **Last Updated**: 2026-12-19 (uac-r2). **LIVE 93 a985d19539** (GATE PASS 2026-12-19). Rollback = 92 (80ad7015c0).
 >
 > **Environment:** az device-code sign-in, subscription 484bc857 (dev). Prepend `C:\nvm\v22.18.0` to PATH for every commit (husky). Never `--no-verify`.
 
@@ -11,20 +11,19 @@
 | Field | Value |
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy and dev BFF setting change. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Don't merge other sessions' PRs. |
-| **Owner question (open)** | Build 93 go (rules #4401/#4403/#4404). |
+| **Owner question (open)** | None. |
 | **NEXT ACTION** | Wait on: IP Right actions slice, DEF-40, IP 064a (two passes), the IP module PR (full review). Build 93 on the owner go. |
 
-## Live: build 92
-80ad7015c0 = 884d3aa147 + master 9b1ac1975b (the guard-test conflict was resolved with the contracts branch's file). GATE PASS 2026-12-18 (started 02:34:42Z). Rollback 91 (C:/wtdep91). Worktree C:\wtdep92.
+## Live: build 93
+a985d19539 = build 92 (80ad7015c0) + master 5dd58d40bc (rules #4401, #4403, #4404; clean merge). Release build 0/0; ArchTests 3,642/3,642; unit tests 69,190/0. Deploy t0 14:49:43Z; "Application started" 2026-12-19T15:01:13Z. GATE PASS (no 5xx, no exceptions; baseline census 48, anonymous 401s, 2 x 400 on externalrecordaccesses, 2 x 404 RetrievePrincipalAccess on an unknown id). Worktree C:\wtdep93. Rollback 92 (C:\wtdep92).
 
-## Queued for build 93
-#4401 (rules small fixes), #4404 (H-4) 8e9231f676, #4403 (run lease) 1565d30415, plus anything merged to master after 9b1ac1975b. Miss sweep OFF until rules-engine tasks 700/702 (owner 2026-12-18); then the settings seed and both flags, with the owner go here.
+## Queued for build 94
+Nothing yet. Miss sweep OFF until rules-engine tasks 700/702 (owner 2026-12-18).
 
 ## Reviews (state 2026-12-19; details in notes/decisions.md)
-- **Build 93 queue:** #4401, #4403 1565d30415, #4404 8e9231f676 (rules engine; all on master). Waiting on the owner's go here.
 - **Miss sweep:** OFF until rules-engine tasks 700/702 (owner 2026-12-18). Dev has 0 engine Tasks and DK-SETTINGS is not seeded.
 - **IP module merge conditions:** #4392 first (done); column + seed before the BFF; 063 AGREE d11caede64; #4398 (a)+(b) AGREE 733c050289 (live applies need the IP owner go: step 0, Repair, Lock); role-XML export of the sprk_iprenewal privileges; dateless slice (below); full module review.
-- **IP dateless active-create:** AGREE through 335fb53e04; merges into the module branch. Item 1 (wizard date) + the Right actions UI slice + DEF-40 (native-write lockdown) are module merge conditions. Explain ArchTest 3,811 vs 3,815 before the module PR.
+- **IP dateless active-create:** AGREE through 7410083c2b (incl. the base-date Action sync); merges into the module branch. Item 1 (wizard date) + the Right actions UI slice + DEF-40 (native-write lockdown) are module merge conditions. Explain ArchTest 3,811 vs 3,815 before the module PR.
 - **IP 064 shape:** AGREE with rulings U1-U8 (ff51425f42). 064a and 064d get two passes when they come.
 - **Rules:** H-4, #4382 run lease and the small fixes are all AGREE and merged. K-26 gates the future CloseTask handler.
 - **contracts-r2 030/011:** AGREE 7b8aa47543.
