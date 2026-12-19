@@ -422,8 +422,8 @@ public static class ChildRecordEndpoints
 
         logger.LogInformation("[CHILD-RECORD] created {Entity} {Id} (team-owned, isolated={Isolated}, warnings={Warnings})",
             entity, id, outcome.Isolated, outcome.Warnings.Count);
-        // spaarke-ip-module-r1 task 062 (FR-23): a right's creating Action, after the commit; sprk_ipright only, never changes this response.
-        await Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionRaiser.AfterCreateHookAsync(httpContext, entity, id, logger).ConfigureAwait(false);
+        // spaarke-ip-module-r1 task 062 (FR-23): a right's creating Action is raised by RecordCreationService.CreateAsync after the commit (one
+        // place for every create path; uac-r2 pass 1 on the dateless active create), never here.
         return Results.Created($"/api/v1/child-records/{entity}/{id:D}",
             outcome.Warnings.Count == 0 ? new { id } : (object)new { id, warnings = outcome.Warnings });
     }

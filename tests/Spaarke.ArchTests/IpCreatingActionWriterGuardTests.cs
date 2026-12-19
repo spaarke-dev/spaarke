@@ -13,7 +13,8 @@ namespace Spaarke.ArchTests;
 /// calls it after the acting user's AppendTo check on the right passed and with a spec built from its own app-only read of the right; no
 /// endpoint, job or other service writes a creating Action as the application through it.</item>
 /// <item><b>The raiser's entry points are pinned.</b> CREATED (<c>AfterCreateHookAsync</c> → <c>AfterCreateAsync</c>) is entered only from
-/// <c>ChildRecordEndpoints.CreateAsync</c>, CONFIRMED (<c>AfterStageMoveHookAsync</c> → <c>AfterConfirmAsync</c>) only from
+/// <c>RecordCreationService.CreateAsync</c>, after the commit, for a caller's right on every create path (uac-r2 pass 1 on the dateless active
+/// create: the chat create tool never raised it while the hook sat on the child-record route), CONFIRMED (<c>AfterStageMoveHookAsync</c> → <c>AfterConfirmAsync</c>) only from
 /// <c>IpStageChange.ApplyAsync</c>, after a committed move out of Planned (contract §2.1).</item>
 /// <item><b>Its Dataverse members are pinned.</b> The writer references only <c>RetrieveMultipleAsync</c>, <c>CreateAsync</c> and
 /// <c>GetCurrentIdentityIdAsync</c> of <c>IGenericEntityService</c> (it reads the row at the Action's id, creates the Action, and asks who it
@@ -43,7 +44,7 @@ public class IpCreatingActionWriterGuardTests
     private const string UserClient = "Sprk.Bff.Api.Infrastructure.Dataverse.IDataverseUserClient";
     private const string StageChange = "Sprk.Bff.Api.Services.Ip.IpStageChange";
 
-    // The raiser's entry points (task 062 follow-up, contract §2.1): CREATED from the child-record create of a right, CONFIRMED from the stage
+    // The raiser's entry points (task 062 follow-up, contract §2.1): CREATED from the create service's tail (every create path), CONFIRMED from the stage
     // change that moves a right out of Planned. Each is reached from exactly one place.
     internal static readonly MemberSig AfterCreateAsync = Sig(Raiser, "AfterCreateAsync", "System.Guid", "System.String", Ct);
     internal static readonly MemberSig AfterConfirmAsync = Sig(Raiser, "AfterConfirmAsync", "System.Guid", "System.Guid", "System.String", Ct);
@@ -67,10 +68,9 @@ public class IpCreatingActionWriterGuardTests
     internal static readonly IReadOnlyList<MemberSig> GatewayRaiseMembers =
         [RaiseCreatingAction(Gateway), RaiseCreatingAction(EngineGateway), RaiseCreatingAction(NoEngine)];
 
-    /// <summary>The child-record create (<c>POST /api/v1/child-records/{table}</c>).</summary>
-    internal static readonly MemberSig ChildRecordCreate = Sig("Sprk.Bff.Api.Api.ChildRecordEndpoints", "CreateAsync",
-        "System.String", "System.Text.Json.JsonElement", UserClient, "Sprk.Bff.Api.Services.RecordCreation.RecordCreationService", HttpContext,
-        "Microsoft.Extensions.Logging.ILogger`1<Program>", Ct, "System.String", "System.String", "System.String", "System.String");
+    /// <summary>The ONE server create (<c>RecordCreationService.CreateAsync</c>), whose tail raises a caller's right's CREATED after the commit.</summary>
+    internal static readonly MemberSig RecordCreate = Sig("Sprk.Bff.Api.Services.RecordCreation.RecordCreationService", "CreateAsync",
+        "Sprk.Bff.Api.Services.RecordCreation.RecordCreationRequest", "Sprk.Bff.Api.Services.RecordCreation.RecordCreationPrincipal", Ct);
 
     /// <summary>The typed stage change (<c>PATCH /api/ip/rights/{id}/stage</c>).</summary>
     internal static readonly MemberSig StageChangeApply = Sig(StageChange, "ApplyAsync",
@@ -80,7 +80,7 @@ public class IpCreatingActionWriterGuardTests
     /// <summary>Each entry point and its one allowed caller.</summary>
     internal static readonly IReadOnlyList<(MemberSig Target, MemberSig Caller)> EntryPoints =
     [
-        (AfterCreateHook, ChildRecordCreate),
+        (AfterCreateHook, RecordCreate),
         (AfterStageMoveHook, StageChangeApply),
         (AfterCreateAsync, AfterCreateHook),
         (AfterConfirmAsync, AfterStageMoveHook),

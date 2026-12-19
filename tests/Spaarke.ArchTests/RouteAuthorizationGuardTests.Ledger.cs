@@ -3066,7 +3066,8 @@ public partial class RouteAuthorizationGuardTests
             + "source adds no decision to the handler (ADR-008 path A): CallerRecordAccessProbe asks Read on it as the caller "
             + "inside the service, and a denied, missing or malformed source maps nothing, with a warning, never a refusal. "
             + "Task 062: after the commit, a created IP right outside Planned with its base date gets its creating Action (CREATED) written app-only as an sprk_event "
-            + "(a fixed body; AppendTo on the right is checked as the caller first, IpCreatingActionRaiser.AfterCreateHookAsync); a failure never changes this answer. "
+            + "(a fixed body; AppendTo on the right is checked as the caller first, IpCreatingActionRaiser.AfterCreateHookAsync, called by the tail of "
+            + "RecordCreationService.CreateAsync for every caller create of a right, so the chat create tool raises it too; not by this handler); a failure never changes this answer. "
             + "Dateless active create (owner 2026-12-17): before the write, a right created in an active stage reads its filing type's creating-action code as "
             + "the caller (the create's pre-write reader, IpBaseDateRule.CheckCreateAsync) and needs the base date that code names (400 ip_base_date_required, "
             + "400 ip_filing_type_required, 500 ip_check_failed; nothing written)."),

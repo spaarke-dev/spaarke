@@ -24,8 +24,8 @@ internal sealed record IpCreatingRaiseResult(string Code, Guid? ActionId = null,
 
 /// <summary>
 /// spaarke-ip-module-r1 task 062 (FR-23; owner decision B, 2026-12-16; uac-r2 ruling 1, 2026-12-16): raises a right's creating Action in the
-/// request, AFTER the right's write committed. Called only from two hooks: the child-record create of a <c>sprk_ipright</c>
-/// (<see cref="AfterCreateHookAsync"/>, CREATED, only for a right created outside Planned: a Planned right raises nothing until it leaves Planned,
+/// request, AFTER the right's write committed. Called only from two hooks: the create of a caller's <c>sprk_ipright</c> by
+/// <c>RecordCreationService.CreateAsync</c>, on every create path (<see cref="AfterCreateHookAsync"/>, CREATED, only for a right created outside Planned: a Planned right raises nothing until it leaves Planned,
 /// because the engine evaluates an Action once and an Action raised at create would run against Planned facts) and the stage change that moves a right out of Planned into an active stage
 /// (<see cref="AfterStageMoveHookAsync"/> from <c>IpStageChange.ApplyAsync</c>, CONFIRMED; contract §2.1 "Planned → Pending"). Pinned by
 /// <c>IpCreatingActionWriterGuardTests</c>.
@@ -304,10 +304,15 @@ internal sealed class IpCreatingActionRaiser
     // The hooks: after a successful write; they never throw and never change the response
     // =====================================================================================
 
-    /// <summary>After <c>POST /api/v1/child-records/sprk_ipright</c> created right <paramref name="id"/>. Any other table: nothing.</summary>
-    internal static async Task AfterCreateHookAsync(HttpContext httpContext, string entity, Guid id, ILogger logger)
+    /// <summary>
+    /// After <c>RecordCreationService.CreateAsync</c> created a caller's right <paramref name="id"/> (its write committed): every create path
+    /// (the child-record route, the one-member family's right, the chat create tool, the family wizard's members). <paramref name="httpContext"/>
+    /// is the request the create ran in: the raiser is resolved from its services INSIDE the try (lazily, so no DI cycle with the create
+    /// service) and the acting user is its bearer token's. No request, no raiser or any other table: nothing.
+    /// </summary>
+    internal static async Task AfterCreateHookAsync(HttpContext? httpContext, string entity, Guid id, ILogger logger)
     {
-        if (!string.Equals(entity, RightTable, StringComparison.OrdinalIgnoreCase))
+        if (httpContext is null || !string.Equals(entity, RightTable, StringComparison.OrdinalIgnoreCase))
             return;
         try
         {
