@@ -38,7 +38,7 @@ internal static class IpBaseDateRule
     /// <summary>Where the rule is asked: the words of its refusals differ, the decision does not.</summary>
     internal enum Occasion
     {
-        /// <summary>The stage change: a move out of Planned (or a first move from no stage) into an active stage.</summary>
+        /// <summary>The stage change: a move from Planned, Closed or no stage into an active stage (a reopen included).</summary>
         LeavingPlanned,
 
         /// <summary>The create: a right created straight into an active stage.</summary>
@@ -104,7 +104,7 @@ internal static class IpBaseDateRule
 
     private static string Doing(Occasion occasion) => occasion switch
     {
-        Occasion.LeavingPlanned => "moving the right out of Planned",
+        Occasion.LeavingPlanned => "moving the right into an active stage",
         Occasion.ActiveCreate => "creating the right in an active stage",
         _ => throw new ArgumentOutOfRangeException(nameof(occasion)),
     };

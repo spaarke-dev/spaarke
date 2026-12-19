@@ -43,7 +43,7 @@ public partial class IpStageChangeTests
         var result = await ChangeAndRaise(new { sprk_stageid = Filed.ToString("D") }, RaiserForStage());
 
         var problem = Problem(result, StatusCodes.Status400BadRequest, IpErrorCodes.BaseDateRequired);
-        problem.ProblemDetails.Detail.Should().Contain("Set the filing date before moving the right out of Planned. Nothing was changed.");
+        problem.ProblemDetails.Detail.Should().Contain("Set the filing date before moving the right into an active stage. Nothing was changed.");
         _caller.Patches.Should().BeEmpty("a refused move writes nothing");
         _raiseActions.Should().BeEmpty();
         _raiseEngine.Calls.Should().BeEmpty();
@@ -95,7 +95,7 @@ public partial class IpStageChangeTests
 
         var problem = Problem(await Change(new { sprk_stageid = Filed.ToString("D") }), StatusCodes.Status400BadRequest, IpErrorCodes.BaseDateRequired);
 
-        problem.ProblemDetails.Detail.Should().Contain("Set the filing date before moving the right out of Planned. Nothing was changed.");
+        problem.ProblemDetails.Detail.Should().Contain("Set the filing date before moving the right into an active stage. Nothing was changed.");
         _caller.Patches.Should().BeEmpty("the raise reads the filing date only, so this right would leave Planned and never be docketed");
     }
 
@@ -108,7 +108,7 @@ public partial class IpStageChangeTests
 
         var problem = Problem(await Change(new { sprk_stageid = Filed.ToString("D") }), StatusCodes.Status400BadRequest, IpErrorCodes.BaseDateRequired);
 
-        problem.ProblemDetails.Detail.Should().Contain("Set the national-phase entry date before moving the right out of Planned. Nothing was changed.");
+        problem.ProblemDetails.Detail.Should().Contain("Set the national-phase entry date before moving the right into an active stage. Nothing was changed.");
         _caller.Patches.Should().BeEmpty();
     }
 
@@ -261,7 +261,7 @@ public partial class IpStageChangeTests
 
         var problem = Problem(await Change(new { sprk_stageid = Filed.ToString("D") }), StatusCodes.Status400BadRequest, IpErrorCodes.FilingTypeRequired);
 
-        problem.ProblemDetails.Detail.Should().Be("Set the filing type before moving the right out of Planned. Nothing was changed.");
+        problem.ProblemDetails.Detail.Should().Be("Set the filing type before moving the right into an active stage. Nothing was changed.");
         _caller.Patches.Should().BeEmpty();
         FilingTypeCodeWasRead.Should().BeFalse("there is no filing type to read");
         IpErrorCodes.FilingTypeRequired.Should().Be("ip_filing_type_required");
@@ -276,7 +276,7 @@ public partial class IpStageChangeTests
 
         var problem = Problem(await Change(new { sprk_stageid = Filed.ToString("D") }), StatusCodes.Status400BadRequest, IpErrorCodes.FilingTypeRequired);
 
-        problem.ProblemDetails.Detail.Should().Contain("Set the filing type before moving the right out of Planned.");
+        problem.ProblemDetails.Detail.Should().Contain("Set the filing type before moving the right into an active stage.");
         _caller.Patches.Should().BeEmpty();
     }
 
