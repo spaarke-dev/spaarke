@@ -114,7 +114,76 @@ All restored; the tree was clean after each.
   the date or the stage after the payload, so it could refuse a create the pipeline would admit.
 - The create rule reads the stage a second time (the status rule's read is not shared across rules): one more caller read on every right
   create that names a stage.
-- The chat create tool creates a right through the same pipeline but does not call the CREATED raise hook (only the child-record route
-  does; pre-existing, not changed here).
+- ~~The chat create tool creates a right through the same pipeline but does not call the CREATED raise hook~~ (fixed in uac-r2 pass 1, A2 below).
 - The import path's rows are not checked here (onboarding, task 070).
 - Publish size not measured for this slice (one static class, no package).
+
+## uac-r2 pass 1 fixes (2026-12-19, branch ip-r1/dateless-active-create)
+
+### A. In this slice
+
+**1. F3, a faulting filing-type read** (`c1f68004b0`). `IpBaseDateRule.CheckCreateAsync`: the catch around the caller read of the filing type's
+`sprk_creatingactioncode` now returns 500 `ip_check_failed` ("A check could not be completed, so nothing was created.") with
+`LogCode = ip_base_date.read_fault` (`IpBaseDateRule.ReadFaultCode`); `RecordCreationService.RunPreWriteRulesAsync` logs it at Warning with the
+rule, table and codes only. Before, the catch fell through to the generic undecided answer with no log code. Test:
+`AnActiveCreate_WhoseFilingTypeCodeReadFaults_Is500CheckFailed_NothingIsWritten_AndLogsTheReadFaultCode` (one-member family and named family:
+the caller reader throws only on the rule's own `sprk_ipfilingtype_refs(...)?$select=sprk_creatingactioncode` read; 500, nothing written, any
+one-member family removed, one Warning with the code and without the fault's text). Fail before: the test does not compile without the code
+constant. Mutant M9 (the catch returns Admit): both cases fail.
+
+**2. The CREATED raise moved into the create service** (`8e398abbe4`). `RecordCreationService.CreateAsync` raises it in its tail, after the
+commit and after step 12 (which can still remove an isolated row), immediately before the Created outcome, through the unchanged
+`IpCreatingActionRaiser.AfterCreateHookAsync` (now `HttpContext?`; null does nothing). Whether to call it is decided BEFORE the write
+(`principal is CallerPrincipal && table == sprk_ipright`), so the tail names no caller holder (`PostCreateNoCallerAccessGuardTests`).
+- Paths (each raises once, from the inner create of the right): child-record route, one-member family (the family's create is not a right; the
+  right's inner create raises), the chat create tool (`DataverseCreateRecordHandler` -> `CreateAsync`, a mapped item, `ForCaller`), the family
+  wizard's members (Planned: the raiser decides `planned`, writes and calls nothing, as before).
+- Removed: the route's hook call (`ChildRecordEndpoints.CreateAsync`). The one-member-family branch had none.
+- Kept from 062: after the commit, in the request, never changes the outcome (the hook catches everything); the raiser decides; AppendTo on the
+  right as the acting user first (the request's bearer token, as the route hook used). Lazy: the raiser is resolved from the request's services
+  inside the hook's try, so the create service takes no raiser dependency (no DI cycle). The request comes from a new OPTIONAL
+  `IHttpContextAccessor` on `RecordCreationService` (`OfficeModule` now calls `AddHttpContextAccessor`, a TryAdd, next to the registration).
+- App-only / person-less: a `SystemPrincipal` never raises (a right's pre-write rules refuse a system principal anyway, so no such create of a
+  right exists), and a create with no request (no `HttpContext`: a scheduled or job host) raises nothing, as 062's hook did with no raiser.
+- Pins: `IpCreatingActionWriterGuardTests.EntryPoints` now `(AfterCreateHook, RecordCreationService.CreateAsync)` (was the route);
+  ledger entry `POST /api/v1/child-records/{table}` says the service's tail raises it for every caller create of a right, not the handler.
+- Tests (`RecordCreationServiceIpRightSeamTests.CreatedRaise.cs`, real service, rules, raiser and writer; counting gateway):
+  `AChatCreate_OfAnActiveRightWithItsFilingDate_RaisesItsCreatingActionExactlyOnce` (named family, one-member family),
+  `AChildRecordCreate_OfAnActiveRight_RaisesOnce_NotTwice` (through `ChildRecordEndpoints.CreateAsync`),
+  `APlannedCreate_ARefusedCreate_OrACreateOutsideARequest_RaisesNothing` (planned: the raiser runs once and calls nothing; refused; no request).
+- Mutations: MA (the service's raise disabled) fails 4 of 6 (both chat cases, the child-record test, the planned case); MB (the route's hook call
+  kept as well) fails `AChildRecordCreate_..._NotTwice` (two engine calls) and the ArchTest pin.
+
+**Counts (A).** `dotnet build src/server/api/Sprk.Bff.Api/`: 0 errors, 0 warnings. `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter
+"FullyQualifiedName~Ip|FullyQualifiedName~RecordCreation|FullyQualifiedName~DataverseCreateRecordHandler|FullyQualifiedName~ChildRecord"`:
+12075 passed, 0 failed, 10 skipped. Full `dotnet test tests/Spaarke.ArchTests`: 3811 passed, 0 failed. `dotnet format whitespace` clean on the
+changed .cs files. MB against the pin: `IpCreatingActionWriterGuardTests` 1 of 14 fails ("the raiser is entered only from the right's create
+and the move out of Planned").
+
+**For uac-r2 to look at (A2).** The raiser's AppendTo question now runs in the tail of `RecordCreationService.CreateAsync`, after the write.
+`PostCreateNoCallerAccessGuardTests` (ISS-010 part C) forbids caller-access questions there because the decision commit's access window would
+answer them from before the write. This one is sound: `CallerRecordAccessProbe` is not window-served (it asks fresh with the bearer token), and
+062's route hook asked the same question at the same point in time. But the guard does not follow calls into `IpCreatingActionRaiser`, so it
+does not see this question. Worth a ruling, or an explicit allow entry in that guard. Also: a create run from a job that inherited a request's
+ExecutionContext could see that request's `HttpContext` (AsyncLocal); the raiser would then ask with that token and fail closed or decide as
+usual, never changing the create.
+
+### B. The same invariant on other paths: NOT done in this slice
+
+Split off by size (the brief's ~100-step limit); nothing of B is on this branch.
+- **B3, Closed then reopened** (`IpStageChange`): contained. Generalise `StoredIsPlannedOrHasNoStage` to "stored not active" (Planned, Closed or
+  no stage; a stored stage with no readable lifecycle stays not covered, pass 2 K), used by both the base-date gate and the CONFIRMED hook;
+  tests in `IpStageChangeTests.CreatingAction.cs` / `.BaseDate.cs` plus the `LeavesPlanned` theory (Closed -> Pending/In force true). No
+  conflict found with `IpStatusRules` (a reopen is an allowed routine move that clears the closed reason,
+  `ApplyAsync_ReopeningAClosedRight_ClearsTheClosedReason`; its stored right has a filing date, so it stays green). Contract §2.1 defines
+  CONFIRMED as "Planned -> Pending"; a reopen raise widens that wording (the writer answers AlreadyRaised when an Action exists).
+- **B4, edits after create**: needs a design decision before building. The brief places the check "where the other right update rules run",
+  but no such shared step exists for generic updates: DEF-8 (task 023) chose "lock + typed change, no generic update hook". Found so far:
+  the chat update tool (`DataverseUpdateRecordHandler`) PATCHes `sprk_ipright` as the caller with column-NAME checks only
+  (`RefuseFixedAfterCreateColumns`, `RefuseWriterOnlyColumns`), and `sprk_filingdate` / `sprk_nationalphaseentrydate` are in neither list, so
+  chat CAN clear a base date today. The child-record PATCH refuses `sprk_ipright` (not in `RefileTables`). The filing type is in
+  `FixedAfterCreateColumns`, so it changes only through `IpKeyFieldChange` (the one place for that half). Still to map: the Update Record
+  playbook node, field mapping on update, and any other writer of the two date columns. Choices: (a) a stored-row check in the chat update
+  tool (and every other generic updater) that reads lifecycle, filing type and code; (b) make the two dates fixed-after-create and add a typed
+  "set base date" change (062 notes: "no BFF route writes a right's base dates"), so a clear is refused by name and a correction goes through
+  the typed route; (c) a new generic update rule seam, which reverses DEF-8.
