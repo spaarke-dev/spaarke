@@ -396,6 +396,40 @@ These answer the OWNER items above. Where a decision differs from the recommenda
 
 4. **HOLD: the instruction Task stays open (approved).** HOLD records the decision and leaves the instruction Task open with its due date, so it is still marked missed if no final decision comes in time.
 
+## Agreed with IP after the owner decisions (2026-12-19)
+
+**IP's side of the decisions** (IP note `task-064-notes.md`, "Owner decisions relayed by rules-engine-r1"):
+- "Will Lapse" is a seeded IP stage per IP type, with lifecycle In force.
+- W5 writes it in the same transaction as ABANDON or DO_NOT_RENEW, and stores on the renewal row the stage it left. A PAY decision before the grace end restores that stage; after the grace end, PAY is refused.
+- W3 refuses a period after an ABANDON or DO_NOT_RENEW period (`ip_renewal.after_abandon`, final). A row created in a race is Cancelled through W5 and never deleted.
+- The automatic lapse is an IP job, `IpWillLapseSweep` (ADR-036, daily, app-only). For each right it:
+  - writes a keyed record `ip-lapse-dr-sprk_iprenewal-{renewalId}` (actor: system; it cites the instruction's record);
+  - moves the right to Closed/LAPSED and sets the renewal pipeline to Lapsed;
+  - raises IpRenewalCompletion with outcome LAPSED.
+- Office confirmation becomes office status only. A disagreement with an automatic lapse gives a coded Warning. W2 is therefore not needed for the lapse.
+
+**Engine answers:**
+- (a) The grace end is already on `RaiseRenewalIntent.GraceEnd` (null when there is no grace), so IP maps it through `FromIntent`. Lapse date = GraceEnd ?? DueDate.
+- (b) The lapse is raised as LAPSED, an outcome distinct from LAPSE_INSTRUCTED. Task 405 maps it to a period-keyed completion Action that closes the right's remaining open engine Tasks (K3; only that right's period chain) with cause Action.
+- (c) The planner plans nothing after a DO_NOT_RENEW or ABANDON period. This changes the planner in 405.
+- (d) IP drafts the MINOR to contract §3.4 step 7; the engine reviews it.
+- Will Lapse does not apply to MONITOR_ONLY rights.
+
+**uac-r2 (early flags, 2026-12-19):**
+- IpWillLapseSweep needs a design note to uac-r2 BEFORE it is built: a leased IScheduledJob, idempotent per (right, period).
+- Its facts come only from app-written K3 rows. The instruction comes from a verified Decision Record or from W5's stored outcome, never from the person-writable Will Lapse stage alone.
+- The record has a system decider and an origin stamp. The write is version-conditional under the lease.
+- It needs a kill switch (off by default), report mode first, coded counts and -Verify. Turn-on is the owner's go. The design must state the reversal path (a payment that arrives after the lapse).
+- R1: U2 moves to the engine route. CallerRecordAccessProbe Write on the renewal; confirmed-by equals the caller; the keyed id is recomputed; W5's closure factory is pinned to the engine route. One check, not two.
+- R5: what is cancelled must pass K3 and belong to that right's period chain.
+- ClosureService.cs:428: fix it in 405, with a test that one period gives one completion Action.
+
+**Base-date correction (IP question, 2026-12-19):**
+- IP's typed "set base date" change also updates the creating Action's `sprk_basedate`, as the app, in the same commit. After the commit it raises a separate ids-only gateway method, `BaseDateChanged(rightId, actionEventId)`, not a re-raise: a re-raise is a retry, and a Complete run answers AlreadyEnqueued.
+- The engine re-verifies everything: K3, the Action's base date against the right's date and the filing type's code, and the Action's intact run. It then computes an anchor-change recalculation change set for review; apply waits on 413b.
+- This is new engine work (it ties to H-3). uac-r2 reviews the entry and its pin.
+- Until it exists, a corrected base date leaves the old Tasks in place and the engine refuses the Action (`base_date_mismatch`). IP logs its typed change with a coded Warning, "engine not told".
+
 ## Contradictions found
 
 1. **405 POML: monitor only.** `:54` (row plus due Task) against `:25`, `:61` and `:135` (no writes). `ip-contract-alignment.md:94` still shows it open. (R6)
