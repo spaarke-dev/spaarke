@@ -43,6 +43,12 @@ internal static class IpBaseDateRule
 
         /// <summary>The create: a right created straight into an active stage.</summary>
         ActiveCreate,
+
+        /// <summary>B4: the typed base-date change clearing a date of a right in an active stage (<see cref="IpBaseDateChange"/>).</summary>
+        ClearingBaseDate,
+
+        /// <summary>B4: the key-field change giving a right in an active stage another filing type (<see cref="IpKeyFieldChange"/>).</summary>
+        ChangingFilingType,
     }
 
     /// <summary>What <see cref="Decide"/> came to.</summary>
@@ -63,7 +69,7 @@ internal static class IpBaseDateRule
 
     /// <summary>
     /// The right's two base dates (the columns <see cref="Engine.IpCreatingActionRaiser.BaseDateColumnOf"/> maps a code to). Fixed after create on
-    /// every generic update path (<c>RecordTableRules.Ip.cs</c>, B4); changed only by the typed base-date change (<c>IpBaseDateChange</c>).
+    /// every generic update path (<c>RecordTableRules.Ip.cs</c>, B4); changed only by the typed base-date change (<see cref="IpBaseDateChange"/>).
     /// </summary>
     internal static readonly IReadOnlyList<string> BaseDateColumns =
         [Engine.IpCreatingActionRaiser.FilingDateColumn, Engine.IpCreatingActionRaiser.NationalPhaseEntryDateColumn];
@@ -100,11 +106,15 @@ internal static class IpBaseDateRule
     /// <summary>The refusal text of a missing base date: names the date (never its value).</summary>
     internal static string BaseDateRequiredDetail(string dateColumn, Occasion occasion)
     {
-        var date = string.Equals(dateColumn, Engine.IpCreatingActionRaiser.FilingDateColumn, StringComparison.Ordinal)
-            ? "filing date"
-            : "national-phase entry date";
-        return $"Set the {date} before {Doing(occasion)}. {NothingWas(occasion)}";
+        return $"Set the {DateName(dateColumn)} before {Doing(occasion)}. {NothingWas(occasion)}";
     }
+
+    /// <summary>B4: the refusal text of a clear of the base date an active right's filing type needs (names the date, never its value).</summary>
+    internal static string BaseDateClearRefusedDetail(string dateColumn) =>
+        $"The {DateName(dateColumn)} is required while the right is in an active stage, so it cannot be cleared. Nothing was changed.";
+
+    private static string DateName(string dateColumn) =>
+        string.Equals(dateColumn, Engine.IpCreatingActionRaiser.FilingDateColumn, StringComparison.Ordinal) ? "filing date" : "national-phase entry date";
 
     /// <summary>The refusal text of a right with no filing type (the type decides which date is needed).</summary>
     internal static string FilingTypeRequiredDetail(Occasion occasion) => $"Set the filing type before {Doing(occasion)}. {NothingWas(occasion)}";
@@ -113,6 +123,8 @@ internal static class IpBaseDateRule
     {
         Occasion.LeavingPlanned => "moving the right into an active stage",
         Occasion.ActiveCreate => "creating the right in an active stage",
+        Occasion.ClearingBaseDate => "clearing a base date of a right in an active stage",
+        Occasion.ChangingFilingType => "changing the filing type of a right in an active stage",
         _ => throw new ArgumentOutOfRangeException(nameof(occasion)),
     };
 
