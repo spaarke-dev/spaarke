@@ -26,17 +26,20 @@ namespace Sprk.Bff.Api.Tests.Seam.RecordCreation;
 public sealed partial class RecordCreationServicePipelineSeamTests
 {
     private const string RaiseToken = "caller-token";
-    private static readonly Guid RaiseActingUser = Guid.Parse("a0990000-0000-4000-8000-0000000000a1");
+    /// <summary>The token's person: the caller the create authorised (its WhoAmI answers <see cref="Caller"/>; uac-r2 3a).</summary>
+    private static readonly Guid RaiseActingUser = Guid.Parse("a0130000-0000-4000-8000-0000000000aa"); // = Caller (static order across partials is not defined)
 
     private readonly List<(Guid ActionId, Guid RightId, IpCreatingTrigger Trigger)> _engineCalls = [];
     private readonly List<Guid> _raiserRightReads = [];
 
-    /// <summary>The request the create runs in: its services hold the raiser, its bearer token is the caller's.</summary>
-    private DefaultHttpContext RaiseRequest()
+    /// <summary>The request the create runs in: its services hold the raiser, its bearer token and its user (object id) are the caller's.</summary>
+    private DefaultHttpContext RaiseRequest(Guid? requestOid = null)
     {
         var context = new DefaultHttpContext
         {
             RequestServices = new ServiceCollection().AddSingleton(CreatedRaiser()).BuildServiceProvider(),
+            User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+                [new System.Security.Claims.Claim("oid", (requestOid ?? CallerOid).ToString("D"))], "test")),
         };
         context.Request.Headers.Authorization = "Bearer " + RaiseToken;
         _requests.HttpContext = context;
@@ -173,5 +176,20 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         _engineCalls.Should().BeEmpty();
         _raiserRightReads.Should().HaveCount(shape == "planned" ? 1 : 0,
             "a Planned right is decided by the raiser (planned); a refused create or one with no request never reaches it");
+    }
+
+    [Fact]
+    public async Task ACreate_RunInTheRequestOfAnotherPerson_RaisesNothing()
+    {
+        // uac-r2 (3a): the create authorised CallerOid; the request's user is someone else, so the raiser is never entered.
+        ActiveCreateWorld();
+        RaiseRequest(requestOid: Guid.Parse("a0990000-0000-4000-8000-0000000000b9"));
+
+        var outcome = await Service().CreateAsync(ActiveRightRequest(IpStageFiled, IpFilingType, IpExistingFamily, null, FilingDate), AsCaller(),
+            CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        _engineCalls.Should().BeEmpty();
+        _raiserRightReads.Should().BeEmpty("a request that is not the create's caller never reaches the raiser");
     }
 }

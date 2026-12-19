@@ -3,6 +3,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip.Registration;
 using Sprk.Bff.Api.Infrastructure.Auth;
+using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Dataverse;
@@ -18,6 +19,13 @@ internal sealed record IpRaiseDecision(IpCreatingTrigger? Trigger, DateOnly? Bas
 {
     internal bool Raises => Trigger is not null && BaseDate is not null;
 }
+
+/// <summary>
+/// uac-r2 (dateless active create, 3a): the caller a create AUTHORISED (<c>RecordCreationPrincipal.CallerPrincipal</c>), handed by
+/// <c>RecordCreationService.CreateAsync</c> to <see cref="IpCreatingActionRaiser.AfterCreateHookAsync"/>: its Entra object id when the path carried
+/// one, and its <c>systemuserid</c> (the create's step-1 WhoAmI under the caller's own client). The raise runs only for that same person.
+/// </summary>
+internal sealed record IpCreatedRaiseCaller(Guid? ObjectId, Guid? SystemUserId);
 
 /// <summary>What one raise came to: its code, the Action id when one was named, and the gateway's answer when it was asked.</summary>
 internal sealed record IpCreatingRaiseResult(string Code, Guid? ActionId = null, IpRaiseOutcome? Raise = null);
@@ -96,6 +104,10 @@ internal sealed class IpCreatingActionRaiser
     internal const string RaiseFailedCode = "ip_creating_action.raise_failed";
     internal const string FaultCode = "ip_creating_action.fault";
 
+    /// <summary>uac-r2 (3a): the request the create hook runs in is not the caller the create authorised (another object id, another
+    /// <c>systemuserid</c> behind its token, or no identity to compare): nothing is asked, written or raised (Warning, ids only).</summary>
+    internal const string CallerMismatchCode = "ip_creating_action.caller_mismatch";
+
     private readonly IGenericEntityService _entities;
     private readonly CallerRecordAccessProbe _probe;
     private readonly IpCreatingActionWriter _writer;
@@ -172,9 +184,11 @@ internal sealed class IpCreatingActionRaiser
     // The raise
     // =====================================================================================
 
-    /// <summary>After a right was created (its write committed): CREATED. The acting user is the token's. Never throws.</summary>
-    internal Task<IpCreatingRaiseResult> AfterCreateAsync(Guid rightId, string? callerToken, CancellationToken ct) =>
-        RaiseAsync(rightId, IpCreatingTrigger.Created, actingUserId: null, callerToken, ct);
+    /// <summary>After a right was created (its write committed): CREATED. The acting user is the token's; when <paramref name="expectedActingUser"/>
+    /// is given (the <c>systemuserid</c> the create authorised) and the token's is another person, nothing is written or raised
+    /// (<see cref="CallerMismatchCode"/>). Never throws.</summary>
+    internal Task<IpCreatingRaiseResult> AfterCreateAsync(Guid rightId, string? callerToken, Guid? expectedActingUser, CancellationToken ct) =>
+        RaiseAsync(rightId, IpCreatingTrigger.Created, actingUserId: null, callerToken, ct, expectedActingUser);
 
     /// <summary>After a stage change moved a right from Planned, Closed or no stage into an active stage (its write committed): CONFIRMED, with the acting
     /// user's id as the route read it. Never throws.</summary>
@@ -182,7 +196,7 @@ internal sealed class IpCreatingActionRaiser
         RaiseAsync(rightId, IpCreatingTrigger.Confirmed, actingUserId, callerToken, ct);
 
     private async Task<IpCreatingRaiseResult> RaiseAsync(
-        Guid rightId, IpCreatingTrigger trigger, Guid? actingUserId, string? callerToken, CancellationToken ct)
+        Guid rightId, IpCreatingTrigger trigger, Guid? actingUserId, string? callerToken, CancellationToken ct, Guid? expectedActingUser = null)
     {
         try
         {
@@ -211,6 +225,9 @@ internal sealed class IpCreatingActionRaiser
                 : await _probe.GetCallerSystemUserIdAsync(callerToken, ct).ConfigureAwait(false) ?? Guid.Empty;
             if (actingUser == Guid.Empty)
                 return Done(rightId, NotAuthorizedCode, warn: true);
+            // uac-r2 (3a): the token's person must be the one the create authorised.
+            if (expectedActingUser is { } expected && expected != actingUser)
+                return Done(rightId, CallerMismatchCode, warn: true);
 
             // 2. The Action, app-only, once per right. An Action this writer already wrote for the right (either trigger's) is not written again.
             var written = await _writer.WriteAsync(
@@ -309,15 +326,35 @@ internal sealed class IpCreatingActionRaiser
     /// (the child-record route, the one-member family's right, the chat create tool, the family wizard's members). <paramref name="httpContext"/>
     /// is the request the create ran in: the raiser is resolved from its services INSIDE the try (lazily, so no DI cycle with the create
     /// service) and the acting user is its bearer token's. No request, no raiser or any other table: nothing.
+    /// uac-r2 (3a): <paramref name="caller"/> is the caller the create authorised. The request must be that person: its user's object id equals
+    /// the create's when the create carried one; otherwise the token's <c>systemuserid</c> must equal the create's (checked by the raiser). Any
+    /// other request, or a caller with neither id, raises nothing and logs <see cref="CallerMismatchCode"/> at Warning (ids only).
     /// </summary>
-    internal static async Task AfterCreateHookAsync(HttpContext? httpContext, string entity, Guid id, ILogger logger)
+    internal static async Task AfterCreateHookAsync(HttpContext? httpContext, string entity, Guid id, IpCreatedRaiseCaller caller, ILogger logger)
     {
         if (httpContext is null || !string.Equals(entity, RightTable, StringComparison.OrdinalIgnoreCase))
             return;
         try
         {
+            var expected = caller?.SystemUserId;
+            if (caller?.ObjectId is { } oid)
+            {
+                if (CallerResolution.ResolveObjectIdGuid(httpContext.User) != oid)
+                {
+                    CallerMismatch(logger, id);
+                    return;
+                }
+
+                expected = null; // the request's person is the create's: its token's systemuserid is not compared again
+            }
+            else if (expected is null)
+            {
+                CallerMismatch(logger, id);
+                return;
+            }
+
             if (httpContext.RequestServices?.GetService<IpCreatingActionRaiser>() is { } raiser)
-                _ = await raiser.AfterCreateAsync(id, TokenHelper.ExtractBearerTokenOrNull(httpContext), CancellationToken.None).ConfigureAwait(false);
+                _ = await raiser.AfterCreateAsync(id, TokenHelper.ExtractBearerTokenOrNull(httpContext), expected, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -360,6 +397,9 @@ internal sealed class IpCreatingActionRaiser
             Faulted(logger, id, ex);
         }
     }
+
+    private static void CallerMismatch(ILogger logger, Guid id) =>
+        logger.LogWarning("[IP-ENGINE] creating action not raised | RightId: {RightId} | Code: {Code}", id, CallerMismatchCode);
 
     private static void Faulted(ILogger logger, Guid id, Exception ex) =>
         logger.LogWarning("[IP-ENGINE] creating action hook faulted | RightId: {RightId} | Code: {Code} | Fault: {Fault}",

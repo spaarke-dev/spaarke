@@ -38,7 +38,8 @@ public class IpCreatingActionWriterGuardTests
 
     /// <summary>The raiser's one method that checks, writes and raises.</summary>
     internal static readonly MemberSig RaiserRaise = Sig(Raiser, "RaiseAsync",
-        "System.Guid", "Sprk.Bff.Api.Services.Ip.Engine.IpCreatingTrigger", "System.Nullable`1<System.Guid>", "System.String", Ct);
+        "System.Guid", "Sprk.Bff.Api.Services.Ip.Engine.IpCreatingTrigger", "System.Nullable`1<System.Guid>", "System.String", Ct,
+        "System.Nullable`1<System.Guid>");
 
     private const string HttpContext = "Microsoft.AspNetCore.Http.HttpContext";
     private const string UserClient = "Sprk.Bff.Api.Infrastructure.Dataverse.IDataverseUserClient";
@@ -46,10 +47,10 @@ public class IpCreatingActionWriterGuardTests
 
     // The raiser's entry points (task 062 follow-up, contract §2.1): CREATED from the create service's tail (every create path), CONFIRMED from the stage
     // change that moves a right out of Planned. Each is reached from exactly one place.
-    internal static readonly MemberSig AfterCreateAsync = Sig(Raiser, "AfterCreateAsync", "System.Guid", "System.String", Ct);
+    internal static readonly MemberSig AfterCreateAsync = Sig(Raiser, "AfterCreateAsync", "System.Guid", "System.String", "System.Nullable`1<System.Guid>", Ct);
     internal static readonly MemberSig AfterConfirmAsync = Sig(Raiser, "AfterConfirmAsync", "System.Guid", "System.Guid", "System.String", Ct);
     internal static readonly MemberSig AfterCreateHook = Sig(Raiser, "AfterCreateHookAsync",
-        HttpContext, "System.String", "System.Guid", "Microsoft.Extensions.Logging.ILogger");
+        HttpContext, "System.String", "System.Guid", "Sprk.Bff.Api.Services.Ip.Engine.IpCreatedRaiseCaller", "Microsoft.Extensions.Logging.ILogger");
     internal static readonly MemberSig AfterStageMoveHook = Sig(Raiser, "AfterStageMoveHookAsync",
         "System.Func`1<" + Raiser + ">", "System.Guid", "System.Guid", UserClient, "System.String", "Microsoft.Extensions.Logging.ILogger");
 

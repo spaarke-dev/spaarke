@@ -193,9 +193,12 @@ internal sealed partial class RecordCreationService
 
         // spaarke-ip-module-r1 task 062 (FR-23; uac-r2 pass 1 on the dateless active create): a caller's right raises its creating Action
         // (CREATED) after the commit, at the end of this method. Decided here, before the write: the tail names no caller holder
-        // (PostCreateNoCallerAccessGuardTests).
-        var raisesCreatingAction = principal is RecordCreationPrincipal.CallerPrincipal
-                                   && string.Equals(table, IpFamilyInvariant.RightTable, StringComparison.Ordinal);
+        // (PostCreateNoCallerAccessGuardTests). uac-r2 (3a): the hook gets the caller this create authorised (its object id when the path
+        // carried one, and its systemuserid from step 1), and raises only for a request of that same person.
+        var createdRaise = principal is RecordCreationPrincipal.CallerPrincipal createdBy
+                           && string.Equals(table, IpFamilyInvariant.RightTable, StringComparison.Ordinal)
+            ? new Sprk.Bff.Api.Services.Ip.Engine.IpCreatedRaiseCaller(createdBy.ObjectId, decision.MakerSystemUserId)
+            : null;
 
         // ── Step 11: ONE app-only create (alternate-key retry on an autonumber table only) ─────────────────────────────
         trace.Begin(RecordCreationStep.Create);
@@ -364,9 +367,9 @@ internal sealed partial class RecordCreationService
         // remove the row, once per created right on every path (the child-record route, the one-member family's right, the chat create
         // tool, the family wizard's members, which decide "planned" and raise nothing). The raiser decides; it checks AppendTo on the right
         // as the acting user (the request's token) first; it never throws and never changes this outcome.
-        if (raisesCreatingAction)
+        if (createdRaise is not null)
         {
-            await Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionRaiser.AfterCreateHookAsync(_requests?.HttpContext, table, id, _logger)
+            await Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionRaiser.AfterCreateHookAsync(_requests?.HttpContext, table, id, createdRaise, _logger)
                 .ConfigureAwait(false);
         }
 
