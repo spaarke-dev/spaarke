@@ -245,12 +245,13 @@ internal static class IpCreatingActionBaseDate
 /// <para><b>Once (ruling 2).</b> The job is the evaluate job of the default pass: no pass key and no as-of come from IP. Its run id is
 /// deterministic (<see cref="RunRecorder.RunIdFor"/>) and so is its idempotency key, so every delivery works on the same run row, and the run
 /// completes at most once. A raise whose trusted run is complete is <see cref="IpActionEntryState.AlreadyEnqueued"/> and submits nothing; so is one whose
-/// trusted run is InProgress and not stale (uac-r2 pass 1 F2-1: a delivery may be live, and nothing leases a run, #4382), or InProgress with
+/// trusted run is InProgress and not stale (uac-r2 pass 1 F2-1: a delivery may be live; a second one would evaluate for nothing, #4382), or InProgress with
 /// no readable last write. A trusted run that is Failed (its deliveries ran out), or InProgress and stale (<see cref="InProgressStaleAfter"/>
 /// since its last write: its message dead-lettered), is submitted again, and the job takes it up; a row at that id that is not the Action's trusted run is refused (<see cref="IpActionEntryCodes.RunUntrusted"/>). A repeat raise
 /// before the first delivery creates the run submits another message with the same run id and idempotency key (Service Bus duplicate detection
-/// is off), and both deliveries can execute (known limit K1): nothing leases a run (#4382), and the <c>sprk_event_intentkey</c> claim is what
-/// stops the same plan creating its Tasks twice.</para>
+/// is off) (known limit K1). Only one of them starts executing a plan: <see cref="RunRecorder.NoteExecutionStartedAsync"/> refuses a second
+/// execution start on a run whose execution began (#4382); a redelivery that resumes the stored plan can still run beside a live one, and the
+/// <c>sprk_event_intentkey</c> claim is what stops that same plan creating its Tasks twice.</para>
 /// <para><b>Callers.</b> Pinned (ArchTest <c>IpActionEntryCallerGuardTests</c>): no BFF method may call <see cref="RaiseAsync"/> except those
 /// on its allow-list, empty until IP task 062 adds its gateway (<c>RulesEngineIpGateway</c>) with uac-r2's review. A future re-raise-only
 /// sweep needs its own entry, reviewed by uac-r2; it selects only existing app-created Actions with no trusted run (it never creates
@@ -276,13 +277,15 @@ internal class IpActionEntry
 
     /// <summary>
     /// How long <c>ServiceBusJobProcessor</c> renews a message's lock: its <c>MaxAutoLockRenewalDuration</c> (10 minutes,
-    /// <c>Services/Jobs/ServiceBusJobProcessor.cs</c>, an inline value there, so it is restated here).
+    /// <c>Services/Jobs/ServiceBusJobProcessor.cs</c>, an inline value there, so it is restated here and pinned to it by
+    /// <c>IpActionEntryStaleWindowSourcePinTests</c>, #4386).
     /// </summary>
     internal static readonly TimeSpan ProcessorLockRenewal = TimeSpan.FromMinutes(10);
 
     /// <summary>
     /// The jobs queue's own lock duration, which a lock keeps after its last renewal: <c>lockDuration: 'PT5M'</c>
-    /// (<c>infrastructure/bicep/modules/service-bus.bicep</c>, line 41, every queue of the namespace, <c>sdap-jobs</c> included).
+    /// (<c>infrastructure/bicep/modules/service-bus.bicep</c>, line 41, every queue of the namespace, <c>sdap-jobs</c> included;
+    /// pinned to it by <c>IpActionEntryStaleWindowSourcePinTests</c>, #4386).
     /// </summary>
     internal static readonly TimeSpan QueueLockDuration = TimeSpan.FromMinutes(5);
 
@@ -415,10 +418,11 @@ internal class IpActionEntry
                     return IpActionEntryResult.AlreadyEnqueued(runId);
                 }
 
-                // uac-r2 pass 1 F2-1: an InProgress run nearly always has a live delivery (running, or waiting out its retry). Nothing leases
-                // a run (#4382: RunRecorder.NoteExecutionStartedAsync checks only that the row is InProgress), so a second delivery on it could
-                // overwrite the first one's plan and both execute. It is submitted again only when it is stale (InProgressStaleAfter since its
-                // last write: its message dead-lettered); one whose last write cannot be read is never submitted again.
+                // uac-r2 pass 1 F2-1: an InProgress run nearly always has a live delivery (running, or waiting out its retry). Since #4382
+                // RunRecorder.NoteExecutionStartedAsync refuses a second execution start on a run whose execution began (a second delivery no
+                // longer overwrites the first one's plan or executes beside it); a second delivery would still evaluate for nothing, so a
+                // live run is not submitted again. It is submitted again only when it is stale (InProgressStaleAfter since its last write: its
+                // message dead-lettered); one whose last write cannot be read is never submitted again.
                 if (stored.Status == RulesRunStatus.InProgress
                     && (LastWrittenAt(stored) is not { } lastWrite || _time.GetUtcNow() - lastWrite < InProgressStaleAfter))
                 {

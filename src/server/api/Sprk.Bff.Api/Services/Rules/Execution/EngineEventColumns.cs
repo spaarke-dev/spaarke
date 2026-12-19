@@ -7,9 +7,12 @@ namespace Sprk.Bff.Api.Services.Rules.Execution;
 
 /// <summary>
 /// The engine's columns on <c>sprk_event</c> (spaarke-rules-engine-r1 task 300 schema, task 305 invariants; FR-14): the one place the BFF
-/// names them. <see cref="WriterOnly"/> is registered as <c>RecordTableRule.WriterOnlyColumns</c> of <c>sprk_event</c>, so every generic
+/// names them. <see cref="WriterOnly"/> is the set <c>RecordTableRule.WriterOnlyColumns</c> of <c>sprk_event</c> refuses, so every generic
 /// writer (the Update Record node, a playbook's output mapping, the action seam, the chat tools, the field-mapping push, the browser child
-/// routes, the record-creation service) refuses a payload naming one; only <see cref="EngineEventWriter"/> writes them.
+/// routes, the record-creation service) refuses a payload naming one; only <see cref="EngineEventWriter"/> writes them. <see cref="WriterOnly"/>
+/// has a shared copy, <c>RecordColumnSets.EventWriterOnlyColumns</c> (<c>Spaarke.Dataverse</c>, added by PR #4380), which <c>RecordTableRules</c>
+/// now registers as the rule's <c>WriterOnlyColumns</c>; <c>R1TableColumnPoliciesTests.TheEventWriterOnlySet_EqualsEngineEventColumns</c> pins the
+/// two equal, so a stamp added to one side only fails there.
 /// </summary>
 /// <remarks>
 /// <para><b>Decided here (task 300's open item).</b> <c>sprk_completionoutcome</c>, <c>sprk_intakechannel</c> and <c>sprk_confidenceband</c>

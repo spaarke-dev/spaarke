@@ -631,6 +631,35 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
         h.Rig.StoredState(InteractiveRunId(h)).PlanHash.Should().Be(preview.PlanHash, "the run still records the plan it executed");
     }
 
+    [Fact(DisplayName = "#4382 must-fire: a commit whose run another commit began executing after this one took it up is 409 run_conflict and executes nothing")]
+    public async Task Commit_WhoseRunBeganExecutingMeanwhile_IsRefused_AndExecutesNothing()
+    {
+        var h = await WithIntentsAsync();
+        var preview = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
+        var runId = InteractiveRunId(h);
+
+        // The other commit's execution does not finish, so the run stays open with its execution result on it.
+        h.Executor.Result = new PlanExecutionResult(PlanExecutionState.Failed, "rules.exec.claim_fault");
+
+        // This commit has taken the run up (no execution yet) and is about to write its execution start; the other commit of the same plan
+        // writes its own start and executes in between.
+        InteractiveRefusal? other = null;
+        h.Rig.Rows.BeforeConditionalUpdate = () => other = Task.Run(async () =>
+            (await h.Service().CommitAsync(EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None)).Refusal)
+            .GetAwaiter().GetResult();
+
+        var result = await h.Service().CommitAsync(EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None);
+
+        other.Should().NotBeNull("the test's premise: the other commit ran between this one's read and its write");
+        other!.ErrorCode.Should().Be(InteractiveCodes.CommitIncomplete);
+        result.Refusal!.Status.Should().Be(409);
+        result.Refusal.ErrorCode.Should().Be(InteractiveCodes.RunConflict);
+        h.Executor.Requests.Should().ContainSingle("only the commit that wrote the execution start executes");
+        var stored = h.Rig.StoredState(runId);
+        stored.Status.Should().Be(RulesRunStatus.InProgress);
+        stored.Execution!.State.Should().Be(nameof(PlanExecutionState.Failed), "the executing commit's result stays on the run");
+    }
+
     [Fact(DisplayName = "408 review F4: an executor that fails leaves the run open with its code; committing again finishes the same run")]
     public async Task Commit_WhenTheExecutorFails_LeavesTheRunOpen_AndTheNextCommitFinishesIt()
     {

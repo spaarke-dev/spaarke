@@ -75,6 +75,9 @@ public sealed class SearchToolsPagingTests
 
         SearchToolSupport.PresentOnceNote.Should().Contain("widget").And.Contain("whole reply is one sentence").And.Contain("categorize, summarize")
             .And.Contain("one table").And.NotContain("matched");
+        SearchToolSupport.PresentOnceNote.Should().Contain("With the widget, do not list", "the prohibition applies only where the widget is shown")
+            .And.Contain("Either way, if your task needs the user to choose one", "an agent may always ask which result the user means")
+            .And.NotContain(". Do not list", "an unscoped prohibition would override the no-widget table and the choice question");
     }
 
     // ---- a short page hedges ---------------------------------------------------------------------------------------
