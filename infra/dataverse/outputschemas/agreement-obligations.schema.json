@@ -1,0 +1,76 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://spaarke.com/schemas/analysisaction/agreement-obligations.schema.json",
+  "title": "Agreement Obligations (AGREEMENT-OBLIGATIONS@v1) - Output Schema (agreement-obligations)",
+  "description": "Output schema for sprk_analysisaction sprk_actioncode='agreement-obligations' (specialist-legal-agents-contracts-r2 task 023 part A, FR-20, ADR-039). Deployed by scripts/Deploy-ActionMirrors.ps1 as the sprk_outputschemajson sidecar of infra/dataverse/actions/agreement-obligations.action.json. It MUST stay in step with AgreementObligationsAssembler (Services/Ai/PublicContracts) which parses it; tests/integration/contract/Catalog/AgreementObligationsActionContractTests.cs pins the two together. proposals holds zero or more { kind, subject, description, party, due_date, due_rule, quote, clause, reason, confidence }, at most the max_proposals of the Input. kind is obligation, deadline, notice, renewal or payment; confidence is high, medium or low; due_date is yyyy-MM-dd or an empty string; every other member is a plain string, EMPTY when there is nothing to say (subject and quote are never empty). The facade checks every quote against the agreement text and drops a proposal whose quote is not there. Azure OpenAI Structured Outputs (strict) subset: every member required, additionalProperties false, no oneOf, anyOf, format, pattern or length bound.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["proposals"],
+  "$comment-required": "Object-level required array only - property-level boolean 'required' is FORBIDDEN (OpenAiFunctionSchemaValidator).",
+  "properties": {
+    "proposals": {
+      "type": "array",
+      "description": "The obligations and deadlines the agreement states, in the order it states them; empty when it states none. At most max_proposals of the Input.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "subject",
+          "description",
+          "party",
+          "due_date",
+          "due_rule",
+          "quote",
+          "clause",
+          "reason",
+          "confidence"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["obligation", "deadline", "notice", "renewal", "payment"],
+            "description": "obligation: a duty a party owes. deadline: a date or time limit. notice: a notice to be given or a notice period. renewal: a renewal, extension or expiry. payment: a payment with its amount or timing. Every kind except obligation needs a due_date or a due_rule."
+          },
+          "subject": {
+            "type": "string",
+            "description": "A short title in plain words. Never empty. At most 120 characters, one line."
+          },
+          "description": {
+            "type": "string",
+            "description": "What is owed, in one line. Empty when the subject says it. At most 300 characters."
+          },
+          "party": {
+            "type": "string",
+            "description": "Who owes it, as the agreement names the party. Empty when the agreement does not say. At most 80 characters."
+          },
+          "due_date": {
+            "type": "string",
+            "description": "A calendar date, yyyy-MM-dd, ONLY when the agreement states that date; never worked out from a rule. Empty otherwise."
+          },
+          "due_rule": {
+            "type": "string",
+            "description": "Relative or conditional timing as the agreement writes it. Empty when there is none. At most 160 characters, one line."
+          },
+          "quote": {
+            "type": "string",
+            "description": "Exact, contiguous text copied from the provision that states it. Never empty. At most 300 characters."
+          },
+          "clause": {
+            "type": "string",
+            "description": "The section number, schedule or annex of that provision, as the agreement writes it. Empty when there is none. At most 40 characters."
+          },
+          "reason": {
+            "type": "string",
+            "description": "One plain line saying why this is an obligation or deadline, when the quote does not make that plain. Empty when there is none. At most 160 characters."
+          },
+          "confidence": {
+            "type": "string",
+            "enum": ["high", "medium", "low"],
+            "description": "high: the provision states it plainly. medium: the wording needs a reading. low: vague, conditional or in conflict with another provision."
+          }
+        }
+      }
+    }
+  }
+}

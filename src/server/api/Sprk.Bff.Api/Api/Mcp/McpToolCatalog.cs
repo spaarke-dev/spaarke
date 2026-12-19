@@ -59,8 +59,15 @@ public class McpToolCatalog
 {
     private readonly Dictionary<string, McpServerTool[]> _toolsByArea;
 
+    // Names of the tools whose class carries [McpProfileGoverned] (specialist-legal-agents-contracts-r2 task 011). Tool names are unique across areas.
+    private readonly HashSet<string> _profileGoverned;
+
     /// <summary>For the null object only: no tools, nothing scanned.</summary>
-    protected McpToolCatalog() => _toolsByArea = new Dictionary<string, McpServerTool[]>(StringComparer.OrdinalIgnoreCase);
+    protected McpToolCatalog()
+    {
+        _toolsByArea = new Dictionary<string, McpServerTool[]>(StringComparer.OrdinalIgnoreCase);
+        _profileGoverned = new HashSet<string>(StringComparer.Ordinal);
+    }
 
     /// <summary>
     /// Builds the catalog from the tool classes among <paramref name="types"/> (production: every type of the BFF assembly).
@@ -74,6 +81,7 @@ public class McpToolCatalog
 
         var byArea = new Dictionary<string, List<McpServerTool>>(StringComparer.OrdinalIgnoreCase);
         var seenNames = new HashSet<string>(StringComparer.Ordinal);
+        var profileGoverned = new HashSet<string>(StringComparer.Ordinal);
         // The configured policies, read the way the framework's default policy provider reads them. The BFF never replaces that
         // provider (RouteAuthorizationGuardTests.NothingButAnAuthenticatedUserSatisfiesSignIn bans naming it in BFF source), so a
         // policy missing from these options is a policy the SDK's authorization filter cannot find either.
@@ -110,6 +118,11 @@ public class McpToolCatalog
                 throw new InvalidOperationException($"MCP tool name '{tool.ProtocolTool.Name}' is declared more than once.");
             }
 
+            if (type.GetCustomAttribute<McpProfileGovernedAttribute>(inherit: false) is not null)
+            {
+                profileGoverned.Add(tool.ProtocolTool.Name);
+            }
+
             if (!byArea.TryGetValue(area, out var list))
             {
                 byArea[area] = list = [];
@@ -119,11 +132,23 @@ public class McpToolCatalog
         }
 
         _toolsByArea = byArea.ToDictionary(kv => kv.Key, kv => kv.Value.ToArray(), StringComparer.OrdinalIgnoreCase);
+        _profileGoverned = profileGoverned;
     }
 
     /// <summary>The tools of <paramref name="area"/>; empty for an area with none (it never falls back to another area's tools).</summary>
     public virtual IReadOnlyList<McpServerTool> ToolsFor(string area) =>
         _toolsByArea.TryGetValue(area, out var tools) ? tools : [];
+
+    /// <summary>
+    /// True when <paramref name="tool"/> is one whose visibility the caller's agent profile governs: its class carries
+    /// <see cref="McpProfileGovernedAttribute"/>. Every other tool is listed as it always was, whatever any profile says. The host's
+    /// per-caller pre-filter (<c>McpProfileNarrowing</c>) reads this; the catalogue itself never narrows.
+    /// </summary>
+    public virtual bool IsProfileGoverned(McpServerTool tool)
+    {
+        ArgumentNullException.ThrowIfNull(tool);
+        return _profileGoverned.Contains(tool.ProtocolTool.Name);
+    }
 
     /// <summary>Throws <see cref="FeatureDisabledException"/> when MCP is switched off; the real catalog never does.</summary>
     public virtual void EnsureEnabled()
