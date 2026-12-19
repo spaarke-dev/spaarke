@@ -23,7 +23,7 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 /// <remarks>The module boundaries: the caller's client (the scripted <see cref="IpKeyFieldChangeTests.ScriptedCaller"/>), the caller-access probe
 /// and the application's update (<see cref="IGenericEntityService.UpdateIfRowVersionMatchesAsync"/>), which here enforces the row version as
 /// Dataverse does.</remarks>
-public sealed class IpBaseDateChangeTests
+public sealed partial class IpBaseDateChangeTests
 {
     private const long Planned = 659490000, Pending = 659490001, InForce = 659490002, Closed = 659490003;
     private const long Version = 7;
@@ -65,6 +65,13 @@ public sealed class IpBaseDateChangeTests
                 _writes.Add((version, fields));
                 return Task.CompletedTask;
             });
+
+        // B4 engine base-date sync: the creating Action is read by its id (none by default), the application's identity, and the one transaction.
+        _app.Setup(a => a.RetrieveMultipleAsync(It.Is<Microsoft.Xrm.Sdk.Query.QueryExpression>(q => q.EntityName == "sprk_event"), It.IsAny<CancellationToken>()))
+            .Returns((Microsoft.Xrm.Sdk.Query.QueryExpression query, CancellationToken _) => Task.FromResult(ActionsAt(query)));
+        _app.Setup(a => a.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(AppIdentity);
+        _app.Setup(a => a.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<Microsoft.Xrm.Sdk.OrganizationRequest>>(), It.IsAny<CancellationToken>()))
+            .Returns((IReadOnlyList<Microsoft.Xrm.Sdk.OrganizationRequest> requests, CancellationToken _) => Transaction(requests));
     }
 
     private static string RightPath => $"sprk_iprights({RightId:D})";

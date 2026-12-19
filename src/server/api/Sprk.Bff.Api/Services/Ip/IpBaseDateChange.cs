@@ -1,10 +1,14 @@
 using System.Data;
 using System.Globalization;
 using System.Text.Json;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Services.Ip.Engine;
 using Sprk.Bff.Api.Services.RecordCreation;
+using Sprk.Bff.Api.Services.Signals;
 
 namespace Sprk.Bff.Api.Services.Ip;
 
@@ -31,8 +35,20 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// version read in this request (<see cref="IGenericEntityService.UpdateIfRowVersionMatchesAsync"/>): a stage change (itself version-conditional)
 /// committed in between moves the version, so this change answers 409 <see cref="IpErrorCodes.ChangeConflict"/> and writes nothing, and the
 /// reverse holds for the stage change. The two cannot interleave.</para>
-/// <para><b>No raise.</b> A changed base date is not sent to the rules engine. Engine re-evaluation on a base-date correction is pending
-/// rules-engine-r1's answer.</para>
+/// <para><b>The creating Action in step (B4 engine base-date sync).</b> The rules engine refuses a creating Action whose <c>sprk_basedate</c>
+/// is not the right's date for its code (#4392, <c>base_date_mismatch</c>). So when this change SETS the date the right's filing-type code
+/// names (<see cref="IpCreatingActionRaiser.BaseDateColumnOf"/>, read as the caller) and the right has a creating Action, that Action's
+/// <c>sprk_basedate</c> is set to the SAME value written to the right, as the application, in ONE <c>ExecuteTransaction</c> with the right's
+/// version-conditional update (063's renewal writer pattern): both land or neither does. The Action is found only at 062's deterministic ids
+/// (<see cref="IpCreatingActionWriter.ActionIdOf"/>, CREATED and CONFIRMED), read as the application by primary key, and updated only when
+/// 062's trust check holds (<see cref="IpCreatingActionWriter.IsAppWrittenActionOf"/>: created by the application, not on a user's behalf,
+/// regarding this right); when a row is there but none passes, the whole change is 500 <see cref="IpErrorCodes.CheckFailed"/> (Warning
+/// <see cref="ActionUntrustedCode"/>), nothing written. The update sets <c>sprk_basedate</c> only
+/// (<see cref="IpCreatingActionWriter.BaseDateUpdate"/>, whose one caller this is). A clear, a change of the other date, a <c>NONE</c> code or
+/// a right with no creating Action (e.g. Planned since create) leaves the Action alone. A filing type whose code cannot be decided while an
+/// Action is there fails closed (500).</para>
+/// <para><b>The engine is not told yet.</b> After a committed sync a Warning <see cref="EngineNotToldCode"/> (right and Action ids) makes the
+/// gap countable: the rules engine has no "base date changed" signal yet, so the Action's existing run is not recalculated.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <see cref="IpStageChange"/>, <see cref="IpKeyFieldChange"/> (typed changes
 /// of other fixed columns) and the generic update paths. (2) Extension: the key-field change runs the identity, classification and family checks
 /// and the stage change derives a status; a base date needs neither, only the base-date rule on a clear, so it is a third typed operation over
@@ -54,6 +70,12 @@ internal static class IpBaseDateChange
     internal sealed record WriteAccess(CallerRecordAccessProbe Probe, string? CallerBearerToken);
 
     private const string Tag = "[IP-BASE-DATE-CHANGE]";
+
+    /// <summary>A row at a creating-Action id of the right that 062's trust check refuses: the change is refused whole (Warning, ids only).</summary>
+    internal const string ActionUntrustedCode = "ip_base_date.action_untrusted";
+
+    /// <summary>The Action's base date was kept in step, but the rules engine has no "base date changed" signal yet (Warning, ids only).</summary>
+    internal const string EngineNotToldCode = "ip_base_date.engine_not_told";
 
     /// <summary>The earliest date a Dataverse date column holds; an earlier date is 400 <c>ip_key_change_invalid</c>.</summary>
     internal static readonly DateOnly EarliestDataverseDate = new(1753, 1, 1);
@@ -141,17 +163,34 @@ internal static class IpBaseDateChange
             }
         }
 
-        // ── One write, as the application, the two date columns only, conditional on the version read ──────────────────
+        // ── The value each named column will hold: one normalised value, written to the right and (when it is the matching date) the Action ──
         var fields = new Dictionary<string, object>(StringComparer.Ordinal);
         foreach (var (column, date) in change.Dates)
             fields[column] = date is { } value ? value.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified) : DBNull.Value;
 
+        // ── The creating Action to keep in step (none, or the app-written Action(s) at 062's ids), decided before anything is written ──
+        var (actions, syncFailure) = await ActionsToSyncAsync(id, stored!, change, fields, user, entities, logger, traceId, ct).ConfigureAwait(false);
+        if (syncFailure is not null)
+            return syncFailure;
+
+        // ── One write, as the application: the right's two date columns only, conditional on the version read; with an Action to keep in step,
+        //    the right's update and the Action's sprk_basedate in ONE transaction (both or neither) ──────────────────────────────────────
+        var rowVersion = stored!.Version.ToString(CultureInfo.InvariantCulture);
         try
         {
-            await entities.UpdateIfRowVersionMatchesAsync(IpFamilyInvariant.RightTable, id,
-                stored!.Version.ToString(CultureInfo.InvariantCulture), fields, ct).ConfigureAwait(false);
+            if (actions.Count == 0)
+            {
+                await entities.UpdateIfRowVersionMatchesAsync(IpFamilyInvariant.RightTable, id, rowVersion, fields, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                List<OrganizationRequest> requests = [RightUpdate(id, rowVersion, fields)];
+                foreach (var (actionId, baseDate) in actions)
+                    requests.Add(IpCreatingActionWriter.BaseDateUpdate(actionId, baseDate));
+                await entities.ExecuteTransactionAsync(requests, ct).ConfigureAwait(false);
+            }
         }
-        catch (DBConcurrencyException)
+        catch (Exception ex) when (ex is DBConcurrencyException || SignalWriter.IsConcurrencyVersionMismatch(ex))
         {
             logger.LogWarning("{Tag} {Id} refused at the write: {Code} (traceId={TraceId})", Tag, id, IpErrorCodes.ChangeConflict, traceId);
             return IpKeyFieldChange.Problem(StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict,
@@ -166,7 +205,105 @@ internal static class IpBaseDateChange
 
         logger.LogInformation("{Tag} {Id}: base date(s) changed: {Columns} (traceId={TraceId})",
             Tag, id, string.Join(",", change.Dates.Keys), traceId);
+
+        // TODO(rules-engine-r1): call the gateway's BaseDateChanged(rightId, actionEventId) here once the engine adds it; until then, count the gap.
+        foreach (var (actionId, _) in actions)
+        {
+            logger.LogWarning("{Tag} the creating action's base date was kept in step; the rules engine was not told | RightId: {RightId} | ActionId: {ActionId} | Code: {Code}",
+                Tag, id, actionId, EngineNotToldCode);
+        }
+
         return Results.NoContent();
+    }
+
+    /// <summary>The right's update inside the transaction: the named date columns only (a cleared one null), conditional on <paramref name="rowVersion"/>.</summary>
+    private static UpdateRequest RightUpdate(Guid id, string rowVersion, IReadOnlyDictionary<string, object> fields)
+    {
+        var right = new Entity(IpFamilyInvariant.RightTable, id) { RowVersion = rowVersion };
+        foreach (var (column, value) in fields)
+            right[column] = value is DBNull ? null : value;
+        return new UpdateRequest { Target = right, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches };
+    }
+
+    /// <summary>
+    /// The creating Action(s) whose <c>sprk_basedate</c> this change must set, each with the value written to the right; or the refusal. Empty
+    /// when the change sets no date, the right has no row at either of 062's ids, its code is <c>NONE</c>, or the change does not set the date
+    /// the code names. A row there that is not the application's Action for this right (062's trust check) refuses the whole change.
+    /// </summary>
+    private static async Task<(IReadOnlyList<(Guid ActionId, DateTime BaseDate)> Actions, IResult? Failure)> ActionsToSyncAsync(
+        Guid id, IpKeyFieldChange.StoredRow stored, Change change, IReadOnlyDictionary<string, object> fields, IDataverseUserClient user,
+        IGenericEntityService entities, ILogger logger, string traceId, CancellationToken ct)
+    {
+        IResult CheckFailed() => IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+            "A check could not be completed, so nothing was changed.", traceId);
+
+        // Only a set can move the Action's base date (a clear leaves the Action alone).
+        if (!change.Dates.Values.Any(date => date is not null))
+            return ([], null);
+
+        // The right's creating Action, at 062's deterministic ids only, read as the application by primary key.
+        var held = new List<(Guid Id, Entity Row)>();
+        try
+        {
+            foreach (var trigger in (IpCreatingTrigger[])[IpCreatingTrigger.Created, IpCreatingTrigger.Confirmed])
+            {
+                var actionId = IpCreatingActionWriter.ActionIdOf(id, trigger);
+                if (await IpCreatingActionWriter.ReadAtAsync(entities, actionId, ct).ConfigureAwait(false) is { } row)
+                    held.Add((actionId, row));
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogWarning("{Tag} {Id}: the creating action could not be read ({ExceptionType}); nothing was changed (traceId={TraceId})",
+                Tag, id, ex.GetType().Name, traceId);
+            return ([], CheckFailed());
+        }
+
+        if (held.Count == 0)
+            return ([], null);
+
+        // Which date the Action runs from: the right's filing-type code, read as the caller (the rule's read). An Action is there, so a code that
+        // cannot be decided fails closed: the Action could be left on a date the right no longer has.
+        var (noFilingType, code, readFailure) = await IpStageChange.CallerCreatingActionCodeAsync(
+            id, stored.Values, user, logger, Tag, traceId, ct).ConfigureAwait(false);
+        if (readFailure is not null)
+            return ([], readFailure);
+        if (code is not null && string.Equals(code.Trim(), IpCreatingActionRaiser.NoActionSentinel, StringComparison.Ordinal))
+            return ([], null);
+        if (noFilingType || IpCreatingActionRaiser.BaseDateColumnOf(code) is not { } column)
+        {
+            logger.LogWarning("{Tag} {Id}: the creating action's date could not be decided; nothing was changed | Code: {Code} (traceId={TraceId})",
+                Tag, id, noFilingType ? IpErrorCodes.FilingTypeRequired
+                    : string.IsNullOrWhiteSpace(code) ? IpCreatingActionRaiser.NoCodeCode : IpCreatingActionRaiser.UnknownCodeCode, traceId);
+            return ([], CheckFailed());
+        }
+
+        // The change does not set the matching date: the Action's base date is unchanged.
+        if (!fields.TryGetValue(column, out var value) || value is not DateTime baseDate)
+            return ([], null);
+
+        // 062's trust check: only the application's own Action for this right is updated; any other row at the ids refuses the change.
+        Guid me;
+        try
+        {
+            me = await entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogWarning("{Tag} {Id}: the application identity could not be read ({ExceptionType}); nothing was changed (traceId={TraceId})",
+                Tag, id, ex.GetType().Name, traceId);
+            return ([], CheckFailed());
+        }
+
+        var trusted = held.Where(h => IpCreatingActionWriter.IsAppWrittenActionOf(h.Row, id, me)).Select(h => (h.Id, baseDate)).ToList();
+        if (trusted.Count == 0)
+        {
+            logger.LogWarning("{Tag} {Id}: a row at the creating action id is not the application's action for this right; nothing was changed | ActionId: {ActionId} | Code: {Code} (traceId={TraceId})",
+                Tag, id, string.Join(",", held.Select(h => h.Id)), ActionUntrustedCode, traceId);
+            return ([], CheckFailed());
+        }
+
+        return (trusted, null);
     }
 
     /// <summary>Whether <paramref name="column"/> has a value on the right as it will be: the change's value when it names it, else the stored one.</summary>

@@ -114,8 +114,10 @@ public static class IpEndpoints
                 "(neither Planned nor Closed) is 400 ip_base_date_required and nothing is written; clearing the other date is allowed; a right with " +
                 "no filing type is 400 ip_filing_type_required; a code that cannot be read or names no known date is 500 ip_check_failed. The right " +
                 "is read and the code read as the caller, Write on the right is checked as the caller (403 when denied), and the dates are written " +
-                "by the application, conditional on the version read (409 ip_change_conflict when the right changed in between). A changed date is " +
-                "not sent to the rules engine.")
+                "by the application, conditional on the version read (409 ip_change_conflict when the right changed in between). When the change sets " +
+                "the date the filing type's code names and the right has a creating Action, that Action's base date is set to the same date in " +
+                "the same transaction (both or neither; an Action the application did not write for this right is 500 ip_check_failed, nothing " +
+                "written). The rules engine is not yet told of a changed date.")
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
