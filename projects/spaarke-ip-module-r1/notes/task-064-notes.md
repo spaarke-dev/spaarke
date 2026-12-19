@@ -392,3 +392,42 @@ How the answers change IP's plan:
 - **064a/064c:** the outcome entry waits on the engine confirmation seam; until then its pin stays empty, and it is tested with a stub confirmation.
 - **064c:** adds belowFromPeriod and the standing cross-check.
 - **New IP task (W2 seam):** to add to TASK-INDEX after owner agreement.
+
+## Owner decisions relayed by rules-engine-r1 (2026-12-19)
+
+Source: work/spaarke-rules-engine-r1-ip064 at c5f20d559b, projects/spaarke-rules-engine-r1/notes/ip-064-answers.md, "Owner decisions (2026-12-19)". The owner is the same person for both projects.
+
+- **R1, approved.** Renewal decisions use the engine's keyed decision route → W5, not DecisionCommitService.
+- **R5, changed (owner's words):** "Only show the task that the renewal was set to do not pay; future renewals and their tasks are deleted; this gives a record of the do not pay instruction."
+  - The engine creates ONE Task for the do-not-pay period, already closed, and plans no later periods.
+  - Later engine rows are cancelled, not hard-deleted.
+- **R8/R9, changed (owner's words):** "After renewal is set to do not pay and abandon the record status should be set to 'Will Lapse' while it waits for the final lapse date to pass; after the renewal pay date passes including the grace period a decision record should be automatically created so instruction documented; not require wizard."
+  - **This SUPERSEDES my OQ-O6 recommendation** (a manual Lapsed close).
+- **HOLD, approved:** HOLD records the decision and leaves the instruction Task open with its due date.
+
+### IP-side proposal (sent to rules-engine-r1; uac-r2 reviews the trust parts)
+
+1. **Will Lapse is a STAGE, not a lifecycle.**
+   - One seeded stage per IP type: "Will lapse", lifecycle In force (the right is still in force until the grace end), ST.27 state as for In force. Seeded by task 017's mechanism.
+   - Active-stage rules are unchanged: it's active, so the base date is still required.
+2. **Who writes it: W5,** in the same transaction as ABANDON or DO_NOT_RENEW (user decision, standing instruction or the due-date outcome).
+   - It moves the right's stage to Will lapse, as the app, under IpStageChange's rules. It records the stage it left (sprk_iprenewal.sprk_stagebeforelapse, a new column) so a reversal can restore it.
+   - **Reversal:** a later PAY decision before the grace end goes through W5 and the engine route, needs a Decision Record, and moves the right back to the recorded stage. After the grace end it's refused.
+3. **Later periods.** IP holds only the next period (060: next period only), so normally no later sprk_iprenewal row exists.
+   - W3 refuses to create a period after an ABANDON or DO_NOT_RENEW period: ip_renewal.after_abandon, final.
+   - Any later row that does exist (a race) gets outcome Cancelled through W5, never deleted (users hold no Delete). This needs a "Cancelled" outcome value if the 6 labels lack one.
+4. **Automatic lapse at the grace end: an IP job.** An ADR-036 IScheduledJob, IpWillLapseSweep, daily, app-only, with no principal.
+   - **It selects** rights in stage Will lapse whose abandoned period's grace end (W3's stored due date plus the engine's grace end; IP stores the grace end on the row from RaiseRenewalIntent, fact contract MINOR) has passed.
+   - **For each:**
+     - a keyed Decision Record `ip-lapse-dr-sprk_iprenewal-{renewalId}`: actor system, citing the original instruction's record id, subject the right;
+     - the right moves to Closed with closed reason LAPSED, as the app under IpStageChange's rules, conditional on the row version;
+     - the renewal's pipeline is set to Lapsed;
+     - IpRenewalCompletion is raised with outcome LAPSED.
+   - It's idempotent by the keyed id, contained per right (one failure doesn't stop the run), and logs codes only.
+   - **Why IP:** IP owns the stage, the Decision Record subject and the row; the engine has no due Task after R5.
+5. **Office confirmation when it arrives:** recorded as office status only (sprk_officestatus*); it never moves the stage. If the office says the right is still in force after the automatic lapse, a coded Warning flags it for review (ip_lapse.office_disagrees). R9's W2 seam is no longer needed for the lapse; it stays for other engine stage moves, if any.
+6. **Contract:** §3.4 step 7 MINOR (the lapse is driven by the grace end, not an office confirmation). Facts add the grace end and the Will-lapse stage.
+
+**Open:**
+- whether the engine supplies the grace end per period, or IP derives it from a rule fact (prefer the engine);
+- whether "Will lapse" also applies to MONITOR_ONLY rights (proposed: no; no decision is recorded there).
