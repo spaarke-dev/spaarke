@@ -187,3 +187,64 @@ Split off by size (the brief's ~100-step limit); nothing of B is on this branch.
   tool (and every other generic updater) that reads lifecycle, filing type and code; (b) make the two dates fixed-after-create and add a typed
   "set base date" change (062 notes: "no BFF route writes a right's base dates"), so a clear is refused by name and a correction goes through
   the typed route; (c) a new generic update rule seam, which reverses DEF-8.
+
+## B3: reopen (2026-12-19, branch ip-r1/dateless-active-create)
+
+**Before.** `IpStageChange.LeavesPlanned` was true only when the stored right was Planned or had no stage, so a Closed right reopened into an
+active stage needed no base date and raised nothing. **After.** The stored right is "not active" when its lifecycle (the one `IpStatusRules`
+derives and writes, read with the row) is Planned or Closed, or it has no stage; `LeavesPlanned` = stored not active AND moved active
+(`IpBaseDateRule.IsActive`). It gates both the base-date rule and the CONFIRMED raise, so a reopen needs the matching date (400
+`ip_base_date_required`), a filing type (400 `ip_filing_type_required`), and raises CONFIRMED. A move between active stages, a close and a
+move into Planned are unchanged. The writer still holds at most one Action per right: a reopen of a right that has one is AlreadyRaised (the
+engine is asked again with that id); a right with none (e.g. created Closed) gets one written. A stored stage with no readable lifecycle stays not
+covered (pass 2 K). The method keeps the name `LeavesPlanned` (tests and ledger cite it); its doc says what it now means.
+- Commits: `632fa7e4ff` (code and tests), `0cc3d0c61c` (contract §2.1 wording + version-history row "1.4.0 (PATCH clarification, B3)": no member,
+  field or payload change, so the number stays, as the earlier clarification rows did; the rules engine session is asked to acknowledge).
+- Tests (`IpStageChangeTests.BaseDate.cs` / `.CreatingAction.cs`): `BaseDate_AClosedRightReopenedIntoAnActiveStage_WithoutTheDate_Is400BaseDateRequired_AndSendsNoPatch`
+  (FILED, GRANTED), `BaseDate_AClosedRightReopenedWithNoFilingType_Is400FilingTypeRequired_AndSendsNoPatch`,
+  `BaseDate_AMoveBetweenActiveStages_RunsNoCheck_EvenWithNoDate`, `Raise_AReopen_WithTheDate_AndNoActionYet_WritesAndRaisesOneConfirmed`,
+  `Raise_AReopen_OfARightThatAlreadyHasItsAction_IsAlreadyRaised_AndASecondReopenRaisesNothingNew` (one Action, three engine calls with the
+  same CONFIRMED id), `Raise_AReopen_WithoutTheDate_IsRefused_AndRaisesNothing`, `Raise_AMoveBetweenActiveStages_RaisesNothing_EvenWhenAnActionCouldBeWritten`;
+  the `LeavesPlanned` theory gained Closed -> Pending / In force (true), Closed -> Planned / Closed and In force -> Pending (false). The existing
+  Planned and no-stage tests and `ApplyAsync_ReopeningAClosedRight_ClearsTheClosedReason` stay green.
+- Mutations (each alone; `IpStageChangeTests`, 86 tests; restored after each): the check gated on the old Planned-or-no-stage set (Closed
+  excluded at the base-date call only): 4 fail (both reopen-without-date cases, `Raise_AReopen_WithoutTheDate_...`, the reopen with no filing
+  type). The raise gated the same way: 2 fail (`Raise_AReopen_WithTheDate_AndNoActionYet_...`, `Raise_AReopen_OfARightThatAlreadyHasItsAction_...`).
+- Open: the refusal words still say "moving the right out of Planned" on a reopen (`IpBaseDateRule.Occasion.LeavingPlanned`); a reopen wording
+  would be a new occasion. Not changed (wording, not asked).
+
+## uac-r2 3a / 3b / 3c (2026-12-19, same branch)
+
+**3a, the acting user is the caller the create authorised** (`60e9b2e5ad`). `RecordCreationService.CreateAsync` decides before the write
+`IpCreatedRaiseCaller(ObjectId, SystemUserId)` from the `CallerPrincipal` (its oid when the path carried one; the step-1 WhoAmI systemuserid)
+and passes it to `IpCreatingActionRaiser.AfterCreateHookAsync`. With an oid the hook compares the request user's oid
+(`CallerResolution.ResolveObjectIdGuid`); without one the raiser compares the token's systemuserid (the one it already resolves for the engine)
+with the create's. A mismatch, a request with no oid claim when the create had one, or a caller with neither id: nothing asked, written or
+raised; Warning `ip_creating_action.caller_mismatch` with the right id only. Pins in `IpCreatingActionWriterGuardTests` updated
+(`AfterCreateHookAsync`, `AfterCreateAsync`, `RaiseAsync`). Tests: `TheCreateHook_ForARequestOfAnotherPerson_RaisesNothing_AndLogsCallerMismatch`
+(another_object_id, no_object_id_claim, another_systemuser, no_identity), `TheCreateHook_ForTheSamePerson_ByObjectId_Raises`, seam
+`ACreate_RunInTheRequestOfAnotherPerson_RaisesNothing` (real service; the seam request now carries the caller's oid claim). Mutations: oid
+comparison off: 3 fail (the two oid cases and the seam test); systemuserid comparison off: 1 fails (another_systemuser).
+
+**3b, no silent miss** (`d82b82b2b0`). `IpCreatedRaiseCaller.ActiveAtCreate` (from the derived lifecycle the create wrote,
+`IpCreatingActionRaiser.IsActiveLifecycle`: long, int, OptionSetValue or JSON number; absent is not active). With no `HttpContext` the hook
+raises nothing (as before) and, for an active right, logs Warning `ip_creating_action.no_request` with the right id. Planned, Closed and stageless
+creates stay quiet; a system principal never reaches the hook (no Warning). Tests: `TheCreateHook_WithNoRequest_LogsNoRequest_OnlyForARightCreatedActive`,
+`IsActiveLifecycle_*`, seam `ACallerCreateOutsideARequest_LogsNoRequest_OnlyForAnActiveRight` (active, planned) and
+`ASystemCreateOfARight_OutsideARequest_LogsNoNoRequestWarning`. Mutation (the Warning branch off): 2 fail (the hook's active case and the seam's
+active case).
+
+**3c, explicit allow entry** (`2bbbb8a592`). `PostCreateNoCallerAccessGuardTests` part 2b: a `Type.Method(...)` call reached from the post-write
+tail fails when that method of that BFF class asks a caller-access question (it names a caller-access type, a field/property/primary-ctor
+parameter typed with one, or transitively a same-class method that does), unless `AllowedPostCreateCalls` lists it. One entry:
+`IpCreatingActionRaiser.AfterCreateHookAsync`, "post-commit AppendTo probe for the creating-Action raise (062), not the decision window". An entry
+that no longer asks or is no longer called fails (stale). Method level, not class level: a class-level first cut flagged two pure helpers the
+tail already calls (`ChildRecordEndpoints.Noun`, `OwnedChildWrite.ParentsOf`). Controls: must fire on the raiser's other hook, another asking
+class (short and qualified), and the same through a reached method; must not fire on the allowed call (short and qualified), a pure helper of an
+asking class, a plain class, a comment, or a call before the write. Mutations: entry renamed: the real test fails (stale entry) and the control
+fails; entry deleted: the real test fails naming `RecordCreationService.cs ... calls IpCreatingActionRaiser.AfterCreateHookAsync`. Limit: a call
+through an instance field is not seen (name match, as the guard's other parts).
+
+**Counts (B3 + 3a-3c).** `dotnet build src/server/api/Sprk.Bff.Api/`: 0 errors, 0 warnings. `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter
+"FullyQualifiedName~Ip"`: 10721 passed, 0 failed, 10 skipped. Full `dotnet test tests/Spaarke.ArchTests`: 3812 passed, 0 failed.
+`dotnet format whitespace` on the changed .cs files: no content change.
