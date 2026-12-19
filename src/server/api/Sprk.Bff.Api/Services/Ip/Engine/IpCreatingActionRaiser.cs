@@ -26,8 +26,8 @@ internal sealed record IpCreatingRaiseResult(string Code, Guid? ActionId = null,
 /// spaarke-ip-module-r1 task 062 (FR-23; owner decision B, 2026-12-16; uac-r2 ruling 1, 2026-12-16): raises a right's creating Action in the
 /// request, AFTER the right's write committed. Called only from two hooks: the create of a caller's <c>sprk_ipright</c> by
 /// <c>RecordCreationService.CreateAsync</c>, on every create path (<see cref="AfterCreateHookAsync"/>, CREATED, only for a right created outside Planned: a Planned right raises nothing until it leaves Planned,
-/// because the engine evaluates an Action once and an Action raised at create would run against Planned facts) and the stage change that moves a right out of Planned into an active stage
-/// (<see cref="AfterStageMoveHookAsync"/> from <c>IpStageChange.ApplyAsync</c>, CONFIRMED; contract §2.1 "Planned → Pending"). Pinned by
+/// because the engine evaluates an Action once and an Action raised at create would run against Planned facts) and the stage change that moves a right from a not-active lifecycle (Planned, Closed or none) into an active stage
+/// (<see cref="AfterStageMoveHookAsync"/> from <c>IpStageChange.ApplyAsync</c>, CONFIRMED; contract §2.1, a reopen of a Closed right included). Pinned by
 /// <c>IpCreatingActionWriterGuardTests</c>.
 /// </summary>
 /// <remarks>
@@ -39,7 +39,7 @@ internal sealed record IpCreatingRaiseResult(string Code, Guid? ActionId = null,
 /// record): a denied or unknown right fails closed, writes nothing, and both log the one code <see cref="NotAuthorizedCode"/>.
 /// (2) The Action, through <see cref="IpCreatingActionWriter"/> (app-only, deterministic id). (3) <see cref="IIpRulesEngineGateway"/> with the
 /// acting user's id, for the Action written now or the one this writer already holds for the right (CREATED or CONFIRMED): a duplicate
-/// delivery, a second move out of Planned or a right that went back to Planned writes nothing new, and the engine (idempotent per Action) is asked
+/// delivery, a second move out of Planned, a right that went back to Planned or a Closed right reopened writes nothing new, and the engine (idempotent per Action) is asked
 /// again about the existing Action, so a transient Unavailable is retried by the next trigger.</para>
 /// <para><b>Never changes the right's result.</b> Every outcome, fault included, is logged with ids and a code and returned; nothing throws
 /// (the hooks catch anyway). A failed raise is not retried here: the re-raise sweep (uac-r2 G5) is a follow-up; until it exists a raise lost
@@ -176,7 +176,7 @@ internal sealed class IpCreatingActionRaiser
     internal Task<IpCreatingRaiseResult> AfterCreateAsync(Guid rightId, string? callerToken, CancellationToken ct) =>
         RaiseAsync(rightId, IpCreatingTrigger.Created, actingUserId: null, callerToken, ct);
 
-    /// <summary>After a stage change moved a right out of Planned into an active stage (its write committed): CONFIRMED, with the acting
+    /// <summary>After a stage change moved a right from Planned, Closed or no stage into an active stage (its write committed): CONFIRMED, with the acting
     /// user's id as the route read it. Never throws.</summary>
     internal Task<IpCreatingRaiseResult> AfterConfirmAsync(Guid rightId, Guid actingUserId, string? callerToken, CancellationToken ct) =>
         RaiseAsync(rightId, IpCreatingTrigger.Confirmed, actingUserId, callerToken, ct);
@@ -326,7 +326,7 @@ internal sealed class IpCreatingActionRaiser
     }
 
     /// <summary>
-    /// After <c>PATCH /api/ip/rights/{id}/stage</c> committed a move of right <paramref name="id"/> out of Planned into an active stage
+    /// After <c>PATCH /api/ip/rights/{id}/stage</c> committed a move of right <paramref name="id"/> from Planned, Closed or no stage into an active stage
     /// (<c>IpStageChange.ApplyAsync</c> decides that). <paramref name="actingUserId"/> is the route's answer, or <see cref="Guid.Empty"/> when it
     /// did not ask (then <c>WhoAmI</c> on the caller's client <paramref name="user"/>). <paramref name="resolveRaiser"/> is called INSIDE the
     /// try, as the create hook resolves its raiser, so a fault building the raiser is logged with a code and the move still answers. No raiser

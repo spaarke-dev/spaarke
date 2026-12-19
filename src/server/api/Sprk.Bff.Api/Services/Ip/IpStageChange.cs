@@ -220,8 +220,8 @@ internal static class IpStageChange
                 "A check could not be completed, so nothing was changed.", traceId);
         }
 
-        // ── Task 062 (owner decision 2026-12-17): leaving Planned needs a base date, before any write or branch below ─────────────
-        // A close needs none (LeavesPlanned excludes it), and neither does a right whose filing type raises no Action (EP-PAT-UP).
+        // ── Task 062 (owner decision 2026-12-17): leaving Planned (or Closed, or no stage) for an active stage needs a base date, before any
+        // write or branch below. A close needs none (LeavesPlanned excludes it), and neither does a right whose filing type raises no Action (EP-PAT-UP).
         if (LeavesPlanned(stored.Values, derived)
             && await BaseDateRefusalAsync(id, stored, user, logger, traceId, ct).ConfigureAwait(false) is { } baseDateRefusal)
         {
@@ -281,7 +281,8 @@ internal static class IpStageChange
             logger.LogInformation("[IP-STAGE-CHANGE] {Id}: moved to stage {Stage}, lifecycle {Lifecycle} (traceId={TraceId})",
                 id, stage.Code, derived.Lifecycle, traceId);
 
-            // Task 062 (contract §2.1): a committed move out of Planned into an active stage raises the right's creating Action (CONFIRMED).
+            // Task 062 (contract §2.1): a committed move from a not-active lifecycle (Planned, Closed or none) into an active one raises the
+            // right's creating Action (CONFIRMED); a reopen meets the Action already held and is AlreadyRaised.
             // After the commit; the hook never throws and never changes this 204.
             if (LeavesPlanned(stored.Values, derived))
             {
@@ -396,20 +397,22 @@ internal static class IpStageChange
     internal sealed record ConfirmedRaise(Func<Engine.IpCreatingActionRaiser?> ResolveRaiser, string? CallerBearerToken);
 
     /// <summary>
-    /// Task 062 (contract §2.1, "Planned → Pending"): whether a committed routine move takes the right OUT of Planned into an active stage. The
-    /// stored right was Planned (its lifecycle, derived from the stored stage and read with the row) OR has no stage and so no lifecycle (a right
-    /// created with no stage derives nothing, <c>IpStatus.Evaluate</c>; its first stage move is its first status, so a move straight into an active
-    /// stage leaves "Planned" for the base-date rule and the CONFIRMED raise, or it would never be docketed); and the new lifecycle is neither
-    /// Planned nor Closed. A close (e.g. not filed) and a move into Planned are not a confirmation, from either start. A stored stage with no
-    /// readable lifecycle is not "no stage": it is not treated as Planned. Pure.
+    /// Task 062 (contract §2.1): whether a committed routine move takes the right from a NOT-ACTIVE lifecycle into an active one. The stored
+    /// right is not active when it was Planned or Closed (its lifecycle, derived from the stored stage by <see cref="IpStatusRules"/> and read with
+    /// the row) OR has no stage and so no lifecycle (a right created with no stage derives nothing, <c>IpStatus.Evaluate</c>; its first stage move
+    /// is its first status, so a move straight into an active stage must get the base-date rule and the CONFIRMED raise, or it would never be
+    /// docketed); and the new lifecycle is active (<see cref="IpBaseDateRule.IsActive"/>: neither Planned nor Closed). A reopen of a Closed right
+    /// into an active stage counts (owner rule 2026-12-17, uac-r2 item 4: an active right has its date; B3). A close (e.g. not filed), a move into
+    /// Planned and a move between active stages are not, from any start. A stored stage with no readable lifecycle is not "no stage": it is not
+    /// treated as not active. Pure.
     /// </summary>
     internal static bool LeavesPlanned(IReadOnlyDictionary<string, object?> storedValues, IpStatusRules.Derived moved) =>
-        StoredIsPlannedOrHasNoStage(storedValues) && IpBaseDateRule.IsActive(moved);
+        StoredIsNotActive(storedValues) && IpBaseDateRule.IsActive(moved);
 
-    private static bool StoredIsPlannedOrHasNoStage(IReadOnlyDictionary<string, object?> storedValues)
+    private static bool StoredIsNotActive(IReadOnlyDictionary<string, object?> storedValues)
     {
         if (storedValues.TryGetValue(IpStatusRules.LifecycleColumn, out var storedLifecycle) && storedLifecycle is not null)
-            return storedLifecycle is long lifecycle && lifecycle == IpFilingTypeReader.PlannedLifecycle;
+            return storedLifecycle is long lifecycle && lifecycle is IpFilingTypeReader.PlannedLifecycle or IpStatusRules.ClosedLifecycle;
 
         // No stored lifecycle: only a right with no stored stage either has no status yet.
         return !storedValues.TryGetValue(IpClassificationRules.StageColumn, out var storedStage) || storedStage is null
