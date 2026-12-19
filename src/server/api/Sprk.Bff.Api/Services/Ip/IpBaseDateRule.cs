@@ -12,7 +12,8 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <see cref="Engine.IpCreatingActionRaiser.BaseDateColumnOf"/> (the raiser's own mapping) names; the code <c>NONE</c>
 /// (<see cref="Engine.IpCreatingActionRaiser.NoActionSentinel"/>, EP-PAT-UP) is the one exemption. Used by the stage change
 /// (<c>IpStageChange.BaseDateRefusalAsync</c>, leaving Planned) and by the create (<see cref="CreateRule"/>), so both decide and word the
-/// refusal the same way.
+/// refusal the same way; B4 adds the typed base-date change (a clear, <see cref="IpBaseDateChange"/>) and the key-field change (a new filing
+/// type, <see cref="IpKeyFieldChange"/>), through the same caller-side read (<see cref="IpStageChange.CallerBaseDateVerdictAsync"/>).
 /// </summary>
 /// <remarks>
 /// <para><b>The decision</b> (<see cref="Decide"/>, pure, after the code was read): a null, empty or whitespace code is a missing value

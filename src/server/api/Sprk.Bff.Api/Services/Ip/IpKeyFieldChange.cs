@@ -36,6 +36,10 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// so an unsettled owner or a fault after the write never leaves the rows on the old family's stamp — and the ONE after-re-file
 /// step runs (<c>SecureChildReconciler.AfterRefileAsync</c>, #2091: the right's mirror and the descendants' pass into, out of or
 /// between secure families). A move without those dependencies is refused (fail closed).</para>
+/// <para><b>A new filing type on an active right (B4, owner rule 2026-12-17).</b> The right's stored dates must hold the base date the NEW
+/// type's creating-Action code names (<see cref="IpStageChange.CallerBaseDateVerdictAsync"/>, read as the caller): else 400
+/// <see cref="IpErrorCodes.BaseDateRequired"/>; a null, empty or unknown code is 500 <see cref="IpErrorCodes.CheckFailed"/>; <c>NONE</c> needs
+/// none. This body carries no date; the date is set first through the typed base-date change (<see cref="IpBaseDateChange"/>).</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: the generic update paths (the child-records PATCH, the chat
 /// update tool, the playbook writers), which now refuse these columns. Extension: none of them can run the IP checks without a new
 /// update hook, which the owner rejected (E1, option A3). Cost of doing nothing: a right's office, number or family could never be
@@ -194,7 +198,9 @@ internal static class IpKeyFieldChange
         var path = $"{entitySet}({id:D})";
 
         // ── The stored row, as the caller (a row they cannot read and a missing row: one 404) ──────────────────────────
-        var (stored, readFailure) = await ReadStoredAsync(entity, id, user, traceId, ct).ConfigureAwait(false);
+        // B4: a right's two base dates ride along on the row's JSON (never in the values the checks see), for the base-date rule on a new filing type.
+        var (stored, readFailure) = await ReadStoredAsync(entity, id, user, traceId, ct,
+            entity == IpFamilyInvariant.RightTable ? IpBaseDateRule.BaseDateColumns : null).ConfigureAwait(false);
         if (readFailure is not null)
             return readFailure;
         var storedRow = stored!.Row;
@@ -270,6 +276,15 @@ internal static class IpKeyFieldChange
             logger.LogWarning("[IP-KEY-CHANGE] {Table} {Id} refused by the class and design rules (traceId={TraceId})", entity, id, traceId);
             return classRefusal;
         }
+
+        // ── B4 (owner rule 2026-12-17): a new filing type on an ACTIVE right needs the base date the NEW type's code names ──────────
+        // The stored dates decide (this body carries no date: the user sets the date first through PATCH /api/ip/rights/{id}/base-date).
+        if (entity == IpFamilyInvariant.RightTable && FilingTypeChanged(change, stored.Values) && !IpStageChange.StoredIsNotActive(stored.Values)
+            && await BaseDateRefusalAsync(id, values, storedRow, user, logger, traceId, ct).ConfigureAwait(false) is { } baseDateRefusal)
+        {
+            return baseDateRefusal;
+        }
+
         // ── One write, as the caller, conditional on the version read ────────────────────────────────────────────────
         var patch = new JsonObject();
         foreach (var (column, value) in change)
@@ -521,6 +536,39 @@ internal static class IpKeyFieldChange
         var finding = Spaarke.Dataverse.Ip.IpClassDesign.CheckRightChange(row.Number(IpIdentity.IpTypeColumn), office, bases, designs.Length);
         return IpRuleFactAdapters.ToRefusal(finding) is { } refusal ? RefusalResult(refusal, traceId) : null;
     }
+    /// <summary>B4: whether <paramref name="change"/> names a filing type other than the stored one.</summary>
+    private static bool FilingTypeChanged(IReadOnlyDictionary<string, object?> change, IReadOnlyDictionary<string, object?> stored) =>
+        change.TryGetValue(IpIdentity.FilingTypeColumn, out var next)
+        && !Equals(next, stored.TryGetValue(IpIdentity.FilingTypeColumn, out var was) ? was : null);
+
+    /// <summary>
+    /// B4 (owner rule 2026-12-17: an active right has its filing type's base date): the base-date rule against the NEW filing type in
+    /// <paramref name="values"/> (its code read as the caller, <see cref="IpStageChange.CallerBaseDateVerdictAsync"/>), over the right's STORED dates.
+    /// A missing matching date is 400 <see cref="IpErrorCodes.BaseDateRequired"/>; a null, empty or unknown code (or a failed read) 500
+    /// <see cref="IpErrorCodes.CheckFailed"/>; <c>NONE</c> needs no date. <c>null</c> = allowed. Nothing has been written when this answers.
+    /// </summary>
+    private static async Task<IResult?> BaseDateRefusalAsync(
+        Guid id, IReadOnlyDictionary<string, object?> values, JsonElement storedRow, IDataverseUserClient user, ILogger logger, string traceId,
+        CancellationToken ct)
+    {
+        var (verdict, failure) = await IpStageChange.CallerBaseDateVerdictAsync(id, values, column => HasDate(storedRow, column),
+            IpBaseDateRule.Occasion.ChangingFilingType, user, logger, "[IP-KEY-CHANGE]", traceId, ct).ConfigureAwait(false);
+        if (failure is not null)
+            return failure;
+        if (verdict!.Kind == IpBaseDateRule.VerdictKind.Allowed)
+            return null;
+
+        logger.LogWarning("[IP-KEY-CHANGE] {Id} refused: {Code} (traceId={TraceId})", id, IpErrorCodes.BaseDateRequired, traceId);
+        return Problem(StatusCodes.Status400BadRequest, IpErrorCodes.BaseDateRequired,
+            IpBaseDateRule.BaseDateRequiredDetail(verdict.DateColumn!, IpBaseDateRule.Occasion.ChangingFilingType), traceId);
+    }
+
+    /// <summary>Whether <paramref name="column"/> is on the stored row with a value (not absent, null or blank text).</summary>
+    private static bool HasDate(JsonElement row, string column) =>
+        row.TryGetProperty(column, out var value)
+        && value.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined)
+        && !(value.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(value.GetString()));
+
     /// <summary>
     /// Whether <paramref name="change"/> alters the filing type or office a CHILD's parent rule reads: one of the two is named with a
     /// value other than the stored one.

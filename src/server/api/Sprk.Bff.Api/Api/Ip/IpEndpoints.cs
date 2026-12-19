@@ -42,7 +42,8 @@ public static class IpEndpoints
                 "a family's IP type: the fields every generic update refuses. Body: a JSON object of logical names (a lookup as a bare " +
                 "GUID or null, the IP type as its choice value, a number as printed text or null). Read and written as the caller; " +
                 "every IP check runs on the row as it will be and the identity number is derived again. A duplicate identity is 409 " +
-                "ip_identity_duplicate.")
+                "ip_identity_duplicate. A new filing type on a right in an active stage needs the base date its creating Action code names, " +
+                "already on the right (400 ip_base_date_required; set it first through PATCH /api/ip/rights/{id}/base-date).")
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
