@@ -248,3 +248,92 @@ through an instance field is not seen (name match, as the guard's other parts).
 **Counts (B3 + 3a-3c).** `dotnet build src/server/api/Sprk.Bff.Api/`: 0 errors, 0 warnings. `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter
 "FullyQualifiedName~Ip"`: 10721 passed, 0 failed, 10 skipped. Full `dotnet test tests/Spaarke.ArchTests`: 3812 passed, 0 failed.
 `dotnet format whitespace` on the changed .cs files: no content change.
+
+## B4: base-date edits (2026-12-19, same branch; uac-r2 option (b))
+
+**Owner rule.** An active right (lifecycle neither Planned nor Closed) has its filing type's matching base date (`IpBaseDateRule`; `NONE` exempt).
+B4 closes the edit paths: the two dates are fixed after create on every generic path, a typed route changes them, and a key-field change of the
+filing type re-runs the rule.
+
+**0. Wording** (`bdac3088a9`). `Occasion.LeavingPlanned` now reads "Set the ... before moving the right into an active stage. Nothing was changed."
+(a reopen included). The create keeps "... before creating the right in an active stage. Nothing was created." Tests that pinned the old text:
+`IpStageChangeTests.BaseDate.cs` (5 asserts).
+
+**1. Fixed after create** (`eb9fce5af9`). `IpBaseDateRule.BaseDateColumns` (`sprk_filingdate`, `sprk_nationalphaseentrydate`; one list, also the stage
+change's read) joins the right's `FixedAfterCreateColumns` in `RecordTableRules.Ip.cs`. Every path that asks `RecordTableRules.RefuseFixedAfterCreateColumns`
+refuses them, set or cleared, before any read; the ArchTest `CoreRecordPairUpdateCheckGuardTests` already forces every BFF caller of a generic
+update API to ask it (or be a listed typed writer), so the coverage is mechanical, not a per-path list.
+
+Update paths that can write the two columns on `sprk_ipright`, and how each is covered:
+
+| Path | Covered by |
+|---|---|
+| Chat update tool (`DataverseUpdateRecordHandler`, `ValidateChat` and `ExecuteChatAsync`) | refuses (`record_update.fixed_after_create`); test `SecureChildOwnershipAiToolTests.ChatUpdate_ARightsBaseDate_*` |
+| Update Record node / action seam (`UpdateRecordActionCore`, also `PublicContracts.ActionSeam`) | refuses; `IpBaseDateGenericPathTests.TheUpdateRecordNode_IsRefusedABaseDate` |
+| Child-record update core (`ChildRecordEndpoints.UpdateAsync`; the route also refuses `sprk_ipright` as no re-file table) | refuses (403); `ChildRecordUpdateCore_ARightsBaseDate_*` |
+| Re-file core (`OwnedChildWrite.RefileAsync`) | refuses; `RefileCore_ARightsBaseDate_*` |
+| Playbook output mapping (`DataverseUpdateHandler`), work-product persister (`WorkProductRecordPersister`) | refuse (same check; pinned by the ArchTest) |
+| Field mapping on update (the push, `FieldMappingEndpoints` per-child loop and `PushMayWrite`) | **skips** the rule (a `Skipped` result with the reason; the rest of the push applies); `IpBaseDateGenericPathTests.ThePush_SkipsABaseDate` |
+| Repair (`RecordCreationService.Repair`) | never fills a fixed-after-create column, so it no longer fills a mapped base date |
+| Typed writers (`IpKeyFieldChange`, `IpStageChange`, `IpPartyChange`, `IpAdminService.RenumberAsync`, the renewal writer, the close transaction) | closed column sets without the dates (unchanged) |
+| Create paths (child-record create, chat create, one-member family, wizard members) | not affected: fixed-after-create is update-only; create mapping can still supply a date |
+
+Convention (field mapping): a generic UPDATE payload naming a fixed-after-create column is refused whole; the field-mapping PUSH skips the rule
+for that column visibly and applies the rest (`FieldMappingEndpoints` "a rule aimed at either is skipped, as above, and the rest applies").
+Not BFF: native Dataverse edits (MDA form) and onboarding's import, as before.
+
+Tests: `IpBaseDateGenericPathTests` (registry pin; must-fire: each date in four key forms, alone and with another column; must-not-fire: publication,
+grant and registration dates, the title, and the same names on `sprk_matter` / `sprk_ipfamily`; the push; the node set and cleared), the chat
+tool, child-record and re-file core cases above, and two `InlineData` on `IpWritePathFoundationTests.RefuseFixedAfterCreateColumns_EveryKeyFieldOfARight_*`.
+Mutation (both dates removed from the set): 17 of 27 fail (every must-fire, the pin, the push and the node; the must-not-fire cases pass).
+
+**2. Typed base-date change** (`30f6a85134`). `PATCH /api/ip/rights/{id}/base-date` (`ChangeIpRightBaseDate`, `IpEndpoints.ChangeBaseDateAsync` ->
+`Services/Ip/IpBaseDateChange.cs`). Body: `sprk_filingdate` and/or `sprk_nationalphaseentrydate`, each `yyyy-MM-dd` or `null` (logical names, as
+the other IP typed routes; anything else 400 `ip_key_change_invalid`).
+- Read as the caller (`IpKeyFieldChange.ReadStoredAsync`, the one 404); Write on the right asked as the caller (`CallerRecordAccessProbe`, as the
+  non-routine close asks it: denied 403 `record_creation.denied`, unknown 500 `ip_check_failed`); written by the app
+  (`IGenericEntityService.UpdateIfRowVersionMatchesAsync`), the two columns only, conditional on the version read.
+- Rule: a set or a correction to another date is always allowed (062's K). A clear on an active right (stored lifecycle not Planned/Closed, or a
+  stored stage with no readable lifecycle: fail closed) reads the filing type's code AS THE CALLER and decides on the right as it will be:
+  clearing the date the code needs is 400 `ip_base_date_required` ("The filing date is required while the right is in an active stage, so it
+  cannot be cleared. Nothing was changed."); clearing the other date is allowed (also when the needed date was already missing); no filing type
+  400 `ip_filing_type_required`; null/empty/unknown code or a failed read 500 `ip_check_failed`. Planned, Closed and stageless: any change allowed.
+- Shared caller side: the stage change's code read and decision moved to `IpStageChange.CallerBaseDateVerdictAsync` (same words and logs; the
+  log tag is a parameter); `StoredIsNotActive` is internal. Two new `IpBaseDateRule.Occasion` values (`ClearingBaseDate`, `ChangingFilingType`) and
+  `BaseDateClearRefusedDetail`. No new error code.
+- **Concurrency: no lease.** The brief asked for "the right's per-right lease (the one stage changes use)". Stage changes use no lease: they are
+  the caller's version-conditional PATCH (the only per-right lease in the module is W3's renewal writer, `ip-renewal-write:{id}`). The base-date
+  change is conditional on the same `versionnumber`, so a stage change committed between its read and write is 409 `ip_change_conflict` with
+  nothing written, and the reverse holds for the stage change. Flagged for the coordinator; a lease would need both routes to take it.
+- No engine raise. Engine re-evaluation on a base-date correction is pending rules-engine-r1's answer.
+- Pins: ledger `HandlerDecision` "PATCH /api/ip/rights/{id:guid}/base-date" and the `IpEndpoints.cs` governed-file text;
+  `ExternalDocumentNarrowingGuardTests.GenericWritersThatUpdateNoDocument` (the app-only generic writer, task 188 r4e); new
+  `IpBaseDateChangeFieldSecurityGuardTests` (the two dates must stay unsecured while the app writes them; column set pinned; must-fire on a secured
+  copy). The CREATED/CONFIRMED raise pins are untouched.
+- Tests `IpBaseDateChangeTests` (32): shape (7), set and correct, clear refused on Pending and In force, NPE code, clear-plus-set, other date allowed
+  (both codes, and when the needed date is already missing), Planned/Closed/stageless, stage without lifecycle (fail closed), NONE, null/empty/
+  whitespace/unknown code, failed read, no filing type, no Write 403, unverified Write 500 (probe null and not wired), unreadable right 404 before the
+  probe, a stage change committed in between 409, a faulted write 500.
+- Mutations: the clear refusal dropped: 11 of 32 fail; the Write check dropped: 1 fails (`ACallerWithoutWrite_Is403_*`).
+
+**3. Key-field change of the filing type** (`017c9dacc1`). `IpKeyFieldChange.ApplyAsync`: when a right's filing type changes (named and different
+from the stored one) and the stored right is active, the rule runs against the NEW type's code (read as the caller) with the STORED dates
+(read with the row, `ReadStoredAsync` extra columns): missing matching date 400 `ip_base_date_required` ("Set the national-phase entry date before
+changing the filing type of a right in an active stage. Nothing was changed."); null/empty/unknown code 500; `NONE` allowed. After the IP checks,
+before the write. The key-field body carries no date (`FieldsByTable` has none), so the user sets the date first through the route in item 2;
+the error detail does not name routes (no existing detail does), the route description says so. Tests `IpKeyFieldChangeTests.BaseDate.cs` (9).
+Mutation (the re-run dropped): 5 fail.
+
+**Unresolved / for the coordinator.**
+- The lease (above): version-conditional writes used instead; say if a real per-right lease is wanted on both routes.
+- The base-date route's unverified-Write answer is 500 `ip_check_failed` (no new code); the close uses its own 403 `ip_close_access_unverified`.
+- The Create IP Right wizard client and any client that PATCHes the dates through the generic route will now get `record_update.fixed_after_create`
+  (client not touched, per the brief). No client caller was changed.
+- Native edits stay open: the right's MDA form script (`Spaarke.UI.Components` `ipRightForm`, test `ipRightForm.test.ts`) leaves `sprk_filingdate`
+  editable (not in `RIGHT_READ_ONLY`), and a native save goes straight to Dataverse, so a user can still clear an active right's base date on the
+  form. Same known limit as native creates; making the two dates read-only on the form (and pointing at the route) is a client change, not done here.
+
+**Counts (B4).** `dotnet build src/server/api/Sprk.Bff.Api/`: 0 errors, 0 warnings. `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter
+"FullyQualifiedName~Ip|FullyQualifiedName~RecordCreation|FullyQualifiedName~DataverseUpdateRecordHandler|FullyQualifiedName~UpdateRecord|
+FullyQualifiedName~ChildRecord|FullyQualifiedName~SecureChildOwnershipAiToolTests|FullyQualifiedName~FieldMapping"`: 13242 passed, 0 failed,
+10 skipped. Full `dotnet test tests/Spaarke.ArchTests`: 3815 passed, 0 failed. `dotnet format whitespace` on the changed .cs files: clean.
