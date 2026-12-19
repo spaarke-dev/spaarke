@@ -98,7 +98,7 @@ public class IpCreatingActionWriterGuardTests
     private const string Logger = "Microsoft.Extensions.Logging.ILogger";
 
     /// <summary>The one update of an existing creating Action: <c>sprk_basedate</c> only.</summary>
-    internal static readonly MemberSig BaseDateUpdate = Sig(Writer, "BaseDateUpdate", "System.Guid", "System.DateTime");
+    internal static readonly MemberSig BaseDateUpdate = Sig(Writer, "BaseDateUpdate", "System.Guid", "System.DateTime", "System.String");
 
     /// <summary>The Action's deterministic id from (right, trigger).</summary>
     internal static readonly MemberSig ActionIdOf = Sig(Writer, "ActionIdOf", "System.Guid", Trigger);
@@ -395,7 +395,7 @@ internal static class IpCreatingActionWriterGuardControlFixtures
     internal static string NameOnly() => nameof(IIpRulesEngineGateway.RaiseCreatingActionAsync);
 
     internal static Microsoft.Xrm.Sdk.Messages.UpdateRequest ForeignBaseDateUpdate(System.Guid right) =>
-        IpCreatingActionWriter.BaseDateUpdate(IpCreatingActionWriter.ActionIdOf(right, IpCreatingTrigger.Created), System.DateTime.MinValue);
+        IpCreatingActionWriter.BaseDateUpdate(IpCreatingActionWriter.ActionIdOf(right, IpCreatingTrigger.Created), System.DateTime.MinValue, "1");
 
     internal static Task Update(Spaarke.Dataverse.IGenericEntityService entities) =>
         entities.UpdateAsync("sprk_event", System.Guid.Empty, [], CancellationToken.None);

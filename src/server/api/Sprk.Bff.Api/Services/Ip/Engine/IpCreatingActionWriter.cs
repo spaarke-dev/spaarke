@@ -81,6 +81,7 @@ internal sealed class IpCreatingActionWriter
     internal const string NameColumn = "sprk_eventname";
     internal const string CreatedByColumn = "createdby";
     internal const string CreatedOnBehalfByColumn = "createdonbehalfby";
+    internal const string VersionColumn = "versionnumber";
 
     /// <summary>The body this writer writes, besides the resolver's owner. Exactly these, every time.</summary>
     internal static readonly IReadOnlyList<string> BodyColumns = [TypeCodeColumn, BaseDateColumn, RightColumn, NameColumn];
@@ -220,29 +221,49 @@ internal sealed class IpCreatingActionWriter
 
     /// <summary>
     /// The row at <paramref name="id"/> (an <see cref="ActionIdOf"/> id), read as the application by its primary key only (never a query on a
-    /// user-writable column): the creator, on-behalf-of, right and code columns <see cref="IsOurs"/> judges. <c>null</c> when no row is there.
+    /// user-writable column): the creator, on-behalf-of, right and code columns <see cref="IsOurs"/> judges, and the row version
+    /// (<see cref="VersionOf"/>) a later update is conditional on. <c>null</c> when no row is there.
     /// </summary>
     internal static async Task<Entity?> ReadAtAsync(IGenericEntityService entities, Guid id, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(entities);
         var query = new QueryExpression(Table)
         {
-            ColumnSet = new ColumnSet(CreatedByColumn, CreatedOnBehalfByColumn, RightColumn, TypeCodeColumn),
+            ColumnSet = new ColumnSet(CreatedByColumn, CreatedOnBehalfByColumn, RightColumn, TypeCodeColumn, VersionColumn),
             TopCount = 1,
         };
         query.Criteria.AddCondition(IdColumn, ConditionOperator.Equal, id);
         return (await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities.FirstOrDefault();
     }
 
+    /// <summary>The row version of a row <see cref="ReadAtAsync"/> read (<see cref="Entity.RowVersion"/>, else its <c>versionnumber</c>); <c>null</c> when absent.</summary>
+    internal static string? VersionOf(Entity held)
+    {
+        ArgumentNullException.ThrowIfNull(held);
+        if (!string.IsNullOrWhiteSpace(held.RowVersion))
+            return held.RowVersion;
+        return held.Attributes.TryGetValue(VersionColumn, out var value) && value is long version
+            ? version.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            : null;
+    }
+
     /// <summary>
     /// B4 engine base-date sync: THE one update of an existing creating Action. It sets <see cref="BaseDateColumn"/> only (never the code, the
     /// right, the name, the owner or any origin, creator or engine stamp) to <paramref name="baseDate"/>, the value written to the right in the
-    /// same transaction. Its one caller is <see cref="IpBaseDateChange"/> (pinned by <c>IpCreatingActionWriterGuardTests</c>); it sends nothing.
+    /// same transaction, conditional on <paramref name="rowVersion"/> (the version read with the trust check, uac-r2): a row changed since is a
+    /// version mismatch and the whole transaction rolls back. Its one caller is <see cref="IpBaseDateChange"/> (pinned by
+    /// <c>IpCreatingActionWriterGuardTests</c>); it sends nothing.
     /// </summary>
-    internal static UpdateRequest BaseDateUpdate(Guid actionId, DateTime baseDate)
+    internal static UpdateRequest BaseDateUpdate(Guid actionId, DateTime baseDate, string rowVersion)
     {
         if (actionId == Guid.Empty)
             throw new ArgumentException("The Action is required.", nameof(actionId));
-        return new UpdateRequest { Target = new Entity(Table, actionId) { [BaseDateColumn] = baseDate } };
+        if (string.IsNullOrWhiteSpace(rowVersion))
+            throw new ArgumentException("The Action's row version is required.", nameof(rowVersion));
+        return new UpdateRequest
+        {
+            Target = new Entity(Table, actionId) { RowVersion = rowVersion, [BaseDateColumn] = baseDate },
+            ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches,
+        };
     }
 }

@@ -35,6 +35,8 @@ public sealed partial class IpBaseDateChangeTests
     private readonly List<IReadOnlyList<OrganizationRequest>> _committed = [];
     private readonly ListLogger _log = new();
     private Exception? _rightTransactionFault;
+    private Action? _beforeTransaction;
+    private const long ActionVersion = 3;
 
     private static Guid ActionId(IpCreatingTrigger trigger) => IpCreatingActionWriter.ActionIdOf(RightId, trigger);
 
@@ -48,6 +50,7 @@ public sealed partial class IpBaseDateChangeTests
             ["sprk_regardingipright"] = new EntityReference("sprk_ipright", shape == "another_right" ? OtherRight : RightId),
             ["sprk_eventtypecode"] = code,
             ["sprk_basedate"] = StoredActionDate,
+            ["versionnumber"] = ActionVersion,
         };
         _actionRows[row.Id] = row;
     }
@@ -61,19 +64,24 @@ public sealed partial class IpBaseDateChangeTests
     /// <summary>All-or-nothing: a transaction holding the right's update fails whole on a moved version or a configured fault.</summary>
     private Task Transaction(IReadOnlyList<OrganizationRequest> requests)
     {
+        _beforeTransaction?.Invoke();
         var right = requests.OfType<UpdateRequest>().Where(r => r.Target.LogicalName == "sprk_ipright").ToList();
         if (right.Count > 0 && _rightTransactionFault is { } fault)
             throw fault;
-        if (right.Any(r => r.Target.RowVersion != Convert.ToString(StoredRight["versionnumber"], System.Globalization.CultureInfo.InvariantCulture)))
+        var events = requests.OfType<UpdateRequest>().Where(r => r.Target.LogicalName == "sprk_event").ToList();
+        if (right.Any(r => r.Target.RowVersion != Convert.ToString(StoredRight["versionnumber"], System.Globalization.CultureInfo.InvariantCulture))
+            || events.Any(r => r.ConcurrencyBehavior == ConcurrencyBehavior.IfRowVersionMatches
+                               && r.Target.RowVersion != Convert.ToString(_actionRows[r.Target.Id]["versionnumber"], System.Globalization.CultureInfo.InvariantCulture)))
         {
             throw new DataverseTransactionException("version moved", 0, false,
                 new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = unchecked((int)0x80060882) }));
         }
 
-        foreach (var update in requests.OfType<UpdateRequest>().Where(r => r.Target.LogicalName == "sprk_event"))
+        foreach (var update in events)
         {
             foreach (var attribute in update.Target.Attributes)
                 _actionRows[update.Target.Id][attribute.Key] = attribute.Value;
+            _actionRows[update.Target.Id]["versionnumber"] = (long)_actionRows[update.Target.Id]["versionnumber"] + 1;
         }
 
         _committed.Add(requests);
@@ -128,7 +136,9 @@ public sealed partial class IpBaseDateChangeTests
         action.Target.Id.Should().Be(ActionId(trigger), "the Action is addressed by 062's deterministic id");
         action.Target.Attributes.Keys.Should().BeEquivalentTo(["sprk_basedate"]);
         action.Target["sprk_basedate"].Should().Be(right.Target[column]);
-        action.Parameters.Keys.Should().BeEquivalentTo(["Target"], "nothing else rides on the Action's update");
+        action.ConcurrencyBehavior.Should().Be(ConcurrencyBehavior.IfRowVersionMatches, "uac-r2: the Action's update is conditional on the version read");
+        action.Target.RowVersion.Should().Be("3");
+        action.Parameters.Keys.Should().BeEquivalentTo(["Target", "ConcurrencyBehavior"], "nothing else rides on the Action's update");
 
         _writes.Should().BeEmpty("the right is not written outside the transaction");
         _actionRows[ActionId(trigger)]["sprk_basedate"].Should().Be(expected);
@@ -163,6 +173,37 @@ public sealed partial class IpBaseDateChangeTests
         requests.OfType<UpdateRequest>().Where(r => r.Target.LogicalName == "sprk_event").Select(r => r.Target.Id)
             .Should().Equal(ActionId(IpCreatingTrigger.Confirmed));
         _actionRows[ActionId(IpCreatingTrigger.Created)]["sprk_basedate"].Should().Be(StoredActionDate);
+
+    }
+
+    // ── The Action changed since it was read: 409, neither row changes (uac-r2) ───────────────────────────────────────────────
+
+    [Fact]
+    public async Task AnActionChangedBetweenItsReadAndTheCommit_Is409ChangeConflict_AndNeitherRowChanges()
+    {
+        AddAction(IpCreatingTrigger.Confirmed);
+        var row = _actionRows[ActionId(IpCreatingTrigger.Confirmed)];
+        _beforeTransaction = () => row["versionnumber"] = ActionVersion + 1; // someone edits the Action after the read
+
+        var problem = (await ChangeLogged("""{"sprk_filingdate":"2026-04-01"}""")).Should().BeOfType<ProblemHttpResult>().Subject;
+
+        problem.StatusCode.Should().Be(StatusCodes.Status409Conflict);
+        problem.ProblemDetails.Extensions["errorCode"].Should().Be(IpErrorCodes.ChangeConflict);
+        _writes.Should().BeEmpty();
+        ActionUntouched();
+    }
+
+    [Fact]
+    public async Task AnActionWhoseRowVersionCannotBeRead_Is500CheckFailed_AndNothingIsWritten()
+    {
+        AddAction(IpCreatingTrigger.Confirmed);
+        _actionRows[ActionId(IpCreatingTrigger.Confirmed)].Attributes.Remove("versionnumber");
+
+        var problem = (await ChangeLogged("""{"sprk_filingdate":"2026-04-01"}""")).Should().BeOfType<ProblemHttpResult>().Subject;
+
+        problem.StatusCode.Should().Be(StatusCodes.Status500InternalServerError);
+        _writes.Should().BeEmpty();
+        _committed.Should().BeEmpty();
     }
 
     // ── The transaction fails: neither row changes ─────────────────────────────────────────────────────────────────────────────
@@ -291,20 +332,23 @@ public sealed partial class IpBaseDateChangeTests
     // ── The one update of an existing Action ──────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
-    public void TheActionUpdate_SetsTheBaseDateOnly()
+    public void TheActionUpdate_SetsTheBaseDateOnly_ConditionalOnTheVersionRead()
     {
         var id = ActionId(IpCreatingTrigger.Created);
         var date = new DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Unspecified);
 
-        var update = IpCreatingActionWriter.BaseDateUpdate(id, date);
+        var update = IpCreatingActionWriter.BaseDateUpdate(id, date, "3");
 
         update.Target.LogicalName.Should().Be("sprk_event");
         update.Target.Id.Should().Be(id);
         update.Target.Attributes.Should().ContainSingle().Which.Should().Be(new KeyValuePair<string, object>("sprk_basedate", date));
         update.Target.RelatedEntities.Should().BeEmpty();
         update.Target.KeyAttributes.Should().BeEmpty();
-        update.Parameters.Keys.Should().BeEquivalentTo(["Target"]);
-        FluentActions.Invoking(() => IpCreatingActionWriter.BaseDateUpdate(Guid.Empty, date)).Should().Throw<ArgumentException>();
+        update.Target.RowVersion.Should().Be("3");
+        update.ConcurrencyBehavior.Should().Be(ConcurrencyBehavior.IfRowVersionMatches);
+        update.Parameters.Keys.Should().BeEquivalentTo(["Target", "ConcurrencyBehavior"]);
+        FluentActions.Invoking(() => IpCreatingActionWriter.BaseDateUpdate(Guid.Empty, date, "3")).Should().Throw<ArgumentException>();
+        FluentActions.Invoking(() => IpCreatingActionWriter.BaseDateUpdate(id, date, " ")).Should().Throw<ArgumentException>();
     }
 
     private sealed class ListLogger : ILogger

@@ -185,8 +185,8 @@ internal static class IpBaseDateChange
             else
             {
                 List<OrganizationRequest> requests = [RightUpdate(id, rowVersion, fields)];
-                foreach (var (actionId, baseDate) in actions)
-                    requests.Add(IpCreatingActionWriter.BaseDateUpdate(actionId, baseDate));
+                foreach (var (actionId, baseDate, actionVersion) in actions)
+                    requests.Add(IpCreatingActionWriter.BaseDateUpdate(actionId, baseDate, actionVersion));
                 await entities.ExecuteTransactionAsync(requests, ct).ConfigureAwait(false);
             }
         }
@@ -207,7 +207,7 @@ internal static class IpBaseDateChange
             Tag, id, string.Join(",", change.Dates.Keys), traceId);
 
         // TODO(rules-engine-r1): call the gateway's BaseDateChanged(rightId, actionEventId) here once the engine adds it; until then, count the gap.
-        foreach (var (actionId, _) in actions)
+        foreach (var (actionId, _, _) in actions)
         {
             logger.LogWarning("{Tag} the creating action's base date was kept in step; the rules engine was not told | RightId: {RightId} | ActionId: {ActionId} | Code: {Code}",
                 Tag, id, actionId, EngineNotToldCode);
@@ -230,7 +230,7 @@ internal static class IpBaseDateChange
     /// when the change sets no date, the right has no row at either of 062's ids, its code is <c>NONE</c>, or the change does not set the date
     /// the code names. A row there that is not the application's Action for this right (062's trust check) refuses the whole change.
     /// </summary>
-    private static async Task<(IReadOnlyList<(Guid ActionId, DateTime BaseDate)> Actions, IResult? Failure)> ActionsToSyncAsync(
+    private static async Task<(IReadOnlyList<(Guid ActionId, DateTime BaseDate, string RowVersion)> Actions, IResult? Failure)> ActionsToSyncAsync(
         Guid id, IpKeyFieldChange.StoredRow stored, Change change, IReadOnlyDictionary<string, object> fields, IDataverseUserClient user,
         IGenericEntityService entities, ILogger logger, string traceId, CancellationToken ct)
     {
@@ -295,7 +295,7 @@ internal static class IpBaseDateChange
             return ([], CheckFailed());
         }
 
-        var trusted = held.Where(h => IpCreatingActionWriter.IsAppWrittenActionOf(h.Row, id, me)).Select(h => (h.Id, baseDate)).ToList();
+        var trusted = held.Where(h => IpCreatingActionWriter.IsAppWrittenActionOf(h.Row, id, me)).ToList();
         if (trusted.Count == 0)
         {
             logger.LogWarning("{Tag} {Id}: a row at the creating action id is not the application's action for this right; nothing was changed | ActionId: {ActionId} | Code: {Code} (traceId={TraceId})",
@@ -303,7 +303,21 @@ internal static class IpBaseDateChange
             return ([], CheckFailed());
         }
 
-        return (trusted, null);
+        // The Action's update is conditional on the version read here (uac-r2): a row changed since rolls the transaction back (409).
+        var actions = new List<(Guid ActionId, DateTime BaseDate, string RowVersion)>();
+        foreach (var (actionId, row) in trusted)
+        {
+            if (IpCreatingActionWriter.VersionOf(row) is not { } actionVersion)
+            {
+                logger.LogWarning("{Tag} {Id}: the creating action's row version could not be read; nothing was changed | ActionId: {ActionId} (traceId={TraceId})",
+                    Tag, id, actionId, traceId);
+                return ([], CheckFailed());
+            }
+
+            actions.Add((actionId, baseDate, actionVersion));
+        }
+
+        return (actions, null);
     }
 
     /// <summary>Whether <paramref name="column"/> has a value on the right as it will be: the change's value when it names it, else the stored one.</summary>
