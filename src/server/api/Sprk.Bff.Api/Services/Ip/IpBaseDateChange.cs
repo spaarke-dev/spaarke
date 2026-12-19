@@ -303,11 +303,19 @@ internal static class IpBaseDateChange
         }
 
         var trusted = held.Where(h => IpCreatingActionWriter.IsAppWrittenActionOf(h.Row, id, me)).ToList();
+        var untrusted = held.Except(trusted).ToList();
         if (trusted.Count == 0)
         {
             logger.LogWarning("{Tag} {Id}: a row at the creating action id is not the application's action for this right; nothing was changed | ActionId: {ActionId} | Code: {Code} (traceId={TraceId})",
                 Tag, id, string.Join(",", held.Select(h => h.Id)), ActionUntrustedCode, traceId);
             return ([], CheckFailed());
+        }
+
+        // uac-r2: a foreign row at the other id is skipped (the writer skips it too) but made visible.
+        if (untrusted.Count > 0)
+        {
+            logger.LogWarning("{Tag} {Id}: a row at a creating action id is not the application's action for this right; left untouched | ActionId: {ActionId} | Code: {Code} (traceId={TraceId})",
+                Tag, id, string.Join(",", untrusted.Select(h => h.Id)), ActionUntrustedCode, traceId);
         }
 
         // The Action's update is conditional on the version read here (uac-r2): a row changed since rolls the transaction back (409).

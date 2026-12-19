@@ -174,6 +174,10 @@ public sealed partial class IpBaseDateChangeTests
             .Should().Equal(ActionId(IpCreatingTrigger.Confirmed));
         _actionRows[ActionId(IpCreatingTrigger.Created)]["sprk_basedate"].Should().Be(StoredActionDate);
 
+        // uac-r2: the skipped foreign row is visible (its id only, not the synced Action's).
+        Warnings(IpBaseDateChange.ActionUntrustedCode).Should().ContainSingle().Which.Should()
+            .Contain(ActionId(IpCreatingTrigger.Created).ToString()).And.NotContain(ActionId(IpCreatingTrigger.Confirmed).ToString());
+        Warnings(IpBaseDateChange.EngineNotToldCode).Should().ContainSingle();
     }
 
     // ── The Action changed since it was read: 409, neither row changes (uac-r2) ───────────────────────────────────────────────
