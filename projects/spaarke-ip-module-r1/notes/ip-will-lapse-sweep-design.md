@@ -67,3 +67,15 @@ The order is: record, then transaction, then raise. Each step is idempotent, so 
 - **O-1.** Is the date comparison in office-local or UTC? Rules-engine to say which its GraceEnd is.
 - **O-2.** Do W5's standing-path records use the same keyed-id shape? To settle in 064a.
 - **O-3.** Who can see the lapse record: the right's readers (as for other IP decision records)?
+
+## uac-r2 ruling (2026-12-19): AGREE with conditions; two Opus passes when built
+- **O-1 (time zone):** never lapse early. Lapse only after the grace end under the LATER of the office-local and UTC readings. An unreadable office zone is skipped with a code, never assumed to be UTC. The convention comes from rules-engine, with this rule as the guard.
+- **O-2 (keyed id):** ONE keyed-id helper, shared by W5's user, engine and standing paths, 410 and the sweep. A test checks all of them compute the same id. No second copy of the format string.
+- **O-3 (readers):** the lapse record is secure-if-any through RecordFamilyEdges / FiledAndOwnedAsync, so its readers are the right's readers.
+- **C1, payment evidence:** under the lease, skip if the period shows ANY payment evidence: a PAY record, a W5 PAID or paid-other-channel outcome, or a linked invoice or payment from 064's routes.
+- **C2, stage moved:** skip with `stage_diverged`, counted, if the right is no longer in Will lapse on re-read. The stage never selects a right, but a mismatch stops the write.
+- **C3, the record:** the decider is System, with no systemuser. Reason text may be quoted in the record but is never logged. Logs and -Verify carry codes, counts and ids only, with ids in the run log only.
+- **C4, resuming:** record → transaction → LAPSED raise, each idempotent; a test for each stop point. A resume never creates a second record.
+- **C5, mode:** Off everywhere. On dev, Report runs first and uac-r2 checks the report. Apply needs the owner's go per environment, and uac-r2 confirms -Verify. uac-r2 changes the spaarke-bff-dev settings, with the owner's go given in this session.
+- **C6, reinstatement:** built on DEF-40 (c)'s shape (check as the caller, write as the app).
+- **R1/U2:** ONE check, on rules-engine's route; 064a says so.
