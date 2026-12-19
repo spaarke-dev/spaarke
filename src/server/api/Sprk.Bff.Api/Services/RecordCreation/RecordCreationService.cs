@@ -194,10 +194,13 @@ internal sealed partial class RecordCreationService
         // spaarke-ip-module-r1 task 062 (FR-23; uac-r2 pass 1 on the dateless active create): a caller's right raises its creating Action
         // (CREATED) after the commit, at the end of this method. Decided here, before the write: the tail names no caller holder
         // (PostCreateNoCallerAccessGuardTests). uac-r2 (3a): the hook gets the caller this create authorised (its object id when the path
-        // carried one, and its systemuserid from step 1), and raises only for a request of that same person.
+        // carried one, and its systemuserid from step 1), and raises only for a request of that same person. 3b: whether the right is
+        // written active (its derived lifecycle), so a create with no request logs the miss instead of dropping it silently.
         var createdRaise = principal is RecordCreationPrincipal.CallerPrincipal createdBy
                            && string.Equals(table, IpFamilyInvariant.RightTable, StringComparison.Ordinal)
-            ? new Sprk.Bff.Api.Services.Ip.Engine.IpCreatedRaiseCaller(createdBy.ObjectId, decision.MakerSystemUserId)
+            ? new Sprk.Bff.Api.Services.Ip.Engine.IpCreatedRaiseCaller(createdBy.ObjectId, decision.MakerSystemUserId,
+                Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionRaiser.IsActiveLifecycle(
+                    decision.Fields!.TryGetValue(IpStatusRules.LifecycleColumn, out var lifecycleAtCreate) ? lifecycleAtCreate : null))
             : null;
 
         // ── Step 11: ONE app-only create (alternate-key retry on an autonumber table only) ─────────────────────────────

@@ -192,4 +192,58 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         _engineCalls.Should().BeEmpty();
         _raiserRightReads.Should().BeEmpty("a request that is not the create's caller never reaches the raiser");
     }
+
+    [Theory]
+    [InlineData("active")]
+    [InlineData("planned")]
+    public async Task ACallerCreateOutsideARequest_LogsNoRequest_OnlyForAnActiveRight(string stage)
+    {
+        // uac-r2 (3b): no silent miss. With no HttpContext the raise cannot run; an active right says so at Warning (ids only).
+        ActiveCreateWorld();
+        var request = stage == "active"
+            ? ActiveRightRequest(IpStageFiled, IpFilingType, IpExistingFamily, null, FilingDate)
+            : ActiveRightRequest(IpStageDraftPlanned, IpFilingType, IpExistingFamily);
+
+        var outcome = await Service().CreateAsync(request, AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        _engineCalls.Should().BeEmpty();
+        var missed = _logger.Entries.Where(e => e.Message.Contains(IpCreatingActionRaiser.NoRequestCode, StringComparison.Ordinal)).ToList();
+        if (stage == "active")
+        {
+            missed.Should().ContainSingle().Which.Level.Should().Be(Microsoft.Extensions.Logging.LogLevel.Warning);
+            missed.Single().Message.Should().Contain(outcome.CreatedId!.Value.ToString()).And.NotContain(RaiseToken);
+        }
+        else
+        {
+            missed.Should().BeEmpty("a Planned right raises nothing at create, request or not");
+        }
+
+        IpCreatingActionRaiser.NoRequestCode.Should().Be("ip_creating_action.no_request");
+    }
+
+    [Fact]
+    public async Task ASystemCreateOfARight_OutsideARequest_LogsNoNoRequestWarning()
+    {
+        // A system principal never raises (and a right's pre-write rules refuse it): no Warning either.
+        ActiveCreateWorld();
+
+        var item = new Dictionary<string, object?>
+        {
+            ["sprk_name"] = "Widget",
+            ["sprk_iptype"] = Patent,
+            ["sprk_officeid"] = Lookup("sprk_countryregion_ref", IpOffice),
+            ["sprk_filingtypeid"] = Lookup(IpIdentity.FilingTypeTable, IpFilingType),
+            ["sprk_stageid"] = Lookup("sprk_ipstage_ref", IpStageFiled),
+            ["sprk_familyid"] = Lookup(IpFamilyInvariant.FamilyTable, IpExistingFamily),
+            [IpCreatingActionRaiser.FilingDateColumn] = "2024-03-01",
+        };
+
+        var outcome = await Service().CreateAsync(await MappedRequest(IpFamilyInvariant.RightTable, item),
+            RecordCreationPrincipal.ForSystem(Sprk.Bff.Api.Services.Dataverse.RecordRequester.Of(Caller, CallerOid)), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeFalse();
+        _logger.Entries.Should().NotContain(e => e.Message.Contains(IpCreatingActionRaiser.NoRequestCode, StringComparison.Ordinal));
+        _engineCalls.Should().BeEmpty();
+    }
 }

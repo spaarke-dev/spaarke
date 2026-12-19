@@ -24,8 +24,10 @@ internal sealed record IpRaiseDecision(IpCreatingTrigger? Trigger, DateOnly? Bas
 /// uac-r2 (dateless active create, 3a): the caller a create AUTHORISED (<c>RecordCreationPrincipal.CallerPrincipal</c>), handed by
 /// <c>RecordCreationService.CreateAsync</c> to <see cref="IpCreatingActionRaiser.AfterCreateHookAsync"/>: its Entra object id when the path carried
 /// one, and its <c>systemuserid</c> (the create's step-1 WhoAmI under the caller's own client). The raise runs only for that same person.
+/// <paramref name="ActiveAtCreate"/> (3b): the right was written in an active lifecycle (neither Planned nor Closed, from the derived lifecycle the
+/// create wrote), so a create with no request to raise from is a missed raise, logged at Warning.
 /// </summary>
-internal sealed record IpCreatedRaiseCaller(Guid? ObjectId, Guid? SystemUserId);
+internal sealed record IpCreatedRaiseCaller(Guid? ObjectId, Guid? SystemUserId, bool ActiveAtCreate = false);
 
 /// <summary>What one raise came to: its code, the Action id when one was named, and the gateway's answer when it was asked.</summary>
 internal sealed record IpCreatingRaiseResult(string Code, Guid? ActionId = null, IpRaiseOutcome? Raise = null);
@@ -107,6 +109,24 @@ internal sealed class IpCreatingActionRaiser
     /// <summary>uac-r2 (3a): the request the create hook runs in is not the caller the create authorised (another object id, another
     /// <c>systemuserid</c> behind its token, or no identity to compare): nothing is asked, written or raised (Warning, ids only).</summary>
     internal const string CallerMismatchCode = "ip_creating_action.caller_mismatch";
+
+    /// <summary>uac-r2 (3b): a caller's right created in an active stage with no request to raise from (no <c>HttpContext</c>: a job or
+    /// scheduled host): its CREATED is not raised (Warning, ids only), so the miss is visible to the re-raise sweep (#4390), never silent.</summary>
+    internal const string NoRequestCode = "ip_creating_action.no_request";
+
+    /// <summary>uac-r2 (3b): whether a lifecycle value the create wrote is active (neither Planned nor Closed). Absent or unreadable: not active.</summary>
+    internal static bool IsActiveLifecycle(object? value)
+    {
+        long? lifecycle = value switch
+        {
+            long l => l,
+            int i => i,
+            OptionSetValue o => o.Value,
+            System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.Number } e when e.TryGetInt64(out var n) => n,
+            _ => null,
+        };
+        return lifecycle is { } active && active != IpFilingTypeReader.PlannedLifecycle && active != IpStatusRules.ClosedLifecycle;
+    }
 
     private readonly IGenericEntityService _entities;
     private readonly CallerRecordAccessProbe _probe;
@@ -329,11 +349,20 @@ internal sealed class IpCreatingActionRaiser
     /// uac-r2 (3a): <paramref name="caller"/> is the caller the create authorised. The request must be that person: its user's object id equals
     /// the create's when the create carried one; otherwise the token's <c>systemuserid</c> must equal the create's (checked by the raiser). Any
     /// other request, or a caller with neither id, raises nothing and logs <see cref="CallerMismatchCode"/> at Warning (ids only).
+    /// uac-r2 (3b): no request at all for a right created in an active stage logs <see cref="NoRequestCode"/> at Warning (ids only).
     /// </summary>
     internal static async Task AfterCreateHookAsync(HttpContext? httpContext, string entity, Guid id, IpCreatedRaiseCaller caller, ILogger logger)
     {
-        if (httpContext is null || !string.Equals(entity, RightTable, StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(entity, RightTable, StringComparison.OrdinalIgnoreCase))
             return;
+        if (httpContext is null)
+        {
+            // uac-r2 (3b): no silent miss. A right created in Planned, Closed or with no stage raises nothing at create anyway.
+            if (caller?.ActiveAtCreate == true)
+                logger.LogWarning("[IP-ENGINE] creating action not raised | RightId: {RightId} | Code: {Code}", id, NoRequestCode);
+            return;
+        }
+
         try
         {
             var expected = caller?.SystemUserId;

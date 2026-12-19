@@ -889,6 +889,45 @@ public sealed class IpCreatingActionRaiseTests
         _engine.Calls.Should().ContainSingle().Which.Trigger.Should().Be(IpCreatingTrigger.Created);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheCreateHook_WithNoRequest_LogsNoRequest_OnlyForARightCreatedActive(bool active)
+    {
+        // uac-r2 (3b): a caller's right created in an active stage with no HttpContext is a missed raise, never a silent one.
+        AddRight(FilingTypeFiling, filing: FilingDay);
+        var hookLog = new ListLogger<IpCreatingActionRaiser>();
+
+        await IpCreatingActionRaiser.AfterCreateHookAsync(null, "sprk_ipright", Right, ForTheCaller with { ActiveAtCreate = active }, hookLog);
+
+        _engine.Calls.Should().BeEmpty();
+        _events.Should().BeEmpty();
+        if (active)
+        {
+            var warning = hookLog.Entries.Should().ContainSingle().Subject;
+            warning.Level.Should().Be(LogLevel.Warning);
+            warning.Message.Should().Contain(IpCreatingActionRaiser.NoRequestCode).And.Contain(Right.ToString());
+        }
+        else
+        {
+            hookLog.Entries.Should().BeEmpty();
+        }
+    }
+
+    [Theory]
+    [InlineData(659490001L, true)]
+    [InlineData(659490002, true)]
+    [InlineData(659490000L, false)]
+    [InlineData(659490003L, false)]
+    [InlineData(null, false)]
+    [InlineData("659490001", false)]
+    public void IsActiveLifecycle_IsNeitherPlannedNorClosed_AndAbsentIsNotActive(object? value, bool active) =>
+        IpCreatingActionRaiser.IsActiveLifecycle(value).Should().Be(active);
+
+    [Fact]
+    public void IsActiveLifecycle_ReadsAnOptionSetValue() =>
+        IpCreatingActionRaiser.IsActiveLifecycle(new OptionSetValue(659490002)).Should().BeTrue();
+
     private static DefaultHttpContext ContextWith(IpCreatingActionRaiser raiser)
     {
         var context = new DefaultHttpContext { RequestServices = new ServiceCollection().AddSingleton(raiser).BuildServiceProvider() };
