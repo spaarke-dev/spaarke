@@ -438,3 +438,23 @@ post-create call to a caller-access method fails unless allow-listed...") and `3
 "the column set is exactly the 2 reviewed base dates", "neither base date is field-secured...", "field security control (must fire / must
 not fire)..."), e.g. the 02:03 verification log; all four run at both commits.
 
+### uac-r2 scoped fixes (review of `668d035b8f..6ad8238b54`)
+
+1. **Version-conditional Action update** (`384d2702d5`). `IpCreatingActionWriter.ReadAtAsync` also selects `versionnumber`; `VersionOf`
+   reads it with the trust check; `BaseDateUpdate(actionId, baseDate, rowVersion)` sets `RowVersion` and `IfRowVersionMatches` in the right's
+   `ExecuteTransaction`. An Action changed since its read is 409 `ip_change_conflict`, neither row changes; an Action whose version cannot be
+   read is 500, nothing written. Guard signature updated. Tests: `AnActionChangedBetweenItsReadAndTheCommit_Is409ChangeConflict_AndNeitherRowChanges`,
+   `AnActionWhoseRowVersionCannotBeRead_Is500CheckFailed_AndNothingIsWritten`; the matching-date and builder tests assert the condition and
+   version. Mutation (condition dropped from `BaseDateUpdate`): 5 of 56 fail (the 409 test, the 3 matching-date cases, the builder test).
+2. **No filing type is 400** (`cb3d3c8dbd`). With an Action present, no filing type answers 400 `ip_filing_type_required` ("Set the filing
+   type before changing a base date of a right whose creating Action has been raised. Nothing was changed."; new
+   `IpBaseDateRule.Occasion.SettingRaisedBaseDate`); a null, empty or unknown code stays 500. Test:
+   `WithAnAction_NoFilingType_Is400FilingTypeRequired_AndNothingIsWritten` (the case left the 500 theory). Mutation (back to 500): 1 fails.
+3. **The skipped foreign row is visible** (`b86dff421b`). A foreign row at one id beside the application's Action at the other is still
+   skipped and the Action synced, with a Warning `ip_base_date.action_untrusted` naming the foreign row's id only. Test: the foreign-beside
+   case asserts that Warning (and one `engine_not_told`). Mutation (Warning dropped): 1 fails.
+
+Ledger (`018ceb6237`): version-conditional Action update, 400 without a filing type, the foreign-row Warning, current line citations.
+Counts: build 0 errors, 0 warnings; `--filter "FullyQualifiedName~Ip"` 10816 passed, 0 failed, 10 skipped (10814 - 1 moved case + 3 new);
+full ArchTests 3818 passed, 0 failed; `dotnet format whitespace` on the changed .cs files: clean.
+
