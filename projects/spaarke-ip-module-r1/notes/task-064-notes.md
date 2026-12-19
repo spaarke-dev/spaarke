@@ -359,3 +359,36 @@ Conditions 1-7 are confirmed, with condition 1 refined by U2.
 - **Conditions 2, 3 and 5:** agreed. The standing path decides only from the right's stored data, read app-only; its caller passes only a renewal id.
 - **OQ-O1:** uac-r2 prefers (a), paid only on evidence.
 - **Review plan:** 064a gets two Opus passes (decision authority, auth); 064b, c and e one pass each; 064d, the user route, two passes.
+
+## Rules-engine answers R1-R9 (2026-12-19)
+
+Full text with file:line facts: C:\tmp\rules-engine\ip064-answers.md (another session's notes, read against master 1565d30415). Each item is marked SETTLED, OWNER (waits on their owner) or UAC.
+
+How the answers change IP's plan:
+- **R1 (OWNER + UAC).** 410 calls W5 only after the Decision Record exists. The record id is keyed: `rules-renewal-dr-sprk_iprenewal-{renewalId}-{decision}`. **W5 binds the record by recomputing that id** from its own renewalId and decision, which also binds the period (a period-3 Pay record cannot pass for period 4).
+  - Instruction Tasks do not go through the Signal Decide lane: the engine adds its own keyed decision route, and its owner must agree. The engine route checks the caller's Write on the Task and the renewal.
+  - IP must EXPORT the W3 id function of (right, design item, period), so the engine never looks the id up.
+  - 410 order: caller checks → app-only Task checks → preflight openPeriodNumber == N → keyed record → W5 closure entry → close the instruction Task → RecordAsync(Period=N).
+  - W5 Unavailable → 503 with the record kept; Refused → 409.
+- **Completion raise narrowed.** W5's (a) closure and (c) outcome entries do NOT raise IpRenewalCompletion; the engine records the completion from its own close. IP raises only when IP itself made the row terminal: the standing path and the payment route. W3 does NOT raise for paid-by-another-channel; 405 records that itself, with base date = its due date.
+- **R2 (UAC).** A §3.6 MINOR: a separate pinned W5 outcome entry. Order: close the Task → W5 outcome → RecordAsync(Period=N). **W5 verifies the closed Task through an engine confirmation seam** (406's IEngineRunConfirmation pattern), never trusting the call.
+- **R3.** The intake is IpActionEntry-shaped. It checks the recorded state through IP's trusted facts, and the renewalId against IP's W3 id.
+- **R4.** The intake closes period N's open trusted Tasks (cause Action, person-less run kind). The miss sweep never reads IP state.
+- **R5 (OWNER confirm).** DO_NOT_RENEW → the W3 row and NO Tasks. PAY_AUTO, ASK and MONITOR_ONLY keep the due Task; completing it is the evidence (OQ-O1(a)).
+- **R6 (OWNER + UAC).** The planner reads asset.renewalScope.code:
+  - OFF → plans nothing;
+  - MONITOR_ONLY → row and due/grace Tasks, no instruction Task, standing decision ignored;
+  - a missing fact → plans nothing.
+
+  An explicit RIGHT/FAMILY value beats the engine's settings, and DEFAULT defers to them (FR-26). W3 backstops only the record level. Contract §3.3's scope row should cite FR-26. Known limit: a scope change leaves existing open Tasks until a recalculation.
+- **R7 (SETTLED).** StandingDecision is added to RaiseRenewalIntent as a cross-check only. W3 refuses before commit on a mismatch with `ip_renewal.standing_mismatch` (final). **First fix:** CyclePlanner treats periods below fromPeriod as undecided, while contract §1.12 resolves them from the next level up. IP adds `renewalInstruction.belowFromPeriod {code, source}` to the fact document (1.5.0).
+- **R8 (OWNER, legal).** Abandon writes no stage. ABANDON = the record + W5 ABANDON + the instruction Task closed Abandoned + a period-keyed LAPSE_INSTRUCTED. Closed + LAPSED follows the office confirmation (W2). A manual Lapsed close through the stage route is fine. The engine needs a "right closed → close its engine Tasks" rule (their owner).
+- **R9 (UAC).** A NEW IP task for W2's IP seam: caller-pinned to 405's IpStageWriteHandler, payload built FromIntent, under IpStageChange's rules and the right's lease, Confirm-gated through an engine confirmation seam (never a payload flag); a manual stage newer than the source Action wins. It is a precondition for the miss sweep's grace remedy on IP rights.
+- **Engine-side defects they fix:** ClosureService.cs:428 passes no Period (two completion Actions); CompletionActionKey and the RaiseRenewal intent id omit the design item; no released rule declares an instruction Task; US maintenance due Tasks record LAPSE_INSTRUCTED without W5.
+
+**Effect on IP slices:**
+- **064a:** W5 record binding by the recomputed id; the exported W3 id function; the closure entry's caller check stays in the factory (uac-r2 U2) and is also made on the engine route.
+- **064b:** raises only from the standing path and the payment route.
+- **064a/064c:** the outcome entry waits on the engine confirmation seam; until then its pin stays empty, and it is tested with a stub confirmation.
+- **064c:** adds belowFromPeriod and the standing cross-check.
+- **New IP task (W2 seam):** to add to TASK-INDEX after owner agreement.
