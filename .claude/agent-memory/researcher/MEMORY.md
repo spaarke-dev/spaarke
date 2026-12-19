@@ -160,3 +160,28 @@
 - [Law-dept benchmarks + OCG provisions](law-dept-benchmarks-ocg-2026-11-03.md) — ACC 2025 medians by revenue band; RRR rates
 - [SPE container type limit/delete](spe-container-type-limit-delete-2026-11-16.md) — 25/tenant, standard not deletable, create
 - [Ribbon-to-PCF hand-off + home-grid host](pcf-ribbon-handoff-q1-q6-2026-12-03.md) — no documented call; custom events+callback payload; realm UNDOCUMENTED
+
+## Legal accelerator / Copilot / Cowork
+- [Cowork output display, links, Workspaces vs Projects (2026-12-02)](cowork-output-display-and-workspaces-2026-12-02.md) — HTML preview documented but no auto-open; Workspaces = renamed Notebooks, Frontier, no API found
+- [Copilot in Word/Excel/PPT (11-27)](office-apps-copilot-edit-code-skills-2026-11-27.md) — Edit GA; code docs Excel-only; MCP connectors documented in apps; Word skills undocumented
+- [Chat/Cowork/agents surfaces (11-27)](chat-cowork-agents-surfaces-2026-11-27.md) — Chat skills GA Premium, closed sandbox; Cowork runtime undocumented; no Office.js; IB tenants blocked
+- [Extension routes by surface (11-27)](copilot-extension-routes-by-surface-2026-11-27.md) — federated MCP connector only route documented in Office apps; add-in agent actions cancelled 06-17; MCP cert needs secret
+- [Cowork vs SPE file bytes (11-26)](cowork-access-to-spe-file-bytes-2026-11-26.md) — no native path; base64 contract is input-only; stage to OneDrive
+- [Declarative agents in Word (2026-11-09)](declarative-agents-in-word-2026-11-09.md) — DA v1.9; plain-text doc, tables lost; no text edit; 1 DA + skills > many DAs
+- [Word saved playbooks (11-06)](word-saved-playbooks-org-sharing-2026-11-06.md) — per-review .docx only; no org library
+- [Harvey Vault vs Legora Tabular (11-06)](harvey-vault-legora-tabular-review-2026-11-06.md) — limits; no playbook grid
+- [GitHub+HF delta sweep (11-05)](github-hf-delta-sweep-cowork-mcp-2026-11-05.md) — kesslernity Skip; singlefile samples
+- [Cowork spending policy (11-05)](cowork-monthly-limit-spending-policy-2026-11-05.md) — per-user credits; reset 1st UTC
+- [Cowork visual outputs (11-05)](cowork-visual-outputs-2026-11-05.md) — Adaptive Card contract undocumented
+- [Word vs Cowork plugin kinds (11-02)](word-vs-cowork-plugin-kinds-harvey-legora-tuning-2026-11-02.md) — partner legal = MCP connectors
+- [Word won't run plugin skills (11-02)](word-plugin-skills-not-executed-2026-11-02.md) — no 3P skill loader
+- [Word pane plugins/playbooks (10-31)](word-copilot-pane-plugins-playbooks-addin-2026-10-31.md) — Plugins menu; no Copilot API
+- [Cowork built-ins + specialists (10-31)](cowork-builtin-skills-and-specialist-agent-patterns-2026-10-31.md) — persona panel in one skill
+- [Legal skill content sources (10-31)](legal-skill-content-sources-2026-10-31.md) — OpenAgreements Apache; ContractNLI CC BY
+- [Word vs Cowork legal boundary (10-31)](word-vs-cowork-legal-boundary-and-onboarding-2026-10-31.md) — USL vs credits
+- [Skill engines + licences (10-31)](skill-engines-precedent-licences-2026-10-31.md) — Anthropic doc skills proprietary
+- Cowork 10-30: [MCP Apps guide](cowork-mcp-apps-author-guide-2026-10-30.md) (64 KiB, 60/min) · [skill runtime](cowork-skill-runtime-and-mvp-claims-2026-10-30.md) (50 cap) · [SPE/playbooks](cowork-spe-playbooks-automation-2026-10-30.md) (no native SPE)
+- [Copilot UX components + kit (10-29)](copilot-ux-components-and-kit-package-anatomy-2026-10-29.md) — SPFx UX components; package anatomy
+- [Copilot for Legal mechanics (10-29)](copilot-for-legal-mechanics-walkthrough-2026-10-29.md) — playbook .docx -> Run Review
+- [Copilot legal taxonomy (10-29)](copilot-legal-taxonomy-and-practice-pack-dev-refs-2026-10-29.md) — Word plugin + Legal for Cowork
+- [Practice-pack sources (10-29)](practice-pack-content-sources-2026-10-29.md) — mike-workflows MIT
