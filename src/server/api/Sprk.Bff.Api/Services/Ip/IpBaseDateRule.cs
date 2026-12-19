@@ -118,6 +118,9 @@ internal static class IpBaseDateRule
     /// <summary>The create's check-failed text (500 <see cref="IpErrorCodes.CheckFailed"/>): nothing of the right was written.</summary>
     internal const string CreateCheckFailedDetail = "A check could not be completed, so nothing was created.";
 
+    /// <summary>The server-log code of a filing-type read that faulted on the create (<see cref="PreWriteRefusal.LogCode"/>, Warning).</summary>
+    internal const string ReadFaultCode = "ip_base_date.read_fault";
+
     /// <summary>The create path's pre-write rule over <see cref="CheckCreateAsync"/>: registered on the right after its checks, before the number.</summary>
     internal static readonly PreWriteRule CreateRule = IpRuleRow.Rule(
         new NamedRule("IpActiveCreateBaseDate",
@@ -169,7 +172,11 @@ internal static class IpBaseDateRule
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            filingType = null;
+            // uac-r2 (dateless active create, pass 1 F3): a faulted read fails closed with its own server-log code (codes only, never the
+            // fault's text); nothing of the right is written.
+            return PreWriteResult.Refuse(PreWriteRefusal.Undecided(IpErrorCodes.CheckFailed, CreateCheckFailedDetail)
+                with
+            { LogCode = ReadFaultCode });
         }
 
         // The column must be in the answer: a reader that could not see it (or no reader, or no row) is undecided, never "empty".

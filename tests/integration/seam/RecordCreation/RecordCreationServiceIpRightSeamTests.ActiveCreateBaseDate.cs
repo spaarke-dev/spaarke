@@ -187,6 +187,35 @@ public sealed partial class RecordCreationServicePipelineSeamTests
             warning.Message.Should().NotContain(code, "codes of the log's own, never the filing type's text");
     }
 
+    [Theory]
+    [InlineData("one_member_family")]
+    [InlineData("named_family")]
+    public async Task AnActiveCreate_WhoseFilingTypeCodeReadFaults_Is500CheckFailed_NothingIsWritten_AndLogsTheReadFaultCode(string path)
+    {
+        // uac-r2 pass 1 F3: the rule's own read of the code (the classification check reads the same row, without this column) throws.
+        ActiveCreateWorld();
+        _user.ThrowOn = p => p.Contains("sprk_ipfilingtype_refs(", StringComparison.Ordinal)
+                             && p.Contains(IpCreatingActionRaiser.CreatingActionCodeColumn, StringComparison.Ordinal)
+            ? new TimeoutException("filing type read timed out at 10.0.0.7")
+            : null;
+        var family = path == "named_family" ? IpExistingFamily : (Guid?)null;
+
+        var outcome = await Service().CreateAsync(
+            ActiveRightRequest(IpStageFiled, IpFilingType, family, null, FilingDate), AsCaller(), CancellationToken.None);
+
+        outcome.Refusal.Should().NotBeNull();
+        outcome.Refusal!.Code.Should().Be(IpErrorCodes.CheckFailed);
+        outcome.Refusal.Kind.Should().Be(RecordCreationRefusalKind.Undecided);
+        var problem = Problem(outcome, IpFamilyInvariant.RightTable);
+        problem.Status.Should().Be(StatusCodes.Status500InternalServerError);
+        problem.Detail.Should().Be("A check could not be completed, so nothing was created.");
+        NothingLeftWritten();
+        var warning = _logger.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning && e.Message.Contains("IpActiveCreateBaseDate", StringComparison.Ordinal)).Subject;
+        warning.Message.Should().Contain(IpBaseDateRule.ReadFaultCode).And.Be(warning.Message.Replace("10.0.0.7", string.Empty, StringComparison.Ordinal),
+            "codes only, never the fault's text");
+        IpBaseDateRule.ReadFaultCode.Should().Be("ip_base_date.read_fault");
+    }
+
     [Fact]
     public async Task AnActiveCreate_WhoseFilingTypeAnswersWithoutTheCodeColumn_Is500CheckFailed_NeverEmptyOrNone()
     {
