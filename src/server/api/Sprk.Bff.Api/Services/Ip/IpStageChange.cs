@@ -171,7 +171,7 @@ internal static class IpStageChange
 
         // ── The stored right, as the caller ──────────────────────────────────────────────────────────────────────────
         // Task 062: the right's two base dates ride along on the row's JSON (never in the values the checks see).
-        var (stored, readFailure) = await IpKeyFieldChange.ReadStoredAsync(entity, id, user, traceId, ct, BaseDateColumns).ConfigureAwait(false);
+        var (stored, readFailure) = await IpKeyFieldChange.ReadStoredAsync(entity, id, user, traceId, ct, IpBaseDateRule.BaseDateColumns).ConfigureAwait(false);
         if (readFailure is not null)
             return readFailure;
 
@@ -306,10 +306,6 @@ internal static class IpStageChange
             ? IpKeyFieldChange.Problem(StatusCodes.Status404NotFound, IpErrorCodes.RecordNotFound, "The record was not found.", traceId)
             : IpKeyFieldChange.CallerFailure(written, traceId);
     }
-
-    /// <summary>The right's two base dates (task 062): the columns the rules engine's creating Action runs its deadlines from.</summary>
-    private static readonly IReadOnlyList<string> BaseDateColumns =
-        [Engine.IpCreatingActionRaiser.FilingDateColumn, Engine.IpCreatingActionRaiser.NationalPhaseEntryDateColumn];
 
     /// <summary>
     /// Task 062 (owner decision 2026-12-17: "yes required to move out of planned"; uac-r2 pass 1 F1): a routine move OUT of Planned needs THE base

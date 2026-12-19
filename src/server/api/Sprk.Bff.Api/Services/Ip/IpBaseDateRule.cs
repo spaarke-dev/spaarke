@@ -61,6 +61,13 @@ internal static class IpBaseDateRule
         UnknownCode,
     }
 
+    /// <summary>
+    /// The right's two base dates (the columns <see cref="Engine.IpCreatingActionRaiser.BaseDateColumnOf"/> maps a code to). Fixed after create on
+    /// every generic update path (<c>RecordTableRules.Ip.cs</c>, B4); changed only by the typed base-date change (<c>IpBaseDateChange</c>).
+    /// </summary>
+    internal static readonly IReadOnlyList<string> BaseDateColumns =
+        [Engine.IpCreatingActionRaiser.FilingDateColumn, Engine.IpCreatingActionRaiser.NationalPhaseEntryDateColumn];
+
     /// <summary>The verdict, with the date column a <see cref="VerdictKind.BaseDateRequired"/> names.</summary>
     internal sealed record Verdict(VerdictKind Kind, string? DateColumn = null);
 
