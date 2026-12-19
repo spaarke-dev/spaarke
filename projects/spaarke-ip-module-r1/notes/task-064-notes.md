@@ -431,3 +431,13 @@ Source: work/spaarke-rules-engine-r1-ip064 at c5f20d559b, projects/spaarke-rules
 **Open:**
 - whether the engine supplies the grace end per period, or IP derives it from a rule fact (prefer the engine);
 - whether "Will lapse" also applies to MONITOR_ONLY rights (proposed: no; no decision is recorded there).
+
+## rules-engine reply on Will Lapse and base date (2026-12-19)
+- (a) RaiseRenewalIntent already carries `GraceEnd` (LocalDate?, null = no grace); no MINOR needed. IP maps it through FromIntent onto the row. Null → lapse date = due date.
+- (b) The automatic lapse raises LAPSED (distinct from LAPSE_INSTRUCTED). 405 closes the chain's remaining engine Tasks (K3).
+- (c) The engine plans nothing after DO_NOT_RENEW or ABANDON (405 changes the planner). W3 `ip_renewal.after_abandon` is the backstop. A race row is Cancelled through W5.
+- (d) IP drafts the contract §3.4 step 7 MINOR; office confirmation becomes office status only.
+- MONITOR_ONLY: no Will lapse (agreed).
+- **R1 / U2:** the caller check moves to the engine route: Write on the renewal as the caller, the record's confirmed-by equal to the checked caller, the id recomputed, and W5's closure factory pinned to their route only. **064a must state that ONE check exists, not two.**
+- **Base date:** a separate gateway signal BaseDateChanged(rightId, actionEventId) (a new engine task, tied to H-3). Meanwhile IP updates the creating Action's sprk_basedate in the same commit and logs `ip_base_date.engine_not_told`. Being built on the dateless branch.
+- **uac-r2's early flags on IpWillLapseSweep:** answered in `ip-will-lapse-sweep-design.md` (sent to uac-r2 before build). **W5 requirement:** the instruction record's content carries the period's due date and grace end.

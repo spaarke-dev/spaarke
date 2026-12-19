@@ -1,0 +1,69 @@
+# IpWillLapseSweep — design note (for uac-r2 review before build)
+
+> Status: DRAFT 2026-12-19. Owner decision (relayed by rules-engine-r1): after do-not-pay or abandon, the right shows "Will lapse"; once the due date plus grace has passed, a Decision Record documenting the instruction is created automatically with no wizard, and the right lapses. Part of task 064 (slice 064f). Nothing is built yet.
+
+## 1. What it does
+Once a day, for each right whose renewal period was finally decided ABANDON or DO_NOT_RENEW and whose lapse date has passed, it:
+- writes one keyed Decision Record documenting the lapse, with a system decider;
+- moves the right to Closed with closed reason LAPSED;
+- sets the renewal's pipeline to Lapsed;
+- raises IpRenewalCompletion with outcome LAPSED. Rules 405 closes the period chain's remaining engine Tasks, K3 only.
+
+## 2. Trigger
+- An ADR-036 `IScheduledJob`, daily. It holds a per-run lease (the scheduled-job lease), plus the per-right lease the renewal writer uses while it handles that right.
+- Idempotent per (right, period) by the keyed record id: `ip-lapse-dr-sprk_iprenewal-{renewalId}`.
+
+## 3. Facts and trust (no user-editable column decides)
+The stage "Will lapse" on the right is NOT a selection fact. It is person-writable through the stage route, and natively until DEF-40, so it is used only as a display.
+
+**Selection.** It candidates on sprk_iprenewal rows with outcome Abandoned. That is a narrowing read only; every candidate is then verified as follows.
+
+1. **The row is app-written at its W3 id:** IpRenewalHistory's trust (created by the app user; id == W3 id(right, design item, period)).
+2. **The instruction is proven by an app-created Decision Record:**
+   - Its id is RECOMPUTED, never read from a column: `rules-renewal-dr-sprk_iprenewal-{renewalId}-{ABANDON|DO_NOT_RENEW}` for user and engine-route decisions, or W5's standing-path keyed id for standing instructions.
+   - It exists, was created by the app user, regards the right, and carries the matching decision code.
+   - No record → skip (`ip_lapse.no_instruction_record`, counted).
+3. **The lapse date comes from the instruction record's content, not the row:** the record names the period's due date and grace end as decided. Decision Records are append-only and app-created, so the date is as trusted as the decision.
+   - The record's content therefore gains the due date and grace end (a W5 requirement, recorded for 064a, and for the engine route's keyed entry in 410).
+   - The row's sprk_graceend (stored from RaiseRenewalIntent.GraceEnd via FromIntent) is a cross-check only. A mismatch → skip (`ip_lapse.grace_mismatch`, counted).
+   - GraceEnd null → the lapse date is the due date.
+4. **The right is read, and must be:** app-readable, not Closed, and with no PAY decision record for the same period (a later reversal). Otherwise → skip with a code.
+5. **The lapse date has passed:** compared in the right's office time zone if the engine's dates are office-local; otherwise UTC date. To confirm with rules-engine.
+
+## 4. The Decision Record
+- App-created, at the keyed id, with an origin stamp (e.g. `origin=ip_will_lapse_sweep`).
+- Decider: **system, recorded as system.** No person is invented; decided-by is empty, and the actor is System.
+- Content names the right, the period number, the due date, the grace end and the basis: "the instruction {decision} recorded in {instruction record id} on {date}".
+- Subject is the right (U-ruling from 064).
+- A retry finds the record existing and resumes the remaining steps.
+
+## 5. The write
+Under the per-right lease, re-read the right and the renewal. Then make one ExecuteTransaction:
+- the right → Closed with closed reason LAPSED, conditional on the right's row version, under IpStageChange's rules;
+- the renewal → pipeline Lapsed, conditional on its row version.
+
+A version mismatch means re-judge from §3, never write blind. After the commit, raise IpRenewalCompletion(LAPSED).
+
+The order is: record, then transaction, then raise. Each step is idempotent, so a crash between steps resumes on the next run.
+
+## 6. Safety
+- **Kill switch:** `Ip:WillLapseSweep:Mode` = Off | Report | Apply, default Off in every environment.
+  - **Report** runs §3 and logs what it WOULD do: counts per code, plus ids in the run log only.
+  - **Turn-on** to Report, then Apply, needs the owner's go per environment, as for the engine's miss sweep.
+- **Coded, counted outcomes:**
+  - lapsed;
+  - `skip.no_instruction_record`, `skip.grace_mismatch`, `skip.reversed`, `skip.already_closed`, `skip.not_due`;
+  - `fault` (per-right catch with LogError(ex); the run continues).
+- **Logs:** codes and ids only (ADR-015).
+- **-Verify:** a script lists rights in Will lapse past their lapse date with no lapse record. The result is counts in the console, ids in the run log only.
+
+## 7. Reversal after an automatic lapse (payment arrives late)
+- The sweep never reverses.
+- A person with Write on the right reinstates it through the typed stage route (PATCH /api/ip/rights/{id}/stage). The move is from Closed to the stage before lapse; this already requires the base date (dateless B3) and raises CONFIRMED (AlreadyRaised).
+- Reinstatement after a lapse is legally a restoration, so it is a NON-ROUTINE stage change: it needs a Decision Record, as 023's non-routine close does. The decider is the checked caller.
+- The renewal row keeps its Lapsed pipeline. A new period starts only when the engine replans after the reinstatement Action. Engine contract point to confirm with rules-engine.
+
+## 8. Open
+- **O-1.** Is the date comparison in office-local or UTC? Rules-engine to say which its GraceEnd is.
+- **O-2.** Do W5's standing-path records use the same keyed-id shape? To settle in 064a.
+- **O-3.** Who can see the lapse record: the right's readers (as for other IP decision records)?
