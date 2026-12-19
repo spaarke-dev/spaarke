@@ -3038,15 +3038,21 @@ public partial class RouteAuthorizationGuardTests
             + "Task 062: after the committed move out of Planned, the creating Action (CONFIRMED) is written app-only as an sprk_event (a fixed body; AppendTo on the right is checked as the caller first, IpCreatingActionRaiser) and handed to the rules engine; a failure never changes this answer."),
         new HandlerDecision("PATCH /api/ip/rights/{id:guid}/base-date", "ChangeBaseDateAsync", "IDataverseUserClient",
             new[] { "IpBaseDateChange.ApplyAsync" },
-            "spaarke-ip-module-r1 B4 (owner rule 2026-12-17; uac-r2 option (b)): the shape is refused before any I/O (IpBaseDateChange.cs:102 ParseChange: sprk_filingdate "
+            "spaarke-ip-module-r1 B4 (owner rule 2026-12-17; uac-r2 option (b)): the shape is refused before any I/O (IpBaseDateChange.cs:84 ParseChange: sprk_filingdate "
             + "and sprk_nationalphaseentrydate only, each yyyy-MM-dd or null); the stored right is read AS THE CALLER through IDataverseUserClient "
-            + "(IpBaseDateChange.cs:109, IpKeyFieldChange.ReadStoredAsync; a 403 or 404 is the one 404); Write on the right is asked AS THE CALLER through CallerRecordAccessProbe (OBO "
-            + "RetrievePrincipalAccess, IpBaseDateChange.cs:115 and :187, as the stage change's non-routine close asks it: a denial is 403, an unknown "
+            + "(IpBaseDateChange.cs:137, IpKeyFieldChange.ReadStoredAsync; a 403 or 404 is the one 404); Write on the right is asked AS THE CALLER through CallerRecordAccessProbe (OBO "
+            + "RetrievePrincipalAccess, IpBaseDateChange.cs:143 and :323, as the stage change's non-routine close asks it: a denial is 403, an unknown "
             + "answer 500 ip_check_failed, nothing written); a clear of an active right's date reads its filing type's creating-action code AS THE CALLER "
-            + "(IpBaseDateChange.cs:122, IpStageChange.CallerBaseDateVerdictAsync) and refuses clearing the date the code needs (400 ip_base_date_required); only then the application "
-            + "writes the two date columns (IpBaseDateChange.cs:145, IGenericEntityService.UpdateIfRowVersionMatchesAsync), conditional on the version read in this request, so a stage "
-            + "change committed in between is a 409. The dates are not field-secured (IpBaseDateChangeFieldSecurityGuardTests). Known limit: rights checked "
-            + "before the write can change in between."),
+            + "(IpBaseDateChange.cs:150, IpStageChange.CallerBaseDateVerdictAsync) and refuses clearing the date the code needs (400 ip_base_date_required). "
+            + "B4 engine base-date sync (IpBaseDateChange.cs:172 ActionsToSyncAsync): when the change SETS the date the right's filing-type code names (the code read AS THE CALLER, "
+            + "IpStageChange.CallerCreatingActionCodeAsync) and the right has a creating Action, the Action is found only at 062's deterministic ids (:250 "
+            + "IpCreatingActionWriter.ActionIdOf, read app-only by primary key) and must pass 062's trust check (:298 IsAppWrittenActionOf: created by the application, not on a "
+            + "user's behalf, regarding this right), else 500 ip_check_failed with nothing written. Only then the application writes: the two date columns alone "
+            + "(IpBaseDateChange.cs:183, IGenericEntityService.UpdateIfRowVersionMatchesAsync), or, with an Action to keep in step, the right's version-conditional update and the "
+            + "Action's sprk_basedate alone (IpCreatingActionWriter.BaseDateUpdate, the same value) in ONE ExecuteTransaction (:190); either way conditional on the version read in this "
+            + "request, so a stage change committed in between is a 409 with nothing written. The dates are not field-secured (IpBaseDateChangeFieldSecurityGuardTests); the "
+            + "Action update's one caller is pinned (IpCreatingActionWriterGuardTests). Known limits: rights checked before the write can change in between; the rules engine is "
+            + "not told of a synced Action (Warning ip_base_date.engine_not_told, :213)."),
         // ---- IP module lookups: added by spaarke-ip-module-r1 task 028 (allowed-parents is credited by its record filter, so it has no entry) ----
         new HandlerDecision("GET /api/ip/lookups/offices", "OfficesAsync", "IDataverseUserClient", Array.Empty<string>(),
             "spaarke-ip-module-r1 task 028 (FR-19 step 3): the shape is refused before any I/O (IpLookupEndpoints.cs:188 ipType, filingType); the filing types and "
