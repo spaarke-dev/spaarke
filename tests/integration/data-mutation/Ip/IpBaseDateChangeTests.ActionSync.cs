@@ -300,7 +300,6 @@ public sealed partial class IpBaseDateChangeTests
     [Theory]
     [InlineData("null_code")]
     [InlineData("unknown_code")]
-    [InlineData("no_filing_type")]
     [InlineData("code_read_fails")]
     public async Task WithAnAction_ACodeThatCannotBeDecided_Is500CheckFailed_AndNothingIsWritten(string state)
     {
@@ -313,9 +312,6 @@ public sealed partial class IpBaseDateChangeTests
             case "unknown_code":
                 Code("SOMETHING.ELSE");
                 break;
-            case "no_filing_type":
-                StoredRight["_sprk_filingtypeid_value"] = null;
-                break;
             default:
                 _caller.Faulted.Add($"sprk_ipfilingtype_refs({FilingType:D})");
                 break;
@@ -325,6 +321,22 @@ public sealed partial class IpBaseDateChangeTests
 
         problem.StatusCode.Should().Be(StatusCodes.Status500InternalServerError);
         problem.ProblemDetails.Extensions["errorCode"].Should().Be(IpErrorCodes.CheckFailed);
+        _writes.Should().BeEmpty();
+        ActionUntouched();
+    }
+
+    [Fact]
+    public async Task WithAnAction_NoFilingType_Is400FilingTypeRequired_AndNothingIsWritten()
+    {
+        AddAction(IpCreatingTrigger.Confirmed);
+        StoredRight["_sprk_filingtypeid_value"] = null;
+
+        var problem = (await ChangeLogged("""{"sprk_filingdate":"2026-04-01"}""")).Should().BeOfType<ProblemHttpResult>().Subject;
+
+        problem.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+        problem.ProblemDetails.Extensions["errorCode"].Should().Be(IpErrorCodes.FilingTypeRequired);
+        problem.ProblemDetails.Detail.Should().Be(
+            "Set the filing type before changing a base date of a right whose creating Action has been raised. Nothing was changed.");
         _writes.Should().BeEmpty();
         ActionUntouched();
     }

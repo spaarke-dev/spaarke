@@ -50,6 +50,9 @@ internal static class IpBaseDateRule
 
         /// <summary>B4: the key-field change giving a right in an active stage another filing type (<see cref="IpKeyFieldChange"/>).</summary>
         ChangingFilingType,
+
+        /// <summary>B4 engine base-date sync: the typed base-date change setting a date of a right whose creating Action was raised.</summary>
+        SettingRaisedBaseDate,
     }
 
     /// <summary>What <see cref="Decide"/> came to.</summary>
@@ -126,6 +129,7 @@ internal static class IpBaseDateRule
         Occasion.ActiveCreate => "creating the right in an active stage",
         Occasion.ClearingBaseDate => "clearing a base date of a right in an active stage",
         Occasion.ChangingFilingType => "changing the filing type of a right in an active stage",
+        Occasion.SettingRaisedBaseDate => "changing a base date of a right whose creating Action has been raised",
         _ => throw new ArgumentOutOfRangeException(nameof(occasion)),
     };
 

@@ -45,8 +45,8 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// regarding this right); when a row is there but none passes, the whole change is 500 <see cref="IpErrorCodes.CheckFailed"/> (Warning
 /// <see cref="ActionUntrustedCode"/>), nothing written. The update sets <c>sprk_basedate</c> only
 /// (<see cref="IpCreatingActionWriter.BaseDateUpdate"/>, whose one caller this is). A clear, a change of the other date, a <c>NONE</c> code or
-/// a right with no creating Action (e.g. Planned since create) leaves the Action alone. A filing type whose code cannot be decided while an
-/// Action is there fails closed (500).</para>
+/// a right with no creating Action (e.g. Planned since create) leaves the Action alone. With an Action there, no filing type is 400
+/// <see cref="IpErrorCodes.FilingTypeRequired"/> and a code that cannot be read, is empty or names no known date fails closed (500).</para>
 /// <para><b>The engine is not told yet.</b> After a committed sync a Warning <see cref="EngineNotToldCode"/> (right and Action ids) makes the
 /// gap countable: the rules engine has no "base date changed" signal yet, so the Action's existing run is not recalculated.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <see cref="IpStageChange"/>, <see cref="IpKeyFieldChange"/> (typed changes
@@ -270,11 +270,18 @@ internal static class IpBaseDateChange
             return ([], readFailure);
         if (code is not null && string.Equals(code.Trim(), IpCreatingActionRaiser.NoActionSentinel, StringComparison.Ordinal))
             return ([], null);
-        if (noFilingType || IpCreatingActionRaiser.BaseDateColumnOf(code) is not { } column)
+        // No filing type is a state the user can fix: 400, as the route answers it elsewhere (uac-r2). A null or unknown code stays 500.
+        if (noFilingType)
+        {
+            logger.LogWarning("{Tag} {Id} refused: {Code} (traceId={TraceId})", Tag, id, IpErrorCodes.FilingTypeRequired, traceId);
+            return ([], IpKeyFieldChange.Problem(StatusCodes.Status400BadRequest, IpErrorCodes.FilingTypeRequired,
+                IpBaseDateRule.FilingTypeRequiredDetail(IpBaseDateRule.Occasion.SettingRaisedBaseDate), traceId));
+        }
+
+        if (IpCreatingActionRaiser.BaseDateColumnOf(code) is not { } column)
         {
             logger.LogWarning("{Tag} {Id}: the creating action's date could not be decided; nothing was changed | Code: {Code} (traceId={TraceId})",
-                Tag, id, noFilingType ? IpErrorCodes.FilingTypeRequired
-                    : string.IsNullOrWhiteSpace(code) ? IpCreatingActionRaiser.NoCodeCode : IpCreatingActionRaiser.UnknownCodeCode, traceId);
+                Tag, id, string.IsNullOrWhiteSpace(code) ? IpCreatingActionRaiser.NoCodeCode : IpCreatingActionRaiser.UnknownCodeCode, traceId);
             return ([], CheckFailed());
         }
 
