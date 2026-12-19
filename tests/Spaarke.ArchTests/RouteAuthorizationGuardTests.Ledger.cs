@@ -3005,7 +3005,7 @@ public partial class RouteAuthorizationGuardTests
             + "(CloseOpenSignalsAsync, :361): a refused write returns before the closure (:351-358)."),
         new HandlerDecision("PATCH /api/ip/{table}/{id:guid}/key-fields", "ChangeKeyFieldsAsync", "IDataverseUserClient",
             new[] { "IpKeyFieldChange.ApplyAsync" },
-            "spaarke-ip-module-r1 task 021 (owner 2026-12-08, E1): the shape is refused before any I/O (IpKeyFieldChange.cs:143 ParseChange, a closed set of key "
+            "spaarke-ip-module-r1 task 021 (owner 2026-12-08, E1): the shape is refused before any I/O (IpKeyFieldChange.cs:119 ParseChange, a closed set of key "
             + "fields per table); the stored row is read AS THE CALLER through IDataverseUserClient (:154; a 403 or 404 is the one 404); the IP "
             + "checks read the records the change names as the caller (:175, OwnedChildWrite.CallerDisplayRecords); the one write is the "
             + "caller's own PATCH through IDataverseUserClient (:234), conditional on the version read, so Dataverse decides Write, Append "
