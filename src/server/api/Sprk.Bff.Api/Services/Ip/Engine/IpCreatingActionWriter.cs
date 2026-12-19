@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse;
@@ -164,9 +165,17 @@ internal sealed class IpCreatingActionWriter
     /// <summary>Whether this writer wrote <paramref name="held"/> for <paramref name="spec"/>: created by the application's identity, not on a
     /// user's behalf, for the same right and code.</summary>
     private static bool IsOurs(Entity held, IpCreatingActionSpec spec, Guid me) =>
-        WrittenByApplication(held, me)
-        && held.GetAttributeValue<EntityReference>(RightColumn)?.Id == spec.RightId
+        IsAppWrittenActionOf(held, spec.RightId, me)
         && string.Equals(held.GetAttributeValue<string>(TypeCodeColumn), spec.ActionCode, StringComparison.Ordinal);
+
+    /// <summary>
+    /// The trust half of <see cref="IsOurs"/> without the code: <paramref name="held"/> (a row read by <see cref="ReadAtAsync"/>) was created
+    /// by the application's identity <paramref name="me"/>, not on a user's behalf, and regards right <paramref name="rightId"/>. B4 engine
+    /// base-date sync: <see cref="IpBaseDateChange"/> updates only such a row.
+    /// </summary>
+    internal static bool IsAppWrittenActionOf(Entity held, Guid rightId, Guid me) =>
+        WrittenByApplication(held, me)
+        && held.GetAttributeValue<EntityReference>(RightColumn)?.Id == rightId;
 
     private static bool WrittenByApplication(Entity held, Guid me) =>
         me != Guid.Empty
@@ -207,14 +216,33 @@ internal sealed class IpCreatingActionWriter
         _ => throw new ArgumentOutOfRangeException(nameof(trigger)),
     };
 
-    private async Task<Entity?> HolderAsync(Guid id, CancellationToken ct)
+    private Task<Entity?> HolderAsync(Guid id, CancellationToken ct) => ReadAtAsync(_entities, id, ct);
+
+    /// <summary>
+    /// The row at <paramref name="id"/> (an <see cref="ActionIdOf"/> id), read as the application by its primary key only (never a query on a
+    /// user-writable column): the creator, on-behalf-of, right and code columns <see cref="IsOurs"/> judges. <c>null</c> when no row is there.
+    /// </summary>
+    internal static async Task<Entity?> ReadAtAsync(IGenericEntityService entities, Guid id, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(entities);
         var query = new QueryExpression(Table)
         {
             ColumnSet = new ColumnSet(CreatedByColumn, CreatedOnBehalfByColumn, RightColumn, TypeCodeColumn),
             TopCount = 1,
         };
         query.Criteria.AddCondition(IdColumn, ConditionOperator.Equal, id);
-        return (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities.FirstOrDefault();
+        return (await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities.FirstOrDefault();
+    }
+
+    /// <summary>
+    /// B4 engine base-date sync: THE one update of an existing creating Action. It sets <see cref="BaseDateColumn"/> only (never the code, the
+    /// right, the name, the owner or any origin, creator or engine stamp) to <paramref name="baseDate"/>, the value written to the right in the
+    /// same transaction. Its one caller is <see cref="IpBaseDateChange"/> (pinned by <c>IpCreatingActionWriterGuardTests</c>); it sends nothing.
+    /// </summary>
+    internal static UpdateRequest BaseDateUpdate(Guid actionId, DateTime baseDate)
+    {
+        if (actionId == Guid.Empty)
+            throw new ArgumentException("The Action is required.", nameof(actionId));
+        return new UpdateRequest { Target = new Entity(Table, actionId) { [BaseDateColumn] = baseDate } };
     }
 }

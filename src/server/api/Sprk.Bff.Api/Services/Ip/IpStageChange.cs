@@ -353,40 +353,20 @@ internal static class IpStageChange
             "A check could not be completed, so nothing was changed.", traceId);
 
         // sprk_filingtypeid is not required on a right, so "no filing type" is a state the user can fix: say so (400), never a 500.
-        if (!values.TryGetValue(IpIdentity.FilingTypeColumn, out var filingType) || filingType is not Guid filingTypeId || filingTypeId == Guid.Empty)
+        var (noFilingType, code, readFailure) = await CallerCreatingActionCodeAsync(id, values, user, logger, logTag, traceId, ct).ConfigureAwait(false);
+        if (noFilingType)
         {
             logger.LogWarning("{Tag} {Id} refused: {Code} (traceId={TraceId})", logTag, id, IpErrorCodes.FilingTypeRequired, traceId);
             return (null, IpKeyFieldChange.Problem(StatusCodes.Status400BadRequest, IpErrorCodes.FilingTypeRequired,
                 IpBaseDateRule.FilingTypeRequiredDetail(occasion), traceId));
         }
 
-        DataverseUserResponse answer;
-        try
-        {
-            answer = await user.GetAsync(
-                $"sprk_ipfilingtype_refs({filingTypeId:D})?$select={Engine.IpCreatingActionRaiser.CreatingActionCodeColumn}", ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            logger.LogError(ex, "{Tag} the filing type of {Id} could not be read; nothing was changed (traceId={TraceId})", logTag, id, traceId);
-            return (null, CheckFailed());
-        }
-
-        // The column must be in the answer (a selected column comes back, null when empty): a missing property is a malformed answer, not "empty".
-        // With the column absent from the environment EVERY move out of Planned reaches here and is a 500, dated or not (see the deploy note).
-        if (!answer.IsSuccess
-            || answer.Body is not { ValueKind: JsonValueKind.Object } body
-            || !body.TryGetProperty(Engine.IpCreatingActionRaiser.CreatingActionCodeColumn, out var code)
-            || code.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
-        {
-            logger.LogWarning("{Tag} {Id}: the filing type's creating action code could not be read (status {Status}); nothing was changed (traceId={TraceId})",
-                logTag, id, answer.StatusCode, traceId);
-            return (null, CheckFailed());
-        }
+        if (readFailure is not null)
+            return (null, readFailure);
 
         // The one decision (IpBaseDateRule.Decide, the create's too): NONE is the one deliberate exemption (EP-PAT-UP creates no Action); a
         // null, empty or whitespace code is a missing value and a code that names no known date can never be docketed: both fail closed.
-        var verdict = IpBaseDateRule.Decide(code.GetString(), hasDate);
+        var verdict = IpBaseDateRule.Decide(code, hasDate);
         switch (verdict.Kind)
         {
             case IpBaseDateRule.VerdictKind.NoCode:
@@ -400,6 +380,48 @@ internal static class IpStageChange
             default:
                 return (verdict, null);
         }
+    }
+
+    /// <summary>
+    /// The read half of <see cref="CallerBaseDateVerdictAsync"/> (also the base-date change's engine base-date sync, B4): the filing type in
+    /// <paramref name="values"/> and its <c>sprk_creatingactioncode</c> read AS THE CALLER. Answers <c>NoFilingType</c> (nothing read, nothing
+    /// logged: the caller words it), the code as read (null when empty), or the 500 <see cref="IpErrorCodes.CheckFailed"/> of a read that failed
+    /// or a malformed answer (logged here). Nothing is written.
+    /// </summary>
+    internal static async Task<(bool NoFilingType, string? Code, IResult? Failure)> CallerCreatingActionCodeAsync(
+        Guid id, IReadOnlyDictionary<string, object?> values, IDataverseUserClient user, ILogger logger, string logTag, string traceId, CancellationToken ct)
+    {
+        IResult CheckFailed() => IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+            "A check could not be completed, so nothing was changed.", traceId);
+
+        if (!values.TryGetValue(IpIdentity.FilingTypeColumn, out var filingType) || filingType is not Guid filingTypeId || filingTypeId == Guid.Empty)
+            return (true, null, null);
+
+        DataverseUserResponse answer;
+        try
+        {
+            answer = await user.GetAsync(
+                $"sprk_ipfilingtype_refs({filingTypeId:D})?$select={Engine.IpCreatingActionRaiser.CreatingActionCodeColumn}", ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogError(ex, "{Tag} the filing type of {Id} could not be read; nothing was changed (traceId={TraceId})", logTag, id, traceId);
+            return (false, null, CheckFailed());
+        }
+
+        // The column must be in the answer (a selected column comes back, null when empty): a missing property is a malformed answer, not "empty".
+        // With the column absent from the environment EVERY move out of Planned reaches here and is a 500, dated or not (see the deploy note).
+        if (!answer.IsSuccess
+            || answer.Body is not { ValueKind: JsonValueKind.Object } body
+            || !body.TryGetProperty(Engine.IpCreatingActionRaiser.CreatingActionCodeColumn, out var code)
+            || code.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
+        {
+            logger.LogWarning("{Tag} {Id}: the filing type's creating action code could not be read (status {Status}); nothing was changed (traceId={TraceId})",
+                logTag, id, answer.StatusCode, traceId);
+            return (false, null, CheckFailed());
+        }
+
+        return (false, code.GetString(), null);
     }
 
     /// <summary>Whether <paramref name="column"/> is on the stored row with a value (not absent, null or an empty string).</summary>
