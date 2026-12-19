@@ -328,3 +328,34 @@ Answers needed before code:
 5. The completion raise happens after the commit, at least once, keyed `{renewalId}:{outcomeKind}`. A raise fault never changes the write's result, and its codes stay in server logs.
 6. Logs carry ids and codes only. A reason text is stored, never logged.
 7. Off is enforced by the engine before planning and backstopped by W3, with both reading one resolved value.
+
+## uac-r2 rulings on the shape (2026-12-19): AGREE
+
+Conditions 1-7 are confirmed, with condition 1 refined by U2.
+
+- **U1:** the three entry points, each with a private payload constructor built only in its factory (IL newobj scan), with pinned callers:
+  - closure: empty until 410 joins under uac-r2 review;
+  - standing: only IpRenewalPeriodWriter's post-commit member;
+  - outcome: empty until the engine's close path joins under uac-r2 review.
+
+  The internal write path is pinned; CommitAsync is never listed; must-fire and must-not-fire controls.
+- **U2:** the W5 core takes no principal and writes as the app (G5). The closure entry's FACTORY runs in the user's request and checks the caller's Write on the renewal as the user (CallerRecordAccessProbe, impersonated); unknown and denied get the same answer. The core:
+  - takes sprk_decidedbyid from the Decision Record's confirmed-by;
+  - refuses ip_renewal.decision_record_invalid when that is not the checked caller's systemuser;
+  - also checks the record is app-created, regards the renewal's right, and carries a renewal decision code.
+- **U3:** census reason text for the standing case (no person), agreed.
+- **U4:** the invoice route:
+  - Set: Read, Write and Append on the renewal plus Read and AppendTo on the invoice, as the caller.
+  - Secure, Restricted or walled invoices are refused generically; unknown or denied returns 404 on either record; clear needs Write only.
+  - It writes as the app, one column. It goes into the authorization ledger, and the coverage guard covers the column.
+  - **The invoice must relate to the right:** refuse an invoice whose core record (matter, project or work assignment) is not related to the renewal's right or family, with the same generic answer. If no relation exists in the data model, report it for a ruling; do not allow it silently.
+  - A payment route (if OQ-O3(b)) has the same G5 shape: the caller's Write on the renewal, W5's outcome entry with its factory pinned to that route, COMPLETED raised after the commit.
+- **U5:** the W5-only column guard as tabled, also covering the lookup forms (`@odata.bind`, `_x_value`). All eight columns stay in WriterOnlyColumns and MappingProtectedColumns for sprk_iprenewal, with a test.
+- **U6:** every W3 and W5 update is IfRowVersionMatches under the per-right lease. A mismatch is Unavailable ip_renewal.changed, re-read and judged again. There is one shared detector helper, which DecisionRecordWriter uses too. Tests race W3 and W5 on one row.
+- **U7:** the right is the Decision Record's subject (secure-if-any, FiledAndOwnedAsync); the renewal id and period go in the content; the reason is stored, never logged.
+- **U8:** field security on sprk_renewalscope is supported; the owner decides on the IP Administrator. Known limit until then: any IP user can natively switch scope to Off. Conditions now:
+  - (a) the fact source reads scope app-only;
+  - (b) W3's Off refusal and the engine planner read one resolved value from one helper.
+- **Conditions 2, 3 and 5:** agreed. The standing path decides only from the right's stored data, read app-only; its caller passes only a renewal id.
+- **OQ-O1:** uac-r2 prefers (a), paid only on evidence.
+- **Review plan:** 064a gets two Opus passes (decision authority, auth); 064b, c and e one pass each; 064d, the user route, two passes.
