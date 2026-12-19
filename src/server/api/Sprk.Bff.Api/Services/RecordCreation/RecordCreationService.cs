@@ -2696,6 +2696,13 @@ internal sealed partial class RecordCreationService
                 continue;
             }
 
+            // A caller-free rule's server-log reason (PreWriteRefusal.LogCode): codes only, never in the answer.
+            if (refusal.LogCode is { } logCode)
+            {
+                _logger.LogWarning("[RECORD-CREATE] {Rule} refused a {Table}: {Code} | Reason: {LogCode}",
+                    preWrite.Rule.Name, table, refusal.Code, logCode);
+            }
+
             return (MapPreWriteRefusal(refusal, noun), columns);
         }
 

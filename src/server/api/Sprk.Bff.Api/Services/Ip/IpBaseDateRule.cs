@@ -1,0 +1,197 @@
+using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse.Ip.Registration;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.RecordCreation;
+
+namespace Sprk.Bff.Api.Services.Ip;
+
+/// <summary>
+/// spaarke-ip-module-r1 task 062 (owner decision 2026-12-17, "yes required to move out of planned") and its create-path extension (owner
+/// decision 2026-12-17, uac-r2: a right is never created straight into an active stage without its base date): the ONE base-date rule. A
+/// right in an active stage (neither Planned nor Closed) needs THE base date its filing type's creating Action runs from, which
+/// <see cref="Engine.IpCreatingActionRaiser.BaseDateColumnOf"/> (the raiser's own mapping) names; the code <c>NONE</c>
+/// (<see cref="Engine.IpCreatingActionRaiser.NoActionSentinel"/>, EP-PAT-UP) is the one exemption. Used by the stage change
+/// (<c>IpStageChange.BaseDateRefusalAsync</c>, leaving Planned) and by the create (<see cref="CreateRule"/>), so both decide and word the
+/// refusal the same way.
+/// </summary>
+/// <remarks>
+/// <para><b>The decision</b> (<see cref="Decide"/>, pure, after the code was read): a null, empty or whitespace code is a missing value
+/// (<see cref="VerdictKind.NoCode"/>, fail closed, never the exemption); <c>NONE</c> is allowed with no date; a code that maps to no date is
+/// <see cref="VerdictKind.UnknownCode"/> (fail closed, even with a date); otherwise the matching date decides, and the other date never
+/// counts. A right with no filing type is refused before any read (<see cref="FilingTypeRequiredDetail"/>).</para>
+/// <para><b>The create</b> (<see cref="CheckCreateAsync"/>): a right created with no stage, in Planned or Closed is unchanged. A right created in
+/// an active stage (its lifecycle derived exactly as the status rule derives and writes it, <see cref="IpStatusRules.ResolveAsync"/>) with no
+/// filing type is 400 <see cref="IpErrorCodes.FilingTypeRequired"/>; with the matching date missing 400 <see cref="IpErrorCodes.BaseDateRequired"/>
+/// naming the date; a filing type whose code cannot be read, is null or empty, or names no known date is 500 <see cref="IpErrorCodes.CheckFailed"/>
+/// (the last two with the raiser's Warning codes as <see cref="PreWriteRefusal.LogCode"/>). It is a pre-write rule: it answers before the
+/// right's one write, so nothing of the right is written.</para>
+/// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <c>IpStageChange.BaseDateRefusalAsync</c> (the rule on the stage route)
+/// and the right's create rules (<see cref="IpRightChecks"/>). (2) Extension: the stage change's check reads the stored right and answers an
+/// HTTP result; the create needs the same decision and words as a pre-write rule over the row as it will be, so the decision and the words move
+/// here and both call them (one copy). It is not in <see cref="IpRightChecks"/>, whose list the key-field change also runs: a key-field
+/// change does not move a right into an active stage. (3) Cost of doing nothing: a right created straight into an active stage without its
+/// base date is never docketed (its creating Action is never raised: the raiser decides <c>no_base_date</c>).</para>
+/// <para>ADR-010: a static class; no DI registration. ADR-015: nothing here logs; a refusal names codes and a date's name, never a value.</para>
+/// </remarks>
+internal static class IpBaseDateRule
+{
+    /// <summary>Where the rule is asked: the words of its refusals differ, the decision does not.</summary>
+    internal enum Occasion
+    {
+        /// <summary>The stage change: a move out of Planned (or a first move from no stage) into an active stage.</summary>
+        LeavingPlanned,
+
+        /// <summary>The create: a right created straight into an active stage.</summary>
+        ActiveCreate,
+    }
+
+    /// <summary>What <see cref="Decide"/> came to.</summary>
+    internal enum VerdictKind
+    {
+        /// <summary>The matching date is set, or the code is <c>NONE</c>.</summary>
+        Allowed,
+
+        /// <summary>The matching date (<see cref="Verdict.DateColumn"/>) is missing: 400 <see cref="IpErrorCodes.BaseDateRequired"/>.</summary>
+        BaseDateRequired,
+
+        /// <summary>A null, empty or whitespace code: a missing value, never the exemption. 500 <see cref="IpErrorCodes.CheckFailed"/>.</summary>
+        NoCode,
+
+        /// <summary>A code that names no known date: such a right could never be docketed. 500 <see cref="IpErrorCodes.CheckFailed"/>.</summary>
+        UnknownCode,
+    }
+
+    /// <summary>The verdict, with the date column a <see cref="VerdictKind.BaseDateRequired"/> names.</summary>
+    internal sealed record Verdict(VerdictKind Kind, string? DateColumn = null);
+
+    /// <summary>
+    /// The decision on a code that was read: <paramref name="hasDate"/> answers whether the right has a value in a date column. Pure; the one
+    /// place the code is mapped to its date (<see cref="Engine.IpCreatingActionRaiser.BaseDateColumnOf"/>).
+    /// </summary>
+    internal static Verdict Decide(string? actionCode, Func<string, bool> hasDate)
+    {
+        ArgumentNullException.ThrowIfNull(hasDate);
+        if (string.IsNullOrWhiteSpace(actionCode))
+            return new Verdict(VerdictKind.NoCode);
+        if (string.Equals(actionCode.Trim(), Engine.IpCreatingActionRaiser.NoActionSentinel, StringComparison.Ordinal))
+            return new Verdict(VerdictKind.Allowed);
+
+        var column = Engine.IpCreatingActionRaiser.BaseDateColumnOf(actionCode);
+        if (column is null)
+            return new Verdict(VerdictKind.UnknownCode);
+
+        return hasDate(column) ? new Verdict(VerdictKind.Allowed) : new Verdict(VerdictKind.BaseDateRequired, column);
+    }
+
+    /// <summary>Whether a derived status is ACTIVE: neither Planned nor Closed (the lifecycles the base-date rule and the raise wait on).</summary>
+    internal static bool IsActive(IpStatusRules.Derived derived)
+    {
+        ArgumentNullException.ThrowIfNull(derived);
+        return derived.Lifecycle != IpFilingTypeReader.PlannedLifecycle && !derived.IsClosed;
+    }
+
+    /// <summary>The refusal text of a missing base date: names the date (never its value).</summary>
+    internal static string BaseDateRequiredDetail(string dateColumn, Occasion occasion)
+    {
+        var date = string.Equals(dateColumn, Engine.IpCreatingActionRaiser.FilingDateColumn, StringComparison.Ordinal)
+            ? "filing date"
+            : "national-phase entry date";
+        return $"Set the {date} before {Doing(occasion)}. {NothingWas(occasion)}";
+    }
+
+    /// <summary>The refusal text of a right with no filing type (the type decides which date is needed).</summary>
+    internal static string FilingTypeRequiredDetail(Occasion occasion) => $"Set the filing type before {Doing(occasion)}. {NothingWas(occasion)}";
+
+    private static string Doing(Occasion occasion) => occasion switch
+    {
+        Occasion.LeavingPlanned => "moving the right out of Planned",
+        Occasion.ActiveCreate => "creating the right in an active stage",
+        _ => throw new ArgumentOutOfRangeException(nameof(occasion)),
+    };
+
+    private static string NothingWas(Occasion occasion) => occasion == Occasion.ActiveCreate ? "Nothing was created." : "Nothing was changed.";
+
+    // =====================================================================================
+    // The create
+    // =====================================================================================
+
+    /// <summary>The create's check-failed text (500 <see cref="IpErrorCodes.CheckFailed"/>): nothing of the right was written.</summary>
+    internal const string CreateCheckFailedDetail = "A check could not be completed, so nothing was created.";
+
+    /// <summary>The create path's pre-write rule over <see cref="CheckCreateAsync"/>: registered on the right after its checks, before the number.</summary>
+    internal static readonly PreWriteRule CreateRule = IpRuleRow.Rule(
+        new NamedRule("IpActiveCreateBaseDate",
+            "spaarke-ip-module-r1 (owner decision 2026-12-17): a right created straight into an active stage (neither Planned nor Closed) needs " +
+            "the base date its filing type's creating Action code names (filing date or national-phase entry date) and a filing type; the code " +
+            "NONE needs no date; a code that cannot be read, is empty or names no known date fails closed. Create only."),
+        CheckCreateAsync);
+
+    /// <summary>
+    /// The create-path core: the row as it will be created. Reads the stage (as the status rule does) only when the row names one, and the
+    /// filing type's code only for an active stage, through <paramref name="read"/> (the create's caller reader, as every other right check
+    /// on the create, and as the stage change reads the code).
+    /// </summary>
+    internal static async Task<PreWriteResult> CheckCreateAsync(IpRuleRow row, InvoiceFamilyCoreRecordGuard.RecordLookup? read, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        // Only a right's create: the key-field change reads a STORED status and never moves a right into a stage.
+        if (!string.Equals(row.Table, IpFamilyInvariant.RightTable, StringComparison.OrdinalIgnoreCase) || row.StatusIsStored)
+            return PreWriteResult.Admit;
+
+        // A create with no stage has no status (IpStatus.Evaluate): unchanged; its first stage move is checked by the stage change.
+        if (row.Lookup(IpClassificationRules.StageColumn) is null)
+            return PreWriteResult.Admit;
+
+        // The lifecycle exactly as the status rule derives and writes it (it ran first and admitted the row, so a refusal here is not new).
+        var status = await IpStatusRules.ResolveAsync(row, read, ct).ConfigureAwait(false);
+        if (status.Refusal is { } statusRefusal)
+            return PreWriteResult.Refuse(statusRefusal);
+        if (status.Derived is not { } derived)
+            return PreWriteResult.Refuse(PreWriteRefusal.Undecided(IpErrorCodes.CheckFailed, CreateCheckFailedDetail));
+
+        // Planned (waits for its move out) and Closed (a dead right) need no date: unchanged.
+        if (!IsActive(derived))
+            return PreWriteResult.Admit;
+
+        if (row.Lookup(IpIdentity.FilingTypeColumn) is not { } filingTypeId)
+        {
+            return PreWriteResult.Refuse(PreWriteRefusal.Refused(IpErrorCodes.FilingTypeRequired,
+                FilingTypeRequiredDetail(Occasion.ActiveCreate)));
+        }
+
+        var codeColumn = Engine.IpCreatingActionRaiser.CreatingActionCodeColumn;
+        Entity? filingType;
+        try
+        {
+            filingType = read is null
+                ? null
+                : await read(IpIdentity.FilingTypeTable, filingTypeId, [codeColumn], ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            filingType = null;
+        }
+
+        // The column must be in the answer: a reader that could not see it (or no reader, or no row) is undecided, never "empty".
+        if (filingType is null || !filingType.Attributes.TryGetValue(codeColumn, out var value) || value is not (null or string))
+            return PreWriteResult.Refuse(PreWriteRefusal.Undecided(IpErrorCodes.CheckFailed, CreateCheckFailedDetail));
+
+        var verdict = Decide(value as string, column => HasValue(row, column));
+        return verdict.Kind switch
+        {
+            VerdictKind.Allowed => PreWriteResult.Admit,
+            VerdictKind.BaseDateRequired => PreWriteResult.Refuse(PreWriteRefusal.Refused(IpErrorCodes.BaseDateRequired,
+                BaseDateRequiredDetail(verdict.DateColumn!, Occasion.ActiveCreate))),
+            VerdictKind.NoCode => PreWriteResult.Refuse(PreWriteRefusal.Undecided(IpErrorCodes.CheckFailed, CreateCheckFailedDetail)
+                with
+            { LogCode = Engine.IpCreatingActionRaiser.NoCodeCode }),
+            _ => PreWriteResult.Refuse(PreWriteRefusal.Undecided(IpErrorCodes.CheckFailed, CreateCheckFailedDetail)
+                with
+            { LogCode = Engine.IpCreatingActionRaiser.UnknownCodeCode }),
+        };
+    }
+
+    /// <summary>Whether the row writes a value in <paramref name="column"/> (not absent, cleared or blank text).</summary>
+    private static bool HasValue(IpRuleRow row, string column) =>
+        row.Values.TryGetValue(column, out var value) && value is not null && !(value is string text && string.IsNullOrWhiteSpace(text));
+}

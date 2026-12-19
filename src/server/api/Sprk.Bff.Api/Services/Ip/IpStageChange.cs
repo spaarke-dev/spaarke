@@ -335,7 +335,7 @@ internal static class IpStageChange
         {
             logger.LogWarning("[IP-STAGE-CHANGE] {Id} refused: {Code} (traceId={TraceId})", id, IpErrorCodes.FilingTypeRequired, traceId);
             return IpKeyFieldChange.Problem(StatusCodes.Status400BadRequest, IpErrorCodes.FilingTypeRequired,
-                "Set the filing type before moving the right out of Planned. Nothing was changed.", traceId);
+                IpBaseDateRule.FilingTypeRequiredDetail(IpBaseDateRule.Occasion.LeavingPlanned), traceId);
         }
 
         DataverseUserResponse answer;
@@ -362,36 +362,26 @@ internal static class IpStageChange
             return CheckFailed();
         }
 
-        // NONE is the one deliberate exemption (EP-PAT-UP creates no Action). A null, empty or whitespace code is a missing value: fail closed.
-        var actionCode = code.GetString();
-        if (string.IsNullOrWhiteSpace(actionCode))
+        // The one decision (IpBaseDateRule.Decide, the create's too): NONE is the one deliberate exemption (EP-PAT-UP creates no Action); a
+        // null, empty or whitespace code is a missing value and a code that names no known date can never be docketed: both fail closed.
+        var verdict = IpBaseDateRule.Decide(code.GetString(), column => HasValue(stored.Row, column));
+        switch (verdict.Kind)
         {
-            logger.LogWarning("[IP-STAGE-CHANGE] {Id}: the filing type's creating action code is empty; nothing was changed | Code: {Code} (traceId={TraceId})",
-                id, Engine.IpCreatingActionRaiser.NoCodeCode, traceId);
-            return CheckFailed();
+            case IpBaseDateRule.VerdictKind.Allowed:
+                return null;
+            case IpBaseDateRule.VerdictKind.NoCode:
+                logger.LogWarning("[IP-STAGE-CHANGE] {Id}: the filing type's creating action code is empty; nothing was changed | Code: {Code} (traceId={TraceId})",
+                    id, Engine.IpCreatingActionRaiser.NoCodeCode, traceId);
+                return CheckFailed();
+            case IpBaseDateRule.VerdictKind.UnknownCode:
+                logger.LogWarning("[IP-STAGE-CHANGE] {Id}: the filing type's creating action code names no known base date; nothing was changed | Code: {Code} (traceId={TraceId})",
+                    id, Engine.IpCreatingActionRaiser.UnknownCodeCode, traceId);
+                return CheckFailed();
         }
-
-        if (string.Equals(actionCode.Trim(), Engine.IpCreatingActionRaiser.NoActionSentinel, StringComparison.Ordinal))
-            return null;
-
-        // A code that names no known date can never be docketed: refuse (fail closed), never pass the right silently out of Planned.
-        var column = Engine.IpCreatingActionRaiser.BaseDateColumnOf(actionCode);
-        if (column is null)
-        {
-            logger.LogWarning("[IP-STAGE-CHANGE] {Id}: the filing type's creating action code names no known base date; nothing was changed | Code: {Code} (traceId={TraceId})",
-                id, Engine.IpCreatingActionRaiser.UnknownCodeCode, traceId);
-            return CheckFailed();
-        }
-
-        if (HasValue(stored.Row, column))
-            return null;
 
         logger.LogWarning("[IP-STAGE-CHANGE] {Id} refused: {Code} (traceId={TraceId})", id, IpErrorCodes.BaseDateRequired, traceId);
-        var date = string.Equals(column, Engine.IpCreatingActionRaiser.FilingDateColumn, StringComparison.Ordinal)
-            ? "filing date"
-            : "national-phase entry date";
         return IpKeyFieldChange.Problem(StatusCodes.Status400BadRequest, IpErrorCodes.BaseDateRequired,
-            $"Set the {date} before moving the right out of Planned. Nothing was changed.", traceId);
+            IpBaseDateRule.BaseDateRequiredDetail(verdict.DateColumn!, IpBaseDateRule.Occasion.LeavingPlanned), traceId);
     }
 
     /// <summary>Whether <paramref name="column"/> is on the stored row with a value (not absent, null or an empty string).</summary>
@@ -414,9 +404,7 @@ internal static class IpStageChange
     /// readable lifecycle is not "no stage": it is not treated as Planned. Pure.
     /// </summary>
     internal static bool LeavesPlanned(IReadOnlyDictionary<string, object?> storedValues, IpStatusRules.Derived moved) =>
-        StoredIsPlannedOrHasNoStage(storedValues)
-        && moved.Lifecycle != IpFilingTypeReader.PlannedLifecycle
-        && !moved.IsClosed;
+        StoredIsPlannedOrHasNoStage(storedValues) && IpBaseDateRule.IsActive(moved);
 
     private static bool StoredIsPlannedOrHasNoStage(IReadOnlyDictionary<string, object?> storedValues)
     {

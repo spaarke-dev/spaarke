@@ -284,7 +284,10 @@ public static class ChildRecordEndpoints
                 "The optional query parameter secure=true (sprk_project and sprk_workassignment only) creates the record " +
                 "secure from creation: the caller first needs Write and the table's Share privilege on the record as an " +
                 "ordinary create would make it (the provision-project delegation rule, refused in its 403 shape), and the " +
-                "record is created owned by the Secure Record Owners team and shared to the caller before anything else.")
+                "record is created owned by the Secure Record Owners team and shared to the caller before anything else. " +
+                "An IP right (sprk_ipright) created in an active stage (neither Planned nor Closed) needs the base date its filing " +
+                "type's creating-action code names (400 ip_base_date_required), and a filing type (400 ip_filing_type_required); a code " +
+                "that cannot be read, is empty or names no known date is 500 ip_check_failed. Nothing is created.")
             .Produces(StatusCodes.Status201Created)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
