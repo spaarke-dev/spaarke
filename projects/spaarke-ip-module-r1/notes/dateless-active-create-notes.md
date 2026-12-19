@@ -368,3 +368,73 @@ Still stale, not changed (not asked): the same ledger entry cites `IpKeyFieldCha
 "FullyQualifiedName~Ip"`: 10795 passed, 0 failed, 10 skipped. Full `dotnet test tests/Spaarke.ArchTests`: 3811 passed, 0 failed (the ledger
 test included). Jest `ipRightForm.test.ts` (main checkout's `node_modules`, scratch config): 38 passed. ESLint on `ipRightForm.test.ts`: clean;
 `node --check` on the form script: clean. `dotnet format whitespace` on the changed .cs files: no change.
+
+## B4: engine base-date sync (2026-12-19, same branch; rules-engine-r1's two asks, uac-r2 constraints 1-3)
+
+**Problem.** The typed base-date change corrected the right but left its creating Action (062's app-written `sprk_event`) on the old
+`sprk_basedate`, so the engine's base-date check (#4392) refused it as `base_date_mismatch` for good.
+
+**1. The Action in step** (`IpBaseDateChange.ActionsToSyncAsync`, commit in `ApplyAsync`).
+- When the change SETS the date the right's filing-type code names (`IpCreatingActionRaiser.BaseDateColumnOf`, the code read AS THE CALLER
+  through the new `IpStageChange.CallerCreatingActionCodeAsync`, the read half extracted from `CallerBaseDateVerdictAsync` with no change of
+  behaviour) and the right has a creating Action, the Action's `sprk_basedate` is set to the SAME `DateTime` written to the right
+  (uac-r2 constraint 1: one normalised value from `fields`, never the body separately), as the application, in ONE `ExecuteTransaction`
+  with the right's version-conditional update (`UpdateRequest`, `RowVersion` = the version read, `IfRowVersionMatches`; 063's
+  `IpRenewalPeriodWriter` / the close's pattern). A version mismatch in the transaction is 409 `ip_change_conflict` (detected through the
+  fault, `SignalWriter.IsConcurrencyVersionMismatch`), any other failure 500; neither row changes.
+- Found only at 062's deterministic ids (`IpCreatingActionWriter.ActionIdOf`, CREATED and CONFIRMED), read app-only by primary key
+  (`IpCreatingActionWriter.ReadAtAsync`, the writer's own read, now shared). Trust: `IpCreatingActionWriter.IsAppWrittenActionOf` (created
+  by the application, `createdonbehalfby` null, regarding this right: the half of 062's `IsOurs` without the code; `IsOurs` now calls it).
+  A row there that fails it, with no trusted row, refuses the whole change: 500 `ip_check_failed`, Warning `ip_base_date.action_untrusted`
+  (right and row ids), nothing written. A foreign row at one id beside the application's Action at the other is left alone (as the writer
+  leaves it) and the Action is synced.
+- Only `sprk_basedate` (uac-r2 constraint 2): `IpCreatingActionWriter.BaseDateUpdate(actionId, baseDate)` is THE one update of an existing
+  Action: the target carries `sprk_basedate` only, no row version, keys or related entities, and the request carries `Target` only; the
+  code, right, name, owner, creator and origin stamps are never in it.
+- Left alone: a clear, a change of the other date only, a `NONE` code, a right with no Action (e.g. Planned since create; no code read
+  then). An Action present with a code that cannot be decided (no filing type, null/empty or unknown code, a failed read) fails closed:
+  500 `ip_check_failed`, nothing written.
+
+**2. The gap made visible.** After a committed sync: Warning `ip_base_date.engine_not_told` with the right id and the Action id (no
+dates). TODO in `IpBaseDateChange.ApplyAsync` names the rules engine's future gateway method `BaseDateChanged(rightId, actionEventId)`.
+
+**Writer-only (uac-r2 constraint 3)**, `IpCreatingActionWriterGuardTests`: `BaseDateUpdate`'s one caller is `IpBaseDateChange.ApplyAsync`;
+`ActionIdOf`'s callers are only the writer's `WriteAsync` and `IpBaseDateChange.ActionsToSyncAsync` (nothing else addresses a creating
+Action by id); `IpBaseDateChange`'s `IGenericEntityService` members are pinned to `UpdateIfRowVersionMatchesAsync`, `ExecuteTransactionAsync`,
+`GetCurrentIdentityIdAsync`. Must-fire control: fixture `ForeignBaseDateUpdate` (calls both from elsewhere: both reported); must-not-fire:
+the same fixture as the allowed caller passes. Not covered (as before): reflection, `dynamic`, and a hand-built `sprk_event` update that does
+not use `ActionIdOf` (it could not know the Action's id without it, short of a query).
+Ledger: the base-date route's `HandlerDecision` rewritten with the sync and current line citations; `ExternalDocumentNarrowingGuardTests`
+reason for `IpBaseDateChange::ApplyAsync` names the Action's column.
+
+**Tests** (`IpBaseDateChangeTests.ActionSync.cs`, 19 cases; the fake transaction is all-or-nothing and a write outside the right's
+transaction is applied on its own, so it shows): matching date with an Action (CREATED filing, CONFIRMED filing, CONFIRMED NPE): one
+transaction of two requests, the right conditional on version 7 with only the date, the Action only `sprk_basedate` equal to the right's
+value, no separate right write, one `engine_not_told` Warning with both ids and no date in any log line; both dates set (only the matching
+one copied); a foreign row beside the Action; the transaction failing (version moved 409, fault 500): neither row, no Warning; untrusted
+(another creator, on a user's behalf, another right): 500, nothing written, `action_untrusted` Warning; non-matching date, no Action, `NONE`,
+a clear: the right alone, Action untouched, no Warning; Action present with null/unknown code, no filing type, failed code read: 500;
+`BaseDateUpdate` shape. The existing 35 cases pass unchanged (the class gained default setups: no Action, the identity, the transaction).
+
+**Mutations** (`IpBaseDateChangeTests`, 54): Action update dropped (right written alone): 5 fail (the 3 matching-date cases, both-dates,
+foreign-beside). Action written outside the right's transaction (its own transaction, then the right's conditional update): 6 fail (both
+transaction-failure cases, the 3 matching-date cases, both-dates). Trust check dropped: 4 fail (the 3 untrusted cases, foreign-beside).
+
+**Open (for the coordinator).** (a) The matching date comes from the right's CURRENT filing-type code, as briefed; an Action written under
+another code (the filing type changed after the raise) is synced from the current code's date; the engine refuses such an Action on its code
+anyway. (b) A clear of the matching date of a Planned/Closed right that has an Action leaves the Action on the old date (a clear is not a
+set). (c) The sync makes a set of a matching date on a right with an Action read the code as the caller: such a right with no filing type, or
+a null/unknown code, now gets 500 on a set that was allowed before.
+
+**Counts.** `dotnet build src/server/api/Sprk.Bff.Api/`: 0 errors, 0 warnings. `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter
+"FullyQualifiedName~Ip"`: 10814 passed, 0 failed, 10 skipped (10795 + 19). Full `dotnet test tests/Spaarke.ArchTests`: 3818 passed, 0 failed
+(3815 + the 3 new guard facts). `dotnet format whitespace` on the changed .cs files: clean. The route description (`IpEndpoints.cs`) now
+says the Action is kept in step and the engine is not told yet.
+
+**ArchTests count (3815 at `4e421dc835`, "3811" in the pass-fix counts above).** No test is gone. `git diff 4e421dc835 668d035b8f --
+tests/Spaarke.ArchTests` is two ledger text edits only. Full runs with TRX at both commits (temporary worktree): 3815 and 3815, the same 3815
+test names (0 gone, 0 added). The "3811" was a stale figure: 3811 is the count of runs made before `2bbbb8a592` (02:44, +1: "uac-r2 3c: a
+post-create call to a caller-access method fails unless allow-listed...") and `30f6a85134` (04:10, +3: `IpBaseDateChangeFieldSecurityGuardTests`:
+"the column set is exactly the 2 reviewed base dates", "neither base date is field-secured...", "field security control (must fire / must
+not fire)..."), e.g. the 02:03 verification log; all four run at both commits.
+
