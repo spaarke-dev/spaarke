@@ -12,7 +12,7 @@
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy and dev BFF setting change. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Don't merge other sessions' PRs. |
 | **Owner question (open)** | Build 93 go (rules #4401/#4403/#4404). |
-| **NEXT ACTION** | Wait on: IP dateless item 5 slice + item 1 (wizard), IP 064a (two passes), the IP module PR (full review). Build 93 on the owner go. |
+| **NEXT ACTION** | Wait on: IP Right actions slice, DEF-40, IP 064a (two passes), the IP module PR (full review). Build 93 on the owner go. |
 
 ## Live: build 92
 80ad7015c0 = 884d3aa147 + master 9b1ac1975b (the guard-test conflict was resolved with the contracts branch's file). GATE PASS 2026-12-18 (started 02:34:42Z). Rollback 91 (C:/wtdep91). Worktree C:\wtdep92.
@@ -24,7 +24,7 @@
 - **Build 93 queue:** #4401, #4403 1565d30415, #4404 8e9231f676 (rules engine; all on master). Waiting on the owner's go here.
 - **Miss sweep:** OFF until rules-engine tasks 700/702 (owner 2026-12-18). Dev has 0 engine Tasks and DK-SETTINGS is not seeded.
 - **IP module merge conditions:** #4392 first (done); column + seed before the BFF; 063 AGREE d11caede64; #4398 (a)+(b) AGREE 733c050289 (live applies need the IP owner go: step 0, Repair, Lock); role-XML export of the sprk_iprenewal privileges; dateless slice (below); full module review.
-- **IP dateless active-create** (ip-r1/dateless-active-create): pass 1 CHANGES at 3d273f74e4. Fixes at 88a5b5fda0: item 2 closed; items 2, 3 (3a/3b/3c) and 4 AGREE at 7411d56107; item 5 option (b) (dates fixed after create + typed set-base-date + key-field re-run) as its own slice; item 1 (wizard) waits on the IP owner. NEXT: the item 5 slice; item 1 after the IP owner.
+- **IP dateless active-create:** AGREE through 335fb53e04; merges into the module branch. Item 1 (wizard date) + the Right actions UI slice + DEF-40 (native-write lockdown) are module merge conditions. Explain ArchTest 3,811 vs 3,815 before the module PR.
 - **IP 064 shape:** AGREE with rulings U1-U8 (ff51425f42). 064a and 064d get two passes when they come.
 - **Rules:** H-4, #4382 run lease and the small fixes are all AGREE and merged. K-26 gates the future CloseTask handler.
 - **contracts-r2 030/011:** AGREE 7b8aa47543.
