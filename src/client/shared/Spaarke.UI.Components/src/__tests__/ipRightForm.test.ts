@@ -294,13 +294,32 @@ describe('sprk_ipright_form.js: BFF-managed columns are read-only', () => {
     const mustLock = [
       'sprk_iptype', 'sprk_officeid', 'sprk_filingtypeid', 'sprk_parentrightid', 'sprk_familyid', 'sprk_referencenumber',
       'sprk_applicationnumber', 'sprk_publicationnumber', 'sprk_registrationnumber', 'sprk_internationalnumber', 'sprk_lifecycle',
+      // B4: the base dates are fixed after create; a native save would bypass the base-date rule.
+      'sprk_filingdate', 'sprk_nationalphaseentrydate',
     ];
     for (const column of mustLock) { expect(ns.RIGHT_READ_ONLY).toContain(column); }
 
-    const form = formWith({ sections: ALL_SECTIONS, filingType: FT_US_CON, columns: [...ns.RIGHT_READ_ONLY, 'sprk_name', 'sprk_filingdate', 'sprk_matterid'] });
+    const form = formWith({ sections: ALL_SECTIONS, filingType: FT_US_CON, columns: [...ns.RIGHT_READ_ONLY, 'sprk_name', 'sprk_publicationdate', 'sprk_matterid'] });
     await ns.onLoad(form.executionContext);
     for (const column of ns.RIGHT_READ_ONLY) { expect(form.controlsByColumn[column][0].disabled).toBe(true); }
-    for (const editable of ['sprk_name', 'sprk_filingdate', 'sprk_matterid']) { expect(form.controlsByColumn[editable][0].disabled).toBe(false); }
+    for (const editable of ['sprk_name', 'sprk_publicationdate', 'sprk_matterid']) { expect(form.controlsByColumn[editable][0].disabled).toBe(false); }
+  });
+
+  it('B4: the base dates are disabled in both SpaarkeMaster form XML copies, and the deploy -Verify list requires them', () => {
+    const formDir = path.join(REPO_ROOT, 'src/dataverse/solutions/SpaarkeMaster/Entities/sprk_ipright/FormXml/main');
+    const copies = ['{b1f27f03-105e-4f5f-9f94-ad6db9585e95}.xml', '{b1f27f03-105e-4f5f-9f94-ad6db9585e95}_managed.xml'];
+    for (const copy of copies) {
+      const xml = fs.readFileSync(path.join(formDir, copy), 'utf8');
+      for (const column of ['sprk_filingdate', 'sprk_nationalphaseentrydate']) {
+        const controls = [...xml.matchAll(new RegExp(`<control [^>]*datafieldname="${column}"[^>]*>`, 'g'))].map((m) => m[0]);
+        expect([copy, column, controls.length > 0]).toEqual([copy, column, true]);
+        for (const control of controls) { expect([copy, control.includes('disabled="true"')]).toEqual([copy, true]); }
+      }
+    }
+    const deploy = fs.readFileSync(DEPLOY, 'utf8');
+    const mustBeLocked = deploy.match(/\$RightMustBeLocked = @\(([^)]*)\)/);
+    expect(mustBeLocked).not.toBeNull();
+    for (const column of ['sprk_filingdate', 'sprk_nationalphaseentrydate']) { expect(mustBeLocked![1]).toContain(`'${column}'`); }
   });
 
   it('locks every control bound to a column (a header copy as well as the body one)', async () => {
@@ -324,9 +343,9 @@ describe('sprk_ipright_form.js: BFF-managed columns are read-only', () => {
     expect(form.controlsByColumn.sprk_clientid[0].disabled).toBe(false);
   });
 
-  it('never locks a column the BFF lets a person edit (name, client, matter, dates, agent)', () => {
+  it('never locks a column the BFF lets a person edit (name, client, matter, dates other than the base dates, agent)', () => {
     const { ns } = load(retrieveFromRows());
-    for (const column of ['sprk_name', 'sprk_clientid', 'sprk_matterid', 'sprk_filingdate', 'sprk_agentid', 'sprk_languagecode']) {
+    for (const column of ['sprk_name', 'sprk_clientid', 'sprk_matterid', 'sprk_publicationdate', 'sprk_grantdate', 'sprk_agentid', 'sprk_languagecode']) {
       expect(ns.RIGHT_READ_ONLY).not.toContain(column);
       expect(ns.FAMILY_READ_ONLY).not.toContain(column);
     }
