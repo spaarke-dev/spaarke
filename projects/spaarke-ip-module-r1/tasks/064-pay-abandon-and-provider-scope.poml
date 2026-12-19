@@ -4,7 +4,7 @@
     <title>Pay/abandon decision closure and provider-managed renewal scope (FR-22)</title>
     <phase>3 Renewals (write path)</phase>
     <gate>063 and 023 complete</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>BFF decision code with Decision Record writes and tests.</rigor-reason>
     <model-tier>sonnet</model-tier>

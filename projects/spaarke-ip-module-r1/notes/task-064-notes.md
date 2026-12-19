@@ -1,0 +1,330 @@
+# Task 064: W5, the completion raise, provider scope and the invoice link
+
+This is the agreed-shape proposal for 064, written before any code, in the same format as 063's notes. It was drafted 2026-12-18 by a read-only Opus pass over the IP module branch at 60211c8e32. Paths are relative to the repo root.
+
+## Shape (proposed 2026-12-18, before code)
+
+The POML was written before task 063 and before the owner decisions of 2026-12-16/17. Five of those decisions change it:
+- the renewal Tasks belong to the engine;
+- engine writes go through in-process seams with empty caller pins;
+- users may edit only the payer, money, agent confirmation and basis-fact columns;
+- the creating Action is raised through the gateway in the request (shape B);
+- 063 handed several items on to 064.
+
+So 064 does not add a "decision route" in `IpEndpoints`, and does not touch an `IpRenewalWriter.cs`. That file does not exist: the writer is `Services/Ip/Renewals/IpRenewalPeriodWriter.cs`.
+
+**The engine side 064 depends on is not built yet.** Each gap is named in the section where it matters. In short:
+- **Nothing calls W5 yet.** `ClosureService` refuses every decision-mode Task ("open it in the decision flow", `Services/Rules/Closures/ClosureService.cs:220-223, 255-259`). That decision flow is rules task 410, which is itself blocked on IP 064.
+- **Nothing receives the completion raise.** `Services/Rules/Execution/Outcomes/Ip/` does not exist, so 405's `IpRenewalCompletionIntake` is missing. `CompletionActionEnqueuer.cs:527-529` says outright that the IP raise path is not in it.
+- **The engine has no scope handling.** `Spaarke.Rules` and `Services/Rules` contain no renewal-scope or record-scope code, and the fact document does not carry the scope.
+- **Nothing tells IP that a standing instruction decided a period.** `RaiseRenewalIntent` has no field for it (`Spaarke.Rules/Plans/PlanIntent.cs:261-302`). The planner works it out but keeps it to itself (`CyclePlanner.cs:307-308, 320`).
+
+As in 063, 064 builds IP's side behind seams with empty caller pins and tests it with the stub engine. The engine-backed pieces land with rules 405/410.
+
+### What 064 builds
+
+1. **W5 `RecordIpRenewalDecision` (contract §3.6).** A new concrete, sealed, scoped writer `Services/Ip/Renewals/IpRenewalDecisionWriter`. It implements no interface and takes no principal.
+   - **Three pinned entry points:**
+     - **(a) Engine decision closure** (USER). The caller pin is empty until rules 410 adds itself.
+     - **(b) Standing instruction** (STANDING_INSTRUCTION). Its only caller is W3, after W3's own commit.
+     - **(c) Outcome from the due-date Task** (Paid; contract §2.4 last row). The caller pin is empty until the engine's closure path (409/405) adds itself. This needs a MINOR contract change (OQ-R2).
+   - **Name clash.** `IpRenewalDecision` is already W3's decide result (`IpRenewalPeriodRules.cs:52`), so the payload is named `IpRenewalDecisionInput`.
+2. **The completion raise `IpRenewalCompletion` (§2.4).**
+   - A second method on `IIpRulesEngineGateway`: `NoEngineGateway` answers NoEngine, and `RulesEngineIpGateway` calls the engine's intake once 405 provides it.
+   - It is raised after W5 commits and after W3 commits a paid-by-another-channel row.
+3. **Provider scope.**
+   - The fact document exposes the resolved `renewalScope`.
+   - W3 refuses a right whose scope is Off.
+   - Monitor only stays the engine's to apply, because the Tasks are the engine's.
+4. **The invoice link (063 deferral).** One typed, caller-checked user route.
+5. **The fixes and guards 063 deferred:**
+   - W3's update becomes `IfRowVersionMatches`;
+   - a guard on the W5-only columns;
+   - the census reason text.
+6. **Docs:** contract §2.4, §3.3 and §3.6 (MINOR 1.5.0), design §9.3/§9.4, `docs/data-model/sprk_iprenewal.md`, and the POML acceptance criteria rewritten (item 8).
+
+## 1. Who calls W5, and who writes the Decision Record entry
+
+| Path | Caller | Decision Record entry written by | Actor | Person recorded |
+|---|---|---|---|---|
+| A user's pay, abandon or hold on the instruction Task | Engine decision closure, rules 410 (in-process, in the user's request) | **Engine**: Decide lane, `DecisionCommitService` → `DecisionRecordWriter.WriteAsync` | USER | The deciding user. W5 reads it from the record's `sprk_confirmedby` (OQ-U2), never from a payload `actorId` |
+| Pay automatically / Do not renew (no instruction Task) | **IP**: W3, after its commit, for the period it just wrote | **IP**: new `DecisionRecordWriter.BuildIpRenewalDecisionAsync` / `CommitIpRenewalDecisionAsync`, in one transaction with the row update (modelled on `BuildIpCloseDecisionAsync` / `CommitIpCloseAsync`, `DecisionRecordWriter.cs:2492-2529, 2541-2612`) | STANDING_INSTRUCTION | Nobody |
+| Due-date Task completed with outcome Completed | Engine closure path (409/405) | None (a routine close; rules FR-23: a quick close writes no entry) | USER | The closer, from the engine's close |
+| Paid by another channel before the service start date | Nobody: W3 writes the outcome at create (`IpRenewalPeriodWriter.cs:261-263`) | None (a rule, not a decision) | STANDING_INSTRUCTION in the raise | Nobody |
+
+**Why the standing-instruction path is IP's, and is called from W3:**
+- The ownership split gives standing-instruction resolution to IP (`notes/ownership-split-rules-engine-2026-12.md` §2).
+- The decision must come from the data (uac-r2 §2(d)). IP already resolves the instruction: right, then procedural parent, then family, then Ask (`IpFactReadModel.cs:371-387`, codes `:720-725`).
+- The standing path takes only a renewal id. It reloads the right, re-resolves the instruction, applies `fromPeriod` (period ≥ fromPeriod), and refuses when the data does not decide the period.
+- A crash between W3's commit and the standing write leaves an open, undecided row with no instruction Task. The next W3 re-send (AlreadyWritten or Updated) runs the standing check again, and the record's derived id makes the second attempt harmless.
+
+**No IP user route for decisions (recommended, OQ-O3).** The split gives the decision closure to the engine. An IP route would be a second decision path, producing Decision Records in a different shape.
+
+**DecisionCommitService ordering (OQ-R1).** `DecisionCommitService` runs its writes first (`:1469`) and writes the record afterwards (`:1541`), with a random id for review entries. Only keyed entries derive their id (`DecisionRecordWriter.cs:865-870`). If 410 calls W5 as one of those writes, the record id does not exist yet. Contract §3.6 says the engine calls W5 "after it has written the Decision Record entry".
+
+## 2. The W5 payload, results, key, row version and columns
+
+**Payload `IpRenewalDecisionInput`.** It has a private constructor and one factory per entry point. The ArchTest pins the factories' callers, as `IpRenewalPeriodWriterCallerGuardTests` does.
+
+| Field | Engine closure | Standing instruction | Due-date outcome |
+|---|---|---|---|
+| `renewalId` | ✓ | ✓ | ✓ |
+| `decision` | PAY · ABANDON · HOLD | derived by IP | — |
+| `decisionRecordId` | ✓ (verified, see below) | — (IP derives it) | — |
+| `reason` | required for ABANDON | — | — |
+| `occurredAt` | ✓ | IP clock | ✓ |
+| `outcome` / `completionDate` | — | — | PAID + date |
+
+**What W5 checks, in order (pure rules in a new `IpRenewalDecisionRules`, I/O in the writer):**
+1. **Lease.** W5 takes the same per-right lease as W3 (`IpRenewalPeriodWriter.LeaseIdOf`, `:127`). A held lease is Unavailable `ip_renewal.busy`.
+2. **Trusted row.** It reloads the row app-only. The row must have been written by the application at a W3 id: `IpRenewalHistory.CreatedByApplication` (`:50`) and the id among `IpRenewalPeriodRules.PeriodsById` (`:174`). The right must be active. Otherwise it answers Refused `ip_renewal.not_found` (one generic code), so a person-created row can never raise a completion.
+3. **Decision Record (closure only).** It reads the record app-only and checks:
+   - it exists and was created by the application;
+   - its regarding right is the renewal's right;
+   - its action code is one of the engine's renewal decision codes.
+
+   Otherwise Refused `ip_renewal.decision_record_invalid` (new).
+4. **Reason.** ABANDON without a reason is Refused `ip_renewal.reason_required`.
+5. **AlreadyWritten** when the stored decision, actor, decided-by and decided-on equal the input (or, for the outcome path, outcome and paid-on). The key `{renewalId}:{decision}:{decisionRecordId}` is honoured this way; the row has no record-id column (OQ-O7).
+6. **Closed row.** A row whose outcome is not open (`IpFactCodes.IsOpenOutcome`, `IpFactReadModel.cs:742`) is Refused `ip_renewal.decision_closed`. That covers a terminal outcome, Not payable and Cancelled.
+7. **Write.** One `ExecuteTransaction`:
+   - the row update with `ConcurrencyBehavior = IfRowVersionMatches`, using the version read in step 2;
+   - for the standing path, the IP Decision Record create.
+
+   A version mismatch is Unavailable `ip_renewal.changed` (new; retryable). A taken record id is AlreadyWritten.
+
+**Results** follow W3's set: Written, AlreadyWritten, Refused(code) (final; logged at Warning), Unavailable(code) (retryable; logged at Warning). Logs carry ids and codes only.
+
+**Codes.** They follow the repo's `ip_renewal.*` convention (`IpRenewalPeriodRules.cs:79-118`), not the contract's proposed `ip.renewal.*`:
+
+| Contract name | Proposed code |
+|---|---|
+| `ip.renewal.notFound` | `ip_renewal.not_found` |
+| `ip.renewal.reasonRequired` | `ip_renewal.reason_required` |
+| `ip.renewal.decisionClosed` | `ip_renewal.decision_closed` |
+| (new) | `ip_renewal.decision_record_invalid`, `ip_renewal.changed` |
+| (reused) | `ip_renewal.busy`, `ip_renewal.unavailable` |
+
+This is a PATCH-level rename under contract §3.5. They are in-process codes, so they stay in the rules class, and `IpErrorCodes.cs` is not touched.
+
+**Columns written** (option values by label order in `scripts/Set-IpRenewalSchema.ps1:128-133`):
+
+| Kind | decision | actor | decidedbyid | decidedon | reason | outcome | pipeline | paidon |
+|---|---|---|---|---|---|---|---|---|
+| PAY (user) | Pay | User | from the Decision Record | occurredAt | optional | On hold → cleared, else untouched | Instructed to pay | — |
+| ABANDON (user) | Abandon | User | from the Decision Record | ✓ | required | Abandoned | Abandoned | — |
+| HOLD (user) | Hold | User | from the Decision Record | ✓ | optional | On hold | — | — |
+| PAY_AUTO | Pay | Standing instruction | null | now | — | per OQ-O1 | Instructed to pay | — |
+| DO_NOT_RENEW | Abandon | Standing instruction | null | now | — | Abandoned | Abandoned | — |
+| Due-date outcome | — | — | — | — | — | Paid | Paid, awaiting receipt | completion date |
+
+W5 never writes engine dates, money, payer, basis facts or the invoice.
+
+**W3 change (063 deferral).**
+- `RowColumns` / `RowAtAsync` also select `versionnumber` (`IpRenewalPeriodWriter.cs:105-110, 330-336`).
+- `UpdateTarget` carries the row version, and the Update case (`:214-216`) is sent with `IfRowVersionMatches`.
+- A mismatch is Unavailable `ip_renewal.changed`. The retry re-reads and judges again, so a row W5 has just recorded becomes AlreadyWritten or `period_recorded`, never a rewrite of history.
+- The ConcurrencyVersionMismatch detection exists only as a private helper (`DecisionRecordWriter.cs:2657-2670`). Move it to a shared internal helper rather than copy it.
+
+## 3. The completion raise
+
+**Seam.** `IIpRulesEngineGateway.RaiseRenewalCompletionAsync(IpRenewalCompletion, ct)` returns Enqueued, AlreadyRecorded, Refused, Unavailable or NoEngine.
+- It is called in the request (062 shape B), after the commit. A failure never changes the write's result; it is logged with ids and a code.
+- The gateway's caller pin names the IP raiser only (the 062 pattern).
+
+**Triggers (IP side):**
+
+| Write | outcomeKind | baseDate | actorKind | decisionRecordId |
+|---|---|---|---|---|
+| W5 makes the outcome Paid (due-date path, or the payment route if OQ-O3(b)) | COMPLETED | paid on | USER | null |
+| W5 ABANDON (user) | LAPSE_INSTRUCTED | decided on | USER | the engine's record |
+| W5 DO_NOT_RENEW (standing) | LAPSE_INSTRUCTED | decided on | STANDING_INSTRUCTION | IP's record |
+| W5 PAY_AUTO (only if OQ-O1(b)) | COMPLETED | due date | STANDING_INSTRUCTION | IP's record |
+| W3 Written with paidOtherChannel (063 deferral) | COMPLETED | **the period's due date** (no paid date exists; OQ-R3) | STANDING_INSTRUCTION | null |
+| PAY, HOLD; Not payable, Cancelled, On hold | none | | | |
+
+**Once only.**
+- IP keeps no "raised" column. Every re-send that meets an already-terminal row raises again: W5 AlreadyWritten, and W3 AlreadyWritten of a recorded paid-by-another-channel row.
+- The engine de-duplicates on `{renewalId}:{outcomeKind}` and on the completion claim (right, Action type code, period) (`CompletionActionEnqueuer.cs:57-61, 516-520`). This is the same at-least-once shape as 062's AlreadyRaised.
+- A raise lost to a crash after the commit waits for a re-send, or for a re-raise sweep. Widen DEF-37 (#4390) to cover renewal completions.
+
+**Ordering (wave 3b K1).** IP raises only after W5 commits, so on the IP path the renewal state is recorded before the evaluation. On the Task-close path, the engine must call W5's outcome entry **before** `CompletionActionEnqueuer.RecordAsync` (OQ-R2).
+
+**Missing on the engine side.** The intake does not exist. `RecordAsync` needs a completed Task: it files the Action under that Task's source Action and copies its stamps (`CompletionActionEnqueuer.cs:485-486, 579-608`). A paid-by-another-channel period has **no Task** (`CycleScheduleEvaluator.cs:112-115`), and W3 stores no source Action id. So 405 must say where an intake-recorded Action is filed (OQ-R3).
+
+## 4. Abandon, then lapse
+
+**The renewal side** is W5 ABANDON (or DO_NOT_RENEW): outcome Abandoned, pipeline Abandoned, raise LAPSE_INSTRUCTED. The engine then plans no further period (`CyclePlanner.cs:222-227`). The right stays In force or In grace period (contract §3.4 step 7).
+
+**Office confirmation (R1, OQ-O6).** A person moves the right with the existing `PATCH /api/ip/rights/{id}/stage` to a Closed stage with closed reason LAPSED (`Api/Ip/IpEndpoints.cs:84-103`, `IpStageChange.ApplyAsync` `:158`).
+- LAPSED is routine (`scripts/seed-data/reference/sprk_ipclosedreason_ref.json`: `sprk_nonroutine` false), so the move writes no second Decision Record; the renewal's abandon entry is the decision of record (FR-14).
+- The lifecycle is derived by `IpStatusRules`, never written.
+- 064 adds no code for this, only a test: abandon, then the stage move to Closed + LAPSED answers 204 with no Decision Record.
+- Closing with reason ABANDONED instead is a non-routine close (`DecisionActionCatalog.cs:796-805`) and writes a second entry.
+
+**The engine's path is W2** (contract §3.2: a confirmed office lapse becomes Closed + LAPSED). **No IP task builds W2's IP side.** Rules 405 plans an `IpStageWriteHandler`; IP would need a W2 seam that is Confirm-gated, version-conditional and runs through `IpStageChange`'s rules (OQ-R9).
+
+**Pipeline "Lapsed"** (`Set-IpRenewalSchema.ps1:133`) is not set by 064 (OQ-O6). Rules 410's POML says abandon "closes the Task and writes the stage", which contradicts FR-22's "once the office confirms" (OQ-R8).
+
+## 5. Provider scope: Off and Monitor only
+
+**The column.** `sprk_renewalscope` is on `sprk_ipright` (`Entity.xml:3268-3298`) and `sprk_ipfamily` (`Entity.xml:1174-1204`). It uses the global option set `sprk_iprenewalscope`: Engine-managed 659490000, Monitor only 659490001, Off 659490002. It is not field-secured and is disabled on the forms. `sprk_annuityproviderid` (`sprk_ipright/Entity.xml:648`) is a separate lookup.
+
+**Not read anywhere today:** `IpFactSource` reads the instruction columns but not the scope (`IpFactSource.cs:75, 351-355`). The engine has no scope handling.
+
+**Where it is enforced (recommended):**
+- **Fact document (IP, 064c):** `renewalScope { code: ENGINE_MANAGED | MONITOR_ONLY | OFF, source: RIGHT | FAMILY | DEFAULT }`. The right's value wins, then the family's, then Engine-managed. Contract MINOR.
+- **Engine (rules 405/109):**
+  - OFF: the planner plans nothing.
+  - MONITOR_ONLY: `InstructionTask = false` (`CyclePlanner.cs:320`). The row and the due-date Task are still planned.
+
+  The engine writes the Tasks (owner 2026-12-17), so "monitor only: no instruction-deadline Task" is engine-side.
+- **W3 (IP, backstop):** W3 already reloads the right (`IpRenewalPeriodWriter.cs:316-328`); the two scope columns are added to that read.
+  - OFF is Refused `ip_renewal.scope_off` (final, Warning, no row).
+  - This protects only the row. Engine-side enforcement is the real control, and both must read the same resolved value.
+  - MONITOR_ONLY: W3 writes the row normally.
+- **W5 under MONITOR_ONLY:** user decisions are not expected (no instruction Task). The standing path does not run, because the provider decides. The due-date outcome path works (OQ-O5).
+
+**Conflict.** Rules 405's POML says both "monitor only writes the renewal row and its due-date Task" (`projects/spaarke-rules-engine-r1/tasks/405-ip-integration-gateway.poml:54`) and "a monitor-only right receives no writes" (`:61`, `:135`). `ip-contract-alignment.md:94` (Q-5) still lists it as open (OQ-R6).
+
+## 6. The invoice link
+
+It does not fit W5: the invoice is a Money-group citation, not a decision. Proposal: a typed user route `PATCH /api/ip/renewals/{id}/invoice` with body `{ "sprk_invoiceid": "<guid>" | null }`, in its own endpoint file.
+
+- **Check as the caller** (`CallerRecordAccessProbe.GetCallerRightsForRecordsOrUnknownAsync`, the pattern `IpStageChange` uses for the non-routine close):
+  - **Set:** probe Read, Write and Append on the renewal, and Read and AppendTo on the invoice. This is a superset of the 063 deferral's "Read + AppendTo on both" and of Dataverse's own Append/AppendTo rule (OQ-U4).
+  - **Refuse generically** a secure, Restricted or walled invoice. Unknown and denied give the same answer (404).
+  - **Clear:** needs only Write on the renewal.
+- **Write as the app,** one column only.
+- `IpRenewalRules` keeps refusing `sprk_invoiceid` on every generic path (`IpRenewalRules.cs:102`).
+- `InvoiceLookupCoverageGuardTests` moves the column from "excluded" to covered by this route, and the route goes into the route-authorization ledger.
+- If OQ-O3(b) is chosen, the same file also takes "record payment" (outcome Paid, paid on, the receipt steps), through W5's outcome entry, raising COMPLETED.
+
+## 7. Census, caller pins, the W5-only guard and the Decision Record's subject
+
+**Census.**
+- W5 creates no row (it updates the renewal), so it needs no Routed entry and no person-less entry.
+- The standing-path Decision Record is created by `DecisionRecordWriter`, already Routed (`RecordOwnerAssignmentCensusTests.cs:399`) and person-bearing through `OwnershipContextOf` (`:4536`). Its reason text gains "none for a standing-instruction renewal decision (IP task 064: nobody asked)".
+- On the closure path, the person is recorded by the engine's record and by W5's `sprk_decidedbyid`, which is writer-only and mapping-protected.
+
+**Caller pins** (new `IpRenewalDecisionWriterCallerGuardTests`, IL scan, the 063 F3 shape):
+
+| Entry point | Allowed callers |
+|---|---|
+| Closure entry and its factory | empty (rules 410 adds itself under uac-r2 review) |
+| Standing entry | `IpRenewalPeriodWriter`'s post-commit member only |
+| Outcome entry | empty (the engine's closure path adds itself) |
+
+Plus: the internal path is pinned; the payload's constructor is built only inside its factories; must-fire and must-not-fire controls; `InteractiveRulesService.CommitAsync` is never listed.
+
+**W5-only column guard** (063 condition (d)). A source-literal ArchTest over `sprk_decision`, `sprk_decisionactor`, `sprk_decidedbyid`, `sprk_decidedon`, `sprk_decisionreason`, `sprk_outcome`, `sprk_pipeline` and `sprk_paidon`.
+
+| Who may name these columns | How |
+|---|---|
+| The W5 writer and its rules | write |
+| `IpRenewalPeriodWriter` | `sprk_outcome` only, at create |
+| `IpRenewalRules` | classification |
+| `IpFactSource` / `IpFactReadModel` | reads |
+| `RecordTableRules.Ip.cs` | the writer-only and mapping-protected sets |
+
+Must fire: a new file naming one of the columns; W3 naming a second W5 column. Must not fire: the real tree.
+
+**The Decision Record's subject is the right.** It is secure-if-any through `RecordFamilyEdges.cs:410` and owned through `FiledAndOwnedAsync`, as the IP close record is (`DecisionRecordWriter.cs:2501-2514`).
+- The renewal id and the period go in the record's content. No schema change; the alternative is a renewal lookup (OQ-U7).
+- New key `IpRenewalDecisionKey` = `ip-renewal-dr-sprk_iprenewal-{renewalId}-{decision}`.
+- New IP catalog definitions `ip-renewal-pay` and `ip-renewal-abandon` form a closed set kept apart from `All`, like `IpCloseDefinitions` (`DecisionActionCatalog.cs:824, 852`).
+
+## 8. Out-of-date parts of the POML
+
+| POML text | Problem | Rewrite |
+|---|---|---|
+| Files: `Services/Ip/IpRenewalDecisionService.cs`, `IpRenewalWriter.cs (scope check)`, `IpEndpoints.cs (decision route)`, `IpRenewalEngineEndpointTests.cs` | No endpoint for engine writes; W3 is `Renewals/IpRenewalPeriodWriter.cs`; no decision route | `Services/Ip/Renewals/IpRenewalDecisionWriter.cs` (+ Rules, Input), `IpRenewalPeriodWriter.cs` (row version, scope Off, standing hand-off), the gateway (+ both implementations), an invoice-route file, `DecisionRecordWriter.cs` / `DecisionActionCatalog.cs` (IP entries only), with tests under domain, data-mutation, auth and ArchTests |
+| AC1: actor "standing instruction **or user**" on the IP path | No IP user decision path | W5 from the engine closure (stub caller in tests) with PAY: decision Pay, actor User, pipeline Instructed to pay, no Decision Record. A standing PAY_AUTO / DO_NOT_RENEW is decided by IP with its own record (actor Standing instruction, no person), in one transaction |
+| AC2: office confirmation moves the right to Closed (lapsed) | 064 does not move the right; W2 is not built | ABANDON sets outcome and pipeline Abandoned and raises LAPSE_INSTRUCTED; the lifecycle is unchanged. A later routine stage move to Closed + LAPSED writes no second record (test) |
+| AC3: monitor only without the instruction-deadline task | The Tasks are the engine's | Off: W3 refuses `ip_renewal.scope_off`, no row. Monitor only: W3 writes the row. The fact document carries `renewalScope`; the missing instruction Task is asserted engine-side (405) |
+| AC4: a user without family access gets 403 | No IP decision route | A USER decision is refused, with the same answer as an unknown renewal, when the acting user cannot write the renewal (OQ-U2). The invoice route answers 404 for an unreadable renewal or invoice, and refuses a secure, Restricted or walled invoice generically |
+| AC6: completing the due-date task sets Paid; auto-paid series reaches period 3 with no user action | The Task close is the engine's; auto-pay timing is undecided | W5's outcome entry sets Paid and paid-on and raises COMPLETED once; a re-send raises again and the engine records nothing new. The period-3 test follows OQ-O1 |
+| AC7: a W3 payload carrying them is refused with `ip.renewal.fieldNotEngineWritable` | W3 cannot carry them | The W5-only column guard lists `IpRenewalPeriodWriter` (outcome at create) as the only other writer. W5 on a closed row: `ip_renewal.decision_closed`; a repeat is AlreadyWritten |
+| AC8: W5 from a closure is a PersonBearingWriters entry | W5 creates nothing | The census reason text for `DecisionRecordWriter` names the standing case (no person); W5 writes `sprk_decidedbyid` from the record's confirmed-by |
+| ADR-002: the record and the renewal change commit together | True only for IP's own record | Atomic for the standing path. On the closure path, the engine's record and W5 are two writes in a stated order (OQ-R1); a failed W5 is retried, and AlreadyWritten makes the retry safe |
+| ADR-019: do not edit IpErrorCodes.cs | 062 forwarded route codes through it | In-process codes live in the rules class; a new route code goes into `IpRefusalCodes` and is forwarded by `IpErrorCodes` |
+| ADR-008: "the decision route" | No decision route | Applies to the invoice route (and the payment route, if chosen) |
+| Metadata: sonnet; 3-4 hours | Security-bearing, three seams | opus / high; sliced (item 10) |
+
+## 9. Open questions
+
+### For the owner
+- **OQ-O1. When does "Pay automatically" count as paid?**
+  - If the period counts as paid the moment it is written, the engine plans the next period, which is paid at once, and so on: every remaining year would be created in one go.
+  - Options:
+    - (a) record the pay decision at once, and count the period as paid only when its due-date task is completed or a payment is recorded;
+    - (b) a scheduled job marks it paid on the due date, without evidence.
+  - **Recommendation: (a).** A docket that says "paid" when nobody has confirmed payment is a real risk.
+- **OQ-O2. What does a standing "Paid by another channel" instruction do?** It runs the same chain. **Recommendation:** no decision at write time; the period counts as paid by another channel when its due-date task is completed.
+- **OQ-O3. How does a person record a payment (and the receipt steps), and link the invoice?**
+  - (a) only by completing the due-date task (needs the engine's close path);
+  - (b) a small IP route that records the payment and the invoice through W5's core, checked as the user.
+
+  **Recommendation: (b).** Either way, there is no IP route for pay or abandon decisions.
+- **OQ-O4. What sets the renewal scope?**
+  - **Recommendation:** the explicit choice decides (right over family, default Engine-managed); the provider lookup only records who pays.
+  - Should switching scope to Off need the IP Administrator role? Today any IP user can change it natively (not field-secured). Recommend field security, with uac-r2.
+- **OQ-O5. Under "monitor only", should the standing instruction still decide periods?** **Recommendation: no.**
+- **OQ-O6. How is the office's lapse confirmation captured in R1?** **Recommendation:** a person closes the right as Lapsed with the existing stage change (no second decision entry); the engine's automatic path (W2) comes later; the renewal's pipeline "Lapsed" is left unset.
+- **OQ-O7. Should a renewal point to its Decision Record (a new lookup)?** **Recommendation: no** for R1.
+- **OQ-O8. May an open period's Pay decision later become Abandon?** **Recommendation: yes,** as a new decision with its own record; Abandon is final.
+
+### For the rules engine (spaarke-rules-engine-r1)
+- **R1. Ordering in 410.**
+  - The Decide lane writes its record after its steps, with a random id; W5 verifies the record. Either 410 calls W5 after the record (and retries it), or it derives the record id before the steps.
+  - How does a renewal instruction Task reach the Signals-based Decide lane?
+- **R2. W5's due-date outcome entry.** The engine's close path calls it **before** `CompletionActionEnqueuer.RecordAsync`. Agree the shape: a MINOR to §3.6 (`kind: OUTCOME`), or a separate W6.
+- **R3. The `IpRenewalCompletion` intake (405).**
+  - Agree its signature and results.
+  - Where is an Action filed when the period has no Task (paid by another channel)?
+  - Is baseDate the due date for that period?
+  - Alternatively, should 405 record that period's completion itself, so IP does not raise from W3?
+- **R4. Open Tasks after an IP terminal outcome.** When IP records a terminal outcome without the due-date Task being closed, does the engine close that period's Tasks? Otherwise the miss sweep moves the right to In grace period.
+- **R5. Do not renew.** Does the planner still create the due-date Task?
+- **R6. Scope.** The planner reads `renewalScope`. Fix 405's POML (`:61`, `:135` against `:54`). How does FR-26's record scope relate to IP's columns?
+- **R7. A standing decision field on `RaiseRenewalIntent`,** for W3's cross-check. Also fix the stale doc comment at `PlanIntent.cs:257`.
+- **R8. 410's POML** says abandon "writes the stage", which contradicts FR-22.
+- **R9. W2's IP-side seam has no owner.** Is it a new IP task, or part of 065?
+
+### For uac-r2
+- **U1.** The three W5 entry points, their caller pins, and how the payload is constructed.
+- **U2. USER decisions.**
+  - Should W5 check the acting user's Write on the renewal itself (taking the caller's token for the probe)? **Recommendation: yes.**
+  - Should the decider be read from the Decision Record rather than the payload? **Recommendation: yes.**
+- **U3.** The census text for an IP-written standing-instruction record with no person.
+- **U4.** The invoice route's access pairing.
+- **U5.** The W5-only column guard's shape.
+- **U6.** The lease plus `IfRowVersionMatches` for W3 and W5; a version mismatch is Unavailable.
+- **U7.** The right as the Decision Record's subject, with no renewal lookup.
+- **U8.** `sprk_renewalscope` is natively writable by IP users (OQ-O4).
+
+## 10. Proposed slices
+
+| Slice | Content | Rough size |
+|---|---|---|
+| **064a: W5 core** | Payload and factories; `IpRenewalDecisionRules`; `IpRenewalDecisionWriter` (lease, trusted-row check, record verification, version-conditional update); the standing path (`BuildIpRenewalDecisionAsync` / `CommitIpRenewalDecisionAsync`, `IpRenewalDecisionKey`, the IP catalog set); W3's post-commit standing hand-off and its `IfRowVersionMatches` fix; caller pins; the W5-only column guard; the census text; the lapse test | L |
+| **064b: completion raise** | Gateway method, `NoEngineGateway`, stub; raiser triggers; the gateway's caller pin. The engine-backed call waits on 405's intake | M |
+| **064c: scope** | `renewalScope` in the fact source and read model; W3 refuses Off; W5 under Monitor only; contract 1.5.0 text | S–M |
+| **064d: user route(s)** | The invoice route (and the payment route if OQ-O3(b)); caller probes; route ledger; `InvoiceLookupCoverageGuardTests` | M |
+| **064e: docs** | Contract §2.4, §3.3, §3.6 (1.5.0); design §9.3/§9.4; data model; POML acceptance criteria rewritten | S |
+
+Answers needed before code:
+- OQ-O1 and OQ-O2 before the standing path in 064a;
+- OQ-R1 and OQ-R2 before the closure and outcome entries are frozen;
+- OQ-O3 before 064d;
+- uac-r2 U1–U2 before 064a's PR.
+
+## Conditions to satisfy (proposed, for uac-r2 to confirm)
+
+1. W5 takes no principal and writes app-only. A USER decision is authorized in the request (U2), and the actor is derived from the Decision Record.
+2. Only rows the application wrote at a W3 id can be decided or raise a completion.
+3. The standing path derives its decision from the right's data only. Its caller names a renewal id and nothing else.
+4. Every W5 and W3 update of a renewal is version-conditional under the per-right lease. A mismatch is retryable and never overwrites.
+5. The completion raise happens after the commit, at least once, keyed `{renewalId}:{outcomeKind}`. A raise fault never changes the write's result, and its codes stay in server logs.
+6. Logs carry ids and codes only. A reason text is stored, never logged.
+7. Off is enforced by the engine before planning and backstopped by W3, with both reading one resolved value.
