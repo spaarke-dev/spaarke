@@ -261,8 +261,10 @@ filing type re-runs the rule.
 
 **1. Fixed after create** (`eb9fce5af9`). `IpBaseDateRule.BaseDateColumns` (`sprk_filingdate`, `sprk_nationalphaseentrydate`; one list, also the stage
 change's read) joins the right's `FixedAfterCreateColumns` in `RecordTableRules.Ip.cs`. Every path that asks `RecordTableRules.RefuseFixedAfterCreateColumns`
-refuses them, set or cleared, before any read; the ArchTest `CoreRecordPairUpdateCheckGuardTests` already forces every BFF caller of a generic
-update API to ask it (or be a listed typed writer), so the coverage is mechanical, not a per-path list.
+refuses them, set or cleared, before any read. The coverage is NOT mechanical: the ArchTest `CoreRecordPairUpdateCheckGuardTests` forces
+the callers of the APIs it scans (`IFieldMappingDataverseService.UpdateRecordFieldsAsync` / `UpdateExistingRecordFieldsAsync`, `IDataverseUserClient.PatchAsync`) to ask the check (or be a listed typed writer), but it does
+not cover `IGenericEntityService.UpdateAsync` or a hand-written PATCH (its remarks, "Not covered"). uac-r2's pass checked every dynamic-table
+app-only updater and found no hole today (the table below); extending the guard to `IGenericEntityService.UpdateAsync` is a follow-up.
 
 Update paths that can write the two columns on `sprk_ipright`, and how each is covered:
 
@@ -337,3 +339,32 @@ Mutation (the re-run dropped): 5 fail.
 "FullyQualifiedName~Ip|FullyQualifiedName~RecordCreation|FullyQualifiedName~DataverseUpdateRecordHandler|FullyQualifiedName~UpdateRecord|
 FullyQualifiedName~ChildRecord|FullyQualifiedName~SecureChildOwnershipAiToolTests|FullyQualifiedName~FieldMapping"`: 13242 passed, 0 failed,
 10 skipped. Full `dotnet test tests/Spaarke.ArchTests`: 3815 passed, 0 failed. `dotnet format whitespace` on the changed .cs files: clean.
+
+## B4: uac-r2 pass fixes (2026-12-19, same branch)
+
+**1. Base dates locked on the form** (`e0e870311f`). `sprk_filingdate` and `sprk_nationalphaseentrydate` join `RIGHT_READ_ONLY` in
+`sprk_ipright_form.js` (and the identical SpaarkeMaster web-resource copy), carry `disabled="true"` in both SpaarkeMaster form XML copies
+(`{b1f27f03-...}.xml` and `_managed.xml`), and join the deploy script's `$RightMustBeLocked` (its -Verify also derives the disabled check from
+`RIGHT_READ_ONLY`). This closes the "native edits stay open" item above for the form; a native write outside the form (e.g. onboarding's import)
+is unchanged. `ipRightForm.test.ts`: the two dates are in the must-lock set; the editable cases now use the publication and grant dates; a new
+test pins both form XML copies and the deploy list. Fail before (old script, XML and deploy script restored): 2 of 38 fail; after: 38 pass.
+
+**2. A form UI for the base-date route: NOT built (stop condition).** No form UI changes a right's stage either: the right's `RibbonDiff.xml`
+has only the New buttons (the Create IP Right wizard), `sprk_stageid` is disabled on the form, and no web resource, code page, PCF or shared
+component calls `/api/ip/rights/{id}/stage` (or any `/api/ip/rights/` route; the only client IP calls are the wizard's `/api/ip/lookups/*`
+and IP Administration's admin routes). So there is no pattern to copy, and a new surface needs a decision. Consequence: with the dates now locked,
+a Planned right gets its base date only through the API (`PATCH /api/ip/rights/{id}/base-date`) or at create.
+
+**3. Dates before 1753** (`fccfdadaaf`). `IpBaseDateChange.ParseChange` refuses a date before 1753-01-01 with 400 `ip_key_change_invalid`
+(the route's existing bad-body code): "Nothing was changed: '<column>' must be on or after 1753-01-01.", before any read. Route description and
+remarks updated. Tests `IpBaseDateChangeTests.ADateBefore1753_Is400KeyChangeInvalid_BeforeAnyRead` (both columns, 1752-12-31) and
+`TheFirstDateDataverseStores_1753_01_01_IsAccepted`. Mutations: check dropped: 2 of 35 fail; `<` to `<=`: 1 fails (the 1753-01-01 case).
+
+**4. Corrections.** The "mechanical" wording in item 1 of B4 above is replaced: the guard does not cover `IGenericEntityService.UpdateAsync`;
+uac-r2's pass found no hole today; extending the guard is a follow-up. Ledger (`c1b816f4b0`): the B4 re-run citation is `IpKeyFieldChange.cs:280-286`.
+Still stale, not changed (not asked): the same ledger entry cites `IpKeyFieldChange.cs:143 ParseChange`; `ParseChange` is at :119.
+
+**Counts.** `dotnet build src/server/api/Sprk.Bff.Api/`: 0 errors, 0 warnings. `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter
+"FullyQualifiedName~Ip"`: 10795 passed, 0 failed, 10 skipped. Full `dotnet test tests/Spaarke.ArchTests`: 3811 passed, 0 failed (the ledger
+test included). Jest `ipRightForm.test.ts` (main checkout's `node_modules`, scratch config): 38 passed. ESLint on `ipRightForm.test.ts`: clean;
+`node --check` on the form script: clean. `dotnet format whitespace` on the changed .cs files: no change.
