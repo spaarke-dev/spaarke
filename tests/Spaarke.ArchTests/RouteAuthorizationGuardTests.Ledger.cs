@@ -3012,7 +3012,7 @@ public partial class RouteAuthorizationGuardTests
             + "and AppendTo on the row and on every record it binds. Task 030: a right's FAMILY MOVE first asks AppendTo on the new "
             + "family AS THE CALLER (MoveFamilyAsync, CallerWriteAuthorization.CheckCallerMayAppendToAsync; a denial is the one 404) "
             + "before the ONE reparent (IRecordOwnershipResolver.ReparentAsync) decides the owner app-only and runs that same PATCH. B4: a new filing type on "
-            + "a right in an active stage reads the new type's creating-action code AS THE CALLER and needs the base date it names (IpKeyFieldChange.cs:279; "
+            + "a right in an active stage reads the new type's creating-action code AS THE CALLER and needs the base date it names (IpKeyFieldChange.cs:280-286; "
             + "400 ip_base_date_required, nothing written)."),
         new HandlerDecision("DELETE /api/ip/iprightlinks/{id:guid}", "DeleteLinkAsync", "IDataverseUserClient",
             new[] { "IpLinkChange.DeleteAsync" },
