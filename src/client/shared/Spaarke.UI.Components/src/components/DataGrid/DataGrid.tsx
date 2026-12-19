@@ -1078,6 +1078,18 @@ const INITIAL_LOAD_STATE: ConfigLoadState = {
 const MAX_INITIAL_COLUMN_WIDTH_PX = 2000;
 
 /**
+ * Whether the cells of the grid at `container` are `box-sizing: border-box`, read from the DOM (D-60, #4185).
+ * The reset (`*, *::before, *::after { box-sizing: border-box }`) is the host's, so the answer is the computed value on
+ * a rendered header cell, falling back to the scroll container when no header has rendered yet. Anything but an
+ * explicit `border-box` (including a missing value, as in an environment without computed styles) is `false`.
+ */
+function measureBorderBoxCells(container: HTMLElement): boolean {
+  const view = container.ownerDocument.defaultView;
+  if (!view || typeof view.getComputedStyle !== 'function') return false;
+  const cell = container.querySelector<HTMLElement>('[role="columnheader"]') ?? container;
+  return view.getComputedStyle(cell).boxSizing === 'border-box';
+}
+/**
  * Task 032: keeps only usable widths (positive, finite, at most {@link MAX_INITIAL_COLUMN_WIDTH_PX}) from a host's
  * `initialSettings.widths`.
  */
@@ -1819,6 +1831,9 @@ export const DataGrid: React.FC<DataGridProps> = props => {
   // scroll appears as a last resort (correct).
   // ─────────────────────────────────────────────────────────────────────────
   const [containerWidth, setContainerWidth] = React.useState<number>(0);
+  // D-60 (#4185): whether the host's cells are border-box (see `perColPaddingReserve` below). `false` until measured,
+  // so an unmeasured grid, and every content-box host, keep the per-column padding reserve.
+  const [borderBoxCells, setBorderBoxCells] = React.useState<boolean>(false);
   // Synchronous initial measurement before the first paint, so the columns
   // are fitted on the very first visible frame. Later measurements (the
   // ResizeObserver) re-fit the columns live: Fluent re-reads changed
@@ -1832,13 +1847,16 @@ export const DataGrid: React.FC<DataGridProps> = props => {
   React.useLayoutEffect(() => {
     if (scrollContainerEl) {
       setContainerWidth(scrollContainerEl.clientWidth);
+      setBorderBoxCells(measureBorderBoxCells(scrollContainerEl));
     }
-  }, [scrollContainerEl]);
+    // The header cells render with the columns, so read again when the column count settles.
+  }, [scrollContainerEl, visibleColumns.length]);
   React.useEffect(() => {
     const el = scrollContainerEl;
     if (!el || typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(() => {
       setContainerWidth(el.clientWidth);
+      setBorderBoxCells(measureBorderBoxCells(el));
     });
     ro.observe(el);
     return () => ro.disconnect();
@@ -1919,19 +1937,24 @@ export const DataGrid: React.FC<DataGridProps> = props => {
     // horizontal padding (24px = 12+12), and a small scrollbar safety
     // buffer (10px). Anything left over is shared across the columns.
     const selectionWidth = resolved && resolved.behavior.selectionMode === 'multi' ? 44 : 0;
-    // ai-spaarke-ai-workspace-UI-r1 iter 2 round 11 (2026-06-09):
+    // ai-spaarke-ai-workspace-UI-r1 iter 2 round 11 (2026-06-09), narrowed by D-60 (#4185, 2026-12-11):
     // Subtract per-cell horizontal padding (~24px = 12+12 spacingHorizontalM)
-    // from each column's available width. Without this, hosts that haven't
-    // declared `*, *::before, *::after { box-sizing: border-box }` in their
-    // index.html render every cell `+24px` wider than its declared width
-    // (content-box adds padding on top of width), causing the columns to
-    // sum past `available` even when the column math is otherwise correct.
-    // Operator round 10 diagnostic confirmed exactly this for the SpaarkeAi
-    // surface (col[1] declared 150px → rendered 174px). The box-sizing reset
-    // has now been added to SpaarkeAi/index.html (the primary fix), but this
-    // subtraction is the defensive layer for any future surface that misses
-    // it.
-    const perColPaddingReserve = visibleColumns.length * 24;
+    // from each column's available width, but ONLY where the cells are
+    // content-box. A host that hasn't declared
+    // `*, *::before, *::after { box-sizing: border-box }` renders every cell
+    // `+24px` wider than its declared width (content-box adds padding on top
+    // of width), so without the reserve the columns sum past `available`.
+    // Operator round 10 diagnostic confirmed exactly this for an unreset
+    // surface (col[1] declared 150px → rendered 174px). On a border-box host
+    // (the external SPA, the Console) the declared width already includes the
+    // padding, so the reserve was lost space (~24px a column; ~190px on eight
+    // columns) and squeezed columns toward their `columnMinWidth` floors, which
+    // cut dates such as "Dec 12, 2026". The rule now follows what the host
+    // really renders: `borderBoxCells` is read from the computed `box-sizing`
+    // of a rendered header cell (`measureBorderBoxCells`), and the reserve is
+    // taken unless that says `border-box`. Until it is measured it is `false`,
+    // so an unmeasured grid and every content-box host keep the reserve.
+    const perColPaddingReserve = borderBoxCells ? 0 : visibleColumns.length * 24;
     // Task 023a: the fixed-width row-actions column (when present) is taken off the shared space first.
     const actionsWidth = hasRowActions && rowActions ? rowActionsColumnWidth(rowActions) : 0;
     const available = Math.max(0, containerWidth - selectionWidth - 24 - 10 - perColPaddingReserve - actionsWidth);
@@ -1991,7 +2014,7 @@ export const DataGrid: React.FC<DataGridProps> = props => {
       options[ROW_ACTIONS_COLUMN_ID] = { defaultWidth: actionsWidth, minWidth: actionsWidth, idealWidth: actionsWidth };
     }
     return options;
-  }, [visibleColumns, containerWidth, resolved, hasRowActions, rowActions, userColumnWidths]);
+  }, [visibleColumns, containerWidth, borderBoxCells, resolved, hasRowActions, rowActions, userColumnWidths]);
 
   // Task 023a: the actions column keeps its width whatever Fluent's sizing state does (no resize, no auto-fit).
   const rowActionsCellStyle: React.CSSProperties | undefined = React.useMemo(() => {
