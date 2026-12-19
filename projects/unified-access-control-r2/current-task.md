@@ -11,8 +11,8 @@
 | Field | Value |
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy and dev BFF setting change. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Don't merge other sessions' PRs. |
-| **Owner question (open)** | None here. None pending elsewhere (the ACME re-lock is done; -Verify passes). |
-| **NEXT ACTION** | Wait on: provisioning ACME re-lock counts; IP 063a/063b and the dateless-create slice (two passes each); the IP module PR (full review). Build 93 when asked. |
+| **Owner question (open)** | Build 93 go (rules #4401/#4403/#4404). |
+| **NEXT ACTION** | Wait on: IP dateless fixes 3a/3b + item 4 (scoped check), item 5 slice, IP 064a (two passes), the IP module PR (full review). Build 93 on the owner go. |
 
 ## Live: build 92
 80ad7015c0 = 884d3aa147 + master 9b1ac1975b (the guard-test conflict was resolved with the contracts branch's file). GATE PASS 2026-12-18 (started 02:34:42Z). Rollback 91 (C:/wtdep91). Worktree C:\wtdep92.
