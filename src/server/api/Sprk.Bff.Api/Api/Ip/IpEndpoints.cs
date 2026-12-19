@@ -109,7 +109,7 @@ public static class IpEndpoints
             .WithName("ChangeIpRightBaseDate")
             .WithSummary("Set, correct or clear an IP right's base dates")
             .WithDescription("Changes a right's filing date and/or national-phase entry date: the base dates every generic update refuses. Body: " +
-                "sprk_filingdate and/or sprk_nationalphaseentrydate, each a date as yyyy-MM-dd or null to clear it. Setting or correcting a date is " +
+                "sprk_filingdate and/or sprk_nationalphaseentrydate, each a date as yyyy-MM-dd (1753-01-01 or later) or null to clear it. Setting or correcting a date is " +
                 "always allowed. Clearing the date the right's filing type's creating Action code needs while the right is in an active stage " +
                 "(neither Planned nor Closed) is 400 ip_base_date_required and nothing is written; clearing the other date is allowed; a right with " +
                 "no filing type is 400 ip_filing_type_required; a code that cannot be read or names no known date is 500 ip_check_failed. The right " +

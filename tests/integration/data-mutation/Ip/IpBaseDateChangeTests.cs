@@ -117,6 +117,27 @@ public sealed class IpBaseDateChangeTests
         _writes.Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData("sprk_filingdate")]
+    [InlineData("sprk_nationalphaseentrydate")]
+    public async Task ADateBefore1753_Is400KeyChangeInvalid_BeforeAnyRead(string column)
+    {
+        Problem(await Change($$"""{"{{column}}":"1752-12-31"}"""), StatusCodes.Status400BadRequest, IpErrorCodes.KeyChangeInvalid)
+            .ProblemDetails.Detail.Should().Be($"Nothing was changed: '{column}' must be on or after 1753-01-01.");
+        _caller.Reads.Should().BeEmpty();
+        _writes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task TheFirstDateDataverseStores_1753_01_01_IsAccepted()
+    {
+        StoredRight["sprk_filingdate"] = null;
+
+        (await Change("""{"sprk_filingdate":"1753-01-01"}""")).Should().BeOfType<NoContent>();
+
+        Written().Should().BeEquivalentTo(new Dictionary<string, object> { ["sprk_filingdate"] = new DateTime(1753, 1, 1, 0, 0, 0, DateTimeKind.Unspecified) });
+    }
+
     // ── Set and correct: always allowed ──────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]

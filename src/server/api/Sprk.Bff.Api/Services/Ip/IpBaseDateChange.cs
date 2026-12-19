@@ -17,7 +17,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <remarks>
 /// <para><b>Shape</b> (<c>PATCH /api/ip/rights/{id}/base-date</c>): a JSON object naming <c>sprk_filingdate</c> and/or
 /// <c>sprk_nationalphaseentrydate</c>, each a date as <c>yyyy-MM-dd</c> or <c>null</c> (cleared). Any other column, a column named twice, an empty
-/// body or another value is 400 <see cref="IpErrorCodes.KeyChangeInvalid"/>.</para>
+/// body, another value or a date before 1753-01-01 (the earliest Dataverse stores) is 400 <see cref="IpErrorCodes.KeyChangeInvalid"/>.</para>
 /// <para><b>The rule.</b> Setting a date (a first date, or a corrected one after the creating Action was raised) is always allowed. Clearing a date
 /// of a right that is active (stored lifecycle neither Planned nor Closed, or a stored stage with no readable lifecycle) reads its filing type's
 /// creating-Action code AS THE CALLER and decides with <see cref="IpBaseDateRule.Decide"/> on the right as it will be: clearing the date the code
@@ -55,6 +55,9 @@ internal static class IpBaseDateChange
 
     private const string Tag = "[IP-BASE-DATE-CHANGE]";
 
+    /// <summary>The earliest date a Dataverse date column holds; an earlier date is 400 <c>ip_key_change_invalid</c>.</summary>
+    internal static readonly DateOnly EarliestDataverseDate = new(1753, 1, 1);
+
     /// <summary>The change's shape (no I/O): the parsed change, or the refusal. Pure.</summary>
     internal static (Change? Change, IpKeyFieldChange.ShapeRefusal? Refusal) ParseChange(JsonElement body)
     {
@@ -78,6 +81,9 @@ internal static class IpBaseDateChange
             else if (value.ValueKind == JsonValueKind.String
                      && DateOnly.TryParseExact(value.GetString(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
             {
+                // Dataverse stores no date before 1753-01-01: refused here, by shape, rather than as a failed write.
+                if (date < EarliestDataverseDate)
+                    return (null, Invalid($"'{property.Name}' must be on or after 1753-01-01."));
                 dates[column] = date;
             }
             else
