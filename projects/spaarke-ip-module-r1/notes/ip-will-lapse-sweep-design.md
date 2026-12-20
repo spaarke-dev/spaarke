@@ -79,3 +79,9 @@ The order is: record, then transaction, then raise. Each step is idempotent, so 
 - **C5, mode:** Off everywhere. On dev, Report runs first and uac-r2 checks the report. Apply needs the owner's go per environment, and uac-r2 confirms -Verify. uac-r2 changes the spaarke-bff-dev settings, with the owner's go given in this session.
 - **C6, reinstatement:** built on DEF-40 (c)'s shape (check as the caller, write as the app).
 - **R1/U2:** ONE check, on rules-engine's route; 064a says so.
+
+## O-1 answered by rules-engine-r1 (2026-12-20)
+- GraceEnd and DueDate are office-local calendar dates (NodaTime LocalDate), rolled on the office's calendar.
+- **When a date counts as passed:** only once that whole day has ended in the office's IANA zone. That is the engine's miss-sweep rule (sprk_officetimezone; RulesCalendarZones).
+- **Where the zone comes from:** 405 adds the office zone id to RaiseRenewalIntent (contract MINOR). IP stores it on the renewal row via FromIntent, and the sweep never derives it.
+- **A row with no zone** is not yet due: skip and count it as `skip.no_zone`, never fall back to UTC. This satisfies uac-r2's "never lapse early" guard.
