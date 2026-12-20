@@ -157,7 +157,9 @@ Spaarke.Commands.Wizards = (function () {
     sprk_documentuploadwizard: true,
     sprk_summarizefileswizard: true,
     // spaarke-ip-module-r1 task 042: the Create IP Right wizard (lists, family and right forms, subgrids).
-    sprk_createiprightwizard: true
+    sprk_createiprightwizard: true,
+    // spaarke-ip-module-r1, right-actions slice: the Right actions dialog of an IP right (the right's main form).
+    sprk_iprightactions: true
   };
 
   /** The form-level host's opener (version 1), or null: none published, another version, or window.top not readable. */
@@ -482,6 +484,25 @@ Spaarke.Commands.Wizards = (function () {
         data = "";
       }
       openWizardWithBff(primaryControl, "sprk_createiprightwizard", data, "Create IP Right", undefined, gridControl);
+    },
+
+    // spaarke-ip-module-r1, right-actions slice (owner 2026-12-20): "Right actions" on the sprk_ipright main form opens the
+    // Right actions dialog (sprk_iprightactions) for that right: its stage, base dates and key fields change only through their
+    // typed BFF routes. The form is refreshed when the dialog closes. A form that is not saved yet names no right and opens
+    // nothing (the command is hidden on create; this is the backstop).
+    openIpRightActionsFromForm: function (primaryControl) {
+      var id = "";
+      try {
+        var entity = primaryControl && primaryControl.data && primaryControl.data.entity;
+        id = entity && entity.getId ? String(entity.getId()).replace(/[{}]/g, "").toLowerCase() : "";
+      } catch (e) {
+        id = "";
+      }
+      if (!id) {
+        Xrm.Navigation.openAlertDialog({ title: "Right actions", text: "Save the IP right first, then use Right actions." });
+        return;
+      }
+      openWizardWithBff(primaryControl, "sprk_iprightactions", "rightId=" + encodeURIComponent(id), "Right actions");
     },
 
     // Owner decision 2026-11-26 (OQ-1): a report card is created only in the context of its parent matter (or project). The form's
