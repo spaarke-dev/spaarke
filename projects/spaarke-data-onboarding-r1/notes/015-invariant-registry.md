@@ -129,3 +129,24 @@ Depend on nothing else in that namespace without telling ip-module-r1. Slice 4f 
 **Carry to slice 4d (uac-r2, #4380 final):**
 - K2: add a test for the trim in `Declares`, or require canonical declarations and fault the row otherwise, when the first declaration lands.
 - K3 (optional): require keys to match `^[a-z][a-z0-9_]*$`.
+
+## Slice 4b: design (2026-12-20, owner "Yes, start 4b"; for uac-r2 agreement)
+
+Worktree `C:\code_files\spaarke-wt-onboarding-015-access`, branch `work/onboarding-015-access-columns`, off master d2db8f778d.
+
+**Scope.** Contract row 2 (access columns), NEW-3 (BFF-owned communication columns) and, on Update, U2/U4/U10, for the six R1 tables. On the R1 tables U2's only columns are NEW-3's (the fixed-after-create pair is Signal/Decision Record only). U4 is row 1 on Update: 4a's check already judges the Update payload, so 4b adds the parity cases only. U10 is rows 1 and 2 on Update.
+
+**Proposal S (shared precedence, as in 4a).** A new pure `AppOnlyColumnRule.FirstRefusal` in `Spaarke.Dataverse/Invariants` holds the column arms of `InheritedAccessPermission.RefuseAppOnlyWrite`, in its order: narrowing value/record (document, communication; the submission marker on document), document links, BFF-owned document columns, secure-root columns, the table's access columns, writer-only columns, BFF-owned communication columns, owner, creator. The per-table inputs the BFF alone knows are parameters: whether the table is a secure root, its access-column set, its writer-only set, and app-only versus caller. The BFF's `RefuseAppOnlyWrite` keeps the table-name check, the access tables and the playbook Assigned-To arm. It calls the shared rule for the middle and maps the hit to its `RecordOwnerResolution` with its own wording, so the invoice reasons stay in the BFF. There is one precedence and no copy.
+
+**Sets moving to `RecordColumnSets`** (the BFF's sets become them, as for `ContactAccessColumns`; `RecordColumnSetsTests` pins them to the BFF constants they came from):
+- `AccessPermissionColumn` (`sprk_accesspermission`)
+- `SubmissionMarkerColumn` (`sprk_restrictedbysubmission`)
+- `DocumentLinkColumns` (2)
+- `BffOwnedDocumentColumns` (9)
+- `SecureRootColumns`: `sprk_issecure`, `sprk_accesspermission`, `sprk_accessinheritance`, `sprk_securitybu`, `sprk_containerid`
+
+**Bulk check (`AccessColumnsCheck`, row 2).** Registered for the six R1 tables after row 1. It runs as app-only, which is stricter than the single path's system principal (which refuses only the document code; invariant-extraction row 2, "bulk-only stricter"). It judges `InvariantRow.JudgedColumns`, so the Create seam's owner bind keeps the exemption row 1 already has. On Update it judges the payload. Codes are the BFF's `sdap.access.*` codes.
+
+**Parity.** A test runs the BFF `RefuseAppOnlyWrite(AppOnly)` and the bulk check over every set member and a control column of each R1 table, on Create and Update, and requires the same code and column. Must-fire cases cover each arm, the precedence (a column in two sets keeps the earlier code), and the owner bind exemption.
+
+**Alternative P (rejected unless uac-r2 prefers it).** The BFF function stays as it is and the bulk check re-implements the R1 subset, held equal only by the parity test. That is two copies of an S2 precedence.
