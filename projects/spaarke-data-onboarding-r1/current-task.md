@@ -36,7 +36,7 @@
   - the 003/004 DEV runs;
   - PR #3963;
   - the 036 approver role on DEV;
-  - field-security profile grants for five sprk_importbatch columns before ship (tasks 022, 036). Source fix tracked as #4389 (reader 4/0/0 + writer 4/4/4 rows in SpaarkeMaster Other/FieldSecurityProfiles.xml, plus the table under ScriptSecuredColumnsSourceGuardTests); the DEV grant stays an owner gate.
+  - field-security profile grants for five sprk_importbatch columns before ship (tasks 022, 036). Source fix MERGED: #4389 via PR #4394 (master d2db8f778d, 2026-12-20): reader 4/0/0 + writer 4/4/4 rows in SpaarkeMaster, guarded by ScriptSecuredColumnsSourceGuardTests. The DEV grant stays an owner gate.
 
 ## Follow-ups to report
 - #4266 (filed): the duplicate-id create fault is logged as Error.
