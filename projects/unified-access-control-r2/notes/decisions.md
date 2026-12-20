@@ -2691,3 +2691,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - IP base-date Action sync at 6ad8238b54: nearly AGREE. Make the Action update IfRowVersionMatches in the transaction; no filing type → 400 (not 500); a foreign row skipped with an action_untrusted Warning. The 3,811 count was a stale figure (3,815 real), closed.
 - IP base-date Action sync AGREE at 7410083c2b (the Action is version-conditional in the transaction; no filing type → 400; a foreign-row Warning). The dateless slice is AGREE through 7410083c2b.
 - Build 93 a985d19539 deployed on the owner's go ("Yes build and deploy"); started 15:01:13Z; GATE PASS. Rollback 92.
+- #4394 (fixes #4389, sprk_importbatch person columns in the BFF-Managed profiles) on master as d2db8f778d; source only, the DEV grant is an owner gate. The IP dateless slice merged into work/spaarke-ip-module-r1 at df1195de29; the access files are identical to 7410083c2b.
