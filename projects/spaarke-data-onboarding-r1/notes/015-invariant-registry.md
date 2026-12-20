@@ -180,3 +180,9 @@ uac-r2 holds these as merge conditions. Do not drop them.
 - Known limit: the writer-only arm on `sprk_communication` never fires, because narrowing refuses the column first.
 - The arm-order pin uses `sprk_communicationthread.sprk_threadtype`: the access code for AppOnly and Playbook, the communication code for Caller.
 - The record file may be compressed or sorted, but it must keep every answer.
+
+**uac-r2 on commit 2 (2026-12-20).** Commit 2 (ae39bed0d5) is confirmed, and the three guard edits are signed off. Still to do in this PR (commit 4):
+- (i) The writer-only mismatch path. When `RefuseWriterOnlyColumns` returns null after the shared rule found the arm, refuse as Undecided and log a Warning with a code. Add a test with a seeded mismatch.
+- (ii) An equality pin for each of the five real copies (`AccessConferringColumns`, `AccessColumnsNeverMapped`, `IdentityLinkColumns`, `AlwaysRefusedColumns`, `AccessModelSourceColumns.Exact`). Each must equal its shared set, or be a stated superset of it, so a drift in either direction fails the build.
+
+The conversion of those copies, the six array-shaped refusal lists and the guard's known limits are filed as #4408. uac-r2 runs the two Opus passes on the full PR head after commit 3.
