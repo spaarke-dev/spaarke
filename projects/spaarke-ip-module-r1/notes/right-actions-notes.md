@@ -109,3 +109,24 @@ A "Right actions" button on the `sprk_ipright` main form now opens ONE dialog wi
 - `sprk_iprightactions` is not in the SpaarkeMaster solution source, like `sprk_createiprightwizard` (task 046 drift finding); it
   reaches an environment through the deploy script until an Assemble adds both.
 - The dialog's section text is English only, as the wizard's.
+
+## uac-r2 fix: ids are GUIDs before they reach a URL or a body
+
+Finding: `cleanGuid` only strips braces and lower-cases, and the right id went straight into the PATCH paths, so a crafted link
+(`rightId=x/../../<route>`) could send the user's own PATCH to another BFF route.
+
+- One check, `bareGuidOrEmpty` (`ipRightActionsService.ts`): brace-stripped, lower-cased, then `guid.ts`'s one validator
+  (`normalizeRecordRef`, the BARE_GUID pattern). Anything else is `''`.
+- Where it applies: the launch id (`readIpRightActionsLaunch`, used by the code page and the in-app host); the dialog's `rightId`
+  prop (anything else shows "No IP right was named" and nothing is read or fetched); the read of the right (refused before
+  `retrieveRecord`); the three PATCH paths (`rightPathId`, refused before the fetch); every lookup id read from Dataverse (the right's
+  lookups, stage and closed-reason rows; a malformed one becomes "none"); the body ids (`sprk_closedreasonid`, and the office, filing
+  type and parent in the key-field body: a non-GUID makes the body `null`, so nothing is sent). The family id reaches the
+  allowed-parents lookup only from the validated read, and as an encoded query value.
+- Tests (must fire): a path-like id and a GUID with a trailing `/x` give no read, no fetch, and the message, in the service (all three
+  routes) and the dialog; a non-GUID closed reason or key-field lookup sends nothing; a malformed read id becomes none. Must not
+  fire: a braced upper-case GUID is accepted and sent bare and lower-case (path and body).
+- Mutation: with the check removed (`bareGuidOrEmpty` = brace strip and lower-case only), exactly the 7 must-fire tests fail; the
+  must-not-fire tests pass.
+- Counts: the affected shared-library suites (IpRightActions, Wizard, WorkspaceShell, adapters tests, architecture scans) 45 suites,
+  701 tests, all pass; eslint clean on the folder; `tsc` unchanged (the 10 pre-existing `@spaarke/auth` errors only); code page rebuilt.
