@@ -150,3 +150,12 @@ Worktree `C:\code_files\spaarke-wt-onboarding-015-access`, branch `work/onboardi
 **Parity.** A test runs the BFF `RefuseAppOnlyWrite(AppOnly)` and the bulk check over every set member and a control column of each R1 table, on Create and Update, and requires the same code and column. Must-fire cases cover each arm, the precedence (a column in two sets keeps the earlier code), and the owner bind exemption.
 
 **Alternative P (rejected unless uac-r2 prefers it).** The BFF function stays as it is and the bulk check re-implements the R1 subset, held equal only by the parity test. That is two copies of an S2 precedence.
+
+**uac-r2 agreement (2026-12-20): proposal S, with conditions.**
+1. Characterization first. On master d2db8f778d, before any refactor, a test records every answer of `RefuseAppOnlyWrite` as (code, column, reason wording). It covers every table the function knows × every member of every set plus one control column × AppOnly/Caller × Create/Update. The baseline is committed first. After the refactor it must be byte-identical, invoice reasons included, and the existing suites run unchanged.
+2. The shared rule is pure and fails closed. A null or missing parameter refuses. An unknown table is refused by the BFF wrapper. A test pins the arm order, using a column in two sets.
+3. `RecordColumnSets` is the one source of each set; the BFF points at it. An ArchTest finds no other literal set (must-fire and must-not-fire controls). Membership is pinned against a data list.
+4. Columns are judged after `NormalizeColumn`. Must-fire cases cover the bind, `_x_value` and casing forms, on one access column and one communication column.
+5. `AccessColumnsCheck` runs app-only, after row 1, on Create and Update. A census test proves every bulk writer of an R1 table runs the registry. The owner-bind exemption applies on Create only.
+6. Placement in `Spaarke.Dataverse/Invariants`; §11 answers and the publish-size delta go in the PR.
+7. Two Opus review passes. The baseline commit and the refactor commit go to uac-r2 separately.
