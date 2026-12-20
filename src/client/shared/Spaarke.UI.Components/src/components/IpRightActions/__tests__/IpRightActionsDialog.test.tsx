@@ -1,0 +1,333 @@
+/**
+ * IpRightActionsDialog.test.tsx - the "Right actions" dialog (spaarke-ip-module-r1, right-actions slice).
+ *
+ * Drives the real dialog with a fake BFF and a fake data service:
+ *   1. It shows the right's current values (stage and lifecycle, both dates, the key fields).
+ *   2. Each section sends exactly its route's body, once: Change stage (an open stage; a closing stage with its reason), Set dates
+ *      (set one, clear the other), Change key fields (only the changed fields).
+ *   3. Success: `onChanged` then `onClose` (the launcher refreshes the form when the dialog closes).
+ *   4. Negative: a 400/403/404/409/500 is shown verbatim (ProblemDetails title and detail), the dialog stays open, and nothing
+ *      else is sent; a 409 offers Reload (which reads the right again); a 400 ip_base_date_required on a stage move offers Set dates.
+ *   5. Negative: nothing is written through the data service (`Xrm.WebApi`) at any point; Apply is disabled while nothing changed.
+ *   6. Embedded (the code page) renders the same body and footer without a modal.
+ *
+ * ADR-038 class: MAINTAIN - the user-visible change flow of an IP right after create.
+ */
+import * as React from 'react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+
+import { renderWithProviders } from '../../../__mocks__/pcfMocks';
+import { IpRightActionsDialog } from '../IpRightActionsDialog';
+import type { IDataService } from '../../../types/serviceInterfaces';
+
+const G = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const RIGHT = G(1);
+const PLANNED = 659490000;
+const PENDING = 659490001;
+const CLOSED = 659490003;
+const F = '@OData.Community.Display.V1.FormattedValue';
+
+const response = (body: unknown, status = 200): Response =>
+  ({ ok: status >= 200 && status < 300, status, json: async () => body, text: async () => (body === undefined ? '' : JSON.stringify(body)) }) as unknown as Response;
+
+const RIGHT_ROW = {
+  sprk_name: 'Widget patent',
+  sprk_iptype: 659490000,
+  _sprk_stageid_value: G(20),
+  [`_sprk_stageid_value${F}`]: 'Draft',
+  sprk_lifecycle: PLANNED,
+  _sprk_filingtypeid_value: G(10),
+  [`_sprk_filingtypeid_value${F}`]: 'Utility',
+  _sprk_officeid_value: G(2),
+  [`_sprk_officeid_value${F}`]: 'United States',
+  _sprk_familyid_value: G(5),
+  [`_sprk_familyid_value${F}`]: 'Family F',
+  sprk_applicationnumber: '16/100',
+  sprk_entitysize: 100000000,
+  sprk_filingdate: null,
+  sprk_nationalphaseentrydate: '2026-02-01',
+};
+
+function fakeDataService() {
+  const write = jest.fn();
+  const retrieveRecord = jest.fn(async () => ({ ...RIGHT_ROW }));
+  const dataService = {
+    retrieveRecord,
+    retrieveMultipleRecords: jest.fn(async (entity: string) => {
+      if (entity === 'sprk_ipstage_ref') {
+        return {
+          entities: [
+            { sprk_ipstage_refid: G(20), sprk_name: 'Draft', sprk_lifecycle: PLANNED, sprk_order: 10 },
+            { sprk_ipstage_refid: G(21), sprk_name: 'Filed', sprk_lifecycle: PENDING, sprk_order: 20 },
+            { sprk_ipstage_refid: G(29), sprk_name: 'Abandoned', sprk_lifecycle: CLOSED, sprk_order: 90 },
+          ],
+        };
+      }
+      if (entity === 'sprk_ipclosedreason_ref') {
+        return {
+          entities: [
+            { sprk_ipclosedreason_refid: G(40), sprk_code: 'ABANDONED', sprk_name: 'Abandoned by applicant', sprk_nonroutine: true },
+            { sprk_ipclosedreason_refid: G(41), sprk_code: 'EXPIRED', sprk_name: 'Expired', sprk_nonroutine: false },
+          ],
+        };
+      }
+      return { entities: [] };
+    }),
+    createRecord: write,
+    updateRecord: write,
+    deleteRecord: write,
+  } as unknown as IDataService;
+  return { dataService, write, retrieveRecord };
+}
+
+interface ICall {
+  url: string;
+  method: string;
+  body?: Record<string, unknown>;
+}
+
+/** A fake BFF: the lookups answer lists; a PATCH answers `patchAnswer` (default 204). */
+function fakeBff(patchAnswer: () => Promise<Response> = async () => response(undefined, 204)) {
+  const calls: ICall[] = [];
+  const fetch = jest.fn(async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET';
+    calls.push({ url, method, body: init?.body ? JSON.parse(init.body as string) : undefined });
+    if (url.includes('/api/ip/lookups/offices')) {
+      return response({ items: [{ id: G(2), code: 'US', name: 'United States' }, { id: G(3), code: 'EP', name: 'Europe' }] });
+    }
+    if (url.includes('/api/ip/lookups/filing-types') && url.includes('office=US')) {
+      return response({
+        items: [
+          { id: G(10), code: 'UTILITY', name: 'Utility', parentRule: 'optional', parentSameOffice: false },
+          { id: G(12), code: 'CON', name: 'Continuation', parentRule: 'required', parentSameOffice: true },
+        ],
+      });
+    }
+    if (url.includes('/api/ip/lookups/filing-types')) {
+      return response({ items: [{ id: G(13), code: 'EP-PAT', name: 'European patent', parentRule: 'none', parentSameOffice: false }] });
+    }
+    if (url.includes('/api/ip/lookups/allowed-parents')) {
+      return response({ items: [{ id: G(30), referenceNumber: 'P-0001', applicationNumber: '15/900', filingTypeCode: 'UTILITY' }] });
+    }
+    if (method === 'PATCH') return patchAnswer();
+    throw new Error(`unexpected request ${method} ${url}`);
+  });
+  return { fetch, calls, patches: () => calls.filter(c => c.method === 'PATCH') };
+}
+
+function renderDialog(over: { patchAnswer?: () => Promise<Response>; embedded?: boolean } = {}) {
+  const bff = fakeBff(over.patchAnswer);
+  const data = fakeDataService();
+  const onClose = jest.fn();
+  const onChanged = jest.fn();
+  renderWithProviders(
+    <IpRightActionsDialog
+      open
+      onClose={onClose}
+      onChanged={onChanged}
+      rightId={RIGHT}
+      dataService={data.dataService}
+      authenticatedFetch={bff.fetch}
+      bffBaseUrl="https://bff.test"
+      embedded={over.embedded}
+    />
+  );
+  return { bff, data, onClose, onChanged };
+}
+
+const combo = (name: RegExp) => screen.getByRole('combobox', { name });
+const choose = (name: RegExp, value: string) => fireEvent.change(combo(name), { target: { value } });
+const applyButton = (name: string) => screen.getByRole('button', { name });
+
+async function ready() {
+  await screen.findByText('Widget patent');
+}
+
+describe('IpRightActionsDialog', () => {
+  test('shows the current stage and lifecycle, and the dates and key fields as the right holds them', async () => {
+    renderDialog();
+    await ready();
+    expect(screen.getByText(/Current stage: Draft · Planned/)).toBeInTheDocument();
+    expect((combo(/^Stage/) as HTMLSelectElement).value).toBe(G(20));
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Set dates' }));
+    expect((screen.getByLabelText('National-phase entry date') as HTMLInputElement).value).toBe('2026-02-01');
+    expect((screen.getByLabelText('Filing date') as HTMLInputElement).value).toBe('');
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Change key fields' }));
+    await screen.findByRole('option', { name: 'Utility' });
+    expect((combo(/^Office/) as HTMLSelectElement).value).toBe(G(2));
+    expect((combo(/^Filing type/) as HTMLSelectElement).value).toBe(G(10));
+    expect((combo(/^Entity size/) as HTMLSelectElement).value).toBe('100000000');
+    expect((screen.getByLabelText('Application number') as HTMLInputElement).value).toBe('16/100');
+  });
+
+  test('Change stage sends the stage alone, once, then closes (the launcher refreshes the form)', async () => {
+    const { bff, data, onClose, onChanged } = renderDialog();
+    await ready();
+    expect(applyButton('Change stage')).toBeDisabled();
+    choose(/^Stage/, G(21));
+    fireEvent.click(applyButton('Change stage'));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(bff.patches()).toEqual([{ url: `https://bff.test/api/ip/rights/${RIGHT}/stage`, method: 'PATCH', body: { sprk_stageid: G(21) } }]);
+    expect(data.write).not.toHaveBeenCalled();
+  });
+
+  test('a closing stage asks for the reason and sends it; a non-routine reason says it is a decision', async () => {
+    const { bff, onClose } = renderDialog();
+    await ready();
+    choose(/^Stage/, G(29));
+    expect(applyButton('Change stage')).toBeDisabled();
+    choose(/^Closed reason/, G(40));
+    expect(screen.getByText(/recorded in the Decision Record/)).toBeInTheDocument();
+    fireEvent.click(applyButton('Change stage'));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(bff.patches().map(c => c.body)).toEqual([{ sprk_stageid: G(29), sprk_closedreasonid: G(40) }]);
+  });
+
+  test('Set dates sends the set date and the cleared one (null), once', async () => {
+    const { bff, onClose } = renderDialog();
+    await ready();
+    fireEvent.click(screen.getByRole('tab', { name: 'Set dates' }));
+    expect(applyButton('Save dates')).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Filing date'), { target: { value: '2026-01-15' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Clear the national-phase entry date' }));
+    fireEvent.click(applyButton('Save dates'));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(bff.patches()).toEqual([
+      {
+        url: `https://bff.test/api/ip/rights/${RIGHT}/base-date`,
+        method: 'PATCH',
+        body: { sprk_filingdate: '2026-01-15', sprk_nationalphaseentrydate: null },
+      },
+    ]);
+  });
+
+  test('Change key fields sends only the changed fields, in the route shapes', async () => {
+    const { bff, onClose } = renderDialog();
+    await ready();
+    fireEvent.click(screen.getByRole('tab', { name: 'Change key fields' }));
+    await screen.findByRole('option', { name: 'Utility' });
+    expect(applyButton('Save key fields')).toBeDisabled();
+
+    choose(/^Filing type/, G(12));
+    await screen.findByRole('option', { name: /P-0001/ });
+    choose(/^Parent right/, G(30));
+    fireEvent.change(screen.getByLabelText('Application number'), { target: { value: ' 16/200 ' } });
+    choose(/^Entity size/, '');
+    fireEvent.click(applyButton('Save key fields'));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(bff.patches()).toEqual([
+      {
+        url: `https://bff.test/api/ip/sprk_ipright/${RIGHT}/key-fields`,
+        method: 'PATCH',
+        body: { sprk_filingtypeid: G(12), sprk_parentrightid: G(30), sprk_applicationnumber: '16/200', sprk_entitysize: null },
+      },
+    ]);
+  });
+
+  test('a new office asks for a filing type valid there before anything can be sent', async () => {
+    const { bff } = renderDialog();
+    await ready();
+    fireEvent.click(screen.getByRole('tab', { name: 'Change key fields' }));
+    await screen.findByRole('option', { name: 'Utility' });
+    choose(/^Office/, G(3));
+    await screen.findByRole('option', { name: 'European patent' });
+    expect(applyButton('Save key fields')).toBeDisabled();
+    expect(screen.getByText('Choose a filing type valid at the office.')).toBeInTheDocument();
+    choose(/^Filing type/, G(13));
+    expect(applyButton('Save key fields')).not.toBeDisabled();
+    expect(bff.calls.some(c => c.url.endsWith('/api/ip/lookups/filing-types?ipType=659490000&office=EP'))).toBe(true);
+  });
+
+  test.each([
+    [400, 'Invalid request', 'Nothing was changed: the right needs its filing date before it leaves Planned.', 'ip_base_date_required'],
+    [403, 'Not permitted', 'You do not have permission to make this change, so nothing was changed.', 'ip_access_denied'],
+    [404, 'Not found', 'The record was not found.', 'ip_record_not_found'],
+    [409, 'Conflict', 'The right changed since it was read, so nothing was changed.', 'ip_change_conflict'],
+    [500, 'Internal Server Error', 'A check could not be completed, so nothing was changed.', 'ip_check_failed'],
+  ])('negative: a %i is shown verbatim and the dialog stays open', async (status, title, detail, code) => {
+    const { bff, data, onClose } = renderDialog({ patchAnswer: async () => response({ title, detail, errorCode: code }, status) });
+    await ready();
+    choose(/^Stage/, G(21));
+    fireEvent.click(applyButton('Change stage'));
+
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText(title)).toBeInTheDocument();
+    expect(within(alert).getByText(detail)).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(bff.patches()).toHaveLength(1);
+    expect(data.write).not.toHaveBeenCalled();
+    if (status === 409) {
+      expect(within(alert).getByText(/Reload to see its current values/)).toBeInTheDocument();
+    } else {
+      expect(within(alert).queryByRole('button', { name: 'Reload' })).not.toBeInTheDocument();
+    }
+  });
+
+  test('a 409 Reload reads the right again and clears the error', async () => {
+    const { data } = renderDialog({
+      patchAnswer: async () => response({ title: 'Conflict', detail: 'The right changed.', errorCode: 'ip_change_conflict' }, 409),
+    });
+    await ready();
+    choose(/^Stage/, G(21));
+    fireEvent.click(applyButton('Change stage'));
+    const alert = await screen.findByRole('alert');
+    expect(data.retrieveRecord).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(alert).getByRole('button', { name: 'Reload' }));
+    await waitFor(() => expect(data.retrieveRecord).toHaveBeenCalledTimes(2));
+    await ready();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  test('a stage move refused for its base date offers Set dates, which opens that section', async () => {
+    renderDialog({
+      patchAnswer: async () =>
+        response({ title: 'Invalid request', detail: 'Nothing was changed: set the filing date first.', errorCode: 'ip_base_date_required' }, 400),
+    });
+    await ready();
+    choose(/^Stage/, G(21));
+    expect(screen.getByText(/Leaving Planned needs the base date/)).toBeInTheDocument();
+    fireEvent.click(applyButton('Change stage'));
+    const alert = await screen.findByRole('alert');
+    fireEvent.click(within(alert).getByRole('button', { name: 'Set dates' }));
+    expect(screen.getByRole('tab', { name: 'Set dates', selected: true })).toBeInTheDocument();
+    expect(screen.getByLabelText('Filing date')).toBeInTheDocument();
+  });
+
+  test('negative: a right that cannot be read says so and nothing can be sent', async () => {
+    const bff = fakeBff();
+    const { dataService, write } = fakeDataService();
+    (dataService.retrieveRecord as jest.Mock).mockRejectedValueOnce(new Error('Not found'));
+    renderWithProviders(
+      <IpRightActionsDialog open onClose={jest.fn()} rightId={RIGHT} dataService={dataService} authenticatedFetch={bff.fetch} bffBaseUrl="https://bff.test" />
+    );
+    await screen.findByText('The right could not be read: Not found');
+    expect(applyButton('Change stage')).toBeDisabled();
+    expect(bff.patches()).toHaveLength(0);
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  test('negative: no right named says so and reads nothing', async () => {
+    const { dataService } = fakeDataService();
+    renderWithProviders(
+      <IpRightActionsDialog open onClose={jest.fn()} rightId="" dataService={dataService} authenticatedFetch={jest.fn()} bffBaseUrl="https://bff.test" />
+    );
+    await screen.findByText(/No IP right was named/);
+    expect(dataService.retrieveRecord).not.toHaveBeenCalled();
+  });
+
+  test('embedded (the code page): the same body and footer, no modal; Cancel closes without a call', async () => {
+    const { bff, onClose } = renderDialog({ embedded: true });
+    await ready();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(bff.patches()).toHaveLength(0);
+  });
+});
