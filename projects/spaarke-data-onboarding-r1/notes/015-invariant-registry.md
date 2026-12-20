@@ -170,3 +170,13 @@ uac-r2 holds these as merge conditions. Do not drop them.
 1. **Census ArchTest (slice 4b, condition 5):** every bulk writer of an R1 table runs the registered checks. No direct write may skip the registry.
 2. **Guard lists (slice 4a):** add the job's assembly to the guard and snapshot lists.
 3. **Registry source (slice 4a):** an ArchTest that the host builds the registry only from `RecordInvariants.Entries`.
+
+**uac-r2 (2026-12-20) on the baseline findings.**
+- Three commits agreed: (1) baseline, (2) refactor with the record byte-identical, (3) normalising in one place.
+- (3) refuses with a generic `sdap.access` code any key that, once normalised, is not a plain column name, a name plus `@odata.bind`, or a `_x_value` form. That includes leading, trailing or inner whitespace, Unicode lookalikes (fullwidth ＠, NBSP) and the empty key. Must-fire cases cover each, on one access column and one communication column.
+- The record diff for (3) must show only null → refused lines, with the counts in the commit message.
+- This fixes a gap that already exists in the single BFF path, and the fix belongs in this slice.
+- Before (3), check that no BFF caller of `RefuseAppOnlyWrite` sends legitimate keys with another `@` annotation (for example `@odata.type`). Such callers would start being refused.
+- Known limit: the writer-only arm on `sprk_communication` never fires, because narrowing refuses the column first.
+- The arm-order pin uses `sprk_communicationthread.sprk_threadtype`: the access code for AppOnly and Playbook, the communication code for Caller.
+- The record file may be compressed or sorted, but it must keep every answer.
