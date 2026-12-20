@@ -157,7 +157,12 @@ public sealed partial class RecordCreationServicePipelineSeamTests
             ["sprk_st27stage"] = 659490000,
         };
 
-        var outcome = await Service().CreateAsync(RightRequestAtStage(IpStageFiled), AsCaller(), CancellationToken.None);
+        // Dateless active create (owner decision 2026-12-17): an active create needs its filing type's base date.
+        _scripted.RowValues[IpFilingType][Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionRaiser.CreatingActionCodeColumn] =
+            Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionRaiser.FilingCode;
+
+        var outcome = await Service().CreateAsync(
+            ActiveRightRequest(IpStageFiled, IpFilingType, null, null, FilingDate), AsCaller(), CancellationToken.None);
 
         outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
         var (_, _, rightFields) = _creates.Single(c => c.Table == IpFamilyInvariant.RightTable);

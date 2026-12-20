@@ -169,7 +169,8 @@ $RenewalReadOnly = Get-LibraryList 'RENEWAL_READ_ONLY'
 
 # Columns the task requires on the right form and read-only (criterion 4): the form must carry them.
 $RightMustBeLocked = @('sprk_iptype', 'sprk_officeid', 'sprk_filingtypeid', 'sprk_parentrightid', 'sprk_familyid', 'sprk_referencenumber',
-    'sprk_applicationnumber', 'sprk_publicationnumber', 'sprk_registrationnumber', 'sprk_internationalnumber', 'sprk_lifecycle')
+    'sprk_applicationnumber', 'sprk_publicationnumber', 'sprk_registrationnumber', 'sprk_internationalnumber', 'sprk_lifecycle',
+    'sprk_filingdate', 'sprk_nationalphaseentrydate')  # B4: the base dates are fixed after create (PATCH /api/ip/rights/{id}/base-date)
 
 # View ids are stable so a form subgrid can name its view before the view exists.
 function Get-ViewId([string]$Key) { return New-StableGuid "view/$Key" }

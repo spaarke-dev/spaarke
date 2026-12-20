@@ -349,7 +349,12 @@ public partial class IpStageChangeTests
     [InlineData(null, InForce, false, true)]
     [InlineData(null, Planned, false, false)]
     [InlineData(null, Closed, true, false)]
-    public void LeavesPlanned_IsAStoredPlannedRight_OrOneWithNoStage_MovedToAnActiveStage(long? stored, long moved, bool closed, bool leaves)
+    [InlineData(Closed, Pending, false, true)]
+    [InlineData(Closed, InForce, false, true)]
+    [InlineData(Closed, Planned, false, false)]
+    [InlineData(Closed, Closed, true, false)]
+    [InlineData(InForce, Pending, false, false)]
+    public void LeavesPlanned_IsAStoredNotActiveRight_PlannedClosedOrNoStage_MovedToAnActiveStage(long? stored, long moved, bool closed, bool leaves)
     {
         var values = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
         if (stored is { } lifecycle)
@@ -358,5 +363,79 @@ public partial class IpStageChangeTests
         var derived = new IpStatusRules.Derived(moved, null, null);
         derived.IsClosed.Should().Be(closed);
         IpStageChange.LeavesPlanned(values, derived).Should().Be(leaves);
+    }
+
+    // =====================================================================================
+    // B3 (uac-r2 item 4): a Closed right reopened into an active stage is a CONFIRMED move (contract §2.1, v1 PATCH clarification)
+    // =====================================================================================
+
+    private void StoredClosedForRaise()
+    {
+        _caller.Rows[$"sprk_iprights({RightId:D})"]["_sprk_stageid_value"] = ClosedStage.ToString("D");
+        _caller.Rows[$"sprk_iprights({RightId:D})"]["_sprk_closedreasonid_value"] = NotFiled.ToString("D");
+        _caller.Rows[$"sprk_iprights({RightId:D})"]["sprk_lifecycle"] = Closed;
+    }
+
+    [Fact]
+    public async Task Raise_AReopen_WithTheDate_AndNoActionYet_WritesAndRaisesOneConfirmed()
+    {
+        // E.g. a right created Closed (CREATED decides `closed` and writes nothing): its reopen is its first active status.
+        StoredClosedForRaise();
+
+        var result = await ChangeAndRaise(new { sprk_stageid = Granted.ToString("D") }, RaiserForStage());
+
+        result.Should().BeOfType<NoContent>();
+        _caller.Patches.Should().ContainSingle();
+        var id = IpCreatingActionWriter.ActionIdOf(RightId, IpCreatingTrigger.Confirmed);
+        _raiseActions.Should().ContainSingle().Which.Id.Should().Be(id);
+        _raiseEngine.Calls.Should().ContainSingle().Which.Should().Be(new StubRaiseCall(id, RightId, Family, IpCreatingTrigger.Confirmed, ActingUser));
+    }
+
+    [Fact]
+    public async Task Raise_AReopen_OfARightThatAlreadyHasItsAction_IsAlreadyRaised_AndASecondReopenRaisesNothingNew()
+    {
+        var raiser = RaiserForStage();
+        (await ChangeAndRaise(new { sprk_stageid = Filed.ToString("D") }, raiser)).Should().BeOfType<NoContent>();
+        var id = IpCreatingActionWriter.ActionIdOf(RightId, IpCreatingTrigger.Confirmed);
+        _raiseActions.Should().ContainSingle().Which.Id.Should().Be(id);
+
+        // Closed later, then reopened, twice (the script keeps the stored row, so each reopen starts from Closed).
+        StoredClosedForRaise();
+        (await ChangeAndRaise(new { sprk_stageid = Granted.ToString("D") }, raiser)).Should().BeOfType<NoContent>();
+        (await ChangeAndRaise(new { sprk_stageid = Filed.ToString("D") }, raiser)).Should().BeOfType<NoContent>();
+
+        _caller.Patches.Should().HaveCount(3);
+        _raiseActions.Should().ContainSingle("the writer adds at most one Action per right: a reopen meets the existing one (AlreadyRaised)");
+        _raiseEngine.Calls.Should().HaveCount(3, "AlreadyRaised still hands the existing Action to the engine (idempotent there)")
+            .And.OnlyContain(c => c.ActionEventId == id && c.Trigger == IpCreatingTrigger.Confirmed);
+    }
+
+    [Fact]
+    public async Task Raise_AReopen_WithoutTheDate_IsRefused_AndRaisesNothing()
+    {
+        StoredClosedForRaise();
+        NoBaseDate();
+        _raiseFilingDate = null;
+
+        var result = await ChangeAndRaise(new { sprk_stageid = Granted.ToString("D") }, RaiserForStage());
+
+        Problem(result, StatusCodes.Status400BadRequest, IpErrorCodes.BaseDateRequired);
+        _caller.Patches.Should().BeEmpty();
+        _raiseActions.Should().BeEmpty();
+        _raiseEngine.Calls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Raise_AMoveBetweenActiveStages_RaisesNothing_EvenWhenAnActionCouldBeWritten()
+    {
+        StoredAt(Filed, Pending);
+
+        (await ChangeAndRaise(new { sprk_stageid = Granted.ToString("D") }, RaiserForStage())).Should().BeOfType<NoContent>();
+        StoredAt(Granted, InForce);
+        (await ChangeAndRaise(new { sprk_stageid = Filed.ToString("D") }, RaiserForStage())).Should().BeOfType<NoContent>();
+
+        _caller.Patches.Should().HaveCount(2);
+        _raiseActions.Should().BeEmpty();
+        _raiseEngine.Calls.Should().BeEmpty();
     }
 }

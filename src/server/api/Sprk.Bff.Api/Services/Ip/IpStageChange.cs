@@ -171,7 +171,7 @@ internal static class IpStageChange
 
         // ── The stored right, as the caller ──────────────────────────────────────────────────────────────────────────
         // Task 062: the right's two base dates ride along on the row's JSON (never in the values the checks see).
-        var (stored, readFailure) = await IpKeyFieldChange.ReadStoredAsync(entity, id, user, traceId, ct, BaseDateColumns).ConfigureAwait(false);
+        var (stored, readFailure) = await IpKeyFieldChange.ReadStoredAsync(entity, id, user, traceId, ct, IpBaseDateRule.BaseDateColumns).ConfigureAwait(false);
         if (readFailure is not null)
             return readFailure;
 
@@ -220,8 +220,8 @@ internal static class IpStageChange
                 "A check could not be completed, so nothing was changed.", traceId);
         }
 
-        // ── Task 062 (owner decision 2026-12-17): leaving Planned needs a base date, before any write or branch below ─────────────
-        // A close needs none (LeavesPlanned excludes it), and neither does a right whose filing type raises no Action (EP-PAT-UP).
+        // ── Task 062 (owner decision 2026-12-17): leaving Planned (or Closed, or no stage) for an active stage needs a base date, before any
+        // write or branch below. A close needs none (LeavesPlanned excludes it), and neither does a right whose filing type raises no Action (EP-PAT-UP).
         if (LeavesPlanned(stored.Values, derived)
             && await BaseDateRefusalAsync(id, stored, user, logger, traceId, ct).ConfigureAwait(false) is { } baseDateRefusal)
         {
@@ -281,7 +281,8 @@ internal static class IpStageChange
             logger.LogInformation("[IP-STAGE-CHANGE] {Id}: moved to stage {Stage}, lifecycle {Lifecycle} (traceId={TraceId})",
                 id, stage.Code, derived.Lifecycle, traceId);
 
-            // Task 062 (contract §2.1): a committed move out of Planned into an active stage raises the right's creating Action (CONFIRMED).
+            // Task 062 (contract §2.1): a committed move from a not-active lifecycle (Planned, Closed or none) into an active one raises the
+            // right's creating Action (CONFIRMED); a reopen meets the Action already held and is AlreadyRaised.
             // After the commit; the hook never throws and never changes this 204.
             if (LeavesPlanned(stored.Values, derived))
             {
@@ -306,10 +307,6 @@ internal static class IpStageChange
             : IpKeyFieldChange.CallerFailure(written, traceId);
     }
 
-    /// <summary>The right's two base dates (task 062): the columns the rules engine's creating Action runs its deadlines from.</summary>
-    private static readonly IReadOnlyList<string> BaseDateColumns =
-        [Engine.IpCreatingActionRaiser.FilingDateColumn, Engine.IpCreatingActionRaiser.NationalPhaseEntryDateColumn];
-
     /// <summary>
     /// Task 062 (owner decision 2026-12-17: "yes required to move out of planned"; uac-r2 pass 1 F1): a routine move OUT of Planned needs THE base
     /// date its filing type's creating Action runs from, on the stored right. The filing type's <c>sprk_creatingactioncode</c> is ALWAYS read, as
@@ -327,16 +324,78 @@ internal static class IpStageChange
     private static async Task<IResult?> BaseDateRefusalAsync(
         Guid id, IpKeyFieldChange.StoredRow stored, IDataverseUserClient user, ILogger logger, string traceId, CancellationToken ct)
     {
+        var (verdict, failure) = await CallerBaseDateVerdictAsync(id, stored.Values, column => HasValue(stored.Row, column),
+            IpBaseDateRule.Occasion.LeavingPlanned, user, logger, "[IP-STAGE-CHANGE]", traceId, ct).ConfigureAwait(false);
+        if (failure is not null)
+            return failure;
+        if (verdict!.Kind == IpBaseDateRule.VerdictKind.Allowed)
+            return null;
+
+        logger.LogWarning("[IP-STAGE-CHANGE] {Id} refused: {Code} (traceId={TraceId})", id, IpErrorCodes.BaseDateRequired, traceId);
+        return IpKeyFieldChange.Problem(StatusCodes.Status400BadRequest, IpErrorCodes.BaseDateRequired,
+            IpBaseDateRule.BaseDateRequiredDetail(verdict.DateColumn!, IpBaseDateRule.Occasion.LeavingPlanned), traceId);
+    }
+
+    /// <summary>
+    /// The base-date rule's caller side, shared by the stage change, the key-field change (a new filing type, B4) and the base-date change (a
+    /// clear, B4): the filing type in <paramref name="values"/> (<c>sprk_filingtypeid</c>), its <c>sprk_creatingactioncode</c> read AS THE CALLER,
+    /// and <see cref="IpBaseDateRule.Decide"/> over <paramref name="hasDate"/>. Answers the verdict when it is <see cref="IpBaseDateRule.VerdictKind.Allowed"/>
+    /// or <see cref="IpBaseDateRule.VerdictKind.BaseDateRequired"/> (the caller words the second); otherwise the HTTP failure: no filing type is 400
+    /// <see cref="IpErrorCodes.FilingTypeRequired"/> (worded for <paramref name="occasion"/>); a read that fails, a malformed answer, a null, empty
+    /// or whitespace code (Warning <c>ip_creating_action.no_code</c>) and a code that names no known date (Warning
+    /// <c>ip_creating_action.unknown_code</c>) are 500 <see cref="IpErrorCodes.CheckFailed"/>. Nothing is written here.
+    /// </summary>
+    internal static async Task<(IpBaseDateRule.Verdict? Verdict, IResult? Failure)> CallerBaseDateVerdictAsync(
+        Guid id, IReadOnlyDictionary<string, object?> values, Func<string, bool> hasDate, IpBaseDateRule.Occasion occasion,
+        IDataverseUserClient user, ILogger logger, string logTag, string traceId, CancellationToken ct)
+    {
         IResult CheckFailed() => IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
             "A check could not be completed, so nothing was changed.", traceId);
 
         // sprk_filingtypeid is not required on a right, so "no filing type" is a state the user can fix: say so (400), never a 500.
-        if (!stored.Values.TryGetValue(IpIdentity.FilingTypeColumn, out var filingType) || filingType is not Guid filingTypeId || filingTypeId == Guid.Empty)
+        var (noFilingType, code, readFailure) = await CallerCreatingActionCodeAsync(id, values, user, logger, logTag, traceId, ct).ConfigureAwait(false);
+        if (noFilingType)
         {
-            logger.LogWarning("[IP-STAGE-CHANGE] {Id} refused: {Code} (traceId={TraceId})", id, IpErrorCodes.FilingTypeRequired, traceId);
-            return IpKeyFieldChange.Problem(StatusCodes.Status400BadRequest, IpErrorCodes.FilingTypeRequired,
-                "Set the filing type before moving the right out of Planned. Nothing was changed.", traceId);
+            logger.LogWarning("{Tag} {Id} refused: {Code} (traceId={TraceId})", logTag, id, IpErrorCodes.FilingTypeRequired, traceId);
+            return (null, IpKeyFieldChange.Problem(StatusCodes.Status400BadRequest, IpErrorCodes.FilingTypeRequired,
+                IpBaseDateRule.FilingTypeRequiredDetail(occasion), traceId));
         }
+
+        if (readFailure is not null)
+            return (null, readFailure);
+
+        // The one decision (IpBaseDateRule.Decide, the create's too): NONE is the one deliberate exemption (EP-PAT-UP creates no Action); a
+        // null, empty or whitespace code is a missing value and a code that names no known date can never be docketed: both fail closed.
+        var verdict = IpBaseDateRule.Decide(code, hasDate);
+        switch (verdict.Kind)
+        {
+            case IpBaseDateRule.VerdictKind.NoCode:
+                logger.LogWarning("{Tag} {Id}: the filing type's creating action code is empty; nothing was changed | Code: {Code} (traceId={TraceId})",
+                    logTag, id, Engine.IpCreatingActionRaiser.NoCodeCode, traceId);
+                return (null, CheckFailed());
+            case IpBaseDateRule.VerdictKind.UnknownCode:
+                logger.LogWarning("{Tag} {Id}: the filing type's creating action code names no known base date; nothing was changed | Code: {Code} (traceId={TraceId})",
+                    logTag, id, Engine.IpCreatingActionRaiser.UnknownCodeCode, traceId);
+                return (null, CheckFailed());
+            default:
+                return (verdict, null);
+        }
+    }
+
+    /// <summary>
+    /// The read half of <see cref="CallerBaseDateVerdictAsync"/> (also the base-date change's engine base-date sync, B4): the filing type in
+    /// <paramref name="values"/> and its <c>sprk_creatingactioncode</c> read AS THE CALLER. Answers <c>NoFilingType</c> (nothing read, nothing
+    /// logged: the caller words it), the code as read (null when empty), or the 500 <see cref="IpErrorCodes.CheckFailed"/> of a read that failed
+    /// or a malformed answer (logged here). Nothing is written.
+    /// </summary>
+    internal static async Task<(bool NoFilingType, string? Code, IResult? Failure)> CallerCreatingActionCodeAsync(
+        Guid id, IReadOnlyDictionary<string, object?> values, IDataverseUserClient user, ILogger logger, string logTag, string traceId, CancellationToken ct)
+    {
+        IResult CheckFailed() => IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+            "A check could not be completed, so nothing was changed.", traceId);
+
+        if (!values.TryGetValue(IpIdentity.FilingTypeColumn, out var filingType) || filingType is not Guid filingTypeId || filingTypeId == Guid.Empty)
+            return (true, null, null);
 
         DataverseUserResponse answer;
         try
@@ -346,8 +405,8 @@ internal static class IpStageChange
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            logger.LogError(ex, "[IP-STAGE-CHANGE] the filing type of {Id} could not be read; nothing was changed (traceId={TraceId})", id, traceId);
-            return CheckFailed();
+            logger.LogError(ex, "{Tag} the filing type of {Id} could not be read; nothing was changed (traceId={TraceId})", logTag, id, traceId);
+            return (false, null, CheckFailed());
         }
 
         // The column must be in the answer (a selected column comes back, null when empty): a missing property is a malformed answer, not "empty".
@@ -357,41 +416,12 @@ internal static class IpStageChange
             || !body.TryGetProperty(Engine.IpCreatingActionRaiser.CreatingActionCodeColumn, out var code)
             || code.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
         {
-            logger.LogWarning("[IP-STAGE-CHANGE] {Id}: the filing type's creating action code could not be read (status {Status}); nothing was changed (traceId={TraceId})",
-                id, answer.StatusCode, traceId);
-            return CheckFailed();
+            logger.LogWarning("{Tag} {Id}: the filing type's creating action code could not be read (status {Status}); nothing was changed (traceId={TraceId})",
+                logTag, id, answer.StatusCode, traceId);
+            return (false, null, CheckFailed());
         }
 
-        // NONE is the one deliberate exemption (EP-PAT-UP creates no Action). A null, empty or whitespace code is a missing value: fail closed.
-        var actionCode = code.GetString();
-        if (string.IsNullOrWhiteSpace(actionCode))
-        {
-            logger.LogWarning("[IP-STAGE-CHANGE] {Id}: the filing type's creating action code is empty; nothing was changed | Code: {Code} (traceId={TraceId})",
-                id, Engine.IpCreatingActionRaiser.NoCodeCode, traceId);
-            return CheckFailed();
-        }
-
-        if (string.Equals(actionCode.Trim(), Engine.IpCreatingActionRaiser.NoActionSentinel, StringComparison.Ordinal))
-            return null;
-
-        // A code that names no known date can never be docketed: refuse (fail closed), never pass the right silently out of Planned.
-        var column = Engine.IpCreatingActionRaiser.BaseDateColumnOf(actionCode);
-        if (column is null)
-        {
-            logger.LogWarning("[IP-STAGE-CHANGE] {Id}: the filing type's creating action code names no known base date; nothing was changed | Code: {Code} (traceId={TraceId})",
-                id, Engine.IpCreatingActionRaiser.UnknownCodeCode, traceId);
-            return CheckFailed();
-        }
-
-        if (HasValue(stored.Row, column))
-            return null;
-
-        logger.LogWarning("[IP-STAGE-CHANGE] {Id} refused: {Code} (traceId={TraceId})", id, IpErrorCodes.BaseDateRequired, traceId);
-        var date = string.Equals(column, Engine.IpCreatingActionRaiser.FilingDateColumn, StringComparison.Ordinal)
-            ? "filing date"
-            : "national-phase entry date";
-        return IpKeyFieldChange.Problem(StatusCodes.Status400BadRequest, IpErrorCodes.BaseDateRequired,
-            $"Set the {date} before moving the right out of Planned. Nothing was changed.", traceId);
+        return (false, code.GetString(), null);
     }
 
     /// <summary>Whether <paramref name="column"/> is on the stored row with a value (not absent, null or an empty string).</summary>
@@ -406,22 +436,24 @@ internal static class IpStageChange
     internal sealed record ConfirmedRaise(Func<Engine.IpCreatingActionRaiser?> ResolveRaiser, string? CallerBearerToken);
 
     /// <summary>
-    /// Task 062 (contract §2.1, "Planned → Pending"): whether a committed routine move takes the right OUT of Planned into an active stage. The
-    /// stored right was Planned (its lifecycle, derived from the stored stage and read with the row) OR has no stage and so no lifecycle (a right
-    /// created with no stage derives nothing, <c>IpStatus.Evaluate</c>; its first stage move is its first status, so a move straight into an active
-    /// stage leaves "Planned" for the base-date rule and the CONFIRMED raise, or it would never be docketed); and the new lifecycle is neither
-    /// Planned nor Closed. A close (e.g. not filed) and a move into Planned are not a confirmation, from either start. A stored stage with no
-    /// readable lifecycle is not "no stage": it is not treated as Planned. Pure.
+    /// Task 062 (contract §2.1): whether a committed routine move takes the right from a NOT-ACTIVE lifecycle into an active one. The stored
+    /// right is not active when it was Planned or Closed (its lifecycle, derived from the stored stage by <see cref="IpStatusRules"/> and read with
+    /// the row) OR has no stage and so no lifecycle (a right created with no stage derives nothing, <c>IpStatus.Evaluate</c>; its first stage move
+    /// is its first status, so a move straight into an active stage must get the base-date rule and the CONFIRMED raise, or it would never be
+    /// docketed); and the new lifecycle is active (<see cref="IpBaseDateRule.IsActive"/>: neither Planned nor Closed). A reopen of a Closed right
+    /// into an active stage counts (owner rule 2026-12-17, uac-r2 item 4: an active right has its date; B3). A close (e.g. not filed), a move into
+    /// Planned and a move between active stages are not, from any start. A stored stage with no readable lifecycle is not "no stage": it is not
+    /// treated as not active. Pure.
     /// </summary>
     internal static bool LeavesPlanned(IReadOnlyDictionary<string, object?> storedValues, IpStatusRules.Derived moved) =>
-        StoredIsPlannedOrHasNoStage(storedValues)
-        && moved.Lifecycle != IpFilingTypeReader.PlannedLifecycle
-        && !moved.IsClosed;
+        StoredIsNotActive(storedValues) && IpBaseDateRule.IsActive(moved);
 
-    private static bool StoredIsPlannedOrHasNoStage(IReadOnlyDictionary<string, object?> storedValues)
+    /// <summary>Whether the stored right is NOT active: its stored lifecycle is Planned or Closed, or it has no stored stage (and so no lifecycle).
+    /// A stored stage with no readable lifecycle is active (fail closed). Pure; also the base-date change's and the key-field change's test (B4).</summary>
+    internal static bool StoredIsNotActive(IReadOnlyDictionary<string, object?> storedValues)
     {
         if (storedValues.TryGetValue(IpStatusRules.LifecycleColumn, out var storedLifecycle) && storedLifecycle is not null)
-            return storedLifecycle is long lifecycle && lifecycle == IpFilingTypeReader.PlannedLifecycle;
+            return storedLifecycle is long lifecycle && lifecycle is IpFilingTypeReader.PlannedLifecycle or IpStatusRules.ClosedLifecycle;
 
         // No stored lifecycle: only a right with no stored stage either has no status yet.
         return !storedValues.TryGetValue(IpClassificationRules.StageColumn, out var storedStage) || storedStage is null

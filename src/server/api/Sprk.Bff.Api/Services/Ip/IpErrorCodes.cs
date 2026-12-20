@@ -151,12 +151,12 @@ public static class IpErrorCodes
     /// AppendTo on the stage and the closed reason) could not be established, so nothing was written. Never treated as allowed. 403.</summary>
     public const string CloseAccessUnverified = IpRefusalCodes.CloseAccessUnverified;
 
-    /// <summary>Task 062 (owner decision 2026-12-17): a routine move out of Planned for a right with neither a filing date nor a national
-    /// phase entry date, whose filing type raises a creating Action. Nothing was written. 400.</summary>
+    /// <summary>Task 062 (owner decision 2026-12-17): a routine move out of Planned, or a create straight into an active stage
+    /// (<see cref="IpBaseDateRule"/>), for a right without the base date its filing type's creating Action code names. Nothing was written. 400.</summary>
     public const string BaseDateRequired = IpRefusalCodes.BaseDateRequired;
 
-    /// <summary>Task 062 (uac-r2 pass 2): a routine move out of Planned for a right with no filing type, which decides the base date the move
-    /// needs. Nothing was written. 400.</summary>
+    /// <summary>Task 062 (uac-r2 pass 2): a routine move out of Planned, or a create straight into an active stage, for a right with no filing
+    /// type, which decides the base date it needs. Nothing was written. 400.</summary>
     public const string FilingTypeRequired = IpRefusalCodes.FilingTypeRequired;
 
     /// <summary>Task 023 criterion 4 (slice C): a right written ALREADY closed for a non-routine reason (abandoned, withdrawn,

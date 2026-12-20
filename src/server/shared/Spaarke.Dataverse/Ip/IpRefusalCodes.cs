@@ -217,12 +217,13 @@ public static class IpRefusalCodes
     /// AppendTo on the stage and the closed reason) could not be established, so nothing was written. Never treated as allowed. 403.</summary>
     public const string CloseAccessUnverified = "ip_close_access_unverified";
 
-    /// <summary>Task 062 (owner decision 2026-12-17): a routine move out of Planned for a right with neither a filing date nor a national
-    /// phase entry date, whose filing type raises a creating Action. The date is the base date the rules engine runs deadlines from. Nothing
-    /// was written. 400.</summary>
+    /// <summary>Task 062 (owner decision 2026-12-17): a routine move out of Planned, or a create straight into an active stage (owner decision
+    /// 2026-12-17, dateless active create), for a right without the base date its filing type's creating Action code names. The date is the base
+    /// date the rules engine runs deadlines from. Nothing was written. 400.</summary>
     public const string BaseDateRequired = "ip_base_date_required";
 
-    /// <summary>Task 062 (uac-r2 pass 2): a routine move out of Planned (or a first move into an active stage) for a right with no filing type.
+    /// <summary>Task 062 (uac-r2 pass 2): a routine move out of Planned (or a first move into an active stage), or a create straight into an
+    /// active stage, for a right with no filing type.
     /// The filing type's creating Action code decides which base date the move needs, so the right must name its filing type first
     /// (<c>sprk_filingtypeid</c> is not required on a right). Nothing was written. 400.</summary>
     public const string FilingTypeRequired = "ip_filing_type_required";

@@ -101,6 +101,7 @@ internal sealed partial class RecordCreationService
     private readonly IMembershipEventPublisher _membership;
     private readonly ILogger<RecordCreationService> _logger;
     private readonly Sprk.Bff.Api.Telemetry.CommunicationTelemetry? _telemetry;
+    private readonly IHttpContextAccessor? _requests;
 
     public RecordCreationService(
         IRecordOwnershipResolver ownership,
@@ -112,9 +113,14 @@ internal sealed partial class RecordCreationService
         IServiceScopeFactory scopes,
         IMembershipEventPublisher membership,
         ILogger<RecordCreationService> logger,
-        Sprk.Bff.Api.Telemetry.CommunicationTelemetry? telemetry = null)
+        Sprk.Bff.Api.Telemetry.CommunicationTelemetry? telemetry = null,
+        IHttpContextAccessor? requests = null)
     {
         _telemetry = telemetry;
+        // spaarke-ip-module-r1 (uac-r2 pass 1 on the dateless active create): the request a caller's right is created in, whose services and
+        // bearer token the right's CREATED raise uses after the commit (IpCreatingActionRaiser.AfterCreateHookAsync). Optional: with none
+        // (a host without the accessor, a test) nothing is raised, as the hook does with no raiser.
+        _requests = requests;
         _ownership = ownership ?? throw new ArgumentNullException(nameof(ownership));
         _appOnly = appOnly ?? throw new ArgumentNullException(nameof(appOnly));
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
@@ -184,6 +190,18 @@ internal sealed partial class RecordCreationService
 
         if (decision.Refusal is { } refused)
             return trace.Refused(refused);
+
+        // spaarke-ip-module-r1 task 062 (FR-23; uac-r2 pass 1 on the dateless active create): a caller's right raises its creating Action
+        // (CREATED) after the commit, at the end of this method. Decided here, before the write: the tail names no caller holder
+        // (PostCreateNoCallerAccessGuardTests). uac-r2 (3a): the hook gets the caller this create authorised (its object id when the path
+        // carried one, and its systemuserid from step 1), and raises only for a request of that same person. 3b: whether the right is
+        // written active (its derived lifecycle), so a create with no request logs the miss instead of dropping it silently.
+        var createdRaise = principal is RecordCreationPrincipal.CallerPrincipal createdBy
+                           && string.Equals(table, IpFamilyInvariant.RightTable, StringComparison.Ordinal)
+            ? new Sprk.Bff.Api.Services.Ip.Engine.IpCreatedRaiseCaller(createdBy.ObjectId, decision.MakerSystemUserId,
+                Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionRaiser.IsActiveLifecycle(
+                    decision.Fields!.TryGetValue(IpStatusRules.LifecycleColumn, out var lifecycleAtCreate) ? lifecycleAtCreate : null))
+            : null;
 
         // ── Step 11: ONE app-only create (alternate-key retry on an autonumber table only) ─────────────────────────────
         trace.Begin(RecordCreationStep.Create);
@@ -348,6 +366,16 @@ internal sealed partial class RecordCreationService
             "warnings={MappingWarnings}, correlationId={CorrelationId})",
             table, id, decision.OwningTeamId, decision.IsolatedFor is not null, warnings.Count, decision.MappingWarnings.Count,
             correlationId);
+        // spaarke-ip-module-r1 task 062 (FR-23; owner decision B): the right's creating Action, after the commit and every step that could
+        // remove the row, once per created right on every path (the child-record route, the one-member family's right, the chat create
+        // tool, the family wizard's members, which decide "planned" and raise nothing). The raiser decides; it checks AppendTo on the right
+        // as the acting user (the request's token) first; it never throws and never changes this outcome.
+        if (createdRaise is not null)
+        {
+            await Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionRaiser.AfterCreateHookAsync(_requests?.HttpContext, table, id, createdRaise, _logger)
+                .ConfigureAwait(false);
+        }
+
         // The mapping step's warnings first (step 3 ran before the create), then the post-create ones.
         return trace.Created(id, decision.OwningTeamId, decision.IsolatedFor is not null,
             [.. decision.MappingWarnings.Select(w => w.Detail), .. warnings], decision.MappingWarnings,
@@ -2694,6 +2722,13 @@ internal sealed partial class RecordCreationService
                 foreach (var (column, value) in result.AdditionalColumns)
                     columns[column] = value;
                 continue;
+            }
+
+            // A caller-free rule's server-log reason (PreWriteRefusal.LogCode): codes only, never in the answer.
+            if (refusal.LogCode is { } logCode)
+            {
+                _logger.LogWarning("[RECORD-CREATE] {Rule} refused a {Table}: {Code} | Reason: {LogCode}",
+                    preWrite.Rule.Name, table, refusal.Code, logCode);
             }
 
             return (MapPreWriteRefusal(refusal, noun), columns);
