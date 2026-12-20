@@ -24,6 +24,7 @@ import {
   currentKeyFields,
   fetchIpRightStageChoices,
   IpRightActionError,
+  NO_RIGHT_NAMED,
   readIpRightActionsLaunch,
   readIpRightForActions,
   type IIpRightCurrent,
@@ -229,5 +230,58 @@ describe('the reads', () => {
     expect(readIpRightActionsLaunch({ rightId: `{${RIGHT.toUpperCase()}}` })).toBe(RIGHT);
     expect(readIpRightActionsLaunch({ rightId: "x');drop" })).toBe('');
     expect(readIpRightActionsLaunch({})).toBe('');
+  });
+});
+
+describe('ids are GUIDs before they reach a URL or a body (uac-r2)', () => {
+  const PATH_LIKE = 'x/../../api/ip/admin/stages';
+  const TRAILING = `${RIGHT}/x`;
+
+  it.each([
+    ['a path-like id', PATH_LIKE],
+    ['a GUID with a trailing /x', TRAILING],
+  ])('must fire: %s names no right and no call is made, on every route', async (_label, bad) => {
+    expect(readIpRightActionsLaunch({ rightId: bad })).toBe('');
+    const fetch = jest.fn(async () => ok());
+    for (const call of [
+      () => changeIpRightStage(fetch, 'https://bff.test', bad, { sprk_stageid: G(21) }),
+      () => changeIpRightBaseDates(fetch, 'https://bff.test', bad, { sprk_filingdate: null }),
+      () => changeIpRightKeyFields(fetch, 'https://bff.test', bad, { sprk_register: 'X' }),
+    ]) {
+      const err = (await call().catch(e => e)) as IpRightActionError;
+      expect(err).toBeInstanceOf(IpRightActionError);
+      expect(err.problem).toEqual({ status: 0, title: NO_RIGHT_NAMED });
+    }
+    expect(fetch).not.toHaveBeenCalled();
+    const retrieveRecord = jest.fn();
+    await expect(readIpRightForActions({ retrieveRecord } as unknown as IDataService, bad)).rejects.toBeInstanceOf(IpRightActionError);
+    expect(retrieveRecord).not.toHaveBeenCalled();
+  });
+
+  it('must not fire: a braced upper-case GUID is accepted and normalised in the path', async () => {
+    expect(readIpRightActionsLaunch({ rightId: `{${RIGHT.toUpperCase()}}` })).toBe(RIGHT);
+    const fetch = jest.fn(async () => ok());
+    await changeIpRightStage(fetch, 'https://bff.test', `{${RIGHT.toUpperCase()}}`, { sprk_stageid: G(21) });
+    expect((fetch.mock.calls[0] as unknown as [string])[0]).toBe(`https://bff.test/api/ip/rights/${RIGHT}/stage`);
+  });
+
+  it('must fire: a body id that is not a GUID is never sent (closed reason, key-field lookups)', () => {
+    expect(buildStageChange(current(), { stageId: G(29), closedReasonId: `${G(40)}/x` }, STAGES)).toBeNull();
+    for (const field of ['sprk_officeid', 'sprk_filingtypeid', 'sprk_parentrightid'] as const) {
+      expect(buildKeyFieldChange(current(), { ...currentKeyFields(current()), [field]: '../x' })).toBeNull();
+    }
+  });
+
+  it('must not fire: braced upper-case body ids are sent bare and lower-case', () => {
+    expect(
+      buildKeyFieldChange(current(), { ...currentKeyFields(current()), sprk_parentrightid: `{${G(30).toUpperCase()}}` })
+    ).toEqual({ sprk_parentrightid: G(30) });
+  });
+
+  it('must fire: a read row whose lookup id is not a GUID gives no id', async () => {
+    const dataService = {
+      retrieveRecord: jest.fn(async () => ({ _sprk_officeid_value: '../x', [`_sprk_officeid_value@OData.Community.Display.V1.FormattedValue`]: 'US' })),
+    } as unknown as IDataService;
+    expect((await readIpRightForActions(dataService, RIGHT)).office).toEqual({ id: '', name: '' });
   });
 });

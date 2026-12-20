@@ -29,7 +29,7 @@
  */
 import type { IDataService } from '../../types/serviceInterfaces';
 import type { ResponseFetchFn } from '../../utils/fetchTypes';
-import { cleanGuid } from '../../utils/guid';
+import { normalizeRecordRef } from '../../utils/guid';
 import { isApiError, problemOf } from '../../utils/thrownFetchError';
 import { IP_LIFECYCLE } from '../CreateIpRightWizard/ipRightService';
 
@@ -96,17 +96,28 @@ export const IP_KIND_OF_MARK_OPTIONS = [
   { value: 100000002, label: 'Certification' },
 ] as const;
 
-const BARE_GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Dataverse stores no date before this (the base-date route refuses one by shape). */
 export const EARLIEST_DATAVERSE_DATE = '1753-01-01';
 
+/**
+ * An id from untrusted text as a bare lowercase GUID (braces stripped, lower-cased), or `''` when it is not exactly one. Every id
+ * this dialog puts into a URL path or a request body passes here first (uac-r2): `cleanGuid` alone only strips braces, so
+ * `x/../../<route>` or `<guid>/x` would reach a PATCH path. The check is `guid.ts`'s one validator (`normalizeRecordRef`, #2908);
+ * the table name it also takes is only a well-formed placeholder.
+ */
+export function bareGuidOrEmpty(value: unknown): string {
+  return normalizeRecordRef('sprk_ipright', value)?.id ?? '';
+}
+
 /** The right the launch names: a bare lowercase GUID, or `''` when the launch data names none or something that is not a GUID. */
 export function readIpRightActionsLaunch(params: Record<string, string | undefined>): string {
-  const id = cleanGuid(params['rightId']);
-  return BARE_GUID.test(id) ? id : '';
+  return bareGuidOrEmpty(params['rightId']);
 }
+
+/** The refusal of an id that is not a GUID: nothing is read or sent. */
+export const NO_RIGHT_NAMED = 'No IP right was named, so there is nothing to change. Close this dialog and open it from the right.';
 
 // ---------------------------------------------------------------------------
 // Shapes
@@ -198,7 +209,7 @@ function dateOnly(value: unknown): string {
 
 function lookup(row: Record<string, unknown>, column: string): IIpLookupValue {
   const key = `_${column}_value`;
-  const id = cleanGuid(text(row[key]));
+  const id = bareGuidOrEmpty(text(row[key]));
   return { id, name: id ? text(row[`${key}${FORMATTED}`]) : '' };
 }
 
@@ -224,7 +235,8 @@ const RIGHT_SELECT = [
 
 /** Reads the right's current values as the caller. Rejects when the right cannot be read. */
 export async function readIpRightForActions(dataService: IDataService, rightId: string): Promise<IIpRightCurrent> {
-  const id = cleanGuid(rightId);
+  const id = bareGuidOrEmpty(rightId);
+  if (!id) throw new IpRightActionError({ status: 0, title: NO_RIGHT_NAMED });
   const row = (await dataService.retrieveRecord('sprk_ipright', id, `?$select=${RIGHT_SELECT}`)) as Record<string, unknown>;
   return {
     id,
@@ -256,7 +268,7 @@ export async function fetchIpRightStageChoices(dataService: IDataService, ipType
   );
   const stages: IIpStageChoice[] = [];
   for (const row of result.entities) {
-    const id = cleanGuid(text(row['sprk_ipstage_refid']));
+    const id = bareGuidOrEmpty(text(row['sprk_ipstage_refid']));
     const name = text(row['sprk_name']);
     const lifecycle = row['sprk_lifecycle'];
     if (!id || !name || typeof lifecycle !== 'number') continue;
@@ -273,7 +285,7 @@ export async function fetchIpClosedReasonChoices(dataService: IDataService): Pro
   );
   const reasons: IIpClosedReasonChoice[] = [];
   for (const row of result.entities) {
-    const id = cleanGuid(text(row['sprk_ipclosedreason_refid']));
+    const id = bareGuidOrEmpty(text(row['sprk_ipclosedreason_refid']));
     const name = text(row['sprk_name']);
     if (!id || !name) continue;
     reasons.push({ id, code: text(row['sprk_code']), name, nonRoutine: row['sprk_nonroutine'] === true });
@@ -302,9 +314,9 @@ export function buildStageChange(
   stages: readonly IIpStageChoice[]
 ): Record<string, string> | null {
   const stage = stages.find(s => s.id === form.stageId);
-  if (!stage) return null;
+  if (!stage || !bareGuidOrEmpty(stage.id)) return null;
   if (stage.lifecycle === IP_LIFECYCLE.Closed) {
-    if (!form.closedReasonId) return null;
+    if (!bareGuidOrEmpty(form.closedReasonId)) return null;
     if (stage.id === current.stage.id && form.closedReasonId === current.closedReason.id) return null;
     return { sprk_stageid: stage.id, sprk_closedreasonid: form.closedReasonId };
   }
@@ -378,6 +390,8 @@ export function keyFieldsProblem(form: IIpKeyFieldsForm): string | null {
  */
 export function buildKeyFieldChange(current: IIpRightCurrent, form: IIpKeyFieldsForm): Record<string, string | number | null> | null {
   if (keyFieldsProblem(form) !== null) return null;
+  // A lookup that is neither empty nor a GUID is never sent (it would be the route's shape refusal at best).
+  if (LOOKUP_KEYS.some(field => form[field] !== '' && !bareGuidOrEmpty(form[field]))) return null;
   const before = currentKeyFields(current);
   const body: Record<string, string | number | null> = {};
   for (const field of IP_RIGHT_KEY_FIELDS) {
@@ -386,7 +400,7 @@ export function buildKeyFieldChange(current: IIpRightCurrent, form: IIpKeyFields
     if (next === was) continue;
     if (next === '') body[field] = null;
     else if (CHOICE_KEYS.includes(field)) body[field] = Number(next);
-    else if (LOOKUP_KEYS.includes(field)) body[field] = cleanGuid(next);
+    else if (LOOKUP_KEYS.includes(field)) body[field] = bareGuidOrEmpty(next);
     else body[field] = next;
   }
   return Object.keys(body).length > 0 ? body : null;
@@ -438,6 +452,13 @@ export function problemOfThrown(err: unknown): IIpActionProblem {
   return { status: 0, title: 'The change could not be sent', detail: message };
 }
 
+/** The right's id for a route path; an id that is not a GUID is refused here, before any request. */
+function rightPathId(rightId: string): string {
+  const id = bareGuidOrEmpty(rightId);
+  if (!id) throw new IpRightActionError({ status: 0, title: NO_RIGHT_NAMED });
+  return id;
+}
+
 async function patch(
   authenticatedFetch: ResponseFetchFn,
   bffBaseUrl: string,
@@ -458,31 +479,31 @@ async function patch(
 }
 
 /** `PATCH /api/ip/rights/{id}/stage`. Rejects with an {@link IpRightActionError}: nothing was changed. */
-export function changeIpRightStage(
+export async function changeIpRightStage(
   authenticatedFetch: ResponseFetchFn,
   bffBaseUrl: string,
   rightId: string,
   body: Record<string, string>
 ): Promise<void> {
-  return patch(authenticatedFetch, bffBaseUrl, `/api/ip/rights/${cleanGuid(rightId)}/stage`, body);
+  return patch(authenticatedFetch, bffBaseUrl, `/api/ip/rights/${rightPathId(rightId)}/stage`, body);
 }
 
 /** `PATCH /api/ip/rights/{id}/base-date`. Rejects with an {@link IpRightActionError}: nothing was changed. */
-export function changeIpRightBaseDates(
+export async function changeIpRightBaseDates(
   authenticatedFetch: ResponseFetchFn,
   bffBaseUrl: string,
   rightId: string,
   body: Record<string, string | null>
 ): Promise<void> {
-  return patch(authenticatedFetch, bffBaseUrl, `/api/ip/rights/${cleanGuid(rightId)}/base-date`, body);
+  return patch(authenticatedFetch, bffBaseUrl, `/api/ip/rights/${rightPathId(rightId)}/base-date`, body);
 }
 
 /** `PATCH /api/ip/sprk_ipright/{id}/key-fields`. Rejects with an {@link IpRightActionError}: nothing was changed. */
-export function changeIpRightKeyFields(
+export async function changeIpRightKeyFields(
   authenticatedFetch: ResponseFetchFn,
   bffBaseUrl: string,
   rightId: string,
   body: Record<string, string | number | null>
 ): Promise<void> {
-  return patch(authenticatedFetch, bffBaseUrl, `/api/ip/sprk_ipright/${cleanGuid(rightId)}/key-fields`, body);
+  return patch(authenticatedFetch, bffBaseUrl, `/api/ip/sprk_ipright/${rightPathId(rightId)}/key-fields`, body);
 }

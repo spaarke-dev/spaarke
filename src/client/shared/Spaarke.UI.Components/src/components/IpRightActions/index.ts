@@ -11,6 +11,8 @@ export {
   IP_RIGHT_ACTIONS_NAME,
   IP_RIGHT_KEY_FIELDS,
   IpRightActionError,
+  NO_RIGHT_NAMED,
+  bareGuidOrEmpty,
   buildBaseDateChange,
   buildKeyFieldChange,
   buildStageChange,

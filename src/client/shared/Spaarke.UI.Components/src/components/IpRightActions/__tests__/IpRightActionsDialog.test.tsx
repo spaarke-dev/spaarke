@@ -322,6 +322,44 @@ describe('IpRightActionsDialog', () => {
     expect(dataService.retrieveRecord).not.toHaveBeenCalled();
   });
 
+  test.each([
+    ['a path-like id', 'x/../../api/ip/admin/stages'],
+    ['a GUID with a trailing /x', `${RIGHT}/x`],
+  ])('must fire (uac-r2): %s names no right; nothing is read or fetched', async (_label, bad) => {
+    const bff = fakeBff();
+    const { dataService } = fakeDataService();
+    renderWithProviders(
+      <IpRightActionsDialog open onClose={jest.fn()} rightId={bad} dataService={dataService} authenticatedFetch={bff.fetch} bffBaseUrl="https://bff.test" />
+    );
+    await screen.findByText(/No IP right was named/);
+    expect(applyButton('Change stage')).toBeDisabled();
+    expect(dataService.retrieveRecord).not.toHaveBeenCalled();
+    expect(bff.fetch).not.toHaveBeenCalled();
+  });
+
+  test('must not fire (uac-r2): a braced upper-case GUID is accepted, read and sent bare lower-case', async () => {
+    const bff = fakeBff();
+    const { dataService } = fakeDataService();
+    const onClose = jest.fn();
+    renderWithProviders(
+      <IpRightActionsDialog
+        open
+        onClose={onClose}
+        rightId={`{${RIGHT.toUpperCase()}}`}
+        dataService={dataService}
+        authenticatedFetch={bff.fetch}
+        bffBaseUrl="https://bff.test"
+      />
+    );
+    await ready();
+    expect(screen.queryByText(/No IP right was named/)).not.toBeInTheDocument();
+    expect((dataService.retrieveRecord as jest.Mock).mock.calls[0][1]).toBe(RIGHT);
+    choose(/^Stage/, G(21));
+    fireEvent.click(applyButton('Change stage'));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(bff.patches().map(c => c.url)).toEqual([`https://bff.test/api/ip/rights/${RIGHT}/stage`]);
+  });
+
   test('embedded (the code page): the same body and footer, no modal; Cancel closes without a call', async () => {
     const { bff, onClose } = renderDialog({ embedded: true });
     await ready();

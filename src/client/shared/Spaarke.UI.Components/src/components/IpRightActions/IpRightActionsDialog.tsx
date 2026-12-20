@@ -48,6 +48,8 @@ import {
   type IIpParentOption,
 } from '../CreateIpRightWizard/ipRightService';
 import {
+  NO_RIGHT_NAMED,
+  bareGuidOrEmpty,
   buildBaseDateChange,
   buildKeyFieldChange,
   buildStageChange,
@@ -80,7 +82,7 @@ export interface IIpRightActionsDialogProps {
   open: boolean;
   /** Called on Cancel, on ×, and after a change succeeds. */
   onClose: () => void;
-  /** The right (bare lowercase GUID). `''` shows that no right was named. */
+  /** The right (a GUID; braces and case are normalised). Anything else, `''` included, shows that no right was named and sends nothing. */
   rightId: string;
   /** Reads only (the right, its stages, the closed reasons). Never written to. */
   dataService: IDataService;
@@ -212,9 +214,11 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
   // ── Load the right, its stages and the closed reasons (as the caller); again after a 409 "Reload" ──────────────────────
   React.useEffect(() => {
     if (!open) return undefined;
-    if (!rightId) {
+    // uac-r2: the id goes into the PATCH paths, so only a GUID is accepted (a path-like id never reaches a URL).
+    const id = bareGuidOrEmpty(rightId);
+    if (!id) {
       setLoaded(null);
-      setLoadError('No IP right was named, so there is nothing to change. Close this dialog and open it from the right.');
+      setLoadError(NO_RIGHT_NAMED);
       return undefined;
     }
     let live = true;
@@ -223,7 +227,7 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
     void (async () => {
       let current: IIpRightCurrent;
       try {
-        current = await readIpRightForActions(dataService, rightId);
+        current = await readIpRightForActions(dataService, id);
       } catch (err) {
         if (live) setLoadError(messageOf(err, 'The right could not be read'));
         return;
