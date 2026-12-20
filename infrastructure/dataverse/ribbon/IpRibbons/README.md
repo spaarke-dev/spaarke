@@ -13,6 +13,13 @@
   Add New, Add Existing, New and every Delete write straight to Dataverse and skip the BFF link and party rules. No replacement yet;
   task 043 builds the wizard that creates links, inventors and owners, and the typed BFF route deletes a link.
 
+- **Right actions** (`sprk_ipright` main form; right-actions slice, owner 2026-12-20): a "Right actions" button opens the
+  `sprk_iprightactions` dialog (`Spaarke.Commands.Wizards.openIpRightActionsFromForm`), which changes the right's stage, base dates
+  and key fields through their typed BFF routes. Shown only on a saved right (`FormStateRule Existing`) to a user with Write on
+  `sprk_ipright`. The command lives in `src/dataverse/solutions/SpaarkeMaster/Entities/sprk_ipright/RibbonDiff.xml`, not in
+  `ip-create-surfaces.json`: `Merge-IpCreateRibbon.ps1` does not add it, so a ribbon-only import must carry it from that file
+  (see `projects/spaarke-ip-module-r1/notes/right-actions-notes.md`).
+
 ## Files
 
 | File | Role |
