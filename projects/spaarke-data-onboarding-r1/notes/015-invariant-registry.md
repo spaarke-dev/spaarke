@@ -159,3 +159,14 @@ Worktree `C:\code_files\spaarke-wt-onboarding-015-access`, branch `work/onboardi
 5. `AccessColumnsCheck` runs app-only, after row 1, on Create and Update. A census test proves every bulk writer of an R1 table runs the registry. The owner-bind exemption applies on Create only.
 6. Placement in `Spaarke.Dataverse/Invariants`; §11 answers and the publish-size delta go in the PR.
 7. Two Opus review passes. The baseline commit and the refactor commit go to uac-r2 separately.
+
+**uac-r2 on the clarifications (2026-12-20): both agreed.**
+- (a) The no-copy guard covers refusal sets only: a set naming two or more members of one shared set, outside `Spaarke.Dataverse/Invariants`. Existing ones go in a ratchet baseline. It must fire whether the members are written as constants or as string literals, with a must-fire case for each form.
+- (b) In 4b, a registry-level test stands in for the census.
+
+## Merge checklist: the PR that brings BulkRecordWriter (the onboarding job) to master
+
+uac-r2 holds these as merge conditions. Do not drop them.
+1. **Census ArchTest (slice 4b, condition 5):** every bulk writer of an R1 table runs the registered checks. No direct write may skip the registry.
+2. **Guard lists (slice 4a):** add the job's assembly to the guard and snapshot lists.
+3. **Registry source (slice 4a):** an ArchTest that the host builds the registry only from `RecordInvariants.Entries`.
