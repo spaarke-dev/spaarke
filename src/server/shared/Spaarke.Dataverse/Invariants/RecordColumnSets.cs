@@ -162,6 +162,63 @@ public static class RecordColumnSets
                 "sprk_documentfilingpending"),
         }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
+    // ── uac-r2: InheritedAccessPermission.RefuseAppOnlyWrite's column arms (data-onboarding task 015 slice 4b) ──────
+
+    /// <summary>
+    /// A record's Access Permission (<c>InheritedAccessPermission.Column</c>, which is this constant). On a document or a
+    /// communication it is refused to the app-only generic writers with the narrowing record (<see cref="AppOnlyColumnRule"/>).
+    /// </summary>
+    public const string AccessPermissionColumn = "sprk_accesspermission";
+
+    /// <summary>
+    /// The invoice-submission marker on an .eml document (<c>InheritedAccessPermission.SubmissionMarkerColumn</c>, which is this
+    /// constant; ebilling-r1 task 088). Only the invoice submission writes it, with the narrowing.
+    /// </summary>
+    public const string SubmissionMarkerColumn = "sprk_restrictedbysubmission";
+
+    /// <summary>
+    /// The document table, the one table the D7 link, BFF-owned document and submission-marker arms of
+    /// <see cref="AppOnlyColumnRule"/> apply to. Equal to the BFF's <c>ExternalDocumentNarrowing.DocumentTable</c>; a BFF test pins
+    /// the two equal.
+    /// </summary>
+    public const string DocumentTable = "sprk_document";
+
+    /// <summary>
+    /// The tables whose rows record their own narrowing in <see cref="DocumentAccessRecordColumn"/>
+    /// (<c>InheritedAccessPermission.RecordTables</c>, task 189 and #4311): document and communication.
+    /// </summary>
+    public static readonly FrozenSet<string> NarrowingRecordTables = Of(DocumentTable, "sprk_communication");
+
+    /// <summary>
+    /// A document's D7 link columns (<c>InheritedAccessPermission.DocumentLinkColumns</c>, task 188 round 4e): its parent
+    /// document and the communication it comes from. Equal to the BFF's <c>ExternalDocumentNarrowing</c> attributes; a BFF test
+    /// pins them equal.
+    /// </summary>
+    public static readonly FrozenSet<string> DocumentLinkColumns = Of("sprk_parentdocument", "sprk_relatedcommunication");
+
+    /// <summary>
+    /// A document's BFF-owned columns (<c>InheritedAccessPermission.BffOwnedDocumentColumns</c>, #2240): its file pointer, binding
+    /// and legacy item id, relocation record, file path and email-archive key. Only the BFF's typed writers write them.
+    /// </summary>
+    public static readonly FrozenSet<string> BffOwnedDocumentColumns = Of(
+        "sprk_graphdriveid",
+        "sprk_graphitemid",
+        "sprk_graphitemidbound",
+        "sprk_driveitemid",
+        "sprk_relocationpending",
+        "sprk_relocatedversions",
+        "sprk_filepath",
+        "sprk_emailmessageid",
+        "sprk_isemailarchive");
+
+    /// <summary>
+    /// A secure root's secure flag, access columns and SharePoint Embedded container (the value set of
+    /// <c>InheritedAccessPermission.SecureRootColumns</c>, #2251): <c>RecordTableRules.SecureRootAccessColumns</c> plus
+    /// <c>RecordContainerResolver.ContainerColumn</c>. Only the BFF's typed writers write them.
+    /// </summary>
+    public static readonly FrozenSet<string> SecureRootColumns = Of(
+        "sprk_issecure", AccessPermissionColumn, DocumentAccessRecordColumn, "sprk_securitybu", "sprk_containerid");
+
     // ── data-onboarding task 015 step 4a: contract row 1 per R1 table ───────────────────────────────────────────
 
     /// <summary>

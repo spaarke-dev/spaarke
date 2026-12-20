@@ -70,6 +70,9 @@ public class SubmissionMarkerWriterGuardTests
     private static readonly IReadOnlyList<(string File, string Name)> KnownAliases = new[]
     {
         ("src/server/api/Sprk.Bff.Api/Services/Dataverse/ParentLineage.cs", "SubmissionMarkerColumn"), // task 088
+        // Data-onboarding 015 slice 4b: the one definition, which InheritedAccessPermission.SubmissionMarkerColumn is assigned. Read-only
+        // (the shared column rule's narrowing arm, a refusal); a write through it is found by Key.
+        ("src/server/shared/Spaarke.Dataverse/Invariants/RecordColumnSets.cs", "SubmissionMarkerColumn"),
         (Stager, "DocumentSubmissionMarkerColumn"), // task 095
     };
 
@@ -179,6 +182,10 @@ public class SubmissionMarkerWriterGuardTests
         Assert.True(KeyMatches("SubmissionMarkerColumn"));
         Assert.True(KeyMatches("DocumentSubmissionMarkerColumn"));
         Assert.True(KeyMatches("InheritedAccessPermission.SubmissionMarkerColumn"));
+        // Data-onboarding 015 slice 4b: the shared definition is a key, and a constant assigned it is an alias.
+        Assert.True(KeyMatches("Spaarke.Dataverse.Invariants.RecordColumnSets.SubmissionMarkerColumn"));
+        Assert.Equal(new[] { "SharedKey" },
+            AliasesIn(new[] { "    internal const string SharedKey = Spaarke.Dataverse.Invariants.RecordColumnSets.SubmissionMarkerColumn;" }).ToArray());
     }
 
     private static bool KeyMatches(string name) => KeyedWrites[0].IsMatch($"update[{name}] = value;");
@@ -559,7 +566,7 @@ public class SubmissionMarkerWriterGuardTests
     private static readonly Regex LinkedAccessArgument = new(@"^\s*linkedAccess\s*:(?!:)", RegexOptions.Compiled);
 
     private static readonly Regex Alias = new(
-        @"\b(?:const|static\s+readonly)\s+string\s+(\w+)\s*=\s*""sprk_restrictedbysubmission""\s*;", RegexOptions.Compiled);
+        @"\b(?:const|static\s+readonly)\s+string\s+(\w+)\s*=\s*(?:""sprk_restrictedbysubmission""|(?:\w+\.)*RecordColumnSets\.SubmissionMarkerColumn)\s*;", RegexOptions.Compiled);
 
     private static readonly Regex Declaration = new(
         @"^\s*(?:(?:public|private|protected|internal|static|async|override|virtual|sealed|abstract|extern|unsafe|new|partial|readonly)\s+)*" +
