@@ -336,6 +336,17 @@ public class IpFactReadModelTests
     }
 
     [Fact]
+    public void Renewal_APeriodReopenedByLeavingAbandon_IsOpen_AndNotRecorded()
+    {
+        // Task 064g (D-21a): W5 clears the outcome when a decision leaves Abandon, so the reopened period 2 is the open period and is not
+        // history; the abandoned control above records it.
+        var doc = Fixtures.Build("patent-family.json", "pat-ep-up", renewals: [(1, 100000000, "2026-01-05"), (2, null, null)]);
+
+        doc["renewal"]!["lastRecordedPeriod"]!.GetValue<int>().Should().Be(1);
+        doc["renewal"]!["openPeriodNumber"]!.GetValue<int>().Should().Be(2);
+    }
+
+    [Fact]
     public void Renewal_LastRecordedPeriod_CountsThroughThePeriodsARecordedBlockCovers()
     {
         // Task 063: a recorded block (periods 3 to 5, covered 3) records through 5; an open block counts nothing; null covered reads as 1.

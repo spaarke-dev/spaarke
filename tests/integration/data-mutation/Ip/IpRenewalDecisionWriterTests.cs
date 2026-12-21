@@ -36,6 +36,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     private readonly Dictionary<Guid, Entity> _rights = [];
     private readonly Dictionary<Guid, Entity> _records = [];
     private readonly Dictionary<Guid, Entity> _families = [];
+    private readonly Dictionary<Guid, Entity> _closedReasons = [];
     private readonly StandingRecords _standingRecords;
     private readonly Microsoft.Extensions.Time.Testing.FakeTimeProvider _time = new(new DateTimeOffset(2026, 5, 3, 8, 0, 0, TimeSpan.Zero));
     private readonly List<IReadOnlyList<OrganizationRequest>> _transactions = [];
@@ -92,7 +93,10 @@ public sealed partial class IpRenewalDecisionWriterTests
             },
         });
 
-    private Guid EngineRecord(string decision, Guid? renewal = null, Action<Entity>? change = null)
+    /// <summary>The engine's record, as rules task 410 writes it (task 064g): keyed on the row as it stands, its <c>sprk_decidedon</c>
+    /// <see cref="IpRenewalDecisionKey.NextDecidedOn"/> of the decision's time <paramref name="at"/> (default <see cref="At"/>) and the row's
+    /// decided-on.</summary>
+    private Guid EngineRecord(string decision, Guid? renewal = null, Action<Entity>? change = null, DateTimeOffset? at = null)
     {
         var id = EngineIdNow(decision, renewal);
         var row = _renewals.GetValueOrDefault(renewal ?? Renewal);
@@ -102,7 +106,7 @@ public sealed partial class IpRenewalDecisionWriterTests
             [IpRenewalDecisionWriter.RecordRightColumn] = new EntityReference("sprk_ipright", Right),
             ["sprk_actioncode"] = IpRenewalDecisionKey.EngineActionCodeOf(decision),
             ["sprk_confirmedby"] = new EntityReference("systemuser", Decider),
-            ["sprk_decidedon"] = StoredAsDataverse(_time.GetUtcNow().UtcDateTime),
+            ["sprk_decidedon"] = IpRenewalDecisionKey.NextDecidedOn((at ?? At).UtcDateTime, row?.GetAttributeValue<DateTime?>("sprk_decidedon")),
             ["sprk_factsnapshot"] = FactsSnapshot(renewal ?? Renewal, row?.GetAttributeValue<OptionSetValue>("sprk_decision")?.Value,
                 row?.GetAttributeValue<DateTime?>("sprk_decidedon")),
         };
@@ -113,7 +117,7 @@ public sealed partial class IpRenewalDecisionWriterTests
 
     private Task<IpRenewalWriteResult> Decide(string decision, string? reason = null, Guid? recordId = null, DateTimeOffset? at = null) =>
         Writer().RecordClosureDecisionAsync(
-            IpRenewalDecisionInput.ForClosure(Renewal, decision, recordId ?? EngineRecord(decision), reason, at ?? At), CancellationToken.None);
+            IpRenewalDecisionInput.ForClosure(Renewal, decision, recordId ?? EngineRecord(decision, at: at), reason, at ?? At), CancellationToken.None);
 
     private Entity Row => _renewals[Renewal];
 
@@ -143,9 +147,9 @@ public sealed partial class IpRenewalDecisionWriterTests
     }
 
     [Fact]
-    public async Task AnAbandon_IsFinal_AndAPayMayBecomeAnAbandon_ButNothingFollowsIt()
+    public async Task APayMayBecomeAnAbandon_AndTheAbandonMayBecomeAPayAgain_ReopeningThePeriod()
     {
-        // Owner O8: a Pay leaves the period open; an Abandon may follow as a new decision with its own record.
+        // Owner D-21a (task 064g; supersedes O8's "Abandon is final"): each change is its own decision with its own record.
         (await Decide(IpRenewalDecisionKey.Pay)).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
         var abandon = await Decide(IpRenewalDecisionKey.Abandon, SecretReason, at: At.AddDays(1));
 
@@ -154,13 +158,15 @@ public sealed partial class IpRenewalDecisionWriterTests
         Option(Row, "sprk_outcome").Should().Be(IpFactCodes.OutcomeAbandoned);
         Option(Row, "sprk_pipeline").Should().Be(IpRenewalDecisionRules.PipelineAbandoned);
         Row.GetAttributeValue<string>("sprk_decisionreason").Should().Be(SecretReason, "the reason is stored");
-        _transactions[^1].Should().ContainSingle("the Will lapse stage move is a seam until 064f seeds the stage");
 
-        // Abandon is final.
-        var after = await Decide(IpRenewalDecisionKey.Pay, at: At.AddDays(2));
-        after.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, Renewal, IpRenewalDecisionRules.DecisionClosedCode));
-        (await Decide(IpRenewalDecisionKey.Hold, at: At.AddDays(2))).Code.Should().Be(IpRenewalDecisionRules.DecisionClosedCode);
-        Option(Row, "sprk_decision").Should().Be(IpRenewalDecisionRules.DecisionAbandon);
+        var pay = await Decide(IpRenewalDecisionKey.Pay, at: At.AddDays(2));
+
+        pay.Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+        Option(Row, "sprk_decision").Should().Be(IpRenewalDecisionRules.DecisionPay);
+        Row.Contains("sprk_outcome").Should().BeFalse("leaving Abandon clears the outcome: the period is open again");
+        Option(Row, "sprk_pipeline").Should().Be(IpRenewalDecisionRules.PipelineInstructedToPay);
+        Row.Contains("sprk_decisionreason").Should().BeFalse("a Pay with no reason clears the Abandon's");
+        _records.Should().HaveCount(3, "Pay, Abandon, Pay: three records");
 
         _log.Messages.Should().NotContain(m => m.Contains(SecretReason), "a reason is stored, never logged (ADR-015)");
     }
@@ -385,6 +391,7 @@ public sealed partial class IpRenewalDecisionWriterTests
             IpRenewalPeriodWriter.RightTable => _rights,
             IpRenewalDecisionWriter.RecordTable => _records,
             "sprk_ipfamily" => _families,
+            "sprk_ipclosedreason_ref" => _closedReasons,
             _ => throw new InvalidOperationException($"Unexpected query {q.EntityName}."),
         };
         return new EntityCollection(table.TryGetValue(value, out var row) ? [Copy(row)] : []);

@@ -21,6 +21,18 @@ internal sealed record IpRenewalDecisionRow : IIpRenewalHistoryRow
     public DateOnly? DueDate { get; init; }
     public DateOnly? GraceEnd { get; init; }
     public string? RowVersion { get; init; }
+
+    /// <summary>The stored <c>sprk_pipeline</c> option value (task 064g: Lapsed closes the period's decision).</summary>
+    public long? Pipeline { get; init; }
+
+    /// <summary>Task 064g (D-21a): the row's right is Closed with closed reason LAPSED, read as the application with the right (or its closed
+    /// reason could not be read on a Closed right that names one: fail closed). A lapse is undone only by reinstatement.</summary>
+    public bool RightLapsed { get; init; }
+
+    /// <summary>The office's IANA time zone id (task 064g-1): the zone the period's office-local GraceEnd and DueDate are judged in
+    /// (<see cref="IpOfficeLocalDate"/>). No column holds it yet: rules task 405 adds the zone to <c>RaiseRenewalIntent</c> and the row, from
+    /// trusted app-only data. Until then the reader supplies null, and the lapse date never closes a decision (counted).</summary>
+    public string? OfficeZoneId { get; init; }
 }
 
 /// <summary>
@@ -70,6 +82,10 @@ internal enum IpRenewalDecisionVerdictKind
 internal sealed record IpRenewalDecisionVerdict(
     IpRenewalDecisionVerdictKind Kind, string Code, IReadOnlyDictionary<string, object?> Columns, bool WillLapse = false)
 {
+    /// <summary>Task 064g-1: a move away from Abandon was judged against its lapse date with no usable office zone, so the lapse date did not
+    /// close it (<see cref="IpRenewalDecisionRules.LapseDateNoZoneCode"/>; the writer logs and counts it).</summary>
+    public bool LapseDateNoZone { get; init; }
+
     internal static IpRenewalDecisionVerdict Refuse(string code) => new(IpRenewalDecisionVerdictKind.Refuse, code, Empty);
 
     internal static IpRenewalDecisionVerdict Already() =>
@@ -98,8 +114,11 @@ internal sealed record IpRenewalDecisionVerdict(
 /// <item>HOLD: decision Hold, actor User, decided by and on, the reason (or cleared), outcome On hold; pipeline untouched.</item>
 /// <item>The due-date outcome: outcome Paid, pipeline Paid, awaiting receipt, paid on; the decision columns untouched.</item>
 /// </list>
-/// <para><b>Owner O8.</b> A Pay leaves the period open, so an Abandon may follow as a new decision with its own record; an Abandon makes the
-/// outcome Abandoned, which is not open, so nothing follows it (<see cref="DecisionClosedCode"/>).</para>
+/// <para><b>Owner D-21a (2026-12-21; task 064g, replaces 064a's forward-only order and O8's "Abandon is final").</b> A user may change a
+/// period's decision between Pay, Hold and Abandon in any direction until the outcome is Paid or the right has lapsed
+/// (<see cref="DecisionClosedCode"/>); a move away from Abandon is also closed once the period's lapse date (its grace end, else its due date)
+/// has passed. Leaving Abandon clears the outcome, so the period is open again. Each change is a new Decision Record (the key names the
+/// transition) at a strictly later decided-on (<see cref="IpRenewalDecisionKey.NextDecidedOn"/>). The same decision again is a no-op.</para>
 /// </remarks>
 internal static class IpRenewalDecisionRules
 {
@@ -134,6 +153,7 @@ internal static class IpRenewalDecisionRules
     internal const long PipelineInstructedToPay = 100000002;
     internal const long PipelinePaidAwaitingReceipt = 100000004;
     internal const long PipelineAbandoned = 100000007;
+    internal const long PipelineLapsed = 100000008;
 
     internal const string WrittenCode = "ip_renewal.decision_written";
     internal const string AlreadyWrittenCode = "ip_renewal.decision_already_written";
@@ -144,22 +164,36 @@ internal static class IpRenewalDecisionRules
     /// <summary>Final: an ABANDON with no reason.</summary>
     internal const string ReasonRequiredCode = "ip_renewal.reason_required";
 
-    /// <summary>Final: the period's outcome is not open (a terminal outcome, Not payable or Cancelled).</summary>
+    /// <summary>Final (task 064g, D-21a): the period's decision can no longer change: the outcome is Paid (or paid by another channel), Not
+    /// payable or Cancelled; the row's pipeline is Lapsed or its right is Closed with reason LAPSED; or, for a move away from Abandon, the
+    /// period's lapse date has passed.</summary>
     internal const string DecisionClosedCode = "ip_renewal.decision_closed";
 
     /// <summary>Final: the Decision Record is not this decision's (another id, missing, not app-created, another right, another code, no decider).</summary>
     internal const string DecisionRecordInvalidCode = "ip_renewal.decision_record_invalid";
 
-    /// <summary>
-    /// Final (task 064a, uac-r2 condition 4): a decision may only move a period FORWARD: Hold, then Pay, then Abandon. A repeat with other
-    /// content, or a step back (Pay then Hold, Hold then Hold again later), is refused, because the record key is one per (renewal, decision):
-    /// a second Pay after a Hold would reuse the first Pay's record, whose decider and time no longer describe it.
-    /// </summary>
-    internal const string DecisionOrderCode = "ip_renewal.decision_order";
-
     /// <summary>Not an error (standing path): the stored data decides nothing for this period (no standing instruction, ASK, paid by another
     /// channel (owner O2), below the instruction's from-period, Monitor only (owner O5)), or a user's decision stands. Nothing is written.</summary>
     internal const string NoStandingDecisionCode = "ip_renewal.no_standing_decision";
+
+    /// <summary>
+    /// Not an error (standing path; task 064g, uac-r2 ruling on 064g's shape): the period's current decision is a person's, so a standing
+    /// instruction never re-decides it, in either direction. Nothing is written, no record; the skip is logged and counted
+    /// (<c>ip.renewal.standing_skip</c>, dimension <c>code</c>).
+    /// </summary>
+    internal const string StandingSkipUserDecidedCode = "ip_renewal.standing_skip_user_decided";
+
+    /// <summary>The standing path's attempts under one trigger (task 064g, uac-r2: standing retries are capped): a version mismatch is re-read
+    /// and judged again at most this many times in all; then Unavailable <see cref="ChangedCode"/>, and W3's hand-off answers
+    /// <see cref="IpRenewalPeriodRules.StandingPendingCode"/>.</summary>
+    internal const int StandingMaxAttempts = 2;
+
+    /// <summary>
+    /// Not an error (task 064g-1, uac-r2 final ruling): a move away from Abandon was judged against the period's lapse date with no usable office
+    /// zone (none stored, or not a valid IANA id), so the lapse date never closes it (the fail-safe side: a user can still pay; Paid and Lapsed
+    /// still close). Logged with ids and counted (<c>ip.renewal.lapse_date_no_zone</c>) so it is visible.
+    /// </summary>
+    internal const string LapseDateNoZoneCode = "ip_renewal.lapse_date_no_zone";
 
     /// <summary>Final (standing path): the right's resolved renewal scope is Off, so nothing is decided for it.</summary>
     internal const string ScopeOffCode = "ip_renewal.scope_off";
@@ -292,10 +326,13 @@ internal static class IpRenewalDecisionRules
 
     /// <summary>
     /// The standing path's verdict for <paramref name="decision"/> (PAY_AUTO or DO_NOT_RENEW) on the trusted <paramref name="row"/>, decided at
-    /// <paramref name="now"/>. A standing instruction never overrides a user's decision (that row is left as it is: nothing to decide); it
-    /// writes an undecided open row, or moves its own Pay forward to an Abandon when the instruction changed. Columns: decision, actor Standing
-    /// instruction, no decider, decided on, no reason; PAY_AUTO: pipeline Instructed to pay, the outcome untouched (owner O1: paid only on
-    /// evidence); DO_NOT_RENEW: outcome Abandoned, pipeline Abandoned, the right to Will lapse (the 064f seam).
+    /// <paramref name="now"/> (the caller's <see cref="IpRenewalDecisionKey.NextDecidedOn"/>, strictly after the row's). A standing instruction
+    /// never re-decides a period whose current decision a person made, in either direction (task 064g: <see cref="StandingSkipUserDecidedCode"/>,
+    /// nothing to decide); a closed period (<see cref="IsDecisionClosed"/>) or an abandoned one is <see cref="DecisionClosedCode"/> (the standing
+    /// path never leaves Abandon: only a person does, through rules task 410's route, which checks Write on the right). It writes an undecided
+    /// open row, or moves its own Pay to an Abandon when the instruction changed. Columns: decision, actor Standing instruction, no decider,
+    /// decided on, no reason; PAY_AUTO: pipeline Instructed to pay, the outcome untouched (owner O1: paid only on evidence); DO_NOT_RENEW: outcome
+    /// Abandoned, pipeline Abandoned, the right to Will lapse (the seam; task 064g-2 with 064f).
     /// </summary>
     internal static IpRenewalDecisionVerdict DecideStanding(IpRenewalDecisionRow row, string decision, DateTimeOffset now)
     {
@@ -309,12 +346,12 @@ internal static class IpRenewalDecisionRules
 
         if (row.Decision == option && row.DecisionActor == ActorStanding)
             return IpRenewalDecisionVerdict.Already();
-        if (!IpFactCodes.IsOpenOutcome(row.Outcome))
+        // Any decided row not set by a standing instruction (uac-r2 review 1 of 064g-1, K1): a person's, or one whose actor was blanked
+        // natively. Fail closed: a standing instruction never re-decides it.
+        if (IsDecided(row.Decision) && row.DecisionActor != ActorStanding)
+            return new IpRenewalDecisionVerdict(IpRenewalDecisionVerdictKind.NothingToDecide, StandingSkipUserDecidedCode, new Dictionary<string, object?>());
+        if (IsDecisionClosed(row) || !IpFactCodes.IsOpenOutcome(row.Outcome))
             return IpRenewalDecisionVerdict.Refuse(DecisionClosedCode);
-        if (row.DecisionActor == ActorUser && Rank(row.Decision) > 0)
-            return IpRenewalDecisionVerdict.NothingToDecide();
-        if (Rank(option) <= Rank(row.Decision))
-            return IpRenewalDecisionVerdict.Refuse(DecisionOrderCode);
 
         var columns = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
@@ -338,8 +375,8 @@ internal static class IpRenewalDecisionRules
     }
 
     /// <summary>
-    /// A retried closure that already landed (uac-r2 review 2, F4): the row holds this decision, by a user, decided on the payload's time as
-    /// Dataverse stores it. Judged BEFORE the record check, because the record's key names the transition the row has since made (the prior
+    /// A retried closure that already landed (uac-r2 review 2, F4): the row holds this decision, by a user, decided on the record's decided-on
+    /// (task 064g: the one instant the record and the row share, which may be a second after the payload's time). Judged BEFORE the record check, because the record's key names the transition the row has since made (the prior
     /// is now this decision, so the id cannot be recomputed from the row). The record at the payload's id must still be an engine record of this
     /// renewal's decision (<see cref="IsThisRenewalsEngineRecord"/>: its facts rebuild the payload's id for THIS renewal), naming the person the
     /// row names; otherwise the normal check answers.
@@ -354,9 +391,10 @@ internal static class IpRenewalDecisionRules
                && IpRenewalDecisionKey.UserDecisions.Contains(decision, StringComparer.Ordinal)
                && row.Decision == OptionOf(decision)
                && row.DecisionActor == ActorUser
-               && StoredOn(row.DecidedOn) == IpRenewalDecisionKey.ToStoredSecond(input.OccurredAt.UtcDateTime)
                && IsThisRenewalsEngineRecord(input, record, rightId, recordWriter)
-               && record!.ConfirmedBy == row.DecidedBy;
+               && record!.DecidedOn is { } recordOn
+               && StoredOn(row.DecidedOn) == recordOn
+               && record.ConfirmedBy == row.DecidedBy;
     }
 
     /// <summary>
@@ -378,8 +416,10 @@ internal static class IpRenewalDecisionRules
 
     /// <summary>
     /// A closure race (uac-r2 check of 5785d7d1fd, F4): the payload's record is a genuine engine record of this renewal's decision, keyed on the
-    /// row as the engine read it, but the row has moved since, so its id is not the one W5 recomputes. Retryable (<see cref="ChangedCode"/>): the
-    /// engine re-reads the row and re-keys. A record that fails the facts check stays <see cref="DecisionRecordInvalidCode"/>.
+    /// row as the engine read it, but the row has moved since, so its id is not the one W5 recomputes. Answered <see cref="ChangedCode"/>. For a
+    /// person's decision, rules task 410 maps it to the final <c>ip_renewal.decision_stale</c>: the person re-reads and decides again. Only the
+    /// standing path and a re-send of the same payload retry; a person's decision is never re-keyed automatically, which could let an earlier
+    /// instruction override a newer decision. A record that fails the facts check stays <see cref="DecisionRecordInvalidCode"/>.
     /// </summary>
     internal static bool IsEarlierTransitionsRecord(
         IpRenewalDecisionInput input, IpRenewalDecisionRow row, IpRenewalDecisionRecordFacts? payloadRecord, Guid rightId, Guid recordWriter)
@@ -425,33 +465,82 @@ internal static class IpRenewalDecisionRules
         _ => DecisionHold,
     };
 
-    /// <summary>Where a decision stands in the one forward order (condition 4): undecided, Hold, Pay, Abandon.</summary>
-    private static int Rank(long? decision) => decision switch
+    /// <summary>Whether <paramref name="decision"/> is one W5 writes (Pay, Abandon, Hold): a decided period.</summary>
+    private static bool IsDecided(long? decision) => decision is DecisionPay or DecisionAbandon or DecisionHold;
+
+    /// <summary>
+    /// Task 064g (owner D-21a; uac-r2 ruling on 064g's shape): whether the period's decision is final for every entry. The outcome is Paid or
+    /// paid by another channel, or dead (Not payable, Cancelled: not open and not Abandoned); or the right has lapsed, on EITHER signal (fail
+    /// closed): the row's pipeline Lapsed, or the right Closed with closed reason LAPSED (<see cref="IpRenewalDecisionRow.RightLapsed"/>).
+    /// </summary>
+    internal static bool IsDecisionClosed(IpRenewalDecisionRow row)
     {
-        DecisionHold => 1,
-        DecisionPay => 2,
-        DecisionAbandon => 3,
-        _ => 0,
-    };
+        ArgumentNullException.ThrowIfNull(row);
+        return IpFactCodes.IsPaidOutcome(row.Outcome)
+               || (!IpFactCodes.IsOpenOutcome(row.Outcome) && row.Outcome != IpFactCodes.OutcomeAbandoned)
+               || row.Pipeline == PipelineLapsed
+               || row.RightLapsed;
+    }
+
+    /// <summary>Whether the row's current decision is an Abandon (its decision, or its outcome Abandoned).</summary>
+    internal static bool IsAbandoned(IpRenewalDecisionRow row) => row.Decision == DecisionAbandon || row.Outcome == IpFactCodes.OutcomeAbandoned;
+
+    /// <summary>
+    /// Task 064g (uac-r2: <c>decision_closed</c> for a move away from Abandon once the grace end has passed): whether the period's lapse date has
+    /// passed at <paramref name="nowUtc"/>. The lapse date is the grace end, else the due date (the sweep's rule, ip-will-lapse-sweep-design.md
+    /// §3); a row with neither is treated as passed (fail closed). Both are office-local calendar dates (rules-engine), so the date has passed
+    /// once its whole day has ended in the office's zone; with no usable zone it never has (<see cref="IpOfficeLocalDate.HasPassed"/>, the one
+    /// helper the sweep reuses).
+    /// </summary>
+    internal static bool LapseDatePassed(IpRenewalDecisionRow row, DateTime nowUtc)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return (row.GraceEnd ?? row.DueDate) is not { } lapse || IpOfficeLocalDate.HasPassed(lapse, nowUtc, row.OfficeZoneId);
+    }
+
+    /// <summary>
+    /// The instant rules task 410 stamps a closure decision's record with (task 064g, uac-r2 strictly increasing stamp):
+    /// <see cref="IpRenewalDecisionKey.NextDecidedOn"/> of the payload's time and the row's decided-on. The verdict's columns carry it; the
+    /// writer then replaces it with the verified record's own decided-on, which need only be strictly after the row's (<see cref="IsAfterRow"/>;
+    /// uac-r2 review 2 of 064g-1, F4: a resume with a later payload time recomputes another value, and equality was refused as changed).
+    /// </summary>
+    internal static DateTime ClosureInstant(IpRenewalDecisionInput input, IpRenewalDecisionRow row)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(row);
+        return IpRenewalDecisionKey.NextDecidedOn(input.OccurredAt.UtcDateTime, row.DecidedOn);
+    }
+
+    /// <summary>
+    /// Whether a record's <paramref name="recordOn"/> may become the row's decided-on (task 064g; the closure and standing paths' one rule): it
+    /// exists and is strictly after the row's stored decided-on (to the second, as Dataverse keeps it). The record id is already keyed on the
+    /// row's prior state, so equality with a recomputed instant adds nothing to uniqueness.
+    /// </summary>
+    internal static bool IsAfterRow(DateTime? recordOn, IpRenewalDecisionRow row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return recordOn is { } on && (StoredOn(row.DecidedOn) is not { } rowOn || on > rowOn);
+    }
 
     /// <summary>
     /// The verdict for <paramref name="input"/> on the trusted <paramref name="row"/>. For the closure entry, <paramref name="decider"/> is the
-    /// verified record's confirmed-by (never a payload value); the outcome entry takes none.
+    /// verified record's confirmed-by (never a payload value); the outcome entry takes none. <paramref name="nowUtc"/> is W5's clock (the
+    /// lapse-date close, task 064g, judged office-local).
     /// </summary>
-    internal static IpRenewalDecisionVerdict Decide(IpRenewalDecisionInput input, IpRenewalDecisionRow row, Guid? decider)
+    internal static IpRenewalDecisionVerdict Decide(IpRenewalDecisionInput input, IpRenewalDecisionRow row, Guid? decider, DateTime nowUtc)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(row);
 
         return input.Entry switch
         {
-            IpRenewalDecisionEntry.Closure => DecideClosure(input, row, decider),
+            IpRenewalDecisionEntry.Closure => DecideClosure(input, row, decider, nowUtc),
             IpRenewalDecisionEntry.Outcome => DecideOutcome(input, row),
             _ => IpRenewalDecisionVerdict.Refuse(PayloadInvalidCode),
         };
     }
 
-    private static IpRenewalDecisionVerdict DecideClosure(IpRenewalDecisionInput input, IpRenewalDecisionRow row, Guid? decider)
+    private static IpRenewalDecisionVerdict DecideClosure(IpRenewalDecisionInput input, IpRenewalDecisionRow row, Guid? decider, DateTime nowUtc)
     {
         if (input.Decision is not { } decision || decider is not { } by || by == Guid.Empty)
             return IpRenewalDecisionVerdict.Refuse(PayloadInvalidCode);
@@ -466,17 +555,22 @@ internal static class IpRenewalDecisionRules
             IpRenewalDecisionKey.Abandon => DecisionAbandon,
             _ => DecisionHold,
         };
-        // Dataverse keeps a date-time to the second (uac-r2 review 2, F4): the value compared and the value written are the stored one.
-        var decidedOn = IpRenewalDecisionKey.ToStoredSecond(input.OccurredAt.UtcDateTime);
+        // Task 064g: the one instant, strictly after the row's (to the second, as Dataverse stores it; uac-r2 review 2, F4).
+        var decidedOn = ClosureInstant(input, row);
 
-        // A repeat (the engine resuming after an Unavailable) finds its own decision: nothing is written.
-        if (row.Decision == option && row.DecisionActor == ActorUser && row.DecidedBy == by && StoredOn(row.DecidedOn) == decidedOn)
-            return IpRenewalDecisionVerdict.Already();
-        if (!IpFactCodes.IsOpenOutcome(row.Outcome))
+        // D-21a: final once Paid or Lapsed, before any outcome write (a Paid row is never reopened by leaving Abandon).
+        if (IsDecisionClosed(row))
             return IpRenewalDecisionVerdict.Refuse(DecisionClosedCode);
-        // Condition 4: only forward (Hold, Pay, Abandon), so no decision's one keyed record is ever used for a second occurrence.
-        if (Rank(option) <= Rank(row.Decision))
-            return IpRenewalDecisionVerdict.Refuse(DecisionOrderCode);
+        // The same decision again BY THE SAME PERSON: a no-op, nothing written, no change of decider or time (rules-engine: AlreadyRecorded).
+        // Another person's same decision is its own change (uac-r2 review 1 of 064g-1, F1): its own record (keyed on the row's prior decided-on,
+        // so unique), and the row names them. Never "already written" to a person whose decision the row does not hold.
+        if (row.Decision == option && row.DecisionActor == ActorUser && row.DecidedBy == by)
+            return IpRenewalDecisionVerdict.Already();
+        // A move away from Abandon: only before the period's lapse date (uac-r2). Rules task 410's route checks Write on the right (one check).
+        var leavesAbandon = option != DecisionAbandon && IsAbandoned(row);
+        var noZone = leavesAbandon && (row.GraceEnd ?? row.DueDate) is not null && !IpOfficeLocalDate.HasZone(row.OfficeZoneId);
+        if (leavesAbandon && LapseDatePassed(row, nowUtc))
+            return IpRenewalDecisionVerdict.Refuse(DecisionClosedCode) with { LapseDateNoZone = noZone };
 
         var columns = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
@@ -489,7 +583,8 @@ internal static class IpRenewalDecisionRules
         switch (decision)
         {
             case IpRenewalDecisionKey.Pay:
-                if (row.Outcome == IpFactCodes.OutcomeOnHold)
+                // On hold, or Abandoned when leaving Abandon (D-21a): cleared, so the period is open again.
+                if (row.Outcome is IpFactCodes.OutcomeOnHold or IpFactCodes.OutcomeAbandoned)
                     columns[OutcomeColumn] = null;
                 columns[PipelineColumn] = new OptionSetValue((int)PipelineInstructedToPay);
                 break;
@@ -499,11 +594,18 @@ internal static class IpRenewalDecisionRules
                 break;
             default:
                 columns[OutcomeColumn] = new OptionSetValue((int)IpFactCodes.OutcomeOnHold);
+                // Leaving Pay or Abandon (D-21a: clears "Instructed to pay"): the pipeline an undecided open period has, which is none. W3
+                // creates its row without sprk_pipeline and the column has no default (Set-IpRenewalSchema.ps1). From undecided or Hold the
+                // pipeline is untouched, as in 064a.
+                if (leavesAbandon || row.Decision == DecisionPay)
+                    columns[PipelineColumn] = null;
                 break;
         }
 
-        return new IpRenewalDecisionVerdict(IpRenewalDecisionVerdictKind.Write, WrittenCode, columns,
-            WillLapse: decision == IpRenewalDecisionKey.Abandon);
+        return new IpRenewalDecisionVerdict(IpRenewalDecisionVerdictKind.Write, WrittenCode, columns, WillLapse: decision == IpRenewalDecisionKey.Abandon)
+        {
+            LapseDateNoZone = noZone,
+        };
     }
 
     private static IpRenewalDecisionVerdict DecideOutcome(IpRenewalDecisionInput input, IpRenewalDecisionRow row)
@@ -512,7 +614,7 @@ internal static class IpRenewalDecisionRules
             return IpRenewalDecisionVerdict.Refuse(PayloadInvalidCode);
         if (row.Outcome == IpFactCodes.OutcomePaid && row.PaidOn == paidOn)
             return IpRenewalDecisionVerdict.Already();
-        if (!IpFactCodes.IsOpenOutcome(row.Outcome))
+        if (IsDecisionClosed(row) || !IpFactCodes.IsOpenOutcome(row.Outcome))
             return IpRenewalDecisionVerdict.Refuse(DecisionClosedCode);
 
         return new IpRenewalDecisionVerdict(IpRenewalDecisionVerdictKind.Write, WrittenCode, new Dictionary<string, object?>(StringComparer.Ordinal)

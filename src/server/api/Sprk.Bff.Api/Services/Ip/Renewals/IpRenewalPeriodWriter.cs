@@ -114,6 +114,8 @@ internal sealed class IpRenewalPeriodWriter
         CreatedByColumn, CreatedOnBehalfByColumn, ModifiedByColumn, ModifiedOnBehalfByColumn, RightColumn, DesignItemColumn, PeriodColumn,
         PeriodsCoveredColumn, OutcomeColumn, BasisDateColumn, BasisKindColumn, DueDateColumn, GraceEndColumn, InstructionDeadlineColumn,
         RuleRefColumn, RuleVersionColumn, VersionColumn,
+        // Task 064g: read only, for after_abandon on the prior period's CURRENT decision; W3 never writes it.
+        IpRenewalDecisionRules.DecisionColumn,
     ];
 
     private readonly IGenericEntityService _entities;
@@ -407,6 +409,7 @@ internal sealed class IpRenewalPeriodWriter
         PeriodNumber = e.GetAttributeValue<int?>(PeriodColumn),
         PeriodsCovered = e.GetAttributeValue<int?>(PeriodsCoveredColumn),
         Outcome = e.GetAttributeValue<OptionSetValue>(OutcomeColumn)?.Value,
+        Decision = e.GetAttributeValue<OptionSetValue>(IpRenewalDecisionRules.DecisionColumn)?.Value,
         BasisDate = DateOf(e, BasisDateColumn),
         BasisKind = e.GetAttributeValue<OptionSetValue>(BasisKindColumn)?.Value,
         DueDate = DateOf(e, DueDateColumn),

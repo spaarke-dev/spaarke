@@ -10,7 +10,7 @@ namespace Sprk.Bff.Api.Tests.Domain.Ip;
 /// <summary>
 /// spaarke-ip-module-r1 task 064a, the standing path's pure rules (uac-r2 ruling on the 064a stop point, conditions 1, 3 and 4):
 /// what the right's stored data decides (<see cref="IpRenewalDecisionRules.StandingDecisionOf"/>), the verdict on the row
-/// (<see cref="IpRenewalDecisionRules.DecideStanding"/>), the forward-only decision order every entry keeps, and the standing record's check
+/// (<see cref="IpRenewalDecisionRules.DecideStanding"/>), the D-21a change rules (task 064g: any direction until Paid or Lapsed), and the standing record's check
 /// (<see cref="IpRenewalDecisionRules.StandingRecordProblem"/>).
 /// </summary>
 public sealed class IpRenewalStandingRulesTests
@@ -36,6 +36,7 @@ public sealed class IpRenewalStandingRulesTests
         RightId = Right,
         Decision = decision,
         DecisionActor = actor,
+        DecidedBy = actor == IpRenewalDecisionRules.ActorUser ? Writer : null, // the person a user row names (F1: a repeat is the same person)
         Outcome = outcome,
         RowVersion = "1",
     };
@@ -111,9 +112,12 @@ public sealed class IpRenewalStandingRulesTests
         ["its own abandon again"] = (Row(IpRenewalDecisionRules.DecisionAbandon, IpRenewalDecisionRules.ActorStanding, IpFactCodes.OutcomeAbandoned), IpRenewalDecisionKey.DoNotRenew, IpRenewalDecisionVerdictKind.AlreadyWritten, IpRenewalDecisionRules.AlreadyWrittenCode),
         ["its own pay, now do-not-renew"] = (Row(IpRenewalDecisionRules.DecisionPay, IpRenewalDecisionRules.ActorStanding), IpRenewalDecisionKey.DoNotRenew, IpRenewalDecisionVerdictKind.Write, IpRenewalDecisionRules.WrittenCode),
         ["a closed period"] = (Row(outcome: IpFactCodes.OutcomePaid), IpRenewalDecisionKey.PayAuto, IpRenewalDecisionVerdictKind.Refuse, IpRenewalDecisionRules.DecisionClosedCode),
-        ["a user's hold stands"] = (Row(IpRenewalDecisionRules.DecisionHold, IpRenewalDecisionRules.ActorUser), IpRenewalDecisionKey.PayAuto, IpRenewalDecisionVerdictKind.NothingToDecide, IpRenewalDecisionRules.NoStandingDecisionCode),
-        ["a user's pay stands"] = (Row(IpRenewalDecisionRules.DecisionPay, IpRenewalDecisionRules.ActorUser), IpRenewalDecisionKey.DoNotRenew, IpRenewalDecisionVerdictKind.NothingToDecide, IpRenewalDecisionRules.NoStandingDecisionCode),
-        ["never back from its abandon"] = (Row(IpRenewalDecisionRules.DecisionAbandon, IpRenewalDecisionRules.ActorStanding), IpRenewalDecisionKey.PayAuto, IpRenewalDecisionVerdictKind.Refuse, IpRenewalDecisionRules.DecisionOrderCode),
+        ["a user's hold stands"] = (Row(IpRenewalDecisionRules.DecisionHold, IpRenewalDecisionRules.ActorUser), IpRenewalDecisionKey.PayAuto, IpRenewalDecisionVerdictKind.NothingToDecide, IpRenewalDecisionRules.StandingSkipUserDecidedCode),
+        ["a user's pay stands"] = (Row(IpRenewalDecisionRules.DecisionPay, IpRenewalDecisionRules.ActorUser), IpRenewalDecisionKey.DoNotRenew, IpRenewalDecisionVerdictKind.NothingToDecide, IpRenewalDecisionRules.StandingSkipUserDecidedCode),
+        ["a user's abandon stands"] = (Row(IpRenewalDecisionRules.DecisionAbandon, IpRenewalDecisionRules.ActorUser, IpFactCodes.OutcomeAbandoned), IpRenewalDecisionKey.PayAuto, IpRenewalDecisionVerdictKind.NothingToDecide, IpRenewalDecisionRules.StandingSkipUserDecidedCode),
+        ["never back from its abandon"] = (Row(IpRenewalDecisionRules.DecisionAbandon, IpRenewalDecisionRules.ActorStanding, IpFactCodes.OutcomeAbandoned), IpRenewalDecisionKey.PayAuto, IpRenewalDecisionVerdictKind.Refuse, IpRenewalDecisionRules.DecisionClosedCode),
+        ["a lapsed pipeline"] = (Row() with { Pipeline = IpRenewalDecisionRules.PipelineLapsed }, IpRenewalDecisionKey.PayAuto, IpRenewalDecisionVerdictKind.Refuse, IpRenewalDecisionRules.DecisionClosedCode),
+        ["a lapsed right"] = (Row() with { RightLapsed = true }, IpRenewalDecisionKey.DoNotRenew, IpRenewalDecisionVerdictKind.Refuse, IpRenewalDecisionRules.DecisionClosedCode),
     };
 
     public static TheoryData<string> Verdicts => new(VerdictCases.Keys);
@@ -136,27 +140,131 @@ public sealed class IpRenewalStandingRulesTests
         act.Should().Throw<ArgumentOutOfRangeException>();
     }
 
-    // ── Condition 4: the forward-only order on the user's closure entry ─────────────────────────────────────────────────
+    // ── Task 064g (D-21a): any direction until Paid or Lapsed; a move away from Abandon closes at the lapse date ────────────
 
-    public static TheoryData<long?, string, string> Orders => new()
+    private static readonly DateOnly Today = new(2026, 12, 20);
+    private static readonly DateTime NowUtc = new(2026, 12, 20, 12, 0, 0, DateTimeKind.Utc);
+    private const string NewYork = "America/New_York";
+
+    public static TheoryData<long?, long?, string, string> Changes => new()
     {
-        { IpRenewalDecisionRules.DecisionPay, IpRenewalDecisionKey.Hold, IpRenewalDecisionRules.DecisionOrderCode },
-        { IpRenewalDecisionRules.DecisionHold, IpRenewalDecisionKey.Hold, IpRenewalDecisionRules.DecisionOrderCode },
-        { IpRenewalDecisionRules.DecisionPay, IpRenewalDecisionKey.Pay, IpRenewalDecisionRules.DecisionOrderCode },
-        { null, IpRenewalDecisionKey.Hold, IpRenewalDecisionRules.WrittenCode },
-        { IpRenewalDecisionRules.DecisionHold, IpRenewalDecisionKey.Pay, IpRenewalDecisionRules.WrittenCode },
-        { IpRenewalDecisionRules.DecisionPay, IpRenewalDecisionKey.Abandon, IpRenewalDecisionRules.WrittenCode },
+        { IpRenewalDecisionRules.DecisionPay, null, IpRenewalDecisionKey.Hold, IpRenewalDecisionRules.WrittenCode },
+        { IpRenewalDecisionRules.DecisionHold, IpFactCodes.OutcomeOnHold, IpRenewalDecisionKey.Pay, IpRenewalDecisionRules.WrittenCode },
+        { IpRenewalDecisionRules.DecisionAbandon, IpFactCodes.OutcomeAbandoned, IpRenewalDecisionKey.Pay, IpRenewalDecisionRules.WrittenCode },
+        { IpRenewalDecisionRules.DecisionAbandon, IpFactCodes.OutcomeAbandoned, IpRenewalDecisionKey.Hold, IpRenewalDecisionRules.WrittenCode },
+        { IpRenewalDecisionRules.DecisionPay, null, IpRenewalDecisionKey.Pay, IpRenewalDecisionRules.AlreadyWrittenCode },
+        { IpRenewalDecisionRules.DecisionAbandon, IpFactCodes.OutcomeAbandoned, IpRenewalDecisionKey.Abandon, IpRenewalDecisionRules.AlreadyWrittenCode },
+        { IpRenewalDecisionRules.DecisionPay, IpFactCodes.OutcomePaid, IpRenewalDecisionKey.Hold, IpRenewalDecisionRules.DecisionClosedCode },
+        { IpRenewalDecisionRules.DecisionAbandon, IpFactCodes.OutcomePaid, IpRenewalDecisionKey.Pay, IpRenewalDecisionRules.DecisionClosedCode },
+        { null, IpFactCodes.OutcomePaidOtherChannel, IpRenewalDecisionKey.Pay, IpRenewalDecisionRules.DecisionClosedCode },
     };
 
     [Theory]
-    [MemberData(nameof(Orders))]
-    public void AClosureDecision_OnlyMovesForward_SoNoKeyedRecordIsReused(long? current, string next, string code)
+    [MemberData(nameof(Changes))]
+    public void AClosureDecision_ChangesInAnyDirection_UntilPaid(long? current, long? outcome, string next, string code)
     {
         var input = IpRenewalDecisionInput.ForClosure(Renewal, next, IpRenewalDecisionKey.EngineRecordIdOf(Renewal, current, null, next),
             next == IpRenewalDecisionKey.Abandon ? "reason" : null, Now);
-        var row = Row(current, current is null ? null : IpRenewalDecisionRules.ActorUser);
+        var row = Row(current, current is null ? null : IpRenewalDecisionRules.ActorUser, outcome) with { GraceEnd = Today, OfficeZoneId = NewYork };
 
-        IpRenewalDecisionRules.Decide(input, row, Writer).Code.Should().Be(code);
+        IpRenewalDecisionRules.Decide(input, row, Writer, NowUtc).Code.Should().Be(code);
+    }
+
+    // uac-r2 (final ruling): in a New York office (UTC-5 in December), on the grace-end date, a reversal at 23:30 local is accepted (must not
+    // fire: 04:30 UTC the next day, which a UTC reading would close) and one just after local midnight is refused (must fire).
+    [Theory]
+    [InlineData("2026-12-21T04:30:00Z", false)] // 23:30 EST on 2026-12-20
+    [InlineData("2026-12-21T05:00:30Z", true)]  // 00:00:30 EST on 2026-12-21
+    public void LeavingAbandon_ClosesAtTheOfficesLocalMidnight_AfterTheGraceEnd_ElseTheDueDate(string now, bool closed)
+    {
+        var at = DateTime.Parse(now, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal);
+        var input = IpRenewalDecisionInput.ForClosure(Renewal, IpRenewalDecisionKey.Pay,
+            IpRenewalDecisionKey.EngineRecordIdOf(Renewal, IpRenewalDecisionRules.DecisionAbandon, null, IpRenewalDecisionKey.Pay), null, Now);
+        var abandoned = Row(IpRenewalDecisionRules.DecisionAbandon, IpRenewalDecisionRules.ActorUser, IpFactCodes.OutcomeAbandoned) with { OfficeZoneId = NewYork };
+        var expected = closed ? IpRenewalDecisionRules.DecisionClosedCode : IpRenewalDecisionRules.WrittenCode;
+
+        var byGrace = IpRenewalDecisionRules.Decide(input, abandoned with { GraceEnd = Today, DueDate = Today.AddDays(-30) }, Writer, at);
+        byGrace.Code.Should().Be(expected, "the grace end decides");
+        byGrace.LapseDateNoZone.Should().BeFalse("the zone is known");
+        IpRenewalDecisionRules.Decide(input, abandoned with { DueDate = Today }, Writer, at).Code.Should().Be(expected, "no grace end: the due date");
+        IpRenewalDecisionRules.Decide(input, abandoned, Writer, at).Code.Should().Be(IpRenewalDecisionRules.DecisionClosedCode, "neither date: fail closed");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("Mars/Olympus_Mons")]
+    [InlineData("Eastern Standard Time")] // a Windows id, not IANA
+    public void LeavingAbandon_WithNoUsableZone_IsNeverClosedOnTheLapseDate_AndSaysSo(string? zone)
+    {
+        var input = IpRenewalDecisionInput.ForClosure(Renewal, IpRenewalDecisionKey.Hold,
+            IpRenewalDecisionKey.EngineRecordIdOf(Renewal, IpRenewalDecisionRules.DecisionAbandon, null, IpRenewalDecisionKey.Hold), null, Now);
+        var abandoned = Row(IpRenewalDecisionRules.DecisionAbandon, IpRenewalDecisionRules.ActorUser, IpFactCodes.OutcomeAbandoned);
+        var row = abandoned with { GraceEnd = Today, OfficeZoneId = zone };
+
+        var verdict = IpRenewalDecisionRules.Decide(input, row, Writer, NowUtc.AddYears(1));
+
+        verdict.Code.Should().Be(IpRenewalDecisionRules.WrittenCode);
+        verdict.LapseDateNoZone.Should().BeTrue("coded and counted by the writer");
+        IpRenewalDecisionRules.Decide(input, row with { Outcome = IpFactCodes.OutcomePaid }, Writer, NowUtc.AddYears(1)).Code
+            .Should().Be(IpRenewalDecisionRules.DecisionClosedCode, "Paid still closes");
+    }
+
+    // uac-r2 review 2 of 064g-1, F4: the record's decided-on need only exist and be strictly after the row's, to the stored second.
+    [Theory]
+    [InlineData(null, "2026-05-02T09:30:00Z", false)]
+    [InlineData("2026-05-02T09:30:00Z", "2026-05-02T09:30:00Z", false)]
+    [InlineData("2026-05-02T09:30:00Z", "2026-05-02T09:30:00.900Z", false)] // the row's sub-second part is not stored
+    [InlineData("2026-05-02T09:29:59Z", "2026-05-02T09:30:00Z", false)]
+    [InlineData("2026-05-02T09:30:01Z", "2026-05-02T09:30:00.900Z", true)]
+    [InlineData("2026-05-02T10:31:00Z", "2026-05-02T09:30:00Z", true)]
+    [InlineData("2026-05-02T09:30:00Z", null, true)]
+    public void ARecordsDecidedOn_MayBecomeTheRows_OnlyWhenStrictlyAfterIt(string? recordOn, string? rowOn, bool after)
+    {
+        static DateTime? At(string? v) => v is null ? null
+            : DateTime.Parse(v, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal);
+        IpRenewalDecisionRules.IsAfterRow(At(recordOn), Row(null, null, null) with { DecidedOn = At(rowOn) }).Should().Be(after);
+    }
+
+    // uac-r2 review 1 of 064g-1, F1: the same decision by ANOTHER person is a change, not a repeat.
+    [Fact]
+    public void TheSameDecision_ByAnotherPerson_IsWritten_NotAlreadyWritten()
+    {
+        var input = IpRenewalDecisionInput.ForClosure(Renewal, IpRenewalDecisionKey.Pay,
+            IpRenewalDecisionKey.EngineRecordIdOf(Renewal, IpRenewalDecisionRules.DecisionPay, null, IpRenewalDecisionKey.Pay), null, Now);
+        var row = Row(IpRenewalDecisionRules.DecisionPay, IpRenewalDecisionRules.ActorUser);
+
+        IpRenewalDecisionRules.Decide(input, row, Writer, NowUtc).Kind.Should().Be(IpRenewalDecisionVerdictKind.AlreadyWritten);
+        var other = IpRenewalDecisionRules.Decide(input, row, Guid.NewGuid(), NowUtc);
+        other.Code.Should().Be(IpRenewalDecisionRules.WrittenCode);
+        other.Columns[IpRenewalDecisionRules.DecidedByColumn].Should().BeOfType<EntityReference>().Which.Id.Should().NotBe(Writer);
+    }
+
+    // uac-r2 review 1 of 064g-1, K1: a decided row whose actor was blanked natively fails closed; the standing path never re-decides it.
+    [Theory]
+    [InlineData(null)]
+    [InlineData(IpRenewalDecisionRules.ActorUser)]
+    public void AStandingInstruction_NeverReDecides_ADecidedRowNotSetByAStandingInstruction(long? actor)
+    {
+        foreach (var decision in new[] { IpRenewalDecisionRules.DecisionPay, IpRenewalDecisionRules.DecisionHold, IpRenewalDecisionRules.DecisionAbandon })
+        {
+            var verdict = IpRenewalDecisionRules.DecideStanding(Row(decision, actor), IpRenewalDecisionKey.DoNotRenew, Now);
+            verdict.Code.Should().Be(IpRenewalDecisionRules.StandingSkipUserDecidedCode, $"decision {decision}, actor {actor}");
+        }
+
+        IpRenewalDecisionRules.DecideStanding(Row(IpRenewalDecisionRules.DecisionPay, IpRenewalDecisionRules.ActorStanding), IpRenewalDecisionKey.DoNotRenew, Now)
+            .Code.Should().NotBe(IpRenewalDecisionRules.StandingSkipUserDecidedCode, "must not fire: a standing instruction's own decision may change");
+        IpRenewalDecisionRules.DecideStanding(Row(IpRenewalDecisionRules.DecisionUndecided, null), IpRenewalDecisionKey.DoNotRenew, Now)
+            .Code.Should().Be(IpRenewalDecisionRules.WrittenCode, "must not fire: undecided");
+    }
+
+    [Fact]
+    public void TheClosureInstant_IsNextDecidedOnOfThePayloadsTimeAndTheRow()
+    {
+        var input = IpRenewalDecisionInput.ForClosure(Renewal, IpRenewalDecisionKey.Hold, Guid.NewGuid(), null, new DateTimeOffset(PriorOn));
+        var row = Row(IpRenewalDecisionRules.DecisionPay, IpRenewalDecisionRules.ActorUser) with { DecidedOn = PriorOn };
+
+        IpRenewalDecisionRules.ClosureInstant(input, row).Should().Be(PriorOn.AddSeconds(1));
     }
 
     [Fact]

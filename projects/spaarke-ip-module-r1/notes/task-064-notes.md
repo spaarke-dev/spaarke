@@ -482,6 +482,7 @@ Owner, in their words: "users can switch instructions any time up to confirm pai
     - A user decision still beats a standing one.
     - Whether a standing instruction may re-decide a period a user changed back is open; proposed: no.
   - **064f sweep:** lapses only on the period's current decision (Abandon, paired with its record on equal decided-on). A reversed Abandon has a newer row decision, so it never lapses.
+    - **Binding (uac-r2 review 2 of 064g-1, 2026-12-21):** equal decided-on alone is ambiguous (a race-losing engine Abandon record can share it). Match on renewal, decided-on and action code; when several match, take the one whose `priorDecidedOn` fact is latest (unique); and check the record's decider against the row's decided-by. Storing the record id on the row was considered and not chosen: the tie-break needs no new column. Detail: `ip-will-lapse-sweep-design.md`, "Bindings from task 064g-1".
   - **Reinstatement:** the engine plans again after the reinstatement Action. The engine contract point, already open in the sweep design, is now required.
 
 ### rules-engine answers on D-21a/b (2026-12-21; proposals for 405/410, design to uac-r2 before build)
