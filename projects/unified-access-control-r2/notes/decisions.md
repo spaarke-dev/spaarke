@@ -2726,3 +2726,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - #4412 merged as 3c5a66e0c6 (master); its 9 files are identical to 5af96730dc. Queued for build 94.
 - Rules #4414 design note (405/410, renewal decision changes and reinstatement) AGREE at 39d94b08e1 with edits: Write on the right when leaving Abandon (stage restore, also for Hold); closed after the grace end; standing never re-decides a person's period; bounded retries; task reconcile serialized per right, with a race test.
 - #4414 note final at d8eee32061 (five edits folded in).
+- IP 064g split: 064g-1 (no stage logic) OK, pinned 'W5 moves no stage'; 064g-2 (Will-lapse move, restore, stagebeforelapse writer-only, seed with the owner's go) lands before or with 064f; Paid never cleared. The Write-on-right check is on 410's route for every move away from Abandon; the closure factory stays pinned to 410.
