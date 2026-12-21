@@ -213,7 +213,7 @@ Publish size is 150,597,258 B against master's 150,585,518 B (+11,740 B; 185 fil
 - The dateless rule (`IpBaseDateRule`, NamedRule "IpActiveCreateBaseDate", merged 2026-12-19) lives ONLY in the BFF create pipeline. IP will extract it as a shared `IpBaseDateCheck` entry, parity-tested, before 4f. **4f depends on it.**
 - Reference-number counter writes stay with `IpReferenceNumberAllocator`, called by task 070's writer (DEF-18). The registry entry is a derivation only.
 - IP's owner decision: IP rights are created only in the app, and native Create and Excel import are removed from the IP tables. Removing native Create live waits until our migration import exists in the environment. Customer self-service import that runs the rules is its own work item.
-- **OPEN OWNER QUESTION (both owners):** a migrated active right with no base date. Should it be refused, or imported with a coded warning under a preset? No creating Action is raised on import.
+- **DECIDED 2026-12-21 (D-ON-25): refuse per row at preview, plus a programmatic fix route (mapping rule, keyed correction template, re-run of stages 3–4). The question was:** a migrated active right with no base date. Should it be refused, or imported with a coded warning under a preset? No creating Action is raised on import.
   - Recommendation: refuse per row at validate/preview, with no writes, so the batch is never blocked; the preview lists each row with its code.
   - Then the operator supplies the date, or chooses a documented preset that imports those rows with a coded warning.
 
