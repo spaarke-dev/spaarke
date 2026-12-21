@@ -72,6 +72,9 @@ internal sealed class IpRenewalDecisionWriter
     internal const string InstructionColumn = "sprk_renewalinstruction";
     internal const string FromPeriodColumn = "sprk_renewalinstructionfromperiod";
     internal const string ScopeColumn = "sprk_renewalscope";
+
+    /// <summary>The three standing-instruction columns, writer-only and mapping-protected on the family and the right (uac-r2 review 1, F4).</summary>
+    internal static readonly string[] InstructionColumns = [InstructionColumn, FromPeriodColumn, ScopeColumn];
     internal const string ParentColumn = "sprk_parentrightid";
     internal const string FamilyIdColumn = "sprk_ipfamilyid";
 

@@ -203,8 +203,10 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         var right = RecordTableRules.Get(IpFamilyInvariant.RightTable);
 
         // Task 029d: plus onboarding's landing columns, which are the import writer's on every IP table (the number itself stays typable).
+        // Task 064a (uac-r2 review 1, F4): plus the renewal instruction columns, which only 064c's typed instruction path writes.
         family.WriterOnlyColumns.Should().BeEquivalentTo(
-            ["sprk_referencenumbernorm", "sprk_referencenumberalias", .. Spaarke.Dataverse.Ip.IpLanding.Columns]);
+            ["sprk_referencenumbernorm", "sprk_referencenumberalias", .. Spaarke.Dataverse.Ip.IpLanding.Columns,
+             .. Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionWriter.InstructionColumns]);
         family.FixedAfterCreateColumns.Should().Contain("sprk_referencenumber", "an update cannot change the number (FR-15)");
         right.WriterOnlyColumns.Should().Contain(["sprk_referencenumber", "sprk_referencenumbernorm", "sprk_referencenumberalias"]);
         family.PreWriteRules.Should().Contain(IpReferenceNumberAllocator.Rule);

@@ -139,4 +139,17 @@ public sealed class IpRenewalW5ColumnGuardTests
         Assert.Empty(IpRenewalDecisionRules.W5Columns.Where(c => !rule.WriterOnlyColumns.Contains(c)));
         Assert.Empty(IpRenewalDecisionRules.W5Columns.Where(c => !rule.MappingProtectedColumns.Contains(c)));
     }
+
+    [Fact(DisplayName = "IP renewal W5 (uac-r2 review 1, F4): the standing instruction columns are writer-only and mapping-protected on the family and the right")]
+    public void TheInstructionColumnsAreWriterOnlyAndMappingProtected()
+    {
+        Assert.Equal(new[] { "sprk_renewalinstruction", "sprk_renewalinstructionfromperiod", "sprk_renewalscope" }, IpRenewalDecisionWriter.InstructionColumns);
+        foreach (var table in new[] { "sprk_ipfamily", "sprk_ipright" })
+        {
+            var rule = RecordTableRules.All.Single(r => r.Table == table);
+
+            Assert.Empty(IpRenewalDecisionWriter.InstructionColumns.Where(c => !rule.WriterOnlyColumns.Contains(c)));
+            Assert.Empty(IpRenewalDecisionWriter.InstructionColumns.Where(c => !rule.MappingProtectedColumns.Contains(c)));
+        }
+    }
 }
