@@ -506,3 +506,12 @@ IP User and IP Admin hold Create and Write at Deep on sprk_ipright. Only sprk_is
 - (a) Remove the IP roles' Create on sprk_ipright: the owner decides; recommended. If native creates stay, the IP roles need Create on the secured columns, and native creates bypassing the dateless rule become a known limit.
 
 **Order**: (c) deployed to the BFF first, then (b) and (a) applied live, each environment with the owner's go; uac-r2 confirms -Verify. Existing active rights missing their date are listed in the run log only, and corrected through PATCH /api/ip/rights/{id}/base-date with the owner's go.
+
+**DEF-40 update, owner decision 2026-12-20:** "yes generally only through the app"; Excel import is to be removed from the command bars.
+- **(a) is decided.** IP users create rights only through the app (the wizards, chat, and app import routes), and the IP roles lose native Create on sprk_ipright.
+- **New item (d), command bars.** Remove "Import from Excel" (and the Dataverse data-import entry points) from the IP tables' command bars: the grid and form ribbons, at least sprk_ipright and sprk_ipfamily. Check which other IP tables expose it. "Export to Excel" stays unless the owner says otherwise.
+- **Import still has to exist.** Two kinds are needed:
+  - (1) **new-customer migration,** through spaarke-data-onboarding-r1's BFF import (sprk_importbatch). History loads without triggering new engine tasks (onboarding OQ-7);
+  - (2) **customer self-service Excel import of NEW records** through the app: upload, validate and preview with no writes, confirm, then an ADR-004 background job creates each row through RecordCreationService. The rules run and the creating Action is raised, so the engine plans tasks asynchronously. A result report follows, and a re-run is idempotent.
+  - The owner asked about a separate rules-engine service. Recommendation: not needed for imports, because the engine already runs asynchronously off the queue. Moving the engine out of the BFF is a separate placement question (ADR-052).
+- **Ordering condition.** The live removal of native Create and of Excel import waits until import route (1) exists in the environment, or new-customer implementations would have no way in. Asked onboarding whether its import can also serve (2).
