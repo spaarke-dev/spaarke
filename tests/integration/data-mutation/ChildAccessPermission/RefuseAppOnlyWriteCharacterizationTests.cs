@@ -206,7 +206,8 @@ public class RefuseAppOnlyWriteCharacterizationTests
     /// Task 015 slice 4b commit 3: malformed key forms (<c>Spaarke.Dataverse.Invariants.ServerOwnedColumnRule.TryNormalizeWellFormedColumn</c>)
     /// on an access column and a communication column, in this order, at the end of the column list: a fullwidth <c>＠</c>
     /// (U+FF20), a trailing non-breaking space (U+00A0), inner whitespace, an <c>@odata.type</c> suffix and a leading space; then a
-    /// key with no column in it (<c>__value</c>).
+    /// key with no column in it (<c>__value</c>); then two well-formed keys whose arm commit 3 changed (<c>sprk_threadtype @odata.bind</c>,
+    /// <c>sprk_accessinheritance @odata.bind</c>).
     /// </summary>
     internal static readonly string[] MalformedColumns =
     [
@@ -221,6 +222,11 @@ public class RefuseAppOnlyWriteCharacterizationTests
         " sprk_standinggrant",
         " sprk_sentby",
         "__value",
+
+        // Two well-formed keys (an ASCII @, one space before it) that commit 3 moved to an earlier arm; appended last so the
+        // header's earlier lists stay unchanged. The diff script's allow-list names exactly these two.
+        "sprk_threadtype @odata.bind",
+        "sprk_accessinheritance @odata.bind",
     ];
 
     internal static IReadOnlyList<WriteIdentity> GeneratedIdentities() =>

@@ -8,9 +8,12 @@ a single-column call whose column a line does not list was answered null). Each 
 unchanged, null->refused (by new code), refused->null, refused->other code, wording-only (same code, other reason).
 Calls only in the new file are "new calls" (by answer code); calls only in the old file are "missing calls".
 
-Forbidden kinds (exit 1 when any is non-zero): refused->null, refused->other code (except a WELL-FORMED key now refused by
-an earlier arm, reported separately), wording-only, missing calls, and a header change other than columns appended at the
-end of the column list.
+Forbidden kinds (exit 1 when any is non-zero): refused->null, refused->other code, wording-only, missing calls, and a header
+change other than columns appended at the end of the column list. EVERY refused->other code change is forbidden unless it is on
+ALLOWED_REFUSED_TO_OTHER below, keyed by (table, exact key, identity, old code, new code); the script prints the allow-list and
+each allowed hit. The allow-list holds the two key changes of slice 4b commit 3 (dcc138e435), each signed off as a deliberate
+refused->refused code change: a key with a space before the @ ("sprk_threadtype @odata.bind", "sprk_accessinheritance
+@odata.bind") that an earlier arm now refuses.
 """
 
 import re
@@ -18,9 +21,23 @@ import subprocess
 import sys
 from collections import Counter, OrderedDict
 
-MALFORMED = "sdap.access.column_key_malformed"
 ODATA_BIND = "@odata.bind"
 IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+ACCESS_COLUMN = "sdap.access.access_column_server_only"
+BFF_COMMUNICATION = "sdap.access.communication_bff_column_server_only"
+NARROWING = "sdap.access.document_access_server_only"
+WRITER_ONLY = "record_update.changed_only_by_its_writer.column"
+
+# (table, exact key, identity, old code, new code) of every refused->other code change that is allowed. Single-column calls only.
+ALLOWED_REFUSED_TO_OTHER = [
+    ("sprk_communicationthread", "sprk_threadtype @odata.bind", identity, BFF_COMMUNICATION, ACCESS_COLUMN)
+    for identity in ("AppOnly", "Playbook")
+] + [
+    ("sprk_communication", "sprk_accessinheritance @odata.bind", identity, WRITER_ONLY, NARROWING)
+    for identity in ("AppOnly", "Caller", "Playbook")
+]
 
 
 def well_formed(key):
@@ -168,8 +185,8 @@ def main(argv):
     kinds = Counter()
     null_to_refused = Counter()
     new_calls = Counter()
-    listed = {"refused->null": [], "refused->other code": [], "refused->other code (well-formed, earlier arm)": [],
-              "wording-only": [], "missing call": []}
+    listed = {"refused->null": [], "refused->other code": [], "wording-only": [], "missing call": []}
+    allowed_hits = []
 
     for key, before in old["calls"].items():
         if key not in new["calls"]:
@@ -189,11 +206,13 @@ def main(argv):
             kinds["wording-only"] += 1
             listed["wording-only"].append(f"{show(key)}\n      was {before}\n      now {after}")
         else:
-            keys_well_formed = all(well_formed(c) for c in key[2])
-            bucket = ("refused->other code (well-formed, earlier arm)"
-                      if keys_well_formed and code_of(after) != MALFORMED else "refused->other code")
-            kinds[bucket] += 1
-            listed[bucket].append(f"{show(key)}\n      was {before}\n      now {after}")
+            entry = (key[1], key[2][0], key[3], code_of(before), code_of(after)) if key[0] == "single" else None
+            if entry in ALLOWED_REFUSED_TO_OTHER:
+                kinds["refused->other code (allow-listed)"] += 1
+                allowed_hits.append((entry, f"{show(key)}\n      was {before}\n      now {after}"))
+            else:
+                kinds["refused->other code"] += 1
+                listed["refused->other code"].append(f"{show(key)}\n      was {before}\n      now {after}")
 
     for key, after in new["calls"].items():
         if key not in old["calls"]:
@@ -212,7 +231,7 @@ def main(argv):
     print(f"calls: old {total_old}, new {len(new['calls'])}")
     print("call-level changes (calls present in both files):")
     for kind in ["unchanged", "null->refused", "refused->null", "refused->other code",
-                 "refused->other code (well-formed, earlier arm)", "wording-only", "missing call"]:
+                 "refused->other code (allow-listed)", "wording-only", "missing call"]:
         print(f"  {kind:48} {kinds[kind]}")
     print("  null->refused by kind and new code:")
     for (kind, code), n in sorted(null_to_refused.items()):
@@ -220,6 +239,14 @@ def main(argv):
     print(f"new calls (appended columns and their identities): {kinds['new call']}")
     for (kind, code), n in sorted(new_calls.items()):
         print(f"    {kind:6} {code:55} {n}")
+
+    print(f"allow-list for refused->other code ({len(ALLOWED_REFUSED_TO_OTHER)} entries: table | key | identity | old code -> new code):")
+    for entry in ALLOWED_REFUSED_TO_OTHER:
+        table, key, ident, old_code, new_code = entry
+        hits = sum(1 for e, _ in allowed_hits if e == entry)
+        print(f"  {table!r} | {key!r} | {ident} | {old_code} -> {new_code}   [hit {hits}x]")
+    for entry, text in allowed_hits:
+        print(f"allowed hit: {text}")
 
     for name, items in listed.items():
         if items:
