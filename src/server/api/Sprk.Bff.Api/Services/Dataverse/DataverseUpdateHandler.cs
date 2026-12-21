@@ -125,7 +125,7 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
         // #2250 (owner decision, option 2): asked as WriteIdentity.Playbook (every AppOnly set, plus a root's Assigned-To
         // columns), so a playbook's output mapping never causes an Assigned-To grant.
         if (InheritedAccessPermission.RefuseAppOnlyWrite(
-                entityLogicalName, fields.Keys, InheritedAccessPermission.WriteIdentity.Playbook) is { } documentRefusal)
+                entityLogicalName, fields.Keys, InheritedAccessPermission.WriteIdentity.Playbook, _logger) is { } documentRefusal)
         {
             // Every refusal here is about an update to an existing row (EB-D-207's writer-only column, an access column, an
             // access table...): not the owner constructor, whose message is about a create's owner (DEF-057). The update's own

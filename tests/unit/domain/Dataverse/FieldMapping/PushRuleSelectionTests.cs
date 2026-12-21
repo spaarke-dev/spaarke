@@ -101,7 +101,8 @@ public class PushRuleSelectionTests
     /// </summary>
     [Theory]
     [InlineData("sprk_workassignment", "sprk_regardingmatter")]
-    [InlineData("sprk_workassignment", " SPRK_RegardingProject ")]
+    // Mixed case only: a stored target is trimmed once at load (slice 4b); padding is covered by MalformedMappingTargetTests.
+    [InlineData("sprk_workassignment", "SPRK_RegardingProject")]
     [InlineData("sprk_project", "sprk_regardingrecordid")]
     [InlineData("sprk_project", "sprk_regardingrecordtype@odata.bind")]
     [InlineData("sprk_event", "sprk_regardingservicerequest")]

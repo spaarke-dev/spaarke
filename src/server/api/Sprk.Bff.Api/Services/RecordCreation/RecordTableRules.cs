@@ -162,13 +162,17 @@ internal static partial class RecordTableRules
     /// declaring them here cannot create a static-initialisation cycle. Declared before <see cref="All"/>.
     /// <c>internal</c> (#2251): the update side reads the same set (<c>InheritedAccessPermission.SecureRootColumns</c>,
     /// refused to the app-only generic writers on every root), so create and update cannot drift.
+    /// <para>Data-onboarding task 015 slice 4b (uac-r2, 2026-12-20): derived from the one definition,
+    /// <see cref="RecordColumnSets.SecureRootColumns"/> without the container (<c>RecordContainerResolver.ContainerColumn</c>), in
+    /// ordinal order. <c>RecordColumnSetsTests</c> pins it equal to the secure flag, the Access Permission, the access record and the
+    /// secure business unit (<see cref="SecurableEntityRegistry"/>, <see cref="InheritedAccessPermission.Column"/>,
+    /// <c>AccessInheritance.Column</c>).</para>
     /// </summary>
     internal static readonly IReadOnlyList<string> SecureRootAccessColumns =
     [
-        SecurableEntityRegistry.SecureFlagAttribute,
-        InheritedAccessPermission.Column,
-        Sprk.Bff.Api.Services.Access.AccessInheritance.Column,
-        SecurableEntityRegistry.SecurityBusinessUnitAttribute,
+        .. RecordColumnSets.SecureRootColumns
+            .Where(column => !string.Equals(column, Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.ContainerColumn, StringComparison.OrdinalIgnoreCase))
+            .Order(StringComparer.Ordinal),
     ];
 
     /// <summary>
