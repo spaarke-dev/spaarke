@@ -150,3 +150,21 @@ Files: `infrastructure/bicep/modules/onboarding-job.bicep`, `infrastructure/bice
 
 Measured 2026-12-14 from fresh worktrees, Release publish, Compress-Archive Optimal: 9ec6ae2537 (before 063) 45,140,233 B; ce159bc7db (063 merged) 45,164,729 B. Delta +24,496 B; 185 files each side. Total 43.1 MB, under the 55 MB review line. `dotnet list package --vulnerable` (2026-12-14): no vulnerable packages in Sprk.Onboarding.Job (including transitive) or Sprk.Bff.Api. The only new package is Azure.Messaging.ServiceBus 7.20.2, in the job (not the BFF).
 
+
+## Bicep review (Opus adversarial pass, 2026-12-21): no fix-now findings
+
+The review checked these claims independently:
+- flag false deploys nothing new;
+- exactly two queue-scope Data Sender grants, with no key and no namespace grant;
+- customer.json rebuilds identically;
+- queue settings equal the intake queue's;
+- env names match `OnboardingSignalOptions`;
+- dependsOn ordering is correct.
+
+Known limits:
+- K4: no ArchTest pins the shape of the queue grants. The intake queues have none either. A later widening to namespace scope would pass every test.
+- K4: the namespace host is built as `{name}.servicebus.windows.net`, as intake does. A sovereign-cloud stamp would need `serviceBusEndpoint`.
+- K4: `signalQueueName` is overridable for the job only; the BFF uses the code default. customer.bicep never overrides it.
+- K2: the queue and grants stay after a stamp opts out (incremental deployment); harmless.
+
+What-if has not been run, because no dev stamp exists. Run it on the first stamp that sets `deployOnboardingJob=true`, and tell provisioning-r1 before that release reaches a stamp (their condition).

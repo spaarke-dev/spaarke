@@ -4,7 +4,7 @@
     <title>Batch signals and contract test</title>
     <phase>4 Cutover</phase>
     <gate>startable after 036</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>A new BFF sender and DI registration, a shared contract linked into two hosts, a job-side sender with a new package, an atomic claim helper in `Spaarke.Dataverse`, and a queue with RBAC in Bicep.</rigor-reason>
     <model-tier>sonnet</model-tier>
