@@ -1,6 +1,6 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-20 (015 slice 4b: commits 1-4 pushed; uac-r2 pass 1 fixes pending)
+> **Last Updated**: 2026-12-21 (015 slice 4b merged as #4411 f84085f6ba; 063 done; D-ON-25)
 > **Format**: CURRENT state only; rewritten at each checkpoint.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -8,8 +8,8 @@
 | Field | Value |
 |-------|-------|
 | **Branch** | `work/spaarke-data-onboarding-r1`. Master was merged 2026-12-13 at 9ec6ae2537 (31 conflicts, both sides kept). 063 was merged at ce159bc7db and pushed. 016 was merged at 165372061d and pushed (head 48c7ea250d). |
-| **Active** | 015 step 4 slice 4b (row 2 access columns, NEW-3, U2/U4/U10). Worktree C:\code_files\spaarke-wt-onboarding-015-access, branch work/onboarding-015-access-columns, pushed; NO PR yet. Commits: 0dc30b2355 characterization baseline; ae39bed0d5 refactor to shared AppOnlyColumnRule (record byte-identical); dcc138e435 one normaliser + malformed keys (B' order; 913 null->refused only); 00880cf1a8 diff script; b6524a36d1 AccessColumnsCheck registered + writer-only mismatch Warning + copy pins. Design and all uac-r2/field-mapping-r1 conditions: notes/015-invariant-registry.md "Slice 4b". Filed #4408 (copies) and #4409 (externalobjectidkey gap). Publish-size measurement was running in background (pub-master vs pub-4b in C:\tmp; temp worktree C:\tmp\wt-master-pub to remove with Remove-WorktreeSafe.ps1). |
-| **Next action** | Fix uac-r2 Opus pass 1 (CHANGES) on top of b6524a36d1: (1) append padded forms "sprk_threadtype @odata.bind" and "sprk_accessinheritance @odata.bind" to the characterization column list (deliberate refused->refused code changes, signed off); (2) diff script counts every refused->other code as forbidden except an explicit printed allow-list of those two (by table, key, identity); (3) notes: K malformed check reaches only the app-only path callers (not UpdateRecordActionCore:211 confirmed proposal, not RCS:573 system create); K ParentLineage:1615 default unreachable. Then publish-size delta + CVE in PR, open PR, uac-r2 pass 2. OPEN OWNER QUESTION: task 063 Bicep edit now or hold. Old worktrees to remove: spaarke-wt-onboarding-015-mapping, -015-stamps, -column-sets, -015-registry, spaarke-wt-fix-4389. |
+| **Active** | 015 step 4. Slices 4a (#4380) and 4b (#4411, f84085f6ba, 2026-12-21) are MERGED. Next: slice 4c (rows 9 and 10, refuse renumbering on Update). Then 4d (derivations, K2/K3, declaration proof; uac-r2 K1 merge condition: DerivedKeyRefusal also runs AppOnlyColumnRule.FirstRefusal on derived keys, before ANY derivation is registered, i.e. by 4e), 4e (owner and secure), 4f (IP wiring; waits on IP branch 029f + IpBaseDateCheck extraction by ip-module-r1, and BulkRecordWriter on master). BulkRecordWriter PR merge conditions: census ArchTest, job assembly in guard/snapshot lists, registry from RecordInvariants.Entries only, K3 escape Column via ShownKey. 063 DONE (Bicep 780f96b12d; what-if on first opting-in stamp; tell provisioning-r1 before a release with deployOnboardingJob=true reaches a stamp). D-ON-25: refuse active IP right without base date per row + programmatic fix route (mapping rule from IP shared creatingactioncode map, correction template, re-run stages 3-4). |
+| **Next action** | Wait for uac-r2 post-merge check of #4411 (merged files == 58f8a37dd4). Then start slice 4c (rows 9 and 10; owner ruled: refuse a changed record number on Update) in a fresh worktree off master. Cleanup with Remove-WorktreeSafe.ps1 -Force: spaarke-wt-onboarding-015-mapping, -015-stamps, -column-sets, -015-registry, spaarke-wt-fix-4389, spaarke-wt-onboarding-015-access (after uac-r2 check), spaarke-wt-onboarding-063-bicep, C:\tmp\wt-master-pub. No open owner questions. |
 
 ## Tasks
 
