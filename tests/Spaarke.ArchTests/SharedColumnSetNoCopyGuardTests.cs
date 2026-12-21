@@ -329,17 +329,17 @@ public sealed class SharedColumnSetNoCopyGuardTests
                 case IdentifierNameSyntax identifier:
                     return ByName(identifier.Identifier.Text, path, depth);
                 case MemberAccessExpressionSyntax member:
-                {
-                    var owner = member.Expression switch
                     {
-                        IdentifierNameSyntax id => id.Identifier.Text,
-                        MemberAccessExpressionSyntax inner => inner.Name.Identifier.Text,
-                        _ => null,
-                    };
-                    return owner is not null && _byQualified.TryGetValue($"{owner}.{member.Name.Identifier.Text}", out var declared)
-                        ? Unique(declared, depth)
-                        : null;
-                }
+                        var owner = member.Expression switch
+                        {
+                            IdentifierNameSyntax id => id.Identifier.Text,
+                            MemberAccessExpressionSyntax inner => inner.Name.Identifier.Text,
+                            _ => null,
+                        };
+                        return owner is not null && _byQualified.TryGetValue($"{owner}.{member.Name.Identifier.Text}", out var declared)
+                            ? Unique(declared, depth)
+                            : null;
+                    }
                 default:
                     return null;
             }

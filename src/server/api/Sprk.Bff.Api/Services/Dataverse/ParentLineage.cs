@@ -1548,14 +1548,14 @@ internal static class InheritedAccessPermission
             // #4311: a communication records its own narrowing too (RecordTables), so its value and record are refused the same way.
             // The submission marker exists on a document only.
             case Spaarke.Dataverse.Invariants.AppOnlyColumnArm.Narrowing:
-            {
-                var noun = string.Equals(trimmed, Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalDocumentNarrowing.DocumentTable, StringComparison.OrdinalIgnoreCase)
-                    ? "document"
-                    : "communication";
-                return RecordOwnerResolution.Refused(AppOnlyDocumentWriteReasonCode, column == SubmissionMarkerColumn
-                    ? $"{column} of a document is set by Spaarke (only the invoice submission writes it, with the narrowing), so it was not written"
-                    : $"{column} of a {noun} is set by Spaarke (it keeps the {noun}'s own narrowing), so it was not written");
-            }
+                {
+                    var noun = string.Equals(trimmed, Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalDocumentNarrowing.DocumentTable, StringComparison.OrdinalIgnoreCase)
+                        ? "document"
+                        : "communication";
+                    return RecordOwnerResolution.Refused(AppOnlyDocumentWriteReasonCode, column == SubmissionMarkerColumn
+                        ? $"{column} of a document is set by Spaarke (only the invoice submission writes it, with the narrowing), so it was not written"
+                        : $"{column} of a {noun} is set by Spaarke (it keeps the {noun}'s own narrowing), so it was not written");
+                }
 
             case Spaarke.Dataverse.Invariants.AppOnlyColumnArm.DocumentLink:
                 return RecordOwnerResolution.Refused(AppOnlyDocumentLinkWriteReasonCode,
@@ -1574,35 +1574,35 @@ internal static class InheritedAccessPermission
 
             // #2253 fix round 1 (F1-b): a non-root table's access columns are the BFF's typed writers' (AccessColumns).
             case Spaarke.Dataverse.Invariants.AppOnlyColumnArm.AccessColumn:
-            {
-                var accessColumn = column!;
-                // ebilling-r1 task 095c: the tracking scope decides no access (it is listed because its only writer is typed); say so.
-                // Task 095c-4: the outcome reason holds the invoice (firm_missing, Blocked); it decides no access either.
-                // Task 095c-5: on an invoice, the firm decides which firm's contacts see it and the firm hold hides it from that firm; both hold it from approval and export.
-                var isInvoice = string.Equals(trimmed, Sprk.Bff.Api.Services.Finance.FinanceBaseValues.InvoiceEntity, StringComparison.OrdinalIgnoreCase);
-                // 095d-1a: the sequence and the previous sequence are the allocator's too, and decide no access.
-                // 095d-1b: so is the firm invoice number (set by the allocator; an undone submission clears it).
-                // 095d-1c F4-1: the stored findings decide a Decision Record's decider, note and date; they decide no access.
-                var decides = !isInvoice && string.Equals(accessColumn, Sprk.Bff.Api.Services.Finance.Submission.InvoiceSubmissionPersister.SubmissionFindingsJson, StringComparison.OrdinalIgnoreCase)
-                    ? "it decides no access; only typed writers write it: the submission persister, InvoiceCorrectionReevaluation, SubmissionOverrideService, Set firm (InvoiceAssignFirmService), its re-run (InvoiceSubmissionRerun) and Add line (InvoiceLineAddService)"
-                    : !isInvoice && string.Equals(accessColumn, Sprk.Bff.Api.Services.Finance.Submission.TrackingNumberAllocator.FirmInvoiceNumberColumn, StringComparison.OrdinalIgnoreCase)
-                    ? "it decides no access; only the tracking number allocator sets it"
-                    : !isInvoice && (string.Equals(accessColumn, Sprk.Bff.Api.Services.Finance.Submission.TrackingNumberAllocator.ScopeColumn, StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(accessColumn, Sprk.Bff.Api.Services.Finance.Submission.TrackingNumberAllocator.SequenceColumn, StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(accessColumn, Sprk.Bff.Api.Services.Finance.Submission.TrackingNumberAllocator.PreviousSequenceColumn, StringComparison.OrdinalIgnoreCase))
-                    ? "it decides no access; only the tracking number allocator writes it"
-                    : !isInvoice && string.Equals(accessColumn, Sprk.Bff.Api.Services.Finance.Submission.InvoiceSubmissionPersister.SubmissionReasonCode, StringComparison.OrdinalIgnoreCase)
-                        ? "it decides no access, but it holds the invoice from approval and export; only the submission pipeline writes it"
-                        : isInvoice && string.Equals(accessColumn, Sprk.Bff.Api.Services.Finance.Submission.InvoiceReviewDetail.Column, StringComparison.OrdinalIgnoreCase)
-                            ? "it decides no access; it says why the invoice is held for review, and only its typed writers derive it"
-                        : isInvoice && IsInvoiceMoneyColumn(accessColumn)
-                            ? "it decides no access; it is an invoice amount, and only typed writers derive it"
-                        : isInvoice
-                            ? "it decides which firm's contacts see the invoice, and it decides whether the invoice can be approved and exported; only the submission pipeline writes it"
-                            : "it decides who may see what";
-                return RecordOwnerResolution.Refused(AppOnlyAccessColumnWriteReasonCode,
-                    $"{accessColumn} of a {trimmed.ToLowerInvariant()} is set by Spaarke ({decides}), so it was not written");
-            }
+                {
+                    var accessColumn = column!;
+                    // ebilling-r1 task 095c: the tracking scope decides no access (it is listed because its only writer is typed); say so.
+                    // Task 095c-4: the outcome reason holds the invoice (firm_missing, Blocked); it decides no access either.
+                    // Task 095c-5: on an invoice, the firm decides which firm's contacts see it and the firm hold hides it from that firm; both hold it from approval and export.
+                    var isInvoice = string.Equals(trimmed, Sprk.Bff.Api.Services.Finance.FinanceBaseValues.InvoiceEntity, StringComparison.OrdinalIgnoreCase);
+                    // 095d-1a: the sequence and the previous sequence are the allocator's too, and decide no access.
+                    // 095d-1b: so is the firm invoice number (set by the allocator; an undone submission clears it).
+                    // 095d-1c F4-1: the stored findings decide a Decision Record's decider, note and date; they decide no access.
+                    var decides = !isInvoice && string.Equals(accessColumn, Sprk.Bff.Api.Services.Finance.Submission.InvoiceSubmissionPersister.SubmissionFindingsJson, StringComparison.OrdinalIgnoreCase)
+                        ? "it decides no access; only typed writers write it: the submission persister, InvoiceCorrectionReevaluation, SubmissionOverrideService, Set firm (InvoiceAssignFirmService), its re-run (InvoiceSubmissionRerun) and Add line (InvoiceLineAddService)"
+                        : !isInvoice && string.Equals(accessColumn, Sprk.Bff.Api.Services.Finance.Submission.TrackingNumberAllocator.FirmInvoiceNumberColumn, StringComparison.OrdinalIgnoreCase)
+                        ? "it decides no access; only the tracking number allocator sets it"
+                        : !isInvoice && (string.Equals(accessColumn, Sprk.Bff.Api.Services.Finance.Submission.TrackingNumberAllocator.ScopeColumn, StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(accessColumn, Sprk.Bff.Api.Services.Finance.Submission.TrackingNumberAllocator.SequenceColumn, StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(accessColumn, Sprk.Bff.Api.Services.Finance.Submission.TrackingNumberAllocator.PreviousSequenceColumn, StringComparison.OrdinalIgnoreCase))
+                        ? "it decides no access; only the tracking number allocator writes it"
+                        : !isInvoice && string.Equals(accessColumn, Sprk.Bff.Api.Services.Finance.Submission.InvoiceSubmissionPersister.SubmissionReasonCode, StringComparison.OrdinalIgnoreCase)
+                            ? "it decides no access, but it holds the invoice from approval and export; only the submission pipeline writes it"
+                            : isInvoice && string.Equals(accessColumn, Sprk.Bff.Api.Services.Finance.Submission.InvoiceReviewDetail.Column, StringComparison.OrdinalIgnoreCase)
+                                ? "it decides no access; it says why the invoice is held for review, and only its typed writers derive it"
+                            : isInvoice && IsInvoiceMoneyColumn(accessColumn)
+                                ? "it decides no access; it is an invoice amount, and only typed writers derive it"
+                            : isInvoice
+                                ? "it decides which firm's contacts see the invoice, and it decides whether the invoice can be approved and exported; only the submission pipeline writes it"
+                                : "it decides who may see what";
+                    return RecordOwnerResolution.Refused(AppOnlyAccessColumnWriteReasonCode,
+                        $"{accessColumn} of a {trimmed.ToLowerInvariant()} is set by Spaarke ({decides}), so it was not written");
+                }
 
             // ebilling-r1 task 165d (EB-D-207; uac-r2 U1-U2, approved 2026-11-07): a column only the table's typed writer sets
             // (RecordTableRule.WriterOnlyColumns: the invoice's AP export claim). Refused for EVERY identity, the field-mapping push included,
@@ -1610,19 +1610,19 @@ internal static class InheritedAccessPermission
             // asked here over the same normalised keys as before, and answers the column the shared rule found. Fail closed if it does not,
             // and log the disagreement (uac-r2 condition i, task 015 slice 4b commit 4): the two read the same registry, so it is a defect.
             case Spaarke.Dataverse.Invariants.AppOnlyColumnArm.WriterOnly:
-            {
-                if ((refuseWriterOnlyColumns ?? Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.RefuseWriterOnlyColumns)(trimmed, columns)
-                    is { } writerOnlyRefusal)
                 {
-                    return writerOnlyRefusal;
-                }
+                    if ((refuseWriterOnlyColumns ?? Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.RefuseWriterOnlyColumns)(trimmed, columns)
+                        is { } writerOnlyRefusal)
+                    {
+                        return writerOnlyRefusal;
+                    }
 
-                logger?.LogWarning(
-                    "{EventCode}: the shared column rule found the writer-only column {Column} of {Table}, but the writer-only refusal "
-                    + "did not; the write was refused as undecided",
-                    WriterOnlyMismatchEventCode, column, trimmed.ToLowerInvariant());
-                return ColumnRuleUndecided();
-            }
+                    logger?.LogWarning(
+                        "{EventCode}: the shared column rule found the writer-only column {Column} of {Table}, but the writer-only refusal "
+                        + "did not; the write was refused as undecided",
+                        WriterOnlyMismatchEventCode, column, trimmed.ToLowerInvariant());
+                    return ColumnRuleUndecided();
+                }
 
             // fm task 054b: a communication's participants and thread lookup, and its thread's type and default flag, are the BFF's
             // own (BffOwnedCommunicationColumns). Every identity; asked after the app-only access columns so a column in both
