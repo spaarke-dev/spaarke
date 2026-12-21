@@ -186,7 +186,7 @@
                         <labels>
                           <label description="" languagecode="1033" />
                         </labels>
-                        <control id="sprk_filingdate" classid="{5B773807-9FB2-42DB-97C3-7A91EFF8ADFF}" datafieldname="sprk_filingdate" />
+                        <control id="sprk_filingdate" classid="{5B773807-9FB2-42DB-97C3-7A91EFF8ADFF}" datafieldname="sprk_filingdate" disabled="true" />
                       </cell>
                       <cell id="{8b5bb10f-5ea4-368c-9f70-90b5cc1a445e}">
                         <labels>
@@ -220,7 +220,7 @@
                         <labels>
                           <label description="" languagecode="1033" />
                         </labels>
-                        <control id="sprk_nationalphaseentrydate" classid="{5B773807-9FB2-42DB-97C3-7A91EFF8ADFF}" datafieldname="sprk_nationalphaseentrydate" />
+                        <control id="sprk_nationalphaseentrydate" classid="{5B773807-9FB2-42DB-97C3-7A91EFF8ADFF}" datafieldname="sprk_nationalphaseentrydate" disabled="true" />
                       </cell>
                     </row>
                     <row>

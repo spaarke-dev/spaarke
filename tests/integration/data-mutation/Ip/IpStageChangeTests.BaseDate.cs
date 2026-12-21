@@ -43,7 +43,7 @@ public partial class IpStageChangeTests
         var result = await ChangeAndRaise(new { sprk_stageid = Filed.ToString("D") }, RaiserForStage());
 
         var problem = Problem(result, StatusCodes.Status400BadRequest, IpErrorCodes.BaseDateRequired);
-        problem.ProblemDetails.Detail.Should().Contain("Set the filing date before moving the right out of Planned. Nothing was changed.");
+        problem.ProblemDetails.Detail.Should().Contain("Set the filing date before moving the right into an active stage. Nothing was changed.");
         _caller.Patches.Should().BeEmpty("a refused move writes nothing");
         _raiseActions.Should().BeEmpty();
         _raiseEngine.Calls.Should().BeEmpty();
@@ -95,7 +95,7 @@ public partial class IpStageChangeTests
 
         var problem = Problem(await Change(new { sprk_stageid = Filed.ToString("D") }), StatusCodes.Status400BadRequest, IpErrorCodes.BaseDateRequired);
 
-        problem.ProblemDetails.Detail.Should().Contain("Set the filing date before moving the right out of Planned. Nothing was changed.");
+        problem.ProblemDetails.Detail.Should().Contain("Set the filing date before moving the right into an active stage. Nothing was changed.");
         _caller.Patches.Should().BeEmpty("the raise reads the filing date only, so this right would leave Planned and never be docketed");
     }
 
@@ -108,7 +108,7 @@ public partial class IpStageChangeTests
 
         var problem = Problem(await Change(new { sprk_stageid = Filed.ToString("D") }), StatusCodes.Status400BadRequest, IpErrorCodes.BaseDateRequired);
 
-        problem.ProblemDetails.Detail.Should().Contain("Set the national-phase entry date before moving the right out of Planned. Nothing was changed.");
+        problem.ProblemDetails.Detail.Should().Contain("Set the national-phase entry date before moving the right into an active stage. Nothing was changed.");
         _caller.Patches.Should().BeEmpty();
     }
 
@@ -261,7 +261,7 @@ public partial class IpStageChangeTests
 
         var problem = Problem(await Change(new { sprk_stageid = Filed.ToString("D") }), StatusCodes.Status400BadRequest, IpErrorCodes.FilingTypeRequired);
 
-        problem.ProblemDetails.Detail.Should().Be("Set the filing type before moving the right out of Planned. Nothing was changed.");
+        problem.ProblemDetails.Detail.Should().Be("Set the filing type before moving the right into an active stage. Nothing was changed.");
         _caller.Patches.Should().BeEmpty();
         FilingTypeCodeWasRead.Should().BeFalse("there is no filing type to read");
         IpErrorCodes.FilingTypeRequired.Should().Be("ip_filing_type_required");
@@ -276,7 +276,7 @@ public partial class IpStageChangeTests
 
         var problem = Problem(await Change(new { sprk_stageid = Filed.ToString("D") }), StatusCodes.Status400BadRequest, IpErrorCodes.FilingTypeRequired);
 
-        problem.ProblemDetails.Detail.Should().Contain("Set the filing type before moving the right out of Planned.");
+        problem.ProblemDetails.Detail.Should().Contain("Set the filing type before moving the right into an active stage.");
         _caller.Patches.Should().BeEmpty();
     }
 
@@ -286,5 +286,57 @@ public partial class IpStageChangeTests
         StoredRight["_sprk_filingtypeid_value"] = null;
 
         (await Change(new { sprk_stageid = ClosedStage.ToString("D"), sprk_closedreasonid = NotFiled.ToString("D") })).Should().BeOfType<NoContent>();
+    }
+
+    // =====================================================================================
+    // B3 (uac-r2 item 4; owner rule 2026-12-17, an active right has its date): a Closed right reopened into an active stage
+    // =====================================================================================
+
+    private void StoredClosed()
+    {
+        StoredRight["_sprk_stageid_value"] = ClosedStage.ToString("D");
+        StoredRight["_sprk_closedreasonid_value"] = NotFiled.ToString("D");
+        StoredRight["sprk_lifecycle"] = Closed;
+    }
+
+    [Theory]
+    [InlineData("FILED")]
+    [InlineData("GRANTED")]
+    public async Task BaseDate_AClosedRightReopenedIntoAnActiveStage_WithoutTheDate_Is400BaseDateRequired_AndSendsNoPatch(string stage)
+    {
+        StoredClosed();
+        NoBaseDate();
+
+        var result = await ChangeAndRaise(new { sprk_stageid = (stage == "FILED" ? Filed : Granted).ToString("D") }, RaiserForStage());
+
+        Problem(result, StatusCodes.Status400BadRequest, IpErrorCodes.BaseDateRequired);
+        _caller.Patches.Should().BeEmpty("a reopen into an active stage needs the base date, as leaving Planned does");
+        _raiseActions.Should().BeEmpty();
+        _raiseEngine.Calls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task BaseDate_AClosedRightReopenedWithNoFilingType_Is400FilingTypeRequired_AndSendsNoPatch()
+    {
+        StoredClosed();
+        StoredRight["_sprk_filingtypeid_value"] = null;
+
+        Problem(await Change(new { sprk_stageid = Granted.ToString("D") }), StatusCodes.Status400BadRequest, IpErrorCodes.FilingTypeRequired);
+
+        _caller.Patches.Should().BeEmpty();
+        FilingTypeCodeWasRead.Should().BeFalse("there is no filing type to read");
+    }
+
+    [Fact]
+    public async Task BaseDate_AMoveBetweenActiveStages_RunsNoCheck_EvenWithNoDate()
+    {
+        StoredRight["_sprk_stageid_value"] = Filed.ToString("D");
+        StoredRight["sprk_lifecycle"] = Pending;
+        NoBaseDate();
+
+        (await Change(new { sprk_stageid = Granted.ToString("D") })).Should().BeOfType<NoContent>();
+
+        _caller.Patches.Should().ContainSingle();
+        FilingTypeCodeWasRead.Should().BeFalse("only a move from a not-active lifecycle into an active one runs the base-date rule");
     }
 }

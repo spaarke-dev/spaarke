@@ -13,12 +13,19 @@ namespace Spaarke.ArchTests;
 /// calls it after the acting user's AppendTo check on the right passed and with a spec built from its own app-only read of the right; no
 /// endpoint, job or other service writes a creating Action as the application through it.</item>
 /// <item><b>The raiser's entry points are pinned.</b> CREATED (<c>AfterCreateHookAsync</c> → <c>AfterCreateAsync</c>) is entered only from
-/// <c>ChildRecordEndpoints.CreateAsync</c>, CONFIRMED (<c>AfterStageMoveHookAsync</c> → <c>AfterConfirmAsync</c>) only from
+/// <c>RecordCreationService.CreateAsync</c>, after the commit, for a caller's right on every create path (uac-r2 pass 1 on the dateless active
+/// create: the chat create tool never raised it while the hook sat on the child-record route), CONFIRMED (<c>AfterStageMoveHookAsync</c> → <c>AfterConfirmAsync</c>) only from
 /// <c>IpStageChange.ApplyAsync</c>, after a committed move out of Planned (contract §2.1).</item>
 /// <item><b>Its Dataverse members are pinned.</b> The writer references only <c>RetrieveMultipleAsync</c>, <c>CreateAsync</c> and
 /// <c>GetCurrentIdentityIdAsync</c> of <c>IGenericEntityService</c> (it reads the row at the Action's id, creates the Action, and asks who it
 /// is for the identity filter; never an update, upsert or delete), and the raiser only <c>RetrieveMultipleAsync</c> (it reads the right and
 /// the filing type's code; its one write is the writer's).</item>
+/// <item><b>B4 engine base-date sync: one writer of an existing Action's base date.</b> The one update of an existing creating Action
+/// (<c>IpCreatingActionWriter.BaseDateUpdate</c>, <c>sprk_basedate</c> only) is built only by <c>IpBaseDateChange.ApplyAsync</c>, which sends it
+/// in the right's transaction; the Action's deterministic ids (<c>ActionIdOf</c>) are computed only by the writer's <c>WriteAsync</c> and the base-date
+/// change's <c>ActionsToSyncAsync</c>, so no other code addresses an IP creating Action by id; and the base-date change references only
+/// <c>UpdateIfRowVersionMatchesAsync</c>, <c>ExecuteTransactionAsync</c> and <c>GetCurrentIdentityIdAsync</c> of <c>IGenericEntityService</c> (its read of
+/// the Action is the writer's <c>ReadAtAsync</c>).</item>
 /// </list>
 /// Enforced by: this guard (<c>Spaarke.ArchTests</c>, Stop hook and CI). Not covered: reflection and <c>dynamic</c> (code review).
 /// </summary>
@@ -37,18 +44,19 @@ public class IpCreatingActionWriterGuardTests
 
     /// <summary>The raiser's one method that checks, writes and raises.</summary>
     internal static readonly MemberSig RaiserRaise = Sig(Raiser, "RaiseAsync",
-        "System.Guid", "Sprk.Bff.Api.Services.Ip.Engine.IpCreatingTrigger", "System.Nullable`1<System.Guid>", "System.String", Ct);
+        "System.Guid", "Sprk.Bff.Api.Services.Ip.Engine.IpCreatingTrigger", "System.Nullable`1<System.Guid>", "System.String", Ct,
+        "System.Nullable`1<System.Guid>");
 
     private const string HttpContext = "Microsoft.AspNetCore.Http.HttpContext";
     private const string UserClient = "Sprk.Bff.Api.Infrastructure.Dataverse.IDataverseUserClient";
     private const string StageChange = "Sprk.Bff.Api.Services.Ip.IpStageChange";
 
-    // The raiser's entry points (task 062 follow-up, contract §2.1): CREATED from the child-record create of a right, CONFIRMED from the stage
+    // The raiser's entry points (task 062 follow-up, contract §2.1): CREATED from the create service's tail (every create path), CONFIRMED from the stage
     // change that moves a right out of Planned. Each is reached from exactly one place.
-    internal static readonly MemberSig AfterCreateAsync = Sig(Raiser, "AfterCreateAsync", "System.Guid", "System.String", Ct);
+    internal static readonly MemberSig AfterCreateAsync = Sig(Raiser, "AfterCreateAsync", "System.Guid", "System.String", "System.Nullable`1<System.Guid>", Ct);
     internal static readonly MemberSig AfterConfirmAsync = Sig(Raiser, "AfterConfirmAsync", "System.Guid", "System.Guid", "System.String", Ct);
     internal static readonly MemberSig AfterCreateHook = Sig(Raiser, "AfterCreateHookAsync",
-        HttpContext, "System.String", "System.Guid", "Microsoft.Extensions.Logging.ILogger");
+        HttpContext, "System.String", "System.Guid", "Sprk.Bff.Api.Services.Ip.Engine.IpCreatedRaiseCaller", "Microsoft.Extensions.Logging.ILogger");
     internal static readonly MemberSig AfterStageMoveHook = Sig(Raiser, "AfterStageMoveHookAsync",
         "System.Func`1<" + Raiser + ">", "System.Guid", "System.Guid", UserClient, "System.String", "Microsoft.Extensions.Logging.ILogger");
 
@@ -67,10 +75,9 @@ public class IpCreatingActionWriterGuardTests
     internal static readonly IReadOnlyList<MemberSig> GatewayRaiseMembers =
         [RaiseCreatingAction(Gateway), RaiseCreatingAction(EngineGateway), RaiseCreatingAction(NoEngine)];
 
-    /// <summary>The child-record create (<c>POST /api/v1/child-records/{table}</c>).</summary>
-    internal static readonly MemberSig ChildRecordCreate = Sig("Sprk.Bff.Api.Api.ChildRecordEndpoints", "CreateAsync",
-        "System.String", "System.Text.Json.JsonElement", UserClient, "Sprk.Bff.Api.Services.RecordCreation.RecordCreationService", HttpContext,
-        "Microsoft.Extensions.Logging.ILogger`1<Program>", Ct, "System.String", "System.String", "System.String", "System.String");
+    /// <summary>The ONE server create (<c>RecordCreationService.CreateAsync</c>), whose tail raises a caller's right's CREATED after the commit.</summary>
+    internal static readonly MemberSig RecordCreate = Sig("Sprk.Bff.Api.Services.RecordCreation.RecordCreationService", "CreateAsync",
+        "Sprk.Bff.Api.Services.RecordCreation.RecordCreationRequest", "Sprk.Bff.Api.Services.RecordCreation.RecordCreationPrincipal", Ct);
 
     /// <summary>The typed stage change (<c>PATCH /api/ip/rights/{id}/stage</c>).</summary>
     internal static readonly MemberSig StageChangeApply = Sig(StageChange, "ApplyAsync",
@@ -80,11 +87,36 @@ public class IpCreatingActionWriterGuardTests
     /// <summary>Each entry point and its one allowed caller.</summary>
     internal static readonly IReadOnlyList<(MemberSig Target, MemberSig Caller)> EntryPoints =
     [
-        (AfterCreateHook, ChildRecordCreate),
+        (AfterCreateHook, RecordCreate),
         (AfterStageMoveHook, StageChangeApply),
         (AfterCreateAsync, AfterCreateHook),
         (AfterConfirmAsync, AfterStageMoveHook),
     ];
+
+    // B4 engine base-date sync (uac-r2 constraint 3: writer-only): the one update of an existing Action and the Action's ids are pinned.
+    internal const string BaseDateChange = "Sprk.Bff.Api.Services.Ip.IpBaseDateChange";
+    private const string Logger = "Microsoft.Extensions.Logging.ILogger";
+
+    /// <summary>The one update of an existing creating Action: <c>sprk_basedate</c> only.</summary>
+    internal static readonly MemberSig BaseDateUpdate = Sig(Writer, "BaseDateUpdate", "System.Guid", "System.DateTime", "System.String");
+
+    /// <summary>The Action's deterministic id from (right, trigger).</summary>
+    internal static readonly MemberSig ActionIdOf = Sig(Writer, "ActionIdOf", "System.Guid", Trigger);
+
+    /// <summary>The typed base-date change (<c>PATCH /api/ip/rights/{id}/base-date</c>), which sends the Action's update in the right's transaction.</summary>
+    internal static readonly MemberSig BaseDateChangeApply = Sig(BaseDateChange, "ApplyAsync",
+        "System.Guid", "System.Text.Json.JsonElement", UserClient, Entities, BaseDateChange + "/WriteAccess", Logger, "System.String", Ct);
+
+    /// <summary>The base-date change's lookup of the right's creating Action at 062's ids.</summary>
+    internal static readonly MemberSig BaseDateChangeFindActions = Sig(BaseDateChange, "ActionsToSyncAsync",
+        "System.Guid", "Sprk.Bff.Api.Services.Ip.IpKeyFieldChange/StoredRow", BaseDateChange + "/Change",
+        "System.Collections.Generic.IReadOnlyDictionary`2<System.String,System.Object>", UserClient, Entities, Logger, "System.String", Ct);
+
+    /// <summary>The one caller of <see cref="BaseDateUpdate"/>.</summary>
+    internal static readonly IReadOnlySet<MemberSig> BaseDateUpdateCallers = new HashSet<MemberSig> { BaseDateChangeApply };
+
+    /// <summary>The callers of <see cref="ActionIdOf"/>: the writer's create and the base-date change's lookup.</summary>
+    internal static readonly IReadOnlySet<MemberSig> ActionIdCallers = new HashSet<MemberSig> { WriteAsync, BaseDateChangeFindActions };
 
     /// <summary>uac-r2 ruling Q1-4: the writer's only caller is the raiser.</summary>
     internal static readonly IReadOnlySet<MemberSig> WriterCallers = new HashSet<MemberSig> { RaiserRaise };
@@ -97,6 +129,7 @@ public class IpCreatingActionWriterGuardTests
     {
         [Writer] = new HashSet<string>(StringComparer.Ordinal) { "RetrieveMultipleAsync", "CreateAsync", "GetCurrentIdentityIdAsync" },
         [Raiser] = new HashSet<string>(StringComparer.Ordinal) { "RetrieveMultipleAsync" },
+        [BaseDateChange] = new HashSet<string>(StringComparer.Ordinal) { "UpdateIfRowVersionMatchesAsync", "ExecuteTransactionAsync", "GetCurrentIdentityIdAsync" },
     };
 
     private static ModuleDefinition Bff() => ModuleDefinition.ReadModule(typeof(Program).Assembly.Location);
@@ -190,8 +223,52 @@ public class IpCreatingActionWriterGuardTests
             problems.Add($"{Writer} never references {Entities}.CreateAsync (the scan no longer sees the writer? update the guard)");
         if (!references.Any(r => r.Outer == Raiser && r.TargetType == Entities && r.TargetName == "RetrieveMultipleAsync"))
             problems.Add($"{Raiser} never references {Entities}.RetrieveMultipleAsync (the scan no longer sees the raiser? update the guard)");
+        if (!references.Any(r => r.Outer == BaseDateChange && r.TargetType == Entities && r.TargetName == "ExecuteTransactionAsync"))
+            problems.Add($"{BaseDateChange} never references {Entities}.ExecuteTransactionAsync (the scan no longer sees the base-date change? update the guard)");
 
         Assert.True(problems.Count == 0, "uac-r2 ruling Q1: the creating-Action writer is fixed-body:\n  " + string.Join("\n  ", problems));
+    }
+
+    [Fact(DisplayName = "IP creating Action: an existing Action's base date is updated only by the typed base-date change, and only it and the writer address the Action's ids")]
+    public void AnExistingActionsBaseDate_IsWrittenOnlyByTheBaseDateChange()
+    {
+        using var module = Bff();
+        var references = References(module);
+
+        var problems = IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, BaseDateUpdate, BaseDateUpdateCallers, callers: module);
+        problems.AddRange(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, ActionIdOf, ActionIdCallers, callers: module));
+        problems.AddRange(DeclarationProblems(module, BaseDateUpdate, "pinned target"));
+        problems.AddRange(DeclarationProblems(module, ActionIdOf, "pinned target"));
+
+        Assert.True(problems.Count == 0, "B4 engine base-date sync (uac-r2): only IpBaseDateChange writes sprk_basedate on an existing creating Action, "
+                                         + "in the right's transaction, and only it and the writer address an Action by its deterministic id:\n  "
+                                         + string.Join("\n  ", problems));
+    }
+
+    [Fact(DisplayName = "IP creating Action guard control (must fire): the Action's base-date update or its id used outside the pinned callers")]
+    public void FiresOnABaseDateUpdateOrAnActionIdOutsideThePinnedCallers()
+    {
+        using var module = Controls();
+        var references = References(module).Where(r => r.Outer == Fixtures).ToList();
+
+        Assert.Contains(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, BaseDateUpdate, BaseDateUpdateCallers),
+            p => p.StartsWith($"{Fixtures}::{nameof(IpCreatingActionWriterGuardControlFixtures.ForeignBaseDateUpdate)}(", StringComparison.Ordinal));
+        Assert.Contains(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, ActionIdOf, ActionIdCallers),
+            p => p.StartsWith($"{Fixtures}::{nameof(IpCreatingActionWriterGuardControlFixtures.ForeignBaseDateUpdate)}(", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "IP creating Action guard control (must not fire): an allowed caller of the base-date update and of the id passes")]
+    public void AnAllowedBaseDateUpdateCallerPasses()
+    {
+        using var module = Controls();
+        var references = References(module).Where(r => r.Outer == Fixtures).ToList();
+        var allowed = new HashSet<MemberSig>
+        {
+            Sig(Fixtures, nameof(IpCreatingActionWriterGuardControlFixtures.ForeignBaseDateUpdate), "System.Guid"),
+        };
+
+        Assert.Empty(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, BaseDateUpdate, allowed, callers: module));
+        Assert.Empty(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, ActionIdOf, allowed, callers: module));
     }
 
     [Fact(DisplayName = "IP creating Action: the raiser is entered only from the right's create and the move out of Planned")]
@@ -316,6 +393,9 @@ internal static class IpCreatingActionWriterGuardControlFixtures
         gateway.RaiseCreatingActionAsync(right, right, null, IpCreatingTrigger.Confirmed, right, CancellationToken.None);
 
     internal static string NameOnly() => nameof(IIpRulesEngineGateway.RaiseCreatingActionAsync);
+
+    internal static Microsoft.Xrm.Sdk.Messages.UpdateRequest ForeignBaseDateUpdate(System.Guid right) =>
+        IpCreatingActionWriter.BaseDateUpdate(IpCreatingActionWriter.ActionIdOf(right, IpCreatingTrigger.Created), System.DateTime.MinValue, "1");
 
     internal static Task Update(Spaarke.Dataverse.IGenericEntityService entities) =>
         entities.UpdateAsync("sprk_event", System.Guid.Empty, [], CancellationToken.None);

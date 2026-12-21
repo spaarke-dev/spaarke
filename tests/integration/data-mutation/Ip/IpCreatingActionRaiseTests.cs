@@ -154,7 +154,7 @@ public sealed class IpCreatingActionRaiseTests
     {
         AddRight(FilingTypeFiling, filing: FilingDay);
 
-        var result = await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
+        var result = await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None);
 
         result.Code.Should().Be(StubRulesEngine.EnqueuedCode);
         var actionId = IpCreatingActionWriter.ActionIdOf(Right, IpCreatingTrigger.Created);
@@ -171,7 +171,7 @@ public sealed class IpCreatingActionRaiseTests
     {
         AddRight(FilingTypeNpe, filing: FilingDay.AddMonths(-30), npe: FilingDay);
 
-        await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
+        await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None);
 
         TheAction.GetAttributeValue<string>("sprk_eventtypecode").Should().Be("ASSET.NATIONAL_PHASE_ENTRY.RECORDED");
         TheAction.GetAttributeValue<DateTime>("sprk_basedate").Should().Be(new DateTime(2026, 3, 14));
@@ -182,7 +182,7 @@ public sealed class IpCreatingActionRaiseTests
     {
         AddRight(FilingTypeFiling);
 
-        var result = await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
+        var result = await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None);
 
         result.Code.Should().Be(IpCreatingActionRaiser.NoBaseDateCode);
         _events.Should().BeEmpty();
@@ -210,8 +210,8 @@ public sealed class IpCreatingActionRaiseTests
     {
         AddRight(FilingTypeFiling, filing: FilingDay);
 
-        await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
-        var again = await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
+        await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None);
+        var again = await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None);
 
         again.Code.Should().Be(StubRulesEngine.EnqueuedCode, "the existing Action is handed to the engine again");
         again.ActionId.Should().Be(IpCreatingActionWriter.ActionIdOf(Right, IpCreatingTrigger.Created));
@@ -257,7 +257,7 @@ public sealed class IpCreatingActionRaiseTests
                 return Query(q);
             });
 
-        var result = await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
+        var result = await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None);
 
         result.Code.Should().Be(StubRulesEngine.EnqueuedCode);
         _events.Should().ContainSingle("the other delivery's row is the one Action");
@@ -289,7 +289,7 @@ public sealed class IpCreatingActionRaiseTests
             foreign["createdonbehalfby"] = new EntityReference("systemuser", ActingUser);
         _events[id] = foreign;
 
-        var result = await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
+        var result = await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None);
 
         result.Code.Should().Be(expectedCode);
         result.ActionId.Should().Be(id);
@@ -331,7 +331,7 @@ public sealed class IpCreatingActionRaiseTests
     {
         AddRight(FilingTypeFiling, filing: FilingDay);
 
-        await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
+        await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None);
 
         _steps.Should().Equal("check", "write", "raise");
     }
@@ -344,7 +344,7 @@ public sealed class IpCreatingActionRaiseTests
         AddRight(FilingTypeFiling, filing: FilingDay);
         _callerRights = rights;
 
-        var result = await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
+        var result = await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None);
 
         result.Code.Should().Be(IpCreatingActionRaiser.NotAuthorizedCode);
         _steps.Should().Equal("check");
@@ -356,10 +356,10 @@ public sealed class IpCreatingActionRaiseTests
     [Fact]
     public async Task AnUnknownRight_AndADeniedOne_LookTheSame()
     {
-        var unknown = await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
+        var unknown = await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None);
         AddRight(FilingTypeFiling, filing: FilingDay);
         _callerRights = AccessRights.None;
-        var denied = await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
+        var denied = await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None);
 
         unknown.Should().Be(denied);
         unknown.Code.Should().Be(IpCreatingActionRaiser.NotAuthorizedCode);
@@ -373,7 +373,7 @@ public sealed class IpCreatingActionRaiseTests
         AddRight(FilingTypeFiling, filing: FilingDay);
         _probe.Setup(p => p.GetCallerSystemUserIdAsync(Token, It.IsAny<CancellationToken>())).ReturnsAsync((Guid?)null);
 
-        var result = await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
+        var result = await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None);
 
         result.Code.Should().Be(IpCreatingActionRaiser.NotAuthorizedCode);
         _events.Should().BeEmpty();
@@ -391,7 +391,7 @@ public sealed class IpCreatingActionRaiseTests
         var gatewayLog = new ListLogger<NoEngineGateway>();
         var noEngine = new NoEngineGateway(gatewayLog);
 
-        var result = await Raiser(noEngine).AfterCreateAsync(Right, Token, CancellationToken.None);
+        var result = await Raiser(noEngine).AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None);
 
         result.Code.Should().Be(IpRaiseOutcome.NoEngineCode);
         result.Raise!.Kind.Should().Be(IpRaiseOutcomeKind.NoEngine);
@@ -407,7 +407,7 @@ public sealed class IpCreatingActionRaiseTests
         AddRight(FilingTypeFiling, filing: FilingDay);
         _engine.Fault = new HttpRequestException("engine down: secret detail");
 
-        var result = await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
+        var result = await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None);
 
         result.Code.Should().Be(IpCreatingActionRaiser.RaiseFailedCode);
         _events.Should().ContainSingle("the Action was written before the engine was asked");
@@ -424,7 +424,7 @@ public sealed class IpCreatingActionRaiseTests
         AddRight(FilingTypeUp, filing: FilingDay);
 
         var result = hook == "create"
-            ? await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None)
+            ? await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None)
             : await Raiser().AfterConfirmAsync(Right, ActingUser, Token, CancellationToken.None);
 
         result.Code.Should().Be(IpCreatingActionRaiser.NoActionCode).And.Be("ip_creating_action.no_action");
@@ -445,7 +445,7 @@ public sealed class IpCreatingActionRaiseTests
         AddRight(FilingTypeNoCode, filing: FilingDay);
 
         var result = hook == "create"
-            ? await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None)
+            ? await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None)
             : await Raiser().AfterConfirmAsync(Right, ActingUser, Token, CancellationToken.None);
 
         result.Code.Should().Be(IpCreatingActionRaiser.NoCodeCode).And.Be("ip_creating_action.no_code");
@@ -479,7 +479,7 @@ public sealed class IpCreatingActionRaiseTests
     {
         AddRight(FilingTypeFiling, filing: FilingDay);
 
-        await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
+        await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None);
 
         var written = TheAction.Attributes.Keys.Where(k => k != "createdby").Order(StringComparer.Ordinal).ToArray();
         written.Should().Equal("ownerid", "sprk_basedate", "sprk_eventname", "sprk_eventtypecode", "sprk_regardingipright");
@@ -503,7 +503,7 @@ public sealed class IpCreatingActionRaiseTests
             : null;
         AddRight(FilingTypeFiling, filing: FilingDay);
 
-        await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
+        await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None);
 
         TheAction.GetAttributeValue<EntityReference>("ownerid").Should().Be(new EntityReference("team", secureTeam));
         _resolver.Requests.Should().ContainSingle().Which.ChildEntityLogicalName.Should().Be("sprk_event");
@@ -515,7 +515,7 @@ public sealed class IpCreatingActionRaiseTests
         _resolver.TeamId = null;
         AddRight(FilingTypeFiling, filing: FilingDay);
 
-        var result = await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
+        var result = await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None);
 
         result.Code.Should().Be(IpCreatingActionRaiser.FaultCode);
         _events.Should().BeEmpty();
@@ -531,7 +531,7 @@ public sealed class IpCreatingActionRaiseTests
     {
         AddRight(FilingTypeFiling, filing: FilingDay, lifecycle: PlannedLifecycle);
 
-        var created = await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
+        var created = await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None);
 
         created.Code.Should().Be(IpCreatingActionRaiser.PlannedCode);
         _events.Should().BeEmpty("an Action raised at create would be evaluated against Planned facts, and never again");
@@ -555,7 +555,7 @@ public sealed class IpCreatingActionRaiseTests
         // A stage is optional at create (IpStatus.Evaluate: "a right with no stage has no status"), so the right has no sprk_lifecycle.
         AddRight(FilingTypeFiling, filing: FilingDay, lifecycle: null);
 
-        var created = await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
+        var created = await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None);
 
         created.Code.Should().Be(IpCreatingActionRaiser.NoLifecycleCode).And.Be("ip_creating_action.no_lifecycle");
         _events.Should().BeEmpty();
@@ -575,7 +575,7 @@ public sealed class IpCreatingActionRaiseTests
         // Create admits routine closed stages (a dead right): CREATED must not docket it (uac-r2 pass 2 item 1).
         AddRight(FilingTypeFiling, filing: FilingDay, lifecycle: Spaarke.Dataverse.Ip.IpStatus.ClosedLifecycle);
 
-        var created = await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
+        var created = await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None);
 
         created.Code.Should().Be(IpCreatingActionRaiser.ClosedCode).And.Be("ip_creating_action.closed");
         _events.Should().BeEmpty();
@@ -599,7 +599,7 @@ public sealed class IpCreatingActionRaiseTests
     public async Task ACreateActive_ThenBackToPlannedAndOutAgain_WritesNoSecondAction_AndHandsTheCreatedIdToTheEngine()
     {
         AddRight(FilingTypeFiling, filing: FilingDay, lifecycle: PlannedLifecycle + 1);
-        await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
+        await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None);
         var createdId = IpCreatingActionWriter.ActionIdOf(Right, IpCreatingTrigger.Created);
         _events.Should().ContainSingle().Which.Key.Should().Be(createdId);
 
@@ -622,7 +622,7 @@ public sealed class IpCreatingActionRaiseTests
         AddRight(FilingTypeFiling, filing: FilingDay, lifecycle: PlannedLifecycle + 1);
         await Raiser().AfterConfirmAsync(Right, ActingUser, Token, CancellationToken.None);
 
-        var created = await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
+        var created = await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None);
 
         created.ActionId.Should().Be(IpCreatingActionWriter.ActionIdOf(Right, IpCreatingTrigger.Confirmed));
         _events.Should().ContainSingle();
@@ -670,11 +670,11 @@ public sealed class IpCreatingActionRaiseTests
     {
         AddRight(FilingTypeFiling, filing: FilingDay);
         _engine.Outcome = new IpRaiseOutcome(IpRaiseOutcomeKind.Unavailable, "rules.ip_entry.unavailable");
-        var first = await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
+        var first = await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None);
         first.Code.Should().Be("rules.ip_entry.unavailable");
 
         _engine.Outcome = new IpRaiseOutcome(IpRaiseOutcomeKind.Enqueued, StubRulesEngine.EnqueuedCode);
-        var retry = await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
+        var retry = await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None);
 
         retry.Code.Should().Be(StubRulesEngine.EnqueuedCode);
         retry.Raise!.Kind.Should().Be(IpRaiseOutcomeKind.Enqueued);
@@ -714,7 +714,7 @@ public sealed class IpCreatingActionRaiseTests
         if (shape == "no_base_date_on_confirmed")
             await Raiser().AfterConfirmAsync(Right, ActingUser, Token, CancellationToken.None);
         else
-            await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
+            await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None);
 
         var line = _log.Entries.Should().ContainSingle().Subject;
         line.Level.Should().Be(LogLevel.Warning);
@@ -734,7 +734,7 @@ public sealed class IpCreatingActionRaiseTests
         if (shape == "already_enqueued")
             _engine.Outcome = new IpRaiseOutcome(IpRaiseOutcomeKind.AlreadyEnqueued, "rules.ip_entry.already_enqueued");
 
-        await Raiser().AfterCreateAsync(Right, Token, CancellationToken.None);
+        await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None);
 
         _log.Entries.Should().ContainSingle().Which.Level.Should().Be(LogLevel.Information);
     }
@@ -793,7 +793,7 @@ public sealed class IpCreatingActionRaiseTests
         _engine.Outcome = new IpRaiseOutcome(IpRaiseOutcomeKind.Unavailable, "rules.ip_entry.unavailable");
         var context = ContextWith(Raiser());
 
-        await IpCreatingActionRaiser.AfterCreateHookAsync(context, "sprk_ipright", Right, NullLogger.Instance);
+        await IpCreatingActionRaiser.AfterCreateHookAsync(context, "sprk_ipright", Right, ForTheCaller, NullLogger.Instance);
 
         _engine.Calls.Should().ContainSingle();
         _events.Should().ContainSingle("the Action stands; only the engine could not take it now");
@@ -808,10 +808,10 @@ public sealed class IpCreatingActionRaiseTests
         AddRight(FilingTypeFiling, filing: FilingDay);
         var context = ContextWith(Raiser());
 
-        await IpCreatingActionRaiser.AfterCreateHookAsync(context, "sprk_todo", Right, NullLogger.Instance);
+        await IpCreatingActionRaiser.AfterCreateHookAsync(context, "sprk_todo", Right, ForTheCaller, NullLogger.Instance);
         _engine.Calls.Should().BeEmpty("another table never raises");
 
-        await IpCreatingActionRaiser.AfterCreateHookAsync(context, "sprk_ipright", Right, NullLogger.Instance);
+        await IpCreatingActionRaiser.AfterCreateHookAsync(context, "sprk_ipright", Right, ForTheCaller, NullLogger.Instance);
         _engine.Calls.Should().ContainSingle().Which.Trigger.Should().Be(IpCreatingTrigger.Created);
         context.Response.StatusCode.Should().Be(StatusCodes.Status200OK, "the hook writes nothing to the response");
         context.Response.HasStarted.Should().BeFalse();
@@ -825,12 +825,108 @@ public sealed class IpCreatingActionRaiseTests
         var context = new DefaultHttpContext { RequestServices = services.Object };
         var log = new ListLogger<IpCreatingActionRaiser>();
 
-        var act = () => IpCreatingActionRaiser.AfterCreateHookAsync(context, "sprk_ipright", Right, log);
+        var act = () => IpCreatingActionRaiser.AfterCreateHookAsync(context, "sprk_ipright", Right, ForTheCaller, log);
 
         await act.Should().NotThrowAsync();
         log.Entries.Should().ContainSingle().Which.Message.Should().Contain(IpCreatingActionRaiser.FaultCode).And.Contain(Right.ToString());
         context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
     }
+
+    // =====================================================================================
+    // uac-r2 (3a): the create hook raises only for the caller the create authorised
+    // =====================================================================================
+
+    private static readonly Guid CallerOid = Guid.Parse("06200000-0000-4000-8000-0000000000e1");
+    private static readonly Guid OtherOid = Guid.Parse("06200000-0000-4000-8000-0000000000e2");
+
+    /// <summary>The caller the create authorised, as the create service hands it over: here a path that carried no object id.</summary>
+    private static readonly IpCreatedRaiseCaller ForTheCaller = new(null, ActingUser);
+
+    [Theory]
+    [InlineData("another_object_id")]
+    [InlineData("no_object_id_claim")]
+    [InlineData("another_systemuser")]
+    [InlineData("no_identity")]
+    public async Task TheCreateHook_ForARequestOfAnotherPerson_RaisesNothing_AndLogsCallerMismatch(string shape)
+    {
+        AddRight(FilingTypeFiling, filing: FilingDay);
+        var context = ContextWith(Raiser());
+        var (caller, requestOid) = shape switch
+        {
+            "another_object_id" => (new IpCreatedRaiseCaller(CallerOid, ActingUser), (Guid?)OtherOid),
+            "no_object_id_claim" => (new IpCreatedRaiseCaller(CallerOid, ActingUser), null),
+            // The create carried no object id: the token's systemuserid (ActingUser) is not the one the create authorised.
+            "another_systemuser" => (new IpCreatedRaiseCaller(null, SomeoneElse), null),
+            _ => (new IpCreatedRaiseCaller(null, null), null),
+        };
+        if (requestOid is { } oid)
+            context.User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+                [new System.Security.Claims.Claim("oid", oid.ToString("D"))], "test"));
+        var hookLog = new ListLogger<IpCreatingActionRaiser>();
+
+        await IpCreatingActionRaiser.AfterCreateHookAsync(context, "sprk_ipright", Right, caller, hookLog);
+
+        _engine.Calls.Should().BeEmpty();
+        _events.Should().BeEmpty("nothing is written for a request that is not the create's caller");
+        var warning = hookLog.Entries.Concat(_log.Entries).Should().ContainSingle(e => e.Message.Contains(IpCreatingActionRaiser.CallerMismatchCode)).Subject;
+        warning.Level.Should().Be(LogLevel.Warning);
+        warning.Message.Should().Contain(Right.ToString()).And.NotContain(Token).And.NotContain(OtherOid.ToString()).And.NotContain(CallerOid.ToString());
+        IpCreatingActionRaiser.CallerMismatchCode.Should().Be("ip_creating_action.caller_mismatch");
+        if (shape != "another_systemuser")
+            _steps.Should().BeEmpty("an object-id mismatch is decided before any question to Dataverse");
+    }
+
+    [Fact]
+    public async Task TheCreateHook_ForTheSamePerson_ByObjectId_Raises()
+    {
+        AddRight(FilingTypeFiling, filing: FilingDay);
+        var context = ContextWith(Raiser());
+        context.User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+            [new System.Security.Claims.Claim("oid", CallerOid.ToString("D"))], "test"));
+
+        await IpCreatingActionRaiser.AfterCreateHookAsync(context, "sprk_ipright", Right, new IpCreatedRaiseCaller(CallerOid, ActingUser), NullLogger.Instance);
+
+        _engine.Calls.Should().ContainSingle().Which.Trigger.Should().Be(IpCreatingTrigger.Created);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheCreateHook_WithNoRequest_LogsNoRequest_OnlyForARightCreatedActive(bool active)
+    {
+        // uac-r2 (3b): a caller's right created in an active stage with no HttpContext is a missed raise, never a silent one.
+        AddRight(FilingTypeFiling, filing: FilingDay);
+        var hookLog = new ListLogger<IpCreatingActionRaiser>();
+
+        await IpCreatingActionRaiser.AfterCreateHookAsync(null, "sprk_ipright", Right, ForTheCaller with { ActiveAtCreate = active }, hookLog);
+
+        _engine.Calls.Should().BeEmpty();
+        _events.Should().BeEmpty();
+        if (active)
+        {
+            var warning = hookLog.Entries.Should().ContainSingle().Subject;
+            warning.Level.Should().Be(LogLevel.Warning);
+            warning.Message.Should().Contain(IpCreatingActionRaiser.NoRequestCode).And.Contain(Right.ToString());
+        }
+        else
+        {
+            hookLog.Entries.Should().BeEmpty();
+        }
+    }
+
+    [Theory]
+    [InlineData(659490001L, true)]
+    [InlineData(659490002, true)]
+    [InlineData(659490000L, false)]
+    [InlineData(659490003L, false)]
+    [InlineData(null, false)]
+    [InlineData("659490001", false)]
+    public void IsActiveLifecycle_IsNeitherPlannedNorClosed_AndAbsentIsNotActive(object? value, bool active) =>
+        IpCreatingActionRaiser.IsActiveLifecycle(value).Should().Be(active);
+
+    [Fact]
+    public void IsActiveLifecycle_ReadsAnOptionSetValue() =>
+        IpCreatingActionRaiser.IsActiveLifecycle(new OptionSetValue(659490002)).Should().BeTrue();
 
     private static DefaultHttpContext ContextWith(IpCreatingActionRaiser raiser)
     {

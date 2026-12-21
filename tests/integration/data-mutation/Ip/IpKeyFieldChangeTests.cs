@@ -22,7 +22,7 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 /// </summary>
 /// <remarks>The caller's client is the module boundary: a scripted <see cref="IDataverseUserClient"/> that answers by path and
 /// records each write. The app-only reader is asked only to tell a missing record from a hidden one.</remarks>
-public class IpKeyFieldChangeTests
+public partial class IpKeyFieldChangeTests
 {
     private static readonly Guid RightId = Guid.Parse("a0210000-0000-4000-8000-0000000000d1");
     private static readonly Guid Office = Guid.Parse("a0210000-0000-4000-8000-0000000000d2");

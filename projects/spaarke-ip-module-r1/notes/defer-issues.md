@@ -21,6 +21,7 @@
 | DEF-15 | A right's own family copy is not re-derived outside the BFF; `sprk_familyid` not form-locked (task 030) | to file | OPEN: IP forms task + uac-r2 reconciliation |
 | DEF-16 | Deploy steps for the family as a core record (task 030) | to file | OPEN: IP release (main session with the owner) |
 | DEF-39 | A walled IP family aborted the secure-child reconciliation run (task 063); fixed in source on ip-r1/def-31-walled-family, live apply pending | IP module; uac-r2 reviews the reconciler change. Blocks the module merge | #4398 |
+| DEF-40 | Native writes to sprk_ipright bypass the BFF's stage, key-field and base-date rules (dateless slice review) | IP module; uac-r2 reviews (c) with two Opus passes. Blocks the module merge | #4405 |
 | DEF-38 | sprk_iprenewal engine and decision columns writable only by the BFF (task 063) | IP module after #4228 | #4395 |
 | DEF-37 | Re-raise sweep for creating Actions that did not reach the rules engine (task 062) | IP module | #4390 |
 | DEF-36 | IP Right form trademark/design gaps: language, dates by type, goods text in class view, DesignFacts section (task 054) | IP module (forms) | #4115 |
@@ -490,3 +491,18 @@ Users hold native Write on sprk_iprenewal, so engine-only and W5-only columns ar
 - (b) The sweep contains a failing root: the listing leaves out a root table `AssignCascadeChildOwners` does not describe, with one `secure_child.root_not_described` Warning per run per table; a pass that throws ends that root Failed (`secure_child.root_pass_faulted`) and the run goes on.
 
 **Still open**: the live apply in each environment (owner go needed; see the notes file), and the full fix with task 031. Status stays Open until the live apply is done.
+
+## DEF-40: native writes to sprk_ipright bypass server-side rules (from the dateless active-create slice)
+
+**Found**: 2026-12-19, uac-r2 on the dateless slice item 5. **GitHub Issue**: https://github.com/spaarke-dev/spaarke/issues/4405. **Status**: Open. **Urgency**: blocks the IP module merge to master (not the dateless slice).
+
+IP User and IP Admin hold Create and Write at Deep on sprk_ipright. Only sprk_issecure is field-secured. The form's RIGHT_READ_ONLY lock (sprk_ipright_form.js:62-74) binds the form only. So IpStatusRules, the key-field rules, the dateless rule and the base-date lock bind only BFF callers.
+
+**Failure scenario**: an IP user creates a right natively in Filed with no date, or PATCHes sprk_stageid or sprk_filingdate through the Web API. The engine never dockets it, and the stage rules never run.
+
+**Fix (uac-r2 agreed 2026-12-19)**, as its own slice:
+- (c) The stage change and the key-field change check Write as the caller (CallerRecordAccessProbe; unknown and denied give the same answer), then write as the app, conditional on the row version, the named columns only. Two Opus passes. A census ArchTest proves no BFF code writes a secured column as the caller. A test shows an IP User's caller read of a secured column returns the value.
+- (b) Field-secure the BFF-owned set (RIGHT_READ_ONLY plus sprk_filingdate and sprk_nationalphaseentrydate). The "BFF-Managed" profile grants the app user Read, Create and Update; the IP profile grants IP User and IP Admin Read only. One data list of the columns, with the form, the script and an ArchTest checked against it. -Verify reports by column, with names only.
+- (a) Remove the IP roles' Create on sprk_ipright: the owner decides; recommended. If native creates stay, the IP roles need Create on the secured columns, and native creates bypassing the dateless rule become a known limit.
+
+**Order**: (c) deployed to the BFF first, then (b) and (a) applied live, each environment with the owner's go; uac-r2 confirms -Verify. Existing active rights missing their date are listed in the run log only, and corrected through PATCH /api/ip/rights/{id}/base-date with the owner's go.

@@ -375,6 +375,9 @@ public class IpWritePathFoundationTests
     [InlineData("sprk_identitynumbernorm")]
     [InlineData("sprk_identitydiscriminator")]
     [InlineData("sprk_FamilyId@odata.bind")]
+    // B4 (owner rule 2026-12-17): the two base dates change only through the typed base-date change (IpBaseDateGenericPathTests has the controls).
+    [InlineData("sprk_filingdate")]
+    [InlineData("sprk_nationalphaseentrydate")]
     public void RefuseFixedAfterCreateColumns_EveryKeyFieldOfARight_IsRefusedOnAGenericUpdate(string key) =>
         RecordTableRules.RefuseFixedAfterCreateColumns("sprk_ipright", [key])!.RefusalCode
             .Should().Be(RecordTableRules.FixedAfterCreateReasonCode);
@@ -451,7 +454,8 @@ public class IpWritePathFoundationTests
     {
         RecordTableRules.Get("sprk_ipright").PreWriteRules.Should().Equal(
             IpFamilyInvariant.Rule, IpLinkRules.ParentRule, IpIdentity.Rule, IpClassificationRules.Rule, IpStatusRules.Rule,
-            IpReferenceNumberAllocator.Rule);
+            IpBaseDateRule.CreateRule, IpReferenceNumberAllocator.Rule);
+        // Dateless active create (owner 2026-12-17): the base-date rule is the create's only; the key-field change never moves a stage.
         // The key-field change runs the same checks' cores, in the same order (one list, IpRightChecks).
         IpRightChecks.All.Select(c => c.Core).Should().Equal(
             IpFamilyInvariant.CheckAsync, IpLinkRules.CheckParentAsync, IpIdentity.DeriveAsync, IpClassificationRules.CheckAsync,

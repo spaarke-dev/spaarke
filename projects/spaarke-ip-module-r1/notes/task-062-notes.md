@@ -111,7 +111,7 @@
 
 ### Known limits
 
-- A right created outside Planned without a base date, whose date is later typed on the MDA form (a direct Dataverse save), raises no Action: no BFF route sees that save, and the re-raise-only sweep (uac-r2 G5) cannot create one. A create outside Planned is admitted with no filing date (no filing type's required facts can name a base date: `IpClassification.FactColumns`). (The earlier limit that a Planned right could leave Planned through the stage route with no date is gone: owner decision 2026-12-17, section "Gateway and base-date rule" below.)
+- A right created outside Planned without a base date, whose date is later typed on the MDA form (a direct Dataverse save), raises no Action: no BFF route sees that save, and the re-raise-only sweep (uac-r2 G5) cannot create one. ~~A create outside Planned is admitted with no filing date~~ (superseded by the owner decision 2026-12-17: a BFF create straight into an active stage now needs its matching base date, `dateless-active-create-notes.md`). (The earlier limit that a Planned right could leave Planned through the stage route with no date is gone: owner decision 2026-12-17, section "Gateway and base-date rule" below.)
 - A close of a Planned right (routine, e.g. NOT_FILED) is not a confirmation and raises nothing; a move Planned → In force raises CONFIRMED (it leaves Planned for an active stage).
 - The Action carries no `sprk_regardingipfamily` (the body is fixed as briefed); the family is reached through the right.
 - No creator person is stamped on the Action (no requester passed to the resolver); a uac-r2 question if the Action should name the acting user.

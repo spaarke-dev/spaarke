@@ -123,16 +123,19 @@ internal static partial class RecordTableRules
             // Task 023 (DEF-8, decided 2026-12-08 on the owner's E1 pattern: lock + typed change, no generic update hook): the stage and
             // closed reason move only through the typed stage change; the procedural parent and the fact columns the classification reads
             // change only through the typed key-field change. The create takes them all.
+            // B4 (owner rule 2026-12-17, uac-r2 option (b)): the two base dates (IpBaseDateRule) change only through the typed base-date
+            // change (IpBaseDateChange), which refuses clearing the date an active right's filing type needs; the create takes them.
             FixedAfterCreateColumns = Columns(
             [
                 IpIdentity.OfficeColumn, IpIdentity.IpTypeColumn, IpIdentity.FilingTypeColumn,
                 IpIdentity.ApplicationNumberColumn, IpIdentity.InternationalNumberColumn, .. IpIdentity.DerivedColumns,
                 IpFamilyInvariant.FamilyColumn, familyStamp, .. rightAccessColumns,
                 IpClassificationRules.StageColumn, IpStatusRules.ClosedReasonColumn, IpClassificationRules.ParentColumn,
-                .. IpClassificationRules.FactColumns.Values,
+                .. IpClassificationRules.FactColumns.Values, .. IpBaseDateRule.BaseDateColumns,
             ]),
-            // The right's checks in their one order (IpRightChecks: the key-field change runs the same list), then the allocator.
-            PreWriteRules = [.. IpRightChecks.All.Select(c => c.Rule), IpReferenceNumberAllocator.Rule],
+            // The right's checks in their one order (IpRightChecks: the key-field change runs the same list), then the create-only base-date
+            // rule (owner decision 2026-12-17: a right created straight into an active stage needs its base date), then the allocator.
+            PreWriteRules = [.. IpRightChecks.All.Select(c => c.Rule), IpBaseDateRule.CreateRule, IpReferenceNumberAllocator.Rule],
         };
 
         yield return new RecordTableRule

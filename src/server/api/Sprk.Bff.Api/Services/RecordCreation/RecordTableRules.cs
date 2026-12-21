@@ -1337,6 +1337,13 @@ internal sealed record PreWriteRefusal
     /// <summary>A record the row names that the caller cannot see (the uniform not-found).</summary>
     public bool ParentUnavailable { get; }
 
+    /// <summary>
+    /// spaarke-ip-module-r1 (dateless active create): a stable reason code for the SERVER LOG only, never in the answer, for a rule that cannot
+    /// log itself (a caller-free core). Logged at Warning by the create's pre-write step with the table and <see cref="Code"/>; ids and
+    /// codes only. <c>null</c> = nothing more to log.
+    /// </summary>
+    public string? LogCode { get; init; }
+
     /// <summary>Refused by the rule with a stable code.</summary>
     public static PreWriteRefusal Refused(string code, string detail)
     {

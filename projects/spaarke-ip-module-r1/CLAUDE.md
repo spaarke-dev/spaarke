@@ -71,6 +71,9 @@ ADR tensions approved for this project (root CLAUDE.md §6.5):
   - owns the fact contract consumer side, `CreateFamilyMembers`, `CycleSchedule` and closure modes;
   - this project owns record shape and integrity;
   - **never edit its design**. The hand-over note is in the shared side-session notes folder (`ip-module-r1-v0.3-handover-for-rules-engine.md`, items 1–10).
+  - **Branch dependency (owner choice (a), 2026-12-20):** engine tasks 405, 406, 410 and 603 branch from `work/spaarke-ip-module-r1` and land on master only after the IP module does.
+    - **Never rebase or force-push** `work/spaarke-ip-module-r1` without telling rules-engine-r1 first, and keep it pushed.
+    - Send a one-line heads-up when a W5 (064a) type that 405 or 410 calls changes.
 - `unified-access-control-r2`: owns `CoreAncestorResolver`, the ethical-wall roots and the access harness. Agree each access PR with it, and run `/conflict-check` first.
 - Communication / email owners: `IncomingAssociationResolver` rung and the `RegardingLookupMap` copies.
 - Field Mapping Framework owners: the purpose key.
