@@ -72,7 +72,7 @@ public class SharedSetCopyPinTests
             "sprk_identitycollisionreason");
         accessNotNamed.Where(c => !AccessModelSourceColumns.Contains(c)).Should().Equal(
             new[] { "sprk_externalobjectidkey" },
-            "the identity-collision columns are covered by the prefix; the object-id key mirror is covered by nothing (reported, #4408)");
+            "the identity-collision columns are covered by the prefix; the object-id key mirror is covered by nothing (reported, #4409)");
 
         exact.Intersect(secureRoot).Order(StringComparer.Ordinal).Should().Equal("sprk_accessinheritance", "sprk_issecure");
 
