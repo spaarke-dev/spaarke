@@ -182,13 +182,13 @@
         {
           "op": "anchor",
           "kind": "memberDate",
-          "member": "t2",
+          "member": "due",
           "date": "due",
           "basis": "computed"
         },
         {
           "op": "plus",
-          "period": "P1M"
+          "period": "P2M"
         },
         {
           "op": "roll",

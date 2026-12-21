@@ -10,33 +10,19 @@
  */
 
 import {
-  getXrm,
   searchOrganizationsAsLookup,
   type IDataService,
   type ILookupItem,
   type INavigationService,
 } from '@spaarke/ui-components';
+import { createReadOnlyDataService as createSharedReadOnlyDataService } from '../../../_ebilling-shared/readOnlyDataService';
 
-const READ_ONLY = 'The Rule Review page does not write Dataverse rows; rule sets are changed only through the BFF (ADR-002).';
-
-/** The lookup's data service: reads through `Xrm.WebApi` (resolved at call time), writes throw. */
+/** The lookup's data service: reads through `Xrm.WebApi` (resolved at call time), writes throw (the e-billing pages' shared one, #2866). */
 export function createReadOnlyDataService(): IDataService {
-  const webApi = () => {
-    const api = getXrm()?.WebApi;
-    if (!api) throw new Error('Xrm.WebApi is not available. The Rule Review page needs a Dataverse-hosted context for the firm lookup.');
-    return api;
-  };
-
-  return {
-    retrieveRecord: (entityName, id, options) => webApi().retrieveRecord(entityName, id, options),
-    retrieveMultipleRecords: async (entityName, options) => {
-      const result = await webApi().retrieveMultipleRecords(entityName, options);
-      return { entities: result.entities as Record<string, unknown>[] };
-    },
-    createRecord: () => Promise.reject(new Error(READ_ONLY)),
-    updateRecord: () => Promise.reject(new Error(READ_ONLY)),
-    deleteRecord: () => Promise.reject(new Error(READ_ONLY)),
-  };
+  return createSharedReadOnlyDataService({
+    readOnly: 'The Rule Review page does not write Dataverse rows; rule sets are changed only through the BFF (ADR-002).',
+    unavailable: 'Xrm.WebApi is not available. The Rule Review page needs a Dataverse-hosted context for the firm lookup.',
+  });
 }
 
 export interface FirmLookup {
