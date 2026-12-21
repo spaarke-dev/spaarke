@@ -83,6 +83,36 @@ public sealed class RecordRepairColumnMetadataTests
         outcome.Warnings.Should().ContainSingle().Which.Should().Be(AccessModelSourceColumns.NotCopiedByRepairWarning(FlagTarget));
     }
 
+    /// <summary>
+    /// #4409 (UAC-r2 C3), must fire: an access-model source column that is NOT field-secured is not copied by Repair either (create,
+    /// send and push keep it behind the caller's view; Repair has no caller). Its rule is named in a warning; the business column
+    /// beside it is copied. MUTATION: leaving unsecured columns out of the exclusion copies the value into sprk_description.
+    /// </summary>
+    [Theory]
+    [InlineData("sprk_externalobjectidkey")] // the identity uniqueness mirror
+    [InlineData("sprk_hometenantid")]
+    [InlineData("sprk_vendororg")]
+    public async Task AnUnsecuredAccessModelSourceColumn_IsNotCopied_AndItsRuleIsNamed(string accessColumn)
+    {
+        const string AccessTarget = "sprk_description";
+        _world.Map("sprk_matter", "sprk_event",
+            RepairWorld.Expression(CreateTimeFieldMapping.MappingTypeTemplate, "{" + accessColumn + "}", AccessTarget, 1),
+            RepairWorld.Expression(CreateTimeFieldMapping.MappingTypeTemplate, "{sprk_clientname}", "sprk_clientname", 2));
+        _world.Directory.Row("sprk_matter", RepairWorld.Matter)[accessColumn] = "not-to-be-copied";
+        var id = _world.EventUnderTheMatter(clientName: null, practiceArea: "Tax", priority: "Urgent");
+
+        var outcome = await _world.RepairAsync("sprk_event", id);
+
+        var write = _world.Writes.Should().ContainSingle().Subject;
+        write.Fields.Should().NotContainKey(AccessTarget);
+        write.Fields.Values.Select(v => v?.ToString()).Should().NotContain("not-to-be-copied");
+        write.Fields["sprk_clientname"].Should().Be(RepairWorld.MatterClient, "a business column of the same source is still copied");
+        _world.SourceReads.SelectMany(r => r.Columns).Should().NotContain(accessColumn, "the column is not read for mapping");
+        // The Template rule also reports its placeholder as blank (the engine's own warning); the access-model one is named once.
+        outcome.Warnings.Should().ContainSingle(w => w == AccessModelSourceColumns.NotCopiedByRepairWarning(AccessTarget));
+        outcome.Warnings.Should().NotContain(w => w.Contains("not-to-be-copied"));
+    }
+
     [Fact]
     public async Task AColumnSecuredOnlyOnAnotherTable_IsCopied_MustNotFire()
     {

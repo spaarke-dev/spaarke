@@ -93,7 +93,8 @@ internal static class AccessModelSourceColumns
     internal static string ReadAsTheCallerWarning(string targetColumn) =>
         $"Field-mapping rule targeting \"{targetColumn}\" reads an access-model column, so it copies only what you can read.";
 
-    /// <summary>The Repair warning for a rule whose field-secured source is an access-model column, naming its target.</summary>
+    /// <summary>The Repair warning for a rule whose source is an access-model column, field-secured or not (#4409), naming its
+    /// target.</summary>
     internal static string NotCopiedByRepairWarning(string targetColumn) =>
-        $"Field-mapping rule targeting \"{targetColumn}\" was not applied: it reads a field-secured access-model column.";
+        $"Field-mapping rule targeting \"{targetColumn}\" was not applied: it reads an access-model column.";
 }
