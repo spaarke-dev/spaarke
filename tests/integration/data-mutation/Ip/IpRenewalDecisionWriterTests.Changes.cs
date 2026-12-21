@@ -215,41 +215,30 @@ public sealed partial class IpRenewalDecisionWriterTests
     }
 
     // =====================================================================================
-    // A move away from Abandon closes at the lapse date (uac-r2)
+    // A move away from Abandon closes at the office-local lapse date; with no zone it never does (uac-r2 final ruling)
     // =====================================================================================
 
-    [Theory]
-    [InlineData("2026-12-01", false)] // the grace end itself: not yet passed
-    [InlineData("2026-12-02", true)]
-    public async Task LeavingAbandon_AfterTheGraceEnd_IsDecisionClosed(string today, bool closed)
+    [Fact]
+    public async Task LeavingAbandon_WithNoOfficeZone_NeverClosesOnTheLapseDate_AndIsCodedAndCounted()
     {
+        // No zone column exists yet (rules task 405 adds it), so the reader supplies none: the lapse date never closes the decision.
         await Decide(IpRenewalDecisionKey.Abandon, SecretReason);
-        _time.SetUtcNow(new DateTimeOffset(DateTime.Parse(today, System.Globalization.CultureInfo.InvariantCulture), TimeSpan.Zero).AddHours(23));
+        _time.SetUtcNow(new DateTimeOffset(2027, 6, 1, 0, 0, 0, TimeSpan.Zero)); // half a year after the grace end, 2026-12-01
+        var counted = new List<string>();
+        using var listener = ListenTo("ip.renewal.lapse_date_no_zone", counted);
 
         var pay = await Decide(IpRenewalDecisionKey.Pay, at: At.AddDays(1));
 
-        if (closed)
-        {
-            pay.Code.Should().Be(IpRenewalDecisionRules.DecisionClosedCode);
-            Option(Row, "sprk_decision").Should().Be(IpRenewalDecisionRules.DecisionAbandon);
-            (await Decide(IpRenewalDecisionKey.Hold, at: At.AddDays(1))).Code.Should().Be(IpRenewalDecisionRules.DecisionClosedCode);
-        }
-        else
-        {
-            pay.Outcome.Should().Be(IpRenewalWriteOutcome.Written);
-        }
-    }
+        pay.Outcome.Should().Be(IpRenewalWriteOutcome.Written, "the fail-safe side: a user can still pay");
+        counted.Should().ContainSingle().Which.Should().Be(IpRenewalDecisionRules.LapseDateNoZoneCode);
+        _log.Entries.Should().Contain(e => e.Message.Contains(IpRenewalDecisionRules.LapseDateNoZoneCode) && e.Message.Contains(Renewal.ToString()));
 
-    [Fact]
-    public async Task WithNoGraceEnd_TheDueDateIsTheLapseDate_AndOnlyAMoveAwayFromAbandonCloses()
-    {
-        Row.Attributes.Remove("sprk_graceperiodend");
-        await Decide(IpRenewalDecisionKey.Pay);
-        _time.SetUtcNow(new DateTimeOffset(2026, 6, 2, 0, 0, 0, TimeSpan.Zero)); // the due date, 2026-06-01, has passed
+        // A decision that does not leave Abandon is not judged against the lapse date: nothing counted.
+        await Decide(IpRenewalDecisionKey.Hold, at: At.AddDays(2));
+        counted.Should().ContainSingle();
 
-        (await Decide(IpRenewalDecisionKey.Hold, at: At.AddDays(1))).Outcome.Should().Be(IpRenewalWriteOutcome.Written,
-            "the lapse-date close is for a move away from Abandon only");
-        (await Decide(IpRenewalDecisionKey.Abandon, SecretReason, at: At.AddDays(2))).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+        // Paid and Lapsed still close.
+        Row["sprk_pipeline"] = new OptionSetValue((int)IpRenewalDecisionRules.PipelineLapsed);
         (await Decide(IpRenewalDecisionKey.Pay, at: At.AddDays(3))).Code.Should().Be(IpRenewalDecisionRules.DecisionClosedCode);
     }
 
@@ -268,8 +257,29 @@ public sealed partial class IpRenewalDecisionWriterTests
         await Decide(IpRenewalDecisionKey.Hold, at: At.AddDays(3));
 
         _transactions.Should().HaveCount(4);
+        _transactions.SelectMany(t => t).Should().NotContain(r => TargetTable(r) == IpRenewalPeriodWriter.RightTable,
+            "no operation in an Abandon's or a reversal's transaction targets sprk_ipright");
         _transactions.Should().AllSatisfy(t => t.Should().ContainSingle().Which.Should().BeOfType<UpdateRequest>()
             .Which.Target.LogicalName.Should().Be(IpRenewalPeriodWriter.Table, "only the renewal row; the right is never written"));
+    }
+
+    private static string? TargetTable(OrganizationRequest request) =>
+        request.Parameters.TryGetValue("Target", out var target)
+            ? target switch { Entity e => e.LogicalName, EntityReference r => r.LogicalName, _ => null }
+            : null;
+
+    [Fact]
+    public void TheStagePin_Fires_WhenTheSeamReturnsAnOperation_OrTheTransactionTargetsTheRight()
+    {
+        // Must-fire controls for the pin above (uac-r2): (a) the seam returning any operation; (b) any operation on sprk_ipright.
+        var onRight = new UpdateRequest { Target = new Entity(IpRenewalPeriodWriter.RightTable, Right) };
+        TargetTable(onRight).Should().Be(IpRenewalPeriodWriter.RightTable, "(b) is detected");
+        TargetTable(new Microsoft.Xrm.Sdk.Messages.CreateRequest { Target = new Entity(IpRenewalPeriodWriter.RightTable) })
+            .Should().Be(IpRenewalPeriodWriter.RightTable);
+        TargetTable(new UpdateRequest { Target = new Entity(IpRenewalPeriodWriter.Table, Renewal) })
+            .Should().Be(IpRenewalPeriodWriter.Table, "must not fire: the renewal row");
+        IReadOnlyList<OrganizationRequest> seam = [onRight];
+        seam.Should().NotBeEmpty("(a) a non-empty seam fails the pin's BeEmpty");
     }
 
     // =====================================================================================

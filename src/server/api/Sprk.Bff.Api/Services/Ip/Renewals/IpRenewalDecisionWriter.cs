@@ -360,7 +360,14 @@ internal sealed class IpRenewalDecisionWriter
                     }
 
                     // (4)-(6) The pure rules.
-                    verdict = IpRenewalDecisionRules.Decide(input, row, decider, DateOnly.FromDateTime(_time.GetUtcNow().UtcDateTime));
+                    verdict = IpRenewalDecisionRules.Decide(input, row, decider, _time.GetUtcNow().UtcDateTime);
+                    if (verdict.LapseDateNoZone)
+                    {
+                        // Task 064g-1 (uac-r2): no office zone, so the lapse date did not close the decision. Visible: ids and code only.
+                        _logger.LogInformation("[IP-RENEWAL-DECISION] {Code} | RightId: {RightId} | RenewalId: {RenewalId}",
+                            IpRenewalDecisionRules.LapseDateNoZoneCode, rightId, input.RenewalId);
+                        OntologyWriterTelemetry.RecordIpRenewalLapseDateNoZone(IpRenewalDecisionRules.LapseDateNoZoneCode);
+                    }
 
                     // Task 064g: the record and the row share one instant, NextDecidedOn of the payload's time and the row re-read here. A record
                     // stamped otherwise was made from another row state (the row moved after the engine read it): retryable, the engine re-reads.
@@ -512,6 +519,9 @@ internal sealed class IpRenewalDecisionWriter
             GraceEnd = e.GetAttributeValue<DateTime?>(IpRenewalPeriodWriter.GraceEndColumn) is { } grace ? DateOnly.FromDateTime(grace) : null,
             RowVersion = e.RowVersion,
             Pipeline = e.GetAttributeValue<OptionSetValue>(IpRenewalDecisionRules.PipelineColumn)?.Value,
+            // No zone column on sprk_iprenewal yet: rules task 405 adds the office zone to RaiseRenewalIntent and the row (binding in
+            // task-064g-notes.md). Until then null, and the lapse date never closes a decision (counted).
+            OfficeZoneId = null,
         };
     }
 

@@ -139,6 +139,19 @@ public static class OntologyWriterTelemetry
         IpRenewalStandingSkipCounter.Add(1, new KeyValuePair<string, object?>("code", code));
 
     /// <summary>
+    /// <c>customMetrics/ip.renewal.lapse_date_no_zone</c> (spaarke-ip-module-r1 task 064g-1, uac-r2): a move away from Abandon judged against
+    /// its lapse date with no usable office zone, so the lapse date did not close it. Same <see cref="MeterName"/>.
+    /// </summary>
+    private static readonly Counter<long> IpRenewalLapseDateNoZoneCounter = Meter.CreateCounter<long>(
+        name: "ip.renewal.lapse_date_no_zone",
+        unit: "{decision}",
+        description: "Count of renewal decisions leaving Abandon whose lapse date could not be judged for want of an office time zone.");
+
+    /// <summary>Records one no-zone lapse-date judgement. <paramref name="code"/> is <c>IpRenewalDecisionRules.LapseDateNoZoneCode</c>.</summary>
+    public static void RecordIpRenewalLapseDateNoZone(string code) =>
+        IpRenewalLapseDateNoZoneCounter.Add(1, new KeyValuePair<string, object?>("code", code));
+
+    /// <summary>
     /// Records one <c>sprk_policyversion</c> validation refusal (task 022). <paramref name="reason"/> MUST be
     /// one of <see cref="OntologyWriterFailureReason"/>'s bounded-cardinality constants — never the rule body,
     /// the message template, or a validator error string.

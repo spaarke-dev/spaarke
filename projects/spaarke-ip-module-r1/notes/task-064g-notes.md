@@ -17,7 +17,7 @@ Branch `ip-r1/task-064g`, cut from `work/spaarke-ip-module-r1` at 72b6de3d75 (06
 | Order | Forward only: undecided < Hold < Pay < Abandon. Back or sideways was `ip_renewal.decision_order`; Abandon was final (`decision_closed`, outcome not open) | Any direction between Pay, Hold and Abandon (D-21a). `decision_order` is gone |
 | Same decision again by a person | `decision_order` (other time), AlreadyWritten (same time) | No-op: AlreadyWritten `ip_renewal.decision_already_written`, nothing written (rules-engine: AlreadyRecorded) |
 | Closed | Outcome not open (Paid, Paid other channel, Abandoned, Not payable, Cancelled) | `IpRenewalDecisionRules.IsDecisionClosed`: Paid or Paid other channel; dead (Not payable, Cancelled); the row's pipeline Lapsed; OR the right Closed with closed reason LAPSED (fail closed on either). Checked BEFORE any outcome write. Applies to closure, outcome and standing entries |
-| Leaving Abandon | Impossible | Allowed until the lapse date: grace end, else due date, else (neither) closed. Passed = today's UTC date is after it (`LapseDatePassed`, W5's clock). After that: `decision_closed` |
+| Leaving Abandon | Impossible | Allowed until the lapse date: grace end, else due date, else (neither) closed. Both are office-local calendar dates (rules-engine), so the date has passed once its whole day has ended at local midnight in the office's IANA zone, DST days included (`IpOfficeLocalDate.HasPassed`, W5's clock; `LapseDatePassed`). After that: `decision_closed`. **No zone, or an invalid one: never closed on the lapse date**, coded and counted `ip_renewal.lapse_date_no_zone` (uac-r2 final ruling; see "Office-local lapse date") |
 | Abandon → Pay | — | Outcome cleared (the period is open again), pipeline Instructed to pay |
 | Abandon → Hold, Pay → Hold | Pay → Hold refused | Outcome On hold. Pipeline goes back to an undecided open period's value, which is **empty (null)**. W3 creates its row without `sprk_pipeline` (`IpRenewalPeriodWriter.CreateAsync`), and the column has no default (`Set-IpRenewalSchema.ps1`, `C 'sprk_pipeline' … ` with Default -1). Undecided/Hold → Hold leaves the pipeline untouched, as in 064a |
 | Stamp | Closure: `ToStoredSecond(OccurredAt)`. Standing: `ToStoredSecond(clock)` | `IpRenewalDecisionKey.NextDecidedOn(nowUtc, priorDecidedOn)`: now to the second, or the prior + 1 s if that is not later. Closure: W5 recomputes it from `OccurredAt` and the row it re-reads under the lease (`IpRenewalDecisionRules.ClosureInstant`). It requires the engine record's `sprk_decidedon` to equal it; a mismatch is Unavailable `ip_renewal.changed`. Standing: W5 asks the record for it; the row takes the read-back record's, which must be strictly after the row's (else `decision_record_invalid`, counted) |
@@ -43,6 +43,20 @@ Branch `ip-r1/task-064g`, cut from `work/spaarke-ip-module-r1` at 72b6de3d75 (06
 - **Wording note:** the coordinator's condition says the seam "has no caller". It has one: `WriteUnderLeaseAsync` composes it into the Abandon's transaction (064a, pinned by `IpRenewalDecisionWriterCallerGuardTests`'s internal path). That call is kept. The pin instead proves the seam returns nothing and no transaction touches the right.
 - **Pin (uac-r2):** `LeavingAbandon_NeverClearsPaid_APaidRowIsDecisionClosedBeforeAnyOutcomeWrite`. A row with decision Abandon and outcome Paid answers `decision_closed` to Pay and Hold, writes nothing, and keeps Paid.
 
+## Office-local lapse date (fix on efbf6ca849; rules-engine, uac-r2 final ruling)
+- **One shared helper:** `IpOfficeLocalDate.HasPassed(DateOnly date, DateTime nowUtc, string? zoneId)`. A date has passed when the office-local date of `nowUtc` is later than it: the day ends at local midnight, whatever its length (23 or 25 hours on a DST day). The zone must be a valid IANA id; null, blank, unknown or a Windows id (`Tokyo Standard Time`) is no zone, and `HasPassed` returns false. 064f's sweep reuses this helper.
+- **No zone: never closed on the lapse date.** A move away from Abandon is then judged as before the lapse date (accepted), the verdict carries `LapseDateNoZone`, and W5 logs `[IP-RENEWAL-DECISION] ip_renewal.lapse_date_no_zone | RightId | RenewalId` (ids and code only) and counts `ip.renewal.lapse_date_no_zone` (`OntologyWriterTelemetry.RecordIpRenewalLapseDateNoZone`). Paid and Lapsed (pipeline or right) still close. Only a move away from Abandon with a lapse date is judged, so only it is counted. A row with neither grace end nor due date stays fail-closed (`decision_closed`), unchanged.
+- **The zone column does not exist yet.** `sprk_iprenewal` has no zone column (`scripts/Set-IpRenewalSchema.ps1` has none; nothing in the code reads one). `IpRenewalDecisionRow.OfficeZoneId` is new, and `RowAsync` supplies null. Until rules task 405 lands, every W5 lapse-date judgement takes the no-zone path, so a person can always reverse an Abandon until Paid or Lapsed. No schema in this task.
+- **Tests:**
+  - `IpOfficeLocalDateTests`: Asia/Tokyo (east: the day ends at 15:00 UTC), America/New_York and America/Los_Angeles (west), the New York spring-forward (2026-03-08, ends 04:00 UTC) and fall-back (2026-11-01, ends 05:00 UTC) days, each on both sides of local midnight; null, blank, unknown and Windows ids never pass.
+  - `IpRenewalStandingRulesTests.LeavingAbandon_ClosesAtTheOfficesLocalMidnight_…` (uac-r2's pair, zone America/New_York, grace end 2026-12-20): a reversal at 23:30 local (04:30 UTC the next day, which a UTC reading would close) is accepted (must not fire); one at 00:00:30 local is refused (must fire). Grace end, else due date, else fail closed.
+  - `IpRenewalStandingRulesTests.LeavingAbandon_WithNoUsableZone_IsNeverClosedOnTheLapseDate_AndSaysSo` (null, blank, unknown, Windows id): written a year after the grace end, `LapseDateNoZone` set; Paid still closes.
+  - `IpRenewalDecisionWriterTests.LeavingAbandon_WithNoOfficeZone_NeverClosesOnTheLapseDate_AndIsCodedAndCounted`: through W5, half a year after the grace end, Pay is written; the counter goes up once and the log names the code and the renewal; a Hold (not leaving Abandon) is not counted; a Lapsed pipeline still closes.
+- **Binding for rules task 405 (relay to rules-engine-r1):**
+  - 405 stores the office's IANA zone id on the renewal row (through `FromIntent`), and W5 reads it here (`RowAsync` → `IpRenewalDecisionRow.OfficeZoneId`; the column joins `RowColumns`). When it lands, the no-zone path is taken only for rows still missing a zone.
+  - The zone id must come from trusted app-only data: the office record, or the engine's own data, read app-only. Never from the caller, and never from a value a user can edit.
+  - The column, when added to the row, is writer-only and mapping-protected (the same treatment as W5's columns: the generic update paths refuse it, field mapping cannot fill it, and `IpRenewalW5ColumnGuardTests` pins who may name it).
+
 ## Bindings for rules task 410 (relay to rules-engine-r1)
 - **The stamp (contract change).** 410 reads the row's `sprk_decision` and `sprk_decidedon` (as already bound) and stamps its record's `sprk_decidedon` with `IpRenewalDecisionKey.NextDecidedOn(its now, row decided-on)`. It may pass either its raw now or that instant as `OccurredAt`. W5 recomputes `NextDecidedOn(OccurredAt, row decided-on)` from the row it re-reads under the lease, and requires the record's value to equal it. Otherwise it answers Unavailable `ip_renewal.changed` (the row moved; re-read and re-key).
 - **`changed` → `decision_stale`.** On 410's user route, W5's Unavailable `ip_renewal.changed` maps to the final `ip_renewal.decision_stale`; the standing path retries instead. No IP route maps it: the mapping lives in engine code, so it is NOTED here only. W5 still answers `changed`.
@@ -59,7 +73,8 @@ Branch `ip-r1/task-064g`, cut from `work/spaarke-ip-module-r1` at 72b6de3d75 (06
 Added to `ip-will-lapse-sweep-design.md`, section "Bindings from task 064g-1":
 - the sweep race (same lease, re-read, current decision still Abandon at the paired decided-on, version-conditional write, `skip.reversed` test);
 - the merge condition (064g-2 lands before or with 064f);
-- why the grace-end close in W5 always precedes the sweep's lapse.
+- why the grace-end close in W5 always precedes the sweep's lapse (both use `IpOfficeLocalDate.HasPassed`);
+- no zone or an invalid one: the sweep never lapses, a coded, counted skip mirroring `lapse_date_no_zone`.
 
 ## Codes
 
@@ -69,12 +84,14 @@ Added to `ip-will-lapse-sweep-design.md`, section "Bindings from task 064g-1":
 | `ip_renewal.decision_already_written` | not an error | also the same-decision no-op |
 | `ip_renewal.changed` | retryable | also a closure record not stamped at `NextDecidedOn` |
 | `ip_renewal.standing_skip_user_decided` | not an error, counted | new: `IpRenewalDecisionRules.StandingSkipUserDecidedCode`, counter `ip.renewal.standing_skip` |
+| `ip_renewal.lapse_date_no_zone` | not an error, counted | new: `IpRenewalDecisionRules.LapseDateNoZoneCode`, counter `ip.renewal.lapse_date_no_zone`, verdict flag `LapseDateNoZone` |
 | `ip_renewal.decision_order` | removed | `IpRenewalDecisionRules.DecisionOrderCode` deleted |
 
 ## Changed W5 types and signatures (rules tasks 405 and 410 call these)
 - **New:** `IpRenewalDecisionKey.NextDecidedOn(DateTime nowUtc, DateTime? priorDecidedOn) → DateTime` (UTC, to the second).
-- **New:** `IpRenewalDecisionRules.ClosureInstant(IpRenewalDecisionInput, IpRenewalDecisionRow) → DateTime`; `IsDecisionClosed(IpRenewalDecisionRow)`; `IsAbandoned(IpRenewalDecisionRow)`; `LapseDatePassed(IpRenewalDecisionRow, DateOnly todayUtc)`; constants `PipelineLapsed`, `StandingSkipUserDecidedCode`, `StandingMaxAttempts`.
-- **Changed:** `IpRenewalDecisionRules.Decide(input, row, decider)` → `Decide(input, row, decider, DateOnly todayUtc)`.
+- **New:** `IpRenewalDecisionRules.ClosureInstant(IpRenewalDecisionInput, IpRenewalDecisionRow) → DateTime`; `IsDecisionClosed(IpRenewalDecisionRow)`; `IsAbandoned(IpRenewalDecisionRow)`; `LapseDatePassed(IpRenewalDecisionRow, DateTime nowUtc)`; constants `PipelineLapsed`, `StandingSkipUserDecidedCode`, `StandingMaxAttempts`.
+- **Changed:** `IpRenewalDecisionRules.Decide(input, row, decider)` → `Decide(input, row, decider, DateTime nowUtc)` (first `DateOnly todayUtc` at a1cc000998; `DateTime nowUtc` from the office-local fix).
+- **New (office-local fix):** `IpOfficeLocalDate` (`HasPassed(DateOnly, DateTime, string?)`, `HasZone(string?)`, `ZoneOf(string?)`); `IpRenewalDecisionRow.OfficeZoneId` (`string?`); `IpRenewalDecisionVerdict.LapseDateNoZone` (`bool`, init); `IpRenewalDecisionRules.LapseDateNoZoneCode`; `OntologyWriterTelemetry.RecordIpRenewalLapseDateNoZone(string)`.
 - **Changed:** `IpRenewalDecisionRow` gains `Pipeline` (long?) and `RightLapsed` (bool).
 - **Removed:** `IpRenewalDecisionRules.DecisionOrderCode`.
 - **New:** `IpRenewalDecisionWriter.LapsedClosedReasonCode` ("LAPSED").
@@ -92,12 +109,14 @@ Added to `ip-will-lapse-sweep-design.md`, section "Bindings from task 064g-1":
   - the skip log and counter;
   - the cap constant.
 - `…/IpRenewalPeriodRules.cs`, `…/IpRenewalPeriodWriter.cs`: W3 reads `sprk_decision`; `after_abandon` on the current decision.
-- `src/server/api/Sprk.Bff.Api/Telemetry/OntologyWriterTelemetry.cs`: the `ip.renewal.standing_skip` counter.
+- `…/IpOfficeLocalDate.cs` (new, office-local fix): the one office-local date judgement.
+- `src/server/api/Sprk.Bff.Api/Telemetry/OntologyWriterTelemetry.cs`: the `ip.renewal.standing_skip` and `ip.renewal.lapse_date_no_zone` counters.
 - `tests/Spaarke.ArchTests/IpRenewalW5ColumnGuardTests.cs`: W3 may name `sprk_decision` (a read). What W3 writes stays pinned by `IpRenewalPeriodWriterCallerGuardTests`.
 - Tests:
   - `tests/integration/data-mutation/Ip/IpRenewalDecisionWriterTests.Changes.cs` (new);
   - `IpRenewalDecisionWriterTests.cs` and `.Standing.cs` (the 064a order tests rewritten for D-21a; the engine record double stamps `NextDecidedOn`, as 410 will);
   - `tests/unit/domain/Ip/IpRenewalStandingRulesTests.cs`;
+  - `tests/unit/domain/Ip/IpOfficeLocalDateTests.cs` (new, office-local fix);
   - `tests/unit/domain/Ip/IpFactReadModelTests.cs`.
 
 ## Verification
@@ -111,6 +130,8 @@ Run on `ip-r1/task-064g` (working tree before commit, 2026-12-21).
 | `dotnet test tests/Spaarke.ArchTests` (full) | 3,856 passed, 0 failed (includes the unchanged closure-factory pin) |
 | `dotnet format whitespace --folder --verify-no-changes --include <changed .cs>` | no findings |
 | Publish size | not re-measured: source only, no package, a few KB |
+
+**Office-local fix** (on efbf6ca849, 2026-12-21): BFF build 0 warnings, 0 errors; the brief's filter 11,575 passed, 0 failed, 10 skipped; `~IpRenewal|~IpFactReadModel|~IpOfficeLocalDate` 483 passed; full ArchTests 3,856 passed, 0 failed; `dotnet format whitespace` on the changed files has no WHITESPACE findings (ENDOFLINE only, from the LF working copy under autocrlf, as on the untouched files). Fail-before: M17 (the UTC date, the old judgement) and M18 (no zone closes, the old fail-closed behaviour) are the pre-fix code; the new tests fail on both.
 
 **Fail-before.** The 064a tests that pinned the forward-only order (`PayThenAbandonThenPay_IsDecisionClosed`, `HoldThenPay…_AreRefused`, `ASecondPayWithOtherContent_IsRefused…`, the `Orders` theory) were rewritten for D-21a. Each new behaviour is proven failing-before by the mutant that restores the old code (M1, M2, M3, M11, M13, M16 are the 064a behaviours).
 
@@ -136,10 +157,25 @@ Each mutant was applied alone, then the suite was run and the file restored; the
 | M15 | Hold leaves the pipeline | 2 | `EveryChange_IsWritten_WithItsOwnRecord` |
 | M16 | standing stamp not strictly later | 1 | `TheStandingPath_StampsStrictlyAfterTheRow_…` |
 
+**Office-local fix** (suite now also `~IpOfficeLocalDate`, 483 tests). M4 was re-run on its new anchor. All 8 were killed.
+
+| # | Mutant | Failed | Killed by (among others) |
+|---|---|---|---|
+| M4 | the lapse-date close removed (re-run) | 2 | `LeavingAbandon_ClosesAtTheOfficesLocalMidnight_…` (the must-fire half) |
+| M17 | the zone conversion dropped (the UTC date decides) | 6 | `ADatePasses_AtTheOfficesLocalMidnight` (Tokyo, the New York 23:30 must-not-fire, DST), `LeavingAbandon_ClosesAtTheOfficesLocalMidnight_…` |
+| M18 | no zone closes (`HasPassed` true without a zone) | 15 | `WithNoUsableZone_NoDateEverPasses`, `LeavingAbandon_WithNoUsableZone_…`, `LeavingAbandon_WithNoOfficeZone_…` |
+| M19 | no zone not counted | 1 | `LeavingAbandon_WithNoOfficeZone_…_AndIsCodedAndCounted` |
+| M20 | the no-zone flag never set | 5 | `LeavingAbandon_WithNoUsableZone_…`, `LeavingAbandon_WithNoOfficeZone_…` |
+| M21 | a Windows id accepted as a zone | 2 | `WithNoUsableZone_NoDateEverPasses("Tokyo Standard Time")` |
+| M22 | stage pin (a): `WillLapseStageMove` returns an operation (an update of the right) | 11 | `NoStageMoves_TheWillLapseSeamAddsNothing_…` (the pin) |
+| M23 | stage pin (b): the Abandon transaction carries an operation on `sprk_ipright`, bypassing the seam | 11 | `NoStageMoves_TheWillLapseSeamAddsNothing_…` (the pin) |
+
+**Stage pin, both cases confirmed (uac-r2).** The pin already failed on (a), via `WillLapseStageMove(Right).Should().BeEmpty()`. For (b) it now also asserts that no request in any transaction targets `sprk_ipright` (by its `Target`, Entity or EntityReference), as well as the single renewal UpdateRequest. `TheStagePin_Fires_WhenTheSeamReturnsAnOperation_OrTheTransactionTargetsTheRight` is its must-fire and must-not-fire control for the target detection.
+
 **Not in 064g-1** (064g-2): the right-Write check (410's route, not W5) and `stage_moved` have no code here, so no mutant.
 
 ## Known limits and open points
-- **Lapse date in UTC.** The row has no office zone (O-c, 405 not landed). The close uses the UTC date, which can only close earlier than the sweep could lapse, never later. When 405 adds the zone, 064g-2 or 064f may tighten it to the office-local day.
+- **No zone until 405.** The row has no office zone column yet, so W5 never closes a move away from Abandon on the lapse date today: every such judgement is counted `ip_renewal.lapse_date_no_zone`, and only Paid or Lapsed close. This is the ruled fail-safe side (uac-r2 final ruling), not a defect; it ends row by row as 405 stores zones.
 - **A right Closed for another reason** (abandoned, withdrawn) does not close the decision here. Only LAPSED does, as briefed. If the right is inactive (statecode), the row is already `not_found`.
 - **A standing DO_NOT_RENEW is never reversed by the standing path** (still `decision_closed` for it). A changed instruction is re-judged only by 064c's typed path, which checks Write on every right (uac-r2 064a review 2b).
 - 064g-2: `sprk_stagebeforelapse` (writer-only, mapping-protected, pinned), the Will-lapse stage move, the restore under the right-Write check, `ip_renewal.stage_moved`, and the blank-column refusal.

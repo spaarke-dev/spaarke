@@ -142,6 +142,8 @@ public sealed class IpRenewalStandingRulesTests
     // ── Task 064g (D-21a): any direction until Paid or Lapsed; a move away from Abandon closes at the lapse date ────────────
 
     private static readonly DateOnly Today = new(2026, 12, 20);
+    private static readonly DateTime NowUtc = new(2026, 12, 20, 12, 0, 0, DateTimeKind.Utc);
+    private const string NewYork = "America/New_York";
 
     public static TheoryData<long?, long?, string, string> Changes => new()
     {
@@ -162,26 +164,49 @@ public sealed class IpRenewalStandingRulesTests
     {
         var input = IpRenewalDecisionInput.ForClosure(Renewal, next, IpRenewalDecisionKey.EngineRecordIdOf(Renewal, current, null, next),
             next == IpRenewalDecisionKey.Abandon ? "reason" : null, Now);
-        var row = Row(current, current is null ? null : IpRenewalDecisionRules.ActorUser, outcome) with { GraceEnd = Today };
+        var row = Row(current, current is null ? null : IpRenewalDecisionRules.ActorUser, outcome) with { GraceEnd = Today, OfficeZoneId = NewYork };
 
-        IpRenewalDecisionRules.Decide(input, row, Writer, Today).Code.Should().Be(code);
+        IpRenewalDecisionRules.Decide(input, row, Writer, NowUtc).Code.Should().Be(code);
+    }
+
+    // uac-r2 (final ruling): in a New York office (UTC-5 in December), on the grace-end date, a reversal at 23:30 local is accepted (must not
+    // fire: 04:30 UTC the next day, which a UTC reading would close) and one just after local midnight is refused (must fire).
+    [Theory]
+    [InlineData("2026-12-21T04:30:00Z", false)] // 23:30 EST on 2026-12-20
+    [InlineData("2026-12-21T05:00:30Z", true)]  // 00:00:30 EST on 2026-12-21
+    public void LeavingAbandon_ClosesAtTheOfficesLocalMidnight_AfterTheGraceEnd_ElseTheDueDate(string now, bool closed)
+    {
+        var at = DateTime.Parse(now, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal);
+        var input = IpRenewalDecisionInput.ForClosure(Renewal, IpRenewalDecisionKey.Pay,
+            IpRenewalDecisionKey.EngineRecordIdOf(Renewal, IpRenewalDecisionRules.DecisionAbandon, null, IpRenewalDecisionKey.Pay), null, Now);
+        var abandoned = Row(IpRenewalDecisionRules.DecisionAbandon, IpRenewalDecisionRules.ActorUser, IpFactCodes.OutcomeAbandoned) with { OfficeZoneId = NewYork };
+        var expected = closed ? IpRenewalDecisionRules.DecisionClosedCode : IpRenewalDecisionRules.WrittenCode;
+
+        var byGrace = IpRenewalDecisionRules.Decide(input, abandoned with { GraceEnd = Today, DueDate = Today.AddDays(-30) }, Writer, at);
+        byGrace.Code.Should().Be(expected, "the grace end decides");
+        byGrace.LapseDateNoZone.Should().BeFalse("the zone is known");
+        IpRenewalDecisionRules.Decide(input, abandoned with { DueDate = Today }, Writer, at).Code.Should().Be(expected, "no grace end: the due date");
+        IpRenewalDecisionRules.Decide(input, abandoned, Writer, at).Code.Should().Be(IpRenewalDecisionRules.DecisionClosedCode, "neither date: fail closed");
     }
 
     [Theory]
-    [InlineData(0, false)]
-    [InlineData(1, true)]
-    public void LeavingAbandon_ClosesTheDayAfterTheGraceEnd_TheDueDateWhenThereIsNone_AndAlwaysWithNeither(int daysAfter, bool closed)
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("Mars/Olympus_Mons")]
+    [InlineData("Eastern Standard Time")] // a Windows id, not IANA
+    public void LeavingAbandon_WithNoUsableZone_IsNeverClosedOnTheLapseDate_AndSaysSo(string? zone)
     {
-        var input = IpRenewalDecisionInput.ForClosure(Renewal, IpRenewalDecisionKey.Pay,
-            IpRenewalDecisionKey.EngineRecordIdOf(Renewal, IpRenewalDecisionRules.DecisionAbandon, null, IpRenewalDecisionKey.Pay), null, Now);
+        var input = IpRenewalDecisionInput.ForClosure(Renewal, IpRenewalDecisionKey.Hold,
+            IpRenewalDecisionKey.EngineRecordIdOf(Renewal, IpRenewalDecisionRules.DecisionAbandon, null, IpRenewalDecisionKey.Hold), null, Now);
         var abandoned = Row(IpRenewalDecisionRules.DecisionAbandon, IpRenewalDecisionRules.ActorUser, IpFactCodes.OutcomeAbandoned);
-        var expected = closed ? IpRenewalDecisionRules.DecisionClosedCode : IpRenewalDecisionRules.WrittenCode;
+        var row = abandoned with { GraceEnd = Today, OfficeZoneId = zone };
 
-        IpRenewalDecisionRules.Decide(input, abandoned with { GraceEnd = Today, DueDate = Today.AddDays(-30) }, Writer, Today.AddDays(daysAfter))
-            .Code.Should().Be(expected, "the grace end decides");
-        IpRenewalDecisionRules.Decide(input, abandoned with { DueDate = Today }, Writer, Today.AddDays(daysAfter))
-            .Code.Should().Be(expected, "no grace end: the due date");
-        IpRenewalDecisionRules.Decide(input, abandoned, Writer, Today).Code.Should().Be(IpRenewalDecisionRules.DecisionClosedCode, "neither: fail closed");
+        var verdict = IpRenewalDecisionRules.Decide(input, row, Writer, NowUtc.AddYears(1));
+
+        verdict.Code.Should().Be(IpRenewalDecisionRules.WrittenCode);
+        verdict.LapseDateNoZone.Should().BeTrue("coded and counted by the writer");
+        IpRenewalDecisionRules.Decide(input, row with { Outcome = IpFactCodes.OutcomePaid }, Writer, NowUtc.AddYears(1)).Code
+            .Should().Be(IpRenewalDecisionRules.DecisionClosedCode, "Paid still closes");
     }
 
     [Fact]

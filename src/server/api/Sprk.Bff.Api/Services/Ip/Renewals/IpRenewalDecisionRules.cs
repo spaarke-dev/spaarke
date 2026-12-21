@@ -28,6 +28,11 @@ internal sealed record IpRenewalDecisionRow : IIpRenewalHistoryRow
     /// <summary>Task 064g (D-21a): the row's right is Closed with closed reason LAPSED, read as the application with the right (or its closed
     /// reason could not be read on a Closed right that names one: fail closed). A lapse is undone only by reinstatement.</summary>
     public bool RightLapsed { get; init; }
+
+    /// <summary>The office's IANA time zone id (task 064g-1): the zone the period's office-local GraceEnd and DueDate are judged in
+    /// (<see cref="IpOfficeLocalDate"/>). No column holds it yet: rules task 405 adds the zone to <c>RaiseRenewalIntent</c> and the row, from
+    /// trusted app-only data. Until then the reader supplies null, and the lapse date never closes a decision (counted).</summary>
+    public string? OfficeZoneId { get; init; }
 }
 
 /// <summary>
@@ -77,6 +82,10 @@ internal enum IpRenewalDecisionVerdictKind
 internal sealed record IpRenewalDecisionVerdict(
     IpRenewalDecisionVerdictKind Kind, string Code, IReadOnlyDictionary<string, object?> Columns, bool WillLapse = false)
 {
+    /// <summary>Task 064g-1: a move away from Abandon was judged against its lapse date with no usable office zone, so the lapse date did not
+    /// close it (<see cref="IpRenewalDecisionRules.LapseDateNoZoneCode"/>; the writer logs and counts it).</summary>
+    public bool LapseDateNoZone { get; init; }
+
     internal static IpRenewalDecisionVerdict Refuse(string code) => new(IpRenewalDecisionVerdictKind.Refuse, code, Empty);
 
     internal static IpRenewalDecisionVerdict Already() =>
@@ -178,6 +187,13 @@ internal static class IpRenewalDecisionRules
     /// and judged again at most this many times in all; then Unavailable <see cref="ChangedCode"/>, and W3's hand-off answers
     /// <see cref="IpRenewalPeriodRules.StandingPendingCode"/>.</summary>
     internal const int StandingMaxAttempts = 2;
+
+    /// <summary>
+    /// Not an error (task 064g-1, uac-r2 final ruling): a move away from Abandon was judged against the period's lapse date with no usable office
+    /// zone (none stored, or not a valid IANA id), so the lapse date never closes it (the fail-safe side: a user can still pay; Paid and Lapsed
+    /// still close). Logged with ids and counted (<c>ip.renewal.lapse_date_no_zone</c>) so it is visible.
+    /// </summary>
+    internal const string LapseDateNoZoneCode = "ip_renewal.lapse_date_no_zone";
 
     /// <summary>Final (standing path): the right's resolved renewal scope is Off, so nothing is decided for it.</summary>
     internal const string ScopeOffCode = "ip_renewal.scope_off";
@@ -467,14 +483,15 @@ internal static class IpRenewalDecisionRules
 
     /// <summary>
     /// Task 064g (uac-r2: <c>decision_closed</c> for a move away from Abandon once the grace end has passed): whether the period's lapse date has
-    /// passed on <paramref name="todayUtc"/>. The lapse date is the grace end, else the due date (the sweep's rule, ip-will-lapse-sweep-design.md
-    /// §3); a row with neither is treated as passed (fail closed). Passed means the whole UTC day has ended: the sweep lapses only after the
-    /// LATER of the office-local and UTC readings (uac-r2 O-1), so once it may lapse, a reversal is already closed here.
+    /// passed at <paramref name="nowUtc"/>. The lapse date is the grace end, else the due date (the sweep's rule, ip-will-lapse-sweep-design.md
+    /// §3); a row with neither is treated as passed (fail closed). Both are office-local calendar dates (rules-engine), so the date has passed
+    /// once its whole day has ended in the office's zone; with no usable zone it never has (<see cref="IpOfficeLocalDate.HasPassed"/>, the one
+    /// helper the sweep reuses).
     /// </summary>
-    internal static bool LapseDatePassed(IpRenewalDecisionRow row, DateOnly todayUtc)
+    internal static bool LapseDatePassed(IpRenewalDecisionRow row, DateTime nowUtc)
     {
         ArgumentNullException.ThrowIfNull(row);
-        return (row.GraceEnd ?? row.DueDate) is not { } lapse || todayUtc > lapse;
+        return (row.GraceEnd ?? row.DueDate) is not { } lapse || IpOfficeLocalDate.HasPassed(lapse, nowUtc, row.OfficeZoneId);
     }
 
     /// <summary>
@@ -491,23 +508,23 @@ internal static class IpRenewalDecisionRules
 
     /// <summary>
     /// The verdict for <paramref name="input"/> on the trusted <paramref name="row"/>. For the closure entry, <paramref name="decider"/> is the
-    /// verified record's confirmed-by (never a payload value); the outcome entry takes none. <paramref name="todayUtc"/> is W5's clock's UTC
-    /// date (the lapse-date close, task 064g).
+    /// verified record's confirmed-by (never a payload value); the outcome entry takes none. <paramref name="nowUtc"/> is W5's clock (the
+    /// lapse-date close, task 064g, judged office-local).
     /// </summary>
-    internal static IpRenewalDecisionVerdict Decide(IpRenewalDecisionInput input, IpRenewalDecisionRow row, Guid? decider, DateOnly todayUtc)
+    internal static IpRenewalDecisionVerdict Decide(IpRenewalDecisionInput input, IpRenewalDecisionRow row, Guid? decider, DateTime nowUtc)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(row);
 
         return input.Entry switch
         {
-            IpRenewalDecisionEntry.Closure => DecideClosure(input, row, decider, todayUtc),
+            IpRenewalDecisionEntry.Closure => DecideClosure(input, row, decider, nowUtc),
             IpRenewalDecisionEntry.Outcome => DecideOutcome(input, row),
             _ => IpRenewalDecisionVerdict.Refuse(PayloadInvalidCode),
         };
     }
 
-    private static IpRenewalDecisionVerdict DecideClosure(IpRenewalDecisionInput input, IpRenewalDecisionRow row, Guid? decider, DateOnly todayUtc)
+    private static IpRenewalDecisionVerdict DecideClosure(IpRenewalDecisionInput input, IpRenewalDecisionRow row, Guid? decider, DateTime nowUtc)
     {
         if (input.Decision is not { } decision || decider is not { } by || by == Guid.Empty)
             return IpRenewalDecisionVerdict.Refuse(PayloadInvalidCode);
@@ -533,8 +550,9 @@ internal static class IpRenewalDecisionRules
             return IpRenewalDecisionVerdict.Already();
         // A move away from Abandon: only before the period's lapse date (uac-r2). Rules task 410's route checks Write on the right (one check).
         var leavesAbandon = option != DecisionAbandon && IsAbandoned(row);
-        if (leavesAbandon && LapseDatePassed(row, todayUtc))
-            return IpRenewalDecisionVerdict.Refuse(DecisionClosedCode);
+        var noZone = leavesAbandon && (row.GraceEnd ?? row.DueDate) is not null && !IpOfficeLocalDate.HasZone(row.OfficeZoneId);
+        if (leavesAbandon && LapseDatePassed(row, nowUtc))
+            return IpRenewalDecisionVerdict.Refuse(DecisionClosedCode) with { LapseDateNoZone = noZone };
 
         var columns = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
@@ -566,8 +584,10 @@ internal static class IpRenewalDecisionRules
                 break;
         }
 
-        return new IpRenewalDecisionVerdict(IpRenewalDecisionVerdictKind.Write, WrittenCode, columns,
-            WillLapse: decision == IpRenewalDecisionKey.Abandon);
+        return new IpRenewalDecisionVerdict(IpRenewalDecisionVerdictKind.Write, WrittenCode, columns, WillLapse: decision == IpRenewalDecisionKey.Abandon)
+        {
+            LapseDateNoZone = noZone,
+        };
     }
 
     private static IpRenewalDecisionVerdict DecideOutcome(IpRenewalDecisionInput input, IpRenewalDecisionRow row)
