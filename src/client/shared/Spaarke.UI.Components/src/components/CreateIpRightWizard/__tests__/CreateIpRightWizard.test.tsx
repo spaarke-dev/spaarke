@@ -240,4 +240,162 @@ describe('CreateIpRightWizard', () => {
     expect(await screen.findByRole('radio', { name: 'Existing family' })).toBeChecked();
     expect(screen.getByText('Family F')).toBeInTheDocument();
   });
+
+  describe('the base date of a create into an active stage (owner decision 2026-12-20)', () => {
+    const FILING = 'ASSET.FILING.RECORDED';
+    const NPE = 'ASSET.NATIONAL_PHASE_ENTRY.RECORDED';
+
+    /** Stages: Draft (Planned) and Filed (Pending); the filing type's creating Action code is `actionCode`. */
+    function dataServiceWith(actionCode: string | null) {
+      const { dataService, write } = fakeDataService();
+      (dataService.retrieveMultipleRecords as jest.Mock).mockImplementation(async (entity: string) =>
+        entity === 'sprk_ipstage_ref'
+          ? {
+              entities: [
+                { sprk_ipstage_refid: G(20), sprk_code: 'DRAFT', sprk_name: 'Draft', sprk_lifecycle: 659490000, sprk_order: 10 },
+                { sprk_ipstage_refid: G(21), sprk_code: 'FILED', sprk_name: 'Filed', sprk_lifecycle: 659490001, sprk_order: 20 },
+              ],
+            }
+          : { entities: [] }
+      );
+      const retrieveRecord = dataService.retrieveRecord as jest.Mock;
+      retrieveRecord.mockImplementation(async (entity: string) =>
+        entity === 'sprk_ipfilingtype_ref' ? { sprk_creatingactioncode: actionCode } : { sprk_referencenumber: 'PAT-0001' }
+      );
+      return { dataService, write, retrieveRecord };
+    }
+
+    async function openAndTitle(bff: IFakeBff, dataService: IDataService) {
+      renderWithProviders(
+        <CreateIpRightWizard open onClose={jest.fn()} dataService={dataService} authenticatedFetch={bff.fetch} bffBaseUrl="https://bff.test" />
+      );
+      await fillToFilingType('UTILITY');
+      await screen.findByRole('textbox', { name: /^Title/ });
+      fireEvent.change(screen.getByRole('textbox', { name: /^Title/ }), { target: { value: 'Widget' } });
+      await screen.findByRole('option', { name: 'Filed' });
+    }
+    const createButton = () => screen.getByRole('button', { name: /Finish|Create/ });
+
+    test.each([
+      [FILING, 'Filing Date', 'sprk_filingdate', 'sprk_nationalphaseentrydate'],
+      [NPE, 'National Phase Entry Date', 'sprk_nationalphaseentrydate', 'sprk_filingdate'],
+    ])('an active stage and %s: the %s field appears, is required, and the post carries it as %s', async (code, label, column, other) => {
+      const bff = fakeBff();
+      const { dataService } = dataServiceWith(code);
+      await openAndTitle(bff, dataService);
+      // Planned (Draft): no date field.
+      expect(screen.queryByLabelText(new RegExp(label))).not.toBeInTheDocument();
+
+      choose(/^Stage/, G(21));
+      const field = await screen.findByLabelText(new RegExp(`^${label}`));
+      expect(field).toBeRequired();
+      // Only that one date.
+      expect(screen.queryAllByLabelText(/Date/)).toHaveLength(1);
+      // Required: Create stays disabled until it is filled.
+      expect(createButton()).toBeDisabled();
+
+      fireEvent.change(field, { target: { value: '2026-03-04' } });
+      await waitFor(() => expect(createButton()).toBeEnabled());
+      fireEvent.click(createButton());
+
+      await screen.findByText('IP right created!');
+      const posts = bff.calls.filter(c => c.method === 'POST');
+      expect(posts).toHaveLength(1);
+      expect(posts[0].body).toMatchObject({ [column]: '2026-03-04', 'sprk_StageId@odata.bind': `/sprk_ipstage_refs(${G(21)})` });
+      expect(posts[0].body).not.toHaveProperty(other);
+    });
+
+    test('a date before 1753-01-01 keeps Create blocked and says why; 1753-01-01 is accepted', async () => {
+      const bff = fakeBff();
+      const { dataService } = dataServiceWith(FILING);
+      await openAndTitle(bff, dataService);
+      choose(/^Stage/, G(21));
+      const field = await screen.findByLabelText(/^Filing Date/);
+      fireEvent.change(field, { target: { value: '1752-12-31' } });
+      await screen.findByText("'sprk_filingdate' must be on or after 1753-01-01.");
+      expect(createButton()).toBeDisabled();
+      fireEvent.change(field, { target: { value: '1753-01-01' } });
+      await waitFor(() => expect(createButton()).toBeEnabled());
+      expect(screen.queryByText("'sprk_filingdate' must be on or after 1753-01-01.")).not.toBeInTheDocument();
+    });
+
+    test('Planned: no date field, and no date is sent', async () => {
+      const bff = fakeBff();
+      const { dataService } = dataServiceWith(FILING);
+      await openAndTitle(bff, dataService);
+      await waitFor(() => expect(createButton()).toBeEnabled());
+      expect(screen.queryAllByLabelText(/Date/)).toHaveLength(0);
+      fireEvent.click(createButton());
+      await screen.findByText('IP right created!');
+      const body = bff.calls.filter(c => c.method === 'POST')[0].body as Record<string, unknown>;
+      expect(body).not.toHaveProperty('sprk_filingdate');
+      expect(body).not.toHaveProperty('sprk_nationalphaseentrydate');
+    });
+
+    test('a date typed for an active stage is not sent once the stage is moved back to Planned', async () => {
+      const bff = fakeBff();
+      const { dataService } = dataServiceWith(FILING);
+      await openAndTitle(bff, dataService);
+      choose(/^Stage/, G(21));
+      fireEvent.change(await screen.findByLabelText(/^Filing Date/), { target: { value: '2026-03-04' } });
+      choose(/^Stage/, G(20));
+      await waitFor(() => expect(screen.queryByLabelText(/^Filing Date/)).not.toBeInTheDocument());
+      await waitFor(() => expect(createButton()).toBeEnabled());
+      fireEvent.click(createButton());
+      await screen.findByText('IP right created!');
+      expect(bff.calls.filter(c => c.method === 'POST')[0].body).not.toHaveProperty('sprk_filingdate');
+    });
+
+    test('NONE: an active stage shows no date field, requires none, and sends none', async () => {
+      const bff = fakeBff();
+      const { dataService } = dataServiceWith('NONE');
+      await openAndTitle(bff, dataService);
+      choose(/^Stage/, G(21));
+      await waitFor(() => expect(createButton()).toBeEnabled());
+      expect(screen.queryAllByLabelText(/Date/)).toHaveLength(0);
+      fireEvent.click(createButton());
+      await screen.findByText('IP right created!');
+      const body = bff.calls.filter(c => c.method === 'POST')[0].body as Record<string, unknown>;
+      expect(body).not.toHaveProperty('sprk_filingdate');
+      expect(body).not.toHaveProperty('sprk_nationalphaseentrydate');
+    });
+
+    test('the code is read as the caller from the filing type row; nothing is written through the data service', async () => {
+      const bff = fakeBff();
+      const { dataService, write, retrieveRecord } = dataServiceWith(FILING);
+      await openAndTitle(bff, dataService);
+      choose(/^Stage/, G(21));
+      await screen.findByLabelText(/^Filing Date/);
+      expect(retrieveRecord).toHaveBeenCalledWith('sprk_ipfilingtype_ref', G(10), '?$select=sprk_creatingactioncode');
+      expect(write).not.toHaveBeenCalled();
+    });
+
+    test('a code that cannot be read blocks Create and says why (no guessed date)', async () => {
+      const bff = fakeBff();
+      const { dataService, retrieveRecord } = dataServiceWith(FILING);
+      retrieveRecord.mockImplementation(async (entity: string) => {
+        if (entity === 'sprk_ipfilingtype_ref') throw new Error('Forbidden');
+        return { sprk_referencenumber: 'PAT-0001' };
+      });
+      await openAndTitle(bff, dataService);
+      choose(/^Stage/, G(21));
+      await screen.findByText(/The date this filing type needs could not be read: Forbidden/);
+      expect(createButton()).toBeDisabled();
+      expect(screen.queryAllByLabelText(/Date/)).toHaveLength(0);
+    });
+
+    test("the server's refusal (ip_base_date_required) is shown verbatim and the form stays open", async () => {
+      const detail = 'Set the filing date before creating the right in an active stage. Nothing was created.';
+      const bff = fakeBff(async () => response({ detail, reasonCode: 'ip_base_date_required' }, 400));
+      const { dataService } = dataServiceWith(FILING);
+      await openAndTitle(bff, dataService);
+      choose(/^Stage/, G(21));
+      fireEvent.change(await screen.findByLabelText(/^Filing Date/), { target: { value: '2026-03-04' } });
+      await waitFor(() => expect(createButton()).toBeEnabled());
+      fireEvent.click(createButton());
+      await screen.findByText(detail);
+      expect(screen.queryByText('IP right created!')).not.toBeInTheDocument();
+      expect(screen.getByLabelText(/^Filing Date/)).toHaveValue('2026-03-04');
+    });
+  });
 });

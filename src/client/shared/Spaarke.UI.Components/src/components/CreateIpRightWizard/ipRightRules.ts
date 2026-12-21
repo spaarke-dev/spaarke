@@ -19,6 +19,10 @@ import type { ILookupItem } from '../../types/LookupTypes';
 import { cleanGuid } from '../../utils/guid';
 import {
   IP_TYPE_OPTIONS,
+  EARLIEST_DATAVERSE_DATE,
+  baseDateOfCreatingActionCode,
+  isActiveIpLifecycle,
+  type IpBaseDate,
   type IIpFilingTypeOption,
   type IIpRightCreateInput,
   type IIpOffice,
@@ -42,6 +46,8 @@ export interface IIpRightFormState {
   name: string;
   applicationNumber: string;
   matter: ILookupItem | null;
+  /** The base date the filing type needs in an active stage, `yyyy-MM-dd` (`''` = not entered). */
+  baseDate: string;
 }
 
 /** What a launch can tell the wizard (the launch envelope; see {@link readIpLaunchSeed}). */
@@ -63,6 +69,7 @@ export const EMPTY_IP_RIGHT_FORM: IIpRightFormState = {
   name: '',
   applicationNumber: '',
   matter: null,
+  baseDate: '',
 };
 
 /** The form a launch seed starts from: a launch with a family starts on "Existing family". */
@@ -162,6 +169,8 @@ export function clearAfterFilingTypeChange(
     ...form,
     filingTypeCode,
     parentId: '',
+    // The date asked for follows the filing type (filing date or national-phase entry date): the old value is not the new one's.
+    baseDate: '',
     // A filing type that needs a parent cannot start a new family.
     familyMode: requiresExistingFamily(filingType) ? 'existing' : form.familyMode,
   };
@@ -177,12 +186,67 @@ export function clearAfterFamilyChange(
   return { ...form, familyMode, family: familyMode === 'new' ? null : family, parentId: '' };
 }
 
+/**
+ * Whether the form asks for a base date, from the picked stage, the picked filing type and the filing type's creating Action code
+ * (read by the step):
+ *   - `none`: no stage or filing type yet, a Planned stage (waits for its move out), or a code that names no date (`NONE`; an
+ *     unreadable or unknown code too: the server refuses those with its own message, which the user then sees);
+ *   - `pending`: an active stage and a filing type whose code is not known yet (loading, or the read failed): the form cannot be
+ *     completed and says why, never a guess;
+ *   - `needed`: an active stage and a code that names a date: that ONE field, required.
+ */
+export type IpBaseDateNeed =
+  | { kind: 'none' }
+  | { kind: 'pending'; reason: string }
+  | { kind: 'needed'; date: IpBaseDate };
+
+/** What the step knows of the filing type's creating Action code. */
+export interface IIpActionCodeRead {
+  loading: boolean;
+  error: string | null;
+  code: string | null;
+}
+
+export function ipBaseDateNeed(
+  stage: IIpStageOption | undefined,
+  filingType: IIpFilingTypeOption | undefined,
+  read: IIpActionCodeRead
+): IpBaseDateNeed {
+  if (!stage || !filingType || !isActiveIpLifecycle(stage.lifecycle)) return { kind: 'none' };
+  if (read.loading) return { kind: 'pending', reason: 'Checking which date this filing type needs.' };
+  if (read.error) return { kind: 'pending', reason: read.error };
+  const date = baseDateOfCreatingActionCode(read.code);
+  return date ? { kind: 'needed', date } : { kind: 'none' };
+}
+
+const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** `true` for a real calendar date written `yyyy-MM-dd` (what a date input gives, and what the create accepts). */
+export function isDateOnly(value: string): boolean {
+  const match = DATE_ONLY.exec(value);
+  if (!match) return false;
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const probe = new Date(Date.UTC(year, month - 1, day));
+  return probe.getUTCFullYear() === year && probe.getUTCMonth() === month - 1 && probe.getUTCDate() === day;
+}
+
+/**
+ * Why a base date is not acceptable, in the server's own words where it has them (`IpBaseDateChange`: "'<column>' must be on or after
+ * 1753-01-01."); `null` when it is. An empty or malformed value is "Enter the ...".
+ */
+export function ipBaseDateProblem(value: string, date: IpBaseDate): string | null {
+  if (!isDateOnly(value)) return `Enter the ${date.label.toLowerCase()}.`;
+  if (value < EARLIEST_DATAVERSE_DATE) return `'${date.column}' must be on or after ${EARLIEST_DATAVERSE_DATE}.`;
+  return null;
+}
+
 /** Why the form cannot be saved yet, in the user's words; `null` when it can. */
 export function ipFormProblem(
   form: IIpRightFormState,
   filingType: IIpFilingTypeOption | undefined,
   parents: readonly IIpParentOption[],
-  stages: readonly IIpStageOption[]
+  stages: readonly IIpStageOption[],
+  baseDate: IpBaseDateNeed = { kind: 'none' }
 ): string | null {
   if (form.ipType === null) return 'Choose the type of right.';
   if (!form.officeCode) return 'Choose the office.';
@@ -197,6 +261,8 @@ export function ipFormProblem(
   }
   if (!form.stageId || !stages.some(s => s.id === form.stageId)) return 'Choose the stage.';
   if (!form.name.trim()) return 'Enter the title.';
+  if (baseDate.kind === 'pending') return baseDate.reason;
+  if (baseDate.kind === 'needed') return ipBaseDateProblem(form.baseDate, baseDate.date);
   return null;
 }
 
@@ -207,7 +273,8 @@ export function ipFormProblem(
 export function toCreateInput(
   form: IIpRightFormState,
   offices: readonly IIpOffice[],
-  filingTypes: readonly IIpFilingTypeOption[]
+  filingTypes: readonly IIpFilingTypeOption[],
+  baseDate: IpBaseDateNeed = { kind: 'none' }
 ): IIpRightCreateInput {
   const office = offices.find(o => o.code === form.officeCode);
   const filingType = filingTypes.find(f => f.code === form.filingTypeCode);
@@ -223,5 +290,7 @@ export function toCreateInput(
     parentId: parentStepApplies(filingType, form) ? form.parentId : '',
     matterId: form.matter?.id ?? '',
     applicationNumber: form.applicationNumber,
+    // Only a date the form asked for is sent: a Planned stage or a `NONE` code sends none, whatever was typed before.
+    ...(baseDate.kind === 'needed' ? { baseDate: { column: baseDate.date.column, value: form.baseDate } } : {}),
   };
 }

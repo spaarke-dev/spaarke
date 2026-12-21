@@ -29,9 +29,9 @@
  */
 import type { IDataService } from '../../types/serviceInterfaces';
 import type { ResponseFetchFn } from '../../utils/fetchTypes';
-import { normalizeRecordRef } from '../../utils/guid';
+import { bareGuidOrEmpty } from '../../utils/guid';
 import { isApiError, problemOf } from '../../utils/thrownFetchError';
-import { IP_LIFECYCLE } from '../CreateIpRightWizard/ipRightService';
+import { EARLIEST_DATAVERSE_DATE, IP_LIFECYCLE } from '../CreateIpRightWizard/ipRightService';
 
 // ---------------------------------------------------------------------------
 // Names and closed sets
@@ -98,18 +98,9 @@ export const IP_KIND_OF_MARK_OPTIONS = [
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-/** Dataverse stores no date before this (the base-date route refuses one by shape). */
-export const EARLIEST_DATAVERSE_DATE = '1753-01-01';
-
-/**
- * An id from untrusted text as a bare lowercase GUID (braces stripped, lower-cased), or `''` when it is not exactly one. Every id
- * this dialog puts into a URL path or a request body passes here first (uac-r2): `cleanGuid` alone only strips braces, so
- * `x/../../<route>` or `<guid>/x` would reach a PATCH path. The check is `guid.ts`'s one validator (`normalizeRecordRef`, #2908);
- * the table name it also takes is only a well-formed placeholder.
- */
-export function bareGuidOrEmpty(value: unknown): string {
-  return normalizeRecordRef('sprk_ipright', value)?.id ?? '';
-}
+// `bareGuidOrEmpty` (uac-r2) and `EARLIEST_DATAVERSE_DATE` now live in `utils/guid.ts` and the create wizard's service, which the create
+// wizard shares; they stay exported from here for this dialog's callers.
+export { bareGuidOrEmpty, EARLIEST_DATAVERSE_DATE };
 
 /** The right the launch names: a bare lowercase GUID, or `''` when the launch data names none or something that is not a GUID. */
 export function readIpRightActionsLaunch(params: Record<string, string | undefined>): string {

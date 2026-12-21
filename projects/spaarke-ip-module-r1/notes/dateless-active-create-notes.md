@@ -458,3 +458,69 @@ Ledger (`018ceb6237`): version-conditional Action update, 400 without a filing t
 Counts: build 0 errors, 0 warnings; `--filter "FullyQualifiedName~Ip"` 10816 passed, 0 failed, 10 skipped (10814 - 1 moved case + 3 new);
 full ArchTests 3818 passed, 0 failed; `dotnet format whitespace` on the changed .cs files: clean.
 
+
+## Item 1: wizard date field (owner 2026-12-20)
+
+Branch `ip-r1/wizard-date` (from `bd94eb0812`). The Create IP Right wizard now asks for the base date the server requires when the user picks an
+active stage (neither Planned nor Closed), so the 400 `ip_base_date_required` the dateless-active-create rule gives can be fixed in the wizard.
+No server file changed.
+
+### What the lookup returns (and where the code comes from)
+
+`GET /api/ip/lookups/filing-types` returns `{ id, code, name, parentRule, parentSameOffice }`: `code` is the filing type's OWN code (`sprk_code`, e.g.
+`UTILITY`), NOT its `sprk_creatingactioncode`. The date cannot be decided from the lookup. The wizard reads the creating Action code of the picked
+filing type the way it already reads stages, as the caller through the data service: `retrieveRecord('sprk_ipfilingtype_ref', id,
+'?$select=sprk_creatingactioncode')` (the server reads the same column as the caller for its own check, so a caller that can create can read it).
+Only read when the stage is active. No server change was needed; if a deployment's field security hid the column from callers, the read would fail and
+the form says so and blocks Create (fail closed). Flagged for the owner: an alternative is to add `creatingActionCode` to the lookup row.
+
+### Behaviour
+
+- Active stage (lifecycle neither Planned `659490000` nor Closed `659490003`; Closed is never offered) and a filing type whose code is
+  `ASSET.FILING.RECORDED` or `ASSET.NATIONAL_PHASE_ENTRY.RECORDED`: ONE required date field, labelled "Filing Date" or "National Phase Entry Date"
+  (the columns' display names), `<Input type="date">` (value `yyyy-MM-dd`).
+- Hidden and not sent for: Planned, no stage or filing type yet, code `NONE`, and an empty or unknown code (the server refuses those itself, 500
+  `ip_check_failed`; its message shows).
+- Next/Create is blocked until the date is a real `yyyy-MM-dd` date. While the code is being read, or if the read fails, the form is blocked with the
+  reason (no guessed date).
+- Payload: the date goes under `sprk_filingdate` or `sprk_nationalphaseentrydate` as `yyyy-MM-dd` (same as the report-card wizard's `sprk_duedate`).
+  A date typed earlier is dropped when the stage returns to Planned or the filing type changes.
+- A server refusal (e.g. `ip_base_date_required`) is shown verbatim by the shell, as before; the form stays open with the value.
+
+### Files (`src/client/shared/Spaarke.UI.Components/src/components/CreateIpRightWizard/`)
+
+- `ipRightService.ts`: `IP_BASE_DATE_COLUMNS`, `baseDateOfCreatingActionCode` (mirrors `IpCreatingActionRaiser.BaseDateColumnOf`), `isActiveIpLifecycle`
+  (mirrors `IpBaseDateRule.IsActive`), `fetchIpFilingTypeActionCode`; `IIpRightCreateInput.baseDate`; `buildIpRightPayload` sends it.
+- `ipRightRules.ts`: `baseDate` on the form, `ipBaseDateNeed`, `isDateOnly`; `ipFormProblem` (required date, pending code) and `toCreateInput` take the need;
+  a filing type change clears the date.
+- `CreateIpRightStep.tsx`: reads the code (keyed list; the list state now records the key it answered), shows the field; snapshot carries `baseDateNeed`.
+- `CreateIpRightWizard.tsx`: passes the need to `toCreateInput`.
+
+### Tests
+
+`__tests__/ipRightService.test.ts` (payload under each column, none for Planned/NONE, code map, lifecycle, the read), `__tests__/ipRightRules.test.ts`
+(need, required, `isDateOnly`, input, clearing), `__tests__/CreateIpRightWizard.test.tsx` (the real wizard: field only for an active stage with a dated
+code and only that one, required, payload column for both codes, hidden and not sent for Planned and NONE, unreadable code blocks, server refusal
+verbatim, no write through the data service). 
+Counts (library `jest`, `src/components/CreateIpRightWizard`): ipRightService 20 + ipRightRules 32 = 52 passed (was 40: +12), CreateIpRightWizard 14 passed (was 6: +8); with
+`CreateRecordWizard.hideNextSteps` and `ipCreateLaunchers`: 5 suites, 77 passed, 0 failed. Mutation: the one line of `buildIpRightPayload` that adds the date removed:
+4 fail (2 payload tests in `ipRightService.test.ts`, 2 wizard post tests), restored, all pass. `tsc --noEmit` of the library: no error in the wizard files (10 existing errors
+elsewhere: `@spaarke/auth` is not resolvable in this worktree). `eslint src/components/CreateIpRightWizard`: 0 errors, 1 existing warning
+(`CreateIpRightWizard.tsx` `useMemo` dependency `snapshot`). Page build `src/solutions/CreateIpRightWizard` `npm run build` (no `build:prod` script there): OK.
+
+One defect caught while writing the wizard tests: the step's snapshot effect depended on a new `baseDateNeed` object each render, so the wizard re-rendered without end (the
+suite hung); the need is now memoised.
+
+uac-r2 edits (approved the field; two changes):
+
+1. **Filing type id validated before the read.** `bareGuidOrEmpty` moved from `IpRightActions/ipRightActionsService.ts` into `utils/guid.ts` (the Right actions service imports and
+   re-exports it, so its callers and `IpRightActions/index.ts` are unchanged; importing it from `IpRightActions` into the wizard would have been circular, since Right actions
+   already imports `IP_LIFECYCLE` from the wizard's service). `fetchIpFilingTypeActionCode` calls it; an id that is not exactly one GUID sends nothing and throws, so the step shows
+   the reason and Create stays blocked. Tests: must-fire (path-like ids, `x/<guid>`, `?$expand`, empty: no `retrieveRecord`), must-not-fire (a braced upper-case GUID is read as the
+   bare lowercase id). Mutation (`bareGuidOrEmpty` back to `cleanGuid`): the must-fire test fails.
+2. **Dates before 1753-01-01 refused on the client** in the server's words (`IpBaseDateChange.cs`: `'<column>' must be on or after 1753-01-01.`), e.g.
+   `'sprk_filingdate' must be on or after 1753-01-01.`, shown under the field; Create stays blocked. `EARLIEST_DATAVERSE_DATE` moved to the wizard's service (re-exported by Right
+   actions). Tests: 1752-12-31 refused and 1753-01-01 accepted (rules, and the real wizard).
+
+Counts: `CreateIpRightWizard` + `IpRightActions` + `guid` suites: 6 suites, 119 passed, 0 failed (wizard folder 70). Lint: 0 errors (same one existing warning). tsc: nothing in the
+changed files. Page build `CreateIpRightWizard`: OK. The `IpRightActions` page has no `node_modules` here and was not built; its tests (library) pass.
