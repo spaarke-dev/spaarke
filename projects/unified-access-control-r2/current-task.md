@@ -11,24 +11,24 @@
 | Field | Value |
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy and dev BFF setting change. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Don't merge other sessions' PRs. |
-| **Owner question (open)** | None. |
-| **NEXT ACTION** | Wait on: IP DEF-40, 064 slices, IP 064a (two passes), the IP module PR (full review). Build 93 on the owner go. |
+| **Owner question (open)** | None now; build 94 go once #4411 and #4412 have merged. |
+| **NEXT ACTION** | Verify the #4411 and #4412 merges when reported (files equal 4f135a7fc3 / 5af96730dc). Then offer build 94 (#4407, #4411, #4412). Review IP DEF-40 and 064a when sent. |
 
 ## Live: build 93
 a985d19539 = build 92 (80ad7015c0) + master 5dd58d40bc (rules #4401, #4403, #4404; clean merge). Release build 0/0; ArchTests 3,642/3,642; unit tests 69,190/0. Deploy t0 14:49:43Z; "Application started" 2026-12-19T15:01:13Z. GATE PASS (no 5xx, no exceptions; baseline census 48, anonymous 401s, 2 x 400 on externalrecordaccesses, 2 x 404 RetrievePrincipalAccess on an unknown id). Worktree C:\wtdep93. Rollback 92 (C:\wtdep92).
 
 ## Queued for build 94
-#4407 (rules reserved pass key) f40b78a1f6, verified. Miss sweep OFF until rules-engine tasks 700/702 (owner 2026-12-18).
+- #4407 (rules reserved pass key) f40b78a1f6, merged and verified.
+- #4411 (onboarding 4b protected-field shared rule) AGREE, final head 4f135a7fc3; awaiting their owner's merge. Verify the merged files after.
+- #4412 (field-mapping #4409, access-model sources incl. systemuser; Repair) AGREE, final head 5af96730dc; awaiting their owner's merge. Verify after. The second of #4411/#4412 to merge updates SharedSetCopyPinTests (externalobjectidkey).
+Miss sweep OFF until rules-engine 700/702 (owner 2026-12-18). Build 94 only on the owner's go here, for an exact SHA.
 
-## Reviews (state 2026-12-19; details in notes/decisions.md)
-- **Miss sweep:** OFF until rules-engine tasks 700/702 (owner 2026-12-18). Dev has 0 engine Tasks and DK-SETTINGS is not seeded.
-- **IP module merge conditions:** #4392 first (done); column + seed before the BFF; 063 AGREE d11caede64; #4398 (a)+(b) AGREE 733c050289 (live applies need the IP owner go: step 0, Repair, Lock); role-XML export of the sprk_iprenewal privileges; dateless slice (below); full module review.
-- **IP dateless active-create:** AGREE through 7410083c2b (incl. the base-date Action sync); merges into the module branch. DEF-40 (native-write lockdown) are module merge conditions. Explain ArchTest 3,811 vs 3,815 before the module PR.
-- **IP 064 shape:** AGREE with rulings U1-U8 (ff51425f42). 064a and 064d get two passes when they come.
-- **Rules:** H-4, #4382 run lease and the small fixes are all AGREE and merged. K-26 gates the future CloseTask handler.
-- **contracts-r2 030/011:** AGREE 7b8aa47543.
-- **ACME:** 1.4.0.1 closed; access-marker re-lock done (-Verify PASS).
-- **Worktrees removable** via Remove-WorktreeSafe: C:/wtam, C:/wtdep90.
+## Reviews (state 2026-12-20; details in notes/decisions.md)
+- **IP module merge conditions (open):** DEF-40 (native-write lockdown: (c) stage/key-field write-as-app first, then field security, then Create removal; two passes); 064 slices (064a standing path ruled option (b), two passes when sent; 064d two passes; 064f lapse sweep design AGREE, two passes when built); live applies with the IP owner's go; role-XML export of sprk_iprenewal privileges; column + seed before the BFF; full module review. CLOSED: dateless slice (merged into the module branch df1195de29), Right actions (d7d54937cb) and the wizard date field (27efba41d5).
+- **Rules:** BaseDateChanged signal and lapse-related engine work come as designs first. Miss sweep waits 700/702.
+- **Onboarding:** 4e must route derived keys through row 2 (K1) before any derivation is registered; the BulkRecordWriter PR must add the bulk-writer census ArchTest and escape Column in logs (K3).
+- **contracts-r2 030/011:** AGREE 7b8aa47543. **ACME:** closed.
+- **Worktrees removable** via Remove-WorktreeSafe: C:/wtam, C:/wtdep90, C:/wtdep91 (rollback is now 92).
 
 ## Gate baseline noise
 SECURE-CENSUS warnings 24–48 per 30 min; start-up Redis timeout; Organization.svc 500 (~1); incoming-webhook 401 ~2/day; anonymous GET / and robots 401; #2197 403 by-analysis; #3005 triggerphrases fault; sprk_externalrecordaccesses 400 (~20/day); RetrievePrincipalAccess 404. A restart overlaps old/new process ~20 s.
