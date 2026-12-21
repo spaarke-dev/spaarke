@@ -66,6 +66,7 @@ The order is: record, then transaction, then raise. Each step is idempotent, so 
 - A person with Write on the right reinstates it through the typed stage route (PATCH /api/ip/rights/{id}/stage). The move is from Closed to the stage before lapse; this already requires the base date (dateless B3) and raises CONFIRMED (AlreadyRaised).
 - Reinstatement after a lapse is legally a restoration, so it is a NON-ROUTINE stage change: it needs a Decision Record, as 023's non-routine close does. The decider is the checked caller.
 - The renewal row keeps its Lapsed pipeline. A new period starts only when the engine replans after the reinstatement Action. Engine contract point to confirm with rules-engine.
+- **Owner, 2026-12-21 (D-21b):** reactivating a lapsed right by restoration or reinstatement is a confirmed requirement, not an option. Before the lapse, decisions stay changeable (D-21a): a reversed Abandon has a newer row decision, so the sweep skips it (`skip.reversed`). See task-064-notes.md, "Owner decisions (2026-12-21)".
 
 ## 8. Open
 - **O-1.** Is the date comparison in office-local or UTC? Rules-engine to say which its GraceEnd is.

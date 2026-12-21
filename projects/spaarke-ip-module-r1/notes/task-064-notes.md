@@ -461,6 +461,84 @@ Slices now:
 
 All the answers listed under "Answers needed before code" are now in: O1–O3, R1–R2 (approved; the confirmation seam stays a stub), and U1–U2 (one check, on the engine route).
 
+## Owner decisions (2026-12-21): changeable decisions, reinstatement
+Owner, in their words: "users can switch instructions any time up to confirm paid or when record is lapsed; also relatedly a record that has lapsed can be re-activated because it can be restored or reinstated".
+
+- **D-21a: the decision on a period stays open until it is final.**
+  - A user may change a period's decision to Pay, Hold or Abandon in any direction until either:
+    - the period is confirmed paid (outcome Paid: its due-date Task is completed or a payment is recorded, O1); or
+    - the right has lapsed (the automatic lapse at the grace end, 064f).
+  - **Supersedes** O8's "Abandon is final" and 064a's forward-only order rule (none → Hold → Pay → Abandon). Pay → Hold and Abandon → Pay are now allowed.
+  - Each change is a new decision with its own Decision Record. The 064a transition key already gives every change a new record, so no record is reused.
+  - After Paid or Lapsed, a change is refused (`decision_closed`).
+- **D-21b: a lapsed right can be reactivated.** Restoration or reinstatement moves it from Closed/LAPSED back to an active stage. This is the 064f §7 reinstatement path (non-routine, with a Decision Record, checked as the caller, written as the app), now confirmed as a requirement.
+- **Consequences to work out before code** (slice 064g, reviewed by uac-r2 and agreed with rules-engine):
+  - **Abandon → Pay before the grace end:**
+    - The right moves back from Will lapse to the recorded stage before lapse (`sprk_stagebeforelapse`).
+    - The engine must plan later periods again. 405 currently plans nothing after ABANDON or DO_NOT_RENEW, and the closed do-not-pay Task (R5) would need reopening or replacing.
+    - W3's `ip_renewal.after_abandon` must allow a period once the abandon is reversed.
+  - **Pay → Hold or Abandon:** clears "Instructed to pay". The due Task follows the engine's HOLD and ABANDON rules.
+  - **Standing instructions:**
+    - A user decision still beats a standing one.
+    - Whether a standing instruction may re-decide a period a user changed back is open; proposed: no.
+  - **064f sweep:** lapses only on the period's current decision (Abandon, paired with its record on equal decided-on). A reversed Abandon has a newer row decision, so it never lapses.
+  - **Reinstatement:** the engine plans again after the reinstatement Action. The engine contract point, already open in the sweep design, is now required.
+
+### rules-engine answers on D-21a/b (2026-12-21; proposals for 405/410, design to uac-r2 before build)
+- **One model for every decision.** A first decision and a change take the same path: each is its own keyed Action through 410's route, with PRIOR and STAMP in its facts.
+  - The engine evaluates the period for the LATEST decision and reconciles that period's engine Tasks:
+    - an open Task the new decision no longer wants is cancelled (cause Action; engine-origin, K3-trusted rows only);
+    - a Task it wants that is missing is created, with the decision record id in its intent key.
+  - A closed Task is never reopened; it stays as history.
+- **Abandon → Pay:**
+  - The closed do-not-pay Task stays as history. A new pay Task is created.
+  - The planner treats the latest decision as governing, so the next period is planned again.
+  - **IP:** W3 `after_abandon` must judge the period's CURRENT decision, not any past Abandon. W5 restores the stage from `sprk_stagebeforelapse`.
+- **Each change:**
+
+  | Change | Engine Tasks |
+  |---|---|
+  | Pay → Hold | Cancel the pay Task; create a new open instruction Task |
+  | Pay → Abandon | Cancel the pay Task; create the closed do-not-pay Task (W5 sets Will lapse) |
+  | Hold → Pay | Close the instruction Task (cause Action); create the pay Task |
+  | Same decision again | No-op (AlreadyRecorded) |
+- **Reinstatement:**
+  - IP raises a creating Action through the 062 raise seam: trigger `ASSET.REINSTATEMENT.RECORDED`, base date = the reinstatement date, key (right, lapse record id).
+  - The engine plans again from the period after the lapsed one, plus any jurisdiction rules (content, added later).
+  - IP owns the reinstatement write and its access check (sweep §7).
+- **410's route:**
+  - Final `ip_renewal.decision_closed` once the outcome is Paid or the right is Lapsed.
+  - PRIOR and STAMP must equal the row's stored values; otherwise `ip_renewal.decision_stale`, judged again.
+  - A same-decision repeat is a no-op. The U2 check and the key are unchanged.
+- **Open for the owner:** after a reinstatement, the old lapsed period's decisions stay as history and can't be changed; the reinstatement starts a new plan.
+
+### uac-r2 ruling on 064g's shape (2026-12-21): AGREE with conditions; two Opus passes
+- The owner decision replaces condition 4's order rule. The ban on reusing a record stays, enforced by the key.
+- **Strictly increasing stamp.**
+  - Each new decided-on must be later than the row's current decided-on: now truncated to the second, or the row's value + 1 s if that is not later. The other allowed answer is Unavailable `ip_renewal.changed`.
+  - Must-fire test: Pay → Hold → Pay → Hold within one second gives a distinct record for each change.
+- **Kept:**
+  - writes are version-conditional, under the per-right lease;
+  - Abandon needs a reason;
+  - the decider is the checked caller.
+- **`decision_closed`:** when the outcome is Paid, when the right is Lapsed, or (for a move away from Abandon) once the grace end has passed. A lapse is undone only by reinstatement.
+- **Standing:** a standing instruction never re-decides a period a user has decided, in either direction. Coded skip, counted.
+- **Stage restore on Abandon → Pay:**
+  - Check CallerRecordAccessProbe Write on the RIGHT, as the user. Unknown or denied gives one coded refusal, and the decision is not applied.
+  - Then write as the app, under IpStageChange's rules.
+  - Restore only if the right is still in Will lapse because of this period's Abandon. Otherwise answer `ip_renewal.stage_moved` and leave the stage alone.
+  - If `sprk_stagebeforelapse` is blank or unreadable, refuse with a code and never guess the stage.
+- **`sprk_stagebeforelapse`:** writer-only and mapping-protected, with a pin. Field security goes on 064c's list.
+- **A standing Abandon reversed by 064c's re-judging:** the person named is the one in 064c's record, and 064c checks Write on every affected right.
+- **Race with 064f:** the sweep and W5's Abandon → Pay take the same per-right lease. The sweep re-reads under the lease and lapses only if the current decision is still Abandon at the paired decided-on, written version-conditional. Test: a reversal between the sweep's read and its write gives `skip.reversed`.
+- **Reinstatement:**
+  - typed stage route, non-routine;
+  - Write on the right checked as the user;
+  - a Decision Record naming the checked caller;
+  - no change to the secure flag or access;
+  - two passes.
+- The engine's replan design goes to uac-r2 first.
+
 ## uac-r2 reviews of 064a (2026-12-21): binding for later slices
 Recorded from the coordinator's relay of uac-r2's two CHANGES reviews of the 064a fix head. These bind the slices named; they are not optional.
 
