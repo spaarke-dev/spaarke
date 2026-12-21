@@ -2591,7 +2591,7 @@ public sealed class DecisionRecordWriter
             var refusal = IsDuplicateRecord(ex)
                 ? new DecisionRecordRefusedException(DecisionRecordRefusalReason.IpCloseAlreadyRecorded,
                     "This close is already recorded (its Decision Record id is taken); nothing was written.", innerException: ex)
-                : IsConcurrencyVersionMismatch(ex)
+                : DataverseConcurrencyFault.IsVersionMismatch(ex)
                     ? new DecisionRecordRefusedException(DecisionRecordRefusalReason.IpCloseRightChanged,
                         "The IP right changed after it was read; nothing was written.", innerException: ex)
                     : IsDataverseAccessDenied(ex)
@@ -2651,28 +2651,6 @@ public sealed class DecisionRecordWriter
         }
 
         return stray;
-    }
-
-    /// <summary>Dataverse's ConcurrencyVersionMismatch fault (<c>0x80060882</c>): a version-conditional update of a row that changed.</summary>
-    private const int ConcurrencyVersionMismatchFault = unchecked((int)0x80060882);
-
-    /// <summary>True for <see cref="ConcurrencyVersionMismatchFault"/>, by typed fault code first and the code in the message second.</summary>
-    private static bool IsConcurrencyVersionMismatch(Exception ex)
-    {
-        for (Exception? e = ex; e is not null; e = e.InnerException)
-        {
-            if (e is System.ServiceModel.FaultException<OrganizationServiceFault> fault && fault.Detail?.ErrorCode == ConcurrencyVersionMismatchFault)
-            {
-                return true;
-            }
-
-            if (!string.IsNullOrEmpty(e.Message) && e.Message.Contains("0x80060882", StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /// <summary>The non-routine close's checks, with no I/O, and the plan its record is built from (one taken step, Judgement, Authorized).</summary>

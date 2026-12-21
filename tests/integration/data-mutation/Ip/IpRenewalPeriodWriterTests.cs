@@ -300,6 +300,61 @@ public sealed class IpRenewalPeriodWriterTests
     }
 
     [Fact]
+    public async Task APeriodAfterAnAbandonedPeriod_IsRefusedAfterAbandon_AndNothingIsWritten()
+    {
+        await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        _renewals[IdOf(4)]["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomeAbandoned);
+        _transactions.Clear();
+
+        var result = await Writer().WriteAsync(IpRenewalSamples.Period(5), CancellationToken.None);
+
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(5), IpRenewalPeriodRules.AfterAbandonCode));
+        _transactions.Should().BeEmpty();
+        _renewals.Should().NotContainKey(IdOf(5));
+        _log.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains(IpRenewalPeriodRules.AfterAbandonCode));
+    }
+
+    [Fact]
+    public async Task TheUpdate_IsConditionalOnTheVersionRead()
+    {
+        await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        var version = _renewals[IdOf(4)].RowVersion;
+
+        await Writer().WriteAsync(IpRenewalSamples.Period(4, due: new LocalDate(2026, 7, 1)), CancellationToken.None);
+
+        var update = _transactions[^1].OfType<UpdateRequest>().Single(u => u.Target.LogicalName == IpRenewalPeriodWriter.Table);
+        update.ConcurrencyBehavior.Should().Be(ConcurrencyBehavior.IfRowVersionMatches);
+        update.Target.RowVersion.Should().Be(version);
+    }
+
+    [Fact]
+    public async Task ARowChangedBetweenTheReadAndTheUpdate_IsUnavailableChanged_AndNothingIsOverwritten()
+    {
+        // uac-r2 U6: W3 races W5 on one row. W5 commits its decision after W3 read the row; W3's update meets another version.
+        await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        _beforeApply = _ =>
+        {
+            _beforeApply = null;
+            var row = _renewals[IdOf(4)];
+            row["sprk_decision"] = new OptionSetValue(100000001);
+            row.RowVersion = (long.Parse(row.RowVersion!, System.Globalization.CultureInfo.InvariantCulture) + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        };
+
+        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4, due: new LocalDate(2026, 7, 1)), CancellationToken.None);
+
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, IdOf(4), IpRenewalPeriodRules.ChangedCode));
+        _renewals[IdOf(4)].GetAttributeValue<DateTime>("sprk_duedate").Should().Be(new DateTime(2026, 6, 1), "nothing was overwritten");
+        _renewals[IdOf(4)].GetAttributeValue<OptionSetValue>("sprk_decision").Value.Should().Be(100000001, "W5's decision stands");
+        _rights[Right].GetAttributeValue<DateTime>("sprk_nextrenewaldate").Should().Be(new DateTime(2026, 6, 1), "the transaction wrote nothing");
+        _log.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains(IpRenewalPeriodRules.ChangedCode));
+
+        // The retry reads the row again and judges it: the engine's new dates land, conditional on the new version.
+        (await Writer().WriteAsync(IpRenewalSamples.Period(4, due: new LocalDate(2026, 7, 1)), CancellationToken.None)).Outcome
+            .Should().Be(IpRenewalWriteOutcome.Updated);
+        _renewals[IdOf(4)].GetAttributeValue<OptionSetValue>("sprk_decision").Value.Should().Be(100000001, "W3 never writes W5's columns");
+    }
+
+    [Fact]
     public async Task PaidByAnotherChannel_IsWrittenRecorded_SoTheNextPeriodIsNotBlocked()
     {
         var result = await Writer().WriteAsync(IpRenewalSamples.Period(1, paidOtherChannel: true), CancellationToken.None);
@@ -440,7 +495,7 @@ public sealed class IpRenewalPeriodWriterTests
     // The scripted Dataverse
     // =====================================================================================
 
-    private static Entity StoredRowFor(IpRenewalPeriod p, Guid creator) => new(IpRenewalPeriodWriter.Table, IdOf(p.PeriodNumber))
+    private static Entity StoredRowFor(IpRenewalPeriod p, Guid creator) => new Entity(IpRenewalPeriodWriter.Table, IdOf(p.PeriodNumber))
     {
         ["createdby"] = new EntityReference("systemuser", creator),
         ["modifiedby"] = new EntityReference("systemuser", creator),
@@ -454,7 +509,7 @@ public sealed class IpRenewalPeriodWriterTests
         ["sprk_instructiondeadline"] = p.InstructionDeadline!.Value.ToDateTime(TimeOnly.MinValue),
         ["sprk_engineruleref"] = p.RuleKey,
         ["sprk_engineruleversion"] = IpRenewalPeriodRules.RuleVersionText(p.RuleVersion),
-    };
+    }.Versioned("1");
 
     private EntityCollection Query(QueryExpression q)
     {
@@ -488,15 +543,20 @@ public sealed class IpRenewalPeriodWriterTests
                     var created = Copy(row);
                     created["createdby"] = new EntityReference("systemuser", Me);
                     created["modifiedby"] = new EntityReference("systemuser", Me);
+                    created.RowVersion = "1";
                     renewals[row.Id] = created;
                     break;
-                case UpdateRequest { Target: var row }:
+                case UpdateRequest { Target: var row } update:
                     var table = row.LogicalName == IpRenewalPeriodWriter.Table ? renewals : rights;
                     if (!table.TryGetValue(row.Id, out var stored))
                         throw new InvalidOperationException("Does not exist.");
+                    // Task 064a: a version-conditional update of a row whose version moved is Dataverse's ConcurrencyVersionMismatch.
+                    if (update.ConcurrencyBehavior == ConcurrencyBehavior.IfRowVersionMatches && row.RowVersion != stored.RowVersion)
+                        throw VersionMismatch();
                     foreach (var (k, v) in row.Attributes)
                         stored[k] = v;
                     stored["modifiedby"] = new EntityReference("systemuser", Me);
+                    stored.RowVersion = NextVersion(stored.RowVersion);
                     break;
                 default:
                     throw new InvalidOperationException($"Unexpected request {request.GetType().Name}.");
@@ -511,11 +571,29 @@ public sealed class IpRenewalPeriodWriterTests
             _rights[kv.Key] = kv.Value;
     }
 
+    internal static System.ServiceModel.FaultException<OrganizationServiceFault> VersionMismatch() =>
+        new(new OrganizationServiceFault { ErrorCode = unchecked((int)0x80060882), Message = "The version of the existing record doesn't match." },
+            new System.ServiceModel.FaultReason("ConcurrencyVersionMismatch"));
+
+    internal static string NextVersion(string? version) =>
+        ((version is null ? 0 : long.Parse(version, System.Globalization.CultureInfo.InvariantCulture)) + 1)
+            .ToString(System.Globalization.CultureInfo.InvariantCulture);
+
     private static Entity Copy(Entity e)
     {
-        var copy = new Entity(e.LogicalName, e.Id);
+        var copy = new Entity(e.LogicalName, e.Id) { RowVersion = e.RowVersion };
         foreach (var (k, v) in e.Attributes)
             copy[k] = v;
         return copy;
+    }
+}
+
+internal static class IpRenewalEntityTestExtensions
+{
+    /// <summary>The entity with <paramref name="version"/> as its row version (a stored row's <c>versionnumber</c>).</summary>
+    internal static Entity Versioned(this Entity e, string version)
+    {
+        e.RowVersion = version;
+        return e;
     }
 }

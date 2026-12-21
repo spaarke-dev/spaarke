@@ -82,6 +82,7 @@ internal sealed class IpRenewalPeriodWriter
     internal const string CreatedOnBehalfByColumn = "createdonbehalfby";
     internal const string ModifiedByColumn = "modifiedby";
     internal const string ModifiedOnBehalfByColumn = "modifiedonbehalfby";
+    internal const string VersionColumn = "versionnumber";
 
     internal const string RightTable = IpFamilyInvariant.RightTable;
     internal const string RightIdColumn = "sprk_iprightid";
@@ -106,7 +107,7 @@ internal sealed class IpRenewalPeriodWriter
     [
         CreatedByColumn, CreatedOnBehalfByColumn, ModifiedByColumn, ModifiedOnBehalfByColumn, RightColumn, DesignItemColumn, PeriodColumn,
         PeriodsCoveredColumn, OutcomeColumn, BasisDateColumn, BasisKindColumn, DueDateColumn, GraceEndColumn, InstructionDeadlineColumn,
-        RuleRefColumn, RuleVersionColumn,
+        RuleRefColumn, RuleVersionColumn, VersionColumn,
     ];
 
     private readonly IGenericEntityService _entities;
@@ -212,8 +213,24 @@ internal sealed class IpRenewalPeriodWriter
 
                     return Done(IpRenewalWriteOutcome.AlreadyWritten, period, id, decision.Code);
                 case IpRenewalDecisionKind.Update:
-                    await _entities.ExecuteTransactionAsync(
-                        [new UpdateRequest { Target = UpdateTarget(period, id) }, .. RightUpdate(period)], ct).ConfigureAwait(false);
+                    // Task 064a (uac-r2 U6): the update is conditional on the version read, so a row W5 decided in between is never
+                    // overwritten: a mismatch is retryable (Unavailable ip_renewal.changed), and the re-send reads and judges it again. No
+                    // version read means no condition can be set: nothing is written blind.
+                    if (atId?.RowVersion is not { Length: > 0 } version)
+                        return Unavailable(period, id, IpRenewalPeriodRules.UnavailableCode, null);
+                    try
+                    {
+                        await _entities.ExecuteTransactionAsync(
+                            [
+                                new UpdateRequest { Target = UpdateTarget(period, id, version), ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches },
+                                .. RightUpdate(period),
+                            ], ct).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (DataverseConcurrencyFault.IsVersionMismatch(ex))
+                    {
+                        return Unavailable(period, id, IpRenewalPeriodRules.ChangedCode, ex);
+                    }
+
                     if (decision.Restored)
                     {
                         _logger.LogWarning("[IP-RENEWAL] engine values restored | RightId: {RightId} | RenewalId: {RenewalId} | Code: {Code}",
@@ -272,10 +289,11 @@ internal sealed class IpRenewalPeriodWriter
         return true;
     }
 
-    /// <summary>The update of an open row: the engine-only columns only, never the owner, basis facts or any user column.</summary>
-    private static Entity UpdateTarget(IpRenewalPeriod period, Guid id)
+    /// <summary>The update of an open row: the engine-only columns only, never the owner, basis facts or any user column; conditional on
+    /// <paramref name="version"/>, the row version read (task 064a).</summary>
+    private static Entity UpdateTarget(IpRenewalPeriod period, Guid id, string version)
     {
-        var row = new Entity(Table, id);
+        var row = new Entity(Table, id) { RowVersion = version };
         SetEngineColumns(row, period);
         return row;
     }
@@ -362,6 +380,7 @@ internal sealed class IpRenewalPeriodWriter
         InstructionDeadline = DateOf(e, InstructionDeadlineColumn),
         EngineRuleRef = e.GetAttributeValue<string>(RuleRefColumn),
         EngineRuleVersion = e.GetAttributeValue<string>(RuleVersionColumn),
+        RowVersion = e.RowVersion,
     };
 
     private static DateOnly? DateOf(Entity e, string column) =>

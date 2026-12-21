@@ -26,6 +26,9 @@ internal sealed record IpRenewalRow : IIpRenewalHistoryRow
     public DateOnly? InstructionDeadline { get; init; }
     public string? EngineRuleRef { get; init; }
     public string? EngineRuleVersion { get; init; }
+
+    /// <summary>The row version read with the row (<c>versionnumber</c>); every update is conditional on it (task 064a, uac-r2 U6).</summary>
+    public string? RowVersion { get; init; }
 }
 
 /// <summary>What W3 does with a period.</summary>
@@ -106,6 +109,14 @@ internal static class IpRenewalPeriodRules
 
     /// <summary>Retryable: a read or write faulted (or the lease store could not be reached).</summary>
     internal const string UnavailableCode = "ip_renewal.unavailable";
+
+    /// <summary>Retryable (task 064a, uac-r2 U6): the row changed after it was read (its version-conditional update met another version);
+    /// nothing was written, and the retry reads and judges the row again.</summary>
+    internal const string ChangedCode = "ip_renewal.changed";
+
+    /// <summary>Final (task 064a, owner 2026-12-19): a period after an abandoned period (ABANDON or DO_NOT_RENEW, outcome Abandoned) is never
+    /// written. The engine plans nothing after it; this is the backstop.</summary>
+    internal const string AfterAbandonCode = "ip_renewal.after_abandon";
 
     /// <summary>Warning on an Update: the row had been touched by someone other than the application, and W3 restored the engine's values.</summary>
     internal const string EngineValueRestoredCode = "ip_renewal.engine_value_restored";
@@ -250,6 +261,11 @@ internal static class IpRenewalPeriodRules
 
         if (LastRecordedPeriod(trusted) is { } last && period.PeriodNumber <= last)
             return new IpRenewalDecision(IpRenewalDecisionKind.Refuse, PeriodRecordedCode);
+
+        // Task 064a (owner 2026-12-19, rules-engine reply (c)): nothing follows an abandoned period. Judged on the trusted rows only, at the
+        // period their W3 id encodes.
+        if (trusted.Any(t => t.Row.Outcome == IpFactCodes.OutcomeAbandoned && t.Period < period.PeriodNumber))
+            return new IpRenewalDecision(IpRenewalDecisionKind.Refuse, AfterAbandonCode);
         if (trusted.Any(t => IpFactCodes.IsOpenOutcome(t.Row.Outcome)))
             return new IpRenewalDecision(IpRenewalDecisionKind.Refuse, PeriodNotOpenCode);
 

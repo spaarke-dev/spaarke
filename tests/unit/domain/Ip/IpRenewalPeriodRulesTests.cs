@@ -177,6 +177,23 @@ public class IpRenewalPeriodRulesTests
     }
 
     [Fact]
+    public void APeriodAfterAnAbandonedPeriod_IsRefusedAfterAbandon_AndAPaidPeriodDoesNotBlock()
+    {
+        // Task 064a (owner 2026-12-19): ABANDON and DO_NOT_RENEW both leave outcome Abandoned; nothing is written after it.
+        var abandoned = IpRenewalSamples.RowFor(IpRenewalSamples.Period(4)) with { Outcome = IpFactCodes.OutcomeAbandoned };
+        var paid = IpRenewalSamples.RowFor(IpRenewalSamples.Period(4)) with { Outcome = IpFactCodes.OutcomePaid };
+
+        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(5), Me, null, [abandoned])
+            .Should().Be(new IpRenewalDecision(IpRenewalDecisionKind.Refuse, IpRenewalPeriodRules.AfterAbandonCode));
+        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(9), Me, null, [abandoned]).Code.Should().Be(IpRenewalPeriodRules.AfterAbandonCode);
+        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(5), Me, null, [paid]).Kind.Should().Be(IpRenewalDecisionKind.Create);
+
+        // A row a person created is no evidence either way.
+        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(5), Me, null, [abandoned with { CreatedBy = Person }])
+            .Kind.Should().Be(IpRenewalDecisionKind.Create);
+    }
+
+    [Fact]
     public void TheOpenPeriodScan_ReadsAW3RowsPeriodFromItsId_NotFromTheStoredNumber()
     {
         // W3's open row of period 3, its stored number edited to 4: the engine's period 4 is still a second open period.
