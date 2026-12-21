@@ -18,13 +18,17 @@ namespace Spaarke.Dataverse.Invariants;
 /// (<see cref="AppOnlyColumnArm.BffOwnedCommunication"/>), then, on every table, the owner (<see cref="AppOnlyColumnArm.Owner"/>)
 /// and the creator (<see cref="AppOnlyColumnArm.Creator"/>). Each arm answers the first payload key that matches, in payload
 /// order.</para>
-/// <para><b>Normalisation, as the BFF has it today.</b> Every key is normalised once (<see cref="ServerOwnedColumnRule.NormalizeColumn"/>).
-/// The narrowing, link, document, secure-root, access-column, owner and creator arms match that form. The writer-only and
-/// communication arms normalise it again and trim it (<c>NormalizeColumn(column).Trim()</c>), exactly as the BFF's
-/// <c>RecordTableRules.RefuseWriterOnlyColumns</c> and <c>ServerOwnedColumnRule.BffOwnedCommunicationColumnIn</c> did when
-/// <c>RefuseAppOnlyWrite</c> handed them its normalised keys. So <c>"sprk_sentby @odata.bind"</c> is refused by the communication
-/// arm but not by the owner arm's equivalent form. Kept on purpose in this commit, which must change no answer
-/// (<c>RefuseAppOnlyWriteCharacterizationTests</c>); task 015 slice 4b commit 3 normalises in one place.</para>
+/// <para><b>One normalisation (task 015 slice 4b commit 3, proposal B').</b> Every key is normalised once, before any arm, to
+/// <c>ServerOwnedColumnRule.NormalizeColumn(key).Trim()</c>, and every arm matches that same column. No arm normalises again.
+/// Before commit 3 only the writer-only and communication arms trimmed, so <c>"sprk_sentby @odata.bind"</c> was refused while
+/// <c>"sprk_standinggrant @odata.bind"</c> was not; now every arm sees the trimmed form, so a padded or annotated protected key
+/// keeps its arm's code.</para>
+/// <para><b>Malformed keys last (proposal B').</b> When no arm refused, the first key in payload order whose RAW form is not a
+/// well-formed write key (<see cref="ServerOwnedColumnRule.TryNormalizeWellFormedColumn"/>: whitespace, a non-ASCII character,
+/// an <c>@</c> suffix other than <c>@odata.bind</c>, the empty key, a bare <c>_value</c>) refuses the payload
+/// (<see cref="AppOnlyColumnArm.Malformed"/>, <see cref="Codes.Malformed"/>), naming the key exactly as given. So no malformed
+/// key reaches the write, and a key that names a protected column still carries that column's code. Only the
+/// <see cref="AppOnlyColumnArm.Undecided"/> input check comes before the arms.</para>
 /// <para><b>Fails closed (uac-r2 condition 2).</b> A null table, access-column set or writer-only set answers
 /// <see cref="AppOnlyColumnArm.Undecided"/>, never "no refusal". Pure: no I/O, no clock, no logging.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <c>InheritedAccessPermission.RefuseAppOnlyWrite</c>, which the
@@ -65,6 +69,10 @@ public static class AppOnlyColumnRule
         /// <summary><see cref="AppOnlyColumnArm.Creator"/> (<c>InheritedAccessPermission.AppOnlyCreatorWriteReasonCode</c>).</summary>
         public const string Creator = "sdap.access.creator_server_only";
 
+        /// <summary><see cref="AppOnlyColumnArm.Malformed"/>: a payload key is not a well-formed write key
+        /// (<see cref="ServerOwnedColumnRule.TryNormalizeWellFormedColumn"/>), so nothing is written.</summary>
+        public const string Malformed = "sdap.access.column_key_malformed";
+
         /// <summary><see cref="AppOnlyColumnArm.Undecided"/>: an input was missing, so the rule refused (fail closed).</summary>
         public const string Undecided = "sdap.access.column_rule_undecided";
     }
@@ -99,7 +107,9 @@ public static class AppOnlyColumnRule
             return new AppOnlyColumnHit(AppOnlyColumnArm.Undecided, given.Count > 0 ? given[0] ?? string.Empty : string.Empty);
         }
 
-        var columns = given.Select(ServerOwnedColumnRule.NormalizeColumn).ToList();
+        // One normalisation for every arm (proposal B'): the logical name, trimmed. No arm normalises again.
+        var columns = given.Select(key => ServerOwnedColumnRule.NormalizeColumn(key).Trim()).ToList();
+
         var isDocument = string.Equals(table, RecordColumnSets.DocumentTable, StringComparison.OrdinalIgnoreCase);
 
         // The narrowing value and record (document, communication), and a document's submission marker. Ordinal: the key is
@@ -132,15 +142,14 @@ public static class AppOnlyColumnRule
             return new AppOnlyColumnHit(AppOnlyColumnArm.AccessColumn, access);
         }
 
-        // Every identity from here. The writer-only and communication arms normalise the normalised key again and trim it, as
-        // the BFF's RecordTableRules.RefuseWriterOnlyColumns and BffOwnedCommunicationColumnIn did (see the remarks).
-        if (writerOnlyColumns.Count > 0
-            && columns.Select(c => ServerOwnedColumnRule.NormalizeColumn(c).Trim()).FirstOrDefault(writerOnlyColumns.Contains) is { } writerOnly)
+        // Every identity from here, on the same classified columns (no second normalisation).
+        if (writerOnlyColumns.Count > 0 && columns.FirstOrDefault(writerOnlyColumns.Contains) is { } writerOnly)
         {
             return new AppOnlyColumnHit(AppOnlyColumnArm.WriterOnly, writerOnly);
         }
 
-        if (ServerOwnedColumnRule.BffOwnedCommunicationColumnIn(table, columns) is { } communication)
+        if (RecordColumnSets.BffOwnedCommunicationColumns.TryGetValue(table.Trim(), out var communicationColumns)
+            && columns.FirstOrDefault(communicationColumns.Contains) is { } communication)
         {
             return new AppOnlyColumnHit(AppOnlyColumnArm.BffOwnedCommunication, communication);
         }
@@ -153,6 +162,15 @@ public static class AppOnlyColumnRule
         if (columns.FirstOrDefault(RecordColumnSets.CreatorColumns.Contains) is { } creator)
         {
             return new AppOnlyColumnHit(AppOnlyColumnArm.Creator, creator);
+        }
+
+        // After every arm (proposal B'): the first key whose raw form is not a well-formed write key refuses the payload, as given.
+        foreach (var key in given)
+        {
+            if (!ServerOwnedColumnRule.TryNormalizeWellFormedColumn(key, out _))
+            {
+                return new AppOnlyColumnHit(AppOnlyColumnArm.Malformed, key ?? string.Empty);
+            }
         }
 
         return null;
@@ -189,20 +207,25 @@ public enum AppOnlyColumnArm
     /// <summary>A row's creator (<see cref="RecordColumnSets.CreatorColumns"/>), on every table.</summary>
     Creator,
 
+    /// <summary>A payload key that is not a well-formed write key (<see cref="ServerOwnedColumnRule.TryNormalizeWellFormedColumn"/>);
+    /// asked after every other arm, so only when none refused (proposal B').</summary>
+    Malformed,
+
     /// <summary>An input was missing, so nothing could be decided; the caller refuses (fail closed).</summary>
     Undecided,
 }
 
 /// <summary>The first column arm a payload trips, and the column it names.</summary>
 /// <param name="Arm">The arm that refused.</param>
-/// <param name="Column">The column, as the arm matched it: the normalised key (for <see cref="AppOnlyColumnArm.WriterOnly"/> and
-/// <see cref="AppOnlyColumnArm.BffOwnedCommunication"/>, normalised again and trimmed); for <see cref="AppOnlyColumnArm.Undecided"/>,
-/// the first key as given, or the empty string.</param>
+/// <param name="Column">The column, as the arm matched it: the normalised, trimmed key; for <see cref="AppOnlyColumnArm.Malformed"/>, the malformed
+/// key exactly as given (the empty string for a null key); for <see cref="AppOnlyColumnArm.Undecided"/>, the first key as given, or
+/// the empty string.</param>
 public sealed record AppOnlyColumnHit(AppOnlyColumnArm Arm, string Column)
 {
     /// <summary>The refusal code of <see cref="Arm"/> (<see cref="AppOnlyColumnRule.Codes"/>).</summary>
     public string Code => Arm switch
     {
+        AppOnlyColumnArm.Malformed => AppOnlyColumnRule.Codes.Malformed,
         AppOnlyColumnArm.Narrowing => AppOnlyColumnRule.Codes.Narrowing,
         AppOnlyColumnArm.DocumentLink => AppOnlyColumnRule.Codes.DocumentLink,
         AppOnlyColumnArm.DocumentBffColumn => AppOnlyColumnRule.Codes.DocumentBffColumn,

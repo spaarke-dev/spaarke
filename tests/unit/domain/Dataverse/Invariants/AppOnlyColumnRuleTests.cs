@@ -61,6 +61,8 @@ public class AppOnlyColumnRuleTests
     [InlineData("sprk_standinggrant@odata.bind")]
     [InlineData("_sprk_standinggrant_value")]
     [InlineData(" sprk_standinggrant ")]
+    [InlineData(" sprk_standinggrant @odata.bind")]                            // uac-r2 B' (a): an ASCII @ with a space before it
+    [InlineData("sprk_standinggrant@OData.Community.Display.V1.FormattedValue")] // uac-r2 B' (b): an annotation suffix
     public void TheAccessColumnArm_Fires(string key)
     {
         Ask("contact", ["firstname", key], accessColumns: RecordColumnSets.ContactAccessColumns)
@@ -73,6 +75,7 @@ public class AppOnlyColumnRuleTests
     [InlineData("sprk_DirectRecipient@odata.bind")]
     [InlineData("_sprk_directrecipient_value")]
     [InlineData(" sprk_directrecipient ")]
+    [InlineData("sprk_directrecipient @odata.bind")]
     public void TheCommunicationArm_Fires(string key)
     {
         Ask("SPRK_Communication", ["sprk_subject", key])
@@ -99,8 +102,6 @@ public class AppOnlyColumnRuleTests
     [InlineData("sprk_communication", "sprk_filepath")]
     [InlineData("sprk_event", "sprk_accesspermission")]
     [InlineData("sprk_event", "sprk_sentby")]
-    [InlineData("sprk_plaintable", "_value")]
-    [InlineData("sprk_plaintable", "")]
     public void AControlColumn_IsNotRefused(string table, string key)
     {
         Ask(table, [key], isSecureRoot: table == "sprk_matter").Should().BeNull();
@@ -184,16 +185,238 @@ public class AppOnlyColumnRuleTests
             .Should().Be(new AppOnlyColumnHit(AppOnlyColumnArm.Owner, "ownerid"), "the owner arm comes before the creator arm");
     }
 
-    // ── Normalisation as it stands (commit 3 changes it) ─────────────────────────────────────────────────────────
+    // ── Malformed keys (task 015 slice 4b commit 3, uac-r2 proposal B') ─────────────────────────────────────────
+    // Every arm runs first on NormalizeColumn(key).Trim(); only when none refused does a key whose RAW form is not well-formed
+    // refuse the payload as Malformed, for every identity.
 
-    [Fact(DisplayName = "Task 015 4b commit 2: only the writer-only and communication arms trim after normalising (a space before the @), as the BFF did")]
-    public void OnlyTheWriterOnlyAndCommunicationArms_TrimAfterNormalising()
+    /// <summary>The malformed forms of a column, each a key whose raw form is not a well-formed write key.</summary>
+    private static string[] MalformedFormsOf(string column) =>
+    [
+        " " + column,                                          // leading space
+        column + " ",                                          // trailing space
+        column[..5] + " " + column[5..],                       // inner space
+        column + " @odata.bind",                               // a space before the suffix
+        column + "\uFF20odata.bind",                           // fullwidth ＠
+        column + "\u00A0",                                     // a non-breaking space
+        column + "@odata.type",                                // another @ suffix
+        column + "@OData.Community.Display.V1.FormattedValue", // an annotation suffix
+        column + "é",                                          // any other non-ASCII character
+    ];
+
+    public static TheoryData<string, string> MalformedKeysNamingNoProtectedColumn()
     {
-        Ask("sprk_communication", ["sprk_sentby @odata.bind"])
-            .Should().Be(new AppOnlyColumnHit(AppOnlyColumnArm.BffOwnedCommunication, "sprk_sentby"));
-        Ask("sprk_event", ["sprk_rulekey @odata.bind"], writerOnlyColumns: RecordColumnSets.EventWriterOnlyColumns)
-            .Should().Be(new AppOnlyColumnHit(AppOnlyColumnArm.WriterOnly, "sprk_rulekey"));
-        Ask("sprk_plaintable", ["ownerid @odata.bind"]).Should().BeNull("the owner arm matches the normalised key untrimmed (commit 3 fixes this)");
+        var data = new TheoryData<string, string>();
+        foreach (var table in new[] { "contact", "sprk_communication", "sprk_plaintable" })
+        {
+            foreach (var key in MalformedFormsOf("sprk_name"))
+                data.Add(table, key);
+        }
+
+        return data;
+    }
+
+    [Theory(DisplayName = "Task 015 4b commit 3 (B' (c)): a malformed key naming no protected column is refused as Malformed, the key as given, for every identity (must-fire)")]
+    [MemberData(nameof(MalformedKeysNamingNoProtectedColumn))]
+    public void AMalformedKey_NamingNoProtectedColumn_IsRefusedAsMalformed(string table, string key)
+    {
+        foreach (var appOnly in new[] { true, false })
+        {
+            Ask(table, ["sprk_description", key], appOnly, accessColumns: table == "contact" ? RecordColumnSets.ContactAccessColumns : null)
+                .Should().Be(new AppOnlyColumnHit(AppOnlyColumnArm.Malformed, key), $"appOnly={appOnly}");
+        }
+    }
+
+    /// <summary>
+    /// What B' answers for each malformed form of a protected column: the arm's code when <c>NormalizeColumn(key).Trim()</c> is
+    /// the column (surrounding whitespace, a non-breaking space, a space before the @, any ASCII @ suffix), otherwise Malformed
+    /// (inner whitespace, a fullwidth ＠, which NormalizeColumn does not cut at, and another non-ASCII character).
+    /// </summary>
+    public static TheoryData<string, string, bool> MalformedFormsOfProtectedColumns()
+    {
+        var data = new TheoryData<string, string, bool>();
+        foreach (var (table, column) in new[] { ("contact", "sprk_standinggrant"), ("sprk_communication", "sprk_sentby") })
+        {
+            foreach (var key in MalformedFormsOf(column))
+            {
+                var reachesTheArm = ServerOwnedColumnRule.NormalizeColumn(key).Trim() == column;
+                data.Add(table, key, reachesTheArm);
+            }
+        }
+
+        return data;
+    }
+
+    [Theory(DisplayName = "Task 015 4b commit 3 (B'): a malformed form of a protected column keeps the arm's code when it normalises to the column, else is Malformed")]
+    [MemberData(nameof(MalformedFormsOfProtectedColumns))]
+    public void AMalformedFormOfAProtectedColumn_KeepsTheArmsCode_WhenItNormalisesToTheColumn(string table, string key, bool reachesTheArm)
+    {
+        var isContact = table == "contact";
+        var hit = Ask(table, ["sprk_description", key], accessColumns: isContact ? RecordColumnSets.ContactAccessColumns : null);
+
+        hit.Should().Be(reachesTheArm
+            ? new AppOnlyColumnHit(isContact ? AppOnlyColumnArm.AccessColumn : AppOnlyColumnArm.BffOwnedCommunication,
+                isContact ? "sprk_standinggrant" : "sprk_sentby")
+            : new AppOnlyColumnHit(AppOnlyColumnArm.Malformed, key));
+    }
+
+    [Fact(DisplayName = "Task 015 4b commit 3 (B'): which malformed forms of a protected column keep the arm's code, pinned")]
+    public void WhichMalformedForms_KeepTheArmsCode_ArePinned()
+    {
+        // Pinned so a change to NormalizeColumn shows here: these normalise (trimmed) to the column; the rest do not.
+        MalformedFormsOf("sprk_standinggrant").Where(k => ServerOwnedColumnRule.NormalizeColumn(k).Trim() == "sprk_standinggrant")
+            .Should().Equal(
+                " sprk_standinggrant", "sprk_standinggrant ", "sprk_standinggrant @odata.bind", "sprk_standinggrant\u00A0",
+                "sprk_standinggrant@odata.type", "sprk_standinggrant@OData.Community.Display.V1.FormattedValue");
+
+        Ask("contact", ["sprk_standinggrant\uFF20odata.bind"], accessColumns: RecordColumnSets.ContactAccessColumns)
+            .Should().Be(new AppOnlyColumnHit(AppOnlyColumnArm.Malformed, "sprk_standinggrant\uFF20odata.bind"),
+                "a fullwidth ＠ is not an @, so the key names no column and is malformed (uac-r2 B' (a), the fullwidth variant)");
+        Ask("contact", ["sprk_ standinggrant"], accessColumns: RecordColumnSets.ContactAccessColumns)
+            .Should().Be(new AppOnlyColumnHit(AppOnlyColumnArm.Malformed, "sprk_ standinggrant"));
+        Ask("sprk_communication", ["sprk_sentbyé"]).Should().Be(new AppOnlyColumnHit(AppOnlyColumnArm.Malformed, "sprk_sentbyé"));
+    }
+
+    [Theory(DisplayName = "Task 015 4b commit 3: a key with no column (empty, bare _value, __value) is refused as Malformed on every table (must-fire)")]
+    [InlineData("contact", "")]
+    [InlineData("contact", "_value")]
+    [InlineData("contact", "_VALUE")]
+    [InlineData("contact", "__value")]
+    [InlineData("contact", "_value@odata.bind")]
+    [InlineData("contact", "@odata.bind")]
+    [InlineData("sprk_communication", "")]
+    [InlineData("sprk_communication", "_value")]
+    [InlineData("sprk_communication", "__value")]
+    [InlineData("sprk_plaintable", "")]
+    [InlineData("sprk_plaintable", "_value")]
+    [InlineData("sprk_plaintable", "__value")]
+    public void AKeyWithNoColumn_IsRefusedAsMalformed(string table, string key)
+    {
+        foreach (var appOnly in new[] { true, false })
+        {
+            Ask(table, [key], appOnly, accessColumns: table == "contact" ? RecordColumnSets.ContactAccessColumns : null)
+                .Should().Be(new AppOnlyColumnHit(AppOnlyColumnArm.Malformed, key));
+        }
+    }
+
+    [Fact(DisplayName = "Task 015 4b commit 3: a null key is refused as Malformed, named as the empty string (must-fire)")]
+    public void ANullKey_IsRefusedAsMalformed()
+    {
+        AppOnlyColumnRule.FirstRefusal("sprk_plaintable", ["sprk_name", null!], true, false, None, None)
+            .Should().Be(new AppOnlyColumnHit(AppOnlyColumnArm.Malformed, string.Empty));
+    }
+
+    [Fact(DisplayName = "Task 015 4b commit 3 (B'): every arm sees the trimmed-equivalent form of its column and refuses it with its own code (replaces commit 2's pin)")]
+    public void EveryArm_SeesTheTrimmedEquivalentForm_WithItsOwnCode()
+    {
+        // One column per arm, with the inputs that make the arm fire on its plain form.
+        var arms = new (string Table, string Column, bool SecureRoot, IReadOnlySet<string>? Access, IReadOnlySet<string>? WriterOnly, AppOnlyColumnArm Arm)[]
+        {
+            ("sprk_document", "sprk_accesspermission", false, null, null, AppOnlyColumnArm.Narrowing),
+            ("sprk_document", "sprk_parentdocument", false, null, null, AppOnlyColumnArm.DocumentLink),
+            ("sprk_document", "sprk_filepath", false, null, null, AppOnlyColumnArm.DocumentBffColumn),
+            ("sprk_matter", "sprk_issecure", true, null, null, AppOnlyColumnArm.SecureRoot),
+            ("contact", "sprk_standinggrant", false, RecordColumnSets.ContactAccessColumns, null, AppOnlyColumnArm.AccessColumn),
+            ("sprk_event", "sprk_rulekey", false, null, RecordColumnSets.EventWriterOnlyColumns, AppOnlyColumnArm.WriterOnly),
+            ("sprk_communication", "sprk_sentby", false, null, null, AppOnlyColumnArm.BffOwnedCommunication),
+            ("sprk_plaintable", "ownerid", false, null, null, AppOnlyColumnArm.Owner),
+            ("sprk_plaintable", "sprk_createdbycontact", false, null, null, AppOnlyColumnArm.Creator),
+        };
+
+        foreach (var (table, column, secureRoot, access, writerOnly, arm) in arms)
+        {
+            foreach (var key in new[] { column, " " + column, column + " ", " " + column + " ", column + " @odata.bind", " " + column + "@odata.bind" })
+            {
+                Ask(table, [key], isSecureRoot: secureRoot, accessColumns: access, writerOnlyColumns: writerOnly)
+                    .Should().Be(new AppOnlyColumnHit(arm, column), $"'{key}' on {table} reaches its arm, whichever arm that is");
+            }
+        }
+    }
+
+    [Fact(DisplayName = "Task 015 4b commit 3 (B' (d)): with a malformed key and a protected column in one payload, the arm's code wins in either order")]
+    public void AProtectedColumn_WinsOverAMalformedKey_InEitherOrder()
+    {
+        foreach (var appOnly in new[] { true, false })
+        {
+            Ask("sprk_communication", ["sprk_name\uFF20odata.bind", "sprk_sentby"], appOnly)
+                .Should().Be(new AppOnlyColumnHit(AppOnlyColumnArm.BffOwnedCommunication, "sprk_sentby"), "malformed key first");
+            Ask("sprk_communication", ["sprk_sentby", "sprk_name\uFF20odata.bind"], appOnly)
+                .Should().Be(new AppOnlyColumnHit(AppOnlyColumnArm.BffOwnedCommunication, "sprk_sentby"), "malformed key last");
+        }
+
+        Ask("contact", ["sprk_na me", "sprk_standinggrant"], accessColumns: RecordColumnSets.ContactAccessColumns)
+            .Should().Be(new AppOnlyColumnHit(AppOnlyColumnArm.AccessColumn, "sprk_standinggrant"));
+        Ask("contact", ["sprk_standinggrant", "sprk_na me"], accessColumns: RecordColumnSets.ContactAccessColumns)
+            .Should().Be(new AppOnlyColumnHit(AppOnlyColumnArm.AccessColumn, "sprk_standinggrant"));
+        Ask("sprk_document", ["sprk_name ", "sprk_accesspermission"])
+            .Should().Be(new AppOnlyColumnHit(AppOnlyColumnArm.Narrowing, "sprk_accesspermission"));
+    }
+
+    [Fact(DisplayName = "Task 015 4b commit 3 (B'): one clean key and one malformed key are refused, for every identity; the first malformed key is named")]
+    public void ACleanKeyAndAMalformedKey_AreRefused_ForEveryIdentity()
+    {
+        foreach (var appOnly in new[] { true, false })
+        {
+            Ask("sprk_plaintable", ["sprk_name", "sprk_other "], appOnly)
+                .Should().Be(new AppOnlyColumnHit(AppOnlyColumnArm.Malformed, "sprk_other "));
+            Ask("sprk_plaintable", ["sprk_name@odata.type", "sprk_name", "sprk_other "], appOnly)
+                .Should().Be(new AppOnlyColumnHit(AppOnlyColumnArm.Malformed, "sprk_name@odata.type"), "the first malformed key, in payload order");
+        }
+    }
+
+    [Fact(DisplayName = "Task 015 4b commit 3: a missing input is still Undecided before a malformed key is looked at")]
+    public void AMissingInput_IsUndecided_BeforeAMalformedKey()
+    {
+        AppOnlyColumnRule.FirstRefusal("contact", [" bad key"], true, false, null, None)
+            .Should().Be(new AppOnlyColumnHit(AppOnlyColumnArm.Undecided, " bad key"));
+    }
+
+    [Theory(DisplayName = "Task 015 4b commit 3: the three well-formed forms are not malformed; they reach the arm (must-not-fire)")]
+    [InlineData("contact", "SpRk_StandingGrant", AppOnlyColumnArm.AccessColumn, "sprk_standinggrant")]
+    [InlineData("contact", "sprk_StandingGrant@odata.bind", AppOnlyColumnArm.AccessColumn, "sprk_standinggrant")]
+    [InlineData("contact", "sprk_standinggrant@ODATA.BIND", AppOnlyColumnArm.AccessColumn, "sprk_standinggrant")]
+    [InlineData("contact", "_sprk_standinggrant_value", AppOnlyColumnArm.AccessColumn, "sprk_standinggrant")]
+    [InlineData("sprk_communication", "SPRK_SentBy", AppOnlyColumnArm.BffOwnedCommunication, "sprk_sentby")]
+    [InlineData("sprk_communication", "sprk_SentBy@odata.bind", AppOnlyColumnArm.BffOwnedCommunication, "sprk_sentby")]
+    [InlineData("sprk_communication", "_sprk_sentby_value", AppOnlyColumnArm.BffOwnedCommunication, "sprk_sentby")]
+    [InlineData("sprk_communication", "_SPRK_SENTBY_VALUE@odata.bind", AppOnlyColumnArm.BffOwnedCommunication, "sprk_sentby")]
+    public void TheWellFormedForms_ReachTheArm(string table, string key, AppOnlyColumnArm arm, string column)
+    {
+        Ask(table, [key], accessColumns: table == "contact" ? RecordColumnSets.ContactAccessColumns : null)
+            .Should().Be(new AppOnlyColumnHit(arm, column));
+    }
+
+    [Theory(DisplayName = "Task 015 4b commit 3: the three well-formed forms of a column no arm holds are not refused (must-not-fire)")]
+    [InlineData("Sprk_Name")]
+    [InlineData("sprk_name@odata.bind")]
+    [InlineData("_sprk_name_value")]
+    [InlineData("_x")]
+    public void TheWellFormedForms_OfAControlColumn_AreNotRefused(string key)
+    {
+        Ask("sprk_plaintable", ["sprk_other", key]).Should().BeNull();
+    }
+
+    [Theory(DisplayName = "Task 015 4b commit 3: the classifier maps a well-formed key exactly as NormalizeColumn does, and refuses a malformed one")]
+    [InlineData("Sprk_Name", "sprk_name")]
+    [InlineData("sprk_RegardingMatter@odata.bind", "sprk_regardingmatter")]
+    [InlineData("_sprk_regardingmatter_value", "sprk_regardingmatter")]
+    [InlineData("_SPRK_X_VALUE@odata.bind", "sprk_x")]
+    [InlineData("_x", "_x")]
+    [InlineData(" sprk_name", null)]
+    [InlineData("sprk_name\t", null)]
+    [InlineData("sprk_name@odata.bind@odata.bind", null)]
+    [InlineData("sprk_name@", null)]
+    [InlineData("1sprk_name", null)]
+    [InlineData("sprk-name", null)]
+    [InlineData("_value", null)]
+    [InlineData("__value", null)]
+    [InlineData("", null)]
+    [InlineData(null, null)]
+    public void TheClassifier_MatchesNormalizeColumn(string? key, string? expected)
+    {
+        ServerOwnedColumnRule.TryNormalizeWellFormedColumn(key, out var column).Should().Be(expected is not null);
+        column.Should().Be(expected);
+        if (expected is not null)
+            column.Should().Be(ServerOwnedColumnRule.NormalizeColumn(key!));
     }
 
     // ── Codes ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -211,6 +434,7 @@ public class AppOnlyColumnRuleTests
         new AppOnlyColumnHit(AppOnlyColumnArm.Owner, "c").Code.Should().Be("sdap.access.owner_server_only");
         new AppOnlyColumnHit(AppOnlyColumnArm.Creator, "c").Code.Should().Be("sdap.access.creator_server_only");
         new AppOnlyColumnHit(AppOnlyColumnArm.Undecided, "c").Code.Should().Be("sdap.access.column_rule_undecided");
+        new AppOnlyColumnHit(AppOnlyColumnArm.Malformed, "c").Code.Should().Be("sdap.access.column_key_malformed");
 
         InheritedAccessPermission.AppOnlyDocumentWriteReasonCode.Should().Be(AppOnlyColumnRule.Codes.Narrowing);
         InheritedAccessPermission.AppOnlyDocumentLinkWriteReasonCode.Should().Be(AppOnlyColumnRule.Codes.DocumentLink);
@@ -221,14 +445,15 @@ public class AppOnlyColumnRuleTests
         InheritedAccessPermission.BffOwnedCommunicationColumnReasonCode.Should().Be(AppOnlyColumnRule.Codes.BffOwnedCommunication);
         InheritedAccessPermission.AppOnlyOwnerWriteReasonCode.Should().Be(AppOnlyColumnRule.Codes.Owner);
         InheritedAccessPermission.AppOnlyCreatorWriteReasonCode.Should().Be(AppOnlyColumnRule.Codes.Creator);
+        InheritedAccessPermission.ColumnKeyMalformedReasonCode.Should().Be(AppOnlyColumnRule.Codes.Malformed);
     }
 
-    [Fact(DisplayName = "Task 015 4b: the arms are declared in precedence order, Undecided last")]
+    [Fact(DisplayName = "Task 015 4b: the arms are declared in precedence order, Malformed after the column arms, Undecided last")]
     public void TheArms_AreInPrecedenceOrder()
     {
         Enum.GetValues<AppOnlyColumnArm>().Should().Equal(
             AppOnlyColumnArm.Narrowing, AppOnlyColumnArm.DocumentLink, AppOnlyColumnArm.DocumentBffColumn, AppOnlyColumnArm.SecureRoot,
             AppOnlyColumnArm.AccessColumn, AppOnlyColumnArm.WriterOnly, AppOnlyColumnArm.BffOwnedCommunication, AppOnlyColumnArm.Owner,
-            AppOnlyColumnArm.Creator, AppOnlyColumnArm.Undecided);
+            AppOnlyColumnArm.Creator, AppOnlyColumnArm.Malformed, AppOnlyColumnArm.Undecided);
     }
 }

@@ -822,6 +822,24 @@ internal static class InheritedAccessPermission
     internal const string AppOnlyCreatorWriteReasonCode = Spaarke.Dataverse.Invariants.AppOnlyColumnRule.Codes.Creator;
 
     /// <summary>
+    /// Data-onboarding task 015 slice 4b commit 3 (uac-r2): the reason code when a payload names a key that is not a well-formed
+    /// write key (whitespace, a non-ASCII character, an <c>@</c> suffix other than <c>@odata.bind</c>, the empty key, a bare
+    /// <c>_value</c>; <see cref="RefuseAppOnlyWrite"/>), for every identity. Nothing is written.
+    /// </summary>
+    internal const string ColumnKeyMalformedReasonCode = Spaarke.Dataverse.Invariants.AppOnlyColumnRule.Codes.Malformed;
+
+    /// <summary>
+    /// Task 015 slice 4b commit 3 (field-mapping-r1): the words every field-mapping path uses when a rule is skipped because its
+    /// target is refused with <see cref="ColumnKeyMalformedReasonCode"/> (the push's selection, its per-child loop and the
+    /// create-time mapping). Only that rule is skipped; the code is kept in the message as the other skips keep theirs.
+    /// </summary>
+    internal static string MalformedMappingTargetSkipped(string target) =>
+        $"The rule's target '{ShownKey(target)}' is not a valid column name, so the rule was skipped ({ColumnKeyMalformedReasonCode}).";
+
+    /// <summary>The most characters of a malformed key the refusal's reason shows (<see cref="ShownKey"/>).</summary>
+    private const int ShownKeyMaxLength = 64;
+
+    /// <summary>
     /// #2247: a row's owner, in every column Dataverse names it by. The owner decides who may read the row, and the BFF app
     /// user is a System Administrator, so an app-only write of <c>ownerid</c> re-owns any row (permanently on a standard
     /// record; under a secure root the reconciler puts it back within minutes). Its writers are the BFF's typed ones (the
@@ -1453,7 +1471,8 @@ internal static class InheritedAccessPermission
     /// then a secure root's columns; then a non-root table's access columns; then, on every table and for every identity, a
     /// writer-only column (<c>RecordTableRule.WriterOnlyColumns</c>, task 165d); then, on a communication or its thread, its
     /// BFF-owned columns (fm task 054b, every identity); then, on every table, the owner, then the creator; then, for a
-    /// playbook write, a root's Assigned-To columns.</para>
+    /// playbook write, a root's Assigned-To columns; then, last and for every identity, a payload key that is not a well-formed
+    /// write key (<see cref="ColumnKeyMalformedReasonCode"/>, task 015 slice 4b commit 3, proposal B').</para>
     /// </summary>
     /// <returns>The refusal (nothing is written), or <see langword="null"/> when the write may proceed.</returns>
     /// <param name="table">The table the write names (trimmed here).</param>
@@ -1487,9 +1506,12 @@ internal static class InheritedAccessPermission
         // a communication's narrowing, a document's D7 links and BFF-owned columns, a secure root's columns, the table's access
         // columns, its writer-only columns, the BFF-owned communication columns, the owner, the creator), are ONE pure rule in
         // Spaarke.Dataverse, which the onboarding bulk checks read too. This method passes the per-table inputs only the BFF knows
-        // and keeps every reason wording. The keys go as given: the rule normalises them itself.
+        // and keeps every reason wording. The keys go as given: the rule normalises them itself, once, and refuses a malformed
+        // one only when no arm did (task 015 slice 4b commit 3, proposal B').
         var given = keys as IReadOnlyList<string> ?? keys.ToList();
-        var columns = given.Select(SecureRootInheritance.NormalizeColumn).ToList();
+        // Proposal B' (task 015 slice 4b commit 3): the one normalisation the shared rule's arms use, so the Assigned-To arm below
+        // sees the same column.
+        var columns = given.Select(key => SecureRootInheritance.NormalizeColumn(key).Trim()).ToList();
         var hit = Spaarke.Dataverse.Invariants.AppOnlyColumnRule.FirstRefusal(
             trimmed,
             given,
@@ -1501,6 +1523,11 @@ internal static class InheritedAccessPermission
         switch (hit?.Arm)
         {
             case null:
+                break;
+
+            // Task 015 slice 4b commit 3 (proposal B'): no column arm refused, but a key is not a well-formed write key. Answered
+            // after the Assigned-To arm below, so that arm's code wins too; every identity.
+            case Spaarke.Dataverse.Invariants.AppOnlyColumnArm.Malformed:
                 break;
 
             // #4311: a communication records its own narrowing too (RecordTables), so its value and record are refused the same way.
@@ -1599,7 +1626,27 @@ internal static class InheritedAccessPermission
                 "does not give access, so it was not written");
         }
 
+        // Task 015 slice 4b commit 3 (proposal B'): last, for every identity, a key that is not a well-formed write key.
+        if (hit?.Arm == Spaarke.Dataverse.Invariants.AppOnlyColumnArm.Malformed)
+        {
+            return RecordOwnerResolution.Refused(ColumnKeyMalformedReasonCode,
+                $"the payload names a column key Spaarke does not accept ('{ShownKey(column!)}'), so nothing was written");
+        }
+
         return null;
+    }
+
+    /// <summary>
+    /// A malformed key as the refusal's reason shows it: every character outside printable ASCII (a control character, a
+    /// non-breaking space, a fullwidth <c>＠</c>) as <c>\uXXXX</c>, so the reason says what was wrong and cannot forge a line;
+    /// capped at <see cref="ShownKeyMaxLength"/> characters of the key, then <c>...</c>. Spaces are kept, inside the quotes.
+    /// </summary>
+    private static string ShownKey(string key)
+    {
+        var shown = new System.Text.StringBuilder();
+        foreach (var c in key.Length > ShownKeyMaxLength ? key[..ShownKeyMaxLength] : key)
+            shown.Append(c is >= ' ' and <= '~' ? c.ToString() : $"\\u{(int)c:X4}");
+        return key.Length > ShownKeyMaxLength ? shown.Append("...").ToString() : shown.ToString();
     }
 
     /// <summary>The empty column set, for a table with no access or writer-only columns (<see cref="RefuseAppOnlyWrite"/>).</summary>

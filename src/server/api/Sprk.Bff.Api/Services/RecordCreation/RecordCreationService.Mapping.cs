@@ -306,9 +306,12 @@ internal sealed partial class RecordCreationService
                     table, [target], InheritedAccessPermission.WriteIdentity.AppOnly) is { } refused)
             {
                 var code = refused.RefusalCode ?? InheritedAccessPermission.AppOnlyDocumentWriteReasonCode;
+                // Task 015 slice 4b commit 3: a malformed target (not a column name) gets its own words; only this rule is skipped.
                 warnings.Add(new RecordCreationWarning(RecordCreationWarning.MappingRuleSkippedCode, target,
-                    $"Field-mapping rule targeting \"{target}\" was skipped: that field is managed by the server and cannot be " +
-                    $"set by a field-mapping rule ({code})."));
+                    code == InheritedAccessPermission.ColumnKeyMalformedReasonCode
+                        ? InheritedAccessPermission.MalformedMappingTargetSkipped(target)
+                        : $"Field-mapping rule targeting \"{target}\" was skipped: that field is managed by the server and cannot be " +
+                          $"set by a field-mapping rule ({code})."));
                 continue;
             }
 

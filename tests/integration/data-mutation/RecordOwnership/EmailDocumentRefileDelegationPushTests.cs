@@ -67,7 +67,9 @@ public class EmailDocumentRefileDelegationPushTests
 
     [Theory]
     [InlineData("sprk_sourcetype")]
-    [InlineData(" SPRK_SourceType ")]
+    // Mixed case only: a stored target is trimmed once at load (MapToFieldMappingRuleEntity, slice 4b), so a padded name never
+    // reaches the push loop; padding is covered by MalformedMappingTargetTests.
+    [InlineData("SPRK_SourceType")]
     public async Task A2_APushRule_OntoADocumentsSourceType_IsSkipped_AndThePlainColumnIsPushed(string target)
     {
         // Uac-r2 review (2026-12-15): the source type decides whether a document linked to a communication is one of its email

@@ -29,7 +29,8 @@ namespace Sprk.Bff.Api.Tests.DataMutation.ChildAccessPermission;
 /// writer-only columns, the owner and creator columns), every canonical Assigned-To registry column, the six invoice money
 /// columns and the columns the access-column reason branches name, plus a control column (<c>sprk_name</c>) and the key forms
 /// <see cref="SecureRootInheritance.NormalizeColumn"/> maps (case, <c>@odata.bind</c> and other <c>@</c> suffixes,
-/// <c>_{column}_value</c>, surrounding spaces, a space before the <c>@</c>, a bare <c>_value</c>, the empty key). IDENTITIES
+/// <c>_{column}_value</c>, surrounding spaces, a space before the <c>@</c>, a bare <c>_value</c>, the empty key), then, appended
+/// after the sorted list (task 015 slice 4b commit 3), the malformed forms of <see cref="MalformedColumns"/>. IDENTITIES
 /// are every <see cref="WriteIdentity"/>. Every table × single-column payload × identity is asked, then multi-column payloads
 /// that exercise the precedence where sets overlap: for every table, each pair of arms that applies to it, the
 /// lower-precedence column first (computed), and a short fixed list.</para>
@@ -105,6 +106,7 @@ public class RefuseAppOnlyWriteCharacterizationTests
             InheritedAccessPermission.AppOnlyOwnerWriteReasonCode,
             InheritedAccessPermission.AppOnlyCreatorWriteReasonCode,
             InheritedAccessPermission.PlaybookAssignedToWriteReasonCode,
+            InheritedAccessPermission.ColumnKeyMalformedReasonCode,
         ];
 
         foreach (var code in codes)
@@ -195,8 +197,31 @@ public class RefuseAppOnlyWriteCharacterizationTests
         known.UnionWith(MembershipOptionsDefaults.CanonicalAccessConferringRegistry.Values
             .SelectMany(columns => columns.Select(c => c.Field)));
 
-        return [.. known.Order(StringComparer.Ordinal)];
+        // Task 015 slice 4b commit 3: the malformed key forms, appended AFTER the sorted list so every earlier header entry, line
+        // and column position is unchanged.
+        return [.. known.Order(StringComparer.Ordinal), .. MalformedColumns.Where(c => !known.Contains(c))];
     }
+
+    /// <summary>
+    /// Task 015 slice 4b commit 3: malformed key forms (<c>Spaarke.Dataverse.Invariants.ServerOwnedColumnRule.TryNormalizeWellFormedColumn</c>)
+    /// on an access column and a communication column, in this order, at the end of the column list: a fullwidth <c>＠</c>
+    /// (U+FF20), a trailing non-breaking space (U+00A0), inner whitespace, an <c>@odata.type</c> suffix and a leading space; then a
+    /// key with no column in it (<c>__value</c>).
+    /// </summary>
+    internal static readonly string[] MalformedColumns =
+    [
+        "sprk_standinggrant\uFF20odata.bind",
+        "sprk_sentby\uFF20odata.bind",
+        "sprk_standinggrant\u00A0",
+        "sprk_sentby\u00A0",
+        "sprk_standing grant",
+        "sprk_sent by",
+        "sprk_standinggrant@odata.type",
+        "sprk_sentby@odata.type",
+        " sprk_standinggrant",
+        " sprk_sentby",
+        "__value",
+    ];
 
     internal static IReadOnlyList<WriteIdentity> GeneratedIdentities() =>
         [.. Enum.GetValues<WriteIdentity>().OrderBy(i => i.ToString(), StringComparer.Ordinal)];
