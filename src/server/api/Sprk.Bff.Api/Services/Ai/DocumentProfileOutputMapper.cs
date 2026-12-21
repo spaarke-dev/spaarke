@@ -154,7 +154,7 @@ public static class DocumentProfileOutputMapper
             // the model's key: a listed column is asked under its LISTED name, the name it is written under (uac-r2); any other
             // key under its classified column, only to give the drop its reason code (it is never written). No listed column is
             // refused today; kept for its reason codes and in case the list is ever widened by mistake.
-            if (InheritedAccessPermission.RefuseAppOnlyWrite(ExternalDocumentNarrowing.DocumentTable, [column]) is { } refusal)
+            if (InheritedAccessPermission.RefuseAppOnlyWrite(ExternalDocumentNarrowing.DocumentTable, [column], logger: logger) is { } refusal)
             {
                 // A refused column is a member of the refusal's own sets, never free model text.
                 droppedKeys.Add(column);

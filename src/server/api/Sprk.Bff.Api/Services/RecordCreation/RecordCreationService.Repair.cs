@@ -246,7 +246,7 @@ internal sealed partial class RecordCreationService
         // targets the owner or the creator is never mapped: the per-rule ask (DocumentServerOwnedRefusal) skips it first, and
         // ProtectedFromMapping also holds the plain owner and creator-person names. So this only fires if the mapping ever
         // lets one through: nothing is written.
-        if (InheritedAccessPermission.RefuseAppOnlyWrite(table, patch.Keys.Where(mapped.Contains)) is { } refusedWrite)
+        if (InheritedAccessPermission.RefuseAppOnlyWrite(table, patch.Keys.Where(mapped.Contains), logger: _logger) is { } refusedWrite)
         {
             _logger.LogError("[RECORD-REPAIR] {Table} {Id}: the repair write names a column Spaarke sets ({Reason}); nothing " +
                              "was written", table, id, refusedWrite.Reason);

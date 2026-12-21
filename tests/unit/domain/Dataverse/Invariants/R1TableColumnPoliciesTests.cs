@@ -104,15 +104,22 @@ public class R1TableColumnPoliciesTests
         RecordColumnSets.CommunicationAccessRecordColumn.Should().Be(AccessInheritance.Column);
 
     [Fact]
-    public void TheEntries_AreOneRowOneCheckPerR1Table()
+    public void TheEntries_AreOneRowOneCheckThenOneRowTwoCheckPerR1Table()
     {
-        RecordInvariants.Entries.Select(e => e.TableLogicalName).Should().BeEquivalentTo(R1Tables);
-        RecordInvariants.Entries.Should().AllSatisfy(e =>
-        {
-            e.Kind.Should().Be(InvariantKind.Check);
-            e.Order.Should().Be(ServerOwnedColumnsCheck.Order);
-            e.Invariant.Should().BeOfType<ServerOwnedColumnsCheck>().Which.Name.Should().Be(ServerOwnedColumnsCheck.InvariantName);
-        });
+        // Slice 4b commit 4: per table (ordinal order), row 1 at 200 then row 2 at 210.
+        var entries = RecordInvariants.Entries;
+        entries.Should().HaveCount(2 * R1Tables.Length);
+        entries.Select(e => (e.TableLogicalName, e.Order, e.Invariant.Name)).Should().Equal(
+            R1Tables.Order(StringComparer.Ordinal).SelectMany(table => new[]
+            {
+                (table, ServerOwnedColumnsCheck.Order, ServerOwnedColumnsCheck.InvariantName),
+                (table, AccessColumnsCheck.Order, AccessColumnsCheck.InvariantName),
+            }));
+        entries.Should().AllSatisfy(e => e.Kind.Should().Be(InvariantKind.Check));
+        entries.Where(e => e.Order == ServerOwnedColumnsCheck.Order).Should().AllSatisfy(e => e.Invariant.Should().BeOfType<ServerOwnedColumnsCheck>());
+        entries.Where(e => e.Order == AccessColumnsCheck.Order).Should().AllSatisfy(e => e.Invariant.Should().BeOfType<AccessColumnsCheck>());
+        AccessColumnsCheck.InvariantName.Should().Be("AccessColumnsServerOnly");
+        AccessColumnsCheck.Order.Should().Be(210);
     }
 
     [Fact]
@@ -139,7 +146,7 @@ public class R1TableColumnPoliciesTests
             add.Should().Throw<NotSupportedException>();
         }
 
-        entries.Should().HaveCount(R1Tables.Length, "nothing was added");
+        entries.Should().HaveCount(2 * R1Tables.Length, "nothing was added");
     }
 
     [Fact]

@@ -1551,7 +1551,7 @@ public sealed partial class EmailDocumentFilingMirror
 
         // Task 188 r4e: an app-only document write asks THE refusal first. The mapping never names a D7 link, the Access
         // Permission or a BFF-owned column, so a refusal here is a mapping defect: logged, nothing written, the pass unfinished.
-        if (InheritedAccessPermission.RefuseAppOnlyWrite(DocumentTable, fields.Keys) is { } refused)
+        if (InheritedAccessPermission.RefuseAppOnlyWrite(DocumentTable, fields.Keys, logger: _logger) is { } refused)
         {
             _logger.LogError(
                 "Email-document mirror: the change to document {DocumentId} of communication {CommunicationId} was refused ({Code}); "

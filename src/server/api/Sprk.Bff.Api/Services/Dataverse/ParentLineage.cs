@@ -829,6 +829,15 @@ internal static class InheritedAccessPermission
     internal const string ColumnKeyMalformedReasonCode = Spaarke.Dataverse.Invariants.AppOnlyColumnRule.Codes.Malformed;
 
     /// <summary>
+    /// Data-onboarding task 015 slice 4b commit 4 (uac-r2 condition i): the event code of the Warning
+    /// <see cref="RefuseAppOnlyWrite"/> logs when the shared rule found a writer-only column and
+    /// <c>RecordTableRules.RefuseWriterOnlyColumns</c> then answered null (the two disagree). The write is refused
+    /// (<see cref="Spaarke.Dataverse.Invariants.AppOnlyColumnRule.Codes.Undecided"/>); the Warning names the table and the column,
+    /// never a value.
+    /// </summary>
+    internal const string WriterOnlyMismatchEventCode = "sdap.access.writer_only_mismatch";
+
+    /// <summary>
     /// Task 015 slice 4b commit 3 (field-mapping-r1): the words every field-mapping path uses when a rule is skipped because its
     /// target is refused with <see cref="ColumnKeyMalformedReasonCode"/> (the push's selection, its per-child loop and the
     /// create-time mapping). Only that rule is skipped; the code is kept in the message as the other skips keep theirs.
@@ -1478,8 +1487,14 @@ internal static class InheritedAccessPermission
     /// <param name="table">The table the write names (trimmed here).</param>
     /// <param name="keys">The payload's keys, in any form a writer sends.</param>
     /// <param name="identity">Who the write runs as; app-only unless the caller says otherwise.</param>
+    /// <param name="logger">Where the writer-only mismatch Warning goes (<see cref="WriterOnlyMismatchEventCode"/>); none when
+    /// null. It changes no answer.</param>
+    /// <param name="refuseWriterOnlyColumns">The writer-only refusal that words the writer-only arm;
+    /// <c>RecordTableRules.RefuseWriterOnlyColumns</c> when null. A test seam (task 015 slice 4b commit 4): whatever it answers,
+    /// a writer-only hit is refused, because a null answer is refused as undecided.</param>
     internal static RecordOwnerResolution? RefuseAppOnlyWrite(
-        string? table, IEnumerable<string> keys, WriteIdentity identity = WriteIdentity.AppOnly)
+        string? table, IEnumerable<string> keys, WriteIdentity identity = WriteIdentity.AppOnly, ILogger? logger = null,
+        Func<string, IReadOnlyList<string>, RecordOwnerResolution?>? refuseWriterOnlyColumns = null)
     {
         ArgumentNullException.ThrowIfNull(keys);
         var trimmed = table?.Trim();
@@ -1592,9 +1607,22 @@ internal static class InheritedAccessPermission
             // ebilling-r1 task 165d (EB-D-207; uac-r2 U1-U2, approved 2026-11-07): a column only the table's typed writer sets
             // (RecordTableRule.WriterOnlyColumns: the invoice's AP export claim). Refused for EVERY identity, the field-mapping push included,
             // and not through AccessColumns (it decides no access). Declared in RecordTableRules, which owns its code and wording: it is
-            // asked here over the same normalised keys as before, and answers the column the shared rule found. Fail closed if it does not.
+            // asked here over the same normalised keys as before, and answers the column the shared rule found. Fail closed if it does not,
+            // and log the disagreement (uac-r2 condition i, task 015 slice 4b commit 4): the two read the same registry, so it is a defect.
             case Spaarke.Dataverse.Invariants.AppOnlyColumnArm.WriterOnly:
-                return Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.RefuseWriterOnlyColumns(trimmed, columns) ?? ColumnRuleUndecided();
+            {
+                if ((refuseWriterOnlyColumns ?? Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.RefuseWriterOnlyColumns)(trimmed, columns)
+                    is { } writerOnlyRefusal)
+                {
+                    return writerOnlyRefusal;
+                }
+
+                logger?.LogWarning(
+                    "{EventCode}: the shared column rule found the writer-only column {Column} of {Table}, but the writer-only refusal "
+                    + "did not; the write was refused as undecided",
+                    WriterOnlyMismatchEventCode, column, trimmed.ToLowerInvariant());
+                return ColumnRuleUndecided();
+            }
 
             // fm task 054b: a communication's participants and thread lookup, and its thread's type and default flag, are the BFF's
             // own (BffOwnedCommunicationColumns). Every identity; asked after the app-only access columns so a column in both

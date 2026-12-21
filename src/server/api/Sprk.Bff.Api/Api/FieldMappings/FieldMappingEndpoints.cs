@@ -1739,7 +1739,7 @@ public static class FieldMappingEndpoints
                     // this loop from the endpoint: PushRuleSelection refuses it with the app-only predicate first.
                     if (Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.RefuseAppOnlyWrite(
                             targetEntity, [rule.TargetField],
-                            Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.WriteIdentity.Caller) is { } setBySpaarke)
+                            Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.WriteIdentity.Caller, logger) is { } setBySpaarke)
                     {
                         recordFieldResults.Add(new FieldMappingResultDto
                         {
