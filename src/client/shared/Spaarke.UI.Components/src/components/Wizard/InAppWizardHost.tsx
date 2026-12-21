@@ -14,7 +14,8 @@
  *
  * ebilling-r1 def071 adds `sprk_createinvoicewizard` (the Console's Create Invoice card); spaarke-mda-darkmode-theme-r3
  * task 060 adds `sprk_createreportcardwizard` (launched from record forms).
- * spaarke-ip-module-r1 task 042 adds `sprk_createiprightwizard` (IP lists, family and right forms).
+ * spaarke-ip-module-r1 task 042 adds `sprk_createiprightwizard` (IP lists, family and right forms); the right-actions slice adds
+ * `sprk_iprightactions` (the Right actions dialog of an IP right, from its main form).
  *
  * Task 113 (D-26) adds three more that live in code-page solutions this library cannot import
  * (`DocumentUploadWizard`, `FindSimilarCodePage`, `WorkspaceLayoutWizard`):
@@ -77,6 +78,8 @@ import { CreateInvoiceWizard } from '../CreateInvoiceWizard/CreateInvoiceWizard'
 import { CreateReportCardWizard } from '../CreateReportCardWizard/CreateReportCardWizard';
 import { CreateIpRightWizard } from '../CreateIpRightWizard/CreateIpRightWizard';
 import { readIpLaunchSeed } from '../CreateIpRightWizard/ipRightRules';
+import { IpRightActionsDialog } from '../IpRightActions/IpRightActionsDialog';
+import { readIpRightActionsLaunch } from '../IpRightActions/ipRightActionsService';
 import type { AssociationResult } from '../AssociateToStep/types';
 import { SidePaneYieldContext } from '../SprkModal/sidePaneLayering';
 import { isFramedWindow } from '../../utils/focusReturn';
@@ -417,6 +420,14 @@ const InAppWizard: React.FC<IInAppWizardProps> = ({
         : undefined,
     [active.name, active.data]
   );
+  // Right actions (spaarke-ip-module-r1, right-actions slice): the right the launch names; '' when it names none (the dialog says so).
+  const ipRightActionsId = React.useMemo(
+    () =>
+      active.name === 'sprk_iprightactions'
+        ? readIpRightActionsLaunch(parseDataParams(`?data=${encodeURIComponent(active.data)}`))
+        : '',
+    [active.name, active.data]
+  );
 
   // A successful create writes the committed hand-off result (honest ack), then closes. Cancel
   // closes without writing — `launchSurface` infers cancellation from the absent result.
@@ -571,6 +582,21 @@ const InAppWizard: React.FC<IInAppWizardProps> = ({
           authenticatedFetch={authenticatedFetch}
           bffBaseUrl={bffBaseUrl}
           seed={ipLaunchSeed}
+        />
+      );
+    case 'sprk_iprightactions':
+      // spaarke-ip-module-r1, right-actions slice: built as `IpRightActions/main.tsx` builds it, non-embedded (FormModal, the
+      // SprkModal light-edit preset). No hand-off; the launcher refreshes the form when the promise resolves.
+      return (
+        <IpRightActionsDialog
+          open
+          embedded={false}
+          uiScale={uiScale}
+          onClose={onClose}
+          rightId={ipRightActionsId}
+          dataService={dataService}
+          authenticatedFetch={authenticatedFetch}
+          bffBaseUrl={bffBaseUrl}
         />
       );
     case 'sprk_summarizefileswizard':

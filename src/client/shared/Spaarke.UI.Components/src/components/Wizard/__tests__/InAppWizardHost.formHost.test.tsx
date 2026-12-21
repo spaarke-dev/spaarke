@@ -469,6 +469,36 @@ describe('Create IP Right launch (spaarke-ip-module-r1 task 042)', () => {
   });
 });
 
+describe('Right actions launch (spaarke-ip-module-r1, right-actions slice)', () => {
+  const RIGHT_ID = 'cccccccc-3333-4333-8333-333333333333';
+
+  it('opens the real Right actions dialog in the host SprkModal; Cancel closes it and the launch resolves closed', async () => {
+    renderWithProviders(host);
+    let status: string | undefined;
+    act(() => {
+      void opener()
+        .open('sprk_iprightactions', `rightId=%7B${RIGHT_ID.toUpperCase()}%7D&bffBaseUrl=https%3A%2F%2Fbff.example`)
+        .then(s => {
+          status = s;
+        });
+    });
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('Right actions');
+    expect(screen.queryByText(/No IP right was named/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(status).toBe('closed'));
+  });
+
+  it('must not fire: a rightId that is not a GUID names no right (the dialog says so)', async () => {
+    renderWithProviders(host);
+    act(() => {
+      void opener().open('sprk_iprightactions', 'rightId=%27%3Bdrop&bffBaseUrl=x');
+    });
+    await screen.findByRole('dialog');
+    await screen.findByText(/No IP right was named/);
+  });
+});
+
 describe('launch values are decoded once (finding 4)', () => {
   it.each([
     ['an ampersand', 'Smith & Jones'],

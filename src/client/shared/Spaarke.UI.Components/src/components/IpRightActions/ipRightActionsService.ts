@@ -1,0 +1,509 @@
+/**
+ * ipRightActionsService.ts — the data side of the "Right actions" dialog (spaarke-ip-module-r1, right-actions slice).
+ *
+ * After create, a right's stage, base dates and key fields are fixed on every generic update path; each changes only through its
+ * typed BFF route. This file reads what the dialog shows and builds the ONE body each route takes:
+ *
+ *   - `PATCH /api/ip/rights/{id}/stage`        — `sprk_stageid` (required) and `sprk_closedreasonid` (a closing stage needs one).
+ *                                                A non-routine close is written with its Decision Record by the route itself.
+ *   - `PATCH /api/ip/rights/{id}/base-date`    — `sprk_filingdate` and/or `sprk_nationalphaseentrydate`, `yyyy-MM-dd` or `null`.
+ *   - `PATCH /api/ip/sprk_ipright/{id}/key-fields` — the key fields the route's closed set accepts for a right (`ParseChange`):
+ *                                                a lookup as a bare GUID or `null`, a choice as its number or `null`, text or `null`.
+ *
+ * None of the routes takes an If-Match or a row version: each reads the right's `versionnumber` itself and writes conditional on it
+ * (a change in between is 409 `ip_change_conflict`). Only the columns that changed are sent.
+ *
+ * Reads are as the caller through the data service (the right, its stage list and the closed reasons are reference reads, as the
+ * create wizard's stage list is); the office, filing-type and parent lists are the BFF's `/api/ip/lookups` (task 028), the same
+ * lists the create wizard uses. Nothing here writes through `Xrm.WebApi`: `createRecord`, `updateRecord` and `deleteRecord` of the
+ * data service are never called (a test pins it).
+ *
+ * Failures: `@spaarke/auth`'s fetch THROWS an `ApiError` (status + parsed ProblemDetails) and the external SPA's fetch RETURNS a
+ * non-2xx. Both reach the caller as an {@link IpRightActionError} carrying the ProblemDetails `title` and `detail` verbatim, so
+ * the dialog shows the BFF's own words.
+ *
+ * Logging: nothing here logs (NFR-04: a right's title and numbers are never written to a console).
+ *
+ * @see src/server/api/Sprk.Bff.Api/Api/Ip/IpEndpoints.cs
+ * @see src/server/api/Sprk.Bff.Api/Services/Ip/IpStageChange.cs, IpBaseDateChange.cs, IpKeyFieldChange.cs
+ */
+import type { IDataService } from '../../types/serviceInterfaces';
+import type { ResponseFetchFn } from '../../utils/fetchTypes';
+import { normalizeRecordRef } from '../../utils/guid';
+import { isApiError, problemOf } from '../../utils/thrownFetchError';
+import { IP_LIFECYCLE } from '../CreateIpRightWizard/ipRightService';
+
+// ---------------------------------------------------------------------------
+// Names and closed sets
+// ---------------------------------------------------------------------------
+
+/** The code page's web resource name (and the in-app host's launch name). */
+export const IP_RIGHT_ACTIONS_NAME = 'sprk_iprightactions';
+
+/** The two base-date columns the base-date route changes. */
+export const IP_BASE_DATE_COLUMNS = ['sprk_filingdate', 'sprk_nationalphaseentrydate'] as const;
+export type IpBaseDateColumn = (typeof IP_BASE_DATE_COLUMNS)[number];
+
+/**
+ * The key fields of a right this dialog changes: a subset of the route's closed set for `sprk_ipright` (`IpKeyFieldChange`
+ * `FieldsByTable`). The route also takes `sprk_iptype` and `sprk_familyid`; the dialog does not offer them (see the notes).
+ */
+export const IP_RIGHT_KEY_FIELDS = [
+  'sprk_officeid',
+  'sprk_filingtypeid',
+  'sprk_parentrightid',
+  'sprk_applicationnumber',
+  'sprk_internationalnumber',
+  'sprk_entitysize',
+  'sprk_markform',
+  'sprk_kindofmark',
+  'sprk_register',
+] as const;
+export type IpRightKeyField = (typeof IP_RIGHT_KEY_FIELDS)[number];
+
+/** The lifecycle labels (`sprk_iplifecycle`). */
+export const IP_LIFECYCLE_LABELS: Readonly<Record<number, string>> = {
+  [IP_LIFECYCLE.Planned]: 'Planned',
+  [IP_LIFECYCLE.Pending]: 'Pending',
+  [IP_LIFECYCLE.InForce]: 'In force',
+  [IP_LIFECYCLE.Closed]: 'Closed',
+};
+
+/** The fact choices (`sprk_ipright` local option sets, SpaarkeMaster `Entity.xml`). */
+export const IP_ENTITY_SIZE_OPTIONS = [
+  { value: 100000000, label: 'Large' },
+  { value: 100000001, label: 'Small' },
+  { value: 100000002, label: 'Micro' },
+] as const;
+
+export const IP_MARK_FORM_OPTIONS = [
+  { value: 100000000, label: 'Word' },
+  { value: 100000001, label: 'Figurative' },
+  { value: 100000002, label: 'Combined' },
+  { value: 100000003, label: '3D shape' },
+  { value: 100000004, label: 'Colour' },
+  { value: 100000005, label: 'Sound' },
+  { value: 100000006, label: 'Motion' },
+  { value: 100000007, label: 'Multimedia' },
+  { value: 100000008, label: 'Hologram' },
+  { value: 100000009, label: 'Position' },
+  { value: 100000010, label: 'Pattern' },
+] as const;
+
+export const IP_KIND_OF_MARK_OPTIONS = [
+  { value: 100000000, label: 'Individual' },
+  { value: 100000001, label: 'Collective' },
+  { value: 100000002, label: 'Certification' },
+] as const;
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Dataverse stores no date before this (the base-date route refuses one by shape). */
+export const EARLIEST_DATAVERSE_DATE = '1753-01-01';
+
+/**
+ * An id from untrusted text as a bare lowercase GUID (braces stripped, lower-cased), or `''` when it is not exactly one. Every id
+ * this dialog puts into a URL path or a request body passes here first (uac-r2): `cleanGuid` alone only strips braces, so
+ * `x/../../<route>` or `<guid>/x` would reach a PATCH path. The check is `guid.ts`'s one validator (`normalizeRecordRef`, #2908);
+ * the table name it also takes is only a well-formed placeholder.
+ */
+export function bareGuidOrEmpty(value: unknown): string {
+  return normalizeRecordRef('sprk_ipright', value)?.id ?? '';
+}
+
+/** The right the launch names: a bare lowercase GUID, or `''` when the launch data names none or something that is not a GUID. */
+export function readIpRightActionsLaunch(params: Record<string, string | undefined>): string {
+  return bareGuidOrEmpty(params['rightId']);
+}
+
+/** The refusal of an id that is not a GUID: nothing is read or sent. */
+export const NO_RIGHT_NAMED = 'No IP right was named, so there is nothing to change. Close this dialog and open it from the right.';
+
+// ---------------------------------------------------------------------------
+// Shapes
+// ---------------------------------------------------------------------------
+
+/** A lookup value as read: its id (bare lowercase, `''` when empty) and its display name. */
+export interface IIpLookupValue {
+  id: string;
+  name: string;
+}
+
+/** The right as the dialog shows it. Dates are `yyyy-MM-dd` or `''`; choices are numbers or `null`; text is `''` when empty. */
+export interface IIpRightCurrent {
+  id: string;
+  name: string;
+  ipType: number | null;
+  stage: IIpLookupValue;
+  lifecycle: number | null;
+  closedReason: IIpLookupValue;
+  filingType: IIpLookupValue;
+  office: IIpLookupValue;
+  parent: IIpLookupValue;
+  family: IIpLookupValue;
+  applicationNumber: string;
+  internationalNumber: string;
+  entitySize: number | null;
+  markForm: number | null;
+  kindOfMark: number | null;
+  register: string;
+  filingDate: string;
+  nationalPhaseEntryDate: string;
+}
+
+/** A stage of the right's IP type, closing stages included (the stage route closes a right). */
+export interface IIpStageChoice {
+  id: string;
+  name: string;
+  lifecycle: number;
+  order: number;
+}
+
+/** A closed reason; a non-routine one is recorded as a decision by the stage route. */
+export interface IIpClosedReasonChoice {
+  id: string;
+  code: string;
+  name: string;
+  nonRoutine: boolean;
+}
+
+/** A refusal or failure as the BFF stated it (ProblemDetails), verbatim. */
+export interface IIpActionProblem {
+  /** HTTP status; `0` when the request never got an answer. */
+  status: number;
+  title: string;
+  detail?: string;
+  /** The stable `ip_` code (`errorCode` / `reasonCode`), when the BFF gave one. */
+  code?: string;
+}
+
+/** Thrown by the change calls: the problem, verbatim. */
+export class IpRightActionError extends Error {
+  readonly problem: IIpActionProblem;
+
+  constructor(problem: IIpActionProblem) {
+    super(problem.detail ?? problem.title);
+    this.name = 'IpRightActionError';
+    this.problem = problem;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Reads (as the caller)
+// ---------------------------------------------------------------------------
+
+const FORMATTED = '@OData.Community.Display.V1.FormattedValue';
+
+function text(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+function choice(value: unknown): number | null {
+  return typeof value === 'number' ? value : null;
+}
+
+function dateOnly(value: unknown): string {
+  const raw = text(value).slice(0, 10);
+  return ISO_DATE.test(raw) ? raw : '';
+}
+
+function lookup(row: Record<string, unknown>, column: string): IIpLookupValue {
+  const key = `_${column}_value`;
+  const id = bareGuidOrEmpty(text(row[key]));
+  return { id, name: id ? text(row[`${key}${FORMATTED}`]) : '' };
+}
+
+const RIGHT_SELECT = [
+  'sprk_name',
+  'sprk_iptype',
+  '_sprk_stageid_value',
+  'sprk_lifecycle',
+  '_sprk_closedreasonid_value',
+  '_sprk_filingtypeid_value',
+  '_sprk_officeid_value',
+  '_sprk_parentrightid_value',
+  '_sprk_familyid_value',
+  'sprk_applicationnumber',
+  'sprk_internationalnumber',
+  'sprk_entitysize',
+  'sprk_markform',
+  'sprk_kindofmark',
+  'sprk_register',
+  'sprk_filingdate',
+  'sprk_nationalphaseentrydate',
+].join(',');
+
+/** Reads the right's current values as the caller. Rejects when the right cannot be read. */
+export async function readIpRightForActions(dataService: IDataService, rightId: string): Promise<IIpRightCurrent> {
+  const id = bareGuidOrEmpty(rightId);
+  if (!id) throw new IpRightActionError({ status: 0, title: NO_RIGHT_NAMED });
+  const row = (await dataService.retrieveRecord('sprk_ipright', id, `?$select=${RIGHT_SELECT}`)) as Record<string, unknown>;
+  return {
+    id,
+    name: text(row['sprk_name']),
+    ipType: choice(row['sprk_iptype']),
+    stage: lookup(row, 'sprk_stageid'),
+    lifecycle: choice(row['sprk_lifecycle']),
+    closedReason: lookup(row, 'sprk_closedreasonid'),
+    filingType: lookup(row, 'sprk_filingtypeid'),
+    office: lookup(row, 'sprk_officeid'),
+    parent: lookup(row, 'sprk_parentrightid'),
+    family: lookup(row, 'sprk_familyid'),
+    applicationNumber: text(row['sprk_applicationnumber']),
+    internationalNumber: text(row['sprk_internationalnumber']),
+    entitySize: choice(row['sprk_entitysize']),
+    markForm: choice(row['sprk_markform']),
+    kindOfMark: choice(row['sprk_kindofmark']),
+    register: text(row['sprk_register']),
+    filingDate: dateOnly(row['sprk_filingdate']),
+    nationalPhaseEntryDate: dateOnly(row['sprk_nationalphaseentrydate']),
+  };
+}
+
+/** The live stages of the IP type, closing stages included, lowest `sprk_order` first. */
+export async function fetchIpRightStageChoices(dataService: IDataService, ipType: number): Promise<IIpStageChoice[]> {
+  const result = await dataService.retrieveMultipleRecords(
+    'sprk_ipstage_ref',
+    `?$select=sprk_ipstage_refid,sprk_name,sprk_lifecycle,sprk_order&$filter=statecode eq 0 and sprk_iptype eq ${Number(ipType)}&$orderby=sprk_order asc`
+  );
+  const stages: IIpStageChoice[] = [];
+  for (const row of result.entities) {
+    const id = bareGuidOrEmpty(text(row['sprk_ipstage_refid']));
+    const name = text(row['sprk_name']);
+    const lifecycle = row['sprk_lifecycle'];
+    if (!id || !name || typeof lifecycle !== 'number') continue;
+    stages.push({ id, name, lifecycle, order: typeof row['sprk_order'] === 'number' ? (row['sprk_order'] as number) : 0 });
+  }
+  return stages.sort((a, b) => a.order - b.order);
+}
+
+/** The live closed reasons, by name. */
+export async function fetchIpClosedReasonChoices(dataService: IDataService): Promise<IIpClosedReasonChoice[]> {
+  const result = await dataService.retrieveMultipleRecords(
+    'sprk_ipclosedreason_ref',
+    '?$select=sprk_ipclosedreason_refid,sprk_code,sprk_name,sprk_nonroutine&$filter=statecode eq 0&$orderby=sprk_name asc'
+  );
+  const reasons: IIpClosedReasonChoice[] = [];
+  for (const row of result.entities) {
+    const id = bareGuidOrEmpty(text(row['sprk_ipclosedreason_refid']));
+    const name = text(row['sprk_name']);
+    if (!id || !name) continue;
+    reasons.push({ id, code: text(row['sprk_code']), name, nonRoutine: row['sprk_nonroutine'] === true });
+  }
+  return reasons;
+}
+
+// ---------------------------------------------------------------------------
+// The bodies (pure)
+// ---------------------------------------------------------------------------
+
+/** What the stage section holds. */
+export interface IIpStageForm {
+  stageId: string;
+  closedReasonId: string;
+}
+
+/**
+ * The stage route's body, or `null` when there is nothing to send: no stage chosen, a closing stage with no reason, or the
+ * right already where the form says. A closing stage carries its reason; any other stage sends the stage alone (the route clears
+ * the closed reason itself).
+ */
+export function buildStageChange(
+  current: IIpRightCurrent,
+  form: IIpStageForm,
+  stages: readonly IIpStageChoice[]
+): Record<string, string> | null {
+  const stage = stages.find(s => s.id === form.stageId);
+  if (!stage || !bareGuidOrEmpty(stage.id)) return null;
+  if (stage.lifecycle === IP_LIFECYCLE.Closed) {
+    if (!bareGuidOrEmpty(form.closedReasonId)) return null;
+    if (stage.id === current.stage.id && form.closedReasonId === current.closedReason.id) return null;
+    return { sprk_stageid: stage.id, sprk_closedreasonid: form.closedReasonId };
+  }
+  if (stage.id === current.stage.id) return null;
+  return { sprk_stageid: stage.id };
+}
+
+/** What the dates section holds: `yyyy-MM-dd`, or `''` for no date. */
+export type IIpDatesForm = Record<IpBaseDateColumn, string>;
+
+/** The dates as the right holds them. */
+export function currentDates(current: IIpRightCurrent): IIpDatesForm {
+  return { sprk_filingdate: current.filingDate, sprk_nationalphaseentrydate: current.nationalPhaseEntryDate };
+}
+
+/** Why a date cannot be sent, in the user's words; `null` when every date is well formed. */
+export function datesProblem(form: IIpDatesForm): string | null {
+  for (const column of IP_BASE_DATE_COLUMNS) {
+    const value = form[column];
+    if (value === '') continue;
+    if (!ISO_DATE.test(value)) return 'Enter each date in full, or clear it.';
+    if (value < EARLIEST_DATAVERSE_DATE) return 'A date must be on or after 1 January 1753.';
+  }
+  return null;
+}
+
+/** The base-date route's body: each changed date, as `yyyy-MM-dd` or `null` (cleared). `null` when nothing changed or a date is malformed. */
+export function buildBaseDateChange(current: IIpRightCurrent, form: IIpDatesForm): Record<string, string | null> | null {
+  if (datesProblem(form) !== null) return null;
+  const before = currentDates(current);
+  const body: Record<string, string | null> = {};
+  for (const column of IP_BASE_DATE_COLUMNS) {
+    if (form[column] !== before[column]) body[column] = form[column] === '' ? null : form[column];
+  }
+  return Object.keys(body).length > 0 ? body : null;
+}
+
+/** What the key-fields section holds: ids bare lowercase (`''` = none), choices as their number text (`''` = none), text as typed. */
+export type IIpKeyFieldsForm = Record<IpRightKeyField, string>;
+
+/** The key fields as the right holds them. */
+export function currentKeyFields(current: IIpRightCurrent): IIpKeyFieldsForm {
+  const num = (value: number | null) => (value === null ? '' : String(value));
+  return {
+    sprk_officeid: current.office.id,
+    sprk_filingtypeid: current.filingType.id,
+    sprk_parentrightid: current.parent.id,
+    sprk_applicationnumber: current.applicationNumber,
+    sprk_internationalnumber: current.internationalNumber,
+    sprk_entitysize: num(current.entitySize),
+    sprk_markform: num(current.markForm),
+    sprk_kindofmark: num(current.kindOfMark),
+    sprk_register: current.register,
+  };
+}
+
+const LOOKUP_KEYS: readonly IpRightKeyField[] = ['sprk_officeid', 'sprk_filingtypeid', 'sprk_parentrightid'];
+const CHOICE_KEYS: readonly IpRightKeyField[] = ['sprk_entitysize', 'sprk_markform', 'sprk_kindofmark'];
+
+/** Why the key fields cannot be sent, in the user's words; `null` when they can. */
+export function keyFieldsProblem(form: IIpKeyFieldsForm): string | null {
+  if (!form.sprk_officeid) return 'Choose an office.';
+  // The route refuses a cleared filing type: a right keeps one; it can be changed to another.
+  if (!form.sprk_filingtypeid) return 'Choose a filing type valid at the office.';
+  return null;
+}
+
+/**
+ * The key-fields route's body: each changed field only, in the route's shapes (a lookup as a bare GUID or `null`, a choice as its
+ * number or `null`, text trimmed or `null`). `null` when nothing changed or the form cannot be sent.
+ */
+export function buildKeyFieldChange(current: IIpRightCurrent, form: IIpKeyFieldsForm): Record<string, string | number | null> | null {
+  if (keyFieldsProblem(form) !== null) return null;
+  // A lookup that is neither empty nor a GUID is never sent (it would be the route's shape refusal at best).
+  if (LOOKUP_KEYS.some(field => form[field] !== '' && !bareGuidOrEmpty(form[field]))) return null;
+  const before = currentKeyFields(current);
+  const body: Record<string, string | number | null> = {};
+  for (const field of IP_RIGHT_KEY_FIELDS) {
+    const next = LOOKUP_KEYS.includes(field) || CHOICE_KEYS.includes(field) ? form[field] : form[field].trim();
+    const was = LOOKUP_KEYS.includes(field) || CHOICE_KEYS.includes(field) ? before[field] : before[field].trim();
+    if (next === was) continue;
+    if (next === '') body[field] = null;
+    else if (CHOICE_KEYS.includes(field)) body[field] = Number(next);
+    else if (LOOKUP_KEYS.includes(field)) body[field] = bareGuidOrEmpty(next);
+    else body[field] = next;
+  }
+  return Object.keys(body).length > 0 ? body : null;
+}
+
+// ---------------------------------------------------------------------------
+// The calls (BFF)
+// ---------------------------------------------------------------------------
+
+function joinUrl(bffBaseUrl: string, path: string): string {
+  return `${(bffBaseUrl ?? '').replace(/\/+$/, '')}${path}`;
+}
+
+function problemFromBody(status: number, problem: Record<string, unknown> | null | undefined): IIpActionProblem {
+  const title = typeof problem?.['title'] === 'string' && problem['title'] ? (problem['title'] as string) : '';
+  const detail = typeof problem?.['detail'] === 'string' && problem['detail'] ? (problem['detail'] as string) : undefined;
+  const code = problem?.['errorCode'] ?? problem?.['reasonCode'];
+  return {
+    status,
+    title: title || `The change failed (HTTP ${status})`,
+    detail,
+    code: typeof code === 'string' ? code : undefined,
+  };
+}
+
+async function problemOfResponse(response: Response): Promise<IIpActionProblem> {
+  let body: Record<string, unknown> | null = null;
+  try {
+    const raw = await response.text();
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as unknown;
+        if (typeof parsed === 'object' && parsed !== null) body = parsed as Record<string, unknown>;
+      } catch {
+        // Not ProblemDetails: the status alone (the body could carry anything).
+      }
+    }
+  } catch {
+    // An unreadable body: the status alone.
+  }
+  return problemFromBody(response.status, body);
+}
+
+/** The problem a thrown fetch error carries; anything that is not an HTTP failure becomes a status-0 problem with its message. */
+export function problemOfThrown(err: unknown): IIpActionProblem {
+  if (err instanceof IpRightActionError) return err.problem;
+  if (isApiError(err)) return problemFromBody(err.status, problemOf(err) as Record<string, unknown> | null);
+  const message = err instanceof Error && err.message ? err.message : undefined;
+  return { status: 0, title: 'The change could not be sent', detail: message };
+}
+
+/** The right's id for a route path; an id that is not a GUID is refused here, before any request. */
+function rightPathId(rightId: string): string {
+  const id = bareGuidOrEmpty(rightId);
+  if (!id) throw new IpRightActionError({ status: 0, title: NO_RIGHT_NAMED });
+  return id;
+}
+
+async function patch(
+  authenticatedFetch: ResponseFetchFn,
+  bffBaseUrl: string,
+  path: string,
+  body: Record<string, unknown>
+): Promise<void> {
+  let response: Response;
+  try {
+    response = await authenticatedFetch(joinUrl(bffBaseUrl, path), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(body),
+    });
+  } catch (err) {
+    throw new IpRightActionError(problemOfThrown(err));
+  }
+  if (!response.ok) throw new IpRightActionError(await problemOfResponse(response));
+}
+
+/** `PATCH /api/ip/rights/{id}/stage`. Rejects with an {@link IpRightActionError}: nothing was changed. */
+export async function changeIpRightStage(
+  authenticatedFetch: ResponseFetchFn,
+  bffBaseUrl: string,
+  rightId: string,
+  body: Record<string, string>
+): Promise<void> {
+  return patch(authenticatedFetch, bffBaseUrl, `/api/ip/rights/${rightPathId(rightId)}/stage`, body);
+}
+
+/** `PATCH /api/ip/rights/{id}/base-date`. Rejects with an {@link IpRightActionError}: nothing was changed. */
+export async function changeIpRightBaseDates(
+  authenticatedFetch: ResponseFetchFn,
+  bffBaseUrl: string,
+  rightId: string,
+  body: Record<string, string | null>
+): Promise<void> {
+  return patch(authenticatedFetch, bffBaseUrl, `/api/ip/rights/${rightPathId(rightId)}/base-date`, body);
+}
+
+/** `PATCH /api/ip/sprk_ipright/{id}/key-fields`. Rejects with an {@link IpRightActionError}: nothing was changed. */
+export async function changeIpRightKeyFields(
+  authenticatedFetch: ResponseFetchFn,
+  bffBaseUrl: string,
+  rightId: string,
+  body: Record<string, string | number | null>
+): Promise<void> {
+  return patch(authenticatedFetch, bffBaseUrl, `/api/ip/sprk_ipright/${rightPathId(rightId)}/key-fields`, body);
+}
