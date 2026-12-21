@@ -109,6 +109,23 @@ public sealed class DecisionRecordWriterIpRenewalTests
         again.AlreadyRecorded.Should().BeTrue();
         again.RecordId.Should().Be(first.RecordId);
         h.Created.Should().ContainSingle("a resume never writes a second record; the first stands as decided");
+        h.DuplicateRefusals.Should().Be(0, "the keyed lookup finds the record before any create is tried");
+    }
+
+    [Fact]
+    public async Task TwoConcurrentAttempts_BothPassTheLookup_OneCreates_TheTakenIdAnswersTheOtherAlreadyRecorded()
+    {
+        var (h, writer) = World();
+        h.HoldKeyedLookupsUntil(2);
+
+        var results = await Task.WhenAll(
+            Task.Run(() => writer.WriteIpRenewalDecisionAsync(Standing(), default)),
+            Task.Run(() => writer.WriteIpRenewalDecisionAsync(Standing(), default)));
+
+        h.Created.Should().ContainSingle();
+        h.DuplicateRefusals.Should().Be(1, "both attempts passed the lookup and reached the create");
+        results.Select(r => r.RecordId).Distinct().Should().ContainSingle().Which.Should().Be(h.Created[0].Id);
+        results.Count(r => r.AlreadyRecorded).Should().Be(1);
     }
 
     public static TheoryData<string> Invalid => new() { "a user decision", "an unknown source", "grace before due", "no period" };
