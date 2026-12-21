@@ -111,6 +111,21 @@ public static class OntologyWriterTelemetry
         SkipsCounter.Add(1, new KeyValuePair<string, object?>("reason", reason));
 
     /// <summary>
+    /// <c>customMetrics/ip.renewal.standing_record_unapplied</c> (spaarke-ip-module-r1 task 064a, uac-r2 condition 3): a standing-instruction
+    /// Decision Record that was written while its renewal row was then refused or could not be written. The record stays (append-only) and is
+    /// ignored by every consumer, which needs the row and the record together; a retryable cause is finished by the next trigger. Same
+    /// <see cref="MeterName"/> (CLAUDE.md §11: the Decision Record domain's existing meter, no second one).
+    /// </summary>
+    private static readonly Counter<long> IpRenewalStandingUnappliedCounter = Meter.CreateCounter<long>(
+        name: "ip.renewal.standing_record_unapplied",
+        unit: "{record}",
+        description: "Count of standing renewal Decision Records written whose renewal row write was refused or failed, by refusal code.");
+
+    /// <summary>Records one unapplied standing renewal record. <paramref name="code"/> is one of <c>IpRenewalDecisionRules</c>' bounded codes.</summary>
+    public static void RecordIpRenewalStandingUnapplied(string code) =>
+        IpRenewalStandingUnappliedCounter.Add(1, new KeyValuePair<string, object?>("code", code));
+
+    /// <summary>
     /// Records one <c>sprk_policyversion</c> validation refusal (task 022). <paramref name="reason"/> MUST be
     /// one of <see cref="OntologyWriterFailureReason"/>'s bounded-cardinality constants — never the rule body,
     /// the message template, or a validator error string.

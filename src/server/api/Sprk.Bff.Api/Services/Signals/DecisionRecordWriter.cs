@@ -484,9 +484,38 @@ internal sealed record IpFamilyWizardDecisionRecordRequest(
     Guid? DeciderContactId = null,
     DateTimeOffset? DecidedOn = null);
 
+/// <summary>
+/// spaarke-ip-module-r1 task 064a (uac-r2 ruling on the 064a stop point, option (b)): ONE standing renewal instruction applied to one renewal
+/// period, for <see cref="DecisionRecordWriter.WriteIpRenewalDecisionAsync"/>. Its one builder is W5's standing path
+/// (<c>IpRenewalDecisionWriter</c>), from the trusted renewal row and the right's stored data read as the application under the right's lease;
+/// nothing comes from a message or a request body. No person (uac-r2 U3: nobody asked). Codes, dates and ids only (ADR-015).
+/// </summary>
+/// <param name="RenewalId">The renewal row (its W3 id); with <paramref name="StandingDecision"/>, the record's key
+/// (<c>IpRenewalDecisionKey.StandingKeyOf</c>).</param>
+/// <param name="RightId">The renewal's right: the record's subject (secure-if-any, uac-r2 U7).</param>
+/// <param name="PeriodNumber">The period the row's W3 id encodes.</param>
+/// <param name="StandingDecision">PAY_AUTO or DO_NOT_RENEW.</param>
+/// <param name="InstructionSource">Where the instruction was resolved: RIGHT, PARENT or FAMILY.</param>
+/// <param name="DueDate">The period's due date, as decided (the 064f sweep's lapse date comes from the record, not the row).</param>
+/// <param name="GraceEnd">The period's grace end, as decided; null when there is no grace.</param>
+/// <param name="DecidedOn">When W5 applied the instruction (its clock).</param>
+internal sealed record IpRenewalDecisionRecordRequest(
+    Guid RenewalId,
+    Guid RightId,
+    int PeriodNumber,
+    string StandingDecision,
+    string InstructionSource,
+    DateOnly DueDate,
+    DateOnly? GraceEnd,
+    DateTimeOffset DecidedOn);
+
 /// <summary>Bounded-cardinality refusal reasons for the Decision Record writer (log and metric dimension).</summary>
 public static class DecisionRecordRefusalReason
 {
+    /// <summary>spaarke-ip-module-r1 task 064a: whether a standing renewal decision's record already exists could not be checked (the lookup,
+    /// or the read of the taken derived id, faulted). Nothing was written.</summary>
+    public const string IpRenewalDecisionLookupFailed = "decision_ip_renewal_lookup_failed";
+
     /// <summary>spaarke-ip-module-r1 task 023 criterion 4: the IP close's derived record id is taken (this change is already recorded), so the
     /// transaction (the right's close with it) wrote nothing.</summary>
     public const string IpCloseAlreadyRecorded = "decision_ip_close_already_recorded";
@@ -3090,6 +3119,198 @@ public sealed class DecisionRecordWriter
         Because: null,
         Reason: null,
         DeciderContactId: r.DeciderContactId);
+
+    // ── spaarke-ip-module-r1 task 064a (uac-r2 ruling on the 064a stop point, option (b)): a standing renewal instruction's record ──────
+
+    /// <summary>The standing renewal codes, as the "already recorded" lookup's <c>sprk_actioncode In</c> values (ordinal order).</summary>
+    private static readonly object[] IpRenewalDecisionLookupCodes =
+        [.. DecisionActionCatalog.IpRenewalActions.Select(d => d.Code).Order(StringComparer.Ordinal)];
+
+    /// <summary>The decider role a standing renewal record's fact snapshot records: a system decision, no person.</summary>
+    internal const string IpRenewalStandingDeciderRole = "automated: standing renewal instruction";
+
+    /// <summary>
+    /// Writes the ONE Decision Record of a standing renewal instruction (PAY_AUTO or DO_NOT_RENEW) applied to one renewal period, filed under the
+    /// RIGHT (uac-r2 U7: secure-if-any through <see cref="FiledAndOwnedAsync"/>, the family as its core), with NO person (uac-r2 U3: nobody
+    /// asked; no <c>sprk_confirmedby</c>, no requester, an <c>automated:</c> decider), at the primary id derived from the renewal and the decision
+    /// (<c>IpRenewalDecisionKey.StandingRecordIdOf</c>; the key's guid is the review id). Exactly once per (renewal, decision): a second call
+    /// with the same content returns the first record (AlreadyRecorded), whatever its dates.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Order</b> (the family wizard entry's): (1) <see cref="ValidateIpRenewalDecision"/>, no I/O; (2) the "already recorded" lookup
+    /// under the right (writer-created rows with a standing renewal code); (3) the right's core (its family); (4) the shared create.</para>
+    /// <para><b>Why no build/commit split.</b> uac-r2 ruled option (b) on the 064a stop point: the record is written FIRST and ALONE, as the
+    /// Decision Record writer; W5 then verifies it exactly as it verifies any record and writes the renewal row as the application. The writer's
+    /// identity keeps its six IP close privileges and nothing more, so this entry creates through <see cref="CreateAsync"/>; the writer's one
+    /// <c>CreateRequest</c> stays in <see cref="CommitIpCloseAsync"/>.</para>
+    /// <para><b>The hash</b> (<see cref="IpRenewalDecisionHash"/>) covers the code, the renewal, the right, the period and the decision, all of which
+    /// the id already binds. The dates and the decision time are not in it: a resume after W3 moved the due date finds the first record, which
+    /// stands as decided (064f cross-checks the row's grace end against it).</para>
+    /// <para><b>One caller.</b> Internal and IL-pinned (<c>IpRenewalDecisionWriterCallerGuardTests</c>): the W5 factory in <c>IpModule</c>, whose
+    /// delegate only W5's standing path invokes.</para>
+    /// </remarks>
+    /// <exception cref="DecisionRecordRefusedException">The only exception type (besides cancellation): the request is invalid, the lookup faulted
+    /// (<see cref="DecisionRecordRefusalReason.IpRenewalDecisionLookupFailed"/>), the right cannot be filed under one family, the owner was refused,
+    /// or the create failed (after a timeout the row may exist; W5 reads it back either way).</exception>
+    /// <exception cref="OperationCanceledException">The caller cancelled.</exception>
+    internal async Task<DecisionRecordWriteResult> WriteIpRenewalDecisionAsync(IpRenewalDecisionRecordRequest request, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var reviewId = request.RenewalId;
+        try
+        {
+            var plan = ValidateIpRenewalDecision(request);
+            var key = Ip.Renewals.IpRenewalDecisionKey.KeyIdOf(Ip.Renewals.IpRenewalDecisionKey.StandingKeyOf(request.RenewalId, request.StandingDecision));
+            reviewId = key;
+            var code = plan.Steps[0].Def.Code;
+            var subject = new DecisionRecordRef(IpRightTable, request.RightId);
+            const string otherCodeRefusal = "This renewal decision is already recorded on its right under another action; nothing was written.";
+            const string otherContentRefusal = "This renewal decision is already recorded on its right with other content; nothing was written.";
+            const string unreadableRefusal = "This renewal decision is already recorded on its right, but the recorded content cannot be read; nothing was written.";
+
+            var recorded = await FindIpRenewalDecisionRecordsAsync(subject, key, ct).ConfigureAwait(false);
+            var (existing, hash) = AlreadyRecordedOrRefuse(
+                recorded, code, () => IpRenewalDecisionHash(request, code), otherCodeRefusal, otherContentRefusal, unreadableRefusal);
+            if (existing.Id != Guid.Empty)
+            {
+                return AlreadyRecorded(existing.Id, plan);
+            }
+
+            var (core, derived) = await ResolveBillingCoreAsync(subject, ct).ConfigureAwait(false);
+            if (core is null || !string.Equals(core.EntityLogicalName, IpFamilyTable, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new DecisionRecordRefusedException(
+                    DecisionRecordRefusalReason.SubjectUnfileable,
+                    "The IP right is not filed under exactly one family, so its renewal decision cannot be recorded; nothing was written.");
+            }
+
+            try
+            {
+                var written = await CreateAsync(
+                        IpRenewalDecisionReview(request, plan, key, core) with { ReviewHash = hash },
+                        plan with { AlreadyDerived = derived, RecordId = DecisionRecordIdOf(key) },
+                        resolvedOwner: null,
+                        ct)
+                    .ConfigureAwait(false);
+                _logger.LogInformation("Decision Record {RecordId} written for standing renewal decision on renewal {RenewalId} of right {RightId}.",
+                    written.RecordId, request.RenewalId, request.RightId);
+                return written;
+            }
+            catch (DerivedRecordIdTakenException taken)
+            {
+                // A concurrent attempt (or the SDK's retry of this create) wrote it first: the same lookup and the same rules as above.
+                var stored = await FindIpRenewalDecisionRecordsAsync(subject, key, ct).ConfigureAwait(false);
+                var (found, _) = AlreadyRecordedOrRefuse(stored, code, () => hash, otherCodeRefusal, otherContentRefusal, unreadableRefusal);
+                if (found.Id != Guid.Empty)
+                {
+                    await ShareIfThisCallsRecordAsync(taken, found.Id).ConfigureAwait(false);
+                    return AlreadyRecorded(found.Id, plan);
+                }
+
+                throw DerivedRecordIdNotAnswered(DecisionRecordRefusalReason.IpRenewalDecisionLookupFailed, taken);
+            }
+        }
+        catch (DecisionRecordRefusedException ex)
+        {
+            LogRefusal(reviewId, ex);
+            throw;
+        }
+
+        DecisionRecordWriteResult AlreadyRecorded(Guid id, Plan plan)
+        {
+            _logger.LogInformation("Standing renewal decision on renewal {RenewalId} already recorded as Decision Record {RecordId}; nothing written.",
+                request.RenewalId, id);
+            return new DecisionRecordWriteResult(id, plan.Class, []) { AlreadyRecorded = true };
+        }
+    }
+
+    /// <summary>The standing renewal decision's stable hash (stored in <c>sprk_steps</c> beside the key): code, renewal, right, period, decision.</summary>
+    internal static string IpRenewalDecisionHash(IpRenewalDecisionRecordRequest r, string code)
+    {
+        ArgumentNullException.ThrowIfNull(r);
+        var canonical = new
+        {
+            code,
+            renewalId = r.RenewalId,
+            rightId = r.RightId,
+            period = r.PeriodNumber,
+            decision = r.StandingDecision,
+        };
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(canonical))));
+    }
+
+    private Task<IReadOnlyList<(Guid Id, Guid? ConfirmedBy, string Code, string? Hash)>> FindIpRenewalDecisionRecordsAsync(
+        DecisionRecordRef subject, Guid key, CancellationToken ct) =>
+        FindKeyedRecordsAsync(
+            subject,
+            key,
+            IpRenewalDecisionLookupCodes,
+            static code => DecisionActionCatalog.TryGetIpRenewal(code, out _),
+            DecisionRecordRefusalReason.IpRenewalDecisionLookupFailed,
+            "Whether the renewal decision's Decision Record already exists could not be checked, so nothing was written.",
+            ct);
+
+    /// <summary>The standing renewal decision's checks, with no I/O, and its plan: one taken step under the decision's standing code, Routine,
+    /// Authorized, no requester (nobody asked).</summary>
+    private static Plan ValidateIpRenewalDecision(IpRenewalDecisionRecordRequest r)
+    {
+        static DecisionRecordRefusedException Invalid(string message) => new(DecisionRecordRefusalReason.ReviewInvalid, message);
+
+        if (r.RenewalId == Guid.Empty) throw Invalid("RenewalId is required: the record's key is the renewal row.");
+        if (r.RightId == Guid.Empty) throw Invalid("RightId is required.");
+        if (r.PeriodNumber < 1) throw Invalid("PeriodNumber is a period (1 or more).");
+        if (r.InstructionSource is not ("RIGHT" or "PARENT" or "FAMILY")) throw Invalid("InstructionSource is RIGHT, PARENT or FAMILY.");
+        if (r.StandingDecision is null || !Ip.Renewals.IpRenewalDecisionKey.StandingDecisions.Contains(r.StandingDecision, StringComparer.Ordinal))
+            throw Invalid("StandingDecision is PAY_AUTO or DO_NOT_RENEW.");
+        if (r.GraceEnd is { } grace && grace < r.DueDate) throw Invalid("The grace end is not before the due date.");
+
+        if (!DecisionActionCatalog.TryGetIpRenewal(Ip.Renewals.IpRenewalDecisionKey.StandingActionCodeOf(r.StandingDecision), out var definition)
+            || definition.Gate is null)
+        {
+            throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.RecordClassUnderivable,
+                "The standing renewal decision is not in the catalog, so the record class cannot be derived; nothing was written.");
+        }
+
+        var values = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["renewal"] = r.RenewalId,
+            ["dueDate"] = r.DueDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            ["graceEnd"] = r.GraceEnd?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        };
+        var outcome = r.StandingDecision == Ip.Renewals.IpRenewalDecisionKey.PayAuto ? "Instructed to pay" : "Abandoned";
+        var step = new DecisionRecordStep(definition.Code, Taken: true, values, outcome, [new DecisionRecordRef(IpRightTable, r.RightId)]);
+        var steps = new List<(DecisionRecordStep Step, DecisionActionDefinition Def)> { (step, definition) };
+        var recordClass = definition.RecordClass == DecisionRecordClass.Judgement ? RecordedDecisionClass.Judgement : RecordedDecisionClass.Routine;
+        return new Plan(recordClass, AuthorizedOutcome, steps, steps, NoRequester: true);
+    }
+
+    /// <summary>The review shape the shared builders read: no confirmer, no policy version, no Signal, filed under the right, the family as core.
+    /// The facts carry the renewal, the period, the decision, where it was resolved, and the due date and grace end as decided (064f).</summary>
+    private static DecisionRecordRequest IpRenewalDecisionReview(IpRenewalDecisionRecordRequest r, Plan plan, Guid key, DecisionRecordCore core) => new(
+        ReviewId: key,
+        PolicyVersionId: Guid.Empty,
+        Core: core,
+        ItemSubject: new DecisionRecordRef(IpRightTable, r.RightId),
+        ConfirmedByUserId: Guid.Empty,
+        DecidedOn: r.DecidedOn,
+        Steps: plan.Steps.Select(s => s.Step).ToList(),
+        FollowOns: [],
+        GateTier: Ai.PublicContracts.DecisionGateTier.ToText(Ai.PublicContracts.DecisionGateTier.Resolve(plan.Steps[0].Def.Gate!)),
+        ResolvedSignalIds: [],
+        FactValues: new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["renewalId"] = r.RenewalId.ToString("D", CultureInfo.InvariantCulture),
+            ["rightId"] = r.RightId.ToString("D", CultureInfo.InvariantCulture),
+            ["periodNumber"] = r.PeriodNumber,
+            ["standingDecision"] = r.StandingDecision,
+            ["instructionSource"] = r.InstructionSource,
+            ["dueDate"] = r.DueDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            ["graceEnd"] = r.GraceEnd?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        },
+        DeciderRole: IpRenewalStandingDeciderRole,
+        Because: null,
+        Reason: null);
 
     /// <summary>
     /// The fact (in <c>sprk_factsnapshot</c>'s <c>facts</c>) under which a human billing decision stores the D-122 set it read before its

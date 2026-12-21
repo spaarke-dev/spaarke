@@ -1,0 +1,144 @@
+using System.Text.Json;
+using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
+using Microsoft.Xrm.Sdk;
+using Moq;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Ip.Renewals;
+using Sprk.Bff.Api.Services.Signals;
+using Sprk.Bff.Api.Services.Signals.Actions;
+using Sprk.Bff.Api.Tests.Services.Signals;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Signals;
+
+/// <summary>
+/// spaarke-ip-module-r1 task 064a (uac-r2 ruling on the 064a stop point, option (b); U3, U7): the Decision Record of a standing renewal
+/// instruction, <see cref="DecisionRecordWriter.WriteIpRenewalDecisionAsync"/>. It is written alone, first, filed under the RIGHT with the family
+/// as core, with NO person (no confirmed-by, no requester, an automated decider), at the id <see cref="IpRenewalDecisionKey.StandingRecordIdOf"/>
+/// derives, carrying the period's due date and grace end; a second call finds it. The writer's Dataverse doubles are
+/// <see cref="DecisionRecordWriterTests.Harness"/>'s, with the keyed lookups evaluated. KEEP path: tests/integration/data-mutation (ADR-038).
+/// </summary>
+public sealed class DecisionRecordWriterIpRenewalTests
+{
+    private static readonly Guid RightId = Guid.Parse("064a4000-0000-4000-8000-0000000000a1");
+    private static readonly Guid FamilyId = Guid.Parse("064a4000-0000-4000-8000-0000000000f1");
+    private static readonly Guid FamilyType = Guid.Parse("064a4000-0000-4000-8000-0000000000b1");
+    private static readonly Guid RightType = Guid.Parse("064a4000-0000-4000-8000-0000000000b2");
+    private static readonly Guid RenewalId = IpRenewalPeriodRules.RowIdOf(RightId, null, 4);
+    private static readonly DateTimeOffset At = new(2026, 12, 20, 9, 0, 0, TimeSpan.Zero);
+
+    private static (DecisionRecordWriterTests.Harness H, DecisionRecordWriter Writer) World()
+    {
+        var h = DecisionRecordWriterTests.WithBillingLookups(new DecisionRecordWriterTests.Harness());
+        h.Ownership.Setup(r => r.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
+            .Callback<RecordOwnershipContext, CancellationToken>((c, _) => h.OwnerAsks.Add(c))
+            .ReturnsAsync((RecordOwnershipContext c, CancellationToken _) =>
+                RecordOwnerResolution.Owned(Guid.NewGuid()) with { CreatedByPerson = c.RequestedBy?.SystemUserId });
+        h.Rows[("sprk_ipright", RightId)] = new Entity("sprk_ipright", RightId)
+        {
+            ["sprk_familyid"] = new EntityReference("sprk_ipfamily", FamilyId),
+            ["sprk_regardingipfamily"] = new EntityReference("sprk_ipfamily", FamilyId),
+        };
+        var catalog = new Dictionary<string, Guid>(RecordTypeCatalogStub.SpaarkeDev1, StringComparer.Ordinal)
+        {
+            ["sprk_ipfamily"] = FamilyType,
+            ["sprk_ipright"] = RightType,
+        };
+        var coreAncestors = new CoreAncestorResolver(
+            h.Entities.Object,
+            (_, _) => Task.FromResult<IReadOnlySet<string>>(new HashSet<string>(
+                CoreAncestorResolver.CoreAncestorLookups.Select(l => l.LookupAttribute)
+                    .Concat(CoreAncestorResolver.IntermediateRootColumns.Values.SelectMany(c => c.Select(x => x.Column))),
+                StringComparer.OrdinalIgnoreCase)),
+            NullLogger<CoreAncestorResolver>.Instance);
+        var writer = new DecisionRecordWriter(
+            new OntologyWriterDataverseClient(() => h.Org.Object, NullLogger<OntologyWriterDataverseClient>.Instance),
+            h.Ownership.Object, coreAncestors, h.Entities.Object, new RecordTypeCatalogStub(catalog),
+            new FakeTimeProvider(At), h.Log, new GateSharingWorld().Sharing);
+        return (h, writer);
+    }
+
+    private static IpRenewalDecisionRecordRequest Standing(
+        string decision = IpRenewalDecisionKey.PayAuto, string source = "RIGHT", DateOnly? due = null, DateOnly? grace = null) =>
+        new(RenewalId, RightId, 4, decision, source, due ?? new DateOnly(2026, 6, 1), grace ?? new DateOnly(2026, 12, 1), At);
+
+    private static JsonElement Facts(Entity row) => JsonDocument.Parse(row.GetAttributeValue<string>("sprk_factsnapshot")).RootElement.GetProperty("facts");
+
+    [Theory]
+    [InlineData(IpRenewalDecisionKey.PayAuto, DecisionActionCatalog.IpRenewalPayCode)]
+    [InlineData(IpRenewalDecisionKey.DoNotRenew, DecisionActionCatalog.IpRenewalAbandonCode)]
+    public async Task AStandingDecision_IsRecordedAtTheKeyedId_UnderTheRight_WithNoPerson_CarryingTheDatesAsDecided(string decision, string code)
+    {
+        var (h, writer) = World();
+
+        var result = await writer.WriteIpRenewalDecisionAsync(Standing(decision), default);
+
+        var row = h.Row;
+        row.LogicalName.Should().Be("sprk_decisionrecord");
+        row.Id.Should().Be(IpRenewalDecisionKey.StandingRecordIdOf(RenewalId, decision), "the one key helper's id (uac-r2 O-2)");
+        result.RecordId.Should().Be(row.Id);
+        result.AlreadyRecorded.Should().BeFalse();
+        row.GetAttributeValue<EntityReference>("sprk_regardingipright").Should().Be(new EntityReference("sprk_ipright", RightId), "U7: the right is the subject");
+        row.GetAttributeValue<string>("sprk_corerecordid").Should().Be(FamilyId.ToString("D"));
+        row.GetAttributeValue<string>("sprk_actioncode").Should().Be(code);
+        row.GetAttributeValue<OptionSetValue>("sprk_recordclass").Value.Should().Be((int)RecordedDecisionClass.Routine);
+        row.Contains("sprk_confirmedby").Should().BeFalse("U3: a standing instruction has no person");
+        row.Contains("sprk_createdbyperson").Should().BeFalse("nobody asked");
+        h.OwnerAsks.Should().ContainSingle().Which.RequestedBy.Should().BeNull();
+
+        var facts = Facts(row);
+        facts.GetProperty("renewalId").GetString().Should().Be(RenewalId.ToString("D"));
+        facts.GetProperty("periodNumber").GetInt32().Should().Be(4);
+        facts.GetProperty("standingDecision").GetString().Should().Be(decision);
+        facts.GetProperty("instructionSource").GetString().Should().Be("RIGHT");
+        facts.GetProperty("dueDate").GetString().Should().Be("2026-06-01");
+        facts.GetProperty("graceEnd").GetString().Should().Be("2026-12-01");
+    }
+
+    [Fact]
+    public async Task ASecondCall_FindsTheFirstRecord_EvenWithMovedDates_AndCreatesNothing()
+    {
+        var (h, writer) = World();
+        var first = await writer.WriteIpRenewalDecisionAsync(Standing(), default);
+
+        var again = await writer.WriteIpRenewalDecisionAsync(Standing(due: new DateOnly(2026, 7, 1)), default);
+
+        again.AlreadyRecorded.Should().BeTrue();
+        again.RecordId.Should().Be(first.RecordId);
+        h.Created.Should().ContainSingle("a resume never writes a second record; the first stands as decided");
+    }
+
+    public static TheoryData<string> Invalid => new() { "a user decision", "an unknown source", "grace before due", "no period" };
+
+    [Theory]
+    [MemberData(nameof(Invalid))]
+    public async Task AnInvalidRequest_IsRefused_AndNothingIsWritten(string invalid)
+    {
+        var (h, writer) = World();
+        var request = invalid switch
+        {
+            "a user decision" => Standing(decision: IpRenewalDecisionKey.Pay),
+            "an unknown source" => Standing(source: "DEFAULT"),
+            "grace before due" => Standing(grace: new DateOnly(2026, 5, 1)),
+            "no period" => Standing() with { PeriodNumber = 0 },
+            _ => throw new ArgumentOutOfRangeException(nameof(invalid)),
+        };
+
+        var act = () => writer.WriteIpRenewalDecisionAsync(request, default);
+
+        (await act.Should().ThrowAsync<DecisionRecordRefusedException>()).Which.Reason.Should().Be(DecisionRecordRefusalReason.ReviewInvalid);
+        h.Created.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void TheStandingCodes_AreAClosedSetOfTheirOwn()
+    {
+        DecisionActionCatalog.IpRenewalActions.Select(a => a.Code).Should().Equal(DecisionActionCatalog.IpRenewalPayCode, DecisionActionCatalog.IpRenewalAbandonCode);
+        DecisionActionCatalog.All.Should().NotContain(a => a.Code.StartsWith("ip-renewal-", StringComparison.Ordinal));
+        IpRenewalDecisionKey.StandingDecisions.Select(IpRenewalDecisionKey.StandingActionCodeOf)
+            .Should().OnlyContain(c => DecisionActionCatalog.IpRenewalActions.Any(a => a.Code == c));
+    }
+}
