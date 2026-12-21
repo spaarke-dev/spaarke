@@ -69,10 +69,6 @@ public sealed class SharedColumnSetNoCopyGuardTests
             "IdentityLinkColumns: the D7 links an email document write gate checks; candidate to read DocumentLinkColumns",
         ["src/server/api/Sprk.Bff.Api/Services/Dataverse/FieldMapping/AccessModelSourceColumns.cs | BffOwnedDocumentColumns"] =
             "Exact: the field-mapping SOURCE refusal (access-model columns may not be mapped from), spanning several tables",
-        ["src/server/api/Sprk.Bff.Api/Services/Dataverse/FieldMapping/AccessModelSourceColumns.cs | ContactAccessColumns"] =
-            "Exact: the field-mapping SOURCE refusal; candidate to read ContactAccessColumns",
-        ["src/server/api/Sprk.Bff.Api/Services/Dataverse/FieldMapping/AccessModelSourceColumns.cs | OrganizationAccessColumns"] =
-            "Exact: the field-mapping SOURCE refusal; candidate to read OrganizationAccessColumns",
         ["src/server/api/Sprk.Bff.Api/Services/Dataverse/FieldMapping/AccessModelSourceColumns.cs | SecureRootColumns"] =
             "Exact: the field-mapping SOURCE refusal; it names two secure-root columns, not the set",
         ["src/server/api/Sprk.Bff.Api/Services/Dataverse/FieldMapping/EmailDocumentMappingTargets.cs | DocumentLinkColumns"] =
