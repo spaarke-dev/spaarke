@@ -71,7 +71,7 @@ public class IpRenewalPeriodWriterCallerGuardTests
         var writeAsync = Sig(writer, "WriteAsync", period, ct);
         var underLease = Sig(writer, "WriteUnderLeaseAsync", period, "System.Guid", ct);
         var create = Sig(writer, "CreateAsync", period, "System.Guid", "System.Nullable`1<System.Guid>", ct);
-        var updateTarget = Sig(writer, "UpdateTarget", period, "System.Guid");
+        var updateTarget = Sig(writer, "UpdateTarget", period, "System.Guid", "System.String"); // task 064a: conditional on the version read
         return new Dictionary<string, IReadOnlySet<MemberSig>>(StringComparer.Ordinal)
         {
             ["WriteUnderLeaseAsync"] = new HashSet<MemberSig> { writeAsync },
@@ -362,7 +362,7 @@ internal sealed class IpRenewalWriterLookalike(Spaarke.Dataverse.IGenericEntityS
     private async Task<int> WriteUnderLeaseAsync(IpRenewalPeriodLookalike period, Guid id, CancellationToken ct)
     {
         _ = await entities.RetrieveMultipleAsync(new Microsoft.Xrm.Sdk.Query.QueryExpression("x"), ct).ConfigureAwait(false);
-        await entities.ExecuteTransactionAsync([new Microsoft.Xrm.Sdk.Messages.UpdateRequest { Target = UpdateTarget(period, id) }, .. RightUpdate(period)], ct)
+        await entities.ExecuteTransactionAsync([new Microsoft.Xrm.Sdk.Messages.UpdateRequest { Target = UpdateTarget(period, id, "1") }, .. RightUpdate(period)], ct)
             .ConfigureAwait(false);
         return await CreateAsync(period, id, null, ct).ConfigureAwait(false) ? 1 : 0;
     }
@@ -378,9 +378,9 @@ internal sealed class IpRenewalWriterLookalike(Spaarke.Dataverse.IGenericEntityS
         return family is null;
     }
 
-    private static Microsoft.Xrm.Sdk.Entity UpdateTarget(IpRenewalPeriodLookalike period, Guid id)
+    private static Microsoft.Xrm.Sdk.Entity UpdateTarget(IpRenewalPeriodLookalike period, Guid id, string version)
     {
-        var row = new Microsoft.Xrm.Sdk.Entity("x", id);
+        var row = new Microsoft.Xrm.Sdk.Entity("x", id) { RowVersion = version };
         SetEngineColumns(row, period);
         return row;
     }

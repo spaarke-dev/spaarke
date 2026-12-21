@@ -239,8 +239,10 @@ internal static partial class RecordTableRules
             Table = "sprk_iprenewal",
             Kind = RecordTableKind.Child,
             TableServerOwnedColumns = Columns(familyStamp),
-            WriterOnlyColumns = Columns([.. landing, "sprk_decidedbyid"]),
-            MappingProtectedColumns = Columns([familyStamp, .. landing, "sprk_decidedbyid"]),
+            // Task 064a (uac-r2 U5): all eight W5 columns (decision, actor, decided by and on, reason, outcome, pipeline, paid on) are the W5
+            // writer's alone, and never mapped (IpRenewalW5ColumnGuardTests).
+            WriterOnlyColumns = Columns([.. landing, .. Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionRules.W5Columns]),
+            MappingProtectedColumns = Columns([familyStamp, .. landing, .. Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionRules.W5Columns]),
             FixedAfterCreateColumns = Columns([familyStamp, Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalRules.RightColumn]),
             GenericCreateOnlyRefused = true,
             GenericDeleteOnlyRefused = true,

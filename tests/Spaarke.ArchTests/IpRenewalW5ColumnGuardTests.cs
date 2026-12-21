@@ -1,0 +1,142 @@
+using System.Text.RegularExpressions;
+using Sprk.Bff.Api.Services.Ip.Renewals;
+using Sprk.Bff.Api.Services.RecordCreation;
+using Xunit;
+
+namespace Spaarke.ArchTests;
+
+/// <summary>
+/// spaarke-ip-module-r1 task 064a (063 uac-r2 condition (d); uac-r2 U5): the eight W5-only columns of <c>sprk_iprenewal</c> (decision, actor,
+/// decided by, decided on, reason, outcome, pipeline, paid on) are named only where the table says. A source scan of every server file that
+/// deals with the renewal table (names <c>sprk_iprenewal</c>, <c>IpRenewalPeriodWriter.Table</c>, <c>IpRenewalDecisionRules</c>, or lives in
+/// <c>Services/Ip/Renewals</c>): any of the eight as a literal (plain, <c>@odata.bind</c> or <c>_x_value</c>) or as an
+/// <c>IpRenewalDecisionRules</c> column constant, outside <see cref="Allowed"/>, fails.
+/// </summary>
+/// <remarks>
+/// <para><b>Who may name them</b> (task-064-notes.md §7):</para>
+/// <list type="bullet">
+/// <item><c>IpRenewalDecisionRules</c> and <c>IpRenewalDecisionWriter</c> (W5): write.</item>
+/// <item><c>IpRenewalPeriodWriter</c> (W3): <c>sprk_outcome</c> only, at create (paid by another channel).</item>
+/// <item><c>IpRenewalRules</c>: classification (refused on every generic update).</item>
+/// <item><c>IpFactSource</c>: reads.</item>
+/// <item><c>RecordTableRules.Ip.cs</c>: the writer-only and mapping-protected sets.</item>
+/// </list>
+/// Enforced by: this guard (ArchTests, Stop hook and CI), with must-fire controls (a new file naming a column, in each form; W3 naming a second
+/// W5 column) and must-not-fire controls (a file that names the columns of another table; a comment; the real tree). Also pinned: all eight
+/// are in the renewal's <c>WriterOnlyColumns</c> and <c>MappingProtectedColumns</c> (uac-r2 U5).
+/// </remarks>
+public sealed class IpRenewalW5ColumnGuardTests
+{
+    private const string AllColumns = "*";
+
+    /// <summary>File (repo-relative, forward slashes) → the W5 columns it may name (<see cref="AllColumns"/>: all eight).</summary>
+    internal static readonly IReadOnlyDictionary<string, IReadOnlySet<string>> Allowed = new Dictionary<string, IReadOnlySet<string>>(StringComparer.Ordinal)
+    {
+        ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalDecisionRules.cs"] = All(),
+        ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalDecisionWriter.cs"] = All(),
+        ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalPeriodWriter.cs"] = new HashSet<string>(StringComparer.Ordinal) { "sprk_outcome" },
+        ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalRules.cs"] = All(),
+        ["src/server/api/Sprk.Bff.Api/Services/Ip/IpFactSource.cs"] = All(),
+        ["src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.Ip.cs"] = All(),
+    };
+
+    private static IReadOnlySet<string> All() => new HashSet<string>(StringComparer.Ordinal) { AllColumns };
+
+    private static readonly Regex Literal = new(
+        "\"(?:_)?(?<c>" + string.Join("|", IpRenewalDecisionRules.W5Columns.Select(Regex.Escape)) + ")(?:_value|@odata\\.bind)?\"",
+        RegexOptions.CultureInvariant);
+
+    private static readonly Regex Constant = new(
+        @"IpRenewalDecisionRules\.(?<n>DecisionColumn|DecisionActorColumn|DecidedByColumn|DecidedOnColumn|DecisionReasonColumn|OutcomeColumn|PipelineColumn|PaidOnColumn|W5Columns)\b",
+        RegexOptions.CultureInvariant);
+
+    private static readonly Regex RenewalScope = new(
+        @"sprk_iprenewal\b|IpRenewalPeriodWriter\.Table\b|IpRenewalDecisionRules\b", RegexOptions.CultureInvariant);
+
+    private static readonly IReadOnlyDictionary<string, string> ColumnOfConstant = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["DecisionColumn"] = "sprk_decision",
+        ["DecisionActorColumn"] = "sprk_decisionactor",
+        ["DecidedByColumn"] = "sprk_decidedbyid",
+        ["DecidedOnColumn"] = "sprk_decidedon",
+        ["DecisionReasonColumn"] = "sprk_decisionreason",
+        ["OutcomeColumn"] = "sprk_outcome",
+        ["PipelineColumn"] = "sprk_pipeline",
+        ["PaidOnColumn"] = "sprk_paidon",
+        ["W5Columns"] = AllColumns,
+    };
+
+    /// <summary>The W5 column names each in-scope file of <paramref name="code"/> (path → comment-free code) names outside <see cref="Allowed"/>.</summary>
+    internal static List<string> Violations(IReadOnlyDictionary<string, string> code)
+    {
+        var problems = new List<string>();
+        foreach (var (path, text) in code)
+        {
+            var relative = path.Replace('\\', '/');
+            var inScope = relative.Contains("/Services/Ip/Renewals/", StringComparison.Ordinal) || RenewalScope.IsMatch(text);
+            if (!inScope)
+                continue;
+
+            var allowed = Allowed.FirstOrDefault(a => relative.EndsWith(a.Key, StringComparison.Ordinal)).Value ?? new HashSet<string>();
+            var named = Literal.Matches(text).Select(m => m.Groups["c"].Value)
+                .Concat(Constant.Matches(text).Select(m => ColumnOfConstant[m.Groups["n"].Value]))
+                .Distinct(StringComparer.Ordinal);
+            foreach (var column in named)
+            {
+                if (!allowed.Contains(AllColumns) && !allowed.Contains(column))
+                    problems.Add($"{relative} names the W5-only column {column}");
+            }
+        }
+
+        return problems;
+    }
+
+    [Fact(DisplayName = "IP renewal W5 (uac-r2 U5): the W5-only columns are named only by W5, W3 (outcome at create), the rules, the fact source and the registry")]
+    public void TheW5ColumnsAreNamedOnlyWhereAllowed()
+    {
+        var code = SourceScan.ServerSourceFiles().ToDictionary(f => f, f => SourceScan.CodeText(File.ReadAllLines(f)), StringComparer.Ordinal);
+        Assert.True(code.Count > 500, $"Only {code.Count} server files scanned; the scan is looking at the wrong folder.");
+
+        var problems = Violations(code);
+        Assert.True(problems.Count == 0, "Only W5 writes a renewal's decision, outcome, pipeline and paid-on (contract §3.6):\n  " + string.Join("\n  ", problems));
+
+        // No stale allow entry: each allowed file exists.
+        foreach (var file in Allowed.Keys)
+            Assert.True(File.Exists(Path.Combine(SourceScan.RepoRoot, file)), $"{file} is allowed but does not exist (renamed? update Allowed)");
+    }
+
+    [Fact(DisplayName = "IP renewal W5 guard controls: a new file naming a column (each form) and W3 naming a second column fire; another table and a comment do not")]
+    public void Controls()
+    {
+        var problems = Violations(new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/NewPath.cs"] = "row[\"sprk_decision\"] = 1;",
+            ["src/server/api/Sprk.Bff.Api/Services/Ip/Other.cs"] = "var t = \"sprk_iprenewal\"; body[\"sprk_decidedbyid@odata.bind\"] = x; var v = \"_sprk_decidedbyid_value\";",
+            ["src/server/api/Sprk.Bff.Api/Services/Ip/Third.cs"] = "var t = IpRenewalPeriodWriter.Table; row[IpRenewalDecisionRules.PipelineColumn] = p;",
+            ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalPeriodWriter.cs"] = "row[\"sprk_outcome\"] = o; row[\"sprk_paidon\"] = d;",
+            // Must not fire: another table's columns of the same name (no renewal in the file); W3's own outcome.
+            ["src/server/api/Sprk.Bff.Api/Services/Signals/DecisionRecordWriter.cs"] = "e[\"sprk_decidedon\"] = now; e[\"sprk_outcome\"] = 1;",
+        });
+
+        Assert.Contains("src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/NewPath.cs names the W5-only column sprk_decision", problems);
+        Assert.Contains("src/server/api/Sprk.Bff.Api/Services/Ip/Other.cs names the W5-only column sprk_decidedbyid", problems);
+        Assert.Contains("src/server/api/Sprk.Bff.Api/Services/Ip/Third.cs names the W5-only column sprk_pipeline", problems);
+        Assert.Contains("src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalPeriodWriter.cs names the W5-only column sprk_paidon", problems);
+        Assert.Equal(4, problems.Count);
+
+        // A comment is not code (SourceScan.CodeText strips it).
+        Assert.Empty(Violations(new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/Doc.cs"] = SourceScan.CodeText(["// row[\"sprk_decision\"] is W5's"]),
+        }));
+    }
+
+    [Fact(DisplayName = "IP renewal W5 (uac-r2 U5): all eight W5 columns are writer-only and mapping-protected on sprk_iprenewal")]
+    public void TheW5ColumnsAreWriterOnlyAndMappingProtected()
+    {
+        var rule = RecordTableRules.All.Single(r => r.Table == "sprk_iprenewal");
+
+        Assert.Empty(IpRenewalDecisionRules.W5Columns.Where(c => !rule.WriterOnlyColumns.Contains(c)));
+        Assert.Empty(IpRenewalDecisionRules.W5Columns.Where(c => !rule.MappingProtectedColumns.Contains(c)));
+    }
+}

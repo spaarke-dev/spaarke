@@ -4,7 +4,6 @@ using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Dataverse;
-using Sprk.Bff.Api.Services.Workspace;
 
 namespace Sprk.Bff.Api.Services.Ip.Renewals;
 
@@ -49,9 +48,9 @@ internal sealed class IpRenewalDecisionWriter
     internal const string RecordActionCodeColumn = "sprk_actioncode";
     internal const string RecordConfirmedByColumn = "sprk_confirmedby";
 
-    /// <summary>The record's lookup to an IP right: the shared regarding map's (never a second spelling).</summary>
-    internal static readonly string RecordRightColumn =
-        TodoRegardingBuilder.RegardingLookupsByHostTable[RecordTable][IpRenewalPeriodWriter.RightTable];
+    /// <summary>The record's lookup to an IP right: the shared regarding map's (<c>TodoRegardingBuilder.RegardingLookupsByHostTable</c>; a
+    /// test pins that they agree).</summary>
+    internal const string RecordRightColumn = "sprk_regardingipright";
 
     private static readonly string[] RowColumns =
     [

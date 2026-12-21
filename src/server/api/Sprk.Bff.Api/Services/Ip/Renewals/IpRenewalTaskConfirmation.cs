@@ -13,8 +13,8 @@ internal enum IpRenewalTaskConfirmationAnswer
 /// <summary>
 /// spaarke-ip-module-r1 task 064a (rules-engine R2, uac-r2): the IP-side seam through which W5's outcome entry has the engine confirm the closed
 /// due-date Task, never trusting its caller. The engine's implementation (the <c>IEngineRunConfirmation</c> pattern, task 406) answers
-/// <see cref="IpRenewalTaskConfirmationAnswer.Known"/> only when the Task is K3 (engine-stamped and app-created), its <c>sprk_engineright</c>
-/// is <paramref name="rightId"/>, the member key its intent key binds is <c>period:N/due</c> or <c>period:N/grace</c> with
+/// <see cref="IpRenewalTaskConfirmationAnswer.Known"/> only when the Task is K3 (engine-stamped and app-created), its engine right
+/// lookup is <paramref name="rightId"/>, the member key its intent key binds is <c>period:N/due</c> or <c>period:N/grace</c> with
 /// N = <paramref name="periodNumber"/>, and it is closed Completed.
 /// </summary>
 /// <remarks>Component justification (CLAUDE.md §11): (1) Existing: <c>IEngineRunConfirmation</c> (an engine run, not a Task). (2) Extension:

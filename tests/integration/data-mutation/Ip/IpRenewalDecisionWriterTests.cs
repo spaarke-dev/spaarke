@@ -270,6 +270,11 @@ public sealed class IpRenewalDecisionWriterTests
     }
 
     [Fact]
+    public void TheRecordsRightLookup_IsTheSharedRegardingMapsColumn() =>
+        Sprk.Bff.Api.Services.Workspace.TodoRegardingBuilder.RegardingLookupsByHostTable[IpRenewalDecisionWriter.RecordTable]["sprk_ipright"]
+            .Should().Be(IpRenewalDecisionWriter.RecordRightColumn);
+
+    [Fact]
     public async Task APayloadBuiltForOneEntry_IsRefusedByTheOther()
     {
         var closure = IpRenewalDecisionInput.ForClosure(Renewal, IpRenewalDecisionKey.Pay, EngineRecord(IpRenewalDecisionKey.Pay), null, At);

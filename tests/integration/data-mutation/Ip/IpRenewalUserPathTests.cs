@@ -150,7 +150,11 @@ public sealed class IpRenewalUserPathTests
                     LegacyFields: new Dictionary<string, string?> { [column] = value, ["sprk_payerreference"] = "R-1" }, Lookups: null),
                 CancellationToken.None);
 
-            (await write.Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which.RefusalCode.Should().Be(Code, column);
+            // Task 064a (uac-r2 U5): the W5 columns are writer-only too, so the writer-only check answers first for them, with its own code.
+            var expected = Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionRules.W5Columns.Contains(column)
+                ? RecordTableRules.RefuseWriterOnlyColumns(Table, [column])!.RefusalCode
+                : Code;
+            (await write.Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which.RefusalCode.Should().Be(expected, column);
         }
 
         _writes.Invocations.Should().BeEmpty();
