@@ -31,7 +31,7 @@ internal static class IpRenewalDecisionKey
     /// <summary>A user's decision to pay the period.</summary>
     internal const string Pay = "PAY";
 
-    /// <summary>A user's decision to abandon the period (final; owner O8).</summary>
+    /// <summary>A user's decision to abandon the period (changeable until Paid or Lapsed, and away from it only before the lapse date; D-21a).</summary>
     internal const string Abandon = "ABANDON";
 
     /// <summary>A user's decision to hold the period (the instruction Task stays open).</summary>
@@ -83,6 +83,19 @@ internal static class IpRenewalDecisionKey
     {
         var utc = value.Kind == DateTimeKind.Local ? value.ToUniversalTime() : DateTime.SpecifyKind(value, DateTimeKind.Utc);
         return new DateTime(utc.Ticks - (utc.Ticks % TimeSpan.TicksPerSecond), DateTimeKind.Utc);
+    }
+
+    /// <summary>
+    /// Task 064g (uac-r2 ruling on 064g's shape: a strictly increasing stamp; coordinator-accepted proposal): THE decided-on of a new decision
+    /// on a row whose current decided-on is <paramref name="priorDecidedOn"/>: <paramref name="nowUtc"/> to the second, or the prior + 1 s when
+    /// that is not later. Each change therefore has its own <c>{STAMP}</c> in the next key, so Pay, Hold, Pay, Hold within one second give four
+    /// records. Rules task 410 calls it for its record's <c>sprk_decidedon</c>; W5's standing path for its own; W5's closure entry recomputes it
+    /// from the row it re-reads under the lease and requires the record's to equal it.
+    /// </summary>
+    internal static DateTime NextDecidedOn(DateTime nowUtc, DateTime? priorDecidedOn)
+    {
+        var now = ToStoredSecond(nowUtc);
+        return priorDecidedOn is { } prior && ToStoredSecond(prior) is var stored && now <= stored ? stored.AddSeconds(1) : now;
     }
 
     /// <summary>The prior decision's name in a key.</summary>

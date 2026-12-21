@@ -19,6 +19,10 @@ internal sealed record IpRenewalRow : IIpRenewalHistoryRow
     public int? PeriodNumber { get; init; }
     public int? PeriodsCovered { get; init; }
     public long? Outcome { get; init; }
+
+    /// <summary>The stored <c>sprk_decision</c> (W5's; read only): the period's CURRENT decision (task 064g, after_abandon).</summary>
+    public long? Decision { get; init; }
+
     public DateOnly? BasisDate { get; init; }
     public long? BasisKind { get; init; }
     public DateOnly? DueDate { get; init; }
@@ -118,8 +122,10 @@ internal static class IpRenewalPeriodRules
     /// runs the hand-off again, which finds the keyed record (if written) and finishes the row.</summary>
     internal const string StandingPendingCode = "ip_renewal.standing_pending";
 
-    /// <summary>Final (task 064a, owner 2026-12-19): a period after an abandoned period (ABANDON or DO_NOT_RENEW, outcome Abandoned) is never
-    /// written. The engine plans nothing after it; this is the backstop.</summary>
+    /// <summary>Final (task 064a, owner 2026-12-19): a period after a period whose CURRENT decision is an Abandon (ABANDON or DO_NOT_RENEW) is
+    /// never written. The engine plans nothing after it; this is the backstop. Task 064g (D-21a): judged on the prior period's current decision,
+    /// not on any past Abandon: a reversed Abandon (now Pay or Hold) no longer blocks the next period. A row with no decision falls back to its
+    /// outcome Abandoned (fail closed).</summary>
     internal const string AfterAbandonCode = "ip_renewal.after_abandon";
 
     /// <summary>Warning on an Update: the row had been touched by someone other than the application, and W3 restored the engine's values.</summary>
@@ -267,13 +273,23 @@ internal static class IpRenewalPeriodRules
             return new IpRenewalDecision(IpRenewalDecisionKind.Refuse, PeriodRecordedCode);
 
         // Task 064a (owner 2026-12-19, rules-engine reply (c)): nothing follows an abandoned period. Judged on the trusted rows only, at the
-        // period their W3 id encodes.
-        if (trusted.Any(t => t.Row.Outcome == IpFactCodes.OutcomeAbandoned && t.Period < period.PeriodNumber))
+        // period their W3 id encodes, and (task 064g, D-21a) on each one's CURRENT decision.
+        if (trusted.Any(t => t.Period < period.PeriodNumber && IsCurrentlyAbandoned(t.Row)))
             return new IpRenewalDecision(IpRenewalDecisionKind.Refuse, AfterAbandonCode);
         if (trusted.Any(t => IpFactCodes.IsOpenOutcome(t.Row.Outcome)))
             return new IpRenewalDecision(IpRenewalDecisionKind.Refuse, PeriodNotOpenCode);
 
         return new IpRenewalDecision(IpRenewalDecisionKind.Create, WrittenCode);
+    }
+
+    /// <summary>Task 064g: whether a row's current decision is an Abandon. Its decision when it has one (Pay or Hold after a reversed Abandon is
+    /// not); a row with no decision, by its outcome Abandoned.</summary>
+    internal static bool IsCurrentlyAbandoned(IpRenewalRow row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return row.Decision is null or IpRenewalDecisionRules.DecisionUndecided
+            ? row.Outcome == IpFactCodes.OutcomeAbandoned
+            : row.Decision == IpRenewalDecisionRules.DecisionAbandon;
     }
 
     /// <summary>

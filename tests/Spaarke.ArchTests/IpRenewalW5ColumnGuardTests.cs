@@ -34,7 +34,9 @@ public sealed class IpRenewalW5ColumnGuardTests
     {
         ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalDecisionRules.cs"] = All(),
         ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalDecisionWriter.cs"] = All(),
-        ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalPeriodWriter.cs"] = new HashSet<string>(StringComparer.Ordinal) { "sprk_outcome" },
+        // W3 names sprk_outcome at create; task 064g: it READS sprk_decision (after_abandon on the current decision) and never writes it
+        // (IpRenewalPeriodWriterCallerGuardTests pins what W3 writes).
+        ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalPeriodWriter.cs"] = new HashSet<string>(StringComparer.Ordinal) { "sprk_outcome", "sprk_decision" },
         ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalRules.cs"] = All(),
         ["src/server/api/Sprk.Bff.Api/Services/Ip/IpFactSource.cs"] = All(),
         ["src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.Ip.cs"] = All(),

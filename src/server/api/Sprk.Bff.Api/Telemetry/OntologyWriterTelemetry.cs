@@ -126,6 +126,19 @@ public static class OntologyWriterTelemetry
         IpRenewalStandingUnappliedCounter.Add(1, new KeyValuePair<string, object?>("code", code));
 
     /// <summary>
+    /// <c>customMetrics/ip.renewal.standing_skip</c> (spaarke-ip-module-r1 task 064g, uac-r2 ruling on 064g's shape): a standing instruction that
+    /// met a period whose current decision a person made, and did not re-decide it. Nothing was written. Same <see cref="MeterName"/>.
+    /// </summary>
+    private static readonly Counter<long> IpRenewalStandingSkipCounter = Meter.CreateCounter<long>(
+        name: "ip.renewal.standing_skip",
+        unit: "{period}",
+        description: "Count of renewal periods a standing instruction left undecided because a person decided them, by skip code.");
+
+    /// <summary>Records one standing skip. <paramref name="code"/> is one of <c>IpRenewalDecisionRules</c>' bounded codes.</summary>
+    public static void RecordIpRenewalStandingSkip(string code) =>
+        IpRenewalStandingSkipCounter.Add(1, new KeyValuePair<string, object?>("code", code));
+
+    /// <summary>
     /// Records one <c>sprk_policyversion</c> validation refusal (task 022). <paramref name="reason"/> MUST be
     /// one of <see cref="OntologyWriterFailureReason"/>'s bounded-cardinality constants — never the rule body,
     /// the message template, or a validator error string.

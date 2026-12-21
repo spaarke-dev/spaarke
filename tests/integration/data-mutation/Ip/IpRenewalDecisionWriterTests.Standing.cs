@@ -328,55 +328,76 @@ public sealed partial class IpRenewalDecisionWriterTests
     }
 
     // =====================================================================================
-    // Condition 4: one keyed record per (renewal, decision) is never reused: decisions only move forward
+    // Condition 4 (task 064g, D-21a): no keyed record is reused, by the key's transition and a strictly increasing stamp
     // =====================================================================================
 
     [Fact]
-    public async Task PayThenAbandonThenPay_IsDecisionClosed()
-    {
-        await Decide(IpRenewalDecisionKey.Pay);
-        await Decide(IpRenewalDecisionKey.Abandon, SecretReason, at: At.AddDays(1));
-
-        (await Decide(IpRenewalDecisionKey.Pay, at: At.AddDays(2))).Code.Should().Be(IpRenewalDecisionRules.DecisionClosedCode);
-    }
-
-    [Fact]
-    public async Task HoldThenPay_IsWritten_ButPayThenHoldAndHoldPayHold_AreRefused_SoNoRecordIsReused()
-    {
-        await Decide(IpRenewalDecisionKey.Hold);
-        (await Decide(IpRenewalDecisionKey.Pay, at: At.AddDays(1))).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
-
-        // A second Hold would reuse the first Hold's record (same key), whose decider and time describe the first one.
-        (await Decide(IpRenewalDecisionKey.Hold, at: At.AddDays(2))).Code.Should().Be(IpRenewalDecisionRules.DecisionOrderCode);
-        Option(Row, "sprk_decision").Should().Be(IpRenewalDecisionRules.DecisionPay);
-        _transactions.Should().HaveCount(2);
-    }
-
-    [Fact]
-    public async Task ASecondPayWithOtherContent_IsRefused_NotRewrittenFromTheFirstPaysRecord()
+    public async Task TheSameDecisionAgain_IsANoOp_NotRewrittenFromTheFirstsRecord()
     {
         await Decide(IpRenewalDecisionKey.Pay);
 
-        (await Decide(IpRenewalDecisionKey.Pay, at: At.AddDays(3))).Code.Should().Be(IpRenewalDecisionRules.DecisionOrderCode);
-        Row.GetAttributeValue<DateTime>("sprk_decidedon").Should().Be(At.UtcDateTime);
+        (await Decide(IpRenewalDecisionKey.Pay, at: At.AddDays(3))).Should()
+            .Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.AlreadyWritten, Renewal, IpRenewalDecisionRules.AlreadyWrittenCode));
+        Row.GetAttributeValue<DateTime>("sprk_decidedon").Should().Be(At.UtcDateTime, "a no-op changes neither the time nor the decider");
+        _transactions.Should().ContainSingle();
     }
 
     [Fact]
-    public async Task AStandingPay_MayBecomeAUserAbandon_ButNotAUserPayOrHold_AndAUsersDecisionStandsAgainstTheInstruction()
+    public async Task AStandingPay_MayBecomeAnyUserDecision_AndThenTheInstructionNeverReDecidesIt_CodedAndCounted()
     {
         Instruct(_rights[Right], PayAuto);
         await Standing();
 
-        (await Decide(IpRenewalDecisionKey.Pay, at: At.AddDays(1))).Code.Should().Be(IpRenewalDecisionRules.DecisionOrderCode);
-        (await Decide(IpRenewalDecisionKey.Hold, at: At.AddDays(1))).Code.Should().Be(IpRenewalDecisionRules.DecisionOrderCode);
-        (await Decide(IpRenewalDecisionKey.Abandon, SecretReason, at: At.AddDays(1))).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+        // A person's Pay replaces the standing one (the actor becomes the person), then a Hold.
+        (await Decide(IpRenewalDecisionKey.Pay, at: At.AddDays(1))).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+        Option(Row, "sprk_decisionactor").Should().Be(IpRenewalDecisionRules.ActorUser);
+        (await Decide(IpRenewalDecisionKey.Hold, at: At.AddDays(2))).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
 
-        // On another period, a user's Hold stands: the standing path decides nothing and writes no record.
-        _renewals[Renewal] = RowAt(Renewal, Right, Me);
-        await Decide(IpRenewalDecisionKey.Hold, at: At.AddDays(5));
+        // The instruction meets the person's Hold: no record, no write; the skip is coded, logged and counted.
         var requests = _standingRecords.Requests.Count;
-        (await Standing()).Outcome.Should().Be(IpRenewalWriteOutcome.NotDecided);
+        var transactions = _transactions.Count;
+        var skips = new List<string>();
+        using var listener = ListenTo("ip.renewal.standing_skip", skips);
+
+        (await Standing()).Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.NotDecided, Renewal, IpRenewalDecisionRules.StandingSkipUserDecidedCode));
+
         _standingRecords.Requests.Should().HaveCount(requests);
+        _transactions.Should().HaveCount(transactions);
+        Option(Row, "sprk_decision").Should().Be(IpRenewalDecisionRules.DecisionHold);
+        skips.Should().ContainSingle().Which.Should().Be(IpRenewalDecisionRules.StandingSkipUserDecidedCode);
+        _log.Entries.Should().Contain(e => e.Message.Contains(IpRenewalDecisionRules.StandingSkipUserDecidedCode) && e.Message.Contains(Renewal.ToString()));
+
+        // Nor a person's Abandon, in the other direction (the instruction is now DO_NOT_RENEW, the person's decision a Pay).
+        await Decide(IpRenewalDecisionKey.Pay, at: At.AddDays(3));
+        Instruct(_rights[Right], DoNotRenew);
+        (await Standing()).Code.Should().Be(IpRenewalDecisionRules.StandingSkipUserDecidedCode);
+        Option(Row, "sprk_decision").Should().Be(IpRenewalDecisionRules.DecisionPay);
+        skips.Should().HaveCount(2);
+    }
+
+    private static MeterListener ListenTo(string name, List<string> codes)
+    {
+        var listener = new MeterListener
+        {
+            InstrumentPublished = (instrument, l) =>
+            {
+                if (instrument.Name == name)
+                    l.EnableMeasurementEvents(instrument);
+            },
+        };
+        listener.SetMeasurementEventCallback<long>((_, _, tags, _) =>
+        {
+            foreach (var tag in tags)
+            {
+                if (tag.Key == "code" && tag.Value is string code)
+                {
+                    lock (codes)
+                        codes.Add(code);
+                }
+            }
+        });
+        listener.Start();
+        return listener;
     }
 
     [Fact]
