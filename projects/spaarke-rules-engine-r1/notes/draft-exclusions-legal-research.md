@@ -149,3 +149,25 @@ Israel:
 - Secondary: [World Trademark Review, 2019](https://www.worldtrademarkreview.com/global-guide/designs/2019/article/protecting-and-enforcing-design-rights-israel); [Reinhold Cohn, 2018-11-12](https://www.rcip.co.il/en/?p=4668)
 
 The official Sefer HaChukim print was not opened.
+
+## Applied (2026-12-20, owner's go)
+
+Applied to the drafts (still `migrated-draft`, not counsel-verified):
+- **CN-PAT-L1400, CN-DES-L3753, CN-UM-L3754, CN-PAT-L1402:** member t4 now anchors on `due` + P2M. It was the 1-month member's date + P1M. Activation is unchanged.
+- **IL-DES-D3744:** the filing-date range now ends at 2018-08-06 inclusive.
+
+`assemble ... --updatable-field asset.dates.expiry` on this tree gives:
+- 1,451 of 1,492 drafts included (was 1,445);
+- 0 `error-findings` (was 6);
+- the other exclusions unchanged (superseded 27, deferred-u14 14).
+
+Warnings: RV026 rose to 1,451 (one per included draft), and SA114 fell from 53 to 47 (task types the six drafts now use).
+
+Not done, and still open for counsel:
+- a separate CN restoration rule, triggered by the Notice of Deemed Withdrawal, 2 months from service;
+- the Rule 5 holiday roll (the drafts use `roll: none`);
+- Hague designs designating CN (4 months);
+- a 15-year IL rule for filings before 2002-08-07;
+- the A5 and B3 confirmation lists above.
+
+The committed `2027.Q1-full-draft2` release is unchanged; the next full cut picks these drafts up.
