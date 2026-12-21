@@ -1422,7 +1422,7 @@ internal sealed partial class RecordCreationService
     /// The mapped source columns Repair may read and copy (task 052a; task 067, owner 2026-11-27: "Yes also field secured
     /// values"). The source is the row's own filing parent (FR-03, checked against the parents the owner was decided over), so a
     /// column its metadata states is field-secured is copied too, EXCEPT an access-model column
-    /// (<see cref="AccessModelSourceColumns"/>, UAC-r2 C3): a field-secured one of those is left out as before, logged, and each
+    /// (<see cref="AccessModelSourceColumns"/>, UAC-r2 C3): one of those, field-secured or not (#4409), is left out, logged, and each
     /// rule that reads one is named in a warning by its target. A column the table does not have is left out (nothing to read or
     /// copy). <c>null</c> — map nothing for the row (UAC-r2 condition 1, fail closed) — when the metadata cannot be read, comes
     /// back empty, or does not say whether a mapped column is secured (kept: an access-model column cannot be told apart
@@ -1446,11 +1446,15 @@ internal sealed partial class RecordCreationService
             return null;
         }
 
-        var notCopied = answer.Secured.Where(AccessModelSourceColumns.Contains).ToArray();
+        // #4409 (UAC-r2 C3): an access-model source column is never copied by Repair, field-secured or not, as create, send and
+        // push keep it behind the caller's view (Repair has no caller). This wrapper is the shared gate's only caller.
+        var notCopied = copyable.Concat(answer.Secured).Where(AccessModelSourceColumns.Contains)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var copiedSecured = answer.Secured.Where(c => !AccessModelSourceColumns.Contains(c)).ToArray();
+        var copiedUnsecured = copyable.Where(c => !AccessModelSourceColumns.Contains(c)).ToArray();
         if (notCopied.Length > 0)
         {
-            _logger.LogInformation("[RECORD-REPAIR] {Table} {Id}: the field-secured source column(s) {Columns} of {Source} are not " +
+            _logger.LogInformation("[RECORD-REPAIR] {Table} {Id}: the access-model source column(s) {Columns} of {Source} are not " +
                                    "copied", table, rowId, string.Join(", ", notCopied), sourceTable);
             var notCopiedSet = new HashSet<string>(notCopied, StringComparer.OrdinalIgnoreCase);
             foreach (var target in AccessModelSourceColumns.TargetsOfRulesReadingOne(
@@ -1460,7 +1464,7 @@ internal sealed partial class RecordCreationService
             }
         }
 
-        return new RepairSourceColumns([.. copyable, .. copiedSecured], copiedSecured);
+        return new RepairSourceColumns([.. copiedUnsecured, .. copiedSecured], copiedSecured);
     }
 
     /// <summary>The mapped source columns Repair reads and copies, and those of them that are field-secured (task 067).</summary>

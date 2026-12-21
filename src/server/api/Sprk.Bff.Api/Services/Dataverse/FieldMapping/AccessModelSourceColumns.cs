@@ -1,4 +1,5 @@
 using Spaarke.Dataverse.FieldMapping;
+using Spaarke.Dataverse.Invariants;
 namespace Sprk.Bff.Api.Services.Dataverse.FieldMapping;
 
 /// <summary>
@@ -29,36 +30,25 @@ internal static class AccessModelSourceColumns
     /// <summary>Every column starting with this is an access-model column (contact identity-collision state).</summary>
     internal const string IdentityCollisionPrefix = "sprk_identitycollision";
 
-    /// <summary>The columns denied by exact name.</summary>
-    internal static readonly IReadOnlySet<string> Exact = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    /// <summary>The columns denied by exact name. A contact's access columns come from the shared
+    /// <see cref="RecordColumnSets.ContactAccessColumns"/>, and a user's from <c>InheritedAccessPermission.AccessColumns["systemuser"]</c>
+    /// (#4409), so an identity or access column added to either is denied here too.</summary>
+    internal static readonly IReadOnlySet<string> Exact = new HashSet<string>(
+        RecordColumnSets.ContactAccessColumns.Concat(
+            InheritedAccessPermission.AccessColumns[Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.SystemUserEntity]),
+        StringComparer.OrdinalIgnoreCase)
     {
-        // contact: identity, invitation and external-access state
+        // contact: the portal identity columns (not in the shared contact set)
         "adx_identity_passwordhash",
         "adx_identity_logonenabled",
-        "sprk_externalinvitecodehash",
-        "sprk_externalinvitedemailhash",
-        "sprk_externalinvitedtenantid",
-        "sprk_externalinvitedon",
-        "sprk_externalobjectid",
-        "sprk_externaltenantid",
-        "sprk_identityplane",
-        "sprk_standinggrant",
-        "sprk_accesspermissiongrant",
-        "sprk_externalaccessremovedon",
 
         // every table: the secure flag and the access inheritance
         "sprk_issecure",
         "sprk_accessinheritance",
 
-        // systemuser: the home tenant and object
-        "sprk_hometenantid",
-        "sprk_homeobjectid",
-
-        // sprk_invoice: the firm whose contacts see it, and the hold that hides it from that firm while set;
-        // systemuser: the user's own contact
+        // sprk_invoice: the firm whose contacts see it, and the hold that hides it from that firm while set
         "sprk_vendororg",
         "sprk_firmhold",
-        "sprk_primarycontact",
 
         // sprk_document: the submission marker that narrows who sees it, and its file binding (drive, item, bound item)
         "sprk_restrictedbysubmission",
@@ -101,7 +91,8 @@ internal static class AccessModelSourceColumns
     internal static string ReadAsTheCallerWarning(string targetColumn) =>
         $"Field-mapping rule targeting \"{targetColumn}\" reads an access-model column, so it copies only what you can read.";
 
-    /// <summary>The Repair warning for a rule whose field-secured source is an access-model column, naming its target.</summary>
+    /// <summary>The Repair warning for a rule whose source is an access-model column, field-secured or not (#4409), naming its
+    /// target.</summary>
     internal static string NotCopiedByRepairWarning(string targetColumn) =>
-        $"Field-mapping rule targeting \"{targetColumn}\" was not applied: it reads a field-secured access-model column.";
+        $"Field-mapping rule targeting \"{targetColumn}\" was not applied: it reads an access-model column.";
 }
