@@ -99,7 +99,7 @@ Run on ip-r1/task-064 at 7547c81760 (2026-12-20).
 | `dotnet format whitespace --folder --include <changed .cs>` | no whitespace findings (ENDOFLINE only, as in 063) |
 | Publish size, Release | origin/master f40b78a1f6: 150,598,996 B; branch: 152,266,320 B; delta +1,667,324 B (+1.59 MiB). The base is origin/master, so the delta covers the whole unmerged IP work branch plus 064a, not 064a alone. It is under the +5 MB threshold either way. |
 
-Fail-before evidence: each new behaviour test was run against the pre-change file (W3 version condition, after_abandon, W5 tests against the absent writer) and failed; it passes after.
+Fail-before evidence: the mutations below revert each W3 change and each W5 trust check one at a time; the matching tests fail with the behaviour removed and pass with it. The W5 writer tests cannot compile without the writer, so they have no separate before-run.
 
 ### Mutations (each applied alone, suite run, file restored; `git status` clean afterwards)
 
