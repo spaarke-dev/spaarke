@@ -45,7 +45,7 @@
         "test": "range",
         "min": "2002-08-07",
         "minInclusive": true,
-        "max": "2018-08-07",
+        "max": "2018-08-06",
         "maxInclusive": true
       },
       {
