@@ -39,7 +39,7 @@ public sealed partial class IpRenewalPeriodWriterTests
         _transactions.Should().HaveCount(2);
         _transactions[0].Should().Contain(r => r is CreateRequest, "W3 commits its row first");
         _transactions[1].Should().ContainSingle().Which.Should().Match<OrganizationRequest>(r => IsW5Update(r), "then W5 decides it");
-        _records.Should().ContainKey(IpRenewalDecisionKey.StandingRecordIdOf(IdOf(4), IpRenewalDecisionKey.PayAuto));
+        _records.Should().ContainKey(IpRenewalDecisionKey.StandingRecordIdOf(IdOf(4), null, null, IpRenewalDecisionKey.PayAuto));
         OptionOf(_renewals[IdOf(4)], IpRenewalDecisionRules.DecisionActorColumn).Should().Be(IpRenewalDecisionRules.ActorStanding);
     }
 
@@ -59,7 +59,7 @@ public sealed partial class IpRenewalPeriodWriterTests
             "the engine must re-send: the period is written, its standing decision is not");
         _renewals.Should().ContainKey(IdOf(4));
         _renewals[IdOf(4)].Contains(IpRenewalDecisionRules.DecisionColumn).Should().BeFalse();
-        var recordId = IpRenewalDecisionKey.StandingRecordIdOf(IdOf(4), IpRenewalDecisionKey.DoNotRenew);
+        var recordId = IpRenewalDecisionKey.StandingRecordIdOf(IdOf(4), null, null, IpRenewalDecisionKey.DoNotRenew);
         _records.Should().ContainKey(recordId);
         _decisionLog.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains(IpRenewalDecisionRules.StandingRecordUnappliedCode));
 

@@ -566,7 +566,7 @@ public sealed partial class IpRenewalPeriodWriterTests
                         throw new InvalidOperationException("Does not exist.");
                     // Task 064a: a version-conditional update of a row whose version moved is Dataverse's ConcurrencyVersionMismatch.
                     if (update.ConcurrencyBehavior == ConcurrencyBehavior.IfRowVersionMatches && row.RowVersion != stored.RowVersion)
-                        throw VersionMismatch();
+                        throw VersionMismatch(requests, requests.ToList().IndexOf(request));
                     foreach (var (k, v) in row.Attributes)
                         stored[k] = v;
                     stored["modifiedby"] = new EntityReference("systemuser", Me);
@@ -585,9 +585,28 @@ public sealed partial class IpRenewalPeriodWriterTests
             _rights[kv.Key] = kv.Value;
     }
 
-    internal static System.ServiceModel.FaultException<OrganizationServiceFault> VersionMismatch() =>
-        new(new OrganizationServiceFault { ErrorCode = unchecked((int)0x80060882), Message = "The version of the existing record doesn't match." },
-            new System.ServiceModel.FaultReason("ConcurrencyVersionMismatch"));
+    /// <summary>
+    /// Dataverse's ConcurrencyVersionMismatch at request <paramref name="index"/> of a transaction, in the shape production throws it
+    /// (uac-r2 review 2 of 064a, K): <c>ExecuteTransactionAsync</c> wraps the SDK's <c>ExecuteTransactionFault</c> (whose inner fault is the
+    /// update's own) in <see cref="Spaarke.Dataverse.DataverseServiceClientImpl.MapTransactionFailure"/>'s exception.
+    /// </summary>
+    internal static Exception VersionMismatch(IReadOnlyList<OrganizationRequest> requests, int index)
+    {
+        var inner = new OrganizationServiceFault
+        {
+            ErrorCode = Spaarke.Dataverse.DataverseServiceClientImpl.ConcurrencyVersionMismatch,
+            Message = "The version of the existing record doesn't match the RowVersion property provided.",
+        };
+        var fault = new ExecuteTransactionFault
+        {
+            FaultedRequestIndex = index,
+            ErrorCode = unchecked((int)0x80040265),
+            Message = "An error occured while processing the request at index " + index.ToString(System.Globalization.CultureInfo.InvariantCulture) + ".",
+            InnerFault = inner,
+        };
+        return Spaarke.Dataverse.DataverseServiceClientImpl.MapTransactionFailure(
+            requests, new System.ServiceModel.FaultException<OrganizationServiceFault>(fault, new System.ServiceModel.FaultReason(fault.Message)));
+    }
 
     internal static string NextVersion(string? version) =>
         ((version is null ? 0 : long.Parse(version, System.Globalization.CultureInfo.InvariantCulture)) + 1)

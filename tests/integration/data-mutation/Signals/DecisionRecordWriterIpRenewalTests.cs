@@ -78,7 +78,7 @@ public sealed class DecisionRecordWriterIpRenewalTests
 
         var row = h.Row;
         row.LogicalName.Should().Be("sprk_decisionrecord");
-        row.Id.Should().Be(IpRenewalDecisionKey.StandingRecordIdOf(RenewalId, decision), "the one key helper's id (uac-r2 O-2)");
+        row.Id.Should().Be(IpRenewalDecisionKey.StandingRecordIdOf(RenewalId, null, null, decision), "the one key helper's id (uac-r2 O-2)");
         result.RecordId.Should().Be(row.Id);
         result.AlreadyRecorded.Should().BeFalse();
         row.GetAttributeValue<EntityReference>("sprk_regardingipright").Should().Be(new EntityReference("sprk_ipright", RightId), "U7: the right is the subject");

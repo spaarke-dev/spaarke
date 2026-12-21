@@ -40,7 +40,8 @@ public sealed partial class IpRenewalDecisionWriterTests
     private readonly Microsoft.Extensions.Time.Testing.FakeTimeProvider _time = new(new DateTimeOffset(2026, 5, 3, 8, 0, 0, TimeSpan.Zero));
     private readonly List<IReadOnlyList<OrganizationRequest>> _transactions = [];
     private readonly Mock<IGenericEntityService> _entities = new(MockBehavior.Strict);
-    private readonly ProcessLocalScheduledJobLease _lease = new();
+    private readonly LosableLease _lease = new();
+    private Exception? _identityFault;
     private readonly StubConfirmation _confirmation = new();
     private readonly IpCreatingActionRaiseTests.ListLogger<IpRenewalDecisionWriter> _log = new();
     private Action? _beforeApply;
@@ -66,12 +67,22 @@ public sealed partial class IpRenewalDecisionWriterTests
     }
 
     private IpRenewalDecisionWriter Writer(IIpRenewalTaskConfirmation? confirmation = null) =>
-        new(_entities.Object, _lease, confirmation ?? _confirmation, _ => Task.FromResult(RecordWriter), _standingRecords.WriteAsync, _time, _log);
+        new(_entities.Object, _lease, confirmation ?? _confirmation,
+            _ => _identityFault is { } fault ? Task.FromException<Guid>(fault) : Task.FromResult(RecordWriter), _standingRecords.WriteAsync, _time, _log);
 
     /// <summary>The engine's keyed record of <paramref name="decision"/> on <paramref name="renewal"/>, as rules task 410 writes it.</summary>
+    /// <summary>The engine record's id as rules task 410 computes it: from the row's decision and decided-on as they stand now (review 2, F1).</summary>
+    private Guid EngineIdNow(string decision, Guid? renewal = null)
+    {
+        var target = renewal ?? Renewal;
+        var row = _renewals.GetValueOrDefault(target);
+        return IpRenewalDecisionKey.EngineRecordIdOf(
+            target, row?.GetAttributeValue<OptionSetValue>("sprk_decision")?.Value, row?.GetAttributeValue<DateTime?>("sprk_decidedon"), decision);
+    }
+
     private Guid EngineRecord(string decision, Guid? renewal = null, Action<Entity>? change = null)
     {
-        var id = IpRenewalDecisionKey.EngineRecordIdOf(renewal ?? Renewal, decision);
+        var id = EngineIdNow(decision, renewal);
         var record = new Entity(IpRenewalDecisionWriter.RecordTable, id)
         {
             ["createdby"] = new EntityReference("systemuser", RecordWriter),
@@ -192,7 +203,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         {
             // A Pay record for period 3 cannot pass for period 4 of the same right (rules-engine TRUST flag).
             "another period's record" => EngineRecord(IpRenewalDecisionKey.Pay, IpRenewalPeriodRules.RowIdOf(Right, null, 3)),
-            "no record" => IpRenewalDecisionKey.EngineRecordIdOf(Renewal, IpRenewalDecisionKey.Pay),
+            "no record" => EngineIdNow(IpRenewalDecisionKey.Pay),
             "created by the BFF identity" => EngineRecord(IpRenewalDecisionKey.Pay, change: r => r["createdby"] = new EntityReference("systemuser", Me)),
             "created by a person" => EngineRecord(IpRenewalDecisionKey.Pay, change: r => r["createdby"] = new EntityReference("systemuser", Person)),
             "created on someone's behalf" => EngineRecord(IpRenewalDecisionKey.Pay,
@@ -363,6 +374,9 @@ public sealed partial class IpRenewalDecisionWriterTests
         return new EntityCollection(table.TryGetValue(value, out var row) ? [Copy(row)] : []);
     }
 
+    /// <summary>Dataverse keeps a date-time to the whole second (uac-r2 review 2 of 064a, F4): the double stores what Dataverse would.</summary>
+    internal static DateTime StoredAsDataverse(DateTime t) => new(t.Ticks - (t.Ticks % TimeSpan.TicksPerSecond), t.Kind);
+
     private void Apply(IReadOnlyList<OrganizationRequest> requests)
     {
         foreach (var request in requests)
@@ -371,13 +385,13 @@ public sealed partial class IpRenewalDecisionWriterTests
                 throw new InvalidOperationException($"Unexpected request {request.GetType().Name}.");
             var stored = _renewals[row.Id];
             if (update.ConcurrencyBehavior == ConcurrencyBehavior.IfRowVersionMatches && row.RowVersion != stored.RowVersion)
-                throw IpRenewalPeriodWriterTests.VersionMismatch();
+                throw IpRenewalPeriodWriterTests.VersionMismatch(requests, requests.ToList().IndexOf(request));
             foreach (var (k, v) in row.Attributes)
             {
                 if (v is null)
                     stored.Attributes.Remove(k);
                 else
-                    stored[k] = v;
+                    stored[k] = v is DateTime t ? StoredAsDataverse(t) : v;
             }
 
             stored.RowVersion = IpRenewalPeriodWriterTests.NextVersion(stored.RowVersion);
@@ -390,6 +404,27 @@ public sealed partial class IpRenewalDecisionWriterTests
         foreach (var (k, v) in e.Attributes)
             copy[k] = v;
         return copy;
+    }
+
+    /// <summary>The process-local lease, with a lease that can be lost (review 2, K): <see cref="LoseOnRenew"/> makes the n-th renewal answer
+    /// false, as an expired or taken lease does.</summary>
+    internal sealed class LosableLease : IScheduledJobLease
+    {
+        private readonly ProcessLocalScheduledJobLease _inner = new();
+
+        public int Renewals { get; private set; }
+
+        public int? LoseOnRenew { get; set; }
+
+        public bool IsDistributed => _inner.IsDistributed;
+
+        public Task<ScheduledJobLeaseGrant> TryAcquireAsync(string jobId, DateTimeOffset? occurrenceUtc, TimeSpan duration, CancellationToken cancellationToken) =>
+            _inner.TryAcquireAsync(jobId, occurrenceUtc, duration, cancellationToken);
+
+        public Task<bool> RenewAsync(string jobId, string token, TimeSpan duration, CancellationToken cancellationToken) =>
+            ++Renewals == LoseOnRenew ? Task.FromResult(false) : _inner.RenewAsync(jobId, token, duration, cancellationToken);
+
+        public Task ReleaseAsync(string jobId, string token, CancellationToken cancellationToken) => _inner.ReleaseAsync(jobId, token, cancellationToken);
     }
 
     private sealed class StubConfirmation : IIpRenewalTaskConfirmation

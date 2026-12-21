@@ -66,7 +66,7 @@ public class IpRenewalDecisionWriterCallerGuardTests
         var outcome = Sig(writer, "RecordOutcomeAsync", input, ct);
         var standing = Sig(writer, "RecordStandingDecisionAsync", input, ct);
         var write = Sig(writer, "WriteAsync", input, ct);
-        var underLease = Sig(writer, "WriteUnderLeaseAsync", input, "System.Guid", ct);
+        var underLease = Sig(writer, "WriteUnderLeaseAsync", input, "System.Guid", "System.String", ct); // 064a review 2: the lease token
         return new Dictionary<string, IReadOnlySet<MemberSig>>(StringComparer.Ordinal)
         {
             ["WriteAsync"] = new HashSet<MemberSig> { closure, outcome, standing },
@@ -315,16 +315,16 @@ internal sealed class IpRenewalDecisionWriterLookalike(Spaarke.Dataverse.IGeneri
     internal Task<int> RecordStandingDecisionAsync(IpRenewalDecisionInputLookalike input, CancellationToken ct) => WriteAsync(input, ct);
 
     // A new member reaching the internal path: no entry check, no lease.
-    internal Task<int> Bypass(IpRenewalDecisionInputLookalike input) => WriteUnderLeaseAsync(input, Guid.Empty, CancellationToken.None);
+    internal Task<int> Bypass(IpRenewalDecisionInputLookalike input) => WriteUnderLeaseAsync(input, Guid.Empty, "t", CancellationToken.None);
 
     internal Task DirectWrite(CancellationToken ct) => entities.ExecuteTransactionAsync([], ct);
 
-    private Task<int> WriteAsync(IpRenewalDecisionInputLookalike input, CancellationToken ct) => WriteUnderLeaseAsync(input, Guid.NewGuid(), ct);
+    private Task<int> WriteAsync(IpRenewalDecisionInputLookalike input, CancellationToken ct) => WriteUnderLeaseAsync(input, Guid.NewGuid(), "t", ct);
 
-    private async Task<int> WriteUnderLeaseAsync(IpRenewalDecisionInputLookalike input, Guid right, CancellationToken ct)
+    private async Task<int> WriteUnderLeaseAsync(IpRenewalDecisionInputLookalike input, Guid right, string token, CancellationToken ct)
     {
         await entities.ExecuteTransactionAsync([.. WillLapseStageMove(right)], ct).ConfigureAwait(false);
-        return input is null ? 0 : 1;
+        return input is null || token.Length == 0 ? 0 : 1;
     }
 
     private static IReadOnlyList<Microsoft.Xrm.Sdk.OrganizationRequest> WillLapseStageMove(Guid right) => right == Guid.Empty ? [] : [];

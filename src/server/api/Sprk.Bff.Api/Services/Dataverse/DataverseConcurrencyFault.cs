@@ -1,5 +1,3 @@
-using Microsoft.Xrm.Sdk;
-
 namespace Sprk.Bff.Api.Services.Dataverse;
 
 /// <summary>
@@ -15,21 +13,14 @@ namespace Sprk.Bff.Api.Services.Dataverse;
 /// </remarks>
 internal static class DataverseConcurrencyFault
 {
-    /// <summary>The fault code.</summary>
-    internal const int VersionMismatchCode = unchecked((int)0x80060882);
+    /// <summary>The fault code (<see cref="Spaarke.Dataverse.DataverseServiceClientImpl.ConcurrencyVersionMismatch"/>).</summary>
+    internal const int VersionMismatchCode = Spaarke.Dataverse.DataverseServiceClientImpl.ConcurrencyVersionMismatch;
 
-    /// <summary>True for <see cref="VersionMismatchCode"/>, by typed fault code first and the code in the message second, at any depth.</summary>
-    internal static bool IsVersionMismatch(Exception ex)
-    {
-        for (Exception? e = ex; e is not null; e = e.InnerException)
-        {
-            if (e is System.ServiceModel.FaultException<OrganizationServiceFault> fault && fault.Detail?.ErrorCode == VersionMismatchCode)
-                return true;
-
-            if (!string.IsNullOrEmpty(e.Message) && e.Message.Contains("0x80060882", StringComparison.OrdinalIgnoreCase))
-                return true;
-        }
-
-        return false;
-    }
+    /// <summary>
+    /// True for <see cref="VersionMismatchCode"/>. Delegates to the ONE detector,
+    /// <see cref="Spaarke.Dataverse.DataverseServiceClientImpl.IsRowVersionMismatch"/> (uac-r2 review 2 of 064a, K): a typed fault at any depth of
+    /// the exception chain and of its <c>InnerFault</c> chain, or the code or <c>ConcurrencyVersionMismatch</c> in a message, as
+    /// <c>ExecuteTransactionAsync</c>'s <c>MapTransactionFailure</c> wraps it.
+    /// </summary>
+    internal static bool IsVersionMismatch(Exception ex) => Spaarke.Dataverse.DataverseServiceClientImpl.IsRowVersionMismatch(ex);
 }

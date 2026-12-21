@@ -49,7 +49,11 @@ public sealed partial class IpRenewalDecisionWriterTests
         return family;
     }
 
-    private Guid StandingRecordOf(string decision) => IpRenewalDecisionKey.StandingRecordIdOf(Renewal, decision);
+    /// <summary>The standing record's id from an undecided row (the first transition); <see cref="StandingRecordNow"/> from the row as it stands.</summary>
+    private Guid StandingRecordOf(string decision) => IpRenewalDecisionKey.StandingRecordIdOf(Renewal, null, null, decision);
+
+    private Guid StandingRecordNow(string decision) =>
+        IpRenewalDecisionKey.StandingRecordIdOf(Renewal, Option(Row, "sprk_decision"), Row.GetAttributeValue<DateTime?>("sprk_decidedon"), decision);
 
     // =====================================================================================
     // What the data decides (owner O1, O2, O5; uac-r2 condition 3)
@@ -281,7 +285,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     private bool SweepWouldLapse(Entity row, Entity? record) =>
         Option(row, "sprk_outcome") == IpFactCodes.OutcomeAbandoned
         && record is not null
-        && IpRenewalDecisionRules.StandingRecordProblem(Renewal, IpRenewalDecisionKey.DoNotRenew, Facts(record), Right, RecordWriter) is null;
+        && IpRenewalDecisionRules.StandingRecordProblem(Renewal, null, null, IpRenewalDecisionKey.DoNotRenew, Facts(record), Right, RecordWriter) is null;
 
     private static IpRenewalDecisionRecordFacts Facts(Entity e) => new(
         e.Id, e.GetAttributeValue<EntityReference>("createdby")?.Id, e.GetAttributeValue<EntityReference>("createdonbehalfby")?.Id,
@@ -404,7 +408,7 @@ public sealed partial class IpRenewalDecisionWriterTests
             Requests.Add(request);
             if (FaultBeforeCreate)
                 throw new DecisionRecordRefusedException(DecisionRecordRefusalReason.CreateFailed, "fault");
-            var id = IpRenewalDecisionKey.StandingRecordIdOf(request.RenewalId, request.StandingDecision);
+            var id = IpRenewalDecisionKey.StandingRecordIdOf(request.RenewalId, request.PriorDecision, request.PriorDecidedOn, request.StandingDecision);
             if (!records.ContainsKey(id))
             {
                 records[id] = RecordFor(id, request.RightId, request.StandingDecision, writer);

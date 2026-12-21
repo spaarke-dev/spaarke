@@ -13,9 +13,14 @@ namespace Sprk.Bff.Api.Services.Ip.Renewals;
 /// </summary>
 /// <remarks>
 /// <para><b>Two prefixes, one helper.</b> A user's decision, recorded by the engine's keyed entry (rules task 410), is
-/// <c>rules-renewal-dr-sprk_iprenewal-{renewalId}-{PAY|ABANDON|HOLD}</c>. A standing instruction's decision, recorded by IP itself (the
-/// standing path), is <c>ip-renewal-dr-sprk_iprenewal-{renewalId}-{PAY_AUTO|DO_NOT_RENEW}</c>. The prefixes keep the two writers' ids apart
-/// (rules-engine R1 (b)2), and each prefix takes only its own decisions.</para>
+/// <c>rules-renewal-dr-sprk_iprenewal-{renewalId}-{PRIOR}-{STAMP}-{PAY|ABANDON|HOLD}</c>. A standing instruction's decision, recorded by IP
+/// itself (the standing path), is <c>ip-renewal-dr-sprk_iprenewal-{renewalId}-{PRIOR}-{STAMP}-{PAY_AUTO|DO_NOT_RENEW}</c>. The prefixes keep
+/// the two writers' ids apart (rules-engine R1 (b)2), and each prefix takes only its own decisions.</para>
+/// <para><b>The transition</b> (uac-r2 review 2 of 064a, F1, option (a)). <c>{PRIOR}</c> is the row's decision BEFORE this one
+/// (<c>NONE</c>, <c>HOLD</c>, <c>PAY</c>, <c>ABANDON</c>, or <c>OPT{value}</c> for a value W5 does not write) and <c>{STAMP}</c> its stored
+/// decided-on, UTC to the second, <c>yyyyMMddTHHmmssZ</c> (<c>0</c> when the row has none). A resume reads the same unchanged row, so it
+/// finds the same record; each real transition gets a new one, so a record written for an attempt that never reached the row is never
+/// reused, with its out-of-date content, for a later decision.</para>
 /// <para><b>The record id.</b> The key text hashes to a <see cref="Guid"/> (its SHA-256's first 16 bytes, as <see cref="IpCloseDecisionKey"/>),
 /// and the record's primary id is <see cref="DecisionRecordWriter.DecisionRecordIdOf"/> of it, the derivation every keyed entry uses.</para>
 /// <para><b>The action code.</b> A user decision's record carries <see cref="EngineActionCodeOf"/> of its decision. OPEN POINT for rules task
@@ -47,26 +52,52 @@ internal static class IpRenewalDecisionKey
     private const string EnginePrefix = "rules-renewal-dr-sprk_iprenewal-";
     private const string StandingPrefix = "ip-renewal-dr-sprk_iprenewal-";
 
-    /// <summary>The key text of a user's decision on <paramref name="renewalId"/>, as rules task 410's keyed entry writes it.</summary>
+    /// <summary>The key text of a user's <paramref name="decision"/> on <paramref name="renewalId"/>, made when the row held
+    /// <paramref name="priorDecision"/> decided on <paramref name="priorDecidedOn"/> (the row's <c>sprk_decision</c> and <c>sprk_decidedon</c> as
+    /// read), as rules task 410's keyed entry writes it.</summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="decision"/> is not PAY, ABANDON or HOLD.</exception>
-    internal static string EngineKeyOf(Guid renewalId, string decision) =>
-        EnginePrefix + RenewalText(renewalId) + "-" + Checked(decision, UserDecisions);
+    internal static string EngineKeyOf(Guid renewalId, long? priorDecision, DateTime? priorDecidedOn, string decision) =>
+        EnginePrefix + RenewalText(renewalId) + "-" + TransitionText(priorDecision, priorDecidedOn) + "-" + Checked(decision, UserDecisions);
 
-    /// <summary>The key text of a standing instruction's decision on <paramref name="renewalId"/>, as IP's standing path writes it.</summary>
+    /// <summary>The key text of a standing instruction's <paramref name="decision"/> on <paramref name="renewalId"/>, made when the row held
+    /// <paramref name="priorDecision"/> decided on <paramref name="priorDecidedOn"/>, as IP's standing path writes it.</summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="decision"/> is not PAY_AUTO or DO_NOT_RENEW.</exception>
-    internal static string StandingKeyOf(Guid renewalId, string decision) =>
-        StandingPrefix + RenewalText(renewalId) + "-" + Checked(decision, StandingDecisions);
+    internal static string StandingKeyOf(Guid renewalId, long? priorDecision, DateTime? priorDecidedOn, string decision) =>
+        StandingPrefix + RenewalText(renewalId) + "-" + TransitionText(priorDecision, priorDecidedOn) + "-" + Checked(decision, StandingDecisions);
 
     /// <summary>The key as a <see cref="Guid"/> (the first 16 bytes of its SHA-256).</summary>
     internal static Guid KeyIdOf(string key) => new(SHA256.HashData(Encoding.UTF8.GetBytes(key)).AsSpan(0, 16));
 
-    /// <summary>The Decision Record id of a user's decision on <paramref name="renewalId"/>: what W5's closure entry requires.</summary>
-    internal static Guid EngineRecordIdOf(Guid renewalId, string decision) =>
-        DecisionRecordWriter.DecisionRecordIdOf(KeyIdOf(EngineKeyOf(renewalId, decision)));
+    /// <summary>The Decision Record id of a user's decision on <paramref name="renewalId"/> from the prior state: what W5's closure entry
+    /// requires.</summary>
+    internal static Guid EngineRecordIdOf(Guid renewalId, long? priorDecision, DateTime? priorDecidedOn, string decision) =>
+        DecisionRecordWriter.DecisionRecordIdOf(KeyIdOf(EngineKeyOf(renewalId, priorDecision, priorDecidedOn, decision)));
 
-    /// <summary>The Decision Record id of a standing instruction's decision on <paramref name="renewalId"/>.</summary>
-    internal static Guid StandingRecordIdOf(Guid renewalId, string decision) =>
-        DecisionRecordWriter.DecisionRecordIdOf(KeyIdOf(StandingKeyOf(renewalId, decision)));
+    /// <summary>The Decision Record id of a standing instruction's decision on <paramref name="renewalId"/> from the prior state.</summary>
+    internal static Guid StandingRecordIdOf(Guid renewalId, long? priorDecision, DateTime? priorDecidedOn, string decision) =>
+        DecisionRecordWriter.DecisionRecordIdOf(KeyIdOf(StandingKeyOf(renewalId, priorDecision, priorDecidedOn, decision)));
+
+    /// <summary>A stored date-time as Dataverse keeps it: UTC, to the whole second (uac-r2 review 2 of 064a, F4). An unspecified kind is
+    /// read as UTC (the SDK's answer for a UTC column).</summary>
+    internal static DateTime ToStoredSecond(DateTime value)
+    {
+        var utc = value.Kind == DateTimeKind.Local ? value.ToUniversalTime() : DateTime.SpecifyKind(value, DateTimeKind.Utc);
+        return new DateTime(utc.Ticks - (utc.Ticks % TimeSpan.TicksPerSecond), DateTimeKind.Utc);
+    }
+
+    /// <summary>The prior decision's name in a key.</summary>
+    internal static string PriorText(long? priorDecision) => priorDecision switch
+    {
+        null or IpRenewalDecisionRules.DecisionUndecided => "NONE",
+        IpRenewalDecisionRules.DecisionHold => Hold,
+        IpRenewalDecisionRules.DecisionPay => Pay,
+        IpRenewalDecisionRules.DecisionAbandon => Abandon,
+        { } other => "OPT" + other.ToString(CultureInfo.InvariantCulture),
+    };
+
+    private static string TransitionText(long? priorDecision, DateTime? priorDecidedOn) =>
+        PriorText(priorDecision) + "-"
+        + (priorDecidedOn is { } on ? ToStoredSecond(on).ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture) : "0");
 
     /// <summary>The action code (<c>sprk_actioncode</c>) a user decision's record carries. See the remarks: an open point for rules task 410.</summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="decision"/> is not PAY, ABANDON or HOLD.</exception>

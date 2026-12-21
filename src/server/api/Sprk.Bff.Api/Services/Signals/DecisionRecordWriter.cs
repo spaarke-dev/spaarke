@@ -490,8 +490,8 @@ internal sealed record IpFamilyWizardDecisionRecordRequest(
 /// (<c>IpRenewalDecisionWriter</c>), from the trusted renewal row and the right's stored data read as the application under the right's lease;
 /// nothing comes from a message or a request body. No person (uac-r2 U3: nobody asked). Codes, dates and ids only (ADR-015).
 /// </summary>
-/// <param name="RenewalId">The renewal row (its W3 id); with <paramref name="StandingDecision"/>, the record's key
-/// (<c>IpRenewalDecisionKey.StandingKeyOf</c>).</param>
+/// <param name="RenewalId">The renewal row (its W3 id); with the prior decision and decided-on and <paramref name="StandingDecision"/>, the
+/// record's key (<c>IpRenewalDecisionKey.StandingKeyOf</c>).</param>
 /// <param name="RightId">The renewal's right: the record's subject (secure-if-any, uac-r2 U7).</param>
 /// <param name="PeriodNumber">The period the row's W3 id encodes.</param>
 /// <param name="StandingDecision">PAY_AUTO or DO_NOT_RENEW.</param>
@@ -507,7 +507,15 @@ internal sealed record IpRenewalDecisionRecordRequest(
     string InstructionSource,
     DateOnly DueDate,
     DateOnly? GraceEnd,
-    DateTimeOffset DecidedOn);
+    DateTimeOffset DecidedOn)
+{
+    /// <summary>The row's decision before this one, as W5 read it (uac-r2 review 2, F1): part of the record's key, and stored in its facts so
+    /// a reader can recompute the key from the record alone (064f).</summary>
+    public long? PriorDecision { get; init; }
+
+    /// <summary>The row's decided-on before this one, as W5 read it: part of the key with <see cref="PriorDecision"/>.</summary>
+    public DateTime? PriorDecidedOn { get; init; }
+}
 
 /// <summary>Bounded-cardinality refusal reasons for the Decision Record writer (log and metric dimension).</summary>
 public static class DecisionRecordRefusalReason
@@ -3160,7 +3168,8 @@ public sealed class DecisionRecordWriter
         try
         {
             var plan = ValidateIpRenewalDecision(request);
-            var key = Ip.Renewals.IpRenewalDecisionKey.KeyIdOf(Ip.Renewals.IpRenewalDecisionKey.StandingKeyOf(request.RenewalId, request.StandingDecision));
+            var key = Ip.Renewals.IpRenewalDecisionKey.KeyIdOf(Ip.Renewals.IpRenewalDecisionKey.StandingKeyOf(
+                request.RenewalId, request.PriorDecision, request.PriorDecidedOn, request.StandingDecision));
             reviewId = key;
             var code = plan.Steps[0].Def.Code;
             var subject = new DecisionRecordRef(IpRightTable, request.RightId);
@@ -3307,6 +3316,10 @@ public sealed class DecisionRecordWriter
             ["instructionSource"] = r.InstructionSource,
             ["dueDate"] = r.DueDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             ["graceEnd"] = r.GraceEnd?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            ["priorDecision"] = Ip.Renewals.IpRenewalDecisionKey.PriorText(r.PriorDecision),
+            ["priorDecidedOn"] = r.PriorDecidedOn is { } prior
+                ? Ip.Renewals.IpRenewalDecisionKey.ToStoredSecond(prior).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)
+                : null,
         },
         DeciderRole: IpRenewalStandingDeciderRole,
         Because: null,

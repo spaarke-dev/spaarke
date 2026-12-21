@@ -172,6 +172,10 @@ internal static class IpRenewalDecisionRules
     /// <summary>Retryable: another write of the right's renewals holds the lease.</summary>
     internal const string BusyCode = IpRenewalPeriodRules.BusyCode;
 
+    /// <summary>Retryable (uac-r2 review 2 of 064a, K): the right's lease was no longer held when W5 renewed it before a write (it expired or
+    /// was taken). Nothing further was written; every write is version-conditional regardless.</summary>
+    internal const string LeaseLostCode = "ip_renewal.lease_lost";
+
     /// <summary>Retryable: a read or write faulted.</summary>
     internal const string UnavailableCode = IpRenewalPeriodRules.UnavailableCode;
 
@@ -190,18 +194,20 @@ internal static class IpRenewalDecisionRules
 
     /// <summary>
     /// The closure entry's Decision Record check (rules-engine R1, uac-r2 U2), or null when the record is this decision's: the payload's id
-    /// equals the id RECOMPUTED from the renewal and the decision (<see cref="IpRenewalDecisionKey.EngineRecordIdOf"/>: binds the renewal row,
-    /// so its period, and the decision), the record at that id exists, was created by the Decision Record writer's identity
+    /// equals the id RECOMPUTED from the renewal, the row's prior decision and decided-on as W5 read them, and the decision
+    /// (<see cref="IpRenewalDecisionKey.EngineRecordIdOf"/>: binds the renewal row, so its period, the transition and the decision), the record at that id exists, was created by the Decision Record writer's identity
     /// (<paramref name="recordWriter"/>) on no one's behalf, regards the renewal's right, carries the decision's action code, and names its
     /// decider.
     /// </summary>
-    internal static string? RecordProblem(IpRenewalDecisionInput input, IpRenewalDecisionRecordFacts? record, Guid rightId, Guid recordWriter)
+    internal static string? RecordProblem(
+        IpRenewalDecisionInput input, IpRenewalDecisionRow row, IpRenewalDecisionRecordFacts? record, Guid rightId, Guid recordWriter)
     {
         ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(row);
         if (input.Entry != IpRenewalDecisionEntry.Closure || input.Decision is not { } decision)
             return PayloadInvalidCode;
 
-        var expected = IpRenewalDecisionKey.EngineRecordIdOf(input.RenewalId, decision);
+        var expected = IpRenewalDecisionKey.EngineRecordIdOf(input.RenewalId, row.Decision, row.DecidedOn, decision);
         if (input.DecisionRecordId != expected)
             return DecisionRecordInvalidCode;
         return RecordFactsProblem(record, expected, IpRenewalDecisionKey.EngineActionCodeOf(decision), personDecides: true, rightId, recordWriter);
@@ -209,16 +215,18 @@ internal static class IpRenewalDecisionRules
 
     /// <summary>
     /// The standing path's Decision Record check (uac-r2 ruling on the 064a stop point, condition 1): THE SAME checks as the closure entry's,
-    /// with no shortcut. The record's id is RECOMPUTED (<see cref="IpRenewalDecisionKey.StandingRecordIdOf"/> of the renewal and the decision
-    /// the data derives, never a value carried from the write), and the record at it must exist, be created by the Decision Record writer's
+    /// with no shortcut. The record's id is RECOMPUTED (<see cref="IpRenewalDecisionKey.StandingRecordIdOf"/> of the renewal, the prior decision
+    /// and decided-on the record was keyed on, and the decision the data derives, never a value carried from the write), and the record at it must exist, be created by the Decision Record writer's
     /// identity on no one's behalf, regard the renewal's right and carry <see cref="IpRenewalDecisionKey.StandingActionCodeOf"/>. The one
     /// difference is the decider: a standing instruction has NO person (U3: nobody asked), so the record must name none, and a record that
     /// names a person is not a standing record.
     /// </summary>
     internal static string? StandingRecordProblem(
-        Guid renewalId, string decision, IpRenewalDecisionRecordFacts? record, Guid rightId, Guid recordWriter) =>
+        Guid renewalId, long? priorDecision, DateTime? priorDecidedOn, string decision, IpRenewalDecisionRecordFacts? record, Guid rightId,
+        Guid recordWriter) =>
         RecordFactsProblem(
-            record, IpRenewalDecisionKey.StandingRecordIdOf(renewalId, decision), IpRenewalDecisionKey.StandingActionCodeOf(decision),
+            record, IpRenewalDecisionKey.StandingRecordIdOf(renewalId, priorDecision, priorDecidedOn, decision),
+            IpRenewalDecisionKey.StandingActionCodeOf(decision),
             personDecides: false, rightId, recordWriter);
 
     private static string? RecordFactsProblem(
@@ -302,7 +310,7 @@ internal static class IpRenewalDecisionRules
             [DecisionColumn] = new OptionSetValue((int)option),
             [DecisionActorColumn] = new OptionSetValue((int)ActorStanding),
             [DecidedByColumn] = null,
-            [DecidedOnColumn] = now.UtcDateTime,
+            [DecidedOnColumn] = IpRenewalDecisionKey.ToStoredSecond(now.UtcDateTime),
             [DecisionReasonColumn] = null,
         };
         if (option == DecisionPay)
@@ -317,6 +325,37 @@ internal static class IpRenewalDecisionRules
 
         return new IpRenewalDecisionVerdict(IpRenewalDecisionVerdictKind.Write, WrittenCode, columns, WillLapse: option == DecisionAbandon);
     }
+
+    /// <summary>
+    /// A retried closure that already landed (uac-r2 review 2, F4): the row holds this decision, by a user, decided on the payload's time as
+    /// Dataverse stores it. Judged BEFORE the record check, because the record's key names the transition the row has since made (the prior
+    /// is now this decision, so the id cannot be recomputed from the row). The record at the payload's id must still be an engine record of this
+    /// decision on this right, by the Decision Record writer, naming the person the row names; otherwise the normal check answers.
+    /// </summary>
+    internal static bool IsClosureRepeat(
+        IpRenewalDecisionInput input, IpRenewalDecisionRow row, IpRenewalDecisionRecordFacts? record, Guid rightId, Guid recordWriter)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(row);
+        return input.Entry == IpRenewalDecisionEntry.Closure
+               && input.Decision is { } decision
+               && input.DecisionRecordId is { } recordId
+               && IpRenewalDecisionKey.UserDecisions.Contains(decision, StringComparer.Ordinal)
+               && row.Decision == OptionOf(decision)
+               && row.DecisionActor == ActorUser
+               && StoredOn(row.DecidedOn) == IpRenewalDecisionKey.ToStoredSecond(input.OccurredAt.UtcDateTime)
+               && RecordFactsProblem(record, recordId, IpRenewalDecisionKey.EngineActionCodeOf(decision), personDecides: true, rightId, recordWriter) is null
+               && record!.ConfirmedBy == row.DecidedBy;
+    }
+
+    private static DateTime? StoredOn(DateTime? value) => value is { } v ? IpRenewalDecisionKey.ToStoredSecond(v) : null;
+
+    private static long OptionOf(string decision) => decision switch
+    {
+        IpRenewalDecisionKey.Pay => DecisionPay,
+        IpRenewalDecisionKey.Abandon => DecisionAbandon,
+        _ => DecisionHold,
+    };
 
     /// <summary>Where a decision stands in the one forward order (condition 4): undecided, Hold, Pay, Abandon.</summary>
     private static int Rank(long? decision) => decision switch
@@ -359,10 +398,11 @@ internal static class IpRenewalDecisionRules
             IpRenewalDecisionKey.Abandon => DecisionAbandon,
             _ => DecisionHold,
         };
-        var decidedOn = input.OccurredAt.UtcDateTime;
+        // Dataverse keeps a date-time to the second (uac-r2 review 2, F4): the value compared and the value written are the stored one.
+        var decidedOn = IpRenewalDecisionKey.ToStoredSecond(input.OccurredAt.UtcDateTime);
 
         // A repeat (the engine resuming after an Unavailable) finds its own decision: nothing is written.
-        if (row.Decision == option && row.DecisionActor == ActorUser && row.DecidedBy == by && row.DecidedOn == decidedOn)
+        if (row.Decision == option && row.DecisionActor == ActorUser && row.DecidedBy == by && StoredOn(row.DecidedOn) == decidedOn)
             return IpRenewalDecisionVerdict.Already();
         if (!IpFactCodes.IsOpenOutcome(row.Outcome))
             return IpRenewalDecisionVerdict.Refuse(DecisionClosedCode);
