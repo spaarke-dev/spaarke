@@ -570,7 +570,7 @@ internal sealed partial class RecordCreationService
             if (EngineOriginRefusal(table, request, item, noun) is { } systemEngineOrigin)
                 return Decision.Refuse(systemEngineOrigin);
 
-            if (InheritedAccessPermission.RefuseAppOnlyWrite(table, item.Columns) is
+            if (InheritedAccessPermission.RefuseAppOnlyWrite(table, item.Columns, logger: _logger) is
                 { RefusalCode: InheritedAccessPermission.AppOnlyDocumentWriteReasonCode } appOnlyRefusal)
             {
                 return Decision.Refuse(new RecordCreationRefusal(RecordCreationRefusalKind.BlockedColumn,

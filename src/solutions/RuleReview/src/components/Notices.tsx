@@ -15,12 +15,12 @@ import {
   tokens,
 } from '@fluentui/react-components';
 import { StatusBadge, type StatusBadgeTone } from '@spaarke/ui-components';
+import { FieldErrorList } from '../../../_ebilling-shared/FieldErrorList';
 import { describeFailure, type ApiFailure, type ProposalView } from '../services/ruleSetApi';
 import type { ChangeLine } from '../services/reviewActions';
 
 const useStyles = makeStyles({
   list: { margin: 0, marginTop: tokens.spacingVerticalXS, paddingLeft: tokens.spacingHorizontalL },
-  code: { color: tokens.colorNeutralForeground3, fontFamily: tokens.fontFamilyMonospace, fontSize: tokens.fontSizeBase200 },
   change: { display: 'block' },
   before: { textDecorationLine: 'line-through', color: tokens.colorNeutralForeground3 },
 });
@@ -52,19 +52,7 @@ export const NoticeBar: React.FC<{ notice: Notice; onDismiss?: () => void }> = (
         {notice.title && <MessageBarTitle>{notice.title}</MessageBarTitle>}
         {notice.text}
         {failure && notice.text === undefined && ` ${describeFailure(failure)}`}
-        {failure && failure.errors.length > 0 && (
-          <ul className={s.list} data-testid="notice-errors">
-            {failure.errors.map((e, i) => (
-              <li key={`${e.policyId ?? 'x'}-${e.field}-${i}`}>
-                {e.rule ? <strong>{e.rule}</strong> : null}
-                {e.rule ? ' - ' : ''}
-                {e.field ? `${e.field}: ` : ''}
-                {e.message}
-                {e.reason ? <span className={s.code}> ({e.reason})</span> : null}
-              </li>
-            ))}
-          </ul>
-        )}
+        {failure && <FieldErrorList errors={failure.errors} />}
         {notice.changes && notice.changes.length > 0 && (
           <ul className={s.list} data-testid="notice-changes">
             {notice.changes.map(c => (

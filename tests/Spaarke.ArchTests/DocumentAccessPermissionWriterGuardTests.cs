@@ -147,6 +147,9 @@ public class DocumentAccessPermissionWriterGuardTests
     private static readonly IReadOnlyList<(string File, string Name)> KnownAliases = new[]
     {
         ("src/server/api/Sprk.Bff.Api/Services/Dataverse/ParentLineage.cs", "Column"), // InheritedAccessPermission.Column
+        // Data-onboarding 015 slice 4b: the one definition, which InheritedAccessPermission.Column is assigned. Read-only (the shared
+        // column rule's narrowing and secure-root arms, refusals); a write through it is found by Key (\w*AccessPermissionColumn).
+        ("src/server/shared/Spaarke.Dataverse/Invariants/RecordColumnSets.cs", "AccessPermissionColumn"),
         ("src/server/api/Sprk.Bff.Api/Services/Access/SecureChildShareSynchronizer.cs", "AccessPermissionColumn"),
         ("src/server/api/Sprk.Bff.Api/Services/Access/SecureRootInheritance.cs", "AccessPermissionColumn"),
         ("src/server/shared/Spaarke.Dataverse/DataverseServiceClientImpl.cs", "AccessPermissionColumn"), // task 130
@@ -249,6 +252,10 @@ public class DocumentAccessPermissionWriterGuardTests
         Assert.True(KeyMatches("AccessPermissionColumn"));
         Assert.True(KeyMatches("DocumentAccessPermissionColumn"), "a prefixed name is matched (must not fire)");
         Assert.True(KeyMatches("SecureRootInheritance.AccessPermissionColumn"));
+        // Data-onboarding 015 slice 4b: the shared definition is a key, and a constant assigned it is an alias.
+        Assert.True(KeyMatches("Spaarke.Dataverse.Invariants.RecordColumnSets.AccessPermissionColumn"));
+        Assert.Equal(new[] { "SharedKey" },
+            AliasesIn(new[] { "    internal const string SharedKey = Spaarke.Dataverse.Invariants.RecordColumnSets.AccessPermissionColumn;" }).ToArray());
         // #4344: the constants assigned InheritedAccessPermission.Column.
         Assert.True(KeyMatches("ExternalDocumentNarrowing.AccessPermissionField"));
         Assert.True(KeyMatches("DocumentAccessPermission"));
@@ -281,11 +288,11 @@ public class DocumentAccessPermissionWriterGuardTests
         new(@"(?<![\w""])sprk_accesspermission\s*=(?![=>])", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     /// <summary>
-    /// A constant that holds the column: assigned its literal or (#4344) <c>InheritedAccessPermission.Column</c>. A field or a
-    /// local <c>const</c>; group 1 is its name.
+    /// A constant that holds the column: assigned its literal, (#4344) <c>InheritedAccessPermission.Column</c> or (data-onboarding
+    /// 015 slice 4b) <c>RecordColumnSets.AccessPermissionColumn</c>. A field or a local <c>const</c>; group 1 is its name.
     /// </summary>
     private static readonly Regex Alias = new(
-        @"\b(?:const|static\s+readonly)\s+string\s+(\w+)\s*=\s*(?:""sprk_accesspermission""|(?:\w+\.)*InheritedAccessPermission\.Column)\s*;",
+        @"\b(?:const|static\s+readonly)\s+string\s+(\w+)\s*=\s*(?:""sprk_accesspermission""|(?:\w+\.)*InheritedAccessPermission\.Column|(?:\w+\.)*RecordColumnSets\.AccessPermissionColumn)\s*;",
         RegexOptions.Compiled);
 
     /// <summary>
