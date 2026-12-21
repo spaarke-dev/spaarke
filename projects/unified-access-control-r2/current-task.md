@@ -2,7 +2,7 @@
 
 > **Format:** CURRENT state only; rewrite at each checkpoint, keep ≤ 10 KB. Standing rules: project `CLAUDE.md`. Every ruling: `notes/decisions.md`.
 
-> **Last Updated**: 2026-12-19 (uac-r2). **LIVE 93 a985d19539** (GATE PASS 2026-12-19). Rollback = 92 (80ad7015c0).
+> **Last Updated**: 2026-12-21 (uac-r2). **LIVE 94 68a98ce725** (GATE PASS 2026-12-21). Rollback = 93 (a985d19539).
 >
 > **Environment:** az device-code sign-in, subscription 484bc857 (dev). Prepend `C:\nvm\v22.18.0` to PATH for every commit (husky). Never `--no-verify`.
 
@@ -11,19 +11,17 @@
 | Field | Value |
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy and dev BFF setting change. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Don't merge other sessions' PRs. |
-| **Owner question (open)** | None now; build 94 go once #4411 and #4412 have merged. |
-| **NEXT ACTION** | Verify the #4411 and #4412 merges when reported (files equal 4f135a7fc3 / 5af96730dc). Then offer build 94 (#4407, #4411, #4412). Review IP DEF-40 and 064a when sent. |
+| **Owner question (open)** | None. |
+| **NEXT ACTION** | Build 94 is live (gate passed). Review IP 064g-2, 064c, DEF-40, 064f and rules 405/410 when sent (two passes each). Remove C:/wtam, C:/wtdep90, C:/wtdep91, C:/wtdep92 via Remove-WorktreeSafe when convenient. |
 
-## Live: build 93
-a985d19539 = build 92 (80ad7015c0) + master 5dd58d40bc (rules #4401, #4403, #4404; clean merge). Release build 0/0; ArchTests 3,642/3,642; unit tests 69,190/0. Deploy t0 14:49:43Z; "Application started" 2026-12-19T15:01:13Z. GATE PASS (no 5xx, no exceptions; baseline census 48, anonymous 401s, 2 x 400 on externalrecordaccesses, 2 x 404 RetrievePrincipalAccess on an unknown id). Worktree C:\wtdep93. Rollback 92 (C:\wtdep92).
+## Live: build 94
+68a98ce725 = build 93 (a985d19539) + master 1932613443 (#4407, #4411, #4412, #4413, #4394; clean merge). Release build 0/0; ArchTests 3,680/0; unit tests 69,473/0. Deploy t0 20:08:41Z; "Application started" 2026-12-21T20:16:47Z. GATE PASS (no 5xx, no exceptions, no job failures; baseline census 48, anonymous 401s, 2 x 400 on externalrecordaccesses). Worktree C:\wtdep94. Rollback 93 (C:\wtdep93).
 
-## Queued for build 94
-- #4407 (rules reserved pass key) f40b78a1f6, merged and verified.
-- #4411 (onboarding 4b protected-field shared rule) AGREE, final head 4f135a7fc3; awaiting their owner's merge. Verify the merged files after.
-- #4412 (field-mapping #4409, access-model sources incl. systemuser; Repair) AGREE, final head 5af96730dc; awaiting their owner's merge. Verify after. The second of #4411/#4412 to merge updates SharedSetCopyPinTests (externalobjectidkey).
-Miss sweep OFF until rules-engine 700/702 (owner 2026-12-18). Build 94 only on the owner's go here, for an exact SHA.
+## Queued for build 95
+- Nothing queued. Miss sweep OFF until rules-engine 700/702 (owner 2026-12-18). Build 95 only on the owner's go here, for an exact SHA.
 
 ## Reviews (state 2026-12-20; details in notes/decisions.md)
+- **IP 064a (f8abaf0cc2) and 064g-1 (cb2185ace4) AGREE and merged into the module branch (fcbaba00cf). Owner 2026-12-21: users switch instructions freely until Paid or Lapsed; reinstatement allowed. Open: 064g-2 (Will-lapse move and restore, stage seed needs the owner go) no later than 064f; 064c (instruction field security, setby/seton writer-only, Write on every right, person record); 405/410 (#4414 note agreed: Write on the right leaving Abandon, stale final for users, task reconcile serialized, reinstatement pin); 064f (office-zone lapse, pairing rule).**
 - **IP module merge conditions (open):** DEF-40 (native-write lockdown: (c) stage/key-field write-as-app first, then field security, then Create removal; two passes); 064 slices (064a standing path ruled option (b), two passes when sent; 064d two passes; 064f lapse sweep design AGREE, two passes when built); live applies with the IP owner's go; role-XML export of sprk_iprenewal privileges; column + seed before the BFF; full module review. CLOSED: dateless slice (merged into the module branch df1195de29), Right actions (d7d54937cb) and the wizard date field (27efba41d5).
 - **Rules:** BaseDateChanged signal and lapse-related engine work come as designs first. Miss sweep waits 700/702.
 - **Onboarding:** 4e must route derived keys through row 2 (K1) before any derivation is registered; the BulkRecordWriter PR must add the bulk-writer census ArchTest and escape Column in logs (K3).
