@@ -69,6 +69,11 @@ These rules apply to every row in the table:
 - An unknown or denied right gives one coded refusal, and the decision is not applied.
 - W5 restores the stage only when the right is in Will Lapse because of this period's Abandon. Otherwise it answers `ip_renewal.stage_moved`, and the decision is not applied.
 
+**Decided-on stamp (IP 064g-1):**
+- 410 sets the record's decided-on with `IpRenewalDecisionKey.NextDecidedOn(nowUtc, priorDecidedOn)`, using the PRIOR and STAMP it read from the row. The stamp is strictly increasing: now truncated to the second, or prior + 1 s.
+- Under its lease, W5 recomputes the stamp from the re-read row. A mismatch is Unavailable `changed`, which maps to `decision_stale` on this route.
+- The Write check on the right when leaving Abandon stays on 410's route: W5 holds no principal.
+
 **Standing instructions never override a person:**
 - A standing instruction or a re-send never re-decides a period whose current decision a person made. That is a coded, counted skip, not a retry (064g).
 - Standing and re-send retries are capped. At the cap the answer is final, coded and counted, so a row that keeps moving cannot loop forever.
