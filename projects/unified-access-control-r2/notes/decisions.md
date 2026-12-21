@@ -2704,3 +2704,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - Onboarding 4b commit 3: DocumentProfileOutputMapper trims then asks with the listed column it writes (test: a padded protected key is refused); __value and bare _value are malformed; a read-only dev count of padded mapping targets before the PR. #4408 filed for the copies and limits. The PR goes to two Opus passes after commit 4.
 - Onboarding 4b: the dev count found 0 of 57 mapping targets malformed; no correction needed.
 - Onboarding 4b commit 3: B' agreed (one normaliser (trim + NormalizeColumn) for every arm, the arms first, then column_key_malformed on raw keys; every identity and caller; null → refused only; the 165d bare _value test changed and named; ordering must-fire tests).
+- #4407 merged as f40b78a1f6; the handler and test files are identical to 4741b713dc. Queued for build 94.

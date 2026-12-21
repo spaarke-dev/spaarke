@@ -18,7 +18,7 @@
 a985d19539 = build 92 (80ad7015c0) + master 5dd58d40bc (rules #4401, #4403, #4404; clean merge). Release build 0/0; ArchTests 3,642/3,642; unit tests 69,190/0. Deploy t0 14:49:43Z; "Application started" 2026-12-19T15:01:13Z. GATE PASS (no 5xx, no exceptions; baseline census 48, anonymous 401s, 2 x 400 on externalrecordaccesses, 2 x 404 RetrievePrincipalAccess on an unknown id). Worktree C:\wtdep93. Rollback 92 (C:\wtdep92).
 
 ## Queued for build 94
-#4407 (rules reserved pass key, AGREE 4741b713dc) once merged. Miss sweep OFF until rules-engine tasks 700/702 (owner 2026-12-18).
+#4407 (rules reserved pass key) f40b78a1f6, verified. Miss sweep OFF until rules-engine tasks 700/702 (owner 2026-12-18).
 
 ## Reviews (state 2026-12-19; details in notes/decisions.md)
 - **Miss sweep:** OFF until rules-engine tasks 700/702 (owner 2026-12-18). Dev has 0 engine Tasks and DK-SETTINGS is not seeded.
