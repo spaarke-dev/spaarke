@@ -1,7 +1,9 @@
 using System.Reflection;
 using FluentAssertions;
 using Spaarke.Dataverse.Invariants;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Xunit;
@@ -25,7 +27,7 @@ namespace Sprk.Bff.Api.Tests.Domain.Dataverse.Invariants;
 /// <c>AccessModelSourceColumns.Exact</c> names every member of <see cref="RecordColumnSets.ContactAccessColumns"/> ∪
 /// <see cref="RecordColumnSets.OrganizationAccessColumns"/> but six (the five identity-collision columns, which its
 /// <c>IdentityCollisionPrefix</c> covers, and <c>sprk_externalobjectidkey</c>, which nothing in it covers), two of the five
-/// <see cref="RecordColumnSets.SecureRootColumns"/> (<c>sprk_issecure</c>, <c>sprk_accessinheritance</c>), and twelve columns of
+/// <see cref="RecordColumnSets.SecureRootColumns"/> (<c>sprk_issecure</c>, <c>sprk_accessinheritance</c>), and nine columns of
 /// its own (a source refusal spanning several tables).</para>
 /// <para>Pure data, no I/O: <c>tests/unit/domain/**</c> (ADR-038 §2 path 6).</para>
 /// </remarks>
@@ -56,27 +58,22 @@ public class SharedSetCopyPinTests
             extras: ["sprk_sourcetype"]);
 
     [Fact]
-    public void TheAccessModelSourceColumnsExact_NamesTheContactAndOrganizationAccessColumns_ButExactlySix_AndTwoSecureRootColumns()
+    public void TheAccessModelSourceColumnsExact_NamesEveryContactAndOrganizationAccessColumn_TheSystemUserSet_AndTwoSecureRootColumns()
     {
         var exact = Lower(AccessModelSourceColumns.Exact);
         var access = Lower(RecordColumnSets.ContactAccessColumns.Concat(RecordColumnSets.OrganizationAccessColumns));
         var secureRoot = Lower(RecordColumnSets.SecureRootColumns);
 
-        var accessNotNamed = access.Except(exact).Order(StringComparer.Ordinal).ToList();
-        accessNotNamed.Should().Equal(
-            "sprk_externalobjectidkey",
-            "sprk_identitycollisionoid",
-            "sprk_identitycollisionon",
-            "sprk_identitycollisionparties",
-            "sprk_identitycollisionplane",
-            "sprk_identitycollisionreason");
-        accessNotNamed.Where(c => !AccessModelSourceColumns.Contains(c)).Should().Equal(
-            new[] { "sprk_externalobjectidkey" },
-            "the identity-collision columns are covered by the prefix; the object-id key mirror is covered by nothing (reported, #4409)");
+        // Since #4412 (the fix for #4409), Exact starts from the shared contact access set, so every contact and organization access
+        // column is named, sprk_externalobjectidkey included.
+        access.Except(exact).Should().BeEmpty("#4412 builds Exact from RecordColumnSets.ContactAccessColumns");
+        access.Where(c => !AccessModelSourceColumns.Contains(c)).Should().BeEmpty();
 
         exact.Intersect(secureRoot).Order(StringComparer.Ordinal).Should().Equal("sprk_accessinheritance", "sprk_issecure");
 
-        exact.Except(access).Except(secureRoot).Order(StringComparer.Ordinal).Should().Equal(
+        // Its own members beyond the shared sets: the systemuser access columns (#4412, which now hold sprk_homeobjectid, sprk_hometenantid and sprk_primarycontact) and exactly nine more.
+        var systemUser = Lower(InheritedAccessPermission.AccessColumns[RecordContainerResolver.SystemUserEntity]);
+        exact.Except(access).Except(secureRoot).Except(systemUser).Order(StringComparer.Ordinal).Should().Equal(
             "adx_identity_logonenabled",
             "adx_identity_passwordhash",
             "sprk_documentfilingpending",
@@ -84,11 +81,9 @@ public class SharedSetCopyPinTests
             "sprk_graphdriveid",
             "sprk_graphitemid",
             "sprk_graphitemidbound",
-            "sprk_homeobjectid",
-            "sprk_hometenantid",
-            "sprk_primarycontact",
             "sprk_restrictedbysubmission",
             "sprk_vendororg");
+        exact.Should().Contain(systemUser, "#4412 adds the whole systemuser access set");
     }
 
     [Fact]
