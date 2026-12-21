@@ -121,6 +121,15 @@ One fix head for both reviews.
 - Mutants killed: the code check dropped from `RecordFactsProblem`; DO_NOT_RENEW mapped back to the abandon code; a renewal code loaded outside the allowed methods.
 - Verification: build 0/0; Ip + Decision Record + catalog tests 11,916 passed, 0 failed, 10 skipped; full ArchTests 3,856 passed, 0 failed. Mutants: code check dropped (19 failures), DO_NOT_RENEW mapped to abandon (6), a code loaded elsewhere (the guard).
 
+**uac-r2 scoped check of 5785d7d1fd and 815e5a1d1e (2026-12-21)**
+- **F3:** the real writer's key and facts are now tested (`DecisionRecordWriterIpRenewalTests.ARecordAfterAPriorDecision_IsKeyedOnIt_AndItsFactsStateIt_AndRebuildItsId`, `ARecordWithNoPrior_StatesNone_AndRebuildsItsId`): id = `StandingRecordIdOf(R, Pay, t, DNR)` and not the no-prior id; facts `priorDecision`="PAY", `priorDecidedOn`="…T09:30:05Z".
+- **F4 race:** a genuine engine record keyed before the row moved (facts check passes, its facts rebuild the payload id for this renewal, but it is not at the recomputed id) is Unavailable `ip_renewal.changed`, so the engine re-reads and re-keys. A record that fails the facts check, names another transition in its facts, belongs to another renewal, or has no transition facts stays `decision_record_invalid` (`F4_AClosureRace_…`, `F4_ARecordAtAStaleIdThatFailsTheFactsCheck_…`).
+- **Repeat fixed:** `IsClosureRepeat` (via `IsThisRenewalsEngineRecord`) rebuilds `EngineRecordIdOfFacts(input.RenewalId, …)` and requires the payload id (`ARepeat_FromAnotherRenewalsRecord_IsNotAlreadyWritten`, uac-r2's probe).
+- **One instant:** the standing path reads the clock once per attempt, stored to the second, and passes it to the record; the row's decided-on is then the READ-BACK record's (on a resume the existing record's). A standing record with no decided-on is refused and counted. 064f pairs on equal decided-on (sweep design amended).
+- **One facts helper:** `IpRenewalDecisionKey.PriorDecidedOnFact` writes the fact stamp (`yyyy-MM-ddTHH:mm:ssZ`); `EngineRecordIdOfFacts` / `StandingRecordIdOfFacts` rebuild the id (key stamp `yyyyMMddTHHmmssZ`); W5 reads the facts with `IpRenewalDecisionRules.TransitionFactsOf`. Round-trip pinned for engine and standing records; unreadable facts rebuild no id.
+- **Accepted limit:** a retry from the same prior state reuses its aborted record even if W3 moved the due date in between; 064f's date check skips it, counted.
+- Verification: build 0/0; Ip + Decision Record + catalog tests 11,940 passed, 0 failed, 10 skipped; full ArchTests 3,856 passed, 0 failed. Mutants killed: F3a writer key ignores the prior (1), F3b prior left out of the facts (2), F4 race answered as forgery (2), row decided-on not the record's (1), record asked for a second clock reading (1), repeat ignores the record's facts (5).
+
 **Known consequences (relayed)**
 - Rules task 410 must read the row's decision and decided-on before deciding and pass them to `EngineKeyOf`.
 - 064f can no longer recompute the id from the row alone (it holds the new decision); see `ip-will-lapse-sweep-design.md` §3 (amended).
