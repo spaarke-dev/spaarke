@@ -95,9 +95,52 @@ internal static class IpRenewalDecisionKey
         { } other => "OPT" + other.ToString(CultureInfo.InvariantCulture),
     };
 
+    private const string KeyStampFormat = "yyyyMMdd'T'HHmmss'Z'";
+    private const string FactStampFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
+
     private static string TransitionText(long? priorDecision, DateTime? priorDecidedOn) =>
         PriorText(priorDecision) + "-"
-        + (priorDecidedOn is { } on ? ToStoredSecond(on).ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture) : "0");
+        + (priorDecidedOn is { } on ? ToStoredSecond(on).ToString(KeyStampFormat, CultureInfo.InvariantCulture) : "0");
+
+    // ── The record's facts (uac-r2 check of 5785d7d1fd, K): the ONE place that writes the transition into a record's facts and rebuilds the
+    // key from them. The facts are <c>renewalId</c> (D), <c>priorDecision</c> (<see cref="PriorText"/>) and <c>priorDecidedOn</c>
+    // (UTC to the second, <c>yyyy-MM-ddTHH:mm:ssZ</c>, or absent/null). Rules task 410's engine records carry the same three facts.
+
+    /// <summary>The <c>priorDecidedOn</c> fact of a record keyed on <paramref name="priorDecidedOn"/>; null when the row had none.</summary>
+    internal static string? PriorDecidedOnFact(DateTime? priorDecidedOn) =>
+        priorDecidedOn is { } on ? ToStoredSecond(on).ToString(FactStampFormat, CultureInfo.InvariantCulture) : null;
+
+    /// <summary>The record id an engine record's facts name for <paramref name="decision"/> on <paramref name="renewalId"/>; null when the facts
+    /// are unreadable (an unknown prior, a malformed stamp).</summary>
+    internal static Guid? EngineRecordIdOfFacts(Guid renewalId, string? priorDecisionFact, string? priorDecidedOnFact, string decision) =>
+        TransitionOfFacts(priorDecisionFact, priorDecidedOnFact) is { } transition
+            ? DecisionRecordWriter.DecisionRecordIdOf(KeyIdOf(EnginePrefix + RenewalText(renewalId) + "-" + transition + "-" + Checked(decision, UserDecisions)))
+            : null;
+
+    /// <summary>The record id a standing record's facts name for <paramref name="decision"/> on <paramref name="renewalId"/>; null when the
+    /// facts are unreadable.</summary>
+    internal static Guid? StandingRecordIdOfFacts(Guid renewalId, string? priorDecisionFact, string? priorDecidedOnFact, string decision) =>
+        TransitionOfFacts(priorDecisionFact, priorDecidedOnFact) is { } transition
+            ? DecisionRecordWriter.DecisionRecordIdOf(KeyIdOf(StandingPrefix + RenewalText(renewalId) + "-" + transition + "-" + Checked(decision, StandingDecisions)))
+            : null;
+
+    private static string? TransitionOfFacts(string? priorDecisionFact, string? priorDecidedOnFact)
+    {
+        var prior = priorDecisionFact switch
+        {
+            "NONE" or Hold or Pay or Abandon => priorDecisionFact,
+            { Length: > 3 } opt when opt.StartsWith("OPT", StringComparison.Ordinal) && opt[3..].All(char.IsAsciiDigit) => opt,
+            _ => null,
+        };
+        if (prior is null)
+            return null;
+        if (priorDecidedOnFact is null)
+            return prior + "-0";
+        return DateTime.TryParseExact(priorDecidedOnFact, FactStampFormat, CultureInfo.InvariantCulture,
+                DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var on)
+            ? prior + "-" + on.ToString(KeyStampFormat, CultureInfo.InvariantCulture)
+            : null;
+    }
 
     /// <summary>The action code (<c>sprk_actioncode</c>) a user decision's record carries (catalog codes, agreed with rules-engine-r1).</summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="decision"/> is not PAY, ABANDON or HOLD.</exception>

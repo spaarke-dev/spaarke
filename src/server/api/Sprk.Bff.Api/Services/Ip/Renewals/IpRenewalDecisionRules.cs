@@ -37,7 +37,18 @@ internal sealed record IpRenewalStandingDerivation(string? Decision, string? Sou
 
 /// <summary>The Decision Record W5's closure entry checks, read as the application by its recomputed id.</summary>
 internal sealed record IpRenewalDecisionRecordFacts(
-    Guid Id, Guid? CreatedBy, Guid? CreatedOnBehalfBy, Guid? RegardingRight, string? ActionCode, Guid? ConfirmedBy);
+    Guid Id, Guid? CreatedBy, Guid? CreatedOnBehalfBy, Guid? RegardingRight, string? ActionCode, Guid? ConfirmedBy)
+{
+    /// <summary>The record's <c>sprk_decidedon</c> as stored (UTC, to the second). The standing path writes it to the row too, so 064f pairs
+    /// a record with its row on equal decided-on (uac-r2 check of 5785d7d1fd, K: one instant).</summary>
+    public DateTime? DecidedOn { get; init; }
+
+    /// <summary>The <c>priorDecision</c> fact (<see cref="IpRenewalDecisionKey.PriorText"/>): the transition the record was keyed on.</summary>
+    public string? PriorDecisionFact { get; init; }
+
+    /// <summary>The <c>priorDecidedOn</c> fact (<c>yyyy-MM-ddTHH:mm:ssZ</c>, or null).</summary>
+    public string? PriorDecidedOnFact { get; init; }
+}
 
 /// <summary>What W5 does.</summary>
 internal enum IpRenewalDecisionVerdictKind
@@ -330,7 +341,8 @@ internal static class IpRenewalDecisionRules
     /// A retried closure that already landed (uac-r2 review 2, F4): the row holds this decision, by a user, decided on the payload's time as
     /// Dataverse stores it. Judged BEFORE the record check, because the record's key names the transition the row has since made (the prior
     /// is now this decision, so the id cannot be recomputed from the row). The record at the payload's id must still be an engine record of this
-    /// decision on this right, by the Decision Record writer, naming the person the row names; otherwise the normal check answers.
+    /// renewal's decision (<see cref="IsThisRenewalsEngineRecord"/>: its facts rebuild the payload's id for THIS renewal), naming the person the
+    /// row names; otherwise the normal check answers.
     /// </summary>
     internal static bool IsClosureRepeat(
         IpRenewalDecisionInput input, IpRenewalDecisionRow row, IpRenewalDecisionRecordFacts? record, Guid rightId, Guid recordWriter)
@@ -339,13 +351,69 @@ internal static class IpRenewalDecisionRules
         ArgumentNullException.ThrowIfNull(row);
         return input.Entry == IpRenewalDecisionEntry.Closure
                && input.Decision is { } decision
-               && input.DecisionRecordId is { } recordId
                && IpRenewalDecisionKey.UserDecisions.Contains(decision, StringComparer.Ordinal)
                && row.Decision == OptionOf(decision)
                && row.DecisionActor == ActorUser
                && StoredOn(row.DecidedOn) == IpRenewalDecisionKey.ToStoredSecond(input.OccurredAt.UtcDateTime)
-               && RecordFactsProblem(record, recordId, IpRenewalDecisionKey.EngineActionCodeOf(decision), personDecides: true, rightId, recordWriter) is null
+               && IsThisRenewalsEngineRecord(input, record, rightId, recordWriter)
                && record!.ConfirmedBy == row.DecidedBy;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="record"/> is an engine record of THIS renewal's <paramref name="input"/> decision at the payload's id: its facts
+    /// checks pass (by the record writer, regarding the right, this decision's code, naming a decider) and the id its own transition facts
+    /// rebuild for THIS renewal (<see cref="IpRenewalDecisionKey.EngineRecordIdOfFacts"/>) is the payload's id. Another renewal's record, or a
+    /// record whose facts do not name its id, is not (uac-r2 check of 5785d7d1fd: a probe got AlreadyWritten from another renewal's record).
+    /// </summary>
+    internal static bool IsThisRenewalsEngineRecord(IpRenewalDecisionInput input, IpRenewalDecisionRecordFacts? record, Guid rightId, Guid recordWriter)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        return input.Entry == IpRenewalDecisionEntry.Closure
+               && input.Decision is { } decision
+               && IpRenewalDecisionKey.UserDecisions.Contains(decision, StringComparer.Ordinal)
+               && input.DecisionRecordId is { } recordId
+               && RecordFactsProblem(record, recordId, IpRenewalDecisionKey.EngineActionCodeOf(decision), personDecides: true, rightId, recordWriter) is null
+               && IpRenewalDecisionKey.EngineRecordIdOfFacts(input.RenewalId, record!.PriorDecisionFact, record.PriorDecidedOnFact, decision) == recordId;
+    }
+
+    /// <summary>
+    /// A closure race (uac-r2 check of 5785d7d1fd, F4): the payload's record is a genuine engine record of this renewal's decision, keyed on the
+    /// row as the engine read it, but the row has moved since, so its id is not the one W5 recomputes. Retryable (<see cref="ChangedCode"/>): the
+    /// engine re-reads the row and re-keys. A record that fails the facts check stays <see cref="DecisionRecordInvalidCode"/>.
+    /// </summary>
+    internal static bool IsEarlierTransitionsRecord(
+        IpRenewalDecisionInput input, IpRenewalDecisionRow row, IpRenewalDecisionRecordFacts? payloadRecord, Guid rightId, Guid recordWriter)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(row);
+        return input.Decision is { } decision
+               && IsThisRenewalsEngineRecord(input, payloadRecord, rightId, recordWriter)
+               && input.DecisionRecordId != IpRenewalDecisionKey.EngineRecordIdOf(input.RenewalId, row.Decision, row.DecidedOn, decision);
+    }
+
+    /// <summary>The transition facts (<c>priorDecision</c>, <c>priorDecidedOn</c>) of a record's <c>sprk_factsnapshot</c>
+    /// (<c>{ "facts": { ... } }</c>); nulls when absent or unreadable.</summary>
+    internal static (string? Prior, string? PriorOn) TransitionFactsOf(string? snapshot)
+    {
+        if (string.IsNullOrEmpty(snapshot))
+            return (null, null);
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(snapshot);
+            if (document.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object
+                || !document.RootElement.TryGetProperty("facts", out var facts) || facts.ValueKind != System.Text.Json.JsonValueKind.Object)
+            {
+                return (null, null);
+            }
+
+            static string? Text(System.Text.Json.JsonElement facts, string name) =>
+                facts.TryGetProperty(name, out var value) && value.ValueKind == System.Text.Json.JsonValueKind.String ? value.GetString() : null;
+            return (Text(facts, "priorDecision"), Text(facts, "priorDecidedOn"));
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return (null, null);
+        }
     }
 
     private static DateTime? StoredOn(DateTime? value) => value is { } v ? IpRenewalDecisionKey.ToStoredSecond(v) : null;

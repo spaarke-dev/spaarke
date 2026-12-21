@@ -3317,9 +3317,7 @@ public sealed class DecisionRecordWriter
             ["dueDate"] = r.DueDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             ["graceEnd"] = r.GraceEnd?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             ["priorDecision"] = Ip.Renewals.IpRenewalDecisionKey.PriorText(r.PriorDecision),
-            ["priorDecidedOn"] = r.PriorDecidedOn is { } prior
-                ? Ip.Renewals.IpRenewalDecisionKey.ToStoredSecond(prior).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)
-                : null,
+            ["priorDecidedOn"] = Ip.Renewals.IpRenewalDecisionKey.PriorDecidedOnFact(r.PriorDecidedOn),
         },
         DeciderRole: IpRenewalStandingDeciderRole,
         Because: null,

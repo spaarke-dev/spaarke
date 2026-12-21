@@ -80,15 +80,31 @@ public sealed partial class IpRenewalDecisionWriterTests
             target, row?.GetAttributeValue<OptionSetValue>("sprk_decision")?.Value, row?.GetAttributeValue<DateTime?>("sprk_decidedon"), decision);
     }
 
+    /// <summary>The transition facts a record keyed on the row as it stands now carries (as rules task 410's engine record states them).</summary>
+    internal static string FactsSnapshot(Guid renewal, long? prior, DateTime? priorOn) =>
+        System.Text.Json.JsonSerializer.Serialize(new
+        {
+            facts = new Dictionary<string, object?>
+            {
+                ["renewalId"] = renewal.ToString("D"),
+                ["priorDecision"] = IpRenewalDecisionKey.PriorText(prior),
+                ["priorDecidedOn"] = IpRenewalDecisionKey.PriorDecidedOnFact(priorOn),
+            },
+        });
+
     private Guid EngineRecord(string decision, Guid? renewal = null, Action<Entity>? change = null)
     {
         var id = EngineIdNow(decision, renewal);
+        var row = _renewals.GetValueOrDefault(renewal ?? Renewal);
         var record = new Entity(IpRenewalDecisionWriter.RecordTable, id)
         {
             ["createdby"] = new EntityReference("systemuser", RecordWriter),
             [IpRenewalDecisionWriter.RecordRightColumn] = new EntityReference("sprk_ipright", Right),
             ["sprk_actioncode"] = IpRenewalDecisionKey.EngineActionCodeOf(decision),
             ["sprk_confirmedby"] = new EntityReference("systemuser", Decider),
+            ["sprk_decidedon"] = StoredAsDataverse(_time.GetUtcNow().UtcDateTime),
+            ["sprk_factsnapshot"] = FactsSnapshot(renewal ?? Renewal, row?.GetAttributeValue<OptionSetValue>("sprk_decision")?.Value,
+                row?.GetAttributeValue<DateTime?>("sprk_decidedon")),
         };
         change?.Invoke(record);
         _records[id] = record;

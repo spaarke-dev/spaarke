@@ -411,7 +411,10 @@ public sealed partial class IpRenewalDecisionWriterTests
             var id = IpRenewalDecisionKey.StandingRecordIdOf(request.RenewalId, request.PriorDecision, request.PriorDecidedOn, request.StandingDecision);
             if (!records.ContainsKey(id))
             {
-                records[id] = RecordFor(id, request.RightId, request.StandingDecision, writer);
+                var record = RecordFor(id, request.RightId, request.StandingDecision, writer);
+                record["sprk_decidedon"] = StoredAsDataverse(request.DecidedOn.UtcDateTime);
+                record["sprk_factsnapshot"] = FactsSnapshot(request.RenewalId, request.PriorDecision, request.PriorDecidedOn);
+                records[id] = record;
                 Creates++;
                 Order.Add("record");
             }

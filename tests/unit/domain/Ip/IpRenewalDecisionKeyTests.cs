@@ -47,6 +47,59 @@ public sealed class IpRenewalDecisionKeyTests
         IpRenewalDecisionKey.ToStoredSecond(PriorOn.AddMilliseconds(999)).Should().Be(PriorOn);
     }
 
+    public static TheoryData<long?, DateTime?> Priors() => new()
+    {
+        { null, null },
+        { IpRenewalDecisionRules.DecisionUndecided, null },
+        { IpRenewalDecisionRules.DecisionHold, PriorOn },
+        { IpRenewalDecisionRules.DecisionPay, PriorOn.AddMilliseconds(999) },
+        { IpRenewalDecisionRules.DecisionAbandon, PriorOn },
+        { 7L, PriorOn },
+    };
+
+    /// <summary>uac-r2's check of 5785d7d1fd (K): one helper writes the facts and rebuilds the key from them; facts -> key -> id round-trips
+    /// for engine and standing records, whatever the two stamp formats.</summary>
+    [Theory]
+    [MemberData(nameof(Priors))]
+    public void TheFacts_RebuildTheKey_ForEngineAndStandingRecords(long? prior, DateTime? priorOn)
+    {
+        var priorFact = IpRenewalDecisionKey.PriorText(prior);
+        var onFact = IpRenewalDecisionKey.PriorDecidedOnFact(priorOn);
+
+        foreach (var decision in IpRenewalDecisionKey.UserDecisions)
+        {
+            IpRenewalDecisionKey.EngineRecordIdOfFacts(Renewal, priorFact, onFact, decision)
+                .Should().Be(IpRenewalDecisionKey.EngineRecordIdOf(Renewal, prior, priorOn, decision));
+        }
+
+        foreach (var decision in IpRenewalDecisionKey.StandingDecisions)
+        {
+            IpRenewalDecisionKey.StandingRecordIdOfFacts(Renewal, priorFact, onFact, decision)
+                .Should().Be(IpRenewalDecisionKey.StandingRecordIdOf(Renewal, prior, priorOn, decision));
+        }
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("pay", null)]
+    [InlineData("OPT", null)]
+    [InlineData("OPTx", null)]
+    [InlineData("PAY", "20260503T081542Z")]
+    [InlineData("PAY", "2026-05-03T08:15:42.123Z")]
+    [InlineData("PAY", "2026-05-03 08:15:42")]
+    public void UnreadableFacts_RebuildNoId(string? priorFact, string? onFact)
+    {
+        IpRenewalDecisionKey.EngineRecordIdOfFacts(Renewal, priorFact, onFact, IpRenewalDecisionKey.Pay).Should().BeNull();
+        IpRenewalDecisionKey.StandingRecordIdOfFacts(Renewal, priorFact, onFact, IpRenewalDecisionKey.PayAuto).Should().BeNull();
+    }
+
+    [Fact]
+    public void TheFactStamp_IsIsoToTheSecond()
+    {
+        IpRenewalDecisionKey.PriorDecidedOnFact(PriorOn.AddMilliseconds(999)).Should().Be("2026-05-03T08:15:42Z");
+        IpRenewalDecisionKey.PriorDecidedOnFact(null).Should().BeNull();
+    }
+
     [Fact]
     public void TheRecordId_IsTheKeyedEntriesDerivation_OfTheKeysHash()
     {

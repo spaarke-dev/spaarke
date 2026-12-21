@@ -59,15 +59,105 @@ public sealed partial class IpRenewalDecisionWriterTests
     }
 
     [Fact]
-    public async Task F1_AClosureRecordKeyedOnAnEarlierTransition_IsRefused()
+    public async Task F4_AClosureRace_AGenuineRecordKeyedBeforeTheRowMoved_IsUnavailableChanged_SoTheEngineReKeys()
     {
-        var staleId = EngineRecord(IpRenewalDecisionKey.Pay); // keyed while the row was undecided
-        await Decide(IpRenewalDecisionKey.Hold);               // the row moves on
+        var staleId = EngineRecord(IpRenewalDecisionKey.Pay); // the engine read the row undecided and keyed its record
+        await Decide(IpRenewalDecisionKey.Hold);               // the row moves on before W5 takes the lease
 
         var result = await Decide(IpRenewalDecisionKey.Pay, recordId: staleId, at: At.AddDays(1));
 
-        result.Code.Should().Be(IpRenewalDecisionRules.DecisionRecordInvalidCode, "the Pay's record must be keyed on the Hold it follows");
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Renewal, IpRenewalDecisionRules.ChangedCode),
+            "retryable: the engine re-reads the row and keys the Pay on the Hold it follows");
         Option(Row, "sprk_decision").Should().Be(IpRenewalDecisionRules.DecisionHold);
+
+        // Re-keyed on the row as it now stands, the same Pay is written.
+        (await Decide(IpRenewalDecisionKey.Pay, at: At.AddDays(1))).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+    }
+
+    [Theory]
+    [InlineData("no transition facts")]
+    [InlineData("facts naming another transition")]
+    [InlineData("another renewal's record")]
+    [InlineData("created by a person")]
+    public async Task F4_ARecordAtAStaleIdThatFailsTheFactsCheck_StaysDecisionRecordInvalid(string variant)
+    {
+        var other = IpRenewalPeriodRules.RowIdOf(Right, null, 3);
+        var staleId = variant switch
+        {
+            "no transition facts" => EngineRecord(IpRenewalDecisionKey.Pay, change: r => r.Attributes.Remove("sprk_factsnapshot")),
+            "facts naming another transition" => EngineRecord(IpRenewalDecisionKey.Pay,
+                change: r => r["sprk_factsnapshot"] = FactsSnapshot(Renewal, IpRenewalDecisionRules.DecisionHold, At.UtcDateTime)),
+            "another renewal's record" => EngineRecord(IpRenewalDecisionKey.Pay, other),
+            _ => EngineRecord(IpRenewalDecisionKey.Pay, change: r => r["createdby"] = new EntityReference("systemuser", Person)),
+        };
+        await Decide(IpRenewalDecisionKey.Hold);
+
+        var result = await Decide(IpRenewalDecisionKey.Pay, recordId: staleId, at: At.AddDays(1));
+
+        result.Code.Should().Be(IpRenewalDecisionRules.DecisionRecordInvalidCode);
+        Option(Row, "sprk_decision").Should().Be(IpRenewalDecisionRules.DecisionHold);
+    }
+
+    [Fact]
+    public async Task ARepeat_FromAnotherRenewalsRecord_IsNotAlreadyWritten()
+    {
+        // uac-r2's probe: the row holds this Pay at this second, and the payload names a genuine Pay record of ANOTHER renewal of the right.
+        var other = IpRenewalPeriodRules.RowIdOf(Right, null, 3);
+        var othersRecord = EngineRecord(IpRenewalDecisionKey.Pay, other);
+        Row["sprk_decision"] = new OptionSetValue((int)IpRenewalDecisionRules.DecisionPay);
+        Row["sprk_decisionactor"] = new OptionSetValue((int)IpRenewalDecisionRules.ActorUser);
+        Row["sprk_decidedbyid"] = new EntityReference("systemuser", Decider);
+        Row["sprk_decidedon"] = IpRenewalDecisionKey.ToStoredSecond(At.UtcDateTime);
+
+        var result = await Decide(IpRenewalDecisionKey.Pay, recordId: othersRecord);
+
+        result.Code.Should().Be(IpRenewalDecisionRules.DecisionRecordInvalidCode, "its facts rebuild another renewal's id");
+        _transactions.Should().BeEmpty();
+    }
+
+    // =====================================================================================
+    // K: one instant for the record and the row (uac-r2 check of 5785d7d1fd)
+    // =====================================================================================
+
+    [Fact]
+    public async Task OneInstant_TheRowsDecidedOn_IsTheRecords()
+    {
+        Instruct(_rights[Right], DoNotRenew);
+        _time.Advance(TimeSpan.FromMilliseconds(700));
+
+        (await Standing()).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+
+        var recordOn = _records[StandingRecordOf(IpRenewalDecisionKey.DoNotRenew)].GetAttributeValue<DateTime>("sprk_decidedon");
+        Row.GetAttributeValue<DateTime>("sprk_decidedon").Should().Be(recordOn);
+        _standingRecords.Requests[0].DecidedOn.UtcDateTime.Should().Be(recordOn, "the record is asked for the same, already stored, instant");
+    }
+
+    [Fact]
+    public async Task OneInstant_OnAResume_TheRowTakesTheExistingRecordsDecidedOn_NotTheClockOfTheResume()
+    {
+        Instruct(_rights[Right], DoNotRenew);
+        _beforeApply = () => throw new TimeoutException("the row write faulted after the record");
+        (await Standing()).Outcome.Should().Be(IpRenewalWriteOutcome.Unavailable);
+        var recordOn = _records[StandingRecordOf(IpRenewalDecisionKey.DoNotRenew)].GetAttributeValue<DateTime>("sprk_decidedon");
+        _beforeApply = null;
+        _time.Advance(TimeSpan.FromHours(5));
+
+        (await Standing()).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+
+        _standingRecords.Creates.Should().Be(1);
+        Row.GetAttributeValue<DateTime>("sprk_decidedon").Should().Be(recordOn, "064f pairs the record and the row on equal decided-on");
+    }
+
+    [Fact]
+    public async Task AStandingRecordWithNoDecidedOn_IsRefused_AndCounted()
+    {
+        Instruct(_rights[Right], DoNotRenew);
+        var id = StandingRecordOf(IpRenewalDecisionKey.DoNotRenew);
+        _records[id] = StandingRecords.RecordFor(id, Right, IpRenewalDecisionKey.DoNotRenew, RecordWriter); // no sprk_decidedon
+
+        (await Standing()).Code.Should().Be(IpRenewalDecisionRules.DecisionRecordInvalidCode);
+        _transactions.Should().BeEmpty();
+        _log.Entries.Should().Contain(e => e.Message.Contains(IpRenewalDecisionRules.StandingRecordUnappliedCode));
     }
 
     // =====================================================================================
@@ -109,10 +199,10 @@ public sealed partial class IpRenewalDecisionWriterTests
     }
 
     [Theory]
-    [InlineData("no record at the payload's id")]
-    [InlineData("a record naming another person")]
-    [InlineData("a record of another right")]
-    public async Task F4_ARepeatIsAlreadyWritten_OnlyWithItsOwnRecord(string variant)
+    [InlineData("no record at the payload's id", IpRenewalDecisionRules.DecisionRecordInvalidCode)]
+    [InlineData("a record naming another person", IpRenewalDecisionRules.ChangedCode)] // genuine, keyed before the row moved: re-key (F4 race)
+    [InlineData("a record of another right", IpRenewalDecisionRules.DecisionRecordInvalidCode)]
+    public async Task F4_ARepeatIsAlreadyWritten_OnlyWithItsOwnRecord(string variant, string expected)
     {
         var id = variant switch
         {
@@ -129,7 +219,7 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         var result = await Decide(IpRenewalDecisionKey.Pay, recordId: id);
 
-        result.Code.Should().Be(IpRenewalDecisionRules.DecisionRecordInvalidCode);
+        result.Code.Should().Be(expected);
         _transactions.Should().BeEmpty();
     }
 

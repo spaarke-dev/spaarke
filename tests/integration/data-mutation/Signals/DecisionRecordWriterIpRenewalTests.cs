@@ -150,6 +150,51 @@ public sealed class DecisionRecordWriterIpRenewalTests
         h.Created.Should().BeEmpty();
     }
 
+    /// <summary>uac-r2's check of 5785d7d1fd, F3: the REAL writer keys the record on the prior and states it in the facts (W5's double computes
+    /// the id itself, so only this test sees the writer's half). And the facts rebuild the id (one helper, both formats).</summary>
+    [Fact]
+    public async Task ARecordAfterAPriorDecision_IsKeyedOnIt_AndItsFactsStateIt_AndRebuildItsId()
+    {
+        var (h, writer) = World();
+        var t = new DateTime(2026, 12, 1, 9, 30, 5, DateTimeKind.Utc);
+        var request = Standing(IpRenewalDecisionKey.DoNotRenew) with
+        {
+            PriorDecision = IpRenewalDecisionRules.DecisionPay,
+            PriorDecidedOn = t.AddMilliseconds(400),
+        };
+
+        var result = await writer.WriteIpRenewalDecisionAsync(request, default);
+
+        var row = h.Row;
+        var expected = IpRenewalDecisionKey.StandingRecordIdOf(RenewalId, IpRenewalDecisionRules.DecisionPay, t, IpRenewalDecisionKey.DoNotRenew);
+        row.Id.Should().Be(expected).And.NotBe(IpRenewalDecisionKey.StandingRecordIdOf(RenewalId, null, null, IpRenewalDecisionKey.DoNotRenew));
+        result.RecordId.Should().Be(expected);
+
+        var facts = Facts(row);
+        facts.GetProperty("renewalId").GetString().Should().Be(RenewalId.ToString("D"));
+        facts.GetProperty("priorDecision").GetString().Should().Be("PAY");
+        facts.GetProperty("priorDecidedOn").GetString().Should().Be("2026-12-01T09:30:05Z");
+        IpRenewalDecisionKey.StandingRecordIdOfFacts(
+                RenewalId, facts.GetProperty("priorDecision").GetString(), facts.GetProperty("priorDecidedOn").GetString(), IpRenewalDecisionKey.DoNotRenew)
+            .Should().Be(row.Id, "facts -> key -> id round-trips");
+        IpRenewalDecisionRules.TransitionFactsOf(row.GetAttributeValue<string>("sprk_factsnapshot"))
+            .Should().Be(("PAY", "2026-12-01T09:30:05Z"), "W5 reads the same facts back");
+        row.GetAttributeValue<DateTime>("sprk_decidedon").Should().Be(At.UtcDateTime, "the record's decided-on is the instant W5 passed");
+    }
+
+    [Fact]
+    public async Task ARecordWithNoPrior_StatesNone_AndRebuildsItsId()
+    {
+        var (h, writer) = World();
+
+        await writer.WriteIpRenewalDecisionAsync(Standing(IpRenewalDecisionKey.PayAuto), default);
+
+        var facts = Facts(h.Row);
+        facts.GetProperty("priorDecision").GetString().Should().Be("NONE");
+        facts.GetProperty("priorDecidedOn").ValueKind.Should().Be(JsonValueKind.Null);
+        IpRenewalDecisionKey.StandingRecordIdOfFacts(RenewalId, "NONE", null, IpRenewalDecisionKey.PayAuto).Should().Be(h.Row.Id);
+    }
+
     /// <summary>uac-r2's check 3 on the catalog commit: the hash's formula is unchanged (the code, renewal, right, period and decision, in that
     /// canonical JSON); only the code a DO_NOT_RENEW record passes to it changed.</summary>
     [Fact]

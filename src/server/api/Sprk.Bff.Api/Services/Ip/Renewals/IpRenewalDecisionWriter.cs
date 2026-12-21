@@ -63,6 +63,8 @@ internal sealed class IpRenewalDecisionWriter
     internal const string RecordIdColumn = "sprk_decisionrecordid";
     internal const string RecordActionCodeColumn = "sprk_actioncode";
     internal const string RecordConfirmedByColumn = "sprk_confirmedby";
+    internal const string RecordDecidedOnColumn = "sprk_decidedon";
+    internal const string RecordFactSnapshotColumn = "sprk_factsnapshot";
 
     /// <summary>The record's lookup to an IP right: the shared regarding map's (<c>TodoRegardingBuilder.RegardingLookupsByHostTable</c>; a
     /// test pins that they agree).</summary>
@@ -210,6 +212,7 @@ internal sealed class IpRenewalDecisionWriter
     {
         var me = await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
         Guid? standingRecord = null;
+        DateTime? standingRecordOn = null;
         Guid? attemptedRecord = null;
 
         try
@@ -238,7 +241,9 @@ internal sealed class IpRenewalDecisionWriter
                             : Unapplied(standingRecord, Done(IpRenewalWriteOutcome.NotDecided, input, rightId, derived.Code));
                     }
 
-                    verdict = IpRenewalDecisionRules.DecideStanding(row, standing, _time.GetUtcNow());
+                    // ONE instant for the record and the row (uac-r2 check of 5785d7d1fd, K), as Dataverse stores it.
+                    var instant = IpRenewalDecisionKey.ToStoredSecond(_time.GetUtcNow().UtcDateTime);
+                    verdict = IpRenewalDecisionRules.DecideStanding(row, standing, new DateTimeOffset(instant));
                     if (verdict.Kind == IpRenewalDecisionVerdictKind.Write)
                     {
                         // The record's key names the transition from the row as read (uac-r2 review 2, F1): a resume reads the same row and
@@ -260,7 +265,7 @@ internal sealed class IpRenewalDecisionWriter
                             try
                             {
                                 await _writeStandingRecord(new IpRenewalDecisionRecordRequest(
-                                    input.RenewalId, rightId, period, standing, derived.Source!, due, row.GraceEnd, _time.GetUtcNow())
+                                    input.RenewalId, rightId, period, standing, derived.Source!, due, row.GraceEnd, new DateTimeOffset(instant))
                                 {
                                     PriorDecision = row.Decision,
                                     PriorDecidedOn = row.DecidedOn,
@@ -284,8 +289,20 @@ internal sealed class IpRenewalDecisionWriter
                                     : Refused(input, problem);
                             }
 
+                            // The row's decided-on is the record's (on a resume, the existing record's): 064f pairs them on it.
+                            if (record!.DecidedOn is not { } recordOn)
+                                return Unapplied(recordId, Refused(input, IpRenewalDecisionRules.DecisionRecordInvalidCode));
                             standingRecord = recordId;
+                            standingRecordOn = recordOn;
                         }
+
+                        verdict = verdict with
+                        {
+                            Columns = new Dictionary<string, object?>(verdict.Columns, StringComparer.Ordinal)
+                            {
+                                [IpRenewalDecisionRules.DecidedOnColumn] = standingRecordOn,
+                            },
+                        };
                     }
                 }
                 else
@@ -297,19 +314,21 @@ internal sealed class IpRenewalDecisionWriter
 
                         // A retried closure that already landed (uac-r2 review 2, F4): AlreadyWritten before the recomputed-id check, whose key
                         // names the transition the row has since made. The record at the payload's id must still be this decision's.
-                        if (input.DecisionRecordId is { } payloadRecord
-                            && IpRenewalDecisionRules.IsClosureRepeat(
-                                input, row, await RecordAsync(payloadRecord, ct).ConfigureAwait(false), rightId, writer))
-                        {
+                        var payloadRecord = input.DecisionRecordId is { } payloadId ? await RecordAsync(payloadId, ct).ConfigureAwait(false) : null;
+                        if (IpRenewalDecisionRules.IsClosureRepeat(input, row, payloadRecord, rightId, writer))
                             return Done(IpRenewalWriteOutcome.AlreadyWritten, input, rightId, IpRenewalDecisionRules.AlreadyWrittenCode);
-                        }
 
                         var record = input.Decision is { } decision
                             ? await RecordAsync(IpRenewalDecisionKey.EngineRecordIdOf(input.RenewalId, row.Decision, row.DecidedOn, decision), ct)
                                 .ConfigureAwait(false)
                             : null;
                         if (IpRenewalDecisionRules.RecordProblem(input, row, record, rightId, writer) is { } problem)
-                            return Refused(input, problem);
+                        {
+                            // A genuine record keyed on the row before it moved (a race, F4): retryable, so the engine re-reads and re-keys.
+                            return IpRenewalDecisionRules.IsEarlierTransitionsRecord(input, row, payloadRecord, rightId, writer)
+                                ? Unavailable(input, IpRenewalDecisionRules.ChangedCode, null)
+                                : Refused(input, problem);
+                        }
                         decider = record!.ConfirmedBy;
                     }
                     else
@@ -472,20 +491,26 @@ internal sealed class IpRenewalDecisionWriter
         {
             ColumnSet = new ColumnSet(
                 IpRenewalPeriodWriter.CreatedByColumn, IpRenewalPeriodWriter.CreatedOnBehalfByColumn, RecordRightColumn, RecordActionCodeColumn,
-                RecordConfirmedByColumn),
+                RecordConfirmedByColumn, RecordDecidedOnColumn, RecordFactSnapshotColumn),
             TopCount = 1,
         };
         query.Criteria.AddCondition(RecordIdColumn, ConditionOperator.Equal, recordId);
         var e = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities.FirstOrDefault();
-        return e is null
-            ? null
-            : new IpRenewalDecisionRecordFacts(
-                e.Id,
-                e.GetAttributeValue<EntityReference>(IpRenewalPeriodWriter.CreatedByColumn)?.Id,
-                e.GetAttributeValue<EntityReference>(IpRenewalPeriodWriter.CreatedOnBehalfByColumn)?.Id,
-                e.GetAttributeValue<EntityReference>(RecordRightColumn)?.Id,
-                e.GetAttributeValue<string>(RecordActionCodeColumn),
-                e.GetAttributeValue<EntityReference>(RecordConfirmedByColumn)?.Id);
+        if (e is null)
+            return null;
+        var (prior, priorOn) = IpRenewalDecisionRules.TransitionFactsOf(e.GetAttributeValue<string>(RecordFactSnapshotColumn));
+        return new IpRenewalDecisionRecordFacts(
+            e.Id,
+            e.GetAttributeValue<EntityReference>(IpRenewalPeriodWriter.CreatedByColumn)?.Id,
+            e.GetAttributeValue<EntityReference>(IpRenewalPeriodWriter.CreatedOnBehalfByColumn)?.Id,
+            e.GetAttributeValue<EntityReference>(RecordRightColumn)?.Id,
+            e.GetAttributeValue<string>(RecordActionCodeColumn),
+            e.GetAttributeValue<EntityReference>(RecordConfirmedByColumn)?.Id)
+        {
+            DecidedOn = e.GetAttributeValue<DateTime?>(RecordDecidedOnColumn) is { } on ? IpRenewalDecisionKey.ToStoredSecond(on) : null,
+            PriorDecisionFact = prior,
+            PriorDecidedOnFact = priorOn,
+        };
     }
 
     private IpRenewalWriteResult Done(IpRenewalWriteOutcome outcome, IpRenewalDecisionInput input, Guid rightId, string code)
