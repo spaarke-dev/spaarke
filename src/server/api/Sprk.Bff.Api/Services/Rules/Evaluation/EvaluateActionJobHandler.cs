@@ -170,7 +170,17 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     /// <summary>The run error code when the docketing settings cannot be read or used (task 418; retried).</summary>
     internal const string SettingsUnavailableCode = "rules.settings.unavailable";
 
+    /// <summary>
+    /// The final code of a job whose pass key is reserved for another caller (issue #4402): <see cref="InteractiveRulesService.PassKey"/>
+    /// belongs to the interactive commit. A job carrying it would share the commit's run id and run row, which the run lease (#4382)
+    /// assumes never happens. Poisoned: a retry cannot change the payload.
+    /// </summary>
+    internal const string PassKeyReservedCode = "rules.payload.pass_key_reserved";
+
     private const int PassKeyMaxLength = 48;
+
+    /// <summary>Whether <paramref name="passKey"/> is reserved for a caller other than a job (ordinal; issue #4402).</summary>
+    internal static bool IsReservedPassKey(string? passKey) => string.Equals(passKey, Interactive.InteractiveRulesService.PassKey, StringComparison.Ordinal);
 
     /// <summary>
     /// Task 411c R3 (uac-r2 ruling A): the Action claims to be an engine Action (origin Engine, an engine stamp, or an engine right) and is not
@@ -238,6 +248,11 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     public static JobContract CreateJob(EvaluateActionPayload payload, string correlationId)
     {
         ArgumentNullException.ThrowIfNull(payload);
+        if (IsReservedPassKey(payload.PassKey))
+        {
+            throw new ArgumentException($"The pass key '{payload.PassKey}' is reserved for the interactive commit (issue #4402).", nameof(payload));
+        }
+
         var runId = RunRecorder.RunIdFor(payload.ActionEventId, payload.RightId, payload.PassKey ?? DefaultPassKey);
         return new JobContract
         {
@@ -264,6 +279,13 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             _logger.LogError(RulesEvaluationEvents.RunSkipped,
                 "[RULES-EVAL] job {JobId} has an unreadable payload; it is poisoned (a retry cannot fix it).", job.JobId);
             return JobOutcome.Poisoned(job.JobId, JobType, "rules.payload.invalid", job.Attempt, stopwatch.Elapsed);
+        }
+
+        if (IsReservedPassKey(passKey))
+        {
+            _logger.LogError(RulesEvaluationEvents.RunSkipped,
+                "[RULES-EVAL] job {JobId} carries a pass key reserved for the interactive commit; it is poisoned ({Code}).", job.JobId, PassKeyReservedCode);
+            return JobOutcome.Poisoned(job.JobId, JobType, PassKeyReservedCode, job.Attempt, stopwatch.Elapsed);
         }
 
         var runId = RunRecorder.RunIdFor(payload.ActionEventId, payload.RightId, passKey);
