@@ -14,6 +14,7 @@ import {
   clearAfterTypeChange,
   initialIpRightForm,
   ipBaseDateNeed,
+  ipBaseDateProblem,
   ipFormProblem,
   isDateOnly,
   parentLookupOffice,
@@ -250,6 +251,21 @@ describe('the base date of an active create (owner decision 2026-12-20)', () => 
     expect(ipFormProblem(form, noParent, [], [stage, pending], { kind: 'pending', reason: 'Checking.' })).toBe('Checking.');
     // No date asked for: an empty one is fine.
     expect(ipFormProblem(form, noParent, [], [stage, pending])).toBeNull();
+  });
+
+  test("a date before 1753-01-01 is refused in the server's words; the boundary day is accepted", () => {
+    const need = ipBaseDateNeed(pending, noParent, read('ASSET.FILING.RECORDED'));
+    const form = complete({ stageId: pending.id });
+    expect(ipFormProblem({ ...form, baseDate: '1752-12-31' }, noParent, [], [stage, pending], need)).toBe(
+      "'sprk_filingdate' must be on or after 1753-01-01."
+    );
+    expect(ipFormProblem({ ...form, baseDate: '1753-01-01' }, noParent, [], [stage, pending], need)).toBeNull();
+    const npe = ipBaseDateNeed(pending, noParent, read('ASSET.NATIONAL_PHASE_ENTRY.RECORDED'));
+    expect(ipFormProblem({ ...form, baseDate: '1752-12-31' }, noParent, [], [stage, pending], npe)).toBe(
+      "'sprk_nationalphaseentrydate' must be on or after 1753-01-01."
+    );
+    expect(ipBaseDateProblem('1753-01-01', IP_BASE_DATE_COLUMNS.filing)).toBeNull();
+    expect(ipBaseDateProblem('', IP_BASE_DATE_COLUMNS.filing)).toBe('Enter the filing date.');
   });
 
   test('isDateOnly accepts only a real calendar date', () => {

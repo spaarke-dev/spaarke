@@ -510,3 +510,17 @@ elsewhere: `@spaarke/auth` is not resolvable in this worktree). `eslint src/comp
 
 One defect caught while writing the wizard tests: the step's snapshot effect depended on a new `baseDateNeed` object each render, so the wizard re-rendered without end (the
 suite hung); the need is now memoised.
+
+uac-r2 edits (approved the field; two changes):
+
+1. **Filing type id validated before the read.** `bareGuidOrEmpty` moved from `IpRightActions/ipRightActionsService.ts` into `utils/guid.ts` (the Right actions service imports and
+   re-exports it, so its callers and `IpRightActions/index.ts` are unchanged; importing it from `IpRightActions` into the wizard would have been circular, since Right actions
+   already imports `IP_LIFECYCLE` from the wizard's service). `fetchIpFilingTypeActionCode` calls it; an id that is not exactly one GUID sends nothing and throws, so the step shows
+   the reason and Create stays blocked. Tests: must-fire (path-like ids, `x/<guid>`, `?$expand`, empty: no `retrieveRecord`), must-not-fire (a braced upper-case GUID is read as the
+   bare lowercase id). Mutation (`bareGuidOrEmpty` back to `cleanGuid`): the must-fire test fails.
+2. **Dates before 1753-01-01 refused on the client** in the server's words (`IpBaseDateChange.cs`: `'<column>' must be on or after 1753-01-01.`), e.g.
+   `'sprk_filingdate' must be on or after 1753-01-01.`, shown under the field; Create stays blocked. `EARLIEST_DATAVERSE_DATE` moved to the wizard's service (re-exported by Right
+   actions). Tests: 1752-12-31 refused and 1753-01-01 accepted (rules, and the real wizard).
+
+Counts: `CreateIpRightWizard` + `IpRightActions` + `guid` suites: 6 suites, 119 passed, 0 failed (wizard folder 70). Lint: 0 errors (same one existing warning). tsc: nothing in the
+changed files. Page build `CreateIpRightWizard`: OK. The `IpRightActions` page has no `node_modules` here and was not built; its tests (library) pass.

@@ -19,6 +19,7 @@ import type { ILookupItem } from '../../types/LookupTypes';
 import { cleanGuid } from '../../utils/guid';
 import {
   IP_TYPE_OPTIONS,
+  EARLIEST_DATAVERSE_DATE,
   baseDateOfCreatingActionCode,
   isActiveIpLifecycle,
   type IpBaseDate,
@@ -229,6 +230,16 @@ export function isDateOnly(value: string): boolean {
   return probe.getUTCFullYear() === year && probe.getUTCMonth() === month - 1 && probe.getUTCDate() === day;
 }
 
+/**
+ * Why a base date is not acceptable, in the server's own words where it has them (`IpBaseDateChange`: "'<column>' must be on or after
+ * 1753-01-01."); `null` when it is. An empty or malformed value is "Enter the ...".
+ */
+export function ipBaseDateProblem(value: string, date: IpBaseDate): string | null {
+  if (!isDateOnly(value)) return `Enter the ${date.label.toLowerCase()}.`;
+  if (value < EARLIEST_DATAVERSE_DATE) return `'${date.column}' must be on or after ${EARLIEST_DATAVERSE_DATE}.`;
+  return null;
+}
+
 /** Why the form cannot be saved yet, in the user's words; `null` when it can. */
 export function ipFormProblem(
   form: IIpRightFormState,
@@ -251,7 +262,7 @@ export function ipFormProblem(
   if (!form.stageId || !stages.some(s => s.id === form.stageId)) return 'Choose the stage.';
   if (!form.name.trim()) return 'Enter the title.';
   if (baseDate.kind === 'pending') return baseDate.reason;
-  if (baseDate.kind === 'needed' && !isDateOnly(form.baseDate)) return `Enter the ${baseDate.date.label.toLowerCase()}.`;
+  if (baseDate.kind === 'needed') return ipBaseDateProblem(form.baseDate, baseDate.date);
   return null;
 }
 

@@ -51,6 +51,7 @@ import {
   clearAfterTypeChange,
   initialIpRightForm,
   ipBaseDateNeed,
+  ipBaseDateProblem,
   ipFormProblem,
   parentLookupOffice,
   parentStepApplies,
@@ -496,7 +497,12 @@ export const CreateIpRightStep: React.FC<ICreateIpRightStepProps> = ({
             </div>
             {errorBar(stages.error)}
             {baseDateNeed.kind === 'needed' && (
-              <Field label={baseDateNeed.date.label} required>
+              <Field
+                label={baseDateNeed.date.label}
+                required
+                validationState={form.baseDate && ipBaseDateProblem(form.baseDate, baseDateNeed.date) ? 'error' : undefined}
+                validationMessage={form.baseDate ? (ipBaseDateProblem(form.baseDate, baseDateNeed.date) ?? undefined) : undefined}
+              >
                 <Input type="date" value={form.baseDate} onChange={onBaseDateChange} />
               </Field>
             )}

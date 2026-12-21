@@ -118,6 +118,24 @@ describe('the base date of an active create (owner decision 2026-12-20)', () => 
     expect(isActiveIpLifecycle(659490003)).toBe(false);
   });
 
+  test('must fire: an id that is not exactly one GUID sends nothing (no read) and rejects with a reason', async () => {
+    const retrieveRecord = jest.fn(async () => ({ sprk_creatingactioncode: 'ASSET.FILING.RECORDED' }));
+    const ds = { retrieveRecord } as unknown as IDataService;
+    for (const bad of [`${G(2)}/../../sprk_ipright`, `x/${G(2)}`, '../x', '', '   ', `${G(2)}?$expand=a`, 'not-a-guid']) {
+      await expect(fetchIpFilingTypeActionCode(ds, bad)).rejects.toBeInstanceOf(IpRightApiError);
+    }
+    expect(retrieveRecord).not.toHaveBeenCalled();
+  });
+
+  test('must not fire: a braced upper-case GUID is read, as the bare lowercase id', async () => {
+    const retrieveRecord = jest.fn(async () => ({ sprk_creatingactioncode: 'NONE' }));
+    await expect(
+      fetchIpFilingTypeActionCode({ retrieveRecord } as unknown as IDataService, `{${G(2).toUpperCase()}}`)
+    ).resolves.toBe('NONE');
+    expect(retrieveRecord).toHaveBeenCalledTimes(1);
+    expect(retrieveRecord).toHaveBeenCalledWith('sprk_ipfilingtype_ref', G(2), '?$select=sprk_creatingactioncode');
+  });
+
   test('the creating Action code is read from the filing type row as the caller (bare lowercase id, one column)', async () => {
     const retrieveRecord = jest.fn(async () => ({ sprk_creatingactioncode: 'ASSET.FILING.RECORDED' }));
     const code = await fetchIpFilingTypeActionCode({ retrieveRecord } as unknown as IDataService, `{${G(2).toUpperCase()}}`);

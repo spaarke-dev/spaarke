@@ -24,7 +24,7 @@
  */
 import type { IDataService } from '../../types/serviceInterfaces';
 import type { ResponseFetchFn } from '../../utils/fetchTypes';
-import { cleanGuid } from '../../utils/guid';
+import { bareGuidOrEmpty, cleanGuid } from '../../utils/guid';
 import { createRecordViaBffWithWarnings, ChildRecordWriteError } from '../../utils/adapters/bffChildWriteAdapter';
 import { isApiError, problemOf } from '../../utils/thrownFetchError';
 
@@ -82,6 +82,9 @@ export function baseDateOfCreatingActionCode(code: string | null | undefined): I
       return null;
   }
 }
+
+/** Dataverse stores no date before this; the server refuses an earlier base date (`IpBaseDateChange.EarliestDataverseDate`). */
+export const EARLIEST_DATAVERSE_DATE = '1753-01-01';
 
 /** An office a picker offers (`GET /api/ip/lookups/offices`). */
 export interface IIpOffice {
@@ -355,9 +358,12 @@ export function isActiveIpLifecycle(lifecycle: number): boolean {
  * no value. A failed read rejects (the caller shows it and does not guess a date).
  */
 export async function fetchIpFilingTypeActionCode(dataService: IDataService, filingTypeId: string): Promise<string | null> {
+  // An id that is not exactly one GUID sends nothing (it could carry a path into the read); the caller shows this and blocks Create.
+  const id = bareGuidOrEmpty(filingTypeId);
+  if (!id) throw new IpRightApiError('The filing type is not one the wizard can read.', 0);
   const row = await dataService.retrieveRecord(
     'sprk_ipfilingtype_ref',
-    cleanGuid(filingTypeId),
+    id,
     '?$select=sprk_creatingactioncode'
   );
   return text(row?.['sprk_creatingactioncode']) ?? null;

@@ -305,6 +305,20 @@ describe('CreateIpRightWizard', () => {
       expect(posts[0].body).not.toHaveProperty(other);
     });
 
+    test('a date before 1753-01-01 keeps Create blocked and says why; 1753-01-01 is accepted', async () => {
+      const bff = fakeBff();
+      const { dataService } = dataServiceWith(FILING);
+      await openAndTitle(bff, dataService);
+      choose(/^Stage/, G(21));
+      const field = await screen.findByLabelText(/^Filing Date/);
+      fireEvent.change(field, { target: { value: '1752-12-31' } });
+      await screen.findByText("'sprk_filingdate' must be on or after 1753-01-01.");
+      expect(createButton()).toBeDisabled();
+      fireEvent.change(field, { target: { value: '1753-01-01' } });
+      await waitFor(() => expect(createButton()).toBeEnabled());
+      expect(screen.queryByText("'sprk_filingdate' must be on or after 1753-01-01.")).not.toBeInTheDocument();
+    });
+
     test('Planned: no date field, and no date is sent', async () => {
       const bff = fakeBff();
       const { dataService } = dataServiceWith(FILING);
