@@ -31,8 +31,12 @@ internal static class AccessModelSourceColumns
     internal const string IdentityCollisionPrefix = "sprk_identitycollision";
 
     /// <summary>The columns denied by exact name. A contact's access columns come from the shared
-    /// <see cref="RecordColumnSets.ContactAccessColumns"/> (#4409), so an identity column added there is denied here too.</summary>
-    internal static readonly IReadOnlySet<string> Exact = new HashSet<string>(RecordColumnSets.ContactAccessColumns, StringComparer.OrdinalIgnoreCase)
+    /// <see cref="RecordColumnSets.ContactAccessColumns"/>, and a user's from <c>InheritedAccessPermission.AccessColumns["systemuser"]</c>
+    /// (#4409), so an identity or access column added to either is denied here too.</summary>
+    internal static readonly IReadOnlySet<string> Exact = new HashSet<string>(
+        RecordColumnSets.ContactAccessColumns.Concat(
+            InheritedAccessPermission.AccessColumns[Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.SystemUserEntity]),
+        StringComparer.OrdinalIgnoreCase)
     {
         // contact: the portal identity columns (not in the shared contact set)
         "adx_identity_passwordhash",
@@ -42,15 +46,9 @@ internal static class AccessModelSourceColumns
         "sprk_issecure",
         "sprk_accessinheritance",
 
-        // systemuser: the home tenant and object
-        "sprk_hometenantid",
-        "sprk_homeobjectid",
-
-        // sprk_invoice: the firm whose contacts see it, and the hold that hides it from that firm while set;
-        // systemuser: the user's own contact
+        // sprk_invoice: the firm whose contacts see it, and the hold that hides it from that firm while set
         "sprk_vendororg",
         "sprk_firmhold",
-        "sprk_primarycontact",
 
         // sprk_document: the submission marker that narrows who sees it, and its file binding (drive, item, bound item)
         "sprk_restrictedbysubmission",

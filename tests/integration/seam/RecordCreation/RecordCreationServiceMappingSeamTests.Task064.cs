@@ -153,6 +153,7 @@ public sealed partial class RecordCreationServiceMappingSeamTests
     [Theory]
     [InlineData("sprk_externalobjectid")]
     [InlineData("sprk_externalobjectidkey")] // #4409: the identity uniqueness mirror
+    [InlineData("azureactivedirectoryobjectid")] // #4409 review: a user's Entra object id
     [InlineData("sprk_identitycollisionnote")]
     [InlineData("sprk_vendororg")]      // an invoice's firm
     [InlineData("sprk_primarycontact")] // a user's own contact

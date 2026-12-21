@@ -155,6 +155,7 @@ public partial class FieldMappingPushAuthorizationContractTests
     [Theory]
     [InlineData("sprk_externalobjectid")]
     [InlineData("sprk_externalobjectidkey")] // #4409: the identity uniqueness mirror
+    [InlineData("azureactivedirectoryobjectid")] // #4409 review: a user's Entra object id
     [InlineData("adx_identity_passwordhash")]
     [InlineData("sprk_vendororg")]      // an invoice's firm
     [InlineData("sprk_primarycontact")] // a user's own contact

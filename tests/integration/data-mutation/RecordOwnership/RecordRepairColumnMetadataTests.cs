@@ -91,6 +91,7 @@ public sealed class RecordRepairColumnMetadataTests
     [Theory]
     [InlineData("sprk_externalobjectidkey")] // the identity uniqueness mirror
     [InlineData("sprk_hometenantid")]
+    [InlineData("sprk_homeobjectidkey")] // a user's home-object uniqueness mirror
     [InlineData("sprk_vendororg")]
     public async Task AnUnsecuredAccessModelSourceColumn_IsNotCopied_AndItsRuleIsNamed(string accessColumn)
     {
