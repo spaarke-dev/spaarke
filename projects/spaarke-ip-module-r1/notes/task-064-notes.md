@@ -512,6 +512,15 @@ Owner, in their words: "users can switch instructions any time up to confirm pai
   - A same-decision repeat is a no-op. The U2 check and the key are unchanged.
 - **Open for the owner:** after a reinstatement, the old lapsed period's decisions stay as history and can't be changed; the reinstatement starts a new plan.
 
+- **Confirmed with rules-engine (design note: PR #4414, renewal-decision-changes-design.md):**
+  - On 410's user route, W5's Unavailable `ip_renewal.changed` maps to the final `ip_renewal.decision_stale`. The standing path retries instead.
+  - IP's typed reinstatement route is the only allowed raiser of `ASSET.REINSTATEMENT.RECORDED` (IL-pinned). It raises only after the user's Write check on the right and after writing the Decision Record that names the caller.
+  - D5 (the lapsed period's decisions are fixed after reinstatement) waits for the owner.
+  - uac-r2 agreed the design note (#4414 at d8eee32061). For 064g:
+    - Abandon → Hold restores the stage, like Abandon → Pay (IP confirmed).
+    - The engine route checks the caller's Write on the right whenever a decision leaves Abandon.
+    - Standing retries are capped.
+
 ### uac-r2 ruling on 064g's shape (2026-12-21): AGREE with conditions; two Opus passes
 - The owner decision replaces condition 4's order rule. The ban on reusing a record stays, enforced by the key.
 - **Strictly increasing stamp.**
