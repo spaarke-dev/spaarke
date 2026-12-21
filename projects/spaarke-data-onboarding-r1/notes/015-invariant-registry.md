@@ -186,3 +186,24 @@ uac-r2 holds these as merge conditions. Do not drop them.
 - (ii) An equality pin for each of the five real copies (`AccessConferringColumns`, `AccessColumnsNeverMapped`, `IdentityLinkColumns`, `AlwaysRefusedColumns`, `AccessModelSourceColumns.Exact`). Each must equal its shared set, or be a stated superset of it, so a drift in either direction fails the build.
 
 The conversion of those copies, the six array-shaped refusal lists and the guard's known limits are filed as #4408. uac-r2 runs the two Opus passes on the full PR head after commit 3.
+
+**Slice 4b status (2026-12-20).** Branch `work/onboarding-015-access-columns`:
+- 0dc30b2355: the baseline;
+- ae39bed0d5: the refactor;
+- dcc138e435: one normaliser plus malformed keys;
+- 00880cf1a8: the diff script;
+- b6524a36d1: row 2 registered, the mismatch Warning and the copy pins.
+
+Publish size is 150,597,258 B against master's 150,585,518 B (+11,740 B; 185 files each). No vulnerable packages.
+
+**uac-r2 Opus pass 1 on 00880cf1a8: CHANGES, with two evidence fixes (in progress).**
+- F3: two deliberate refused→refused code changes from commit 3, signed off by uac-r2. A space before `@odata.bind` now reaches an earlier arm:
+  - `sprk_communicationthread` "sprk_threadtype @odata.bind" (AppOnly, Playbook): communication → access_column;
+  - `sprk_communication` "sprk_accessinheritance @odata.bind" (every identity): writer-only → document_access. This matches the known limit that the writer-only arm never fires on a communication.
+
+  Both keys are added to the record.
+- F3: the diff script counts every refused→other code as forbidden, except an explicit allow-list it prints.
+
+**Known limits (uac-r2 pass 1):**
+- The malformed check reaches every caller of the **app-only** path, not every caller. `UpdateRecordActionCore.cs:211` writes a confirmed proposal as the person, so Dataverse judges it under their privileges. The system-principal create (`RecordCreationService.cs:573`) acts only on the narrowing code, on a payload the server builds.
+- `ParentLineage.cs:1615`, the `default: ColumnRuleUndecided()` branch, cannot be reached from the BFF. Failing closed is proven at the rule level.
