@@ -1,6 +1,6 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-17 (015 step 4 slice 4a merged as 01c71f12e5)
+> **Last Updated**: 2026-12-20 (015 slice 4b: commits 1-4 pushed; uac-r2 pass 1 fixes pending)
 > **Format**: CURRENT state only; rewritten at each checkpoint.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -8,8 +8,8 @@
 | Field | Value |
 |-------|-------|
 | **Branch** | `work/spaarke-data-onboarding-r1`. Master was merged 2026-12-13 at 9ec6ae2537 (31 conflicts, both sides kept). 063 was merged at ce159bc7db and pushed. 016 was merged at 165372061d and pushed (head 48c7ea250d). |
-| **Active** | 015 step 4: slice 4a MERGED (PR #4380 -> master 01c71f12e5, head 4c2005be22, owner go given in the field-mapping-r1 session, all checks green). Reviewers agreed: rules-engine-r1, field-mapping-r1, uac-r2 (3 passes; contract rev. 4.4). Goes live in a uac-r2 candidate build. Next slice: 4b (row 2, NEW-3, U2/U4/U10). |
-| **Next action** | Start slice 4b off fresh master in a new worktree. Carry-overs: #4384 (IL pin overload bypass, K1); 4d gets K2 (Declares trim test), K3 (optional canonical regex), the sprk_accesspermission declaration proof vs the BFF writer, and the snapshot update; when the job (BulkRecordWriter) reaches master, its PR must meet the merge checklist in notes/015-invariant-registry.md: the census ArchTest, the job assembly in the guard and snapshot lists, and the registry built only from RecordInvariants.Entries. rules-engine-r1 updates the EngineEventColumns.cs:9-12 comment post-merge. Slice 4c refuses renumbering on Update (owner 2026-12-16). OPEN OWNER QUESTION: make the 063 Bicep edit (customer.bicep/json) now or hold? Old worktrees to remove with Remove-WorktreeSafe.ps1: spaarke-wt-onboarding-015-mapping, -015-stamps, -column-sets, and now -015-registry. |
+| **Active** | 015 step 4 slice 4b (row 2 access columns, NEW-3, U2/U4/U10). Worktree C:\code_files\spaarke-wt-onboarding-015-access, branch work/onboarding-015-access-columns, pushed; NO PR yet. Commits: 0dc30b2355 characterization baseline; ae39bed0d5 refactor to shared AppOnlyColumnRule (record byte-identical); dcc138e435 one normaliser + malformed keys (B' order; 913 null->refused only); 00880cf1a8 diff script; b6524a36d1 AccessColumnsCheck registered + writer-only mismatch Warning + copy pins. Design and all uac-r2/field-mapping-r1 conditions: notes/015-invariant-registry.md "Slice 4b". Filed #4408 (copies) and #4409 (externalobjectidkey gap). Publish-size measurement was running in background (pub-master vs pub-4b in C:\tmp; temp worktree C:\tmp\wt-master-pub to remove with Remove-WorktreeSafe.ps1). |
+| **Next action** | Fix uac-r2 Opus pass 1 (CHANGES) on top of b6524a36d1: (1) append padded forms "sprk_threadtype @odata.bind" and "sprk_accessinheritance @odata.bind" to the characterization column list (deliberate refused->refused code changes, signed off); (2) diff script counts every refused->other code as forbidden except an explicit printed allow-list of those two (by table, key, identity); (3) notes: K malformed check reaches only the app-only path callers (not UpdateRecordActionCore:211 confirmed proposal, not RCS:573 system create); K ParentLineage:1615 default unreachable. Then publish-size delta + CVE in PR, open PR, uac-r2 pass 2. OPEN OWNER QUESTION: task 063 Bicep edit now or hold. Old worktrees to remove: spaarke-wt-onboarding-015-mapping, -015-stamps, -column-sets, -015-registry, spaarke-wt-fix-4389. |
 
 ## Tasks
 
