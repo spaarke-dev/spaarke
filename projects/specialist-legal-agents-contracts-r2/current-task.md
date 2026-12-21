@@ -12,7 +12,7 @@
 | Field | Value |
 |-------|-------|
 | **Task** | 043 🔄 Golden sets for two profiles, ratchet probes, document checks (tasks/043-golden-sets-and-probes*.poml). Started 2026-12-15 (owner "Start 043"). STANDARD; 9.5 gates mandatory (testing tags). |
-| **Step** | Task 042: page on DEV and loads in Matter Management; plugin 1.4.0 built and handed to the owner, R4 row recorded (#4292). Open: owner decision on seeding the dev Firm-layer profile (now, or as 043's first step); owner uploads the plugin after #4292 merges. Dev baseline build 93 = `a985d19539` (rollback 92 = `80ad7015c0`); master PR #4397 open (all pre-merge reviews clear). |
+| **Step** | Task 042: page on DEV and loads in Matter Management; plugin 1.4.0 built and handed to the owner, R4 row recorded (#4292). Open: owner decision on seeding the dev Firm-layer profile (now, or as 043's first step); owner uploads the plugin after #4292 merges. Dev baseline build 94 = `68a98ce725` (rollback 93 = `a985d19539`); master PR #4397 open (all pre-merge reviews clear). |
 | **Status** | 001, 002, 003, 010–014, 020, 021 ✅; 022, 023, 025 🔄 [wip] (portable parts built; rest waits for the shared runner); 030 ✅; 031 🔄 (built; live checks at 041/042); 032 ✅; 024, 033 🔲; 040 ✅ |
 | **Next Action** | 043 golden sets blocked: engine image from our branch (3c5f3bcf6f, run 49716884833) passed every gate but the OIDC push login allows master only. Owner 2026-12-16: wait for master (no identity change). Then swap the dev engine job image per intake conditions (rollback digest in decisions.md), uac-r2 sets ContractAgents__EngineOperations__Enabled on the owner's go in its own session, rerun Invoke-ContractsGoldenDev.ps1 -Apply. Doc checks wait 024; Run Review waits 025. |
 
