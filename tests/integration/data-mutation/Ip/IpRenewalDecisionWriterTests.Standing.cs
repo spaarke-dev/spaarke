@@ -86,7 +86,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     }
 
     [Fact]
-    public async Task ADoNotRenewFamily_AbandonsThePeriod_WithTheAbandonCode_AndTheFamilyAsSource()
+    public async Task ADoNotRenewFamily_AbandonsThePeriod_WithTheDoNotRenewCode_AndTheFamilyAsSource()
     {
         Instruct(FamilyRow(), DoNotRenew);
 
@@ -94,7 +94,7 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         _standingRecords.Requests.Should().ContainSingle().Which.InstructionSource.Should().Be("FAMILY");
         _records[StandingRecordOf(IpRenewalDecisionKey.DoNotRenew)].GetAttributeValue<string>("sprk_actioncode")
-            .Should().Be(Sprk.Bff.Api.Services.Signals.Actions.DecisionActionCatalog.IpRenewalAbandonCode);
+            .Should().Be(Sprk.Bff.Api.Services.Signals.Actions.DecisionActionCatalog.IpRenewalDoNotRenewCode);
         Option(Row, "sprk_decision").Should().Be(IpRenewalDecisionRules.DecisionAbandon);
         Option(Row, "sprk_outcome").Should().Be(IpFactCodes.OutcomeAbandoned);
         Option(Row, "sprk_pipeline").Should().Be(IpRenewalDecisionRules.PipelineAbandoned);

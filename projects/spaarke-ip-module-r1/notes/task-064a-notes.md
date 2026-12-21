@@ -50,8 +50,10 @@ The plan named `BuildIpRenewalDecisionAsync` / `CommitIpRenewalDecisionAsync` (t
 
 | Code | Where |
 |---|---|
-| `ip-renewal-pay`, `ip-renewal-abandon` | catalog (`DecisionActionCatalog.IpRenewalActions`): the standing records' action codes AND the engine's Pay/Abandon codes (`EngineActionCodeOf`); the two keys differ by prefix (`ip-renewal-dr-…` vs `rules-renewal-dr-…`), so the ids never collide |
-| `ip-renewal-hold` | engine only; still a literal, no catalog definition (410) |
+| `ip-renewal-pay` | catalog: a standing PAY_AUTO's record AND the engine's PAY record (the keys differ by prefix, so the ids never collide) |
+| `ip-renewal-abandon` | catalog: the engine's ABANDON record only |
+| `ip-renewal-hold` | catalog: the engine's HOLD record only (was a literal until the catalog commit) |
+| `ip-renewal-do-not-renew` | catalog: a standing DO_NOT_RENEW's record only (was `ip-renewal-abandon` until the catalog commit) |
 | `ip_renewal.scope_off`, `.no_standing_decision`, `.decision_order`, `.standing_record_unapplied` | W5 |
 | `ip_renewal.standing_pending` | W3 (retryable) |
 
@@ -110,6 +112,14 @@ One fix head for both reviews.
 | KF: mismatch detector broken | 7 |
 | C1 / C2: instruction columns dropped from the family's writer-only set / the right's mapping-protected set | 9 / 3 |
 | N1 / N2: a second W5 / W3 construction | the construction ArchTest |
+
+**Catalog codes (rules-engine-r1 request, coordinator agreed, 2026-12-21)**
+- One catalog entry per decision: `IpRenewalPayCode` (`ip-renewal-pay`, PAY and PAY_AUTO), `IpRenewalAbandonCode` (`ip-renewal-abandon`, a user's ABANDON), `IpRenewalHoldCode` (`ip-renewal-hold`, a user's HOLD; the literal is gone), `IpRenewalDoNotRenewCode` (`ip-renewal-do-not-renew`, a standing DO_NOT_RENEW).
+- The engine key stays PAY|ABANDON|HOLD. The key's transition parts and the hash formula are unchanged; a DO_NOT_RENEW record's hash input now carries its new code.
+- W5's record check expects each kind's own code: `W5AcceptsACode_OnlyForItsOwnDecisionAndActor` (5 kinds x 4 codes, both directions), `AnEngineAbandonRecord_CarryingTheStandingDoNotRenewCode_IsRefused`, and the standing rule's bad-record list (a DO_NOT_RENEW record with the abandon code).
+- Pins: `TheRenewalCodes_AreInNoOtherCatalogSet`, `TheHash_IsTheCanonicalJsonOfCodeRenewalRightPeriodAndDecision`, ArchTest `IpRenewalActionCodeGuardTests` (only the catalog and `EngineActionCodeOf`/`StandingActionCodeOf` load a renewal code; must-fire direct and in a lambda, must-not-fire on the `ip-renewal-dr-` prefix).
+- Mutants killed: the code check dropped from `RecordFactsProblem`; DO_NOT_RENEW mapped back to the abandon code; a renewal code loaded outside the allowed methods.
+- Verification: build 0/0; Ip + Decision Record + catalog tests 11,916 passed, 0 failed, 10 skipped; full ArchTests 3,856 passed, 0 failed. Mutants: code check dropped (19 failures), DO_NOT_RENEW mapped to abandon (6), a code loaded elsewhere (the guard).
 
 **Known consequences (relayed)**
 - Rules task 410 must read the row's decision and decided-on before deciding and pass them to `EngineKeyOf`.
@@ -190,7 +200,7 @@ Columns: PAY (decision Pay, actor User, decided by/on, reason or cleared, On hol
 
 ## Open points
 
-- **O-a (rules task 410): the action codes.** Proposal kept: `ip-renewal-pay` / `ip-renewal-abandon` (now catalog definitions, shared by the standing records and the engine's Pay/Abandon) and `ip-renewal-hold` (literal). The coordinator agrees them with rules-engine.
+- **O-a (rules task 410): the action codes.** Settled 2026-12-21 (see "Catalog codes").
 - **O-b: closed by condition 4** (forward-only order; see above). Open only if the owner wants Pay → Hold.
 - **O-c: the office zone.** Not in the standing record (405 has not added it; no column). 064f's sweep needs it from the record; when 405 lands, add it to `IpRenewalDecisionRecordRequest` and the facts.
 - **O-e: "a confirmer" read as "no confirmer"** for the standing record (see above). uac-r2 to confirm.

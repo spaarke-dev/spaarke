@@ -99,22 +99,22 @@ internal static class IpRenewalDecisionKey
         PriorText(priorDecision) + "-"
         + (priorDecidedOn is { } on ? ToStoredSecond(on).ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture) : "0");
 
-    /// <summary>The action code (<c>sprk_actioncode</c>) a user decision's record carries. See the remarks: an open point for rules task 410.</summary>
+    /// <summary>The action code (<c>sprk_actioncode</c>) a user decision's record carries (catalog codes, agreed with rules-engine-r1).</summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="decision"/> is not PAY, ABANDON or HOLD.</exception>
     internal static string EngineActionCodeOf(string decision) => Checked(decision, UserDecisions) switch
     {
         Pay => Signals.Actions.DecisionActionCatalog.IpRenewalPayCode,
         Abandon => Signals.Actions.DecisionActionCatalog.IpRenewalAbandonCode,
-        _ => "ip-renewal-hold",
+        _ => Signals.Actions.DecisionActionCatalog.IpRenewalHoldCode,
     };
 
-    /// <summary>The action code a standing instruction's record carries (the catalog's standing renewal set): PAY_AUTO is a pay, DO_NOT_RENEW
-    /// an abandon. The record's id, not its code, tells a standing record from the engine's.</summary>
+    /// <summary>The action code a standing instruction's record carries: PAY_AUTO is a pay (the code a user's Pay also carries; the record's
+    /// id tells them apart), DO_NOT_RENEW its own code, never a user's Abandon (agreed with rules-engine-r1, 2026-12-21).</summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="decision"/> is not PAY_AUTO or DO_NOT_RENEW.</exception>
     internal static string StandingActionCodeOf(string decision) => Checked(decision, StandingDecisions) switch
     {
         PayAuto => Signals.Actions.DecisionActionCatalog.IpRenewalPayCode,
-        _ => Signals.Actions.DecisionActionCatalog.IpRenewalAbandonCode,
+        _ => Signals.Actions.DecisionActionCatalog.IpRenewalDoNotRenewCode,
     };
 
     private static string RenewalText(Guid renewalId) =>

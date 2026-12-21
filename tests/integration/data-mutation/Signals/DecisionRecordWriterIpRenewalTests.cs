@@ -69,7 +69,7 @@ public sealed class DecisionRecordWriterIpRenewalTests
 
     [Theory]
     [InlineData(IpRenewalDecisionKey.PayAuto, DecisionActionCatalog.IpRenewalPayCode)]
-    [InlineData(IpRenewalDecisionKey.DoNotRenew, DecisionActionCatalog.IpRenewalAbandonCode)]
+    [InlineData(IpRenewalDecisionKey.DoNotRenew, DecisionActionCatalog.IpRenewalDoNotRenewCode)]
     public async Task AStandingDecision_IsRecordedAtTheKeyedId_UnderTheRight_WithNoPerson_CarryingTheDatesAsDecided(string decision, string code)
     {
         var (h, writer) = World();
@@ -150,10 +150,48 @@ public sealed class DecisionRecordWriterIpRenewalTests
         h.Created.Should().BeEmpty();
     }
 
+    /// <summary>uac-r2's check 3 on the catalog commit: the hash's formula is unchanged (the code, renewal, right, period and decision, in that
+    /// canonical JSON); only the code a DO_NOT_RENEW record passes to it changed.</summary>
+    [Fact]
+    public void TheHash_IsTheCanonicalJsonOfCodeRenewalRightPeriodAndDecision()
+    {
+        var request = new IpRenewalDecisionRecordRequest(
+            Guid.Parse("06400000-0000-4000-8000-000000000041"), Guid.Parse("06400000-0000-4000-8000-0000000000a1"), 4,
+            IpRenewalDecisionKey.DoNotRenew, "FAMILY", new DateOnly(2026, 6, 1), null, DateTimeOffset.UnixEpoch)
+        {
+            PriorDecision = IpRenewalDecisionRules.DecisionPay,
+            PriorDecidedOn = new DateTime(2026, 5, 3, 8, 15, 42, DateTimeKind.Utc),
+        };
+        const string canonical =
+            "{\"code\":\"ip-renewal-do-not-renew\",\"renewalId\":\"06400000-0000-4000-8000-000000000041\","
+            + "\"rightId\":\"06400000-0000-4000-8000-0000000000a1\",\"period\":4,\"decision\":\"DO_NOT_RENEW\"}";
+
+        DecisionRecordWriter.IpRenewalDecisionHash(request, DecisionActionCatalog.IpRenewalDoNotRenewCode).Should().Be(
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(canonical))));
+        DecisionRecordWriter.IpRenewalDecisionHash(request with { DueDate = new DateOnly(2027, 6, 1), PriorDecision = null }, DecisionActionCatalog.IpRenewalDoNotRenewCode)
+            .Should().Be(DecisionRecordWriter.IpRenewalDecisionHash(request, DecisionActionCatalog.IpRenewalDoNotRenewCode),
+                "the dates and the prior are in the key, not the hash");
+    }
+
+    /// <summary>uac-r2's check 2: the renewal codes are in no other catalog set (the catalog's own clash check also refuses one at load).</summary>
+    [Fact]
+    public void TheRenewalCodes_AreInNoOtherCatalogSet()
+    {
+        var renewal = DecisionActionCatalog.IpRenewalActions.Select(a => a.Code).ToHashSet(StringComparer.Ordinal);
+        DecisionActionCatalog.All.Concat(DecisionActionCatalog.BillingActions).Concat(DecisionActionCatalog.RecordProcedureActions)
+            .Concat(DecisionActionCatalog.IpCloseActions).Concat(DecisionActionCatalog.IpFamilyWizardActions)
+            .Where(a => renewal.Contains(a.Code)).Should().BeEmpty();
+        renewal.Where(c => !DecisionActionCatalog.TryGetIpRenewal(c, out _) || DecisionActionCatalog.TryGet(c, out _)).Should().BeEmpty();
+    }
+
     [Fact]
     public void TheStandingCodes_AreAClosedSetOfTheirOwn()
     {
-        DecisionActionCatalog.IpRenewalActions.Select(a => a.Code).Should().Equal(DecisionActionCatalog.IpRenewalPayCode, DecisionActionCatalog.IpRenewalAbandonCode);
+        DecisionActionCatalog.IpRenewalActions.Select(a => a.Code).Should().Equal(
+            DecisionActionCatalog.IpRenewalPayCode, DecisionActionCatalog.IpRenewalAbandonCode, DecisionActionCatalog.IpRenewalHoldCode,
+            DecisionActionCatalog.IpRenewalDoNotRenewCode);
+        new[] { "ip-renewal-pay", "ip-renewal-abandon", "ip-renewal-hold", "ip-renewal-do-not-renew" }
+            .Should().Equal(DecisionActionCatalog.IpRenewalActions.Select(a => a.Code), "the codes agreed with rules-engine-r1");
         DecisionActionCatalog.All.Should().NotContain(a => a.Code.StartsWith("ip-renewal-", StringComparison.Ordinal));
         IpRenewalDecisionKey.StandingDecisions.Select(IpRenewalDecisionKey.StandingActionCodeOf)
             .Should().OnlyContain(c => DecisionActionCatalog.IpRenewalActions.Any(a => a.Code == c));

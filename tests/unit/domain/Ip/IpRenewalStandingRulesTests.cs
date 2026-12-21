@@ -2,6 +2,7 @@ using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
+using Sprk.Bff.Api.Services.Signals.Actions;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Domain.Ip;
@@ -158,6 +159,80 @@ public sealed class IpRenewalStandingRulesTests
         IpRenewalDecisionRules.Decide(input, row, Writer).Code.Should().Be(code);
     }
 
+    [Fact]
+    public void TheCodes_AreOnePerDecision_AStandingDoNotRenewIsNeverAUsersAbandon()
+    {
+        IpRenewalDecisionKey.StandingActionCodeOf(IpRenewalDecisionKey.DoNotRenew).Should().Be(DecisionActionCatalog.IpRenewalDoNotRenewCode);
+        IpRenewalDecisionKey.StandingActionCodeOf(IpRenewalDecisionKey.PayAuto).Should().Be(DecisionActionCatalog.IpRenewalPayCode);
+        IpRenewalDecisionKey.EngineActionCodeOf(IpRenewalDecisionKey.Abandon).Should().Be(DecisionActionCatalog.IpRenewalAbandonCode);
+        IpRenewalDecisionKey.EngineActionCodeOf(IpRenewalDecisionKey.Pay).Should().Be(DecisionActionCatalog.IpRenewalPayCode);
+        IpRenewalDecisionKey.EngineActionCodeOf(IpRenewalDecisionKey.Hold).Should().Be(DecisionActionCatalog.IpRenewalHoldCode);
+        new[] { IpRenewalDecisionKey.StandingActionCodeOf(IpRenewalDecisionKey.PayAuto), IpRenewalDecisionKey.StandingActionCodeOf(IpRenewalDecisionKey.DoNotRenew),
+                IpRenewalDecisionKey.EngineActionCodeOf(IpRenewalDecisionKey.Pay), IpRenewalDecisionKey.EngineActionCodeOf(IpRenewalDecisionKey.Abandon),
+                IpRenewalDecisionKey.EngineActionCodeOf(IpRenewalDecisionKey.Hold) }
+            .Where(c => !DecisionActionCatalog.TryGetIpRenewal(c, out _)).Should().BeEmpty("every code is a catalog entry, no literal");
+    }
+
+    public static TheoryData<string, string> EveryKindAndEveryCode()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (var kind in new[] { "standing PAY_AUTO", "standing DO_NOT_RENEW", "user PAY", "user ABANDON", "user HOLD" })
+        {
+            foreach (var code in DecisionActionCatalog.IpRenewalActions.Select(a => a.Code))
+                data.Add(kind, code);
+        }
+
+        return data;
+    }
+
+    /// <summary>uac-r2's check 1 on the catalog commit: W5 accepts each code only for its own decision and actor, every pair both ways.</summary>
+    [Theory]
+    [MemberData(nameof(EveryKindAndEveryCode))]
+    public void W5AcceptsACode_OnlyForItsOwnDecisionAndActor(string kind, string code)
+    {
+        var own = kind switch
+        {
+            "standing PAY_AUTO" or "user PAY" => DecisionActionCatalog.IpRenewalPayCode,
+            "standing DO_NOT_RENEW" => DecisionActionCatalog.IpRenewalDoNotRenewCode,
+            "user ABANDON" => DecisionActionCatalog.IpRenewalAbandonCode,
+            _ => DecisionActionCatalog.IpRenewalHoldCode,
+        };
+
+        string? problem;
+        if (kind.StartsWith("standing ", StringComparison.Ordinal))
+        {
+            var decision = kind["standing ".Length..];
+            problem = IpRenewalDecisionRules.StandingRecordProblem(
+                Renewal, IpRenewalDecisionRules.DecisionPay, PriorOn, decision, Record(decision, code: code), Right, Writer);
+        }
+        else
+        {
+            var decision = kind["user ".Length..];
+            var row = new IpRenewalDecisionRow { Id = Renewal, RightId = Right, Decision = IpRenewalDecisionRules.DecisionHold, DecidedOn = PriorOn };
+            var id = IpRenewalDecisionKey.EngineRecordIdOf(Renewal, IpRenewalDecisionRules.DecisionHold, PriorOn, decision);
+            problem = IpRenewalDecisionRules.RecordProblem(
+                IpRenewalDecisionInput.ForClosure(Renewal, decision, id, null, Now), row, new(id, Writer, null, Right, code, Guid.NewGuid()), Right, Writer);
+        }
+
+        if (code == own)
+            problem.Should().BeNull($"{code} is the {kind} record's own code");
+        else
+            problem.Should().Be(IpRenewalDecisionRules.DecisionRecordInvalidCode, $"{code} is not the {kind} record's code");
+    }
+
+    [Fact]
+    public void AnEngineAbandonRecord_CarryingTheStandingDoNotRenewCode_IsRefused()
+    {
+        var row = new IpRenewalDecisionRow { Id = Renewal, RightId = Right, Decision = IpRenewalDecisionRules.DecisionPay, DecidedOn = PriorOn };
+        var id = IpRenewalDecisionKey.EngineRecordIdOf(Renewal, IpRenewalDecisionRules.DecisionPay, PriorOn, IpRenewalDecisionKey.Abandon);
+        var input = IpRenewalDecisionInput.ForClosure(Renewal, IpRenewalDecisionKey.Abandon, id, null, Now);
+        IpRenewalDecisionRecordFacts EngineRecord(string code) => new(id, Writer, null, Right, code, Guid.NewGuid());
+
+        IpRenewalDecisionRules.RecordProblem(input, row, EngineRecord(DecisionActionCatalog.IpRenewalAbandonCode), Right, Writer).Should().BeNull();
+        IpRenewalDecisionRules.RecordProblem(input, row, EngineRecord(DecisionActionCatalog.IpRenewalDoNotRenewCode), Right, Writer)
+            .Should().Be(IpRenewalDecisionRules.DecisionRecordInvalidCode);
+    }
+
     // ── Condition 1: the standing record's check ───────────────────────────────────────────────────────────────────────
 
     private static IpRenewalDecisionRecordFacts Record(
@@ -182,6 +257,7 @@ public sealed class IpRenewalStandingRulesTests
             Record(onBehalf: Guid.NewGuid()),
             Record(right: Guid.NewGuid()),
             Record(code: "ip-close-abandoned"),
+            Record(code: DecisionActionCatalog.IpRenewalAbandonCode), // a user's Abandon code on a standing DO_NOT_RENEW record
             Record(confirmer: Guid.NewGuid()),
         };
         bad.Should().OnlyContain(r =>
