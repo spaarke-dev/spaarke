@@ -441,3 +441,22 @@ Source: work/spaarke-rules-engine-r1-ip064 at c5f20d559b, projects/spaarke-rules
 - **R1 / U2:** the caller check moves to the engine route: Write on the renewal as the caller, the record's confirmed-by equal to the checked caller, the id recomputed, and W5's closure factory pinned to their route only. **064a must state that ONE check exists, not two.**
 - **Base date:** a separate gateway signal BaseDateChanged(rightId, actionEventId) (a new engine task, tied to H-3). Meanwhile IP updates the creating Action's sprk_basedate in the same commit and logs `ip_base_date.engine_not_told`. Being built on the dateless branch.
 - **uac-r2's early flags on IpWillLapseSweep:** answered in `ip-will-lapse-sweep-design.md` (sent to uac-r2 before build). **W5 requirement:** the instruction record's content carries the period's due date and grace end.
+
+## Owner decisions on OQ-O1–O8 (2026-12-20)
+Owner: "Yes follow recommendations".
+- **O1 (a):** Pay automatically records the decision at once. The period counts as paid only when its due-date Task is completed or a payment is recorded.
+- **O2:** a standing "paid by another channel" makes no decision at write time. The period counts when its due-date Task is completed.
+- **O3 (b):** a small IP route records the payment and the invoice through W5's core, checked as the user. There is no IP route for pay or abandon decisions.
+- **O4:** the explicit choice decides scope (right over family; default Engine-managed). The provider lookup only records who pays. sprk_renewalscope is field-secured: only IP Administrator changes it, with uac-r2 (U8).
+- **O5:** under Monitor only, the standing instruction does not decide periods.
+- **O6:** superseded by the owner decision of 2026-12-19 (Will lapse, then the automatic lapse at the grace end; 064f).
+- **O7:** no renewal → Decision Record lookup in R1.
+- **O8:** a Pay decision on an open period may later become Abandon, as a new decision with its own record. Abandon is final, except the reinstatement path in 064f §7.
+
+Slices now:
+- **064a:** W5 core, two Opus passes.
+- **064b, 064c, 064e:** one pass each.
+- **064d:** the payment and invoice route, two passes.
+- **064f:** IpWillLapseSweep, two passes.
+
+All the answers listed under "Answers needed before code" are now in: O1–O3, R1–R2 (approved; the confirmation seam stays a stub), and U1–U2 (one check, on the engine route).
