@@ -2714,3 +2714,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - #4412 F1 (Repair) closed at d9a66d6217. Open: the systemuser identity mirrors (homeTenantIdKey, homeObjectIdKey), isexternal and the AAD object id are not in Exact; add them or justify with a pin.
 - #4411 K4 guard added at 4f135a7fc3 (a Roslyn walk with a minimum call count, controls); the PR head for the merge check is 4f135a7fc3.
 - #4412 AGREE at 95c4eef397 (Exact = contact plus systemuser access sets), with an edit needing no re-review: narrow the guard exemption to the names actually spelled (isexternal, businessunitid, applicationid), per file if possible. The #4411 pin is updated by whichever merges second.
+- #4412 final head 5af96730dc (exemption keyed per file: isexternal/Mapping, businessunitid/Repair, applicationid/RecordRepairPassJob; controls). Merge on their owner's go; verify the merge.
