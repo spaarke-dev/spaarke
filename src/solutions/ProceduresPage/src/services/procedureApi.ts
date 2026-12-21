@@ -7,12 +7,24 @@
  * - `GET /api/finance/rulesets/{id}` (task 076): the drafting job's StatusUrl, read while a drafting run is pending (`drafting.ts`).
  * - `GET /api/finance/files/{fileId}/content` (task 090): the bytes of a version's document (owner choice B1).
  *
- * Copied from RuleReview's `ruleSetApi.ts` (the `call` / {@link ApiResult} pattern). `authenticatedFetch` THROWS on any non-2xx (`ApiError`,
- * with the parsed ProblemDetails) and on an exhausted 401 (`AuthError`); it never returns a failed response, so every outcome is decided
- * in one `catch`, through the `@spaarke/auth` guards. Authorization, validation and every lifecycle rule (I-P1..I-P5) live in the server.
+ * The `call` / {@link ApiResult} pattern is RuleReview's `ruleSetApi.ts`; the failure shape and `toFailure` are shared with it
+ * (`_ebilling-shared/problemFailure.ts`, #2866). `authenticatedFetch` THROWS on any non-2xx (`ApiError`, with the parsed ProblemDetails)
+ * and on an exhausted 401 (`AuthError`); it never returns a failed response, so every outcome is decided in one `catch`, through the
+ * `@spaarke/auth` guards. Authorization, validation and every lifecycle rule (I-P1..I-P5) live in the server.
  */
 
-import { isApiError, isAuthFailure, problemOf, type AuthenticatedFetchFn } from '@spaarke/auth';
+import type { AuthenticatedFetchFn } from '@spaarke/auth';
+import { toFailure, type ApiFailure, type ApiResult } from '../../../_ebilling-shared/problemFailure';
+
+// The failure shape is the e-billing pages' shared one (#2866), re-exported so the page's imports stay where they were.
+export {
+  CODE_EBILLING_DISABLED,
+  REASON_INSUFFICIENT_PRIVILEGE,
+  isBillingAdminRefusal,
+  isEbillingDisabled,
+  toFailure,
+} from '../../../_ebilling-shared/problemFailure';
+export type { ApiFailure, ApiResult, FieldError } from '../../../_ebilling-shared/problemFailure';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Wire types (ProcedureService.cs / ProcedureEndpoints.cs, camelCase; dates `yyyy-MM-dd`)
@@ -197,33 +209,6 @@ export interface FetchedFile {
 // Failures (one shape for every call)
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** One problem with one field, or with one rule (400 `errors`). */
-export interface FieldError {
-  policyId: string | null;
-  rule: string | null;
-  field: string;
-  message: string;
-  reason: string | null;
-}
-
-/** Everything the page needs of a failed call, whatever raised it. */
-export interface ApiFailure {
-  /** HTTP status; 0 when no response arrived (network, or a token that could not be acquired). */
-  status: number;
-  /** The stable `errorCode` of ProblemDetails (ADR-019), when there is one. */
-  errorCode: string | null;
-  /** `reasonCode` of a 403 (`sdap.access.deny.*`). */
-  reasonCode: string | null;
-  title: string | null;
-  detail: string | null;
-  errors: FieldError[];
-  /** True when sign-in failed (an exhausted 401 or no token). */
-  signInFailed: boolean;
-}
-
-export type ApiResult<T> = { ok: true; value: T } | { ok: false; failure: ApiFailure };
-
-export const CODE_EBILLING_DISABLED = 'ebilling.disabled';
 export const CODE_SCOPE_LOCKED = 'procedure.scope_locked';
 export const CODE_VERSION_OVERLAP = 'procedure.version_overlap';
 export const CODE_PUBLISH_INVALID = 'procedure.publish_invalid';
@@ -237,67 +222,12 @@ export const CODE_ALREADY_DRAFTED = 'ruleset.already_drafted';
 export const CODE_DRAFTING_IN_PROGRESS = 'ruleset.drafting_in_progress';
 export const CODE_DRAFTING_STATE_UNKNOWN = 'ruleset.drafting_state_unknown';
 
-function str(value: unknown): string | null {
-  return typeof value === 'string' && value.length > 0 ? value : null;
-}
-
-function fieldErrors(value: unknown): FieldError[] {
-  if (!Array.isArray(value)) return [];
-  return value
-    .filter((e): e is Record<string, unknown> => typeof e === 'object' && e !== null)
-    .map(e => ({
-      policyId: str(e.policyId),
-      rule: str(e.rule),
-      field: str(e.field) ?? '',
-      message: str(e.message) ?? '',
-      reason: str(e.reason),
-    }));
-}
-
-/** Turn whatever `authenticatedFetch` threw into an {@link ApiFailure}. Exported for the tests. */
-export function toFailure(err: unknown): ApiFailure {
-  if (isApiError(err)) {
-    const p = problemOf(err);
-    return {
-      status: err.status,
-      errorCode: str(p?.errorCode),
-      reasonCode: str(p?.reasonCode),
-      title: str(p?.title),
-      detail: str(p?.detail) ?? str(err.message),
-      errors: fieldErrors(p?.errors),
-      signInFailed: isAuthFailure(err),
-    };
-  }
-  const signIn = isAuthFailure(err);
-  return {
-    status: 0,
-    errorCode: null,
-    reasonCode: null,
-    title: signIn ? 'Sign-in failed' : 'The request could not be sent',
-    detail: err instanceof Error ? err.message : null,
-    errors: [],
-    signInFailed: signIn,
-  };
-}
-
 /** One line for a failure: the server's detail, as returned, with its stable code. */
 export function describeFailure(f: ApiFailure): string {
   const text = f.detail ?? f.title ?? (f.status ? `The server answered ${f.status}.` : 'The request failed.');
   const code = f.errorCode ?? f.reasonCode;
   return code ? `${text} (${code})` : text;
 }
-
-export const isEbillingDisabled = (f: ApiFailure): boolean => f.errorCode === CODE_EBILLING_DISABLED;
-
-/** `reasonCode` of the billing-admin gate's 403: the caller does not hold the billing administrator right. */
-export const REASON_INSUFFICIENT_PRIVILEGE = 'sdap.access.deny.insufficient_privilege';
-
-/**
- * The 403 that means "you are not a billing administrator". Any other 403 (a Procedure's `insufficient_rights`, a `system_failure`) is a
- * refusal of that one call only: it says nothing about the caller's billing-admin right. Mirrors RuleReview `services/ruleSetApi.ts`
- * `isBillingAdminRefusal` exactly (uac-r2 re-check round 3, F1).
- */
-export const isBillingAdminRefusal = (f: ApiFailure): boolean => f.status === 403 && f.reasonCode === REASON_INSUFFICIENT_PRIVILEGE;
 
 /**
  * uac-r2 condition 5: a Procedure the caller may not read (403) and one that does not exist (404) look the same on the page, so nothing
