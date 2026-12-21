@@ -1,6 +1,6 @@
 # Design note: changing renewal decisions and reinstatement (tasks 405, 410)
 
-Date: 2026-12-21. Status: the design uac-r2 asked for before 405/410 build these paths. The shape was agreed with ip-module-r1; uac-r2 set conditions 1–5 on 2026-12-21, and they are folded in below. Nothing here is built.
+Date: 2026-12-21. Status: uac-r2 AGREE (2026-12-21), with five edits, all folded in below (no re-review needed). The shape was agreed with ip-module-r1, and uac-r2 conditions 1–5 are included. Nothing here is built.
 
 ## The owner's decision (2026-12-21, relayed by ip-module-r1)
 
@@ -33,7 +33,7 @@ It builds on the owner decisions of 2026-12-19 (`ip-064-answers.md`).
 | Hold → Pay | Close the open instruction Task; create the pay Task |
 | Hold → Abandon | Close the open instruction Task; create the closed do-not-pay record Task |
 | Abandon → Pay (before the grace end) | Leave the do-not-pay record Task closed, as history; create a new pay Task. Planning resumes, so the next period is planned again. W5 restores the stage Will Lapse left. |
-| Abandon → Hold | Create a new open instruction Task. Planning resumes. |
+| Abandon → Hold | Create a new open instruction Task. Planning resumes. W5 restores the stage Will Lapse left (IP to confirm in 064g). |
 | Same decision repeated | No-op (AlreadyRecorded): no Task changes |
 
 These rules apply to every row in the table:
@@ -49,6 +49,7 @@ These rules apply to every row in the table:
 | Scope | Only engine-origin rows that pass K3 (origin 5, the engine stamps, created by the app), on that right's chain, and that period only. A person-created Task, or a Task whose stamps fail, is left alone and counted under a code. |
 | Cancel, never delete | The cause is Action plus the decision record id. The write is version-conditional and idempotent on repeat; a closed Task is never reopened. |
 | Counted, and notices gated | Every cancellation is counted. Any notice it triggers goes through the normal recipient gates. |
+| Serialized per right | The reconcile that cancels or creates a period's Tasks runs serialized per right: under the engine's per-right lease, or with version-conditional writes and a re-read. A planner run and a decision change can never both act on the same period's Tasks. A race test shows one of them winning cleanly. |
 | Must-not-fire tests | A person's Task on the same period; an engine Task on another period of the same right; an engine Task on another right. |
 
 ## D4. The decision route's refusals (uac-r2 condition 1)
@@ -59,7 +60,18 @@ These rules apply to every row in the table:
 - The key is recomputed, never taken from the payload.
 - W5's closure factory is pinned to this route.
 
-**When decisions close:** once the period's outcome is Paid or the right is Lapsed, the route refuses with the final code `ip_renewal.decision_closed`.
+**When decisions close:**
+- Once the period's outcome is Paid or the right is Lapsed, the route refuses with the final code `ip_renewal.decision_closed`.
+- Once the grace end has passed, a move away from Abandon is also refused `ip_renewal.decision_closed`. After that only reinstatement (D5) applies, so a late decision can never undo a lapse.
+
+**Leaving Abandon (to Pay or Hold) writes the right too:**
+- It restores the right's stage from Will Lapse, so besides Write on the renewal the route checks the caller's Write on the right, as the user (CallerRecordAccessProbe).
+- An unknown or denied right gives one coded refusal, and the decision is not applied.
+- W5 restores the stage only when the right is in Will Lapse because of this period's Abandon. Otherwise it answers `ip_renewal.stage_moved`, and the decision is not applied.
+
+**Standing instructions never override a person:**
+- A standing instruction or a re-send never re-decides a period whose current decision a person made. That is a coded, counted skip, not a retry (064g).
+- Standing and re-send retries are capped. At the cap the answer is final, coded and counted, so a row that keeps moving cannot loop forever.
 
 **Stale decisions:** the route re-reads the row and compares PRIOR and STAMP with the stored values. One meaning per origin:
 
