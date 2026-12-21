@@ -149,7 +149,7 @@ param intakeEngineGrantAcrPull bool = true
 
 // --- Data onboarding job (spaarke-data-onboarding-r1 task 018, FR-29 / FR-25 / NFR-07) ---
 
-@description('Deploy the data onboarding job: its own user-assigned identity, a Container Apps environment + manually triggered Job (the operator starts each stage), and the stamp-private `onboarding-staging` blob container with one container-scope grant for that identity. No queues. Default false: existing stamps are unchanged until provisioning opts in (customer-provisioning-orchestration-r1 owns that call).')
+@description('Deploy the data onboarding job: its own user-assigned identity, a Container Apps environment + manually triggered Job (the operator starts each stage), and the stamp-private `onboarding-staging` blob container with one container-scope grant for that identity. One Service Bus queue (`onboarding-batch-signals`, task 063) with two queue-scope Data Sender grants. Default false: existing stamps are unchanged until provisioning opts in (customer-provisioning-orchestration-r1 owns that call).')
 param deployOnboardingJob bool = false
 
 @description('Onboarding job image pinned by digest ({loginServer}/sprk-onboarding-job@sha256:{digest}, from the manifest build-onboarding-job-image.yml publishes). Empty = deploy the identity, environment and staging container WITHOUT the Job, because Job creation validates the image pull and the identity\'s AcrPull on the platform ACR is granted after this deployment. Deploy again with the image to create or upgrade the Job.')
@@ -930,8 +930,8 @@ module intakeEngineJob 'modules/intake-engine-job.bicep' = if (deployIntakeEngin
 
 // ============================================================================
 // DATA ONBOARDING JOB (spaarke-data-onboarding-r1 task 018, FR-29 / FR-25 / NFR-07; ADR-052)
-// The onboarding stages run as a MANUALLY triggered Container Apps Job (the operator starts each stage; no queue,
-// no scale rule). It runs as its own identity (uamiOnboardingJob above, never the stamp UAMI), reads and writes the
+// The onboarding stages run as a MANUALLY triggered Container Apps Job (the operator starts each stage; no scale
+// rule; the module also creates the `onboarding-batch-signals` queue, task 063). It runs as its own identity (uamiOnboardingJob above, never the stamp UAMI), reads and writes the
 // stamp-private `onboarding-staging` container in the stamp storage account (one Storage Blob Data Contributor grant,
 // container scope, that identity only; plus a read-only Reader grant to the stamp UAMI for the approve report read) and reaches Dataverse as an application user (task 021). It has its own
 // managed environment, separate from the intake job's, so neither can block the other. Gated on deployOnboardingJob
@@ -967,6 +967,10 @@ module onboardingJob 'modules/onboarding-job.bicep' = if (deployOnboardingJob) {
     stagingStorageAccountName: storage.outputs.storageAccountName
     stagingContainerName: onboardingStagingStorage!.outputs.containerName
     dataverseServiceUrl: onboardingDataverseServiceUrl
+    // Task 063: the signal queue is created on the stamp namespace; Data Sender at queue scope for the job
+    // identity (above) and the BFF identity (the stamp UAMI, as for intakeEngineJob).
+    serviceBusNamespaceName: serviceBus.outputs.serviceBusName
+    bffPrincipalId: uami.outputs.principalId
     // Same source and value the BFF gets as its APPLICATIONINSIGHTS_CONNECTION_STRING app setting.
     appInsightsConnectionString: monitoring.outputs.connectionString
     tags: tags

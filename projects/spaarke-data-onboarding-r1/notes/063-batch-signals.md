@@ -1,6 +1,6 @@
 # Task 063: batch signals and contract test
 
-Status: code and tests done 2026-12-13 (sonnet / high, FULL). **Open for the main session:** the Bicep (POML step 5, deliberately skipped), the publish-size delta, the adversarial review, the commit. Nothing is committed.
+Status: code and tests done 2026-12-13 (sonnet / high, FULL). **Open for the main session:** the publish-size delta (measured since, see the last section), the adversarial review, the commit. Nothing is committed.
 
 Consumers of this note: 056 (extends the payload), 061 (sends Loaded), 062 (sends Released and RolledBack), 071 (proves the consumer), and rules-engine-r1 task 415 (the consumer).
 
@@ -108,22 +108,30 @@ Three existing ArchTests failed on the new code and were extended; each is a rea
 - `IOptionsDriftTests`: `OnboardingSignalOptions` in the census with no demanded key (the queue name defaults to the contract's).
 `OnboardingStageRunCreateBoundaryTests` and the layer test (the job never references `Sprk.Bff.Api`) stay green with no change.
 
-## Config the Bicep must supply (deferred, see below)
+## Config the Bicep supplies (see "Bicep" below)
 
 - Job (Container Apps Job env): `OnboardingSignals__FullyQualifiedNamespace` = the stamp's Service Bus host name (`spaarke-{customerId}-{env}-sbus.servicebus.windows.net`), `OnboardingSignals__QueueName` (default `onboarding-batch-signals`). Read lazily: a stage that sends no signal, and `noop`, need neither.
 - BFF app settings: `OnboardingSignals:QueueName` (default `onboarding-batch-signals`); the namespace is the BFF's existing `ServiceBus:FullyQualifiedNamespace`.
 
-## NOT DONE: Bicep (POML step 5 and its acceptance criterion)
+## Bicep (POML step 5, done 2026-12-21)
 
-Skipped on the owner's rule: `infrastructure/bicep/modules/onboarding-job.bicep`, `customer.bicep` and `customer.json` are untouched. Three open PRs from other projects touch `customer.bicep` (#4181, #3514, #2638), which is the POML's own STOP trigger; the main session coordinates it. When it is done:
-- the `onboarding-batch-signals` queue in `onboarding-job.bicep` (TTL and dead-letter settings copied from the intake request queue, `intake-engine-job.bicep` :183), duplicate detection off (a create-time property; `JobQueueDuplicateDetectionOffGuardTests` scans the queue resources);
-- exactly two **queue-scope** Azure Service Bus Data Sender assignments, for the job identity and the BFF identity; no namespace-scope role, no shared key, no connection-string output;
-- the two settings above on the job;
-- with `deployOnboardingJob` false the template is unchanged; `az bicep build`; what-if with the flag on and off; `CustomerStampKeylessTemplateTests` green.
+Files: `infrastructure/bicep/modules/onboarding-job.bicep`, `infrastructure/bicep/customer.bicep` (wiring and two comments), `infrastructure/bicep/customer.json` (recompiled with `az bicep build`, Bicep CLI 0.49.2 (b34271ac51), the version the committed file's header already named; the only generator metadata that moves is the derived `templateHash`).
+
+- **Queue** `onboarding-batch-signals` (param `signalQueueName`, default that name) on the stamp's existing namespace. The namespace is an `existing` resource (`serviceBusNamespaceName`, passed as `serviceBus.outputs.serviceBusName`, as for `intakeEngineJob`). Settings copied from the intake request queue: lock `PT5M`, TTL `P14D`, dead-letter on expiry, `maxDeliveryCount` 5 (`JobContract.MaxDeliveryCount`), 1024 MB, no partitioning, no sessions, `requiresDuplicateDetection: false`.
+- **Exactly two role assignments**, both Azure Service Bus Data Sender (`69a216fc-b8fb-44d8-bc22-1f3c2cd27a39`), both **scope = the queue**, `principalType` ServicePrincipal, `guid(queue.id, principalId, roleId)` names:
+  - the onboarding job identity (`identityPrincipalId`, customer.bicep `uamiOnboardingJob!.outputs.principalId`): sends Loaded and RolledBack;
+  - the BFF identity (new param `bffPrincipalId`, customer.bicep `uami.outputs.principalId`, the stamp UAMI, as `intakeEngineJob` and `onboardingStagingStorage` receive it): sends Released.
+  No namespace-scope role, no Receiver (the consumer is rules-engine-r1's), no `listKeys`, no connection-string output. The stamp UAMI already holds namespace-wide Sender and Receiver (`bff-runtime-rbac.bicep`), so the BFF grant is redundant today; it keeps the BFF's send path explicit if that role is narrowed.
+- **Job env vars**: `OnboardingSignals__FullyQualifiedNamespace` = `${serviceBusNamespaceName}.servicebus.windows.net` (the expression `intake-engine-job.bicep` uses for `INTAKE_SERVICEBUS_FQDN`) and `OnboardingSignals__QueueName` = `signalQueueName`. They are plain, non-secret values in `baseEnv`; the Job's `dependsOn` also names the job's Sender grant so the first send cannot race it.
+- **Not added: the BFF app setting `OnboardingSignals:QueueName`.** The BFF `appSettings` block in `customer.bicep` is unconditional; a setting emitted only when `deployOnboardingJob` is true would need a conditional merge into that block, which touches the code path of every stamp and is the file three open PRs (#4181, #3514, #2638) are editing. The code defaults the name to the contract's, which is the same value, so nothing is lost. The namespace is the BFF's existing `ServiceBus__FullyQualifiedNamespace`.
+- **Everything is inside `deployOnboardingJob`**: the new parameters are passed only to the `onboardingJob` module, which is `if (deployOnboardingJob)`. The queue and the two grants are created whenever the module is (also when `onboardingJobImage` is empty; only the Job itself needs the image), so a stamp that opts in gets the queue before the first signal.
+- **Flag false = unchanged, proved** by compiling `customer.bicep` before (HEAD) and after and diffing the ARM JSON (script `flagdiff.py` in the session scratchpad, not in the repo): top-level `resources` 30 vs 30 with the same names and types; exactly ONE differs, the `onboarding-job-{baseName}` deployment, whose `condition` is `[parameters('deployOnboardingJob')]` (its `dependsOn` gains the `serviceBus` and `uami` deployments, two new parameters, and the inner template changes). `variables`, `outputs`, `functions`, `languageVersion` and every other parameter are identical; the only other differences are the `deployOnboardingJob` parameter's `metadata.description` (it said "No queues") and the derived `templateHash`.
+- **What-if: not run.** `az` is signed in (Spaarke Development Environment), but there is no customer.bicep stamp to compare against: the subscription's resource groups are `rg-spaarke-dev`, `rg-spaarke-platform-dev` and others, none of the form `rg-spaarke-{customerId}-{env}`, and no doc or parameter file names a dev stamp. A subscription-scope what-if for a stamp that does not exist only lists a create of everything, which says nothing about "unchanged". Run it against the first real stamp that opts in.
+- **Tests**: `CustomerStampKeylessTemplateTests`, `JobQueueDuplicateDetectionOffGuardTests` (the new queue sets the literal `false`, so no list needed an entry), `IOptionsDriftTests` and the other Bicep-scanning ArchTests pass; the full ArchTests project: 3441 passed, 0 failed (191 of them in the Bicep-scanning classes run first).
 
 ## Still needs the main session
 
-1. Bicep (above).
+1. ~~Bicep~~ done, see "Bicep" above (what-if still to run against the first real stamp).
 2. Publish-size delta against a fresh master build (one new package in the JOB only, none in the BFF; the BFF adds ~6 small source files). Not measured here.
 3. Adversarial review (FULL rigor; one pass).
 4. The commit, and `ProcessingJobWriters` at the next master merge (project CLAUDE.md gotcha 2026-12-09): add `ImportBatchSignalClaim` (it creates a `sprk_processingjob` row through the typed path) beside `OnboardingStageRunCreator` and `ImportBatchStageRuns`.

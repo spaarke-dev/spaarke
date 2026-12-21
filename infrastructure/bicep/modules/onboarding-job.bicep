@@ -7,16 +7,20 @@
 // HOW IT RUNS
 //   The operator starts each stage on purpose (design 9.1): the control surface starts ONE execution of this Job
 //   with `--stage {name} --batch {guid}` as the container arguments (the contract of
-//   src/server/services/Sprk.Onboarding.Job). There is no queue and no scale rule: a Manual trigger runs only
+//   src/server/services/Sprk.Onboarding.Job). There is no queue trigger and no scale rule: a Manual trigger runs only
 //   when someone starts it. A stage can run for hours (NFR-01), so `replicaTimeoutSeconds` defaults to 12 hours.
 //   `replicaRetryLimit` is 0: a failed stage is re-run by the operator after reading its result, never by the
 //   platform (a platform retry would repeat a partly applied load).
 //
 // DIFFERENCES FROM intake-engine-job.bicep
 //   - triggerType Manual (manualTriggerConfig), not Event: no KEDA scale rule, no scaler identity.
-//   - NO Service Bus queues and no Service Bus grants. Batch signals are task 063.
+//   - ONE Service Bus queue, `onboarding-batch-signals` (task 063), on the stamp's existing namespace, and exactly
+//     two QUEUE-scope Azure Service Bus Data Sender grants on it (see "IDENTITY"). The Job does not consume a queue:
+//     the queue is the ids-only signal channel to the rules engine (ImportBatchSignalContract), so there is still no
+//     scale rule and no Receiver grant here.
 //   - Long replica timeout (43200 s default) instead of 600 s; larger default CPU and memory.
-//   - NO BFF principal and no BFF grants here: the BFF does not dispatch to this Job through Azure RBAC.
+//   - The BFF principal gets ONE grant here, Data Sender on the signal queue (it sends the Released signal). The BFF
+//     does not dispatch to this Job through Azure RBAC.
 //   - Dataverse access comes from the job identity's application user in the stamp's Dataverse environment
 //     (task 021), NOT from Azure RBAC; nothing in this module grants Dataverse access.
 //
@@ -26,6 +30,13 @@
 //   Bus, Key Vault, Search, OpenAI). The identity is the Job's whole Azure access:
 //   - Storage Blob Data Contributor on the staging container      (onboarding-staging-storage.bicep)
 //   - AcrPull on the registry                                     (optional grant, see registry note below)
+//   - Azure Service Bus Data Sender on the signal queue           (queue scope; sends Loaded and RolledBack)
+//   BFF identity (`bffPrincipalId`, the stamp UAMI):
+//   - Azure Service Bus Data Sender on the signal queue           (queue scope; sends Released)
+//   Both grants are at QUEUE scope, never the namespace: Sender is per queue, not per message type. No Receiver
+//   grant: the consumer of this queue is the rules engine, which grants itself. The stamp UAMI also holds
+//   namespace-wide Sender + Receiver (bff-runtime-rbac.bicep); the BFF grant here makes the dependency explicit and
+//   survives narrowing that role.
 //   The registry pull uses the identity, and the container reaches blob storage and Dataverse with it
 //   (ManagedIdentityCredential + AZURE_CLIENT_ID). No listKeys(), no SAS, no connection string, no secret output
 //   (CustomerStampKeylessTemplateTests). The managed environment sends logs to Log Analytics through a diagnostic
@@ -42,6 +53,9 @@
 //   Onboarding__StageTimeoutMinutes          hard cap on one stage, kept below the replica timeout
 //   Onboarding__StagingBlobEndpoint          https://{account}.blob.{suffix}  (read by the staging tasks)
 //   Onboarding__StagingContainer             the staging container name
+//   OnboardingSignals__FullyQualifiedNamespace  the stamp Service Bus host name (OnboardingSignalOptions; read lazily
+//                                            by the signal sender, so a stage that sends no signal needs neither)
+//   OnboardingSignals__QueueName             the signal queue name (default in code: onboarding-batch-signals)
 //   APPLICATIONINSIGHTS_CONNECTION_STRING    secretRef, as above
 //   No customer value and no secret is passed as a plain variable.
 //
@@ -120,6 +134,16 @@ param cpu string = '2.0'
 @description('Container memory (Consumption profile: up to 8Gi, paired with the cpu value).')
 param memory string = '4Gi'
 
+@description('Name of the stamp\'s EXISTING Service Bus namespace (service-bus.bicep output serviceBusName). Never created here; the signal queue is created on it.')
+param serviceBusNamespaceName string
+
+@description('Signal queue created here (task 063): ids-only import-batch signals (ImportBatchLoaded, ImportBatchReleased, ImportBatchRolledBack, ADR-004 envelope). Must equal ImportBatchSignalContract.QueueName.')
+param signalQueueName string = 'onboarding-batch-signals'
+
+@description('Principal (object) id of the BFF identity (the stamp UAMI). Granted Azure Service Bus Data Sender on the signal queue only (the BFF sends the Released signal).')
+@minLength(36)
+param bffPrincipalId string
+
 @description('Tags for all resources.')
 param tags object = {}
 
@@ -127,12 +151,18 @@ param tags object = {}
 // VARIABLES -- built-in role definition ids
 // ============================================================================
 
+// https://learn.microsoft.com/azure/role-based-access-control/built-in-roles/integration#azure-service-bus-data-sender
+var serviceBusDataSenderRoleId = '69a216fc-b8fb-44d8-bc22-1f3c2cd27a39'
 // https://learn.microsoft.com/azure/role-based-access-control/built-in-roles/containers#acrpull
 var acrPullRoleId = '7f951dda-4ed3-4680-a7ca-43fe172d538d'
 
 // ============================================================================
 // EXISTING RESOURCES (referenced only)
 // ============================================================================
+
+resource serviceBusNamespace 'Microsoft.ServiceBus/namespaces@2022-10-01-preview' existing = {
+  name: serviceBusNamespaceName
+}
 
 // A registry in another resource group (the platform ACR) cannot be looked up from this scope: an `existing`
 // reference resolves in THIS resource group and would fail the deployment. So the lookup is made only for a
@@ -146,8 +176,56 @@ resource registry 'Microsoft.ContainerRegistry/registries@2023-07-01' existing =
 var effectiveLoginServer = useLocalRegistry ? registry!.properties.loginServer : registryLoginServer
 
 // ============================================================================
-// RBAC -- registry scope only (the staging grant is in onboarding-staging-storage.bicep)
+// SIGNAL QUEUE -- shape copied from the intake engine request queue (intake-engine-job.bicep)
 // ============================================================================
+
+// A queue, not a topic (agreed with rules-engine-r1, 2026-12-11). Per-queue settings are needed because
+// service-bus.bicep gives every queue maxDeliveryCount 10 and no per-queue settings; this one needs 5
+// (JobContract.MaxDeliveryCount, which ImportBatchSignalContract pins to its envelope's maxAttempts).
+// Duplicate detection is OFF (JobQueueDuplicateDetectionOffGuardTests): requiresDuplicateDetection is create-time
+// only, and idempotency is the receive-side claim (ImportBatchSignalClaim), not the broker.
+resource signalQueue 'Microsoft.ServiceBus/namespaces/queues@2022-10-01-preview' = {
+  parent: serviceBusNamespace
+  name: signalQueueName
+  properties: {
+    lockDuration: 'PT5M'
+    maxSizeInMegabytes: 1024
+    requiresDuplicateDetection: false
+    requiresSession: false
+    defaultMessageTimeToLive: 'P14D'
+    deadLetteringOnMessageExpiration: true
+    // JobContract.MaxDeliveryCount (ADR-004): the 5th failed delivery dead-letters.
+    maxDeliveryCount: 5
+    enablePartitioning: false
+  }
+}
+
+// ============================================================================
+// RBAC -- signal queue scope (Data Sender, two principals) and registry scope
+// (the staging grant is in onboarding-staging-storage.bicep)
+// ============================================================================
+
+resource jobSenderOnSignalQueue 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: signalQueue
+  name: guid(signalQueue.id, identityPrincipalId, serviceBusDataSenderRoleId)
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', serviceBusDataSenderRoleId)
+    principalId: identityPrincipalId
+    principalType: 'ServicePrincipal'
+    description: 'Data onboarding Job sends the Loaded and RolledBack batch signals to the signal queue (spaarke-data-onboarding-r1 task 063)'
+  }
+}
+
+resource bffSenderOnSignalQueue 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: signalQueue
+  name: guid(signalQueue.id, bffPrincipalId, serviceBusDataSenderRoleId)
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', serviceBusDataSenderRoleId)
+    principalId: bffPrincipalId
+    principalType: 'ServicePrincipal'
+    description: 'BFF sends the Released batch signal to the signal queue (spaarke-data-onboarding-r1 task 063)'
+  }
+}
 
 resource acrPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (useLocalRegistry && grantAcrPull) {
   scope: registry
@@ -212,6 +290,9 @@ var baseEnv = [
   { name: 'Onboarding__StageTimeoutMinutes', value: string(stageTimeoutMinutes) }
   { name: 'Onboarding__StagingBlobEndpoint', value: 'https://${stagingStorageAccountName}.blob.${environment().suffixes.storage}' }
   { name: 'Onboarding__StagingContainer', value: stagingContainerName }
+  // Task 063 (OnboardingSignalOptions): the stamp namespace host (same expression as intake-engine-job.bicep) and queue.
+  { name: 'OnboardingSignals__FullyQualifiedNamespace', value: '${serviceBusNamespaceName}.servicebus.windows.net' }
+  { name: 'OnboardingSignals__QueueName', value: signalQueueName }
   { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', secretRef: 'appinsights-connection-string' }
 ]
 
@@ -273,6 +354,8 @@ resource onboardingJob 'Microsoft.App/jobs@2025-01-01' = if (deployJob) {
   dependsOn: [
     // The registry pull uses the identity: its grant must exist before the first execution.
     acrPull
+    // The first signal send must not race the grant.
+    jobSenderOnSignalQueue
   ]
 }
 
@@ -281,3 +364,4 @@ output environmentId string = managedEnvironment.id
 // Empty until a deployment passes the image (see `image`).
 output jobName string = deployJob ? onboardingJob.name : ''
 output jobId string = deployJob ? onboardingJob.id : ''
+output signalQueueName string = signalQueue.name
