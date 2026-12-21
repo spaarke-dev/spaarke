@@ -216,3 +216,13 @@ Publish size is 150,597,258 B against master's 150,585,518 B (+11,740 B; 185 fil
 - **OPEN OWNER QUESTION (both owners):** a migrated active right with no base date. Should it be refused, or imported with a coded warning under a preset? No creating Action is raised on import.
   - Recommendation: refuse per row at validate/preview, with no writes, so the batch is never blocked; the preview lists each row with its code.
   - Then the operator supplies the date, or chooses a documented preset that imports those rows with a coded warning.
+
+**uac-r2 Opus pass 2 (2026-12-20): #4411 is AGREE at 204dd437ee.** All mutants were killed. One addition was asked for without re-review: a K4 ArchTest that keeps the `refuseWriterOnlyColumns` seam test-only. uac-r2 will check after merge that master equals 204dd437ee plus that test. The BFF change joins a dev build only on the owner's go (uac-r2).
+
+Merge conditions carried forward:
+- **K1, a merge condition of slice 4e (before any derivation is registered):** derived keys never reach row 2.
+  - AccessColumnsCheck judges JudgedColumns, which is computed before derivations, and DerivedKeyRefusal asks only row 1. A probe derivation proposing contact.sprk_standinggrant, sprk_externalobjectid, sprk_matter.sprk_issecure, sprk_document.sprk_parentdocument and sprk_communication.sprk_isinternalonly was accepted.
+  - Fix: DerivedKeyRefusal also runs AppOnlyColumnRule.FirstRefusal (app-only, R1 inputs) on every derived key and refuses any hit. Keep the probe as a must-fire test.
+- **K3, a merge condition of the BulkRecordWriter PR (next to the census):** a malformed key can reach a decision's Column raw, including CR/LF inside a lowercase key. Escape Column (the ShownKey helper) wherever it is logged or returned.
+- **K2 (no action):** five per-rule pre-filters pass no logger. They still refuse as Undecided, and the write paths behind them log.
+- **Coordination:** SharedSetCopyPinTests `accessNotNamed` vs field-mapping's #4412 (the fix for #4409). Whichever PR merges second updates the pin and the citation.
