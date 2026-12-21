@@ -104,7 +104,8 @@ public class FieldSecuredSourceRuleGuardTests
             .SelectMany(f => Directory.EnumerateFiles(Path.Combine(BffRoot, f.Replace('/', Path.DirectorySeparatorChar)), "*.cs", SearchOption.AllDirectories))
             .Select(f => Path.GetRelativePath(BffRoot, f).Replace('\\', '/'))
             .Where(p => p != AccessModelDefinition)
-            .Select(p => (Path: p, Columns: PrivateAccessModelColumns(CodeOf(p)).Where(IsOnlyAnAccessModelName).ToList()))
+            .Select(p => (Path: p, Columns: PrivateAccessModelColumns(CodeOf(p))
+                .Where(c => IsOnlyAnAccessModelName(c) && !IsExemptIn(p, c)).ToList()))
             .Where(x => x.Columns.Count > 0)
             .Select(x => $"{x.Path} ({string.Join(", ", x.Columns)})")
             .ToList();
@@ -116,14 +117,24 @@ public class FieldSecuredSourceRuleGuardTests
     /// <summary>The names that are field-mapping-only access-model columns. <c>sprk_issecure</c> and
     /// <c>sprk_accessinheritance</c> are also the secure-root and copy-invariant columns other rules name in these folders, so
     /// they are not counted as a second list; nor are a document's file-binding columns (<c>sprk_graphitemid</c>,
-    /// <c>sprk_graphitemidbound</c>), which the create's copy-invariant list names. Nor are the general systemuser columns the
-    /// list takes from <c>InheritedAccessPermission.AccessColumns["systemuser"]</c> (#4409): the owner, business-unit and principal
-    /// resolution in these folders reads them for its own purposes.</summary>
+    /// <c>sprk_graphitemidbound</c>), which the create's copy-invariant list names.</summary>
     private static bool IsOnlyAnAccessModelName(string column) =>
         column is not ("sprk_issecure" or "sprk_accessinheritance" or "sprk_accesspermissiongrant" or "sprk_standinggrant"
-            or "sprk_graphitemid" or "sprk_graphitemidbound"
-            or "businessunitid" or "domainname" or "isdisabled" or "accessmode" or "applicationid" or "azureactivedirectoryobjectid"
-            or "internalemailaddress" or "parentsystemuserid" or "positionid" or "sprk_isexternal");
+            or "sprk_graphitemid" or "sprk_graphitemidbound");
+
+    /// <summary>#4409: the systemuser access columns (now on the access-model list through
+    /// <c>InheritedAccessPermission.AccessColumns["systemuser"]</c>) that a file spells for its own owner, business-unit or
+    /// principal resolution, not as a second list. Keyed by file and by name, so any other file, or another identity name in
+    /// these files, still fires.</summary>
+    private static readonly IReadOnlyDictionary<string, string[]> SpelledForResolution = new Dictionary<string, string[]>(StringComparer.Ordinal)
+    {
+        ["Services/RecordCreation/RecordCreationService.Mapping.cs"] = ["sprk_isexternal"],
+        ["Services/RecordCreation/RecordCreationService.Repair.cs"] = ["businessunitid"],
+        ["Services/RecordCreation/RecordRepairPassJob.cs"] = ["applicationid"],
+    };
+
+    private static bool IsExemptIn(string path, string column) =>
+        SpelledForResolution.TryGetValue(path, out var names) && names.Contains(column, StringComparer.Ordinal);
 
     [Fact(DisplayName = "Task 067 (C3) control: a second access-model list fires; the definition's own consumers do not")]
     public void TheAccessModelDetector_FiresOnASecondList_AndStaysQuietOnTheSharedCall()
@@ -133,6 +144,17 @@ public class FieldSecuredSourceRuleGuardTests
         Assert.Equal(new[] { "sprk_identitycollision" },
             PrivateAccessModelColumns("if (c.StartsWith(\"sprk_identitycollision\")) continue;").Where(IsOnlyAnAccessModelName));
         Assert.Empty(PrivateAccessModelColumns("if (AccessModelSourceColumns.Contains(column)) continue;"));
+    }
+
+    [Fact(DisplayName = "#4409 control: the resolution exemption is per file and per name")]
+    public void TheResolutionExemption_IsPerFileAndPerName()
+    {
+        Assert.True(IsExemptIn("Services/RecordCreation/RecordCreationService.Repair.cs", "businessunitid"));
+        Assert.False(IsExemptIn("Services/RecordCreation/RecordCreationService.Repair.cs", "azureactivedirectoryobjectid"),
+            "another identity name in an exempt file still fires");
+        Assert.False(IsExemptIn("Api/FieldMappings/FieldMappingEndpoints.cs", "businessunitid"), "the same name in another file still fires");
+        Assert.Equal(new[] { "azureactivedirectoryobjectid" },
+            PrivateAccessModelColumns("var denied = new[] { \"azureactivedirectoryobjectid\" };").Where(IsOnlyAnAccessModelName));
     }
 
     [Fact(DisplayName = "DI-051: no field-mapping source file other than FieldSecuredSourceRule reads IsSecured itself")]
