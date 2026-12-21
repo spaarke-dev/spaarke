@@ -13,6 +13,11 @@
  * Every list is the BFF's (`/api/ip/lookups`, task 028), so a picker never offers what the save would refuse. A lookup that
  * fails leaves its list empty and says why; the form cannot be completed (fail closed), it never falls back to a guess.
  *
+ * A right created straight into an ACTIVE stage (neither Planned nor Closed) needs the base date its filing type's creating Action
+ * code names (filing date or national-phase entry date; none for `NONE`): the server refuses it otherwise (400
+ * `ip_base_date_required`). The step reads the code of the picked filing type and shows that ONE date, required; Planned and
+ * `NONE` show none. The server still decides: its refusal reaches the user verbatim.
+ *
  * Fluent v9 semantic tokens only (ADR-021). No write of any kind here (ADR-002): the step reads, the wizard's onFinish
  * posts to the BFF.
  */
@@ -29,8 +34,10 @@ import {
   defaultIpStage,
   describeIpParent,
   fetchIpAllowedParents,
+  fetchIpFilingTypeActionCode,
   fetchIpFilingTypes,
   fetchIpOffices,
+  isActiveIpLifecycle,
   fetchIpStages,
   type IIpFilingTypeOption,
   type IIpOffice,
@@ -43,12 +50,14 @@ import {
   clearAfterOfficeChange,
   clearAfterTypeChange,
   initialIpRightForm,
+  ipBaseDateNeed,
   ipFormProblem,
   parentLookupOffice,
   parentStepApplies,
   requiresExistingFamily,
   type IIpLaunchSeed,
   type IIpRightFormState,
+  type IpBaseDateNeed,
   type IpFamilyMode,
 } from './ipRightRules';
 
@@ -61,6 +70,8 @@ export interface IIpRightStepSnapshot {
   form: IIpRightFormState;
   offices: readonly IIpOffice[];
   filingTypes: readonly IIpFilingTypeOption[];
+  /** The base date the form asks for (none in Planned, for a `NONE` code, or while the code is not known). */
+  baseDateNeed: IpBaseDateNeed;
   /** `null` when the form can be saved; otherwise why not, in the user's words. */
   problem: string | null;
 }
@@ -110,6 +121,8 @@ const useStyles = makeStyles({
 // ---------------------------------------------------------------------------
 
 interface IListState<T> {
+  /** The key `items` were loaded for (`null` = none), so a caller can tell an answer for another key from the current one. */
+  forKey: string | null;
   items: T[];
   loading: boolean;
   error: string | null;
@@ -127,23 +140,23 @@ function messageOf(err: unknown, what: string): string {
  * current is dropped, so a slow answer for the old office never lands on the new one.
  */
 function useKeyedList<T>(key: string | null, load: () => Promise<T[]>, what: string): IListState<T> {
-  const [state, setState] = React.useState<IListState<T>>({ items: NO_ITEMS, loading: key !== null, error: null });
+  const [state, setState] = React.useState<IListState<T>>({ forKey: null, items: NO_ITEMS, loading: key !== null, error: null });
   const loadRef = React.useRef(load);
   loadRef.current = load;
 
   React.useEffect(() => {
     if (key === null) {
-      setState({ items: NO_ITEMS, loading: false, error: null });
+      setState({ forKey: null, items: NO_ITEMS, loading: false, error: null });
       return undefined;
     }
     let current = true;
-    setState({ items: NO_ITEMS, loading: true, error: null });
+    setState({ forKey: key, items: NO_ITEMS, loading: true, error: null });
     loadRef.current().then(
       items => {
-        if (current) setState({ items, loading: false, error: null });
+        if (current) setState({ forKey: key, items, loading: false, error: null });
       },
       (err: unknown) => {
-        if (current) setState({ items: NO_ITEMS, loading: false, error: messageOf(err, what) });
+        if (current) setState({ forKey: key, items: NO_ITEMS, loading: false, error: messageOf(err, what) });
       }
     );
     return () => {
@@ -218,12 +231,30 @@ export const CreateIpRightStep: React.FC<ICreateIpRightStepProps> = ({
     }
   }, [stages.items, stages.loading, stages.error, form.stageId]);
 
-  const problem = ipFormProblem(form, filingType, parents.items, stages.items);
+  // The base date: asked for only in an active stage, and only the one the filing type's creating Action code names.
+  const stage = stages.items.find(st => st.id === form.stageId);
+  const actionCodeKey = filingType && stage && isActiveIpLifecycle(stage.lifecycle) ? `ac|${filingType.id}` : null;
+  const actionCode = useKeyedList<string | null>(
+    actionCodeKey,
+    async () => [await fetchIpFilingTypeActionCode(dataService, (filingType as IIpFilingTypeOption).id)],
+    'The date this filing type needs could not be read'
+  );
+  // A render between a key change and its answer must not show the old filing type's code as the new one's.
+  const actionCodeLoading = actionCodeKey !== null && (actionCode.loading || actionCode.forKey !== actionCodeKey);
+  const actionCodeError = actionCodeKey !== null ? actionCode.error : null;
+  const actionCodeValue = actionCode.items[0] ?? null;
+  // Memoised: the snapshot effect below depends on it, and a new object every render would report a snapshot every render.
+  const baseDateNeed = React.useMemo(
+    () => ipBaseDateNeed(stage, filingType, { loading: actionCodeLoading, error: actionCodeError, code: actionCodeValue }),
+    [stage, filingType, actionCodeLoading, actionCodeError, actionCodeValue]
+  );
+
+  const problem = ipFormProblem(form, filingType, parents.items, stages.items, baseDateNeed);
   const snapshotRef = React.useRef(onSnapshot);
   snapshotRef.current = onSnapshot;
   React.useEffect(() => {
-    snapshotRef.current({ form, offices: offices.items, filingTypes: filingTypes.items, problem });
-  }, [form, offices.items, filingTypes.items, problem]);
+    snapshotRef.current({ form, offices: offices.items, filingTypes: filingTypes.items, baseDateNeed, problem });
+  }, [form, offices.items, filingTypes.items, baseDateNeed, problem]);
 
   // -- Handlers -------------------------------------------------------------------------------------------------------
 
@@ -252,6 +283,9 @@ export const CreateIpRightStep: React.FC<ICreateIpRightStepProps> = ({
   }, []);
   const onStageChange = React.useCallback((_e: React.ChangeEvent<HTMLSelectElement>, data: { value: string }) => {
     setForm(f => ({ ...f, stageId: data.value }));
+  }, []);
+  const onBaseDateChange = React.useCallback((_e: React.ChangeEvent<HTMLInputElement>, data: { value: string }) => {
+    setForm(f => ({ ...f, baseDate: data.value }));
   }, []);
   const onNameChange = React.useCallback((_e: React.ChangeEvent<HTMLInputElement>, data: { value: string }) => {
     setForm(f => ({ ...f, name: data.value }));
@@ -284,7 +318,7 @@ export const CreateIpRightStep: React.FC<ICreateIpRightStepProps> = ({
 
   // -- Render ---------------------------------------------------------------------------------------------------------
 
-  const anyLoading = offices.loading || filingTypes.loading || stages.loading || parents.loading;
+  const anyLoading = offices.loading || filingTypes.loading || stages.loading || parents.loading || actionCodeLoading;
   const errorBar = (message: string | null) =>
     message ? (
       <MessageBar intent="error" role="alert">
@@ -461,6 +495,12 @@ export const CreateIpRightStep: React.FC<ICreateIpRightStepProps> = ({
               </Field>
             </div>
             {errorBar(stages.error)}
+            {baseDateNeed.kind === 'needed' && (
+              <Field label={baseDateNeed.date.label} required>
+                <Input type="date" value={form.baseDate} onChange={onBaseDateChange} />
+              </Field>
+            )}
+            {errorBar(actionCodeError)}
             <DataverseLookupField
               label="Matter (optional)"
               entityType="sprk_matter"

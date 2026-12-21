@@ -13,7 +13,9 @@ import {
   clearAfterOfficeChange,
   clearAfterTypeChange,
   initialIpRightForm,
+  ipBaseDateNeed,
   ipFormProblem,
+  isDateOnly,
   parentLookupOffice,
   parentStepApplies,
   readIpLaunchSeed,
@@ -22,6 +24,7 @@ import {
   toCreateInput,
   type IIpRightFormState,
 } from '../ipRightRules';
+import { IP_BASE_DATE_COLUMNS } from '../ipRightService';
 import type { IIpFilingTypeOption, IIpOffice, IIpParentOption, IIpStageOption } from '../ipRightService';
 
 const PATENT = 659490000;
@@ -203,5 +206,71 @@ describe('toCreateInput', () => {
   test('an incomplete form throws (the wizard never gets here: ipFormProblem gates Finish)', () => {
     expect(() => toCreateInput(complete({ officeCode: 'ZZ' }), offices, filingTypes)).toThrow();
     expect(() => toCreateInput(complete({ ipType: null }), offices, filingTypes)).toThrow();
+  });
+});
+
+describe('the base date of an active create (owner decision 2026-12-20)', () => {
+  const pending: IIpStageOption = { id: G(21), code: 'FILED', name: 'Filed', lifecycle: 659490001, order: 20 };
+  const closed: IIpStageOption = { id: G(22), code: 'CLOSED', name: 'Closed', lifecycle: 659490003, order: 90 };
+  const read = (code: string | null, over: Partial<{ loading: boolean; error: string | null }> = {}) => ({
+    loading: false,
+    error: null,
+    code,
+    ...over,
+  });
+
+  test('an active stage and a dated code needs that ONE date; Planned, no stage, no filing type and NONE need none', () => {
+    expect(ipBaseDateNeed(pending, noParent, read('ASSET.FILING.RECORDED'))).toEqual({ kind: 'needed', date: IP_BASE_DATE_COLUMNS.filing });
+    expect(ipBaseDateNeed(pending, noParent, read('ASSET.NATIONAL_PHASE_ENTRY.RECORDED'))).toEqual({
+      kind: 'needed',
+      date: IP_BASE_DATE_COLUMNS.nationalPhaseEntry,
+    });
+    expect(ipBaseDateNeed(stage, noParent, read('ASSET.FILING.RECORDED'))).toEqual({ kind: 'none' });
+    expect(ipBaseDateNeed(closed, noParent, read('ASSET.FILING.RECORDED'))).toEqual({ kind: 'none' });
+    expect(ipBaseDateNeed(undefined, noParent, read('ASSET.FILING.RECORDED'))).toEqual({ kind: 'none' });
+    expect(ipBaseDateNeed(pending, undefined, read('ASSET.FILING.RECORDED'))).toEqual({ kind: 'none' });
+    expect(ipBaseDateNeed(pending, noParent, read('NONE'))).toEqual({ kind: 'none' });
+  });
+
+  test('an active stage whose code is not known yet cannot be completed, and says why (never a guess)', () => {
+    expect(ipBaseDateNeed(pending, noParent, read(null, { loading: true })).kind).toBe('pending');
+    expect(ipBaseDateNeed(pending, noParent, read(null, { error: 'could not read' }))).toEqual({ kind: 'pending', reason: 'could not read' });
+    // A Planned stage never reads the code: a failed read there is not a reason to block.
+    expect(ipBaseDateNeed(stage, noParent, read(null, { error: 'could not read' }))).toEqual({ kind: 'none' });
+  });
+
+  test('the date is required: the form is incomplete until it is a real yyyy-MM-dd date', () => {
+    const need = ipBaseDateNeed(pending, noParent, read('ASSET.FILING.RECORDED'));
+    const form = complete({ stageId: pending.id });
+    expect(ipFormProblem(form, noParent, [], [stage, pending], need)).toBe('Enter the filing date.');
+    expect(ipFormProblem({ ...form, baseDate: '2026-02-30' }, noParent, [], [stage, pending], need)).toBe('Enter the filing date.');
+    expect(ipFormProblem({ ...form, baseDate: '2026-02-28' }, noParent, [], [stage, pending], need)).toBeNull();
+    const npe = ipBaseDateNeed(pending, noParent, read('ASSET.NATIONAL_PHASE_ENTRY.RECORDED'));
+    expect(ipFormProblem(form, noParent, [], [stage, pending], npe)).toBe('Enter the national phase entry date.');
+    expect(ipFormProblem(form, noParent, [], [stage, pending], { kind: 'pending', reason: 'Checking.' })).toBe('Checking.');
+    // No date asked for: an empty one is fine.
+    expect(ipFormProblem(form, noParent, [], [stage, pending])).toBeNull();
+  });
+
+  test('isDateOnly accepts only a real calendar date', () => {
+    expect(isDateOnly('2026-12-20')).toBe(true);
+    expect(isDateOnly('2028-02-29')).toBe(true);
+    for (const bad of ['', '2026-2-3', '2026-13-01', '2027-02-29', '20/12/2026', '2026-12-20T00:00:00Z']) expect(isDateOnly(bad)).toBe(false);
+  });
+
+  test('toCreateInput carries the date under its column only when the form asked for it', () => {
+    const form = complete({ stageId: pending.id, baseDate: '2026-03-04' });
+    const filing = toCreateInput(form, [office], [noParent], { kind: 'needed', date: IP_BASE_DATE_COLUMNS.filing });
+    expect(filing.baseDate).toEqual({ column: 'sprk_filingdate', value: '2026-03-04' });
+    const npe = toCreateInput(form, [office], [noParent], { kind: 'needed', date: IP_BASE_DATE_COLUMNS.nationalPhaseEntry });
+    expect(npe.baseDate).toEqual({ column: 'sprk_nationalphaseentrydate', value: '2026-03-04' });
+    // Planned / NONE: a date typed earlier is not sent.
+    expect(toCreateInput(form, [office], [noParent], { kind: 'none' })).not.toHaveProperty('baseDate');
+    expect(toCreateInput(form, [office], [noParent])).not.toHaveProperty('baseDate');
+  });
+
+  test('a changed filing type clears the date (the other filing type may need the other date)', () => {
+    const form = complete({ baseDate: '2026-03-04', filingTypeCode: 'UTILITY' });
+    expect(clearAfterFilingTypeChange(form, 'CON', optionalParent).baseDate).toBe('');
   });
 });

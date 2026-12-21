@@ -47,6 +47,42 @@ export type IpTypeValue = (typeof IP_TYPE_OPTIONS)[number]['value'];
 /** The `sprk_iplifecycle` choice values (the stage's lifecycle). */
 export const IP_LIFECYCLE = { Planned: 659490000, Pending: 659490001, InForce: 659490002, Closed: 659490003 } as const;
 
+/**
+ * The two base-date columns of a right and their display names (the field's label). The server decides which one a filing type's
+ * creating Action code needs (`IpCreatingActionRaiser.BaseDateColumnOf`); the wizard mirrors that map to ask for the date up
+ * front, and the server still decides (a refusal reaches the user verbatim).
+ */
+export const IP_BASE_DATE_COLUMNS = {
+  filing: { column: 'sprk_filingdate', label: 'Filing Date' },
+  nationalPhaseEntry: { column: 'sprk_nationalphaseentrydate', label: 'National Phase Entry Date' },
+} as const;
+
+/** One base date: its column and its label. */
+export type IpBaseDate = (typeof IP_BASE_DATE_COLUMNS)[keyof typeof IP_BASE_DATE_COLUMNS];
+
+/** One of the base-date column names. */
+export type IpBaseDateColumn = IpBaseDate['column'];
+
+/** The creating Action codes the server maps to a base date (`IpCreatingActionRaiser.FilingCode`, `NationalPhaseEntryCode`). */
+const FILING_ACTION_CODE = 'ASSET.FILING.RECORDED';
+const NATIONAL_PHASE_ENTRY_ACTION_CODE = 'ASSET.NATIONAL_PHASE_ENTRY.RECORDED';
+
+/**
+ * The base date a filing type's creating Action code needs: the same map as the server's `BaseDateColumnOf`. `null` for `NONE` (no
+ * date), and for an empty, missing or unknown code (the server refuses those itself; the wizard asks for no date and shows
+ * that refusal).
+ */
+export function baseDateOfCreatingActionCode(code: string | null | undefined): IpBaseDate | null {
+  switch (code?.trim()) {
+    case FILING_ACTION_CODE:
+      return IP_BASE_DATE_COLUMNS.filing;
+    case NATIONAL_PHASE_ENTRY_ACTION_CODE:
+      return IP_BASE_DATE_COLUMNS.nationalPhaseEntry;
+    default:
+      return null;
+  }
+}
+
 /** An office a picker offers (`GET /api/ip/lookups/offices`). */
 export interface IIpOffice {
   id: string;
@@ -305,6 +341,28 @@ export async function fetchIpStages(dataService: IDataService, ipType: number): 
   return stages.sort((a, b) => a.order - b.order);
 }
 
+/**
+ * A stage whose lifecycle is ACTIVE: neither Planned nor Closed (the server's `IpBaseDateRule.IsActive`). A create into an active
+ * stage needs the filing type's base date (400 `ip_base_date_required` without it).
+ */
+export function isActiveIpLifecycle(lifecycle: number): boolean {
+  return lifecycle !== IP_LIFECYCLE.Planned && lifecycle !== IP_LIFECYCLE.Closed;
+}
+
+/**
+ * The filing type's creating Action code (`sprk_creatingactioncode`), read as the caller: the `filing-types` lookup returns the
+ * filing type's own code, not this one, and the server reads the same column the same way for its check. `null` when the row has
+ * no value. A failed read rejects (the caller shows it and does not guess a date).
+ */
+export async function fetchIpFilingTypeActionCode(dataService: IDataService, filingTypeId: string): Promise<string | null> {
+  const row = await dataService.retrieveRecord(
+    'sprk_ipfilingtype_ref',
+    cleanGuid(filingTypeId),
+    '?$select=sprk_creatingactioncode'
+  );
+  return text(row?.['sprk_creatingactioncode']) ?? null;
+}
+
 /** The stage a new right starts in unless the user chooses another: the first one in order (Draft, a Planned stage). */
 export function defaultIpStage(stages: readonly IIpStageOption[]): IIpStageOption | undefined {
   return stages[0];
@@ -328,6 +386,11 @@ export interface IIpRightCreateInput {
   /** Empty = no matter (FR-28: a right works with and without one). */
   matterId: string;
   applicationNumber: string;
+  /**
+   * The base date a filing type in an ACTIVE stage needs, `yyyy-MM-dd` (the Date Only format the child-record create takes).
+   * Absent = none is sent (Planned, no stage, or a `NONE` code).
+   */
+  baseDate?: { column: IpBaseDateColumn; value: string };
 }
 
 /**
@@ -348,6 +411,7 @@ export function buildIpRightPayload(input: IIpRightCreateInput): Record<string, 
   if (input.familyId) payload['sprk_FamilyId@odata.bind'] = `/sprk_ipfamilies(${cleanGuid(input.familyId)})`;
   if (input.parentId) payload['sprk_ParentRightId@odata.bind'] = `/sprk_iprights(${cleanGuid(input.parentId)})`;
   if (input.matterId) payload['sprk_MatterId@odata.bind'] = `/sprk_matters(${cleanGuid(input.matterId)})`;
+  if (input.baseDate?.value) payload[input.baseDate.column] = input.baseDate.value;
   return payload;
 }
 

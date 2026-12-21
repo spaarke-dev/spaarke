@@ -13,15 +13,19 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import {
+  IP_BASE_DATE_COLUMNS,
   IpRightApiError,
+  baseDateOfCreatingActionCode,
   buildIpRightPayload,
   createIpRight,
   defaultIpStage,
   describeIpParent,
   fetchIpAllowedParents,
+  fetchIpFilingTypeActionCode,
   fetchIpFilingTypes,
   fetchIpOffices,
   fetchIpStages,
+  isActiveIpLifecycle,
   readIpRightSummary,
   type IIpRightCreateInput,
 } from '../ipRightService';
@@ -74,6 +78,53 @@ describe('buildIpRightPayload', () => {
     expect(payload['sprk_ParentRightId@odata.bind']).toBe(`/sprk_iprights(${G(5)})`);
     expect(payload['sprk_MatterId@odata.bind']).toBe(`/sprk_matters(${G(6)})`);
     expect(payload['sprk_applicationnumber']).toBe('12/345,678');
+  });
+});
+
+describe('the base date of an active create (owner decision 2026-12-20)', () => {
+  test('the filing date is sent under sprk_filingdate as yyyy-MM-dd', () => {
+    const payload = buildIpRightPayload(input({ baseDate: { column: 'sprk_filingdate', value: '2026-03-04' } }));
+    expect(payload['sprk_filingdate']).toBe('2026-03-04');
+    expect(payload).not.toHaveProperty('sprk_nationalphaseentrydate');
+  });
+
+  test('the national-phase entry date is sent under sprk_nationalphaseentrydate, and not as the filing date', () => {
+    const payload = buildIpRightPayload(input({ baseDate: { column: 'sprk_nationalphaseentrydate', value: '2026-05-06' } }));
+    expect(payload['sprk_nationalphaseentrydate']).toBe('2026-05-06');
+    expect(payload).not.toHaveProperty('sprk_filingdate');
+  });
+
+  test('no date (Planned, NONE) or an empty one sends neither column', () => {
+    expect(buildIpRightPayload(input())).not.toHaveProperty('sprk_filingdate');
+    const empty = buildIpRightPayload(input({ baseDate: { column: 'sprk_filingdate', value: '' } }));
+    expect(empty).not.toHaveProperty('sprk_filingdate');
+    expect(empty).not.toHaveProperty('sprk_nationalphaseentrydate');
+  });
+
+  test('the creating Action code names the date as the server does; NONE, empty and unknown name none', () => {
+    expect(baseDateOfCreatingActionCode('ASSET.FILING.RECORDED')).toBe(IP_BASE_DATE_COLUMNS.filing);
+    expect(baseDateOfCreatingActionCode(' ASSET.NATIONAL_PHASE_ENTRY.RECORDED ')).toBe(IP_BASE_DATE_COLUMNS.nationalPhaseEntry);
+    expect(IP_BASE_DATE_COLUMNS.filing.label).toBe('Filing Date');
+    expect(IP_BASE_DATE_COLUMNS.nationalPhaseEntry.label).toBe('National Phase Entry Date');
+    for (const code of ['NONE', '', '   ', null, undefined, 'SOMETHING.ELSE', 'asset.filing.recorded']) {
+      expect(baseDateOfCreatingActionCode(code)).toBeNull();
+    }
+  });
+
+  test('a lifecycle is active when it is neither Planned nor Closed', () => {
+    expect(isActiveIpLifecycle(659490000)).toBe(false);
+    expect(isActiveIpLifecycle(659490001)).toBe(true);
+    expect(isActiveIpLifecycle(659490002)).toBe(true);
+    expect(isActiveIpLifecycle(659490003)).toBe(false);
+  });
+
+  test('the creating Action code is read from the filing type row as the caller (bare lowercase id, one column)', async () => {
+    const retrieveRecord = jest.fn(async () => ({ sprk_creatingactioncode: 'ASSET.FILING.RECORDED' }));
+    const code = await fetchIpFilingTypeActionCode({ retrieveRecord } as unknown as IDataService, `{${G(2).toUpperCase()}}`);
+    expect(code).toBe('ASSET.FILING.RECORDED');
+    expect(retrieveRecord).toHaveBeenCalledWith('sprk_ipfilingtype_ref', G(2), '?$select=sprk_creatingactioncode');
+    const none = await fetchIpFilingTypeActionCode({ retrieveRecord: async () => ({}) } as unknown as IDataService, G(2));
+    expect(none).toBeNull();
   });
 });
 
