@@ -20,14 +20,17 @@ The stage "Will lapse" on the right is NOT a selection fact. It is person-writab
 
 1. **The row is app-written at its W3 id:** IpRenewalHistory's trust (created by the app user; id == W3 id(right, design item, period)).
 2. **The instruction is proven by an app-created Decision Record:**
-   - Its id is RECOMPUTED, never read from a column: `rules-renewal-dr-sprk_iprenewal-{renewalId}-{ABANDON|DO_NOT_RENEW}` for user and engine-route decisions, or W5's standing-path keyed id for standing instructions.
+   - Its id is RECOMPUTED, never read from a column: `rules-renewal-dr-sprk_iprenewal-{renewalId}-{PRIOR}-{STAMP}-ABANDON` for user and engine-route decisions, or `ip-renewal-dr-sprk_iprenewal-{renewalId}-{PRIOR}-{STAMP}-DO_NOT_RENEW` for standing instructions (`IpRenewalDecisionKey`; the transition part since uac-r2's review 2 of 064a, F1).
+   - **Amended 2026-12-21 (064a review 2).** `{PRIOR}` and `{STAMP}` are the row's decision and decided-on BEFORE the Abandon, which the row no longer holds. So the sweep cannot recompute the id from the row alone. 064f finds the candidate record(s) regarding the right with the Abandon code for this renewal, then recomputes each one's id from the renewal, the prior decision and decided-on stated in the record's facts (`priorDecision`, `priorDecidedOn`) and the decision; it accepts only a record whose id equals that, whose checks pass, and which is the row's CURRENT decision (the row is Abandoned, and the record's decided-on is not before the row's last prior). To settle in 064f with uac-r2; rules task 410's engine record must state the same two facts.
    - It exists, was created by the app user, regards the right, and carries the matching decision code.
    - No record → skip (`ip_lapse.no_instruction_record`, counted).
 3. **The lapse date comes from the instruction record's content, not the row:** the record names the period's due date and grace end as decided. Decision Records are append-only and app-created, so the date is as trusted as the decision.
    - The record's content therefore gains the due date and grace end (a W5 requirement, recorded for 064a, and for the engine route's keyed entry in 410).
    - The row's sprk_graceend (stored from RaiseRenewalIntent.GraceEnd via FromIntent) is a cross-check only. A mismatch → skip (`ip_lapse.grace_mismatch`, counted).
    - GraceEnd null → the lapse date is the due date.
-4. **The right is read, and must be:** app-readable, not Closed, and with no PAY decision record for the same period (a later reversal). Otherwise → skip with a code.
+4. **The right is read, and must be:** app-readable, not Closed, and with no payment evidence for the period. Otherwise → skip with a code.
+   - **Amended 2026-12-21 (uac-r2 review 2 of 064a, binding).** "Payment evidence" means the Paid outcome (or Paid by other channel) on the row, or a recorded payment. A superseded Pay decision is NOT evidence: Pay → Abandon is allowed (O8), so a Pay record for the period is normal history.
+   - A reversal is detected FROM THE ROW (its current decision and outcome), never from whether some record exists. Records are append-only and an aborted attempt can leave one behind (064a condition 3).
 5. **The lapse date has passed:** compared in the right's office time zone if the engine's dates are office-local; otherwise UTC date. To confirm with rules-engine.
 
 ## 4. The Decision Record

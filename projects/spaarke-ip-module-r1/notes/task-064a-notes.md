@@ -11,7 +11,7 @@ Phase 1 stopped at the standing path: the single-transaction shape needed the on
 1. Trusted row (as for every entry).
 2. The decision is DERIVED from stored data read as the application (`StandingDecisionOf`): scope (right over family; Off refuses `ip_renewal.scope_off`, Monitor only decides nothing), then the instruction right, procedural parent, family, applied from its from-period. Only PAY_AUTO and DO_NOT_RENEW decide; ASK, PAID_OTHER_CHANNEL (O2), none, or below the from-period: `NotDecided` `ip_renewal.no_standing_decision`, nothing written.
 3. The row is judged BEFORE any record (`DecideStanding`): its own decision again: AlreadyWritten; a user's decision stands: NotDecided; a closed period: NotDecided `decision_closed`; backwards: `decision_order`. So a period that needs nothing gets no record.
-4. The keyed record FIRST, as the record writer (`DecisionRecordWriter.WriteIpRenewalDecisionAsync`, through a delegate wired in `IpModule`): id `DecisionRecordIdOf(KeyIdOf(StandingKeyOf(renewal, decision)))`. Idempotent: a repeat finds its record (same hash) or the taken id answers AlreadyRecorded; no second record.
+4. The keyed record FIRST, as the record writer (`DecisionRecordWriter.WriteIpRenewalDecisionAsync`, through a delegate wired in `IpModule`): id `DecisionRecordIdOf(KeyIdOf(StandingKeyOf(renewal, priorDecision, priorDecidedOn, decision)))` (the transition part since the fix round, F1). Idempotent: a repeat finds its record (same hash) or the taken id answers AlreadyRecorded; no second record.
 5. **Condition 1.** The record is READ BACK at the id W5 recomputes and checked exactly as any record (`StandingRecordProblem`, the closure check's shared core): the id, created by the record writer, not on anyone's behalf, regarding the right, the code `StandingActionCodeOf(decision)`. The write's own answer is never trusted (a timed-out create that landed passes; a fault with no record is Unavailable). No shortcut: the standing path has no other route to the row.
 6. The row update as the application, `IfRowVersionMatches`. A mismatch is re-read and judged once more (condition 3's "after a retry"); a second one is Unavailable `ip_renewal.changed`.
 
@@ -33,7 +33,7 @@ After the record exists, every refusal or Unavailable (`changed` after the retry
 
 ### Condition 4: no keyed record is reused
 
-**Refuse, not a per-occurrence key.** Every entry only moves a row's decision forward: undecided < Hold < Pay < Abandon (`Rank`). Backwards or sideways is Refused `ip_renewal.decision_order`.
+**Refuse, and (since the fix round, F1) a per-transition key.** The order rule below stays. The key also names the transition (the row's prior decision and decided-on), so a record of an attempt that never reached the row is not reused for a later transition (see "Fix round"). Every entry only moves a row's decision forward: undecided < Hold < Pay < Abandon (`Rank`). Backwards or sideways is Refused `ip_renewal.decision_order`.
 - Pay → Abandon → Pay: `decision_closed` (Abandon closes the outcome).
 - Pay → Hold, Hold → Hold (other content), Pay → Pay (other content): `decision_order`. HOLD sets outcome On hold, which is open, so without the rule Hold → Pay → Hold would reuse the first Hold's record with an out-of-date decider and time; the rule refuses it.
 - Hold → Pay and Pay → Abandon stay allowed (O8).
@@ -57,7 +57,63 @@ The plan named `BuildIpRenewalDecisionAsync` / `CommitIpRenewalDecisionAsync` (t
 
 ### Record content
 
-Facts: renewal id, right id, period number, standing decision, instruction source (RIGHT, PARENT, FAMILY), due date, grace end (yyyy-MM-dd); outcome "Instructed to pay" / "Abandoned"; decider "automated: standing renewal instruction"; class Routine; subject the right, core the family. The hash covers code, renewal, right, period and decision, NOT the dates, so a resume after W3 moved a date finds the first record (the record states the dates as decided). **Office zone: not included** (rules task 405 has not added it; neither the intent nor `sprk_iprenewal` carries one).
+Facts: renewal id, right id, period number, standing decision, instruction source (RIGHT, PARENT, FAMILY), due date, grace end (yyyy-MM-dd); outcome "Instructed to pay" / "Abandoned"; decider "automated: standing renewal instruction"; class Routine; subject the right, core the family. The hash covers code, renewal, right, period and decision, NOT the dates, so a resume after W3 moved a date finds the first record (the record states the dates as decided). Since the fix round the facts also state `priorDecision` (NONE, HOLD, PAY, ABANDON) and `priorDecidedOn` (UTC to the second, or null), which the key is made from; a resume reads the same unchanged row, so the same key. **Office zone: not included** (rules task 405 has not added it; neither the intent nor `sprk_iprenewal` carries one).
+
+## Fix round (uac-r2 reviews 1 and 2 of the 064a head, 2026-12-21)
+
+One fix head for both reviews.
+
+**Review 1**
+- **F4, instruction columns writer-only.** `sprk_renewalinstruction`, `sprk_renewalinstructionfromperiod` and `sprk_renewalscope` (`IpRenewalDecisionWriter.InstructionColumns`) are writer-only and mapping-protected on `sprk_ipfamily` and `sprk_ipright` (`RecordTableRules.Ip.cs`).
+  - No BFF code path writes them today (`IpFactSource` only reads them), so nothing had to be widened.
+  - The native model-driven main forms do expose them: family `{7aaa0003…}`, right `{b1f27f03…}`, placed by `scripts/Deploy-IpMatterManagementUi.ps1`. Those are native writes the registry cannot see; 064c's field security closes them.
+  - `sprk_renewalinstructionsetby` / `sprk_renewalinstructionseton` were not made writer-only (not asked). Follow-up for 064c.
+  - Pins: `IpRenewalInstructionColumnsWriterOnlyTests` (the playbook UpdateRecord node is refused with `ChangedOnlyByItsWriterColumnReasonCode`, set and cleared; a mapping push rule is refused; other columns and other tables are not) and ArchTest `IpRenewalW5ColumnGuardTests.TheInstructionColumnsAreWriterOnlyAndMappingProtected`.
+- **K, construction pin.** `IpRenewalWriterConstructionGuardTests`: the only IL reference to `IpRenewalDecisionWriter::.ctor` and `IpRenewalPeriodWriter::.ctor` is a `newobj` in `IpModule.AddIpModule` (its DI factory lambdas). W3 is now registered through a factory for that reason. Must-fire: a forged W5 (direct and in a lambda) and a second W3; must-not-fire: the allowed site and a name-only lookalike. Not covered: reflection, `ActivatorUtilities`, type-based DI registration.
+
+**Review 2**
+- **F1, the key names the transition.** New key format (the one helper, `IpRenewalDecisionKey`):
+  - engine (rules task 410): `rules-renewal-dr-sprk_iprenewal-{renewalId:D}-{PRIOR}-{STAMP}-{PAY|ABANDON|HOLD}`
+  - standing: `ip-renewal-dr-sprk_iprenewal-{renewalId:D}-{PRIOR}-{STAMP}-{PAY_AUTO|DO_NOT_RENEW}`
+  - `{PRIOR}` = the row's `sprk_decision` before this write: `NONE` (null or Undecided), `HOLD`, `PAY`, `ABANDON`, or `OPT{value}` for any other option value.
+  - `{STAMP}` = the row's `sprk_decidedon` before this write, UTC, truncated to the second, `yyyyMMddTHHmmssZ`; `0` when empty.
+  - Example: `rules-renewal-dr-sprk_iprenewal-06400000-0000-4000-8000-000000000041-PAY-20260503T081542Z-ABANDON`.
+  - Id = `DecisionRecordWriter.DecisionRecordIdOf(KeyIdOf(key))`, unchanged.
+  - `IpRenewalDecisionRecordRequest` gains `PriorDecision` / `PriorDecidedOn` (init); the record writer recomputes the same key, and the standing record's facts state `priorDecision` / `priorDecidedOn`.
+  - Signatures: `EngineKeyOf/EngineRecordIdOf/StandingKeyOf/StandingRecordIdOf(Guid renewalId, long? priorDecision, DateTime? priorDecidedOn, string decision)`.
+  - A closure retry that already landed is answered AlreadyWritten BEFORE the recomputed-id check (`IsClosureRepeat`: same decision, actor User, decided-on to the second, and the record at the payload's id is a valid engine record of this decision naming the row's decider); otherwise the normal check answers.
+  - Probe kept as must-fire: `F1_AnAbortedDoNotRenewRecord_IsNotReused_WhenDoNotRenewComesBackAfterAPay_TheNewRecordCarriesTheCurrentDates` (three records, the last with the current dates).
+- **F4, to the second.** `IpRenewalDecisionKey.ToStoredSecond` truncates decided-on before the compare and the write (closure and standing). The test double stores date-times the same way (`StoredAsDataverse`). Must-fire: `F4_ARetriedClosure_WithASubSecondTime_IsAlreadyWritten_NotDecisionOrder`, `F4_AStoredTruncatedValue_MatchesTheEnginesSubSecondTime`.
+- **K, one mismatch detector.** `DataverseConcurrencyFault.IsVersionMismatch` delegates to `DataverseServiceClientImpl.IsRowVersionMismatch`. The W3 and W5 doubles throw `MapTransactionFailure` of an `ExecuteTransactionFault` whose inner fault carries the code (the production shape).
+- **K, lease renewed before each write.** `WriteUnderLeaseAsync` takes the lease token and renews the lease (`IScheduledJobLease.RenewAsync`) before the record write and before the row write. Not held → Unavailable `ip_renewal.lease_lost` (counted as unapplied if the record exists). Every row write stays `IfRowVersionMatches`.
+- **K, fault after the record counted.** The identity lookup and the read-back are inside the try. Any fault after the record write was attempted is Unavailable and goes through `Unapplied` (Warning + counter).
+
+**Verification (fix round)**
+- `dotnet build src/server/api/Sprk.Bff.Api/`: 0 warnings, 0 errors.
+- Ip unit (`FullyQualifiedName~Ip`): 10,967 passed, 0 failed, 10 skipped. The one failure on the first run was the exact-set registry pin in `RecordCreationServiceIpNumberSeamTests`; it now names the instruction columns.
+- Decision Record + concurrency tests: 1,046 passed, 0 failed, 1 skipped.
+- Full ArchTests: 3,854 passed, 0 failed.
+- `dotnet format whitespace --verify-no-changes` on the changed files reports only ENDOFLINE (LF working copies on Windows), the same as for untouched files. Nothing else.
+- Mutations (each applied alone, the suite run, the file restored), all killed:
+
+| Mutant | Killed by |
+|---|---|
+| F1a: transition dropped from the key | 7 tests, incl. the F1 probe and the stale-closure test |
+| F1b: stamp dropped | 3 key/rules tests |
+| F4a: no truncation in the helper | 2 |
+| F4b: closure compare not truncated | 1 (retried sub-second closure) |
+| F4c: repeat check skipped | 2 |
+| F4d: repeat ignores the decider | 1 |
+| L1: lease never renewed | 3 lease tests |
+| L2: no renew before the row | 2 |
+| K5: fault after the record not counted | 2 |
+| KF: mismatch detector broken | 7 |
+| C1 / C2: instruction columns dropped from the family's writer-only set / the right's mapping-protected set | 9 / 3 |
+| N1 / N2: a second W5 / W3 construction | the construction ArchTest |
+
+**Known consequences (relayed)**
+- Rules task 410 must read the row's decision and decided-on before deciding and pass them to `EngineKeyOf`.
+- 064f can no longer recompute the id from the row alone (it holds the new decision); see `ip-will-lapse-sweep-design.md` §3 (amended).
 
 ## Files
 

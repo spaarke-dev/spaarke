@@ -460,3 +460,29 @@ Slices now:
 - **064f:** IpWillLapseSweep, two passes.
 
 All the answers listed under "Answers needed before code" are now in: O1–O3, R1–R2 (approved; the confirmation seam stays a stub), and U1–U2 (one check, on the engine route).
+
+## uac-r2 reviews of 064a (2026-12-21): binding for later slices
+Recorded from the coordinator's relay of uac-r2's two CHANGES reviews of the 064a fix head. These bind the slices named; they are not optional.
+
+**064c (ruling 2b):**
+- Field-secure all three instruction columns (`sprk_renewalinstruction`, `sprk_renewalinstructionfromperiod`, `sprk_renewalscope`) on both `sprk_ipfamily` and `sprk_ipright`, as U8 did for scope. Applying that on dev is a live change: it needs the owner's go, in uac-r2's session.
+- 064a made the three columns writer-only and mapping-protected in the BFF registry. The native model-driven forms still expose them (family main form `{7aaa0003…}`, right main form `{b1f27f03…}`, placed by `scripts/Deploy-IpMatterManagementUi.ps1`). Only field security closes that path.
+- The typed instruction path checks the caller AS THE USER and writes AS THE APP.
+- A family-level instruction needs the caller's Write on EVERY right it would decide, Secure rights included. Otherwise the whole change is refused, with one coded answer that names no right (NFR-01).
+- The typed path writes its own Decision Record naming the person who set the instruction. The standing record links to, or cites, that record's id.
+- The typed path must re-judge the open periods the instruction change affects (review 2).
+- All of this lands and passes two uac-r2 reviews BEFORE rules task 405 gives W3 a caller.
+
+**064f:**
+- Take the lapse date from engine data; check the record's due date and grace end against it. Never trust either on its own.
+- "Payment evidence" means the Paid outcome or a payment, NOT a superseded Pay decision.
+- Detect a reversal from the row, not from whether a record exists.
+- The record id now names the transition (see `task-064a-notes.md`, "Fix round"), so the sweep recomputes it from the record's stated prior facts (`ip-will-lapse-sweep-design.md` §3, amended).
+- Known limit, tracked under #4395 / DEF-40: W5 trusts `sprk_decisionactor` and `sprk_outcome` as stored.
+
+**Rules task 405 (its pin review):**
+- Must include a test that the engine re-queues an Unavailable `ip_renewal.standing_pending` from W3.
+
+**Rules task 410 (key change, relay to rules-engine):**
+- The engine key is now `rules-renewal-dr-sprk_iprenewal-{renewalId:D}-{PRIOR}-{STAMP}-{PAY|ABANDON|HOLD}`, computed only by `IpRenewalDecisionKey.EngineKeyOf(renewalId, priorDecision, priorDecidedOn, decision)`.
+- `{PRIOR}` / `{STAMP}` are the renewal row's `sprk_decision` / `sprk_decidedon` as the engine read it before deciding. The engine must read them, pass them unchanged, and state them in the record's facts.
