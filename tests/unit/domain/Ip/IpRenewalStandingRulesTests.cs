@@ -1,0 +1,190 @@
+using FluentAssertions;
+using Microsoft.Xrm.Sdk;
+using Sprk.Bff.Api.Services.Ip;
+using Sprk.Bff.Api.Services.Ip.Renewals;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Domain.Ip;
+
+/// <summary>
+/// spaarke-ip-module-r1 task 064a, the standing path's pure rules (uac-r2 ruling on the 064a stop point, conditions 1, 3 and 4):
+/// what the right's stored data decides (<see cref="IpRenewalDecisionRules.StandingDecisionOf"/>), the verdict on the row
+/// (<see cref="IpRenewalDecisionRules.DecideStanding"/>), the forward-only decision order every entry keeps, and the standing record's check
+/// (<see cref="IpRenewalDecisionRules.StandingRecordProblem"/>).
+/// </summary>
+public sealed class IpRenewalStandingRulesTests
+{
+    private const long PayAuto = 659490000;
+    private const long Ask = 659490001;
+    private const long DoNotRenew = 659490002;
+    private const long PaidOther = 659490003;
+    private static readonly Guid Renewal = Guid.Parse("06400000-0000-4000-8000-000000000051");
+    private static readonly Guid Right = Guid.Parse("06400000-0000-4000-8000-000000000052");
+    private static readonly Guid Writer = Guid.Parse("06400000-0000-4000-8000-000000000053");
+    private static readonly DateTimeOffset Now = new(2026, 12, 20, 8, 0, 0, TimeSpan.Zero);
+
+    private static IpRenewalStandingFacts Facts(
+        long? right = null, int? rightFrom = null, long? rightScope = null, long? parent = null, int? parentFrom = null,
+        long? family = null, int? familyFrom = null, long? familyScope = null) =>
+        new(right, rightFrom, rightScope, parent, parentFrom, family, familyFrom, familyScope);
+
+    private static IpRenewalDecisionRow Row(long? decision = null, long? actor = null, long? outcome = null) => new()
+    {
+        Id = Renewal,
+        RightId = Right,
+        Decision = decision,
+        DecisionActor = actor,
+        Outcome = outcome,
+        RowVersion = "1",
+    };
+
+    // ── What the data decides ───────────────────────────────────────────────────────────────────────────────────────────
+
+    private static readonly Dictionary<string, (IpRenewalStandingFacts Facts, string? Decision, string? Source, string Code)> DerivationCases = new()
+    {
+        ["right pay"] = (Facts(right: PayAuto), IpRenewalDecisionKey.PayAuto, "RIGHT", IpRenewalDecisionRules.WrittenCode),
+        ["right do-not-renew"] = (Facts(right: DoNotRenew), IpRenewalDecisionKey.DoNotRenew, "RIGHT", IpRenewalDecisionRules.WrittenCode),
+        ["right beats parent and family"] = (Facts(right: PayAuto, parent: DoNotRenew, family: DoNotRenew), IpRenewalDecisionKey.PayAuto, "RIGHT", IpRenewalDecisionRules.WrittenCode),
+        ["parent beats family"] = (Facts(parent: DoNotRenew, family: PayAuto), IpRenewalDecisionKey.DoNotRenew, "PARENT", IpRenewalDecisionRules.WrittenCode),
+        ["family"] = (Facts(family: PayAuto), IpRenewalDecisionKey.PayAuto, "FAMILY", IpRenewalDecisionRules.WrittenCode),
+        ["the right's ASK stops the family's pay"] = (Facts(right: Ask, family: PayAuto), null, null, IpRenewalDecisionRules.NoStandingDecisionCode),
+        ["paid by another channel (O2)"] = (Facts(right: PaidOther), null, null, IpRenewalDecisionRules.NoStandingDecisionCode),
+        ["nothing anywhere"] = (Facts(), null, null, IpRenewalDecisionRules.NoStandingDecisionCode),
+        ["an unknown instruction"] = (Facts(right: 1), null, null, IpRenewalDecisionRules.NoStandingDecisionCode),
+        ["from the period on"] = (Facts(right: PayAuto, rightFrom: 4), IpRenewalDecisionKey.PayAuto, "RIGHT", IpRenewalDecisionRules.WrittenCode),
+        ["below the from-period"] = (Facts(right: PayAuto, rightFrom: 5), null, null, IpRenewalDecisionRules.NoStandingDecisionCode),
+        ["below the parent's from-period"] = (Facts(parent: DoNotRenew, parentFrom: 5), null, null, IpRenewalDecisionRules.NoStandingDecisionCode),
+        ["monitor only (O5)"] = (Facts(right: PayAuto, rightScope: IpFactCodes.RenewalScopeMonitorOnly), null, null, IpRenewalDecisionRules.NoStandingDecisionCode),
+        ["family monitor only"] = (Facts(right: PayAuto, familyScope: IpFactCodes.RenewalScopeMonitorOnly), null, null, IpRenewalDecisionRules.NoStandingDecisionCode),
+        ["scope off"] = (Facts(right: PayAuto, rightScope: IpFactCodes.RenewalScopeOff), null, null, IpRenewalDecisionRules.ScopeOffCode),
+        ["family scope off"] = (Facts(right: PayAuto, familyScope: IpFactCodes.RenewalScopeOff), null, null, IpRenewalDecisionRules.ScopeOffCode),
+        ["an unknown scope is Off"] = (Facts(right: PayAuto, rightScope: 7), null, null, IpRenewalDecisionRules.ScopeOffCode),
+        ["the right's scope beats the family's"] = (Facts(right: PayAuto, rightScope: IpFactCodes.RenewalScopeEngineManaged, familyScope: IpFactCodes.RenewalScopeOff), IpRenewalDecisionKey.PayAuto, "RIGHT", IpRenewalDecisionRules.WrittenCode),
+    };
+
+    public static TheoryData<string> Derivations => new(DerivationCases.Keys);
+
+    [Theory]
+    [MemberData(nameof(Derivations))]
+    public void TheStoredData_DecidesOnlyPayAutoAndDoNotRenew(string why)
+    {
+        var (facts, decision, source, code) = DerivationCases[why];
+
+        IpRenewalDecisionRules.StandingDecisionOf(facts, 4).Should().Be(new IpRenewalStandingDerivation(decision, source, code), why);
+    }
+
+    // ── The verdict on the row ──────────────────────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void PayAuto_OnAnUndecidedOpenRow_WritesPay_ActorStanding_NoPerson_TheOutcomeUntouched()
+    {
+        var verdict = IpRenewalDecisionRules.DecideStanding(Row(), IpRenewalDecisionKey.PayAuto, Now);
+
+        verdict.Kind.Should().Be(IpRenewalDecisionVerdictKind.Write);
+        verdict.WillLapse.Should().BeFalse();
+        verdict.Columns.Should().BeEquivalentTo(new Dictionary<string, object?>
+        {
+            [IpRenewalDecisionRules.DecisionColumn] = new OptionSetValue((int)IpRenewalDecisionRules.DecisionPay),
+            [IpRenewalDecisionRules.DecisionActorColumn] = new OptionSetValue((int)IpRenewalDecisionRules.ActorStanding),
+            [IpRenewalDecisionRules.DecidedByColumn] = null,
+            [IpRenewalDecisionRules.DecidedOnColumn] = Now.UtcDateTime,
+            [IpRenewalDecisionRules.DecisionReasonColumn] = null,
+            [IpRenewalDecisionRules.PipelineColumn] = new OptionSetValue((int)IpRenewalDecisionRules.PipelineInstructedToPay),
+        });
+    }
+
+    [Fact]
+    public void DoNotRenew_AbandonsTheOutcome_AndAsksForTheWillLapseMove()
+    {
+        var verdict = IpRenewalDecisionRules.DecideStanding(Row(), IpRenewalDecisionKey.DoNotRenew, Now);
+
+        verdict.WillLapse.Should().BeTrue();
+        verdict.Columns[IpRenewalDecisionRules.OutcomeColumn].Should().Be(new OptionSetValue((int)IpFactCodes.OutcomeAbandoned));
+        verdict.Columns[IpRenewalDecisionRules.PipelineColumn].Should().Be(new OptionSetValue((int)IpRenewalDecisionRules.PipelineAbandoned));
+    }
+
+    private static readonly Dictionary<string, (IpRenewalDecisionRow Row, string Decision, IpRenewalDecisionVerdictKind Kind, string Code)> VerdictCases = new()
+    {
+        ["its own pay again"] = (Row(IpRenewalDecisionRules.DecisionPay, IpRenewalDecisionRules.ActorStanding), IpRenewalDecisionKey.PayAuto, IpRenewalDecisionVerdictKind.AlreadyWritten, IpRenewalDecisionRules.AlreadyWrittenCode),
+        ["its own abandon again"] = (Row(IpRenewalDecisionRules.DecisionAbandon, IpRenewalDecisionRules.ActorStanding, IpFactCodes.OutcomeAbandoned), IpRenewalDecisionKey.DoNotRenew, IpRenewalDecisionVerdictKind.AlreadyWritten, IpRenewalDecisionRules.AlreadyWrittenCode),
+        ["its own pay, now do-not-renew"] = (Row(IpRenewalDecisionRules.DecisionPay, IpRenewalDecisionRules.ActorStanding), IpRenewalDecisionKey.DoNotRenew, IpRenewalDecisionVerdictKind.Write, IpRenewalDecisionRules.WrittenCode),
+        ["a closed period"] = (Row(outcome: IpFactCodes.OutcomePaid), IpRenewalDecisionKey.PayAuto, IpRenewalDecisionVerdictKind.Refuse, IpRenewalDecisionRules.DecisionClosedCode),
+        ["a user's hold stands"] = (Row(IpRenewalDecisionRules.DecisionHold, IpRenewalDecisionRules.ActorUser), IpRenewalDecisionKey.PayAuto, IpRenewalDecisionVerdictKind.NothingToDecide, IpRenewalDecisionRules.NoStandingDecisionCode),
+        ["a user's pay stands"] = (Row(IpRenewalDecisionRules.DecisionPay, IpRenewalDecisionRules.ActorUser), IpRenewalDecisionKey.DoNotRenew, IpRenewalDecisionVerdictKind.NothingToDecide, IpRenewalDecisionRules.NoStandingDecisionCode),
+        ["never back from its abandon"] = (Row(IpRenewalDecisionRules.DecisionAbandon, IpRenewalDecisionRules.ActorStanding), IpRenewalDecisionKey.PayAuto, IpRenewalDecisionVerdictKind.Refuse, IpRenewalDecisionRules.DecisionOrderCode),
+    };
+
+    public static TheoryData<string> Verdicts => new(VerdictCases.Keys);
+
+    [Theory]
+    [MemberData(nameof(Verdicts))]
+    public void TheVerdict(string why)
+    {
+        var (row, decision, kind, code) = VerdictCases[why];
+        var verdict = IpRenewalDecisionRules.DecideStanding(row, decision, Now);
+
+        (verdict.Kind, verdict.Code).Should().Be((kind, code), why);
+    }
+
+    [Fact]
+    public void OnlyAStandingDecision_IsAccepted()
+    {
+        var act = () => IpRenewalDecisionRules.DecideStanding(Row(), IpRenewalDecisionKey.Pay, Now);
+
+        act.Should().Throw<ArgumentOutOfRangeException>();
+    }
+
+    // ── Condition 4: the forward-only order on the user's closure entry ─────────────────────────────────────────────────
+
+    public static TheoryData<long?, string, string> Orders => new()
+    {
+        { IpRenewalDecisionRules.DecisionPay, IpRenewalDecisionKey.Hold, IpRenewalDecisionRules.DecisionOrderCode },
+        { IpRenewalDecisionRules.DecisionHold, IpRenewalDecisionKey.Hold, IpRenewalDecisionRules.DecisionOrderCode },
+        { IpRenewalDecisionRules.DecisionPay, IpRenewalDecisionKey.Pay, IpRenewalDecisionRules.DecisionOrderCode },
+        { null, IpRenewalDecisionKey.Hold, IpRenewalDecisionRules.WrittenCode },
+        { IpRenewalDecisionRules.DecisionHold, IpRenewalDecisionKey.Pay, IpRenewalDecisionRules.WrittenCode },
+        { IpRenewalDecisionRules.DecisionPay, IpRenewalDecisionKey.Abandon, IpRenewalDecisionRules.WrittenCode },
+    };
+
+    [Theory]
+    [MemberData(nameof(Orders))]
+    public void AClosureDecision_OnlyMovesForward_SoNoKeyedRecordIsReused(long? current, string next, string code)
+    {
+        var input = IpRenewalDecisionInput.ForClosure(Renewal, next, IpRenewalDecisionKey.EngineRecordIdOf(Renewal, next),
+            next == IpRenewalDecisionKey.Abandon ? "reason" : null, Now);
+        var row = Row(current, current is null ? null : IpRenewalDecisionRules.ActorUser);
+
+        IpRenewalDecisionRules.Decide(input, row, Writer).Code.Should().Be(code);
+    }
+
+    // ── Condition 1: the standing record's check ───────────────────────────────────────────────────────────────────────
+
+    private static IpRenewalDecisionRecordFacts Record(
+        string decision = IpRenewalDecisionKey.DoNotRenew, Guid? id = null, Guid? by = null, Guid? onBehalf = null, Guid? right = null,
+        string? code = null, Guid? confirmer = null) =>
+        new(id ?? IpRenewalDecisionKey.StandingRecordIdOf(Renewal, decision), by ?? Writer, onBehalf, right ?? Right,
+            code ?? IpRenewalDecisionKey.StandingActionCodeOf(decision), confirmer);
+
+    [Fact]
+    public void TheStandingRecord_IsTrustedOnlyWhenEveryFactHolds()
+    {
+        IpRenewalDecisionRules.StandingRecordProblem(Renewal, IpRenewalDecisionKey.DoNotRenew, Record(), Right, Writer).Should().BeNull();
+
+        var bad = new[]
+        {
+            null,
+            Record(id: IpRenewalDecisionKey.StandingRecordIdOf(Renewal, IpRenewalDecisionKey.PayAuto)),
+            Record(id: IpRenewalDecisionKey.EngineRecordIdOf(Renewal, IpRenewalDecisionKey.Abandon)),
+            Record(by: Guid.NewGuid()),
+            Record(onBehalf: Guid.NewGuid()),
+            Record(right: Guid.NewGuid()),
+            Record(code: "ip-close-abandoned"),
+            Record(confirmer: Guid.NewGuid()),
+        };
+        bad.Should().OnlyContain(r =>
+            IpRenewalDecisionRules.StandingRecordProblem(Renewal, IpRenewalDecisionKey.DoNotRenew, r, Right, Writer)
+            == IpRenewalDecisionRules.DecisionRecordInvalidCode);
+        IpRenewalDecisionRules.StandingRecordProblem(Renewal, IpRenewalDecisionKey.DoNotRenew, Record(), Right, Guid.Empty)
+            .Should().Be(IpRenewalDecisionRules.DecisionRecordInvalidCode, "no known writer identity: nothing is trusted");
+    }
+}

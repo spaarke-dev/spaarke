@@ -925,6 +925,69 @@ public static class DecisionActionCatalog
         return false;
     }
 
+    // ── spaarke-ip-module-r1 task 064a (uac-r2 U7; owner O1, R5): a standing renewal instruction applied to one renewal period ──
+
+    /// <summary>A standing "pay automatically" instruction applied to a period: the decision only, never the payment (owner O1).</summary>
+    public const string IpRenewalPayCode = "ip-renewal-pay";
+
+    /// <summary>A standing "do not renew" instruction applied to a period (final; the right then waits to lapse, 064f).</summary>
+    public const string IpRenewalAbandonCode = "ip-renewal-abandon";
+
+    private static DecisionActionDefinition IpRenewal(string code, string label, string effect, bool reversible) =>
+        new(code, label, PlanLane: null, IsNextStep: false, WorkType: null,
+            [
+                new("renewal", "Renewal period", DecisionParameterKind.Lookup, Required: true, LookupEntity: "sprk_iprenewal"),
+                new("dueDate", "Due date", DecisionParameterKind.Date, Required: true),
+                new("graceEnd", "Grace period end", DecisionParameterKind.Date, Required: false),
+            ],
+            [effect],
+            Excludes: [],
+            DecisionRecordClass.Routine)
+        { Gate = new DecisionGateFactors(GateRiskTier.Tier2b, Reversible: reversible, RecordOfTruthImpact: true) };
+
+    /// <summary>
+    /// The standing renewal instructions, a closed set of their own, recorded ONLY by <c>DecisionRecordWriter.WriteIpRenewalDecisionAsync</c>
+    /// (W5's standing path): not in <see cref="All"/>, <see cref="BillingActions"/>, <see cref="RecordProcedureActions"/>,
+    /// <see cref="IpCloseActions"/> or <see cref="IpFamilyWizardActions"/>, so no other entry accepts one. Routine: the client's standing order
+    /// decided it, no person judged the period. A Pay is reversible (owner O8: it may become an Abandon); an Abandon is not.
+    /// </summary>
+    private static readonly DecisionActionDefinition[] IpRenewalDefinitions = SeparateIpRenewal(
+    [
+        IpRenewal(IpRenewalPayCode, "Pay renewal (standing instruction)", "Instructs payment of the renewal period", reversible: true),
+        IpRenewal(IpRenewalAbandonCode, "Do not renew (standing instruction)", "Abandons the renewal period; the right will lapse", reversible: false),
+    ]);
+
+    /// <summary>Throws when a standing renewal code is also a code of another set.</summary>
+    private static DecisionActionDefinition[] SeparateIpRenewal(DecisionActionDefinition[] renewal)
+    {
+        foreach (var clash in renewal.Where(p => Definitions.Concat(BillingDefinitions).Concat(RecordProcedureDefinitions).Concat(IpCloseDefinitions)
+                     .Concat(IpFamilyWizardDefinitions).Any(s => s.Code == p.Code)))
+        {
+            throw new InvalidOperationException($"Action catalog: standing renewal code '{clash.Code}' is also a code of another set.");
+        }
+
+        return renewal;
+    }
+
+    private static readonly FrozenDictionary<string, DecisionActionDefinition> IpRenewalByCode =
+        IpRenewalDefinitions.ToFrozenDictionary(d => d.Code, StringComparer.Ordinal);
+
+    /// <summary>Task 064a: the standing renewal instruction actions, in declaration order.</summary>
+    public static IReadOnlyList<DecisionActionDefinition> IpRenewalActions => IpRenewalDefinitions;
+
+    /// <summary>Resolves a standing renewal code, as <see cref="TryGet"/> resolves a Signals code: case-sensitive, never guessed.</summary>
+    public static bool TryGetIpRenewal(string? code, out DecisionActionDefinition definition)
+    {
+        if (code is not null && IpRenewalByCode.TryGetValue(code, out var found))
+        {
+            definition = found;
+            return true;
+        }
+
+        definition = null!;
+        return false;
+    }
+
     /// <summary>
     /// Makes every declared exclusion mutual. Throws (at static initialisation, so the catalog cannot load) when an exclusion
     /// names a code that is not declared: a typo would otherwise silently drop the exclusion.

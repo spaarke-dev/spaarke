@@ -72,9 +72,18 @@ internal static class IpRenewalDecisionKey
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="decision"/> is not PAY, ABANDON or HOLD.</exception>
     internal static string EngineActionCodeOf(string decision) => Checked(decision, UserDecisions) switch
     {
-        Pay => "ip-renewal-pay",
-        Abandon => "ip-renewal-abandon",
+        Pay => Signals.Actions.DecisionActionCatalog.IpRenewalPayCode,
+        Abandon => Signals.Actions.DecisionActionCatalog.IpRenewalAbandonCode,
         _ => "ip-renewal-hold",
+    };
+
+    /// <summary>The action code a standing instruction's record carries (the catalog's standing renewal set): PAY_AUTO is a pay, DO_NOT_RENEW
+    /// an abandon. The record's id, not its code, tells a standing record from the engine's.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="decision"/> is not PAY_AUTO or DO_NOT_RENEW.</exception>
+    internal static string StandingActionCodeOf(string decision) => Checked(decision, StandingDecisions) switch
+    {
+        PayAuto => Signals.Actions.DecisionActionCatalog.IpRenewalPayCode,
+        _ => Signals.Actions.DecisionActionCatalog.IpRenewalAbandonCode,
     };
 
     private static string RenewalText(Guid renewalId) =>

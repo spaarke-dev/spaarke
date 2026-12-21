@@ -18,8 +18,22 @@ internal sealed record IpRenewalDecisionRow : IIpRenewalHistoryRow
     public Guid? DecidedBy { get; init; }
     public DateTime? DecidedOn { get; init; }
     public DateOnly? PaidOn { get; init; }
+    public DateOnly? DueDate { get; init; }
+    public DateOnly? GraceEnd { get; init; }
     public string? RowVersion { get; init; }
 }
+
+/// <summary>
+/// The stored data a standing instruction is derived from, read as the application under the lease (uac-r2 condition 3): the right's
+/// instruction, from-period and scope, its procedural parent's instruction and from-period, and its family's instruction, from-period and scope.
+/// </summary>
+internal sealed record IpRenewalStandingFacts(
+    long? RightInstruction, int? RightFromPeriod, long? RightScope,
+    long? ParentInstruction, int? ParentFromPeriod,
+    long? FamilyInstruction, int? FamilyFromPeriod, long? FamilyScope);
+
+/// <summary>What the stored data decides for one period: a standing decision (PAY_AUTO or DO_NOT_RENEW) and where it came from, or none and why.</summary>
+internal sealed record IpRenewalStandingDerivation(string? Decision, string? Source, string Code);
 
 /// <summary>The Decision Record W5's closure entry checks, read as the application by its recomputed id.</summary>
 internal sealed record IpRenewalDecisionRecordFacts(
@@ -36,6 +50,9 @@ internal enum IpRenewalDecisionVerdictKind
 
     /// <summary>Final: nothing is written.</summary>
     Refuse,
+
+    /// <summary>Standing path only: the data decides nothing for the period, or a user's decision stands. Nothing is written; not an error.</summary>
+    NothingToDecide,
 }
 
 /// <summary>The verdict, its code, the W5 columns to write, and whether the right moves to Will lapse with it.</summary>
@@ -46,6 +63,9 @@ internal sealed record IpRenewalDecisionVerdict(
 
     internal static IpRenewalDecisionVerdict Already() =>
         new(IpRenewalDecisionVerdictKind.AlreadyWritten, IpRenewalDecisionRules.AlreadyWrittenCode, Empty);
+
+    internal static IpRenewalDecisionVerdict NothingToDecide() =>
+        new(IpRenewalDecisionVerdictKind.NothingToDecide, IpRenewalDecisionRules.NoStandingDecisionCode, Empty);
 
     private static readonly IReadOnlyDictionary<string, object?> Empty = new Dictionary<string, object?>();
 }
@@ -92,8 +112,11 @@ internal static class IpRenewalDecisionRules
     internal const long DecisionAbandon = 100000002;
     internal const long DecisionHold = 100000003;
 
+    internal const long DecisionUndecided = 100000000;
+
     // sprk_decisionactor: User, Standing instruction.
     internal const long ActorUser = 100000000;
+    internal const long ActorStanding = 100000001;
 
     // sprk_pipeline: Unprocessed, Reminder sent, Instructed to pay, Instructed to abandon, Paid awaiting receipt, Receipt received, Closed,
     // Abandoned, Lapsed.
@@ -115,6 +138,27 @@ internal static class IpRenewalDecisionRules
 
     /// <summary>Final: the Decision Record is not this decision's (another id, missing, not app-created, another right, another code, no decider).</summary>
     internal const string DecisionRecordInvalidCode = "ip_renewal.decision_record_invalid";
+
+    /// <summary>
+    /// Final (task 064a, uac-r2 condition 4): a decision may only move a period FORWARD: Hold, then Pay, then Abandon. A repeat with other
+    /// content, or a step back (Pay then Hold, Hold then Hold again later), is refused, because the record key is one per (renewal, decision):
+    /// a second Pay after a Hold would reuse the first Pay's record, whose decider and time no longer describe it.
+    /// </summary>
+    internal const string DecisionOrderCode = "ip_renewal.decision_order";
+
+    /// <summary>Not an error (standing path): the stored data decides nothing for this period (no standing instruction, ASK, paid by another
+    /// channel (owner O2), below the instruction's from-period, Monitor only (owner O5)), or a user's decision stands. Nothing is written.</summary>
+    internal const string NoStandingDecisionCode = "ip_renewal.no_standing_decision";
+
+    /// <summary>Final (standing path): the right's resolved renewal scope is Off, so nothing is decided for it.</summary>
+    internal const string ScopeOffCode = "ip_renewal.scope_off";
+
+    /// <summary>
+    /// The coded, counted Warning (uac-r2 condition 3) when the standing path wrote its Decision Record and the row was then refused or could not
+    /// be written: the record stays (append-only) and is ignored, because every consumer (064f's sweep) requires the row and the record together;
+    /// the row's stored outcome stays the only source of truth. A retryable cause is finished by the next trigger (W3's re-send).
+    /// </summary>
+    internal const string StandingRecordUnappliedCode = "ip_renewal.standing_record_unapplied";
 
     /// <summary>Final: the engine does not confirm the due-date Task the outcome entry names.</summary>
     internal const string TaskUnconfirmedCode = "ip_renewal.task_unconfirmed";
@@ -158,18 +202,130 @@ internal static class IpRenewalDecisionRules
             return PayloadInvalidCode;
 
         var expected = IpRenewalDecisionKey.EngineRecordIdOf(input.RenewalId, decision);
-        if (input.DecisionRecordId != expected || record is null || record.Id != expected)
+        if (input.DecisionRecordId != expected)
+            return DecisionRecordInvalidCode;
+        return RecordFactsProblem(record, expected, IpRenewalDecisionKey.EngineActionCodeOf(decision), personDecides: true, rightId, recordWriter);
+    }
+
+    /// <summary>
+    /// The standing path's Decision Record check (uac-r2 ruling on the 064a stop point, condition 1): THE SAME checks as the closure entry's,
+    /// with no shortcut. The record's id is RECOMPUTED (<see cref="IpRenewalDecisionKey.StandingRecordIdOf"/> of the renewal and the decision
+    /// the data derives, never a value carried from the write), and the record at it must exist, be created by the Decision Record writer's
+    /// identity on no one's behalf, regard the renewal's right and carry <see cref="IpRenewalDecisionKey.StandingActionCodeOf"/>. The one
+    /// difference is the decider: a standing instruction has NO person (U3: nobody asked), so the record must name none, and a record that
+    /// names a person is not a standing record.
+    /// </summary>
+    internal static string? StandingRecordProblem(
+        Guid renewalId, string decision, IpRenewalDecisionRecordFacts? record, Guid rightId, Guid recordWriter) =>
+        RecordFactsProblem(
+            record, IpRenewalDecisionKey.StandingRecordIdOf(renewalId, decision), IpRenewalDecisionKey.StandingActionCodeOf(decision),
+            personDecides: false, rightId, recordWriter);
+
+    private static string? RecordFactsProblem(
+        IpRenewalDecisionRecordFacts? record, Guid expectedId, string expectedCode, bool personDecides, Guid rightId, Guid recordWriter)
+    {
+        if (record is null || record.Id != expectedId)
             return DecisionRecordInvalidCode;
         if (recordWriter == Guid.Empty || record.CreatedBy != recordWriter || record.CreatedOnBehalfBy is not null)
             return DecisionRecordInvalidCode;
         if (record.RegardingRight != rightId)
             return DecisionRecordInvalidCode;
-        if (!string.Equals(record.ActionCode, IpRenewalDecisionKey.EngineActionCodeOf(decision), StringComparison.Ordinal))
+        if (!string.Equals(record.ActionCode, expectedCode, StringComparison.Ordinal))
             return DecisionRecordInvalidCode;
-        if (record.ConfirmedBy is not { } by || by == Guid.Empty)
+        var named = record.ConfirmedBy is { } by && by != Guid.Empty;
+        if (named != personDecides)
             return DecisionRecordInvalidCode;
         return null;
     }
+
+    /// <summary>
+    /// What the right's stored data decides for <paramref name="period"/> (task-064-notes.md §1; owner O1, O2, O5; uac-r2 condition 3): the scope
+    /// first (<see cref="IpFactCodes.ResolveRenewalScope"/>: Off refuses, Monitor only decides nothing), then the instruction resolved right,
+    /// procedural parent, family (the first level that holds one, as the fact document resolves it), applied from its from-period on. Only
+    /// PAY_AUTO and DO_NOT_RENEW decide; ASK and PAID_OTHER_CHANNEL (owner O2) decide nothing. Below the from-period nothing is decided
+    /// (the engine planner's reading; rules-engine R7's "next level up" is task 064c's).
+    /// </summary>
+    internal static IpRenewalStandingDerivation StandingDecisionOf(IpRenewalStandingFacts facts, int period)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+        var scope = IpFactCodes.ResolveRenewalScope(facts.RightScope, facts.FamilyScope);
+        if (scope == IpFactCodes.RenewalScopeOff)
+            return new(null, null, ScopeOffCode);
+        if (scope == IpFactCodes.RenewalScopeMonitorOnly)
+            return new(null, null, NoStandingDecisionCode);
+
+        var (value, fromPeriod, source) =
+            facts.RightInstruction is not null ? (facts.RightInstruction, facts.RightFromPeriod, "RIGHT")
+            : facts.ParentInstruction is not null ? (facts.ParentInstruction, facts.ParentFromPeriod, "PARENT")
+            : facts.FamilyInstruction is not null ? (facts.FamilyInstruction, facts.FamilyFromPeriod, "FAMILY")
+            : ((long?)null, (int?)null, "DEFAULT");
+
+        var decision = IpFactCodes.RenewalInstruction(value) switch
+        {
+            "PAY_AUTO" => IpRenewalDecisionKey.PayAuto,
+            "DO_NOT_RENEW" => IpRenewalDecisionKey.DoNotRenew,
+            _ => null,
+        };
+        if (decision is null || (fromPeriod is { } from && period < from))
+            return new(null, null, NoStandingDecisionCode);
+        return new(decision, source, WrittenCode);
+    }
+
+    /// <summary>
+    /// The standing path's verdict for <paramref name="decision"/> (PAY_AUTO or DO_NOT_RENEW) on the trusted <paramref name="row"/>, decided at
+    /// <paramref name="now"/>. A standing instruction never overrides a user's decision (that row is left as it is: nothing to decide); it
+    /// writes an undecided open row, or moves its own Pay forward to an Abandon when the instruction changed. Columns: decision, actor Standing
+    /// instruction, no decider, decided on, no reason; PAY_AUTO: pipeline Instructed to pay, the outcome untouched (owner O1: paid only on
+    /// evidence); DO_NOT_RENEW: outcome Abandoned, pipeline Abandoned, the right to Will lapse (the 064f seam).
+    /// </summary>
+    internal static IpRenewalDecisionVerdict DecideStanding(IpRenewalDecisionRow row, string decision, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        var option = decision switch
+        {
+            IpRenewalDecisionKey.PayAuto => DecisionPay,
+            IpRenewalDecisionKey.DoNotRenew => DecisionAbandon,
+            _ => throw new ArgumentOutOfRangeException(nameof(decision), decision, "Not a standing decision."),
+        };
+
+        if (row.Decision == option && row.DecisionActor == ActorStanding)
+            return IpRenewalDecisionVerdict.Already();
+        if (!IpFactCodes.IsOpenOutcome(row.Outcome))
+            return IpRenewalDecisionVerdict.Refuse(DecisionClosedCode);
+        if (row.DecisionActor == ActorUser && Rank(row.Decision) > 0)
+            return IpRenewalDecisionVerdict.NothingToDecide();
+        if (Rank(option) <= Rank(row.Decision))
+            return IpRenewalDecisionVerdict.Refuse(DecisionOrderCode);
+
+        var columns = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            [DecisionColumn] = new OptionSetValue((int)option),
+            [DecisionActorColumn] = new OptionSetValue((int)ActorStanding),
+            [DecidedByColumn] = null,
+            [DecidedOnColumn] = now.UtcDateTime,
+            [DecisionReasonColumn] = null,
+        };
+        if (option == DecisionPay)
+        {
+            columns[PipelineColumn] = new OptionSetValue((int)PipelineInstructedToPay);
+        }
+        else
+        {
+            columns[OutcomeColumn] = new OptionSetValue((int)IpFactCodes.OutcomeAbandoned);
+            columns[PipelineColumn] = new OptionSetValue((int)PipelineAbandoned);
+        }
+
+        return new IpRenewalDecisionVerdict(IpRenewalDecisionVerdictKind.Write, WrittenCode, columns, WillLapse: option == DecisionAbandon);
+    }
+
+    /// <summary>Where a decision stands in the one forward order (condition 4): undecided, Hold, Pay, Abandon.</summary>
+    private static int Rank(long? decision) => decision switch
+    {
+        DecisionHold => 1,
+        DecisionPay => 2,
+        DecisionAbandon => 3,
+        _ => 0,
+    };
 
     /// <summary>
     /// The verdict for <paramref name="input"/> on the trusted <paramref name="row"/>. For the closure entry, <paramref name="decider"/> is the
@@ -210,6 +366,9 @@ internal static class IpRenewalDecisionRules
             return IpRenewalDecisionVerdict.Already();
         if (!IpFactCodes.IsOpenOutcome(row.Outcome))
             return IpRenewalDecisionVerdict.Refuse(DecisionClosedCode);
+        // Condition 4: only forward (Hold, Pay, Abandon), so no decision's one keyed record is ever used for a second occurrence.
+        if (Rank(option) <= Rank(row.Decision))
+            return IpRenewalDecisionVerdict.Refuse(DecisionOrderCode);
 
         var columns = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
