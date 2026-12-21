@@ -21,7 +21,7 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 /// nothing, and refuses a second create of one id (a create never overwrites). The per-right lease is the process-local one. KEEP path:
 /// tests/integration/data-mutation (ADR-038).
 /// </summary>
-public sealed class IpRenewalPeriodWriterTests
+public sealed partial class IpRenewalPeriodWriterTests
 {
     private static readonly Guid Right = IpRenewalSamples.Right;
     private static readonly Guid Family = IpRenewalSamples.Family;
@@ -37,6 +37,13 @@ public sealed class IpRenewalPeriodWriterTests
     private readonly ProcessLocalScheduledJobLease _lease = new();
     private readonly IpCreatingActionRaiseTests.ListLogger<IpRenewalPeriodWriter> _log = new();
 
+    // Task 064a: W5, for W3's post-commit standing hand-off, over the same scripted Dataverse.
+    private static readonly Guid RecordWriter = Guid.Parse("06400000-0000-4000-8000-0000000000ab");
+    private readonly Dictionary<Guid, Entity> _families = [];
+    private readonly Dictionary<Guid, Entity> _records = [];
+    private readonly IpRenewalDecisionWriterTests.StandingRecords _standing;
+    private readonly IpCreatingActionRaiseTests.ListLogger<IpRenewalDecisionWriter> _decisionLog = new();
+
     /// <summary>Runs inside a transaction before it applies (a concurrent writer, or a fault).</summary>
     private Action<IReadOnlyList<OrganizationRequest>>? _beforeApply;
 
@@ -48,6 +55,7 @@ public sealed class IpRenewalPeriodWriterTests
             [IpRenewalPeriodWriter.RightFamilyColumn] = new EntityReference("sprk_ipfamily", Family),
             [IpRenewalPeriodWriter.NextRenewalDateColumn] = OldNextRenewal,
         };
+        _standing = new IpRenewalDecisionWriterTests.StandingRecords(_records, RecordWriter);
 
         _entities.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Me);
         _entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
@@ -62,7 +70,11 @@ public sealed class IpRenewalPeriodWriterTests
             });
     }
 
-    private IpRenewalPeriodWriter Writer() => new(_entities.Object, _resolver, _lease, _log);
+    private IpRenewalPeriodWriter Writer() => new(_entities.Object, _resolver, _lease, Decisions(), _log);
+
+    private IpRenewalDecisionWriter Decisions() => new(
+        _entities.Object, _lease, new NoEngineRenewalTaskConfirmation(), _ => Task.FromResult(RecordWriter), _standing.WriteAsync,
+        TimeProvider.System, _decisionLog);
 
     private static Guid IdOf(int period) => IpRenewalPeriodRules.RowIdOf(Right, null, period);
 
@@ -523,6 +535,8 @@ public sealed class IpRenewalPeriodWriterTests
                 _renewals.TryGetValue(value, out var r) ? [r] : [],
             IpRenewalPeriodWriter.Table when condition.AttributeName == IpRenewalPeriodWriter.RightColumn =>
                 _renewals.Values.Where(r => r.GetAttributeValue<EntityReference>("sprk_rightid")?.Id == value),
+            "sprk_ipfamily" => _families.TryGetValue(value, out var f) ? [f] : [],
+            IpRenewalDecisionWriter.RecordTable => _records.TryGetValue(value, out var d) ? [d] : [],
             _ => throw new InvalidOperationException($"Unexpected query {q.EntityName}.{condition.AttributeName}"),
         };
         return new EntityCollection(rows.Select(Copy).ToList());

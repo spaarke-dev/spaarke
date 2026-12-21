@@ -81,18 +81,26 @@ public static class IpModule
         services.AddScoped<Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter>();
 
         // Task 064a (contract §3.6 W5): THE writer of a renewal's decision and outcome columns, app-only, no principal. Concrete and scoped, no
-        // interface; its two entry points' callers are pinned EMPTY until rules task 410 (closure) and the engine's close path (outcome) add
-        // themselves (IpRenewalDecisionWriterCallerGuardTests). A Decision Record counts only when the Decision Record writer's own identity
+        // interface; its closure and outcome entries' callers are pinned EMPTY until rules task 410 and the engine's close path add themselves,
+        // and its standing entry's one caller is W3's post-commit hand-off (IpRenewalDecisionWriterCallerGuardTests). A Decision Record counts only when the Decision Record writer's own identity
         // created it. The engine's Task confirmation is a stub that confirms nothing until the engine provides its seam (TryAdd: the engine
         // registration replaces it). Justification (CLAUDE.md section 11) in the types' remarks.
         services.TryAddSingleton<Sprk.Bff.Api.Services.Ip.Renewals.IIpRenewalTaskConfirmation,
             Sprk.Bff.Api.Services.Ip.Renewals.NoEngineRenewalTaskConfirmation>();
-        services.AddScoped(sp => new Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionWriter(
-            sp.GetRequiredService<Spaarke.Dataverse.IGenericEntityService>(),
-            sp.GetRequiredService<Spaarke.Scheduling.IScheduledJobLease>(),
-            sp.GetRequiredService<Sprk.Bff.Api.Services.Ip.Renewals.IIpRenewalTaskConfirmation>(),
-            sp.GetRequiredService<Sprk.Bff.Api.Services.Signals.DecisionRecordWriter>().WriterUserIdAsync,
-            sp.GetRequiredService<ILogger<Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionWriter>>()));
+        // The standing path (uac-r2 ruling on the 064a stop point, option (b)) writes its keyed record FIRST, as the Decision Record writer,
+        // through WriteIpRenewalDecisionAsync; this factory is that entry's ONE caller (IL-pinned), and W5 reads the record back and checks it.
+        services.AddScoped(sp =>
+        {
+            var records = sp.GetRequiredService<Sprk.Bff.Api.Services.Signals.DecisionRecordWriter>();
+            return new Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionWriter(
+                sp.GetRequiredService<Spaarke.Dataverse.IGenericEntityService>(),
+                sp.GetRequiredService<Spaarke.Scheduling.IScheduledJobLease>(),
+                sp.GetRequiredService<Sprk.Bff.Api.Services.Ip.Renewals.IIpRenewalTaskConfirmation>(),
+                records.WriterUserIdAsync,
+                (request, ct) => records.WriteIpRenewalDecisionAsync(request, ct),
+                sp.GetService<TimeProvider>() ?? TimeProvider.System,
+                sp.GetRequiredService<ILogger<Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionWriter>>());
+        });
 
         return services;
     }

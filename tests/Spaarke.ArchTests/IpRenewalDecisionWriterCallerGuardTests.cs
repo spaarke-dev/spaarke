@@ -16,10 +16,13 @@ namespace Spaarke.ArchTests;
 /// equal to that caller); W5 makes none.</item>
 /// <item><b>Outcome</b> (<c>RecordOutcomeAsync</c>, <c>IpRenewalDecisionInput.ForOutcome</c>): EMPTY. The engine's close path adds itself, with
 /// its confirmation seam, under uac-r2 review.</item>
-/// <item><b>Standing</b>: not built in 064a (task-064a-notes.md, the stop point).</item>
+/// <item><b>Standing</b> (<c>RecordStandingDecisionAsync</c>, <c>IpRenewalDecisionInput.ForStanding</c>): W3's post-commit hand-off ONLY
+/// (<c>IpRenewalPeriodWriter.HandOffStandingAsync</c>; uac-r2 ruling on the 064a stop point, condition 2).</item>
+/// <item><b>The standing record</b> (<c>DecisionRecordWriter.WriteIpRenewalDecisionAsync</c>): only <c>IpModule.AddIpModule</c>'s W5 factory,
+/// which hands it to W5 as a delegate; W5 reads back and checks what it writes (condition 1).</item>
 /// </list>
-/// <para><c>InteractiveRulesService.CommitAsync</c> is NEVER listed. The payload has one private constructor, built only inside its two
-/// factories (<c>newobj</c> scan); only the two entry points reach <c>WriteAsync</c>, only that reaches <c>WriteUnderLeaseAsync</c>, and only
+/// <para><c>InteractiveRulesService.CommitAsync</c> is NEVER listed. The payload has one private constructor, built only inside its three
+/// factories (<c>newobj</c> scan); only the three entry points reach <c>WriteAsync</c>, only that reaches <c>WriteUnderLeaseAsync</c>, and only
 /// that writes Dataverse or reaches the Will-lapse seam.</para>
 /// Enforced by: this guard, with must-fire controls (a call, an await, a method group, a lambda, for each entry and factory; a second
 /// construction site; a new member reaching the internal path) and must-not-fire controls (an allowed caller, a name only, the real shape, the
@@ -33,6 +36,10 @@ public class IpRenewalDecisionWriterCallerGuardTests
 
     internal static readonly MemberSig ClosureEntry = Sig(Writer, "RecordClosureDecisionAsync", Input, Ct);
     internal static readonly MemberSig OutcomeEntry = Sig(Writer, "RecordOutcomeAsync", Input, Ct);
+    internal static readonly MemberSig StandingEntry = Sig(Writer, "RecordStandingDecisionAsync", Input, Ct);
+    internal static readonly MemberSig ForStanding = Sig(Input, "ForStanding", "System.Guid");
+    internal static readonly MemberSig StandingRecordEntry = Sig(
+        "Sprk.Bff.Api.Services.Signals.DecisionRecordWriter", "WriteIpRenewalDecisionAsync", "Sprk.Bff.Api.Services.Signals.IpRenewalDecisionRecordRequest", Ct);
     internal static readonly MemberSig ForClosure = Sig(Input, "ForClosure", "System.Guid", "System.String", "System.Guid", "System.String", "System.DateTimeOffset");
     internal static readonly MemberSig ForOutcome = Sig(Input, "ForOutcome", "System.Guid", "System.DateOnly", "System.Guid", "System.DateTimeOffset");
     internal static readonly MemberSig InputConstructor = Sig(Input, ".ctor");
@@ -43,16 +50,26 @@ public class IpRenewalDecisionWriterCallerGuardTests
     /// <summary>The engine's close path (with its confirmation seam) adds itself here under uac-r2 review; nothing else.</summary>
     internal static readonly IReadOnlySet<MemberSig> AllowedOutcomeCallers = new HashSet<MemberSig>();
 
+    /// <summary>The standing entry and its factory: W3's post-commit hand-off, and nothing else (condition 2).</summary>
+    internal static readonly IReadOnlySet<MemberSig> AllowedStandingCallers = new HashSet<MemberSig> { IpRenewalPeriodWriterCallerGuardTests.HandOffStanding };
+
+    /// <summary>The standing record's writer entry: the W5 factory in <c>IpModule.AddIpModule</c> (its lambdas count as that method), and nothing else.</summary>
+    internal static readonly IReadOnlySet<MemberSig> AllowedStandingRecordCallers = new HashSet<MemberSig>
+    {
+        Sig("Sprk.Bff.Api.Infrastructure.DI.IpModule", "AddIpModule", "Microsoft.Extensions.DependencyInjection.IServiceCollection"),
+    };
+
     /// <summary>W5's internal path, by member NAME, and the members allowed to reach each, by full signature.</summary>
     internal static IReadOnlyDictionary<string, IReadOnlySet<MemberSig>> InternalPath(string writer, string input, string ct)
     {
         var closure = Sig(writer, "RecordClosureDecisionAsync", input, ct);
         var outcome = Sig(writer, "RecordOutcomeAsync", input, ct);
+        var standing = Sig(writer, "RecordStandingDecisionAsync", input, ct);
         var write = Sig(writer, "WriteAsync", input, ct);
         var underLease = Sig(writer, "WriteUnderLeaseAsync", input, "System.Guid", ct);
         return new Dictionary<string, IReadOnlySet<MemberSig>>(StringComparer.Ordinal)
         {
-            ["WriteAsync"] = new HashSet<MemberSig> { closure, outcome },
+            ["WriteAsync"] = new HashSet<MemberSig> { closure, outcome, standing },
             ["WriteUnderLeaseAsync"] = new HashSet<MemberSig> { write },
             ["WillLapseStageMove"] = new HashSet<MemberSig> { underLease },
             [IpRenewalPeriodWriterCallerGuardTests.WriteTransaction] = new HashSet<MemberSig> { underLease },
@@ -69,7 +86,19 @@ public class IpRenewalDecisionWriterCallerGuardTests
     // The real assembly (must not fire)
     // =====================================================================================
 
-    public static TheoryData<string> Pins => new() { "closure entry", "closure factory", "outcome entry", "outcome factory" };
+    public static TheoryData<string> Pins
+    {
+        get
+        {
+            var data = new TheoryData<string>();
+            foreach (var pin in PinNames)
+                data.Add(pin);
+            return data;
+        }
+    }
+
+    private static readonly string[] PinNames =
+        ["closure entry", "closure factory", "outcome entry", "outcome factory", "standing entry", "standing factory", "standing record"];
 
     private static (MemberSig Target, IReadOnlySet<MemberSig> Allowed) PinOf(string pin) => pin switch
     {
@@ -77,10 +106,13 @@ public class IpRenewalDecisionWriterCallerGuardTests
         "closure factory" => (ForClosure, AllowedClosureCallers),
         "outcome entry" => (OutcomeEntry, AllowedOutcomeCallers),
         "outcome factory" => (ForOutcome, AllowedOutcomeCallers),
+        "standing entry" => (StandingEntry, AllowedStandingCallers),
+        "standing factory" => (ForStanding, AllowedStandingCallers),
+        "standing record" => (StandingRecordEntry, AllowedStandingRecordCallers),
         _ => throw new ArgumentOutOfRangeException(nameof(pin)),
     };
 
-    [Theory(DisplayName = "IP renewal W5: no BFF method calls a pinned entry point or factory outside its (empty) allow-list")]
+    [Theory(DisplayName = "IP renewal W5: no BFF method calls a pinned entry point or factory outside its allow-list")]
     [MemberData(nameof(Pins))]
     public void EachPinIsCalledOnlyByItsAllowList(string pin)
     {
@@ -93,22 +125,26 @@ public class IpRenewalDecisionWriterCallerGuardTests
         Assert.True(problems.Count == 0, $"uac-r2 U1: W5's {pin} is app-only and takes no principal; a caller is added only under uac-r2 review "
                                          + "(rules task 410's route / the engine's close path; never InteractiveRulesService.CommitAsync):\n  "
                                          + string.Join("\n  ", problems));
-        Assert.Empty(allowed);
+        if (pin.StartsWith("closure", StringComparison.Ordinal) || pin.StartsWith("outcome", StringComparison.Ordinal))
+            Assert.Empty(allowed);
+        else
+            Assert.Single(allowed);
         Assert.DoesNotContain(allowed, a => a.Name == "CommitAsync");
     }
 
-    [Fact(DisplayName = "IP renewal W5: the payload is constructed only inside its two factories")]
+    [Fact(DisplayName = "IP renewal W5: the payload is constructed only inside its three factories")]
     public void ThePayloadIsConstructedOnlyInsideTheFactories()
     {
         using var module = Bff();
 
         var problems = IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(
-            References(module), InputConstructor, new HashSet<MemberSig> { ForClosure, ForOutcome }, callers: module);
+            References(module), InputConstructor, new HashSet<MemberSig> { ForClosure, ForOutcome, ForStanding }, callers: module);
 
-        Assert.True(problems.Count == 0, "uac-r2 U1: IpRenewalDecisionInput is built only by ForClosure and ForOutcome:\n  " + string.Join("\n  ", problems));
+        Assert.True(problems.Count == 0, "uac-r2 U1: IpRenewalDecisionInput is built only by ForClosure, ForOutcome and ForStanding:\n  "
+                                         + string.Join("\n  ", problems));
     }
 
-    [Fact(DisplayName = "IP renewal W5: only the two entry points reach the internal write path")]
+    [Fact(DisplayName = "IP renewal W5: only the three entry points reach the internal write path")]
     public void OnlyTheEntryPointsReachTheInternalPath()
     {
         using var module = Bff();
@@ -118,7 +154,7 @@ public class IpRenewalDecisionWriterCallerGuardTests
         Assert.True(problems.Count == 0, "uac-r2 U1: W5's write path is reached only through its pinned entry points:\n  " + string.Join("\n  ", problems));
     }
 
-    [Fact(DisplayName = "IP renewal W5: the payload has one private constructor and two factories; the writer is sealed, has no interface and no subclass")]
+    [Fact(DisplayName = "IP renewal W5: the payload has one private constructor and three factories; the writer is sealed, has no interface and no subclass")]
     public void ThePayloadAndTheWriterCannotBeReachedAnotherWay()
     {
         var input = typeof(IpRenewalDecisionInput);
@@ -128,7 +164,7 @@ public class IpRenewalDecisionWriterCallerGuardTests
         Assert.Empty(constructors[0].GetParameters());
         Assert.True(input.IsSealed);
         Assert.Null(input.GetMethod("<Clone>$", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic));
-        Assert.Equal(new[] { "ForClosure", "ForOutcome" },
+        Assert.Equal(new[] { "ForClosure", "ForOutcome", "ForStanding" },
             input.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic).Where(m => m.ReturnType == input).Select(m => m.Name).Order());
 
         var writer = typeof(IpRenewalDecisionWriter);
@@ -149,6 +185,11 @@ public class IpRenewalDecisionWriterCallerGuardTests
     [InlineData("outcome entry", nameof(IpRenewalDecisionGuardControlFixtures.OutcomeMethodGroup))]
     [InlineData("closure factory", nameof(IpRenewalDecisionGuardControlFixtures.BuildClosure))]
     [InlineData("outcome factory", nameof(IpRenewalDecisionGuardControlFixtures.BuildOutcomeLambda))]
+    [InlineData("standing entry", nameof(IpRenewalDecisionGuardControlFixtures.StandingCall))]
+    [InlineData("standing entry", nameof(IpRenewalDecisionGuardControlFixtures.StandingMethodGroup))]
+    [InlineData("standing factory", nameof(IpRenewalDecisionGuardControlFixtures.BuildStanding))]
+    [InlineData("standing record", nameof(IpRenewalDecisionGuardControlFixtures.StandingRecordMethodGroup))]
+    [InlineData("standing record", nameof(IpRenewalDecisionGuardControlFixtures.StandingRecordLambda))]
     public void FiresOutsideTheAllowList(string pin, string fixture)
     {
         using var module = Controls();
@@ -168,7 +209,7 @@ public class IpRenewalDecisionWriterCallerGuardTests
 
         Assert.DoesNotContain(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, ClosureEntry, allowed, callers: module),
             p => p.StartsWith($"{Fixtures}::{nameof(IpRenewalDecisionGuardControlFixtures.ClosureCall)}(", StringComparison.Ordinal));
-        foreach (var pin in new[] { "closure entry", "closure factory", "outcome entry", "outcome factory" })
+        foreach (var pin in PinNames)
         {
             var (target, none) = PinOf(pin);
             Assert.DoesNotContain(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, target, none),
@@ -240,8 +281,24 @@ internal static class IpRenewalDecisionGuardControlFixtures
     internal static Func<IpRenewalDecisionInput> BuildOutcomeLambda(Guid renewal) =>
         () => IpRenewalDecisionInput.ForOutcome(renewal, new DateOnly(2026, 1, 1), Guid.NewGuid(), DateTimeOffset.UtcNow);
 
+    internal static Task<IpRenewalWriteResult> StandingCall(IpRenewalDecisionWriter writer, Guid renewal) =>
+        writer.RecordStandingDecisionAsync(IpRenewalDecisionInput.ForStanding(renewal), CancellationToken.None);
+
+    internal static Func<IpRenewalDecisionInput, CancellationToken, Task<IpRenewalWriteResult>> StandingMethodGroup(IpRenewalDecisionWriter writer) =>
+        writer.RecordStandingDecisionAsync;
+
+    internal static IpRenewalDecisionInput BuildStanding(Guid renewal) => IpRenewalDecisionInput.ForStanding(renewal);
+
+    internal static Func<Sprk.Bff.Api.Services.Signals.IpRenewalDecisionRecordRequest, CancellationToken, Task<Sprk.Bff.Api.Services.Signals.DecisionRecordWriteResult>>
+        StandingRecordMethodGroup(Sprk.Bff.Api.Services.Signals.DecisionRecordWriter records) => records.WriteIpRenewalDecisionAsync;
+
+    internal static Func<Sprk.Bff.Api.Services.Signals.IpRenewalDecisionRecordRequest, CancellationToken, Task>
+        StandingRecordLambda(Sprk.Bff.Api.Services.Signals.DecisionRecordWriter records) => (r, ct) => records.WriteIpRenewalDecisionAsync(r, ct);
+
     internal static string NameOnly() =>
         nameof(IpRenewalDecisionWriter.RecordClosureDecisionAsync) + nameof(IpRenewalDecisionWriter.RecordOutcomeAsync)
+        + nameof(IpRenewalDecisionWriter.RecordStandingDecisionAsync) + nameof(IpRenewalDecisionInput.ForStanding)
+        + nameof(Sprk.Bff.Api.Services.Signals.DecisionRecordWriter.WriteIpRenewalDecisionAsync)
         + nameof(IpRenewalDecisionInput.ForClosure) + nameof(IpRenewalDecisionInput.ForOutcome);
 }
 
@@ -254,6 +311,8 @@ internal sealed class IpRenewalDecisionWriterLookalike(Spaarke.Dataverse.IGeneri
     internal Task<int> RecordClosureDecisionAsync(IpRenewalDecisionInputLookalike input, CancellationToken ct) => WriteAsync(input, ct);
 
     internal Task<int> RecordOutcomeAsync(IpRenewalDecisionInputLookalike input, CancellationToken ct) => WriteAsync(input, ct);
+
+    internal Task<int> RecordStandingDecisionAsync(IpRenewalDecisionInputLookalike input, CancellationToken ct) => WriteAsync(input, ct);
 
     // A new member reaching the internal path: no entry check, no lease.
     internal Task<int> Bypass(IpRenewalDecisionInputLookalike input) => WriteUnderLeaseAsync(input, Guid.Empty, CancellationToken.None);

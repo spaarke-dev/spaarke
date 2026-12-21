@@ -114,6 +114,10 @@ internal static class IpRenewalPeriodRules
     /// nothing was written, and the retry reads and judges the row again.</summary>
     internal const string ChangedCode = "ip_renewal.changed";
 
+    /// <summary>Retryable (task 064a, condition 2): W3 wrote the period, but W5's standing path for it was Unavailable. The engine's re-send
+    /// runs the hand-off again, which finds the keyed record (if written) and finishes the row.</summary>
+    internal const string StandingPendingCode = "ip_renewal.standing_pending";
+
     /// <summary>Final (task 064a, owner 2026-12-19): a period after an abandoned period (ABANDON or DO_NOT_RENEW, outcome Abandoned) is never
     /// written. The engine plans nothing after it; this is the backstop.</summary>
     internal const string AfterAbandonCode = "ip_renewal.after_abandon";

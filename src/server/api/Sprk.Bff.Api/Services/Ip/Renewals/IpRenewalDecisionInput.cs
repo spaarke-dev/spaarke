@@ -8,6 +8,10 @@ internal enum IpRenewalDecisionEntry
 
     /// <summary>The due-date Task's Completed outcome, from the engine's close path (409/405), verified through the confirmation seam.</summary>
     Outcome,
+
+    /// <summary>A standing instruction (PAY_AUTO, DO_NOT_RENEW), from W3's post-commit hand-off only: IP derives the decision from the right's
+    /// stored data and writes its own keyed Decision Record first (uac-r2 ruling on the 064a stop point: option (b)).</summary>
+    Standing,
 }
 
 /// <summary>
@@ -15,10 +19,10 @@ internal enum IpRenewalDecisionEntry
 /// Named <c>Input</c> because <see cref="IpRenewalDecision"/> is W3's decide result.
 /// </summary>
 /// <remarks>
-/// <para><b>One factory per entry point.</b> The constructor is private; <see cref="ForClosure"/> and <see cref="ForOutcome"/> are the only
-/// construction sites (IL-pinned, <c>IpRenewalDecisionWriterCallerGuardTests</c>), and each factory's callers are pinned to its entry's one
-/// caller: both lists land EMPTY until rules task 410 (closure) and the engine's close path (outcome) add themselves under uac-r2 review. A sealed
-/// class, not a record, so no copy constructor or <c>with</c> clone exists.</para>
+/// <para><b>One factory per entry point.</b> The constructor is private; <see cref="ForClosure"/>, <see cref="ForOutcome"/> and
+/// <see cref="ForStanding"/> are the only construction sites (IL-pinned, <c>IpRenewalDecisionWriterCallerGuardTests</c>), and each factory's
+/// callers are pinned to its entry's one caller: closure and outcome land EMPTY until rules task 410 and the engine's close path add themselves
+/// under uac-r2 review; standing is W3's post-commit hand-off. A sealed class, not a record, so no copy constructor or <c>with</c> clone exists.</para>
 /// <para><b>No person.</b> The payload names no actor (uac-r2 U2, rules-engine R1): W5 reads the decider from the Decision Record's
 /// <c>sprk_confirmedby</c>. The caller's own check (Write on the renewal as the caller, and the record's confirmed-by equal to that caller) is
 /// made ONCE, on the engine's route, not in W5 (rules-engine reply 2026-12-19).</para>
@@ -80,6 +84,18 @@ internal sealed class IpRenewalDecisionInput
             Reason = string.IsNullOrWhiteSpace(reason) ? null : reason,
             OccurredAt = occurredAt,
         };
+    }
+
+    /// <summary>
+    /// THE standing factory (W3's post-commit hand-off only; pinned): the renewal row and NOTHING else (uac-r2 condition 3: the standing path
+    /// decides from the right's stored data, read as the application; its caller passes only a renewal id). W5 stamps the time from its own clock.
+    /// </summary>
+    internal static IpRenewalDecisionInput ForStanding(Guid renewalId)
+    {
+        if (renewalId == Guid.Empty)
+            throw new ArgumentException("The renewal is required.", nameof(renewalId));
+
+        return new IpRenewalDecisionInput { Entry = IpRenewalDecisionEntry.Standing, RenewalId = renewalId };
     }
 
     /// <summary>

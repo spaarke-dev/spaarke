@@ -19,7 +19,7 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 /// as state. Its update is version-conditional (a moved version is Dataverse's ConcurrencyVersionMismatch). Both entry points are reached here
 /// through the test seam: their production caller pins are empty. KEEP path: tests/integration/data-mutation (ADR-038).
 /// </summary>
-public sealed class IpRenewalDecisionWriterTests
+public sealed partial class IpRenewalDecisionWriterTests
 {
     private static readonly Guid Right = IpRenewalSamples.Right;
     private static readonly Guid OtherRight = Guid.Parse("06400000-0000-4000-8000-0000000000a2");
@@ -35,6 +35,9 @@ public sealed class IpRenewalDecisionWriterTests
     private readonly Dictionary<Guid, Entity> _renewals = [];
     private readonly Dictionary<Guid, Entity> _rights = [];
     private readonly Dictionary<Guid, Entity> _records = [];
+    private readonly Dictionary<Guid, Entity> _families = [];
+    private readonly StandingRecords _standingRecords;
+    private readonly Microsoft.Extensions.Time.Testing.FakeTimeProvider _time = new(new DateTimeOffset(2026, 5, 3, 8, 0, 0, TimeSpan.Zero));
     private readonly List<IReadOnlyList<OrganizationRequest>> _transactions = [];
     private readonly Mock<IGenericEntityService> _entities = new(MockBehavior.Strict);
     private readonly ProcessLocalScheduledJobLease _lease = new();
@@ -46,6 +49,7 @@ public sealed class IpRenewalDecisionWriterTests
     {
         _rights[Right] = new Entity(IpRenewalPeriodWriter.RightTable, Right) { ["statecode"] = new OptionSetValue(0) };
         _renewals[Renewal] = RowAt(Renewal, Right, Me);
+        _standingRecords = new StandingRecords(_records, RecordWriter);
 
         _entities.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Me);
         _entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
@@ -56,12 +60,13 @@ public sealed class IpRenewalDecisionWriterTests
                 _transactions.Add(requests);
                 _beforeApply?.Invoke();
                 Apply(requests);
+                _standingRecords.Order.Add("row");
                 return Task.CompletedTask;
             });
     }
 
     private IpRenewalDecisionWriter Writer(IIpRenewalTaskConfirmation? confirmation = null) =>
-        new(_entities.Object, _lease, confirmation ?? _confirmation, _ => Task.FromResult(RecordWriter), _log);
+        new(_entities.Object, _lease, confirmation ?? _confirmation, _ => Task.FromResult(RecordWriter), _standingRecords.WriteAsync, _time, _log);
 
     /// <summary>The engine's keyed record of <paramref name="decision"/> on <paramref name="renewal"/>, as rules task 410 writes it.</summary>
     private Guid EngineRecord(string decision, Guid? renewal = null, Action<Entity>? change = null)
@@ -340,6 +345,7 @@ public sealed class IpRenewalDecisionWriterTests
         ["sprk_rightid"] = new EntityReference("sprk_ipright", right),
         ["sprk_periodnumber"] = 4,
         ["sprk_duedate"] = new DateTime(2026, 6, 1),
+        ["sprk_graceperiodend"] = new DateTime(2026, 12, 1),
     }.Versioned("1");
 
     private EntityCollection Query(QueryExpression q)
@@ -351,6 +357,7 @@ public sealed class IpRenewalDecisionWriterTests
             IpRenewalPeriodWriter.Table => _renewals,
             IpRenewalPeriodWriter.RightTable => _rights,
             IpRenewalDecisionWriter.RecordTable => _records,
+            "sprk_ipfamily" => _families,
             _ => throw new InvalidOperationException($"Unexpected query {q.EntityName}."),
         };
         return new EntityCollection(table.TryGetValue(value, out var row) ? [Copy(row)] : []);
