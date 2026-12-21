@@ -14,6 +14,11 @@ module.exports = {
   testMatch: ['**/__tests__/**/*.test.ts'],
   moduleNameMapper: {
     '^@spaarke/auth$': '<rootDir>/../../client/shared/Spaarke.Auth/src/index.ts',
+    // The e-billing pages' shared folder (`../_ebilling-shared/`, #2866) has no node_modules of its own: its bare imports resolve from
+    // this page's, as they do in the Vite build (`vite.ebilling.shared.ts`), so a test renders one copy of React and Fluent.
+    '^react$': '<rootDir>/node_modules/react',
+    '^@fluentui/react-components$': '<rootDir>/node_modules/@fluentui/react-components',
+    '^@spaarke/ui-components$': '<rootDir>/node_modules/@spaarke/ui-components',
   },
   transform: {
     '^.+\.tsx?$': [

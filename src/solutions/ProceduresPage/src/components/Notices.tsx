@@ -18,13 +18,12 @@ import {
   tokens,
 } from '@fluentui/react-components';
 import { StatusBadge, type StatusBadgeTone } from '@spaarke/ui-components';
+import { FieldErrorList } from '../../../_ebilling-shared/FieldErrorList';
 import { describeFailure } from '../services/procedureApi';
 import type { Notice } from '../services/procedureActions';
 
 const useStyles = makeStyles({
   line: { display: 'block' },
-  list: { margin: 0, marginTop: tokens.spacingVerticalXS, paddingLeft: tokens.spacingHorizontalL },
-  code: { color: tokens.colorNeutralForeground3, fontFamily: tokens.fontFamilyMonospace, fontSize: tokens.fontSizeBase200 },
 });
 
 export interface NoticeBarProps {
@@ -49,19 +48,7 @@ export const NoticeBar: React.FC<NoticeBarProps> = ({ notice, onDismiss, onOpenR
           </span>
         ))}
         {failure && <span className={s.line}>{describeFailure(failure)}</span>}
-        {failure && !hideFieldErrors && failure.errors.length > 0 && (
-          <ul className={s.list} data-testid="notice-errors">
-            {failure.errors.map((e, i) => (
-              <li key={`${e.policyId ?? 'x'}-${e.field}-${i}`}>
-                {e.rule ? <strong>{e.rule}</strong> : null}
-                {e.rule ? ' - ' : ''}
-                {e.field ? `${e.field}: ` : ''}
-                {e.message}
-                {e.reason ? <span className={s.code}> ({e.reason})</span> : null}
-              </li>
-            ))}
-          </ul>
-        )}
+        {failure && !hideFieldErrors && <FieldErrorList errors={failure.errors} />}
       </MessageBarBody>
       {(onDismiss || (notice.openRules && onOpenRules) || (notice.retry && onRetry)) && (
         <MessageBarActions>
