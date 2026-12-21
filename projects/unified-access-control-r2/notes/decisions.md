@@ -2705,3 +2705,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - Onboarding 4b: the dev count found 0 of 57 mapping targets malformed; no correction needed.
 - Onboarding 4b commit 3: B' agreed (one normaliser (trim + NormalizeColumn) for every arm, the arms first, then column_key_malformed on raw keys; every identity and caller; null → refused only; the 165d bare _value test changed and named; ordering must-fire tests).
 - #4407 merged as f40b78a1f6; the handler and test files are identical to 4741b713dc. Queued for build 94.
+- IP wizard date field (9d80ac2ad9) AGREE, with small edits needing no re-review (filing-type id validated as a GUID; pre-1753 refused on the client). Reading the code as the caller is OK. The Right actions + wizard date module condition closes once the edits are on the branch.
