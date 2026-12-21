@@ -152,6 +152,7 @@ public sealed partial class RecordCreationServiceMappingSeamTests
     /// </summary>
     [Theory]
     [InlineData("sprk_externalobjectid")]
+    [InlineData("sprk_externalobjectidkey")] // #4409: the identity uniqueness mirror
     [InlineData("sprk_identitycollisionnote")]
     [InlineData("sprk_vendororg")]      // an invoice's firm
     [InlineData("sprk_primarycontact")] // a user's own contact

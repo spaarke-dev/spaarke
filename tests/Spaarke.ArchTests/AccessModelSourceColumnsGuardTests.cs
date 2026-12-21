@@ -70,8 +70,10 @@ public class AccessModelSourceColumnsGuardTests
     [
         "adx_identity_logonenabled", "adx_identity_passwordhash", "sprk_accessinheritance", "sprk_accesspermissiongrant",
         "sprk_documentfilingpending", "sprk_externalaccessremovedon", "sprk_externalinvitecodehash", "sprk_externalinvitedemailhash", "sprk_externalinvitedon",
-        "sprk_externalinvitedtenantid", "sprk_externalobjectid", "sprk_externaltenantid", "sprk_firmhold", "sprk_graphdriveid", "sprk_graphitemid",
-        "sprk_graphitemidbound", "sprk_homeobjectid", "sprk_hometenantid", "sprk_identityplane", "sprk_issecure",
+        "sprk_externalinvitedtenantid", "sprk_externalobjectid", "sprk_externalobjectidkey", "sprk_externaltenantid", "sprk_firmhold",
+        "sprk_graphdriveid", "sprk_graphitemid", "sprk_graphitemidbound", "sprk_homeobjectid", "sprk_hometenantid",
+        "sprk_identitycollisionoid", "sprk_identitycollisionon", "sprk_identitycollisionparties", "sprk_identitycollisionplane",
+        "sprk_identitycollisionreason", "sprk_identityplane", "sprk_issecure",
         "sprk_primarycontact", "sprk_restrictedbysubmission", "sprk_standinggrant", "sprk_vendororg",
     ];
 
@@ -173,6 +175,14 @@ public class AccessModelSourceColumnsGuardTests
     {
         var stale = StaleBusinessColumns(ScanEntities(RepoEntityFiles()).Secured, BusinessColumns);
         Assert.True(stale.Count == 0, "Fix or remove these BusinessColumns entries (the ratchet): " + string.Join(", ", stale));
+    }
+
+    [Fact(DisplayName = "#4409: every contact access column of the shared set is an access-model source column")]
+    public void EveryContactAccessColumn_IsAnAccessModelSourceColumn()
+    {
+        Assert.Empty(Spaarke.Dataverse.Invariants.RecordColumnSets.ContactAccessColumns
+            .Where(c => !AccessModelSourceColumns.Contains(c)).Order(StringComparer.Ordinal));
+        Assert.True(AccessModelSourceColumns.Contains(" SPRK_ExternalObjectIdKey "), "the identity uniqueness mirror is denied in any case and padding");
     }
 
     [Fact(DisplayName = "Task 067 (C3): the access-model list is exactly the pinned set, with the identity-collision prefix")]

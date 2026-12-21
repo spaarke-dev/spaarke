@@ -154,6 +154,7 @@ public partial class FieldMappingPushAuthorizationContractTests
     /// </summary>
     [Theory]
     [InlineData("sprk_externalobjectid")]
+    [InlineData("sprk_externalobjectidkey")] // #4409: the identity uniqueness mirror
     [InlineData("adx_identity_passwordhash")]
     [InlineData("sprk_vendororg")]      // an invoice's firm
     [InlineData("sprk_primarycontact")] // a user's own contact

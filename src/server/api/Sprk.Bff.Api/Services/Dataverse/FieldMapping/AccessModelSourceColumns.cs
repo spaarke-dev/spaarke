@@ -1,4 +1,5 @@
 using Spaarke.Dataverse.FieldMapping;
+using Spaarke.Dataverse.Invariants;
 namespace Sprk.Bff.Api.Services.Dataverse.FieldMapping;
 
 /// <summary>
@@ -29,22 +30,13 @@ internal static class AccessModelSourceColumns
     /// <summary>Every column starting with this is an access-model column (contact identity-collision state).</summary>
     internal const string IdentityCollisionPrefix = "sprk_identitycollision";
 
-    /// <summary>The columns denied by exact name.</summary>
-    internal static readonly IReadOnlySet<string> Exact = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    /// <summary>The columns denied by exact name. A contact's access columns come from the shared
+    /// <see cref="RecordColumnSets.ContactAccessColumns"/> (#4409), so an identity column added there is denied here too.</summary>
+    internal static readonly IReadOnlySet<string> Exact = new HashSet<string>(RecordColumnSets.ContactAccessColumns, StringComparer.OrdinalIgnoreCase)
     {
-        // contact: identity, invitation and external-access state
+        // contact: the portal identity columns (not in the shared contact set)
         "adx_identity_passwordhash",
         "adx_identity_logonenabled",
-        "sprk_externalinvitecodehash",
-        "sprk_externalinvitedemailhash",
-        "sprk_externalinvitedtenantid",
-        "sprk_externalinvitedon",
-        "sprk_externalobjectid",
-        "sprk_externaltenantid",
-        "sprk_identityplane",
-        "sprk_standinggrant",
-        "sprk_accesspermissiongrant",
-        "sprk_externalaccessremovedon",
 
         // every table: the secure flag and the access inheritance
         "sprk_issecure",
