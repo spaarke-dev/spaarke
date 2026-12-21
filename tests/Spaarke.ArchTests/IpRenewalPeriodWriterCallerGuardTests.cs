@@ -22,8 +22,8 @@ namespace Spaarke.ArchTests;
 /// <para><b>Receivers.</b> The writer implements no interface, is sealed, and nothing derives from it; the payload is a sealed class (no record copy
 /// constructor) with exactly one constructor, private. Both pinned below, so a call cannot hide behind an interface or a subclass.</para>
 /// <para><b>No way round the two pins</b> (uac-r2 pass 1 F3). <c>newobj IpRenewalPeriod::.ctor</c> appears only inside <c>FromIntent</c>, so a
-/// second construction site inside the payload class cannot build one from anything but the intent. Only <c>WriteAsync</c> (shape check, lease)
-/// reaches <c>WriteUnderLeaseAsync</c>, and only that reaches <c>CreateAsync</c>, <c>UpdateTarget</c>, <c>RightUpdate</c>,
+/// second construction site inside the payload class cannot build one from anything but the intent. Only <c>WriteAsync</c> reaches
+/// <c>WritePeriodAsync</c> (shape check, lease) and the standing hand-off (task 064a); only <c>WritePeriodAsync</c> reaches <c>WriteUnderLeaseAsync</c>, and only that reaches <c>CreateAsync</c>, <c>UpdateTarget</c>, <c>RightUpdate</c>,
 /// <c>SetEngineColumns</c> and the writer's Dataverse writes (<see cref="InternalPath"/>): a new member of the writer, private or not, that
 /// calls them fails.</para>
 /// Enforced by: this guard (<c>Spaarke.ArchTests</c>, Stop hook and CI), with must-fire controls (a direct call, an awaited call, a method group, a
@@ -63,18 +63,22 @@ public class IpRenewalPeriodWriterCallerGuardTests
 
     /// <summary>
     /// The writer's internal write path, by member NAME (every overload counts), and the members allowed to reach each, by full signature. Only
-    /// <c>WriteAsync</c> (shape check, lease) reaches <c>WriteUnderLeaseAsync</c>; only that reaches the create and the update helpers. A new
+    /// <c>WriteAsync</c> reaches <c>WritePeriodAsync</c> (shape check, lease) and <c>HandOffStandingAsync</c> (task 064a); only
+    /// <c>WritePeriodAsync</c> reaches <c>WriteUnderLeaseAsync</c>; only that reaches the create and the update helpers. A new
     /// member of the writer, private or not, that calls any of them fails here.
     /// </summary>
-    internal static IReadOnlyDictionary<string, IReadOnlySet<MemberSig>> InternalPath(string writer, string period, string ct)
+    internal static IReadOnlyDictionary<string, IReadOnlySet<MemberSig>> InternalPath(string writer, string period, string ct, string result = Result)
     {
         var writeAsync = Sig(writer, "WriteAsync", period, ct);
+        var writePeriod = Sig(writer, "WritePeriodAsync", period, ct); // task 064a: WriteAsync = the period, then the standing hand-off
         var underLease = Sig(writer, "WriteUnderLeaseAsync", period, "System.Guid", ct);
         var create = Sig(writer, "CreateAsync", period, "System.Guid", "System.Nullable`1<System.Guid>", ct);
-        var updateTarget = Sig(writer, "UpdateTarget", period, "System.Guid");
+        var updateTarget = Sig(writer, "UpdateTarget", period, "System.Guid", "System.String"); // task 064a: conditional on the version read
         return new Dictionary<string, IReadOnlySet<MemberSig>>(StringComparer.Ordinal)
         {
-            ["WriteUnderLeaseAsync"] = new HashSet<MemberSig> { writeAsync },
+            ["WritePeriodAsync"] = new HashSet<MemberSig> { writeAsync },
+            ["HandOffStandingAsync"] = new HashSet<MemberSig> { writeAsync },
+            ["WriteUnderLeaseAsync"] = new HashSet<MemberSig> { writePeriod },
             ["CreateAsync"] = new HashSet<MemberSig> { underLease },
             ["UpdateTarget"] = new HashSet<MemberSig> { underLease },
             ["RightUpdate"] = new HashSet<MemberSig> { underLease, create },
@@ -86,6 +90,12 @@ public class IpRenewalPeriodWriterCallerGuardTests
 
     /// <summary>The key of <see cref="InternalPath"/> for the Dataverse transaction (any <c>IGenericEntityService</c> write the writer makes).</summary>
     internal const string WriteTransaction = "IGenericEntityService writes";
+
+    internal const string Result = "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalWriteResult";
+
+    /// <summary>Task 064a (uac-r2 ruling on the 064a stop point, condition 2): W3's post-commit standing hand-off, the ONE caller of W5's
+    /// standing entry and of <c>IpRenewalDecisionInput.ForStanding</c> (<see cref="IpRenewalDecisionWriterCallerGuardTests"/>).</summary>
+    internal static readonly MemberSig HandOffStanding = Sig(Writer, "HandOffStandingAsync", Period, Result, Ct);
 
     /// <summary>The <c>IGenericEntityService</c> members the writer may call outside the pinned path: the reads only.</summary>
     private static readonly HashSet<string> EntityReads = new(StringComparer.Ordinal) { "RetrieveMultipleAsync", "GetCurrentIdentityIdAsync" };
@@ -347,8 +357,17 @@ internal sealed class IpRenewalPeriodLookalike
 /// <see cref="DirectWrite"/> and <see cref="BypassLambda"/> must. Never called.</summary>
 internal sealed class IpRenewalWriterLookalike(Spaarke.Dataverse.IGenericEntityService entities)
 {
-    internal async Task<int> WriteAsync(IpRenewalPeriodLookalike period, CancellationToken ct) =>
+    internal async Task<int> WriteAsync(IpRenewalPeriodLookalike period, CancellationToken ct)
+    {
+        var written = await WritePeriodAsync(period, ct).ConfigureAwait(false);
+        return await HandOffStandingAsync(period, null!, ct).ConfigureAwait(false) + written;
+    }
+
+    private async Task<int> WritePeriodAsync(IpRenewalPeriodLookalike period, CancellationToken ct) =>
         await WriteUnderLeaseAsync(period, Guid.Empty, ct).ConfigureAwait(false);
+
+    private static Task<int> HandOffStandingAsync(IpRenewalPeriodLookalike period, Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalWriteResult result, CancellationToken ct) =>
+        Task.FromResult(period.Number + (result is null ? 0 : 1) + (ct.IsCancellationRequested ? 1 : 0));
 
     // A new member reaching the internal path: no shape check, no lease.
     internal Task<int> Bypass(IpRenewalPeriodLookalike period) => WriteUnderLeaseAsync(period, Guid.Empty, CancellationToken.None);
@@ -362,7 +381,7 @@ internal sealed class IpRenewalWriterLookalike(Spaarke.Dataverse.IGenericEntityS
     private async Task<int> WriteUnderLeaseAsync(IpRenewalPeriodLookalike period, Guid id, CancellationToken ct)
     {
         _ = await entities.RetrieveMultipleAsync(new Microsoft.Xrm.Sdk.Query.QueryExpression("x"), ct).ConfigureAwait(false);
-        await entities.ExecuteTransactionAsync([new Microsoft.Xrm.Sdk.Messages.UpdateRequest { Target = UpdateTarget(period, id) }, .. RightUpdate(period)], ct)
+        await entities.ExecuteTransactionAsync([new Microsoft.Xrm.Sdk.Messages.UpdateRequest { Target = UpdateTarget(period, id, "1") }, .. RightUpdate(period)], ct)
             .ConfigureAwait(false);
         return await CreateAsync(period, id, null, ct).ConfigureAwait(false) ? 1 : 0;
     }
@@ -378,9 +397,9 @@ internal sealed class IpRenewalWriterLookalike(Spaarke.Dataverse.IGenericEntityS
         return family is null;
     }
 
-    private static Microsoft.Xrm.Sdk.Entity UpdateTarget(IpRenewalPeriodLookalike period, Guid id)
+    private static Microsoft.Xrm.Sdk.Entity UpdateTarget(IpRenewalPeriodLookalike period, Guid id, string version)
     {
-        var row = new Microsoft.Xrm.Sdk.Entity("x", id);
+        var row = new Microsoft.Xrm.Sdk.Entity("x", id) { RowVersion = version };
         SetEngineColumns(row, period);
         return row;
     }

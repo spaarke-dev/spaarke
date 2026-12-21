@@ -1,0 +1,535 @@
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Query;
+using Spaarke.Dataverse;
+using Spaarke.Scheduling;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Signals;
+using Sprk.Bff.Api.Telemetry;
+
+namespace Sprk.Bff.Api.Services.Ip.Renewals;
+
+/// <summary>
+/// spaarke-ip-module-r1 task 064a (contract §3.6, W5 <c>RecordIpRenewalDecision</c>): THE writer of a renewal period's decision and outcome
+/// columns (<see cref="IpRenewalDecisionRules.W5Columns"/>).
+/// </summary>
+/// <remarks>
+/// <para><b>Entry points</b> (uac-r2 U1), each with its own payload factory, and each pinned by <c>IpRenewalDecisionWriterCallerGuardTests</c>:</para>
+/// <list type="bullet">
+/// <item><see cref="RecordClosureDecisionAsync"/>: a user's PAY, ABANDON or HOLD, from rules task 410's engine decision route, after the
+/// engine's keyed Decision Record exists. Pin EMPTY until 410 adds its route under uac-r2 review.</item>
+/// <item><see cref="RecordOutcomeAsync"/>: the due-date Task closed Completed, from the engine's close path, verified through
+/// <see cref="IIpRenewalTaskConfirmation"/>. Pin EMPTY until the engine's close path and its confirmation seam exist.</item>
+/// <item><see cref="RecordStandingDecisionAsync"/>: a standing instruction (PAY_AUTO, DO_NOT_RENEW), from W3's post-commit hand-off only
+/// (<c>IpRenewalPeriodWriter.HandOffStandingAsync</c>). See "The standing path" below.</item>
+/// </list>
+/// <para><b>The standing path</b> (uac-r2 ruling on the 064a stop point: option (b), with conditions 1-4). Under the right's lease: (a) the
+/// trusted row; (b) the decision DERIVED from the right's stored data read as the application (<see cref="IpRenewalDecisionRules.StandingDecisionOf"/>:
+/// scope, then the instruction right, parent, family, from its from-period); (c) the row judged (<see cref="IpRenewalDecisionRules.DecideStanding"/>)
+/// BEFORE any record, so a period that needs nothing gets no record; (d) the keyed record written FIRST, as the Decision Record writer, at
+/// <see cref="IpRenewalDecisionKey.StandingRecordIdOf"/> (<c>DecisionRecordWriter.WriteIpRenewalDecisionAsync</c>, idempotent); (e) the record
+/// READ BACK at the recomputed id and checked exactly as any record (<see cref="IpRenewalDecisionRules.StandingRecordProblem"/>); the write's own
+/// answer is never trusted; (f) the row update, version-conditional, as the application. A version mismatch is re-read and judged once more.</para>
+/// <para><b>Resume</b> (condition 2). A crash or fault after (d) leaves the record and an undecided row. W3's hand-off answers the engine
+/// Unavailable <c>ip_renewal.standing_pending</c> whenever this path is Unavailable, so the engine re-sends the period, W3 runs again (AlreadyWritten)
+/// and its hand-off re-runs this path, which finds the record at the keyed id (no second record) and finishes the row.</para>
+/// <para><b>Refused after the record</b> (condition 3): a coded, counted Warning
+/// (<see cref="IpRenewalDecisionRules.StandingRecordUnappliedCode"/>, <c>ip.renewal.standing_record_unapplied</c>) naming the record id and the
+/// renewal id. The record is ignored by every consumer (064f needs the row's outcome and the record together); the row stays the truth.</para>
+/// <para><b>ONE caller check, on the engine route (rules-engine reply 2026-12-19, uac-r2 U2).</b> W5 takes no principal and writes as the
+/// application. The acting user's Write on the renewal, and the record's confirmed-by being that user, are checked ONCE, by rules task 410's
+/// route, as the caller. W5 does not check them a second time: it reads the decider from the verified Decision Record's
+/// <c>sprk_confirmedby</c>, never from the payload.</para>
+/// <para><b>Checks, in order</b> (task-064-notes.md §2): (1) the per-right lease (W3's, <see cref="IpRenewalPeriodWriter.LeaseIdOf"/>; held:
+/// Unavailable <c>ip_renewal.busy</c>); (2) the trusted row, read app-only: created by the application at a W3 id of its right, the right
+/// active (else Refused <c>ip_renewal.not_found</c>, one generic code); (3) closure: the Decision Record at the id RECOMPUTED by
+/// <see cref="IpRenewalDecisionKey"/>; outcome: the engine's confirmation of the Task; (4)-(6) <see cref="IpRenewalDecisionRules.Decide"/>;
+/// (7) one transaction, the row update conditional on the version read in (2) (a mismatch is Unavailable <c>ip_renewal.changed</c>).</para>
+/// <para><b>Will lapse (owner 2026-12-19).</b> An ABANDON also moves the right to the "Will lapse" stage in the same transaction and records
+/// the stage it left. No "Will lapse" stage is seeded yet, and no column holds the stage before, so the move is the seam
+/// <see cref="WillLapseStageMove"/>, which adds nothing until task 064f seeds the stage (TODO 064f).</para>
+/// <para><b>No completion raise</b> (rules-engine R1): the closure and outcome entries raise no <c>IpRenewalCompletion</c>; the engine records
+/// the completion from its own close.</para>
+/// <para><b>Logs</b> carry ids and codes only; the reason is stored, never logged (ADR-015).</para>
+/// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: W3 (<see cref="IpRenewalPeriodWriter"/>: the engine-only columns, never
+/// the decision); the generic update paths (refuse these columns, <c>IpRenewalRules</c>); <c>IpStageChange</c> (the right, not the renewal).
+/// (2) Extension: W3 is pinned to the engine's period output and holds the one-open-period invariant; folding decisions in would give one
+/// pinned seam two callers with different trust. (3) Cost of doing nothing: no path records a renewal decision or the due-date outcome, so
+/// the engine plans from rows that never close (contract §3.6).</para>
+/// </remarks>
+internal sealed class IpRenewalDecisionWriter
+{
+    internal const string RecordTable = "sprk_decisionrecord";
+    internal const string RecordIdColumn = "sprk_decisionrecordid";
+    internal const string RecordActionCodeColumn = "sprk_actioncode";
+    internal const string RecordConfirmedByColumn = "sprk_confirmedby";
+    internal const string RecordDecidedOnColumn = "sprk_decidedon";
+    internal const string RecordFactSnapshotColumn = "sprk_factsnapshot";
+
+    /// <summary>The record's lookup to an IP right: the shared regarding map's (<c>TodoRegardingBuilder.RegardingLookupsByHostTable</c>; a
+    /// test pins that they agree).</summary>
+    internal const string RecordRightColumn = "sprk_regardingipright";
+
+    // The standing instruction's columns (on sprk_ipright and sprk_ipfamily), read as the application; never written here.
+    internal const string InstructionColumn = "sprk_renewalinstruction";
+    internal const string FromPeriodColumn = "sprk_renewalinstructionfromperiod";
+    internal const string ScopeColumn = "sprk_renewalscope";
+
+    /// <summary>The three standing-instruction columns, writer-only and mapping-protected on the family and the right (uac-r2 review 1, F4).</summary>
+    internal static readonly string[] InstructionColumns = [InstructionColumn, FromPeriodColumn, ScopeColumn];
+    internal const string ParentColumn = "sprk_parentrightid";
+    internal const string FamilyIdColumn = "sprk_ipfamilyid";
+
+    private static readonly string[] RowColumns =
+    [
+        IpRenewalPeriodWriter.CreatedByColumn, IpRenewalPeriodWriter.CreatedOnBehalfByColumn, IpRenewalPeriodWriter.RightColumn,
+        IpRenewalPeriodWriter.DesignItemColumn, IpRenewalPeriodWriter.PeriodColumn, IpRenewalPeriodWriter.PeriodsCoveredColumn,
+        IpRenewalDecisionRules.OutcomeColumn, IpRenewalDecisionRules.DecisionColumn, IpRenewalDecisionRules.DecisionActorColumn,
+        IpRenewalDecisionRules.DecidedByColumn, IpRenewalDecisionRules.DecidedOnColumn, IpRenewalDecisionRules.PaidOnColumn,
+        IpRenewalPeriodWriter.DueDateColumn, IpRenewalPeriodWriter.GraceEndColumn, IpRenewalPeriodWriter.VersionColumn,
+    ];
+
+    private readonly IGenericEntityService _entities;
+    private readonly IScheduledJobLease _lease;
+    private readonly IIpRenewalTaskConfirmation _confirmation;
+    private readonly Func<CancellationToken, Task<Guid>> _recordWriterIdentity;
+    private readonly Func<IpRenewalDecisionRecordRequest, CancellationToken, Task> _writeStandingRecord;
+    private readonly TimeProvider _time;
+    private readonly ILogger<IpRenewalDecisionWriter> _logger;
+
+    /// <param name="recordWriterIdentity">The <c>systemuserid</c> of the Decision Record writer's own identity (the ontology writer,
+    /// <c>DecisionRecordWriter.WriterUserIdAsync</c>): a record counts only when that identity created it.</param>
+    /// <param name="writeStandingRecord">Writes a standing decision's keyed record as the Decision Record writer
+    /// (<c>DecisionRecordWriter.WriteIpRenewalDecisionAsync</c>; IL-pinned to the factory in <c>IpModule</c>). Its answer is not trusted: W5 reads
+    /// the record back and checks it.</param>
+    /// <param name="time">W5's clock: the decided-on time of a standing decision.</param>
+    public IpRenewalDecisionWriter(
+        IGenericEntityService entities,
+        IScheduledJobLease lease,
+        IIpRenewalTaskConfirmation confirmation,
+        Func<CancellationToken, Task<Guid>> recordWriterIdentity,
+        Func<IpRenewalDecisionRecordRequest, CancellationToken, Task> writeStandingRecord,
+        TimeProvider time,
+        ILogger<IpRenewalDecisionWriter> logger)
+    {
+        _entities = entities ?? throw new ArgumentNullException(nameof(entities));
+        _lease = lease ?? throw new ArgumentNullException(nameof(lease));
+        _confirmation = confirmation ?? throw new ArgumentNullException(nameof(confirmation));
+        _recordWriterIdentity = recordWriterIdentity ?? throw new ArgumentNullException(nameof(recordWriterIdentity));
+        _writeStandingRecord = writeStandingRecord ?? throw new ArgumentNullException(nameof(writeStandingRecord));
+        _time = time ?? throw new ArgumentNullException(nameof(time));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
+    /// <summary>
+    /// W5's closure entry: a user's decision, recorded by the engine in its keyed Decision Record. Never throws for a Dataverse fault
+    /// (Unavailable); cancellation is rethrown.
+    /// </summary>
+    internal Task<IpRenewalWriteResult> RecordClosureDecisionAsync(IpRenewalDecisionInput input, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        return input.Entry == IpRenewalDecisionEntry.Closure
+            ? WriteAsync(input, ct)
+            : Task.FromResult(Refused(input, IpRenewalDecisionRules.PayloadInvalidCode));
+    }
+
+    /// <summary>
+    /// W5's outcome entry: the due-date Task closed Completed, confirmed by the engine. Never throws for a Dataverse fault (Unavailable);
+    /// cancellation is rethrown.
+    /// </summary>
+    internal Task<IpRenewalWriteResult> RecordOutcomeAsync(IpRenewalDecisionInput input, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        return input.Entry == IpRenewalDecisionEntry.Outcome
+            ? WriteAsync(input, ct)
+            : Task.FromResult(Refused(input, IpRenewalDecisionRules.PayloadInvalidCode));
+    }
+
+    /// <summary>
+    /// W5's standing entry: apply the right's standing instruction to the renewal row, if its stored data decides one. Called only by W3's
+    /// post-commit hand-off. Never throws for a Dataverse fault (Unavailable); cancellation is rethrown.
+    /// </summary>
+    internal Task<IpRenewalWriteResult> RecordStandingDecisionAsync(IpRenewalDecisionInput input, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        return input.Entry == IpRenewalDecisionEntry.Standing
+            ? WriteAsync(input, ct)
+            : Task.FromResult(Refused(input, IpRenewalDecisionRules.PayloadInvalidCode));
+    }
+
+    private async Task<IpRenewalWriteResult> WriteAsync(IpRenewalDecisionInput input, CancellationToken ct)
+    {
+        // The row names its right; the lease is the right's. The row is read again, and judged, under the lease.
+        IpRenewalDecisionRow? first;
+        try
+        {
+            first = await RowAsync(input.RenewalId, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return Unavailable(input, IpRenewalDecisionRules.UnavailableCode, ex);
+        }
+
+        if (first?.RightId is not { } rightId)
+            return Refused(input, IpRenewalDecisionRules.NotFoundCode);
+
+        var leaseId = IpRenewalPeriodWriter.LeaseIdOf(rightId);
+        ScheduledJobLeaseGrant grant;
+        try
+        {
+            grant = await _lease.TryAcquireAsync(leaseId, occurrenceUtc: null, IpRenewalPeriodWriter.LeaseDuration, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return Unavailable(input, IpRenewalDecisionRules.UnavailableCode, ex);
+        }
+
+        if (grant.Status != ScheduledJobLeaseStatus.Granted || grant.Token is not { } token)
+            return Unavailable(input, IpRenewalDecisionRules.BusyCode, null);
+
+        try
+        {
+            return await WriteUnderLeaseAsync(input, rightId, token, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return Unavailable(input, IpRenewalDecisionRules.UnavailableCode, ex);
+        }
+        finally
+        {
+            try
+            {
+                await _lease.ReleaseAsync(leaseId, token, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning("[IP-RENEWAL-DECISION] lease not released | RightId: {RightId} | Exception: {ExceptionType}", rightId, ex.GetType().Name);
+            }
+        }
+    }
+
+    private async Task<IpRenewalWriteResult> WriteUnderLeaseAsync(IpRenewalDecisionInput input, Guid rightId, string leaseToken, CancellationToken ct)
+    {
+        var me = await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        Guid? standingRecord = null;
+        DateTime? standingRecordOn = null;
+        Guid? attemptedRecord = null;
+
+        try
+        {
+            // At most two passes, the second only for the standing path after a version mismatch (condition 3: changed after a retry).
+            for (var attempt = 1; ; attempt++)
+            {
+                // (2) The trusted row, re-read under the lease: the application's, at a W3 id of the right it names, and the right active.
+                var row = await RowAsync(input.RenewalId, ct).ConfigureAwait(false);
+                if (row is null || row.RightId != rightId || IpRenewalDecisionRules.TrustedPeriod(row, me) is not { } period
+                    || !await RightActiveAsync(rightId, ct).ConfigureAwait(false))
+                {
+                    return Unapplied(standingRecord, Refused(input, IpRenewalDecisionRules.NotFoundCode));
+                }
+
+                // (3) The proof: the engine's keyed record (closure), the engine's confirmation of the closed Task (outcome), or the standing
+                // decision derived from the right's data and IP's own keyed record, read back (standing).
+                IpRenewalDecisionVerdict verdict;
+                if (input.Entry == IpRenewalDecisionEntry.Standing)
+                {
+                    var derived = IpRenewalDecisionRules.StandingDecisionOf(await StandingFactsAsync(rightId, ct).ConfigureAwait(false), period);
+                    if (derived.Decision is not { } standing)
+                    {
+                        return derived.Code == IpRenewalDecisionRules.ScopeOffCode
+                            ? Unapplied(standingRecord, Refused(input, derived.Code))
+                            : Unapplied(standingRecord, Done(IpRenewalWriteOutcome.NotDecided, input, rightId, derived.Code));
+                    }
+
+                    // ONE instant for the record and the row (uac-r2 check of 5785d7d1fd, K), as Dataverse stores it.
+                    var instant = IpRenewalDecisionKey.ToStoredSecond(_time.GetUtcNow().UtcDateTime);
+                    verdict = IpRenewalDecisionRules.DecideStanding(row, standing, new DateTimeOffset(instant));
+                    if (verdict.Kind == IpRenewalDecisionVerdictKind.Write)
+                    {
+                        // The record's key names the transition from the row as read (uac-r2 review 2, F1): a resume reads the same row and
+                        // finds the same record; a later transition gets its own.
+                        var recordId = IpRenewalDecisionKey.StandingRecordIdOf(input.RenewalId, row.Decision, row.DecidedOn, standing);
+                        if (standingRecord is { } written && written != recordId)
+                            return Unapplied(standingRecord, Unavailable(input, IpRenewalDecisionRules.ChangedCode, null));
+
+                        // (d) The keyed record FIRST, as the Decision Record writer (condition 1). Idempotent: a resume finds it.
+                        if (standingRecord is null)
+                        {
+                            if (row.DueDate is not { } due)
+                                return Refused(input, IpRenewalDecisionRules.NotFoundCode);
+                            if (!await LeaseStillHeldAsync(rightId, leaseToken, ct).ConfigureAwait(false))
+                                return Unavailable(input, IpRenewalDecisionRules.LeaseLostCode, null);
+
+                            attemptedRecord = recordId;
+                            Exception? fault = null;
+                            try
+                            {
+                                await _writeStandingRecord(new IpRenewalDecisionRecordRequest(
+                                    input.RenewalId, rightId, period, standing, derived.Source!, due, row.GraceEnd, new DateTimeOffset(instant))
+                                {
+                                    PriorDecision = row.Decision,
+                                    PriorDecidedOn = row.DecidedOn,
+                                }, ct).ConfigureAwait(false);
+                            }
+                            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                            {
+                                // Not trusted either way: a create that timed out may have landed. The read-back below decides.
+                                fault = ex;
+                            }
+
+                            // (e) Read back at the RECOMPUTED id and checked exactly as any record; the write's answer is never trusted. A
+                            // fault here leaves a record that may exist: the catch below counts it (uac-r2 review 2, K).
+                            var writer = await _recordWriterIdentity(ct).ConfigureAwait(false);
+                            var record = await RecordAsync(recordId, ct).ConfigureAwait(false);
+                            if (IpRenewalDecisionRules.StandingRecordProblem(
+                                    input.RenewalId, row.Decision, row.DecidedOn, standing, record, rightId, writer) is { } problem)
+                            {
+                                return record is null && fault is not null
+                                    ? Unavailable(input, IpRenewalDecisionRules.UnavailableCode, fault)
+                                    : Refused(input, problem);
+                            }
+
+                            // The row's decided-on is the record's (on a resume, the existing record's): 064f pairs them on it.
+                            if (record!.DecidedOn is not { } recordOn)
+                                return Unapplied(recordId, Refused(input, IpRenewalDecisionRules.DecisionRecordInvalidCode));
+                            standingRecord = recordId;
+                            standingRecordOn = recordOn;
+                        }
+
+                        verdict = verdict with
+                        {
+                            Columns = new Dictionary<string, object?>(verdict.Columns, StringComparer.Ordinal)
+                            {
+                                [IpRenewalDecisionRules.DecidedOnColumn] = standingRecordOn,
+                            },
+                        };
+                    }
+                }
+                else
+                {
+                    Guid? decider = null;
+                    if (input.Entry == IpRenewalDecisionEntry.Closure)
+                    {
+                        var writer = await _recordWriterIdentity(ct).ConfigureAwait(false);
+
+                        // A retried closure that already landed (uac-r2 review 2, F4): AlreadyWritten before the recomputed-id check, whose key
+                        // names the transition the row has since made. The record at the payload's id must still be this decision's.
+                        var payloadRecord = input.DecisionRecordId is { } payloadId ? await RecordAsync(payloadId, ct).ConfigureAwait(false) : null;
+                        if (IpRenewalDecisionRules.IsClosureRepeat(input, row, payloadRecord, rightId, writer))
+                            return Done(IpRenewalWriteOutcome.AlreadyWritten, input, rightId, IpRenewalDecisionRules.AlreadyWrittenCode);
+
+                        var record = input.Decision is { } decision
+                            ? await RecordAsync(IpRenewalDecisionKey.EngineRecordIdOf(input.RenewalId, row.Decision, row.DecidedOn, decision), ct)
+                                .ConfigureAwait(false)
+                            : null;
+                        if (IpRenewalDecisionRules.RecordProblem(input, row, record, rightId, writer) is { } problem)
+                        {
+                            // A genuine record keyed on the row before it moved (a race, F4): retryable, so the engine re-reads and re-keys.
+                            return IpRenewalDecisionRules.IsEarlierTransitionsRecord(input, row, payloadRecord, rightId, writer)
+                                ? Unavailable(input, IpRenewalDecisionRules.ChangedCode, null)
+                                : Refused(input, problem);
+                        }
+                        decider = record!.ConfirmedBy;
+                    }
+                    else
+                    {
+                        var answer = await _confirmation.VerifyAsync(input.TaskEventId!.Value, rightId, period, ct).ConfigureAwait(false);
+                        if (answer != IpRenewalTaskConfirmationAnswer.Known)
+                            return Refused(input, IpRenewalDecisionRules.TaskUnconfirmedCode);
+                    }
+
+                    // (4)-(6) The pure rules.
+                    verdict = IpRenewalDecisionRules.Decide(input, row, decider);
+                }
+
+                switch (verdict.Kind)
+                {
+                    // A standing instruction meeting a period that is already closed (paid by another channel, say) has nothing to decide; only
+                    // after its record is written is a closed row a refusal (condition 3).
+                    case IpRenewalDecisionVerdictKind.Refuse when input.Entry == IpRenewalDecisionEntry.Standing && standingRecord is null
+                                                                  && verdict.Code == IpRenewalDecisionRules.DecisionClosedCode:
+                        return Done(IpRenewalWriteOutcome.NotDecided, input, rightId, verdict.Code);
+                    case IpRenewalDecisionVerdictKind.Refuse:
+                        return Unapplied(standingRecord, Refused(input, verdict.Code));
+                    case IpRenewalDecisionVerdictKind.AlreadyWritten:
+                        return Done(IpRenewalWriteOutcome.AlreadyWritten, input, rightId, verdict.Code);
+                    case IpRenewalDecisionVerdictKind.NothingToDecide:
+                        return Unapplied(standingRecord, Done(IpRenewalWriteOutcome.NotDecided, input, rightId, verdict.Code));
+                }
+
+                // (7) One transaction, conditional on the version read in (2). Without a version no condition can be set: nothing is written
+                // blind. The lease is renewed first (uac-r2 review 2, K): one that expired or was taken is lease_lost, and nothing is written.
+                if (row.RowVersion is not { Length: > 0 } version)
+                    return Unapplied(standingRecord, Unavailable(input, IpRenewalDecisionRules.UnavailableCode, null));
+                if (!await LeaseStillHeldAsync(rightId, leaseToken, ct).ConfigureAwait(false))
+                    return Unapplied(standingRecord, Unavailable(input, IpRenewalDecisionRules.LeaseLostCode, null));
+
+                var target = new Entity(IpRenewalPeriodWriter.Table, input.RenewalId) { RowVersion = version };
+                foreach (var (column, value) in verdict.Columns)
+                    target[column] = value;
+
+                try
+                {
+                    await _entities.ExecuteTransactionAsync(
+                        [
+                            new UpdateRequest { Target = target, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches },
+                            .. verdict.WillLapse ? WillLapseStageMove(rightId) : [],
+                        ], ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (DataverseConcurrencyFault.IsVersionMismatch(ex))
+                {
+                    if (input.Entry == IpRenewalDecisionEntry.Standing && attempt == 1)
+                        continue;
+                    return Unapplied(standingRecord, Unavailable(input, IpRenewalDecisionRules.ChangedCode, ex));
+                }
+
+                return Done(IpRenewalWriteOutcome.Written, input, rightId, verdict.Code);
+            }
+        }
+        catch (Exception ex) when (attemptedRecord is { } attempted && (ex is not OperationCanceledException || !ct.IsCancellationRequested))
+        {
+            // Any fault after the record write was attempted: the record may exist with no row (uac-r2 review 2, K): counted.
+            return Unapplied(standingRecord ?? attempted, Unavailable(input, IpRenewalDecisionRules.UnavailableCode, ex));
+        }
+    }
+
+    /// <summary>Renews the right's lease before a write (uac-r2 review 2 of 064a, K): false when this holder no longer has it. A store
+    /// fault propagates (Unavailable, as any fault).</summary>
+    private Task<bool> LeaseStillHeldAsync(Guid rightId, string token, CancellationToken ct) =>
+        _lease.RenewAsync(IpRenewalPeriodWriter.LeaseIdOf(rightId), token, IpRenewalPeriodWriter.LeaseDuration, ct);
+
+    /// <summary>
+    /// Condition 3: when the standing path wrote (or found) its record and the row was not written, a coded, counted Warning naming the record
+    /// and the renewal; the result is returned unchanged. Nothing when no record was written in this call.
+    /// </summary>
+    private IpRenewalWriteResult Unapplied(Guid? standingRecord, IpRenewalWriteResult result)
+    {
+        if (standingRecord is not { } recordId)
+            return result;
+        _logger.LogWarning("[IP-RENEWAL-DECISION] {Code} | RecordId: {RecordId} | RenewalId: {RenewalId} | Outcome: {Outcome} | Because: {Because}",
+            IpRenewalDecisionRules.StandingRecordUnappliedCode, recordId, result.RenewalId, result.Outcome, result.Code);
+        OntologyWriterTelemetry.RecordIpRenewalStandingUnapplied(result.Code);
+        return result;
+    }
+
+    /// <summary>The right's, its procedural parent's and its family's standing-instruction data, read as the application (condition 3).</summary>
+    private async Task<IpRenewalStandingFacts> StandingFactsAsync(Guid rightId, CancellationToken ct)
+    {
+        var right = await OneAsync(IpRenewalPeriodWriter.RightTable, IpRenewalPeriodWriter.RightIdColumn, rightId,
+            [InstructionColumn, FromPeriodColumn, ScopeColumn, ParentColumn, IpRenewalPeriodWriter.RightFamilyColumn], ct).ConfigureAwait(false);
+        var parent = right?.GetAttributeValue<EntityReference>(ParentColumn)?.Id is { } parentId
+            ? await OneAsync(IpRenewalPeriodWriter.RightTable, IpRenewalPeriodWriter.RightIdColumn, parentId, [InstructionColumn, FromPeriodColumn], ct)
+                .ConfigureAwait(false)
+            : null;
+        var family = right?.GetAttributeValue<EntityReference>(IpRenewalPeriodWriter.RightFamilyColumn)?.Id is { } familyId
+            ? await OneAsync(IpFamilyInvariant.FamilyTable, FamilyIdColumn, familyId, [InstructionColumn, FromPeriodColumn, ScopeColumn], ct)
+                .ConfigureAwait(false)
+            : null;
+
+        return new IpRenewalStandingFacts(
+            right?.GetAttributeValue<OptionSetValue>(InstructionColumn)?.Value, right?.GetAttributeValue<int?>(FromPeriodColumn),
+            right?.GetAttributeValue<OptionSetValue>(ScopeColumn)?.Value,
+            parent?.GetAttributeValue<OptionSetValue>(InstructionColumn)?.Value, parent?.GetAttributeValue<int?>(FromPeriodColumn),
+            family?.GetAttributeValue<OptionSetValue>(InstructionColumn)?.Value, family?.GetAttributeValue<int?>(FromPeriodColumn),
+            family?.GetAttributeValue<OptionSetValue>(ScopeColumn)?.Value);
+    }
+
+    private async Task<Entity?> OneAsync(string table, string idColumn, Guid id, string[] columns, CancellationToken ct)
+    {
+        var query = new QueryExpression(table) { ColumnSet = new ColumnSet(columns), TopCount = 1 };
+        query.Criteria.AddCondition(idColumn, ConditionOperator.Equal, id);
+        return (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities.FirstOrDefault();
+    }
+
+    /// <summary>
+    /// SEAM (owner 2026-12-19; TODO task 064f): the requests that move the right to its IP type's "Will lapse" stage, as the application under
+    /// <c>IpStageChange</c>'s rules, and record the stage it left (<c>sprk_iprenewal.sprk_stagebeforelapse</c>, a column 064f adds), in the same
+    /// transaction as the abandon. No "Will lapse" stage is seeded and no stage-before column exists yet, so it adds nothing: the abandon is
+    /// recorded on the renewal and the right keeps its stage. 064f seeds the stage (task 017's mechanism) and fills this in.
+    /// </summary>
+    internal static IReadOnlyList<OrganizationRequest> WillLapseStageMove(Guid rightId) => [];
+
+    private async Task<IpRenewalDecisionRow?> RowAsync(Guid id, CancellationToken ct)
+    {
+        var query = new QueryExpression(IpRenewalPeriodWriter.Table) { ColumnSet = new ColumnSet(RowColumns), TopCount = 1 };
+        query.Criteria.AddCondition(IpRenewalPeriodWriter.IdColumn, ConditionOperator.Equal, id);
+        var e = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities.FirstOrDefault();
+        if (e is null)
+            return null;
+        return new IpRenewalDecisionRow
+        {
+            Id = e.Id,
+            CreatedBy = e.GetAttributeValue<EntityReference>(IpRenewalPeriodWriter.CreatedByColumn)?.Id,
+            CreatedOnBehalfBy = e.GetAttributeValue<EntityReference>(IpRenewalPeriodWriter.CreatedOnBehalfByColumn)?.Id,
+            RightId = e.GetAttributeValue<EntityReference>(IpRenewalPeriodWriter.RightColumn)?.Id,
+            DesignItemId = e.GetAttributeValue<EntityReference>(IpRenewalPeriodWriter.DesignItemColumn)?.Id,
+            PeriodNumber = e.GetAttributeValue<int?>(IpRenewalPeriodWriter.PeriodColumn),
+            PeriodsCovered = e.GetAttributeValue<int?>(IpRenewalPeriodWriter.PeriodsCoveredColumn),
+            Outcome = e.GetAttributeValue<OptionSetValue>(IpRenewalDecisionRules.OutcomeColumn)?.Value,
+            Decision = e.GetAttributeValue<OptionSetValue>(IpRenewalDecisionRules.DecisionColumn)?.Value,
+            DecisionActor = e.GetAttributeValue<OptionSetValue>(IpRenewalDecisionRules.DecisionActorColumn)?.Value,
+            DecidedBy = e.GetAttributeValue<EntityReference>(IpRenewalDecisionRules.DecidedByColumn)?.Id,
+            DecidedOn = e.GetAttributeValue<DateTime?>(IpRenewalDecisionRules.DecidedOnColumn),
+            PaidOn = e.GetAttributeValue<DateTime?>(IpRenewalDecisionRules.PaidOnColumn) is { } paid ? DateOnly.FromDateTime(paid) : null,
+            DueDate = e.GetAttributeValue<DateTime?>(IpRenewalPeriodWriter.DueDateColumn) is { } due ? DateOnly.FromDateTime(due) : null,
+            GraceEnd = e.GetAttributeValue<DateTime?>(IpRenewalPeriodWriter.GraceEndColumn) is { } grace ? DateOnly.FromDateTime(grace) : null,
+            RowVersion = e.RowVersion,
+        };
+    }
+
+    private async Task<bool> RightActiveAsync(Guid rightId, CancellationToken ct)
+    {
+        var query = new QueryExpression(IpRenewalPeriodWriter.RightTable) { ColumnSet = new ColumnSet(IpRenewalPeriodWriter.RightStateColumn), TopCount = 1 };
+        query.Criteria.AddCondition(IpRenewalPeriodWriter.RightIdColumn, ConditionOperator.Equal, rightId);
+        var e = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities.FirstOrDefault();
+        return e?.GetAttributeValue<OptionSetValue>(IpRenewalPeriodWriter.RightStateColumn)?.Value == 0;
+    }
+
+    private async Task<IpRenewalDecisionRecordFacts?> RecordAsync(Guid recordId, CancellationToken ct)
+    {
+        var query = new QueryExpression(RecordTable)
+        {
+            ColumnSet = new ColumnSet(
+                IpRenewalPeriodWriter.CreatedByColumn, IpRenewalPeriodWriter.CreatedOnBehalfByColumn, RecordRightColumn, RecordActionCodeColumn,
+                RecordConfirmedByColumn, RecordDecidedOnColumn, RecordFactSnapshotColumn),
+            TopCount = 1,
+        };
+        query.Criteria.AddCondition(RecordIdColumn, ConditionOperator.Equal, recordId);
+        var e = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities.FirstOrDefault();
+        if (e is null)
+            return null;
+        var (prior, priorOn) = IpRenewalDecisionRules.TransitionFactsOf(e.GetAttributeValue<string>(RecordFactSnapshotColumn));
+        return new IpRenewalDecisionRecordFacts(
+            e.Id,
+            e.GetAttributeValue<EntityReference>(IpRenewalPeriodWriter.CreatedByColumn)?.Id,
+            e.GetAttributeValue<EntityReference>(IpRenewalPeriodWriter.CreatedOnBehalfByColumn)?.Id,
+            e.GetAttributeValue<EntityReference>(RecordRightColumn)?.Id,
+            e.GetAttributeValue<string>(RecordActionCodeColumn),
+            e.GetAttributeValue<EntityReference>(RecordConfirmedByColumn)?.Id)
+        {
+            DecidedOn = e.GetAttributeValue<DateTime?>(RecordDecidedOnColumn) is { } on ? IpRenewalDecisionKey.ToStoredSecond(on) : null,
+            PriorDecisionFact = prior,
+            PriorDecidedOnFact = priorOn,
+        };
+    }
+
+    private IpRenewalWriteResult Done(IpRenewalWriteOutcome outcome, IpRenewalDecisionInput input, Guid rightId, string code)
+    {
+        _logger.LogInformation("[IP-RENEWAL-DECISION] {Outcome} | Entry: {Entry} | RightId: {RightId} | RenewalId: {RenewalId} | Code: {Code}",
+            outcome, input.Entry, rightId, input.RenewalId, code);
+        return new IpRenewalWriteResult(outcome, input.RenewalId, code);
+    }
+
+    private IpRenewalWriteResult Refused(IpRenewalDecisionInput input, string code)
+    {
+        _logger.LogWarning("[IP-RENEWAL-DECISION] refused | Entry: {Entry} | RenewalId: {RenewalId} | Code: {Code}", input.Entry, input.RenewalId, code);
+        return new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, input.RenewalId, code);
+    }
+
+    private IpRenewalWriteResult Unavailable(IpRenewalDecisionInput input, string code, Exception? ex)
+    {
+        _logger.LogWarning("[IP-RENEWAL-DECISION] unavailable | Entry: {Entry} | RenewalId: {RenewalId} | Code: {Code} | Exception: {ExceptionType}",
+            input.Entry, input.RenewalId, code, ex?.GetType().Name);
+        return new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, input.RenewalId, code);
+    }
+}

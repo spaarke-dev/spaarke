@@ -925,6 +925,82 @@ public static class DecisionActionCatalog
         return false;
     }
 
+    // ── spaarke-ip-module-r1 task 064a (uac-r2 U7; owner O1, R5): a renewal decision on one renewal period ──
+    // Agreed with rules-engine-r1 (2026-12-21): one code per decision. Pay is shared by a user's Pay (the engine's record, rules task 410)
+    // and a standing PAY_AUTO; Abandon and Hold are a user's only; Do not renew is a standing DO_NOT_RENEW's only.
+
+    /// <summary>A Pay decision on a period, a user's (engine record) or a standing "pay automatically" instruction's: the decision only, never
+    /// the payment (owner O1).</summary>
+    public const string IpRenewalPayCode = "ip-renewal-pay";
+
+    /// <summary>A user's Abandon decision on a period, recorded by the engine (final; the right then waits to lapse, 064f).</summary>
+    public const string IpRenewalAbandonCode = "ip-renewal-abandon";
+
+    /// <summary>A user's Hold decision on a period, recorded by the engine: the period stays open for a later decision.</summary>
+    public const string IpRenewalHoldCode = "ip-renewal-hold";
+
+    /// <summary>A standing "do not renew" instruction applied to a period (final; the right then waits to lapse, 064f). Its own code, so a
+    /// standing record can never stand for a user's Abandon or the reverse.</summary>
+    public const string IpRenewalDoNotRenewCode = "ip-renewal-do-not-renew";
+
+    private static DecisionActionDefinition IpRenewal(string code, string label, string effect, bool reversible) =>
+        new(code, label, PlanLane: null, IsNextStep: false, WorkType: null,
+            [
+                new("renewal", "Renewal period", DecisionParameterKind.Lookup, Required: true, LookupEntity: "sprk_iprenewal"),
+                new("dueDate", "Due date", DecisionParameterKind.Date, Required: true),
+                new("graceEnd", "Grace period end", DecisionParameterKind.Date, Required: false),
+            ],
+            [effect],
+            Excludes: [],
+            DecisionRecordClass.Routine)
+        { Gate = new DecisionGateFactors(GateRiskTier.Tier2b, Reversible: reversible, RecordOfTruthImpact: true) };
+
+    /// <summary>
+    /// The renewal decisions, a closed set of their own. IP records only the standing ones (Pay, Do not renew), through
+    /// <c>DecisionRecordWriter.WriteIpRenewalDecisionAsync</c> (W5's standing path); the engine records a user's (rules task 410). Not in <see cref="All"/>, <see cref="BillingActions"/>, <see cref="RecordProcedureActions"/>,
+    /// <see cref="IpCloseActions"/> or <see cref="IpFamilyWizardActions"/>, so no other entry accepts one. Routine: the client's standing order
+    /// decided it, or the user's decision is recorded as made. A Pay and a Hold are reversible (owner O8: Pay may become Abandon; Hold may
+    /// become Pay or Abandon); an Abandon and a Do not renew are not.
+    /// </summary>
+    private static readonly DecisionActionDefinition[] IpRenewalDefinitions = SeparateIpRenewal(
+    [
+        IpRenewal(IpRenewalPayCode, "Pay renewal", "Instructs payment of the renewal period", reversible: true),
+        IpRenewal(IpRenewalAbandonCode, "Abandon renewal", "Abandons the renewal period; the right will lapse", reversible: false),
+        IpRenewal(IpRenewalHoldCode, "Hold renewal", "Keeps the renewal period open for a later decision", reversible: true),
+        IpRenewal(IpRenewalDoNotRenewCode, "Do not renew (standing instruction)", "Abandons the renewal period; the right will lapse", reversible: false),
+    ]);
+
+    /// <summary>Throws when a standing renewal code is also a code of another set.</summary>
+    private static DecisionActionDefinition[] SeparateIpRenewal(DecisionActionDefinition[] renewal)
+    {
+        foreach (var clash in renewal.Where(p => Definitions.Concat(BillingDefinitions).Concat(RecordProcedureDefinitions).Concat(IpCloseDefinitions)
+                     .Concat(IpFamilyWizardDefinitions).Any(s => s.Code == p.Code)))
+        {
+            throw new InvalidOperationException($"Action catalog: standing renewal code '{clash.Code}' is also a code of another set.");
+        }
+
+        return renewal;
+    }
+
+    private static readonly FrozenDictionary<string, DecisionActionDefinition> IpRenewalByCode =
+        IpRenewalDefinitions.ToFrozenDictionary(d => d.Code, StringComparer.Ordinal);
+
+    /// <summary>Task 064a: the renewal decision actions, in declaration order.</summary>
+    public static IReadOnlyList<DecisionActionDefinition> IpRenewalActions => IpRenewalDefinitions;
+
+    /// <summary>Resolves a renewal decision code, as <see cref="TryGet"/> resolves a Signals code: case-sensitive, never guessed.</summary>
+    public static bool TryGetIpRenewal(string? code, out DecisionActionDefinition definition)
+    {
+        if (code is not null && IpRenewalByCode.TryGetValue(code, out var found))
+        {
+            definition = found;
+            return true;
+        }
+
+        definition = null!;
+        return false;
+    }
+
     /// <summary>
     /// Makes every declared exclusion mutual. Throws (at static initialisation, so the catalog cannot load) when an exclusion
     /// names a code that is not declared: a typo would otherwise silently drop the exclusion.

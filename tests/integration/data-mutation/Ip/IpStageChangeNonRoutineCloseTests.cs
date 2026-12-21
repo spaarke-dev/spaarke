@@ -45,6 +45,7 @@ public sealed class IpStageChangeNonRoutineCloseTests
     private static readonly Guid ClosedStage = Guid.Parse("a023b000-0000-4000-8000-0000000000e4");
     private static readonly Guid NotFiled = Guid.Parse("a023b000-0000-4000-8000-0000000000f1");
     private static readonly Guid Abandoned = Guid.Parse("a023b000-0000-4000-8000-0000000000f2");
+    private static readonly Guid Lapsed = Guid.Parse("a023b000-0000-4000-8000-0000000000f3");
     private static readonly Guid ActingUser = Guid.Parse("a023b000-0000-4000-8000-0000000000b1");
 
     private const AccessRights Full = AccessRights.Read | AccessRights.Write | AccessRights.Append | AccessRights.AppendTo;
@@ -79,6 +80,8 @@ public sealed class IpStageChangeNonRoutineCloseTests
         _caller.Rows[$"sprk_ipstage_refs({ClosedStage:D})"] = StageRow("CLOSED", Closed, Unspecified, 659490005);
         _caller.Rows[$"sprk_ipclosedreason_refs({NotFiled:D})"] = ReasonRow("NOT_FILED", false, Unspecified);
         _caller.Rows[$"sprk_ipclosedreason_refs({Abandoned:D})"] = ReasonRow("ABANDONED", true, NotActive);
+        // As seeded (sprk_ipclosedreason_ref.json: routine, Not active); DecisionRecordWriterIpCloseTests pins the seed's non-routine set.
+        _caller.Rows[$"sprk_ipclosedreason_refs({Lapsed:D})"] = ReasonRow("LAPSED", false, NotActive);
 
         // The real resolver stamps the person who asked (RecordOwnershipResolver.ResolveOwnerAsync: context.RequestedBy -> CreatedByPerson, which
         // ApplyTo writes as sprk_createdbyperson). The harness's default answer carries no person, so it is echoed here the way the real one does:
@@ -445,5 +448,27 @@ public sealed class IpStageChangeNonRoutineCloseTests
         JsonDocument.Parse(json).RootElement.GetProperty("sprk_lifecycle").GetInt64().Should().Be(Closed);
         _transactions.Should().BeEmpty();
         _asked.Should().BeEmpty("a routine close is decided by Dataverse on the caller's own PATCH");
+    }
+
+    /// <summary>
+    /// Task 064a (task-064-notes.md §4, AC2; owner R8): after the renewal's abandon (W5 ABANDON or a standing DO_NOT_RENEW, whose Decision
+    /// Record is the decision of record), a person closing the right as Lapsed is a ROUTINE close: the caller's own PATCH, with no second
+    /// Decision Record and no writer transaction. The stage route reads no renewal, so nothing about the abandon changes this.
+    /// </summary>
+    [Fact]
+    public async Task AfterTheRenewalsAbandon_ALapsedClose_IsRoutine_WithNoSecondDecisionRecord()
+    {
+        (await Change(new { sprk_stageid = ClosedStage.ToString("D"), sprk_closedreasonid = Lapsed.ToString("D") })).Should().BeOfType<NoContent>();
+
+        var (_, json, _) = _caller.Patches.Should().ContainSingle().Subject;
+        var body = JsonDocument.Parse(json).RootElement;
+        body.GetProperty("sprk_lifecycle").GetInt64().Should().Be(Closed);
+        body.EnumerateObject().Should().Contain(p => p.Name == "sprk_ClosedReasonId@odata.bind"
+                                                   && p.Value.ToString().Contains(Lapsed.ToString("D")));
+        _transactions.Should().BeEmpty();
+        _h.Created.Should().BeEmpty("the abandon's record is the decision of record; the lapse close writes none");
+        _h.Org.Verify(o => o.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+        _asked.Should().BeEmpty();
+        _caller.Rows.Keys.Should().NotContain(k => k.StartsWith("sprk_iprenewal", StringComparison.Ordinal));
     }
 }

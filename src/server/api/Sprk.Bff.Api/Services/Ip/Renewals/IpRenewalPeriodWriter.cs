@@ -22,8 +22,14 @@ internal enum IpRenewalWriteOutcome
     /// <summary>Final: nothing was written, and the caller never retries it. Logged at Warning.</summary>
     Refused,
 
-    /// <summary>Retryable: nothing was written (the lease is held, or a read or write faulted). Logged at Warning; the engine retries.</summary>
+    /// <summary>Retryable: nothing was written (the lease is held, or a read or write faulted), or (W3, code
+    /// <see cref="IpRenewalPeriodRules.StandingPendingCode"/>) the period was written but its standing decision was not yet. Logged at Warning;
+    /// the engine retries, and the re-send finishes what is left.</summary>
     Unavailable,
+
+    /// <summary>W5's standing path only: the right's stored data decides nothing for the period (no standing instruction, ASK, paid by another
+    /// channel, below the from-period, Monitor only), or a user's decision stands. Nothing was written; not an error.</summary>
+    NotDecided,
 }
 
 /// <summary>The outcome, the period's row id and a stable code (ids and codes only, ADR-015).</summary>
@@ -82,6 +88,7 @@ internal sealed class IpRenewalPeriodWriter
     internal const string CreatedOnBehalfByColumn = "createdonbehalfby";
     internal const string ModifiedByColumn = "modifiedby";
     internal const string ModifiedOnBehalfByColumn = "modifiedonbehalfby";
+    internal const string VersionColumn = "versionnumber";
 
     internal const string RightTable = IpFamilyInvariant.RightTable;
     internal const string RightIdColumn = "sprk_iprightid";
@@ -106,20 +113,24 @@ internal sealed class IpRenewalPeriodWriter
     [
         CreatedByColumn, CreatedOnBehalfByColumn, ModifiedByColumn, ModifiedOnBehalfByColumn, RightColumn, DesignItemColumn, PeriodColumn,
         PeriodsCoveredColumn, OutcomeColumn, BasisDateColumn, BasisKindColumn, DueDateColumn, GraceEndColumn, InstructionDeadlineColumn,
-        RuleRefColumn, RuleVersionColumn,
+        RuleRefColumn, RuleVersionColumn, VersionColumn,
     ];
 
     private readonly IGenericEntityService _entities;
     private readonly IRecordOwnershipResolver _ownership;
     private readonly IScheduledJobLease _lease;
+    private readonly IpRenewalDecisionWriter _decisions;
     private readonly ILogger<IpRenewalPeriodWriter> _logger;
 
+    /// <param name="decisions">W5, for the post-commit standing hand-off (<see cref="HandOffStandingAsync"/>).</param>
     public IpRenewalPeriodWriter(
-        IGenericEntityService entities, IRecordOwnershipResolver ownership, IScheduledJobLease lease, ILogger<IpRenewalPeriodWriter> logger)
+        IGenericEntityService entities, IRecordOwnershipResolver ownership, IScheduledJobLease lease, IpRenewalDecisionWriter decisions,
+        ILogger<IpRenewalPeriodWriter> logger)
     {
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
         _ownership = ownership ?? throw new ArgumentNullException(nameof(ownership));
         _lease = lease ?? throw new ArgumentNullException(nameof(lease));
+        _decisions = decisions ?? throw new ArgumentNullException(nameof(decisions));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -127,10 +138,34 @@ internal sealed class IpRenewalPeriodWriter
     internal static string LeaseIdOf(Guid rightId) => $"ip-renewal-write:{rightId:D}";
 
     /// <summary>
-    /// Writes the engine's <paramref name="period"/> (W3). Never throws for a Dataverse fault: a fault is
-    /// <see cref="IpRenewalWriteOutcome.Unavailable"/>. Cancellation is rethrown.
+    /// Writes the engine's <paramref name="period"/> (W3), then, after the commit and outside W3's lease, hands the period to W5's standing
+    /// path (<see cref="HandOffStandingAsync"/>). Never throws for a Dataverse fault: a fault is <see cref="IpRenewalWriteOutcome.Unavailable"/>.
+    /// Cancellation is rethrown.
     /// </summary>
     internal async Task<IpRenewalWriteResult> WriteAsync(IpRenewalPeriod period, CancellationToken ct)
+    {
+        var result = await WritePeriodAsync(period, ct).ConfigureAwait(false);
+        return result.Outcome is IpRenewalWriteOutcome.Written or IpRenewalWriteOutcome.Updated or IpRenewalWriteOutcome.AlreadyWritten
+            ? await HandOffStandingAsync(period, result, ct).ConfigureAwait(false)
+            : result;
+    }
+
+    /// <summary>
+    /// Task 064a (uac-r2 ruling on the 064a stop point, condition 2): THE standing hand-off, after W3's own commit, for the period just
+    /// written or re-sent. It names the renewal id and nothing else (condition 3). W3's result stands, except when the standing path is
+    /// Unavailable: then W3 answers Unavailable <see cref="IpRenewalPeriodRules.StandingPendingCode"/>, so the engine re-sends the period, this
+    /// method runs again on the AlreadyWritten re-send, and W5 finds its keyed record and finishes the row (the resume trigger; a process crash
+    /// in between is the same: the engine never got a result and re-sends). A standing refusal is final and stays W5's (logged there).
+    /// </summary>
+    private async Task<IpRenewalWriteResult> HandOffStandingAsync(IpRenewalPeriod period, IpRenewalWriteResult result, CancellationToken ct)
+    {
+        var standing = await _decisions.RecordStandingDecisionAsync(IpRenewalDecisionInput.ForStanding(result.RenewalId), ct).ConfigureAwait(false);
+        return standing.Outcome == IpRenewalWriteOutcome.Unavailable
+            ? Unavailable(period, result.RenewalId, IpRenewalPeriodRules.StandingPendingCode, null)
+            : result;
+    }
+
+    private async Task<IpRenewalWriteResult> WritePeriodAsync(IpRenewalPeriod period, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(period);
         var id = IpRenewalPeriodRules.RowIdOf(period.RightId, period.DesignItemId, period.PeriodNumber);
@@ -212,8 +247,24 @@ internal sealed class IpRenewalPeriodWriter
 
                     return Done(IpRenewalWriteOutcome.AlreadyWritten, period, id, decision.Code);
                 case IpRenewalDecisionKind.Update:
-                    await _entities.ExecuteTransactionAsync(
-                        [new UpdateRequest { Target = UpdateTarget(period, id) }, .. RightUpdate(period)], ct).ConfigureAwait(false);
+                    // Task 064a (uac-r2 U6): the update is conditional on the version read, so a row W5 decided in between is never
+                    // overwritten: a mismatch is retryable (Unavailable ip_renewal.changed), and the re-send reads and judges it again. No
+                    // version read means no condition can be set: nothing is written blind.
+                    if (atId?.RowVersion is not { Length: > 0 } version)
+                        return Unavailable(period, id, IpRenewalPeriodRules.UnavailableCode, null);
+                    try
+                    {
+                        await _entities.ExecuteTransactionAsync(
+                            [
+                                new UpdateRequest { Target = UpdateTarget(period, id, version), ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches },
+                                .. RightUpdate(period),
+                            ], ct).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (DataverseConcurrencyFault.IsVersionMismatch(ex))
+                    {
+                        return Unavailable(period, id, IpRenewalPeriodRules.ChangedCode, ex);
+                    }
+
                     if (decision.Restored)
                     {
                         _logger.LogWarning("[IP-RENEWAL] engine values restored | RightId: {RightId} | RenewalId: {RenewalId} | Code: {Code}",
@@ -272,10 +323,11 @@ internal sealed class IpRenewalPeriodWriter
         return true;
     }
 
-    /// <summary>The update of an open row: the engine-only columns only, never the owner, basis facts or any user column.</summary>
-    private static Entity UpdateTarget(IpRenewalPeriod period, Guid id)
+    /// <summary>The update of an open row: the engine-only columns only, never the owner, basis facts or any user column; conditional on
+    /// <paramref name="version"/>, the row version read (task 064a).</summary>
+    private static Entity UpdateTarget(IpRenewalPeriod period, Guid id, string version)
     {
-        var row = new Entity(Table, id);
+        var row = new Entity(Table, id) { RowVersion = version };
         SetEngineColumns(row, period);
         return row;
     }
@@ -362,6 +414,7 @@ internal sealed class IpRenewalPeriodWriter
         InstructionDeadline = DateOf(e, InstructionDeadlineColumn),
         EngineRuleRef = e.GetAttributeValue<string>(RuleRefColumn),
         EngineRuleVersion = e.GetAttributeValue<string>(RuleVersionColumn),
+        RowVersion = e.RowVersion,
     };
 
     private static DateOnly? DateOf(Entity e, string column) =>

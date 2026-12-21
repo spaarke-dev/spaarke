@@ -67,6 +67,12 @@ internal static partial class RecordTableRules
         // Task 029d (uac-r2 ruling, design-4043 §7 (d)): the landing columns are the import writer's on every IP record table.
         IReadOnlyList<string> landing = IpLanding.Columns;
 
+        // Task 064a (uac-r2 review 1, F4): the standing renewal instruction, its from-period and the renewal scope decide what W5 writes on
+        // every open period of every right they reach (a family's DO_NOT_RENEW abandons them all). On the family and the right they are the
+        // typed instruction path's alone (task 064c): refused to every generic create and update (an Update Record node, an output mapping,
+        // Repair, a caller's body) and never mapped (create-time mapping skips them; a field-mapping push refuses a rule aimed at one).
+        string[] renewalInstruction = Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionWriter.InstructionColumns;
+
         // Task 030 (uac-r2 conditions §3a): the family is a secure ROOT (SecureChildLineage.NonGrantRoots). Its secure flag and
         // access columns are Spaarke's: refused in a caller's create (walls are task 031's typed writer) and never mapped; a
         // root's kind refuses them to the generic update writers (ParentLineage.SecureRootColumns); field-secured in Dataverse
@@ -78,8 +84,8 @@ internal static partial class RecordTableRules
             TableServerOwnedColumns = Columns([.. SecureRootAccessColumns]),
             // Task 024 (FR-15): a user may type the family's number when creating it (it must be unique: the key refuses a held
             // one), so the display number is fixed after create instead of writer-only; its key copy and the alias stay the server's.
-            WriterOnlyColumns = Columns([IpReferenceNumberAllocator.NormColumn, IpReferenceNumberAllocator.AliasColumn, .. landing]),
-            MappingProtectedColumns = Columns(["ownerid", .. referenceNumber, .. SecureRootAccessColumns, .. landing]),
+            WriterOnlyColumns = Columns([IpReferenceNumberAllocator.NormColumn, IpReferenceNumberAllocator.AliasColumn, .. landing, .. renewalInstruction]),
+            MappingProtectedColumns = Columns(["ownerid", .. referenceNumber, .. SecureRootAccessColumns, .. landing, .. renewalInstruction]),
             FixedAfterCreateColumns = Columns([IpIdentity.IpTypeColumn, IpReferenceNumberAllocator.NumberColumn]),
             PreWriteRules = [IpReferenceNumberAllocator.Rule],
         };
@@ -113,12 +119,13 @@ internal static partial class RecordTableRules
             WriterOnlyColumns = Columns(
             [
                 .. IpStatusRules.DerivedColumns, .. referenceNumber, IpFieldOwnership.LocalFieldsColumn, .. landing, .. IpWizardRunKeyRoute.Columns,
-                Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter.NextRenewalDateColumn,
+                Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter.NextRenewalDateColumn, .. renewalInstruction,
             ]),
             MappingProtectedColumns = Columns(
             [
                 .. IpStatusRules.DerivedColumns, familyStamp, .. referenceNumber, .. IpIdentity.DerivedColumns, IpFieldOwnership.LocalFieldsColumn,
                 .. landing, .. IpWizardRunKeyRoute.Columns, Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter.NextRenewalDateColumn,
+                .. renewalInstruction,
             ]),
             // Task 023 (DEF-8, decided 2026-12-08 on the owner's E1 pattern: lock + typed change, no generic update hook): the stage and
             // closed reason move only through the typed stage change; the procedural parent and the fact columns the classification reads
@@ -239,8 +246,10 @@ internal static partial class RecordTableRules
             Table = "sprk_iprenewal",
             Kind = RecordTableKind.Child,
             TableServerOwnedColumns = Columns(familyStamp),
-            WriterOnlyColumns = Columns([.. landing, "sprk_decidedbyid"]),
-            MappingProtectedColumns = Columns([familyStamp, .. landing, "sprk_decidedbyid"]),
+            // Task 064a (uac-r2 U5): all eight W5 columns (decision, actor, decided by and on, reason, outcome, pipeline, paid on) are the W5
+            // writer's alone, and never mapped (IpRenewalW5ColumnGuardTests).
+            WriterOnlyColumns = Columns([.. landing, .. Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionRules.W5Columns]),
+            MappingProtectedColumns = Columns([familyStamp, .. landing, .. Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionRules.W5Columns]),
             FixedAfterCreateColumns = Columns([familyStamp, Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalRules.RightColumn]),
             GenericCreateOnlyRefused = true,
             GenericDeleteOnlyRefused = true,

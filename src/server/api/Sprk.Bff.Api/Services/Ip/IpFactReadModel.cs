@@ -726,6 +726,24 @@ internal static class IpFactCodes
         _ => null,
     };
 
+    // Renewal scope (global choice sprk_iprenewalscope, on sprk_ipright and sprk_ipfamily): Engine-managed, Monitor only, Off.
+    internal const long RenewalScopeEngineManaged = 659490000;
+    internal const long RenewalScopeMonitorOnly = 659490001;
+    internal const long RenewalScopeOff = 659490002;
+
+    /// <summary>
+    /// Task 064a (uac-r2 U8(b): ONE resolved value from one helper; owner O4): the renewal scope of a right, its own value over its family's,
+    /// then Engine-managed. W5's standing path reads it now (owner O5); task 064c's fact document and W3's Off refusal are to read it here too.
+    /// An unknown option value is treated as Off (fail closed: nothing is decided on a value this code does not know).
+    /// </summary>
+    internal static long ResolveRenewalScope(long? right, long? family) => (right ?? family) switch
+    {
+        null => RenewalScopeEngineManaged,
+        RenewalScopeEngineManaged => RenewalScopeEngineManaged,
+        RenewalScopeMonitorOnly => RenewalScopeMonitorOnly,
+        _ => RenewalScopeOff,
+    };
+
     // Renewal outcome (sprk_iprenewal.sprk_outcome, local choice): Paid, Paid by another channel, Not payable, Abandoned, Cancelled, On hold.
     internal const long OutcomePaid = 100000000;
     internal const long OutcomePaidOtherChannel = 100000001;
