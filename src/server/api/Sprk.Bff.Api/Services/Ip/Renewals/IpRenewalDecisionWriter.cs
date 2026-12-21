@@ -309,7 +309,7 @@ internal sealed class IpRenewalDecisionWriter
 
                             // The row's decided-on is the record's (on a resume, the existing record's): 064f pairs them on it. It must be strictly
                             // after the row's (task 064g); the record was keyed on this row, so a resume of it always is.
-                            if (record!.DecidedOn is not { } recordOn || (row.DecidedOn is { } rowOn && recordOn <= IpRenewalDecisionKey.ToStoredSecond(rowOn)))
+                            if (record!.DecidedOn is not { } recordOn || !IpRenewalDecisionRules.IsAfterRow(recordOn, row))
                                 return Unapplied(recordId, Refused(input, IpRenewalDecisionRules.DecisionRecordInvalidCode));
                             standingRecord = recordId;
                             standingRecordOn = recordOn;
@@ -344,7 +344,8 @@ internal sealed class IpRenewalDecisionWriter
                             : null;
                         if (IpRenewalDecisionRules.RecordProblem(input, row, record, rightId, writer) is { } problem)
                         {
-                            // A genuine record keyed on the row before it moved (a race, F4): retryable, so the engine re-reads and re-keys.
+                            // A genuine record keyed on the row before it moved (a race, F4): changed. For a person's decision 410 maps it to
+                            // the final decision_stale (never re-keyed automatically: an earlier instruction must not override a newer one).
                             return IpRenewalDecisionRules.IsEarlierTransitionsRecord(input, row, payloadRecord, rightId, writer)
                                 ? Unavailable(input, IpRenewalDecisionRules.ChangedCode, null)
                                 : Refused(input, problem);
@@ -361,20 +362,22 @@ internal sealed class IpRenewalDecisionWriter
 
                     // (4)-(6) The pure rules.
                     verdict = IpRenewalDecisionRules.Decide(input, row, decider, _time.GetUtcNow().UtcDateTime);
-                    if (verdict.LapseDateNoZone)
-                    {
-                        // Task 064g-1 (uac-r2): no office zone, so the lapse date did not close the decision. Visible: ids and code only.
-                        _logger.LogInformation("[IP-RENEWAL-DECISION] {Code} | RightId: {RightId} | RenewalId: {RenewalId}",
-                            IpRenewalDecisionRules.LapseDateNoZoneCode, rightId, input.RenewalId);
-                        OntologyWriterTelemetry.RecordIpRenewalLapseDateNoZone(IpRenewalDecisionRules.LapseDateNoZoneCode);
-                    }
 
-                    // Task 064g: the record and the row share one instant, NextDecidedOn of the payload's time and the row re-read here. A record
-                    // stamped otherwise was made from another row state (the row moved after the engine read it): retryable, the engine re-reads.
-                    if (input.Entry == IpRenewalDecisionEntry.Closure && verdict.Kind == IpRenewalDecisionVerdictKind.Write
-                        && recordOn != IpRenewalDecisionRules.ClosureInstant(input, row))
+                    // Task 064g (uac-r2 review 2 of 064g-1, F4; the standing path's rule): the record and the row share one instant, the
+                    // record's. It must be strictly after the row's stored decided-on, else the record was made from another row state (the row
+                    // moved after the engine read it): retryable, the engine re-reads. Equality with NextDecidedOn of the payload's time is NOT
+                    // required: a resume with a later OccurredAt finds the record keyed on this row, still at its first stamp, and must land.
+                    if (input.Entry == IpRenewalDecisionEntry.Closure && verdict.Kind == IpRenewalDecisionVerdictKind.Write)
                     {
-                        return Unavailable(input, IpRenewalDecisionRules.ChangedCode, null);
+                        if (!IpRenewalDecisionRules.IsAfterRow(recordOn, row))
+                            return Unavailable(input, IpRenewalDecisionRules.ChangedCode, null);
+                        verdict = verdict with
+                        {
+                            Columns = new Dictionary<string, object?>(verdict.Columns, StringComparer.Ordinal)
+                            {
+                                [IpRenewalDecisionRules.DecidedOnColumn] = recordOn,
+                            },
+                        };
                     }
                 }
 
@@ -425,6 +428,15 @@ internal sealed class IpRenewalDecisionWriter
                     if (input.Entry == IpRenewalDecisionEntry.Standing && attempt < IpRenewalDecisionRules.StandingMaxAttempts)
                         continue;
                     return Unapplied(standingRecord, Unavailable(input, IpRenewalDecisionRules.ChangedCode, ex));
+                }
+
+                if (verdict.LapseDateNoZone)
+                {
+                    // Task 064g-1 (uac-r2): no office zone, so the lapse date did not close the decision. Counted once the write has landed
+                    // (uac-r2 review 2, K: a refused or retried attempt is not counted). Visible: ids and code only.
+                    _logger.LogInformation("[IP-RENEWAL-DECISION] {Code} | RightId: {RightId} | RenewalId: {RenewalId}",
+                        IpRenewalDecisionRules.LapseDateNoZoneCode, rightId, input.RenewalId);
+                    OntologyWriterTelemetry.RecordIpRenewalLapseDateNoZone(IpRenewalDecisionRules.LapseDateNoZoneCode);
                 }
 
                 return Done(IpRenewalWriteOutcome.Written, input, rightId, verdict.Code);

@@ -36,6 +36,7 @@ public sealed class IpRenewalStandingRulesTests
         RightId = Right,
         Decision = decision,
         DecisionActor = actor,
+        DecidedBy = actor == IpRenewalDecisionRules.ActorUser ? Writer : null, // the person a user row names (F1: a repeat is the same person)
         Outcome = outcome,
         RowVersion = "1",
     };
@@ -207,6 +208,54 @@ public sealed class IpRenewalStandingRulesTests
         verdict.LapseDateNoZone.Should().BeTrue("coded and counted by the writer");
         IpRenewalDecisionRules.Decide(input, row with { Outcome = IpFactCodes.OutcomePaid }, Writer, NowUtc.AddYears(1)).Code
             .Should().Be(IpRenewalDecisionRules.DecisionClosedCode, "Paid still closes");
+    }
+
+    // uac-r2 review 2 of 064g-1, F4: the record's decided-on need only exist and be strictly after the row's, to the stored second.
+    [Theory]
+    [InlineData(null, "2026-05-02T09:30:00Z", false)]
+    [InlineData("2026-05-02T09:30:00Z", "2026-05-02T09:30:00Z", false)]
+    [InlineData("2026-05-02T09:30:00Z", "2026-05-02T09:30:00.900Z", false)] // the row's sub-second part is not stored
+    [InlineData("2026-05-02T09:29:59Z", "2026-05-02T09:30:00Z", false)]
+    [InlineData("2026-05-02T09:30:01Z", "2026-05-02T09:30:00.900Z", true)]
+    [InlineData("2026-05-02T10:31:00Z", "2026-05-02T09:30:00Z", true)]
+    [InlineData("2026-05-02T09:30:00Z", null, true)]
+    public void ARecordsDecidedOn_MayBecomeTheRows_OnlyWhenStrictlyAfterIt(string? recordOn, string? rowOn, bool after)
+    {
+        static DateTime? At(string? v) => v is null ? null
+            : DateTime.Parse(v, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal);
+        IpRenewalDecisionRules.IsAfterRow(At(recordOn), Row(null, null, null) with { DecidedOn = At(rowOn) }).Should().Be(after);
+    }
+
+    // uac-r2 review 1 of 064g-1, F1: the same decision by ANOTHER person is a change, not a repeat.
+    [Fact]
+    public void TheSameDecision_ByAnotherPerson_IsWritten_NotAlreadyWritten()
+    {
+        var input = IpRenewalDecisionInput.ForClosure(Renewal, IpRenewalDecisionKey.Pay,
+            IpRenewalDecisionKey.EngineRecordIdOf(Renewal, IpRenewalDecisionRules.DecisionPay, null, IpRenewalDecisionKey.Pay), null, Now);
+        var row = Row(IpRenewalDecisionRules.DecisionPay, IpRenewalDecisionRules.ActorUser);
+
+        IpRenewalDecisionRules.Decide(input, row, Writer, NowUtc).Kind.Should().Be(IpRenewalDecisionVerdictKind.AlreadyWritten);
+        var other = IpRenewalDecisionRules.Decide(input, row, Guid.NewGuid(), NowUtc);
+        other.Code.Should().Be(IpRenewalDecisionRules.WrittenCode);
+        other.Columns[IpRenewalDecisionRules.DecidedByColumn].Should().BeOfType<EntityReference>().Which.Id.Should().NotBe(Writer);
+    }
+
+    // uac-r2 review 1 of 064g-1, K1: a decided row whose actor was blanked natively fails closed; the standing path never re-decides it.
+    [Theory]
+    [InlineData(null)]
+    [InlineData(IpRenewalDecisionRules.ActorUser)]
+    public void AStandingInstruction_NeverReDecides_ADecidedRowNotSetByAStandingInstruction(long? actor)
+    {
+        foreach (var decision in new[] { IpRenewalDecisionRules.DecisionPay, IpRenewalDecisionRules.DecisionHold, IpRenewalDecisionRules.DecisionAbandon })
+        {
+            var verdict = IpRenewalDecisionRules.DecideStanding(Row(decision, actor), IpRenewalDecisionKey.DoNotRenew, Now);
+            verdict.Code.Should().Be(IpRenewalDecisionRules.StandingSkipUserDecidedCode, $"decision {decision}, actor {actor}");
+        }
+
+        IpRenewalDecisionRules.DecideStanding(Row(IpRenewalDecisionRules.DecisionPay, IpRenewalDecisionRules.ActorStanding), IpRenewalDecisionKey.DoNotRenew, Now)
+            .Code.Should().NotBe(IpRenewalDecisionRules.StandingSkipUserDecidedCode, "must not fire: a standing instruction's own decision may change");
+        IpRenewalDecisionRules.DecideStanding(Row(IpRenewalDecisionRules.DecisionUndecided, null), IpRenewalDecisionKey.DoNotRenew, Now)
+            .Code.Should().Be(IpRenewalDecisionRules.WrittenCode, "must not fire: undecided");
     }
 
     [Fact]

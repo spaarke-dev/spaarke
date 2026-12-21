@@ -62,7 +62,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     }
 
     [Fact]
-    public async Task ARecordNotStampedAtTheInstantW5Recomputes_IsUnavailableChanged_AndNothingIsWritten()
+    public async Task ARecordNotStampedAfterTheRow_IsUnavailableChanged_AndNothingIsWritten()
     {
         await Decide(IpRenewalDecisionKey.Pay);
         // Keyed on the row as it stands (prior PAY at At), but stamped At: not strictly later. Made from another row state.
@@ -73,6 +73,55 @@ public sealed partial class IpRenewalDecisionWriterTests
         result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Renewal, IpRenewalDecisionRules.ChangedCode));
         _transactions.Should().ContainSingle("only the Pay");
         Option(Row, "sprk_decision").Should().Be(IpRenewalDecisionRules.DecisionPay);
+    }
+
+    // uac-r2 review 2 of 064g-1, F4 (must fire): the row write failed, so the record keeps its first stamp (At + 1 s). The engine resumes with
+    // a later OccurredAt; NextDecidedOn of that is another value, and the old equality check answered changed every time (on 410: the final
+    // decision_stale). The record is keyed on this row and strictly after it: the resume lands, on the record's decided-on.
+    [Theory]
+    [InlineData(5)]
+    [InlineData(60)]
+    public async Task AClosureResumedWithALaterOccurredAt_Lands_OnTheRecordsFirstStamp(int laterBySeconds)
+    {
+        await Decide(IpRenewalDecisionKey.Pay);
+        var hold = EngineRecord(IpRenewalDecisionKey.Hold); // stamped At + 1 s
+        _beforeApply = () =>
+        {
+            _beforeApply = null;
+            Row.RowVersion = IpRenewalPeriodWriterTests.NextVersion(Row.RowVersion); // the row write fails; the record stands
+        };
+        (await Decide(IpRenewalDecisionKey.Hold, recordId: hold)).Code.Should().Be(IpRenewalDecisionRules.ChangedCode);
+
+        var resumed = await Decide(IpRenewalDecisionKey.Hold, recordId: hold, at: At.AddSeconds(laterBySeconds));
+
+        resumed.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Written, Renewal, IpRenewalDecisionRules.WrittenCode));
+        Option(Row, "sprk_decision").Should().Be(IpRenewalDecisionRules.DecisionHold);
+        DecidedOn.Should().Be(At.UtcDateTime.AddSeconds(1), "the row takes the record's decided-on, which 064f pairs on");
+        (await Decide(IpRenewalDecisionKey.Hold, recordId: hold, at: At.AddSeconds(laterBySeconds + 1))).Outcome
+            .Should().Be(IpRenewalWriteOutcome.AlreadyWritten);
+    }
+
+    // uac-r2 review 1 of 064g-1, F1 (must fire): A decides Pay, then B's genuine Pay arrives. It is B's own change, never "already written".
+    [Fact]
+    public async Task AnotherPersonsSameDecision_IsWrittenAsItsOwnChange_TheRowNamesThem_AndTheirRecordIsPaired()
+    {
+        await Decide(IpRenewalDecisionKey.Pay);
+        var payOn = DecidedOn;
+        var other = Guid.Parse("b0b0b0b0-0000-0000-0000-00000000000b");
+        var theirs = EngineRecord(IpRenewalDecisionKey.Pay, change: r => r["sprk_confirmedby"] = new EntityReference("systemuser", other),
+            at: At.AddMinutes(1));
+
+        var result = await Decide(IpRenewalDecisionKey.Pay, recordId: theirs, at: At.AddMinutes(1));
+
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Written, Renewal, IpRenewalDecisionRules.WrittenCode));
+        Row.GetAttributeValue<EntityReference>(IpRenewalDecisionRules.DecidedByColumn).Id.Should().Be(other, "the row names the person whose decision it holds");
+        DecidedOn.Should().Be(At.UtcDateTime.AddMinutes(1), "paired with their record's decided-on");
+        theirs.Should().Be(IpRenewalDecisionKey.EngineRecordIdOf(Renewal, IpRenewalDecisionRules.DecisionPay, payOn, IpRenewalDecisionKey.Pay),
+            "keyed on the prior decided-on, so unique");
+        _transactions.Should().HaveCount(2);
+
+        // Their own repeat is a no-op.
+        (await Decide(IpRenewalDecisionKey.Pay, recordId: theirs, at: At.AddMinutes(2))).Outcome.Should().Be(IpRenewalWriteOutcome.AlreadyWritten);
     }
 
     [Fact]
@@ -242,6 +291,36 @@ public sealed partial class IpRenewalDecisionWriterTests
         (await Decide(IpRenewalDecisionKey.Pay, at: At.AddDays(3))).Code.Should().Be(IpRenewalDecisionRules.DecisionClosedCode);
     }
 
+    [Fact]
+    public async Task TheNoZoneCount_IsTakenOnlyOnceTheWriteLands_NotForARefusedOrRetriedAttempt()
+    {
+        // uac-r2 review 2 of 064g-1, K: counted after the write, so retries do not inflate it.
+        await Decide(IpRenewalDecisionKey.Abandon, SecretReason);
+        _time.SetUtcNow(new DateTimeOffset(2027, 6, 1, 0, 0, 0, TimeSpan.Zero));
+        var counted = new List<string>();
+        using var listener = ListenTo("ip.renewal.lapse_date_no_zone", counted);
+
+        // Refused: a record not after the row (made from another row state).
+        var stale = EngineRecord(IpRenewalDecisionKey.Pay, change: r => r["sprk_decidedon"] = At.UtcDateTime);
+        (await Decide(IpRenewalDecisionKey.Pay, recordId: stale)).Code.Should().Be(IpRenewalDecisionRules.ChangedCode);
+        // Retried: the row write meets another version.
+        var pay = EngineRecord(IpRenewalDecisionKey.Pay, at: At.AddDays(1));
+        _beforeApply = () =>
+        {
+            _beforeApply = null;
+            Row.RowVersion = IpRenewalPeriodWriterTests.NextVersion(Row.RowVersion);
+        };
+        (await Decide(IpRenewalDecisionKey.Pay, recordId: pay, at: At.AddDays(1))).Code.Should().Be(IpRenewalDecisionRules.ChangedCode);
+        counted.Should().BeEmpty("nothing has been written yet");
+
+        (await Decide(IpRenewalDecisionKey.Pay, recordId: pay, at: At.AddDays(1))).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+        counted.Should().ContainSingle().Which.Should().Be(IpRenewalDecisionRules.LapseDateNoZoneCode);
+
+        // A repeat of the landed decision is AlreadyWritten: not counted again.
+        (await Decide(IpRenewalDecisionKey.Pay, recordId: pay, at: At.AddDays(1))).Outcome.Should().Be(IpRenewalWriteOutcome.AlreadyWritten);
+        counted.Should().ContainSingle();
+    }
+
     // =====================================================================================
     // No stage moves in 064g-1 (uac-r2 pin; 064g-2 lands the Will-lapse move and its restore together, with 064f)
     // =====================================================================================
@@ -306,7 +385,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     }
 
     [Fact]
-    public void W3sAfterAbandon_JudgesThePriorPeriodsCurrentDecision_NotAnyPastAbandon()
+    public void W3sAfterAbandon_JudgesThePriorPeriodsCurrentState_EitherSignal_NotAPastReversedAbandon()
     {
         var prior = new IpRenewalRow { Id = Renewal, CreatedBy = Me, RightId = Right, PeriodNumber = 4 };
         IpRenewalDecision Next(IpRenewalRow row) => IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(5), Me, null, [row]);
@@ -316,7 +395,9 @@ public sealed partial class IpRenewalDecisionWriterTests
         Next(prior with { Decision = IpRenewalDecisionRules.DecisionAbandon, Outcome = null }).Code
             .Should().Be(IpRenewalPeriodRules.AfterAbandonCode, "the decision governs, whatever the outcome");
         Next(prior with { Decision = IpRenewalDecisionRules.DecisionPay, Outcome = IpFactCodes.OutcomeAbandoned }).Code
-            .Should().NotBe(IpRenewalPeriodRules.AfterAbandonCode, "a reversed Abandon (now Pay) is not judged by a past Abandon");
+            .Should().Be(IpRenewalPeriodRules.AfterAbandonCode, "either signal (uac-r2 K2): an edited row, decision Pay with outcome Abandoned, fails closed");
+        Next(prior with { Decision = IpRenewalDecisionRules.DecisionPay, Outcome = null }).Code
+            .Should().NotBe(IpRenewalPeriodRules.AfterAbandonCode, "a reversed Abandon (now Pay, outcome cleared by W5) is not judged by a past Abandon");
         Next(prior with { Decision = null, Outcome = IpFactCodes.OutcomeAbandoned }).Code
             .Should().Be(IpRenewalPeriodRules.AfterAbandonCode, "no decision: the outcome, fail closed");
     }

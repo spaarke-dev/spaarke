@@ -282,14 +282,13 @@ internal static class IpRenewalPeriodRules
         return new IpRenewalDecision(IpRenewalDecisionKind.Create, WrittenCode);
     }
 
-    /// <summary>Task 064g: whether a row's current decision is an Abandon. Its decision when it has one (Pay or Hold after a reversed Abandon is
-    /// not); a row with no decision, by its outcome Abandoned.</summary>
+    /// <summary>Task 064g: whether a row's current decision is an Abandon: EITHER signal, decision Abandon or outcome Abandoned, as W5's
+    /// <see cref="IpRenewalDecisionRules.IsAbandoned"/> (uac-r2 review 1 of 064g-1, K2: fail closed on a natively edited row). A reversed Abandon
+    /// is not: W5 clears the outcome when a decision leaves Abandon.</summary>
     internal static bool IsCurrentlyAbandoned(IpRenewalRow row)
     {
         ArgumentNullException.ThrowIfNull(row);
-        return row.Decision is null or IpRenewalDecisionRules.DecisionUndecided
-            ? row.Outcome == IpFactCodes.OutcomeAbandoned
-            : row.Decision == IpRenewalDecisionRules.DecisionAbandon;
+        return row.Decision == IpRenewalDecisionRules.DecisionAbandon || row.Outcome == IpFactCodes.OutcomeAbandoned;
     }
 
     /// <summary>

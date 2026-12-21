@@ -15,17 +15,17 @@ Branch `ip-r1/task-064g`, cut from `work/spaarke-ip-module-r1` at 72b6de3d75 (06
 | | Before (064a) | After (064g-1) |
 |---|---|---|
 | Order | Forward only: undecided < Hold < Pay < Abandon. Back or sideways was `ip_renewal.decision_order`; Abandon was final (`decision_closed`, outcome not open) | Any direction between Pay, Hold and Abandon (D-21a). `decision_order` is gone |
-| Same decision again by a person | `decision_order` (other time), AlreadyWritten (same time) | No-op: AlreadyWritten `ip_renewal.decision_already_written`, nothing written (rules-engine: AlreadyRecorded) |
+| Same decision again by a person | `decision_order` (other time), AlreadyWritten (same time) | By the SAME person (`row.DecidedBy` is the record's confirmed-by): a no-op, AlreadyWritten `ip_renewal.decision_already_written`, nothing written (rules-engine: AlreadyRecorded). By ANOTHER person (uac-r2 review 1, F1): written as its own change, with its own record (keyed on the prior decided-on, so unique), and the row names them |
 | Closed | Outcome not open (Paid, Paid other channel, Abandoned, Not payable, Cancelled) | `IpRenewalDecisionRules.IsDecisionClosed`: Paid or Paid other channel; dead (Not payable, Cancelled); the row's pipeline Lapsed; OR the right Closed with closed reason LAPSED (fail closed on either). Checked BEFORE any outcome write. Applies to closure, outcome and standing entries |
 | Leaving Abandon | Impossible | Allowed until the lapse date: grace end, else due date, else (neither) closed. Both are office-local calendar dates (rules-engine), so the date has passed once its whole day has ended at local midnight in the office's IANA zone, DST days included (`IpOfficeLocalDate.HasPassed`, W5's clock; `LapseDatePassed`). After that: `decision_closed`. **No zone, or an invalid one: never closed on the lapse date**, coded and counted `ip_renewal.lapse_date_no_zone` (uac-r2 final ruling; see "Office-local lapse date") |
 | Abandon → Pay | — | Outcome cleared (the period is open again), pipeline Instructed to pay |
 | Abandon → Hold, Pay → Hold | Pay → Hold refused | Outcome On hold. Pipeline goes back to an undecided open period's value, which is **empty (null)**. W3 creates its row without `sprk_pipeline` (`IpRenewalPeriodWriter.CreateAsync`), and the column has no default (`Set-IpRenewalSchema.ps1`, `C 'sprk_pipeline' … ` with Default -1). Undecided/Hold → Hold leaves the pipeline untouched, as in 064a |
-| Stamp | Closure: `ToStoredSecond(OccurredAt)`. Standing: `ToStoredSecond(clock)` | `IpRenewalDecisionKey.NextDecidedOn(nowUtc, priorDecidedOn)`: now to the second, or the prior + 1 s if that is not later. Closure: W5 recomputes it from `OccurredAt` and the row it re-reads under the lease (`IpRenewalDecisionRules.ClosureInstant`). It requires the engine record's `sprk_decidedon` to equal it; a mismatch is Unavailable `ip_renewal.changed`. Standing: W5 asks the record for it; the row takes the read-back record's, which must be strictly after the row's (else `decision_record_invalid`, counted) |
+| Stamp | Closure: `ToStoredSecond(OccurredAt)`. Standing: `ToStoredSecond(clock)` | `IpRenewalDecisionKey.NextDecidedOn(nowUtc, priorDecidedOn)`: now to the second, or the prior + 1 s if that is not later. Closure: W5 recomputes it from `OccurredAt` and the row it re-reads under the lease (`IpRenewalDecisionRules.ClosureInstant`). 410 stamps its record with it. W5 does NOT require equality (uac-r2 review 2, F4): the record's `sprk_decidedon` must exist and be strictly after the row's stored decided-on (`IpRenewalDecisionRules.IsAfterRow`), else Unavailable `ip_renewal.changed`, and the row takes the record's value. So a resume with a later `OccurredAt` lands on the record's first stamp. Standing: W5 asks the record for it; the row takes the read-back record's, by the same rule (else `decision_record_invalid`, counted) |
 | Closure repeat | Row decided-on == payload's `OccurredAt` | Row decided-on == the payload record's `sprk_decidedon` (`IsClosureRepeat`) |
-| Standing vs a person's decision | NothingToDecide `ip_renewal.no_standing_decision`, not counted; a person's Abandon was `decision_closed` | Coded skip `ip_renewal.standing_skip_user_decided`, Information log (ids and code) and counter `ip.renewal.standing_skip` (dimension `code`). In either direction, including a person's Abandon. Judged before the closed check |
+| Standing vs a person's decision | NothingToDecide `ip_renewal.no_standing_decision`, not counted; a person's Abandon was `decision_closed` | Coded skip `ip_renewal.standing_skip_user_decided`, Information log (ids and code) and counter `ip.renewal.standing_skip` (dimension `code`). In either direction, including a person's Abandon. Judged before the closed check. Fires for ANY decided row whose actor is not Standing (uac-r2 review 1, K1): a person's, or one whose actor was blanked natively (fail closed) |
 | Standing leaving Abandon | `decision_closed` | Unchanged: the standing path never leaves Abandon (outcome Abandoned is `decision_closed` for it). Only a person does, through 410's route |
 | Standing retries | Implicit (`attempt == 1`) | `IpRenewalDecisionRules.StandingMaxAttempts = 2`: one write plus one retry on a version mismatch, then Unavailable `changed` (W3 answers `standing_pending`) |
-| W3 `after_abandon` | The prior period's outcome Abandoned | The prior period's CURRENT decision (`IpRenewalPeriodRules.IsCurrentlyAbandoned`): decision Abandon refuses; Pay or Hold does not, whatever the outcome; a row with no decision falls back to outcome Abandoned (fail closed). W3 now reads `sprk_decision` (read only) |
+| W3 `after_abandon` | The prior period's outcome Abandoned | The prior period's CURRENT state (`IpRenewalPeriodRules.IsCurrentlyAbandoned`): EITHER signal, decision Abandon or outcome Abandoned, refuses, as W5's `IsAbandoned` (uac-r2 review 1, K2: a natively edited row, decision Pay with outcome Abandoned, fails closed). A reversed Abandon does not: W5 clears its outcome. W3 now reads `sprk_decision` (read only) |
 | Stage | Seam, adds nothing | Unchanged (see "No stage work") |
 
 ### Knock-ons of a reopened period (checked)
@@ -58,8 +58,8 @@ Branch `ip-r1/task-064g`, cut from `work/spaarke-ip-module-r1` at 72b6de3d75 (06
   - The column, when added to the row, is writer-only and mapping-protected (the same treatment as W5's columns: the generic update paths refuse it, field mapping cannot fill it, and `IpRenewalW5ColumnGuardTests` pins who may name it).
 
 ## Bindings for rules task 410 (relay to rules-engine-r1)
-- **The stamp (contract change).** 410 reads the row's `sprk_decision` and `sprk_decidedon` (as already bound) and stamps its record's `sprk_decidedon` with `IpRenewalDecisionKey.NextDecidedOn(its now, row decided-on)`. It may pass either its raw now or that instant as `OccurredAt`. W5 recomputes `NextDecidedOn(OccurredAt, row decided-on)` from the row it re-reads under the lease, and requires the record's value to equal it. Otherwise it answers Unavailable `ip_renewal.changed` (the row moved; re-read and re-key).
-- **`changed` → `decision_stale`.** On 410's user route, W5's Unavailable `ip_renewal.changed` maps to the final `ip_renewal.decision_stale`; the standing path retries instead. No IP route maps it: the mapping lives in engine code, so it is NOTED here only. W5 still answers `changed`.
+- **The stamp (contract change).** 410 reads the row's `sprk_decision` and `sprk_decidedon` (as already bound) and stamps its record's `sprk_decidedon` with `IpRenewalDecisionKey.NextDecidedOn(its now, row decided-on)`. It may pass either its raw now or that instant as `OccurredAt`. **W5 no longer requires equality** (uac-r2 review 2 of 064g-1, F4: after a failed row write the record keeps its first stamp, and a resume with a later `OccurredAt` recomputed another value, so it answered `changed` every time, which 410 makes the final `decision_stale`; a probe confirmed it at +5 s and +60 s). W5 requires the record's `sprk_decidedon` to exist and be strictly after the row's stored decided-on (the standing path's rule, `IpRenewalDecisionRules.IsAfterRow`), else Unavailable `ip_renewal.changed`; the row then takes the record's value. Equality added nothing to uniqueness: the id is already keyed on the prior state.
+- **`changed` → `decision_stale`.** On 410's user route, W5's Unavailable `ip_renewal.changed` maps to the final `ip_renewal.decision_stale`: the person re-reads and decides again. Only the standing path and a re-send of the same payload retry. A person's decision is never re-keyed automatically, which could let an earlier instruction override a newer decision (uac-r2 review 1, comment wording; the code comments say so now). No IP route maps it: the mapping lives in engine code, so it is NOTED here only. W5 still answers `changed`.
 - **Same decision again:** a no-op on the engine side (AlreadyRecorded, no record). If one reaches W5 anyway, W5 answers AlreadyWritten and writes nothing.
 - **The caller's Write on the RIGHT** (#4414, agreed by uac-r2; coordinator 2026-12-21):
   - 410's route checks it, as the caller, on EVERY move away from Abandon (Abandon → Pay, Abandon → Hold), starting now, before 064g-2's restore exists.
@@ -74,6 +74,7 @@ Added to `ip-will-lapse-sweep-design.md`, section "Bindings from task 064g-1":
 - the sweep race (same lease, re-read, current decision still Abandon at the paired decided-on, version-conditional write, `skip.reversed` test);
 - the merge condition (064g-2 lands before or with 064f);
 - why the grace-end close in W5 always precedes the sweep's lapse (both use `IpOfficeLocalDate.HasPassed`);
+- the record pairing (uac-r2 review 2 of 064g-1): match on renewal, decided-on AND action code; when several match, the one whose `priorDecidedOn` fact is latest (unique); and the record's decider (confirmed-by) must equal the row's decided-by. Storing the record id on the row was considered and NOT chosen: the tie-break needs no new column;
 - no zone or an invalid one: the sweep never lapses, a coded, counted skip mirroring `lapse_date_no_zone`.
 
 ## Codes
@@ -93,6 +94,7 @@ Added to `ip-will-lapse-sweep-design.md`, section "Bindings from task 064g-1":
 - **Changed:** `IpRenewalDecisionRules.Decide(input, row, decider)` → `Decide(input, row, decider, DateTime nowUtc)` (first `DateOnly todayUtc` at a1cc000998; `DateTime nowUtc` from the office-local fix).
 - **New (office-local fix):** `IpOfficeLocalDate` (`HasPassed(DateOnly, DateTime, string?)`, `HasZone(string?)`, `ZoneOf(string?)`); `IpRenewalDecisionRow.OfficeZoneId` (`string?`); `IpRenewalDecisionVerdict.LapseDateNoZone` (`bool`, init); `IpRenewalDecisionRules.LapseDateNoZoneCode`; `OntologyWriterTelemetry.RecordIpRenewalLapseDateNoZone(string)`.
 - **Changed:** `IpRenewalDecisionRow` gains `Pipeline` (long?) and `RightLapsed` (bool).
+- **New (review round):** `IpRenewalDecisionRules.IsAfterRow(DateTime? recordOn, IpRenewalDecisionRow row) → bool`. `ClosureInstant` is kept (the verdict's default and 410's stamp) but no longer checked for equality.
 - **Removed:** `IpRenewalDecisionRules.DecisionOrderCode`.
 - **New:** `IpRenewalDecisionWriter.LapsedClosedReasonCode` ("LAPSED").
 - W3: `IpRenewalRow` gains `Decision` (long?, read only); new `IpRenewalPeriodRules.IsCurrentlyAbandoned(IpRenewalRow)`.
@@ -133,6 +135,8 @@ Run on `ip-r1/task-064g` (working tree before commit, 2026-12-21).
 
 **Office-local fix** (on efbf6ca849, 2026-12-21): BFF build 0 warnings, 0 errors; the brief's filter 11,575 passed, 0 failed, 10 skipped; `~IpRenewal|~IpFactReadModel|~IpOfficeLocalDate` 483 passed; full ArchTests 3,856 passed, 0 failed; `dotnet format whitespace` on the changed files has no WHITESPACE findings (ENDOFLINE only, from the LF working copy under autocrlf, as on the untouched files). Fail-before: M17 (the UTC date, the old judgement) and M18 (no zone closes, the old fail-closed behaviour) are the pre-fix code; the new tests fail on both.
 
+**uac-r2 reviews 1 and 2 of 064g-1** (on 7558bad679, 2026-12-21): BFF build 0 warnings, 0 errors; the brief's filter 11,589 passed, 0 failed, 10 skipped; `~IpRenewal|~IpFactReadModel|~IpOfficeLocalDate` 497 passed; full ArchTests 3,856 passed, 0 failed; `dotnet format whitespace` on the changed files has no WHITESPACE findings.
+
 **Fail-before.** The 064a tests that pinned the forward-only order (`PayThenAbandonThenPay_IsDecisionClosed`, `HoldThenPay…_AreRefused`, `ASecondPayWithOtherContent_IsRefused…`, the `Orders` theory) were rewritten for D-21a. Each new behaviour is proven failing-before by the mutant that restores the old code (M1, M2, M3, M11, M13, M16 are the 064a behaviours).
 
 ### Mutants
@@ -170,12 +174,30 @@ Each mutant was applied alone, then the suite was run and the file restored; the
 | M22 | stage pin (a): `WillLapseStageMove` returns an operation (an update of the right) | 11 | `NoStageMoves_TheWillLapseSeamAddsNothing_…` (the pin) |
 | M23 | stage pin (b): the Abandon transaction carries an operation on `sprk_ipright`, bypassing the seam | 11 | `NoStageMoves_TheWillLapseSeamAddsNothing_…` (the pin) |
 
+**uac-r2 reviews 1 and 2 of 064g-1** (suite 497 tests). All 9 were killed. M12 (equality not checked) is obsolete: equality is no longer the rule. M24 restores it. M2, M8 and M11 are superseded by M28, M29 and M31/M32 on the changed lines.
+
+| # | Mutant | Failed | Killed by (among others) |
+|---|---|---|---|
+| M24 | closure stamp: equality with `NextDecidedOn` restored (F4) | 2 | `AClosureResumedWithALaterOccurredAt_Lands_OnTheRecordsFirstStamp(5, 60)` (must fire) |
+| M25 | the closure row not stamped with the record's decided-on | 2 | same |
+| M26 | `IsAfterRow`: equal counts as after | 4 | `ARecordsDecidedOn_MayBecomeTheRows_OnlyWhenStrictlyAfterIt`, `ARecordNotStampedAfterTheRow_…` |
+| M27 | no-zone count taken before the write lands (K) | 2 | `TheNoZoneCount_IsTakenOnlyOnceTheWriteLands_…` |
+| M28 | F1: a repeat ignores the person | 2 | `AnotherPersonsSameDecision_IsWrittenAsItsOwnChange_…` (must fire), `TheSameDecision_ByAnotherPerson_…` |
+| M29 | K1: the standing skip only for actor User | 1 | `AStandingInstruction_NeverReDecides_ADecidedRowNotSetByAStandingInstruction(null)` (blank actor) |
+| M30 | K2: W3 abandoned by the decision only | 3 | `W3sAfterAbandon_…_EitherSignal_…`, `APeriodAfterAnAbandonedPeriod_…` |
+| M31 | K2: W3 abandoned by the outcome only | 1 | `W3sAfterAbandon_…_EitherSignal_…` |
+| M32 | K2: the previous rule (the decision governs when set) | 1 | `W3sAfterAbandon_…_EitherSignal_…` (the flipped assertion: decision Pay, outcome Abandoned) |
+
+**Fail-before (F4 and K).** With the previous writer (7558bad679) restored, `AClosureResumedWithALaterOccurredAt_…` (5 s and 60 s) and `TheNoZoneCount_IsTakenOnlyOnce…` failed (3 of 3); with the fix they pass. The existing `ARecordNotStampedAfterTheRow_…` (renamed from `…NotStampedAtTheInstantW5Recomputes…`) still answers `changed`: a record stamped at the row's own decided-on is not strictly after it.
+
 **Stage pin, both cases confirmed (uac-r2).** The pin already failed on (a), via `WillLapseStageMove(Right).Should().BeEmpty()`. For (b) it now also asserts that no request in any transaction targets `sprk_ipright` (by its `Target`, Entity or EntityReference), as well as the single renewal UpdateRequest. `TheStagePin_Fires_WhenTheSeamReturnsAnOperation_OrTheTransactionTargetsTheRight` is its must-fire and must-not-fire control for the target detection.
 
 **Not in 064g-1** (064g-2): the right-Write check (410's route, not W5) and `stage_moved` have no code here, so no mutant.
 
 ## Known limits and open points
 - **No zone until 405.** The row has no office zone column yet, so W5 never closes a move away from Abandon on the lapse date today: every such judgement is counted `ip_renewal.lapse_date_no_zone`, and only Paid or Lapsed close. This is the ruled fail-safe side (uac-r2 final ruling), not a defect; it ends row by row as 405 stores zones.
+- **A valid IANA id the host cannot resolve** falls back to no zone, and is counted (`lapse_date_no_zone`). Accepted: App Service runs on Linux with ICU, which resolves the IANA database; on Windows .NET 10 resolves IANA ids through ICU too.
+- **The no-zone count** is taken only after the row write lands (uac-r2 review 2, K): a refused or version-retried attempt is not counted, nor is an AlreadyWritten repeat.
 - **A right Closed for another reason** (abandoned, withdrawn) does not close the decision here. Only LAPSED does, as briefed. If the right is inactive (statecode), the row is already `not_found`.
 - **A standing DO_NOT_RENEW is never reversed by the standing path** (still `decision_closed` for it). A changed instruction is re-judged only by 064c's typed path, which checks Write on every right (uac-r2 064a review 2b).
 - 064g-2: `sprk_stagebeforelapse` (writer-only, mapping-protected, pinned), the Will-lapse stage move, the restore under the right-Write check, `ip_renewal.stage_moved`, and the blank-column refusal.

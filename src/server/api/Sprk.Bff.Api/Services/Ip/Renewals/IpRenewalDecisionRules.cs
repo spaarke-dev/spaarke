@@ -346,7 +346,9 @@ internal static class IpRenewalDecisionRules
 
         if (row.Decision == option && row.DecisionActor == ActorStanding)
             return IpRenewalDecisionVerdict.Already();
-        if (row.DecisionActor == ActorUser && IsDecided(row.Decision))
+        // Any decided row not set by a standing instruction (uac-r2 review 1 of 064g-1, K1): a person's, or one whose actor was blanked
+        // natively. Fail closed: a standing instruction never re-decides it.
+        if (IsDecided(row.Decision) && row.DecisionActor != ActorStanding)
             return new IpRenewalDecisionVerdict(IpRenewalDecisionVerdictKind.NothingToDecide, StandingSkipUserDecidedCode, new Dictionary<string, object?>());
         if (IsDecisionClosed(row) || !IpFactCodes.IsOpenOutcome(row.Outcome))
             return IpRenewalDecisionVerdict.Refuse(DecisionClosedCode);
@@ -414,8 +416,10 @@ internal static class IpRenewalDecisionRules
 
     /// <summary>
     /// A closure race (uac-r2 check of 5785d7d1fd, F4): the payload's record is a genuine engine record of this renewal's decision, keyed on the
-    /// row as the engine read it, but the row has moved since, so its id is not the one W5 recomputes. Retryable (<see cref="ChangedCode"/>): the
-    /// engine re-reads the row and re-keys. A record that fails the facts check stays <see cref="DecisionRecordInvalidCode"/>.
+    /// row as the engine read it, but the row has moved since, so its id is not the one W5 recomputes. Answered <see cref="ChangedCode"/>. For a
+    /// person's decision, rules task 410 maps it to the final <c>ip_renewal.decision_stale</c>: the person re-reads and decides again. Only the
+    /// standing path and a re-send of the same payload retry; a person's decision is never re-keyed automatically, which could let an earlier
+    /// instruction override a newer decision. A record that fails the facts check stays <see cref="DecisionRecordInvalidCode"/>.
     /// </summary>
     internal static bool IsEarlierTransitionsRecord(
         IpRenewalDecisionInput input, IpRenewalDecisionRow row, IpRenewalDecisionRecordFacts? payloadRecord, Guid rightId, Guid recordWriter)
@@ -495,15 +499,27 @@ internal static class IpRenewalDecisionRules
     }
 
     /// <summary>
-    /// The one instant a closure decision's record and row share (task 064g, uac-r2 strictly increasing stamp): <see cref="IpRenewalDecisionKey.NextDecidedOn"/>
-    /// of the payload's time and the row's decided-on as W5 re-read it under the lease. Rules task 410 computes the same value from the row it
-    /// read and writes it as its record's <c>sprk_decidedon</c>; W5 requires the record's to equal it.
+    /// The instant rules task 410 stamps a closure decision's record with (task 064g, uac-r2 strictly increasing stamp):
+    /// <see cref="IpRenewalDecisionKey.NextDecidedOn"/> of the payload's time and the row's decided-on. The verdict's columns carry it; the
+    /// writer then replaces it with the verified record's own decided-on, which need only be strictly after the row's (<see cref="IsAfterRow"/>;
+    /// uac-r2 review 2 of 064g-1, F4: a resume with a later payload time recomputes another value, and equality was refused as changed).
     /// </summary>
     internal static DateTime ClosureInstant(IpRenewalDecisionInput input, IpRenewalDecisionRow row)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(row);
         return IpRenewalDecisionKey.NextDecidedOn(input.OccurredAt.UtcDateTime, row.DecidedOn);
+    }
+
+    /// <summary>
+    /// Whether a record's <paramref name="recordOn"/> may become the row's decided-on (task 064g; the closure and standing paths' one rule): it
+    /// exists and is strictly after the row's stored decided-on (to the second, as Dataverse keeps it). The record id is already keyed on the
+    /// row's prior state, so equality with a recomputed instant adds nothing to uniqueness.
+    /// </summary>
+    internal static bool IsAfterRow(DateTime? recordOn, IpRenewalDecisionRow row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return recordOn is { } on && (StoredOn(row.DecidedOn) is not { } rowOn || on > rowOn);
     }
 
     /// <summary>
@@ -545,8 +561,10 @@ internal static class IpRenewalDecisionRules
         // D-21a: final once Paid or Lapsed, before any outcome write (a Paid row is never reopened by leaving Abandon).
         if (IsDecisionClosed(row))
             return IpRenewalDecisionVerdict.Refuse(DecisionClosedCode);
-        // The same decision again (a person's): a no-op, nothing written, no change of decider or time (rules-engine: AlreadyRecorded).
-        if (row.Decision == option && row.DecisionActor == ActorUser)
+        // The same decision again BY THE SAME PERSON: a no-op, nothing written, no change of decider or time (rules-engine: AlreadyRecorded).
+        // Another person's same decision is its own change (uac-r2 review 1 of 064g-1, F1): its own record (keyed on the row's prior decided-on,
+        // so unique), and the row names them. Never "already written" to a person whose decision the row does not hold.
+        if (row.Decision == option && row.DecisionActor == ActorUser && row.DecidedBy == by)
             return IpRenewalDecisionVerdict.Already();
         // A move away from Abandon: only before the period's lapse date (uac-r2). Rules task 410's route checks Write on the right (one check).
         var leavesAbandon = option != DecisionAbandon && IsAbandoned(row);
