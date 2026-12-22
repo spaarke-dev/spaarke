@@ -556,3 +556,5 @@ Rules-engine task 601 builds DocketTimelineWidget (Spaarke.AI.Widgets, context {
 - rules-engine reports it is the whole of the alternate key `sprk_event_intentkey`, and that Microsoft's documentation says a column with column security can't be in an alternate key. Leave it OUT of any live step until uac-r2 rules (asked by rules-engine).
 - Its only writer is app-only (`EngineEventCreator`, at create). One reader runs as the user (the docket timeline), so if it is ever secured, users keep Read.
 - **Checked in the solution source:** none of IP's columns on the list is a member of an alternate key on sprk_iprenewal, sprk_ipright or sprk_ipfamily, so this limit does not touch them.
+
+**DEF-40 update, 2026-12-22 (final on the intent key):** `sprk_event.sprk_intentkey` is dropped from the field-security list for good (uac-r2's ruling, relayed by rules-engine). It supersedes every earlier list here that names it. Engine task 405h adds a second, field-secured copy instead, which must be live before `Rules:IpRenewals:Enabled` goes on. IP builds nothing for it.
