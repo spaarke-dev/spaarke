@@ -89,6 +89,8 @@ Run on r1's rows before cleanup: 53,751 `sprk_event` rows in the table. All open
 - **What this means for product code:** a docket build that writes many events quickly puts the same backlog in front of real access updates. The host decision does not change that; it needs its own answer before 415.
 - **Second load (run v1), owner's OK in chat 2026-12-22 on "about 20,500 rows" and "about 19,000 permanent audit entries":** 7,500 families and rights, 2,001 events, and 11,000 rows in the two throwaway M8 tables. A 50-row pilot (run p1, deleted before the load) went first: after 18 minutes, and at least one run of every daytime job, no pilot row had been modified, shared or re-owned, no `sprk_userentityassociation` row had been created and no queue handler had run. Checked with a control id that does appear in the same telemetry.
 
+- **Effect of run v1 on DEV:** the External-team pass reached its 500-row cap on 4 runs (20:06 to 20:12 UTC), wrote nothing and listed 0 again from 20:16, so the backlog lasted about 8 minutes. BFF calls to Dataverse had no 429s. Their p95 was 107 to 153 ms before, 110 ms during M4, and **430 ms from 20:15 to 20:30** (58 calls), while M8 was bulk-deleting rows and dropping its tables. The cause was not isolated. Schema changes and bulk deletes on a live environment may be felt by users; keep them out of working hours.
+
 ### 2.5 M2: portfolio read (016; DEV, provisional)
 
 5,000 rights, page 500, three repeats. The table is small and warm, so these are upper bounds.
@@ -138,7 +140,8 @@ No 429s. Within the +10% limit, but this is weak evidence: the overlap was 19 s,
 | Bulk delete, 5,000 rows (two runs) | 13.7 and 15.0 |
 
 - **Removal is the problem.** At about 14 rows/s, clearing a Mid Stress build's 1,106,250 staging rows would take about 22 hours. The rate comes from small, single jobs, so treat it as an order of magnitude.
-- **Recommendation (provisional): Standard for the reminder delivery log. The staging table type stays open** until an elastic table, whose rows can expire on their own (`ttlinseconds`), is measured. If staging has to be Standard, plan a removal method other than one bulk delete job.
+- **Reminder delivery log: Standard**, by owner ruling on 2026-12-22 (`task-306-reminder-table.md`). The write rate measured here supports it.
+- **Import staging table: still open.** The ruling does not cover it. An elastic table's rows can expire on their own (`ttlinseconds`), which would avoid the removal problem, but that is unmeasured. If staging is Standard, plan a removal method other than one bulk delete job.
 - **Harness defect found and fixed:** a plain metadata read returned a stale 404 after the create, so the first attempt reported a table as "verified gone" while it was still on DEV. It was removed at 20:10 UTC. Metadata checks now use strongly consistent reads.
 
 

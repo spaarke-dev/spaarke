@@ -4,7 +4,7 @@
     <title>Volume measurements M1, M4, M5, M7 and the D-DK-19 decision</title>
     <phase>0 Spikes and sizing (FR-40)</phase>
     <gate>onboarding 014 merged; a separate build host needs owner approval (U-03)</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Creates new benchmark and harness files (check outputs) with explicit constraints; measurement and a proposal, no product surface.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -103,7 +103,7 @@
     <criterion testable="true">Negative: no run touched DEV, and no host outside the BFF was chosen without the owner decision.</criterion>
   </acceptance-criteria>
 
-  <notes>Not parallel-safe (shared perf environment).</notes>
+  <notes>Not parallel-safe (shared perf environment). 2026-12-22: M1, M4, M5 and M7 measured with a prototype on DEV by owner decision (provisional; notes/volume-sizing.md). Small and Mid durations are extrapolated, not run in full. The D-DK-19 proposal (BFF chunked jobs) is in volume-sizing.md section 3; the owner decision is pending.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

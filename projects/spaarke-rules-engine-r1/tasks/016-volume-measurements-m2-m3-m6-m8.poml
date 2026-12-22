@@ -4,7 +4,7 @@
     <title>Volume measurements M2, M3, M6, M8</title>
     <phase>0 Spikes and sizing (FR-40)</phase>
     <gate>owner performance environment (A7); onboarding 003/004 results</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Creates a new perf harness and note (check outputs); measurement only, run on an owner-designated environment.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -94,7 +94,7 @@
     <criterion testable="true">Negative: no data was loaded without a recorded owner OK.</criterion>
   </acceptance-criteria>
 
-  <notes>Not parallel-safe (shared perf environment).</notes>
+  <notes>Not parallel-safe (shared perf environment). 2026-12-22: M2, M3, M6 and M8 measured on DEV by owner decision (provisional; notes/volume-sizing.md, not volume-measurements.md). Not measured: $batch and UpsertMultiple (M3), M6 at 100,000 to 500,000 events, an elastic table (M8; the delivery log is settled as Standard by owner ruling). To be repeated on a customer-sized environment before go-live. Waiting for the owner to accept the provisional results.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
