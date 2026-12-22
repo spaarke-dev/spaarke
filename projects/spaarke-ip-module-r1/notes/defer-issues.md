@@ -538,3 +538,16 @@ Rules-engine task 601 builds DocketTimelineWidget (Spaarke.AI.Widgets, context {
 - Context: exactly one of `{ rightId }` or `{ familyId }`, a record GUID.
 - A right the user can't read shows "not available". A family shows "not available yet" until IP provides an `IFamilyMemberSource`.
 - Still open: where it opens from (owner), the wiring, and the IFamilyMemberSource adapter.
+
+**DEF-40 update, 2026-12-22 (uac-r2 ruling): item (c) for the stage change is a condition for the engine renewal switch.**
+`IpStageChangeFieldSecurityGuardTests` forbids securing `sprk_lifecycle` and `sprk_closedreasonid` until the stage change runs a caller field-level check, so these two wait for (c). (c) keeps its two Opus passes.
+- **Order per environment:**
+  1. Deploy the BFF that carries (c); uac-r2's gate.
+  2. Secure `sprk_lifecycle` and `sprk_closedreasonid`, then `-Verify` (live, owner's go).
+  3. Check that a permitted user can still change stage, and that a direct edit of either column is refused.
+  4. `Rules:IpRenewals:Enabled` last.
+- **Conditions for (c):**
+  - The guard changes in the same PR as (c). It allows a secured stage-change column only while the caller check exists, with a must-fire control for removing the check.
+  - Inventory every writer of the two columns (stage change, reopen, reinstatement, wizard, key-field change, generic PATCH, form and ribbon actions). Each writes as the app after the caller check, or is refused with a clear message.
+  - **Rollback (runbook):** once secured, a BFF without (c) stops stage changes. Unsecure the columns first.
+- **Can be secured earlier, as their own live step:** the `sprk_iprenewal` columns (office zone, grace end, due date, outcome, decision, actor, and the payment columns the Settled test reads) and `sprk_event.sprk_intentkey`, once the same writer inventory for them comes back clean.
