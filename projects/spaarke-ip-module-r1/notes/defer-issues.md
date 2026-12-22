@@ -591,3 +591,18 @@ Reported by data-onboarding-r1, 2026-12-22; the check is confirmed in source (`I
 - Proposed: Loading with its approval still holding. uac-r2 rules first; the same word appears in `design-4043-onboarding-import.md` for the job's other writes.
 - Settle with 4f and the DEF-40 (c) OQ-7 allowance, which would inherit the condition.
 - **Migrated columns (onboarding, same day):** closed reason yes; instruction, from-period, scope and service start undecided (their owner question); set-by and set-on recommended no; families none.
+
+**DEF-45 ruling (uac-r2, 2026-12-22).** It replaces "Released batch" for every write by the import job: closed-on-import, the two-column updater and the closed-reason allowance.
+
+**The batch is Loading, and its approval still holds.**
+1. Every other state refuses, Released included, as does an unknown or unreadable state.
+2. The approval is checked at load: the hash of the approved content (staged content, mapping version, trigger policy) is recomputed and compared with the approval record, and the approver rules hold. A mismatch or a missing part refuses the whole batch before its first write.
+3. The state is read at the start of every write block, not once per run.
+4. The batch's status, approval and hash columns are writer-only and field-secured (onboarding confirms).
+5. A write after the batch leaves Loading is refused, a second updater pass included.
+6. The fact `IpImportBatchState.Released` is renamed to its new meaning. Tests: every other state refuses, a changed hash refuses, the allowed case passes.
+
+IP changes the shared check; onboarding supplies the fact. Reviewed with onboarding's slice 4f, two passes.
+
+- Sent to data-onboarding-r1 with questions on 2, 4 and 5. Planned fact: `IpImportBatchState(bool LoadingWithApprovalHeld)`, built when 4f starts.
+- Migrated renewal instructions, if onboarding's owner wants them, are a separate request to uac-r2.

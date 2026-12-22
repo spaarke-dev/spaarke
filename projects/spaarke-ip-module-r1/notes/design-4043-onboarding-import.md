@@ -1,5 +1,7 @@
 # Design note: IP import from the onboarding job (DEF-24, #4043)
 
+> **Superseded in part, 2026-12-22 (DEF-45, uac-r2):** wherever this note says a "Released" batch for a write by the import job, read "the batch is Loading, and its approval still holds". A Released batch now refuses. Full ruling: `defer-issues.md`, DEF-45.
+
 > Status: DRAFT for uac-r2 and spaarke-data-onboarding-r1. Author: ip-module-r1 main session, 2026-12-10.
 > This replaces the DEF-18 agreement, which assumed the load runs in the BFF.
 
