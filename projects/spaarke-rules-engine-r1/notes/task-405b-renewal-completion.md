@@ -1,7 +1,8 @@
 # Task 405b: renewal completion and the IP writes switch
 
 > State (2026-12-22): only the **default-OFF switch** is built. Part 1 (the ClosureService close) and part 2 (the IP completion intake, close by Action,
-> paid by another channel) are **not started**: they wait for uac-r2's rulings on the three open decisions below, and fresh agents will build them.
+> paid by another channel) are **not started**; fresh agents will build them. uac-r2 has ruled on the three decisions in section 4: the POML's ruling constraints
+> (commit `4356d0cc93`) are binding and win over anything recommended here.
 > Brief: `tasks/405b-renewal-completion-intake.poml`. Paths are under `src/server/api/Sprk.Bff.Api/` unless they start elsewhere. Line numbers are as of
 > `eb19a32316`.
 
@@ -88,7 +89,10 @@ uac-r2's condition 2 (a person must not be able to fake a close by editing the T
 - **Pins.** `IpRenewalDecisionWriterCallerGuardTests` has one empty allow-list for both the entry and its input factory, so one method must call both.
 - **Facts.** The fact source supplies every part of check (a): `renewal.lastRecordedPeriod`, `lastPaidPeriod`, `lastPaidOn` (`Services/Ip/IpFactReadModel.cs:420`) and `status.lifecycle`.
 
-## 4. Open decisions (with uac-r2)
+## 4. The three decisions (ruled by uac-r2, 2026-12-22)
+
+These are the questions and what was recommended. The rulings are in the POML; one is stricter than the recommendation: the closure record's key comes from (Task, outcome)
+alone, so a repeat by a different closer is refused and the record stays open.
 
 | # | Question | Recommended |
 |---|---|---|
@@ -117,10 +121,10 @@ uac-r2's condition 2 (a person must not be able to fake a close by editing the T
 - `RulesOutcomeHandlerCallerGuardTests` constructs a `RaiseRenewalHandler` in a probe: a constructor change there must be mirrored.
 - uac-r2's condition 1 (person-less close): a row that fails K3 is left alone and **counted under a code**, never closed.
 
-## 7. Defect outside this scope (not fixed)
+## 7. Defect found, not fixed by the switch commit
 
 - `Services/Events/EventsCapability.cs:1126` (`POST /events/{id}/complete`) completes an engine renewal Task like any event. **Failure:** a user completes the "renewal due" Task there; the
-  Task shows Completed, but no completion Action is recorded and IP is not told, so the next period is never planned. Not checked whether it is already filed.
+  Task shows Completed, but no completion Action is recorded and IP is not told, so the next period is never planned. Filed as #4428. uac-r2 ruled that 405b refuses renewal due and grace Tasks on every such route (POML); the general case stays in #4428.
 
 ## 8. Placement and justification (the switch)
 
