@@ -995,6 +995,85 @@ public sealed class ProcedureEndpointsTests
         host.Files.Gateway.StorageCalls.Should().Be(0);
     }
 
+    [Theory(DisplayName = "ISS-082 must-fire: when the rights question on the version or its Procedure gets no answer, PUT /file and /draft are 403 system_failure, and nothing is read or written")]
+    [InlineData("PUT", "the version")]
+    [InlineData("PUT", "its Procedure")]
+    [InlineData("POST", "the version")]
+    [InlineData("POST", "its Procedure")]
+    public async Task VersionRoutes_AnUnansweredRightsQuestion_IsSystemFailure(string method, string question)
+    {
+        await using var host = await Host.StartAsync();
+        host.Files.Probe.Unknown.Add(question == "the version" ? (StoredFileSchema.ProcedureVersionEntitySet, VersionId) : (ProcedureSet, ProcedureId));
+
+        var response = await host.Client.SendAsync(Req(method, method == "PUT" ? FileUrl : DraftUrl, content: method == "PUT" ? FileBody(10) : BodyFor("POST")));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await Json(response))["reasonCode"]!.GetValue<string>().Should().Be(FinanceAuthorizationFilter.SystemFailureReasonCode);
+        host.VerifyNothingReached();
+    }
+
+    [Fact(DisplayName = "ISS-082 must-fire: during a rights fault PUT /file answers a known and an unknown version id alike, before the version is read")]
+    public async Task File_DuringARightsFault_AKnownAndAnUnknownId_AnswerAlike()
+    {
+        async Task<(HttpStatusCode, string)> Ask(Guid version)
+        {
+            await using var host = await Host.StartAsync();
+            host.Files.Probe.Fault = new HttpRequestException("simulated Dataverse fault");
+            var response = await host.Client.SendAsync(Req("PUT", FileUrl.Replace(VersionId.ToString(), version.ToString()), content: FileBody(10)));
+            host.VerifyNothingReached();
+            var body = await Json(response);
+            return (response.StatusCode, $"{body["reasonCode"]}|{body["errorCode"]}|{body["detail"]}");
+        }
+
+        var known = await Ask(VersionId);
+
+        known.Item1.Should().Be(HttpStatusCode.Forbidden);
+        (await Ask(Guid.NewGuid())).Should().Be(known);
+    }
+
+    [Theory(DisplayName = "ISS-082 must-fire: when the file store's own re-check gets no answer, or finds the right gone, after the route found it, PUT /file is 403 system_failure, never a missing right; nothing stored")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task File_TheStoresReCheckFails_IsSystemFailure(bool noAnswer)
+    {
+        await using var host = await Host.StartAsync();
+        TheVersionIsADraft(host);
+        host.Service.Setup(s => s.ResetDraftedStateIfDraftAsync(VersionId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                if (noAnswer)
+                {
+                    host.Files.Probe.Unknown.Add((ProcedureSet, ProcedureId));
+                }
+                else
+                {
+                    host.Files.GrantVersion(VersionId, ProcedureId, AccessRights.Read);
+                }
+
+                return true;
+            });
+
+        var response = await host.Client.SendAsync(Req("PUT", FileUrl, content: FileBody(10)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await Json(response))["reasonCode"]!.GetValue<string>().Should().Be(FinanceAuthorizationFilter.SystemFailureReasonCode);
+        host.Files.Dataverse.Writes.Should().Be(0);
+        host.Files.Gateway.StorageCalls.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "ISS-082 must-fire: a Dataverse timeout reading the version for the rights is 403 system_failure, not an unhandled cancellation")]
+    public async Task File_ATimeoutReadingTheVersionForTheRights_IsSystemFailure()
+    {
+        await using var host = await Host.StartAsync();
+        host.Files.Dataverse.RetrieveFault = new TaskCanceledException("simulated Dataverse timeout");
+
+        var response = await host.Client.SendAsync(Req("PUT", FileUrl, content: FileBody(10)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await Json(response))["reasonCode"]!.GetValue<string>().Should().Be(FinanceAuthorizationFilter.SystemFailureReasonCode);
+        host.Service.VerifyNoOtherCalls();
+    }
+
     [Fact(DisplayName = "116: PUT /file with no file part is 400 procedure_version.file_missing")]
     public async Task File_WithNoFile_Is400()
     {

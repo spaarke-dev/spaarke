@@ -476,6 +476,26 @@ public sealed class RateCardImportEndpointsTests
         host.Service.VerifyNoOtherCalls();
     }
 
+    [Fact(DisplayName = "ISS-082 must-fire: during a rights fault a known and an unknown version answer the same 403 system_failure, before the version is read; the service is never reached")]
+    public async Task Import_DuringARightsFault_AKnownAndAnUnknownVersion_AnswerAlike()
+    {
+        await using var host = await Host.StartAsync();
+        host.VersionBelongsTo(VersionId, ProcedureId);
+        host.Files.Probe.Fault = new HttpRequestException("simulated Dataverse fault");
+        host.Entities.Invocations.Clear();
+
+        foreach (var version in new[] { VersionId, Guid.NewGuid() })
+        {
+            var response = await host.Client.SendAsync(Req("POST", $"{Import}?procedureVersionId={version}&name=Card", content: Upload(new byte[] { 1 })));
+
+            response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            (await Json(response))["reasonCode"]!.GetValue<string>().Should().Be(FinanceAuthorizationFilter.SystemFailureReasonCode);
+        }
+
+        host.Entities.Invocations.Should().BeEmpty();
+        host.Service.VerifyNoOtherCalls();
+    }
+
     [Fact(DisplayName = "116 fix 2 (item 9) must-fire: Read on the version without Write on its Procedure is 403 before any answer about the workbook; the service is never reached")]
     public async Task Import_ReadWithoutWriteOnTheVersionsProcedure_Is403_BeforeTheWorkbookIsChecked()
     {
@@ -562,7 +582,7 @@ public sealed class RateCardImportEndpointsTests
 
     [Theory(DisplayName = "116 must-fire: a refused workbook write is answered as the version file route answers it, never a generic 500")]
     [InlineData(StoredFileRefusal.CallerNotInternal, 403, "reasonCode", FinanceAuthorizationFilter.SystemFailureReasonCode)]
-    [InlineData(StoredFileRefusal.NoWriteOnParent, 403, "reasonCode", FinanceAuthorizationFilter.InsufficientRightsReasonCode)]
+    [InlineData(StoredFileRefusal.NoWriteOnParent, 403, "reasonCode", FinanceAuthorizationFilter.SystemFailureReasonCode)] // ISS-082: the filter found Write first
     [InlineData(StoredFileRefusal.OwnerUnresolved, 409, "errorCode", RecordOwnerRefusal.NoOwnerSource)]
     [InlineData(StoredFileRefusal.NotConfigured, 503, "errorCode", StoredFileRefusal.NotConfigured)]
     [InlineData(StoredFileRefusal.InvalidRequest, 400, "errorCode", "ratecard.import_invalid")]
@@ -581,10 +601,6 @@ public sealed class RateCardImportEndpointsTests
         ((int)response.StatusCode).Should().Be(status);
         var body = await Json(response);
         body[field]!.GetValue<string>().Should().Be(code);
-        if (refusal == StoredFileRefusal.NoWriteOnParent)
-        {
-            body["detail"]!.GetValue<string>().Should().Be("You need Write on this version's Procedure.");
-        }
     }
 
     [Theory]

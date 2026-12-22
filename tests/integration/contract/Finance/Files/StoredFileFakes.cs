@@ -318,6 +318,23 @@ internal sealed class RecordingRightsProbe : CallerRecordAccessProbe
         return Task.FromResult(callerBearerToken is not null && Rights.TryGetValue((entitySet, recordId), out var r) ? r : AccessRights.None);
     }
 
+    /// <summary>
+    /// ISS-082: the gate variant that keeps "no answer", as the real one answers: null for no token and for every fault
+    /// (<see cref="Unknown"/>, <see cref="SingleQuestionAnswersNone"/> and a set <see cref="Fault"/>; it never throws one), None for no access
+    /// and for an unknown id; only the caller's own cancellation is thrown.
+    /// </summary>
+    public override Task<AccessRights?> GetCallerRightsForAuthorizationGateOrUnknownAsync(
+        string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct = default)
+    {
+        Calls.Enqueue((entitySet, recordId, callerBearerToken));
+        ct.ThrowIfCancellationRequested();
+        var key = (entitySet, recordId);
+        return Task.FromResult<AccessRights?>(
+            callerBearerToken is null || Fault is not null || Unknown.Contains(key) || SingleQuestionAnswersNone.Contains(key)
+                ? null
+                : Rights.TryGetValue(key, out var r) ? r : AccessRights.None);
+    }
+
     /// <summary>The unknown-keeping variant, as the real one answers: one entry per target in order, null for an unknown (recorded in <see cref="Calls"/> like the single ask).</summary>
     public override Task<IReadOnlyList<AccessRights?>> GetCallerRightsForRecordsOrUnknownAsync(
         string? callerBearerToken, IReadOnlyList<(string EntitySet, Guid RecordId)> targets, CancellationToken ct = default)

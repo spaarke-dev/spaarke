@@ -148,6 +148,10 @@ public sealed class BillingAdministratorProcedureFlowTests
         public override Task<AccessRights> GetCallerRightsAsync(string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct = default) =>
             Task.FromResult(callerBearerToken is null ? AccessRights.None : On(entitySet));
 
+        public override async Task<AccessRights?> GetCallerRightsForAuthorizationGateOrUnknownAsync(
+            string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct = default) =>
+            callerBearerToken is null ? null : await GetCallerRightsAsync(callerBearerToken, entitySet, recordId, ct);
+
         public override Task<bool> CallerHoldsPrivilegeAsync(string? callerBearerToken, string privilegeName, CancellationToken ct = default) =>
             Task.FromResult(callerBearerToken is not null && _privileges.Contains(privilegeName));
 

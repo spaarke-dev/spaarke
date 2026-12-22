@@ -74,6 +74,7 @@ public sealed class StoredFileServiceReplaceTests
     [InlineData(ReadWrite, Read, true, Read)]                                            // Write on the version itself decides nothing
     [InlineData(Read, Spaarke.Dataverse.AccessRights.None, true, Read)]                  // its Procedure not visible; Write on another one
     [InlineData(Read, ReadWrite, false, Read)]                                           // the version names no Procedure
+    [InlineData(ReadWrite, ReadWrite, false, Read)]                                      // no Procedure, and Write on the version itself
     [InlineData(Spaarke.Dataverse.AccessRights.None, ReadWrite, true, Spaarke.Dataverse.AccessRights.None)] // version not visible
     [InlineData(Spaarke.Dataverse.AccessRights.Write, ReadWrite, true, Spaarke.Dataverse.AccessRights.None)] // Write without Read on the version
     public async Task VersionRights_WithoutReadAndWriteOnItsProcedure_GiveNoWrite(
@@ -99,6 +100,78 @@ public sealed class StoredFileServiceReplaceTests
             (StoredFileSchema.ProcedureVersionEntitySet, VersionId, "token"), ("sprk_procedures", ProcedureId, "token"));
 
         (await Replace(rig)).IsCreated.Should().BeTrue();
+    }
+
+    [Fact(DisplayName = "ISS-082: from the Procedure's rights ONLY Write is added to the version's own; nothing else the Procedure grants")]
+    public async Task VersionRights_TakeOnlyWriteFromTheProcedure()
+    {
+        var everything = Enum.GetValues<Spaarke.Dataverse.AccessRights>().Aggregate((all, right) => all | right);
+        var rig = VersionRig(Read, everything);
+
+        (await rig.Service.GetCallerRightsOnParentAsync("token", Version, CancellationToken.None)).Should().Be(ReadWrite);
+    }
+
+    [Theory(DisplayName = "ISS-082 must-fire: a rights question with no answer (a 429, a 5xx) is null, never 'no rights'; the upload is refused and nothing is stored")]
+    [InlineData("the version")]
+    [InlineData("its Procedure")]
+    public async Task VersionRights_AnUnansweredQuestion_IsNull_AndRefusesTheUpload(string question)
+    {
+        var rig = VersionRig(Read, ReadWrite);
+        rig.Probe.Unknown.Add(question == "the version" ? (StoredFileSchema.ProcedureVersionEntitySet, VersionId) : ("sprk_procedures", ProcedureId));
+
+        (await rig.Service.GetCallerRightsOnParentAsync("token", Version, CancellationToken.None)).Should().BeNull();
+        var upload = await Replace(rig);
+
+        upload.RefusalCode.Should().Be(StoredFileRefusal.NoWriteOnParent);
+        rig.Dataverse.Writes.Should().Be(0);
+        rig.Gateway.StorageCalls.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "ISS-082 must-fire: a Dataverse timeout reading the version (an OperationCanceledException the caller did not ask for) refuses the upload")]
+    public async Task VersionRights_ATimeoutReadingTheVersion_RefusesTheUpload()
+    {
+        var rig = VersionRig(Read, ReadWrite);
+        rig.Dataverse.RetrieveFault = new TaskCanceledException("simulated Dataverse timeout");
+
+        var upload = await Replace(rig);
+
+        upload.RefusalCode.Should().Be(StoredFileRefusal.NoWriteOnParent);
+        rig.Dataverse.Writes.Should().Be(0);
+        rig.Gateway.StorageCalls.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "ISS-082 must-not-fire: the caller's own cancellation during that read is a cancellation, not a refusal")]
+    public async Task VersionRights_TheCallersCancellation_IsThrown()
+    {
+        var rig = VersionRig(Read, ReadWrite);
+        using var cts = new CancellationTokenSource();
+        rig.Dataverse.Mock.Setup(e => e.RetrieveAsync("sprk_procedureversion", VersionId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                cts.Cancel();
+                return Task.FromException<Entity>(new OperationCanceledException(cts.Token));
+            });
+
+        var upload = () => rig.Service.UploadForCallerAsync(StoredFileRig.Caller(), "token", StoredFilePurpose.ProcedureSource, Version,
+            "guidelines.pdf", "application/pdf", new MemoryStream(New), cts.Token);
+
+        await upload.Should().ThrowAsync<OperationCanceledException>();
+        rig.Gateway.StorageCalls.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "ISS-082 must-not-fire: on another parent kind a fault of the rights question still throws out of the upload, and nothing is stored")]
+    public async Task OtherParents_AFaultOfTheUploadsRightsQuestion_StillThrows()
+    {
+        var rig = new StoredFileRig();
+        var fault = new InvalidOperationException("simulated fault");
+        rig.Probe.Fault = fault;
+
+        var upload = () => rig.Service.UploadForCallerAsync(StoredFileRig.Caller(), "token", StoredFilePurpose.InvoiceSupportingFile,
+            new StoredFileParent(StoredFileParentKind.Invoice, Guid.NewGuid()), "a.pdf", "application/pdf", new MemoryStream(New), CancellationToken.None);
+
+        (await upload.Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(fault);
+        rig.Dataverse.Writes.Should().Be(0);
+        rig.Gateway.StorageCalls.Should().Be(0);
     }
 
     [Fact(DisplayName = "ISS-082 must-fire: a version the caller cannot read is never read by the server, so it costs what an unknown id costs")]

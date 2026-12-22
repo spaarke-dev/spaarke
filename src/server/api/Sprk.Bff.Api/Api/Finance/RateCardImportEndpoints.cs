@@ -137,8 +137,9 @@ public static class RateCardImportEndpoints
     /// <c>sprk_procedures</c> the Procedure routes declare, asked of Dataverse as the caller (<see cref="CallerReadCheck"/>, which keeps "denied" apart
     /// from "no answer"). The Procedure is read server-side from the stored version. Added AFTER the route's <c>AddFinanceAuthorizationFilter</c>
     /// (step 0 and the table privileges run first). Task 116 fix round 2: before that, the caller's own rights on the VERSION are asked as the
-    /// user for every id (<see cref="ProcedureEndpoints.CallerVersionRefusalAsync"/>): an unknown version, one with no Procedure and one the caller
-    /// cannot read are the same 404 <c>procedure.version_not_found</c>; Read without Write is 403. Only then the Procedure check and the handler
+    /// user for every id (<see cref="ProcedureEndpoints.CallerVersionRightsAsync"/>): an unknown version, one with no Procedure and one the caller
+    /// cannot read are the same 404 <c>procedure.version_not_found</c>; no answer is 403 <c>system_failure</c> for every id; Read without Write
+    /// is 403. Only then the Procedure check and the handler
     /// (whose 400 <c>ratecard.procedure_version_invalid</c> covers a readable version that is not a Draft of a rate card Procedure). A fault
     /// reading the version is a 403 <c>system_failure</c> (fail closed).
     /// </summary>
@@ -156,11 +157,17 @@ public static class RateCardImportEndpoints
             }
 
             // 116 fix round 2: the caller's own rights on the VERSION, asked as the user, before any answer that depends on the version, for
-            // every id (an unknown one too): a missing or unreadable version is the same 404, Read without Write 403. Then the Procedure check.
-            var denied = await ProcedureEndpoints.CallerVersionRefusalAsync(
+            // every id (an unknown one too): a missing or unreadable version is the same 404, no answer the same 403, both before the version is
+            // read (ISS-082: a fault cannot tell a known id from an unknown one); Read without Write 403. Then the Procedure check.
+            var (denied, answerNow) = await ProcedureEndpoints.CallerVersionRightsAsync(
                 http.RequestServices.GetRequiredService<StoredFileService>(), versionId, ProcedureEndpoints.VersionNotFoundForDraft, http,
                 http.RequestServices.GetService<ILogger<FinanceAuthorizationFilter>>() ?? (ILogger)Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,
                 http.RequestAborted);
+            if (answerNow)
+            {
+                return denied!;
+            }
+
             var read = await ReadVersionsProcedureAsync(http, versionId);
             if (read.Faulted)
             {
@@ -437,14 +444,14 @@ public static class RateCardImportEndpoints
 
     /// <summary>
     /// Task 116: the file store refused the workbook (the rows were removed). Mapped as <c>ProcedureEndpoints.PutVersionFile</c> maps a refused
-    /// caller write: step 0 is a 403 <c>system_failure</c>, no Write on the version's Procedure a 403 <c>insufficient_rights</c>, no owner the 409 owner code,
+    /// caller write: step 0, and no Write on the version's Procedure (the filter found it moments earlier: it changed, or got no answer), are a
+    /// 403 <c>system_failure</c>, no owner the 409 owner code,
     /// a store that is not configured 503, a request the store does not accept 400, anything else 500 <c>ratecard.import_failed</c>.
     /// </summary>
     private static IResult FileRefused(StoredFileCreateResult refusal, HttpContext http) => refusal.RefusalCode switch
     {
-        StoredFileRefusal.CallerNotInternal => ProblemDetailsHelper.Forbidden(FinanceAuthorizationFilter.SystemFailureReasonCode, traceId: http.TraceIdentifier),
-        StoredFileRefusal.NoWriteOnParent => ProblemDetailsHelper.Forbidden(
-            FinanceAuthorizationFilter.InsufficientRightsReasonCode, detail: "You need Write on this version's Procedure.", traceId: http.TraceIdentifier),
+        StoredFileRefusal.CallerNotInternal or StoredFileRefusal.NoWriteOnParent =>
+            ProblemDetailsHelper.Forbidden(FinanceAuthorizationFilter.SystemFailureReasonCode, traceId: http.TraceIdentifier),
         StoredFileRefusal.OwnerUnresolved => Results.Problem(
             statusCode: StatusCodes.Status409Conflict, detail: "The workbook could not be given an owner; nothing was imported.",
             extensions: new Dictionary<string, object?> { ["errorCode"] = refusal.OwnerRefusalCode ?? StoredFileRefusal.OwnerUnresolved }),
