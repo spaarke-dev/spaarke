@@ -294,3 +294,39 @@ A new `RecordNumberCheck : IRowCheck` in `Spaarke.Dataverse/Invariants`, registe
 - **K, merge condition of the job's `RecordNumberTaken` loader:** SQL `=` ignores trailing spaces and misses leading ones. The loader must build each stored value's key with `RecordNumberCheck.NumberKey` (trimmed and folded) and compare with `RecordNumberKey.Comparer`, never trust the SQL match alone. Otherwise a padded event number reads as absent and a duplicate gets through.
 - **K, no action:** the two table sets left out of the no-copy guard are covered by parity pins.
 - **F1 fixed in bad7df119d.** `FoldForCollation` = NFKC → remove Cf → NFD → remove Mn → NFC → trim. It judges only and never changes the stored value; `RecordNumberKey.Comparer` uses the same fold plus ignore-case. **Loader addition:** build the found-keys dictionary with `RecordNumberKey.Comparer`, and merge stored rows that fold equal into `RecordNumberHolders.Several`; otherwise `AddLoaded` throws.
+
+## Slice 4d: design (2026-12-22, owner "Yes, start 4d"; for uac-r2 and field-mapping-r1 agreement)
+
+Worktree `C:\code_files\spaarke-wt-onboarding-015-derivations`, branch `work/onboarding-015-derivations`, off master 481aec134f. Facts below were read on that commit.
+
+**Corrections to the contract found while mapping the BFF:**
+- **Row 3.** The BFF's system-principal create does NO field mapping (`RecordCreationService.cs:324-329` throws, `:687` skips). The only app-only mapping is Repair. The parity twin for row 3 is therefore `RepairMappingAsync`, not the create. It matters because the §6 reconcile proves "Repair would find nothing" on a migrated row.
+- **Row 7.** On matter and project the BFF writes no Access Permission in the create (`RootAccessPermission`), and a supplied one is refused (rows 1 and 2). So 4d registers NO derivation there, and uac-r2's condition (d) has nothing to prove. The `ApplyInheritedAccessPermissionAsync` the contract cites has no production caller; the twin is `InCreateAccessPermissionAsync`.
+- **Row 7, tops.** The inherited value comes from the TOPS of the filing chain, not from the immediate parent's stored value.
+- **Row 4.** Only event and communication have stamp sources. A document has none, so it gets no derived stamp; matter and project neither.
+
+**Four PRs, in this order:**
+
+**4d-1: registry conditions, NEW-7, NEW-8.** No code moves.
+- `DerivedKeyRefusal` also runs `AppOnlyColumnRule.FirstRefusal` and refuses `RecordColumnSets.SearchIndexColumns` (4b K1, 4c K). A declared column (`DerivesServerOwnedColumns`) is exempt from the app-only arm exactly as from row 1; the search-index columns can never be declared. K2: a declaration that is not canonical faults the row.
+- NEW-7 becomes a CHECK, not a derivation: a derivation cannot clear a supplied value. A regarding type with no id is refused `invariant.NEW-7.type_only_pair` (event, communication, project). The single path clears the pair and warns; on a load it is a mapping error, so refusing tells the customer. Stated difference, outside the parity corpus.
+- NEW-8: a check that a supplied `sprk_regardingrecordurl` is exactly the canonical relative URL of the pair's record. The type's table comes from a `RecordTypeTable` fact (`sprk_recordtype_ref`). Refused `invariant.NEW-8.record_url_mismatch`; unloaded fact `...undecided`. An absent URL stays absent, as on the single path. No canonicalising rewrite: the supplied text must already be canonical.
+
+**4d-2: core-ancestor stamp (row 4)** for event and communication.
+- Move the pure taxonomy to `Spaarke.Dataverse`: `CoreAncestorLookups`, `IntermediateRootColumns`, `StampSourceColumns`, `ClassifyStampSource`, and the pure half of `DeriveStampsAsync` (root columns of a read row -> stamps, two roots of one type refused, private message -> none). The BFF calls them. The TypeScript and PowerShell pins (field-mapping condition 5) follow the taxonomy.
+- Fact: `IntermediateRow(table, id)` = the root references of the intermediate, or "private message". Fill-only (`MissingOf`): a supplied stamp is kept, and a supplied stamp that disagrees is refused `invariant.I-1.stamp_mismatch` (the contract's equality check). AmbiguousSource and InconsistentPair are refused; None and DirectRootLink derive nothing.
+
+**4d-3: Access Permission (row 7)** for event, communication, document.
+- A supplied value is already refused on communication and document (row 2). On event a supplied value that differs from the inherited one is refused `invariant.I-16.below_or_above_inherited`; the single path replaces it.
+- Fact: `InheritedPermission(parent table, id)` = Found(value) | NoParent | Undetermined, from the tops of that parent's chain. Derived value = `MostRestrictive` over the row's filing parents. Undetermined or unloaded is refused `...undecided` (stricter than the single path, which writes nothing and waits for the reconcile job). A row with no filing parent derives nothing.
+- Facts are asked BEFORE derivations, so the parents come from the row as supplied. That gives the same tops as the row with its stamps, because a derived stamp is the root of an intermediate the row already names. A test pins this.
+- Shared by move, not copy: `MostRestrictive` and the three levels, and the filing lookups of the three tables (`ParentLineage.ChildFiling`), pinned to the BFF sets.
+- OPEN for uac-r2: `sprk_accessinheritance` on communication and document. Option A (proposed): do not derive it. `DecideDocument` already defines a row with no record and a value equal to its parents' as inherited, and the reconcile job then writes the record once. Cost: one job write per migrated row after the load, and until then a user's narrowing made at the same moment as a parent's reads as inherited. Option B: derive the record too, which moves `AccessInheritance` serialisation to the shared library and gives the migration identity the field-security writer profile.
+
+**4d-4: fill-only mapping (row 3)** for the five mapped tables. Last, because it needs an owner decision.
+- The bulk derivation calls `CreateTimeFieldMapping.ApplyFillOnly` with the FILING PARENT as source and Repair's rules: access-model columns never copied, unknown source-column metadata maps nothing, a non-filing source refused `invariant.I-3.non_filing_source`, no rule may target a column that files the row.
+- One protected-set builder in the shared library (condition 3d), called by the create, Repair and the bulk path.
+- Rules, source row and column metadata arrive as facts; the profile is the one at the batch's mapping version.
+- Conditions 3a (a `RequiredCalls` entry) and 3b (an `UnmaskedCallExemptions` entry like `RepairMappingAsync`'s). **3b needs the owner's decision with uac-r2's agreement.**
+
+**Job obligations added:** loaders for `RecordTypeTable`, `IntermediateRow`, `InheritedPermission` (must walk to the tops over Dataverse plus the staged batch), and the mapping facts.
