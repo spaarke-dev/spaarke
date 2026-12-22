@@ -618,7 +618,7 @@ IP changes the shared check; onboarding supplies the fact. Reviewed with onboard
 | # | Requirement | Where |
 |---|---|---|
 | 1 | The stage is secured with the lifecycle and closed reason, after (c) | (c), being built |
-| 2 | The renewal row's right and design item are secured with the other sprk_iprenewal columns | PeriodStanding branch (list). Both are in the alternate key `sprk_iprenewal_rightperiod`, and Dataverse does not allow column security on a key column: uac-r2 to rule (IP recommends removing the key; no code reads by it) |
+| 2 | The renewal row's right and design item are secured with the other sprk_iprenewal columns | PeriodStanding branch (list). Both are in the alternate key `sprk_iprenewal_rightperiod`, and Dataverse does not allow column security on a key column: uac-r2 agreed to remove the key first; the period number joins them (ruling below) |
 | 3 | Grant and registration dates change through a typed change like the filing date's; every generic path refuses them; the form and the Right actions dialog follow | new slice, shape to uac-r2 first |
 | 4 | Filing types change only through the admin route: role change, audit on the four reference tables, `sprk_creatingactioncode` refused on generic updates | new slice; role and audit are live steps (owner) |
 | 5 | The fact source and W3 read the same renewal history, design item included | new slice with 6 (IP takes it) |
@@ -633,3 +633,14 @@ IP changes the shared check; onboarding supplies the fact. Reviewed with onboard
 - **Reinstatement record** states whether the lapsed fee was paid; "no" or "unknown" is shown to a person. Asked of the owner.
 - **064c-4** may go live after 405k with guards G1 and G2, instead of after 405g, only once the owner accepts the wait (OQ-12, asked 2026-12-22).
 - **Batched reads (#4260):** IP, after requirements 5 and 6.
+
+**Renewal period key, 2026-12-22 (uac-r2: AGREE).** Remove `sprk_iprenewal_rightperiod`, then secure `sprk_rightid`, `sprk_designitemid` and `sprk_periodnumber` on `sprk_iprenewal`. The renewal switch stays off until all three are secured.
+
+1. Every reader keeps the computed-id check: a row whose id does not match its own right, design item and period is unreadable history, and is shown, never skipped (goes into the slice for requirements 5 and 6).
+2. Everyone who can read the row keeps Read on the three columns; only the BFF writer profile may create or update them. Test a person's read of the grid and the form.
+3. Rows a person creates natively stay untrusted.
+4. One change: Set-IpRenewalSchema.ps1 and its Pester test, the solution file, docs/data-model/sprk_iprenewal.md, task-060-notes.md, and a search for views, flows and mappings that upsert by the key. The live check shows the key gone before the columns are secured; `-Verify` checks both.
+5. Customer environments need a solution upgrade, not an update, to remove a component: release notes, and both facts in the switch-on check.
+6. data-onboarding-r1 confirms first: rows found by the landing key or the computed id, and imported rows created with the computed id. Asked 2026-12-22.
+
+Order on DEV: onboarding's yes, then both live steps in one session on the owner's go (asked in uac-r2's session, naming the key removal).
