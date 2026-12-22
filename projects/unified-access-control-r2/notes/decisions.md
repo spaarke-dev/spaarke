@@ -2867,3 +2867,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-22 intake #4463: AGREE at 5d6fabbd80 (own read of the fix diff). Goes with build 97 after their merge.
 - 2026-12-22 ebilling #4460: fix diff accepted at b304dcc364 (own read); pass 2 (tests) runs on that head. Follow-ups #4482 (actor recorded, before a customer) and #4483.
 - 2026-12-22 IP PeriodStanding full suites clean at 52ed27911a. The two 405c passes need one head with the rules part merged on it; asked rules-engine-r1.
+- 2026-12-22 rules 405b part 1 (b5a10e2ea5) and 405c (37fcbddfa0, with IP 52ed27911a) received; two passes each, 405b first. 405b six points confirmed (sprk_outcome read entry, the rename, the two 409s, the replaced open record, who may finish a stopped close, no person token after the write). 405c: extra Tasks until 405f accepted; NEW switch-on requirement: after IP answers Settled, no open engine due or grace Task for that period stays unnoticed (owner slice to be named by rules).
+- 2026-12-22 IP DEF-40 (c) pass 1: AGREE; two older key-field points and three tests go to IP with the pass 2 result.

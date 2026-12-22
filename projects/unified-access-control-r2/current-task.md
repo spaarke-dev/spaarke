@@ -16,14 +16,15 @@
 | **Uncommitted, not mine to touch** | See "Leave alone". |
 
 ## Agents running (2 of 2)
-- IP DEF-40 (c), head 557bf227b7: pass 1 `a78103c01d62f1129` (production code), pass 2 `a4f8414a9f72dfa74` (tests, guards). Send both results together to local_81160a7a.
+- IP DEF-40 (c), head 557bf227b7: pass 1 DONE = AGREE (result below); pass 2 `a4f8414a9f72dfa74` (tests, guards) running. Send both results together to local_81160a7a.
+  - Pass 1, to send: two PRE-EXISTING key-field defects to fix or file: (F2) `IpKeyFieldChange.cs:923-966`, a family move plus another field in one body, when the owner assignment fails, puts back only the family: refuse a body naming the family with any other field (400); (F1) `IpKeyFieldChange.cs:1026`, a 5xx on the write says "nothing was changed": use the stage route wording. Tests to add: family move without Write is 403, and with a differing stored status is 500; a re-close with another reason is written. K: HttpClient timeout not caught (`DataverseUserClient.cs:300`); actor claim in the notes too broad (`DecisionRecordWriter.ReadChangedByAsync`); creating Action not re-raised (#4390).
+- ebilling #4460 pass 2 `ac39e12e06e93bce7` (tests, b304dcc364). Result to local_30cf05b5.
 
 ## Review queue, in order
-1. **IP PeriodStanding + rules 405c** (IP head 52ed27911a, full suites clean; base 2b74fa1f7b; export `r405c` holds IP only): two passes on ONE head with both parts. Rules part (`work/spaarke-rules-engine-r1-t405c`, d7f60d6d57) is not on it and looks unfinished: asked rules-engine-r1 for the merged head. If far off, review the IP part alone first. Until then slots go to #4460, then #4480.
-2. **Rules 412 #4480**, 2a12e73c7d, base 6cca022eba (export `r4480`, `r4480.diff`): two passes, only after they say CI is green. Look at the notice-group guard, the not-yet-live table list, the resolver merge.
-3. **ebilling #4460**, b304dcc364 (export `r4460`, `r4460.diff`, `r4460-fix.diff`): pass 1 done and its fix diff ACCEPTED; pass 2 (tests) next free slot; tell the reviewer not to read `r4460-p1`.
+1. **Rules 405b part 1**, b5a10e2ea5 (export `r405b`, `r405b.diff`): two passes; 408b waits for it.
+2. **Rules 405c with IP PeriodStanding**, 37fcbddfa0 (contains IP 52ed27911a; export `r405cc`, `r405c-rules.diff`, `r405c-ip.diff`): two passes on this one head; start with DoNotRenewExecutionTests.RealStanding.cs.
+3. **Rules 412 #4480**, 2a12e73c7d, base 6cca022eba (export `r4480`, `r4480.diff`): two passes, only after they say CI is green. Look at the notice-group guard, the not-yet-live table list, the resolver merge.
 4. **ebilling #4470**, d61a28b55f (export `r4470`): one pass, incl. H11c, the workflow line, and Write on the Procedure when adding a version.
-5. **Rules 405b part 1**: two passes on the merged sha to come.
 - For #4460 and #4470 confirm "Full Unit Tests (Debug) / rest" is green myself.
 
 ## Waiting for a peer (I check only the fix diff)
