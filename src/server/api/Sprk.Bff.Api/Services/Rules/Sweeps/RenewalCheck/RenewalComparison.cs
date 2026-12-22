@@ -1,0 +1,755 @@
+using NodaTime;
+using Spaarke.Rules.Evaluation.Cycles;
+using Spaarke.Rules.Model;
+using Spaarke.Rules.Plans;
+using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
+
+namespace Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck;
+
+/// <summary>What the caller does with a result. Closed: there is no "close", because the renewal check never closes a renewal Task.</summary>
+[Flags]
+internal enum RenewalCheckNext
+{
+    /// <summary>Nothing: count it.</summary>
+    None = 0,
+
+    /// <summary>Show it to a person.</summary>
+    Show = 1,
+
+    /// <summary>Start an evaluation of the period.</summary>
+    Start = 2,
+
+    /// <summary>Look again on the next pass: a run is still working.</summary>
+    LookAgain = 4,
+
+    /// <summary>Start again or show, by <see cref="RenewalCheckResult.Reason"/>, the run's own refusal code (task 405o owns that table).</summary>
+    ByRefusalCode = 8,
+
+    /// <summary>Count it as a fault as well.</summary>
+    CountAsFault = 16,
+}
+
+/// <summary>
+/// The closed set of results of <see cref="RenewalComparison"/>, as stable codes (stored by 405l, worded by 405m, acted on by 405o). A code never
+/// changes its text or its meaning; a new one is added here and to <see cref="NextOf"/>.
+/// </summary>
+internal static class RenewalCheckCodes
+{
+    /// <summary>What is stored agrees with the expected period.</summary>
+    internal const string Equal = "equal";
+
+    /// <summary>No period is expected and nothing is left over. The reason is an <see cref="ExpectedRenewalCodes"/> code, or <see cref="RenewalComparison.RightClosedReason"/>.</summary>
+    internal const string NothingDue = "nothing_due";
+
+    /// <summary>Part of the expected period is not there and no run explains it.</summary>
+    internal const string Start = "start";
+
+    /// <summary>The run of the period was refused, skipped or failed, was held while the switch was off, or never finished. The reason is its code.</summary>
+    internal const string RunNotApplied = "run_not_applied";
+
+    /// <summary>A run is in progress and may still create what is not there.</summary>
+    internal const string LookAgain = "look_again";
+
+    /// <summary>The run recorded that it created a Task or the row, and it is gone.</summary>
+    internal const string Deleted = "deleted";
+
+    /// <summary>The period's Tasks are closed and the period has no outcome in IP.</summary>
+    internal const string NeedsConfirming = "needs_confirming";
+
+    /// <summary>A close was refused because IP has no row for the period.</summary>
+    internal const string CloseRefusedNoRow = "close_refused_no_row";
+
+    /// <summary>The row or a Task has another due date than the expected one. Both dates are set.</summary>
+    internal const string OtherDueDate = "other_due_date";
+
+    /// <summary>Two open Tasks of one member for the period: cancelling the extra one ends it.</summary>
+    internal const string DuplicateTask = "duplicate_task";
+
+    /// <summary>The row at the period's own id was not created by this application.</summary>
+    internal const string RowIdTaken = "row_id_taken";
+
+    /// <summary>An open Task that looks like the period's but was not created by this application, or does not carry the member its key binds.</summary>
+    internal const string LookAlikeTask = "look_alike_task";
+
+    /// <summary>An engine Task whose seal does not match: it was changed outside the system. Said of nothing else.</summary>
+    internal const string TaskChangedOutside = "task_changed_outside";
+
+    /// <summary>An engine Task with no seal, made before sealing started.</summary>
+    internal const string TaskMadeBeforeSeal = "task_made_before_seal";
+
+    /// <summary>An engine Task with no seal that should have one, or whose sealing start is not recorded.</summary>
+    internal const string TaskHasNoSeal = "task_has_no_seal";
+
+    /// <summary>A trusted renewal Task was completed without an engine outcome while its period has no outcome in IP.</summary>
+    internal const string CompletedNatively = "completed_natively";
+
+    /// <summary>Another period is expected than last time, and IP's trusted history does not record the earlier one as paid or decided.</summary>
+    internal const string PeriodMoved = "period_moved";
+
+    /// <summary>Open Tasks of a period that is settled or no longer expected.</summary>
+    internal const string OpenTasksLeft = "open_tasks_left";
+
+    /// <summary>The expected period could not be worked out. The reason is an <see cref="ExpectedRenewalCodes"/> code.</summary>
+    internal const string CouldNotPlan = "could_not_plan";
+
+    /// <summary>IP's row says the period is paid and its Task was closed as not applicable, extended or waived. Nothing is started or changed.</summary>
+    internal const string ContradictsPayment = "contradicts_payment";
+
+    /// <summary>
+    /// The right's renewal history, or the parent's where the plan needs it, cannot be relied on. The only result for the right: nothing is
+    /// compared and nothing started. The row ids are those the source names.
+    /// </summary>
+    internal const string HistoryUnreadable = "history_unreadable";
+
+    /// <summary>The right was closed or its renewal planning turned off since a period was last expected. Returned once.</summary>
+    internal const string RightNotPlanned = "right_not_planned";
+
+    /// <summary>What the caller does with each code. Every code is here.</summary>
+    internal static IReadOnlyDictionary<string, RenewalCheckNext> NextOf { get; } = new Dictionary<string, RenewalCheckNext>(StringComparer.Ordinal)
+    {
+        [Equal] = RenewalCheckNext.None,
+        [NothingDue] = RenewalCheckNext.None,
+        [Start] = RenewalCheckNext.Start,
+        [RunNotApplied] = RenewalCheckNext.ByRefusalCode,
+        [LookAgain] = RenewalCheckNext.LookAgain,
+        [Deleted] = RenewalCheckNext.Show,
+        [NeedsConfirming] = RenewalCheckNext.Show,
+        [CloseRefusedNoRow] = RenewalCheckNext.Show | RenewalCheckNext.Start,
+        [OtherDueDate] = RenewalCheckNext.Show,
+        [DuplicateTask] = RenewalCheckNext.Show,
+        [RowIdTaken] = RenewalCheckNext.Show,
+        [LookAlikeTask] = RenewalCheckNext.Show,
+        [TaskChangedOutside] = RenewalCheckNext.Show,
+        [TaskMadeBeforeSeal] = RenewalCheckNext.Show,
+        [TaskHasNoSeal] = RenewalCheckNext.Show | RenewalCheckNext.CountAsFault,
+        [CompletedNatively] = RenewalCheckNext.Show,
+        [PeriodMoved] = RenewalCheckNext.Show,
+        [OpenTasksLeft] = RenewalCheckNext.Show,
+        [CouldNotPlan] = RenewalCheckNext.Show,
+        [ContradictsPayment] = RenewalCheckNext.Show,
+        [HistoryUnreadable] = RenewalCheckNext.Show,
+        [RightNotPlanned] = RenewalCheckNext.Show,
+    };
+}
+
+/// <summary>The members of a renewal period (the part of the member key after <c>period:{N}</c>).</summary>
+internal static class RenewalMembers
+{
+    /// <summary>The period's row in IP.</summary>
+    internal const string Row = "row";
+
+    internal const string Due = "due";
+    internal const string Grace = "grace";
+    internal const string Instruction = "instruction";
+    internal const string DoNotPay = "do-not-pay";
+}
+
+/// <summary>What the seal of an engine Task says, as the reader worked it out. Null in a <see cref="RenewalTaskRow"/> means the seal cannot be asked yet.</summary>
+internal enum RenewalTaskSeal
+{
+    /// <summary>The seal is there and matches.</summary>
+    Verified,
+
+    /// <summary>The seal is there and does not match.</summary>
+    Mismatch,
+
+    /// <summary>No seal, and the Task was created before the recorded start of sealing.</summary>
+    MadeBeforeSeal,
+
+    /// <summary>No seal on a newer Task, or no start of sealing is recorded.</summary>
+    HasNoSeal,
+}
+
+/// <summary>Where a Task is.</summary>
+internal enum RenewalTaskState
+{
+    Open,
+
+    /// <summary>Closed, with an engine outcome or in any way but a native completion.</summary>
+    Closed,
+
+    /// <summary>Completed with no engine outcome.</summary>
+    CompletedNatively,
+}
+
+/// <summary>
+/// One Task that carries a renewal period's stamps, as the reader read it. The reader passes active and inactive rows alike: whether a Task is open
+/// comes from its own status only, and an inactive row is never gone or deleted.
+/// </summary>
+internal sealed record RenewalTaskRow
+{
+    public required Guid Id { get; init; }
+
+    public required string Slot { get; init; }
+
+    public required int Period { get; init; }
+
+    /// <summary>One of <see cref="RenewalMembers"/>.</summary>
+    public required string Member { get; init; }
+
+    /// <summary>This application created it and its intent key binds this member. False: a look-alike.</summary>
+    public required bool AppCreated { get; init; }
+
+    /// <summary>The seal's state; null when it cannot be asked, and then <see cref="AppCreated"/> alone decides.</summary>
+    public required RenewalTaskSeal? Seal { get; init; }
+
+    public required RenewalTaskState State { get; init; }
+
+    /// <summary>The engine outcome it was closed with; null when it is open or has none. It never settles the period: only IP's outcome does.</summary>
+    public required ContentCompletionOutcome? Outcome { get; init; }
+
+    public required LocalDate? DueDate { get; init; }
+
+    /// <summary>A person set the due date.</summary>
+    public required bool DueDateSetByPerson { get; init; }
+
+    /// <summary>The rule that made it, for a person to read. Never compared: a first rule and its -NEXT rule share the slot.</summary>
+    public string? RuleKey { get; init; }
+
+    /// <summary>It counts as the period's Task.</summary>
+    internal bool Counts => AppCreated && Seal is null or RenewalTaskSeal.Verified;
+}
+
+/// <summary>One renewal row at a period's own id (<c>IpRenewalPeriodRules.RowIdOf</c>), active or inactive alike: that state has no meaning here.</summary>
+internal sealed record RenewalRowState
+{
+    public required Guid Id { get; init; }
+
+    /// <summary>The period its id encodes.</summary>
+    public required int Period { get; init; }
+
+    /// <summary>This application created it (<c>IpRenewalHistory.Trusted</c>).</summary>
+    public required bool Trusted { get; init; }
+
+    public required RenewalPeriodOutcome Outcome { get; init; }
+
+    public required LocalDate? DueDate { get; init; }
+}
+
+/// <summary>The trusted run that planned the expected period.</summary>
+internal sealed record RenewalRunState
+{
+    /// <summary>The run is recorded as in progress.</summary>
+    public required bool InProgress { get; init; }
+
+    /// <summary>Its last write; null when it cannot be read (such a run is never taken as stopped).</summary>
+    public DateTimeOffset? LastWrittenAt { get; init; }
+
+    /// <summary>Why the period was not applied (refused, skipped, held or failed), as the run recorded it; null when it was applied.</summary>
+    public string? RefusalCode { get; init; }
+
+    /// <summary>The members of the period the run recorded as created: <see cref="RenewalMembers"/>, <see cref="RenewalMembers.Row"/> among them.</summary>
+    public IReadOnlyCollection<string> Created { get; init; } = [];
+}
+
+/// <summary>
+/// The newest attempt of a period that was planned again (task 405s): only its Tasks, run and closures judge the period. Closed Tasks of earlier
+/// attempts give no result, and an earlier one that is still open is returned as a duplicate.
+/// </summary>
+internal sealed record RenewalAttempt
+{
+    /// <summary>The Tasks the attempt's own Action made; empty when it made none yet.</summary>
+    public required IReadOnlyCollection<Guid> TaskIds { get; init; }
+
+    /// <summary>The attempt's trusted run; null when it has none.</summary>
+    public required RenewalRunState? Run { get; init; }
+
+    /// <summary>A close of one of the attempt's Tasks was refused because IP had no row.</summary>
+    public required bool CloseRefusedNoRow { get; init; }
+}
+
+/// <summary>A due date a person set on a Task that was shown, with the expected date it was shown against.</summary>
+internal sealed record RenewalShownDate(Guid TaskId, LocalDate? Stored, LocalDate Expected);
+
+/// <summary>What the check remembers of one right and slot from its last pass.</summary>
+internal sealed record RenewalMemory
+{
+    /// <summary>Nothing remembered.</summary>
+    internal static RenewalMemory None { get; } = new();
+
+    /// <summary>
+    /// The period last expected, or the earliest period passed since then that IP has no outcome for; null when none. The caller stores the
+    /// value it is given and never works it out itself.
+    /// </summary>
+    public int? ExpectedPeriod { get; init; }
+
+    /// <summary>The due dates set by a person that were shown and are accepted.</summary>
+    public IReadOnlyList<RenewalShownDate> ShownDates { get; init; } = [];
+}
+
+/// <summary>Everything the comparison reads: plain values the caller has already read.</summary>
+internal sealed record RenewalComparisonInput
+{
+    /// <summary>What is expected for the slot (<see cref="ExpectedRenewal"/>); for a closed right only its slot is read.</summary>
+    public required ExpectedRenewalResult Expected { get; init; }
+
+    /// <summary>The right is closed or inactive: nothing is planned for it.</summary>
+    public required bool RightClosed { get; init; }
+
+    /// <summary>The right's Tasks with renewal stamps, open and closed. Those of another slot are left out here.</summary>
+    public required IReadOnlyList<RenewalTaskRow> Tasks { get; init; }
+
+    /// <summary>The right's rows at periods' own ids, trusted or not.</summary>
+    public required IReadOnlyList<RenewalRowState> Rows { get; init; }
+
+    /// <summary>
+    /// Set when the source says the right's renewal history cannot be relied on (<c>unavailableFacts</c>): the ids of the rows it names, empty when
+    /// it names none. Null when the history is readable, an empty one included.
+    /// </summary>
+    public required IReadOnlyList<Guid>? UnreadableHistory { get; init; }
+
+    /// <summary>The same for the parent's payment history. It matters only where the plan needs it.</summary>
+    public required IReadOnlyList<Guid>? UnreadableParentHistory { get; init; }
+
+    /// <summary>The last recorded period of the trusted history (<c>IpRenewalHistory.LastRecordedPeriod</c>); null when none.</summary>
+    public required int? LastRecordedPeriod { get; init; }
+
+    /// <summary>The trusted run that planned the expected period; null when there is none.</summary>
+    public required RenewalRunState? Run { get; init; }
+
+    /// <summary>A close of the expected period's Task was refused because IP had no row.</summary>
+    public required bool CloseRefusedNoRow { get; init; }
+
+    /// <summary>
+    /// The newest attempt of each period that was planned again; empty when none was. For such a period it replaces <see cref="Run"/> and
+    /// <see cref="CloseRefusedNoRow"/>.
+    /// </summary>
+    public required IReadOnlyDictionary<int, RenewalAttempt> NewestAttempts { get; init; }
+
+    /// <summary>What the last pass remembered.</summary>
+    public required RenewalMemory Remembered { get; init; }
+}
+
+/// <summary>One result: a code of <see cref="RenewalCheckCodes"/> and what it is about.</summary>
+internal sealed record RenewalCheckResult(string Code)
+{
+    /// <summary>What the caller does with it.</summary>
+    public RenewalCheckNext Next => RenewalCheckCodes.NextOf[Code];
+
+    /// <summary>The period it is about; null when none.</summary>
+    public int? Period { get; init; }
+
+    /// <summary>The member it is about (<see cref="RenewalMembers"/>); null when it is the whole period.</summary>
+    public string? Member { get; init; }
+
+    /// <summary>The rows it is about: Tasks, or the renewal row.</summary>
+    public IReadOnlyList<Guid> RowIds { get; init; } = [];
+
+    /// <summary>For closed Tasks: the engine outcome each of <see cref="RowIds"/> was closed with, in that order; null for one that has none.</summary>
+    public IReadOnlyList<ContentCompletionOutcome?> TaskOutcomes { get; init; } = [];
+
+    /// <summary>A stable code that says more: why nothing is due or could not be planned, or the run's refusal code.</summary>
+    public string? Reason { get; init; }
+
+    /// <summary>The facts that are missing, when that is the reason.</summary>
+    public IReadOnlyList<string> MissingFacts { get; init; } = [];
+
+    public LocalDate? StoredDate { get; init; }
+
+    public LocalDate? ExpectedDate { get; init; }
+}
+
+/// <summary>The results for one right and slot, never empty, and what to remember once they are recorded.</summary>
+internal sealed record RenewalComparisonOutcome(IReadOnlyList<RenewalCheckResult> Results, RenewalMemory Remember);
+
+/// <summary>
+/// Compares the renewal period a right should have with what is stored for it (task 405k), for one right and slot. Pure and static: the
+/// caller reads the rows, the Tasks and the run, and passes the time in.
+/// </summary>
+/// <remarks>
+/// <para><b>Key.</b> Right + slot + period number, never the rule: the first rule of a series and its -NEXT rule share the slot, and either may
+/// have made a period's Tasks.</para>
+/// <para><b>Trust.</b> Only a Task this application created counts, and with a verified seal where the seal can be asked. The others are
+/// returned with their own codes. A Task with a seal that does not match is left out and the rest of its period is compared without it. For a Task
+/// with no seal, made before sealing or not, that code is the only one of its period. In each case nothing is started or called deleted for the
+/// period: the Task is still there, at the id a new one would need. A look-alike holds nothing back. A closed Task never means the period was
+/// paid: only IP's row and history settle a period.</para>
+/// <para><b>Nothing is closed.</b> No result asks for a close (<see cref="RenewalCheckNext"/> has none).</para>
+/// <para><b>Memory.</b> The results that depend on the last pass (<see cref="RenewalCheckCodes.PeriodMoved"/>,
+/// <see cref="RenewalCheckCodes.RightNotPlanned"/>, an accepted due date) are returned until the caller stores
+/// <see cref="RenewalComparisonOutcome.Remember"/>, and it stores it once it has recorded them.</para>
+/// </remarks>
+internal static class RenewalComparison
+{
+    private const string ParentPaidFact = "asset.parent.lastPaidPeriod";
+
+    /// <summary>The reason of <see cref="RenewalCheckCodes.NothingDue"/> for a closed or inactive right.</summary>
+    internal const string RightClosedReason = "right_closed";
+
+    /// <summary>The reason of <see cref="RenewalCheckCodes.RunNotApplied"/> for a run still in progress after <see cref="RunStoppedAfter"/>.</summary>
+    internal const string RunNotFinishedReason = "run_not_finished";
+
+    /// <summary>The reason of <see cref="RenewalCheckCodes.Equal"/> when IP's own row already decides the period (not payable, cancelled): nothing is expected at it.</summary>
+    internal const string PeriodDecidedReason = "period_decided";
+
+    /// <summary>How long after its last write a run in progress may still be working: 90 minutes, the bound a repeated raise uses.</summary>
+    internal static readonly TimeSpan RunStoppedAfter = IpActionEntry.InProgressStaleAfter;
+
+    /// <summary>The results for one right and slot. <paramref name="now"/> is only compared with the run's last write.</summary>
+    internal static RenewalComparisonOutcome Compare(RenewalComparisonInput input, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        if (input.RightClosed)
+        {
+            return NotPlanned(input, RightClosedReason);
+        }
+
+        var expected = input.Expected;
+        if (expected.Code == ExpectedRenewalCodes.ScopeOff)
+        {
+            return NotPlanned(input, ExpectedRenewalCodes.ScopeOff);
+        }
+
+        // The only result for the right: nothing is compared, whatever is stored. The parent's history matters only to a plan that needs it.
+        if ((input.UnreadableHistory ?? (expected.MissingFacts.Contains(ParentPaidFact) ? input.UnreadableParentHistory : null)) is { } unreadable)
+        {
+            return new RenewalComparisonOutcome(
+                [new RenewalCheckResult(RenewalCheckCodes.HistoryUnreadable) { RowIds = unreadable, MissingFacts = expected.MissingFacts }], input.Remembered);
+        }
+
+        var slot = new Slot(input, now);
+        slot.Seals();
+        slot.WithoutOutcome();
+        slot.ContradictsPayment();
+        slot.LeftOver();
+        switch (expected.Status)
+        {
+            case ExpectedRenewalStatus.Planned:
+                var remember = slot.Moved();
+                slot.Expected();
+                return slot.Outcome(slot.Agrees(expected.Period!.Value), remember);
+
+            case ExpectedRenewalStatus.NothingDue:
+                var kept = slot.Moved();
+                return slot.Outcome(new RenewalCheckResult(RenewalCheckCodes.NothingDue) { Reason = expected.Code }, kept);
+
+            default:
+                slot.Add(new RenewalCheckResult(RenewalCheckCodes.CouldNotPlan) { Reason = expected.Code, MissingFacts = expected.MissingFacts });
+                return new RenewalComparisonOutcome(slot.Results, input.Remembered); // not known, so what was remembered stands
+        }
+    }
+
+    /// <summary>A closed right, or one whose planning is off: said once when a period was remembered, with the Tasks still open; else nothing.</summary>
+    private static RenewalComparisonOutcome NotPlanned(RenewalComparisonInput input, string reason)
+    {
+        var result = input.Remembered.ExpectedPeriod is { } period
+            ? new RenewalCheckResult(RenewalCheckCodes.RightNotPlanned)
+            {
+                Period = period,
+                Reason = reason,
+                RowIds = input.Tasks
+                    .Where(t => t.Counts && t.State == RenewalTaskState.Open && string.Equals(t.Slot, input.Expected.Slot, StringComparison.Ordinal))
+                    .Select(t => t.Id).ToList(),
+            }
+            : new RenewalCheckResult(RenewalCheckCodes.NothingDue) { Reason = reason };
+        return new RenewalComparisonOutcome([result], RenewalMemory.None);
+    }
+
+    private sealed class Slot(RenewalComparisonInput input, DateTimeOffset now)
+    {
+        private readonly List<RenewalCheckResult> _results = [];
+        private readonly List<RenewalShownDate> _accepted = [];
+        private readonly List<RenewalTaskRow> _tasks = input.Tasks
+            .Where(t => string.Equals(t.Slot, input.Expected.Slot, StringComparison.Ordinal))
+            .Where(t => t.State == RenewalTaskState.Open || !IsEarlier(input, t))
+            .OrderBy(t => t.Period).ThenBy(t => t.Member, StringComparer.Ordinal).ThenBy(t => t.Id)
+            .ToList();
+
+        internal IReadOnlyList<RenewalCheckResult> Results => _results;
+
+        internal void Add(RenewalCheckResult result) => _results.Add(result);
+
+        internal RenewalComparisonOutcome Outcome(RenewalCheckResult whenNone, int? period) =>
+            new(_results.Count > 0 ? _results : [whenNone], new RenewalMemory { ExpectedPeriod = period, ShownDates = _accepted });
+
+        internal RenewalCheckResult Agrees(int period) =>
+            new(RenewalCheckCodes.Equal) { Period = period, Reason = Settled(period) ? PeriodDecidedReason : null };
+
+        /// <summary>IP has settled the period: a trusted row says so, or the trusted history covers it.</summary>
+        private bool Settled(int period) =>
+            period <= input.LastRecordedPeriod
+            || input.Rows.Any(r => r.Period == period && r.Trusted && r.Outcome is not (RenewalPeriodOutcome.NoOutcome or RenewalPeriodOutcome.OnHold));
+
+        /// <summary>The period has an engine Task with no seal and no outcome: its seal code is the only result it gets.</summary>
+        private bool OnlySeal(int period) =>
+            _tasks.Any(t => t.AppCreated && t.Period == period && t.Seal is RenewalTaskSeal.MadeBeforeSeal or RenewalTaskSeal.HasNoSeal) && !Settled(period);
+
+        /// <summary>The period was planned again and the Task is not the newest attempt's.</summary>
+        private static bool IsEarlier(RenewalComparisonInput input, RenewalTaskRow task) =>
+            task.AppCreated && input.NewestAttempts.TryGetValue(task.Period, out var newest) && !newest.TaskIds.Contains(task.Id);
+
+        private static bool IsWork(RenewalTaskRow task) => task.Member is RenewalMembers.Due or RenewalMembers.Grace;
+
+        /// <summary>Engine Tasks that are not verified. A changed one is always returned; one with no seal until its period has an outcome.</summary>
+        internal void Seals()
+        {
+            foreach (var task in _tasks.Where(t => t.AppCreated))
+            {
+                var code = task.Seal switch
+                {
+                    RenewalTaskSeal.Mismatch => RenewalCheckCodes.TaskChangedOutside,
+                    RenewalTaskSeal.MadeBeforeSeal when !Settled(task.Period) => RenewalCheckCodes.TaskMadeBeforeSeal,
+                    RenewalTaskSeal.HasNoSeal when !Settled(task.Period) => RenewalCheckCodes.TaskHasNoSeal,
+                    _ => null,
+                };
+                if (code is not null)
+                {
+                    Add(Of(code, task));
+                }
+            }
+        }
+
+        /// <summary>Completed with no engine outcome, and every closed period but the expected one that IP has no outcome for.</summary>
+        internal void WithoutOutcome()
+        {
+            foreach (var task in _tasks.Where(t => t.Counts && t.State == RenewalTaskState.CompletedNatively && !Settled(t.Period) && !OnlySeal(t.Period)))
+            {
+                Add(Of(RenewalCheckCodes.CompletedNatively, task));
+            }
+
+            foreach (var period in _tasks.Where(t => t.Counts && t.Period != input.Expected.Period).GroupBy(t => t.Period)
+                .Where(p => !Settled(p.Key) && !OnlySeal(p.Key) && IsClosed([.. p], doNotRenew: false)))
+            {
+                Add(NeedsConfirming(period.Key));
+            }
+        }
+
+        /// <summary>
+        /// The Tasks of the period say it is dealt with. The outcome a due or grace Task was closed with does not matter: none of them settles the
+        /// period, also while another Task is open. One closed with no outcome (cancelled), or as Missed by the sweep, leaves it to the Tasks still open: a due
+        /// date that passed is not a person's answer, and the open grace Task is the period's work.
+        /// </summary>
+        private static bool IsClosed(List<RenewalTaskRow> tasks, bool doNotRenew)
+        {
+            var work = tasks.Where(IsWork).ToList();
+            return work.Any(t => t.State == RenewalTaskState.CompletedNatively
+                    || (t.State == RenewalTaskState.Closed && t.Outcome is not (null or ContentCompletionOutcome.Missed)))
+                || (work.All(t => t.State != RenewalTaskState.Open)
+                    && (work.Count > 0 || (!doNotRenew && tasks.Any(t => t.Member == RenewalMembers.DoNotPay && t.State != RenewalTaskState.Open))));
+        }
+
+        // As IpFactCodes.IsPaidOutcome counts it.
+        private static bool IsPaid(RenewalPeriodOutcome outcome) =>
+            outcome is RenewalPeriodOutcome.Paid or RenewalPeriodOutcome.PaidOtherChannel or RenewalPeriodOutcome.PaidOtherChannelAtCreation;
+
+        /// <summary>IP's row says paid and the period's Task was closed as not applicable, extended or waived, with no other one completed.</summary>
+        internal void ContradictsPayment()
+        {
+            foreach (var row in input.Rows.Where(r => r.Trusted && IsPaid(r.Outcome)))
+            {
+                var work = _tasks.Where(t => t.Counts && t.Period == row.Period && IsWork(t)).ToList();
+                var other = work.Where(t => t.State == RenewalTaskState.Closed
+                    && t.Outcome is ContentCompletionOutcome.NotApplicable or ContentCompletionOutcome.Extended or ContentCompletionOutcome.Waived).ToList();
+                if (other.Count > 0 && !work.Any(t => t.State == RenewalTaskState.CompletedNatively || t.Outcome == ContentCompletionOutcome.Completed))
+                {
+                    Add(OfClosed(RenewalCheckCodes.ContradictsPayment, row.Period, other));
+                }
+            }
+        }
+
+        /// <summary>Open Tasks of a settled period, and of a period that is not the expected one when that is known.</summary>
+        internal void LeftOver()
+        {
+            var decided = input.Expected.Status != ExpectedRenewalStatus.CouldNotPlan;
+            foreach (var period in _tasks
+                .Where(t => t.Counts && t.State == RenewalTaskState.Open && !OnlySeal(t.Period) && (Settled(t.Period) || (decided && t.Period != input.Expected.Period)))
+                .GroupBy(t => t.Period))
+            {
+                Add(new RenewalCheckResult(RenewalCheckCodes.OpenTasksLeft) { Period = period.Key, RowIds = period.Select(t => t.Id).ToList() });
+            }
+        }
+
+        /// <summary>
+        /// The periods passed since the one last expected that IP has no outcome for, and the period to remember: the earliest of them, so it is said
+        /// again until it has one. A period that is no longer reached (an earlier one is expected again, or the right was abandoned) is said once.
+        /// </summary>
+        internal int? Moved()
+        {
+            var expected = input.Expected.Period;
+            if (input.Remembered.ExpectedPeriod is not { } before || before == expected)
+            {
+                return expected;
+            }
+
+            var passed = expected > before ? Enumerable.Range(before, expected.Value - before) : [before];
+            var open = passed.Where(p => !Settled(p)).ToList();
+            foreach (var period in open.Where(p => !OnlySeal(p)))
+            {
+                Add(new RenewalCheckResult(RenewalCheckCodes.PeriodMoved) { Period = period, Reason = input.Expected.Code, ExpectedDate = input.Expected.DueDate });
+            }
+
+            return open.Count == 0 || expected < before || input.Expected.Code == ExpectedRenewalCodes.Abandoned ? expected : open[0];
+        }
+
+        internal void Expected()
+        {
+            var expected = input.Expected;
+            var period = expected.Period!.Value;
+            if (OnlySeal(period))
+            {
+                _accepted.AddRange(input.Remembered.ShownDates); // not compared, so nothing is forgotten
+                return;
+            }
+
+            var own = _tasks.Where(t => t.Period == period).ToList();
+            foreach (var task in own.Where(t => !t.AppCreated && t.State == RenewalTaskState.Open))
+            {
+                Add(Of(RenewalCheckCodes.LookAlikeTask, task));
+            }
+
+            var stored = input.Rows.FirstOrDefault(r => r.Period == period);
+            var idTaken = stored is { Trusted: false };
+            if (idTaken)
+            {
+                Add(new RenewalCheckResult(RenewalCheckCodes.RowIdTaken) { Period = period, Member = RenewalMembers.Row, RowIds = [stored!.Id] });
+            }
+
+            if (Settled(period))
+            {
+                return; // a dead row (not payable, cancelled): nothing is expected at this id; open Tasks were returned as left over
+            }
+
+            var row = idTaken ? null : stored;
+            var counted = own.Where(t => t.Counts).ToList();
+            foreach (var member in counted.Where(t => t.State == RenewalTaskState.Open).GroupBy(t => t.Member)
+                .Where(g => g.Count() > 1 || g.Any(t => IsEarlier(input, t))))
+            {
+                Add(new RenewalCheckResult(RenewalCheckCodes.DuplicateTask) { Period = period, Member = member.Key, RowIds = member.Select(t => t.Id).ToList() });
+            }
+
+            var tasks = counted.Where(t => !IsEarlier(input, t)).ToList(); // the newest attempt alone judges the period
+            var attempt = input.NewestAttempts.GetValueOrDefault(period);
+            DueDates(expected, row, tasks);
+
+            // Either side of a do-not-renew period is accepted, so its closed record is not "a closed Task" while the instruction stands.
+            var doNotRenew = expected.Tasks.Any(t => t.Alternative == PlanAlternative.DoNotPayRecord);
+            var closed = IsClosed(tasks, doNotRenew);
+            if (closed)
+            {
+                Add(NeedsConfirming(period));
+            }
+
+            if ((attempt?.CloseRefusedNoRow ?? input.CloseRefusedNoRow) && row is null && !idTaken)
+            {
+                Add(new RenewalCheckResult(RenewalCheckCodes.CloseRefusedNoRow) { Period = period, Member = RenewalMembers.Row });
+                return; // it starts the period too
+            }
+
+            if (idTaken || own.Any(t => t.Seal == RenewalTaskSeal.Mismatch && t.AppCreated))
+            {
+                return; // the id a new row or Task needs is held by one nothing is done with
+            }
+
+            Absent(period, attempt is null ? input.Run : attempt.Run, Missing(expected, row, tasks, doNotRenew, closed), closed);
+        }
+
+        private void DueDates(ExpectedRenewalResult expected, RenewalRowState? row, List<RenewalTaskRow> tasks)
+        {
+            if (row is not null && row.DueDate != expected.DueDate)
+            {
+                Add(new RenewalCheckResult(RenewalCheckCodes.OtherDueDate)
+                {
+                    Period = expected.Period,
+                    Member = RenewalMembers.Row,
+                    RowIds = [row.Id],
+                    StoredDate = row.DueDate,
+                    ExpectedDate = expected.DueDate,
+                });
+            }
+
+            foreach (var task in tasks.Where(t => t.State == RenewalTaskState.Open))
+            {
+                if (expected.Tasks.FirstOrDefault(t => MemberOf(t.MemberKey) == task.Member) is not { } plan || task.DueDate == plan.DueDate)
+                {
+                    continue;
+                }
+
+                var shown = new RenewalShownDate(task.Id, task.DueDate, plan.DueDate);
+                if (task.DueDateSetByPerson)
+                {
+                    _accepted.Add(shown);
+                    if (input.Remembered.ShownDates.Contains(shown))
+                    {
+                        continue; // shown once against this expected date
+                    }
+                }
+
+                Add(Of(RenewalCheckCodes.OtherDueDate, task) with { StoredDate = task.DueDate, ExpectedDate = plan.DueDate });
+            }
+        }
+
+        /// <summary>The parts of the period that are not there. Where its Tasks are closed no Task is missing: nothing is made again.</summary>
+        private static List<string> Missing(ExpectedRenewalResult expected, RenewalRowState? row, List<RenewalTaskRow> tasks, bool doNotRenew, bool closed)
+        {
+            var missing = new List<string>();
+            if (row is null)
+            {
+                missing.Add(RenewalMembers.Row);
+            }
+
+            if (!closed && !(doNotRenew && tasks.Any(t => t.Member == RenewalMembers.DoNotPay)))
+            {
+                missing.AddRange(expected.Tasks
+                    .Where(t => t.Alternative != PlanAlternative.DoNotPayRecord)
+                    .Select(t => MemberOf(t.MemberKey))
+                    .Where(member => tasks.All(t => t.Member != member)));
+            }
+
+            return missing;
+        }
+
+        private void Absent(int period, RenewalRunState? run, List<string> missing, bool closed)
+        {
+            if (missing.Count == 0)
+            {
+                return;
+            }
+
+            var stopped = run is { InProgress: true, LastWrittenAt: { } written } && now - written >= RunStoppedAfter;
+            if (run is { InProgress: true } && !stopped)
+            {
+                Add(new RenewalCheckResult(RenewalCheckCodes.LookAgain) { Period = period });
+                return;
+            }
+
+            // A do-not-renew period's one Task may have been its record.
+            var gone = run is null ? [] : missing.Where(run.Created.Contains).ToList();
+            if (run is not null && missing.Contains(RenewalMembers.Due) && !gone.Contains(RenewalMembers.Due) && run.Created.Contains(RenewalMembers.DoNotPay)
+                && input.Expected.Tasks.Any(t => t.Alternative == PlanAlternative.DoNotPayRecord))
+            {
+                gone.Add(RenewalMembers.DoNotPay);
+            }
+
+            foreach (var member in gone)
+            {
+                Add(new RenewalCheckResult(RenewalCheckCodes.Deleted) { Period = period, Member = member });
+            }
+
+            if (gone.Count > 0 || closed)
+            {
+                return; // a person decides first: what was deleted, or what the closed Tasks mean
+            }
+
+            if (stopped || run?.RefusalCode is not null)
+            {
+                Add(new RenewalCheckResult(RenewalCheckCodes.RunNotApplied) { Period = period, Reason = run!.RefusalCode ?? RunNotFinishedReason });
+                return;
+            }
+
+            Add(new RenewalCheckResult(RenewalCheckCodes.Start) { Period = period });
+        }
+
+        private RenewalCheckResult NeedsConfirming(int period) => OfClosed(
+            RenewalCheckCodes.NeedsConfirming, period, _tasks.Where(t => t.Period == period && t.Counts && t.State != RenewalTaskState.Open && t.Member != RenewalMembers.Instruction));
+
+        private static RenewalCheckResult OfClosed(string code, int period, IEnumerable<RenewalTaskRow> tasks)
+        {
+            var closed = tasks.ToList();
+            return new RenewalCheckResult(code) { Period = period, RowIds = closed.Select(t => t.Id).ToList(), TaskOutcomes = closed.Select(t => t.Outcome).ToList() };
+        }
+
+        private static RenewalCheckResult Of(string code, RenewalTaskRow task) => new(code) { Period = task.Period, Member = task.Member, RowIds = [task.Id] };
+
+        private static string MemberOf(string memberKey) => memberKey[(memberKey.IndexOf('/', StringComparison.Ordinal) + 1)..];
+    }
+}

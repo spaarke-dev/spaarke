@@ -287,10 +287,15 @@ public class OutcomePlanValidationTests
         Assert.Equal("/diagnostics/0", Refused(PlanSamples.Plan([], [defect with { ActionTypeCode = "US.PAT.GRANTED" }])).Pointer);
     }
 
-    [Fact(DisplayName = "405c: a ScopeOff diagnostic validates and round-trips; without its rule, or with a missing fact, it is refused")]
-    public void AScopeOffDiagnosticIsChecked()
+    [Theory(DisplayName = "405c, 405k: a diagnostic that says why nothing is planned validates and round-trips; without its rule, or with a missing fact, it is refused")]
+    [InlineData(PlanDiagnosticKind.ScopeOff)]
+    [InlineData(PlanDiagnosticKind.Abandoned)]
+    [InlineData(PlanDiagnosticKind.SeriesComplete)]
+    [InlineData(PlanDiagnosticKind.OutsideRuleRange)]
+    [InlineData(PlanDiagnosticKind.RuleNotMatched)]
+    public void AnInformationalDiagnosticIsChecked(PlanDiagnosticKind kind)
     {
-        var off = new PlanDiagnostic { Kind = PlanDiagnosticKind.ScopeOff, Message = "Off.", RuleKey = "US-TM-RENEWAL", MissingFacts = [] };
+        var off = new PlanDiagnostic { Kind = kind, Message = "Off.", RuleKey = "US-TM-RENEWAL", MissingFacts = [] };
         var plan = PlanSamples.Plan([], [off]);
 
         Assert.Equal(PlanJson.Canonical(plan), PlanJson.Canonical(PlanJson.Parse(System.Text.Encoding.UTF8.GetString(PlanJson.Serialize(plan)))));

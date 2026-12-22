@@ -447,12 +447,7 @@ public sealed partial class DoNotRenewExecutionTests
     [Fact(DisplayName = "405c must-not-fire: a period of an ordinary plan raised by another run is not asked about again")]
     public async Task AnOrdinaryPlan_IsNotAskedAgain()
     {
-        var plan = Plan(await ContentAsync());
-        plan = plan with
-        {
-            Intents = plan.Intents.Where(i => i.MemberKey != RecordMember)
-                .Select(i => i is CreateTaskIntent task ? task with { Alternative = null } : i).ToList(),
-        };
+        var plan = Ordinary(Plan(await ContentAsync()));
         await ExecuteAsync(plan, Run);
         var asked = Confirming();
 
@@ -475,6 +470,13 @@ public sealed partial class DoNotRenewExecutionTests
     }
 
     // ── Helpers ──
+
+    /// <summary>The same period without its two alternatives: what the planner gives when no do-not-renew instruction stands.</summary>
+    private static OutcomePlan Ordinary(OutcomePlan plan) => plan with
+    {
+        Intents = plan.Intents.Where(i => i.MemberKey != RecordMember)
+            .Select(i => i is CreateTaskIntent task ? task with { Alternative = null } : i).ToList(),
+    };
 
     private static string? MemberOf(Entity row) => row.GetAttributeValue<string>(EngineEventColumns.MemberKey);
 
@@ -597,6 +599,9 @@ public sealed partial class DoNotRenewExecutionTests
 
         public int Calls { get; private set; }
 
+        /// <summary>The last answer given; null when none was.</summary>
+        public OutcomeApplyResult? Last { get; private set; }
+
         /// <summary>IP cannot answer, as the real handler reports it: the apply throws.</summary>
         public bool Unavailable { get; init; }
 
@@ -613,7 +618,7 @@ public sealed partial class DoNotRenewExecutionTests
                 throw new TimeoutException("ip");
             var result = await _real.ApplyAsync(context, mode, ct);
             (result.Applied || result.FailsRun).Should().BeTrue("the stand-in replaces the standing of an answer, never a refusal");
-            return result.Applied && standing is { } replaced ? result with { PeriodStanding = replaced } : result;
+            return Last = result.Applied && standing is { } replaced ? result with { PeriodStanding = replaced } : result;
         }
 
         public Task CompensateAsync(OutcomeContext context, CancellationToken ct) => _real.CompensateAsync(context, ct);

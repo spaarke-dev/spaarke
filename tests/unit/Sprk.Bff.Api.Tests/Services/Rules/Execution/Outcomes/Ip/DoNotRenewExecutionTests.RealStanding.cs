@@ -91,6 +91,26 @@ public sealed partial class DoNotRenewExecutionTests
         _world.Standing.Creates.Should().Be(1);
     }
 
+    [Theory(DisplayName = "Pins today's behaviour (uac-r2 2026-12-22): an ordinary plan creates its Tasks although IP reads the period as finished; the daily check shows them (open_tasks_left)")]
+    [InlineData("paid")]
+    [InlineData("not payable")]
+    [InlineData("cancelled")]
+    [InlineData("lapsed")]
+    public async Task AnOrdinaryPlan_StillCreatesItsTasks_WhenIpReadsSettled(string finished)
+    {
+        var plan = Ordinary(WithGrace(Plan(await ContentAsync())));
+        await RaiseOnlyAsync(plan);
+        Finish(finished);
+        var asked = Confirming();
+
+        var result = await ExecuteAsync(plan, Run, asked);
+
+        result.State.Should().Be(PlanExecutionState.Executed);
+        asked.Last!.PeriodStanding.Should().Be(IpRenewalPeriodStanding.Settled, "the test's premise: IP reads the period as finished");
+        Members().Should().Equal(DueMember, GraceMember);
+        _world.Rows.Values.Where(r => MemberOf(r) is DueMember or GraceMember).Should().OnlyContain(r => EngineTaskRow.IsOpenWork(r));
+    }
+
     /// <summary>A delivery that stopped after the period: W3 and W5 wrote it, and none of its Tasks exists.</summary>
     private async Task RaiseOnlyAsync(OutcomePlan plan)
     {

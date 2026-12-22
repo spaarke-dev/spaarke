@@ -1,0 +1,385 @@
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using NodaTime;
+using Spaarke.Rules.Evaluation;
+using Spaarke.Rules.Evaluation.Cycles;
+using Xunit;
+using static Spaarke.Rules.Tests.Evaluation.Fixtures.EvaluationFixtures;
+using static Spaarke.Rules.Tests.Evaluation.Fixtures.RenewalFixtures;
+
+namespace Spaarke.Rules.Tests.Evaluation.Cycles;
+
+/// <summary>
+/// Task 405k (uac-r2 ruling 2026-12-22): the fingerprint covers every input that can change a right's renewal plan, never today's date and never
+/// a run's own effects, and a fact nobody decided on fails here first.
+/// </summary>
+public sealed class RenewalInputsFingerprintTests
+{
+    private static readonly string Release = "sha256:" + new string('a', 64);
+
+    private static RenewalFingerprint Compute(
+        Dictionary<string, FactValue> facts, string slot = PatentSlot, string? release = null, RenewalPeriodOutcome? outcome = RenewalPeriodOutcome.NoOutcome, RenewalMilestoneDate? recorded = null,
+        int? period = 2, params RenewalHistoryEntry[] history) =>
+        RenewalInputsFingerprint.Compute(new RenewalFingerprintInput
+        {
+            Slot = slot,
+            ReleaseContentHash = release ?? Release,
+            Facts = Snapshot(facts),
+            RecordedDate = recorded,
+            Period = period,
+            PeriodOutcome = outcome,
+            History = history is null ? null : RenewalHistory.Of(history),
+            ParentHistoryUnreadable = false,
+        });
+
+    private static string Value(RenewalFingerprint fingerprint)
+    {
+        Assert.Null(fingerprint.NotReadable);
+        Assert.Matches("^[0-9a-f]{32}$", fingerprint.Value);
+        return fingerprint.Value!;
+    }
+
+    private static readonly Dictionary<string, FactValue> Right1 = Reissue("2024-06-04", "2020-02-18");
+
+    // ── the value ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "The fingerprint of fixed inputs is a fixed value: nothing else, such as today's date, goes into it")]
+    public void FixedInputs_FixedValue() => Assert.Equal("3c13e9d9bf4bc849782204b6114c4e50", Value(Compute(Right1, ReissueSlot)));
+
+    [Fact(DisplayName = "The same facts on two days give one fingerprint, whatever is planned on each day")]
+    public void TwoDays_Equal()
+    {
+        // The first fee of a 2020 grant is payable on the first day and past on the second, so the two days expect different periods.
+        var facts = Patent("2020-02-18");
+        int? Expected(LocalDate day) => ExpectedRenewal.For(Right(facts, asOf: day)).Single(r => r.Slot == PatentSlot).Period;
+        Assert.Equal((1, 2), (Expected(Date("2023-08-01")), Expected(Date("2026-12-08"))));
+
+        // Read again on another day, in another order: the same facts.
+        var reread = facts.Reverse().ToDictionary(f => f.Key, f => f.Value, StringComparer.Ordinal);
+        Assert.Equal(Value(Compute(facts)), Value(Compute(reread)));
+    }
+
+    public static TheoryData<string> CountedFacts()
+    {
+        var data = new TheoryData<string>();
+        foreach (var name in RenewalInputsFingerprint.Facts.Where(f => f.Value.IsInput).Select(f => f.Key))
+        {
+            data.Add(name);
+        }
+
+        return data;
+    }
+
+    [Theory(DisplayName = "Each fact that counts changes the fingerprint, and changing it back gives the first value again")]
+    [MemberData(nameof(CountedFacts))]
+    public void EachCountedFact_ChangesIt(string fact)
+    {
+        var first = Value(Compute(Right1, ReissueSlot));
+        var other = RenewalInputsFingerprint.Facts[fact].Kind switch
+        {
+            FactKind.Date => Day("2001-01-02"),
+            FactKind.Integer => Whole(7),
+            _ => FactValue.OfText("OTHER"),
+        };
+
+        var changed = Right1.With(fact, other);
+        Assert.NotEqual(first, Value(Compute(changed, ReissueSlot)));
+        Assert.Equal(first, Value(Compute(changed.With(fact, Right1[fact]), ReissueSlot)));
+    }
+
+    [Fact(DisplayName = "The facts of the ruling all count: dates, stage, lifecycle, filing type, entity size, instruction and its from-period at every level, scope and the parent's facts")]
+    public void TheRulingsInputs_AllCount() => Assert.Equal(
+        [
+            "asset.dates.grant", "asset.dates.registration", "asset.entitySize", "asset.filingType.code", "asset.ipType", "asset.office.st3Code",
+            "asset.parent.dates.grant", "asset.parent.filingTypeCode", "asset.parent.lastPaidPeriod",
+            "asset.renewalInstruction.belowFromPeriod.belowFromPeriod.code", "asset.renewalInstruction.belowFromPeriod.belowFromPeriod.fromPeriod",
+            "asset.renewalInstruction.belowFromPeriod.belowFromPeriod.serviceStartDate",
+            "asset.renewalInstruction.belowFromPeriod.code", "asset.renewalInstruction.belowFromPeriod.fromPeriod",
+            "asset.renewalInstruction.belowFromPeriod.serviceStartDate",
+            "asset.renewalInstruction.code", "asset.renewalInstruction.fromPeriod",
+            "asset.renewalInstruction.serviceStartDate", "asset.renewalScope.code", "asset.status.lifecycle", "asset.status.stageCode",
+        ],
+        RenewalInputsFingerprint.Facts.Where(f => f.Value.IsInput).Select(f => f.Key));
+
+    [Fact(DisplayName = "An instruction with no level below it is given as null: that reads as no lower level, and a lower level that appears changes the fingerprint")]
+    public void NoLowerLevel_IsNull()
+    {
+        const string below = "asset.renewalInstruction.belowFromPeriod";
+        var none = Right1.Where(f => !f.Key.StartsWith(below, StringComparison.Ordinal)).ToDictionary(f => f.Key, f => f.Value, StringComparer.Ordinal);
+        Assert.Equal(below + ".belowFromPeriod.code", Compute(none, ReissueSlot).NotReadable);
+        none[below] = FactValue.Null;
+        Assert.Equal(Value(Compute(Right1, ReissueSlot)), Value(Compute(none, ReissueSlot)));
+
+        var one = Right1.With(below + ".code", FactValue.OfText("DO_NOT_RENEW")).With(below + ".fromPeriod", Whole(3));
+        Assert.NotEqual(Value(Compute(Right1, ReissueSlot)), Value(Compute(one, ReissueSlot)));
+    }
+
+    private static readonly RenewalPeriodOutcome[] OwnEffects = [RenewalPeriodOutcome.StandingAbandoned, RenewalPeriodOutcome.PaidOtherChannelAtCreation];
+
+    [Fact(DisplayName = "The slot, the period, the release and the outcome of the row at the period's own id count; every outcome a run does not cause is a value of its own")]
+    public void SlotReleaseAndOutcome_ChangeIt()
+    {
+        var values = Enum.GetValues<RenewalPeriodOutcome>().Except(OwnEffects).Select(outcome => Value(Compute(Right1, ReissueSlot, outcome: outcome)))
+            .Append(Value(Compute(Right1, PatentSlot)))
+            .Append(Value(Compute(Right1, ReissueSlot, period: 3)))
+            .Append(Value(Compute(Right1, ReissueSlot, period: null)))
+            .Append(Value(Compute(Right1, ReissueSlot, release: "sha256:" + new string('b', 64))))
+            .ToList();
+        Assert.Equal(values.Count, values.Distinct(StringComparer.Ordinal).Count());
+    }
+
+    [Fact(DisplayName = "A run's own effects do not count: the open row it writes and the next renewal date it sets")]
+    public void OwnEffects_DoNotChangeIt()
+    {
+        var first = Value(Compute(Right1, ReissueSlot));
+        Assert.Equal(first, Value(Compute(Right1.With("asset.renewal.openPeriodNumber", Whole(2)), ReissueSlot)));
+        Assert.Equal(first, Value(Compute(Right1.With("asset.dates.nextRenewal", Day("2027-08-18")), ReissueSlot)));
+
+        // Nor do the two outcomes the period's writer can record on it, in its row, in the history or in the facts read afterwards.
+        foreach (var outcome in OwnEffects)
+        {
+            var after = Right1.With("asset.renewal.lastRecordedPeriod", Whole(2)).With("asset.renewal.lastPaidPeriod", Whole(2));
+            Assert.Equal(first, Value(Compute(after, ReissueSlot, outcome: outcome, history: new RenewalHistoryEntry(2, 2, outcome))));
+        }
+
+        // A person's own Abandon counts, and so does correcting that row to not payable or cancelled.
+        Assert.NotEqual(first, Value(Compute(Right1, ReissueSlot, outcome: RenewalPeriodOutcome.Abandoned)));
+        Assert.NotEqual(first, Value(Compute(Right1, ReissueSlot, outcome: RenewalPeriodOutcome.NotPayable)));
+        Assert.NotEqual(first, Value(Compute(Right1, ReissueSlot, outcome: RenewalPeriodOutcome.Cancelled)));
+    }
+
+    [Fact(DisplayName = "The trusted history of the other periods counts: recorded or paid, through the last period covered; an open, not payable or cancelled row records nothing")]
+    public void HistoryOfOtherPeriods_Counts()
+    {
+        string With(params RenewalHistoryEntry[] history) => Value(Compute(Right1, ReissueSlot, history: history));
+        var none = With();
+        var paid = With(new RenewalHistoryEntry(1, 1, RenewalPeriodOutcome.Paid));
+        var abandoned = With(new RenewalHistoryEntry(1, 1, RenewalPeriodOutcome.Abandoned));
+        var block = With(new RenewalHistoryEntry(1, 3, RenewalPeriodOutcome.Paid));
+        Assert.Equal(4, new HashSet<string> { none, paid, abandoned, block }.Count);
+
+        // On another period it does not matter who decided it.
+        Assert.Equal(abandoned, With(new RenewalHistoryEntry(1, 1, RenewalPeriodOutcome.StandingAbandoned)));
+        Assert.Equal(paid, With(new RenewalHistoryEntry(1, 1, RenewalPeriodOutcome.PaidOtherChannelAtCreation)));
+        foreach (var outcome in new[] { RenewalPeriodOutcome.NoOutcome, RenewalPeriodOutcome.OnHold, RenewalPeriodOutcome.NotPayable, RenewalPeriodOutcome.Cancelled })
+        {
+            Assert.Equal(none, With(new RenewalHistoryEntry(1, 1, outcome)));
+        }
+
+        // The period's own row is left out, whatever it covers.
+        Assert.Equal(none, With(new RenewalHistoryEntry(2, 3, RenewalPeriodOutcome.Paid)));
+        Assert.NotEqual(none, Value(Compute(Right1, ReissueSlot, period: 3, history: new RenewalHistoryEntry(2, 3, RenewalPeriodOutcome.Paid))));
+    }
+
+    [Fact(DisplayName = "A history the reader states as unreadable has a value of its own: not no history, not a read that failed; the parent's the same")]
+    public void UnreadableHistory_IsAValueOfItsOwn()
+    {
+        RenewalFingerprint With(RenewalHistory? history, bool parent, RenewalPeriodOutcome? outcome = RenewalPeriodOutcome.NoOutcome, Dictionary<string, FactValue>? facts = null, int? period = 2) =>
+            RenewalInputsFingerprint.Compute(new RenewalFingerprintInput
+            {
+                Slot = ReissueSlot,
+                ReleaseContentHash = Release,
+                Facts = Snapshot(facts ?? Right1),
+                RecordedDate = null,
+                Period = period,
+                PeriodOutcome = outcome,
+                History = history,
+                ParentHistoryUnreadable = parent,
+            });
+
+        var none = Value(With(RenewalHistory.Of([]), false));
+        var unreadable = Value(With(RenewalHistory.Unreadable, false));
+        var parentUnreadable = Value(With(RenewalHistory.Of([]), true));
+        var both = Value(With(RenewalHistory.Unreadable, true));
+        Assert.Equal(4, new HashSet<string> { none, unreadable, parentUnreadable, both }.Count);
+        Assert.Equal("history", With(null, false).NotReadable);
+        Assert.NotEqual(Value(With(RenewalHistory.Of([]), false, period: null)), Value(With(RenewalHistory.Unreadable, false, period: null))); // no period either
+
+        // The document leaves the facts out: the stated value needs neither them nor the period's outcome; not stated, the parent's is missing.
+        var left = Right1.Without("asset.parent.lastPaidPeriod");
+        Assert.Equal(unreadable, Value(With(RenewalHistory.Unreadable, false, outcome: null)));
+        Assert.Equal(parentUnreadable, Value(With(RenewalHistory.Of([]), true, facts: left)));
+        Assert.Equal("asset.parent.lastPaidPeriod", With(RenewalHistory.Of([]), false, facts: left).NotReadable);
+    }
+
+    [Fact(DisplayName = "The date an Action records counts as the stored one: evaluating the grant gives the value the stored grant date gives later")]
+    public void RecordedDate_IsOverlaid()
+    {
+        var grant = new RenewalMilestoneDate("asset.dates.grant", Date("2023-08-15"));
+        var stored = Value(Compute(Patent("2023-08-15")));
+
+        Assert.Equal(stored, Value(Compute(Patent(null), recorded: grant)));
+        Assert.Equal(stored, Value(Compute(Patent("2023-08-15"), recorded: grant)));
+        Assert.NotEqual(stored, Value(Compute(Patent("2023-08-15"), recorded: new RenewalMilestoneDate("asset.dates.grant", Date("2023-08-22")))));
+        Assert.Equal("asset.dates.expiry", Compute(Patent("2023-08-15"), recorded: new RenewalMilestoneDate("asset.dates.expiry", Date("2040-01-01"))).NotReadable);
+    }
+
+    // ── not computed ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    [Theory(DisplayName = "A counted fact that is missing or holds a value of another kind gives no value and is named")]
+    [MemberData(nameof(CountedFacts))]
+    public void UnreadableFact_NotComputed(string fact)
+    {
+        foreach (var facts in new[] { Right1.Without(fact), Right1.With(fact, FactValue.OfBoolean(true)) })
+        {
+            var result = Compute(facts, ReissueSlot);
+            Assert.Null(result.Value);
+            Assert.Equal(fact, result.NotReadable);
+        }
+    }
+
+    [Fact(DisplayName = "An outcome or a history that could not be read, no slot, no period number, or no release hash gives no value; a member of an object that is null is null, not missing")]
+    public void OtherInputs_NotComputed()
+    {
+        Assert.Equal((null, "periodOutcome"), Both(Compute(Right1, outcome: null)));
+        Assert.Equal((null, "period"), Both(Compute(Right1, period: 0)));
+        Assert.Equal((null, "history"), Both(Compute(Right1, history: null!)));
+        Assert.Equal((null, "history"), Both(Compute(Right1, history: new RenewalHistoryEntry(1, 1, null))));
+        Assert.Equal((null, "history"), Both(Compute(Right1, history: new RenewalHistoryEntry(3, 1, RenewalPeriodOutcome.Paid))));
+        Value(Compute(Right1, period: null, outcome: null)); // no period, so no outcome to read
+        Assert.Equal((null, "slot"), Both(Compute(Right1, slot: " ")));
+        Assert.Equal((null, "releaseContentHash"), Both(Compute(Right1, release: "2027.Q1")));
+
+        var orphan = Patent("2023-08-15");
+        foreach (var name in new[] { "asset.parent.dates.grant", "asset.parent.filingTypeCode", "asset.parent.lastPaidPeriod" })
+        {
+            orphan.Remove(name);
+        }
+
+        Assert.Equal(Value(Compute(Patent("2023-08-15"))), Value(Compute(orphan)));
+
+        static (string?, string?) Both(RenewalFingerprint result) => (result.Value, result.NotReadable);
+    }
+
+    // ── the pinned list ─────────────────────────────────────────────────────────────────────────────────────────────
+
+    private const string NextRenewal = "asset.dates.nextRenewal";
+    private static readonly Regex FactName = new(@"^(asset|derived|action)\.[A-Za-z0-9_.]+$", RegexOptions.CultureInvariant);
+    private static readonly Regex FactLiteral = new("\"((?:asset|derived)\\.[A-Za-z0-9_.]+)\"", RegexOptions.CultureInvariant);
+
+    /// <summary>Every fact a rule document names, anywhere in it: a match test, the cycle's base, its stop, its governing date, a written field.</summary>
+    private static SortedSet<string> FactsOf(JsonNode? node)
+    {
+        var found = new SortedSet<string>(StringComparer.Ordinal);
+        Walk(node);
+        return found;
+
+        void Walk(JsonNode? value)
+        {
+            switch (value)
+            {
+                case JsonObject members:
+                    foreach (var member in members)
+                    {
+                        Walk(member.Value);
+                    }
+
+                    if (members["kind"] is JsonValue kind && kind.TryGetValue<string>(out var text) && text == "actionBaseDate")
+                    {
+                        found.Add("action.baseDate"); // counted from, or chosen on, a date the right does not store
+                    }
+
+                    break;
+                case JsonArray items:
+                    foreach (var item in items)
+                    {
+                        Walk(item);
+                    }
+
+                    break;
+                case JsonValue scalar when scalar.TryGetValue<string>(out var name) && FactName.IsMatch(name):
+                    found.Add(name);
+                    break;
+            }
+        }
+    }
+
+    /// <summary>What keeps a rule from being used with the fingerprint: a fact it reads that is not decided to be an input.</summary>
+    private static List<string> Undecided(IEnumerable<string> read, bool byThePlanner = false) => read
+        .Where(name => !(RenewalInputsFingerprint.Facts.TryGetValue(name, out var decision) && (decision.IsInput || (byThePlanner && decision.PlannerMayRead))))
+        .ToList();
+
+    [Fact(DisplayName = "Pinned: every fact a renewal rule of the content reads is an input of the fingerprint")]
+    public void EveryFactARuleReads_IsAnInput()
+    {
+        var rules = RenewalRules();
+        Assert.True(rules.Count >= 12, "the scan sees the renewal rules of the content: " + rules.Count);
+        Assert.All(rules, rule => Assert.Empty(Undecided(FactsOf(rule))));
+
+        // Not vacuous: the facts the maintenance fees and the renewals are known to read are found.
+        var read = rules.SelectMany(FactsOf).ToHashSet(StringComparer.Ordinal);
+        Assert.Superset(new HashSet<string> { "asset.dates.grant", "asset.dates.registration", "asset.entitySize", "asset.filingType.code", "asset.parent.dates.grant", "asset.parent.filingTypeCode" }, read);
+    }
+
+    [Fact(DisplayName = "Pinned, must fire: a rule or a condition that reads the next renewal date, the right's or its parent's, or a fact nobody decided on")]
+    public void ARuleThatReadsAnotherFact_IsCaught()
+    {
+        // A rule that counts from it, one that stops on it, and one version-dated by it.
+        var from = ContentRule("US-TM-RENEWAL");
+        from["cycle"]!["base"]!["fact"] = NextRenewal;
+        Assert.Equal([NextRenewal], Undecided(FactsOf(from)));
+        var until = ContentRule("US-TM-RENEWAL");
+        until["cycle"]!["until"] = new JsonObject { ["kind"] = "assetDate", ["fact"] = "asset.parent.dates.nextRenewal" };
+        Assert.Equal(["asset.parent.dates.nextRenewal"], Undecided(FactsOf(until)));
+        var governing = ContentRule("US-TM-RENEWAL");
+        governing["governingDate"] = new JsonObject { ["kind"] = "assetDate", ["fact"] = NextRenewal };
+        Assert.Equal([NextRenewal], Undecided(FactsOf(governing)));
+
+        // A condition on when a rule applies.
+        foreach (var fact in new[] { NextRenewal, "asset.parent.dates.nextRenewal", "asset.renewal.openPeriodNumber", "asset.claimsCount", "derived.anything" })
+        {
+            var condition = ContentRule("US-PAT-MAINT-FEE");
+            condition["match"]!["tests"]!.AsArray().Add(new JsonObject { ["attr"] = fact, ["test"] = "isNull", ["value"] = false });
+            Assert.Equal([fact], Undecided(FactsOf(condition)));
+        }
+
+        // A cycle counted from the Action's own date: the right does not store it, so a later check cannot see it change.
+        var action = ContentRule("US-TM-RENEWAL");
+        action["cycle"]!["base"] = new JsonObject { ["kind"] = "actionBaseDate" };
+        Assert.Equal(["action.baseDate"], Undecided(FactsOf(action)));
+
+        // Must not fire: a fact that only appears in prose, and one that is an input.
+        var prose = ContentRule("US-TM-RENEWAL");
+        prose["description"] = "Unlike asset.dates.nextRenewal, the registration date never moves.";
+        prose["match"]!["tests"]!.AsArray().Add(new JsonObject { ["attr"] = "asset.entitySize", ["test"] = "isNull", ["value"] = true });
+        Assert.Empty(Undecided(FactsOf(prose)));
+    }
+
+    [Fact(DisplayName = "Pinned: every fact the planner and the matcher read is an input, or one of the few named as read but not counted")]
+    public void EveryFactThePlannerReads_IsDecided()
+    {
+        var evaluation = RepoPath("src", "server", "shared", "Spaarke.Rules", "Evaluation");
+        var files = Directory.EnumerateFiles(Path.Combine(evaluation, "Cycles"), "*.cs")
+            .Where(path => Path.GetFileName(path) != "RenewalInputsFingerprint.cs")
+            .Append(Path.Combine(evaluation, "RuleMatcher.cs"))
+            .ToList();
+        var read = files.SelectMany(path => Literals(File.ReadAllText(path))).ToHashSet(StringComparer.Ordinal);
+
+        Assert.Empty(Undecided(read, byThePlanner: true));
+        Assert.Contains("asset.renewalInstruction.serviceStartDate", read); // not vacuous
+        Assert.Contains("asset.ipType", read);
+
+        // The evaluator behind the planner reads no fact itself: it names the kinds of base date only.
+        Assert.DoesNotContain("TryRead(", File.ReadAllText(Path.Combine(evaluation, "RuleTypes", "CycleScheduleEvaluator.cs")), StringComparison.Ordinal);
+
+        // Must fire: a planner that starts to read the next renewal date.
+        Assert.Equal([NextRenewal], Undecided(Literals("internal const string NextFact = \"" + NextRenewal + "\"; // asset.claimsCount"), byThePlanner: true));
+
+        static IEnumerable<string> Literals(string source) => FactLiteral.Matches(source).Select(match => match.Groups[1].Value);
+    }
+
+    [Fact(DisplayName = "Pinned: every fact of the IP fact contract has a decision; a new one has none, and a fact that does not count says why")]
+    public void EveryContractFact_HasADecision()
+    {
+        var contract = GoldenFactFiles().SelectMany(file => GoldenFacts(file).Names).ToHashSet(StringComparer.Ordinal);
+        Assert.True(contract.Count > 60, "the scan sees the contract's facts: " + contract.Count);
+        Assert.Superset(contract, RenewalInputsFingerprint.Facts.Keys.ToHashSet(StringComparer.Ordinal));
+        Assert.All(RenewalInputsFingerprint.Facts.Values, decision => Assert.NotEqual(decision.IsInput, !string.IsNullOrWhiteSpace(decision.NotAnInputBecause)));
+
+        // Must fire: a document with a member the contract did not have.
+        var json = JsonNode.Parse(File.ReadAllText(RepoPath("content", "docketing", "golden", "facts", "patent-us-continuation.json")))!.AsObject();
+        json["dates"]!["annuityHoliday"] = "2027-01-01";
+        using var document = System.Text.Json.JsonDocument.Parse(json.ToJsonString());
+        Assert.Equal(["asset.dates.annuityHoliday"], IpFactDocument.Read(document.RootElement).Facts.Names.Where(name => !RenewalInputsFingerprint.Facts.ContainsKey(name)));
+    }
+}

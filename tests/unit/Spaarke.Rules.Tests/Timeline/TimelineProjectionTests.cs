@@ -387,6 +387,22 @@ public sealed class TimelineProjectionTests
         Assert.Empty(projection.Diagnostics);
     }
 
+    [Fact(DisplayName = "405k: a complete series, an abandoned period and a rule that does not match project nothing and report no defect, as before")]
+    public void DecidedNothing_ProjectsNothing()
+    {
+        foreach (var (grant, recorded, paid, rule) in new[]
+        {
+            ("2016-02-16", 3, 3, Maintenance()),
+            ("2020-02-18", 2, 1, Maintenance()),
+            ("2020-02-18", 1, 1, Fixtures.Compile(Fixtures.Variant(MaintenanceJson(), "US-PAT-MAINTENANCE", r => r["scope"]!["offices"] = new System.Text.Json.Nodes.JsonArray("EP")))),
+        })
+        {
+            var projection = TimelineProjector.Project(Context(InForce(grant, recorded, paid), [rule], [RecordedGrant(grant)]), Settings("P10Y", 20));
+            Assert.Empty(projection.Items);
+            Assert.Empty(projection.Diagnostics);
+        }
+    }
+
     [Fact(DisplayName = "405c: Monitor only projects every period with its due and grace Tasks and no instruction Task; Engine-managed projects them")]
     public void MonitorOnly_ProjectsNoInstructionTask()
     {

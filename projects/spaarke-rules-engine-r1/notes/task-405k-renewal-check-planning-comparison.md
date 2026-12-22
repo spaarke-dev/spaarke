@@ -1,0 +1,189 @@
+# Task 405k: the pure half of the daily renewal check
+
+Branch `work/spaarke-rules-engine-r1-t405k`. Brief: `tasks/405k-renewal-check-planning-comparison.poml` as of b78e4aa5fd (copied into this branch unchanged). No Dataverse, no clock, no job, no registration, no package.
+
+## What was built
+
+| Part | Where |
+|---|---|
+| Reason codes | `PlanDiagnosticKind.Abandoned`, `SeriesComplete`, `OutsideRuleRange`, `RuleNotMatched` (`Spaarke.Rules/Plans/OutcomePlan.cs`), emitted by the planner, the evaluator and the rule matcher |
+| `ExpectedRenewal.For(ProjectionContext)` | `Spaarke.Rules/Evaluation/Cycles/ExpectedRenewal.cs`: one `ExpectedRenewalResult` per renewal slot, never empty, always with a code |
+| `RenewalInputsFingerprint.Compute(RenewalFingerprintInput)` | `Spaarke.Rules/Evaluation/Cycles/RenewalInputsFingerprint.cs` |
+| `RenewalComparison.Compare(RenewalComparisonInput, DateTimeOffset now)` | `Sprk.Bff.Api/Services/Rules/Sweeps/RenewalCheck/RenewalComparison.cs` |
+
+## Codes other tasks build on
+
+**What is expected** (`ExpectedRenewalCodes`, with `ExpectedRenewalStatus`):
+
+| Status | Codes |
+|---|---|
+| `Planned` | `planned` |
+| `NothingDue` | `abandoned`, `series_complete`, `outside_rule_range`, `rule_not_matched`, `no_rule`, `not_started`, `scope_off` |
+| `CouldNotPlan` | `missing_fact` (with the facts), `hit_policy_conflict`, `content_defect`, `outside_calendar_coverage` |
+
+**Comparison results** (`RenewalCheckCodes`; what to do is `RenewalCheckNext`, which has no "close"):
+
+| Brief | Code | Next |
+|---|---|---|
+| 1 | `equal` (reason `period_decided` when IP's own row is not payable or cancelled) | nothing |
+| 2 | `start` | Start |
+| 3 | `run_not_applied`; the reason is the run's refusal code, or `run_not_finished` for a run in progress 90 minutes after its last write | ByRefusalCode (405o's table) |
+| 4 | `look_again` | LookAgain |
+| 5 | `deleted` (member: `row`, `due`, `grace`, `instruction`, `do-not-pay`) | Show |
+| 6 | `needs_confirming` (with each Task's outcome in `TaskOutcomes`) | Show |
+| 7 | `close_refused_no_row` | Show, Start |
+| 8 | `other_due_date` (both dates) | Show |
+| 9 | `duplicate_task` (open Tasks only) | Show |
+| 10 | `row_id_taken` | Show |
+| 11 | `look_alike_task` (open Tasks only) | Show |
+| 12 | `task_changed_outside` (seal present, does not match; nothing else) | Show |
+| 13 | `task_made_before_seal` | Show |
+| 14 | `task_has_no_seal` | Show, CountAsFault |
+| 15 | `completed_natively` (with `needs_confirming` for a due or grace Task) | Show |
+| moved | `period_moved`, on every pass until the period has an outcome | Show |
+| settled, abandoned or no period, open Tasks | `open_tasks_left` | Show |
+| could not plan | `could_not_plan` (reason: an `ExpectedRenewalCodes` code) | Show |
+| 16 | `history_unreadable` (the right's, or the parent's where the plan needs it), with the row ids the contract names; the only result for the right | Show |
+| 17 | `contradicts_payment` (with `TaskOutcomes`): IP's trusted row has a paid outcome and the period's due or grace Task was closed as NotApplicable, Extended or Waived, with none completed | Show |
+| closed or turned off | `right_not_planned` (reason `right_closed` or `scope_off`), once | Show |
+| none expected | `nothing_due` (reason) | nothing |
+
+The key is right + slot + period, never the rule. The caller stores `RenewalComparisonOutcome.Remember` only after it has recorded the results; until then "moved", "right not planned" and a person's date come back.
+
+**Active and inactive rows** are passed alike, and no input record has a flag for that state. Open or closed comes from the Task's own status, and an inactive row is never gone or deleted.
+
+**A period stays shown until IP has an outcome for it.** How its Task was closed (whatever the outcome) never settles or hides it: `needs_confirming`, for the expected period and for any other, even while the grace Task is open. A due Task closed with no outcome (cancelled), or as Missed by the sweep, leaves the period to its open grace Task. A period passed without an outcome is remembered: `Remember.ExpectedPeriod` is then that earlier period, not today's, so 405l stores the value it is given and needs no extra column. An earlier period that is expected again, or an abandonment, is said once.
+
+**A history that cannot be relied on** (fact contract 1.7.0: the document leaves `renewal`, or `parent.lastPaidPeriod`, out and names it in `unavailableFacts`). The reader passes the row ids the contract names in `UnreadableHistory` or `UnreadableParentHistory` (an empty list when it names none; null when readable). `history_unreadable` is then the only result, whatever is stored, and nothing remembered is forgotten. A closed right and one whose planning is off are not planned, so they do not get it. A `null` history in the document is still "no renewal yet".
+
+**A period planned again** (405s). The reader passes the newest attempt per period in `NewestAttempts` (its Task ids, its run, whether a close of it was refused); empty until 405s connects the seam. That attempt alone judges the period. An earlier open Task is `duplicate_task`; earlier closed Tasks, runs and closures give nothing. The attempt's Action is not passed, because no result depends on it. A read that faults is the caller's "could not check".
+
+**Seals.** The reader passes one of four values: `Verified`, `Mismatch`, `MadeBeforeSeal`, `HasNoSeal`; null means the seal cannot be asked yet, and then the creator check alone decides. Only a verified Task counts. A mismatch is left out and the rest of its period is compared. For the two values with no seal, that code is the only result of the period, until the period has an outcome. In all three cases nothing is started and nothing is called deleted. **Many "has no seal" results are raised as one alert by the caller, not one Task per row.**
+
+## The fingerprint: signature and what the caller passes
+
+```csharp
+public static RenewalFingerprint RenewalInputsFingerprint.Compute(RenewalFingerprintInput input)
+// RenewalFingerprint: string? Value (32 lower-case hex digits) or string? NotReadable (the input's name); exactly one is set.
+```
+
+| Member of `RenewalFingerprintInput` (all required) | What to pass |
+|---|---|
+| `string Slot` | the renewal slot (`ExpectedRenewalResult.Slot`) |
+| `string ReleaseContentHash` | `sha256:` and 64 digits, of the release the plan is made from |
+| `int? Period` | the period the plan was made for, also when today's plan is about another one; null when none is expected |
+| `FactSnapshot Facts` | all the right's facts as read now; the function picks |
+| `RenewalMilestoneDate? RecordedDate` | (fact, date) when the plan was made from an Action that records the grant or registration date, as the evaluator overlays it; null for the daily check |
+| `RenewalPeriodOutcome? PeriodOutcome` | the outcome of the row at `Period`'s own id; null when the read failed or the value is unknown |
+| `RenewalHistory? History` | `RenewalHistory.Of(rows)`: every trusted row (`IpRenewalHistory.Trusted`) as `RenewalHistoryEntry(period, lastPeriodCovered, outcome)`, an empty list for no history. `RenewalHistory.Unreadable`: the source says it cannot be relied on; a value of its own, and `PeriodOutcome` is then not read. null: the read failed, so not computed. The function leaves `Period`'s own row out |
+| `bool ParentHistoryUnreadable` | true when the source says so of the parent's payment history; it then counts as "unreadable" instead of a missing fact |
+
+`RenewalPeriodOutcome` values the reader must decide, because the outcome column does not say who set it:
+
+- `StandingAbandoned`: IP confirms its own intact standing record under the do-not-renew instruction (W3's `IpRenewalPeriodStanding.StandingAbandoned` states the same thing). Not confirmed: `Abandoned`.
+- `PaidOtherChannelAtCreation`: W3 set it when it created the row. A person's: `PaidOtherChannel`.
+- `Lapsed`: a value of its own. IP has no outcome option for it today; it is the row's pipeline or the right's closed reason.
+- A row this application did not create is `NoOutcome` and is not in `History`.
+
+Counted: slot, release, period, the period's outcome, last recorded and last paid period of the **other** periods, and the facts `RenewalInputsFingerprint.Facts` marks as inputs (office, IP type, filing type, **entity size**, lifecycle, stage, grant and registration dates, scope, instruction with its from-period and service start date, the parent's grant date, filing type and last paid period). Entity size is in because the maintenance-fee rules match on it.
+
+Not counted: today's date; the open period; the two outcomes W3 causes on `Period`; and **the next renewal date**, which raising a period sets. That last one holds only while nothing plans from it, and the pinning test fails when a rule or a condition reads it, the parent's included. The plan's own Action (type, base date, right) is **not** in the fingerprint: 405n compares it beside it.
+
+Not computed (`NotReadable` set) is a fault to retry, never "equal" or "changed".
+
+## Consumers of `PlanDiagnosticKind`
+
+| Consumer | Change |
+|---|---|
+| `OutcomePlan.Validate` | the new kinds need a rule key and name no missing fact |
+| `RuleRun.Diagnostics`, `CycleScheduleEvaluator`, `CyclePlanner`, `RuleMatcher`, `HitPolicies` | emit them. `RuleNotMatched` only when an Action triggers cycle rules and none of them applies |
+| `IntentText` | a sentence for each, information only |
+| `ProjectionRun.Absorb` | skipped like not started, so the timeline is unchanged |
+| `RunDiagnostics.SeverityByKind` | Info: never a review item |
+| `RuleGoldenSuite` | not "unexpected"; Tasks and renewals are still compared |
+| `RulesRunState`, `InteractiveRulesService`, `RulesToolSupport`, `EvaluateActionJobHandler`, `RuleExplainer` | none: they pass on a name or a severity |
+
+**Plans.** The 525 golden plans before and after: 698 intents identical; 61 plans gained diagnostics (`RuleNotMatched` 127, `Abandoned` 6, `SeriesComplete` 3); no other difference.
+
+**Stored plan hash.** `PlanJson.Hash` covers the diagnostics. The checks compare a stored plan with its own stored hash, so none changes its answer. The interactive commit compares a preview with a new evaluation: a preview made before the deployment and committed after it would be asked for again (commit is not available today). A build older than this one cannot read a stored plan that has a new kind.
+
+## Component justification
+
+| New surface | Existing | Extension | Without it |
+|---|---|---|---|
+| `ExpectedRenewal` | `ProjectionRun` projects 20 years and leaves the open period out | it answers another question; this reuses its context and `Evaluator` | a right with no Action has no expected period |
+| `RenewalInputsFingerprint` | none (`PlanJson.Hash` covers a plan, not what it was made from) | no | 405n and 405o cannot tell a stale plan from a current one |
+| `RenewalComparison` | none compares a plan with stored rows | no | a missing evaluation looks like "nothing due" |
+
+Placement: the comparison is in the BFF because its reader (405l) and its inputs are the engine's Dataverse code there; the other two are pure and sit with the planner.
+
+## Tests by criterion
+
+| Criterion | Tests |
+|---|---|
+| First fee or renewal with no Action | `ExpectedRenewalTests.GrantDate_FirstFee`, `RegistrationDate_FirstRenewal`, `History_ChoosesThePeriod`, `Reissue_CountsFromTheOriginal`, `DoNotRenew_BothSides`, `Milestones_AgreeWithTheCatalog` |
+| Each reason its own code | `ExpectedRenewalTests.NothingDue_GivesItsCode`, `OutsideRuleRange_GivesItsCode`, `NoRule_GivesItsCode`, `MissingFact_IsNamed`, `InForceWithNoDate_LacksTheDate`, `UnknownCountry_IsNotNoRule`, `DateBeforeTheRuleVersions_KeepsItsReason`, `OtherFailures_GiveTheirCodes`; `CycleScheduleTests.EveryEmptyPlan_GivesItsReason`, `RuleNotMatched_OnlyWhenNoCycleApplies`; `OutcomePlanValidationTests`, `IntentSnapshotTests`, `RunDiagnosticsTests`, `GoldenFactsRunnerTests` |
+| Content pairs | `RenewalRulePairTests` (six pairs, eight must-fire changes) |
+| The results 1 to 15 | `RenewalComparisonTests.Result1_…` to `Result11_…`, `SealVerified_Counts`, `SealMismatch_ChangedOutside`, `MadeBeforeSeal_OwnCode`, `NoSeal_OwnCode`, `SealNotAvailable_CreatorDecides`, `Seals_AfterTheOutcome`, `Result15_…` |
+| Period moved | `PeriodMoved` |
+| Open Tasks left, no close | `OpenTasksLeft`, `Codes_AreClosed` |
+| History that cannot be relied on | `ExpectedRenewalTests.DocumentWithoutHistory_IsNotNoHistory`, `RenewalInputsFingerprintTests.UnreadableHistory_IsAValueOfItsOwn`, `RenewalComparisonTests.Result16_HistoryUnreadable`, `Result16_ParentHistoryUnreadable` |
+| Newest attempt | `NewestAttempt_Decides` |
+| Shown until IP has an outcome; contradiction | `OtherOutcomes_DoNotSettle`, `PaidRow_ContradictsTheTask`, `PeriodMoved` |
+| Must not fire | `NothingDue`, `SeriesEnded_AfterTheLastTerm`, `OtherWaysOfWorking`, `DoNotRenew_EitherSide`, `DecidedPeriod`, `Result4_RunInProgress`, `CouldNotPlan` |
+| Once | `NotPlanned_Once`, `PersonsDate_Once` |
+| Fingerprint | `RenewalInputsFingerprintTests`: `FixedInputs_FixedValue`, `TwoDays_Equal`, `EachCountedFact_ChangesIt`, `TheRulingsInputs_AllCount`, `SlotReleaseAndOutcome_ChangeIt`, `OwnEffects_DoNotChangeIt`, `HistoryOfOtherPeriods_Counts`, `RecordedDate_IsOverlaid`, `UnreadableFact_NotComputed`, `OtherInputs_NotComputed` |
+| Pinned list | the same class: `EveryFactARuleReads_IsAnInput`, `ARuleThatReadsAnotherFact_IsCaught`, `EveryFactThePlannerReads_IsDecided`, `EveryContractFact_HasADecision`; `IpFactReadModelTests.EveryDocument_…` (the document the BFF builds) |
+| Timeline unchanged | `TimelineProjectionTests.DecidedNothing_ProjectsNothing` and the suite as it was |
+
+## Seeded defects
+
+Each was put in, the tests run, and the file restored byte for byte.
+
+| Defect | Tests that fail |
+|---|---|
+| no reason code for a complete series | 5: `EveryEmptyPlan_GivesItsReason`, `NothingDue_GivesItsCode` (2), two older cycle tests (AC-1, P5) |
+| today's date in the fingerprint | 1: `FixedInputs_FixedValue` |
+| the next renewal date counted | 5: `OwnEffects_DoNotChangeIt`, `ARuleThatReadsAnotherFact_IsCaught`, `EveryFactThePlannerReads_IsDecided`, `TheRulingsInputs_AllCount`, `FixedInputs_FixedValue` |
+| the period's own row counted in the history | 2: `OwnEffects_DoNotChangeIt`, `HistoryOfOtherPeriods_Counts` |
+| the standing abandonment counted as a person's | 1: `OwnEffects_DoNotChangeIt` |
+| an unreadable history taken as no history | 1: `UnreadableHistory_IsAValueOfItsOwn` (it passed at first; the case with no period was added to the test) |
+| comparing on rule key | 2: `Result1_KeyIsNotTheRule`, `Result9_Duplicate` |
+| a Task that is not verified counts | 1: `SealMismatch_ChangedOutside` |
+| a waived, extended or not applicable Task settles the period | 3: `OtherOutcomes_DoNotSettle` |
+| a period passed without an outcome is forgotten | 4: `OtherOutcomes_DoNotSettle` (3), `PeriodMoved` |
+| the contradiction is not looked for | 3: `PaidRow_ContradictsTheTask` |
+| a closed extra Task is a duplicate | 1: `Result9_Duplicate` |
+| a closed look-alike is shown | 1: `Result11_LookAlike` |
+| an earlier attempt is judged too | 1: `NewestAttempt_Decides` |
+
+## Checks
+
+| Check | Result |
+|---|---|
+| Build of the BFF and the CLI, `-warnaserror` | 0 warnings, 0 errors |
+| `Spaarke.Rules.Tests` | 2782 passed (before the test updates, 20 tests that expected silence failed on the new reasons) |
+| `Spaarke.Rules.Cli.Tests` | 206 passed |
+| CLI `golden content/docketing` | 275 evaluations and 250 cases, 0 failed |
+| BFF unit tests for Rules and IP, Rules seam and auth tests | 3717 passed |
+| ArchTests classes for purity, rules, renewals, engine writers and IP actions | 198 passed; the purity, stage, producer and IP rule-core classes again on the last commit |
+| `dotnet format whitespace` | clean |
+| `dotnet list package --vulnerable` (BFF, Spaarke.Rules) | none |
+| Full ArchTests, publish size | run by the coordinator |
+
+## Known limits
+
+- **Calendar.** The USPTO calendar covers 2015 to 2037, so a period due later gives `outside_calendar_coverage` and is shown as could not plan.
+- **Rule window.** In an ordinary run a rule whose version window does not contain the date is `RuleNotMatched` even when a fact is missing too. `ExpectedRenewal` asks again without the window, so the check names the missing fact.
+- **A cycle counted from the Action's own date** has no stand-in. No content rule does this, and the pinning test fails if one starts to.
+- **A closed or turned-off right** gets one result at most, so a Task of it that is not verified is not returned by this function; 405l counts those rows itself.
+- **A period IP decided as not payable or cancelled** while the planner still expects it is `equal` with reason `period_decided`: the brief's set has no result for it.
+- **A paid block** is compared with the Tasks of its first period only: a later period it covers has no row of its own, so `contradicts_payment` is not said for it.
+- **A payment made in grace.** `contradicts_payment` is not said when another due or grace Task of the period was completed: that one explains the payment.
+- **A due Task closed as Missed** gives no result while its grace Task is open: a date that passed is not a person's answer. Once the grace Task is closed too, the period is `needs_confirming`.
+- **A row at a period's id that another party created** holds back a start for that period; it is shown.
+
+## After the rebuild on 405c's landing branch (2026-12-22)
+
+- **Contract 1.6.0:** the instruction levels below the first (`renewalInstruction.belowFromPeriod`, two at most) count in the fingerprint now, because IP decides a period by them. The planner reads them with task 405f. The fixed value in the tests changed with it; no fingerprint had been stored, so the format number stays 1. Found by the guard in `IpFactReadModelTests`.
+- **An ordinary plan and a finished period (uac-r2):** an ordinary plan creates its Tasks although IP answers Settled. `AnOrdinaryPlan_StillCreatesItsTasks_WhenIpReadsSettled` pins it. The check returns `open_tasks_left` for every open Task of a finished period; 405m shows them, and 405n keeps an executor from adding new ones (row 6f of the switch-on list).
