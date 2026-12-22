@@ -651,7 +651,19 @@ export interface SavedDocumentPaneState {
    * `canDetectDocumentChanges` below, which makes the button an enabled "Save" unconditionally then.
    */
   contentChangedSinceSave: boolean;
+  /**
+   * Task 164: this email is already in Spaarke in a copy the server would not name, so the pane offers no save of it.
+   * Kept here with the rest so a tab switch cannot bring the save form back.
+   */
+  emailCopyWithheld?: true;
 }
+
+/** Task 164: the server withheld the identical copy (no Read on it, hidden from the caller, or the check failed). */
+const EMAIL_COPY_WITHHELD_TEXT =
+  "This email is already in Spaarke, but Spaarke can't give you access to the saved copy. Nothing new was saved.";
+/** Task 164: "Show saved email" found nothing, failed, or could not run (compose mode). */
+const SAVED_EMAIL_NOT_SHOWN_TEXT =
+  "This email is already in Spaarke, but the saved copy couldn't be shown. Nothing new was saved.";
 
 /** The pane's saved state before anything has been saved this session. */
 export const DEFAULT_SAVED_DOCUMENT_PANE_STATE: SavedDocumentPaneState = {
@@ -2054,8 +2066,7 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
   const renderAttachmentsOnlyFiling = () => {
     const documents = attachmentsOnlyOutcome?.unfiledDocuments;
     if (!documents?.length) return null;
-    const allFiled =
-      attachmentFilingResults.length === documents.length && attachmentFilingResults.every(r => r.ok);
+    const allFiled = attachmentFilingResults.length === documents.length && attachmentFilingResults.every(r => r.ok);
     return (
       <div className={styles.section} data-testid="attachments-only-file-to-record">
         <Text size={200}>
@@ -2754,14 +2765,7 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
         : `${filed} of ${results.length} attachments filed.`,
       'polite'
     );
-  }, [
-    attachmentFileTarget,
-    unfiledAttachmentDocuments,
-    attachmentFilingResults,
-    apiBaseUrl,
-    getAccessToken,
-    announce,
-  ]);
+  }, [attachmentFileTarget, unfiledAttachmentDocuments, attachmentFilingResults, apiBaseUrl, getAccessToken, announce]);
 
   // "New record" — BFF-backed inline create (Slice 3, #10). POST /api/office/quickcreate/{type}
   // creates the sprk_matter/sprk_project under the caller's ownership and returns it; the picker
@@ -2893,6 +2897,40 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
   useEffect(() => {
     if (flowState === 'complete') savedBarRef.current?.focus();
   }, [flowState]);
+
+  // Task 164: a duplicate email save that names no document is the server withholding the copy — there is nothing to
+  // open and nothing to save. Remembered in the pane state, announced, and focused (the Save button is gone).
+  const copyWithheldNow = flowState === 'duplicate' && itemNoun === 'email' && !duplicateInfo?.documentId;
+  const emailCopyWithheld = copyWithheldNow || savedStateBundle.emailCopyWithheld === true;
+  const withheldCardRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!copyWithheldNow) return;
+    updateSavedState(prev => ({ ...prev, emailCopyWithheld: true }));
+    announce(EMAIL_COPY_WITHHELD_TEXT, 'polite');
+    withheldCardRef.current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the answer arrives
+  }, [copyWithheldNow]);
+
+  // Task 164: "Show saved email" leaves the duplicate card only once the lookup has FOUND the saved email; otherwise the
+  // card stays and says so — the save form is never brought back.
+  const [savedEmailLookup, setSavedEmailLookup] = useState<'idle' | 'looking' | 'not_shown'>('idle');
+  const notShownRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // The lookup shows 'checking' in the same batch as the click, so anything else here is its answer — or it did not
+    // run at all (compose mode).
+    if (savedEmailLookup !== 'looking' || documentIdentity === 'checking') return;
+    if (documentIdentity?.kind === 'resolved') {
+      setSavedEmailLookup('idle');
+      setSelectedEntity(null);
+      reset();
+      return;
+    }
+    setSavedEmailLookup('not_shown');
+    announce(SAVED_EMAIL_NOT_SHOWN_TEXT, 'polite');
+  }, [savedEmailLookup, documentIdentity, setSelectedEntity, reset, announce]);
+  useEffect(() => {
+    if (savedEmailLookup === 'not_shown') notShownRef.current?.focus();
+  }, [savedEmailLookup]);
 
   // Announce state changes
   useEffect(() => {
@@ -3402,14 +3440,26 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
   };
 
   // Render duplicate state. Task 143 (owner A1): with no document named (one this caller may not see), nothing to open.
-  // Task 164: an email is not offered another record here — that sent a second create. Its way on is the saved email: the
-  // lookup the pane runs when it opens is run again, and the saved state it finds offers "Change".
+  // Task 164: an email is never offered another record here — that sent a second create. In production an email reaches
+  // this state only through a job whose identical copy was withheld, which names no document and gets the card below.
+  // With a document named (no server answer does today), the way on is the saved email, looked up again.
   const duplicateDocumentId = duplicateInfo?.documentId;
   const handleShowSavedEmail = () => {
-    setSelectedEntity(null);
-    reset();
+    setSavedEmailLookup('looking');
     onRetryDocumentIdentity?.();
   };
+  const renderEmailCopyWithheld = () => (
+    <div ref={withheldCardRef} tabIndex={-1}>
+      <Card className={styles.duplicateCard}>
+        <MessageBar intent="info">
+          <MessageBarBody>
+            <MessageBarTitle>Already in Spaarke</MessageBarTitle>
+            {EMAIL_COPY_WITHHELD_TEXT}
+          </MessageBarBody>
+        </MessageBar>
+      </Card>
+    </div>
+  );
   const renderDuplicateState = () => (
     <Card className={styles.duplicateCard}>
       <MessageBar intent="info">
@@ -3427,7 +3477,7 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
           </Button>
         )}
         {itemNoun === 'email' ? (
-          <Button appearance="outline" onClick={handleShowSavedEmail}>
+          <Button appearance="outline" onClick={handleShowSavedEmail} disabled={savedEmailLookup === 'looking'}>
             Show saved email
           </Button>
         ) : (
@@ -3442,6 +3492,13 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
           </Button>
         )}
       </div>
+      {savedEmailLookup === 'not_shown' && (
+        <div ref={notShownRef} tabIndex={-1}>
+          <MessageBar intent="warning">
+            <MessageBarBody>{SAVED_EMAIL_NOT_SHOWN_TEXT}</MessageBarBody>
+          </MessageBar>
+        </div>
+      )}
     </Card>
   );
 
@@ -4017,6 +4074,7 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
 
   // Determine what to render based on flow state
   const renderContent = () => {
+    if (emailCopyWithheld) return renderEmailCopyWithheld();
     switch (flowState) {
       case 'complete':
         return renderCurrentForm();

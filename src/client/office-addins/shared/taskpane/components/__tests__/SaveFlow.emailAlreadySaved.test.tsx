@@ -7,7 +7,8 @@
  *   attachment picker, NO "Related to" picker — nothing to send;
  * - known unfiled → "Not filed to a record yet." + the record picker and "File to record";
  * - task 164 (owner 2026-12-22): a saved email cannot be saved a second time from the pane — no control leads to a
- *   second create, including from the "Document Already Saved" screen (re-filing is done with Change);
+ *   second create, including from the duplicate cards (re-filing is done with Change). A save answered with a copy the
+ *   server withholds offers nothing at all;
  * - while the lookup runs, the line names the item as an email.
  *
  * Real SaveFlow + real useSaveFlow; only fetch, SSE, the Profile section and the picker (a stub) are doubled. No
@@ -16,7 +17,7 @@
 import { useState } from 'react';
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
-import { SaveFlow } from '../SaveFlow';
+import { DEFAULT_SAVED_DOCUMENT_PANE_STATE, SaveFlow, type SavedDocumentPaneState } from '../SaveFlow';
 import { apiClient } from '@shared/services';
 import {
   applyFiledRecord,
@@ -190,9 +191,9 @@ describe('SaveFlow — an Outlook email already in Spaarke (task 120)', () => {
     });
     const identity = await resolveEmailIdentity({ internetMessageId: '<CAF0@mail.example.com>', exchangeItemId: null });
     post.mockRestore();
-    expect(identity).not.toBeNull();
+    if (!identity || identity === 'failed') throw new Error(`expected a saved identity, got ${identity}`);
 
-    render(<OutlookPane initial={identity!} />);
+    render(<OutlookPane initial={identity} />);
 
     expect(screen.getByText('Saved to Spaarke')).toBeInTheDocument();
     expect(screen.getAllByText('Filing record not available here.').length).toBeGreaterThanOrEqual(1);
@@ -236,54 +237,157 @@ describe('SaveFlow — an Outlook email already in Spaarke (task 120)', () => {
   });
 });
 
-// Task 164: the "Document Already Saved" screen used to offer "Select Different Entity" — for an email, a second create.
-describe('SaveFlow — an email save answered "already saved" (task 164)', () => {
+// Task 164: the duplicate cards. The one an email reaches in production is a job that ran to Completed in phase
+// DeduplicatedToExisting with no artifact: the server withheld the identical copy, and the lookup finds nothing either.
+describe('SaveFlow — an email save that turns out to be in Spaarke already (task 164)', () => {
   const COMMUNICATION_ID = '9a000000-0000-4000-8000-000000000001';
+  const WITHHELD =
+    "This email is already in Spaarke, but Spaarke can't give you access to the saved copy. Nothing new was saved.";
+  const NOT_SHOWN = "This email is already in Spaarke, but the saved copy couldn't be shown. Nothing new was saved.";
 
-  /** A pane that did not know the email was saved; the lookup it re-runs on request now finds it. */
-  function NotKnownSavedPane({ lookUp }: { lookUp: jest.Mock }) {
+  const FOUND = {
+    ...(savedEmail(FILED_RECORD) as object),
+    communicationId: COMMUNICATION_ID,
+    communicationRecord: FILED_RECORD,
+  } as DocumentIdentityState;
+
+  /**
+   * A pane that did not know the email was saved. Its re-check behaves as App's does: 'checking' at once, then the
+   * answer (`found`, or nothing). `composeMode` is App's there: the re-check does nothing at all.
+   */
+  function NotKnownSavedPane({
+    lookUp,
+    found,
+    composeMode = false,
+    showSaveTab = true,
+  }: {
+    lookUp: jest.Mock;
+    found?: DocumentIdentityState;
+    composeMode?: boolean;
+    showSaveTab?: boolean;
+  }) {
     const [identity, setIdentity] = useState<DocumentIdentityState | undefined>(undefined);
+    const [paneState, setPaneState] = useState<SavedDocumentPaneState>(DEFAULT_SAVED_DOCUMENT_PANE_STATE);
     return (
       <FluentProvider theme={webLightTheme}>
-        <SaveFlow
-          hostType="outlook"
-          itemId="AAMkADAxZWI4YzM4LWVjNTgtNDcwOC1iY2EzLTI1MTc1MGU1MmFhMQBGAAAAAAD/abc+def="
-          itemName="RE: Discovery schedule"
-          senderEmail="opposing@counsel.example"
-          getAccessToken={jest.fn().mockResolvedValue('token')}
-          apiBaseUrl="https://bff"
-          canOpenRecord
-          {...(identity !== undefined ? { documentIdentity: identity } : {})}
-          onRetryDocumentIdentity={() => {
-            lookUp();
-            setIdentity({
-              ...(savedEmail(FILED_RECORD) as object),
-              communicationId: COMMUNICATION_ID,
-              communicationRecord: FILED_RECORD,
-            } as DocumentIdentityState);
-          }}
-        />
+        {showSaveTab && (
+          <SaveFlow
+            hostType="outlook"
+            itemId="AAMkADAxZWI4YzM4LWVjNTgtNDcwOC1iY2EzLTI1MTc1MGU1MmFhMQBGAAAAAAD/abc+def="
+            itemName="RE: Discovery schedule"
+            senderEmail="opposing@counsel.example"
+            getAccessToken={jest.fn().mockResolvedValue('token')}
+            apiBaseUrl="https://bff"
+            canOpenRecord
+            savedState={paneState}
+            onSavedStateChange={setPaneState}
+            {...(identity !== undefined ? { documentIdentity: identity } : {})}
+            onRetryDocumentIdentity={() => {
+              lookUp();
+              if (composeMode) return;
+              setIdentity('checking');
+              setTimeout(() => setIdentity(found), 0);
+            }}
+          />
+        )}
       </FluentProvider>
     );
   }
 
-  const ALREADY_SAVED = { duplicate: true, documentId: EML_ID, message: 'Already saved.' };
+  const answer = (status: number, body: unknown) => ({
+    ...fake(status < 400, status, body),
+    text: async () => JSON.stringify(body),
+  });
 
-  const saveAnsweredAlreadySaved = async (lookUp: jest.Mock) => {
+  const pressSave = async (saveAnswer: unknown, title: string) => {
     mockFetch.mockImplementation(async (url: string) =>
       String(url).includes('/api/office/save')
-        ? { ...fake(true, 200), text: async () => JSON.stringify(ALREADY_SAVED) }
-        : fake(true, 200, { data: {} })
+        ? saveAnswer
+        : String(url).includes('/api/office/jobs/')
+          ? answer(200, {
+              jobId: 'job-164',
+              status: 'Completed',
+              currentPhase: 'DeduplicatedToExisting',
+              completedPhases: [],
+              result: {},
+            })
+          : answer(200, { data: {} })
     );
-    render(<NotKnownSavedPane lookUp={lookUp} />);
     fireEvent.click(screen.getByRole('button', { name: 'Pick matter' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await screen.findByText('Document Already Saved');
+    await screen.findByText(title);
   };
 
-  it('no "Select Different Entity": the way on is the saved email, with View Existing Document and Change', async () => {
+  const accepted = () =>
+    answer(202, {
+      success: true,
+      duplicate: false,
+      jobId: 'job-164',
+      statusUrl: '/api/office/jobs/job-164',
+      streamUrl: '/api/office/jobs/job-164/stream',
+    });
+
+  // No server answer names a document today; the pane's response type still allows one.
+  const namesADocument = () => answer(200, { duplicate: true, documentId: EML_ID, message: 'Already saved.' });
+
+  const announced = () => document.querySelector('[role="status"].sr-only')?.textContent;
+
+  it('the copy is withheld: the pane says so, announces it, and offers nothing to press', async () => {
     const lookUp = jest.fn();
-    await saveAnsweredAlreadySaved(lookUp);
+    render(<NotKnownSavedPane lookUp={lookUp} />);
+
+    await pressSave(accepted(), 'Already in Spaarke');
+
+    const message = screen.getByText(WITHHELD, { selector: ':not(.sr-only)' });
+    expect(message).toBeInTheDocument();
+    await waitFor(() => expect(announced()).toBe(WITHHELD));
+    expect(document.activeElement).toContainElement(message);
+    // No "Show saved email", no "Select Different Entity", no Save, no picker: no route to a second create.
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
+    expect(screen.queryByTestId('related-to-picker')).toBeNull();
+    // It names no copy: no record, no document.
+    expect(screen.queryByText(/Acme|Gamma|RE_ Discovery/)).toBeNull();
+    expect(callsTo('/api/office/save', 'POST')).toHaveLength(1);
+  });
+
+  it('the copy is withheld: leaving the Save tab and coming back does not bring the save form back', async () => {
+    const lookUp = jest.fn();
+    const pane = render(<NotKnownSavedPane lookUp={lookUp} />);
+    await pressSave(accepted(), 'Already in Spaarke');
+
+    pane.rerender(<NotKnownSavedPane lookUp={lookUp} showSaveTab={false} />);
+    pane.rerender(<NotKnownSavedPane lookUp={lookUp} />);
+
+    expect(screen.getByText(WITHHELD, { selector: ':not(.sr-only)' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    expect(screen.queryByTestId('related-to-picker')).toBeNull();
+  });
+
+  it.each([
+    ['finds nothing or fails', false],
+    ['cannot run (compose mode)', true],
+  ])('a named document, and the lookup %s: a visible, announced message, never the save form', async (_c, compose) => {
+    const lookUp = jest.fn();
+    render(<NotKnownSavedPane lookUp={lookUp} composeMode={compose} />);
+    await pressSave(namesADocument(), 'Document Already Saved');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show saved email' }));
+
+    const message = await screen.findByText(NOT_SHOWN, { selector: ':not(.sr-only)' });
+    await waitFor(() => expect(announced()).toBe(NOT_SHOWN));
+    expect(document.activeElement).toContainElement(message);
+    expect(lookUp).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Document Already Saved')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Show saved email' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    expect(screen.queryByTestId('related-to-picker')).toBeNull();
+    expect(callsTo('/api/office/save', 'POST')).toHaveLength(1);
+  });
+
+  it('a named document, and the lookup finds it: the saved email, with Change; no "Select Different Entity"', async () => {
+    const lookUp = jest.fn();
+    render(<NotKnownSavedPane lookUp={lookUp} found={FOUND} />);
+    await pressSave(namesADocument(), 'Document Already Saved');
 
     expect(screen.queryByRole('button', { name: 'Select Different Entity' })).toBeNull();
     expect(screen.getByRole('button', { name: 'View Existing Document' })).toBeInTheDocument();
