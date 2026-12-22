@@ -26,7 +26,8 @@ public interface IRowInvariant
     /// </summary>
     /// <remarks>
     /// <b>Which row.</b> <paramref name="row"/> is the row as handed to the registry, BEFORE any derivation: its payload and, on
-    /// <see cref="InvariantOperationKind.Update"/>, its stored row (read through <see cref="InvariantRow.GetMergedValue"/>). Facts
+    /// <see cref="InvariantOperationKind.Update"/>, its stored row (read through <see cref="InvariantRow.GetMergedValue"/> or
+    /// <see cref="InvariantOperation.ReadStored"/>). Facts
     /// are loaded once, so a key must come from those inputs, never from a derived value. A check whose fact is keyed on a value
     /// a derivation fills computes the same key from the same inputs the derivation reads (both are pure, so they can share the
     /// function); otherwise the fact is not loaded and every row is rejected <c>….undecided</c>.
@@ -38,8 +39,10 @@ public interface IRowInvariant
 public interface IRowCheck : IRowInvariant
 {
     /// <summary>
-    /// Decides <paramref name="row"/> after every derivation has run (§2.3), reading columns through
-    /// <see cref="InvariantRow.GetMergedValue"/> so an <see cref="InvariantOperationKind.Update"/> is judged on the merged row.
+    /// Decides <paramref name="row"/> after every derivation has run (§2.3). A rule about what the row will hold reads columns
+    /// through <see cref="InvariantRow.GetMergedValue"/> or <see cref="InvariantOperation.ReadStored"/>, so an
+    /// <see cref="InvariantOperationKind.Update"/> is not judged on its payload alone; a rule about what the payload names reads
+    /// <see cref="InvariantRow.Row"/>.
     /// </summary>
     CheckResult Check(InvariantRow row, InvariantWriteContext context, IReferenceSnapshot refs);
 }
@@ -54,18 +57,22 @@ public interface IRowDerivation : IRowInvariant
     DerivationResult Derive(InvariantRow row, InvariantWriteContext context, IReferenceSnapshot refs);
 
     /// <summary>
-    /// The server-owned columns (contract row 1) this derivation is the ONE writer of on the bulk path, matched on
-    /// <see cref="ServerOwnedColumnRule.NormalizeColumn"/>. Empty by default. Each slice that declares a column here proves it
-    /// against the BFF writer of that column (for example slice 4d's row-7 derivation of <c>sprk_accesspermission</c>, against the
-    /// BFF's own derivation of it).
+    /// The server-owned columns (contract rows 1 and 2) this derivation is the ONE writer of on the bulk path, each as its canonical
+    /// logical name (lower case, no padding, no bind or read form), matched ordinal. Empty by default. Each slice that declares a
+    /// column here proves it against the BFF writer of that column (for example slice 4d's row-7 derivation of
+    /// <c>sprk_accesspermission</c>, against the BFF's own derivation of it).
     /// </summary>
     /// <remarks>
     /// <para><b>How the registry reads it.</b> After the derivations run, <see cref="RecordInvariantRegistry"/> judges every key a
-    /// derivation proposed against the table's row-1 rule (<see cref="ServerOwnedColumnRule.FirstServerOwnedColumn"/>). A
-    /// server-owned key is accepted only when EVERY derivation that proposed it declares it here and is registered for the
-    /// table being evaluated; a column declared by one derivation and proposed by another is refused. A column in
-    /// <see cref="RecordColumnSets.NeverDerivedColumns"/> is refused even when declared
-    /// (<see cref="RecordInvariantRegistry.DerivedHardColumnCode"/>).</para>
+    /// derivation proposed against the table's row-1 rule (<see cref="ServerOwnedColumnRule.FirstServerOwnedColumn"/>) and its
+    /// row-2 rule (<see cref="AppOnlyColumnRule.FirstRefusal"/>). A key either refuses is accepted only when EVERY derivation that
+    /// proposed it declares it here and is registered for the table being evaluated; a column declared by one derivation and proposed
+    /// by another is refused. Two sets are refused even when declared: <see cref="RecordColumnSets.NeverDerivedColumns"/>
+    /// (<see cref="RecordInvariantRegistry.DerivedHardColumnCode"/>) and <see cref="RecordColumnSets.SearchIndexColumns"/>
+    /// (<see cref="SearchIndexColumnsCheck.ServerOnlyCode"/>).</para>
+    /// <para><b>A bad declaration faults (slice 4d-1).</b> A null set, or a member that is not a canonical logical name, faults every
+    /// row the derivation proposes a value for (<see cref="RecordInvariantRegistry.FaultCode"/>): it is a coding error, never
+    /// trimmed into a match.</para>
     /// <para><b>Per table.</b> The declaration has no table of its own: a derivation is registered per table
     /// (<see cref="InvariantEntry"/>), and that registration is what scopes it. The registry only runs, and only reads the
     /// declarations of, the derivations registered for the table it evaluates.</para>

@@ -28,8 +28,12 @@ public class R1TableColumnPoliciesTests
 
     private static readonly string[] RowTenTables = ["sprk_event", "sprk_matter", "sprk_project"];
 
-    /// <summary>Rows 1 and 2 on every R1 table, row 9 on four, row 10 on three.</summary>
-    private static readonly int EntryCount = (2 * R1Tables.Length) + RowNineTables.Length + RowTenTables.Length;
+    /// <summary>Slice 4d-1: the R1 tables with contract rows NEW-7 (type-only pair) and NEW-8 (regarding record URL).</summary>
+    private static readonly string[] RegardingPairTables = ["sprk_communication", "sprk_event", "sprk_project"];
+
+    /// <summary>Rows 1 and 2 on every R1 table, row 9 on four, row 10 on three, rows NEW-7 and NEW-8 on three.</summary>
+    private static readonly int EntryCount =
+        (2 * R1Tables.Length) + RowNineTables.Length + RowTenTables.Length + (2 * RegardingPairTables.Length);
 
     [Fact]
     public void ThePolicies_AreTheSixR1Tables_FrozenAndInAnyCase()
@@ -112,10 +116,11 @@ public class R1TableColumnPoliciesTests
         RecordColumnSets.CommunicationAccessRecordColumn.Should().Be(AccessInheritance.Column);
 
     [Fact]
-    public void TheEntries_AreRowsOneAndTwoPerR1Table_ThenRowNineAndRowTenWhereTheTableHasThem()
+    public void TheEntries_AreRowsOneAndTwoPerR1Table_ThenRowsNineTenNewSevenAndNewEightWhereTheTableHasThem()
     {
         // Slice 4b commit 4: per table (ordinal order), row 1 at 200 then row 2 at 210. Slice 4c: then row 9 at 220 on the four
-        // search-indexed tables, and row 10 at 230 on the three number tables.
+        // search-indexed tables, and row 10 at 230 on the three number tables. Slice 4d-1: then row NEW-7 at 240 and row NEW-8 at
+        // 250 on the three regarding-pair tables.
         var entries = RecordInvariants.Entries;
         entries.Should().HaveCount(EntryCount);
         var expected = new List<(string, int, string)>();
@@ -127,6 +132,11 @@ public class R1TableColumnPoliciesTests
                 expected.Add((table, SearchIndexColumnsCheck.Order, SearchIndexColumnsCheck.InvariantName));
             if (RowTenTables.Contains(table))
                 expected.Add((table, RecordNumberCheck.Order, RecordNumberCheck.InvariantName));
+            if (RegardingPairTables.Contains(table))
+            {
+                expected.Add((table, TypeOnlyRegardingPairCheck.Order, TypeOnlyRegardingPairCheck.InvariantName));
+                expected.Add((table, RegardingRecordUrlCheck.Order, RegardingRecordUrlCheck.InvariantName));
+            }
         }
 
         entries.Select(e => (e.TableLogicalName, e.Order, e.Invariant.Name)).Should().Equal(expected);
@@ -139,6 +149,12 @@ public class R1TableColumnPoliciesTests
         AccessColumnsCheck.Order.Should().Be(210);
         SearchIndexColumnsCheck.Order.Should().Be(220);
         RecordNumberCheck.Order.Should().Be(230);
+        entries.Where(e => e.Order == TypeOnlyRegardingPairCheck.Order).Should().AllSatisfy(e => e.Invariant.Should().BeOfType<TypeOnlyRegardingPairCheck>());
+        entries.Where(e => e.Order == RegardingRecordUrlCheck.Order).Should().AllSatisfy(e => e.Invariant.Should().BeOfType<RegardingRecordUrlCheck>());
+        TypeOnlyRegardingPairCheck.Order.Should().Be(240);
+        RegardingRecordUrlCheck.Order.Should().Be(250);
+        RegardingPairTables.Should().BeEquivalentTo(RecordColumnSets.R1RegardingPairTables);
+        RegardingPairTables.Should().BeEquivalentTo(RecordColumnSets.R1RegardingRecordUrlTables);
         RowNineTables.Should().BeEquivalentTo(RecordColumnSets.R1SearchIndexedTables);
         RowTenTables.Should().BeEquivalentTo(RecordColumnSets.R1RecordNumberPrefixes.Keys);
     }
