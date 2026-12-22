@@ -1,0 +1,7 @@
+env_url,utc,run,org_id,org_version,env_label,harness,table,phase,rows_before,rows_after,seconds,orphan_untagged_referencing,note
+https://spaarkedev1.crm.dynamics.com,2026-12-22T20:01:49.6579469Z,p1,0c3e6ad9-ae73-f011-8587-00224820bd31,9.2.26122.131,"DEV, not representative / provisional",perf-harness-1,sprk_event,before,33,,,0,
+https://spaarkedev1.crm.dynamics.com,2026-12-22T20:01:49.6590939Z,p1,0c3e6ad9-ae73-f011-8587-00224820bd31,9.2.26122.131,"DEV, not representative / provisional",perf-harness-1,sprk_ipright,before,11,,,0,
+https://spaarkedev1.crm.dynamics.com,2026-12-22T20:01:49.6591362Z,p1,0c3e6ad9-ae73-f011-8587-00224820bd31,9.2.26122.131,"DEV, not representative / provisional",perf-harness-1,sprk_ipfamily,before,6,,,0,
+https://spaarkedev1.crm.dynamics.com,2026-12-22T20:02:15.5180086Z,p1,0c3e6ad9-ae73-f011-8587-00224820bd31,9.2.26122.131,"DEV, not representative / provisional",perf-harness-1,sprk_event,delete,33,0,25.749,0,"bulk delete job status 30, success 33, failure 0"
+https://spaarkedev1.crm.dynamics.com,2026-12-22T20:02:28.5680157Z,p1,0c3e6ad9-ae73-f011-8587-00224820bd31,9.2.26122.131,"DEV, not representative / provisional",perf-harness-1,sprk_ipright,delete,11,0,12.873,0,"bulk delete job status 30, success 11, failure 0"
+https://spaarkedev1.crm.dynamics.com,2026-12-22T20:02:37.5056664Z,p1,0c3e6ad9-ae73-f011-8587-00224820bd31,9.2.26122.131,"DEV, not representative / provisional",perf-harness-1,sprk_ipfamily,delete,6,0,8.854,0,"bulk delete job status 30, success 6, failure 0"

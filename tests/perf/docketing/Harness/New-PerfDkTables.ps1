@@ -55,7 +55,7 @@ function Get-DataverseToken {
 function Invoke-Dv {
     param([string]$Endpoint, [string]$Method = 'GET', [object]$Body = $null)
     if ($Method -ne 'GET' -and $DryRun) { throw "Internal error: write call attempted in -DryRun ($Method $Endpoint)." }
-    $headers = @{ Authorization = "Bearer $script:Token"; 'OData-MaxVersion' = '4.0'; 'OData-Version' = '4.0'; Accept = 'application/json' }
+    $headers = @{ Authorization = "Bearer $script:Token"; 'OData-MaxVersion' = '4.0'; 'OData-Version' = '4.0'; Accept = 'application/json'; Consistency = 'Strong' } # Strong: a plain metadata read can return a stale 404 for minutes after a create
     $params = @{ Uri = "$EnvironmentUrl/api/data/v9.2/$Endpoint"; Method = $Method; Headers = $headers; SkipHttpErrorCheck = $true }
     if ($Body) { $params.Body = ($Body | ConvertTo-Json -Depth 20); $params.ContentType = 'application/json; charset=utf-8' }
     $response = Invoke-WebRequest @params
@@ -105,9 +105,11 @@ foreach ($t in $Tables) {
         Write-Would "create $($t.Type) table $table (user-owned, primary name sprk_name text 200, no solution header)"
     }
     else {
-        $entity = @{
+        # Same property order as Microsoft's elastic sample (TableType straight after SchemaName).
+        $entity = [ordered]@{
             '@odata.type'         = 'Microsoft.Dynamics.CRM.EntityMetadata'
             SchemaName            = $table
+            TableType             = $t.Type
             DisplayName           = New-Label $t.Label
             DisplayCollectionName = New-Label "$($t.Label)s"
             Description           = New-Label 'THROWAWAY table for the docketing perf harness (task 016, M8). Not product schema. Dropped when the measurement is done.'
@@ -115,7 +117,6 @@ foreach ($t in $Tables) {
             IsActivity            = $false
             HasNotes              = $false
             HasActivities         = $false
-            PrimaryNameAttribute  = 'sprk_name'
             Attributes            = @(@{
                     '@odata.type' = 'Microsoft.Dynamics.CRM.StringAttributeMetadata'
                     SchemaName    = 'sprk_name'
@@ -126,11 +127,19 @@ foreach ($t in $Tables) {
                     IsPrimaryName = $true
                 })
         }
-        if ($t.Type -eq 'Elastic') { $entity.TableType = 'Elastic' }
         Assert-Ok (Invoke-Dv 'EntityDefinitions' 'POST' $entity) "Creating $table"
         $script:Wrote++
         Write-Host "  created $table" -ForegroundColor Green
         $exists = $true
+        # The definition must be readable before a column can be added (an elastic table is provisioned after the create returns).
+        $deadline = (Get-Date).AddMinutes(3)
+        while ((Invoke-Dv "EntityDefinitions(LogicalName='$table')?`$select=LogicalName").Status -ne 200) {
+            if ((Get-Date) -ge $deadline) { throw "$table was created but its definition is not readable after 3 minutes." }
+            Start-Sleep -Seconds 3
+        }
+        # Dataverse can ignore TableType without an error, which would make the comparison Standard against Standard.
+        $actual = (Invoke-Dv "EntityDefinitions(LogicalName='$table')?`$select=TableType").Body.TableType
+        if ($actual -ne $t.Type) { throw "$table was created as '$actual', not '$($t.Type)'. Stop: the two tables would not differ." }
     }
 
     $attributes = @(
@@ -149,7 +158,15 @@ foreach ($t in $Tables) {
         if ($found) { Write-Host "  $name already present" -ForegroundColor Gray }
         elseif ($DryRun) { Write-Would "add column $name to $table" }
         else {
-            Assert-Ok (Invoke-Dv "EntityDefinitions(LogicalName='$table')/Attributes" 'POST' $attr) "Adding column $name to $table"
+            # Up to 5 tries: a new table can refuse its first column with "An unexpected error occurred". A try that did land is not repeated.
+            for ($try = 1; ; $try++) {
+                $added = Invoke-Dv "EntityDefinitions(LogicalName='$table')/Attributes" 'POST' $attr
+                if ($added.Status -ge 200 -and $added.Status -lt 300) { break }
+                if ((Invoke-Dv "EntityDefinitions(LogicalName='$table')/Attributes(LogicalName='$name')?`$select=LogicalName").Status -eq 200) { break }
+                if ($try -ge 5) { Assert-Ok $added "Adding column $name to $table" }
+                Write-Host "  $name try $try failed: $($added.Body.error.message); waiting 10 s" -ForegroundColor Yellow
+                Start-Sleep -Seconds 10
+            }
             $script:Wrote++
             Write-Host "  added $name" -ForegroundColor Green
         }

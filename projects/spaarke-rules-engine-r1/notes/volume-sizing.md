@@ -87,10 +87,76 @@ Run on r1's rows before cleanup: 53,751 `sprk_event` rows in the table. All open
 
 - **Side effect of r1 on DEV access jobs.** `SecureChildShareReconciliationJob`'s External-team pass lists at most 500 changed rows per table every 2 minutes, oldest change first, with no filter on owner or parent (`ExternalTeamShareSynchronizer.cs:507-537`). r1's rows filled it: it logged the 500-row cap on `sprk_event` 24 times from 16:22 to 17:08 UTC, and its runs peaked at 119.5 s (21 to 30 s before). It listed 0 again from 17:10. The only untagged event modified since 16:15 was changed at 16:17:47, before r1 started, so no real event is known to have waited.
 - **What this means for product code:** a docket build that writes many events quickly puts the same backlog in front of real access updates. The host decision does not change that; it needs its own answer before 415.
-- **Revised load (waiting for the owner):** 7,500 families and rights, which no covered job reads, plus 2,001 events, plus 11,000 rows in the two throwaway M8 tables. The event backlog is at most about 5 runs (10 minutes).
+- **Second load (run v1), owner's OK in chat 2026-12-22 on "about 20,500 rows" and "about 19,000 permanent audit entries":** 7,500 families and rights, 2,001 events, and 11,000 rows in the two throwaway M8 tables. A 50-row pilot (run p1, deleted before the load) went first: after 18 minutes, and at least one run of every daytime job, no pilot row had been modified, shared or re-owned, no `sprk_userentityassociation` row had been created and no queue handler had run. Checked with a control id that does appear in the same telemetry.
 
-_To be filled: M2, M8 (016), M4, M5, M7 (017)._
+### 2.5 M2: portfolio read (016; DEV, provisional)
 
-## 3. D-DK-19 proposal
+5,000 rights, page 500, three repeats. The table is small and warm, so these are upper bounds.
 
-_To be filled._
+| Parallel reads | Rows/s |
+|---|---|
+| 1 | 1,904 to 2,629 |
+| 2 | 3,487 to 4,819 |
+| 4 | 6,573 to 8,835 |
+| 8 | 8,691 to 14,926 |
+| 16 | 13,417 to 21,868 |
+
+Target 3,000 rows/s: **pass from 2 parallel reads**, fail on one. The stretch target of 6,000 passes from 4. Only the rights were read; no Action rows were loaded.
+
+### 2.6 M4: docket build prototype with kill and resume (017; prototype, DEV, provisional)
+
+400 rights in 8 chunks of 50, 2,000 events, CreateMultiple 100 per request, DOP 4, one chunk at a time.
+
+- **Speed:** the resume run wrote 900 rows at 115 rows/s in the write phase and **102 rows/s end to end**. Reading and evaluating took under 1 s of 8.8 s; writing is the cost.
+- **Kill and resume:** the process was killed in chunk 4 with 100 of that chunk's 250 rows written. The resume redid that one chunk, skipped the 100 rows already present and finished. A separate check found 2,000 of 2,000 rows: **0 duplicates, 0 missing, 0 extra, 1 chunk redone. Pass.**
+- **Extrapolated** at 102 rows/s, open Tasks only: Small (24,052) about 4 minutes against 1 h; Mid Base (221,250) about 36 minutes and Mid Stress (442,500) about 1.2 h against 8 h. A real build also writes diff rows and run records, which are not included. **Neither profile was run in full**, and the run lasted seconds, so throttling over an hour is untested.
+
+### 2.7 M5: interference (017; prototype, DEV, provisional)
+
+One update and one retrieve, 5 per second for 40 s, alone and then alongside M4.
+
+| Call | p95 alone | p95, whole run with M4 | p95 inside M4's 19 s of work |
+|---|---|---|---|
+| Update | 176.9 ms | 176.3 ms | 144.8 ms (94 calls) |
+| Retrieve | 128.4 ms | 130.9 ms | 86.6 ms (94 calls) |
+
+No 429s. Within the +10% limit, but this is weak evidence: the overlap was 19 s, and both sides ran as the signed-in admin rather than the BFF's application user, whose limits are its own.
+
+### 2.8 M7: impact preview prototype (017; prototype, DEV, provisional)
+
+5,000 rights in 5 chunks, one process, "all US patent rules" changed in two ways: 19.4 s, no Dataverse writes. Extrapolated to Mid (95,000 rights): **6.1 minutes against 15**. The change touched 2.8% of the rights.
+
+**Not included:** the per-right result rows that uac-r2 requires for task 414. In the worst case (every right affected, 95,000 rows) they add about 14 minutes at M4's 115 rows/s, which would miss the target, or about 6 minutes at M3's 267 rows/s (100 x 8), which would meet it.
+
+### 2.9 M8: table type for the delivery log and staging rows (016; DEV, provisional)
+
+**Only the Standard type was measured.** DEV answered the elastic create request with success but made a Standard table, twice, the second time with Microsoft's documented request order. The cause is unknown. So the 5,000-row run compared two Standard tables, and the harness now stops when the type is wrong.
+
+| Standard table, auditing off | Rows/s |
+|---|---|
+| CreateMultiple, 1,000 x 8, 5,000 rows (two runs) | 342 and 399 (target 150: **pass**) |
+| Bulk delete, 5,000 rows (two runs) | 13.7 and 15.0 |
+
+- **Removal is the problem.** At about 14 rows/s, clearing a Mid Stress build's 1,106,250 staging rows would take about 22 hours. The rate comes from small, single jobs, so treat it as an order of magnitude.
+- **Recommendation (provisional): Standard for the reminder delivery log. The staging table type stays open** until an elastic table, whose rows can expire on their own (`ttlinseconds`), is measured. If staging has to be Standard, plan a removal method other than one bulk delete job.
+- **Harness defect found and fixed:** a plain metadata read returned a stale 404 after the create, so the first attempt reported a table as "verified gone" while it was still on DEV. It was removed at 20:10 UTC. Metadata checks now use strongly consistent reads.
+
+
+## 3. D-DK-19 proposal (provisional; owner decision pending)
+
+**Proposal: docket build and impact preview run in the BFF as chunked ADR-004 jobs.** No separate host.
+
+| Question | Evidence | Reading |
+|---|---|---|
+| Is it fast enough? | Build about 36 min for Mid Base (target 8 h); preview about 6 min for Mid before result rows (target 15 min) | Yes for the build, by a wide margin. Yes for the preview if its result rows are written at DOP 8 or more |
+| Does it slow interactive users? | No rise in p95, no 429s | No sign of it, on weak evidence (2.7) |
+| Does it survive a restart? | One chunk redone, no duplicates | Yes |
+| Does it fit the BFF's queue? | `ServiceBusJobProcessor` renews a message lock for at most 10 minutes | Yes in chunks. A 5,000-right chunk is about 2 minutes of build work |
+
+**Conditions**
+1. **No orchestrator and no merge step (ADR-052).** Each chunk is an independent job that writes its own results and marks its own row done. The preview report is a query over those rows, and "complete" means every chunk row is done. The prototype merged per-chunk files at the end; the product must not. If the owner reads this as fan-out/fan-in, ADR-052 sends it to Durable Task in its own host, which needs owner approval.
+2. **#4435 is fixed first,** so evaluation uses the rule index.
+3. **The access-job backlog is solved before task 415.** The External-team pass takes 500 changed events every 2 minutes. A Mid Base build would keep it busy for about **15 hours** (221,250 / 500 x 2 min), and real access changes would wait behind it. Every host has this problem.
+4. **Re-measured on a customer-sized environment** (onboarding D-ON-09) before go-live: a full Mid build and preview, running as the BFF application user, with M5 alongside. If p95 rises more than 10%, 429s reach users, or Mid misses its targets, the host question reopens.
+
+**Alternatives:** a Container Apps Job or a Durable Task worker would isolate the load, at the cost of a deployable per customer stamp. Nothing measured here justifies that cost yet.

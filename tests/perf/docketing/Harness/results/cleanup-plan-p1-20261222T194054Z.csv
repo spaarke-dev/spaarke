@@ -1,0 +1,4 @@
+env_url,utc,run,org_id,org_version,env_label,harness,table,phase,rows_before,rows_after,seconds,orphan_untagged_referencing,note
+https://spaarkedev1.crm.dynamics.com,2026-12-22T19:40:54.0833957Z,p1,0c3e6ad9-ae73-f011-8587-00224820bd31,9.2.26122.131,"DEV, not representative / provisional",perf-harness-1,sprk_event,before,0,,,0,plan-only
+https://spaarkedev1.crm.dynamics.com,2026-12-22T19:40:54.0847618Z,p1,0c3e6ad9-ae73-f011-8587-00224820bd31,9.2.26122.131,"DEV, not representative / provisional",perf-harness-1,sprk_ipright,before,0,,,0,plan-only
+https://spaarkedev1.crm.dynamics.com,2026-12-22T19:40:54.0847941Z,p1,0c3e6ad9-ae73-f011-8587-00224820bd31,9.2.26122.131,"DEV, not representative / provisional",perf-harness-1,sprk_ipfamily,before,0,,,0,plan-only

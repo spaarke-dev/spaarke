@@ -222,6 +222,8 @@ internal sealed class HarnessContext : IDisposable
             : new Uri(WebApiBase + relativeOrAbsolute, UriKind.Absolute);
         if (method != HttpMethod.Get) Audit.Write($"Web API {method} {uri.AbsolutePath}");
         using var req = new HttpRequestMessage(method, uri);
+        // Metadata reads: a plain read can return a stale 404 for minutes after a table is created, so "gone" would be a false claim.
+        if (relativeOrAbsolute.StartsWith("EntityDefinitions", StringComparison.Ordinal)) req.Headers.TryAddWithoutValidation("Consistency", "Strong");
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await Tokens.GetAsync(ct));
         req.Headers.Add("OData-MaxVersion", "4.0");
         req.Headers.Add("OData-Version", "4.0");

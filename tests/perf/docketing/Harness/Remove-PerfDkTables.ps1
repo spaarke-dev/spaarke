@@ -47,7 +47,7 @@ function Get-DataverseToken {
 function Invoke-Dv {
     param([string]$Endpoint, [string]$Method = 'GET')
     if ($Method -ne 'GET' -and $DryRun) { throw "Internal error: write call attempted in -DryRun ($Method $Endpoint)." }
-    $headers = @{ Authorization = "Bearer $script:Token"; 'OData-MaxVersion' = '4.0'; 'OData-Version' = '4.0'; Accept = 'application/json' }
+    $headers = @{ Authorization = "Bearer $script:Token"; 'OData-MaxVersion' = '4.0'; 'OData-Version' = '4.0'; Accept = 'application/json'; Consistency = 'Strong' } # Strong: a plain metadata read can return a stale 404 for minutes after a create
     $response = Invoke-WebRequest -Uri "$EnvironmentUrl/api/data/v9.2/$Endpoint" -Method $Method -Headers $headers -SkipHttpErrorCheck
     $parsed = $null
     if ($response.Content) { try { $parsed = $response.Content | ConvertFrom-Json } catch { $parsed = $null } }

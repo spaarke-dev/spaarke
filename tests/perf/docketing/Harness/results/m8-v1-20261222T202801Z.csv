@@ -1,0 +1,3 @@
+env_url,utc,run,org_id,org_version,env_label,harness,phase,table,table_type,ownership,audit_enabled,partition,path,size,dop,rows_planned,rows_ok,rows_failed,seconds,rows_per_s,throttles,retry_after_total_s,rows_before,rows_after,meets_150,ttl_seconds,note
+https://spaarkedev1.crm.dynamics.com,2026-12-22T20:29:33.4466409Z,v1,0c3e6ad9-ae73-f011-8587-00224820bd31,9.2.26122.131,"DEV, not representative / provisional",perf-harness-1,drop,sprk_perfdk_elastic,,,,,,,,,,,,,,,,,,,metadata 404 verified
+https://spaarkedev1.crm.dynamics.com,2026-12-22T20:29:34.1973045Z,v1,0c3e6ad9-ae73-f011-8587-00224820bd31,9.2.26122.131,"DEV, not representative / provisional",perf-harness-1,drop,sprk_perfdk_standard,,,,,,,,,,,,,,,,,,,metadata 404 verified
