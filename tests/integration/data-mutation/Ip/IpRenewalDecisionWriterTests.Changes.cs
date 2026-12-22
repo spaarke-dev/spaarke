@@ -70,7 +70,7 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         var result = await Decide(IpRenewalDecisionKey.Hold, recordId: id);
 
-        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Renewal, IpRenewalDecisionRules.ChangedCode));
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Renewal, IpRenewalDecisionRules.ChangedCode, IpRenewalPeriodStanding.Open));
         _transactions.Should().ContainSingle("only the Pay");
         Option(Row, "sprk_decision").Should().Be(IpRenewalDecisionRules.DecisionPay);
     }
@@ -94,7 +94,7 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         var resumed = await Decide(IpRenewalDecisionKey.Hold, recordId: hold, at: At.AddSeconds(laterBySeconds));
 
-        resumed.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Written, Renewal, IpRenewalDecisionRules.WrittenCode));
+        resumed.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Written, Renewal, IpRenewalDecisionRules.WrittenCode, IpRenewalPeriodStanding.Open));
         Option(Row, "sprk_decision").Should().Be(IpRenewalDecisionRules.DecisionHold);
         DecidedOn.Should().Be(At.UtcDateTime.AddSeconds(1), "the row takes the record's decided-on, which 064f pairs on");
         (await Decide(IpRenewalDecisionKey.Hold, recordId: hold, at: At.AddSeconds(laterBySeconds + 1))).Outcome
@@ -113,7 +113,7 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         var result = await Decide(IpRenewalDecisionKey.Pay, recordId: theirs, at: At.AddMinutes(1));
 
-        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Written, Renewal, IpRenewalDecisionRules.WrittenCode));
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Written, Renewal, IpRenewalDecisionRules.WrittenCode, IpRenewalPeriodStanding.Open));
         Row.GetAttributeValue<EntityReference>(IpRenewalDecisionRules.DecidedByColumn).Id.Should().Be(other, "the row names the person whose decision it holds");
         DecidedOn.Should().Be(At.UtcDateTime.AddMinutes(1), "paired with their record's decided-on");
         theirs.Should().Be(IpRenewalDecisionKey.EngineRecordIdOf(Renewal, IpRenewalDecisionRules.DecisionPay, payOn, IpRenewalDecisionKey.Pay),
@@ -134,7 +134,7 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         var retry = await Decide(IpRenewalDecisionKey.Hold, recordId: hold);
 
-        retry.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.AlreadyWritten, Renewal, IpRenewalDecisionRules.AlreadyWrittenCode),
+        retry.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.AlreadyWritten, Renewal, IpRenewalDecisionRules.AlreadyWrittenCode, IpRenewalPeriodStanding.Open),
             "the repeat compares the row with the record's decided-on, not the payload's time");
         _transactions.Should().HaveCount(2);
     }
@@ -234,7 +234,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         foreach (var decision in IpRenewalDecisionKey.UserDecisions)
         {
             (await Decide(decision, decision == IpRenewalDecisionKey.Abandon ? SecretReason : null)).Should()
-                .Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, Renewal, IpRenewalDecisionRules.DecisionClosedCode), decision);
+                .Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, Renewal, IpRenewalDecisionRules.DecisionClosedCode, IpRenewalPeriodStanding.Open), decision);
         }
 
         _transactions.Should().BeEmpty();
@@ -311,7 +311,7 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         if (closed)
         {
-            pay.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, Renewal, IpRenewalDecisionRules.DecisionClosedCode));
+            pay.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, Renewal, IpRenewalDecisionRules.DecisionClosedCode, IpRenewalPeriodStanding.Open));
             _transactions.Should().BeEmpty();
             Option(Row, "sprk_decision").Should().Be(IpRenewalDecisionRules.DecisionAbandon);
         }
@@ -474,7 +474,7 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         var result = await Standing();
 
-        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Renewal, IpRenewalDecisionRules.ChangedCode));
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Renewal, IpRenewalDecisionRules.ChangedCode, IpRenewalPeriodStanding.Open));
         IpRenewalDecisionRules.StandingMaxAttempts.Should().Be(2);
         _transactions.Should().HaveCount(2, "one write and one retry, never more");
     }

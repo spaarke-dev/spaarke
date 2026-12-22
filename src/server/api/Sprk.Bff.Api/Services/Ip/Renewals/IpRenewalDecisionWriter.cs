@@ -592,19 +592,19 @@ internal sealed class IpRenewalDecisionWriter
     {
         _logger.LogInformation("[IP-RENEWAL-DECISION] {Outcome} | Entry: {Entry} | RightId: {RightId} | RenewalId: {RenewalId} | Code: {Code}",
             outcome, input.Entry, rightId, input.RenewalId, code);
-        return new IpRenewalWriteResult(outcome, input.RenewalId, code);
+        return new IpRenewalWriteResult(outcome, input.RenewalId, code, IpRenewalPeriodStanding.Open);
     }
 
     private IpRenewalWriteResult Refused(IpRenewalDecisionInput input, string code)
     {
         _logger.LogWarning("[IP-RENEWAL-DECISION] refused | Entry: {Entry} | RenewalId: {RenewalId} | Code: {Code}", input.Entry, input.RenewalId, code);
-        return new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, input.RenewalId, code);
+        return new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, input.RenewalId, code, IpRenewalPeriodStanding.Open);
     }
 
     private IpRenewalWriteResult Unavailable(IpRenewalDecisionInput input, string code, Exception? ex)
     {
         _logger.LogWarning("[IP-RENEWAL-DECISION] unavailable | Entry: {Entry} | RenewalId: {RenewalId} | Code: {Code} | Exception: {ExceptionType}",
             input.Entry, input.RenewalId, code, ex?.GetType().Name);
-        return new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, input.RenewalId, code);
+        return new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, input.RenewalId, code, IpRenewalPeriodStanding.Open);
     }
 }

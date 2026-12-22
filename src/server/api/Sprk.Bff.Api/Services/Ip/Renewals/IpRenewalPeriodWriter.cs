@@ -32,8 +32,27 @@ internal enum IpRenewalWriteOutcome
     NotDecided,
 }
 
-/// <summary>The outcome, the period's row id and a stable code (ids and codes only, ADR-015).</summary>
-internal sealed record IpRenewalWriteResult(IpRenewalWriteOutcome Outcome, Guid RenewalId, string Code);
+/// <summary>
+/// Whether the renewal period stands abandoned now, under the client's do-not-renew instruction, read at this write
+/// (<c>projects/spaarke-rules-engine-r1/notes/renewal-period-standing.md</c>, uac-r2 2026-12-22). The rules engine decides the period's Tasks from it.
+/// </summary>
+internal enum IpRenewalPeriodStanding
+{
+    /// <summary>Not confirmed abandoned, and the answer whenever in doubt: the period keeps its ordinary open Tasks.</summary>
+    Open,
+
+    /// <summary>Confirmed: the period stands Abandoned now under W5's own intact standing record.</summary>
+    StandingAbandoned,
+
+    /// <summary>The period is finished another way (a person's own Abandon, paid, not payable, cancelled, lapsed): no Task is created for it.</summary>
+    Settled,
+}
+
+/// <summary>
+/// The outcome, the period's row id, a stable code (ids and codes only, ADR-015) and how the period stands. <paramref name="PeriodStanding"/> is
+/// required: every construction states it, never a default. No writer computes it yet, so each answers <see cref="IpRenewalPeriodStanding.Open"/>.
+/// </summary>
+internal sealed record IpRenewalWriteResult(IpRenewalWriteOutcome Outcome, Guid RenewalId, string Code, IpRenewalPeriodStanding PeriodStanding);
 
 /// <summary>
 /// spaarke-ip-module-r1 task 063 (slice 063a; contract §3.3, W3 <c>WriteIpRenewalPeriod</c>): THE writer of the rules engine's renewal period
@@ -458,20 +477,20 @@ internal sealed class IpRenewalPeriodWriter
     {
         _logger.LogInformation("[IP-RENEWAL] {Outcome} | RightId: {RightId} | RenewalId: {RenewalId} | RunId: {RunId} | Code: {Code}",
             outcome, period.RightId, id, period.RunId, code);
-        return new IpRenewalWriteResult(outcome, id, code);
+        return new IpRenewalWriteResult(outcome, id, code, IpRenewalPeriodStanding.Open);
     }
 
     private IpRenewalWriteResult Refused(IpRenewalPeriod period, Guid id, string code)
     {
         _logger.LogWarning("[IP-RENEWAL] refused | RightId: {RightId} | RenewalId: {RenewalId} | RunId: {RunId} | Code: {Code}",
             period.RightId, id, period.RunId, code);
-        return new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, id, code);
+        return new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, id, code, IpRenewalPeriodStanding.Open);
     }
 
     private IpRenewalWriteResult Unavailable(IpRenewalPeriod period, Guid id, string code, Exception? ex)
     {
         _logger.LogWarning("[IP-RENEWAL] unavailable | RightId: {RightId} | RenewalId: {RenewalId} | RunId: {RunId} | Code: {Code} | Exception: {ExceptionType}",
             period.RightId, id, period.RunId, code, ex?.GetType().Name);
-        return new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, id, code);
+        return new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, id, code, IpRenewalPeriodStanding.Open);
     }
 }

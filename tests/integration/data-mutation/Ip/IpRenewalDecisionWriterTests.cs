@@ -132,7 +132,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     {
         var result = await Decide(IpRenewalDecisionKey.Pay);
 
-        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Written, Renewal, IpRenewalDecisionRules.WrittenCode));
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Written, Renewal, IpRenewalDecisionRules.WrittenCode, IpRenewalPeriodStanding.Open));
         Option(Row, "sprk_decision").Should().Be(IpRenewalDecisionRules.DecisionPay);
         Option(Row, "sprk_decisionactor").Should().Be(IpRenewalDecisionRules.ActorUser);
         Row.GetAttributeValue<EntityReference>("sprk_decidedbyid").Id.Should().Be(Decider, "the decider is the record's confirmed-by");
@@ -196,7 +196,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         await Decide(IpRenewalDecisionKey.Pay);
 
         (await Decide(IpRenewalDecisionKey.Pay)).Should()
-            .Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.AlreadyWritten, Renewal, IpRenewalDecisionRules.AlreadyWrittenCode));
+            .Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.AlreadyWritten, Renewal, IpRenewalDecisionRules.AlreadyWrittenCode, IpRenewalPeriodStanding.Open));
         _transactions.Should().ContainSingle();
     }
 
@@ -240,7 +240,7 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         var result = await Decide(IpRenewalDecisionKey.Pay, recordId: recordId);
 
-        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, Renewal, IpRenewalDecisionRules.DecisionRecordInvalidCode));
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, Renewal, IpRenewalDecisionRules.DecisionRecordInvalidCode, IpRenewalPeriodStanding.Open));
         _transactions.Should().BeEmpty();
         _log.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains(IpRenewalDecisionRules.DecisionRecordInvalidCode));
     }
@@ -270,7 +270,7 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         var result = await Decide(IpRenewalDecisionKey.Pay);
 
-        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, Renewal, IpRenewalDecisionRules.NotFoundCode));
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, Renewal, IpRenewalDecisionRules.NotFoundCode, IpRenewalPeriodStanding.Open));
         _transactions.Should().BeEmpty();
     }
 
@@ -291,7 +291,7 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         var first = await Decide(IpRenewalDecisionKey.Pay);
 
-        first.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Renewal, IpRenewalDecisionRules.ChangedCode));
+        first.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Renewal, IpRenewalDecisionRules.ChangedCode, IpRenewalPeriodStanding.Open));
         Row.Contains("sprk_decision").Should().BeFalse("nothing was written");
         (await Decide(IpRenewalDecisionKey.Pay)).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
         Row.GetAttributeValue<DateTime>("sprk_duedate").Should().Be(new DateTime(2026, 7, 1), "W3's dates stand");
