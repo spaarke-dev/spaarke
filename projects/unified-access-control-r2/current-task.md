@@ -19,7 +19,7 @@
 - IP DEF-40 (c), head 557bf227b7: pass 1 `a78103c01d62f1129` (production code), pass 2 `a4f8414a9f72dfa74` (tests, guards). Send both results together to local_81160a7a.
 
 ## Review queue, in order
-1. **IP PeriodStanding + rules 405c**, 52ed27911a (ip-r1/period-standing-final; export `r405c`): two passes. First ask rules-engine-r1 where the rules part of 405c is and which base to use.
+1. **IP PeriodStanding + rules 405c** (IP head 52ed27911a, full suites clean; base 2b74fa1f7b; export `r405c` holds IP only): two passes on ONE head with both parts. Rules part (`work/spaarke-rules-engine-r1-t405c`, d7f60d6d57) is not on it and looks unfinished: asked rules-engine-r1 for the merged head. If far off, review the IP part alone first. Until then slots go to #4460, then #4480.
 2. **Rules 412 #4480**, 2a12e73c7d, base 6cca022eba (export `r4480`, `r4480.diff`): two passes, only after they say CI is green. Look at the notice-group guard, the not-yet-live table list, the resolver merge.
 3. **ebilling #4460**, b304dcc364 (export `r4460`, `r4460.diff`, `r4460-fix.diff`): pass 1 done and its fix diff ACCEPTED; pass 2 (tests) next free slot; tell the reviewer not to read `r4460-p1`.
 4. **ebilling #4470**, d61a28b55f (export `r4470`): one pass, incl. H11c, the workflow line, and Write on the Procedure when adding a version.
@@ -28,7 +28,7 @@
 
 ## Waiting for a peer (I check only the fix diff)
 - **Word-add-in 166 step 1** (df14e6973a): both passes done, CHANGES for tests sent; then step 2 (two passes) and the task 165 guard line.
-- **IP:** full suites for 52ed27911a, 557bf227b7 and 6c132b846e.
+- **IP:** full suites for 557bf227b7 and 6c132b846e; size delta for 52ed27911a.
 
 ## AGREED, waiting for their merge (owner's go in their session)
 intake #4463 at 5d6fabbd80 (PR text edited first; send the SHA); rules #4476 at 19008bed15; IP history slice 1 at 6c132b846e; IP base-date check 50fc70db1b; IP import batch links 347c180f01; IP 064c-1 at 4a779bcf70; IP renewal key removal 79eb74373c; IP 064h deac7d978c; rules switch e13650f4dc. Onboarding 4d-1 is MERGED (8cfee13198, build 97).

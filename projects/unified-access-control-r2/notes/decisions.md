@@ -2866,3 +2866,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-22 word-add-in 166 step 1 (df14e6973a): both passes done, no production defect; CHANGES for tests sent (exact counts for the pass rule, cap and fault in one group, only request-scoped caches accepted, two missing tests). Check the fix diff only.
 - 2026-12-22 intake #4463: AGREE at 5d6fabbd80 (own read of the fix diff). Goes with build 97 after their merge.
 - 2026-12-22 ebilling #4460: fix diff accepted at b304dcc364 (own read); pass 2 (tests) runs on that head. Follow-ups #4482 (actor recorded, before a customer) and #4483.
+- 2026-12-22 IP PeriodStanding full suites clean at 52ed27911a. The two 405c passes need one head with the rules part merged on it; asked rules-engine-r1.
