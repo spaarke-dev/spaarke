@@ -55,6 +55,10 @@ internal sealed record IpRenewalWriteResult(IpRenewalWriteOutcome Outcome, Guid 
 /// paid by another channel, the outcome (the only W5 column W3 writes, at create only). Update writes <see cref="EngineColumns"/> only. Never
 /// written: the basis facts (<c>sprk_entitysizeapplied</c>, <c>sprk_claimscount</c>, <c>sprk_classordesigncount</c>), decision, payer,
 /// money, pipeline, agent confirmation, invoice and landing columns.</para>
+/// <para><b>Office zone (task 064h).</b> <c>sprk_officetimezone</c> is an engine-only column: the zone the rules engine resolved from trusted release
+/// data, written on create and on an update of an OPEN row (a null zone clears it). An open row that matches in everything but the zone is
+/// Updated, not AlreadyWritten, so a row written before the column existed is filled in on the engine's next send; a closed row is history and
+/// is never rewritten for a zone (<see cref="IpRenewalPeriodRules.OfficeZoneMatches"/>). W5 reads it (<c>IpRenewalDecisionRow.OfficeZoneId</c>).</para>
 /// <para><b>Race.</b> A per-right lease (<see cref="IScheduledJobLease"/> as a keyed mutex, the task 143 / AssignedAccessCreateGrantJobHandler
 /// pattern) serializes W3 per right; a held lease is <see cref="IpRenewalWriteOutcome.Unavailable"/> (<see cref="IpRenewalPeriodRules.BusyCode"/>).
 /// The row id is deterministic (<see cref="IpRenewalPeriodRules.RowIdOf"/>) and created with Create, never upserted: a create that collides is
@@ -82,6 +86,7 @@ internal sealed class IpRenewalPeriodWriter
     internal const string OriginalDueDateColumn = "sprk_originalduedate";
     internal const string RuleRefColumn = "sprk_engineruleref";
     internal const string RuleVersionColumn = "sprk_engineruleversion";
+    internal const string OfficeZoneColumn = "sprk_officetimezone";
     internal const string OutcomeColumn = "sprk_outcome";
     internal const string FamilyStampColumn = IpFamilyInvariant.StampColumn;
     internal const string CreatedByColumn = "createdby";
@@ -100,7 +105,7 @@ internal sealed class IpRenewalPeriodWriter
     internal static readonly IReadOnlyList<string> EngineColumns =
     [
         RightColumn, DesignItemColumn, PeriodColumn, PeriodsCoveredColumn, BasisDateColumn, BasisKindColumn, DueDateColumn, GraceEndColumn,
-        InstructionDeadlineColumn, RuleRefColumn, RuleVersionColumn,
+        InstructionDeadlineColumn, RuleRefColumn, RuleVersionColumn, OfficeZoneColumn,
     ];
 
     /// <summary>The columns written on create only, besides <see cref="EngineColumns"/> and the resolver's owner.</summary>
@@ -113,7 +118,7 @@ internal sealed class IpRenewalPeriodWriter
     [
         CreatedByColumn, CreatedOnBehalfByColumn, ModifiedByColumn, ModifiedOnBehalfByColumn, RightColumn, DesignItemColumn, PeriodColumn,
         PeriodsCoveredColumn, OutcomeColumn, BasisDateColumn, BasisKindColumn, DueDateColumn, GraceEndColumn, InstructionDeadlineColumn,
-        RuleRefColumn, RuleVersionColumn, VersionColumn,
+        RuleRefColumn, RuleVersionColumn, OfficeZoneColumn, VersionColumn,
         // Task 064g: read only, for after_abandon on the prior period's CURRENT decision; W3 never writes it.
         IpRenewalDecisionRules.DecisionColumn,
     ];
@@ -347,6 +352,8 @@ internal sealed class IpRenewalPeriodWriter
         row[InstructionDeadlineColumn] = period.InstructionDeadline is { } deadline ? DateValue(deadline) : null;
         row[RuleRefColumn] = period.RuleKey;
         row[RuleVersionColumn] = IpRenewalPeriodRules.RuleVersionText(period.RuleVersion);
+        // Task 064h: the office zone the engine resolved (null clears it: the release has no calendar for the office).
+        row[OfficeZoneColumn] = period.OfficeZoneId;
     }
 
     /// <summary>
@@ -417,6 +424,7 @@ internal sealed class IpRenewalPeriodWriter
         InstructionDeadline = DateOf(e, InstructionDeadlineColumn),
         EngineRuleRef = e.GetAttributeValue<string>(RuleRefColumn),
         EngineRuleVersion = e.GetAttributeValue<string>(RuleVersionColumn),
+        OfficeZoneId = e.GetAttributeValue<string>(OfficeZoneColumn),
         RowVersion = e.RowVersion,
     };
 

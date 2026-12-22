@@ -1,0 +1,98 @@
+# Task 064h: office time zone on the renewal row, W3 scope Off refusal, fact document `renewalScope`
+
+Branch `ip-r1/task-064h`, cut from `work/spaarke-ip-module-r1` at 832a536902. Not pushed. No live Dataverse writes: the schema change is in source only.
+
+Three commits, one per item: (1) the office zone, (2) W3 refuses scope Off, (3) the fact document's `renewalScope` and contract 1.5.0.
+
+## 1. The office zone on the renewal row
+
+### Before and after
+
+| | Before | After |
+|---|---|---|
+| `IpRenewalPeriod` | no zone | `string? OfficeZoneId` |
+| `IpRenewalPeriod.FromIntent` | `(intent, rightId, releaseId, runId)` | `(intent, rightId, releaseId, runId, string? officeZoneId)` |
+| `sprk_iprenewal` | no zone column | `sprk_officetimezone`, text 64 |
+| W3 | writes no zone | writes it on create and on an update of an open row |
+| W5 reader (`RowAsync`) | `OfficeZoneId = null` always | reads `sprk_officetimezone` into `OfficeZoneId` |
+| Lapse-date check | every row took the no-zone path | rows with a stored zone are judged office-local; rows without one still never close on the lapse date, coded and counted |
+
+### The signature (rules task 405 calls this)
+
+```csharp
+internal static IpRenewalPeriod FromIntent(RaiseRenewalIntent intent, Guid rightId, string releaseId, Guid runId, string? officeZoneId)
+```
+
+The zone is the rules engine's, resolved from trusted release data. Null means the release has no calendar for the office.
+
+### What W3 stores
+
+- `IpRenewalPeriodRules.OfficeZoneOf`: trimmed; blank becomes null.
+- Not validated as IANA at write time. `IpOfficeLocalDate` already treats an invalid or Windows id as no zone, so an invalid id is stored and acts as no zone.
+- Length cap: `IpRenewalPeriodRules.OfficeZoneMaxLength = 64` (the column's maximum). A zone longer than that becomes null. It is not truncated, because a cut-off id could name another zone, and no IANA id is that long. It is not refused either: a bad zone must not block the period (the rule key is refused, a zone is not worth that).
+- The zone is never logged (ids and codes only).
+
+### The column
+
+- Name, type and length follow the engine Task's stamp: `sprk_event.sprk_officetimezone`, text 64 (`scripts/rules/Deploy-RulesEventSchema.ps1`, `EngineEventColumns.OfficeTimeZone`).
+- `scripts/Set-IpRenewalSchema.ps1`: one `S 'sprk_officetimezone' 'sprk_OfficeTimeZone' 'Office Time Zone' 64 ...` line after the engine reference columns. It does not trip the FR-21 rule-column detector.
+- `src/dataverse/solutions/SpaarkeMaster/Entities/sprk_iprenewal/Entity.xml`: the attribute is declared like the Event's (nvarchar, MaxLength 64, Length 128, `IsSecured` 0), in alphabetical position. `IntroducedVersion` 1.3.7.0, as every attribute in the file.
+- `docs/data-model/sprk_iprenewal.md`: one row in the column table.
+- The Pester closed-column-set test (`tests/scripts/Set-IpRenewalSchema.Tests.ps1`) lists it.
+- **The solution version was not bumped.** The unpacked source holds the column, but it reaches Dataverse only with a SpaarkeMaster solution version bump and a live import (or `Set-IpRenewalSchema.ps1 -Apply`). That is a later live step.
+
+### W3: create and update
+
+W3 has both paths, so it writes the zone on both:
+- **Create:** `SetEngineColumns` writes it with the other engine columns.
+- **Update of an open row:** the column is in `EngineColumns`, and an open row that matches in everything but the zone is now `Updated`, not `AlreadyWritten` (`IpRenewalPeriodRules.OfficeZoneMatches`, judged for open rows only). So a row written before the column existed is filled in on the engine's next send, a natively edited zone is restored, and a zone the engine no longer has clears the column.
+- **Closed rows** (recorded, not payable, cancelled) are history: never rewritten for a zone, and the zone alone never refuses them.
+- Visible effect on callers: a re-send of an open period after 405 starts passing zones returns `Updated` once, then `AlreadyWritten`.
+
+### W5: reading it
+
+`RowColumns` gains the column and `RowAsync` reads it into `IpRenewalDecisionRow.OfficeZoneId` (no normalising; `IpOfficeLocalDate` handles blank and invalid).
+
+### Writer-only and mapping-protected
+
+`RecordTableRules.Ip.cs`: `IpRenewalPeriodWriter.OfficeZoneColumn` is in the renewal's `WriterOnlyColumns` and `MappingProtectedColumns`. `IpRenewalRules.NotUserEditableColumns` classifies it (the user-editable guard requires every Entity.xml column to be classified). The generic user update was already closed (allow-list); this adds the playbook, mapping and push refusals.
+
+### Guards
+
+- `IpRenewalOfficeZoneColumnGuardTests` (new ArchTest, source scan): the column is named only by W3 (write and read), W5's decision writer (read only, a write form fails), the classification (`IpRenewalRules`) and the registry. Controls: a new file in each naming form; W5 writing it in three write forms; must-not-fire for W3 writing, W5 reading, the Event's column in the rules engine's files, and a comment. It also pins writer-only, mapping-protected, `EngineColumns` membership and the classification.
+- `IpRenewalPeriodWriterCallerGuardTests`: the pinned `FromIntent` signature has the new string parameter; the allow-list is still empty.
+
+### Tests
+
+- `IpRenewalPeriodRulesTests` (unit): trim, blank to null, invalid ids kept, the length cap (at the cap kept, over it null, cap on the trimmed id), `Decide` for open rows (same zone: already written; none stored: update; edited: update; engine has none: update; empty stored zone is no zone) and a closed row not rewritten.
+- `IpRenewalPeriodWriterTests.OfficeZone` (integration, scripted Dataverse): a zone stored; blank and null stored as null; trimmed; same re-send is `AlreadyWritten`; a row from before the column is filled in with only engine columns written; a native edit is restored and a missing zone cleared; a recorded row is untouched; the zone is not logged.
+- `IpRenewalDecisionWriterTests.Changes`: the New York pair end to end through W5's row reader with the zone only on the stored row (grace end 2026-12-20): 23:30 local is accepted, 00:00:30 local is refused; a row with no zone keeps the never-close path and still counts `ip.renewal.lapse_date_no_zone`.
+- `IpRenewalOfficeZoneColumnWriterOnlyTests` (integration, shaped like `IpRenewalInstructionColumnsWriterOnlyTests`): registry membership; a playbook update of the column (set and cleared) refused with nothing written; a field-mapping push rule aimed at it refused; a generic app-only write refused as writer-only; must-not-fire for an editable renewal column and the same name on another table.
+
+### Mutants (all caught, then restored)
+
+| # | Mutant | Result |
+|---|---|---|
+| M1 | The W5 reader returns `OfficeZoneId = null` again | 2 fail: both New York cases of `LeavingAbandon_ClosesAtTheOfficesLocalMidnight_WithTheZoneReadFromTheRow` |
+| M2 | W3 stops writing the zone (`SetEngineColumns` line removed) | 7 fail in `IpRenewalPeriodWriterTests` (stores, trims, re-send, back-fill, restore, the engine-columns key check, one older paid-other-channel test) |
+| M3 | The column removed from `WriterOnlyColumns` | 3 fail in `IpRenewalOfficeZoneColumnWriterOnlyTests`: registry membership, the writer-only refusal and the field-mapping push refusal |
+
+M3 note: `TheUpdateRecordNode_IsRefused` still passes on M3, because the renewal's update allow-list (`IpRenewalRules.RefuseNotUserEditable`) refuses the column first. That is the layered design, not a gap: the registry entry is what the generic app-only and mapping paths read.
+
+### Verification (zone commit)
+
+- `dotnet build src/server/api/Sprk.Bff.Api/`: 0 warnings, 0 errors.
+- `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter "FullyQualifiedName~Ip|FullyQualifiedName~DecisionRecordWriter|FullyQualifiedName~OntologyWriter"`: 11,628 passed, 0 failed, 10 skipped.
+- `dotnet test tests/Spaarke.ArchTests`: 3,899 passed, 0 failed.
+- `tests/scripts/Set-IpRenewalSchema.Tests.ps1` (Pester): 35 passed, 3 failed. The 3 failures predate this task: `sprk_createdbyperson` (task 063) is in the script but not in the test's expected list or the data-model doc. The `sprk_officetimezone` entries pass. Not fixed here (out of scope); listed below.
+
+## Live steps pending (nothing here was applied)
+
+1. **Create the column.** Run `scripts/Set-IpRenewalSchema.ps1 -Apply` on DEV, or import SpaarkeMaster with the solution version bumped. The unpacked source has the attribute, but the solution version was NOT bumped here, so the bump and the live import are still to do.
+2. **Field security on `sprk_officetimezone`** (so a native edit cannot set it): add to DEF-40 / 064c's field-security list, next to the three instruction columns, `sprk_decisionactor` and `sprk_outcome`. Until then any IP user with Write on the table can edit it natively; W3 restores a natively edited zone on an open row at the engine's next send, and a closed row's zone is not re-read for judgement beyond W5's own check. Known limit under #4395 / DEF-40.
+3. **Back-fill:** nothing to run. Open rows are filled in by the engine's next send; closed rows keep no zone and are never judged (a closed period has no lapse date left to decide).
+
+## Noticed, not fixed
+
+- `tests/scripts/Set-IpRenewalSchema.Tests.ps1`: 3 Pester failures from `sprk_createdbyperson` (above).
+- `content/docketing/golden/facts/*.json` are contract 1.3.0 fixtures; they were not touched (rules-engine content).

@@ -39,7 +39,7 @@ public class IpRenewalPeriodWriterCallerGuardTests
 
     internal static readonly MemberSig WriteAsync = Sig(Writer, "WriteAsync", Period, Ct);
 
-    internal static readonly MemberSig FromIntent = Sig(Period, "FromIntent", "Spaarke.Rules.Plans.RaiseRenewalIntent", "System.Guid", "System.String", "System.Guid");
+    internal static readonly MemberSig FromIntent = Sig(Period, "FromIntent", "Spaarke.Rules.Plans.RaiseRenewalIntent", "System.Guid", "System.String", "System.Guid", "System.String");
 
     /// <summary>
     /// The methods allowed to call <c>IpRenewalPeriodWriter.WriteAsync</c>: NONE yet. Rules task 405's executor method adds itself here under uac-r2
@@ -327,10 +327,10 @@ internal static class IpRenewalGuardControlFixtures
         () => writer.WriteAsync(period, CancellationToken.None);
 
     internal static IpRenewalPeriod ForeignBuild(Spaarke.Rules.Plans.RaiseRenewalIntent intent) =>
-        IpRenewalPeriod.FromIntent(intent, Guid.NewGuid(), "release", Guid.NewGuid());
+        IpRenewalPeriod.FromIntent(intent, Guid.NewGuid(), "release", Guid.NewGuid(), null);
 
     internal static Func<IpRenewalPeriod> ForeignBuildLambda(Spaarke.Rules.Plans.RaiseRenewalIntent intent, Guid right) =>
-        () => IpRenewalPeriod.FromIntent(intent, right, "release", right);
+        () => IpRenewalPeriod.FromIntent(intent, right, "release", right, null);
 
     internal static string NameOnly() => nameof(IpRenewalPeriodWriter.WriteAsync) + nameof(IpRenewalPeriod.FromIntent);
 }

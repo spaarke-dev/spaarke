@@ -122,6 +122,7 @@ Display names are the form labels. "Written by" is who sets the column in normal
 | Classes or Designs Counted | `sprk_classordesigncount` | Whole number 0 to 1,000 | |
 | Engine Rule Reference | `sprk_engineruleref` | Text (100) | Traceability: the key of the engine schedule rule that produced the period. A reference, not rule content |
 | Engine Rule Version | `sprk_engineruleversion` | Text (50) | Traceability: the rule's version when the period was written |
+| Office Time Zone | `sprk_officetimezone` | Text (64) | Task 064h: the IANA time zone id of the office calendar the rules engine planned the period on, from the engine's trusted release data. Written only by W3; read by W5 for the office-local lapse date. Empty when the release has no calendar for the office (W5 then never closes a decision on the lapse date). Writer-only and mapping-protected in the BFF registry; field security pending (DEF-40) |
 
 ### Access and landing
 

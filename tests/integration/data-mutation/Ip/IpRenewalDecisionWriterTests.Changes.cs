@@ -270,7 +270,8 @@ public sealed partial class IpRenewalDecisionWriterTests
     [Fact]
     public async Task LeavingAbandon_WithNoOfficeZone_NeverClosesOnTheLapseDate_AndIsCodedAndCounted()
     {
-        // No zone column exists yet (rules task 405 adds it), so the reader supplies none: the lapse date never closes the decision.
+        // The row holds no zone (task 064h: the release had no calendar for the office, or the row predates the column): the lapse date never
+        // closes the decision.
         await Decide(IpRenewalDecisionKey.Abandon, SecretReason);
         _time.SetUtcNow(new DateTimeOffset(2027, 6, 1, 0, 0, 0, TimeSpan.Zero)); // half a year after the grace end, 2026-12-01
         var counted = new List<string>();
@@ -289,6 +290,55 @@ public sealed partial class IpRenewalDecisionWriterTests
         // Paid and Lapsed still close.
         Row["sprk_pipeline"] = new OptionSetValue((int)IpRenewalDecisionRules.PipelineLapsed);
         (await Decide(IpRenewalDecisionKey.Pay, at: At.AddDays(3))).Code.Should().Be(IpRenewalDecisionRules.DecisionClosedCode);
+    }
+
+    // Task 064h: the zone comes from the stored row (sprk_officetimezone, written by W3 from the engine's trusted release data), end to end
+    // through W5's row reader. uac-r2's New York pair (064g): grace end 2026-12-20, UTC-5 in December.
+    [Theory]
+    [InlineData("2026-12-21T04:30:00Z", false)] // 23:30 EST on 2026-12-20: the date has not ended locally (a UTC reading would close it)
+    [InlineData("2026-12-21T05:00:30Z", true)]  // 00:00:30 EST on 2026-12-21: the date has ended
+    public async Task LeavingAbandon_ClosesAtTheOfficesLocalMidnight_WithTheZoneReadFromTheRow(string now, bool closed)
+    {
+        await Decide(IpRenewalDecisionKey.Abandon, SecretReason);
+        Row["sprk_graceperiodend"] = new DateTime(2026, 12, 20);
+        Row[IpRenewalPeriodWriter.OfficeZoneColumn] = "America/New_York";
+        _time.SetUtcNow(DateTimeOffset.Parse(now, System.Globalization.CultureInfo.InvariantCulture));
+        var counted = new List<string>();
+        using var listener = ListenTo("ip.renewal.lapse_date_no_zone", counted);
+        _transactions.Clear();
+
+        var pay = await Decide(IpRenewalDecisionKey.Pay, at: At.AddDays(1));
+
+        if (closed)
+        {
+            pay.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, Renewal, IpRenewalDecisionRules.DecisionClosedCode));
+            _transactions.Should().BeEmpty();
+            Option(Row, "sprk_decision").Should().Be(IpRenewalDecisionRules.DecisionAbandon);
+        }
+        else
+        {
+            pay.Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+            Option(Row, "sprk_decision").Should().Be(IpRenewalDecisionRules.DecisionPay);
+        }
+
+        counted.Should().BeEmpty("the zone is known: the no-zone path is not taken");
+    }
+
+    [Fact]
+    public async Task LeavingAbandon_WithANullZoneOnTheRow_KeepsTheNeverClosePath_AndStillCountsIt()
+    {
+        // The same row and clock as the closed New York case, with no zone on the row: well past local midnight, the lapse date does not close.
+        await Decide(IpRenewalDecisionKey.Abandon, SecretReason);
+        Row["sprk_graceperiodend"] = new DateTime(2026, 12, 20);
+        Row.Attributes.Should().NotContainKey(IpRenewalPeriodWriter.OfficeZoneColumn);
+        _time.SetUtcNow(new DateTimeOffset(2026, 12, 21, 5, 0, 30, TimeSpan.Zero));
+        var counted = new List<string>();
+        using var listener = ListenTo("ip.renewal.lapse_date_no_zone", counted);
+
+        var pay = await Decide(IpRenewalDecisionKey.Pay, at: At.AddDays(1));
+
+        pay.Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+        counted.Should().ContainSingle().Which.Should().Be(IpRenewalDecisionRules.LapseDateNoZoneCode);
     }
 
     [Fact]

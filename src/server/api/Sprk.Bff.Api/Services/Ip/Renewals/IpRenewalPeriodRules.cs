@@ -31,6 +31,9 @@ internal sealed record IpRenewalRow : IIpRenewalHistoryRow
     public string? EngineRuleRef { get; init; }
     public string? EngineRuleVersion { get; init; }
 
+    /// <summary>The stored <c>sprk_officetimezone</c> (task 064h): the office's IANA zone id, as W3 wrote it; null when none.</summary>
+    public string? OfficeZoneId { get; init; }
+
     /// <summary>The row version read with the row (<c>versionnumber</c>); every update is conditional on it (task 064a, uac-r2 U6).</summary>
     public string? RowVersion { get; init; }
 }
@@ -144,6 +147,17 @@ internal static class IpRenewalPeriodRules
     /// <summary>The length of <c>sprk_engineruleversion</c> (Set-IpRenewalSchema.ps1).</summary>
     internal const int RuleVersionMaxLength = 50;
 
+    /// <summary>The length of <c>sprk_officetimezone</c> (Set-IpRenewalSchema.ps1; the same 64 as the engine Task's stamp).</summary>
+    internal const int OfficeZoneMaxLength = 64;
+
+    /// <summary>
+    /// Task 064h: the zone id as W3 stores it: trimmed; null for a blank id, and null for one longer than the column (never truncated, which could
+    /// leave another zone's name; no IANA id is that long, and an invalid id is already "no zone" to <see cref="IpOfficeLocalDate"/>). It is not
+    /// checked against the IANA database here.
+    /// </summary>
+    internal static string? OfficeZoneOf(string? zoneId) =>
+        zoneId?.Trim() is { Length: > 0 and <= OfficeZoneMaxLength } trimmed ? trimmed : null;
+
     /// <summary>The basis kind choice (<c>sprk_basiskind</c>, Set-IpRenewalSchema.ps1) by W3 <c>basisDateKind</c> code.</summary>
     private static readonly IReadOnlyDictionary<string, long> BasisKinds = new Dictionary<string, long>(StringComparer.Ordinal)
     {
@@ -220,6 +234,14 @@ internal static class IpRenewalPeriodRules
         && string.Equals(row.EngineRuleVersion, RuleVersionText(period.RuleVersion), StringComparison.Ordinal);
 
     /// <summary>
+    /// Task 064h: whether the stored office zone of <paramref name="row"/> is the engine's. Judged for an OPEN row only (<see cref="Decide"/>): a
+    /// row that is open and matches in everything else but the zone is Updated (so a row written before the column existed is filled in when the
+    /// engine resolves its zone); a recorded, not payable or cancelled row is history and is never rewritten for a zone.
+    /// </summary>
+    internal static bool OfficeZoneMatches(IpRenewalRow row, IpRenewalPeriod period) =>
+        string.Equals(row.OfficeZoneId ?? "", period.OfficeZoneId ?? "", StringComparison.Ordinal);
+
+    /// <summary>
     /// The last recorded period of the trusted rows: the highest last period a recorded row covers (period + covered − 1). The fact read
     /// model's <c>lastRecordedPeriod</c> is the same call (<see cref="IpRenewalHistory.LastRecordedPeriod{T}"/>).
     /// </summary>
@@ -247,7 +269,7 @@ internal static class IpRenewalPeriodRules
             var matches = EngineValuesMatch(atId, period);
             if (IpFactCodes.IsOpenOutcome(atId.Outcome))
             {
-                return matches
+                return matches && OfficeZoneMatches(atId, period)
                     ? new IpRenewalDecision(IpRenewalDecisionKind.AlreadyWritten, AlreadyWrittenCode)
                     : new IpRenewalDecision(IpRenewalDecisionKind.Update, UpdatedCode, Restored: TouchedByOthers(atId, me));
             }

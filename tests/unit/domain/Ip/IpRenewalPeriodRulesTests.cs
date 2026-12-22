@@ -151,6 +151,64 @@ public class IpRenewalPeriodRulesTests
     }
 
     // =====================================================================================
+    // Task 064h: the office zone
+    // =====================================================================================
+
+    [Theory]
+    [InlineData("America/New_York", "America/New_York")]
+    [InlineData("  Europe/London \t", "Europe/London")]
+    [InlineData(null, null)]
+    [InlineData("", null)]
+    [InlineData("   ", null)]
+    // Not validated as IANA at write time: an invalid id is stored, and IpOfficeLocalDate treats it as no zone.
+    [InlineData("Mars/Olympus_Mons", "Mars/Olympus_Mons")]
+    [InlineData("Eastern Standard Time", "Eastern Standard Time")]
+    public void FromIntent_StoresTheOfficeZoneTrimmed_AndABlankOneIsNull(string? given, string? stored)
+    {
+        IpRenewalSamples.Period(4, zone: given).OfficeZoneId.Should().Be(stored);
+    }
+
+    [Fact]
+    public void FromIntent_CapsTheOfficeZoneAtTheColumnLength_NeverTruncatingIt()
+    {
+        var atTheCap = new string('a', IpRenewalPeriodRules.OfficeZoneMaxLength);
+
+        IpRenewalSamples.Period(4, zone: atTheCap).OfficeZoneId.Should().Be(atTheCap);
+        IpRenewalSamples.Period(4, zone: atTheCap + "b").OfficeZoneId.Should().BeNull("a longer id would fail the column; it is no zone, not a cut-off one");
+        IpRenewalSamples.Period(4, zone: " " + atTheCap + " ").OfficeZoneId.Should().Be(atTheCap, "the cap is on the trimmed id");
+        IpRenewalPeriodRules.OfficeZoneMaxLength.Should().Be(64, "sprk_officetimezone is text 64, as the engine Task's stamp");
+    }
+
+    [Fact]
+    public void AnOpenRow_WithTheEnginesValuesButAnotherZone_IsUpdated_AndOneWithTheSameZone_IsAlreadyWritten()
+    {
+        var withZone = IpRenewalSamples.Period(4, zone: "America/New_York");
+        var predates = IpRenewalSamples.RowFor(withZone) with { OfficeZoneId = null };
+
+        IpRenewalPeriodRules.Decide(withZone, Me, IpRenewalSamples.RowFor(withZone), []).Kind
+            .Should().Be(IpRenewalDecisionKind.AlreadyWritten, "the zone is the engine's");
+        IpRenewalPeriodRules.Decide(withZone, Me, predates, [])
+            .Should().Be(new IpRenewalDecision(IpRenewalDecisionKind.Update, IpRenewalPeriodRules.UpdatedCode, Restored: false),
+                "a row written before the column existed is filled in");
+        IpRenewalPeriodRules.Decide(withZone, Me, predates with { OfficeZoneId = "Europe/London" }, []).Kind
+            .Should().Be(IpRenewalDecisionKind.Update, "a natively edited zone is restored");
+        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(4), Me, predates with { OfficeZoneId = "Europe/London" }, []).Kind
+            .Should().Be(IpRenewalDecisionKind.Update, "the engine now has no calendar for the office: the zone is cleared");
+        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(4), Me, IpRenewalSamples.RowFor(IpRenewalSamples.Period(4)) with { OfficeZoneId = "" }, []).Kind
+            .Should().Be(IpRenewalDecisionKind.AlreadyWritten, "an empty stored zone is no zone");
+    }
+
+    [Fact]
+    public void AClosedRow_IsNeverRewrittenForAZone()
+    {
+        var withZone = IpRenewalSamples.Period(4, zone: "America/New_York");
+        var recorded = IpRenewalSamples.RowFor(withZone) with { OfficeZoneId = null, Outcome = IpFactCodes.OutcomePaid };
+
+        IpRenewalPeriodRules.Decide(withZone, Me, recorded, []).Kind
+            .Should().Be(IpRenewalDecisionKind.AlreadyWritten, "history is not rewritten; the zone alone is no reason to refuse it either");
+    }
+
+    // =====================================================================================
     // The right's other rows
     // =====================================================================================
 
@@ -331,7 +389,7 @@ internal static class IpRenewalSamples
     /// <summary>A period as the engine raises it: by default year 4 of an annuity, basis grant date 2022-06-01, due 2026-06-01.</summary>
     internal static IpRenewalPeriod Period(
         int period, int? through = null, string? kind = "GRANT", LocalDate? due = null, string? designItem = null, bool? paidOtherChannel = null,
-        Guid? right = null, string ruleKey = "EP-PAT-ANNUITY")
+        Guid? right = null, string ruleKey = "EP-PAT-ANNUITY", string? zone = null)
     {
         var dueDate = due ?? new LocalDate(2026, 6, 1);
         var intent = new RaiseRenewalIntent
@@ -359,7 +417,7 @@ internal static class IpRenewalSamples
             NextRenewalDate = dueDate,
             PaidOtherChannel = paidOtherChannel,
         };
-        return IpRenewalPeriod.FromIntent(intent, right ?? Right, "2026.12.1", Run);
+        return IpRenewalPeriod.FromIntent(intent, right ?? Right, "2026.12.1", Run, zone);
     }
 
     /// <summary>The row W3 writes for <paramref name="p"/>, as stored (open; created and last modified by the application).</summary>
@@ -378,5 +436,6 @@ internal static class IpRenewalSamples
         InstructionDeadline = p.InstructionDeadline,
         EngineRuleRef = p.RuleKey,
         EngineRuleVersion = IpRenewalPeriodRules.RuleVersionText(p.RuleVersion),
+        OfficeZoneId = p.OfficeZoneId,
     };
 }

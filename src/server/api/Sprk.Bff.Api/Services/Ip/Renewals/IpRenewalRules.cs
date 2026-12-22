@@ -88,6 +88,7 @@ internal static class IpRenewalRules
             ["sprk_originalduedate"] = engine,
             ["sprk_engineruleref"] = engine,
             ["sprk_engineruleversion"] = engine,
+            ["sprk_officetimezone"] = engine + ": the office's IANA time zone, from the engine's trusted release data (task 064h); W5 reads it for the office-local lapse date",
             ["sprk_classesrenewed"] = "classes renewed: not a user-editable group (owner decision 2026-12-17)",
             ["sprk_manuallypinned"] = engineRule,
             ["sprk_duewithgrantfee"] = engineRule,

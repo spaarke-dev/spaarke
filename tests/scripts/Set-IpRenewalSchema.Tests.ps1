@@ -57,8 +57,8 @@ Describe 'sprk_iprenewal specification: the closed set of columns (design 9.2, R
             # money, pipeline, basis facts
             'sprk_officialfee', 'sprk_servicefee', 'sprk_surcharge', 'sprk_amountbasis', 'sprk_quoteurl', 'sprk_orderurl', 'sprk_invoiceid', 'sprk_pipeline',
             'sprk_entitysizeapplied', 'sprk_claimscount', 'sprk_classordesigncount',
-            # engine output reference, family stamp, landing
-            'sprk_engineruleref', 'sprk_engineruleversion', 'sprk_regardingipfamily',
+            # engine output reference, office zone (task 064h), family stamp, landing
+            'sprk_engineruleref', 'sprk_engineruleversion', 'sprk_officetimezone', 'sprk_regardingipfamily',
             'sprk_sourcesystem', 'sprk_sourceid', 'sprk_sourceetag', 'sprk_sourceasof')
         $actual = @($script:RenewalColumns | ForEach-Object { $_.N })
         @(Compare-Object $expected $actual) | Should -BeNullOrEmpty
