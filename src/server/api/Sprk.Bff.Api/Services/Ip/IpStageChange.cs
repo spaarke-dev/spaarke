@@ -34,7 +34,8 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <see cref="IpStatusRules.ApprovedToFileStageCode"/> stamps the approver and date the caller gave none of
 /// (<see cref="IpStatusRules.StampApproval"/>).</para>
 /// <para><b>Checked as the caller, written as the application (DEF-40 (c), uac-r2 rulings 2026-12-22).</b> Once the right is read, and before any
-/// rule, who the caller is and their Write and Append on it are asked AS THE CALLER (<see cref="CallerOnRight"/>). After the rules, AppendTo is asked
+/// rule, who the caller is and their Write and Append on it are asked AS THE CALLER (<see cref="CallerOnRight"/>), and the stored status is compared
+/// with the application's read of it (<see cref="IpKeyFieldChange.StoredStatusRefusalAsync"/>). After the rules, AppendTo is asked
 /// as the caller on every row the write binds (<see cref="CheckedWrite"/>: stage, closed reason, approving user or contact, taken from the write's
 /// own lookups). Then ONE application write of <see cref="StageChangeColumns"/> at most, conditional on the version read first
 /// (<see cref="WriteStageAsync"/>). Denied, unknown and faulted are one 403 <c>record_creation.denied</c>, told apart in the log only; an approver
@@ -185,7 +186,8 @@ internal static class IpStageChange
 
         // ── Who the caller is, and their Write and Append on the right, as the caller, before any rule: no rule's refusal reaches a caller
         // who could not make the change ───────────────────────────────────────────────────────────────────────────────
-        var (onRight, notHeld) = await CallerOnRight.CheckRightAsync(id, stored!, access, user, logger, traceId, ct).ConfigureAwait(false);
+        // The same check then compares the stored status the rules decide on with the application's read of it.
+        var (onRight, notHeld) = await CallerOnRight.CheckRightAsync(id, stored!, access, user, entities, logger, traceId, ct).ConfigureAwait(false);
         if (notHeld is not null)
             return notHeld;
 
@@ -323,7 +325,9 @@ internal static class IpStageChange
     /// <summary>
     /// The proof that the caller is known and holds Write and Append on the right, as Dataverse answered AS THE CALLER
     /// (<see cref="CallerRecordAccessProbe"/>: role depth, teams and shares included). Only <see cref="CheckRightAsync"/> can make one. It carries the
-    /// right as read BEFORE the check, so the write is conditional on that version and no later one.
+    /// right as read BEFORE the check, so the write is conditional on that version and no later one; and it is made only when that read's stage,
+    /// lifecycle and closed reason are the ones the application reads (<see cref="IpKeyFieldChange.StoredStatusRefusalAsync"/>, asked once the
+    /// caller's rights are held), so no rule and no write can run without that comparison.
     /// </summary>
     private sealed class CallerOnRight
     {
@@ -338,9 +342,10 @@ internal static class IpStageChange
         internal IpKeyFieldChange.StoredRow Stored { get; }
 
         internal static async Task<(CallerOnRight? Held, IResult? Refusal)> CheckRightAsync(
-            Guid id, IpKeyFieldChange.StoredRow stored, IpBaseDateChange.WriteAccess? access, IDataverseUserClient user, ILogger logger,
-            string traceId, CancellationToken ct)
+            Guid id, IpKeyFieldChange.StoredRow stored, IpBaseDateChange.WriteAccess? access, IDataverseUserClient user, IGenericEntityService entities,
+            ILogger logger, string traceId, CancellationToken ct)
         {
+            Guid actingUser;
             try
             {
                 var me = await CallerWriteAuthorization.WhoAmIAsync(user, ct).ConfigureAwait(false);
@@ -352,14 +357,17 @@ internal static class IpStageChange
                 if (answers is not { Count: 1 } || answers[0] is not { } rights)
                     return (null, NotConfirmed(id, RightUnknownCode, logger, traceId));
 
-                return rights.HasFlag(AccessRights.Write) && rights.HasFlag(AccessRights.Append)
-                    ? (new CallerOnRight(id, me.SystemUserId, stored), null)
-                    : (null, NotConfirmed(id, RightDeniedCode, logger, traceId));
+                if (!rights.HasFlag(AccessRights.Write) || !rights.HasFlag(AccessRights.Append))
+                    return (null, NotConfirmed(id, RightDeniedCode, logger, traceId));
+                actingUser = me.SystemUserId;
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 return (null, NotConfirmed(id, RightFaultedCode, logger, traceId, fault: ex.GetType().Name));
             }
+
+            var unconfirmed = await IpKeyFieldChange.StoredStatusRefusalAsync(id, stored, entities, logger, "[IP-STAGE-CHANGE]", traceId, ct).ConfigureAwait(false);
+            return unconfirmed is null ? (new CallerOnRight(id, actingUser, stored), null) : (null, unconfirmed);
         }
     }
 

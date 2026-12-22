@@ -125,6 +125,7 @@ public sealed class IpStageChangeNonRoutineCloseTests
                 It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
             .Callback<string, Guid, string, Dictionary<string, object>, CancellationToken>((table, id, version, fields, _) => _writes.Add((table, id, version, fields)))
             .Returns(Task.CompletedTask);
+        IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(_appOnly, _caller, RightId);
         Rights(WriteAndAppend);
     }
 

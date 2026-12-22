@@ -25,6 +25,10 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// (<see cref="IDataverseUserClient"/>), so Dataverse applies their Read, Write, Append and AppendTo; a row they cannot read and a
 /// row that does not exist get one 404. The checks read the records the row names as the caller
 /// (<see cref="OwnedChildWrite.CallerDisplayRecords"/>).</para>
+/// <para><b>A right's stored status is confirmed first (DEF-40 (c), uac-r2 2026-12-22).</b> Before any rule, the caller's Write on the right (and
+/// Append when the change points a lookup at another record) is asked as the caller (<see cref="CallerWriteRefusalAsync"/>: one 403
+/// <c>record_creation.denied</c>), then the stage, lifecycle and closed reason their read returned are compared with the application's read of them
+/// (<see cref="StoredStatusRefusalAsync"/>). A family has none of the three, so its change asks neither.</para>
 /// <para><b>Identity.</b> The identity columns are derived again from the row as it will be (<see cref="IpIdentity.DeriveAsync"/>,
 /// the same derive as the create). The write is conditional on the row's version as read: a write in between answers 412 and
 /// nothing is written. A 412 with the row unchanged is the identity key (the change touches no other alternate key), refused with
@@ -179,8 +183,9 @@ internal static class IpKeyFieldChange
     }
 
     /// <summary>
-    /// Applies the key-field change to <paramref name="table"/> <paramref name="id"/> as the caller: shape, read, the IP checks on
-    /// the row as it will be, then one version-conditional write. The HTTP result (204, or ProblemDetails with an <c>ip_</c> code).
+    /// Applies the key-field change to <paramref name="table"/> <paramref name="id"/> as the caller: shape, read, for a right the caller's
+    /// Write (<see cref="CallerWriteRefusalAsync"/>) and the comparison of its stored status (<see cref="StoredStatusRefusalAsync"/>), the IP checks
+    /// on the row as it will be, then one version-conditional write. The HTTP result (204, or ProblemDetails with an <c>ip_</c> code).
     /// </summary>
     internal static async Task<IResult> ApplyAsync(
         string table, Guid id, JsonElement body, IDataverseUserClient user, IGenericEntityService entities, ILogger logger,
@@ -205,6 +210,16 @@ internal static class IpKeyFieldChange
             return readFailure;
         var storedRow = stored!.Row;
         var version = stored.Version;
+
+        // ── A right: Write on it, asked as the caller, then its stored status compared with the application's read (DEF-40 (c)). Both come before
+        // any rule: the rules decide on that status, and a caller who could not make the change is told nothing about it ──────────────────────
+        if (entity == IpFamilyInvariant.RightTable)
+        {
+            if (await CallerWriteRefusalAsync(id, change!, stored, user, logger, traceId, ct).ConfigureAwait(false) is { } denied)
+                return denied;
+            if (await StoredStatusRefusalAsync(id, stored, entities, logger, "[IP-KEY-CHANGE]", traceId, ct).ConfigureAwait(false) is { } unconfirmed)
+                return unconfirmed;
+        }
 
         var values = new Dictionary<string, object?>(stored.Values, StringComparer.OrdinalIgnoreCase);
         foreach (var (column, value) in change!)
@@ -411,8 +426,9 @@ internal static class IpKeyFieldChange
     /// by the key-field change and the stage change (<see cref="IpStageChange"/>). The failure is the HTTP answer: a row the caller
     /// cannot read and a missing row are one 404; a read that did not answer is 500 <see cref="IpErrorCodes.CheckFailed"/>.
     /// A right with a stage but no readable lifecycle, or a lifecycle but no readable stage, is that same 500 (DEF-40 (c), uac-r2 rulings
-    /// 2026-12-22): every writer sets the two together, so its status is not known and no change of it is decided. A right with neither has no
-    /// stage yet and is read as usual (a caller who may not read either column sees the same, so IP roles need Read on both).
+    /// 2026-12-22): every writer sets the two together, so its status is not known and no change of it is decided. A right with neither is read as
+    /// one that has no stage yet; whether that is what is stored is <see cref="StoredStatusRefusalAsync"/>'s question, which every change of a right
+    /// asks after this read, once the caller's rights on it are confirmed.
     /// <paramref name="extraColumns"/> (task 062): plain column names also selected and left on <see cref="StoredRow.Row"/> only.
     /// </summary>
     internal static async Task<(StoredRow? Stored, IResult? Failure)> ReadStoredAsync(
@@ -485,6 +501,117 @@ internal static class IpKeyFieldChange
                 .OfType<string>(),
         ];
         return (new StoredRow(storedRow.Clone(), version, values, linkCodes), null);
+    }
+
+    /// <summary>The stored status columns the rules decide on: a right's stage, lifecycle and closed reason.</summary>
+    private static readonly IReadOnlyList<string> StoredStatusColumns = [.. RuleContext.Select(c => c.Column)];
+
+    private const string VersionColumn = "versionnumber";
+
+    /// <summary>
+    /// DEF-40 (c) (uac-r2, 2026-12-22): the ONE comparison of the stage, lifecycle and closed reason the caller's read returned
+    /// (<paramref name="stored"/>) with the same columns read AS THE APPLICATION. A column-secured value the caller may not read comes back empty,
+    /// with no error, so the rules may run on the caller's read only when both reads agree. The stage change (inside its caller check), the
+    /// key-field change and the base-date change all ask it AFTER the caller's rights on the right are confirmed and before any rule or write.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Answers.</b> <c>null</c> when the versions and the three values are the same. A version that moved is the ordinary 409
+    /// <see cref="IpErrorCodes.ChangeConflict"/>. The same version with a different value is 500 <see cref="IpErrorCodes.CheckFailed"/>: the caller is
+    /// told only to ask an administrator to check the record, and the log names the right and the columns, never a value. A read that fails, returns no
+    /// row or returns no version is 500 <see cref="IpErrorCodes.CheckFailed"/> too. Nothing has been written when this answers.</para>
+    /// <para>The application's read is used here only: it reaches no rule and no answer. It requires the application to hold Read on all
+    /// three columns (its field-security profile; proved by the live step's <c>-Verify</c>).</para>
+    /// </remarks>
+    internal static async Task<IResult?> StoredStatusRefusalAsync(
+        Guid id, StoredRow stored, IGenericEntityService entities, ILogger logger, string logTag, string traceId, CancellationToken ct)
+    {
+        Microsoft.Xrm.Sdk.Entity? asApplication = null;
+        string? fault = null;
+        try
+        {
+            asApplication = await entities.RetrieveAsync(IpFamilyInvariant.RightTable, id, [.. StoredStatusColumns, VersionColumn], ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            fault = ex.GetType().Name;
+        }
+
+        if (asApplication is null || ApplicationVersionOf(asApplication) is not { } version)
+        {
+            logger.LogError("{Tag} {Id}: the application could not read the right's stored status and version ({Reason}); nothing was changed (traceId={TraceId})",
+                logTag, id, fault ?? "no row or no version", traceId);
+            return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                "A check could not be completed, so nothing was changed.", traceId);
+        }
+
+        if (version != stored.Version)
+        {
+            logger.LogWarning("{Tag} {Id} refused before any rule: {Code} (traceId={TraceId})", logTag, id, IpErrorCodes.ChangeConflict, traceId);
+            return Problem(StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict,
+                "The record changed while this change was being checked, so nothing was changed. Reload it and try again.", traceId);
+        }
+
+        var different = StoredStatusColumns
+            .Where(c => !Equals(stored.Values.TryGetValue(c, out var asCaller) ? asCaller : null, ApplicationValue(asApplication, c)))
+            .ToList();
+        if (different.Count == 0)
+            return null;
+
+        logger.LogError("{Tag} {Id}: the caller's read of the right's stored status is not the application's; nothing was changed | Columns: {Columns} (traceId={TraceId})",
+            logTag, id, string.Join(",", different), traceId);
+        return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+            "The record could not be checked, so nothing was changed. Ask your administrator to check the record.", traceId);
+    }
+
+    /// <summary>An application-read status column in the shape <see cref="StoredRow.Values"/> holds it: a lookup's id, a choice as <see cref="long"/>,
+    /// <c>null</c> when empty. Any other type is returned as it is, so it equals nothing the caller's read can hold (fail closed).</summary>
+    private static object? ApplicationValue(Microsoft.Xrm.Sdk.Entity row, string column) =>
+        !row.Attributes.TryGetValue(column, out var value) ? null : value switch
+        {
+            Microsoft.Xrm.Sdk.EntityReference { Id: var target } => target,
+            Microsoft.Xrm.Sdk.OptionSetValue { Value: var option } => (long)option,
+            _ => value,
+        };
+
+    /// <summary>The version of an application-read row (<see cref="Microsoft.Xrm.Sdk.Entity.RowVersion"/>, else its <c>versionnumber</c>), or <c>null</c>.</summary>
+    private static long? ApplicationVersionOf(Microsoft.Xrm.Sdk.Entity row) =>
+        long.TryParse(row.RowVersion, NumberStyles.None, CultureInfo.InvariantCulture, out var version) ? version
+        : row.Attributes.TryGetValue(VersionColumn, out var value) && value is long number ? number
+        : null;
+
+    /// <summary>
+    /// DEF-40 (c): Write on the right, asked AS THE CALLER before the comparison above and any rule, and Append too when the change points a lookup at
+    /// another record (what Dataverse asks at the write). <c>null</c> when held. Denied, unknown and faulted are the stage change's one 403
+    /// <c>record_creation.denied</c>. AppendTo on the records named, and the write itself, stay Dataverse's to decide.
+    /// </summary>
+    private static async Task<IResult?> CallerWriteRefusalAsync(
+        Guid id, IReadOnlyDictionary<string, object?> change, StoredRow stored, IDataverseUserClient user, ILogger logger, string traceId, CancellationToken ct)
+    {
+        var needed = AccessRights.Write;
+        if (change.Any(c => c.Value is Guid && !Equals(c.Value, stored.Values.TryGetValue(c.Key, out var was) ? was : null)))
+            needed |= AccessRights.Append;
+
+        string? fault = null;
+        try
+        {
+            var me = await CallerWriteAuthorization.WhoAmIAsync(user, ct).ConfigureAwait(false);
+            if (me.Failure is null)
+            {
+                var rights = await CallerWriteAuthorization.RightsOnAsync(user, me.SystemUserId, EntitySetByTable[IpFamilyInvariant.RightTable], id, ct)
+                    .ConfigureAwait(false);
+                if (rights.HasFlag(needed))
+                    return null;
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            fault = ex.GetType().Name;
+        }
+
+        logger.LogWarning("[IP-KEY-CHANGE] {Id} refused: {Code} | Needed: {Needed} | Fault: {Fault} (traceId={TraceId})",
+            id, RecordCreationRefusal.DeniedCode, needed, fault, traceId);
+        return Problem(StatusCodes.Status403Forbidden, RecordCreationRefusal.DeniedCode,
+            "Your permission to make this change could not be confirmed, so nothing was changed.", traceId);
     }
 
     /// <summary>

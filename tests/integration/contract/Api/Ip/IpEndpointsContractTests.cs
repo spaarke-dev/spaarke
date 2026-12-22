@@ -182,6 +182,7 @@ public class IpEndpointsContractTests : IClassFixture<CustomWebAppFactory>
         probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync(It.IsAny<string?>(), It.IsAny<IReadOnlyList<(string, Guid)>>(), It.IsAny<CancellationToken>()))
             .Returns(() => faults ? throw new HttpRequestException("transport") : Task.FromResult<IReadOnlyList<AccessRights?>>([answer]));
         var application = new Mock<IGenericEntityService>(MockBehavior.Loose);
+        IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(application, caller, Right);
 
         using var host = _factory.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
         {

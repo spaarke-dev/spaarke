@@ -178,6 +178,8 @@ public class IpKeyFieldChangeClassRowsTests
         _caller.Rows["sprk_iprightlinks"] = new Dictionary<string, object?> { ["value"] = Array.Empty<object>() };
 
         var appOnly = new Mock<IGenericEntityService>();
+        _caller.Rows["WhoAmI()"] = new Dictionary<string, object?> { ["UserId"] = Guid.NewGuid().ToString("D") };
+        IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(appOnly, _caller, RightId);
         await IpKeyFieldChange.ApplyAsync("sprk_ipright", RightId,
             JsonSerializer.SerializeToElement(new { sprk_applicationnumber = "XT-2026-0001" }), _caller, appOnly.Object,
             NullLogger.Instance, "trace-051", CancellationToken.None);
@@ -209,6 +211,8 @@ public class IpKeyFieldChangeClassRowsTests
         _caller.Rows["sprk_iprights"] = new Dictionary<string, object?> { ["value"] = Array.Empty<object>() };
         Rows("sprk_iptrademarkclasses", ClassRow(null), ClassRow(null));
         var appOnly = new Mock<IGenericEntityService>();
+        _caller.Rows["WhoAmI()"] = new Dictionary<string, object?> { ["UserId"] = Guid.NewGuid().ToString("D") };
+        IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(appOnly, _caller, RightId);
         appOnly.Setup(e => e.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EntityCollection());
 

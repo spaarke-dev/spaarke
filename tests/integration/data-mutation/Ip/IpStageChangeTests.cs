@@ -95,6 +95,7 @@ public partial class IpStageChangeTests
                 _writes.Add((table, id, version, fields));
                 return Task.CompletedTask;
             });
+        IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(_appOnly, _caller, RightId);
         _caller.Rows[$"sprk_iprights({RightId:D})"] = new Dictionary<string, object?>
         {
             ["_sprk_officeid_value"] = Office.ToString("D"),

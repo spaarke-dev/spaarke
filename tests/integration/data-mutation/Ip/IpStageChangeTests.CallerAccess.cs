@@ -15,7 +15,8 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 
 /// <summary>
 /// spaarke-ip-module-r1 DEF-40 (c) (uac-r2 rulings 2026-12-22): the stage change is checked AS THE CALLER, then written by the application. Who the
-/// caller is and their Write and Append on the right come before any rule; AppendTo on every row the write binds comes after the rules; one 403 for
+/// caller is and their Write and Append on the right, then the comparison of the stored status with the application's read of it
+/// (<c>IpStoredStatusCheckTests</c>), come before any rule; AppendTo on every row the write binds comes after the rules; one 403 for
 /// denied, unknown and faulted; one answer for an approver who does not exist or is out of the caller's reach; then one write, conditional on the
 /// version read first.
 /// </summary>
@@ -47,11 +48,11 @@ public partial class IpStageChangeTests
     }
 
     // =====================================================================================
-    // The order: read, who, Write and Append, rules, AppendTo, one write
+    // The order: read, who, Write and Append, the stored status compared, rules, AppendTo, one write
     // =====================================================================================
 
     [Fact]
-    public async Task Access_TheOrder_IsRead_ThenTheCallersRights_ThenTheRules_ThenAppendTo_ThenTheOneWrite()
+    public async Task Access_TheOrder_IsRead_ThenTheCallersRights_ThenTheStoredStatus_ThenTheRules_ThenAppendTo_ThenTheOneWrite()
     {
         (await Change(To(Filed))).Should().BeOfType<NoContent>();
 
@@ -60,6 +61,7 @@ public partial class IpStageChangeTests
             FirstRead(RightPath),
             FirstRead("WhoAmI()"),
             FirstRead(ProbeAsked),
+            FirstRead(IpKeyFieldChangeTests.ApplicationRead),
             FirstRead("sprk_ipfilingtype_refs"), // the classification
             _caller.Reads.FindLastIndex(r => r.Contains($"$select={CreatingCodeColumn}", StringComparison.Ordinal)), // the base-date rule
             FirstRead($"systemusers({ActingUser:D})/Microsoft.Dynamics.CRM.RetrievePrincipalAccess"), // AppendTo
@@ -80,17 +82,19 @@ public partial class IpStageChangeTests
 
         TheOne403(await ChangeLogged(To(Filed)), IpStageChange.RightDeniedCode);
 
+        FirstRead(IpKeyFieldChangeTests.ApplicationRead).Should().Be(-1, "the comparison is made only for a caller who may make the change");
         FirstRead("sprk_ipfilingtype_refs").Should().Be(-1, "no rule was read");
         FirstRead("sprk_ipstage_refs").Should().Be(-1);
     }
 
     [Fact]
-    public async Task Access_TheVersionSent_IsTheOneReadBeforeTheCheck_EvenWhenTheRowMovesDuringIt()
+    public async Task Access_TheVersionSent_IsTheOneReadBeforeTheCheck_EvenWhenTheRowMovesAfterTheStoredStatusWasCompared()
     {
-        // The row moves while the caller's rights are asked: the write still names the version read first, so Dataverse refuses it.
+        // The row moves while the rules are read: the write still names the version read first, so Dataverse refuses it. (A row that moves before the
+        // comparison is refused there: IpStoredStatusCheckTests.)
         _caller.OnGet = path =>
         {
-            if (path == "WhoAmI()")
+            if (path.StartsWith("sprk_ipfilingtype_refs", StringComparison.Ordinal))
                 _caller.Rows[RightPath]["versionnumber"] = Version + 1;
             return null;
         };

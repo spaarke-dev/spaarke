@@ -50,7 +50,7 @@ public class IpStageChangeAppWriteGuardTests
         IpCreatingActionWriterGuardTests.StageChangeApply,
         StageChange + "/CallerOnRight",
         Sig(StageChange + "/CallerOnRight", "CheckRightAsync", "System.Guid", "Sprk.Bff.Api.Services.Ip.IpKeyFieldChange/StoredRow",
-            "Sprk.Bff.Api.Services.Ip.IpBaseDateChange/WriteAccess", UserClient, Logger, "System.String", Ct),
+            "Sprk.Bff.Api.Services.Ip.IpBaseDateChange/WriteAccess", UserClient, Entities, Logger, "System.String", Ct),
         StageChange + "/CheckedWrite",
         Sig(StageChange + "/CheckedWrite", "CheckLookupsAsync", StageChange + "/CallerOnRight",
             "System.Collections.Generic.IReadOnlyDictionary`2<System.String,System.Object>", UserClient, Logger, "System.String", Ct),

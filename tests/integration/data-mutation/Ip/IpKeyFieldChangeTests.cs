@@ -77,6 +77,37 @@ public partial class IpKeyFieldChangeTests
             .ReturnsAsync(() => new EntityCollection(Enumerable.Range(0, AppOnlyChildren).Select(_ => new Entity("sprk_ipright")).ToList()));
         _appOnly.Setup(e => e.RetrieveAsync("sprk_ipfilingtype_ref", MissingFilingType, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .Returns(Task.FromResult<Entity>(null!));
+        // DEF-40 (c): before any rule, who the caller is and their Write on the right, then the application's read of the stored status.
+        _caller.Rows["WhoAmI()"] = new Dictionary<string, object?> { ["UserId"] = Caller.ToString("D") };
+        ApplicationReadsTheStoredStatus(_appOnly, _caller, RightId);
+    }
+
+    /// <summary>The application's read of right <paramref name="id"/>: the row as stored (<see cref="ScriptedCaller.Rows"/>, never what a column
+    /// profile hides from the caller), in the SDK's types. Recorded among the caller's reads as <see cref="ApplicationRead"/>, for the order.</summary>
+    internal static void ApplicationReadsTheStoredStatus(Mock<IGenericEntityService> application, ScriptedCaller caller, Guid id) =>
+        application.Setup(e => e.RetrieveAsync("sprk_ipright", id, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns((string table, Guid right, string[] columns, CancellationToken _) =>
+            {
+                caller.Reads.Add(ApplicationRead);
+                return Task.FromResult(StoredAsApplication(caller, table, right, columns));
+            });
+
+    internal const string ApplicationRead = "[application read: the stored status]";
+
+    internal static Entity StoredAsApplication(ScriptedCaller caller, string table, Guid id, string[] columns)
+    {
+        columns.Should().BeEquivalentTo(["sprk_stageid", "sprk_lifecycle", "sprk_closedreasonid", "versionnumber"], "the comparison reads nothing else");
+        var stored = caller.Rows[$"sprk_iprights({id:D})"];
+        object? Of(string name) => stored.TryGetValue(name, out var value) ? value : null;
+        var row = new Entity(table, id) { ["versionnumber"] = Convert.ToInt64(stored["versionnumber"], System.Globalization.CultureInfo.InvariantCulture) };
+        // An empty column is absent from the SDK's row, as Dataverse returns it.
+        if (Of("_sprk_stageid_value") is string stage)
+            row["sprk_stageid"] = new EntityReference("sprk_ipstage_ref", Guid.Parse(stage));
+        if (Of("_sprk_closedreasonid_value") is string reason)
+            row["sprk_closedreasonid"] = new EntityReference("sprk_ipclosedreason_ref", Guid.Parse(reason));
+        if (Of("sprk_lifecycle") is { } lifecycle)
+            row["sprk_lifecycle"] = new OptionSetValue(Convert.ToInt32(lifecycle, System.Globalization.CultureInfo.InvariantCulture));
+        return row;
     }
 
     /// <summary>A filing type valid at the office TT only (a code list), for a patent, with no parent rule.</summary>
@@ -878,6 +909,9 @@ public partial class IpKeyFieldChangeTests
         /// <summary>Records the caller may not append to (RetrievePrincipalAccess answers read only).</summary>
         public HashSet<Guid> NoAppendTo { get; } = new();
         public HashSet<string> Denied { get; } = new();
+
+        /// <summary>Right columns (their Web API names) a column profile keeps from the caller: null in their answer, with no error.</summary>
+        public HashSet<string> Masked { get; } = new();
         public HashSet<string> Missing { get; } = new();
         public List<string> Faulted { get; } = new();
         public List<string> Reads { get; } = new();
@@ -937,6 +971,8 @@ public partial class IpKeyFieldChangeTests
                 return Task.FromResult(DataverseUserResponse.Fail(403, DataverseUserClientErrorCodes.AccessDenied, "No read."));
             if (Missing.Contains(row) || !Rows.TryGetValue(row, out var values))
                 return Task.FromResult(DataverseUserResponse.Fail(404, DataverseUserClientErrorCodes.NotFound, "Does not exist."));
+            if (Masked.Count > 0 && row.StartsWith("sprk_iprights(", StringComparison.Ordinal))
+                values = values.ToDictionary(v => v.Key, v => Masked.Contains(v.Key) ? null : v.Value);
             return Task.FromResult(DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(values)));
         }
 

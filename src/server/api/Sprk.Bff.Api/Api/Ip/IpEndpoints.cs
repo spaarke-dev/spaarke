@@ -40,7 +40,9 @@ public static class IpEndpoints
             .WithSummary("Change the key fields of an IP right or family")
             .WithDescription("Changes a right's office, IP type, filing type, application or international number, or family, or " +
                 "a family's IP type: the fields every generic update refuses. Body: a JSON object of logical names (a lookup as a bare " +
-                "GUID or null, the IP type as its choice value, a number as printed text or null). Read and written as the caller; " +
+                "GUID or null, the IP type as its choice value, a number as printed text or null). Read and written as the caller; for a right, " +
+                "the caller's Write on it is confirmed first (403 record_creation.denied when denied or not confirmed), then its stored status " +
+                "(500 ip_check_failed when it cannot be confirmed; 409 ip_change_conflict when the right changed); " +
                 "every IP check runs on the row as it will be and the identity number is derived again. A duplicate identity is 409 " +
                 "ip_identity_duplicate. A new filing type on a right in an active stage needs the base date its creating Action code names, " +
                 "already on the right (400 ip_base_date_required; set it first through PATCH /api/ip/rights/{id}/base-date).")
@@ -91,7 +93,7 @@ public static class IpEndpoints
                 "(required), sprk_closedreasonid (a closing stage needs one), and optionally sprk_approvedbyuserid or " +
                 "sprk_approvedbycontactid and sprk_approvedtofileon. A move to Approved to file stamps the acting user and today when " +
                 "none is given. A move out of Planned needs the right's filing date or national-phase entry date (400 ip_base_date_required " +
-                "and nothing written, unless it is a close or the filing type's creating Action code is NONE) and a filing type (400 ip_filing_type_required). The right is read as the caller, and their Write and Append on it are confirmed as the caller before any rule; the classification and status checks run on the right as it will be. " +
+                "and nothing written, unless it is a close or the filing type's creating Action code is NONE) and a filing type (400 ip_filing_type_required). The right is read as the caller, and their Write and Append on it are confirmed as the caller before any rule, and its stored status is confirmed (500 ip_check_failed when it cannot be); the classification and status checks run on the right as it will be. " +
                 "A close without a reason is 400 ip_close_without_reason. A close for a non-routine reason (abandoned, withdrawn, " +
                 "surrendered, stop prosecution) is written with its Decision Record in one transaction. Before any write the caller's AppendTo on " +
                 "the stage, the closed reason and the approver is confirmed as the caller. A permission that is denied or cannot be confirmed is 403 " +
@@ -115,7 +117,7 @@ public static class IpEndpoints
                 "always allowed. Clearing the date the right's filing type's creating Action code needs while the right is in an active stage " +
                 "(neither Planned nor Closed) is 400 ip_base_date_required and nothing is written; clearing the other date is allowed; a right with " +
                 "no filing type is 400 ip_filing_type_required; a code that cannot be read or names no known date is 500 ip_check_failed. The right " +
-                "is read and the code read as the caller, Write on the right is checked as the caller (403 when denied), and the dates are written " +
+                "is read and the code read as the caller, Write on the right is checked as the caller (403 when denied), its stored status is confirmed (500 ip_check_failed when it cannot be), and the dates are written " +
                 "by the application, conditional on the version read (409 ip_change_conflict when the right changed in between). When the change sets " +
                 "the date the filing type's code names and the right has a creating Action, that Action's base date is set to the same date in " +
                 "the same transaction (both or neither; an Action the application did not write for this right is 500 ip_check_failed, nothing " +
