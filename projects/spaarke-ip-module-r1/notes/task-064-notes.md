@@ -595,3 +595,14 @@ Relayed by rules-engine-r1. Both are built from 2b74fa1f7b and edit no IP files,
   - Must be on the branch before the IP module merges to master.
 - **Next from the engine:** 405e (Task reconcile when a decision changes), 405d (reinstatement), 410.
 - **Contract edits for IP (064e):** §2.4 adds the LAPSED kind. The service-start rule moves from an IP raise to an engine record.
+
+## Engine renewal switch (2026-12-22; uac-r2 OQ-12 ruling, rules-engine 405b)
+- **Setting:** `Rules:IpRenewals:Enabled` (name to be confirmed when 405b lands). OFF when absent or invalid.
+- **What OFF covers:** every engine renewal call into IP. There are no W3 or W5 outcome calls, and the completion intake answers Unavailable (retryable) and writes nothing.
+- **Turning it on** is a settings change made by uac-r2 on the owner's go. It waits on all of:
+  - 064c-1 to 064c-4 having passed their reviews;
+  - the field security (064c §6.1 plus the DEF-40 list) applied live;
+  - engine 405e, 405f and 405g.
+- **Binding for module → master:** the IP branch does not merge to master until 405b's switch commit is on it (405a at 2b74fa1f7b carries a caller with no switch).
+- **Binding for 064b/064f:** a completion raise answered Unavailable while the switch is off stays retryable. IP's retry cap must not drop it as final.
+- **Known effect:** periods planned while the switch is off never reach sprk_iprenewal on their own. Turn-on needs a re-plan of the affected rights (405g).
