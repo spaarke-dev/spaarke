@@ -25,7 +25,7 @@
 ## ACME next steps (each a separate owner go)
 
 1. **BFF move** (when the owner asks). First: `Set-AccessInheritanceSchema.ps1 -Apply` on ACME (#4311); uac-r2's check against the A9 home sign-in condition (project `CLAUDE.md` §3); a stamp publish of a uac-r2-gated master SHA; the #3722 unknown-access count; the import-batch hold check. Dev baseline per uac-r2: build 95 `e78fd50b83`, rollback 94. **If the BFF carries #4443 (master `6dac9a3139`), in this order:** (a) deploy a control plane that also carries it (it embeds `config/restricted-content-owner-role.json`; an older one removes the two new Reads at its next H7c run; the Worker grant rule below applies); (b) `Set-CustomerOwnerTeams.ps1 -Apply` then `-Verify` on ACME for each customer unit; (c) the BFF. Otherwise creating a Procedure fails there.
-2. **Next SpaarkeMaster release:** #4228 (package carries the lock; the ordering change is the owner's decision).
+2. **Next SpaarkeMaster release:** #4228 (package carries the lock; the ordering change is the owner's decision). If #4470 (ebilling, open 2026-12-22) has merged: deploy a control plane with it BEFORE importing the release (an H11c without it refuses the role's three new rate card Creates, `BillingRoleExtraPrivilege`), and list those Creates in the release's role expectations.
 
 ## Coordination (live)
 
