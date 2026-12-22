@@ -1,4 +1,5 @@
 using System.Globalization;
+using Microsoft.Extensions.Options;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
@@ -14,6 +15,11 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 /// transaction. The renewal's Tasks are not this handler's: they stay the plan's own CreateTask intents (owner decision 2026-12-17).
 /// </summary>
 /// <remarks>
+/// <para><b>Switch (task 405b, uac-r2 ruling 2026-12-22).</b> <see cref="IsEnabled"/> is <see cref="IpRenewalsOptions.Enabled"/>
+/// (<c>Rules:IpRenewals:Enabled</c>), default OFF. Off, the registry answers as if this handler were not registered: the intent ends
+/// HeldNoHandler, W3 is never called, and the period's Tasks are created as before task 405a (OFF is not a refusal, so the executor's
+/// refused-period rule does not fire). <see cref="ApplyAsync"/> also refuses when off (<see cref="Codes.SwitchedOff"/>), so a path that skips
+/// the registry still cannot write.</para>
 /// <para><b>One owner (ADR-002 WP-1).</b> The handler writes no IP table. IP's W3 is the one owner of the renewal row and its invariants (one
 /// open period per right, the period not already recorded, the owner rule, the right active, and provider scope "off", which IP adds to W3);
 /// the handler maps W3's answer. Both W3 members are IL-pinned to <see cref="ApplyAsync"/> (<c>IpRenewalPeriodWriterCallerGuardTests</c>), and
@@ -47,8 +53,11 @@ internal sealed class RaiseRenewalHandler : IOutcomeHandler
         /// <summary>W3 answered an outcome it never gives (NotDecided is W5's): refused for good, never guessed at.</summary>
         public const string UnexpectedOutcome = "rules.renewal.unexpected_outcome";
 
+        /// <summary>The switch is off, and a caller reached <see cref="ApplyAsync"/> without the registry (defence in depth): refused, W3 not called.</summary>
+        public const string SwitchedOff = "rules.exec.ip_renewals_off";
+
         /// <summary>Every code, for the length test.</summary>
-        internal static readonly IReadOnlyList<string> All = [UnexpectedOutcome];
+        internal static readonly IReadOnlyList<string> All = [UnexpectedOutcome, SwitchedOff];
     }
 
     private const int NameMaxLength = 200;
@@ -56,9 +65,10 @@ internal sealed class RaiseRenewalHandler : IOutcomeHandler
     private readonly IpRenewalPeriodWriter _writer;
     private readonly ILogger<RaiseRenewalHandler> _logger;
 
-    public RaiseRenewalHandler(IpRenewalPeriodWriter writer, ILogger<RaiseRenewalHandler> logger)
+    public RaiseRenewalHandler(IpRenewalPeriodWriter writer, IOptions<IpRenewalsOptions> options, ILogger<RaiseRenewalHandler> logger)
     {
         _writer = writer ?? throw new ArgumentNullException(nameof(writer));
+        IsEnabled = (options ?? throw new ArgumentNullException(nameof(options))).Value.Enabled;
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -67,6 +77,9 @@ internal sealed class RaiseRenewalHandler : IOutcomeHandler
 
     /// <inheritdoc />
     public bool CanDraft => false;
+
+    /// <inheritdoc />
+    public bool IsEnabled { get; }
 
     /// <inheritdoc />
     public IReadOnlyDictionary<string, object?> ClaimColumns(OutcomeContext context)
@@ -86,6 +99,13 @@ internal sealed class RaiseRenewalHandler : IOutcomeHandler
         ArgumentNullException.ThrowIfNull(context);
         var intent = Intent(context);
         var request = context.Request;
+
+        if (!IsEnabled)
+        {
+            _logger.LogWarning("[RULES-RENEWAL] run {RunId}: intent {IntentId} refused ({Code}): right={RightId}.",
+                request.RunId, intent.IntentId, Codes.SwitchedOff, request.RightId);
+            return OutcomeApplyResult.Refused(Codes.SwitchedOff);
+        }
 
         // The right is the job-verified one (the Action's own, checked against the payload); the release and run are the run's. The office zone
         // is resolved from trusted release data only (uac-r2 405 binding), never from the payload.

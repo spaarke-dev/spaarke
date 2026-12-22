@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="405b" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Renewal completion: ClosureService period and W5 outcome; IpRenewalCompletion intake; period-Task close by Action</title>
+    <phase>1 Phase 1 execution (workstream D)</phase>
+    <gate>Branch from work/spaarke-ip-module-r1 at or after 2b74fa1f7b (405a merged). Lands on IP's branch after uac-r2 AGREE (owner 2026-12-22)</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>bff-api; new person-less close path and a cross-project intake; uac-r2 two Opus passes.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Ordering, idempotency and trust rules across the engine and IP.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>gated</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>405a</deps>
+    <tags>bff-api</tags>
+    <estimated-effort>8-12 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Make one renewal period give exactly one completion Action, whoever completes it. Part 1: closing a renewal due or grace Task tells IP the period is paid (W5 outcome) before the completion Action is recorded, and the Action is keyed on the period. Part 2: a new intake receives IP's IpRenewalCompletion (COMPLETED, LAPSE_INSTRUCTED, LAPSED), verifies it on trusted data, closes the period's open engine Tasks with cause Action, and records the same period-keyed Action. Commit part 1 and part 2 separately.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET 10, Dataverse write paths and the rules engine executor.</role>
+  <goal>A Task close and an IP raise for the same (right, period, outcome) record one Action and plan period N+1 once; no period-N Task is planned twice; the period's leftover Tasks are closed by the engine and never reach the miss sweep.</goal>
+
+  <context>
+    <background>FR-04, FR-07. Read first: notes/ip-064-answers.md R2, R3, R4 and "Agreed with IP after the owner decisions"; notes/task-405-split.md; projects/spaarke-ip-module-r1/notes/ip-fact-contract-v1.md 2.4 and 3.6. Today ClosureService.cs:427 passes no Period, so its key is Task-derived and an IP raise would record a second Action. Without the W5 outcome, the facts still show period N open when the completion Action is evaluated, so the planner would plan N again (K1).</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/Closures/ClosureService.cs (RecordCompletionAsync, :420; callers :292 repeated, :412)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Events/CompletionActionEnqueuer.cs (RecordedTaskOutcome.Period exists and is never set; CompletionActionKey.For, RunIdFor)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Events/EngineTaskOrigin.cs (extend the binding to RaiseRenewal claim rows)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventWriter.cs (one narrow run kind and method for a close with cause Action; model: MarkMissedAsync, :738)</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Ip/IpRenewalCompletionIntake.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Ip/EngineRenewalTaskConfirmation.cs (implements IP's IIpRenewalTaskConfirmation; replaces the NoEngine stub by registration)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Ip/RaiseRenewalHandler.cs (paid by another channel only)</file>
+      <file role="canonical-reference">Services/Rules/Evaluation/Ip/IpActionEntry.cs (entry shape: concrete, internal virtual, caller-pinned), Services/Ip/Renewals/IpRenewalTaskConfirmation.cs, IpRenewalDecisionWriter.RecordOutcomeAsync (:155), IpRenewalPeriodWriter's exported W3 id function</file>
+      <file role="modify">tests/Spaarke.ArchTests/EngineEventWriterCallerGuardTests.cs, IpRenewalDecisionWriterCallerGuardTests.cs (outcome entry: from empty to exactly the ClosureService method)</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="part 1 order (R2, K1)">For a K3 Task bound to period:N/due or period:N/grace closed Completed: (1) the close write; (2) W5 RecordOutcomeAsync with paidOn = the completion date and the Task id; (3) CompletionActionEnqueuer.RecordAsync with Period = N. Written or AlreadyWritten continues. Unavailable answers 503 with the close kept, and a repeat close resumes at step 2. A final W5 refusal keeps the close, records no completion Action, and returns IP's code.</constraint>
+    <constraint source="part 1 confirmation seam">EngineRenewalTaskConfirmation answers Known only for a K3 Task whose engine right is the given right, bound to period:N/due or /grace for the given N, and closed Completed. Everything else is NotKnown; a fault throws.</constraint>
+    <constraint source="part 1 other outcomes (R2.4)">Closing a renewal due or grace Task as Abandoned is refused before the close with rules.closure.renewal_decision_required (the decision flow, task 410, owns it): otherwise a lapse is recorded that IP never learns of. Waived and NotApplicable behave as today. Non-renewal Tasks are unchanged (must-not-fire).</constraint>
+    <constraint source="ruling 1, closure record (uac-r2 2026-12-22)">No trusted link exists today between a close and its Task (notes/task-405b-renewal-completion.md). For a renewal due or grace Task, ClosureService opens an app-only closure record (a run row, copying RunRecorder.Confirmation.cs from 409b, no schema change) before the close, and completes it only when the close is Written. Its key is deterministic from (Task, outcome). It holds the Task, right, bound member key, outcome, completion date and closer; the closer is the checked caller's systemuser, never from the body. It is trusted as a run row is: origin Engine, created and modified by the app, Intact. EngineRenewalTaskConfirmation answers Known only from a Completed trusted record that matches the Task, right, period and outcome, and paidOn comes from it. A repeat close may complete an open record only when the record passes those checks, Task, outcome, date and closer all match, and the repeat passes its own Write check; any mismatch is refused with a code and leaves the record open, never overwritten.</constraint>
+    <constraint source="ruling 2, already paid in IP">After the caller's Write check, ClosureService reads IP's trusted facts app-only. If period N is already paid it skips W5 and records through the enqueuer (AlreadyRecorded when IP's raise came first). The caller learns only the result code.</constraint>
+    <constraint source="ruling 3, background fact reads">Two named entries in RulesBackgroundFactCallerTests, by full method signature: the ClosureService read and the intake read. A must-fire control shows a third caller fails. Only codes leave either entry, never a fact value; pin that with a test where possible.</constraint>
+    <constraint source="event complete route (uac-r2, fix in 405b; #4428)">Every BFF path that completes an event outside ClosureService (EventsCapability.CompleteCoreAsync, the update route's change to Completed, and any other caller you find, such as MCP, the Assistant or External) refuses an engine renewal due or grace Task with rules.close.use_closure_route. The access check comes first, and an unreadable Task answers exactly as today. Not behind the switch. Must-fire for a renewal Task on each path; must-not-fire for ordinary events and for other engine Tasks (the general case stays in #4428).</constraint>
+    <constraint source="switch">Rules:IpRenewals:Enabled (default OFF, own commit, already built). OFF: no W5 call, no closure record, no Abandoned refusal, confirmation NotKnown, no paid-by-another-channel record, and the intake writes nothing and answers Unavailable with its own code.</constraint>
+    <constraint source="accepted choices">Chain depth: one evaluation per period, bounded by MaxPeriod (200), tested. Dates: the intake uses IP's lastPaidOn when N is the last paid period, else the engine's current date; never the payload's BaseDate. CompletionRegarding recognises period-keyed Actions, so it logs no false dropped-regarding Warning.</constraint>
+    <constraint source="part 2 intake">internal sealed record IpRenewalCompletion(ContractVersion, RenewalId, RightId, DesignItemId?, PeriodNumber, OutcomeKind {Completed, LapseInstructed, Lapsed}, OutcomeCode, BaseDate, ActorKind, DecisionRecordId?, OccurredAt); raise key "{RenewalId:D}:{OutcomeKind}". Results: Enqueued, AlreadyRecorded, Refused(code), Unavailable(code); codes rules.ip_completion.*. Pin its callers by ArchTest to RulesEngineIpGateway only, with must-fire and must-not-fire controls. Do NOT edit IP's gateway or interface: IP adds its method (064b/064f).</constraint>
+    <constraint source="part 2 checks, all from trusted data">(a) IP's fact source shows lastRecordedPeriod at or past N; Completed also needs lastPaidPeriod at or past N; LapseInstructed and Lapsed need N recorded and not paid; Lapsed also needs the right Closed. (b) RenewalId equals IP's exported W3 id for (right, design item, period). (c) A non-null DesignItemId is Refused rules.ip_completion.design_item_unsupported (the completion key has no design item; the planner refuses per-design cycles in R1). (d) File under period N's verified RaiseRenewal claim row (engine right = the right, key bound to period:N; the latest of several); none is Refused rules.ip_completion.no_period_claim with a Warning. (e) The Action code comes from the release: claim's rule, then its cycle's dueTaskType, then the catalog outcome's completionAction (Completed, or Abandoned for both lapse kinds). BaseDate, ActorKind and DecisionRecordId decide nothing.</constraint>
+    <constraint source="part 2 close (R4)">Before the enqueue, close with cause Action the open K3 Tasks of that right bound to period N (/instruction, /due, /grace): Completed for Completed, Abandoned for the lapse kinds. Lapsed closes every remaining open period:* Task of that right's chain. Version-conditional, idempotent on repeat, counted, system actor, never a person, never a delete; a closed Task is never reopened or rewritten. The writer method has its own caller pin and PersonLessWriters census reason. Enqueue only through CompletionActionEnqueuer (EvaluateActionProducerGuardTests).</constraint>
+    <constraint source="lapsed on a Closed right">Lapsed normally finds the period's Abandoned Action already recorded (AlreadyRecorded) and still closes the Tasks. If it records the Action, the evaluation is skipped by the Closed-right rule; that is correct.</constraint>
+    <constraint source="paid by another channel (R3.3)">When W3 answers Written, Updated or AlreadyWritten for an intent with PaidOtherChannel, RaiseRenewalHandler records the period's Completed Action itself under the run's source Action, period-keyed, base date = the intent's own DueDate. State and test the bound against the maximum chain depth (FR-17).</constraint>
+    <constraint source="405a claim-holder ruling">Every new CreateAsync or FindClaimAsync caller reads Verified (EngineClaimHolderVerifiedGuardTests); never resume a holder that is not Resumable.</constraint>
+    <constraint source="trust (K3, ruling 2b)">Engine Task rows count only when EngineTaskOrigin / EngineTaskRow.IsAppCreated and the intent-key binding pass. A period comes from the member key the intent key binds, never from the sprk_memberkey column alone. Never trust a payload or a person-writable column to decide anything. Fail closed.</constraint>
+    <constraint source="user text">User-facing text never says "Missed"; use "Date passed". Logs carry ids and codes only (ADR-015).</constraint>
+    <constraint source="bff-extensions">Placement: BFF (Dataverse write path, job infrastructure). Record the publish-size delta (measured by the coordinator) and `dotnet list package --vulnerable`. No new package. ADR-010: register only in RulesModule.IpIntegration.cs.</constraint>
+    <constraint source="verification">One heavy suite at a time (shared machine): -warnaserror builds; unit tests filtered to Services.Rules and Services.Ip; tests/unit/Spaarke.Rules.Tests; Rules seam and auth tests; full ArchTests; dotnet format whitespace --folder on the changed files. One seeded check per must-fire criterion group. Record results in the task notes.</constraint>
+    <constraint source="parallel work">Task 405c runs at the same time on another branch and owns Spaarke.Rules/Evaluation/**, PlanIntent.cs, PlanExecutor.cs and EngineEventCreator.cs. Do not edit those files; if you must, stop and report.</constraint>
+    <constraint source="out of scope">Cancelling or creating Tasks on a decision change (405e); reinstatement (405d); the decision route (410).</constraint>
+  </constraints>
+
+  <steps mode="directional">
+    <step order="1">Read the background documents, ClosureService, CompletionActionEnqueuer, EngineEventWriter.MarkMissedAsync, IpActionEntry and W5's outcome entry.</step>
+    <step order="2">Part 1 with tests; commit.</step>
+    <step order="3">Part 2 with tests; commit.</step>
+    <step order="4">Verification; notes/task-405b-renewal-completion.md with results, the consumer list and known limits.</step>
+  </steps>
+
+  <acceptance-criteria>
+    <criterion testable="true">Closing period:3/due Completed runs close, then W5 outcome, then record, in that order; the Action is keyed on period 3.</criterion>
+    <criterion testable="true">After that close, an IP Completed raise for the same period is AlreadyRecorded; in the reverse order, a later Task close is AlreadyRecorded. One evaluation, one set of N+1 Tasks, no second set for N.</criterion>
+    <criterion testable="true">Closure record, must-fire: a K3 Task natively set to Completed is NotKnown; a tampered record is NotKnown; a mismatched outcome or period is NotKnown; a repeat by a different closer is refused and the record stays open. Must-not-fire: the genuine close and the repeat after a crash.</criterion>
+    <criterion testable="true">Task close then IP raise, and IP raise then Task close, both end with one Action and one evaluation.</criterion>
+    <criterion testable="true">The event complete and update routes refuse a renewal due or grace Task with rules.close.use_closure_route; an unreadable one answers as today; ordinary events complete as today.</criterion>
+    <criterion testable="true">With the switch absent, closing a renewal Task behaves as before this task, and no W3 or W5 call is made.</criterion>
+    <criterion testable="true">W5 Unavailable gives 503 with the close kept; the repeat completes without a second close or Action.</criterion>
+    <criterion testable="true">Negative: Abandoned on a renewal due or grace Task is refused before any write; the same outcome on a non-renewal Task works as today.</criterion>
+    <criterion testable="true">The confirmation seam is NotKnown for: a person-created Task, another right, another period, an /instruction member, an open Task, and a Task closed with another outcome.</criterion>
+    <criterion testable="true">Negative intake: period not shown recorded; Completed but not paid; wrong renewalId; a design item; no verified period claim. Each is Refused under its own code with nothing written.</criterion>
+    <criterion testable="true">An intake raise closes period N's open Tasks with cause Action. Must-not-fire: period N+1, another right, a person's Task, a row that fails K3, an already closed Task. The miss sweep emits nothing for the closed ones.</criterion>
+    <criterion testable="true">Lapsed closes the remaining open period Tasks of the right only when the right is Closed.</criterion>
+    <criterion testable="true">A raise sent twice gives one Action and one evaluation; a crash between the close and the enqueue resumes and completes.</criterion>
+    <criterion testable="true">A W3-written period paid by another channel records its Completed Action with no IP raise.</criterion>
+    <criterion testable="true">Caller pins fire on a probe caller of the intake, the new writer method and W5's outcome entry.</criterion>
+    <criterion testable="true">Build 0/0 with -warnaserror; all listed suites green; CVE scan recorded.</criterion>
+  </acceptance-criteria>
+
+  <escalation>
+    <trigger>W5's outcome entry or the fact source cannot supply a check above, or a check would need an edit to IP's files: stop and report with the options.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>CompletionActionEnqueuer owns completion Actions, EngineEventWriter owns closes, IpActionEntry is the entry pattern, IIpRenewalTaskConfirmation is IP's waiting port.</existing>
+    <extension>Yes for all but the intake: IpActionEntry is bound to a filing type's creating Action, so a completion raise cannot pass its checks. The intake is one concrete class with no interface.</extension>
+    <cost-of-doing-nothing>Closing a renewal Task never tells IP it was paid, period N is planned again instead of N+1, and IP-side payments and lapses leave open Tasks that go past their date.</cost-of-doing-nothing>
+  </justification>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+  </execution>
+</task>
