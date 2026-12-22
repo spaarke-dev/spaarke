@@ -9,10 +9,12 @@ using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Model;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ai.Nodes;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Notifications;
+using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Services.Rules.Sweeps.Reminder;
 using Sprk.Bff.Api.Tests.AccessControl;
@@ -146,6 +148,89 @@ internal sealed class ReminderWorld
         return row;
     }
 
+    /// <summary>Makes one lookup of a delivery fault until the answer's <c>On</c> is cleared; <c>Hits</c> counts how often it was reached.</summary>
+    public LookupFault FailLookup(string lookup)
+    {
+        var fault = new LookupFault();
+        var store = Base.Dataverse;
+        var id = $"{EngineEventColumns.Table}id";
+        Func<QueryExpression, bool, bool> reached = (_, matches) => matches && fault.Reached();
+        void FailQuery(Func<QueryExpression, bool> which) =>
+            store.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => reached(q, which(q))), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new TimeoutException("Simulated read fault"));
+        // The Task by id asks for its status; the origin check asks for the source Action's existence only.
+        bool IsTask(QueryExpression q) => q.EntityName == EngineEventColumns.Table && q.ColumnSet.Columns.Contains(EventStateColumns.StatusCode);
+        void FailContact(ContactLookup? answer)
+        {
+            var contact = Base.ContactStore.Setup(s => s.GetContactAsync(It.Is<Guid>(_ => fault.Reached()), It.IsAny<CancellationToken>()));
+            if (answer is null)
+                contact.ThrowsAsync(new TimeoutException("Simulated contact read fault"));
+            else
+                contact.ReturnsAsync(answer);
+        }
+
+        switch (lookup)
+        {
+            case "settings":
+                SettingsBody = "{}";
+                fault.Reached();
+                break;
+            case "identity":
+                store.Setup(d => d.GetCurrentIdentityIdAsync(It.Is<CancellationToken>(_ => fault.Reached()))).ThrowsAsync(new TimeoutException("Simulated"));
+                break;
+            case "task":
+                FailQuery(IsTask);
+                break;
+            case "second task read":
+                var reads = 0;
+                FailQuery(q => IsTask(q) && ++reads % 2 == 0);
+                break;
+            case "rows":
+                FailQuery(q => q.EntityName == ReminderStore.Table);
+                break;
+            case "origin":
+                FailQuery(q => q.EntityName == EngineEventColumns.Table && q.ColumnSet.Columns.SequenceEqual([id]));
+                break;
+            case "source action":
+                store.Setup(d => d.RetrieveAsync(It.Is<string>(_ => fault.Reached()), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+                    .ThrowsAsync(new TimeoutException("Simulated role read fault"));
+                break;
+            case "contact" or "fallback contact":
+                FailContact(null);
+                break;
+            case "binding column":
+                FailContact(ContactLookup.ColumnMissing);
+                break;
+            case "group":
+                FailQuery(q => q.EntityName == "team");
+                break;
+            case "external":
+                Base.Identities.Setup(i => i.IsExternalAsync(It.Is<Guid>(_ => fault.Reached()), It.IsAny<CancellationToken>()))
+                    .ThrowsAsync(new TimeoutException("Simulated identity read fault"));
+                break;
+            case "access":
+                Base.AccessOf[MissWorld.UserP] = NotificationRecipientDecision.Unverified;
+                fault.Reached();
+                fault.Cleared = () => Base.AccessOf.Remove(MissWorld.UserP);
+                break;
+            case "outbox":
+                Base.OutboxFaults.Add(MissWorld.UserP);
+                fault.Reached();
+                fault.Cleared = () => Base.OutboxFaults.Clear();
+                break;
+            case "log":
+                store.Setup(d => d.CreateAsync(It.Is<Entity>(e => e.LogicalName == ReminderStore.Table && fault.Reached()), It.IsAny<CancellationToken>()))
+                    .ThrowsAsync(new TimeoutException("Simulated write fault"));
+                store.Setup(d => d.UpdateAsync(It.Is<string>(t => t == ReminderStore.Table && fault.Reached()), It.IsAny<Guid>(),
+                    It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException("Simulated write fault"));
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(lookup), lookup, "no such lookup");
+        }
+
+        return fault;
+    }
+
     /// <summary>One sweep run at <paramref name="now"/>; the jobs it queued are in <see cref="MissWorld.Submitted"/>.</summary>
     public async Task<ReminderSweepRun> SweepAsync(DateTimeOffset now)
     {
@@ -170,6 +255,32 @@ internal sealed class ReminderWorld
         foreach (var job in Base.Submitted.Skip(before).ToList())
             outcomes.Add(await RunAsync(job, now));
         return outcomes;
+    }
+
+    internal sealed class LookupFault
+    {
+        private bool _on = true;
+
+        public int Hits { get; private set; }
+
+        public Action? Cleared { get; set; }
+
+        public bool On
+        {
+            set
+            {
+                _on = value;
+                if (!value)
+                    Cleared?.Invoke();
+            }
+        }
+
+        public bool Reached()
+        {
+            if (_on)
+                Hits++;
+            return _on;
+        }
     }
 
     private ServiceProvider Services(DateTimeOffset now)

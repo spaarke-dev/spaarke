@@ -111,6 +111,8 @@ public sealed class ReminderDeliveryJobHandler : IJobHandler
         if (!_services.GetRequiredService<IOptions<ReminderSweepOptions>>().Value.Enabled)
             return Skipped(payload, ReminderSwitch.DeploymentOffCode);
         var state = ReminderSwitch.Of(await _services.GetRequiredService<ReminderSettingsSource>().ReadAsync(ct).ConfigureAwait(false));
+        if (state.ReasonCode == ReminderSwitch.SettingsUnavailableCode)
+            return state.ReasonCode; // not read is not "switched off": retried
         if (state.Settings is not { } settings)
             return Skipped(payload, state.ReasonCode);
 

@@ -24,6 +24,12 @@ internal static class ReminderQuery
     ];
 
     /// <summary>
+    /// A reminder months before a date clamps to the month's end (31 March minus one month is 28 February), so a due date up to three days past
+    /// "today plus the months" can already have its reminder.
+    /// </summary>
+    private const int MonthEndDays = 3;
+
+    /// <summary>
     /// The due dates a run reads: from the earliest local "today" anywhere to the longest of <paramref name="horizons"/> after the latest one. The decision per row uses the
     /// Task's own office date; this range only bounds the read.
     /// </summary>
@@ -31,7 +37,7 @@ internal static class ReminderQuery
     {
         var utc = DateOnly.FromDateTime(nowUtc.UtcDateTime);
         var latest = utc.AddDays(1);
-        return (utc.AddDays(-1), horizons.Max(h => latest.AddMonths(h.TotalMonths).AddDays(h.Days)));
+        return (utc.AddDays(-1), horizons.Max(h => latest.AddMonths(h.TotalMonths).AddDays(h.TotalMonths > 0 ? MonthEndDays : h.Days)));
     }
 
     internal static QueryExpression Page(DateOnly from, DateOnly to, Guid? after, int pageSize, Guid app)

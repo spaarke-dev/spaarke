@@ -341,6 +341,104 @@ public sealed class ReminderSweepTests
         return changed;
     }
 
+    [Theory(DisplayName = "412 (uac-r2): a fault in any lookup of a delivery is retried, on the last attempt too, and never recorded as delivered")]
+    [InlineData("settings", false)]
+    [InlineData("settings", true)]
+    [InlineData("identity", false)]
+    [InlineData("identity", true)]
+    [InlineData("task", false)]
+    [InlineData("task", true)]
+    [InlineData("rows", false)]
+    [InlineData("rows", true)]
+    [InlineData("origin", false)]
+    [InlineData("origin", true)]
+    [InlineData("source action", false)]
+    [InlineData("source action", true)]
+    [InlineData("contact", false)]
+    [InlineData("contact", true)]
+    [InlineData("binding column", false)]
+    [InlineData("binding column", true)]
+    [InlineData("group", false)]
+    [InlineData("group", true)]
+    [InlineData("fallback contact", false)]
+    [InlineData("fallback contact", true)]
+    [InlineData("second task read", false)]
+    [InlineData("second task read", true)]
+    [InlineData("external", false)]
+    [InlineData("external", true)]
+    [InlineData("access", false)]
+    [InlineData("access", true)]
+    [InlineData("outbox", false)]
+    [InlineData("outbox", true)]
+    [InlineData("log", false)]
+    [InlineData("log", true)]
+    public async Task AFaultInAnyLookup_IsRetried(string lookup, bool snoozed)
+    {
+        if (lookup == "group")
+        {
+            _world.SetReminders(("P7D", InApp, "DOCKETING_TEAM"));
+            _world.SettingsBody = _world.SettingsBody.TrimEnd()[..^1]
+                + ""","noticeGroups":{"groups":[{"role":"DOCKETING_TEAM","teamId":"41200000-0000-4000-8000-0000000000d1"}]}}""";
+        }
+        else if (lookup == "fallback contact")
+        {
+            _world.SetReminders(("P7D", InApp, "assignedAttorney1"));
+        }
+
+        var task = _world.AddTask(Due);
+        if (snoozed)
+            _world.AddRow(task, ReminderStore.KindSnooze, "P7D", MissWorld.UserP.ToString("D"), Due, until: Noon(5));
+        await _world.SweepAsync(Noon(5));
+        var job = _world.Base.Submitted.Single(j => j.IdempotencyKey.Contains(MissWorld.UserP.ToString("D"), StringComparison.Ordinal) == snoozed);
+        var body = _world.SettingsBody;
+        var fail = _world.FailLookup(lookup);
+
+        foreach (var attempt in new[] { 1, JobContract.MaxDeliveryCount })
+        {
+            job.DeliveryCount = attempt;
+            (await _world.RunAsync(job, Noon(5))).Status.Should().Be(JobStatus.Failed, $"attempt {attempt}");
+            Logs.Should().Be(0);
+            _world.Rows.Should().NotContain(r => r.Contains(ReminderStore.DeliveredOnColumn));
+        }
+
+        fail.Hits.Should().BePositive("the fault was reached");
+        fail.On = false;
+        _world.SettingsBody = body;
+        job.DeliveryCount = 1;
+        (await _world.RunAsync(job, Noon(5))).Status.Should().Be(JobStatus.Completed);
+        _world.Told.Should().Equal(MissWorld.UserP);
+        _world.Rows.Should().ContainSingle(r => r.Contains(ReminderStore.DeliveredOnColumn));
+    }
+
+    [Theory(DisplayName = "412 (uac-r2): a month reminder clamped to a month end is sent on its day, never a day early and never twice")]
+    [InlineData("P1M", "2027-02-28", "2027-03-29")]
+    [InlineData("P1M", "2027-02-28", "2027-03-30")]
+    [InlineData("P1M", "2027-02-28", "2027-03-31")]
+    [InlineData("P1M", "2028-02-29", "2028-03-29")]
+    [InlineData("P1M", "2028-02-29", "2028-03-30")]
+    [InlineData("P1M", "2028-02-29", "2028-03-31")]
+    [InlineData("P1M", "2027-04-30", "2027-05-31")]
+    [InlineData("P1Y", "2027-02-28", "2028-02-29")]
+    public async Task AMonthEndReminder_IsSentOnItsDayOnce(string before, string fires, string dueDate)
+    {
+        // UTC+14: for its first 14 hours the office's day is still yesterday in UTC, where the read range used to end too soon.
+        _world.SettingsBody = ReminderWorld.Body().Replace("P90D", "P3D");
+        _world.SetReminders((before, InApp, "assignedParalegal1"));
+        _world.AddTask(DateOnly.Parse(dueDate, System.Globalization.CultureInfo.InvariantCulture))[EngineEventColumns.OfficeTimeZone] = "Pacific/Kiritimati";
+        var midnight = new DateTimeOffset(DateOnly.Parse(fires, System.Globalization.CultureInfo.InvariantCulture).ToDateTime(TimeOnly.MinValue), TimeSpan.FromHours(14));
+
+        await _world.TickAsync(midnight.AddMinutes(-5));
+        _world.Told.Should().BeEmpty("the day has not begun in the office");
+
+        await _world.TickAsync(midnight.AddMinutes(5));
+        _world.Told.Should().Equal(MissWorld.UserP);
+
+        await _world.TickAsync(midnight.AddMinutes(20));
+        await _world.TickAsync(midnight.AddDays(1));
+        _world.Told.Should().Equal(MissWorld.UserP);
+        Logs.Should().Be(1);
+    }
+
     [Fact(DisplayName = "412: a delivery job left over when the sweep is switched off reads neither the Task nor the reminder table")]
     public async Task ALeftOverJob_WhenOff_ReadsNothing()
     {

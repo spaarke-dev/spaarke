@@ -95,7 +95,7 @@ internal sealed class ReminderNotifier
             if (!people.Contains(person) && !faulted)
             {
                 // The snoozing person may have been the fallback recipient.
-                await AddRecipientsAsync(people, ReminderResolver.FallbackRole, action, groups, task.Id, counts, ct).ConfigureAwait(false);
+                faulted |= !await AddRecipientsAsync(people, ReminderResolver.FallbackRole, action, groups, task.Id, counts, ct).ConfigureAwait(false);
             }
 
             if (people.Contains(person))
@@ -187,6 +187,7 @@ internal sealed class ReminderNotifier
                 people.Add(user);
                 return true;
             case NotifyRecipientStatus.Unreadable:
+            case NotifyRecipientStatus.BindingColumnMissing: // who the contact is was not read: a snooze must not be settled by it
                 ReminderResolver.Count(counts, RoleUnreadableCode);
                 return false;
             default:

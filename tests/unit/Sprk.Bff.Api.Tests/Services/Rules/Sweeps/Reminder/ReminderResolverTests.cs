@@ -129,6 +129,23 @@ public sealed class ReminderResolverTests
         plan.Counts.ContainsKey(ReminderResolver.SnoozeTooLateCode).Should().Be(!honoured);
     }
 
+    [Theory(DisplayName = "412: every due date whose reminder has started is inside the range the sweep reads, at month ends too")]
+    [InlineData("P1M")]
+    [InlineData("P6M")]
+    [InlineData("P1Y")]
+    [InlineData("P90D")]
+    public void TheRange_HoldsEveryStartedReminder(string offset)
+    {
+        var before = ParametersPeriod.Parse(offset);
+        for (var day = new DateOnly(2027, 1, 1); day.Year < 2029; day = day.AddDays(1))
+        {
+            // The latest local date anywhere is at most one day ahead of UTC's.
+            var (_, to) = ReminderQuery.Range(new DateTimeOffset(day.ToDateTime(new TimeOnly(12, 0)), TimeSpan.Zero), [before]);
+            for (var due = to.AddDays(1); due <= to.AddDays(5); due = due.AddDays(1))
+                ReminderResolver.FireDate(due, before).Should().BeAfter(day.AddDays(1), $"{due} is not read on {day}");
+        }
+    }
+
     [Theory(DisplayName = "412: the due date ends at the office's own midnight, on a clock-change day too")]
     [InlineData("America/New_York", "2027-03-14", "2027-03-15T04:00:00Z")]
     [InlineData("Pacific/Kiritimati", "2027-03-11", "2027-03-11T10:00:00Z")]
