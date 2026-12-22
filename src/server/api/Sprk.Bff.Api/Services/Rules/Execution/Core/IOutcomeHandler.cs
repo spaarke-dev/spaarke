@@ -52,6 +52,12 @@ internal interface IOutcomeHandler
     /// <summary>Whether this kind has a draft form (FR-36). A Draft gate on a kind without one is held for confirmation instead.</summary>
     bool CanDraft { get; }
 
+    /// <summary>
+    /// Whether this deployment lets the handler run (task 405b). A handler that is switched off is as if it were not registered: the registry
+    /// answers <see cref="OutcomeHandlerStatus.NotAvailable"/> and its intents are held (<see cref="IntentState.HeldNoHandler"/>), never refused.
+    /// </summary>
+    bool IsEnabled => true;
+
     /// <summary>The claim row's ordinary columns for this intent at this gate (Web API names, JSON values).</summary>
     IReadOnlyDictionary<string, object?> ClaimColumns(OutcomeContext context);
 

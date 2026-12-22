@@ -1,4 +1,5 @@
 using System.Globalization;
+using Microsoft.Extensions.Options;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
@@ -14,6 +15,10 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 /// transaction. The renewal's Tasks are not this handler's: they stay the plan's own CreateTask intents (owner decision 2026-12-17).
 /// </summary>
 /// <remarks>
+/// <para><b>Switch (task 405b, uac-r2 ruling 2026-12-22).</b> <see cref="IsEnabled"/> is <see cref="IpRenewalsOptions.Enabled"/>
+/// (<c>Rules:IpRenewals:Enabled</c>), default OFF. Off, the registry answers as if this handler were not registered: the intent ends
+/// HeldNoHandler, W3 is never called, and the period's Tasks are created as before task 405a (OFF is not a refusal, so the executor's
+/// refused-period rule does not fire).</para>
 /// <para><b>One owner (ADR-002 WP-1).</b> The handler writes no IP table. IP's W3 is the one owner of the renewal row and its invariants (one
 /// open period per right, the period not already recorded, the owner rule, the right active, and provider scope "off", which IP adds to W3);
 /// the handler maps W3's answer. Both W3 members are IL-pinned to <see cref="ApplyAsync"/> (<c>IpRenewalPeriodWriterCallerGuardTests</c>), and
@@ -56,9 +61,10 @@ internal sealed class RaiseRenewalHandler : IOutcomeHandler
     private readonly IpRenewalPeriodWriter _writer;
     private readonly ILogger<RaiseRenewalHandler> _logger;
 
-    public RaiseRenewalHandler(IpRenewalPeriodWriter writer, ILogger<RaiseRenewalHandler> logger)
+    public RaiseRenewalHandler(IpRenewalPeriodWriter writer, IOptions<IpRenewalsOptions> options, ILogger<RaiseRenewalHandler> logger)
     {
         _writer = writer ?? throw new ArgumentNullException(nameof(writer));
+        IsEnabled = (options ?? throw new ArgumentNullException(nameof(options))).Value.Enabled;
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -67,6 +73,9 @@ internal sealed class RaiseRenewalHandler : IOutcomeHandler
 
     /// <inheritdoc />
     public bool CanDraft => false;
+
+    /// <inheritdoc />
+    public bool IsEnabled { get; }
 
     /// <inheritdoc />
     public IReadOnlyDictionary<string, object?> ClaimColumns(OutcomeContext context)

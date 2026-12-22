@@ -15,6 +15,12 @@ public static partial class RulesModule
     {
         services.AddScoped<IpActionEntry>();
 
+        // Task 405b: Rules:IpRenewals:Enabled, default OFF (ADR-018; uac-r2 ruling 2026-12-22). Off, the engine makes no renewal write to IP and
+        // a RaiseRenewal intent is held as if no handler were registered. Read with IsOn, never the binder: an empty or unparseable value is OFF,
+        // not a fault.
+        services.AddOptions<IpRenewalsOptions>()
+            .Configure<IConfiguration>((options, configuration) => options.Enabled = IpRenewalsOptions.IsOn(configuration[IpRenewalsOptions.EnabledKey]));
+
         // Task 405a: the RaiseRenewal handler, an IOutcomeHandler the executor's closed registry (task 402) resolves. It writes each renewal period
         // through IP's W3 writer (IpRenewalPeriodWriter, scoped, built only by IP's factory in IpModule.AddIpModule, which Program.cs registers
         // unconditionally before this module), so it is scoped too. Placement (CLAUDE.md section 10): the BFF, beside the executor and the
