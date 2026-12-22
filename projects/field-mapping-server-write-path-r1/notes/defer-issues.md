@@ -696,3 +696,13 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **Rule** | Values a create copies from a mapping source whose Access Permission is Restricted are kept only on a row that ends Restricted (task 022b, `RecordCreationService.EnforceMappingSourceRestrictedAsync`). The rule should hold over the row's life, not only at create. Details are kept outside the repo (public-repo rule); owner chose an area-only public issue, 2026-12-15. |
 | **Owner** | field-mapping-server-write-path-r1 with unified-access-control-r2. |
 | **Status** | Open. |
+
+## DI-069 — A record's number is fixed after create on every BFF update path
+
+| Field | Value |
+|---|---|
+| **Found** | 2026-12-21, answering data-onboarding-r1 slice 4c (contract row 10) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4416 |
+| **Class** | Fix in this project (owner "Fix it here", 2026-12-21) |
+| **Rule** | `RecordTableRule.AutonumberColumn` (matter, project, event, budget number) is set by the platform at create. Create refuses it already; `RecordTableRules.RefuseFixedAfterCreateColumns`, which every generic update path asks (Push Updates included), now refuses it too. |
+| **Status** | In progress: branch `fix/number-fixed-after-create`. Dev: 0 of 57 rules target a number column. |
