@@ -62,7 +62,7 @@ public class SearchIndexColumnsCheckTests
             RecordTableRules.SearchIndexColumnOf("_" + column + "_value").Should().Be(column, "slice 4c: the read form too");
             RecordTableRules.SearchIndexColumnOf(" _" + column.ToUpperInvariant() + "_Value ").Should().Be(column);
             RecordTableRules.SearchIndexColumnOf(column + "@OData.Community.Display.V1.FormattedValue").Should().Be(column,
-                "slice 4c: row 1's normaliser reads any @ suffix");
+                "slice 4c: row 1's normaliser reads any suffix after an ASCII @");
             RecordTableRules.SearchIndexColumnOf(column).Should().Be(ServerOwnedColumnRule.NormalizeColumn("_" + column + "_value"),
                 "the drop and row 9 read a key with the same normaliser");
         }

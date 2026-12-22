@@ -910,7 +910,7 @@ internal static partial class RecordTableRules
     /// FR-38: the index column a payload key names, or <c>null</c> for any other key. Matches the lookup
     /// (<c>sprk_ai_search_index</c>, its navigation property <c>sprk_AI_Search_Index</c>) and the legacy text column
     /// (<c>sprk_searchindexname</c>) in every form row 1's normaliser (<see cref="ServerOwnedColumnRule.NormalizeColumn"/>) reads:
-    /// any case or padding, any <c>@</c> suffix (<c>@odata.bind</c> among them) and the read form <c>_{column}_value</c>. The
+    /// any case or padding, any suffix after an ASCII <c>@</c> (<c>@odata.bind</c> among them; a fullwidth <c>＠</c> is not split here, and 4b refuses such a key as malformed on the app-only paths) and the read form <c>_{column}_value</c>. The
     /// canonical logical name is returned. The columns are the shared <see cref="RecordColumnSets.SearchIndexColumns"/>
     /// (data-onboarding task 015 slice 4c), the set the bulk path's row 9 refuses with the same normaliser, so the drop here and
     /// the refusal there cannot name different columns or read a key differently. (Slice 4c made the drop stricter: before it,
