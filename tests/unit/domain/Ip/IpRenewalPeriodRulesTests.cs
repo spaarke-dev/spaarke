@@ -151,6 +151,27 @@ public class IpRenewalPeriodRulesTests
     }
 
     // =====================================================================================
+    // Task 064h: provider scope Off
+    // =====================================================================================
+
+    [Theory]
+    [InlineData(null, null, false)]
+    [InlineData(IpFactCodes.RenewalScopeEngineManaged, null, false)]
+    [InlineData(IpFactCodes.RenewalScopeMonitorOnly, null, false)]
+    [InlineData(IpFactCodes.RenewalScopeOff, null, true)]
+    [InlineData(null, IpFactCodes.RenewalScopeOff, true)]
+    [InlineData(IpFactCodes.RenewalScopeEngineManaged, IpFactCodes.RenewalScopeOff, false)] // the right wins over the family
+    [InlineData(IpFactCodes.RenewalScopeMonitorOnly, IpFactCodes.RenewalScopeOff, false)]
+    [InlineData(IpFactCodes.RenewalScopeOff, IpFactCodes.RenewalScopeEngineManaged, true)]
+    [InlineData(123456789L, null, true)] // an unknown value is Off
+    [InlineData(null, 123456789L, true)]
+    [InlineData(IpFactCodes.RenewalScopeEngineManaged, 123456789L, false)]
+    public void TheScope_IsResolvedRightThenFamily_AndOnlyOffRefuses(long? right, long? family, bool refused)
+    {
+        IpRenewalPeriodRules.ScopeProblem(right, family).Should().Be(refused ? "ip_renewal.scope_off" : null);
+    }
+
+    // =====================================================================================
     // Task 064h: the office zone
     // =====================================================================================
 

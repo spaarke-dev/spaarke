@@ -105,6 +105,10 @@ internal static class IpRenewalPeriodRules
     /// <summary>A value W3 cannot write (a period out of range, a through period below it, an unknown basis kind).</summary>
     internal const string PayloadInvalidCode = "ip_renewal.payload_invalid";
 
+    /// <summary>Final (task 064h): the right's resolved provider scope is Off, so no period is written. W5's code, one spelling
+    /// (<see cref="IpRenewalDecisionRules.ScopeOffCode"/>).</summary>
+    internal const string ScopeOffCode = IpRenewalDecisionRules.ScopeOffCode;
+
     /// <summary>The right does not exist, is not active, or is not an IP right (one generic answer).</summary>
     internal const string RightUnavailableCode = "ip_renewal.right_unavailable";
 
@@ -171,6 +175,15 @@ internal static class IpRenewalPeriodRules
     /// <summary>The <c>sprk_basiskind</c> option of <paramref name="code"/>; null for no code. Throws for an unknown code (see <see cref="ShapeProblem"/>).</summary>
     internal static long? BasisKindOf(string? code) =>
         code is null ? null : BasisKinds.TryGetValue(code, out var value) ? value : throw new ArgumentOutOfRangeException(nameof(code));
+
+    /// <summary>
+    /// Task 064h: <see cref="ScopeOffCode"/> when the right's provider scope resolves to Off, else null. The scope is resolved by THE one helper,
+    /// as W5 does (<see cref="IpFactCodes.ResolveRenewalScope"/>): the right's own value, else its family's, else Engine-managed; an unknown
+    /// value counts as Off (fail closed). Engine-managed and Monitor only both write: Monitor only still records the period, it only decides
+    /// nothing (W5) and plans no instruction Task (the engine).
+    /// </summary>
+    internal static string? ScopeProblem(long? rightScope, long? familyScope) =>
+        IpFactCodes.ResolveRenewalScope(rightScope, familyScope) == IpFactCodes.RenewalScopeOff ? ScopeOffCode : null;
 
     /// <summary>The refusal code for a payload W3 cannot write, or null.</summary>
     internal static string? ShapeProblem(IpRenewalPeriod period)

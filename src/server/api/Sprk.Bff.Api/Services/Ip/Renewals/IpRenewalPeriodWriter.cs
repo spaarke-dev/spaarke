@@ -59,6 +59,9 @@ internal sealed record IpRenewalWriteResult(IpRenewalWriteOutcome Outcome, Guid 
 /// data, written on create and on an update of an OPEN row (a null zone clears it). An open row that matches in everything but the zone is
 /// Updated, not AlreadyWritten, so a row written before the column existed is filled in on the engine's next send; a closed row is history and
 /// is never rewritten for a zone (<see cref="IpRenewalPeriodRules.OfficeZoneMatches"/>). W5 reads it (<c>IpRenewalDecisionRow.OfficeZoneId</c>).</para>
+/// <para><b>Provider scope (task 064h).</b> Under the lease, after the right is reloaded, a resolved provider scope of Off (the right's own, else its
+/// family's, else Engine-managed: <see cref="IpFactCodes.ResolveRenewalScope"/>, read through W5's <see cref="IpRenewalDecisionWriter.StandingFactsAsync"/>)
+/// is refused, final, <see cref="IpRenewalPeriodRules.ScopeOffCode"/>: nothing is written, on every path. Engine-managed and Monitor only write.</para>
 /// <para><b>Race.</b> A per-right lease (<see cref="IScheduledJobLease"/> as a keyed mutex, the task 143 / AssignedAccessCreateGrantJobHandler
 /// pattern) serializes W3 per right; a held lease is <see cref="IpRenewalWriteOutcome.Unavailable"/> (<see cref="IpRenewalPeriodRules.BusyCode"/>).
 /// The row id is deterministic (<see cref="IpRenewalPeriodRules.RowIdOf"/>) and created with Create, never upserted: a create that collides is
@@ -223,6 +226,11 @@ internal sealed class IpRenewalPeriodWriter
         // No confused deputy: the right is reloaded by id, as the application.
         if (await ActiveRightFamilyAsync(period.RightId, ct).ConfigureAwait(false) is not { } right)
             return Refused(period, id, IpRenewalPeriodRules.RightUnavailableCode);
+
+        // Task 064h: provider scope Off (the right's own, else its family's) writes nothing: final. Read as the application, from W5's one read.
+        var scopes = await _decisions.StandingFactsAsync(period.RightId, ct).ConfigureAwait(false);
+        if (IpRenewalPeriodRules.ScopeProblem(scopes.RightScope, scopes.FamilyScope) is { } scopeProblem)
+            return Refused(period, id, scopeProblem);
 
         // Two passes at most: a create that collides (a concurrent writer outside the lease, or a person) is judged again on the row it met.
         for (var attempt = 1; ; attempt++)

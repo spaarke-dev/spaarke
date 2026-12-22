@@ -470,8 +470,9 @@ internal sealed class IpRenewalDecisionWriter
         return result;
     }
 
-    /// <summary>The right's, its procedural parent's and its family's standing-instruction data, read as the application (condition 3).</summary>
-    private async Task<IpRenewalStandingFacts> StandingFactsAsync(Guid rightId, CancellationToken ct)
+    /// <summary>The right's, its procedural parent's and its family's standing-instruction data, read as the application (condition 3). Internal
+    /// since task 064h: W3 reads the two scope values from it (<see cref="IpRenewalPeriodRules.ScopeProblem"/>), so the scope is read in one place.</summary>
+    internal async Task<IpRenewalStandingFacts> StandingFactsAsync(Guid rightId, CancellationToken ct)
     {
         var right = await OneAsync(IpRenewalPeriodWriter.RightTable, IpRenewalPeriodWriter.RightIdColumn, rightId,
             [InstructionColumn, FromPeriodColumn, ScopeColumn, ParentColumn, IpRenewalPeriodWriter.RightFamilyColumn], ct).ConfigureAwait(false);

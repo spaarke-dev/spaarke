@@ -86,6 +86,20 @@ M3 note: `TheUpdateRecordNode_IsRefused` still passes on M3, because the renewal
 - `dotnet test tests/Spaarke.ArchTests`: 3,899 passed, 0 failed.
 - `tests/scripts/Set-IpRenewalSchema.Tests.ps1` (Pester): 35 passed, 3 failed. The 3 failures predate this task: `sprk_createdbyperson` (task 063) is in the script but not in the test's expected list or the data-model doc. The `sprk_officetimezone` entries pass. Not fixed here (out of scope); listed below.
 
+## 2. W3 refuses provider scope Off (`ip_renewal.scope_off`)
+
+Requested by rules task 405 (coordinator, 2026-12-21); its own commit.
+
+- **Rule.** Under W3's lease, after the right is reloaded as the application, W3 resolves the right's provider scope with the one helper, `IpFactCodes.ResolveRenewalScope(rightScope, familyScope)`, exactly as W5's standing path does: the right's own value, else its family's, else Engine-managed; an unknown option value is Off (the helper fails closed). Off is refused, final, nothing written: `IpRenewalPeriodRules.ScopeProblem(rightScope, familyScope)` returns `ip_renewal.scope_off`. The constant is W5's (`IpRenewalPeriodRules.ScopeOffCode = IpRenewalDecisionRules.ScopeOffCode`), one spelling.
+- **Engine-managed and Monitor only both write.** Monitor only still records the period; it decides nothing (W5) and plans no instruction Task (the engine).
+- **One read.** W3 reuses W5's read of the scope columns: `IpRenewalDecisionWriter.StandingFactsAsync` is now `internal` and W3 takes `RightScope` and `FamilyScope` from it. It also reads the procedural parent (one extra read per write that W3 does not use); that was preferred to a second scope read.
+- **Every path.** Create, update of an open row, an AlreadyWritten re-send and a closed-row re-send are all refused when the scope is Off, so a re-send after the scope is switched to Off is refused and the right's next renewal date is not touched. A read fault is Unavailable (the existing catch), not a refusal.
+- **Logged** as the other refusals: right id, row id, run id and the code.
+
+Tests: `IpRenewalPeriodWriterTests.Scope` (Off on the right; Off on the family only; an Off family with an Engine-managed or Monitor-only right, which wins and writes; Off right with an Engine-managed family; an unknown value on the right and on the family only; Engine-managed, Monitor only and no scope write; an open period re-sent after Off is refused and not updated) and a theory over `ScopeProblem` in `IpRenewalPeriodRulesTests`.
+
+Mutants: (a) the check dropped: 6 fail in `IpRenewalPeriodWriterTests`; (b) family resolved over right (`ResolveRenewalScope(familyScope, rightScope)`): 8 fail (4 in the rules theory, 4 in the writer tests).
+
 ## Live steps pending (nothing here was applied)
 
 1. **Create the column.** Run `scripts/Set-IpRenewalSchema.ps1 -Apply` on DEV, or import SpaarkeMaster with the solution version bumped. The unpacked source has the attribute, but the solution version was NOT bumped here, so the bump and the live import are still to do.
