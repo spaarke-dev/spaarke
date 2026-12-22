@@ -383,6 +383,13 @@ public sealed partial class IpRenewalDecisionWriterTests
 
     private EntityCollection Query(QueryExpression q)
     {
+        // The re-send's record search (task 064) is the one query with several conditions.
+        if (q.EntityName == IpRenewalDecisionWriter.RecordTable && q.Criteria.Conditions.Count > 1)
+        {
+            _recordSearches.Add(q);
+            return _recordSearchFault is { } fault ? throw fault : Matching(_records.Values.Select(Copy), q);
+        }
+
         var condition = q.Criteria.Conditions.Single();
         var value = (Guid)condition.Values.Single();
         var table = q.EntityName switch

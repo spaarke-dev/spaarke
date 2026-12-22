@@ -50,7 +50,9 @@ internal enum IpRenewalPeriodStanding
 
 /// <summary>
 /// The outcome, the period's row id, a stable code (ids and codes only, ADR-015) and how the period stands. <paramref name="PeriodStanding"/> is
-/// required: every construction states it, never a default. No writer computes it yet, so each answers <see cref="IpRenewalPeriodStanding.Open"/>.
+/// required: every construction states it, never a default. W5's standing entry computes it under the right's lease
+/// (<see cref="IpRenewalDecisionRules.PeriodStandingOf"/>) and W3 passes it through; W5's other entries and every other answer of either writer
+/// state <see cref="IpRenewalPeriodStanding.Open"/>.
 /// </summary>
 internal sealed record IpRenewalWriteResult(IpRenewalWriteOutcome Outcome, Guid RenewalId, string Code, IpRenewalPeriodStanding PeriodStanding);
 
@@ -188,13 +190,14 @@ internal sealed class IpRenewalPeriodWriter
     /// Unavailable: then W3 answers Unavailable <see cref="IpRenewalPeriodRules.StandingPendingCode"/>, so the engine re-sends the period, this
     /// method runs again on the AlreadyWritten re-send, and W5 finds its keyed record and finishes the row (the resume trigger; a process crash
     /// in between is the same: the engine never got a result and re-sends). A standing refusal is final and stays W5's (logged there).
+    /// The one thing taken from W5's answer otherwise is <see cref="IpRenewalWriteResult.PeriodStanding"/> (task 064).
     /// </summary>
     private async Task<IpRenewalWriteResult> HandOffStandingAsync(IpRenewalPeriod period, IpRenewalWriteResult result, CancellationToken ct)
     {
         var standing = await _decisions.RecordStandingDecisionAsync(IpRenewalDecisionInput.ForStanding(result.RenewalId), ct).ConfigureAwait(false);
         return standing.Outcome == IpRenewalWriteOutcome.Unavailable
             ? Unavailable(period, result.RenewalId, IpRenewalPeriodRules.StandingPendingCode, null)
-            : result;
+            : result with { PeriodStanding = standing.PeriodStanding };
     }
 
     private async Task<IpRenewalWriteResult> WritePeriodAsync(IpRenewalPeriod period, CancellationToken ct)

@@ -35,6 +35,26 @@ internal sealed record IpRenewalDecisionRow : IIpRenewalHistoryRow
     public string? OfficeZoneId { get; init; }
 }
 
+/// <summary>The right as W5 reads it, as the application: active, its lifecycle, and, for a Closed right, its closed reason's code (null: no
+/// reason, or it cannot be read).</summary>
+internal sealed record IpRenewalRightStatus(bool Active, long? Lifecycle, string? ClosedReasonCode)
+{
+    /// <summary>The right's lifecycle is Closed.</summary>
+    public bool Closed => Lifecycle == IpStatusRules.ClosedLifecycle;
+
+    /// <summary>For DECISIONS (task 064g, D-21a): the right has lapsed. Fail closed: a Closed right whose closed reason is missing or cannot be
+    /// read counts as lapsed.</summary>
+    public bool LapsedForDecisions => Closed && (ClosedReasonCode is null || LapsedReason);
+
+    /// <summary>For the PERIOD'S STANDING (task 064): the lapse was positively read (Closed, and the reason's code is LAPSED).</summary>
+    public bool LapseRead => Closed && LapsedReason;
+
+    /// <summary>A Closed right whose closed reason could not be read: neither a lapse nor its absence is known.</summary>
+    public bool LapseUnreadable => Closed && ClosedReasonCode is null;
+
+    private bool LapsedReason => string.Equals(ClosedReasonCode, IpRenewalDecisionWriter.LapsedClosedReasonCode, StringComparison.OrdinalIgnoreCase);
+}
+
 /// <summary>
 /// The stored data a standing instruction is derived from, read as the application under the lease (uac-r2 condition 3): the right's
 /// instruction, from-period and scope, its procedural parent's instruction and from-period, and its family's instruction, from-period and scope.
@@ -157,6 +177,10 @@ internal static class IpRenewalDecisionRules
     internal const long ActorUser = 100000000;
     internal const long ActorStanding = 100000001;
 
+    // sprk_outcome values IpFactCodes does not name: Not payable, Cancelled.
+    internal const long OutcomeNotPayable = 100000002;
+    internal const long OutcomeCancelled = 100000004;
+
     // sprk_pipeline: Unprocessed, Reminder sent, Instructed to pay, Instructed to abandon, Paid awaiting receipt, Receipt received, Closed,
     // Abandoned, Lapsed.
     internal const long PipelineInstructedToPay = 100000002;
@@ -232,6 +256,109 @@ internal static class IpRenewalDecisionRules
 
     /// <summary>Retryable: a read or write faulted.</summary>
     internal const string UnavailableCode = IpRenewalPeriodRules.UnavailableCode;
+
+    /// <summary>
+    /// Every stored column <see cref="IsSettled"/> reads, as <c>table.column</c> (uac-r2 switch-on condition 2: each must be field-secured
+    /// before the engine is switched on). Pinned by <c>IpRenewalSettledColumnsFieldSecurityGuardTests</c> to the columns the method reads and to
+    /// the required list <c>scripts/common/IpRenewalExpectedSecuredColumns.psd1</c>.
+    /// </summary>
+    internal static readonly IReadOnlyList<string> SettledColumns =
+    [
+        "sprk_iprenewal.sprk_outcome", "sprk_iprenewal.sprk_decision", "sprk_iprenewal.sprk_decisionactor", "sprk_iprenewal.sprk_pipeline",
+        "sprk_ipright.sprk_lifecycle", "sprk_ipright.sprk_closedreasonid", "sprk_ipclosedreason_ref.sprk_code",
+    ];
+
+    /// <summary>
+    /// The other stored columns of the period and its right that <see cref="PeriodStandingOf"/>'s gates concern (the row's trust, the right's
+    /// state). None produces Settled: each can only keep the answer Open. Period number and periods covered are loaded with the row but not read
+    /// by the classification (the period comes from the row id). Pinned with <see cref="SettledColumns"/> by the same guard.
+    /// </summary>
+    internal static readonly IReadOnlyList<string> OpenOnlyColumns =
+    [
+        "sprk_iprenewal.createdby", "sprk_iprenewal.createdonbehalfby", "sprk_iprenewal.sprk_rightid", "sprk_iprenewal.sprk_designitemid",
+        "sprk_iprenewal.sprk_periodnumber", "sprk_iprenewal.sprk_periodscovered", "sprk_ipright.statecode",
+    ];
+
+    /// <summary>
+    /// Whether the period is finished another way than a standing instruction (agreed with rules-engine-r1): paid, paid by another channel, not
+    /// payable or cancelled; a person's own Abandon (actor User); or a lapse positively read (the row's pipeline Lapsed, or the right Closed
+    /// with a closed reason read as LAPSED). A standing instruction's Abandon is never Settled merely because it is abandoned. Every column it
+    /// reads is in <see cref="SettledColumns"/>.
+    /// </summary>
+    internal static bool IsSettled(IpRenewalDecisionRow row, IpRenewalRightStatus right)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        ArgumentNullException.ThrowIfNull(right);
+        return IpFactCodes.IsPaidOutcome(row.Outcome)
+               || row.Outcome is OutcomeNotPayable or OutcomeCancelled
+               || (row.Decision == DecisionAbandon && row.DecisionActor == ActorUser)
+               || row.Pipeline == PipelineLapsed
+               || right.LapseRead;
+    }
+
+    /// <summary>
+    /// THE classification of a period (<see cref="IpRenewalPeriodStanding"/>), in this order: no row, an untrusted row (<see cref="TrustedPeriod"/>)
+    /// or a right that is not active is Open; then Settled (<see cref="IsSettled"/>), before scope and instruction; then an unreadable closed
+    /// reason is Open; then StandingAbandoned when the data's standing decision is DO_NOT_RENEW, the row holds it (Abandon, actor Standing
+    /// instruction, outcome Abandoned) and W5's own record is intact; everything else is Open.
+    /// </summary>
+    /// <param name="row">The row as judged, or as this call wrote it (<see cref="AfterWrite"/>).</param>
+    /// <param name="me">The application's <c>systemuserid</c>.</param>
+    /// <param name="right">The row's right.</param>
+    /// <param name="derivedDecision">What the right's data decides for the period (<see cref="StandingDecisionOf"/>; null: nothing).</param>
+    /// <param name="recordIntact">W5's own record of the row's standing decision is intact.</param>
+    internal static IpRenewalPeriodStanding PeriodStandingOf(
+        IpRenewalDecisionRow? row, Guid me, IpRenewalRightStatus? right, string? derivedDecision, bool recordIntact)
+    {
+        if (row is null || right is not { Active: true } || TrustedPeriod(row, me) is null)
+            return IpRenewalPeriodStanding.Open;
+        if (IsSettled(row, right))
+            return IpRenewalPeriodStanding.Settled;
+
+        return !right.LapseUnreadable
+               && derivedDecision == IpRenewalDecisionKey.DoNotRenew
+               && row.Decision == DecisionAbandon
+               && row.DecisionActor == ActorStanding
+               && row.Outcome == IpFactCodes.OutcomeAbandoned
+               && recordIntact
+            ? IpRenewalPeriodStanding.StandingAbandoned
+            : IpRenewalPeriodStanding.Open;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="record"/> is an intact standing DO_NOT_RENEW record of <paramref name="row"/>'s current decision, for a re-send,
+    /// where the id cannot be recomputed from the row (the sweep design's pairing rule): the same decided-on; the record's id is the one its own
+    /// transition facts rebuild for THIS renewal; and it passes the same checks as any standing record (<see cref="StandingRecordProblem"/>).
+    /// </summary>
+    internal static bool IsStandingAbandonRecordOf(
+        IpRenewalDecisionRow row, IpRenewalDecisionRecordFacts record, Guid rightId, Guid recordWriter)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        ArgumentNullException.ThrowIfNull(record);
+        return row.DecidedOn is { } on
+               && record.DecidedOn == IpRenewalDecisionKey.ToStoredSecond(on)
+               && IpRenewalDecisionKey.StandingRecordIdOfFacts(
+                   row.Id, record.PriorDecisionFact, record.PriorDecidedOnFact, IpRenewalDecisionKey.DoNotRenew) is { } expected
+               && RecordFactsProblem(
+                   record, expected, IpRenewalDecisionKey.StandingActionCodeOf(IpRenewalDecisionKey.DoNotRenew),
+                   personDecides: false, rightId, recordWriter) is null;
+    }
+
+    /// <summary>The row as a written verdict leaves it, in the columns the classification reads: a column the verdict does not name is as read.</summary>
+    internal static IpRenewalDecisionRow AfterWrite(IpRenewalDecisionRow row, IReadOnlyDictionary<string, object?> columns)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        ArgumentNullException.ThrowIfNull(columns);
+        long? Written(string column, long? read) => columns.TryGetValue(column, out var value) ? (value as OptionSetValue)?.Value : read;
+        return row with
+        {
+            Outcome = Written(OutcomeColumn, row.Outcome),
+            Decision = Written(DecisionColumn, row.Decision),
+            DecisionActor = Written(DecisionActorColumn, row.DecisionActor),
+            Pipeline = Written(PipelineColumn, row.Pipeline),
+            DecidedOn = columns.TryGetValue(DecidedOnColumn, out var on) ? on as DateTime? : row.DecidedOn,
+        };
+    }
 
     /// <summary>
     /// The period of a trusted row (uac-r2 condition 2): created by the application (<see cref="IpRenewalHistory.CreatedByApplication"/>) and

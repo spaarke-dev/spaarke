@@ -226,7 +226,8 @@ public sealed partial class IpRenewalDecisionWriterTests
         Option(Row, "sprk_outcome").Should().Be(IpFactCodes.OutcomeAbandoned);
 
         var repeat = await Standing();
-        repeat.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.AlreadyWritten, Renewal, IpRenewalDecisionRules.AlreadyWrittenCode, IpRenewalPeriodStanding.Open));
+        repeat.Should().Be(new IpRenewalWriteResult(
+            IpRenewalWriteOutcome.AlreadyWritten, Renewal, IpRenewalDecisionRules.AlreadyWrittenCode, IpRenewalPeriodStanding.StandingAbandoned));
         _standingRecords.Requests.Should().HaveCount(2, "the repeat judges the row first and writes no record");
         _standingRecords.Creates.Should().Be(1);
         _transactions.Should().HaveCount(2, "the crashed attempt and the resume; the repeat writes nothing");

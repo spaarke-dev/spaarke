@@ -33,6 +33,11 @@ namespace Sprk.Bff.Api.Services.Ip.Renewals;
 /// <para><b>Resume</b> (condition 2). A crash or fault after (d) leaves the record and an undecided row. W3's hand-off answers the engine
 /// Unavailable <c>ip_renewal.standing_pending</c> whenever this path is Unavailable, so the engine re-sends the period, W3 runs again (AlreadyWritten)
 /// and its hand-off re-runs this path, which finds the record at the keyed id (no second record) and finishes the row.</para>
+/// <para><b>Period standing</b> (task 064, agreed with rules-engine-r1). The standing entry answers
+/// <see cref="IpRenewalWriteResult.PeriodStanding"/> from the row it judged, or the row it wrote, and the right's status
+/// (<see cref="IpRenewalDecisionRules.PeriodStandingOf"/>). On an AlreadyWritten do-not-renew, where the record's id cannot be recomputed from the
+/// row, one query must find exactly one intact record (<see cref="HasOneStandingAbandonRecordAsync"/>); a fault there is Unavailable, as any
+/// fault. The other two entries, and every refusal before the row is trusted, answer Open.</para>
 /// <para><b>Refused after the record</b> (condition 3): a coded, counted Warning
 /// (<see cref="IpRenewalDecisionRules.StandingRecordUnappliedCode"/>, <c>ip.renewal.standing_record_unapplied</c>) naming the record id and the
 /// renewal id. The record is ignored by every consumer (064f needs the row's outcome and the record together); the row stays the truth.</para>
@@ -103,6 +108,15 @@ internal sealed class IpRenewalDecisionWriter
 
     private const string ClosedReasonCodeColumn = "sprk_code";
     private const string ClosedReasonIdColumn = "sprk_ipclosedreason_refid";
+
+    /// <summary>The most records the re-send's record query reads; a full page is not judged (Open).</summary>
+    internal const int StandingRecordPageSize = 20;
+
+    private static readonly string[] RecordColumns =
+    [
+        IpRenewalPeriodWriter.CreatedByColumn, IpRenewalPeriodWriter.CreatedOnBehalfByColumn, RecordRightColumn, RecordActionCodeColumn,
+        RecordConfirmedByColumn, RecordDecidedOnColumn, RecordFactSnapshotColumn,
+    ];
 
     private readonly IGenericEntityService _entities;
     private readonly IScheduledJobLease _lease;
@@ -245,20 +259,27 @@ internal sealed class IpRenewalDecisionWriter
                 }
 
                 // Task 064g (D-21a): a lapsed right closes the decision, on either signal (the row's pipeline, or the right's closed reason).
-                var row = read with { RightLapsed = right.Lapsed };
+                var row = read with { RightLapsed = right.LapsedForDecisions };
 
                 // (3) The proof: the engine's keyed record (closure), the engine's confirmation of the closed Task (outcome), or the standing
                 // decision derived from the right's data and IP's own keyed record, read back (standing).
                 IpRenewalDecisionVerdict verdict;
+                string? standingDecision = null;
                 if (input.Entry == IpRenewalDecisionEntry.Standing)
                 {
                     var derived = IpRenewalDecisionRules.StandingDecisionOf(await StandingFactsAsync(rightId, ct).ConfigureAwait(false), period);
                     if (derived.Decision is not { } standing)
                     {
-                        return derived.Code == IpRenewalDecisionRules.ScopeOffCode
-                            ? Unapplied(standingRecord, Refused(input, derived.Code))
-                            : Unapplied(standingRecord, Done(IpRenewalWriteOutcome.NotDecided, input, rightId, derived.Code));
+                        var undecided = derived.Code == IpRenewalDecisionRules.ScopeOffCode
+                            ? Refused(input, derived.Code)
+                            : Done(IpRenewalWriteOutcome.NotDecided, input, rightId, derived.Code);
+                        return Unapplied(standingRecord, undecided) with
+                        {
+                            PeriodStanding = IpRenewalDecisionRules.PeriodStandingOf(row, me, right, derivedDecision: null, recordIntact: false),
+                        };
                     }
+
+                    standingDecision = standing;
 
                     // ONE instant for the record and the row (uac-r2 check of 5785d7d1fd, K), as Dataverse stores it, strictly after the row's
                     // (task 064g: each change gets its own stamp, so its own key).
@@ -383,17 +404,22 @@ internal sealed class IpRenewalDecisionWriter
                     }
                 }
 
+                // Standing entry, nothing to write: how the period stands on the row as judged. Read before any result is logged.
+                var periodStanding = input.Entry == IpRenewalDecisionEntry.Standing && verdict.Kind != IpRenewalDecisionVerdictKind.Write
+                    ? await JudgedPeriodStandingAsync(row, me, right, standingDecision, rightId, ct).ConfigureAwait(false)
+                    : IpRenewalPeriodStanding.Open;
+
                 switch (verdict.Kind)
                 {
                     // A standing instruction meeting a period that is already closed (paid by another channel, say) has nothing to decide; only
                     // after its record is written is a closed row a refusal (condition 3).
                     case IpRenewalDecisionVerdictKind.Refuse when input.Entry == IpRenewalDecisionEntry.Standing && standingRecord is null
                                                                   && verdict.Code == IpRenewalDecisionRules.DecisionClosedCode:
-                        return Done(IpRenewalWriteOutcome.NotDecided, input, rightId, verdict.Code);
+                        return Done(IpRenewalWriteOutcome.NotDecided, input, rightId, verdict.Code) with { PeriodStanding = periodStanding };
                     case IpRenewalDecisionVerdictKind.Refuse:
-                        return Unapplied(standingRecord, Refused(input, verdict.Code));
+                        return Unapplied(standingRecord, Refused(input, verdict.Code)) with { PeriodStanding = periodStanding };
                     case IpRenewalDecisionVerdictKind.AlreadyWritten:
-                        return Done(IpRenewalWriteOutcome.AlreadyWritten, input, rightId, verdict.Code);
+                        return Done(IpRenewalWriteOutcome.AlreadyWritten, input, rightId, verdict.Code) with { PeriodStanding = periodStanding };
                     case IpRenewalDecisionVerdictKind.NothingToDecide:
                         if (verdict.Code == IpRenewalDecisionRules.StandingSkipUserDecidedCode)
                         {
@@ -403,7 +429,10 @@ internal sealed class IpRenewalDecisionWriter
                             OntologyWriterTelemetry.RecordIpRenewalStandingSkip(verdict.Code);
                         }
 
-                        return Unapplied(standingRecord, Done(IpRenewalWriteOutcome.NotDecided, input, rightId, verdict.Code));
+                        return Unapplied(standingRecord, Done(IpRenewalWriteOutcome.NotDecided, input, rightId, verdict.Code)) with
+                        {
+                            PeriodStanding = periodStanding,
+                        };
                 }
 
                 // (7) One transaction, conditional on the version read in (2). Without a version no condition can be set: nothing is written
@@ -441,7 +470,14 @@ internal sealed class IpRenewalDecisionWriter
                     OntologyWriterTelemetry.RecordIpRenewalLapseDateNoZone(IpRenewalDecisionRules.LapseDateNoZoneCode);
                 }
 
-                return Done(IpRenewalWriteOutcome.Written, input, rightId, verdict.Code);
+                // The state written, not the state read. The standing entry's record was read back and checked above.
+                return Done(IpRenewalWriteOutcome.Written, input, rightId, verdict.Code) with
+                {
+                    PeriodStanding = input.Entry == IpRenewalDecisionEntry.Standing
+                        ? IpRenewalDecisionRules.PeriodStandingOf(
+                            IpRenewalDecisionRules.AfterWrite(row, verdict.Columns), me, right, standingDecision, recordIntact: true)
+                        : IpRenewalPeriodStanding.Open,
+                };
             }
         }
         catch (Exception ex) when (attemptedRecord is { } attempted && (ex is not OperationCanceledException || !ct.IsCancellationRequested))
@@ -449,6 +485,44 @@ internal sealed class IpRenewalDecisionWriter
             // Any fault after the record write was attempted: the record may exist with no row (uac-r2 review 2, K): counted.
             return Unapplied(standingRecord ?? attempted, Unavailable(input, IpRenewalDecisionRules.UnavailableCode, ex));
         }
+    }
+
+    /// <summary>
+    /// The period's standing on the row as judged, when nothing is written. The record is read only where it can change the answer (a standing
+    /// do-not-renew the row already holds).
+    /// </summary>
+    private async Task<IpRenewalPeriodStanding> JudgedPeriodStandingAsync(
+        IpRenewalDecisionRow row, Guid me, IpRenewalRightStatus right, string? standingDecision, Guid rightId, CancellationToken ct)
+    {
+        var ifIntact = IpRenewalDecisionRules.PeriodStandingOf(row, me, right, standingDecision, recordIntact: true);
+        return ifIntact == IpRenewalPeriodStanding.StandingAbandoned
+               && !await HasOneStandingAbandonRecordAsync(row, rightId, ct).ConfigureAwait(false)
+            ? IpRenewalPeriodStanding.Open
+            : ifIntact;
+    }
+
+    /// <summary>
+    /// Whether exactly ONE intact standing do-not-renew record pairs with the row's current decision. The record table has no renewal column
+    /// (the renewal is in the fact snapshot), so the query is by the right, the action code, the decided-on and the record writer as creator,
+    /// and each row is matched to the renewal in code (<see cref="IpRenewalDecisionRules.IsStandingAbandonRecordOf"/>). None, several, or a full
+    /// page is false. A fault propagates (Unavailable).
+    /// </summary>
+    private async Task<bool> HasOneStandingAbandonRecordAsync(IpRenewalDecisionRow row, Guid rightId, CancellationToken ct)
+    {
+        if (row.DecidedOn is not { } decidedOn)
+            return false;
+
+        var writer = await _recordWriterIdentity(ct).ConfigureAwait(false);
+        var query = new QueryExpression(RecordTable) { ColumnSet = new ColumnSet(RecordColumns), TopCount = StandingRecordPageSize };
+        query.Criteria.AddCondition(RecordRightColumn, ConditionOperator.Equal, rightId);
+        query.Criteria.AddCondition(RecordActionCodeColumn, ConditionOperator.Equal,
+            IpRenewalDecisionKey.StandingActionCodeOf(IpRenewalDecisionKey.DoNotRenew));
+        query.Criteria.AddCondition(RecordDecidedOnColumn, ConditionOperator.Equal, IpRenewalDecisionKey.ToStoredSecond(decidedOn));
+        query.Criteria.AddCondition(IpRenewalPeriodWriter.CreatedByColumn, ConditionOperator.Equal, writer);
+        var found = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities;
+        return found is not null
+               && found.Count < StandingRecordPageSize
+               && found.Count(e => IpRenewalDecisionRules.IsStandingAbandonRecordOf(row, RecordFactsOf(e), rightId, writer)) == 1;
     }
 
     /// <summary>Renews the right's lease before a write (uac-r2 review 2 of 064a, K): false when this holder no longer has it. A store
@@ -540,39 +614,36 @@ internal sealed class IpRenewalDecisionWriter
         };
     }
 
-    /// <summary>The right's status as the application reads it: active (statecode 0), and lapsed (task 064g, D-21a): its lifecycle Closed
-    /// and its closed reason <see cref="LapsedClosedReasonCode"/>. Fail closed: a Closed right whose closed reason is missing or cannot be read
-    /// counts as lapsed. Null when there is no such right.</summary>
-    private async Task<(bool Active, bool Lapsed)?> RightStatusAsync(Guid rightId, CancellationToken ct)
+    /// <summary>The right's status as the application reads it: active (statecode 0), its lifecycle, and for a Closed right its closed
+    /// reason's code (null when the reason is missing or cannot be read; <see cref="IpRenewalRightStatus"/> says what each judgement makes of
+    /// that). Null when there is no such right.</summary>
+    private async Task<IpRenewalRightStatus?> RightStatusAsync(Guid rightId, CancellationToken ct)
     {
         var e = await OneAsync(IpRenewalPeriodWriter.RightTable, IpRenewalPeriodWriter.RightIdColumn, rightId,
             [IpRenewalPeriodWriter.RightStateColumn, IpStatusRules.LifecycleColumn, IpStatusRules.ClosedReasonColumn], ct).ConfigureAwait(false);
         if (e is null)
             return null;
         var active = e.GetAttributeValue<OptionSetValue>(IpRenewalPeriodWriter.RightStateColumn)?.Value == 0;
-        if (e.GetAttributeValue<OptionSetValue>(IpStatusRules.LifecycleColumn)?.Value != IpStatusRules.ClosedLifecycle)
-            return (active, false);
+        var lifecycle = e.GetAttributeValue<OptionSetValue>(IpStatusRules.LifecycleColumn)?.Value;
+        if (lifecycle != IpStatusRules.ClosedLifecycle)
+            return new IpRenewalRightStatus(active, lifecycle, null);
 
         var reason = e.GetAttributeValue<EntityReference>(IpStatusRules.ClosedReasonColumn)?.Id is { } reasonId
             ? await OneAsync(IpStatusRules.ClosedReasonTable, ClosedReasonIdColumn, reasonId, [ClosedReasonCodeColumn], ct).ConfigureAwait(false)
             : null;
-        var code = reason?.GetAttributeValue<string>(ClosedReasonCodeColumn);
-        return (active, code is null || string.Equals(code, LapsedClosedReasonCode, StringComparison.OrdinalIgnoreCase));
+        return new IpRenewalRightStatus(active, lifecycle, reason?.GetAttributeValue<string>(ClosedReasonCodeColumn));
     }
 
     private async Task<IpRenewalDecisionRecordFacts?> RecordAsync(Guid recordId, CancellationToken ct)
     {
-        var query = new QueryExpression(RecordTable)
-        {
-            ColumnSet = new ColumnSet(
-                IpRenewalPeriodWriter.CreatedByColumn, IpRenewalPeriodWriter.CreatedOnBehalfByColumn, RecordRightColumn, RecordActionCodeColumn,
-                RecordConfirmedByColumn, RecordDecidedOnColumn, RecordFactSnapshotColumn),
-            TopCount = 1,
-        };
+        var query = new QueryExpression(RecordTable) { ColumnSet = new ColumnSet(RecordColumns), TopCount = 1 };
         query.Criteria.AddCondition(RecordIdColumn, ConditionOperator.Equal, recordId);
         var e = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities.FirstOrDefault();
-        if (e is null)
-            return null;
+        return e is null ? null : RecordFactsOf(e);
+    }
+
+    private static IpRenewalDecisionRecordFacts RecordFactsOf(Entity e)
+    {
         var (prior, priorOn) = IpRenewalDecisionRules.TransitionFactsOf(e.GetAttributeValue<string>(RecordFactSnapshotColumn));
         return new IpRenewalDecisionRecordFacts(
             e.Id,
