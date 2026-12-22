@@ -200,6 +200,7 @@ describe('documented codes', () => {
     'renewal_decision_required',
     'renewal_state_unavailable',
     'renewal_missing',
+    'renewal_untrusted',
     'renewal_already_paid',
     'renewal_not_recorded',
     'renewal_refused',
@@ -207,7 +208,7 @@ describe('documented codes', () => {
     'record_missing',
     'record_untrusted',
     'closed_task_reopened',
-    'closed_before_renewals',
+    'closed_without_renewal_record',
   ].map(code => `rules.closure.${code}`);
   const others = ['rules.close.outcome_not_in_catalog', 'rules.close.task_type_not_in_catalog'];
   const reasons = [
@@ -240,18 +241,45 @@ describe('documented codes', () => {
     expect(missing).toEqual([]);
   });
 
-  it.each(['renewal_not_recorded', 'renewal_refused', 'record_mismatch', 'record_missing', 'closed_before_renewals'])(
-    '%s says the Task is closed and its payment is not recorded',
+  it.each([
+    'renewal_not_recorded',
+    'renewal_refused',
+    'record_mismatch',
+    'record_missing',
+    'closed_without_renewal_record',
+  ])('%s says the Task is closed and its payment is not recorded', code => {
+    const message = messageForFailure(500, `rules.closure.${code}`, null);
+    expect(message).toMatch(/Task (was|is) (already )?(closed|completed)/);
+    expect(message).toMatch(/isn't recorded|wasn't recorded/);
+  });
+
+  it.each(['renewal_missing', 'renewal_untrusted'])(
+    '%s says nothing was closed and the renewal record needs correcting',
     code => {
-      const message = messageForFailure(500, `rules.closure.${code}`, null);
-      expect(message).toMatch(/Task (was|is) (already )?(closed|completed)/);
-      expect(message).toMatch(/isn't recorded|wasn't recorded/);
-    },
+      const message = messageForFailure(409, `rules.closure.${code}`, null);
+      expect(message).toMatch(/nothing was closed/);
+      expect(message).toMatch(/needs correcting before this can be recorded as paid/);
+    }
   );
+
+  it('a paid period says so, and that the Task can only be closed as Completed', () => {
+    expect(messageForFailure(409, 'rules.closure.renewal_already_paid', null)).toBe(
+      'The fee for this period is already recorded as paid, so this Task can only be closed as Completed.'
+    );
+  });
+
+  it('a Task closed without a renewal record says to reopen it, and gives no reason that may not be the real one', () => {
+    const message = messageForFailure(409, 'rules.closure.closed_without_renewal_record', null);
+    expect(message).toMatch(/Reopen it and close it again, or ask an administrator/);
+    expect(message).not.toMatch(/switched on|before renewals/);
+  });
 
   it('no renewal or close-record sentence asks for a reload, which would not change the answer', () => {
     for (const code of closureCodes.filter(c => /renewal|record_|reopened/.test(c))) {
-      expect({ code, reload: /reload|refresh/i.test(messageForFailure(500, code, null)) }).toEqual({ code, reload: false });
+      expect({ code, reload: /reload|refresh/i.test(messageForFailure(500, code, null)) }).toEqual({
+        code,
+        reload: false,
+      });
     }
   });
 
@@ -286,8 +314,35 @@ describe('wording', () => {
   });
 
   it('closeNotes says when the renewal was already recorded as paid', () => {
-    const paid = { taskId: TASK, outcome: 'Completed', status: 'Completed', siblingsClosed: 0, siblingsAwaitingConfirmation: 0, completion: 'Enqueued', repeated: false, renewalAlreadyPaid: true };
-    expect(closeNotes(paid)).toEqual(['The renewal was already recorded as paid, so its payment date was not changed.']);
+    const paid = {
+      taskId: TASK,
+      outcome: 'Completed',
+      status: 'Completed',
+      siblingsClosed: 0,
+      siblingsAwaitingConfirmation: 0,
+      completion: 'Enqueued',
+      repeated: false,
+      renewalAlreadyPaid: true,
+    };
+    expect(closeNotes(paid)).toEqual([
+      'The renewal was already recorded as paid, so its payment date was not changed.',
+    ]);
+  });
+
+  it('closeNotes says when the renewal record needs correcting and the period is still open', () => {
+    const closed = {
+      taskId: TASK,
+      outcome: 'Waived',
+      status: 'Closed',
+      siblingsClosed: 0,
+      siblingsAwaitingConfirmation: 0,
+      completion: 'NothingToRecord',
+      repeated: false,
+    };
+    expect(closeNotes({ ...closed, renewalRecordNeedsCorrection: true })).toEqual([
+      'The renewal record for this period needs correcting, and the period is still open. Ask an administrator to check the renewal.',
+    ]);
+    expect(closeNotes(closed)).toEqual([]);
   });
 
   it('closeNotes words the siblings the close touched', () => {

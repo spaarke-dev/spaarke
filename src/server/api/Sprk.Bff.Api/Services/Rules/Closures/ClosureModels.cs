@@ -121,8 +121,15 @@ internal static class ClosureCodes
     /// <summary>Task 405b: the close was written and IP refused to record the period as paid (<c>reasonCode</c>: IP's code). No completion Action.</summary>
     internal const string RenewalRefused = "rules.closure.renewal_refused";
 
-    /// <summary>Task 405b (uac-r2 item 6): IP has no trusted renewal row for the Task's right and period, so nothing could be told it is paid. Nothing is written.</summary>
+    /// <summary>
+    /// Task 405b (uac-r2 item 6 and the ruling after it): IP has no renewal row for the Task's right and period, so a close as Completed is refused until the
+    /// renewal record is corrected. Nothing is written. Also the logged and recorded reason of a close as another outcome, which goes through
+    /// (<see cref="TaskCloseResponse.RenewalRecordNeedsCorrection"/>).
+    /// </summary>
     internal const string RenewalMissing = "rules.closure.renewal_missing";
+
+    /// <summary>As <see cref="RenewalMissing"/>, for a row that is there but is not this application's own row of that right and period.</summary>
+    internal const string RenewalUntrusted = "rules.closure.renewal_untrusted";
 
     /// <summary>Task 405b (uac-r2 item 3): IP already shows the period paid, so its Task is closed as Completed and no other way. Nothing is written.</summary>
     internal const string RenewalAlreadyPaid = "rules.closure.renewal_already_paid";
@@ -134,10 +141,10 @@ internal static class ClosureCodes
     internal const string ClosedTaskReopened = "rules.closure.closed_task_reopened";
 
     /// <summary>
-    /// Task 405b (uac-r2 item 5): the Task was closed on this route while renewals were switched off, so it has no closure record. It needs confirming.
-    /// Nothing is recorded.
+    /// Task 405b (uac-r2 item 5 and the ruling after it): a repeat of a close this route wrote without a closure record: renewals were switched off then, or
+    /// IP showed the period paid then and does not now. A Task that is opened again closes with a record. Nothing is recorded.
     /// </summary>
-    internal const string ClosedBeforeRenewals = "rules.closure.closed_before_renewals";
+    internal const string ClosedWithoutRenewalRecord = "rules.closure.closed_without_renewal_record";
 
     /// <summary>
     /// Task 405b: a repeat of a close already written does not match the Task's closure record (outcome, person or date). The record is left as it is.
@@ -221,10 +228,15 @@ public sealed record TaskBulkCloseItem(Guid? TaskId, string? Outcome, Guid? Righ
 /// <param name="SiblingsNotClosed">uac-r2 409a K3: rows marked as the Task's siblings that the close left open because the engine's stored block plan does not name them, or is not available.</param>
 /// <param name="SiblingsNotClosedCode">Why (<see cref="ClosureCodes.BlockPlanUnavailable"/> or <see cref="ClosureCodes.SiblingNotInPlan"/>); null when none was left open.</param>
 /// <param name="RenewalAlreadyPaid">Task 405b: true when IP already showed the renewal's period paid, so its paid date and person were left as they are. Omitted otherwise.</param>
+/// <param name="RenewalRecordNeedsCorrection">
+/// Task 405b: true when a renewal Task was closed as another outcome than Completed while IP's renewal row of its period was missing or not trusted: that
+/// record needs correcting, and the period is still open. Omitted otherwise.
+/// </param>
 public sealed record TaskCloseResponse(
     Guid TaskId, string Outcome, string Status, int SiblingsClosed, int SiblingsAwaitingConfirmation, string Completion, Guid? CompletionActionId, bool Repeated,
     int SiblingsNotClosed = 0, string? SiblingsNotClosedCode = null,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool RenewalAlreadyPaid = false);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool RenewalAlreadyPaid = false,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool RenewalRecordNeedsCorrection = false);
 
 /// <summary>One item's answer in a bulk close.</summary>
 /// <param name="TaskId">The Task the item named.</param>

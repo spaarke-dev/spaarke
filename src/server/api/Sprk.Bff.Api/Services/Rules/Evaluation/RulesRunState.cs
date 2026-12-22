@@ -65,7 +65,12 @@ public sealed record RunConfirmation(Guid ConfirmedBy, string IntentId, Guid Tas
 /// Task 405b: the close a closure record records: the renewal Task, the member key its intent key binds, the outcome's catalog name, the completion
 /// date (<c>yyyy-MM-dd</c>) and the closer (the checked caller's systemuser, never the request's). The right is <see cref="RulesRunState.RightId"/>.
 /// </summary>
-public sealed record RunClosure(Guid TaskId, string MemberKey, string Outcome, string CompletedOn, Guid ClosedBy);
+/// <param name="RenewalRowProblem">
+/// Set when the close went through as another outcome than Completed although IP's renewal row of the period was missing or not trusted: the stable code
+/// that says which (<c>rules.closure.renewal_missing</c>, <c>rules.closure.renewal_untrusted</c>). Such a close says nothing about whether the period is
+/// paid. Null: the row was read and trusted.
+/// </param>
+public sealed record RunClosure(Guid TaskId, string MemberKey, string Outcome, string CompletedOn, Guid ClosedBy, string? RenewalRowProblem = null);
 
 /// <summary>
 /// The stored form of one rules run (<c>sprk_processingjob.sprk_result</c>, job type RulesEvaluation; FR-17, task 106's constraint: the

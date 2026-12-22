@@ -271,7 +271,7 @@ public sealed class ClosureAuthTests : IAsyncLifetime
     [Theory(DisplayName = "405b auth: each renewal refusal is its status, its code and IP's code alone; no fact value, no person, no renewal id")]
     [InlineData("abandoned", 400, ClosureCodes.RenewalDecisionRequired)]
     [InlineData("state unreadable", 503, ClosureCodes.RenewalStateUnavailable)]
-    [InlineData("no renewal row", 422, ClosureCodes.RenewalMissing)]
+    [InlineData("no renewal row", 409, ClosureCodes.RenewalMissing)]
     [InlineData("paid and not applicable", 409, ClosureCodes.RenewalAlreadyPaid)]
     [InlineData("ip unavailable", 503, ClosureCodes.RenewalNotRecorded)]
     [InlineData("ip refuses", 422, ClosureCodes.RenewalRefused)]

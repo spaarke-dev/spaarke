@@ -45,6 +45,8 @@ export interface DocketCloseResult {
   siblingsNotClosedCode?: string | null;
   /** True when the renewal was already recorded as paid, so its payment was left as it is. Absent otherwise. */
   renewalAlreadyPaid?: boolean;
+  /** True when the Task was closed although the renewal record of its period needs correcting, so the period is still open. Absent otherwise. */
+  renewalRecordNeedsCorrection?: boolean;
 }
 
 /** `TaskConfirmResponse`. */
@@ -184,10 +186,14 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
   // Renewal Tasks (task 405b): closing one as Completed records the renewal as paid
   'rules.closure.renewal_decision_required':
     "A renewal Task can't be closed as Abandoned here. Record the decision not to renew instead.",
-  'rules.closure.renewal_state_unavailable': "The renewal couldn't be checked right now, so nothing was closed. Try again.",
+  'rules.closure.renewal_state_unavailable':
+    "The renewal couldn't be checked right now, so nothing was closed. Try again.",
   'rules.closure.renewal_missing':
-    'There is no renewal record for the period this Task is for, so nothing was closed. Ask an administrator to check the renewal.',
-  'rules.closure.renewal_already_paid': 'This renewal is already recorded as paid, so its Task can be closed only as Completed.',
+    "There is no renewal record for this Task's period, so nothing was closed. The renewal record needs correcting before this can be recorded as paid. Ask an administrator to check the renewal.",
+  'rules.closure.renewal_untrusted':
+    "The renewal record for this Task's period couldn't be verified, so nothing was closed. It needs correcting before this can be recorded as paid. Ask an administrator to check the renewal.",
+  'rules.closure.renewal_already_paid':
+    'The fee for this period is already recorded as paid, so this Task can only be closed as Completed.',
   'rules.closure.renewal_not_recorded':
     "The Task was closed, but the renewal isn't recorded as paid yet. Close it again with the same outcome to retry.",
   'rules.closure.renewal_refused':
@@ -200,8 +206,8 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
     "The record of this Task's close couldn't be verified, so this can't be finished here. Ask an administrator to check the renewal.",
   'rules.closure.closed_task_reopened':
     'This Task was closed before and then opened again. Ask an administrator to check it before it is closed again.',
-  'rules.closure.closed_before_renewals':
-    "The Task was closed before renewals were switched on, so its payment isn't recorded. Ask an administrator to confirm the renewal.",
+  'rules.closure.closed_without_renewal_record':
+    "This Task was closed without a renewal record, so its payment isn't recorded. Reopen it and close it again, or ask an administrator to check the renewal.",
   // Server side
   'rules.closure.completion_not_enqueued':
     "The Task was closed, but its next steps didn't start. Close it again with the same outcome to retry them.",
@@ -380,7 +386,12 @@ export function messageForBulkItem(item: DocketBulkItemResult): string {
 export function closeNotes(close: DocketCloseResult): string[] {
   const notes: string[] = [];
   if (close.repeated) notes.push('It was already closed with this outcome.');
-  if (close.renewalAlreadyPaid) notes.push('The renewal was already recorded as paid, so its payment date was not changed.');
+  if (close.renewalAlreadyPaid)
+    notes.push('The renewal was already recorded as paid, so its payment date was not changed.');
+  if (close.renewalRecordNeedsCorrection)
+    notes.push(
+      'The renewal record for this period needs correcting, and the period is still open. Ask an administrator to check the renewal.'
+    );
   if (close.siblingsClosed > 0) {
     notes.push(
       close.siblingsClosed === 1

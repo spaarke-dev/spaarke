@@ -336,7 +336,7 @@ internal sealed partial class ClosureService
 
                 return await RecordCompletionAsync(taskId, action, rightId, outcome, resumed.Close?.PaidOn ?? closedOn, release.Catalog, choice,
                         new SiblingCounts(0, 0, 0, null), repeated: true, correlationId, period: actionPeriod,
-                        renewalAlreadyPaid: resumed.Close?.AlreadyPaid == true, resuming.Token)
+                        renewalAlreadyPaid: resumed.Close?.AlreadyPaid == true, renewalRecordNeedsCorrection: resumed.RowProblem is not null, resuming.Token)
                     .ConfigureAwait(false);
             }
 
@@ -461,6 +461,12 @@ internal sealed partial class ClosureService
                 taskId, openRecord.Closure.ClosedBy, renewal.Close.Closure.ClosedBy);
         }
 
+        if (renewal.RowProblem is { } rowProblem)
+        {
+            _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: closed as {Outcome}; IP's renewal row of its period needs correcting ({Code}) and the period is still open.",
+                taskId, outcome, rowProblem);
+        }
+
         // Task 405b: IP's outcome recorded, before the completion Action. The record was completed by the write above.
         if (await FinishRenewalAsync(renewal.Close is { } closed ? closed with { OpenRecord = null } : null, closing.Token).ConfigureAwait(false) is { } renewalStopped)
             return renewalStopped;
@@ -468,7 +474,7 @@ internal sealed partial class ClosureService
         // (8) The completion Action (claim-idempotent); a failure keeps the close (decision 2).
         return await RecordCompletionAsync(taskId, action, rightId, outcome, completedOn, release.Catalog, choice,
                 new SiblingCounts(siblings.Count, awaitingConfirmation, notClosed, notClosedCode), repeated: false, correlationId, period: actionPeriod,
-                renewalAlreadyPaid: renewal.Close?.AlreadyPaid == true, closing.Token)
+                renewalAlreadyPaid: renewal.Close?.AlreadyPaid == true, renewalRecordNeedsCorrection: renewal.RowProblem is not null, closing.Token)
             .ConfigureAwait(false);
     }
 
@@ -511,7 +517,7 @@ internal sealed partial class ClosureService
     /// <param name="afterWrite">Never the request's token (<see cref="AfterWriteLimit"/>): when it ends, the completion Action was not enqueued.</param>
     private async Task<ClosureResult> RecordCompletionAsync(
         Guid taskId, Guid checkedAction, Guid rightId, ContentCompletionOutcome outcome, DateOnly completedOn, CatalogSet catalog, int choice,
-        SiblingCounts siblings, bool repeated, string correlationId, int? period, bool renewalAlreadyPaid, CancellationToken afterWrite)
+        SiblingCounts siblings, bool repeated, string correlationId, int? period, bool renewalAlreadyPaid, bool renewalRecordNeedsCorrection, CancellationToken afterWrite)
     {
         CompletionRecordResult recorded;
         try
@@ -542,7 +548,8 @@ internal sealed partial class ClosureService
             taskId, outcome, siblings.Closed, recorded.State);
         return ClosureResult.Ok(new TaskCloseResponse(
             taskId, outcome.ToString(), EventStatusCode.GetDisplayName(EngineEventWriter.ClosureStatusFor(choice)), siblings.Closed, siblings.AwaitingConfirmation,
-            recorded.State.ToString(), recorded.ActionEventId, repeated, siblings.NotClosed, siblings.NotClosedCode, renewalAlreadyPaid));
+            recorded.State.ToString(), recorded.ActionEventId, repeated, siblings.NotClosed, siblings.NotClosedCode, renewalAlreadyPaid,
+            renewalRecordNeedsCorrection));
 
         static ClosureResult NotEnqueued(string? reason) => ClosureResult.Refused(StatusCodes.Status503ServiceUnavailable, ClosureCodes.CompletionNotEnqueued,
             "The Task was closed, but its next steps were not started. Close it again with the same outcome to retry.", reason);

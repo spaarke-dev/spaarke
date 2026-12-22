@@ -62,7 +62,8 @@ internal sealed class RenewalClosureTestRig
             Rig.LoneRules[(EventOutcomeTestData.RuleKey, 3, member)] = new ClosureLoneRule(ContentCloseMode.Quick, ContentTaskClass.Recommended);
         }
 
-        Rig.CatalogOverride = EventOutcomeTestData.Catalog("""{ "outcome": "Abandoned", "completionAction": "US.TM.RENEWAL.FILED" }""");
+        Rig.CatalogOverride = EventOutcomeTestData.Catalog(
+            """{ "outcome": "Abandoned", "completionAction": "US.TM.RENEWAL.FILED" }, { "outcome": "Waived" }, { "outcome": "Extended" }""");
         RenewalRow = new Entity(IpRenewalPeriodWriter.Table, Renewal)
         {
             ["createdby"] = new EntityReference("systemuser", ClosureTestRig.Engine),
