@@ -12,7 +12,7 @@
     <effort>xhigh</effort>
     <parallel-group>G</parallel-group>
     <parallel-safe>true</parallel-safe>
-    <deps>014, 034, 036, 044</deps>
+    <deps>014, 034, 036, 044, 049</deps>
     <tags>backend, worker, dataverse, unit-test, integration-test, testing</tags>
     <estimated-effort>5-7 hours</estimated-effort>
   </metadata>
@@ -38,6 +38,7 @@
     </relevant-files>
     <dependencies>
       <dependency task="014" status="pending">`IBulkRecordWriter` with ledger and resume.</dependency>
+      <dependency task="049" status="pending">The batch status and approval columns are secured before the first real load.</dependency>
       <dependency task="034" status="pending">Accepted rows, report in staging, `sprk_reporthash`.</dependency>
       <dependency task="036" status="pending">Batch state machine, store and stage runs.</dependency>
     </dependencies>
