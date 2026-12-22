@@ -382,3 +382,7 @@ export * from './DocumentSubjectPicker';
 // DocketClosing - quick close, bulk quick close and confirm for rules-engine Tasks, over the task 409 closure routes
 // (spaarke-rules-engine-r1 task 602, FR-19). Main barrel only: not pcf-safe.
 export * from './DocketClosing';
+
+// RuleProvenancePanel - where a rules-engine Task came from (side panel), and the timeline/provenance read client
+// (spaarke-rules-engine-r1 task 601, FR-27, FR-37). Main barrel only: not pcf-safe.
+export * from './RuleProvenancePanel';

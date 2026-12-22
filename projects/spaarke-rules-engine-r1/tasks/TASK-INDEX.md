@@ -116,7 +116,7 @@ The Phase column follows spec scope. The date library and calendars (100, 103, 1
 | 512 | Top-10 jurisdiction signal-map coverage (draft content) | 2 | ✅ [done] | 203, 209 | W08b | true | sonnet / xhigh | STANDARD | migration, testing | FR-29 | startable after deps |
 | 513 | Intake coverage and KPI reporting | 2 | 🔲 [open] | 501, 509 | W13b | true | sonnet / high | FULL | bff-api, endpoints | FR-29, FR-33 | startable after deps |
 | 600 | Console docket review queue and three-part review card | 1 | 🔲 [open] | 501 | W13a | true | sonnet / high | FULL | frontend, react, fluent-ui | FR-36 | `/conflict-check` (SpaarkeAi) |
-| 601 | Right and family timeline with provenance panel | 1 | 🔲 [open] | 419, 420 | W12b | true | sonnet / high | FULL | frontend, react, fluent-ui | FR-12, FR-27, FR-37 | host placement with IP 041 |
+| 601 | Right and family timeline with provenance panel | 1 | ✅ [done] | 419, 420 | W12b | true | sonnet / high | FULL | frontend, react, fluent-ui | FR-12, FR-27, FR-37 | host placement with IP 041 |
 | 602 | Closing UI: quick, bulk and confirm | 1 | ✅ [done] | 409 | W12b | false (shares `Spaarke.UI.Components/src/index.ts` with 601; run after 601) | sonnet / high | FULL | frontend, react, fluent-ui | FR-19 | startable after 409 |
 | 603 | Decision wizard flows (PCT national phase, pay-or-abandon) | 1 | 🔲 [open] | 406, 410 | W14 | true | sonnet / xhigh | FULL | frontend, react, fluent-ui | FR-19 | IP 043 overlap resolved 2026-12-13: the engine owns the Decide-lane wizard UI (ownership-split §1-2); waits on 406, 410 |
 | 604 | MCP read-only rules tools | 1 | ✅ [done] | 210, 408, 419 | W12c | true | sonnet / high | FULL | bff-api, endpoints | FR-38 | startable after deps |
