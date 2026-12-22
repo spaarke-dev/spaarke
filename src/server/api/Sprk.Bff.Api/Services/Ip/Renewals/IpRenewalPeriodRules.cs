@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Spaarke.Dataverse.Ip;
 using Spaarke.Rules.Model;
+using Sprk.Bff.Api.Services.Rules.Execution;
 
 namespace Sprk.Bff.Api.Services.Ip.Renewals;
 
@@ -30,6 +31,9 @@ internal sealed record IpRenewalRow : IIpRenewalHistoryRow
     public DateOnly? InstructionDeadline { get; init; }
     public string? EngineRuleRef { get; init; }
     public string? EngineRuleVersion { get; init; }
+
+    /// <summary>The stored <c>sprk_officetimezone</c> (task 064h): the office's IANA zone id, as W3 wrote it; null when none.</summary>
+    public string? OfficeZoneId { get; init; }
 
     /// <summary>The row version read with the row (<c>versionnumber</c>); every update is conditional on it (task 064a, uac-r2 U6).</summary>
     public string? RowVersion { get; init; }
@@ -102,8 +106,16 @@ internal static class IpRenewalPeriodRules
     /// <summary>A value W3 cannot write (a period out of range, a through period below it, an unknown basis kind).</summary>
     internal const string PayloadInvalidCode = "ip_renewal.payload_invalid";
 
+    /// <summary>Final (task 064h): the right's resolved provider scope is Off, so no period is written. W5's code, one spelling
+    /// (<see cref="IpRenewalDecisionRules.ScopeOffCode"/>).</summary>
+    internal const string ScopeOffCode = IpRenewalDecisionRules.ScopeOffCode;
+
     /// <summary>The right does not exist, is not active, or is not an IP right (one generic answer).</summary>
     internal const string RightUnavailableCode = "ip_renewal.right_unavailable";
+
+    /// <summary>Final (task 064h, a backstop for rules task 405): the right's lifecycle is Closed, so no period is written, on every path (a new
+    /// period, an update, a re-send). The engine does not plan a Closed right; this keeps a stray or late intent from writing one.</summary>
+    internal const string RightClosedCode = "ip_renewal.right_closed";
 
     /// <summary>The resolver gave no owner for the row.</summary>
     internal const string OwnerUnresolvedCode = "ip_renewal.owner_unresolved";
@@ -144,6 +156,19 @@ internal static class IpRenewalPeriodRules
     /// <summary>The length of <c>sprk_engineruleversion</c> (Set-IpRenewalSchema.ps1).</summary>
     internal const int RuleVersionMaxLength = 50;
 
+    /// <summary>The length of <c>sprk_officetimezone</c> (Set-IpRenewalSchema.ps1; the same 64 as the engine Task's stamp).</summary>
+    internal const int OfficeZoneMaxLength = 64;
+
+    /// <summary>
+    /// Task 064h: the zone id as W3 stores it: trimmed, and only if the engine itself accepts it (<see cref="EngineEventColumns.ZoneIdProblem"/>:
+    /// the ONE check of an office zone id, also asked before the engine writes the Task's stamp). Null for a blank id, one longer than the column
+    /// (never truncated, which could leave another zone's name), one with a character no IANA id has (a control character inside the id included),
+    /// and one the pinned time zone database does not know. W3 therefore stores only zones the engine accepts, and an id W3 never stored is "no
+    /// zone" to <see cref="IpOfficeLocalDate"/>, as before.
+    /// </summary>
+    internal static string? OfficeZoneOf(string? zoneId) =>
+        zoneId?.Trim() is { } trimmed && EngineEventColumns.ZoneIdProblem(trimmed) is null ? trimmed : null;
+
     /// <summary>The basis kind choice (<c>sprk_basiskind</c>, Set-IpRenewalSchema.ps1) by W3 <c>basisDateKind</c> code.</summary>
     private static readonly IReadOnlyDictionary<string, long> BasisKinds = new Dictionary<string, long>(StringComparer.Ordinal)
     {
@@ -157,6 +182,15 @@ internal static class IpRenewalPeriodRules
     /// <summary>The <c>sprk_basiskind</c> option of <paramref name="code"/>; null for no code. Throws for an unknown code (see <see cref="ShapeProblem"/>).</summary>
     internal static long? BasisKindOf(string? code) =>
         code is null ? null : BasisKinds.TryGetValue(code, out var value) ? value : throw new ArgumentOutOfRangeException(nameof(code));
+
+    /// <summary>
+    /// Task 064h: <see cref="ScopeOffCode"/> when the right's provider scope resolves to Off, else null. The scope is resolved by THE one helper,
+    /// as W5 does (<see cref="IpFactCodes.ResolveRenewalScope"/>): the right's own value, else its family's, else Engine-managed; an unknown
+    /// value counts as Off (fail closed). Engine-managed and Monitor only both write: Monitor only still records the period, it only decides
+    /// nothing (W5) and plans no instruction Task (the engine).
+    /// </summary>
+    internal static string? ScopeProblem(long? rightScope, long? familyScope) =>
+        IpFactCodes.ResolveRenewalScope(rightScope, familyScope) == IpFactCodes.RenewalScopeOff ? ScopeOffCode : null;
 
     /// <summary>The refusal code for a payload W3 cannot write, or null.</summary>
     internal static string? ShapeProblem(IpRenewalPeriod period)
@@ -220,6 +254,14 @@ internal static class IpRenewalPeriodRules
         && string.Equals(row.EngineRuleVersion, RuleVersionText(period.RuleVersion), StringComparison.Ordinal);
 
     /// <summary>
+    /// Task 064h: whether the stored office zone of <paramref name="row"/> is the engine's. Judged for an OPEN row only (<see cref="Decide"/>): a
+    /// row that is open and matches in everything else but the zone is Updated (so a row written before the column existed is filled in when the
+    /// engine resolves its zone); a recorded, not payable or cancelled row is history and is never rewritten for a zone.
+    /// </summary>
+    internal static bool OfficeZoneMatches(IpRenewalRow row, IpRenewalPeriod period) =>
+        string.Equals(row.OfficeZoneId ?? "", period.OfficeZoneId ?? "", StringComparison.Ordinal);
+
+    /// <summary>
     /// The last recorded period of the trusted rows: the highest last period a recorded row covers (period + covered − 1). The fact read
     /// model's <c>lastRecordedPeriod</c> is the same call (<see cref="IpRenewalHistory.LastRecordedPeriod{T}"/>).
     /// </summary>
@@ -247,7 +289,7 @@ internal static class IpRenewalPeriodRules
             var matches = EngineValuesMatch(atId, period);
             if (IpFactCodes.IsOpenOutcome(atId.Outcome))
             {
-                return matches
+                return matches && OfficeZoneMatches(atId, period)
                     ? new IpRenewalDecision(IpRenewalDecisionKind.AlreadyWritten, AlreadyWrittenCode)
                     : new IpRenewalDecision(IpRenewalDecisionKind.Update, UpdatedCode, Restored: TouchedByOthers(atId, me));
             }

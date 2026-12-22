@@ -41,7 +41,7 @@ public class IpRenewalPeriodWriterCallerGuardTests
 
     internal static readonly MemberSig WriteAsync = Sig(Writer, "WriteAsync", Period, Ct);
 
-    internal static readonly MemberSig FromIntent = Sig(Period, "FromIntent", "Spaarke.Rules.Plans.RaiseRenewalIntent", "System.Guid", "System.String", "System.Guid");
+    internal static readonly MemberSig FromIntent = Sig(Period, "FromIntent", "Spaarke.Rules.Plans.RaiseRenewalIntent", "System.Guid", "System.String", "System.Guid", "System.String");
 
     /// <summary>The rules engine's RaiseRenewal outcome handler (rules task 405a): the one engine method that builds and writes a W3 period.</summary>
     internal const string RaiseRenewalHandler = "Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.RaiseRenewalHandler";
@@ -370,10 +370,10 @@ internal static class IpRenewalGuardControlFixtures
         () => writer.WriteAsync(period, CancellationToken.None);
 
     internal static IpRenewalPeriod ForeignBuild(Spaarke.Rules.Plans.RaiseRenewalIntent intent) =>
-        IpRenewalPeriod.FromIntent(intent, Guid.NewGuid(), "release", Guid.NewGuid());
+        IpRenewalPeriod.FromIntent(intent, Guid.NewGuid(), "release", Guid.NewGuid(), null);
 
     internal static Func<IpRenewalPeriod> ForeignBuildLambda(Spaarke.Rules.Plans.RaiseRenewalIntent intent, Guid right) =>
-        () => IpRenewalPeriod.FromIntent(intent, right, "release", right);
+        () => IpRenewalPeriod.FromIntent(intent, right, "release", right, null);
 
     internal static string NameOnly() => nameof(IpRenewalPeriodWriter.WriteAsync) + nameof(IpRenewalPeriod.FromIntent);
 }

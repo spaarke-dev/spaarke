@@ -57,8 +57,8 @@ Describe 'sprk_iprenewal specification: the closed set of columns (design 9.2, R
             # money, pipeline, basis facts
             'sprk_officialfee', 'sprk_servicefee', 'sprk_surcharge', 'sprk_amountbasis', 'sprk_quoteurl', 'sprk_orderurl', 'sprk_invoiceid', 'sprk_pipeline',
             'sprk_entitysizeapplied', 'sprk_claimscount', 'sprk_classordesigncount',
-            # engine output reference, family stamp, landing
-            'sprk_engineruleref', 'sprk_engineruleversion', 'sprk_regardingipfamily',
+            # engine output reference, office zone (task 064h), creator person (task 063), family stamp, landing
+            'sprk_engineruleref', 'sprk_engineruleversion', 'sprk_officetimezone', 'sprk_createdbyperson', 'sprk_regardingipfamily',
             'sprk_sourcesystem', 'sprk_sourceid', 'sprk_sourceetag', 'sprk_sourceasof')
         $actual = @($script:RenewalColumns | ForEach-Object { $_.N })
         @(Compare-Object $expected $actual) | Should -BeNullOrEmpty
@@ -177,8 +177,8 @@ Describe 'The invoice is a lookup to sprk_invoice, not a link column (owner deci
         $script:Invoice | Should -Be 'sprk_invoice'
         $script:Text | Should -Match '\$need in @\(\$Right, \$Family, \$DesignItem, \$Invoice, ''systemuser''\)'
     }
-    It 'is the only lookup with a RemoveLink delete besides the deciding user; the right, design item and family lookups stay Restrict' {
-        @($script:RenewalColumns | Where-Object { $_.K -eq 'Lookup' -and $_.Delete -eq 'RemoveLink' } | ForEach-Object { $_.N } | Sort-Object) | Should -Be @('sprk_decidedbyid', 'sprk_invoiceid')
+    It 'has RemoveLink lookups only to the invoice, the deciding user and the creator person; the right, design item and family lookups stay Restrict' {
+        @($script:RenewalColumns | Where-Object { $_.K -eq 'Lookup' -and $_.Delete -eq 'RemoveLink' } | ForEach-Object { $_.N } | Sort-Object) | Should -Be @('sprk_createdbyperson', 'sprk_decidedbyid', 'sprk_invoiceid')
         foreach ($n in 'sprk_rightid', 'sprk_designitemid', 'sprk_regardingipfamily') { $script:Cols[$n].Delete | Should -Be 'Restrict' }
     }
 }

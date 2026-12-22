@@ -7,7 +7,7 @@ using Sprk.Bff.Api.Services.Ip.Renewals;
 namespace Sprk.Bff.Api.Services.Ip;
 
 /// <summary>
-/// spaarke-ip-module-r1 task 061 (FR-21, FR-23; contract <c>notes/ip-fact-contract-v1.md</c> 1.4.0): the IP fact read model. Builds the
+/// spaarke-ip-module-r1 task 061 (FR-21, FR-23; contract <c>notes/ip-fact-contract-v1.md</c> 1.5.0): the IP fact read model. Builds the
 /// <c>IpRightFacts</c> document of ONE right from rows that were already read, so the same code serves the engine's port
 /// (<see cref="IpFactSource"/>) and <c>GET /api/ip/rights/{id}/facts</c> (<see cref="Sprk.Bff.Api.Api.Ip.IpFactEndpoints"/>).
 /// </summary>
@@ -23,7 +23,8 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// links, null with no claim (never the filing date). <c>dates.nationalPhaseEntry</c> is null on every route except
 /// <c>PCT_NATIONAL_PHASE</c> and <c>REGIONAL_PCT_PHASE</c> and never falls back to the filing date (1.4.0). <c>status.closedReasonContinued</c>
 /// is null unless the right is Closed. Owners come from the effective rows (<see cref="IpPartyRules.CurrentOwners"/>: a right's own rows of a
-/// role override the family's). <c>renewalInstruction</c> resolves right, procedural parent, family, then <c>ASK</c> (<c>DEFAULT</c>).</para>
+/// role override the family's). <c>renewalInstruction</c> resolves right, procedural parent, family, then <c>ASK</c> (<c>DEFAULT</c>). <c>renewalScope</c>
+/// (1.5.0, task 064h) resolves right, then family, then <c>ENGINE_MANAGED</c> (<c>DEFAULT</c>), by the helper W3 and W5 use; an unknown value is <c>OFF</c>.</para>
 /// <para><b>Links pending (task 037b run row).</b> A right created by a family-wizard run whose links are not yet written
 /// (<see cref="IpFactWorld.LinksPending"/>) answers <c>linksPending: true</c>, an empty <c>links</c>, a null <c>dates.earliestPriority</c> and
 /// lists both in <c>unavailableFacts</c>: a half-written link set must never read as "no priority claim". When nothing is pending,
@@ -35,7 +36,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 internal static class IpFactReadModel
 {
     /// <summary>The contract version this builder emits.</summary>
-    internal const string ContractVersion = "1.4.0";
+    internal const string ContractVersion = "1.5.0";
 
     private const int MaxChainDepth = 25;
 
@@ -166,6 +167,7 @@ internal static class IpFactReadModel
                 ["targetFilingDate"] = Date(right.TargetFilingDate),
             },
             ["renewalInstruction"] = RenewalInstruction(right, parent, family),
+            ["renewalScope"] = RenewalScope(right, family),
             ["renewal"] = Renewal(Trusted(world, right.Id)),
             ["linksPending"] = world.LinksPending,
         };
@@ -388,6 +390,17 @@ internal static class IpFactReadModel
     }
 
     /// <summary>
+    /// Task 064h (contract 1.5.0, 1.12): the resolved provider scope, <c>{ code, source }</c>, from THE one helper W3 and W5 use
+    /// (<see cref="IpFactCodes.ResolveRenewalScope"/>): the right's own value, else its family's, else Engine-managed (<c>DEFAULT</c>). An unknown
+    /// option value is <c>OFF</c> (fail closed), with the source that supplied it.
+    /// </summary>
+    private static JsonObject RenewalScope(IpFactRight right, IpFactFamily? family) => new()
+    {
+        ["code"] = IpFactCodes.RenewalScopeCode(IpFactCodes.ResolveRenewalScope(right.RenewalScope, family?.RenewalScope)),
+        ["source"] = right.RenewalScope is not null ? "RIGHT" : family?.RenewalScope is not null ? "FAMILY" : "DEFAULT",
+    };
+
+    /// <summary>
     /// The renewal rows of <paramref name="rightId"/> that count, each at its trusted period: THE judgement W3's invariant uses
     /// (<see cref="IpRenewalHistory.Trusted{T}"/>, uac-r2 pass 1 F2, ruling 2b). Only rows the application created with no on-behalf-of
     /// count; a W3 row is at the period its id encodes, never its stored number; a row a person created is ignored.
@@ -472,12 +485,15 @@ internal sealed record IpFactRight
     public long? RenewalInstruction { get; init; }
     public int? RenewalInstructionFromPeriod { get; init; }
     public DateOnly? RenewalServiceStartDate { get; init; }
+
+    /// <summary>Task 064h: <c>sprk_renewalscope</c> (Engine-managed, Monitor only, Off); null when the right sets none.</summary>
+    public long? RenewalScope { get; init; }
 }
 
 /// <summary>The columns of one <c>sprk_ipfamily</c> row the document reads.</summary>
 internal sealed record IpFactFamily(
     Guid Id, long? IpType, Guid? FirstFilingRightId, DateOnly? EarliestPriorityDate, Guid? ClientId,
-    long? RenewalInstruction, int? RenewalInstructionFromPeriod, DateOnly? RenewalServiceStartDate);
+    long? RenewalInstruction, int? RenewalInstructionFromPeriod, DateOnly? RenewalServiceStartDate, long? RenewalScope = null);
 
 /// <summary>A <c>sprk_ipfilingtype_ref</c> row: its code and the hidden route, kind and subtype choices.</summary>
 internal sealed record IpFactFilingType(Guid Id, string? Code, long? Route, long? FilingKind, long? Subtype, long? IpType, string? ContentVersion);
@@ -742,6 +758,14 @@ internal static class IpFactCodes
         RenewalScopeEngineManaged => RenewalScopeEngineManaged,
         RenewalScopeMonitorOnly => RenewalScopeMonitorOnly,
         _ => RenewalScopeOff,
+    };
+
+    /// <summary>Task 064h: the contract code of a resolved renewal scope (<see cref="ResolveRenewalScope"/> returns one of the three known values).</summary>
+    internal static string RenewalScopeCode(long resolved) => resolved switch
+    {
+        RenewalScopeEngineManaged => "ENGINE_MANAGED",
+        RenewalScopeMonitorOnly => "MONITOR_ONLY",
+        _ => "OFF",
     };
 
     // Renewal outcome (sprk_iprenewal.sprk_outcome, local choice): Paid, Paid by another channel, Not payable, Abandoned, Cancelled, On hold.

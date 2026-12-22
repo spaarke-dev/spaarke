@@ -122,11 +122,13 @@ Display names are the form labels. "Written by" is who sets the column in normal
 | Classes or Designs Counted | `sprk_classordesigncount` | Whole number 0 to 1,000 | |
 | Engine Rule Reference | `sprk_engineruleref` | Text (100) | Traceability: the key of the engine schedule rule that produced the period. A reference, not rule content |
 | Engine Rule Version | `sprk_engineruleversion` | Text (50) | Traceability: the rule's version when the period was written |
+| Office Time Zone | `sprk_officetimezone` | Text (64) | Task 064h: the IANA time zone id of the office calendar the rules engine planned the period on, from the engine's trusted release data. Written only by W3; read by W5 for the office-local lapse date. Empty when the release has no calendar for the office (W5 then never closes a decision on the lapse date). Writer-only and mapping-protected in the BFF registry; field security pending (DEF-40) |
 
 ### Access and landing
 
 | Display name | Logical name | Type | Notes |
 |---|---|---|---|
+| Created By (Person) | `sprk_createdbyperson` | Lookup to `systemuser` | The PERSON a renewal row was created for (task 063; the standard creator-person column, task 146 c1-r1). Stamped by the BFF only and field-secured by `scripts/Set-ChildRecordCreatorPersonSchema.ps1`; empty for a period the rules engine wrote (nobody asked). Provenance only: never read for access. RemoveLink, hidden |
 | Regarding IP Family | `sprk_regardingipfamily` | Lookup to `sprk_ipfamily` | The family core-ancestor stamp (ADR-034). Written by the BFF. Restrict |
 | Source System | `sprk_sourcesystem` | Text (50) | Landing contract. Null for records created in Spaarke |
 | Source Id | `sprk_sourceid` | Text (100) | Landing contract, URL-safe |

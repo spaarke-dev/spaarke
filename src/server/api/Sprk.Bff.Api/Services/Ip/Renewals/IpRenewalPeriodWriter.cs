@@ -55,6 +55,16 @@ internal sealed record IpRenewalWriteResult(IpRenewalWriteOutcome Outcome, Guid 
 /// paid by another channel, the outcome (the only W5 column W3 writes, at create only). Update writes <see cref="EngineColumns"/> only. Never
 /// written: the basis facts (<c>sprk_entitysizeapplied</c>, <c>sprk_claimscount</c>, <c>sprk_classordesigncount</c>), decision, payer,
 /// money, pipeline, agent confirmation, invoice and landing columns.</para>
+/// <para><b>Office zone (task 064h).</b> <c>sprk_officetimezone</c> is an engine-only column: the zone the rules engine resolved from trusted release
+/// data, written on create and on an update of an OPEN row (a null zone clears it). An open row that matches in everything but the zone is
+/// Updated, not AlreadyWritten, so a row written before the column existed is filled in on the engine's next send; a closed row is history and
+/// is never rewritten for a zone (<see cref="IpRenewalPeriodRules.OfficeZoneMatches"/>). W5 reads it (<c>IpRenewalDecisionRow.OfficeZoneId</c>).</para>
+/// <para><b>Provider scope (task 064h).</b> Under the lease, after the right is reloaded, a resolved provider scope of Off (the right's own, else its
+/// family's, else Engine-managed: <see cref="IpFactCodes.ResolveRenewalScope"/>, read through W5's <see cref="IpRenewalDecisionWriter.StandingFactsAsync"/>)
+/// is refused, final, <see cref="IpRenewalPeriodRules.ScopeOffCode"/>: nothing is written, on every path. Engine-managed and Monitor only write.</para>
+/// <para><b>Closed right (task 064h).</b> A right whose lifecycle is Closed (<c>sprk_lifecycle</c>, <see cref="IpStatusRules.ClosedLifecycle"/>) takes no
+/// period: refused, final, <see cref="IpRenewalPeriodRules.RightClosedCode"/>, on every path (a new period, an update, a re-send) and again on the
+/// right read after a colliding create. The judgement is on the lifecycle only; an inactive right is still <see cref="IpRenewalPeriodRules.RightUnavailableCode"/>.</para>
 /// <para><b>Race.</b> A per-right lease (<see cref="IScheduledJobLease"/> as a keyed mutex, the task 143 / AssignedAccessCreateGrantJobHandler
 /// pattern) serializes W3 per right; a held lease is <see cref="IpRenewalWriteOutcome.Unavailable"/> (<see cref="IpRenewalPeriodRules.BusyCode"/>).
 /// The row id is deterministic (<see cref="IpRenewalPeriodRules.RowIdOf"/>) and created with Create, never upserted: a create that collides is
@@ -82,6 +92,7 @@ internal sealed class IpRenewalPeriodWriter
     internal const string OriginalDueDateColumn = "sprk_originalduedate";
     internal const string RuleRefColumn = "sprk_engineruleref";
     internal const string RuleVersionColumn = "sprk_engineruleversion";
+    internal const string OfficeZoneColumn = "sprk_officetimezone";
     internal const string OutcomeColumn = "sprk_outcome";
     internal const string FamilyStampColumn = IpFamilyInvariant.StampColumn;
     internal const string CreatedByColumn = "createdby";
@@ -100,7 +111,7 @@ internal sealed class IpRenewalPeriodWriter
     internal static readonly IReadOnlyList<string> EngineColumns =
     [
         RightColumn, DesignItemColumn, PeriodColumn, PeriodsCoveredColumn, BasisDateColumn, BasisKindColumn, DueDateColumn, GraceEndColumn,
-        InstructionDeadlineColumn, RuleRefColumn, RuleVersionColumn,
+        InstructionDeadlineColumn, RuleRefColumn, RuleVersionColumn, OfficeZoneColumn,
     ];
 
     /// <summary>The columns written on create only, besides <see cref="EngineColumns"/> and the resolver's owner.</summary>
@@ -113,7 +124,7 @@ internal sealed class IpRenewalPeriodWriter
     [
         CreatedByColumn, CreatedOnBehalfByColumn, ModifiedByColumn, ModifiedOnBehalfByColumn, RightColumn, DesignItemColumn, PeriodColumn,
         PeriodsCoveredColumn, OutcomeColumn, BasisDateColumn, BasisKindColumn, DueDateColumn, GraceEndColumn, InstructionDeadlineColumn,
-        RuleRefColumn, RuleVersionColumn, VersionColumn,
+        RuleRefColumn, RuleVersionColumn, OfficeZoneColumn, VersionColumn,
         // Task 064g: read only, for after_abandon on the prior period's CURRENT decision; W3 never writes it.
         IpRenewalDecisionRules.DecisionColumn,
     ];
@@ -216,8 +227,15 @@ internal sealed class IpRenewalPeriodWriter
         var me = await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
 
         // No confused deputy: the right is reloaded by id, as the application.
-        if (await ActiveRightFamilyAsync(period.RightId, ct).ConfigureAwait(false) is not { } right)
-            return Refused(period, id, IpRenewalPeriodRules.RightUnavailableCode);
+        var loaded = await ActiveRightFamilyAsync(period.RightId, ct).ConfigureAwait(false);
+        if (RightProblem(loaded) is { } rightProblem)
+            return Refused(period, id, rightProblem);
+        var right = loaded!;
+
+        // Task 064h: provider scope Off (the right's own, else its family's) writes nothing: final. Read as the application, from W5's one read.
+        var scopes = await _decisions.StandingFactsAsync(period.RightId, ct).ConfigureAwait(false);
+        if (IpRenewalPeriodRules.ScopeProblem(scopes.RightScope, scopes.FamilyScope) is { } scopeProblem)
+            return Refused(period, id, scopeProblem);
 
         // Two passes at most: a create that collides (a concurrent writer outside the lease, or a person) is judged again on the row it met.
         for (var attempt = 1; ; attempt++)
@@ -290,9 +308,10 @@ internal sealed class IpRenewalPeriodWriter
                     throw;
 
                 // The row it met came with its writer's own right update: the right is read again before the row is judged.
-                if (await ActiveRightFamilyAsync(period.RightId, ct).ConfigureAwait(false) is not { } fresh)
-                    return Refused(period, id, IpRenewalPeriodRules.RightUnavailableCode);
-                right = fresh;
+                var fresh = await ActiveRightFamilyAsync(period.RightId, ct).ConfigureAwait(false);
+                if (RightProblem(fresh) is { } freshProblem)
+                    return Refused(period, id, freshProblem);
+                right = fresh!;
             }
         }
     }
@@ -347,6 +366,8 @@ internal sealed class IpRenewalPeriodWriter
         row[InstructionDeadlineColumn] = period.InstructionDeadline is { } deadline ? DateValue(deadline) : null;
         row[RuleRefColumn] = period.RuleKey;
         row[RuleVersionColumn] = IpRenewalPeriodRules.RuleVersionText(period.RuleVersion);
+        // Task 064h: the office zone the engine resolved (null clears it: the release has no calendar for the office).
+        row[OfficeZoneColumn] = period.OfficeZoneId;
     }
 
     /// <summary>
@@ -365,20 +386,29 @@ internal sealed class IpRenewalPeriodWriter
 
     private static DateTime DateValue(DateOnly date) => date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified);
 
-    private sealed record RightFacts(Guid? FamilyId, DateOnly? NextRenewalDate);
+    private sealed record RightFacts(Guid? FamilyId, DateOnly? NextRenewalDate, bool Closed);
+
+    /// <summary>Task 064h: why the right takes no period, as a final code. No such active right, or not an IP right, is
+    /// <see cref="IpRenewalPeriodRules.RightUnavailableCode"/>; a right whose lifecycle is Closed is <see cref="IpRenewalPeriodRules.RightClosedCode"/>.
+    /// Null when it takes one. Judged on every path, on the row as read now.</summary>
+    private static string? RightProblem(RightFacts? right) =>
+        right is null ? IpRenewalPeriodRules.RightUnavailableCode : right.Closed ? IpRenewalPeriodRules.RightClosedCode : null;
 
     private async Task<RightFacts?> ActiveRightFamilyAsync(Guid rightId, CancellationToken ct)
     {
         var query = new QueryExpression(RightTable)
         {
-            ColumnSet = new ColumnSet(RightStateColumn, RightFamilyColumn, NextRenewalDateColumn),
+            ColumnSet = new ColumnSet(RightStateColumn, RightFamilyColumn, NextRenewalDateColumn, IpStatusRules.LifecycleColumn),
             TopCount = 1,
         };
         query.Criteria.AddCondition(RightIdColumn, ConditionOperator.Equal, rightId);
         var row = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities.FirstOrDefault();
         if (row is null || row.GetAttributeValue<OptionSetValue>(RightStateColumn)?.Value != 0)
             return null;
-        return new RightFacts(row.GetAttributeValue<EntityReference>(RightFamilyColumn)?.Id, DateOf(row, NextRenewalDateColumn));
+        return new RightFacts(
+            row.GetAttributeValue<EntityReference>(RightFamilyColumn)?.Id,
+            DateOf(row, NextRenewalDateColumn),
+            row.GetAttributeValue<OptionSetValue>(IpStatusRules.LifecycleColumn)?.Value == IpStatusRules.ClosedLifecycle);
     }
 
     private async Task<IpRenewalRow?> RowAtAsync(Guid id, CancellationToken ct)
@@ -417,6 +447,7 @@ internal sealed class IpRenewalPeriodWriter
         InstructionDeadline = DateOf(e, InstructionDeadlineColumn),
         EngineRuleRef = e.GetAttributeValue<string>(RuleRefColumn),
         EngineRuleVersion = e.GetAttributeValue<string>(RuleVersionColumn),
+        OfficeZoneId = e.GetAttributeValue<string>(OfficeZoneColumn),
         RowVersion = e.RowVersion,
     };
 

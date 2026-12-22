@@ -236,6 +236,7 @@ public sealed class RecordProcedureDecisionJobHandler : IJobHandler
             [DecisionRecordRefusalReason.GateRecordLookupFailed] = RecordProcedureRefusalClass.Retryable,      // a lookup fault
             [DecisionRecordRefusalReason.ConditionClearedLookupFailed] = RecordProcedureRefusalClass.Retryable, // a lookup fault
             [DecisionRecordRefusalReason.IpFamilyWizardLookupFailed] = RecordProcedureRefusalClass.Retryable,  // a lookup fault (ip-module-r1 task 037a)
+            [DecisionRecordRefusalReason.IpRenewalDecisionLookupFailed] = RecordProcedureRefusalClass.Retryable, // a lookup fault, or a taken id the lookup did not answer (ip-module-r1 task 064a)
             [DecisionRecordRefusalReason.GateRecordFailed] = RecordProcedureRefusalClass.Retryable,            // an unclassified fault
             [DecisionRecordRefusalReason.GateEnqueueFailed] = RecordProcedureRefusalClass.Retryable,           // a queue fault
             [DecisionRecordRefusalReason.SecureOwnerMismatch] = RecordProcedureRefusalClass.Retryable,         // metered after a create; a retry finds the record

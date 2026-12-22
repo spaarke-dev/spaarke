@@ -248,8 +248,14 @@ internal static partial class RecordTableRules
             TableServerOwnedColumns = Columns(familyStamp),
             // Task 064a (uac-r2 U5): all eight W5 columns (decision, actor, decided by and on, reason, outcome, pipeline, paid on) are the W5
             // writer's alone, and never mapped (IpRenewalW5ColumnGuardTests).
-            WriterOnlyColumns = Columns([.. landing, .. Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionRules.W5Columns]),
-            MappingProtectedColumns = Columns([familyStamp, .. landing, .. Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionRules.W5Columns]),
+            // Task 064h: the office zone (sprk_officetimezone) is the engine's value, written by W3 alone: writer-only and never mapped. W5 reads it.
+            WriterOnlyColumns = Columns(
+                [.. landing, .. Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionRules.W5Columns, Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter.OfficeZoneColumn]),
+            MappingProtectedColumns = Columns(
+            [
+                familyStamp, .. landing, .. Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionRules.W5Columns,
+                Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter.OfficeZoneColumn,
+            ]),
             FixedAfterCreateColumns = Columns([familyStamp, Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalRules.RightColumn]),
             GenericCreateOnlyRefused = true,
             GenericDeleteOnlyRefused = true,
