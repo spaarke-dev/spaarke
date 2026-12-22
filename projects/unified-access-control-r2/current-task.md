@@ -2,7 +2,7 @@
 
 > **Format:** CURRENT state only; rewrite at each checkpoint, keep ≤ 10 KB. Standing rules: project `CLAUDE.md`. Every ruling: `notes/decisions.md`.
 
-> **Last Updated**: 2026-12-21 (uac-r2). **LIVE 94 68a98ce725** (GATE PASS 2026-12-21). Rollback = 93 (a985d19539).
+> **Last Updated**: 2026-12-22 (uac-r2, before the owner restart). **LIVE 95 e78fd50b83** (started 2026-12-22T15:40:53Z; GATE NOT YET RUN). Rollback = 94 (68a98ce725).
 >
 > **Environment:** az device-code sign-in, subscription 484bc857 (dev). Prepend `C:\nvm\v22.18.0` to PATH for every commit (husky). Never `--no-verify`.
 
@@ -12,13 +12,13 @@
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy and dev BFF setting change. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Don't merge other sessions' PRs. |
 | **Owner question (open)** | None. |
-| **NEXT ACTION** | Check IP 064h fix head deac7d978c (the golden regeneration must change no existing answer: compare per table|identity|column by reason TEXT). Wait for: rules 405a fix head (scoped Opus check of the F4 pin and claim-holder check); #4415 and #4417 merges (verify, then offer build 95). DEF-40 field security (lifecycle, zone, grace, due, intentkey) before 405a live: owner go. |
+| **NEXT ACTION** | After the restart: (1) run the build 95 gate: `pwsh -NoProfile -File projects/unified-access-control-r2/notes/gate-bff-dev.ps1 -Start 2026-12-22T15:40:53Z` (the window is in App Insights; no wait needed), then GATE notices to the 12 sessions + provisioning-r1 + rules task 414 (local_40bb426b, holding synthetic DEV writes until GATE) + word-add-in-r1; record 95. (2) Two Opus passes on #4437 (rules 409c, head d0815af753): re-export to scratchpad r409c (git archive pr4437), diff 57f650d1e3^..c821682f46; rulings asked (a) confirm route check, (b) K2 #4436 existence via 422 vs 403 (lean: fix in scope), (c) fault 403, (d) Write on Action needed to close. (3) Waiting: rules switch e732a8e587 + 2 adds; 405b part 1; IP 064c build; ebilling Procedure owner PR; intake #4155. |
 
-## Live: build 94
-68a98ce725 = build 93 (a985d19539) + master 1932613443 (#4407, #4411, #4412, #4413, #4394; clean merge). Release build 0/0; ArchTests 3,680/0; unit tests 69,473/0. Deploy t0 20:08:41Z; "Application started" 2026-12-21T20:16:47Z. GATE PASS (no 5xx, no exceptions, no job failures; baseline census 48, anonymous 401s, 2 x 400 on externalrecordaccesses). Worktree C:\wtdep94. Rollback 93 (C:\wtdep93).
+## Live: build 95
+e78fd50b83 = build 94 (68a98ce725) + master ba6be44292 (#4415, #4417). API Release 0/0; ArchTests 3,683/0; unit 69,669 passed + 35 load timeouts, all 35 passed when re-run alone (79/79). Test builds used -p:NuGetAudit=false (YamlDotNet advisory, fixed on master by #4425, test projects only). Deploy t0 15:02:24Z; "Application started" 15:40:53Z; /healthz 200. BEFORE + LIVE sent (bff-performance archived). GATE pending. Worktree C:\wtdep95. Rollback 94 (C:\wtdep94).
 
-## Queued for build 95
-- #4415 (onboarding 4c, rows 9 and 10) AGREE at bad7df119d; #4417 (autonumber fixed after create) AGREE at ec623f3232. Both await their owners' merges; verify merged files, then offer build 95 to the owner.
+## Queued for build 96
+- Nothing.
 
 ## In review (2026-12-21)
 - IP 064h: pass CHANGES; fix head deac7d978c to check myself (F3 guard, K4 one zone check, K2 note, right_closed backstop, golden regen).
