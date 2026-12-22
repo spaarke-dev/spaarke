@@ -30,7 +30,7 @@
 
    **In an app-only bulk job there is no caller. Decide explicitly what stands in for the caller probes (FR-04, FR-08); do not carry them over silently.**
 4. **Owner is record-first** through `ResolveOwnerAsync` (FR-09): never user- or app-owned except a named registry exception. It reads the parent, so it is not pure.
-5. **Stamp:** `CoreAncestorResolver.StampSourceColumns` covers intermediates only. A row filed directly under a core record gets `sprk_regarding{core}` from the pair, not from the resolver.
+5. **Stamp:** `CoreAncestorResolver.StampSourceColumns` covers intermediates only. A row filed directly under a core record gets `sprk_regarding{core}` from the pair, not from the resolver. **Corrected by field-mapping-r1, 2026-12-22:** the BFF never fills that lookup from the pair; its writers set both from one known record. The bulk fill is new and bulk-only (a stated difference, not parity).
 6. Search-index default (I-5); the platform autonumber for the matter number.
 7. **Repair pass:** `RecordRepairPassJob`, forward-only from its go-live, scans rows created outside the product and fills mapped values and owners. Rows our job writes after go-live WILL be scanned. Either they already satisfy every invariant (so Repair is a no-op), or the two designs agree on an exclusion. Repair never fills access-conferring columns (`ColumnsRepairNeverMaps`).
 8. **Access code is owned by unified-access-control-r2:** OwnedChildWrite, RecordOwnershipResolver, the SecureChild*/SecureRoot* family, `CallerWriteAuthorization`, `AssignedAccessMaterializer`. Moving or wrapping any of it needs uac-r2's review, decided by message.
