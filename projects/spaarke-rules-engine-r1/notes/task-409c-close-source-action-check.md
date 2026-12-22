@@ -36,10 +36,26 @@ Written 2026-12-22. Source: the first precondition in `tests/Spaarke.ArchTests/R
 
 With the check disabled (`if (false && ...)`), the closure filter gives 11 failed / 390 passed. All 6 new 409c must-fire tests fail, and so do the 5 call-order assertions. After restoring the check, 401 pass.
 
-## Out of scope, for uac-r2
+## uac-r2 verdict round (2026-12-22, at d0815af753): CHANGES, all taken
 
-- **Confirm** (`ClosureService.ConfirmAsync`) also acts on the source Action: it applies a held intent of that Action's plan. It asks the same right seam but does not check the caller on the source Action. The guard's precondition names only the close, so confirm is unchanged here. Question for uac-r2: should confirm take the same check before 408b part B?
-- **K (known limit, unchanged precedent):** `DecideRouteRecordAsync` folds a probe fault into NoRead, so a transient fault answers 403 (not retryable 503). The sibling check accepted by uac-r2 does the same.
+This section supersedes the text above and below where they differ.
+
+- **Order (#4436, fixed here).** The caller's check now runs before `EngineTaskOrigin.RefusalAsync`, so an absent Action and an unreadable one give the same 403.
+- **Confirm.** `ConfirmAsync` takes a `ClosureCaller` and makes the same check before its origin check, with the same 403.
+- **Bulk.** `ClosureCaller.RefusedActions` remembers refusals (never an allow) per Action for one request, so many Tasks under one refused Action ask once. A probe fault counts as a refusal for the rest of that request.
+- **`ExpectedSourceAction` is `required`.** The repeat close has its own test: the Task is re-pointed during the repeat, after the check.
+- **Write-time check.** The close's and the confirm's writes re-read `sprk_sourceaction`; if it moved, the answer is 409 `row_changed` and nothing is written.
+- **`rules.closure.completion_refused` (new, 422).** Used only for the record's own final refusals (`CompletionCodes.All`). Every other failure, a refused create included, keeps 503 `completion_not_enqueued`, because closing again can help.
+- **Client sentences** for `source_action_not_writable` and `completion_refused`.
+- **Rulings.** A failed access check stays 403, and the log names the Task and the checked row. Write on both the Task and its Action is needed for every close, `NotApplicable` included.
+- **Generic event complete route:** already tracked as [#4428](https://github.com/spaarke-dev/spaarke/issues/4428).
+
+Seeding proofs, each restored afterwards. Every seed failed only its own tests:
+- repeat without the expected Action, confirm without the check, close write without the re-read, and no refusal memory: 7 failed / 225 passed;
+- origin check first, and an allow remembered: 3 failed / 229 passed;
+- every refusal treated as final, and confirm write without the re-read: 2 failed / 193 passed.
+
+Scoped re-check (Sonnet) of the fix diff: one F1, fixed (a refused create such as a record number collision was answered as final). It also led to the confirm's write-time check.
 
 ## Adversarial review (Opus, one full pass, at 57f650d1e3)
 
@@ -71,4 +87,12 @@ With the check disabled (`if (false && ...)`), the closure filter gives 11 faile
 - Placement: in the BFF, inside the existing closure service (`.claude/constraints/bff-extensions.md`: the close's authorization lives with the route and its service). No new endpoint, service, DI registration, package or background work.
 - §11: Existing: `ClosureCaller.CanWrite` and the route filter's decision. Extension: the same check, asked for one more row, plus one error code and one init property. Cost of doing nothing: once 408b part B wires a right source, a caller who may write a Task but not its Action records and enqueues a completion Action on that Action.
 
-rework: fix-round-1 task 409c
+## Gates after the uac-r2 round
+
+At `7cabad30a4` (master `85a648c47b` merged in):
+- Rules filter: 4881 passed. ArchTests: 3595 passed (three shards: 781, 1454, 1360).
+- Client `DocketClosing` tests: 76 passed; `docketClosingService.test.ts` alone: 51.
+- Publish size (Compress-Archive, fresh `git archive` trees): master 44,494,562 bytes, branch 44,497,052 bytes, 185 files each; delta **+2,490 bytes**.
+- CVE scan: no vulnerable packages.
+
+rework: fix-round-2 task 409c
