@@ -5,6 +5,7 @@ using Spaarke.Dataverse.Ip;
 using Spaarke.Dataverse.Ip.Registration;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Engine;
+using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Domain.Ip;
@@ -496,6 +497,29 @@ public class IpBaseDateMapTests
 
         mapping.Kind.Should().Be(kind);
         mapping.Column.Should().Be(column);
+    }
+
+    [Fact]
+    public void TheEnginesBaseDateColumns_AgreeWithTheSharedMap_BothWays()
+    {
+        // Map to engine: every code, the exempt one included (no column on either side).
+        foreach (var (code, column) in IpBaseDateMap.ColumnByActionCode)
+        {
+            IpCreatingActionBaseDate.RightDateColumnOf(code).Should().Be(column, code);
+            IpCreatingActionBaseDate.RightDateColumnOf($" {code} ").Should().Be(column, "both sides trim");
+        }
+
+        // Engine to map: every code the engine names, and every column it reads.
+        var engineCodes = typeof(IpCreatingActionBaseDate)
+            .GetFields(System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
+            .Where(f => f.IsLiteral && f.FieldType == typeof(string))
+            .Select(f => (string)f.GetRawConstantValue()!)
+            .ToList();
+        engineCodes.Should().BeEquivalentTo(IpBaseDateMap.ColumnByActionCode.Where(p => p.Value is not null).Select(p => p.Key));
+        IpCreatingActionBaseDate.RightDateColumns.Should().BeEquivalentTo(IpBaseDateMap.BaseDateColumns);
+
+        foreach (var other in new[] { null, "", "SOMETHING.ELSE", "asset.filing.recorded" })
+            IpCreatingActionBaseDate.RightDateColumnOf(other).Should().BeNull();
     }
 
     [Fact]

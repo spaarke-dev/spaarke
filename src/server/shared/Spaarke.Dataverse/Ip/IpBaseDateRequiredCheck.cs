@@ -15,7 +15,8 @@ namespace Spaarke.Dataverse.Ip;
 /// neither <see cref="IpStatus.PlannedLifecycle"/> nor <see cref="IpStatus.ClosedLifecycle"/>); no stage, a Planned stage or a Closed
 /// stage is admitted unchanged; an active stage with no filing type is refused <see cref="IpRefusalCodes.FilingTypeRequired"/>; a missing matching
 /// date is refused <see cref="IpRefusalCodes.BaseDateRequired"/> naming the column (the other date never counts); a filing type that cannot be
-/// read, has no code, or has a code the map does not list is refused <see cref="IpRefusalCodes.CheckFailed"/> (fail closed, even with a date). A
+/// read, has no code, or has a code the map does not list is refused <see cref="IpRefusalCodes.CheckFailed"/> (fail closed, even with a date);
+/// so is a stage supplied without an id (<see cref="IpNumberingRowValues.SuppliedWithoutId"/>). A
 /// parity test runs the BFF rule and this check over one input matrix.</para>
 /// <para><b>Which rows.</b> A create is always judged. An update is judged only when its payload names the stage, the filing type or a base date
 /// (the rule's three inputs; the BFF's typed stage move, base-date clear and filing-type change each decide the same way on the row as it will
@@ -80,7 +81,11 @@ public sealed class IpBaseDateRequiredCheck : IRowCheck
     {
         ArgumentNullException.ThrowIfNull(row);
         ArgumentNullException.ThrowIfNull(refs);
-        if (!IsJudged(row) || StageOf(row) is not { } stageId)
+        if (!IsJudged(row))
+            return CheckResult.Accept;
+        if (IpNumberingRowValues.SuppliedWithoutId(row, IpClassification.StageColumn))
+            return Undecided(null, null, null, "The right's stage is given without an id, so its base date could not be checked.");
+        if (StageOf(row) is not { } stageId)
             return CheckResult.Accept;
 
         // The stage as the status rule reads it (it ran first and admitted the row; a fact that is not there now is undecided, never active).
@@ -123,16 +128,17 @@ public sealed class IpBaseDateRequiredCheck : IRowCheck
         }
     }
 
-    private static CheckResult Undecided(Guid stageId, Guid? filingTypeId, string? creatingActionCode, string reason) =>
+    private static CheckResult Undecided(Guid? stageId, Guid? filingTypeId, string? creatingActionCode, string reason) =>
         CheckResult.Reject(IpRefusalCodes.CheckFailed, null, reason, Named(stageId, filingTypeId, creatingActionCode, null));
 
-    private static Dictionary<string, string> Named(Guid stageId, Guid? filingTypeId, string? creatingActionCode, string? requiredColumn)
+    private static Dictionary<string, string> Named(Guid? stageId, Guid? filingTypeId, string? creatingActionCode, string? requiredColumn)
     {
         var details = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             [RuleCodeKey] = RuleCode,
-            [StageIdKey] = stageId.ToString("D"),
         };
+        if (stageId is { } stage)
+            details[StageIdKey] = stage.ToString("D");
         if (filingTypeId is { } id)
             details[FilingTypeIdKey] = id.ToString("D");
         if (creatingActionCode is not null)

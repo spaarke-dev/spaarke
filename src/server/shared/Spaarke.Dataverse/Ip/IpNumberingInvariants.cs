@@ -190,4 +190,15 @@ public static class IpNumberingRowValues
         Guid id when id != Guid.Empty => id,
         _ => null,
     };
+
+    /// <summary>
+    /// Whether the merged row supplies the lookup <paramref name="column"/> with no id to decide on (bound by alternate key, an empty
+    /// reference, an empty GUID). That is UNDECIDED, not "no value": a rule that reads the lookup refuses such a row. An absent or null
+    /// lookup is not supplied.
+    /// </summary>
+    internal static bool SuppliedWithoutId(InvariantRow row, string column)
+    {
+        var value = row.GetMergedValue(column);
+        return RowSupply.IsSupplied(value) && Id(value) is null;
+    }
 }

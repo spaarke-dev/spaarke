@@ -158,3 +158,59 @@ that predates this branch.
 - The import's staged right is not read: a right in an active stage whose filing type or date arrives only in a second pass is refused. The second pass
   may set only `sprk_parentrightid` (`IpSecondPassColumns`), so neither column can arrive late.
 - The engine's own `IpCreatingActionBaseDate` and the wizard's TypeScript mirror are separate copies of the same two-code map (see "What changed").
+
+## Lookups supplied without an id
+
+A lookup a row supplies must carry an id for an IP registry rule to decide on it. A supplied value with no id (an `EntityReference` bound by alternate
+key, an empty reference, `Guid.Empty`, or any other value that yields no id) is UNDECIDED and the row is refused. A null or absent lookup, and a
+lookup with an id, keep their meaning.
+
+- One helper beside `Id`: `IpNumberingRowValues.SuppliedWithoutId(row, column)`, read on the merged row.
+- The stage is refused by each rule that reads it: `IpStatusDerivation` (`ip_status_undecided`, column `sprk_stageid`) and `IpBaseDateRequiredCheck`
+  (`ip_check_failed`, `Details` = `rule_code` only, there being no `stage_id` to name). The two codes are each rule's existing undecided code. With the
+  shared list the derivation runs first, so a host sees `ip_status_undecided`.
+- The other lookups are refused by `IpLookupIdCheck` (`ip_check_failed`, naming the column), registered at order 900, last on `sprk_ipright`,
+  `sprk_iprightlink`, `sprk_ipinventorlink` and `sprk_ipownership`, so a row another rule refuses keeps that rule's code. It reads no fact; the
+  registry runs a check whether or not it asks for facts.
+- A host must give each of these lookups with its id (a lookup bound by alternate key is resolved before the registry judges the row).
+
+Result of a row with the lookup supplied without an id (`IpLookupWithoutIdTests` pins the table through the real registry, the shared entries and
+loaders).
+
+| Lookup (row shape) | Result |
+|---|---|
+| Right: family | `ip_family_missing` |
+| Right: filing type, active stage | `ip_filing_type_required` |
+| Right: filing type, Planned stage (also no stage or Closed) | `ip_check_failed` |
+| Right: office, with a filing type | `ip_filingtype_office_invalid` |
+| Right: office, with no filing type | `ip_check_failed` |
+| Right: stage | `ip_status_undecided` |
+| Right: closed reason, closing stage | `ip_close_without_reason` |
+| Right: closed reason, open stage | `ip_check_failed` |
+| Right: procedural parent (filing type takes none or an optional one) | `ip_check_failed` |
+| Right: import batch, imported closed right | `ip_import_close_not_allowed` |
+| Link: from-right | `ip_link_target_incomplete` |
+| Link: type | `ip_link_type_not_applicable` |
+| Link: to-right, no outside filing | `ip_link_target_incomplete` |
+| Link: to-right, beside an outside filing | `ip_check_failed` |
+| Link: outside office, no to-right | `ip_link_target_incomplete` |
+| Inventor link / ownership: right or family, alone | `ip_party_row_target_invalid` |
+| Inventor link / ownership: right or family, beside the other | `ip_check_failed` |
+| Ownership: organization or contact, alone | `ip_party_row_target_invalid` |
+| Ownership: organization or contact, beside the other | `ip_check_failed` |
+| Class row / design item: right | `ip_record_not_found` |
+| Family: client, number named (no rule reads it) | accepted |
+
+Not listed in `IpLookupIdCheck`, because no rule's verdict depends on them in a row it would admit: a link's outside office beside a to-right, the
+import batch of a right that is not closed, and a family's client (a numbering pattern that uses the client already refuses a row without one).
+
+Run results (2026-12-22, on e1669084e8 plus this change):
+
+| Run | Result |
+|---|---|
+| New tests and `IpBaseDate*`, before the change | 73 failed, 521 passed |
+| IP, invariant-registry, `IpActionEntry` and record-creation tests, after | 3,445 passed, 0 failed (includes the 320-case parity) |
+| `Spaarke.ArchTests`, full | 3,915 passed, 0 failed |
+| Mutant: the check's stage refusal removed (613 tests) | 12 failed |
+| Mutant: the derivation's stage refusal removed | 27 failed |
+| Mutant: `SuppliedWithoutId` never true | 73 failed |
