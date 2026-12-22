@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Spaarke.Dataverse.Ip;
 using Spaarke.Rules.Model;
+using Sprk.Bff.Api.Services.Rules.Execution;
 
 namespace Sprk.Bff.Api.Services.Ip.Renewals;
 
@@ -159,12 +160,14 @@ internal static class IpRenewalPeriodRules
     internal const int OfficeZoneMaxLength = 64;
 
     /// <summary>
-    /// Task 064h: the zone id as W3 stores it: trimmed; null for a blank id, and null for one longer than the column (never truncated, which could
-    /// leave another zone's name; no IANA id is that long, and an invalid id is already "no zone" to <see cref="IpOfficeLocalDate"/>). It is not
-    /// checked against the IANA database here.
+    /// Task 064h: the zone id as W3 stores it: trimmed, and only if the engine itself accepts it (<see cref="EngineEventColumns.ZoneIdProblem"/>:
+    /// the ONE check of an office zone id, also asked before the engine writes the Task's stamp). Null for a blank id, one longer than the column
+    /// (never truncated, which could leave another zone's name), one with a character no IANA id has (a control character inside the id included),
+    /// and one the pinned time zone database does not know. W3 therefore stores only zones the engine accepts, and an id W3 never stored is "no
+    /// zone" to <see cref="IpOfficeLocalDate"/>, as before.
     /// </summary>
     internal static string? OfficeZoneOf(string? zoneId) =>
-        zoneId?.Trim() is { Length: > 0 and <= OfficeZoneMaxLength } trimmed ? trimmed : null;
+        zoneId?.Trim() is { } trimmed && EngineEventColumns.ZoneIdProblem(trimmed) is null ? trimmed : null;
 
     /// <summary>The basis kind choice (<c>sprk_basiskind</c>, Set-IpRenewalSchema.ps1) by W3 <c>basisDateKind</c> code.</summary>
     private static readonly IReadOnlyDictionary<string, long> BasisKinds = new Dictionary<string, long>(StringComparer.Ordinal)

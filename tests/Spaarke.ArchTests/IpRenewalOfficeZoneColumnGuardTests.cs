@@ -54,9 +54,17 @@ public sealed class IpRenewalOfficeZoneColumnGuardTests
     private static readonly Regex Named = new(
         "\"(?:_)?" + Column + "(?:_value|@odata\\.bind)?\"|\\bOfficeZoneColumn\\b", RegexOptions.CultureInvariant);
 
+    /// <summary>The column as written in code: the literal, or the constant (qualified or not).</summary>
+    private const string ColumnRef = "(?:\"" + Column + "\"|(?:IpRenewalPeriodWriter\\.)?OfficeZoneColumn)";
+
+    /// <summary>The write forms: an indexer assignment, <c>.Add(col, v)</c>, <c>.SetAttributeValue(col, v)</c> and a collection-initializer pair
+    /// (<c>Attributes = { { col, v } }</c>, <c>new Entity(t) { { col, v } }</c>), recognised as a pair opened by <c>{ {</c> or <c>, {</c> so
+    /// that a plain list of column names (<c>new[] { col, other }</c>) is not one.</summary>
     private static readonly Regex Written = new(
-        "\\[\\s*(?:\"" + Column + "\"|(?:IpRenewalPeriodWriter\\.)?OfficeZoneColumn)\\s*\\]\\s*=(?!=)"
-        + "|\\.Add\\(\\s*(?:\"" + Column + "\"|(?:IpRenewalPeriodWriter\\.)?OfficeZoneColumn)\\s*,",
+        "\\[\\s*" + ColumnRef + "\\s*\\]\\s*=(?!=)"
+        + "|\\.Add\\(\\s*" + ColumnRef + "\\s*,"
+        + "|\\.SetAttributeValue(?:<[^>()]*>)?\\(\\s*" + ColumnRef + "\\s*,"
+        + "|[{,]\\s*\\{\\s*" + ColumnRef + "\\s*,",
         RegexOptions.CultureInvariant);
 
     private static readonly Regex RenewalScope = new(
@@ -124,19 +132,43 @@ public sealed class IpRenewalOfficeZoneColumnGuardTests
             [w5] = "var d = new Entity(t) { [\"sprk_officetimezone\"] = \"x\" };",
         }));
 
+        // uac-r2 F3: the collection-initializer pair, in each spelling; and SetAttributeValue.
+        problems.AddRange(Violations(new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [w5] = "var d = new Entity(t) { Attributes = { { OfficeZoneColumn, null } } };",
+        }));
+        problems.AddRange(Violations(new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [w5] = "var d = new Entity(t) { Attributes = { { IpRenewalPeriodWriter.OfficeZoneColumn, z } } };",
+        }));
+        problems.AddRange(Violations(new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [w5] = "var d = new Entity(t) { Attributes = {\n { \"sprk_name\", n },\n { \"sprk_officetimezone\", null },\n } };",
+        }));
+        problems.AddRange(Violations(new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [w5] = "var a = new AttributeCollection { { \"sprk_officetimezone\", z } };",
+        }));
+        problems.AddRange(Violations(new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [w5] = "row.SetAttributeValue(IpRenewalPeriodWriter.OfficeZoneColumn, z); row.SetAttributeValue<string>(OfficeZoneColumn, z);",
+        }));
+
         Assert.Contains("src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/NewPath.cs names the renewal's office zone column (sprk_officetimezone); only W3, W5's reader, the classification and the registry may", problems);
         Assert.Contains("src/server/api/Sprk.Bff.Api/Services/Ip/Other.cs names the renewal's office zone column (sprk_officetimezone); only W3, W5's reader, the classification and the registry may", problems);
         Assert.Contains("src/server/api/Sprk.Bff.Api/Services/Ip/Third.cs names the renewal's office zone column (sprk_officetimezone); only W3, W5's reader, the classification and the registry may", problems);
         Assert.Contains($"{w5} writes the renewal's office zone column (sprk_officetimezone); only W3 writes it", problems);
-        Assert.True(problems.Count(p => p == $"{w5} writes the renewal's office zone column (sprk_officetimezone); only W3 writes it") == 3, "each write form fires");
-        Assert.Equal(7, problems.Count);
+        Assert.True(problems.Count(p => p == $"{w5} writes the renewal's office zone column (sprk_officetimezone); only W3 writes it") == 8, "each write form fires");
+        Assert.Equal(12, problems.Count);
 
         // Must not fire: W3 writes and reads; W5 reads; the engine's Event column (no renewal in the file); a comment.
         Assert.Empty(Violations(new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalRules.cs"] = "var d = new() { [\"sprk_officetimezone\"] = \"x\" };",
-            [w3] = "row[OfficeZoneColumn] = z; var s = e.GetAttributeValue<string>(OfficeZoneColumn); var t = \"sprk_iprenewal\";",
-            [w5] = "var z = e.GetAttributeValue<string>(IpRenewalPeriodWriter.OfficeZoneColumn); var cols = new[] { IpRenewalPeriodWriter.OfficeZoneColumn };",
+            [w3] = "row[OfficeZoneColumn] = z; var s = e.GetAttributeValue<string>(OfficeZoneColumn); var t = \"sprk_iprenewal\";"
+                + " var d = new Entity(t) { Attributes = { { OfficeZoneColumn, z } } }; e.SetAttributeValue(OfficeZoneColumn, z);",
+            [w5] = "var z = e.GetAttributeValue<string>(IpRenewalPeriodWriter.OfficeZoneColumn); var cols = new[] { IpRenewalPeriodWriter.OfficeZoneColumn };"
+                + " var more = new[] { IpRenewalPeriodWriter.OfficeZoneColumn, \"sprk_name\" }; var q = new ColumnSet(IpRenewalPeriodWriter.OfficeZoneColumn, \"x\");",
             ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventColumns.cs"] = "internal const string OfficeTimeZone = \"sprk_officetimezone\"; e[\"sprk_officetimezone\"] = z;",
             ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/Doc.cs"] = SourceScan.CodeText(["// row[\"sprk_officetimezone\"] = z; is W3's"]),
         }));

@@ -103,6 +103,33 @@ public sealed partial class IpRenewalPeriodWriterTests
     }
 
     [Fact]
+    public async Task AnAbandonedRow_IsNeverRewrittenForAZone_SoOneWithNoZoneStaysWithNone()
+    {
+        // uac-r2 K2: W5 judges the lapse date on an Abandoned row, and W3 never rewrites it, so a null zone stays null.
+        await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        _renewals[IdOf(4)]["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomeAbandoned);
+        _transactions.Clear();
+
+        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4, zone: NewYork), CancellationToken.None);
+
+        result.Outcome.Should().Be(IpRenewalWriteOutcome.AlreadyWritten);
+        _transactions.Should().BeEmpty("history is not rewritten");
+        _renewals[IdOf(4)].GetAttributeValue<string>(ZoneColumn).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("America/New\u0000York")]
+    [InlineData("America/New\tYork")]
+    [InlineData("Mars/Olympus_Mons")]
+    public async Task AZoneTheEngineRefuses_IsStoredAsNull_AndNeverReachesTheColumn(string zone)
+    {
+        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4, zone: zone), CancellationToken.None);
+
+        result.Outcome.Should().Be(IpRenewalWriteOutcome.Written, "the zone is optional: the period is written without it");
+        _renewals[IdOf(4)].GetAttributeValue<string>(ZoneColumn).Should().BeNull();
+    }
+
+    [Fact]
     public async Task TheZoneIsNeverLogged()
     {
         await Writer().WriteAsync(IpRenewalSamples.Period(4, zone: NewYork), CancellationToken.None);

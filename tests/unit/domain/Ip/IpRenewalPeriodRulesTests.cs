@@ -4,6 +4,7 @@ using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
+using Sprk.Bff.Api.Services.Rules.Execution;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Domain.Ip;
@@ -181,23 +182,50 @@ public class IpRenewalPeriodRulesTests
     [InlineData(null, null)]
     [InlineData("", null)]
     [InlineData("   ", null)]
-    // Not validated as IANA at write time: an invalid id is stored, and IpOfficeLocalDate treats it as no zone.
-    [InlineData("Mars/Olympus_Mons", "Mars/Olympus_Mons")]
-    [InlineData("Eastern Standard Time", "Eastern Standard Time")]
+    [InlineData("Europe/London", "Europe/London")]
+    [InlineData("UTC", "UTC")]
     public void FromIntent_StoresTheOfficeZoneTrimmed_AndABlankOneIsNull(string? given, string? stored)
     {
         IpRenewalSamples.Period(4, zone: given).OfficeZoneId.Should().Be(stored);
     }
 
     [Fact]
-    public void FromIntent_CapsTheOfficeZoneAtTheColumnLength_NeverTruncatingIt()
+    public void FromIntent_NeverStoresAZoneLongerThanTheColumn_NorTruncatesIt()
     {
         var atTheCap = new string('a', IpRenewalPeriodRules.OfficeZoneMaxLength);
 
-        IpRenewalSamples.Period(4, zone: atTheCap).OfficeZoneId.Should().Be(atTheCap);
-        IpRenewalSamples.Period(4, zone: atTheCap + "b").OfficeZoneId.Should().BeNull("a longer id would fail the column; it is no zone, not a cut-off one");
-        IpRenewalSamples.Period(4, zone: " " + atTheCap + " ").OfficeZoneId.Should().Be(atTheCap, "the cap is on the trimmed id");
         IpRenewalPeriodRules.OfficeZoneMaxLength.Should().Be(64, "sprk_officetimezone is text 64, as the engine Task's stamp");
+        IpRenewalPeriodRules.OfficeZoneMaxLength.Should().Be(EngineEventColumns.OfficeTimeZoneMaxLength, "one length for both columns");
+        IpRenewalSamples.Period(4, zone: atTheCap + "b").OfficeZoneId.Should().BeNull("a longer id would fail the column; it is no zone, not a cut-off one");
+        IpRenewalSamples.Period(4, zone: "America/New_York" + new string(' ', 80)).OfficeZoneId.Should().Be("America/New_York", "the length is judged on the trimmed id");
+    }
+
+    // Task 064h (uac-r2 K4): one zone check. W3 stores only an id the engine itself accepts (EngineEventColumns.ZoneIdProblem).
+    [Theory]
+    [InlineData("Mars/Olympus_Mons")]            // well formed, not a pinned zone
+    [InlineData("Eastern Standard Time")]        // a Windows id (a space)
+    [InlineData("America/New\u0000York")]        // a control character inside the id
+    [InlineData("America/New\tYork")]
+    [InlineData("America/New\nYork")]
+    [InlineData("America/New_York\u0007")]       // a control character at the end is not whitespace to Trim
+    [InlineData("America/New_York\u200B")]       // a zero-width space is no zone character either
+    [InlineData("UTC+01")]                       // a fixed offset is not an IANA zone
+    [InlineData("america/new_york")]             // ids are exact
+    public void FromIntent_StoresNoZone_ForAnIdTheEngineRefuses(string given)
+    {
+        EngineEventColumns.ZoneIdProblem(given.Trim()).Should().NotBeNull("the case is one the engine refuses");
+        IpRenewalSamples.Period(4, zone: given).OfficeZoneId.Should().BeNull();
+        IpRenewalPeriodRules.OfficeZoneOf(given).Should().BeNull();
+    }
+
+    [Fact]
+    public void TheStoredZone_IsExactlyWhatTheEngineAccepts_ForEveryPinnedZone()
+    {
+        foreach (var id in new[] { "America/New_York", "Europe/London", "Asia/Tokyo", "Australia/Sydney", "UTC", "Etc/GMT+5" })
+        {
+            EngineEventColumns.ZoneIdProblem(id).Should().BeNull(id);
+            IpRenewalPeriodRules.OfficeZoneOf(id).Should().Be(id);
+        }
     }
 
     [Fact]
@@ -227,6 +255,19 @@ public class IpRenewalPeriodRulesTests
 
         IpRenewalPeriodRules.Decide(withZone, Me, recorded, []).Kind
             .Should().Be(IpRenewalDecisionKind.AlreadyWritten, "history is not rewritten; the zone alone is no reason to refuse it either");
+    }
+
+    [Fact]
+    public void AnAbandonedRow_IsNeverRewrittenForAZone_SoOneWithNoZoneStaysWithNone()
+    {
+        // uac-r2 K2: Abandoned is a recorded outcome, so the row is history. W5 judges the lapse date on it; with no zone it never closes there.
+        var withZone = IpRenewalSamples.Period(4, zone: "America/New_York");
+        var abandoned = IpRenewalSamples.RowFor(withZone) with { OfficeZoneId = null, Outcome = IpFactCodes.OutcomeAbandoned };
+
+        IpRenewalPeriodRules.Decide(withZone, Me, abandoned, []).Kind
+            .Should().Be(IpRenewalDecisionKind.AlreadyWritten, "an Abandoned row is not rewritten for a zone");
+        IpRenewalPeriodRules.Decide(withZone, Me, abandoned with { OfficeZoneId = "Europe/London" }, []).Kind
+            .Should().Be(IpRenewalDecisionKind.AlreadyWritten, "nor changed to another one");
     }
 
     // =====================================================================================
