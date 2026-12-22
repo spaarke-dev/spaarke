@@ -11,14 +11,15 @@ namespace Spaarke.ArchTests;
 /// module through ONE pinned seam. Two pins, IL scan of <c>Sprk.Bff.Api</c> (task 062's scan reused, as <see cref="IpCreatingActionWriterGuardTests"/>):
 /// <list type="number">
 /// <item><b>The writer.</b> <c>IpRenewalPeriodWriter.WriteAsync</c> is app-only and takes no principal, so a write is exactly as trusted as its
-/// caller. <see cref="AllowedWriterCallers"/> is EMPTY.</item>
+/// caller. <see cref="AllowedWriterCallers"/> is exactly <see cref="RaiseRenewalApply"/>.</item>
 /// <item><b>The payload.</b> <c>IpRenewalPeriod</c> has one private constructor and one factory, <c>FromIntent</c>, which builds it only from the
-/// engine's <c>RaiseRenewalIntent</c> and its run (ruling 2b). <see cref="AllowedFactoryCallers"/> is EMPTY.</item>
+/// engine's <c>RaiseRenewalIntent</c> and its run (ruling 2b). <see cref="AllowedFactoryCallers"/> is exactly <see cref="RaiseRenewalApply"/>.</item>
 /// </list>
-/// <para><b>Who may be added.</b> Rules task 405's executor method for <c>RaiseRenewalIntent</c> adds itself to both lists, under uac-r2 review,
-/// with its own tests. <c>InteractiveRulesService.CommitAsync</c> (the in-request commit through <c>IPlanExecutor</c>) is NEVER listed (uac-r2
-/// condition e): it is acceptable only while RightSource is unset (<c>RightSourceWiringGuardTests</c>), and if RightSource is ever wired, W3 and
-/// 405 go back to uac-r2 first.</para>
+/// <para><b>Who is listed.</b> Rules task 405a added its executor method for <c>RaiseRenewalIntent</c>, <c>RaiseRenewalHandler.ApplyAsync</c>, to
+/// both lists (one full signature, never a namespace or a wildcard), under uac-r2 review, with its own tests. <c>InteractiveRulesService.CommitAsync</c>
+/// (the in-request commit through <c>IPlanExecutor</c>) is NEVER listed (uac-r2 condition e): it reaches the handler only through the executor,
+/// is acceptable only while RightSource is unset (<c>RightSourceWiringGuardTests</c>), and if RightSource is ever wired, W3 and 405 go back to
+/// uac-r2 first.</para>
 /// <para><b>Receivers.</b> The writer implements no interface, is sealed, and nothing derives from it; the payload is a sealed class (no record copy
 /// constructor) with exactly one constructor, private. Both pinned below, so a call cannot hide behind an interface or a subclass.</para>
 /// <para><b>No way round the two pins</b> (uac-r2 pass 1 F3). <c>newobj IpRenewalPeriod::.ctor</c> appears only inside <c>FromIntent</c>, so a
@@ -27,8 +28,9 @@ namespace Spaarke.ArchTests;
 /// <c>SetEngineColumns</c> and the writer's Dataverse writes (<see cref="InternalPath"/>): a new member of the writer, private or not, that
 /// calls them fails.</para>
 /// Enforced by: this guard (<c>Spaarke.ArchTests</c>, Stop hook and CI), with must-fire controls (a direct call, an awaited call, a method group, a
-/// lambda; a second construction site; a new member calling the internal path or writing Dataverse) and must-not-fire controls (an allowed
-/// caller, a name only, the factory's own construction, the real path's shape, the real assembly). Not covered: reflection and <c>dynamic</c>
+/// lambda; a lookalike <c>ApplyAsync</c> on another type against the real list; a second construction site; a new member calling the internal
+/// path or writing Dataverse) and must-not-fire controls (an allowed caller, a name only, the factory's own construction, the real path's shape,
+/// the real assembly with the handler listed). Not covered: reflection and <c>dynamic</c>
 /// (code review).
 /// </summary>
 public class IpRenewalPeriodWriterCallerGuardTests
@@ -41,17 +43,24 @@ public class IpRenewalPeriodWriterCallerGuardTests
 
     internal static readonly MemberSig FromIntent = Sig(Period, "FromIntent", "Spaarke.Rules.Plans.RaiseRenewalIntent", "System.Guid", "System.String", "System.Guid");
 
-    /// <summary>
-    /// The methods allowed to call <c>IpRenewalPeriodWriter.WriteAsync</c>: NONE yet. Rules task 405's executor method adds itself here under uac-r2
-    /// review; <c>InteractiveRulesService.CommitAsync</c> never.
-    /// </summary>
-    internal static readonly IReadOnlySet<MemberSig> AllowedWriterCallers = new HashSet<MemberSig>();
+    /// <summary>The rules engine's RaiseRenewal outcome handler (rules task 405a): the one engine method that builds and writes a W3 period.</summary>
+    internal const string RaiseRenewalHandler = "Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.RaiseRenewalHandler";
+
+    /// <summary><c>RaiseRenewalHandler.ApplyAsync</c>, by its full signature (its async state machine counts as the method).</summary>
+    internal static readonly MemberSig RaiseRenewalApply = Sig(RaiseRenewalHandler, "ApplyAsync",
+        "Sprk.Bff.Api.Services.Rules.Execution.Core.OutcomeContext", "Sprk.Bff.Api.Services.Rules.Execution.Core.OutcomeApplyMode", Ct);
 
     /// <summary>
-    /// The methods allowed to call <c>IpRenewalPeriod.FromIntent</c>: NONE yet. Rules task 405's executor method adds itself here under uac-r2
-    /// review; <c>InteractiveRulesService.CommitAsync</c> never.
+    /// The methods allowed to call <c>IpRenewalPeriodWriter.WriteAsync</c>: exactly <see cref="RaiseRenewalApply"/> (rules task 405a, under uac-r2
+    /// review); <c>InteractiveRulesService.CommitAsync</c> never.
     /// </summary>
-    internal static readonly IReadOnlySet<MemberSig> AllowedFactoryCallers = new HashSet<MemberSig>();
+    internal static readonly IReadOnlySet<MemberSig> AllowedWriterCallers = new HashSet<MemberSig> { RaiseRenewalApply };
+
+    /// <summary>
+    /// The methods allowed to call <c>IpRenewalPeriod.FromIntent</c>: exactly <see cref="RaiseRenewalApply"/> (rules task 405a, under uac-r2
+    /// review); <c>InteractiveRulesService.CommitAsync</c> never.
+    /// </summary>
+    internal static readonly IReadOnlySet<MemberSig> AllowedFactoryCallers = new HashSet<MemberSig> { RaiseRenewalApply };
 
     // =====================================================================================
     // uac-r2 pass 1 F3: the payload's one construction site, and the writer's internal path
@@ -208,20 +217,22 @@ public class IpRenewalPeriodWriterCallerGuardTests
     // The real assembly (must not fire)
     // =====================================================================================
 
-    [Fact(DisplayName = "IP renewal W3: no BFF method calls IpRenewalPeriodWriter.WriteAsync outside the (empty) allow-list")]
+    [Fact(DisplayName = "IP renewal W3: no BFF method but RaiseRenewalHandler.ApplyAsync calls IpRenewalPeriodWriter.WriteAsync, and it does")]
     public void TheWriterIsCalledOnlyByTheAllowList()
     {
         using var module = Bff();
 
+        // callers: module also fails when the listed handler is not declared once or never calls the writer (renamed? update the pin).
         var problems = IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(References(module), WriteAsync, AllowedWriterCallers, callers: module);
         problems.AddRange(DeclarationProblems(module, WriteAsync, "pinned target"));
 
         Assert.True(problems.Count == 0, "uac-r2 condition 1/a: the W3 writer is app-only and takes no principal; a caller is added only under uac-r2 "
-                                         + "review (rules task 405's executor; never InteractiveRulesService.CommitAsync):\n  " + string.Join("\n  ", problems));
-        Assert.Empty(AllowedWriterCallers);
+                                         + "review (rules task 405a's RaiseRenewalHandler.ApplyAsync; never InteractiveRulesService.CommitAsync):\n  "
+                                         + string.Join("\n  ", problems));
+        Assert.Equal([RaiseRenewalApply.ToString()], AllowedWriterCallers.Select(c => c.ToString()));
     }
 
-    [Fact(DisplayName = "IP renewal W3: no BFF method calls IpRenewalPeriod.FromIntent outside the (empty) allow-list")]
+    [Fact(DisplayName = "IP renewal W3: no BFF method but RaiseRenewalHandler.ApplyAsync calls IpRenewalPeriod.FromIntent, and it does")]
     public void TheFactoryIsCalledOnlyByTheAllowList()
     {
         using var module = Bff();
@@ -230,9 +241,41 @@ public class IpRenewalPeriodWriterCallerGuardTests
         problems.AddRange(DeclarationProblems(module, FromIntent, "pinned target"));
 
         Assert.True(problems.Count == 0, "uac-r2 condition 1 (ruling 2b): the W3 payload is built only from the engine's intent, by the engine's "
-                                         + "executor; a caller is added only under uac-r2 review:\n  " + string.Join("\n  ", problems));
-        Assert.Empty(AllowedFactoryCallers);
+                                         + "RaiseRenewal handler; a caller is added only under uac-r2 review:\n  " + string.Join("\n  ", problems));
+        Assert.Equal([RaiseRenewalApply.ToString()], AllowedFactoryCallers.Select(c => c.ToString()));
     }
+
+    [Fact(DisplayName = "IP renewal W3 (rules task 405a): the allow-lists name one full signature, never a namespace, a wildcard or the interactive commit")]
+    public void TheAllowListsNameOneFullSignature()
+    {
+        foreach (var list in new[] { AllowedWriterCallers, AllowedFactoryCallers })
+        {
+            var only = Assert.Single(list);
+            Assert.Equal(RaiseRenewalHandler, only.Type);
+            Assert.Equal("ApplyAsync", only.Name);
+            Assert.DoesNotContain("*", only.ToString(), StringComparison.Ordinal);
+            Assert.DoesNotContain("InteractiveRulesService", only.ToString(), StringComparison.Ordinal);
+        }
+
+        // The listed type is the real handler: a rename that left the pin behind fails here as well as in the IL scan.
+        Assert.NotNull(typeof(Program).Assembly.GetType(RaiseRenewalHandler));
+    }
+
+    [Theory(DisplayName = "IP renewal W3 guard control (must fire, rules task 405a): an ApplyAsync of the same shape on another type, against the real lists")]
+    [InlineData(nameof(RaiseRenewalHandlerLookalike.ApplyAsync))]
+    [InlineData(nameof(RaiseRenewalHandlerLookalike.CompensateAsync))]
+    public void FiresOnALookalikeHandlerAgainstTheRealLists(string fixture)
+    {
+        using var module = Controls();
+        var references = References(module).Where(r => r.Outer == HandlerLookalike).ToList();
+
+        Assert.Contains(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, WriteAsync, AllowedWriterCallers),
+            p => p.StartsWith($"{HandlerLookalike}::{fixture}(", StringComparison.Ordinal));
+        Assert.Contains(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, FromIntent, AllowedFactoryCallers),
+            p => p.StartsWith($"{HandlerLookalike}::{fixture}(", StringComparison.Ordinal));
+    }
+
+    private const string HandlerLookalike = "Spaarke.ArchTests.RaiseRenewalHandlerLookalike";
 
     [Fact(DisplayName = "IP renewal W3: the payload has one private constructor and one factory; the writer is sealed, has no interface and no subclass")]
     public void ThePayloadAndTheWriterCannotBeReachedAnotherWay()
@@ -333,6 +376,17 @@ internal static class IpRenewalGuardControlFixtures
         () => IpRenewalPeriod.FromIntent(intent, right, "release", right);
 
     internal static string NameOnly() => nameof(IpRenewalPeriodWriter.WriteAsync) + nameof(IpRenewalPeriod.FromIntent);
+}
+
+/// <summary>CONTROL for the 405a allow-lists (must fire): the handler's name and <c>ApplyAsync</c> shape on ANOTHER type, so the pin is proven to be
+/// the full type and signature, never a method name; and a second member of that type. Never called.</summary>
+internal sealed class RaiseRenewalHandlerLookalike(IpRenewalPeriodWriter writer)
+{
+    internal async Task<bool> ApplyAsync(Spaarke.Rules.Plans.RaiseRenewalIntent intent, Guid right, CancellationToken ct) =>
+        (await writer.WriteAsync(IpRenewalPeriod.FromIntent(intent, right, "release", right), ct).ConfigureAwait(false)).Outcome == IpRenewalWriteOutcome.Written;
+
+    internal Task<IpRenewalWriteResult> CompensateAsync(Spaarke.Rules.Plans.RaiseRenewalIntent intent, Guid right, CancellationToken ct) =>
+        writer.WriteAsync(IpRenewalPeriod.FromIntent(intent, right, "release", right), ct);
 }
 
 /// <summary>CONTROL for the payload's construction pin: the real payload's constructor is private, so the control is a lookalike with the same

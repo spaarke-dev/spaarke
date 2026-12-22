@@ -485,6 +485,9 @@ public sealed class NotifyOutcomeSeamTests
             services.AddScoped(_ => AssignedAccessTestDoubles.Representation(links));
             // Task 407b: the EmailDraft handler takes the one server create (OfficeModule in the host); no plan here has an EmailDraft intent.
             services.AddScoped(_ => (RecordCreationService)RuntimeHelpers.GetUninitializedObject(typeof(RecordCreationService)));
+            // Task 405a: the RaiseRenewal handler takes IP's W3 writer (IpModule in the host); no plan here has a RaiseRenewal intent.
+            services.AddScoped(_ => (Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter)RuntimeHelpers.GetUninitializedObject(
+                typeof(Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter)));
             services.AddRulesModule();
             _provider = services.BuildServiceProvider();
         }

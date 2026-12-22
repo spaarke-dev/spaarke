@@ -19,6 +19,12 @@ internal static class RunDiagnostics
     /// </summary>
     public const string SyntheticFactsKind = Sprk.Bff.Api.Services.Rules.Facts.SyntheticPortfolio.DiagnosticCode;
 
+    /// <summary>
+    /// A run-level kind (task 405a, owner decision Q-IP-4043): the run's right is Closed, so the run was Skipped and nothing was evaluated.
+    /// Information only: closed means no further work, so it is never a review item.
+    /// </summary>
+    public const string SubjectInactiveKind = "SubjectInactive";
+
     /// <summary>The severity of each plan diagnostic kind.</summary>
     internal static readonly IReadOnlyDictionary<PlanDiagnosticKind, RunDiagnosticSeverity> SeverityByKind =
         new Dictionary<PlanDiagnosticKind, RunDiagnosticSeverity>
@@ -75,6 +81,9 @@ internal static class RunDiagnostics
 
     /// <summary>The run-level diagnostic of a run that read the synthetic portfolio (<see cref="SyntheticFactsKind"/>).</summary>
     public static RunDiagnostic SyntheticFacts() => new(SyntheticFactsKind, RunDiagnosticSeverity.Review);
+
+    /// <summary>The run-level diagnostic of a run Skipped because its right is Closed (<see cref="SubjectInactiveKind"/>).</summary>
+    public static RunDiagnostic SubjectInactive() => new(SubjectInactiveKind, RunDiagnosticSeverity.Info);
 
     /// <summary>
     /// The status a finished run gets: <see cref="RulesRunStatus.CompletedWithDiagnostics"/> when any diagnostic asks for review,

@@ -413,11 +413,13 @@ public partial class RunRecorder
 
     /// <summary>
     /// True when a delivery of the run began executing its plan: the execution-started marker, or any stored execution result but
-    /// "nothing to execute" (<see cref="EvaluateActionJobHandler.NothingToExecute"/>). Effects may exist, so the run's plan is fixed.
+    /// "nothing to execute" (<see cref="EvaluateActionJobHandler.NothingToExecute"/>) and "skipped" (task 405a, Q-IP-4043:
+    /// <see cref="EvaluateActionJobHandler.SkippedExecution"/>, a Closed right, nothing evaluated). Effects may exist, so the run's plan is fixed.
     /// </summary>
     internal static bool ExecutionBegan(RulesRunState state) =>
         state.Execution is { State: var executionState }
-        && !string.Equals(executionState, EvaluateActionJobHandler.NothingToExecute, StringComparison.Ordinal);
+        && !string.Equals(executionState, EvaluateActionJobHandler.NothingToExecute, StringComparison.Ordinal)
+        && !string.Equals(executionState, EvaluateActionJobHandler.SkippedExecution, StringComparison.Ordinal);
 
     /// <summary>True when the run ended with a plan recorded (Completed or CompletedWithDiagnostics): the one state no later write may change.</summary>
     internal static bool IsComplete(RulesRunStatus status) => status is RulesRunStatus.Completed or RulesRunStatus.CompletedWithDiagnostics;

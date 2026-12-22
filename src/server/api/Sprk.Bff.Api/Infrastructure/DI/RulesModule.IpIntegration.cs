@@ -1,4 +1,7 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 
 namespace Sprk.Bff.Api.Infrastructure.DI;
 
@@ -11,5 +14,12 @@ public static partial class RulesModule
     static partial void AddIpIntegration(IServiceCollection services)
     {
         services.AddScoped<IpActionEntry>();
+
+        // Task 405a: the RaiseRenewal handler, an IOutcomeHandler the executor's closed registry (task 402) resolves. It writes each renewal period
+        // through IP's W3 writer (IpRenewalPeriodWriter, scoped, built only by IP's factory in IpModule.AddIpModule, which Program.cs registers
+        // unconditionally before this module), so it is scoped too. Placement (CLAUDE.md section 10): the BFF, beside the executor and the
+        // rules.evaluate job it runs in and IP's in-process W3 seam (no endpoint, ADR-052). Its W3 calls are pinned to its ApplyAsync
+        // (IpRenewalPeriodWriterCallerGuardTests). Justification (CLAUDE.md section 11) in the type's remarks.
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<IOutcomeHandler, RaiseRenewalHandler>());
     }
 }

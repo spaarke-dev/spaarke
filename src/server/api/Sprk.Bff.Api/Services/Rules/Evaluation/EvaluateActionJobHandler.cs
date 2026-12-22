@@ -103,6 +103,18 @@ public static class RulesEvaluationEvents
     /// are lost; every other rule its code triggers (a next period, a close) is still planned. Ids and the code only.
     /// </summary>
     public static readonly EventId CompletionRegardingDropped = new(50517, nameof(CompletionRegardingDropped));
+
+    /// <summary>
+    /// Information (task 405a, owner decision Q-IP-4043): the run's right is Closed, so the run was Skipped
+    /// (<see cref="EvaluateActionJobHandler.SubjectInactiveCode"/>): nothing was evaluated or executed. Ids and the code only.
+    /// </summary>
+    public static readonly EventId SubjectInactive = new(50518, nameof(SubjectInactive));
+
+    /// <summary>
+    /// Warning (task 405a, Q-IP-4043): the right's lifecycle could not be read (the fault's type name only), so the run is not evaluated as
+    /// active: the delivery is retried (<see cref="EvaluateActionJobHandler.SubjectStateUnavailableCode"/>).
+    /// </summary>
+    public static readonly EventId SubjectStateUnavailable = new(50519, nameof(SubjectStateUnavailable));
 }
 
 /// <summary>
@@ -464,6 +476,14 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         if (string.IsNullOrWhiteSpace(action.TypeCode) || action.BaseDate is not { } baseDate)
         {
             return await FailAsync(job, recorder, state, "rules.action.incomplete", retryable: false, stopwatch, ct).ConfigureAwait(false);
+        }
+
+        // 2a0. Task 405a (owner decision Q-IP-4043): a Closed right triggers no rule. Its lifecycle is read app-only now, before anything is
+        //      read or evaluated: Closed ends the run Skipped (rules.subject.inactive), a read that faults is retried (never evaluated as active).
+        //      A resumed plan (above) was evaluated while the right was active and is not re-checked (EvaluateActionJobHandler.SubjectState.cs).
+        if (await SkipInactiveSubjectAsync(job, recorder, state, entities, rightId, stopwatch, ct).ConfigureAwait(false) is { } skipped)
+        {
+            return skipped;
         }
 
         // 2a. uac-r2 IP 062 pass 2 F2: IP's creating Action is evaluated only on its right's filing type's creating code and the right's own

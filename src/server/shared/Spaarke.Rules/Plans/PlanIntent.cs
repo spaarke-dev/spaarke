@@ -254,9 +254,9 @@ public sealed record EmailDraftIntent : PlanIntent
 }
 
 /// <summary>
-/// Raises the next renewal period for the IP module (W3, <c>POST /api/ip/engine/renewals</c>; IP fact contract 1.2.0). The engine-only
-/// fields of <c>WriteIpRenewalPeriod</c>: the period, its basis date, its due date, its grace end, its instruction deadline and the
-/// next renewal date. Task 109 fills it; task 405 maps it onto the gateway.
+/// Raises the next renewal period for the IP module (W3 <c>WriteIpRenewalPeriod</c>, an in-process seam with no public endpoint; IP fact
+/// contract 1.4.0 §3.3). The engine-only fields of the period: the period, its basis date, its due date, its grace end, its instruction
+/// deadline and the next renewal date. Task 109 fills it; task 405a's RaiseRenewal handler hands it to IP's W3 writer.
 /// </summary>
 public sealed record RaiseRenewalIntent : PlanIntent
 {
@@ -267,7 +267,7 @@ public sealed record RaiseRenewalIntent : PlanIntent
 
     /// <summary>
     /// The last term the period pays, when it pays several together (a block, Helios parameter 12, or the terms accumulated at grant,
-    /// parameter 11); absent for one term. W3 has no field for it yet (task 109 owner question Q-109-4).
+    /// parameter 11); absent for one term. W3 carries it (Q-109-4): it stores the periods covered, through − period + 1.
     /// </summary>
     public int? ThroughPeriodNumber { get; init; }
 
