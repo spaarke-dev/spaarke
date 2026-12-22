@@ -1,16 +1,16 @@
 # Current Task State: spaarke-ai-platform-consolidation-r1
 
-> **Last Updated**: 2026-12-15
+> **Last Updated**: 2026-12-22 (saved for owner's restart)
 > **Worktree**: `C:\code_files\spaarke-wt-spaarke-ai-platform-consolidation-r1` · **Branch**: `work/spaarke-ai-platform-consolidation-r1` (tracks origin) · **Board**: Issue #3667 under Epic #421
 
 ## Quick Recovery
 
 | Field | Value |
 |---|---|
-| **Task** | none active. 055 done: PR #4341 merged as 010ff3754e (#4234, #4235 closed); dev data change run 2026-12-15 (8 sprk_analysistool rows to Playbook, notes/055-dev-data-change.md). 054 live on dev. |
+| **Task** | none active. 055 done: PR #4341 merged as 010ff3754e (#4234, #4235 closed); dev data change run 2026-12-15 (notes/055-dev-data-change.md). Fix is on dev since BFF build 90; dev now runs build 95 (e78fd50b83, live 2026-12-22 15:40:53Z, uac-r2 GATE result pending ~16:11Z; rollback 94). |
 | **Status** | waiting on owner |
-| **Next action** | Owner's go to ask uac-r2 for a dev BFF build containing 010ff3754e (removes the empty-document-id FormatExceptions per chat turn). Open owner decisions: #4233 (chat messages over 2,000 characters: widen column or split); should a search tab take focus from Compose. |
-| **Also open** | Register: owner may upload plugin 1.4.0 (contains 1.3.0). To file: tab widgetData (search excerpts) persisted with the session and restored without a fresh access check (pre-existing for all tabs). PromptShield 500 ms fail-open (#4235 C): watch for recurrence. Other open tasks: 015, 026, 027, 034, 044, 063-068, 070, 090 (gated, see TASK-INDEX). |
+| **Next action** | Owner sends one chat turn in the Console Assistant on dev; then ask uac-r2 to query logs for no "[FR-10] ... InvalidOperationException" and no GetDocumentAsync FormatException (builds 90-95 gates passed but no chat POST happened). Open owner decisions: #4233 (chat messages over 2,000 characters); should a search tab take focus from Compose. |
+| **Also open** | Register C3: v1.3.0 live 2026-12-15 (PR #4348, 884649dfda); owner to upload v1.4.0 (contracts-r2 dist zip, SHA-256 84F84427...2C75E), then record in C3. contracts-r2 master PR #4397 open (census paragraph names 063l, no Allowed/Baseline entry); 063l follows its merge. To file: tab widgetData restored without fresh access check (pre-existing). PromptShield 500 ms fail-open (#4235 C): watch. Other open tasks: 015, 026, 027, 034, 044, 063-068, 070, 090 (gated, see TASK-INDEX). |
 
 ## Session notes (2026-12-12)
 
