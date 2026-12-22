@@ -367,10 +367,10 @@ public sealed class ThreadResolver : IThreadResolver
     /// </summary>
     private Task<ThreadAssignment> AssignThreadReconcilingOwnerAsync(
         Guid communicationId, Guid threadId, Sprk.Bff.Api.Services.Access.SecureRemovalCaller? secureExitCaller,
-        CancellationToken ct) =>
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups, CancellationToken ct) =>
         AssignToThreadReconcilingOwnerAsync(
             _entityService, _ownership, communicationId, threadId,
-            token => AssignThreadAsync(communicationId, threadId, token), secureExitCaller, ct);
+            token => AssignThreadAsync(communicationId, threadId, token), secureExitCaller, ct, ownerLookups);
 
     /// <summary>
     /// The ONE "a message joins an existing thread" ownership step, shared by this resolver's JOIN path and
@@ -401,6 +401,7 @@ public sealed class ThreadResolver : IThreadResolver
     /// <see cref="AssignToThreadReconcilingOwnerAsync(IGenericEntityService, Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver, Guid, Guid, Func{CancellationToken, Task}, CancellationToken)"/>
     /// acting for <paramref name="secureExitCaller"/> (#2143 round 7, F1): the person whose re-file this join follows — its
     /// reparent asks that person's F3 rights for a move off a secure record's thread. <c>null</c>: nobody (refused).
+    /// Task 166: <paramref name="ownerLookups"/> is the filing request's configuration cache, for that reparent; null reads as before.
     /// </summary>
     internal static async Task<ThreadAssignment> AssignToThreadReconcilingOwnerAsync(
         IGenericEntityService entityService,
@@ -409,10 +410,11 @@ public sealed class ThreadResolver : IThreadResolver
         Guid threadId,
         Func<CancellationToken, Task> assign,
         Sprk.Bff.Api.Services.Access.SecureRemovalCaller? secureExitCaller,
-        CancellationToken ct) =>
+        CancellationToken ct,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null) =>
         (await JoinCoreAsync(
                 entityService, ownership, communicationId, threadId, (_, token) => assign(token), directFilingColumns: null,
-                beforeRefileWrite: null, secureExitCaller, ct)
+                beforeRefileWrite: null, secureExitCaller, ct, ownerLookups: ownerLookups)
             .ConfigureAwait(false)).Assignment;
 
     /// <summary>
@@ -596,7 +598,8 @@ public sealed class ThreadResolver : IThreadResolver
         Func<Sprk.Bff.Api.Services.Dataverse.RecordOwnershipParent, CancellationToken, Task>? beforeRefileWrite,
         Sprk.Bff.Api.Services.Access.SecureRemovalCaller? secureExitCaller,
         CancellationToken ct,
-        Access.ExpectedDirectPair? expected = null)
+        Access.ExpectedDirectPair? expected = null,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         var threadColumns = ThreadRegardingColumns.Append("sprk_threadtype");
         if (expected is not null)
@@ -683,6 +686,7 @@ public sealed class ThreadResolver : IThreadResolver
                 // #2143 round 7 (F1): the person whose re-file this join follows, when it does (the filing reconcile's move
                 // to the record's thread); a capture or send join acts for nobody — it never leaves a secure record.
                 SecureExitCaller = secureExitCaller,
+                LookupCache = ownerLookups, // task 166: the filing request's, on the move its re-file causes; else null
             },
             async token =>
             {
@@ -941,11 +945,21 @@ public sealed class ThreadResolver : IThreadResolver
         ReconcileThreadForFilingAsync(communicationId, host, secureExitCaller: null, beforeMessageGrant: null, ct);
 
     /// <inheritdoc />
+    public Task ReconcileThreadForFilingAsync(
+        Guid communicationId,
+        FilingReconcileHost host,
+        Sprk.Bff.Api.Services.Access.SecureRemovalCaller? secureExitCaller,
+        Func<CancellationToken, Task>? beforeMessageGrant,
+        CancellationToken ct = default) =>
+        ReconcileThreadForFilingAsync(communicationId, host, secureExitCaller, beforeMessageGrant, ownerLookups: null, ct);
+
+    /// <inheritdoc />
     public async Task ReconcileThreadForFilingAsync(
         Guid communicationId,
         FilingReconcileHost host,
         Sprk.Bff.Api.Services.Access.SecureRemovalCaller? secureExitCaller,
         Func<CancellationToken, Task>? beforeMessageGrant,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups,
         CancellationToken ct = default)
     {
         try
@@ -982,7 +996,7 @@ public sealed class ThreadResolver : IThreadResolver
                 // whose thread resolution failed) never shows on a record's panel. Resolve its thread now, through the same
                 // join→grant sequence as the capture paths; an unfiled email without a thread is left as it is.
                 if (regarding is not null)
-                    await ResolveMissingThreadAsync(email, communicationId, host, beforeMessageGrant, ct);
+                    await ResolveMissingThreadAsync(email, communicationId, host, beforeMessageGrant, ownerLookups, ct);
                 else
                     _logger.LogDebug("Filing reconcile skipped: {CommunicationId} is unfiled and has no thread", communicationId);
                 return;
@@ -1065,13 +1079,13 @@ public sealed class ThreadResolver : IThreadResolver
                 && await FiledToOnlyAsync(threadId, communicationId, regarding, recordId, ct) is { } filedToRecord
                 && await DirectPairThreadMayBeAnchoredAsync(thread, threadId, communicationId, regarding, recordId, ct)
                 && await AnchorThreadForFilingAsync(
-                    threadId, thread, communicationId, regarding, recordId, filedToRecord, beforeMessageGrant, ct))
+                    threadId, thread, communicationId, regarding, recordId, filedToRecord, beforeMessageGrant, ownerLookups, ct))
             {
                 return;
             }
 
             if (await MoveToRecordDefaultThreadAsync(
-                    threadId, communicationId, regarding, secureExitCaller, beforeMessageGrant, ct) && retireIfEmpty)
+                    threadId, communicationId, regarding, secureExitCaller, beforeMessageGrant, ownerLookups, ct) && retireIfEmpty)
                 await RetireIfEmptyAsync(threadId, ct);
         }
         catch (Exception ex)
@@ -1380,12 +1394,13 @@ public sealed class ThreadResolver : IThreadResolver
     /// </returns>
     private async Task<bool> AnchorThreadForFilingAsync(
         Guid threadId, DataverseEntity thread, Guid communicationId, RegardingAnchor regarding, Guid recordId,
-        IReadOnlyList<Guid> filedToRecord, Func<CancellationToken, Task>? beforeMessageGrant, CancellationToken ct)
+        IReadOnlyList<Guid> filedToRecord, Func<CancellationToken, Task>? beforeMessageGrant,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups, CancellationToken ct)
     {
         Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution? ownership;
         try
         {
-            ownership = await ResolveRecordThreadOwnershipAsync(regarding, ct);
+            ownership = await ResolveRecordThreadOwnershipAsync(regarding, ct, ownerLookups);
         }
         catch (Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnresolvedException ex)
         {
@@ -1544,10 +1559,11 @@ public sealed class ThreadResolver : IThreadResolver
     private async Task<bool> MoveToRecordDefaultThreadAsync(
         Guid fromThreadId, Guid communicationId, RegardingAnchor regarding,
         Sprk.Bff.Api.Services.Access.SecureRemovalCaller? secureExitCaller,
-        Func<CancellationToken, Task>? beforeMessageGrant, CancellationToken ct)
+        Func<CancellationToken, Task>? beforeMessageGrant, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups,
+        CancellationToken ct)
     {
         var recordThreadId = await FindOrCreateDefaultThreadAsync(
-            regarding.RecordType, regarding.RecordId, regarding, requireOpen: false, ct);
+            regarding.RecordType, regarding.RecordId, regarding, requireOpen: false, ct, ownerLookups);
         if (recordThreadId == fromThreadId)
             return false;
 
@@ -1555,7 +1571,7 @@ public sealed class ThreadResolver : IThreadResolver
         // (#2110) it adds no parent either: the default thread is R's, the record the email is already filed to.
         try
         {
-            await AssignThreadReconcilingOwnerAsync(communicationId, recordThreadId, secureExitCaller, ct);
+            await AssignThreadReconcilingOwnerAsync(communicationId, recordThreadId, secureExitCaller, ownerLookups, ct);
         }
         catch (Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnresolvedException refused)
         {
@@ -1638,7 +1654,8 @@ public sealed class ThreadResolver : IThreadResolver
     /// </remarks>
     private async Task ResolveMissingThreadAsync(
         DataverseEntity email, Guid communicationId, FilingReconcileHost host,
-        Func<CancellationToken, Task>? beforeMessageGrant, CancellationToken ct)
+        Func<CancellationToken, Task>? beforeMessageGrant, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups,
+        CancellationToken ct)
     {
         var joinRunsAfterRefileFor = host == FilingReconcileHost.Standalone
             ? (Func<Sprk.Bff.Api.Services.Dataverse.RecordOwnershipParent, bool>)(filedUnder =>
@@ -1655,6 +1672,7 @@ public sealed class ThreadResolver : IThreadResolver
                     Direction = CommunicationDirection.Incoming,
                     Subject = email.GetAttributeValue<string>(SubjectField),
                 },
+                OwnerLookups = ownerLookups, // the owner question of a thread this creates (task 166)
             },
             joinRunsAfterRefileFor,
             ct);

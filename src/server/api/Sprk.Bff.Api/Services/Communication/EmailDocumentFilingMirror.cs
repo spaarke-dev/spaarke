@@ -451,7 +451,7 @@ public sealed partial class EmailDocumentFilingMirror
         {
             await _children.AfterRefileAsync(
                 CommunicationTable, request.RecordId, wasIsolated, RefileThreadStep.Reconcile, request.SecureExitCaller, answer,
-                CancellationToken.None).ConfigureAwait(false);
+                CancellationToken.None, request.LookupCache, request.ParallelFamilyProbes).ConfigureAwait(false);
         }
 
         return answer;
@@ -1326,11 +1326,12 @@ public sealed partial class EmailDocumentFilingMirror
     /// follow C, or whose person may not write it (<paramref name="person"/>, rule D), is never written and never pending; it is
     /// left in <paramref name="pass"/> for the report. Each re-filed document is added to <paramref name="changed"/>; the
     /// documents still to move at the last read are left in <paramref name="pass"/> for the marker. Throws on a read fault (the
-    /// caller answers unfinished).
+    /// caller answers unfinished). Task 166: <paramref name="request"/> is the re-file this pass follows, for its configuration
+    /// cache and probe opt-in (<see cref="RecordReparent.LookupCache"/>) only.
     /// </summary>
     private async Task<bool> AlignPassesAsync(
         Guid communicationId, PriorFiling prior, NoPersonScope? scope, SecureRemovalCaller? person,
-        Dictionary<Guid, Entity> changed, PassState pass, bool honourCreateEntries = false)
+        Dictionary<Guid, Entity> changed, PassState pass, RecordReparent request, bool honourCreateEntries = false)
     {
         // Task 158 round 4a (uac-r2 Q1): the "unfiled at create" entries this pass may honour (the retry's only), as read at its
         // start; each is checked against C as each attempt reads it (limit 2) and the document as listed then (limit 4).
@@ -1480,7 +1481,7 @@ public sealed partial class EmailDocumentFilingMirror
             var governing = EmailDocumentFilingMap.GoverningOf(communication, RegardingFieldMap.All);
             foreach (var document in misaligned)
             {
-                if (await RefileDocumentAsync(communicationId, document, targets, governing, person).ConfigureAwait(false))
+                if (await RefileDocumentAsync(communicationId, document, targets, governing, person, request).ConfigureAwait(false))
                 {
                     changed[document.Id] = document;
                     pass.WrittenDocuments.Add(document.Id);
@@ -1504,8 +1505,8 @@ public sealed partial class EmailDocumentFilingMirror
     /// </summary>
     private async Task<bool> RefileDocumentAsync(
         Guid communicationId, Entity document, IReadOnlyDictionary<string, EntityReference?> targets, EntityReference? governing,
-        SecureRemovalCaller? refiler) =>
-        await WriteDocumentAsync(communicationId, document, targets, governing, refiler).ConfigureAwait(false) == DocumentWrite.Written;
+        SecureRemovalCaller? refiler, RecordReparent request) =>
+        await WriteDocumentAsync(communicationId, document, targets, governing, refiler, request).ConfigureAwait(false) == DocumentWrite.Written;
 
     /// <summary>How <see cref="WriteDocumentAsync"/> ended. The alignment passes read only <see cref="Written"/>; the backfill
     /// counts the others.</summary>
@@ -1532,11 +1533,13 @@ public sealed partial class EmailDocumentFilingMirror
 
     /// <summary>
     /// THE per-document write (task 158 part 2C: the alignment passes and the backfill both run it; there is no second copy). See
-    /// <see cref="RefileDocumentAsync"/>; this returns how it ended instead of whether it was written.
+    /// <see cref="RefileDocumentAsync"/>; this returns how it ended instead of whether it was written. Task 166:
+    /// <paramref name="request"/>, the re-file the alignment follows, hands its configuration cache and probe opt-in to the core;
+    /// <see langword="null"/> (the backfill, the create filing): as before.
     /// </summary>
     private async Task<DocumentWrite> WriteDocumentAsync(
         Guid communicationId, Entity document, IReadOnlyDictionary<string, EntityReference?> targets, EntityReference? governing,
-        SecureRemovalCaller? refiler)
+        SecureRemovalCaller? refiler, RecordReparent? request = null)
     {
         var changes = ChangesFor(document, targets);
         if (VersionOf(document) is not { } version)
@@ -1587,6 +1590,8 @@ public sealed partial class EmailDocumentFilingMirror
                     WriteAsync = token => _appOnly.UpdateIfRowVersionMatchesAsync(DocumentTable, document.Id, version, fields, token),
                     RestampColumns = changes.Keys.ToArray(),
                     ExpectParentsUnchanged = ParentsUnchangedBy(document, changes),
+                    LookupCache = request?.LookupCache,
+                    ParallelFamilyProbes = request?.ParallelFamilyProbes ?? false,
                 },
                 CancellationToken.None).ConfigureAwait(false);
             if (outcome.IsWritten)
@@ -2648,7 +2653,7 @@ public sealed partial class EmailDocumentFilingMirror
                 pass.LeaveMarker = true;
             }
 
-            return await _mirror.AlignPassesAsync(communicationId, pass.Prior, scope, person, changed, pass, HonourCreateEntries)
+            return await _mirror.AlignPassesAsync(communicationId, pass.Prior, scope, person, changed, pass, _request, HonourCreateEntries)
                 .ConfigureAwait(false);
         }
 

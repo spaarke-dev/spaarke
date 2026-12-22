@@ -469,14 +469,22 @@ public sealed class SecureChildShareSynchronizer
     /// when every removal attempt failed. #2143 round 11 (F2-1): a caller that tries again after it (the reconciler's
     /// steps before its last one) passes <see cref="LogLevel.Warning"/>; only the last try is an ERROR.
     /// </summary>
+    /// <param name="childLogicalName">The re-filed row's table.</param>
+    /// <param name="childId">The re-filed row.</param>
+    /// <param name="wasIsolated">Whether it was owned by the Secure team BEFORE the re-file.</param>
+    /// <param name="exhaustedLevel">The level of that log.</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <param name="cache">Task 166: the filing request's configuration cache (R1, R2), for the Secure Record owner team; the
+    /// row's owner and shares are read every time. <see langword="null"/>: every read is asked, as before.</param>
     public async Task<bool> AfterRefileAsync(
-        string childLogicalName, Guid childId, Func<Task<bool>> wasIsolated, LogLevel exhaustedLevel, CancellationToken ct)
+        string childLogicalName, Guid childId, Func<Task<bool>> wasIsolated, LogLevel exhaustedLevel, CancellationToken ct,
+        RecordOwnerLookupCache? cache = null)
     {
         ArgumentNullException.ThrowIfNull(wasIsolated);
         SecureChildShareSyncStatus mirrored;
         try
         {
-            var result = await SyncChildAsync(childLogicalName, childId, ct).ConfigureAwait(false);
+            var result = await SyncChildAsync(childLogicalName, childId, ct, cache).ConfigureAwait(false);
             mirrored = result.Status;
             if (result.Status is SecureChildShareSyncStatus.Incomplete)
             {
@@ -526,7 +534,7 @@ public sealed class SecureChildShareSynchronizer
         {
             try
             {
-                removal = await RemoveMirrorAsync(childLogicalName, childId, ct).ConfigureAwait(false);
+                removal = await RemoveMirrorAsync(childLogicalName, childId, heldInIsolation: false, ct, cache).ConfigureAwait(false);
                 if (removal.IsComplete)
                     return true;
                 if (removal.StillIsolated)
@@ -706,7 +714,7 @@ public sealed class SecureChildShareSynchronizer
         RemoveMirrorAsync(childLogicalName, childId, heldInIsolation: true, ct);
 
     private async Task<SecureChildMirrorRemoval> RemoveMirrorAsync(
-        string childLogicalName, Guid childId, bool heldInIsolation, CancellationToken ct)
+        string childLogicalName, Guid childId, bool heldInIsolation, CancellationToken ct, RecordOwnerLookupCache? cache = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(childLogicalName);
         if (!SecureChildLineage.Children.TryGetValue(childLogicalName, out var table))
@@ -728,7 +736,7 @@ public sealed class SecureChildShareSynchronizer
                 return new SecureChildMirrorRemoval(SecureChildShareSyncStatus.NotApplicable, 0, $"{child} no longer exists");
             owningTeam = row.GetAttributeValue<EntityReference>(OwningTeamColumn)?.Id;
 
-            var team = await ResolveSecureOwnerTeamAsync(_dataverse, _configuration, ct).ConfigureAwait(false);
+            var team = await ResolveSecureOwnerTeamAsync(_dataverse, _configuration, ct, cache).ConfigureAwait(false);
             if (team.Refusal is { } refusal)
                 return new SecureChildMirrorRemoval(SecureChildShareSyncStatus.Failed, 0, refusal);
             if (heldInIsolation && (team.TeamId is not { } heldBy || owningTeam != heldBy))
