@@ -45,6 +45,12 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// </remarks>
 public sealed class EmailUploadCaptureService
 {
+    /// <summary>What the row's subject holds when the email had none; the enrichment job reads it back as none (task 165).</summary>
+    internal const string MissingSubject = "(No Subject)";
+
+    /// <summary>What the row's sender holds when the email had none; the enrichment job reads it back as none (task 165).</summary>
+    internal const string MissingSender = "unknown";
+
     private readonly ICommunicationDataverseService _communicationService;
     private readonly IncomingAssociationResolver _associationResolver;
     private readonly JobSubmissionService _jobs;
@@ -448,16 +454,16 @@ public sealed class EmailUploadCaptureService
     {
         var communication = new Entity("sprk_communication")
         {
-            ["sprk_name"] = $"Email: {TruncateTo(email.Subject ?? "(No Subject)", 200)}",
+            ["sprk_name"] = $"Email: {TruncateTo(email.Subject ?? MissingSubject, 200)}",
             ["sprk_communicationtype"] = new OptionSetValue((int)CommunicationType.Email),  // 100000000
             ["statuscode"] = new OptionSetValue((int)CommunicationStatus.Delivered),        // 659490003
             ["statecode"] = new OptionSetValue(0),                                          // Active
             ["sprk_direction"] = new OptionSetValue((int)CommunicationDirection.Incoming),  // 100000000
             ["sprk_bodyformat"] = new OptionSetValue(
                 email.IsBodyHtml ? (int)BodyFormat.HTML : (int)BodyFormat.PlainText),
-            ["sprk_from"] = email.SenderEmail ?? "unknown",
+            ["sprk_from"] = email.SenderEmail ?? MissingSender,
             ["sprk_to"] = envelope.To.Count > 0 ? string.Join("; ", envelope.To) : string.Empty,
-            ["sprk_subject"] = email.Subject ?? "(No Subject)",
+            ["sprk_subject"] = email.Subject ?? MissingSubject,
             ["sprk_body"] = email.Body ?? string.Empty,
             ["sprk_sentat"] = (email.SentDate ?? email.ReceivedDate)?.UtcDateTime ?? DateTime.UtcNow,
             ["sprk_receiveddate"] = (email.ReceivedDate ?? email.SentDate)?.UtcDateTime ?? DateTime.UtcNow,

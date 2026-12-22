@@ -530,9 +530,14 @@ public class CommunicationPostSendJobHandler : IJobHandler
     }
 
     /// <summary>The rebuilt message as the save's own envelope had it: the row rebuild leaves <see cref="NormalizedMessage.BodyText"/>
-    /// null for an HTML body, while the save reduced the HTML to text, which every AI step reads.</summary>
-    private static NormalizedMessage AsCaptured(NormalizedMessage message) =>
-        message.BodyHtml is null ? message : message with { BodyText = GraphMessageNormalizer.HtmlToPlainText(message.BodyHtml) };
+    /// null for an HTML body, while the save reduced the HTML to text, which every AI step reads; and the row holds a placeholder where
+    /// the email had no subject or sender. An email whose real subject is exactly the placeholder is read as having none.</summary>
+    private static NormalizedMessage AsCaptured(NormalizedMessage message) => message with
+    {
+        Subject = message.Subject == EmailUploadCaptureService.MissingSubject ? null : message.Subject,
+        From = message.From == EmailUploadCaptureService.MissingSender ? null : message.From,
+        BodyText = message.BodyHtml is null ? message.BodyText : GraphMessageNormalizer.HtmlToPlainText(message.BodyHtml),
+    };
 
     /// <summary>True when enrichment already wrote a review row for the communication (its propose and create-task steps do).</summary>
     private async Task<bool> HasReviewRowsAsync(Guid id, CancellationToken ct)

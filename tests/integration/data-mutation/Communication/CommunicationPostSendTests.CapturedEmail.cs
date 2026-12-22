@@ -135,6 +135,24 @@ public partial class CommunicationPostSendTests
         handler.Arrived.Should().Be(0);
     }
 
+    [Fact]
+    public async Task SavedEmail_WithNoSubjectAndNoSender_TheJobGivesEnrichmentNone_NotTheRowsPlaceholders()
+    {
+        var h = Build();
+        var save = SavedEmail();
+        await CaptureOver(h).Capture.CaptureAsync(
+            save with { Email = save.Email! with { Subject = null!, SenderEmail = null! } }, "user-1", CancellationToken.None);
+        var row = h.Communications.Single().Entity;
+        row.GetAttributeValue<string>("sprk_subject").Should().Be("(No Subject)");
+        row.GetAttributeValue<string>("sprk_from").Should().Be("unknown");
+
+        await h.Handler().ProcessAsync(h.PostSendJobs.Single(), CancellationToken.None);
+
+        var message = Enrichments(h).Should().ContainSingle().Subject.Message;
+        message.Subject.Should().BeNull("the save's own envelope had no subject");
+        message.From.Should().BeNull();
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)] // the cache lost its markers: the review row is the durable evidence
