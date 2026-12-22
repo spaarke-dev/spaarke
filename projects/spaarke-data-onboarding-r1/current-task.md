@@ -1,6 +1,6 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-22 (after restart: #4425 merged; build 95 gate still open; 4d not started)
+> **Last Updated**: 2026-12-22 (015 slice 4d-1 built, seeding running; 4d design agreed by both reviewers)
 > **Format**: CURRENT state only; rewritten at each checkpoint.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -8,8 +8,8 @@
 | Field | Value |
 |-------|-------|
 | **Branch** | `work/spaarke-data-onboarding-r1`. Master was merged 2026-12-13 at 9ec6ae2537 (31 conflicts, both sides kept). 063 was merged at ce159bc7db and pushed. 016 was merged at 165372061d and pushed (head 48c7ea250d). |
-| **Active** | 015 step 4. 4a (#4380), 4b (#4411) and **4c (#4415, c4046206b3)** merged. 4c is live in DEV BFF build 95 (e78fd50b83, live 2026-12-22T15:40:53Z, with #4417); uac-r2 runs its 30-min gate (rollback = build 94). Side fix #4425 (YamlDotNet 18.1.2) MERGED as 9666ff6277, worktree removed. Then: 4d (derivations; K1 merge conditions incl. SearchIndexColumns on derived keys, before 4e), 4e (owner/secure), 4f (IP; waits on IP 029f + IpBaseDateCheck + BulkRecordWriter). Job obligations: RecordNumberTaken loader (key with NumberKey + RecordNumberKey.Comparer; merge fold-equal rows into Several), K3 escape Column. |
-| **Next action** | Owner go to start slice 4d (asked 2026-12-22). Build 95 gate NOT passed yet: uac-r2 is checking whether `assigned-access-reconciliation` (6 of 6 runs failed on build 95) also failed on build 94. Help if they trace it to #4415. |
+| **Active** | 015 step 4. 4a, 4b, 4c merged and live in DEV build 95 (gate PASS). **4d (owner "Yes, start 4d")**: design + both reviews in notes/015-invariant-registry.md "Slice 4d: design". Order: 4d-1, 4d-2 (stamp taxonomy move), 4d-3 (Access Permission; sprk_accessinheritance derived, option B), 4e (owner/secure), 4d-4 (mapping), 4f (IP). **4d-1** in worktree C:\code_files\spaarke-wt-onboarding-015-derivations, branch work/onboarding-015-derivations off 481aec134f: UNCOMMITTED, implementer agent a1dada649b02ca340 running a 28-seed pass (restores by editing); ArchTests 3595 pass, format clean. Review passes (uac-r2): one for 4d-1 and 4d-2, two for 4d-3 and 4d-4; field-mapping-r1 reviews 4d-2 and 4d-4. IP for 4f: DEF-45 (closed right needs batch Loading + approval holding, not Released) is with uac-r2. Reconcile capacity: notes/import-staging-plan.md. |
+| **Next action** | When the 4d-1 agent reports: check git diff has no leftover seed, build, commit, push, open PR, send the head to uac-r2 (one pass); merge only on the owner's go. Then 4d-2. **Open owner questions:** (1) bulk field-mapping exception (3b): same as Repair incl. secured values (recommended) / skip secured values / no exception; (2) migrated IP rights carry renewal instruction, from-period, scope, service start: yes when the source has them (recommended) / no. set-by and set-on stay empty. Tell ip-module-r1 the answer to (2). |
 
 ## Tasks
 
