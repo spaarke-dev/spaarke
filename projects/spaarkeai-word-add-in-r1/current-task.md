@@ -16,7 +16,7 @@
 - 166 step 2 (one walk, approved repeats): rulings in the shared notes folder, `word-add-in-166-call-inventory.md`. Build only after step 1 is reviewed; separate PR.
 - 164: option A (remove the button, plain message). Agent running in `C:\wt164`.
 
-- 165: built on `task/wai-165-save-enrichment-background` (0b32c66f49), checks green; its one full review started 2026-12-22. Next: fix findings, then PR (merge on the owner's go).
+- 165: built on `task/wai-165-save-enrichment-background` (0b32c66f49), checks green; its one full review is done (2026-12-22). Fix round 1 running: enrich-started marker on redelivery, null subject/sender. Slot risk filed as #4451 (ISS-053). Next: re-check the fix diff only, then PR (merge on the owner's go).
 - Filed #4448 (HTML email body missing on rebuild; ISS-052).
 
 ## Owner decisions

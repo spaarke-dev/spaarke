@@ -1493,3 +1493,15 @@ A secure-placed Word copy is filed to the pick P (direct lookup) and linked to t
 | **GitHub Issue** | [#4448](https://github.com/spaarke-dev/spaarke/issues/4448) |
 
 `CommunicationService.ReconstructEnvelopeAsync` leaves `BodyText` null for an HTML email. The two apply services then compare a suggestion's quote with the subject only and answer 422 `CITATION_NOT_FOUND`. The post-send job's enrichment also gets an empty body.
+
+## ISS-053 — A customer stamp's staging slot can process production queue jobs with the previous build
+
+| Field | Value |
+|---|---|
+| **Status** | Open (every job type; proposed owner: customer provisioning) |
+| **Urgency** | next, before a customer stamp takes a build with task 165 |
+| **Filed** | 2026-12-22 |
+| **Source** | Task 165 review, finding 2; code read, slot settings on a live stamp not checked |
+| **GitHub Issue** | [#4451](https://github.com/spaarke-dev/spaarke/issues/4451) |
+
+`ServiceBusJobProcessor` has no slot check, so after a swap the staging slot's older build can take jobs whose payload it does not understand. Dev has no slots.
