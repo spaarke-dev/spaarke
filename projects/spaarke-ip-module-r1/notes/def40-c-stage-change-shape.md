@@ -220,3 +220,5 @@ These win over the text above where they differ.
 5. All 12 mutants run before the push; two Opus passes at the head.
 
 **Added 2026-12-22 (uac-r2's later ruling):** the columns to secure are THREE, in one live step: `sprk_stageid`, `sprk_lifecycle` and `sprk_closedreasonid`. Where §10 and §11 name two, read three. What `-Verify` must prove: `def40-c-notes.md` §5.
+
+**Added 2026-12-22 (uac-r2):** the stage, key-field and base-date changes compare the three values the caller read with the application's read of the same version, after the caller's rights are confirmed and before any rule or write. A difference is 500 `ip_check_failed`, a moved version the ordinary 409. Built as `def40-c-notes.md` §1 describes.
