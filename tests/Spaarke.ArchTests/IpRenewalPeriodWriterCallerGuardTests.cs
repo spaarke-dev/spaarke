@@ -383,10 +383,10 @@ internal static class IpRenewalGuardControlFixtures
 internal sealed class RaiseRenewalHandlerLookalike(IpRenewalPeriodWriter writer)
 {
     internal async Task<bool> ApplyAsync(Spaarke.Rules.Plans.RaiseRenewalIntent intent, Guid right, CancellationToken ct) =>
-        (await writer.WriteAsync(IpRenewalPeriod.FromIntent(intent, right, "release", right), ct).ConfigureAwait(false)).Outcome == IpRenewalWriteOutcome.Written;
+        (await writer.WriteAsync(IpRenewalPeriod.FromIntent(intent, right, "release", right, null), ct).ConfigureAwait(false)).Outcome == IpRenewalWriteOutcome.Written;
 
     internal Task<IpRenewalWriteResult> CompensateAsync(Spaarke.Rules.Plans.RaiseRenewalIntent intent, Guid right, CancellationToken ct) =>
-        writer.WriteAsync(IpRenewalPeriod.FromIntent(intent, right, "release", right), ct);
+        writer.WriteAsync(IpRenewalPeriod.FromIntent(intent, right, "release", right, null), ct);
 }
 
 /// <summary>CONTROL for the payload's construction pin: the real payload's constructor is private, so the control is a lookalike with the same

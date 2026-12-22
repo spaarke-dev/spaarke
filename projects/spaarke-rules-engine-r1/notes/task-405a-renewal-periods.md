@@ -37,8 +37,7 @@ Branch `work/spaarke-rules-engine-r1-t405`, based on `work/spaarke-ip-module-r1`
 
    The switch is exhaustive. `#pragma warning disable CS8524` covers only an unnamed enum value, so CS8509 still fires under `-warnaserror` if IP adds a named member.
 5. **Office zone.** `PlanExecutor.OfficeZoneOf` now takes any `PlanIntent` (review F2); its `CreateTaskIntent` callers are unchanged. `RaiseRenewalHandler.OfficeZoneOf` is a one-line call to it, and the copy is gone. It resolves the zone from the period's trace, the same way as for the period's /due Task: the release calendar the due date rolled on, otherwise the plan's one zone. With no trusted calendar it gives no zone and a code; it never falls back to UTC. A test asserts it equals the executor's answer for the same trace.
-   - **Not passed yet.** `FromIntent` has 4 parameters on this branch (IP 064h adds `officeZoneId`). A test fails when that parameter appears.
-   - **Follow-up for 064h:** pass `OfficeZoneOf(request, intent).ZoneId` and update `TheZone_IsNotWrittenYet`.
+   - **Passed to W3 (IP 064h merged).** `ApplyAsync` calls `FromIntent(..., officeZoneId: OfficeZoneOf(request, intent).ZoneId)`, the one source of the zone (never the payload). No zone reaches W3 as null and W3 still writes the period.
 6. **Pins.** Both allow-lists are exactly the handler's `ApplyAsync` signature.
    - The existing must-fire controls still fire: the foreign direct call, awaited call, method group, lambda and build.
    - The must-not-fire controls still pass: the name only, and the real assembly.
@@ -48,7 +47,7 @@ Branch `work/spaarke-rules-engine-r1-t405`, based on `work/spaarke-ip-module-r1`
 
 ## uac-r2 re-review (97fa697072): changes in this head
 
-- **Pass 2 F1, a refused period refuses its own Tasks.** `PlanExecutor.ExecuteAsync`'s loop records each RaiseRenewal intent that ends Refused, keyed by its rule and member key. A later intent of the same rule whose member key starts with `{period}/` (the period's /instruction, /due and /grace Tasks) is refused with the same code and never claimed or created. It covers any final W3 refusal (owner_unresolved, right_unavailable, after_abandon, and scope_off once IP 064h adds it), a refusal of the claim, and F2's final-delivery refusal. It adds no new type.
+- **Pass 2 F1, a refused period refuses its own Tasks.** `PlanExecutor.ExecuteAsync`'s loop records each RaiseRenewal intent that ends Refused, keyed by its rule and member key. A later intent of the same rule whose member key starts with `{period}/` (the period's /instruction, /due and /grace Tasks) is refused with the same code and never claimed or created. It covers any final W3 refusal (owner_unresolved, right_unavailable, after_abandon, and IP 064h's scope_off and right_closed), a refusal of the claim, and F2's final-delivery refusal. It adds no new type.
 - **Pass 2 F2, a persistent Unavailable.** On the final delivery, `RaiseRenewalHandler.ResultOf` maps Unavailable to `Refused(IP's code)`, as the Notify handlers do. The run records IP's code, F1 refuses the period's Tasks, and the rest of the plan runs. Earlier deliveries still throw and retry.
 - **Pass 2 F3, standing_pending.** IP's own W5 stand-in (`StandingRecords`) is used with a W5 update that faults once. Delivery 1 fails with the claim released and the W3 row present. Delivery 2 is Applied, with one row, the standing decision finished, one standing record and one claim.
 - **Pass 1 F4, the hop before W3 is pinned.** `RulesOutcomeHandlerCallerGuardTests` (ArchTests, new, owned by 405a) pins all of the following in the BFF, by full signature:
@@ -90,7 +89,7 @@ The handler and the skip are in the BFF. Execution needs the Dataverse write pat
 - **The Closed skip.**
   1. *Existing:* the job's own pre-evaluation checks (`rules.action.incomplete` and the 2a base date).
   2. *Extension:* it is added to that job as one more step; it reads through the same service. The 2a read could not take it: 2a runs only for IP's app-created Actions and belongs to IpActionEntry.
-  3. *Cost of doing nothing:* a Closed right keeps raising Tasks, signals and W3 renewal rows. W3 checks statecode, not lifecycle, and an IP close leaves statecode Active. This breaks owner decision Q-IP-4043.
+  3. *Cost of doing nothing:* a Closed right keeps raising Tasks, signals and W3 renewal rows. W3 checked statecode, not lifecycle, and an IP close leaves statecode Active (closed since by IP 064h `right_closed`; the skip still keeps the Tasks and signals from being planned). This breaks owner decision Q-IP-4043.
 - **`SubjectInactive` diagnostic and the `Skipped` execution state.**
   1. *Existing:* `RunDiagnostics` kinds and `RunExecution` states.
   2. *Extension:* each is one more value in its existing set.
@@ -128,8 +127,8 @@ Existing tests changed, with reasons:
 ### Failures not from this task (whole assembly)
 
 - **Two timing failures under load.** `ProvisionProjectIdempotencyTests.ProvisionProject_WhenRecordingTheContainerTimesOut...` (1 m 14 s) and `ChatMessageStreamingContractTests.SendMessage_ModelThrowsAfterTwoTokens...` (2 m 11 s) both pass when re-run in isolation.
-- **`RecordProcedureDecisionJobTests.K1_EveryWriterRefusalReason_IsClassified...` and `K1_Control_...`.** `DecisionRecordWriter` gained the refusal `decision_ip_renewal_lookup_failed` in IP commit 9e3b298872 (064a). The Signals job's retryable/permanent classification table does not list it. This is the IP branch's defect, and this diff does not touch either file. *Scenario:* a Decision Record write refused for that reason is reported unclassified, retried at run time, and never classified. **Fix-now for IP:** add it to the job's table.
-- **`RefuseAppOnlyWriteCharacterizationTests.EveryAnswer_IsByteIdentical_ToTheGoldenFile`.** The golden file has 898 lines and the run produced 1117. The new lines are `sprk_document` access-permission refusals (`sdap.access.document_access_server_only`), which came in with the master merge 832a536902. This diff touches neither RefuseAppOnlyWrite nor its golden file. Whoever owns that change regenerates the golden after review.
+- **`RecordProcedureDecisionJobTests.K1_EveryWriterRefusalReason_IsClassified...` and `K1_Control_...`.** `DecisionRecordWriter` gained the refusal `decision_ip_renewal_lookup_failed` in IP commit 9e3b298872 (064a). The Signals job's retryable/permanent classification table does not list it. This is the IP branch's defect, and this diff does not touch either file. *Scenario:* a Decision Record write refused for that reason is reported unclassified, retried at run time, and never classified. **Fix-now for IP:** add it to the job's table. **Resolved:** IP fixed the classification; both K1 tests pass on the 064h-merged tree.
+- **`RefuseAppOnlyWriteCharacterizationTests.EveryAnswer_IsByteIdentical_ToTheGoldenFile`.** The golden file has 898 lines and the run produced 1117. The new lines are `sprk_document` access-permission refusals (`sdap.access.document_access_server_only`), which came in with the master merge 832a536902. This diff touches neither RefuseAppOnlyWrite nor its golden file. Whoever owns that change regenerates the golden after review. **Resolved:** IP regenerated the golden; it passes on the 064h-merged tree.
 
 These are classified from the files involved, not by running the base commit. None was re-run on 832a536902.
 
@@ -144,11 +143,23 @@ These are classified from the files involved, not by running the base commit. No
 - **K7, the resume via M1a is equivalent.** The 1b path forces the right, so it meets the same check. No action.
 - **K4, the event-id range is now full.** 50519 is the last id of the documented rules-evaluation range (50500–50519). The executor's first id opens 50530–50539 (`RulesExecutionEvents`).
 
+## Live-step condition
+
+- **DEF-40 field security before 405a's caller goes live.** Field security on `sprk_ipright.sprk_lifecycle`, the renewal row's office zone (`sprk_officetimezone`), grace end (`sprk_graceperiodend`), due date (`sprk_duedate`), and `sprk_event.sprk_intentkey` is applied on DEV before 405a's caller goes live (#4405; K5).
+
+## IP 064h merge (origin/work/spaarke-ip-module-r1 at e74be0444e)
+
+- **Merge.** No textual conflicts. One semantic conflict in our file: the 405a probe `RaiseRenewalForgedIntentProbes` in `IpRenewalPeriodWriterCallerGuardTests.cs` called the 4-parameter `FromIntent`; it now passes `null` for the zone, as IP's own probes do. IP's pinned `FromIntent` signature (now with `System.String` zone) is reused by `RulesOutcomeHandlerCallerGuardTests` through `using static`.
+- **Zone.** `ApplyAsync` passes `OfficeZoneOf(request, intent).ZoneId`. `TheZone_IsNotWrittenYet` is replaced by `TheZoneReachingW3_IsTheDueTasksZone` (two release calendars of two zones, so only the period's own roll can name it; the row's zone equals the /due Task's stamp) and `ABadOrMissingZone_ReachesW3AsNull_AndThePeriodIsWritten` (a zone that fails `EngineEventColumns.ZoneIdProblem`, and no calendars: the period is written with a null zone, the /due Task has none, and IP's `FromIntent` gives null for the same zone). Seeded: passing `null` instead of the resolver's zone fails the must-fire test.
+- **`IpRenewalWriteOutcome`** gained no member (still six); the exhaustive switch is unchanged. `right_closed` and `scope_off` are W3 `Refused` codes, so both map to a final Refused with IP's code.
+- **Real-W3 refusals.** `AClosedRight_IsRefusedByTheRealW3_AndTakesThePeriodsTasks` and `ScopeOff_IsRefusedByTheRealW3_AndTakesThePeriodsTasks` drive IP's own refusals; the stand-in F1 theory now uses IP's constants (`ScopeOffCode`, `RightClosedCode`) instead of a literal.
+- **Checks on the merged tree.** BFF, unit-test and ArchTests builds with `-warnaserror`: 0 warnings, 0 errors. Unit tests filtered to Services.Rules, Services.Ip, RecordProcedureDecisionJobTests and RefuseAppOnlyWriteCharacterizationTests: 2493 passed. Rules seam and auth classes (NotifyOutcome, NoticeGroup, FactResolver, InteractiveAuth, TimelineAuth): 169 passed. Full ArchTests: 3910 passed. `dotnet format whitespace . --folder` on the changed files: clean.
+
 ## Out-of-scope findings, with failure scenarios
 
-1. **W3 checks the right's statecode, not its lifecycle (IP's code, `IpRenewalPeriodWriter`).** An IP close never changes statecode, so W3 would write a renewal row for a Closed right if any caller reached it. Today the only caller, this handler, is reached only through the job, which now skips Closed rights (with K1 and K2 as the remaining holes). *Scenario:* a future caller, or the interactive commit if RightSource is wired, reaches W3 for a Closed right and W3 writes the period. *Proposed owner:* IP adds a lifecycle refusal to W3, which matches one owner per invariant. Filed here for the coordinator to raise with IP.
+1. **Closed by IP `right_closed` (064h).** W3 now refuses a Closed lifecycle, final, `ip_renewal.right_closed`, on every path; the handler maps it to Refused and the F1 cascade refuses the period's Tasks (`AClosedRight_IsRefusedByTheRealW3_AndTakesThePeriodsTasks`). Original finding: *W3 checks the right's statecode, not its lifecycle (IP's code, `IpRenewalPeriodWriter`).* An IP close never changes statecode, so W3 would write a renewal row for a Closed right if any caller reached it. Today the only caller, this handler, is reached only through the job, which now skips Closed rights (with K1 and K2 as the remaining holes). *Scenario:* a future caller, or the interactive commit if RightSource is wired, reaches W3 for a Closed right and W3 writes the period. *Proposed owner:* IP adds a lifecycle refusal to W3, which matches one owner per invariant. Filed here for the coordinator to raise with IP.
 2. **Task 401 was marked done without its Q-IP-4043 skip.** 401's constraint deferred the skip, but `rules.subject.inactive` existed on no branch, including origin/master, until this task. *Scenario:* before this task, every Action on a Closed right was evaluated and executed. Recommendation: correct 401's completion note in TASK-INDEX and current-task.md. I did not edit these, because the coordinator owns them.
-3. **W3 has no scope-off refusal yet** (IP was asked on 2026-12-21). *Scenario:* until IP adds it, a scope-off right's renewal periods are written by W3. The handler needs no change; the refusal maps to Refused when it lands.
+3. **Closed by IP `scope_off` (064h).** W3 refuses a resolved provider scope of Off, final; covered through the real W3 (`ScopeOff_IsRefusedByTheRealW3_AndTakesThePeriodsTasks`). Original finding: *W3 has no scope-off refusal yet* (IP was asked on 2026-12-21). *Scenario:* until IP adds it, a scope-off right's renewal periods are written by W3. The handler needs no change; the refusal maps to Refused when it lands.
 
 ## Publish size and CVE scan (review F4)
 
@@ -162,7 +173,7 @@ These are classified from the files involved, not by running the base commit. No
 ## Scoped re-check of the fix diff (2026-12-21, Sonnet, 60249e6956..6cd2c970be)
 
 No F-class findings. Known limits:
-- **K2:** `RaiseRenewalHandler.OfficeZoneOf` has no production caller until IP 064h adds the `FromIntent` zone parameter. Today only tests call it.
+- **K2 (resolved by the 064h merge):** `RaiseRenewalHandler.OfficeZoneOf` had no production caller until IP 064h added the `FromIntent` zone parameter. `ApplyAsync` now calls it.
 - **K2:** if a run's serialized result exceeds `MaxLength`, `Serialize` halves the diagnostics, and the trailing SubjectInactive entry would be dropped first. The stored plan is dropped before that, so this is unlikely.
 - **K3:** a Closed right's resumed half-run plan completes as Completed (or CompletedWithDiagnostics), while its stored Execution may read Started or Failed. This is by design under Q-IP-4043, and an Info diagnostic explains it. A reader must look at `Execution.State`, not only `Status`.
 - **K4:** when two deliveries run at once and B finds the right Closed, B completes the run and A's final write is Superseded. That is no worse than before, and the row-version guard holds.

@@ -10,6 +10,7 @@ using Spaarke.Dataverse;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 using Spaarke.Scheduling;
+using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
@@ -283,7 +284,7 @@ public sealed class RaiseRenewalHandlerTests
     }
 
     // =====================================================================================
-    // Office zone: the release calendar the period's dates rolled on (not passed to FromIntent until IP 064h)
+    // Office zone: the release calendar the period's dates rolled on, passed to FromIntent (IP 064h)
     // =====================================================================================
 
     [Fact(DisplayName = "405a zone: the period's zone is the zone of the release calendar its due date rolled on, the same as its /due Task's")]
@@ -317,15 +318,41 @@ public sealed class RaiseRenewalHandlerTests
             .Should().Be(new OfficeZoneDecision(null, EngineEventColumns.OfficeZoneUnknownCode));
     }
 
-    [Fact(DisplayName = "405a zone: the zone is not passed to W3 yet (FromIntent has no zone parameter until IP 064h): the row carries none")]
-    public async Task TheZone_IsNotWrittenYet()
+    [Fact(DisplayName = "405a zone must-fire (IP 064h): the zone W3 stores on the period is the zone the executor stamps on the period's /due Task, from the release calendar its dates rolled on")]
+    public async Task TheZoneReachingW3_IsTheDueTasksZone()
     {
-        await Executor().ExecuteAsync(Request(PlanOn(["USPTO 2027.1"], Intent(4, rolls: ["USPTO"])), Zones), CancellationToken.None);
+        // Two release calendars of two zones: only the roll on the period's own trace names one, so a fallback could not pass this.
+        var period = Intent(4, rolls: ["USPTO"]);
+        var due = DueTaskOf(period);
 
-        var created = (Entity)((CreateRequest)_dataverse.Transactions.Single()[0]).Target;
-        created.Attributes.Keys.Should().NotContain(k => k.Contains("zone", StringComparison.OrdinalIgnoreCase));
-        typeof(IpRenewalPeriod).GetMethod("FromIntent", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!
-            .GetParameters().Should().HaveCount(4, "when IP 064h adds officeZoneId, pass OfficeZoneOf(...).ZoneId and update this test");
+        var result = await Executor().ExecuteAsync(Request(PlanOn(["EPO 2027.1", "USPTO 2027.1"], period, due), Zones), CancellationToken.None);
+
+        result.Intents!.Should().OnlyContain(o => o.State == nameof(IntentState.Applied));
+        var row = _dataverse.Renewals.Should().ContainSingle().Subject.Value;
+        row.GetAttributeValue<string>(IpRenewalPeriodWriter.OfficeZoneColumn).Should().Be("America/New_York");
+        _claims.Rows[due.IntentId].Create.Stamp.OfficeTimeZone.Should().Be(row.GetAttributeValue<string>(IpRenewalPeriodWriter.OfficeZoneColumn),
+            "the period and its /due Task get one zone, from one resolver");
+    }
+
+    [Theory(DisplayName = "405a zone must-not-fire (IP 064h): a release zone that fails EngineEventColumns.ZoneIdProblem, or no calendars for the release, reaches W3 as null; the period is still written and its /due Task has no zone either")]
+    [InlineData("Mars/Olympus")]
+    [InlineData(null)]
+    public async Task ABadOrMissingZone_ReachesW3AsNull_AndThePeriodIsWritten(string? releaseZone)
+    {
+        var zones = releaseZone is null ? null : new Dictionary<string, string>(StringComparer.Ordinal) { ["USPTO"] = releaseZone };
+        var period = Intent(4, rolls: ["USPTO"]);
+        var due = DueTaskOf(period);
+
+        var result = await Executor().ExecuteAsync(Request(PlanOn(["USPTO 2027.1"], period, due), zones), CancellationToken.None);
+
+        result.Intents!.Should().OnlyContain(o => o.State == nameof(IntentState.Applied), "no zone is not a refusal");
+        var row = _dataverse.Renewals.Should().ContainSingle().Subject.Value;
+        row.Contains(IpRenewalPeriodWriter.OfficeZoneColumn).Should().BeTrue("W3 writes the column, as null");
+        row.GetAttributeValue<string>(IpRenewalPeriodWriter.OfficeZoneColumn).Should().BeNull();
+        _claims.Rows[due.IntentId].Create.Stamp.OfficeTimeZone.Should().BeNull();
+
+        // IP's own check agrees if a bad zone ever reached FromIntent directly (the same EngineEventColumns.ZoneIdProblem).
+        IpRenewalPeriod.FromIntent(period, Right, Release, Run, officeZoneId: releaseZone).OfficeZoneId.Should().BeNull();
     }
 
     // =====================================================================================
@@ -334,7 +361,8 @@ public sealed class RaiseRenewalHandlerTests
 
     [Theory(DisplayName = "405a F1 must-fire: a period IP refuses for good takes its /instruction, /due and /grace Tasks with it (same code, never claimed); another period's and another rule's intents still run")]
     [InlineData("ip_renewal.after_abandon")]
-    [InlineData("ip_renewal.scope_off")]
+    [InlineData(IpRenewalPeriodRules.ScopeOffCode)]
+    [InlineData(IpRenewalPeriodRules.RightClosedCode)]
     public async Task ARefusedPeriod_RefusesItsOwnTasks_Only(string code)
     {
         var refused = Intent(4);
@@ -372,6 +400,39 @@ public sealed class RaiseRenewalHandlerTests
 
         result.Intents!.Should().OnlyContain(o => o.State == nameof(IntentState.Refused) && o.Code == IpRenewalPeriodRules.DesignItemUnsupportedCode);
         _claims.Rows.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405a F1 must-fire (real W3, IP 064h): a right whose lifecycle is Closed is refused by W3 for good with ip_renewal.right_closed; the period's Tasks go with it, another rule's intent runs, nothing is written")]
+    public async Task AClosedRight_IsRefusedByTheRealW3_AndTakesThePeriodsTasks()
+    {
+        _dataverse.Rights[Right][IpStatusRules.LifecycleColumn] = new OptionSetValue((int)IpStatusRules.ClosedLifecycle);
+        var period = Intent(4);
+        var intents = new PlanIntent[] { period, TaskOf(period, "instruction"), TaskOf(period, "due"), TaskOf(period, "grace"), TaskOf(period, "due", OtherRule) };
+
+        var result = await Executor().ExecuteAsync(Request(Plan(intents)), CancellationToken.None);
+
+        result.State.Should().Be(PlanExecutionState.Executed, "a final refusal is recorded and the plan goes on");
+        result.Intents!.Take(4).Should().OnlyContain(o => o.State == nameof(IntentState.Refused) && o.Code == IpRenewalPeriodRules.RightClosedCode);
+        result.Intents![4].State.Should().Be(nameof(IntentState.Applied));
+        _claims.Rows.Should().ContainSingle().Which.Key.Should().Be(intents[4].IntentId);
+        _dataverse.Transactions.Should().BeEmpty();
+        IpRenewalPeriodRules.RightClosedCode.Should().Be("ip_renewal.right_closed");
+        RaiseRenewalHandler.ResultOf(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, Guid.Empty, IpRenewalPeriodRules.RightClosedCode), finalDelivery: false)
+            .Should().Be(OutcomeApplyResult.Refused(IpRenewalPeriodRules.RightClosedCode), "final, never retried");
+    }
+
+    [Fact(DisplayName = "405a F1 must-fire (real W3, IP 064h): provider scope Off is refused by W3 with IP's own scope_off code; the period's Tasks go with it")]
+    public async Task ScopeOff_IsRefusedByTheRealW3_AndTakesThePeriodsTasks()
+    {
+        _dataverse.Rights[Right][IpRenewalDecisionWriter.ScopeColumn] = new OptionSetValue((int)IpFactCodes.RenewalScopeOff);
+        var period = Intent(4);
+
+        var result = await Executor().ExecuteAsync(Request(Plan(period, TaskOf(period, "due"))), CancellationToken.None);
+
+        result.Intents!.Should().HaveCount(2).And.OnlyContain(o => o.State == nameof(IntentState.Refused) && o.Code == IpRenewalPeriodRules.ScopeOffCode);
+        IpRenewalPeriodRules.ScopeOffCode.Should().Be("ip_renewal.scope_off");
+        _claims.Rows.Should().BeEmpty();
+        _dataverse.Transactions.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "405a F1 must-not-fire: a period W3 writes keeps its Tasks")]

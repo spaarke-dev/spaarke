@@ -30,8 +30,8 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 /// <para><b>Gates.</b> No draft form (<see cref="CanDraft"/> false): Auto applies; Draft and Confirm are held for confirmation and Manual is a
 /// review item, by the executor, which never calls this handler for them.</para>
 /// <para><b>Office zone (uac-r2 405 binding).</b> <see cref="OfficeZoneOf"/> resolves the period's office zone from trusted release data only,
-/// as the executor does for the period's due-date Task. It is not passed on yet: <see cref="IpRenewalPeriod.FromIntent"/> has no zone parameter
-/// until IP task 064h adds it (notes/task-405a-renewal-periods.md).</para>
+/// as the executor does for the period's due-date Task, and passes its <c>ZoneId</c> to <see cref="IpRenewalPeriod.FromIntent"/> (IP task 064h).
+/// That is the only source of the zone: never the intent's payload. No zone (a code instead) reaches W3 as null, and W3 still writes the period.</para>
 /// <para><b>Not here (task 405c).</b> A monitor-only right's instruction Task is a separate CreateTask intent the planner emits; dropping it
 /// needs a scope fact the planner reads.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: IP's W3 writer (the renewal row's one owner) and the executor's
@@ -87,8 +87,10 @@ internal sealed class RaiseRenewalHandler : IOutcomeHandler
         var intent = Intent(context);
         var request = context.Request;
 
-        // The right is the job-verified one (the Action's own, checked against the payload); the release and run are the run's.
-        var period = IpRenewalPeriod.FromIntent(intent, request.RightId, request.ReleaseId, request.RunId);
+        // The right is the job-verified one (the Action's own, checked against the payload); the release and run are the run's. The office zone
+        // is resolved from trusted release data only (uac-r2 405 binding), never from the payload.
+        var period = IpRenewalPeriod.FromIntent(intent, request.RightId, request.ReleaseId, request.RunId,
+            officeZoneId: OfficeZoneOf(request, intent).ZoneId);
         var result = await _writer.WriteAsync(period, ct).ConfigureAwait(false);
 
         var answer = ResultOf(result, request.FinalDelivery);
@@ -143,8 +145,8 @@ internal sealed class RaiseRenewalHandler : IOutcomeHandler
     /// <summary>
     /// The office zone of the renewal period (uac-r2 405 binding), from trusted release data only: <see cref="PlanExecutor.OfficeZoneOf"/>, the
     /// one resolver, on the intent's own trace (405a review F2: no copy). The CycleSchedule evaluator builds the RaiseRenewal intent's trace from
-    /// the due date's trace, the same trace as the period's <c>/due</c> Task, so the period gets that Task's zone. Not passed to W3 until IP task
-    /// 064h adds <c>FromIntent</c>'s zone parameter; then <see cref="ApplyAsync"/> passes this <c>ZoneId</c>.
+    /// the due date's trace, the same trace as the period's <c>/due</c> Task, so the period gets that Task's zone. <see cref="ApplyAsync"/> passes
+    /// its <c>ZoneId</c> to <c>FromIntent</c> (IP task 064h); a decision with no zone passes null.
     /// </summary>
     internal static OfficeZoneDecision OfficeZoneOf(PlanExecutionRequest request, RaiseRenewalIntent intent) => PlanExecutor.OfficeZoneOf(request, intent);
 
