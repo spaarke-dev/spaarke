@@ -44,19 +44,23 @@ public class IpRenewalRowIdCheckTests
         return row;
     }
 
-    private static async Task<InvariantRowDecision> DecideAsync(Entity row, InvariantOperation operation)
+    private static async Task<InvariantRowDecision> DecideAsync(Entity row, InvariantOperation operation, InvariantPrincipal? principal = null)
     {
         var registry = new RecordInvariantRegistry(IpInvariantRegistration.Entries, []);
-        var context = new InvariantWriteContext(new InvariantPrincipal.SystemPrincipal("test"), "corr-renewal-row-id");
+        var context = new InvariantWriteContext(principal ?? new InvariantPrincipal.SystemPrincipal("test"), "corr-renewal-row-id");
         return (await registry.EvaluateAsync(Table, [new InvariantRow(row, operation)], context, CancellationToken.None)).Single();
     }
 
     private static Task<InvariantRowDecision> CreateAsync(Entity row) => DecideAsync(row, InvariantOperation.Create);
 
-    private static void ShouldRefuse(InvariantRowDecision decision, string code, string column)
+    /// <summary>Every rule on the row's identity passed; the one refusal left is that imports of renewals are closed.</summary>
+    private static void ShouldPassTheIdentityRules(InvariantRowDecision decision, string because = "") =>
+        ShouldRefuse(decision, IpRefusalCodes.RenewalImportNotOpen, null, because);
+
+    private static void ShouldRefuse(InvariantRowDecision decision, string code, string? column, string because = "")
     {
-        decision.IsAccepted.Should().BeFalse();
-        decision.Code.Should().Be(code);
+        decision.IsAccepted.Should().BeFalse(because);
+        decision.Code.Should().Be(code, because);
         decision.Column.Should().Be(column);
     }
 
@@ -65,13 +69,38 @@ public class IpRenewalRowIdCheckTests
     [InlineData(false, 200)]
     [InlineData(true, 1)]
     [InlineData(true, 200)]
-    public async Task ACreate_AtTheComputedId_IsAccepted_WithAndWithoutTheIdColumn(bool withDesignItem, int period)
+    public async Task ACreate_AtTheComputedId_PassesTheIdentityRules_WithAndWithoutTheIdColumn(bool withDesignItem, int period)
     {
         var row = Valid(withDesignItem, period);
-        (await CreateAsync(row)).IsAccepted.Should().BeTrue();
+        ShouldPassTheIdentityRules(await CreateAsync(row));
 
         row[IdColumn] = row.Id;
-        (await CreateAsync(row)).IsAccepted.Should().BeTrue();
+        ShouldPassTheIdentityRules(await CreateAsync(row));
+    }
+
+    /// <summary>uac-r2, 2026-12-22: no registry host writes a renewal until slice 4 supplies the evidence for imported rows. The principal and the
+    /// row change nothing: an approved batch with a valid row that names its batch is refused, as is every other kind of principal.</summary>
+    [Fact]
+    public async Task AValidRenewal_IsRefusedForEveryKindOfPrincipal_OnACreateAndAnUpdate()
+    {
+        InvariantPrincipal[] principals =
+        [
+            new InvariantPrincipal.Migration("ip-import", Other, Other, "v1"),
+            new InvariantPrincipal.SystemPrincipal("test"),
+            new InvariantPrincipal.Person(Other, Other),
+            new InvariantPrincipal.EngineRun("engine", Enum.GetValues<EngineRunKind>()[0], Other, Other, null, null, null, null),
+        ];
+        principals.Select(p => p.GetType()).Should().BeEquivalentTo(
+            typeof(InvariantPrincipal).GetNestedTypes().Where(t => t.IsSubclassOf(typeof(InvariantPrincipal))), "every kind of principal is here");
+
+        foreach (var principal in principals)
+        {
+            var row = Valid();
+            row["sprk_importbatchid"] = new EntityReference("sprk_importbatch", Other);
+            ShouldRefuse(await DecideAsync(row, InvariantOperation.Create, principal), IpRefusalCodes.RenewalImportNotOpen, null);
+            ShouldRefuse(await DecideAsync(Renewal(row.Id, ("sprk_name", "Year 4")), InvariantOperation.Update(row), principal),
+                IpRefusalCodes.RenewalImportNotOpen, null);
+        }
     }
 
     [Fact]
@@ -80,7 +109,7 @@ public class IpRenewalRowIdCheckTests
         var row = Valid();
         row[DesignColumn] = null;
 
-        (await CreateAsync(row)).IsAccepted.Should().BeTrue();
+        ShouldPassTheIdentityRules(await CreateAsync(row));
     }
 
     [Fact]
@@ -178,13 +207,13 @@ public class IpRenewalRowIdCheckTests
     }
 
     [Fact]
-    public async Task AnUpdate_OfOtherColumns_IsAccepted()
+    public async Task AnUpdate_OfOtherColumns_PassesTheIdentityRules()
     {
         var stored = Valid(withDesignItem: true);
 
-        (await DecideAsync(Renewal(stored.Id, ("sprk_name", "Year 4")), InvariantOperation.Update(stored))).IsAccepted.Should().BeTrue();
-        (await DecideAsync(Renewal(stored.Id, ("sprk_name", "Year 4")), InvariantOperation.Update(Renewal(stored.Id)))).IsAccepted
-            .Should().BeTrue("the payload names none of the three, so the stored values are not needed");
+        ShouldPassTheIdentityRules(await DecideAsync(Renewal(stored.Id, ("sprk_name", "Year 4")), InvariantOperation.Update(stored)));
+        ShouldPassTheIdentityRules(await DecideAsync(Renewal(stored.Id, ("sprk_name", "Year 4")), InvariantOperation.Update(Renewal(stored.Id))),
+            "the payload names none of the three, so the stored values are not needed");
     }
 
     [Fact]
@@ -205,15 +234,15 @@ public class IpRenewalRowIdCheckTests
     }
 
     [Fact]
-    public async Task AnUpdate_ThatNamesTheStoredValues_IsAccepted()
+    public async Task AnUpdate_ThatNamesTheStoredValues_PassesTheIdentityRules()
     {
         var stored = Valid(withDesignItem: true);
         var same = Renewal(stored.Id, (RightColumn, RightRef(Right)), (DesignColumn, DesignRef(Design)), (PeriodColumn, 4));
-        (await DecideAsync(same, InvariantOperation.Update(stored))).IsAccepted.Should().BeTrue();
+        ShouldPassTheIdentityRules(await DecideAsync(same, InvariantOperation.Update(stored)));
 
         var rightLevel = Valid();
         rightLevel[DesignColumn] = null;
-        (await DecideAsync(Renewal(rightLevel.Id, (DesignColumn, null)), InvariantOperation.Update(rightLevel))).IsAccepted.Should().BeTrue();
+        ShouldPassTheIdentityRules(await DecideAsync(Renewal(rightLevel.Id, (DesignColumn, null)), InvariantOperation.Update(rightLevel)));
     }
 
     [Fact]

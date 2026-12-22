@@ -9,7 +9,7 @@ Slice 1 of "one renewal history" (shape section D6; uac-r2 agreed 2026-12-22). F
 | `src/server/shared/Spaarke.Dataverse/Ip/IpRenewalRowId.cs` (new) | The one C# copy of the formula: `public static Guid RowIdOf(Guid rightId, Guid? designItemId, int periodNumber)` and `public const int MaxPeriod = 200`. Moved from the BFF's `IpRenewalPeriodRules`; the input text and bytes are the same, and every caller uses this class |
 | `src/server/shared/Spaarke.Dataverse/Ip/IpRenewalRowIdCheck.cs` (new) | The pure row check `IP-renewal-row-id` |
 | `src/server/shared/Spaarke.Dataverse/Ip/IpInvariants.cs` | `sprk_iprenewal`, order 100 |
-| `src/server/shared/Spaarke.Dataverse/Ip/IpRefusalCodes.cs` | Three codes (below) |
+| `src/server/shared/Spaarke.Dataverse/Ip/IpRefusalCodes.cs` | Four codes (below) |
 | `scripts/Set-IpRenewalSchema.ps1` | Comments name the new class. Its own PowerShell formula stays; its Pester test compares it with the new source file |
 | `.github/workflows/ci-standalone-checks.yml` | The Pester job's sparse checkout includes the folder the test now reads |
 
@@ -24,7 +24,7 @@ Slice 1 of "one renewal history" (shape section D6; uac-r2 agreed 2026-12-22). F
 | Update | The payload supplies the right or the design item without an id | `ip_check_failed` | that lookup |
 | Update | The payload names the right, design item or period, and the stored row does not carry that column with the same value | `ip_renewal_identity_fixed` | that column |
 
-The first fault in this order is the one returned.
+The first fault in this order is the one returned. Whatever passes is refused with `ip_renewal_import_not_open` until slice 4 (below).
 
 **Update, and why.** The row model carries the stored row (`InvariantOperation.StoredRow`), so a payload that repeats a stored value is accepted.
 A stored row that does not carry the column is not proof that the column is empty, because the host may not have read it. The payload is then
@@ -41,9 +41,20 @@ refused, a payload that clears the design item included. An update that names no
 
 The check comes with `IpInvariantRegistration.Entries` and needs no fact loader. Call the class; do not copy the formula.
 
-**Admission.** `RecordInvariantRegistry` admits a table once it has an entry, so a host that registers the IP entries now gets `Admitted` for
-`sprk_iprenewal`. That is not approval to load renewal rows: none is loaded until the evidence for imported rows is agreed (shape section D7).
-No host on this branch registers the IP entries. The BFF's generic create still refuses the table.
+**Imports of renewals are closed in code** (uac-r2, 2026-12-22). `RecordInvariantRegistry` admits a table once it has an entry, so a host that registers
+the IP entries gets `Admitted` for `sprk_iprenewal`. The check therefore refuses every create and every update that passes the rules above, with
+`ip_renewal_import_not_open` (no column).
+- It does not depend on the principal or on any value in the row. The write context says who writes, not what kind of host it is, so every host
+  counts as an import host. No declaration was added: no host needs one today.
+- A fault in the row's identity is still named first, so an importer can test its rows against the rules before imports open.
+- Slice 4 replaces this refusal with the evidence for imported rows (shape section D7). No renewal row loads before that.
+
+**The BFF's own writers do not run this check.** Nothing under `src/server/api` references the registry, `InvariantEntry` or `IpInvariants` (searched
+2026-12-22), and no host on this branch registers the IP entries.
+- W3 creates at `IpRenewalRowId.RowIdOf`. Its update writes the right, design item and period of the period it was given onto the row at that id, after
+  reading the stored columns, and is conditional on the version read. Through this check, such an update would pass the identity rules only when the values are unchanged.
+- W5 reads the right and never writes any of the three columns.
+- The generic create still refuses the table.
 
 ## Enforced by
 

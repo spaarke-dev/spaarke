@@ -14,6 +14,10 @@ namespace Spaarke.Dataverse.Ip;
 /// <para><b>Update.</b> A payload that names the right, design item or period is refused
 /// (<see cref="IpRefusalCodes.RenewalIdentityFixed"/>) unless the stored row carries that column with the same value. A stored row that does
 /// not carry the column does not show whether it is empty or was not read, so the payload is refused.</para>
+/// <para><b>Imports are closed</b> (uac-r2, 2026-12-22). A create or update that passes the rules above is still refused
+/// (<see cref="IpRefusalCodes.RenewalImportNotOpen"/>), whoever the principal is and whatever the row holds. The registry's hosts are import
+/// hosts, and the write context says who writes, not what kind of host it is, so every host counts as one. The BFF's renewal writers do not run the registry.
+/// Slice 4 of the one renewal history replaces this refusal with the evidence that identifies the importing application.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <see cref="IpLookupIdCheck"/> requires an id of a lookup and knows
 /// nothing of a row's own id. (2) Extension: the rule belongs to one table and needs three columns and the row id together, so it is that
 /// table's own check. (3) Cost of doing nothing: each host states the requirement for itself.</para>
@@ -79,7 +83,7 @@ public sealed class IpRenewalRowIdCheck : IRowCheck
                 "A renewal is created at the id computed from its right, design item and period.");
         }
 
-        return CheckResult.Accept;
+        return ImportNotOpen();
     }
 
     private static CheckResult CheckUpdate(InvariantRow row)
@@ -104,8 +108,11 @@ public sealed class IpRenewalRowIdCheck : IRowCheck
             }
         }
 
-        return CheckResult.Accept;
+        return ImportNotOpen();
     }
+
+    private static CheckResult ImportNotOpen() =>
+        CheckResult.Reject(IpRefusalCodes.RenewalImportNotOpen, null, "Importing renewals is not open yet, so nothing was written.");
 
     /// <summary>Whether both values read as the same value, or neither is supplied. A supplied value that cannot be read is not the same.</summary>
     private static bool Same<T>(object? named, object? stored, Func<object?, T?> read)

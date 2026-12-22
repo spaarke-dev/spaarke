@@ -211,6 +211,10 @@ public static class IpRefusalCodes
     /// row does not show the same value. The three are fixed at create.</summary>
     public const string RenewalIdentityFixed = "ip_renewal_identity_fixed";
 
+    /// <summary>Registry path (<see cref="IpRenewalRowIdCheck"/>): a registry host creates or updates a renewal. Imports of renewals open only
+    /// with the evidence that identifies the importing application (one renewal history, slice 4).</summary>
+    public const string RenewalImportNotOpen = "ip_renewal_import_not_open";
+
     // ── The write path's own (task 021) ───────────────────────────────────────────────────────────────────────────────
 
     /// <summary>An IP check could not decide (a read it needed failed): nothing was written (fail closed). 500.</summary>
