@@ -479,7 +479,7 @@ internal sealed class ParentLineageWalk
 /// <remarks>
 /// <para><b>Display only on To Do and Event; on Communication, two readers.</b> No access decision reads a To Do's or an
 /// Event's value (round 2 Q6; round 81): enforcement keeps reading the roots. A COMMUNICATION's own value is read by exactly
-/// two decisions, and the communication itself is still decided by its roots: (1) <c>RestrictedFilingShareBar</c> (uac-r2
+/// two decisions: (1) <c>RestrictedFilingShareBar</c> (uac-r2
 /// task 198) withholds a share from a user flagged external when the message's own value is Restricted or no known level, and
 /// removes such shares on it only when the message is filed under nothing (#3707: a filed message's removal follows what it
 /// inherits); (2) THE external document narrowing
@@ -488,7 +488,8 @@ internal sealed class ParentLineageWalk
 /// column, a non-integer or an unknown option). A parentless child's own value is recorded only (owner, 2026-10-08: "This is fine
 /// (BUT in future we might need to revisit)"). A DOCUMENT may narrow: under D7 (#2126) its own Restricted hides it from
 /// partners, so its stored value is max(own, inherited) and is never lowered below its own narrowing (task 189,
-/// <see cref="DecideDocument"/>).</para>
+/// <see cref="DecideDocument"/>). Since #4311 (owner, 2026-12-15) a COMMUNICATION narrows the same way, by the same decision
+/// (<see cref="RecordTables"/>); this replaces D7's "a filed communication's value equals its roots'".</para>
 /// <para><b>The rule.</b> Restricted over Limited over Standard; a null value, or a top whose table has no such column,
 /// counts as Standard. A row with no non-null filing lookup has no inherited value: its own value is the user's and is
 /// never overwritten. Written by the shared stamp path (<see cref="CoreAncestorResolver"/>) and kept in step by
@@ -496,8 +497,9 @@ internal sealed class ParentLineageWalk
 /// </remarks>
 internal static class InheritedAccessPermission
 {
-    /// <summary>The column, on the roots and on the four child tables.</summary>
-    internal const string Column = "sprk_accesspermission";
+    /// <summary>The column, on the roots and on the four child tables. Data-onboarding task 015 slice 4b: the shared
+    /// <see cref="Spaarke.Dataverse.Invariants.RecordColumnSets.AccessPermissionColumn"/>, the one definition.</summary>
+    internal const string Column = Spaarke.Dataverse.Invariants.RecordColumnSets.AccessPermissionColumn;
 
     internal const int Standard = 100000000;
     internal const int Limited = 100000001;
@@ -646,14 +648,22 @@ internal static class InheritedAccessPermission
 
     /// <summary>
     /// Task 189 (D7 T7a, #2126): the tables whose rows RECORD their own narrowing in <see cref="AccessInheritance.Column"/>.
-    /// Only documents do: under D7 a document's own Restricted hides it from partners. On these tables the stored value is
-    /// max(own, inherited) (<see cref="DecideDocument"/>), and the BFF never lowers it below the own narrowing. On the other
-    /// three tables it stays equal to the inherited value, as before.
+    /// Documents (under D7 a document's own Restricted hides it from partners) and, since #4311 (owner, 2026-12-15),
+    /// communications: a filed communication a user set stricter by hand keeps that level when it is re-filed under a looser
+    /// parent, as a document does. On these tables the stored value is max(own, inherited) (<see cref="DecideDocument"/>), and
+    /// the BFF never lowers it below the own narrowing. On To Do and Event it stays equal to the inherited value, as before.
+    /// <para>Known limit (#4311, accepted 2026-12-15, as task 189's): a communication created before its record column existed
+    /// has no record, so the first decision reads a stored value stricter than its parents as the communication's OWN
+    /// (<see cref="AccessInheritance.OwnPermissionOf"/>), including one that was only inherited from a stricter parent it
+    /// has since left. It then stays at that level until someone lowers it by hand. Fail closed: too strict, never too open.</para>
+    /// <para>The record column is field-secured to the BFF's writer profile on communications (scripts/Set-AccessInheritanceSchema.ps1),
+    /// so it is written only as the app: the app-only creates (RecordCreationService, CommunicationService, the inbound create
+    /// fields of IncomingAssociationResolver) and the refresh and reconcile writers. A caller's payload naming it is refused
+    /// (RecordTableRules, the sprk_communication entry).</para>
+    /// <para>Data-onboarding task 015 slice 4b (uac-r2, 2026-12-20): the set lives in
+    /// <see cref="Spaarke.Dataverse.Invariants.RecordColumnSets.NarrowingRecordTables"/>; this is that set, not a copy.</para>
     /// </summary>
-    internal static readonly IReadOnlySet<string> RecordTables = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-    {
-        "sprk_document",
-    };
+    internal static readonly IReadOnlySet<string> RecordTables = Spaarke.Dataverse.Invariants.RecordColumnSets.NarrowingRecordTables;
 
     /// <summary>True when rows of <paramref name="table"/> record their own narrowing (<see cref="RecordTables"/>).</summary>
     internal static bool RecordsOwnNarrowing(string? table) => table is not null && RecordTables.Contains(table);
@@ -661,41 +671,43 @@ internal static class InheritedAccessPermission
     /// <summary>
     /// Task 189 fix round C (K5): the reason code when an app-only generic writer names a document's Access Permission, its
     /// own-narrowing record, or (ebilling-r1 task 088) its invoice-submission marker <see cref="SubmissionMarkerColumn"/>
-    /// (<see cref="RefuseAppOnlyWrite"/>).
+    /// (<see cref="RefuseAppOnlyWrite"/>). #4311: also a communication's Access Permission or own-narrowing record (every
+    /// <see cref="RecordTables"/> table); the code is unchanged, so callers that map it keep working.
     /// </summary>
-    internal const string AppOnlyDocumentWriteReasonCode = "sdap.access.document_access_server_only";
+    internal const string AppOnlyDocumentWriteReasonCode = Spaarke.Dataverse.Invariants.AppOnlyColumnRule.Codes.Narrowing;
 
     /// <summary>
     /// ebilling-r1 task 088 (procedure-and-file-model.md 9.1): the submission marker on an .eml Document. The Outlook add-in
     /// invoice submission writes it, in the same create as the .eml's own Restricted narrowing and never in an update
     /// (task 095); the invoice's (a') predicate skips only a Restricted narrowing that carries it, so the firm still sees its own
     /// invoice (task 098). A payload that set it would un-hide an isolated invoice from external callers, so
-    /// <see cref="RefuseAppOnlyWrite"/> refuses it on a document like the Access Permission and its record.
+    /// <see cref="RefuseAppOnlyWrite"/> refuses it on a document like the Access Permission and its record. Data-onboarding task
+    /// 015 slice 4b: the shared <see cref="Spaarke.Dataverse.Invariants.RecordColumnSets.SubmissionMarkerColumn"/>.
     /// </summary>
-    internal const string SubmissionMarkerColumn = "sprk_restrictedbysubmission";
+    internal const string SubmissionMarkerColumn = Spaarke.Dataverse.Invariants.RecordColumnSets.SubmissionMarkerColumn;
 
     /// <summary>
     /// Task 188 round 4e: the reason code when an app-only generic writer names one of a document's D7 link columns
     /// (<see cref="DocumentLinkColumns"/>; <see cref="RefuseAppOnlyWrite"/>).
     /// </summary>
-    internal const string AppOnlyDocumentLinkWriteReasonCode = "sdap.access.document_link_server_only";
+    internal const string AppOnlyDocumentLinkWriteReasonCode = Spaarke.Dataverse.Invariants.AppOnlyColumnRule.Codes.DocumentLink;
 
     /// <summary>
     /// Task 188 round 4e: the document columns THE external document narrowing walks (D7 rules 3 and 4): its parent document
     /// and the communication it comes from. They are visibility inputs, so re-pointing or clearing either one can show a
-    /// hidden document to partners. The same constants the predicate reads, so the two cannot drift.
+    /// hidden document to partners.
+    /// <para>Data-onboarding task 015 slice 4b (uac-r2, 2026-12-20): the set lives in
+    /// <see cref="Spaarke.Dataverse.Invariants.RecordColumnSets.DocumentLinkColumns"/>; this is that set, not a copy.
+    /// <c>RecordColumnSetsTests</c> pins it equal to the constants the predicate reads
+    /// (<c>ExternalDocumentNarrowing.ParentDocumentAttribute</c>, <c>RelatedCommunicationAttribute</c>), so the two cannot drift.</para>
     /// </summary>
-    internal static readonly IReadOnlySet<string> DocumentLinkColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-    {
-        Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalDocumentNarrowing.ParentDocumentAttribute,
-        Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalDocumentNarrowing.RelatedCommunicationAttribute,
-    };
+    internal static readonly IReadOnlySet<string> DocumentLinkColumns = Spaarke.Dataverse.Invariants.RecordColumnSets.DocumentLinkColumns;
 
     /// <summary>
     /// #2240: the reason code when an app-only generic writer names one of a document's BFF-owned columns
     /// (<see cref="BffOwnedDocumentColumns"/>; <see cref="RefuseAppOnlyWrite"/>).
     /// </summary>
-    internal const string AppOnlyDocumentBffColumnWriteReasonCode = "sdap.access.document_bff_column_server_only";
+    internal const string AppOnlyDocumentBffColumnWriteReasonCode = Spaarke.Dataverse.Invariants.AppOnlyColumnRule.Codes.DocumentBffColumn;
 
     /// <summary>
     /// #2240: the document columns only the BFF's own typed writers write. The generic writers run AS the BFF, so field
@@ -727,26 +739,19 @@ internal static class InheritedAccessPermission
     /// (<c>sprk_relatedcommunication</c>), so writing them can link a document to a communication of the writer's
     /// choosing.</item>
     /// </list>
-    /// The owners' constants where they are public, so the set cannot drift from them.
+    /// <para>Data-onboarding task 015 slice 4b (uac-r2, 2026-12-20): the members live in
+    /// <see cref="Spaarke.Dataverse.Invariants.RecordColumnSets.BffOwnedDocumentColumns"/>; this is that set, not a copy.
+    /// <c>RecordColumnSetsTests</c> pins it equal to the owners' public constants (<see cref="DocumentPointerBinding"/>,
+    /// <c>DocumentContainerRelocator.RelocationLedgerColumn</c>, <c>RelocatedVersionHistory.Column</c>, <c>CrossPathLink</c>), so
+    /// it cannot drift from them.</para>
     /// </summary>
-    internal static readonly IReadOnlySet<string> BffOwnedDocumentColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-    {
-        "sprk_graphdriveid",
-        DocumentPointerBinding.ItemIdColumn,
-        DocumentPointerBinding.BoundItemIdColumn,
-        "sprk_driveitemid",
-        Sprk.Bff.Api.Services.Documents.DocumentContainerRelocator.RelocationLedgerColumn,
-        Sprk.Bff.Api.Services.Documents.RelocatedVersionHistory.Column,
-        "sprk_filepath",
-        Sprk.Bff.Api.Services.Communication.CrossPathLink.EmailMessageIdAttribute,
-        Sprk.Bff.Api.Services.Communication.CrossPathLink.IsEmailArchiveAttribute,
-    };
+    internal static readonly IReadOnlySet<string> BffOwnedDocumentColumns = Spaarke.Dataverse.Invariants.RecordColumnSets.BffOwnedDocumentColumns;
 
     /// <summary>
     /// fm task 054b: the reason code when a caller-, model- or configuration-supplied payload names one of the BFF-owned columns
     /// of a communication or its thread (<see cref="BffOwnedCommunicationColumns"/>; <see cref="RefuseBffOwnedCommunicationColumn"/>).
     /// </summary>
-    internal const string BffOwnedCommunicationColumnReasonCode = "sdap.access.communication_bff_column_server_only";
+    internal const string BffOwnedCommunicationColumnReasonCode = Spaarke.Dataverse.Invariants.AppOnlyColumnRule.Codes.BffOwnedCommunication;
 
     /// <summary>
     /// fm task 054b: the columns of a communication and of its thread that only the BFF's own typed writers write, per table.
@@ -783,15 +788,10 @@ internal static class InheritedAccessPermission
     /// fm task 054b: the first BFF-owned column of <paramref name="table"/> (<see cref="BffOwnedCommunicationColumns"/>) that
     /// <paramref name="keys"/> names, in any form a writer sends (any case, surrounding space, <c>{nav}@odata.bind</c>,
     /// <c>_{column}_value</c>), or <see langword="null"/>. The table is matched trimmed and in any case. Shape only: reads nothing.
+    /// The rule lives in Spaarke.Dataverse ServerOwnedColumnRule (data-onboarding 015 step 4a).
     /// </summary>
-    internal static string? BffOwnedCommunicationColumnIn(string? table, IEnumerable<string> keys)
-    {
-        ArgumentNullException.ThrowIfNull(keys);
-        if (table is null || !BffOwnedCommunicationColumns.TryGetValue(table.Trim(), out var owned))
-            return null;
-
-        return keys.Select(k => SecureRootInheritance.NormalizeColumn(k).Trim()).FirstOrDefault(owned.Contains);
-    }
+    internal static string? BffOwnedCommunicationColumnIn(string? table, IEnumerable<string> keys) =>
+        Spaarke.Dataverse.Invariants.ServerOwnedColumnRule.BffOwnedCommunicationColumnIn(table, keys);
 
     /// <summary>
     /// fm task 054b: the refusal when a payload names a BFF-owned column of a communication or its thread
@@ -801,22 +801,52 @@ internal static class InheritedAccessPermission
     /// written as its user included). Nothing is written.
     /// </summary>
     internal static RecordOwnerResolution? RefuseBffOwnedCommunicationColumn(string? table, IEnumerable<string> keys) =>
-        BffOwnedCommunicationColumnIn(table, keys) is { } named
-            ? RecordOwnerResolution.Refused(BffOwnedCommunicationColumnReasonCode,
-                $"{named} of a {table!.Trim().ToLowerInvariant()} is set by Spaarke (it decides who may read a message), so it was not written")
-            : null;
+        BffOwnedCommunicationColumnIn(table, keys) is { } named ? BffOwnedCommunicationColumnRefusal(table!, named) : null;
+
+    /// <summary>The refusal for a BFF-owned communication column <paramref name="named"/> of <paramref name="table"/>; its one
+    /// wording (<see cref="RefuseBffOwnedCommunicationColumn"/> and <see cref="RefuseAppOnlyWrite"/>).</summary>
+    private static RecordOwnerResolution BffOwnedCommunicationColumnRefusal(string table, string named) =>
+        RecordOwnerResolution.Refused(BffOwnedCommunicationColumnReasonCode,
+            $"{named} of a {table.Trim().ToLowerInvariant()} is set by Spaarke (it decides who may read a message), so it was not written");
 
     /// <summary>
     /// #2247: the reason code when an app-only generic writer names a row's owner (<see cref="OwnerColumns"/>;
     /// <see cref="RefuseAppOnlyWrite"/>), on any table.
     /// </summary>
-    internal const string AppOnlyOwnerWriteReasonCode = "sdap.access.owner_server_only";
+    internal const string AppOnlyOwnerWriteReasonCode = Spaarke.Dataverse.Invariants.AppOnlyColumnRule.Codes.Owner;
 
     /// <summary>
     /// #2247: the reason code when an app-only generic writer names a row's creator (<see cref="CreatorColumns"/>;
     /// <see cref="RefuseAppOnlyWrite"/>), on any table.
     /// </summary>
-    internal const string AppOnlyCreatorWriteReasonCode = "sdap.access.creator_server_only";
+    internal const string AppOnlyCreatorWriteReasonCode = Spaarke.Dataverse.Invariants.AppOnlyColumnRule.Codes.Creator;
+
+    /// <summary>
+    /// Data-onboarding task 015 slice 4b commit 3 (uac-r2): the reason code when a payload names a key that is not a well-formed
+    /// write key (whitespace, a non-ASCII character, an <c>@</c> suffix other than <c>@odata.bind</c>, the empty key, a bare
+    /// <c>_value</c>; <see cref="RefuseAppOnlyWrite"/>), for every identity. Nothing is written.
+    /// </summary>
+    internal const string ColumnKeyMalformedReasonCode = Spaarke.Dataverse.Invariants.AppOnlyColumnRule.Codes.Malformed;
+
+    /// <summary>
+    /// Data-onboarding task 015 slice 4b commit 4 (uac-r2 condition i): the event code of the Warning
+    /// <see cref="RefuseAppOnlyWrite"/> logs when the shared rule found a writer-only column and
+    /// <c>RecordTableRules.RefuseWriterOnlyColumns</c> then answered null (the two disagree). The write is refused
+    /// (<see cref="Spaarke.Dataverse.Invariants.AppOnlyColumnRule.Codes.Undecided"/>); the Warning names the table and the column,
+    /// never a value.
+    /// </summary>
+    internal const string WriterOnlyMismatchEventCode = "sdap.access.writer_only_mismatch";
+
+    /// <summary>
+    /// Task 015 slice 4b commit 3 (field-mapping-r1): the words every field-mapping path uses when a rule is skipped because its
+    /// target is refused with <see cref="ColumnKeyMalformedReasonCode"/> (the push's selection, its per-child loop and the
+    /// create-time mapping). Only that rule is skipped; the code is kept in the message as the other skips keep theirs.
+    /// </summary>
+    internal static string MalformedMappingTargetSkipped(string target) =>
+        $"The rule's target '{ShownKey(target)}' is not a valid column name, so the rule was skipped ({ColumnKeyMalformedReasonCode}).";
+
+    /// <summary>The most characters of a malformed key the refusal's reason shows (<see cref="ShownKey"/>).</summary>
+    private const int ShownKeyMaxLength = 64;
 
     /// <summary>
     /// #2247: a row's owner, in every column Dataverse names it by. The owner decides who may read the row, and the BFF app
@@ -856,7 +886,7 @@ internal static class InheritedAccessPermission
     /// #2251: the reason code when an app-only generic writer names a secure root's secure flag, access columns or
     /// container (<see cref="SecureRootColumns"/>; <see cref="RefuseAppOnlyWrite"/>).
     /// </summary>
-    internal const string AppOnlySecureRootWriteReasonCode = "sdap.access.secure_root_server_only";
+    internal const string AppOnlySecureRootWriteReasonCode = Spaarke.Dataverse.Invariants.AppOnlyColumnRule.Codes.SecureRoot;
 
     /// <summary>
     /// #2253 fix round 1 (F1-a): the reason code when a generic writer names a table that is not a bare Dataverse identifier
@@ -872,7 +902,7 @@ internal static class InheritedAccessPermission
     /// #2253 fix round 1 (F1-b): the reason code when an app-only generic writer names a column that decides access on a
     /// table that is not a secure root (<see cref="AccessColumns"/>; <see cref="RefuseAppOnlyWrite"/>).
     /// </summary>
-    internal const string AppOnlyAccessColumnWriteReasonCode = "sdap.access.access_column_server_only";
+    internal const string AppOnlyAccessColumnWriteReasonCode = Spaarke.Dataverse.Invariants.AppOnlyColumnRule.Codes.AccessColumn;
 
     /// <summary>
     /// #2253 fix round 1 (K2): who a generic write runs as, which decides which refusals <see cref="RefuseAppOnlyWrite"/>
@@ -1081,18 +1111,16 @@ internal static class InheritedAccessPermission
     /// unit, or point it at another root's container. Their writers are the BFF's typed ones (Make Secure / Remove Secure,
     /// Secure Record setup and provisioning, the inheritance cascade, container provisioning), none of which uses these
     /// paths. Data, not branching: a table with no entry has no such column.
+    /// <para>Data-onboarding task 015 slice 4b (uac-r2, 2026-12-20): every root's value is
+    /// <see cref="Spaarke.Dataverse.Invariants.RecordColumnSets.SecureRootColumns"/>, the one definition, not a copy.
+    /// <c>RecordColumnSetsTests</c> pins it equal to <c>RecordTableRules.SecureRootAccessColumns</c> plus the container.</para>
     /// </summary>
     internal static readonly IReadOnlyDictionary<string, IReadOnlySet<string>> SecureRootColumns =
         Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.All
             .Where(rule => rule.Kind == Sprk.Bff.Api.Services.RecordCreation.RecordTableKind.Root)
             .ToDictionary(
                 rule => rule.Table,
-                IReadOnlySet<string> (_) => new HashSet<string>(
-                    [
-                        .. Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.SecureRootAccessColumns,
-                        Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.ContainerColumn,
-                    ],
-                    StringComparer.OrdinalIgnoreCase),
+                IReadOnlySet<string> (_) => Spaarke.Dataverse.Invariants.RecordColumnSets.SecureRootColumns,
                 StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
@@ -1393,8 +1421,8 @@ internal static class InheritedAccessPermission
         };
 
     /// <summary>
-    /// Task 189 fix round C (K5): an APP-ONLY generic writer never writes a document's <see cref="Column"/> or its
-    /// own-narrowing record (<see cref="AccessInheritance.Column"/>), nor its submission marker
+    /// Task 189 fix round C (K5): an APP-ONLY generic writer never writes a document's or (#4311) a communication's
+    /// <see cref="Column"/> or its own-narrowing record (<see cref="AccessInheritance.Column"/>), nor a document's submission marker
     /// (<see cref="SubmissionMarkerColumn"/>, ebilling-r1 task 088). These writers are the Update Record playbook node
     /// (<c>UpdateRecordActionCore</c>) and an AI output mapping (<c>DataverseUpdateHandler</c>) WHATEVER identity the run
     /// writes as (#2257 fix round 1: a person's run writes AS that person, and is still asked), and the action seam when it
@@ -1448,18 +1476,25 @@ internal static class InheritedAccessPermission
     /// <see cref="WriteIdentity.AppOnly"/> refusal and, last, a grant root's Assigned-To columns
     /// (<see cref="IsAssignedToGrantColumn"/>, refused with <see cref="PlaybookAssignedToWriteReasonCode"/>).</para>
     /// <para><b>Precedence</b> (the first match decides the code): a table that is not an identifier; then an access table;
-    /// then, on a document, its Access Permission or own-narrowing record, then its D7 links, then its BFF-owned columns;
+    /// then, on a document or a communication, its Access Permission or own-narrowing record, then a document's D7 links, then its BFF-owned columns;
     /// then a secure root's columns; then a non-root table's access columns; then, on every table and for every identity, a
     /// writer-only column (<c>RecordTableRule.WriterOnlyColumns</c>, task 165d); then, on a communication or its thread, its
     /// BFF-owned columns (fm task 054b, every identity); then, on every table, the owner, then the creator; then, for a
-    /// playbook write, a root's Assigned-To columns.</para>
+    /// playbook write, a root's Assigned-To columns; then, last and for every identity, a payload key that is not a well-formed
+    /// write key (<see cref="ColumnKeyMalformedReasonCode"/>, task 015 slice 4b commit 3, proposal B').</para>
     /// </summary>
     /// <returns>The refusal (nothing is written), or <see langword="null"/> when the write may proceed.</returns>
     /// <param name="table">The table the write names (trimmed here).</param>
     /// <param name="keys">The payload's keys, in any form a writer sends.</param>
     /// <param name="identity">Who the write runs as; app-only unless the caller says otherwise.</param>
+    /// <param name="logger">Where the writer-only mismatch Warning goes (<see cref="WriterOnlyMismatchEventCode"/>); none when
+    /// null. It changes no answer.</param>
+    /// <param name="refuseWriterOnlyColumns">The writer-only refusal that words the writer-only arm;
+    /// <c>RecordTableRules.RefuseWriterOnlyColumns</c> when null. A test seam (task 015 slice 4b commit 4): whatever it answers,
+    /// a writer-only hit is refused, because a null answer is refused as undecided.</param>
     internal static RecordOwnerResolution? RefuseAppOnlyWrite(
-        string? table, IEnumerable<string> keys, WriteIdentity identity = WriteIdentity.AppOnly)
+        string? table, IEnumerable<string> keys, WriteIdentity identity = WriteIdentity.AppOnly, ILogger? logger = null,
+        Func<string, IReadOnlyList<string>, RecordOwnerResolution?>? refuseWriterOnlyColumns = null)
     {
         ArgumentNullException.ThrowIfNull(keys);
         var trimmed = table?.Trim();
@@ -1474,8 +1509,6 @@ internal static class InheritedAccessPermission
 
         // #2250: a playbook write is app-only for every set below, and is asked the Assigned-To columns too (last).
         var appOnly = identity != WriteIdentity.Caller;
-        var narrows = RecordsOwnNarrowing(trimmed);
-        var links = string.Equals(trimmed, Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalDocumentNarrowing.DocumentTable, StringComparison.OrdinalIgnoreCase);
 
         // #2251: a table whose rows are access (AccessTables) is refused whole, whatever the payload names.
         if (appOnly && AccessTables.Contains(trimmed))
@@ -1484,95 +1517,131 @@ internal static class InheritedAccessPermission
                 $"{trimmed.ToLowerInvariant()} records are set by Spaarke (they decide who may see what), so nothing was written");
         }
 
-        var columns = keys.Select(SecureRootInheritance.NormalizeColumn).ToList();
-        if (narrows && columns.FirstOrDefault(k => k is Column or AccessInheritance.Column or SubmissionMarkerColumn) is { } named)
+        // Data-onboarding task 015 slice 4b (uac-r2, 2026-12-20): the column arms, in the order this summary states (a document's or
+        // a communication's narrowing, a document's D7 links and BFF-owned columns, a secure root's columns, the table's access
+        // columns, its writer-only columns, the BFF-owned communication columns, the owner, the creator), are ONE pure rule in
+        // Spaarke.Dataverse, which the onboarding bulk checks read too. This method passes the per-table inputs only the BFF knows
+        // and keeps every reason wording. The keys go as given: the rule normalises them itself, once, and refuses a malformed
+        // one only when no arm did (task 015 slice 4b commit 3, proposal B').
+        var given = keys as IReadOnlyList<string> ?? keys.ToList();
+        // Proposal B' (task 015 slice 4b commit 3): the one normalisation the shared rule's arms use, so the Assigned-To arm below
+        // sees the same column.
+        var columns = given.Select(key => SecureRootInheritance.NormalizeColumn(key).Trim()).ToList();
+        var hit = Spaarke.Dataverse.Invariants.AppOnlyColumnRule.FirstRefusal(
+            trimmed,
+            given,
+            appOnly,
+            isSecureRoot: SecureRootColumns.ContainsKey(trimmed),
+            accessColumns: AccessColumns.TryGetValue(trimmed, out var accessColumns) ? accessColumns : NoColumns,
+            writerOnlyColumns: Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.Find(trimmed)?.WriterOnlyColumns ?? NoColumns);
+        var column = hit?.Column;
+        switch (hit?.Arm)
         {
-            return RecordOwnerResolution.Refused(AppOnlyDocumentWriteReasonCode, named == SubmissionMarkerColumn
-                ? $"{named} of a document is set by Spaarke (only the invoice submission writes it, with the narrowing), so it was not written"
-                : $"{named} of a document is set by Spaarke (it keeps the document's own narrowing), so it was not written");
-        }
+            case null:
+                break;
 
-        var link = links ? columns.FirstOrDefault(DocumentLinkColumns.Contains) : null;
-        if (link is not null)
-        {
-            return RecordOwnerResolution.Refused(AppOnlyDocumentLinkWriteReasonCode,
-                $"{link} of a document is set by Spaarke (it decides whether partners may see the document), so it was not written");
-        }
+            // Task 015 slice 4b commit 3 (proposal B'): no column arm refused, but a key is not a well-formed write key. Answered
+            // after the Assigned-To arm below, so that arm's code wins too; every identity.
+            case Spaarke.Dataverse.Invariants.AppOnlyColumnArm.Malformed:
+                break;
 
-        // #2240: the document's pointer, relocation and email-archive columns are the BFF's own (BffOwnedDocumentColumns).
-        var owned = links ? columns.FirstOrDefault(BffOwnedDocumentColumns.Contains) : null;
-        if (owned is not null)
-        {
-            return RecordOwnerResolution.Refused(AppOnlyDocumentBffColumnWriteReasonCode,
-                $"{owned} of a document is set by Spaarke (it names the document's file or its email), so it was not written");
-        }
+            // #4311: a communication records its own narrowing too (RecordTables), so its value and record are refused the same way.
+            // The submission marker exists on a document only.
+            case Spaarke.Dataverse.Invariants.AppOnlyColumnArm.Narrowing:
+                {
+                    var noun = string.Equals(trimmed, Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalDocumentNarrowing.DocumentTable, StringComparison.OrdinalIgnoreCase)
+                        ? "document"
+                        : "communication";
+                    return RecordOwnerResolution.Refused(AppOnlyDocumentWriteReasonCode, column == SubmissionMarkerColumn
+                        ? $"{column} of a document is set by Spaarke (only the invoice submission writes it, with the narrowing), so it was not written"
+                        : $"{column} of a {noun} is set by Spaarke (it keeps the {noun}'s own narrowing), so it was not written");
+                }
 
-        // #2251: a secure root's secure flag, access columns and container are the BFF's typed writers' (SecureRootColumns).
-        if (appOnly && SecureRootColumns.TryGetValue(trimmed, out var rootColumns)
-            && columns.FirstOrDefault(rootColumns.Contains) is { } rootColumn)
-        {
-            return RecordOwnerResolution.Refused(AppOnlySecureRootWriteReasonCode,
-                $"{rootColumn} of a secure root is set by Spaarke (it decides whether the record is secure, who may see it and " +
-                "where its files are), so it was not written");
-        }
+            case Spaarke.Dataverse.Invariants.AppOnlyColumnArm.DocumentLink:
+                return RecordOwnerResolution.Refused(AppOnlyDocumentLinkWriteReasonCode,
+                    $"{column} of a document is set by Spaarke (it decides whether partners may see the document), so it was not written");
 
-        // #2253 fix round 1 (F1-b): a non-root table's access columns are the BFF's typed writers' (AccessColumns).
-        if (appOnly && AccessColumns.TryGetValue(trimmed, out var accessColumns)
-            && columns.FirstOrDefault(accessColumns.Contains) is { } accessColumn)
-        {
-            // ebilling-r1 task 095c: the tracking scope decides no access (it is listed because its only writer is typed); say so.
-            // Task 095c-4: the outcome reason holds the invoice (firm_missing, Blocked); it decides no access either.
-            // Task 095c-5: on an invoice, the firm decides which firm's contacts see it and the firm hold hides it from that firm; both hold it from approval and export.
-            var isInvoice = string.Equals(trimmed, Sprk.Bff.Api.Services.Finance.FinanceBaseValues.InvoiceEntity, StringComparison.OrdinalIgnoreCase);
-            // 095d-1a: the sequence and the previous sequence are the allocator's too, and decide no access.
-            // 095d-1b: so is the firm invoice number (set by the allocator; an undone submission clears it).
-            // 095d-1c F4-1: the stored findings decide a Decision Record's decider, note and date; they decide no access.
-            var decides = !isInvoice && string.Equals(accessColumn, Sprk.Bff.Api.Services.Finance.Submission.InvoiceSubmissionPersister.SubmissionFindingsJson, StringComparison.OrdinalIgnoreCase)
-                ? "it decides no access; only typed writers write it: the submission persister, InvoiceCorrectionReevaluation, SubmissionOverrideService, Set firm (InvoiceAssignFirmService), its re-run (InvoiceSubmissionRerun) and Add line (InvoiceLineAddService)"
-                : !isInvoice && string.Equals(accessColumn, Sprk.Bff.Api.Services.Finance.Submission.TrackingNumberAllocator.FirmInvoiceNumberColumn, StringComparison.OrdinalIgnoreCase)
-                ? "it decides no access; only the tracking number allocator sets it"
-                : !isInvoice && (string.Equals(accessColumn, Sprk.Bff.Api.Services.Finance.Submission.TrackingNumberAllocator.ScopeColumn, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(accessColumn, Sprk.Bff.Api.Services.Finance.Submission.TrackingNumberAllocator.SequenceColumn, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(accessColumn, Sprk.Bff.Api.Services.Finance.Submission.TrackingNumberAllocator.PreviousSequenceColumn, StringComparison.OrdinalIgnoreCase))
-                ? "it decides no access; only the tracking number allocator writes it"
-                : !isInvoice && string.Equals(accessColumn, Sprk.Bff.Api.Services.Finance.Submission.InvoiceSubmissionPersister.SubmissionReasonCode, StringComparison.OrdinalIgnoreCase)
-                    ? "it decides no access, but it holds the invoice from approval and export; only the submission pipeline writes it"
-                    : isInvoice && string.Equals(accessColumn, Sprk.Bff.Api.Services.Finance.Submission.InvoiceReviewDetail.Column, StringComparison.OrdinalIgnoreCase)
-                        ? "it decides no access; it says why the invoice is held for review, and only its typed writers derive it"
-                    : isInvoice && IsInvoiceMoneyColumn(accessColumn)
-                        ? "it decides no access; it is an invoice amount, and only typed writers derive it"
-                    : isInvoice
-                        ? "it decides which firm's contacts see the invoice, and it decides whether the invoice can be approved and exported; only the submission pipeline writes it"
-                        : "it decides who may see what";
-            return RecordOwnerResolution.Refused(AppOnlyAccessColumnWriteReasonCode,
-                $"{accessColumn} of a {trimmed.ToLowerInvariant()} is set by Spaarke ({decides}), so it was not written");
-        }
+            // #2240: the document's pointer, relocation and email-archive columns are the BFF's own (BffOwnedDocumentColumns).
+            case Spaarke.Dataverse.Invariants.AppOnlyColumnArm.DocumentBffColumn:
+                return RecordOwnerResolution.Refused(AppOnlyDocumentBffColumnWriteReasonCode,
+                    $"{column} of a document is set by Spaarke (it names the document's file or its email), so it was not written");
 
-        // ebilling-r1 task 165d (EB-D-207; uac-r2 U1-U2, approved 2026-11-07): a column only the table's typed writer sets
-        // (RecordTableRule.WriterOnlyColumns: the invoice's AP export claim). Refused for EVERY identity, the field-mapping push included,
-        // and not through AccessColumns (it decides no access). Declared in RecordTableRules; its code extends the changed_only_by_its_writer marker.
-        if (Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.RefuseWriterOnlyColumns(trimmed, columns) is { } writerOnlyColumn)
-        {
-            return writerOnlyColumn;
-        }
+            // #2251: a secure root's secure flag, access columns and container are the BFF's typed writers' (SecureRootColumns).
+            case Spaarke.Dataverse.Invariants.AppOnlyColumnArm.SecureRoot:
+                return RecordOwnerResolution.Refused(AppOnlySecureRootWriteReasonCode,
+                    $"{column} of a secure root is set by Spaarke (it decides whether the record is secure, who may see it and " +
+                    "where its files are), so it was not written");
 
-        // fm task 054b: a communication's participants and thread lookup, and its thread's type and default flag, are the BFF's
-        // own (BffOwnedCommunicationColumns). Every identity; asked after the app-only access columns so a column in both
-        // sets keeps its access-column code app-only, and is still refused as the caller.
-        if (RefuseBffOwnedCommunicationColumn(trimmed, columns) is { } communicationColumn)
-            return communicationColumn;
+            // #2253 fix round 1 (F1-b): a non-root table's access columns are the BFF's typed writers' (AccessColumns).
+            case Spaarke.Dataverse.Invariants.AppOnlyColumnArm.AccessColumn:
+                {
+                    var accessColumn = column!;
+                    // ebilling-r1 task 095c: the tracking scope decides no access (it is listed because its only writer is typed); say so.
+                    // Task 095c-4: the outcome reason holds the invoice (firm_missing, Blocked); it decides no access either.
+                    // Task 095c-5: on an invoice, the firm decides which firm's contacts see it and the firm hold hides it from that firm; both hold it from approval and export.
+                    var isInvoice = string.Equals(trimmed, Sprk.Bff.Api.Services.Finance.FinanceBaseValues.InvoiceEntity, StringComparison.OrdinalIgnoreCase);
+                    // 095d-1a: the sequence and the previous sequence are the allocator's too, and decide no access.
+                    // 095d-1b: so is the firm invoice number (set by the allocator; an undone submission clears it).
+                    // 095d-1c F4-1: the stored findings decide a Decision Record's decider, note and date; they decide no access.
+                    var decides = !isInvoice && string.Equals(accessColumn, Sprk.Bff.Api.Services.Finance.Submission.InvoiceSubmissionPersister.SubmissionFindingsJson, StringComparison.OrdinalIgnoreCase)
+                        ? "it decides no access; only typed writers write it: the submission persister, InvoiceCorrectionReevaluation, SubmissionOverrideService, Set firm (InvoiceAssignFirmService), its re-run (InvoiceSubmissionRerun) and Add line (InvoiceLineAddService)"
+                        : !isInvoice && string.Equals(accessColumn, Sprk.Bff.Api.Services.Finance.Submission.TrackingNumberAllocator.FirmInvoiceNumberColumn, StringComparison.OrdinalIgnoreCase)
+                        ? "it decides no access; only the tracking number allocator sets it"
+                        : !isInvoice && (string.Equals(accessColumn, Sprk.Bff.Api.Services.Finance.Submission.TrackingNumberAllocator.ScopeColumn, StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(accessColumn, Sprk.Bff.Api.Services.Finance.Submission.TrackingNumberAllocator.SequenceColumn, StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(accessColumn, Sprk.Bff.Api.Services.Finance.Submission.TrackingNumberAllocator.PreviousSequenceColumn, StringComparison.OrdinalIgnoreCase))
+                        ? "it decides no access; only the tracking number allocator writes it"
+                        : !isInvoice && string.Equals(accessColumn, Sprk.Bff.Api.Services.Finance.Submission.InvoiceSubmissionPersister.SubmissionReasonCode, StringComparison.OrdinalIgnoreCase)
+                            ? "it decides no access, but it holds the invoice from approval and export; only the submission pipeline writes it"
+                            : isInvoice && string.Equals(accessColumn, Sprk.Bff.Api.Services.Finance.Submission.InvoiceReviewDetail.Column, StringComparison.OrdinalIgnoreCase)
+                                ? "it decides no access; it says why the invoice is held for review, and only its typed writers derive it"
+                            : isInvoice && IsInvoiceMoneyColumn(accessColumn)
+                                ? "it decides no access; it is an invoice amount, and only typed writers derive it"
+                            : isInvoice
+                                ? "it decides which firm's contacts see the invoice, and it decides whether the invoice can be approved and exported; only the submission pipeline writes it"
+                                : "it decides who may see what";
+                    return RecordOwnerResolution.Refused(AppOnlyAccessColumnWriteReasonCode,
+                        $"{accessColumn} of a {trimmed.ToLowerInvariant()} is set by Spaarke ({decides}), so it was not written");
+                }
 
-        // #2247: on every table, the row's owner and its creator are the BFF's typed writers' (OwnerColumns, CreatorColumns).
-        if (columns.FirstOrDefault(OwnerColumns.Contains) is { } owner)
-        {
-            return RecordOwnerResolution.Refused(AppOnlyOwnerWriteReasonCode,
-                $"{owner} of a record is set by Spaarke (it decides who may see the record), so it was not written");
-        }
+            // ebilling-r1 task 165d (EB-D-207; uac-r2 U1-U2, approved 2026-11-07): a column only the table's typed writer sets
+            // (RecordTableRule.WriterOnlyColumns: the invoice's AP export claim). Refused for EVERY identity, the field-mapping push included,
+            // and not through AccessColumns (it decides no access). Declared in RecordTableRules, which owns its code and wording: it is
+            // asked here over the same normalised keys as before, and answers the column the shared rule found. Fail closed if it does not,
+            // and log the disagreement (uac-r2 condition i, task 015 slice 4b commit 4): the two read the same registry, so it is a defect.
+            case Spaarke.Dataverse.Invariants.AppOnlyColumnArm.WriterOnly:
+                {
+                    if ((refuseWriterOnlyColumns ?? Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.RefuseWriterOnlyColumns)(trimmed, columns)
+                        is { } writerOnlyRefusal)
+                    {
+                        return writerOnlyRefusal;
+                    }
 
-        if (columns.FirstOrDefault(CreatorColumns.Contains) is { } creator)
-        {
-            return RecordOwnerResolution.Refused(AppOnlyCreatorWriteReasonCode,
-                $"{creator} of a record is set by Spaarke (it records who created the record), so it was not written");
+                    logger?.LogWarning(
+                        "{EventCode}: the shared column rule found the writer-only column {Column} of {Table}, but the writer-only refusal "
+                        + "did not; the write was refused as undecided",
+                        WriterOnlyMismatchEventCode, column, trimmed.ToLowerInvariant());
+                    return ColumnRuleUndecided();
+                }
+
+            // fm task 054b: a communication's participants and thread lookup, and its thread's type and default flag, are the BFF's
+            // own (BffOwnedCommunicationColumns). Every identity; asked after the app-only access columns so a column in both
+            // sets keeps its access-column code app-only, and is still refused as the caller.
+            case Spaarke.Dataverse.Invariants.AppOnlyColumnArm.BffOwnedCommunication:
+                return BffOwnedCommunicationColumnRefusal(trimmed, column!);
+
+            // #2247: on every table, the row's owner and its creator are the BFF's typed writers' (OwnerColumns, CreatorColumns).
+            case Spaarke.Dataverse.Invariants.AppOnlyColumnArm.Owner:
+                return RecordOwnerResolution.Refused(AppOnlyOwnerWriteReasonCode,
+                    $"{column} of a record is set by Spaarke (it decides who may see the record), so it was not written");
+
+            case Spaarke.Dataverse.Invariants.AppOnlyColumnArm.Creator:
+                return RecordOwnerResolution.Refused(AppOnlyCreatorWriteReasonCode,
+                    $"{column} of a record is set by Spaarke (it records who created the record), so it was not written");
+
+            // Fail closed: the rule could not decide (an input was missing; this method never passes one null), so nothing is written.
+            default:
+                return ColumnRuleUndecided();
         }
 
         // #2250 (owner decision, option 2): a playbook never writes a root's Assigned-To columns. The materializer would grant
@@ -1585,8 +1654,39 @@ internal static class InheritedAccessPermission
                 "does not give access, so it was not written");
         }
 
+        // Task 015 slice 4b commit 3 (proposal B'): last, for every identity, a key that is not a well-formed write key.
+        if (hit?.Arm == Spaarke.Dataverse.Invariants.AppOnlyColumnArm.Malformed)
+        {
+            return RecordOwnerResolution.Refused(ColumnKeyMalformedReasonCode,
+                $"the payload names a column key Spaarke does not accept ('{ShownKey(column!)}'), so nothing was written");
+        }
+
         return null;
     }
+
+    /// <summary>
+    /// A malformed key as the refusal's reason shows it: every character outside printable ASCII (a control character, a
+    /// non-breaking space, a fullwidth <c>＠</c>) as <c>\uXXXX</c>, so the reason says what was wrong and cannot forge a line;
+    /// capped at <see cref="ShownKeyMaxLength"/> characters of the key, then <c>...</c>. Spaces are kept, inside the quotes.
+    /// </summary>
+    private static string ShownKey(string key)
+    {
+        var shown = new System.Text.StringBuilder();
+        foreach (var c in key.Length > ShownKeyMaxLength ? key[..ShownKeyMaxLength] : key)
+            shown.Append(c is >= ' ' and <= '~' ? c.ToString() : $"\\u{(int)c:X4}");
+        return key.Length > ShownKeyMaxLength ? shown.Append("...").ToString() : shown.ToString();
+    }
+
+    /// <summary>The empty column set, for a table with no access or writer-only columns (<see cref="RefuseAppOnlyWrite"/>).</summary>
+    private static readonly IReadOnlySet<string> NoColumns = System.Collections.Frozen.FrozenSet<string>.Empty;
+
+    /// <summary>
+    /// Data-onboarding task 015 slice 4b (uac-r2 condition 2): the refusal when the shared column rule could not decide
+    /// (<see cref="Spaarke.Dataverse.Invariants.AppOnlyColumnArm.Undecided"/>). Fail closed: nothing is written.
+    /// </summary>
+    private static RecordOwnerResolution ColumnRuleUndecided() =>
+        RecordOwnerResolution.Refused(Spaarke.Dataverse.Invariants.AppOnlyColumnRule.Codes.Undecided,
+            "Spaarke could not decide whether this write names a column only Spaarke sets, so nothing was written");
 
     /// <summary>Whether <paramref name="column"/> is one of the six <c>sprk_invoice</c> amount columns the typed finance writers own (task 166,
     /// EB-D-200): the billed total and the fees, expenses, line-adjustments, invoice-adjustments and approved totals.</summary>
@@ -1633,7 +1733,8 @@ internal static class InheritedAccessPermission
 
     /// <summary>
     /// Task 189 (D7 T7a): the ONE decision for a document's Access Permission, made by both of its BFF writers (the
-    /// reconcile job and the child-records create refresh). The stored value is max(own, inherited): inherited values follow
+    /// reconcile job and the child-records create refresh). #4311: the same decision, unchanged, for a communication (every
+    /// <see cref="RecordTables"/> table); "document" below reads as either. The stored value is max(own, inherited): inherited values follow
     /// the parents both ways, and an own narrowing is never widened.
     /// </summary>
     /// <remarks>

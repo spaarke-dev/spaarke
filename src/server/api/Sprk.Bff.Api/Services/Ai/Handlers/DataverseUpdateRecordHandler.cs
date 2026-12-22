@@ -439,6 +439,18 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
             }
             mapped = mapped with { Item = prepared.Item };
 
+            // spaarkeai-word-add-in-r1 task 156c (invariant E-1; uac-r2 G1, G4, Q3): a change to a document's link columns is asked
+            // THE email-document write gate before anything is written. An email document that moves with its communication is
+            // re-filed through it (the filing route's own path, as the caller), never on its own; an identity link is refused. This
+            // closes a gap older than task 156: the tool refused no link column of a document (only writer-only columns, above).
+            if (IsDocument(tablename)
+                && await GateDocumentWriteAsync(tool, recordId, entitySetName, primaryIdAttribute, mapped.Item!, startedAt, cancellationToken)
+                    .ConfigureAwait(false)
+                    is { } gated)
+            {
+                return LogOutcome(context, tablename, recordId, gated, stopwatch);
+            }
+
             // UAC-r2 task 195 (#2352): a project's pair — its only filing, field-secured so that only this server writes it —
             // goes through the ONE project filing core the browser route shares (ProjectMatterFiling): its caller checks, the
             // secure-root gate, the secure-record rules, the caller's own PATCH of any other column, the conditional
@@ -541,6 +553,23 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
                     "[dataverse.update_record] the core-ancestor re-stamp after the update of {Entity} {RecordId} did not finish "
                     + "(failures={Failures} truncated={Truncated}); the reconciliation job completes it within one cycle",
                     tablename, recordId, restamp.Failures.Count, restamp.Truncated);
+            }
+
+            // spaarkeai-word-add-in-r1 task 156c: after a written re-file, the row's inherited Access Permission follows its parents
+            // now, as on the browser re-file routes (RefileCompletionStep). The restamper is scoped; a host without one says so.
+            if (refile.Written)
+            {
+                using var refreshScope = _scopes?.CreateScope();
+                if (refreshScope?.ServiceProvider.GetService<CoreAncestorRestamper>() is { } restamper)
+                {
+                    await RefileCompletionStep.RefreshInheritedAccessPermissionAsync(tablename, recordId, restamper).ConfigureAwait(false);
+                }
+                else
+                {
+                    _logger.LogError(
+                        "[dataverse.update_record] re-filed {Entity} {RecordId} but no CoreAncestorRestamper is registered: its " +
+                        "inherited Access Permission was NOT refreshed (the reconcile job corrects it)", tablename, recordId);
+                }
             }
 
             // Task 147 r1c (round 36), AFTER the re-stamp (the stamps on the rows filed under it are lookups the ownership rule
@@ -845,6 +874,190 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
 
     private static bool IsCommunication(string tablename) =>
         string.Equals(tablename, "sprk_communication", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsDocument(string tablename) =>
+        string.Equals(tablename, "sprk_document", StringComparison.OrdinalIgnoreCase);
+
+    // ── email documents (spaarkeai-word-add-in-r1 task 156c) ─────────────────────
+
+    /// <summary>
+    /// Task 156c: THE email-document write gate (<see cref="Sprk.Bff.Api.Services.Communication.EmailDocumentWriteGate"/>) for an
+    /// update of document <paramref name="documentId"/>. <see langword="null"/>: the tool's own path goes on (no link column, or a
+    /// document that keeps its own re-file). Otherwise the finished result, with nothing written unless the delegated re-file wrote.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Decisions</b>, as <c>PUT /api/v1/documents/{id}</c> takes them (<see cref="Sprk.Bff.Api.Api.DocumentPutEmailRefile"/>):
+    /// an identity link is refused (a parent document only after the caller's AppendTo on it, uac-r2 condition 4); a write the gate
+    /// cannot read as one re-file of C, and an unfile of C, are refused as a record the update names that is not available; a re-file
+    /// with other columns is refused; otherwise THE delegated re-file (<see cref="Sprk.Bff.Api.Api.DocumentPutEmailRefile.DelegateToCommunicationAsync"/>):
+    /// G1 as the caller before any write, C moved through the filing route's handler, C confirmed when it was not (owner D1).</para>
+    /// <para><b>Words.</b> No result names C, its noun or its id: a C-side refusal reads as the refusal of the record the update
+    /// files the document under (the tool's AppendTo denial), and a re-file written but not finished (G4) is the tool's unfinished
+    /// failure. A host with no gate, or no request to act in, refuses a link-column change (fail closed).</para>
+    /// </remarks>
+    private async Task<ToolResult?> GateDocumentWriteAsync(
+        AnalysisTool tool, Guid documentId, string entitySetName, string? primaryIdAttribute, DataverseWriteItemMapper.MappedItem item,
+        DateTimeOffset startedAt, CancellationToken ct)
+    {
+        // Keyed by the NORMALIZED column (task 156 review). The mapper already refuses a column named twice (MapCoreAsync); a
+        // duplicate that reached here anyway is refused, never decided on one of its two values.
+        var changes = new Dictionary<string, Microsoft.Xrm.Sdk.EntityReference?>(StringComparer.OrdinalIgnoreCase);
+        var duplicate = false;
+        foreach (var column in item.Columns)
+            duplicate |= !Sprk.Bff.Api.Services.Communication.EmailDocumentWriteGate.TryAddChange(changes, column, null);
+        foreach (var lookup in item.Lookups)
+        {
+            changes[Sprk.Bff.Api.Services.Access.SecureRootInheritance.NormalizeColumn(lookup.Column)] =
+                new Microsoft.Xrm.Sdk.EntityReference(lookup.RelatedTable, lookup.RecordId);
+        }
+
+        if (!changes.Keys.Any(Sprk.Bff.Api.Services.Communication.EmailDocumentWriteGate.TriggerColumns.Contains))
+            return null;
+
+        if (duplicate)
+        {
+            _logger.LogWarning("[dataverse.update_record] document {DocumentId}: the item names a column twice; refused", documentId);
+            return Error(tool, Sprk.Bff.Api.Services.RecordCreation.RecordCreationService.NotAvailableToFileUnder,
+                DataverseUserClientErrorCodes.AccessDenied, startedAt);
+        }
+
+        // The row is read AS THE CALLER before the gate reads anything app-only: a document the caller cannot see gets the error a
+        // normal update of that id gets (their own), never an answer about what the document is or what it is linked to.
+        var rowRead = await _dataverse.GetAsync(
+            $"{entitySetName}({documentId:D})" + (primaryIdAttribute is null ? string.Empty : $"?$select={primaryIdAttribute}"), ct)
+            .ConfigureAwait(false);
+        if (!rowRead.IsSuccess)
+            return MapClientError(tool, rowRead, startedAt);
+
+        var request = _requests?.HttpContext;
+        using var scope = request is null ? _scopes?.CreateScope() : null;
+        var services = request?.RequestServices ?? scope?.ServiceProvider;
+        if (services?.GetService<Sprk.Bff.Api.Services.Communication.EmailDocumentWriteGate>() is not { } gate)
+        {
+            _logger.LogError(
+                "[dataverse.update_record] no email-document write gate is registered: a change to the links of document {DocumentId} " +
+                "is refused (fail closed)", documentId);
+            return Error(tool, Sprk.Bff.Api.Services.RecordCreation.RecordCreationService.NotAvailableToFileUnder,
+                DataverseUserClientErrorCodes.AccessDenied, startedAt);
+        }
+
+        // Uac-r2 condition 4 (and review A3, 2026-12-15): a parent-document change asks the caller's AppendTo on the new parent
+        // FIRST, before the gate reads anything app-only. A parent the caller may not file under answers with the denial an ordinary
+        // re-file under it gets, and the gate is never asked: its reads differ for an email archive, an ordinary document and a
+        // missing row, so asking it would tell them apart.
+        if (item.Lookups.FirstOrDefault(l => string.Equals(
+                Sprk.Bff.Api.Services.Access.SecureRootInheritance.NormalizeColumn(l.Column),
+                Sprk.Bff.Api.Services.Communication.EmailDocumentCommunicationLink.ParentDocumentColumn,
+                StringComparison.OrdinalIgnoreCase)) is { } parent)
+        {
+            var me = await CallerWriteAuthorization.WhoAmIAsync(_dataverse, ct).ConfigureAwait(false);
+            if (me.Failure is { } whoAmIFailure)
+                return MapClientError(tool, whoAmIFailure, startedAt);
+            var appendTo = await CallerWriteAuthorization.CheckCallerMayAppendToAsync(_dataverse, me.SystemUserId, [parent], ct)
+                .ConfigureAwait(false);
+            if (appendTo.Denied is { } hidden)
+                return Error(tool, hidden, DataverseUserClientErrorCodes.AccessDenied, startedAt);
+        }
+
+        // Task 156 review: the source type's new value, as the body the tool sends carries it (the gate refuses one not given).
+        var sourceType = default(Sprk.Bff.Api.Services.Communication.EmailDocumentSourceTypeWrite);
+        if (changes.ContainsKey(Sprk.Bff.Api.Services.Communication.EmailDocumentClassifier.SourceTypeColumn))
+        {
+            using var body = System.Text.Json.JsonDocument.Parse(item.JsonBody);
+            if (body.RootElement.TryGetProperty(Sprk.Bff.Api.Services.Communication.EmailDocumentClassifier.SourceTypeColumn, out var sent))
+                sourceType = new Sprk.Bff.Api.Services.Communication.EmailDocumentSourceTypeWrite(sent.Clone());
+        }
+
+        var decision = await gate.DecideAsync(documentId, changes, ct, sourceType).ConfigureAwait(false);
+        switch (decision.Decision)
+        {
+            case Sprk.Bff.Api.Services.Communication.EmailDocumentWriteDecision.Unchanged:
+            case Sprk.Bff.Api.Services.Communication.EmailDocumentWriteDecision.OwnRefile:
+                return null;
+
+            case Sprk.Bff.Api.Services.Communication.EmailDocumentWriteDecision.RefuseIdentityLink:
+                // A parent document the caller may not file under was answered above, before the gate.
+                _logger.LogWarning("[dataverse.update_record] document {DocumentId}: the item names the identity link {Column} ({Refusal}); refused",
+                    documentId, decision.Column, decision.Refusal);
+                return Error(tool, IdentityLinkMessage(decision.Column!),
+                    Sprk.Bff.Api.Api.DocumentPutEmailRefile.IdentityLinkRefusedReasonCode, startedAt);
+
+            case Sprk.Bff.Api.Services.Communication.EmailDocumentWriteDecision.DelegateToCommunication
+                when decision is { CommunicationId: { } communicationId, Move: { Unfiles: false, Target: { } target } move }
+                     && request is not null:
+                if (changes.Keys.Any(c => !Sprk.Bff.Api.Services.Communication.EmailDocumentWriteGate.TriggerColumns.Contains(
+                        Sprk.Bff.Api.Services.Access.SecureRootInheritance.NormalizeColumn(c))))
+                {
+                    return Error(tool, "The update was NOT written: " + Sprk.Bff.Api.Api.DocumentPutEmailRefile.MixedChangeDetail,
+                        ToolErrorCodes.ValidationFailed, startedAt);
+                }
+
+                var delegated = await Sprk.Bff.Api.Api.DocumentPutEmailRefile.DelegateToCommunicationAsync(
+                    documentId, communicationId, move, decision.CommunicationConfirmed, changes, request, _ownership,
+                    services.GetRequiredService<CoreAncestorRestamper>(),
+                    services.GetRequiredService<Sprk.Bff.Api.Services.Access.SecureChildReconciler>(),
+                    services.GetRequiredService<Spaarke.Core.Auth.AuthorizationService>(),
+                    services.GetRequiredService<Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe>(),
+                    _logger, ct).ConfigureAwait(false);
+                return delegated.Kind switch
+                {
+                    Sprk.Bff.Api.Api.DocumentPutEmailRefile.DelegationKind.Done => Updated(tool, "sprk_document", documentId, item, startedAt),
+                    Sprk.Bff.Api.Api.DocumentPutEmailRefile.DelegationKind.Denied => TargetDenied(tool, target, startedAt),
+                    Sprk.Bff.Api.Api.DocumentPutEmailRefile.DelegationKind.CommunicationSide =>
+                        CommunicationSideResult(tool, target, delegated.CommunicationSide!, startedAt),
+                    _ => DelegationUnfinished(tool, startedAt),
+                };
+
+            default:
+                // Refuse, an unfile of C, or a delegation with no request to act in: nothing written.
+                _logger.LogWarning(
+                    "[dataverse.update_record] document {DocumentId}: the update cannot be read as one re-file of communication " +
+                    "{CommunicationId} ({Decision}, {Refusal}, unfiles={Unfiles}, request={HasRequest}); refused",
+                    documentId, decision.CommunicationId, decision.Decision, decision.Refusal, decision.Move?.Unfiles, request is not null);
+                return Error(tool, Sprk.Bff.Api.Services.RecordCreation.RecordCreationService.NotAvailableToFileUnder,
+                    DataverseUserClientErrorCodes.AccessDenied, startedAt);
+        }
+    }
+
+    /// <summary>Task 156c: the identity-link refusal (names the column only).</summary>
+    private static string IdentityLinkMessage(string column) =>
+        $"The update was NOT written: a document's email links are set only by the server. Remove '{column}' from the item and do NOT " +
+        $"retry it ({Sprk.Bff.Api.Api.DocumentPutEmailRefile.IdentityLinkRefusedReasonCode}).";
+
+    /// <summary>Task 156c (uac-r2 Q3): a refusal of the delegated re-file, in the words the tool's AppendTo check uses for the record
+    /// the update files the document under (<see cref="CallerWriteAuthorization.CheckCallerMayAppendToAsync"/>): it never tells a
+    /// refusal about C from a refusal about that record.</summary>
+    private ToolResult TargetDenied(AnalysisTool tool, Microsoft.Xrm.Sdk.EntityReference target, DateTimeOffset startedAt) =>
+        Error(tool, $"You do not have permission to file this record under the {target.LogicalName} it names.",
+            DataverseUserClientErrorCodes.AccessDenied, startedAt);
+
+    /// <summary>Task 156c (uac-r2 Q3): C's re-file answer by KIND (never by reading its words): a written-but-unfinished one is the
+    /// unfinished failure; a refusal reads as the record's denial; a 400 and a 503 have fixed words; anything else is the tool's
+    /// unexpected failure. None names C.</summary>
+    private ToolResult CommunicationSideResult(
+        AnalysisTool tool, Microsoft.Xrm.Sdk.EntityReference target, IResult result, DateTimeOffset startedAt)
+    {
+        if (Sprk.Bff.Api.Api.DocumentPutEmailRefile.IsWrittenButUnfinished(result))
+            return DelegationUnfinished(tool, startedAt);
+
+        return Sprk.Bff.Api.Api.DocumentPutEmailRefile.StatusOf(result) switch
+        {
+            StatusCodes.Status403Forbidden or StatusCodes.Status404NotFound or StatusCodes.Status409Conflict =>
+                TargetDenied(tool, target, startedAt),
+            StatusCodes.Status400BadRequest => Error(tool,
+                "The update was NOT written: " + Sprk.Bff.Api.Api.DocumentPutEmailRefile.InvalidRefileDetail,
+                ToolErrorCodes.ValidationFailed, startedAt),
+            StatusCodes.Status503ServiceUnavailable => Error(tool,
+                "The update was NOT written: the document could not be filed now. Nothing was saved; try again.",
+                DataverseUserClientErrorCodes.ServiceError, startedAt),
+            _ => Error(tool, "dataverse.update_record failed unexpectedly.", ToolErrorCodes.InternalError, startedAt),
+        };
+    }
+
+    /// <summary>Task 156c (G4): the delegated re-file was written but is not finished; names no record.</summary>
+    private ToolResult DelegationUnfinished(AnalysisTool tool, DateTimeOffset startedAt) =>
+        Error(tool, Sprk.Bff.Api.Api.DocumentPutEmailRefile.UnfinishedDetail,
+            Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedReasonCode, startedAt);
 
     /// <summary>The tool result for a re-file the core refused (nothing was written).</summary>
     private ToolResult RefileRefusal(

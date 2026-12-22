@@ -4,7 +4,7 @@
     <title>Closing UI: quick, bulk and confirm</title>
     <phase>1 Official-rule spine</phase>
     <gate>startable after 409</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>New shared user-facing components in the shared UI library; production code, so FULL.</rigor-reason>
     <model-tier>sonnet</model-tier>

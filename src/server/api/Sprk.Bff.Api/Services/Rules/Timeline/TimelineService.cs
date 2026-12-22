@@ -9,6 +9,7 @@ using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Timeline;
 using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Store;
 
@@ -42,11 +43,6 @@ public sealed class TimelineService
 {
     /// <summary>The most members of one family a timeline covers (NFR-02 budgets a 30-member family).</summary>
     public const int MaxFamilyMembers = 30;
-
-    private static readonly HashSet<int> NotOpenStatuses =
-    [
-        EventStatusCode.Completed, EventStatusCode.Closed, EventStatusCode.Cancelled, EventStatusCode.Transferred, EventStatusCode.NoFurtherAction,
-    ];
 
     private readonly IFactResolver _facts;
     private readonly RuleStore _store;
@@ -323,32 +319,33 @@ public sealed class TimelineService
     /// <summary>
     /// The blocks that are open on the docket: those with at least one recorded engine Task whose status is not completed, closed, cancelled or
     /// transferred. The projection reads no status (design 8.8); this host decides which blocks are open. A block's base date is its creating
-    /// Action's, when that Action is among the right's events.
+    /// Action's, when that Action is among the right's events. The grouping is <see cref="OpenBlockGrouping.Group"/> (task 411c R3 S3: one rule
+    /// for the timeline and the engine's open-block reader).
     /// </summary>
+    /// <remarks>
+    /// <para><b>The version a block is grouped by is the one that created the row (#4360).</b> Recalculation re-stamps <c>sprk_ruleversion</c> on
+    /// the Tasks it moves and never their block id or intent key, so a block with some Tasks re-stamped would otherwise group as two. As the engine's
+    /// open-block reader does (<c>EngineOpenBlockReader</c>), the version is read from the row's intent key by
+    /// <see cref="EngineTaskRow.CreatingVersionOf(string?, Guid, string?, int, string?)"/>, walking back from the stamped version.</para>
+    /// <para><b>Where the engine reader and this differ.</b> The engine reader leaves out a row whose creating version cannot be derived (its
+    /// intent key is missing or is not the key of its Action, rule key and member key), because it fails toward alerting. Here such a row keeps its
+    /// stamped version and stays in its block (as before this change): the timeline shows what the caller can read, and dropping a member the
+    /// caller can see could close its block in the view. The caller's read carries the intent key (<see cref="ActualEvent.IntentKey"/>); it is
+    /// not part of any response.</para>
+    /// </remarks>
     internal static IReadOnlyList<OpenBlock> OpenBlocksOf(IReadOnlyList<ActualEvent> actual)
     {
         var byId = actual.ToDictionary(e => e.EventId);
-        return actual
-            .Where(e => e is { EngineStamped: true, Kind: ActualEventKind.Task, BlockId: not null, RuleKey: not null, RuleVersion: not null, MemberKey: not null })
-            .GroupBy(e => (BlockId: e.BlockId!, RuleKey: e.RuleKey!, Version: e.RuleVersion!.Value))
-            .Where(g => g.Any(e => e.StatusCode is { } status && !NotOpenStatuses.Contains(status)))
-            .OrderBy(g => g.Key.BlockId, StringComparer.Ordinal)
-            .ThenBy(g => g.Key.RuleKey, StringComparer.Ordinal)
-            .ThenBy(g => g.Key.Version)
-            .Select(g => new OpenBlock
-            {
-                BlockId = g.Key.BlockId,
-                RuleKey = g.Key.RuleKey,
-                RuleVersion = g.Key.Version,
-                BaseDate = g.Select(e => e.SourceActionId).OfType<Guid>().Select(id => byId.GetValueOrDefault(id)?.BaseDate).FirstOrDefault(d => d is not null),
-                Members = g
-                    .OrderBy(e => e.MemberKey, StringComparer.Ordinal)
-                    .ThenBy(e => e.EventId)
-                    .Select(e => new OpenBlockMember { MemberKey = e.MemberKey!, DueDate = e.DueDate, CompletionDate = e.CompletedDate })
-                    .ToList(),
-            })
-            .ToList();
+        return OpenBlockGrouping.Group(
+            actual
+                .Where(e => e is { EngineStamped: true, Kind: ActualEventKind.Task, BlockId: not null, RuleKey: not null, RuleVersion: not null, MemberKey: not null })
+                .Select(e => new OpenBlockRow(e.EventId, e.BlockId!, e.RuleKey!, CreatingVersionOf(e), e.MemberKey!, e.StatusCode, e.DueDate, e.CompletedDate, e.SourceActionId)),
+            id => byId.GetValueOrDefault(id)?.BaseDate);
     }
+
+    /// <summary>The version that created the Task (<see cref="OpenBlocksOf"/> remarks): from its intent key, else the stamped version.</summary>
+    private static int CreatingVersionOf(ActualEvent e) =>
+        e.SourceActionId is { } source ? EngineTaskRow.CreatingVersionOf(e.IntentKey, source, e.RuleKey, e.RuleVersion!.Value, e.MemberKey) ?? e.RuleVersion.Value : e.RuleVersion!.Value;
 
     /// <summary>The recorded Actions (with a type code and a base date), in id order; the projection reads only those that start a cycle.</summary>
     internal static IReadOnlyList<EvaluationAction> RecordedActionsOf(IReadOnlyList<ActualEvent> actual) =>

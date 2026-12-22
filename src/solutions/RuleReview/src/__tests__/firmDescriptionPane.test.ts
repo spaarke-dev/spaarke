@@ -26,7 +26,8 @@ function render(p: ProposalView, extra: { canWrite?: boolean; editable?: boolean
   return renderToStaticMarkup(
     React.createElement(ProposalDetailPane, {
       proposal: p,
-      canWrite: extra.canWrite ?? true,
+      canEdit: extra.canWrite ?? true,
+      canDecide: extra.canWrite ?? true,
       editable: extra.editable ?? true,
       busy: false,
       ruleSetName: extra.ruleSetName ?? 'Acme guidelines',

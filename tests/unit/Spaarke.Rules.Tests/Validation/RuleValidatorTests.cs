@@ -113,6 +113,7 @@ public class RuleValidatorTests
     {
         ["rule.invalid.reserved-plus-business-days.json"] = DiagnosticCodes.ReservedOperator,
         ["rule.invalid.unknown-property.json"] = DiagnosticCodes.SchemaViolation,
+        ["rule.invalid.unknown-stage.json"] = DiagnosticCodes.SchemaViolation,
         ["rule.invalid.inferred-group-auto-close.json"] = DiagnosticCodes.ClosureGroupInvalid,
         ["rule.invalid.two-offsets.json"] = DiagnosticCodes.StepRepeated,
         ["rule.invalid.label-in-test-value.json"] = DiagnosticCodes.PatternViolation,

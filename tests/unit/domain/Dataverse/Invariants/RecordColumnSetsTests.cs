@@ -39,6 +39,35 @@ public class RecordColumnSetsTests
             "modifiedby", "modifiedon", "modifiedonbehalfby",
             "overriddencreatedon", "importsequencenumber");
 
+    [Fact(DisplayName = "Task 015 4a (uac-r2 pass 2 condition a; uac-r2 owns): NeverDerivedColumns holds exactly the platform columns and every engine stamp")]
+    public void NeverDerivedColumns_Snapshot() =>
+        AssertFrozenAndExactly(RecordColumnSets.NeverDerivedColumns,
+            [
+                "ownerid", "owninguser", "owningteam", "owningbusinessunit",
+                "createdby", "createdon", "createdonbehalfby",
+                "modifiedby", "modifiedon", "modifiedonbehalfby",
+                "overriddencreatedon", "importsequencenumber",
+                "sprk_securitybu", "statecode",
+                "sprk_rulekey", "sprk_ruleversion", "sprk_releaseid", "sprk_contenthash", "sprk_engineversion", "sprk_calendarversion",
+                "sprk_sourceaction", "sprk_runid", "sprk_fieldprovenance", "sprk_officetimezone",
+                "sprk_engineright",
+                "sprk_blockid", "sprk_memberkey", "sprk_closuregroup", "sprk_familystatus",
+                "sprk_intentkey", "sprk_candidateid", "sprk_sourcedocument", "sprk_confirmationstate",
+                "sprk_completionoutcome", "sprk_intakechannel", "sprk_confidenceband", "sprk_candidatepayload",
+            ]);
+
+    [Fact(DisplayName = "Task 015 4a (uac-r2 pass 2 condition a): NeverDerivedColumns covers every engine stamp, and uac-r2's listed platform columns")]
+    public void NeverDerivedColumns_CoversTheEngineStampsAndTheListedPlatformColumns()
+    {
+        RecordColumnSets.NeverDerivedColumns.Should().Contain(RecordColumnSets.EventWriterOnlyColumns);
+        RecordColumnSets.NeverDerivedColumns.Should().Contain(
+        [
+            "ownerid", "owninguser", "owningteam", "owningbusinessunit", "sprk_securitybu", "createdon", "createdby",
+            "modifiedon", "modifiedby", "overriddencreatedon", "createdonbehalfby", "statecode",
+        ]);
+        RecordColumnSets.NeverDerivedColumns.Should().NotContain("sprk_accesspermission", "slice 4d's row-7 derivation sets it, declared");
+    }
+
     [Fact(DisplayName = "Task 015 3b (field-mapping-r1 owns): RootServerOwnedColumns holds exactly the pre-move list")]
     public void RootServerOwnedColumns_Snapshot() =>
         AssertFrozenAndExactly(RecordColumnSets.RootServerOwnedColumns,
@@ -100,7 +129,59 @@ public class RecordColumnSetsTests
             "sprk_documentfilingpending");
     }
 
+    [Fact(DisplayName = "Task 015 4b (uac-r2 condition 3; uac-r2 owns): the RefuseAppOnlyWrite column names are the pre-move literals")]
+    public void AppOnlyColumnNames_Snapshot()
+    {
+        RecordColumnSets.AccessPermissionColumn.Should().Be("sprk_accesspermission");
+        RecordColumnSets.SubmissionMarkerColumn.Should().Be("sprk_restrictedbysubmission");
+        RecordColumnSets.DocumentTable.Should().Be("sprk_document");
+    }
+
+    [Fact(DisplayName = "Task 015 4b (uac-r2 condition 3; uac-r2 owns): NarrowingRecordTables holds exactly the pre-move list")]
+    public void NarrowingRecordTables_Snapshot() =>
+        AssertFrozenAndExactly(RecordColumnSets.NarrowingRecordTables, "sprk_document", "sprk_communication");
+
+    [Fact(DisplayName = "Task 015 4b (uac-r2 condition 3; uac-r2 owns): DocumentLinkColumns holds exactly the pre-move list")]
+    public void DocumentLinkColumns_Snapshot() =>
+        AssertFrozenAndExactly(RecordColumnSets.DocumentLinkColumns, "sprk_parentdocument", "sprk_relatedcommunication");
+
+    [Fact(DisplayName = "Task 015 4b (uac-r2 condition 3; uac-r2 owns): BffOwnedDocumentColumns holds exactly the pre-move list")]
+    public void BffOwnedDocumentColumns_Snapshot() =>
+        AssertFrozenAndExactly(RecordColumnSets.BffOwnedDocumentColumns,
+            "sprk_graphdriveid", "sprk_graphitemid", "sprk_graphitemidbound", "sprk_driveitemid", "sprk_relocationpending",
+            "sprk_relocatedversions", "sprk_filepath", "sprk_emailmessageid", "sprk_isemailarchive");
+
+    [Fact(DisplayName = "Task 015 4b (uac-r2 condition 3; uac-r2 owns): SecureRootColumns holds exactly the pre-move list")]
+    public void SecureRootColumns_Snapshot() =>
+        AssertFrozenAndExactly(RecordColumnSets.SecureRootColumns,
+            "sprk_issecure", "sprk_accesspermission", "sprk_accessinheritance", "sprk_securitybu", "sprk_containerid");
+
     // ── One source: the BFF reads these sets, it holds no copy ────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "Task 015 4b (uac-r2 condition 3): InheritedAccessPermission's RefuseAppOnlyWrite sets are the shared instances, not copies")]
+    public void InheritedAccessPermission_ReadsTheSharedAppOnlySets()
+    {
+        InheritedAccessPermission.RecordTables.Should().BeSameAs(RecordColumnSets.NarrowingRecordTables);
+        InheritedAccessPermission.DocumentLinkColumns.Should().BeSameAs(RecordColumnSets.DocumentLinkColumns);
+        InheritedAccessPermission.BffOwnedDocumentColumns.Should().BeSameAs(RecordColumnSets.BffOwnedDocumentColumns);
+        InheritedAccessPermission.SecureRootColumns.Should().NotBeEmpty();
+        foreach (var (root, columns) in InheritedAccessPermission.SecureRootColumns)
+            columns.Should().BeSameAs(RecordColumnSets.SecureRootColumns, root);
+
+        InheritedAccessPermission.Column.Should().Be(RecordColumnSets.AccessPermissionColumn);
+        InheritedAccessPermission.SubmissionMarkerColumn.Should().Be(RecordColumnSets.SubmissionMarkerColumn);
+    }
+
+    [Fact(DisplayName = "Task 015 4b: RecordTableRules.SecureRootAccessColumns is the shared SecureRootColumns without the container")]
+    public void SecureRootAccessColumns_AreTheSharedSetWithoutTheContainer()
+    {
+        RecordTableRules.SecureRootAccessColumns.Should().BeEquivalentTo(
+            RecordColumnSets.SecureRootColumns.Where(c => c != RecordContainerResolver.ContainerColumn));
+        RecordTableRules.SecureRootAccessColumns.Should().HaveCount(4).And.OnlyHaveUniqueItems()
+            .And.NotContain(RecordContainerResolver.ContainerColumn);
+        RecordTableRules.SecureRootAccessColumns.Should().BeEquivalentTo(
+            "sprk_issecure", "sprk_accesspermission", "sprk_accessinheritance", "sprk_securitybu");
+    }
 
     [Fact(DisplayName = "Task 015 3b: RecordTableRules reads the shared sets and constants, not copies")]
     public void RecordTableRules_ReadsTheSharedSets()
@@ -140,8 +221,10 @@ public class RecordColumnSetsTests
     [Fact(DisplayName = "Task 015 3b (field-mapping-r1 condition 2): the regarding pair names equal SecureRootInheritance's")]
     public void RegardingPairNames_EqualSecureRootInheritance()
     {
-        RecordColumnSets.RegardingPairIdColumn.Should().Be(SecureRootInheritance.PairIdColumn);
-        RecordColumnSets.RegardingPairTypeColumn.Should().Be(SecureRootInheritance.PairTypeColumn);
+        const string because = "SecureRootInheritance is uac-r2's file and is not repointed at the shared name: if the two differ, the "
+            + "edit goes to uac-r2, and RecordColumnSets (field-mapping-r1, used by the mapping core and the onboarding job) moves with it";
+        RecordColumnSets.RegardingPairIdColumn.Should().Be(SecureRootInheritance.PairIdColumn, because);
+        RecordColumnSets.RegardingPairTypeColumn.Should().Be(SecureRootInheritance.PairTypeColumn, because);
     }
 
     [Fact(DisplayName = "Task 015 3b: the uac-r2 sets equal the BFF constants they were built from")]
@@ -183,6 +266,35 @@ public class RecordColumnSetsTests
             PrivateContextColumns.Project,
             PrivateContextColumns.WorkAssignment,
             EmailDocumentFilingMirror.PendingMarkerColumn);
+    }
+
+    [Fact(DisplayName = "Task 015 4b: the RefuseAppOnlyWrite sets equal the BFF constants they were built from")]
+    public void AppOnlySets_EqualTheBffConstants()
+    {
+        RecordColumnSets.AccessPermissionColumn.Should().Be(InheritedAccessPermission.Column);
+        RecordColumnSets.DocumentTable.Should().Be(ExternalDocumentNarrowing.DocumentTable);
+        RecordColumnSets.NarrowingRecordTables.Should().BeEquivalentTo(ExternalDocumentNarrowing.DocumentTable, RecordThreadFiling.CommunicationTable);
+
+        RecordColumnSets.DocumentLinkColumns.Should().BeEquivalentTo(
+            ExternalDocumentNarrowing.ParentDocumentAttribute, ExternalDocumentNarrowing.RelatedCommunicationAttribute);
+
+        RecordColumnSets.BffOwnedDocumentColumns.Should().BeEquivalentTo(
+            "sprk_graphdriveid",
+            Spaarke.Dataverse.DocumentPointerBinding.ItemIdColumn,
+            Spaarke.Dataverse.DocumentPointerBinding.BoundItemIdColumn,
+            "sprk_driveitemid",
+            Sprk.Bff.Api.Services.Documents.DocumentContainerRelocator.RelocationLedgerColumn,
+            Sprk.Bff.Api.Services.Documents.RelocatedVersionHistory.Column,
+            "sprk_filepath",
+            CrossPathLink.EmailMessageIdAttribute,
+            CrossPathLink.IsEmailArchiveAttribute);
+
+        RecordColumnSets.SecureRootColumns.Should().BeEquivalentTo(
+            SecurableEntityRegistry.SecureFlagAttribute,
+            InheritedAccessPermission.Column,
+            AccessInheritance.Column,
+            SecurableEntityRegistry.SecurityBusinessUnitAttribute,
+            RecordContainerResolver.ContainerColumn);
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────────────────────────────────────────

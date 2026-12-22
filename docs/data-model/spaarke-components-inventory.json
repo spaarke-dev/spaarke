@@ -4,12 +4,12 @@
     "publisher": "Spaarke",
     "publisherId": "6aeef721-ba73-f011-b4cb-6045bdd6a665",
     "publisherPrefix": "sprk",
-    "timestamp": "2026-12-11T14:14:52Z",
-    "totalSolutions": 82,
-    "includedSolutions": 78,
+    "timestamp": "2026-12-16T10:05:07Z",
+    "totalSolutions": 81,
+    "includedSolutions": 77,
     "excludedSolutions": 4,
-    "totalComponents": 3170,
-    "distinctComponents": 2014,
+    "totalComponents": 3171,
+    "distinctComponents": 2015,
     "excludePatterns": "Test$|Temp|SCRATCH|MasterTest|TestSpaarke"
   },
   "solutions": [
@@ -40,13 +40,6 @@
       "version": "1.0.3",
       "isManaged": false,
       "solutionId": "492c203b-c085-46c8-afd1-11fd48ff83d8"
-    },
-    {
-      "uniqueName": "ThemeEnforcer",
-      "friendlyName": "Theme Enforcer",
-      "version": "1.0.0.0",
-      "isManaged": false,
-      "solutionId": "68fa7e27-2dc9-40a3-8d0a-12dcb91f6fc6"
     },
     {
       "uniqueName": "SpaarkeFormWizardHost",
@@ -408,7 +401,7 @@
     {
       "uniqueName": "RecordSectionPcf",
       "friendlyName": "Spaarke Record Section PCF",
-      "version": "1.0.1.0",
+      "version": "1.0.4.0",
       "isManaged": false,
       "solutionId": "1639f209-171f-4709-9d34-8f160a20fdfb"
     },
@@ -429,7 +422,7 @@
     {
       "uniqueName": "VisualHostSolution",
       "friendlyName": "Visual Host Solution",
-      "version": "1.4.45",
+      "version": "1.4.46",
       "isManaged": false,
       "solutionId": "530ec3c6-4e5c-4e1c-b42b-a5f67a8fb925"
     },
@@ -476,11 +469,11 @@
       "solutionId": "d84fc21a-766c-4812-9434-bccdfc47cf06"
     },
     {
-      "uniqueName": "UpdateRelatedButtonSolution",
-      "friendlyName": "Update Related Button Solution",
-      "version": "1.0.4",
+      "uniqueName": "ProcedureRibbons",
+      "friendlyName": "Procedure Ribbons",
+      "version": "1.0.0.0",
       "isManaged": false,
-      "solutionId": "410198d3-b1a8-47cb-9d8c-bd2066a72d2f"
+      "solutionId": "56623518-4f2c-4733-b6fd-c82a6de0fd38"
     },
     {
       "uniqueName": "RecordHeaderPcf",
@@ -669,11 +662,11 @@
     },
     {
       "typeName": "CustomControl",
-      "count": 54
+      "count": 52
     },
     {
       "typeName": "Entity",
-      "count": 609
+      "count": 612
     },
     {
       "typeName": "EntityRelationship",
@@ -9585,13 +9578,6 @@
     {
       "ComponentType": 66,
       "ComponentTypeName": "CustomControl",
-      "ObjectId": "1027a38f-4bdd-4d6b-9422-61f6dfaea686",
-      "RootBehavior": 0,
-      "InSolutions": "ThemeEnforcer"
-    },
-    {
-      "ComponentType": 66,
-      "ComponentTypeName": "CustomControl",
       "ObjectId": "108c37a0-4d67-49cd-a0cb-14e1be46417e",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster,CommunicationAttachmentsSolution"
@@ -9686,13 +9672,6 @@
       "ObjectId": "9b6b2a33-0e2c-410c-8df3-e7cf1678bc0a",
       "RootBehavior": 0,
       "InSolutions": "CommunicationMessageActionsSolution,SpaarkeMaster"
-    },
-    {
-      "ComponentType": 66,
-      "ComponentTypeName": "CustomControl",
-      "ObjectId": "a109c074-5cc7-4db7-b958-4a2a3ab2d0a0",
-      "RootBehavior": 0,
-      "InSolutions": "UpdateRelatedButtonSolution"
     },
     {
       "ComponentType": 66,
@@ -10075,6 +10054,13 @@
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
+      "ObjectId": "48015ee2-edf5-f111-a5ee-00224829aef9",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 1,
+      "ComponentTypeName": "Entity",
       "ObjectId": "4959f71b-936d-f111-ab0e-7ced8ddc4a05",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster"
@@ -10327,6 +10313,13 @@
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
+      "ObjectId": "7598dbc0-ecf5-f111-a5ee-00224829aef9",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 1,
+      "ComponentTypeName": "Entity",
       "ObjectId": "784e2797-5931-f111-88b5-7c1e520aa4df",
       "RootBehavior": 1,
       "InSolutions": "RegistrationRequestRibbons,SpaarkeThemeSwitchRibbons,SpaarkeMaster"
@@ -10392,7 +10385,7 @@
       "ComponentTypeName": "Entity",
       "ObjectId": "7f0b3e67-098b-447f-bd0f-3563558e658e",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeMaster"
+      "InSolutions": "SpaarkeMaster,ProcedureRibbons"
     },
     {
       "ComponentType": 1,
@@ -13722,6 +13715,13 @@
     {
       "ComponentType": 61,
       "ComponentTypeName": "WebResource",
+      "ObjectId": "74ee0eda-05f9-f111-a2d0-7ced8ddb6f85",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 61,
+      "ComponentTypeName": "WebResource",
       "ObjectId": "7523b1db-e576-f111-ab0e-000d3a13a445",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeFeatures,SpaarkeMaster"
@@ -13858,13 +13858,6 @@
       "ObjectId": "8da20195-c00b-f111-8342-7ced8d1dc988",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeFeatures,SpaarkeMaster,SpaarkeCore"
-    },
-    {
-      "ComponentType": 61,
-      "ComponentTypeName": "WebResource",
-      "ObjectId": "8fa20195-c00b-f111-8342-7ced8d1dc988",
-      "RootBehavior": 0,
-      "InSolutions": "SpaarkeFeatures,SpaarkeMaster"
     },
     {
       "ComponentType": 61,
@@ -14334,6 +14327,13 @@
       "ObjectId": "c191a50e-d823-f111-88b5-7c1e520aa4df",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeFeatures,SpaarkeMaster,SpaarkeCore"
+    },
+    {
+      "ComponentType": 61,
+      "ComponentTypeName": "WebResource",
+      "ObjectId": "c31b7615-d5f7-f111-a2d0-00224829aef9",
+      "RootBehavior": 0,
+      "InSolutions": "spaarke_core"
     },
     {
       "ComponentType": 61,

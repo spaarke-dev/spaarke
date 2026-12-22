@@ -5,13 +5,14 @@ using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.FieldMapping;
+using Spaarke.Dataverse.Invariants;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Ai.Membership;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
 using RestrictedContentOwnerTeam = Sprk.Bff.Api.Infrastructure.Dataverse.RestrictedContentOwnerTeam;
-using SearchIndexColumns = Sprk.Bff.Api.Services.Ai.SearchIndexNameResolver;
 using SecureRecordOwnerTeam = Sprk.Bff.Api.Infrastructure.Dataverse.SecureRecordOwnerTeam;
 
 namespace Sprk.Bff.Api.Services.RecordCreation;
@@ -245,7 +246,7 @@ internal sealed partial class RecordCreationService
         // targets the owner or the creator is never mapped: the per-rule ask (DocumentServerOwnedRefusal) skips it first, and
         // ProtectedFromMapping also holds the plain owner and creator-person names. So this only fires if the mapping ever
         // lets one through: nothing is written.
-        if (InheritedAccessPermission.RefuseAppOnlyWrite(table, patch.Keys.Where(mapped.Contains)) is { } refusedWrite)
+        if (InheritedAccessPermission.RefuseAppOnlyWrite(table, patch.Keys.Where(mapped.Contains), logger: _logger) is { } refusedWrite)
         {
             _logger.LogError("[RECORD-REPAIR] {Table} {Id}: the repair write names a column Spaarke sets ({Reason}); nothing " +
                              "was written", table, id, refusedWrite.Reason);
@@ -1280,8 +1281,9 @@ internal sealed partial class RecordCreationService
             // Review R3 (FR-38), task 041 (FR-40): on a search-indexed table both index columns are server-owned and nothing writes
             // them, so a rule that targets either never copies the parent's index. Kept here, not in ProtectedFromMapping:
             // create's step 3 drops a mapped index itself (and logs it, origin=mapping), so its behaviour stays as it is.
+            // Data-onboarding task 015 slice 4c: the shared set (the same two columns), not a copy of it.
             if (rule.SearchIndexed)
-                protectedColumns.UnionWith([SearchIndexColumns.LookupColumn, SearchIndexColumns.LegacyTextColumn]);
+                protectedColumns.UnionWith(RecordColumnSets.SearchIndexColumns);
 
             // Task 052a: only the columns Repair may copy reach the engine — a gate column (the owner, the secure flag) is read to
             // decide the gate, never copied unless a rule names it and Repair may copy it (task 067: any column of the row's
@@ -1421,7 +1423,7 @@ internal sealed partial class RecordCreationService
     /// The mapped source columns Repair may read and copy (task 052a; task 067, owner 2026-11-27: "Yes also field secured
     /// values"). The source is the row's own filing parent (FR-03, checked against the parents the owner was decided over), so a
     /// column its metadata states is field-secured is copied too, EXCEPT an access-model column
-    /// (<see cref="AccessModelSourceColumns"/>, UAC-r2 C3): a field-secured one of those is left out as before, logged, and each
+    /// (<see cref="AccessModelSourceColumns"/>, UAC-r2 C3): one of those, field-secured or not (#4409), is left out, logged, and each
     /// rule that reads one is named in a warning by its target. A column the table does not have is left out (nothing to read or
     /// copy). <c>null</c> — map nothing for the row (UAC-r2 condition 1, fail closed) — when the metadata cannot be read, comes
     /// back empty, or does not say whether a mapped column is secured (kept: an access-model column cannot be told apart
@@ -1445,11 +1447,15 @@ internal sealed partial class RecordCreationService
             return null;
         }
 
-        var notCopied = answer.Secured.Where(AccessModelSourceColumns.Contains).ToArray();
+        // #4409 (UAC-r2 C3): an access-model source column is never copied by Repair, field-secured or not, as create, send and
+        // push keep it behind the caller's view (Repair has no caller). This wrapper is the shared gate's only caller.
+        var notCopied = copyable.Concat(answer.Secured).Where(AccessModelSourceColumns.Contains)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var copiedSecured = answer.Secured.Where(c => !AccessModelSourceColumns.Contains(c)).ToArray();
+        var copiedUnsecured = copyable.Where(c => !AccessModelSourceColumns.Contains(c)).ToArray();
         if (notCopied.Length > 0)
         {
-            _logger.LogInformation("[RECORD-REPAIR] {Table} {Id}: the field-secured source column(s) {Columns} of {Source} are not " +
+            _logger.LogInformation("[RECORD-REPAIR] {Table} {Id}: the access-model source column(s) {Columns} of {Source} are not " +
                                    "copied", table, rowId, string.Join(", ", notCopied), sourceTable);
             var notCopiedSet = new HashSet<string>(notCopied, StringComparer.OrdinalIgnoreCase);
             foreach (var target in AccessModelSourceColumns.TargetsOfRulesReadingOne(
@@ -1459,7 +1465,7 @@ internal sealed partial class RecordCreationService
             }
         }
 
-        return new RepairSourceColumns([.. copyable, .. copiedSecured], copiedSecured);
+        return new RepairSourceColumns([.. copiedUnsecured, .. copiedSecured], copiedSecured);
     }
 
     /// <summary>The mapped source columns Repair reads and copies, and those of them that are field-secured (task 067).</summary>
@@ -2052,7 +2058,8 @@ internal static class RecordRepairReason
     internal const string MappedValueIsDisplayCopy = "record_repair.mapped_value_display_copy";
 
     /// <summary>Task 080: a record lookup of an email document (<see cref="EmailDocumentMappingTargets"/>) — it follows the
-    /// document's email and has one writer, so Repair's mapping never fills it.</summary>
+    /// document's email and has one writer, so Repair's mapping never fills it. Also the code for a document's source type
+    /// (<c>sprk_sourcetype</c>), refused on every document; the code is stable, it carries no user-visible text.</summary>
     internal const string MappedValueEmailDocumentLink = "record_repair.mapped_value_email_document_link";
 
     internal const string OwnerUnknown = "record_repair.owner_unknown";

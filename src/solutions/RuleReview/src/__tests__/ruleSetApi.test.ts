@@ -56,26 +56,24 @@ describe('toFailure', () => {
 
     it('must-fire: the billing-admin 403 turns the page read-only', () => {
       expect(isBillingAdminRefusal(admin403())).toBe(true);
-      expect(accessAfterFailure('admin', admin403())).toBe('readOnly');
       expect(accessAfterFailure('unknown', admin403())).toBe('readOnly');
     });
 
     it('must-not-fire: a Procedure insufficient_rights 403 leaves the access as it was', () => {
       expect(isForbidden(procedure403())).toBe(true);
       expect(isBillingAdminRefusal(procedure403())).toBe(false);
-      expect(accessAfterFailure('admin', procedure403())).toBe('admin');
       expect(accessAfterFailure('unknown', procedure403())).toBe('unknown');
       expect(accessAfterFailure('readOnly', procedure403())).toBe('readOnly');
     });
 
     it('must-not-fire: a system_failure 403 leaves the access as it was', () => {
       expect(isBillingAdminRefusal(systemFailure403())).toBe(false);
-      expect(accessAfterFailure('admin', systemFailure403())).toBe('admin');
+      expect(accessAfterFailure('unknown', systemFailure403())).toBe('unknown');
     });
 
     it('must-not-fire: a 403 with no reasonCode, and a non-403 carrying the code, leave the access as it was', () => {
-      expect(accessAfterFailure('admin', toFailure(problem(403, null)))).toBe('admin');
-      expect(accessAfterFailure('admin', toFailure(problem(500, null, { reasonCode: 'sdap.access.deny.insufficient_privilege' })))).toBe('admin');
+      expect(accessAfterFailure('unknown', toFailure(problem(403, null)))).toBe('unknown');
+      expect(accessAfterFailure('unknown', toFailure(problem(500, null, { reasonCode: 'sdap.access.deny.insufficient_privilege' })))).toBe('unknown');
     });
   });
 

@@ -90,13 +90,15 @@ internal sealed class InteractiveRulesService
     private static readonly string[] ActionColumns = ["sprk_eventtypecode", "sprk_basedate"];
 
     /// <summary>
-    /// The only right source today (review F1, option 2): the <c>sprk_event</c> Action row has no link to its right, so the server cannot tell
-    /// whether the right a commit names is the Action's own, and every commit is refused (<see cref="InteractiveCodes.CommitUnavailable"/>).
+    /// The only right source today (review F1, option 2): every commit is refused (<see cref="InteractiveCodes.CommitUnavailable"/>). The
+    /// <c>sprk_event</c> Action row now carries a right link (<c>sprk_regardingipright</c>), but a person can write it, so it never decides alone;
+    /// the Action's own right is the one its intact evaluate run recorded (<c>ActionPlanEvaluator.CheckRightAsync</c>), wired only under the
+    /// preconditions <c>RightSourceWiringGuardTests</c> lists.
     /// </summary>
     internal static ActionRightSource NoActionRightSource { get; } = (_, _, _) => Task.FromResult(ActionRightCheck.Unavailable);
 
     /// <summary>
-    /// The source <see cref="CommitAsync"/> asks before it reads or writes anything. Production never sets it (no Action-to-right link exists);
+    /// The source <see cref="CommitAsync"/> asks before it reads or writes anything. Production never sets it (not wired until the preconditions in <c>RightSourceWiringGuardTests</c> are met);
     /// the tests set it to drive the executor and run-record path, which option 1 enables in production by replacing this source.
     /// </summary>
     internal ActionRightSource RightSource { get; init; } = NoActionRightSource;
@@ -357,6 +359,8 @@ internal sealed class InteractiveRulesService
             return (await ExecuteAsync(request0, ct).ConfigureAwait(false), null);
         }
 
+        // #4382: a commit that took up a run whose execution began resumes that stored plan (its hash is this plan's: checked above).
+        var resumesStoredPlan = RunRecorder.ExecutionBegan(state);
         try
         {
             if (state.Execution is null)
@@ -399,8 +403,9 @@ internal sealed class InteractiveRulesService
                 return (null, Refusal(StatusCodes.Status422UnprocessableEntity, InteractiveCodes.PlanTooLarge, "The plan is too large to record, so it is not applied."));
             }
 
-            // Written before any effect (the job's order). A run another commit completed or failed meanwhile is not executed by this one.
-            if (await _runs.NoteExecutionStartedAsync(state, ct).ConfigureAwait(false) == RunWriteOutcome.Superseded)
+            // Written before any effect (the job's order). A run another commit completed, failed or (#4382) began executing meanwhile is not
+            // executed by this one.
+            if (await _runs.NoteExecutionStartedAsync(state, resumesStoredPlan, ct).ConfigureAwait(false) == RunWriteOutcome.Superseded)
                 return (null, RunConflict());
 
             var result = await ExecuteAsync(request0, ct).ConfigureAwait(false);
@@ -556,6 +561,9 @@ internal sealed class InteractiveRulesService
                 Settings = new EvaluationSettings { EngineVersion = EvaluateActionJobHandler.EngineVersion, Release = content.ReleaseId },
                 AsOf = asOf,
                 CalendarKnownAt = evaluatedAt,
+                // Task 411c R3 (uac-r2 ruling 1, revised to (c), 2026-12-15): preview and commit both evaluate with no open blocks. This is the
+                // person's path, so it never reads the engine's app-only open blocks; closes and remedies of earlier blocks are left to the
+                // background evaluate job. Pinned by EngineOpenBlockReaderGuardTests; any change here goes back to uac-r2.
                 OpenBlocks = [],
             });
         }

@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Core.Auth;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Api.FieldMappings.Dtos;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Auth;
@@ -1738,7 +1739,7 @@ public static class FieldMappingEndpoints
                     // this loop from the endpoint: PushRuleSelection refuses it with the app-only predicate first.
                     if (Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.RefuseAppOnlyWrite(
                             targetEntity, [rule.TargetField],
-                            Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.WriteIdentity.Caller) is { } setBySpaarke)
+                            Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.WriteIdentity.Caller, logger) is { } setBySpaarke)
                     {
                         recordFieldResults.Add(new FieldMappingResultDto
                         {
@@ -1749,7 +1750,10 @@ public static class FieldMappingEndpoints
                             // only carrier on the push, so it is appended here.
                             ErrorMessage = setBySpaarke.RefusalCode == Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.ChangedOnlyByItsWriterColumnReasonCode
                                 ? $"{setBySpaarke.Reason} ({setBySpaarke.RefusalCode}); the rule was skipped and nothing was written for it."
-                                : setBySpaarke.Reason,
+                                // Task 015 slice 4b commit 3: a malformed target skips this rule only, in its own words.
+                                : setBySpaarke.RefusalCode == Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.ColumnKeyMalformedReasonCode
+                                    ? Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.MalformedMappingTargetSkipped(rule.TargetField)
+                                    : setBySpaarke.Reason,
                         });
                         continue;
                     }

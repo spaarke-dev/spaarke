@@ -4,7 +4,7 @@
     <title>Recalculation change sets, rollback and anchor-date recalculation</title>
     <phase>1 Phase 1 execution (workstream D)</phase>
     <gate>startable after 403 and 404</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api and job; recomputes live Tasks with rollback; data-integrity critical.</rigor-reason>
     <model-tier>opus</model-tier>

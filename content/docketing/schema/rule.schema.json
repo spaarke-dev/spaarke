@@ -33,6 +33,10 @@
     "title": { "$ref": "#/$defs/displayText", "description": "Display only. Never read by evaluation." },
     "description": { "$ref": "#/$defs/longDisplayText", "description": "Display only. Never read by evaluation." },
     "ruleType": { "enum": ["DeadlineFamily", "Watch", "CycleSchedule", "FieldDerivation", "Notice"] },
+    "stage": {
+      "enum": ["FILING", "PROSECUTION", "GRANT", "MAINTENANCE", "APPEALS", "FORMALITIES"],
+      "description": "Optional browsing and grouping tag: the life-cycle stage the rule belongs to, the legacy classification. Metadata only: never read by matching or evaluation (automation keys on triggers and on asset facts such as asset.status.stageCode). Absent means not declared, shown as unset."
+    },
     "assurance": { "$ref": "#/$defs/assurance" },
     "migratedFrom": { "$ref": "#/$defs/migratedFrom" },
     "heliosFrom": { "$ref": "#/$defs/heliosFrom" },

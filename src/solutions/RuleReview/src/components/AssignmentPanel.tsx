@@ -33,14 +33,17 @@ export interface AssignmentPanelProps {
   /** The assigned firm's name, when known. */
   firmName: string | null;
   firmLookup: FirmLookup;
-  canWrite: boolean;
+  /** The server's `canAssign` for this rule set (ISS-076): false disables the assignment and hides Save assignment. */
+  canAssign: boolean;
+  /** The server's `canSetVisibility` for this rule set (ISS-076): false disables the "visible to firms" switch. */
+  canSetVisibility: boolean;
   busy: boolean;
   onAssign: (scope: RuleSetScope, firmId: string | null) => void;
   onVisibility: (visible: boolean) => void;
 }
 
 export const AssignmentPanel: React.FC<AssignmentPanelProps> = ({
-  ruleSet, firmName, firmLookup, canWrite, busy, onAssign, onVisibility,
+  ruleSet, firmName, firmLookup, canAssign, canSetVisibility, busy, onAssign, onVisibility,
 }) => {
   const s = useStyles();
   const currentScope: RuleSetScope | null = ruleSet.scope === 'Firm' ? 'Firm' : ruleSet.scope === 'ClientDefault' ? 'ClientDefault' : null;
@@ -56,9 +59,10 @@ export const AssignmentPanel: React.FC<AssignmentPanelProps> = ({
   }, [currentScope, ruleSet.firmId, firmName]);
 
   const retired = ruleSet.status === 'Retired';
-  const disabled = !canWrite || retired || busy;
+  const disabled = !canAssign || retired || busy;
+  const visibilityDisabled = !canSetVisibility || retired || busy;
   const changed = scope !== currentScope || (scope === 'Firm' && firm?.id !== ruleSet.firmId);
-  const canAssign = !disabled && changed && (scope === 'ClientDefault' || firm !== null);
+  const assignEnabled = !disabled && changed && (scope === 'ClientDefault' || firm !== null);
 
   return (
     <div className={s.root} data-testid="assignment-panel">
@@ -92,8 +96,8 @@ export const AssignmentPanel: React.FC<AssignmentPanelProps> = ({
         </div>
       )}
 
-      {canWrite && !retired && (
-        <Button appearance="primary" disabled={!canAssign} onClick={() => onAssign(scope, scope === 'Firm' ? (firm?.id ?? null) : null)} data-testid="assign-save">
+      {canAssign && !retired && (
+        <Button appearance="primary" disabled={!assignEnabled} onClick={() => onAssign(scope, scope === 'Firm' ? (firm?.id ?? null) : null)} data-testid="assign-save">
           Save assignment
         </Button>
       )}
@@ -102,7 +106,7 @@ export const AssignmentPanel: React.FC<AssignmentPanelProps> = ({
         <Switch
           label="Visible to firms"
           checked={ruleSet.visibleToFirms}
-          disabled={disabled}
+          disabled={visibilityDisabled}
           onChange={(_, d) => onVisibility(d.checked)}
           data-testid="visibility-switch"
         />

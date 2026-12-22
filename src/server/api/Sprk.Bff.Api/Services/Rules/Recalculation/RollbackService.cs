@@ -92,6 +92,16 @@ internal sealed class RollbackService
                 continue;
             }
 
+            // Task 411c R3 (uac-r2 ruling C): as apply, the Task's own engine right stamps any held change; none trusted, nothing written.
+            // Task 411c S2 (uac-r2 F2 of ruling C): and it must be the right of the Action's trusted run the change set carried, as in apply.
+            var right = await RecalculationService.TaskEngineRightAsync(_dataverse, route, task.Key, task.First().ActionRightId, app, _logger, ct)
+                .ConfigureAwait(false);
+            if (right.Unwritten is not null)
+            {
+                outcomes.AddRange(RecalculationService.Unwritten(task, right));
+                continue;
+            }
+
             var secureNow = false;
             foreach (var item in task)
             {
@@ -113,7 +123,7 @@ internal sealed class RollbackService
 
                 // F1-1 / F1-2 in the writer's read; F1-3: only a row this change set's run last wrote (or this rollback, a repeat) is restored.
                 var outcome = await RecalculationService.WriteAsync(_fields, route, item, value: before, expected: item.After, item.EarlierStamp(),
-                    derivation, correlationId, expectedRunId: changeSet.RunId, ct).ConfigureAwait(false);
+                    derivation, correlationId, expectedRunId: changeSet.RunId, right.RightId, ct).ConfigureAwait(false);
                 if (outcome.Code == EngineEventWriter.RunSupersededCode)
                 {
                     // The run never wrote this column when its apply held it: "not applied", not "superseded" (coordinator 2026-12-11).

@@ -67,7 +67,7 @@ import {
   type SendEmailRelatedRecordInput,
 } from './services/sendEmailService';
 import { fileNameFromWebUrl } from './services/quickSaveHelpers';
-import type { SavedAttachmentCounts } from './services/savedEmailAttachments';
+import type { SavedAttachmentCounts, SavedAttachmentFile } from './services/savedEmailAttachments';
 import { canOpenSpaarkeRecords } from './services/openRecordLauncher';
 import { cleanGuid } from '@spaarke/ui-components/guid';
 import { describeFetchFailure, describeStartupFailure, type StartupFailure } from './utils/errorMessages';
@@ -334,6 +334,14 @@ export const App: React.FC<AppProps> = ({
   const [unsavedEmailSavedAttachmentCounts, setUnsavedEmailSavedAttachmentCounts] = useState<
     SavedAttachmentCounts | undefined
   >(undefined);
+  // Task 157c: those attachments with their sizes (S17), and the C-only answer (the email's Communication exists and is
+  // filed, no readable .eml — 157a). Both only for an email NOT saved as an .eml; cleared with the names.
+  const [unsavedEmailSavedAttachmentFiles, setUnsavedEmailSavedAttachmentFiles] = useState<
+    SavedAttachmentFile[] | undefined
+  >(undefined);
+  const [unsavedEmailCommunication, setUnsavedEmailCommunication] = useState<
+    { communicationId: string; record: ResolvedRelatedRecord } | undefined
+  >(undefined);
   const [documentIdentity, setDocumentIdentity] = useState<DocumentIdentityState | undefined>(() => {
     try {
       const capabilities = hostAdapter.getCapabilities();
@@ -537,14 +545,23 @@ export const App: React.FC<AppProps> = ({
     // Task 143: no claim while the lookup runs; a failed lookup leaves none (task 141's "not determined").
     setUnsavedEmailSavedAttachmentNames(undefined);
     setUnsavedEmailSavedAttachmentCounts(undefined);
+    setUnsavedEmailSavedAttachmentFiles(undefined);
+    setUnsavedEmailCommunication(undefined);
     let outcome: DocumentIdentityOutcome | null = null;
     let standaloneNames: string[] | undefined;
     let standaloneCounts: SavedAttachmentCounts | undefined;
+    let standaloneFiles: SavedAttachmentFile[] | undefined;
+    let communication: { communicationId: string; record: ResolvedRelatedRecord } | undefined;
     try {
       const keys = hostAdapter.getEmailIdentityKeys ? await hostAdapter.getEmailIdentityKeys() : null;
-      outcome = await resolveEmailIdentity(keys, (names, counts) => {
+      outcome = await resolveEmailIdentity(keys, (names, counts, extras) => {
         standaloneNames = names;
         standaloneCounts = counts;
+        standaloneFiles = extras?.savedAttachmentFiles;
+        communication =
+          extras?.communicationId && extras.communicationRecord
+            ? { communicationId: extras.communicationId, record: extras.communicationRecord }
+            : undefined;
       });
     } catch (err) {
       console.warn('[Spaarke] Email identity lookup failed; showing the save form', err);
@@ -556,6 +573,8 @@ export const App: React.FC<AppProps> = ({
     setDocumentIdentity(settled ?? undefined);
     setUnsavedEmailSavedAttachmentNames(settled ? undefined : standaloneNames);
     setUnsavedEmailSavedAttachmentCounts(settled ? undefined : standaloneCounts);
+    setUnsavedEmailSavedAttachmentFiles(settled ? undefined : standaloneFiles);
+    setUnsavedEmailCommunication(settled ? undefined : communication);
     if (settled) {
       setSavedContext(prev => applyDocumentIdentityOutcome(prev, settled, toFriendlyRegardingType));
     }
@@ -1179,6 +1198,10 @@ export const App: React.FC<AppProps> = ({
             {...(unsavedEmailSavedAttachmentCounts !== undefined
               ? { standaloneSavedAttachmentCounts: unsavedEmailSavedAttachmentCounts }
               : {})}
+            {...(unsavedEmailSavedAttachmentFiles !== undefined
+              ? { standaloneSavedAttachmentFiles: unsavedEmailSavedAttachmentFiles }
+              : {})}
+            {...(unsavedEmailCommunication ? { emailCommunication: unsavedEmailCommunication } : {})}
             onRetryDocumentIdentity={retryDocumentIdentity}
             onDocumentFiled={handleDocumentFiled}
             // Task 094: lifts the Save tab's saved-state bundle above its own mount lifecycle.

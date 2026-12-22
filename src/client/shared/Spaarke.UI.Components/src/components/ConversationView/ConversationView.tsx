@@ -1094,11 +1094,8 @@ export const ConversationView = React.forwardRef<ConversationViewHandle, Convers
 
   // ConversationView renders no unread badge of its own — that affordance belongs to the
   // thread-list host (task 012's `ConversationWorkspace`/`ThreadList`), which polls the
-  // unread-count endpoint independently. `useThreadPoll` requires an `onUnread` callback
-  // (it fetches both endpoints in one tick); this is an intentional no-op, not a gap.
-  const handleUnread = React.useCallback(() => {
-    /* intentionally no-op — see comment above */
-  }, []);
+  // unread-count endpoint independently. So no `onUnread` is passed to `useThreadPoll`, and it
+  // does not call that endpoint for this view (#1906).
 
   const handlePollError = React.useCallback(
     (err: unknown) => {
@@ -1118,7 +1115,6 @@ export const ConversationView = React.forwardRef<ConversationViewHandle, Convers
     sinceCursorRef,
     unreadSinceRef,
     onMessages: handleMessages,
-    onUnread: handleUnread,
     onError: handlePollError,
   });
 
