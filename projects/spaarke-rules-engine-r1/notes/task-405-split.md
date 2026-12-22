@@ -50,3 +50,12 @@ The 405 POML predates contract 1.4.0+, the owner decisions of 2026-12-19 and 202
 - 405b and 405c touch different files and can run in parallel.
 - 405d follows 405c.
 - 410 (the decision route) needs 405c's reconcile and IP 064g.
+
+## IP agreements (2026-12-21, IP 064h)
+
+- **Scope "off":** W3 refuses it with the final code `ip_renewal.scope_off`, the same constant W5 uses. Scope is resolved right, then family, app-only, through `IpFactCodes.ResolveRenewalScope`; an unknown value counts as Off. Monitor-only periods are recorded but never decided.
+- **The renewal-scope fact (contract 1.5.0):** `renewalScope { code, source }`.
+  - Codes: ENGINE_MANAGED, MONITOR_ONLY, OFF.
+  - Source: RIGHT, FAMILY or DEFAULT. With no value set, the default is ENGINE_MANAGED.
+  - 405c keys the planner on these: MONITOR_ONLY drops the instruction Task, OFF plans nothing, ENGINE_MANAGED is as today.
+- **Office zone:** `IpRenewalPeriod.OfficeZoneId` and a trailing `string? officeZoneId` parameter on FromIntent. W3 writes it to `sprk_iprenewal.sprk_officetimezone` (writer-only, mapping-protected) and W5 reads it. The live column waits on the owner's go.

@@ -2,6 +2,16 @@
 
 > State, not history. Checkpoint 2026-12-19. Work runs in per-task worktrees cut from origin/master (the old main worktree `spaarke-wt-spaarke-rules-engine-r1`, branch `work/spaarke-rules-engine-r1`, is far behind master: do not build there). Owner direction: finish the project, run tasks in parallel where possible.
 
+## Active task
+
+| Field | Value |
+|---|---|
+| Task | 405a, renewal periods to IP (RaiseRenewal handler, W3): `tasks/405a-renewal-periods-to-ip.poml` |
+| Worktree / branch | `spaarke-wt-rre-t405`, `work/spaarke-rules-engine-r1-t405`, based on `work/spaarke-ip-module-r1` 832a536902 (owner, 2026-12-20: lands on master after IP) |
+| Status | in-progress, started 2026-12-21. Rigor FULL, Opus @ high. Step 8 is delegated to one Opus implementer (the change is coupled: one handler, its registration, and IP's pin lists). |
+| Next action | Run Step 9.5 on the implementer's result: an adversarial-reviewer pass, then adr-check. Then send the diff to uac-r2 for two Opus passes. |
+| Open | IP asked (2026-12-21) to add `OfficeZoneId` to IpRenewalPeriod / FromIntent, plus a writer-only column; not yet answered. 405b–d and 410 follow (`notes/task-405-split.md`). |
+
 ## Quick recovery
 
 | Field | Value |

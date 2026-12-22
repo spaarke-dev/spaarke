@@ -124,3 +124,13 @@ These are classified from the files involved, not by running the base commit. No
 ## Not done here
 
 - `current-task.md` and `notes/task-405-split.md`: modified by the coordinator, not committed here.
+
+## Scoped re-check of the fix diff (2026-12-21, Sonnet, 60249e6956..6cd2c970be)
+
+No F-class findings. Known limits:
+- **K2:** `RaiseRenewalHandler.OfficeZoneOf` has no production caller until IP 064h adds the `FromIntent` zone parameter. Today only tests call it.
+- **K2:** if a run's serialized result exceeds `MaxLength`, `Serialize` halves the diagnostics, and the trailing SubjectInactive entry would be dropped first. The stored plan is dropped before that, so this is unlikely.
+- **K3:** a Closed right's resumed half-run plan completes as Completed (or CompletedWithDiagnostics), while its stored Execution may read Started or Failed. This is by design under Q-IP-4043, and an Info diagnostic explains it. A reader must look at `Execution.State`, not only `Status`.
+- **K4:** when two deliveries run at once and B finds the right Closed, B completes the run and A's final write is Superseded. That is no worse than before, and the row-version guard holds.
+
+rework: fix-round-1 task 405a
