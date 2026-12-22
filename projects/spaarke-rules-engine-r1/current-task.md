@@ -2,16 +2,32 @@
 
 > State, not history. Checkpoint 2026-12-19. Work runs in per-task worktrees cut from origin/master (the old main worktree `spaarke-wt-spaarke-rules-engine-r1`, branch `work/spaarke-rules-engine-r1`, is far behind master: do not build there). Owner direction: finish the project, run tasks in parallel where possible.
 
-## Active task
+## Active task (2026-12-22)
 
-| Field | Value |
+| Task | State |
 |---|---|
-| Task | 405a, renewal periods to IP (RaiseRenewal handler, W3, plus the Q-IP-4043 Closed-right skip): `tasks/405a-renewal-periods-to-ip.poml` |
-| Worktree / branch | `spaarke-wt-rre-t405`, `work/spaarke-rules-engine-r1-t405`, head 97fa697072, pushed. Based on IP's `work/spaarke-ip-module-r1` at 832a536902 (owner, 2026-12-20: engine tasks land on master after IP). No PR. |
-| Status | Built and reviewed internally: an Opus adversarial pass found F1, F2 and F4, fixed in 6cd2c970be; a scoped Sonnet re-check found no F-class. Notes: `notes/task-405a-renewal-periods.md`. Publish size +2,642 bytes; no vulnerable packages. |
-| Waiting | uac-r2's two Opus passes on 97fa697072, running since 2026-12-21. |
-| Next action | Fix any uac-r2 findings (resume implementer task "405a", or a new Opus implementer). When IP 064h (FromIntent `officeZoneId`, W3 `scope_off`, renewalScope fact, contract 1.5.0) merges into IP's branch, merge it in and pass `OfficeZoneOf(intent)` to FromIntent. Then mark 405a done (POML status, TASK-INDEX, drift check) and start 405b and 405c in parallel (`notes/task-405-split.md`). |
-| Open | How engine branches land: merge into IP's branch, or a PR to master after IP? This needs the owner's decision. 401 was marked done without the Q-IP-4043 skip, so correct its note. IP was told about its 2 failing tests (RecordProcedureDecisionJobTests K1) and the stale golden file. 405b–d and 410 inputs: the shared-notes file `rules-engine-405-410-inputs.md`. |
+| 405a | Done. Fast-forwarded onto IP's branch `work/spaarke-ip-module-r1` at 2b74fa1f7b (owner go 2026-12-22). |
+| 405b, renewal completion | Worktree `spaarke-wt-rre-t405`, branch `work/spaarke-rules-engine-r1-t405b`. Builder agent a7facee4110379170 (Opus). It STOPPED parts 1 and 2 before any code: nothing trusted links a close to its Task. Three rulings asked of uac-r2 on 2026-12-22 (below). Meanwhile it builds the default-off switch as its own commit. |
+| 405c, planner scope and do-not-renew | Worktree `spaarke-wt-rre-t405c`, branch `work/spaarke-rules-engine-r1-t405c`. Builder agent a15e7d30b4739b016 (Opus), running. |
+| 405e, 405f, 405g, 405d, 410 | Indexed. POMLs for 405e, 405f and 405g are not written. Order: 405b + 405c, then 405e and 405f, then 405g; 405d and 410 follow 405e. 405f lands in one window with IP 064c-4. 405g needs a design note to uac-r2 first. |
+| 601 | PR #4424, head 36eb39c7b0, uac-r2 AGREE; auto-merge is on (owner told the 601 session). |
+
+**Rulings asked for 405b (uac-r2):**
+1. A closure record: an app-only run row, opened before the close and completed after it, is the trusted link for W5's Task confirmation. May a repeat close complete an open record after a crash?
+2. ClosureService reads IP's trusted facts first, and skips W5 when the period is already paid.
+3. A named background fact-read allowance for the completion intake and ClosureService (RulesBackgroundFactCallerTests).
+
+**The switch:** `Rules:IpRenewals:Enabled`, default OFF, covers every engine renewal call into IP. uac-r2 turns it on, on the owner's go, only after IP 064c-1 to 064c-4 are reviewed, DEF-40 field security is live, and 405e, 405f and 405g have landed. IP was asked not to merge its branch to master before the switch commit is on it.
+
+**Landing rule (owner 2026-12-22):** engine tasks merge into IP's branch after an internal Opus review and uac-r2's two Opus passes. Pull IP's branch first (it has a notes commit 5dc4b9741c) and message IP before each landing.
+
+**Next action:** apply uac-r2's rulings, then start fresh Opus implementers for 405b part 1 (ClosureService, closure record, confirmation) and part 2 (intake), one after the other. Review 405c when it reports. Run one adversarial-reviewer (Opus) per task before uac-r2.
+
+**Told to the owner, no objection so far:** until 410 exists, closing a renewal due or grace Task as Abandoned is refused.
+
+**Owner decisions waiting:** 412 low-urgency reminder route (recommended: the Daily Briefing's due-soon list); 414 storage of preview results; 408b part B design question (with uac-r2).
+
+**Open items:** correct 401's note (done in #4420). Event complete route closes a renewal Task with no completion Action (found by the 405b builder; file it). Shared inputs: `rules-engine-405-410-inputs.md` in the shared notes folder.
 
 ## Quick recovery
 
