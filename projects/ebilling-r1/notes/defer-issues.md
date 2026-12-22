@@ -3590,3 +3590,10 @@ The Finance filter maps a privilege fault to the same 403 `insufficient_privileg
 - **Found:** task 196 test setup, 2026-12-22. The app admits only System Administrator and System Customizer.
 - **Fix:** owner decision: add the role to the app, or move the eBilling entries.
 - **Issue:** https://github.com/spaarke-dev/spaarke/issues/4433
+
+## ISS-082 — a billing administrator cannot upload, draft or publish a Procedure version
+
+- **Found:** uac-r2's review of PR #4443, 2026-12-22; older than that PR. Urgency: now; blocks the task 196 retest after create.
+- **What:** the version upload and draft ask for the caller's Write on sprk_procedureversion, which no role holds by design.
+- **Fix (uac-r2 ruling):** the caller's Write on the version's Procedure (read server-side) plus Read on the version, in one shared function. Own PR on #4443, two uac-r2 passes.
+- **Issue:** https://github.com/spaarke-dev/spaarke/issues/4452
