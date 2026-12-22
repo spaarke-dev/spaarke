@@ -73,7 +73,7 @@ public sealed class IpRenewalStandingRulesTests
     {
         var (facts, decision, source, code) = DerivationCases[why];
 
-        IpRenewalDecisionRules.StandingDecisionOf(facts, 4).Should().Be(new IpRenewalStandingDerivation(decision, source, code), why);
+        IpRenewalDecisionRules.StandingDecisionOf(facts, 4, null).Should().Be(new IpRenewalStandingDerivation(decision, source, code), why);
     }
 
     // ── The verdict on the row ──────────────────────────────────────────────────────────────────────────────────────────

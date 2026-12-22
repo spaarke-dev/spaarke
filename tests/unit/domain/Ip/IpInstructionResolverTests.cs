@@ -82,7 +82,7 @@ public class IpInstructionResolverTests
                     continue;
                 }
 
-                IpRenewalDecisionRules.StandingDecisionOf(facts, period).Should().Be(Legacy(facts, period), $"{facts} at period {period}");
+                IpRenewalDecisionRules.StandingDecisionOf(facts, period, null).Should().Be(Legacy(facts, period), $"{facts} at period {period}");
                 unchanged++;
             }
 
@@ -103,10 +103,10 @@ public class IpInstructionResolverTests
         foreach (var (source, value, from) in levels)
         {
             if (value is not null && (from is null || period >= from))
-                return new IpInstructionAt(IpFactCodes.RenewalInstruction(value) ?? "ASK", source, from);
+                return new IpInstructionAt(IpFactCodes.RenewalInstruction(value) ?? "ASK", source, from, null);
         }
 
-        return new IpInstructionAt("ASK", "DEFAULT", null);
+        return new IpInstructionAt("ASK", "DEFAULT", null, null);
     }
 
     private static IpRenewalStandingDerivation Decided(IpInstructionAt at) => at.Code switch
@@ -135,7 +135,7 @@ public class IpInstructionResolverTests
     {
         foreach (var facts in AllLevels())
             foreach (var period in Periods)
-                IpRenewalDecisionRules.StandingDecisionOf(facts, period).Should().Be(Decided(Oracle(facts, period)), $"{facts} at period {period}");
+                IpRenewalDecisionRules.StandingDecisionOf(facts, period, null).Should().Be(Decided(Oracle(facts, period)), $"{facts} at period {period}");
     }
 
     [Fact]
@@ -156,10 +156,10 @@ public class IpInstructionResolverTests
         for (var node = chain; node is not null; node = node.BelowFromPeriod)
         {
             if (node.FromPeriod is not { } from || period >= from)
-                return new IpInstructionAt(node.Code, node.Source, node.FromPeriod);
+                return new IpInstructionAt(node.Code, node.Source, node.FromPeriod, node.ServiceStartDate);
         }
 
-        return new IpInstructionAt("ASK", "DEFAULT", null);
+        return new IpInstructionAt("ASK", "DEFAULT", null, null);
     }
 
     private static int Depth(IpInstructionChain? chain) => chain is null ? 0 : 1 + Depth(chain.BelowFromPeriod);
@@ -209,7 +209,7 @@ public class IpInstructionResolverTests
 
         (at.Code, at.Source).Should().Be((code, source), $"{name} at period {period}");
         // W5 decides exactly PAY_AUTO / DO_NOT_RENEW from the same answer, with the supplying level as its source.
-        var derived = IpRenewalDecisionRules.StandingDecisionOf(facts, period);
+        var derived = IpRenewalDecisionRules.StandingDecisionOf(facts, period, null);
         if (code is "PAY_AUTO" or "DO_NOT_RENEW")
             derived.Should().Be(new IpRenewalStandingDerivation(code, source, IpRenewalDecisionRules.WrittenCode));
         else
@@ -231,12 +231,12 @@ public class IpInstructionResolverTests
     {
         var chain = IpFactCodes.InstructionChain(Levels(right: PayAuto, rightFrom: 5, family: DoNotRenew, familyFrom: 3).InstructionLevels);
 
-        chain.Should().Be(new IpInstructionChain("PAY_AUTO", "RIGHT", 5, new IpInstructionChain("DO_NOT_RENEW", "FAMILY", 3, null)));
+        chain.Should().Be(new IpInstructionChain("PAY_AUTO", "RIGHT", 5, null, new IpInstructionChain("DO_NOT_RENEW", "FAMILY", 3, null, null)));
         IpFactCodes.InstructionChain(Levels(right: PayAuto, family: DoNotRenew, familyFrom: 3).InstructionLevels)
-            .Should().Be(new IpInstructionChain("PAY_AUTO", "RIGHT", null, null), "a level with no from-period covers every period: nothing is below it");
+            .Should().Be(new IpInstructionChain("PAY_AUTO", "RIGHT", null, null, null), "a level with no from-period covers every period: nothing is below it");
         IpFactCodes.InstructionChain(Levels(right: PayAuto, rightFrom: 1, family: DoNotRenew).InstructionLevels)
-            .Should().Be(new IpInstructionChain("PAY_AUTO", "RIGHT", 1, null), "from-period 1 covers every period: nothing is below it");
-        IpFactCodes.InstructionChain(Levels().InstructionLevels).Should().Be(new IpInstructionChain("ASK", "DEFAULT", null, null));
+            .Should().Be(new IpInstructionChain("PAY_AUTO", "RIGHT", 1, null, null), "from-period 1 covers every period: nothing is below it");
+        IpFactCodes.InstructionChain(Levels().InstructionLevels).Should().Be(new IpInstructionChain("ASK", "DEFAULT", null, null, null));
     }
 
     [Fact]
@@ -244,9 +244,9 @@ public class IpInstructionResolverTests
     {
         var three = IpFactCodes.InstructionChain(Levels(right: PayAuto, rightFrom: 7, parent: DoNotRenew, parentFrom: 4, family: PayAuto, familyFrom: 2).InstructionLevels);
 
-        three.Should().Be(new IpInstructionChain("PAY_AUTO", "RIGHT", 7,
-            new IpInstructionChain("DO_NOT_RENEW", "PARENT", 4,
-                new IpInstructionChain("PAY_AUTO", "FAMILY", 2, null))));
+        three.Should().Be(new IpInstructionChain("PAY_AUTO", "RIGHT", 7, null,
+            new IpInstructionChain("DO_NOT_RENEW", "PARENT", 4, null,
+                new IpInstructionChain("PAY_AUTO", "FAMILY", 2, null, null))));
         Depth(three).Should().Be(3);
         Depth(IpFactCodes.InstructionChain(Levels(right: PayAuto, rightFrom: 7, family: PayAuto, familyFrom: 2).InstructionLevels)).Should().Be(2, "an empty parent is not a node");
     }
@@ -257,11 +257,12 @@ public class IpInstructionResolverTests
         // Five levels holding an instruction, none covering period 1: the fourth and fifth are never read.
         IpInstructionLevel[] five =
         [
-            new("RIGHT", PayAuto, 9), new("PARENT", DoNotRenew, 9), new("FAMILY", PayAuto, 9), new("EXTRA-1", DoNotRenew, null), new("EXTRA-2", PayAuto, null),
+            new("RIGHT", PayAuto, 9, null), new("PARENT", DoNotRenew, 9, null), new("FAMILY", PayAuto, 9, null), new("EXTRA-1", DoNotRenew, null, null),
+            new("EXTRA-2", PayAuto, null, null),
         ];
 
         Depth(IpFactCodes.InstructionChain(five)).Should().Be(IpFactCodes.MaxInstructionDepth).And.Be(3);
-        IpFactCodes.InstructionFor(five, 1).Should().Be(new IpInstructionAt("ASK", "DEFAULT", null), "a fourth level is beyond the cap");
+        IpFactCodes.InstructionFor(five, 1).Should().Be(new IpInstructionAt("ASK", "DEFAULT", null, null), "a fourth level is beyond the cap");
         IpFactCodes.InstructionFor(five, 9).Source.Should().Be("RIGHT");
     }
 
@@ -270,7 +271,7 @@ public class IpInstructionResolverTests
     {
         var facts = Levels(right: Unknown, family: PayAuto);
 
-        IpFactCodes.InstructionFor(facts.InstructionLevels, 3).Should().Be(new IpInstructionAt("ASK", "RIGHT", null));
-        IpRenewalDecisionRules.StandingDecisionOf(facts, 3).Code.Should().Be(IpRenewalDecisionRules.NoStandingDecisionCode);
+        IpFactCodes.InstructionFor(facts.InstructionLevels, 3).Should().Be(new IpInstructionAt("ASK", "RIGHT", null, null));
+        IpRenewalDecisionRules.StandingDecisionOf(facts, 3, null).Code.Should().Be(IpRenewalDecisionRules.NoStandingDecisionCode);
     }
 }

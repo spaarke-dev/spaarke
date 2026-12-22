@@ -25,7 +25,7 @@ namespace Sprk.Bff.Api.Services.Ip.Renewals;
 /// </list>
 /// <para><b>The standing path</b> (uac-r2 ruling on the 064a stop point: option (b), with conditions 1-4). Under the right's lease: (a) the
 /// trusted row; (b) the decision DERIVED from the right's stored data read as the application (<see cref="IpRenewalDecisionRules.StandingDecisionOf"/>:
-/// scope, then the instruction right, parent, family, from its from-period); (c) the row judged (<see cref="IpRenewalDecisionRules.DecideStanding"/>)
+/// scope, then the instruction right, parent, family, from its from-period; a pay only from that level's service start date); (c) the row judged (<see cref="IpRenewalDecisionRules.DecideStanding"/>)
 /// BEFORE any record, so a period that needs nothing gets no record; (d) the keyed record written FIRST, as the Decision Record writer, at
 /// <see cref="IpRenewalDecisionKey.StandingRecordIdOf"/> (<c>DecisionRecordWriter.WriteIpRenewalDecisionAsync</c>, idempotent); (e) the record
 /// READ BACK at the recomputed id and checked exactly as any record (<see cref="IpRenewalDecisionRules.StandingRecordProblem"/>); the write's own
@@ -80,6 +80,7 @@ internal sealed class IpRenewalDecisionWriter
     internal const string InstructionColumn = "sprk_renewalinstruction";
     internal const string FromPeriodColumn = "sprk_renewalinstructionfromperiod";
     internal const string ScopeColumn = "sprk_renewalscope";
+    private const string ServiceStartColumn = "sprk_renewalservicestartdate";
 
     /// <summary>The three standing-instruction columns, writer-only and mapping-protected on the family and the right (uac-r2 review 1, F4).</summary>
     internal static readonly string[] InstructionColumns = [InstructionColumn, FromPeriodColumn, ScopeColumn];
@@ -252,7 +253,7 @@ internal sealed class IpRenewalDecisionWriter
                 IpRenewalDecisionVerdict verdict;
                 if (input.Entry == IpRenewalDecisionEntry.Standing)
                 {
-                    var derived = IpRenewalDecisionRules.StandingDecisionOf(await StandingFactsAsync(rightId, ct).ConfigureAwait(false), period);
+                    var derived = IpRenewalDecisionRules.StandingDecisionOf(await StandingFactsAsync(rightId, ct).ConfigureAwait(false), period, row.DueDate);
                     if (derived.Decision is not { } standing)
                     {
                         return derived.Code == IpRenewalDecisionRules.ScopeOffCode
@@ -475,13 +476,15 @@ internal sealed class IpRenewalDecisionWriter
     internal async Task<IpRenewalStandingFacts> StandingFactsAsync(Guid rightId, CancellationToken ct)
     {
         var right = await OneAsync(IpRenewalPeriodWriter.RightTable, IpRenewalPeriodWriter.RightIdColumn, rightId,
-            [InstructionColumn, FromPeriodColumn, ScopeColumn, ParentColumn, IpRenewalPeriodWriter.RightFamilyColumn], ct).ConfigureAwait(false);
+            [InstructionColumn, FromPeriodColumn, ServiceStartColumn, ScopeColumn, ParentColumn, IpRenewalPeriodWriter.RightFamilyColumn], ct).ConfigureAwait(false);
         var parent = right?.GetAttributeValue<EntityReference>(ParentColumn)?.Id is { } parentId
-            ? await OneAsync(IpRenewalPeriodWriter.RightTable, IpRenewalPeriodWriter.RightIdColumn, parentId, [InstructionColumn, FromPeriodColumn], ct)
+            ? await OneAsync(IpRenewalPeriodWriter.RightTable, IpRenewalPeriodWriter.RightIdColumn, parentId,
+                [InstructionColumn, FromPeriodColumn, ServiceStartColumn], ct)
                 .ConfigureAwait(false)
             : null;
         var family = right?.GetAttributeValue<EntityReference>(IpRenewalPeriodWriter.RightFamilyColumn)?.Id is { } familyId
-            ? await OneAsync(IpFamilyInvariant.FamilyTable, FamilyIdColumn, familyId, [InstructionColumn, FromPeriodColumn, ScopeColumn], ct)
+            ? await OneAsync(IpFamilyInvariant.FamilyTable, FamilyIdColumn, familyId,
+                [InstructionColumn, FromPeriodColumn, ServiceStartColumn, ScopeColumn], ct)
                 .ConfigureAwait(false)
             : null;
 
@@ -490,7 +493,15 @@ internal sealed class IpRenewalDecisionWriter
             right?.GetAttributeValue<OptionSetValue>(ScopeColumn)?.Value,
             parent?.GetAttributeValue<OptionSetValue>(InstructionColumn)?.Value, parent?.GetAttributeValue<int?>(FromPeriodColumn),
             family?.GetAttributeValue<OptionSetValue>(InstructionColumn)?.Value, family?.GetAttributeValue<int?>(FromPeriodColumn),
-            family?.GetAttributeValue<OptionSetValue>(ScopeColumn)?.Value);
+            family?.GetAttributeValue<OptionSetValue>(ScopeColumn)?.Value)
+        {
+            RightServiceStart = ServiceStart(right),
+            ParentServiceStart = ServiceStart(parent),
+            FamilyServiceStart = ServiceStart(family),
+        };
+
+        static DateOnly? ServiceStart(Entity? level) =>
+            level?.GetAttributeValue<DateTime?>(ServiceStartColumn) is { } start ? DateOnly.FromDateTime(start) : null;
     }
 
     private async Task<Entity?> OneAsync(string table, string idColumn, Guid id, string[] columns, CancellationToken ct)
