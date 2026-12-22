@@ -583,3 +583,11 @@ From DEF-40 (c), OQ-6. They reach the rules engine as facts only; no BFF code de
 **DEF-40 update, 2026-12-22 (links on sprk_ipright, detail of uac-r2's ruling, relayed by rules-engine-r1):** the typed key-field change checks as the user and writes as the app; then the parent and family links are secured, Read kept. Column audit goes on for both links. The change's preview covers periods that would be skipped and an instruction or scope that would start to apply. The renewal switch stays off until this is live, with no exception for individual rights. More inputs may follow from the engine's task 405j (one table of every input that can skip a period, drop a Task or record an outcome).
 
 **DEF-44 update, 2026-12-22:** rules-engine-r1 reports that no rule, draft, release or engine code uses the three approval facts, so this does not hold up the engine. The owner's decision stands on its own merits.
+
+## DEF-45: a closed right can't land while its import batch is loading (https://github.com/spaarke-dev/spaarke/issues/4447)
+
+Reported by data-onboarding-r1, 2026-12-22; the check is confirmed in source (`IpStatusInvariants.cs`, `ImportCloseRefusal`; `IpRuleFacts.cs:106`). The batch order is onboarding's report, not checked here.
+- Rows are created in state Loading; the check asks for Released, which comes last. Every closed right would be refused (fails closed; IP import is not built yet).
+- Proposed: Loading with its approval still holding. uac-r2 rules first; the same word appears in `design-4043-onboarding-import.md` for the job's other writes.
+- Settle with 4f and the DEF-40 (c) OQ-7 allowance, which would inherit the condition.
+- **Migrated columns (onboarding, same day):** closed reason yes; instruction, from-period, scope and service start undecided (their owner question); set-by and set-on recommended no; families none.
