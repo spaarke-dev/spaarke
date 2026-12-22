@@ -330,3 +330,18 @@ Worktree `C:\code_files\spaarke-wt-onboarding-015-derivations`, branch `work/onb
 - Conditions 3a (a `RequiredCalls` entry) and 3b (an `UnmaskedCallExemptions` entry like `RepairMappingAsync`'s). **3b needs the owner's decision with uac-r2's agreement.**
 
 **Job obligations added:** loaders for `RecordTypeTable`, `IntermediateRow`, `InheritedPermission` (must walk to the tops over Dataverse plus the staged batch), and the mapping facts.
+
+**field-mapping-r1 review of the 4d design (2026-12-22, code read at master, nothing run).** 4d-1, 4d-2 and the row 3 twin: AGREE. 4d-4: AGREE in shape, with the rules below. A design agreement between sessions; 3b still needs the owner and uac-r2.
+- **Order change: 4d-4 moves AFTER slice 4e**, because rule (b) needs the row's final owner. New order: 4d-1, 4d-2, 4d-3, 4e, 4d-4, 4f.
+- **Rules 4d-4 must carry from Repair:**
+  - (a) Restricted source: if the source's Access Permission is Restricted or cannot be read, nothing is mapped unless the row itself is Restricted. Mapping therefore runs after row 7 and judges the final value.
+  - (b) Secure source (`MappingSourceCopyGate`): decided from the source's owner and secure flag and the row's owner. If it cannot be told, nothing is mapped.
+  - (c) The source is inferred from the row as supplied; derived stamps are copies, not filings.
+  - (d) Never-mapped targets: `ColumnsRepairNeverMaps` (access columns, the regarding pair, access-conferring columns, display copies), both search-index columns, the `RefuseAppOnlyWrite` targets, the email-document links. The conferring list includes the BFF's bound `MembershipOptions`, so that part arrives as a fact.
+  - (e) After the engine: a blank string is no value, a value the target column cannot take is left out, a Money column gets a Money. Unreadable target metadata maps nothing.
+  - (f) The protected-set builder has a base (today's `ProtectedFromMapping`) and a separate Repair/bulk addition. The base must not change, because the create fills some of those columns.
+- **3b wording:** the exemption's reason names (a), (b) and the access-model rule; Uses = 1, one named member.
+- **Reconcile:** Repair reads the profile active when it runs, the batch maps at its own mapping version. The §6 reconcile compares versions, or reports that difference as its own case.
+- **4d-2 also moves or places** `PartyRegardingColumns`, `SingleRootIntermediates`, `CarriableRootTypes` and the private-message test. ArchTests that name `CoreAncestorResolver.cs` by path must still scan the moved code, each with a must-fire: CommunicationBatchLinkNotFiling, DocumentAccessPermissionWriter, PrivateContextColumn, RecordFamilyEdges, SubmissionSourceEmailLinkNotFiling, FeatureRolePrivilege. uac-r2 must agree too (`RecordContainerResolver` and the access code read the taxonomy).
+- **4d-1 stated differences:** a type-only pair is filled or cleared on the single path and refused on the load. A non-canonical URL naming the right record is rewritten on the single path and refused on the load. Blank URL = absent; URL with no pair id = refused; id with no type = only the id is compared, with the URL's own table.
+- field-mapping-r1 reviews 4d-2 and 4d-4 as PRs, and 4d-1 only if it touches their files.
