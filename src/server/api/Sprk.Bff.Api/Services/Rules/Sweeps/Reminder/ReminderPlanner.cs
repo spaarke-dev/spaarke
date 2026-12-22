@@ -24,14 +24,14 @@ internal static class ReminderQuery
     ];
 
     /// <summary>
-    /// The due dates a run reads: from the earliest local "today" anywhere to the horizon after the latest one. The decision per row uses the
+    /// The due dates a run reads: from the earliest local "today" anywhere to the longest of <paramref name="horizons"/> after the latest one. The decision per row uses the
     /// Task's own office date; this range only bounds the read.
     /// </summary>
-    internal static (DateOnly From, DateOnly To) Range(DateTimeOffset nowUtc, Spaarke.Rules.Model.ParametersPeriod horizon)
+    internal static (DateOnly From, DateOnly To) Range(DateTimeOffset nowUtc, IReadOnlyCollection<Spaarke.Rules.Model.ParametersPeriod> horizons)
     {
         var utc = DateOnly.FromDateTime(nowUtc.UtcDateTime);
         var latest = utc.AddDays(1);
-        return (utc.AddDays(-1), latest.AddMonths(horizon.TotalMonths).AddDays(horizon.Days));
+        return (utc.AddDays(-1), horizons.Max(h => latest.AddMonths(h.TotalMonths).AddDays(h.Days)));
     }
 
     internal static QueryExpression Page(DateOnly from, DateOnly to, Guid? after, int pageSize, Guid app)
@@ -76,7 +76,7 @@ internal static class ReminderQuery
 }
 
 /// <summary>One Task's plan. <see cref="Plan"/> is null when the release could not be read now: a fault to retry, never "nothing due".</summary>
-internal sealed record TaskReminderPlan(Entity Task, DateOnly DueDate, ReminderPlan? Plan);
+internal sealed record TaskReminderPlan(Entity Task, DateOnly DueDate, ReminderPlan? Plan, DateTimeZone? Office = null);
 
 /// <summary>
 /// spaarke-rules-engine-r1 task 412: what each Task's reminders are now, from the Task's stamps, its release and its rows. The sweep asks it to
@@ -103,6 +103,31 @@ internal sealed class ReminderPlanner
 
     /// <summary>Test seam: how a release's content is read.</summary>
     internal Func<string, CancellationToken, Task<ReleaseContentRead>>? ReleaseSource { get; init; }
+
+    /// <summary>Test seam: how the applied release's content is read.</summary>
+    internal Func<CancellationToken, Task<ReleaseContentRead>>? CurrentSource { get; init; }
+
+    /// <summary>
+    /// How long before a due date the applied release's reminders start, one entry per reminder. The sweep reads at least that far ahead, so a short
+    /// <c>dispatchHorizon</c> setting cannot silence a reminder, a Mandatory rule's included. Null: the release could not be read now.
+    /// </summary>
+    internal async Task<IReadOnlyList<Spaarke.Rules.Model.ParametersPeriod>?> OffsetsInUseAsync(CancellationToken ct)
+    {
+        try
+        {
+            var read = await (CurrentSource ?? _releases.ReadCurrentContentAsync)(ct).ConfigureAwait(false);
+            return read.State switch
+            {
+                ReleaseContentState.Found => read.Content!.Parameters.SelectMany(p => p.ReminderSets).SelectMany(s => s.Reminders).Select(r => r.Before).ToList(),
+                ReleaseContentState.NotFound => [],
+                _ => null,
+            };
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
 
     internal async Task<IReadOnlyList<TaskReminderPlan>> PlanAsync(
         IReadOnlyList<Entity> tasks, ReminderSettings settings, Guid app, DateTimeOffset now, CancellationToken ct)
@@ -138,14 +163,14 @@ internal sealed class ReminderPlanner
 
         var (content, unavailable) = await ContentOfAsync(task.GetAttributeValue<string>(EngineEventColumns.ReleaseId), ct).ConfigureAwait(false);
         if (unavailable)
-            return new TaskReminderPlan(task, due, null);
+            return new TaskReminderPlan(task, due, null, office);
 
         var rule = content is null ? null : ReminderResolver.RuleOf(
             content, task.GetAttributeValue<string>(EngineEventColumns.RuleKey), task.GetAttributeValue<string>(EngineEventColumns.RuleVersion),
             task.GetAttributeValue<string>(EngineEventColumns.MemberKey));
         return new TaskReminderPlan(task, due, rule is null
             ? ReminderPlan.Empty(RuleUnresolvedCode)
-            : ReminderResolver.Plan(rule, settings, rows, due, today, now, office));
+            : ReminderResolver.Plan(rule, settings, rows, due, today, now, office), office);
     }
 
     private async Task<(ReleaseBundleContent? Content, bool Unavailable)> ContentOfAsync(string? releaseId, CancellationToken ct)

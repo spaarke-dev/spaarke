@@ -20,9 +20,44 @@ public sealed class ClosureConfirmServiceTests
     private readonly ClosureTestRig _rig = new();
 
     private Task<ConfirmResult> ConfirmAsync(Guid? item = null, TaskConfirmRequest? request = null, ClosureService? service = null) =>
-        (service ?? _rig.Service()).ConfirmAsync(item ?? ClosureTestRig.HeldItem, request ?? ClosureTestRig.ConfirmRequest(), ClosureTestRig.Person, CancellationToken.None);
+        (service ?? _rig.Service()).ConfirmAsync(item ?? ClosureTestRig.HeldItem, request ?? ClosureTestRig.ConfirmRequest(), _rig.Caller(), CancellationToken.None);
 
     private Entity Held => _rig.Rows[ClosureTestRig.HeldItem];
+
+    // ── Task 409c: Read and Write on the source Action, as the caller ──
+
+    [Theory(DisplayName = "409c must-fire: a confirm by a caller who cannot change the source Action, or whose check faults, is 403 before the right seam and the run record; nothing is written")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Confirm_SourceActionNotWritable_Is403_AndNothingIsWritten(bool fault)
+    {
+        (fault ? _rig.FaultingWriteChecks : _rig.NotWritable).Add(ClosureTestRig.SourceAction);
+        var asked = 0;
+        var service = _rig.Service((_, _, _) => { asked++; return Task.FromResult(ActionRightCheck.Matches); });
+
+        var result = await ConfirmAsync(service: service);
+
+        result.Refusal!.Status.Should().Be(StatusCodes.Status403Forbidden);
+        result.Refusal.ErrorCode.Should().Be(ClosureCodes.SourceActionNotWritable);
+        result.Refusal.Detail.Should().NotContain(ClosureTestRig.SourceAction.ToString("D"));
+        asked.Should().Be(0);
+        _rig.Writes.Should().BeEmpty();
+        _rig.ConfirmRuns.Should().BeEmpty("nobody is recorded as the confirmer");
+    }
+
+    [Fact(DisplayName = "409c must-fire: a held item re-pointed between the caller's check and the write is 409 row_changed; nothing is written")]
+    public async Task Confirm_RepointedBeforeTheWrite_Is409_AndNothingIsWritten()
+    {
+        var other = _rig.AddOtherAction();
+        _rig.OnWriterReadOfHeldItem = () => _rig.Repoint(ClosureTestRig.HeldItem, other, ClosureTestRig.HeldMember);
+
+        var result = await ConfirmAsync();
+
+        result.Refusal!.Status.Should().Be(StatusCodes.Status409Conflict);
+        result.Refusal.ErrorCode.Should().Be(ClosureCodes.RowChanged);
+        _rig.WriteChecks.Should().NotContain(other);
+        _rig.Writes.Should().BeEmpty();
+    }
 
     // ── The happy path (must NOT fire) ──
 
@@ -104,7 +139,7 @@ public sealed class ClosureConfirmServiceTests
         await ConfirmAsync();
         var recorded = Held.GetAttributeValue<string>(EngineEventColumns.FieldProvenance);
 
-        var other = await _rig.Service().ConfirmAsync(ClosureTestRig.HeldItem, ClosureTestRig.ConfirmRequest(), ClosureTestRig.Forger, CancellationToken.None);
+        var other = await _rig.Service().ConfirmAsync(ClosureTestRig.HeldItem, ClosureTestRig.ConfirmRequest(), _rig.Caller(ClosureTestRig.Forger), CancellationToken.None);
 
         other.Value!.Repeated.Should().BeTrue();
         Held.GetAttributeValue<string>(EngineEventColumns.FieldProvenance).Should().Be(recorded).And.NotContain(ClosureTestRig.Forger.ToString("D"));
@@ -115,7 +150,7 @@ public sealed class ClosureConfirmServiceTests
     {
         typeof(TaskConfirmRequest).GetProperties().Select(p => p.Name).Should().Equal(["RightId"]);
 
-        var result = await _rig.Service().ConfirmAsync(ClosureTestRig.HeldItem, ClosureTestRig.ConfirmRequest(), ClosureTestRig.Forger, CancellationToken.None);
+        var result = await _rig.Service().ConfirmAsync(ClosureTestRig.HeldItem, ClosureTestRig.ConfirmRequest(), _rig.Caller(ClosureTestRig.Forger), CancellationToken.None);
 
         result.Value.Should().NotBeNull();
         Held.GetAttributeValue<string>(EngineEventColumns.FieldProvenance).Should()
@@ -303,7 +338,7 @@ public sealed class ClosureConfirmServiceTests
     {
         (await ConfirmAsync(request: new TaskConfirmRequest(null))).Refusal!.ErrorCode.Should().Be(ClosureCodes.InvalidRequest);
         (await ConfirmAsync(request: new TaskConfirmRequest(Guid.Empty))).Refusal!.Status.Should().Be(StatusCodes.Status400BadRequest);
-        (await _rig.Service().ConfirmAsync(ClosureTestRig.HeldItem, null, ClosureTestRig.Person, CancellationToken.None)).Refusal!.Status.Should().Be(StatusCodes.Status400BadRequest);
+        (await _rig.Service().ConfirmAsync(ClosureTestRig.HeldItem, null, _rig.Caller(), CancellationToken.None)).Refusal!.Status.Should().Be(StatusCodes.Status400BadRequest);
         NothingWritten();
     }
 

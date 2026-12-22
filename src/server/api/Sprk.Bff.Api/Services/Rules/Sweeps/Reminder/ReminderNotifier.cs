@@ -59,9 +59,10 @@ internal sealed class ReminderNotifier
     /// <paramref name="stillWanted"/> is asked for each person right before their notice, so a snooze set while the delivery runs is honoured.
     /// </summary>
     internal async Task<ReminderNoticeResult> NotifyAsync(
-        Entity task, IReadOnlyList<ResolvedReminder> reminders, IReadOnlySet<Guid> snoozedBy, Guid? only, NoticeGroupSettings groups,
+        Entity task, IReadOnlyList<ResolvedReminder> reminders, IReadOnlySet<Guid> snoozedBy, Guid? only, ReminderSettings settings,
         string intentKey, Guid runId, Guid app, bool finalDelivery, Func<Guid, CancellationToken, Task<bool>> stillWanted, CancellationToken ct)
     {
+        var groups = settings.NoticeGroups;
         var counts = new Dictionary<string, int>(StringComparer.Ordinal);
         var pending = new RulesNoticeCounts();
         var (faulted, delivered, heldBack) = (false, 0, false);

@@ -57,6 +57,12 @@ internal sealed record ReminderPlan(IReadOnlyList<DueReminder> Due, IReadOnlyLis
 /// </remarks>
 internal static class ReminderResolver
 {
+    /// <summary>
+    /// A snooze must end at least this long before the office's due date does. A later one could pass the end of the day before a sweep and its
+    /// delivery reach it, and the person would never be told; it is ignored and the reminder keeps its own time.
+    /// </summary>
+    internal static readonly TimeSpan SnoozeMargin = TimeSpan.FromHours(2);
+
     /// <summary>The recipient key of an Override or Suppress row (it applies to the whole Task).</summary>
     internal const string TaskKey = "task";
 
@@ -72,6 +78,7 @@ internal static class ReminderResolver
     internal const string DigestCode = "reminder.digest";
     internal const string SupersededCode = "reminder.superseded";
     internal const string EmailInAppCode = "reminder.email_sent_in_app";
+    internal const string SnoozeTooLateCode = "reminder.snooze_too_late";
     internal const string RowIgnoredCode = "reminder.row_ignored";
 
     /// <summary>
@@ -210,10 +217,10 @@ internal static class ReminderResolver
             var named = resolved.Where(r => string.Equals(r.Offset, row.Offset, StringComparison.Ordinal)).ToList();
             if (named.Count == 0)
                 continue;
-            if (named.Any(r => r.Mandatory) && LocalDateOf(until, office) > dueDate)
+            if (until > EndOf(dueDate, office) - SnoozeMargin)
             {
-                // It would put the Mandatory minimum off past the due date, which is a suppression: the reminder keeps its own time.
-                Count(counts, MandatoryKeptCode);
+                // It would never be sent, which for a Mandatory rule is a suppression: the reminder keeps its own time, for every rule class.
+                Count(counts, SnoozeTooLateCode);
                 continue;
             }
 
@@ -237,8 +244,9 @@ internal static class ReminderResolver
     internal static DateOnly FireDate(DateOnly dueDate, ParametersPeriod before) =>
         DateOperators.Minus(LocalDate.FromDateOnly(dueDate), DatePeriod.Parse(before.Text)).ToDateOnly();
 
-    internal static DateOnly LocalDateOf(DateTimeOffset instant, DateTimeZone office) =>
-        Instant.FromDateTimeOffset(instant).InZone(office).Date.ToDateOnly();
+    /// <summary>The instant <paramref name="date"/> ends in the office.</summary>
+    internal static DateTimeOffset EndOf(DateOnly date, DateTimeZone office) =>
+        office.AtStartOfDay(LocalDate.FromDateOnly(date).PlusDays(1)).ToDateTimeOffset();
 
     internal static void Count(IDictionary<string, int> counts, string code) => counts[code] = (counts.TryGetValue(code, out var n) ? n : 0) + 1;
 }

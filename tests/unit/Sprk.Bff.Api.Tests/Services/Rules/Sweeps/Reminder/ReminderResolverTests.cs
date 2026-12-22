@@ -114,17 +114,28 @@ public sealed class ReminderResolverTests
             : bySetting ? ReminderResolver.SetSuppressedCode : ReminderResolver.RowSuppressedCode);
     }
 
-    [Theory(DisplayName = "412: a snooze past the due date is a suppression, so a Mandatory rule's reminder keeps its own time")]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void ASnoozePastTheDueDate_IsNotHonouredForMandatory(bool mandatory)
+    [Theory(DisplayName = "412: a snooze that ends less than two hours before the due date does could never be sent: it is ignored and counted, for every rule class")]
+    [InlineData(true, 10, true)]
+    [InlineData(true, 11, false)]
+    [InlineData(false, 11, false)]
+    [InlineData(false, 36, false)]
+    public void ASnoozeTooLateToSend_IsIgnored(bool mandatory, int hoursAfterNoonOnTheDueDate, bool honoured)
     {
-        var snooze = Row(ReminderRowKind.Snooze, "P7D", Ann.ToString("D"), until: Noon(Due.AddDays(1)));
+        var snooze = Row(ReminderRowKind.Snooze, "P7D", Ann.ToString("D"), until: Noon(Due).AddHours(hoursAfterNoonOnTheDueDate));
 
-        var due = On(new DateOnly(2027, 3, 4), Rule(mandatory, R("P7D")), rows: snooze).Due.Should().ContainSingle().Subject;
+        var plan = On(new DateOnly(2027, 3, 4), Rule(mandatory, R("P7D")), rows: snooze);
 
-        due.SnoozedBy.Should().HaveCount(mandatory ? 0 : 1);
+        plan.Due.Should().ContainSingle().Which.SnoozedBy.Should().HaveCount(honoured ? 1 : 0);
+        plan.Counts.ContainsKey(ReminderResolver.SnoozeTooLateCode).Should().Be(!honoured);
     }
+
+    [Theory(DisplayName = "412: the due date ends at the office's own midnight, on a clock-change day too")]
+    [InlineData("America/New_York", "2027-03-14", "2027-03-15T04:00:00Z")]
+    [InlineData("Pacific/Kiritimati", "2027-03-11", "2027-03-11T10:00:00Z")]
+    [InlineData("America/New_York", "2027-11-07", "2027-11-08T05:00:00Z")]
+    public void TheDueDate_EndsAtTheOfficesMidnight(string zone, string date, string end) =>
+        ReminderResolver.EndOf(DateOnly.Parse(date, System.Globalization.CultureInfo.InvariantCulture), DateTimeZoneProviders.Tzdb[zone])
+            .Should().Be(DateTimeOffset.Parse(end, System.Globalization.CultureInfo.InvariantCulture));
 
     [Fact(DisplayName = "412 acceptance 5: a digest reminder sends no notice, and does not hide an earlier unsent one")]
     public void ADigestReminder_SendsNothing_AndHidesNothing()

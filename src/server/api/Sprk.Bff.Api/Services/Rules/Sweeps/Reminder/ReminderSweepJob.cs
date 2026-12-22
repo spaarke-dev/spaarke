@@ -8,7 +8,8 @@ namespace Sprk.Bff.Api.Services.Rules.Sweeps.Reminder;
 /// <c>AddScheduledJob</c> in <c>RulesModule.ReminderSweep.cs</c>, every 15 minutes in UTC. The host's lease (<c>RedisScheduledJobLease</c> in the
 /// BFF) gives one dispatch per occurrence across instances; this job takes no lease itself (ADR-036 A1 rule 7). Each run works out every
 /// office's local date from the injected clock (<see cref="ReminderSweepService"/>), so a reminder is queued within 15 minutes of its office's local
-/// midnight (NFR-05).
+/// midnight (NFR-05) while the open Tasks in range fit one run (page size x pages, 10,000 by default); beyond that the cursor spreads them over
+/// several runs. Raise the options before a larger tenant is switched on (task 016 measures it).
 /// </summary>
 /// <remarks>
 /// ADR-036 A1: rule 3, every queued delivery has a deterministic key and plans the Task again before it sends, so no claim marker; rule 4, a run that cannot

@@ -28,6 +28,9 @@ namespace Sprk.Bff.Api.Api.Rules;
 //      notFound, Read without Write its forbidden; a refused item is never written, and the others go on.
 //   3. a close that would also close firstCompletes siblings needs the caller's Write on each of them too (the same decision); one refusal or fault
 //      writes nothing (403 rules.closure.sibling_not_writable, naming no sibling).
+//   4. a close (single, bulk item, or a repeat) and a confirm need the caller's Read and Write on the row's source Action (the same decision; task
+//      409c), asked before the origin check, the right seam and any write; an absent Action, no Read, no Write or a fault is one 403
+//      rules.closure.source_action_not_writable, naming no Action. A bulk close remembers a refusal (never an allow) per Action for the request.
 // The service then confirms the body's right is the Task's source Action's own through the interactive commit's seam (ActionRightSource): with the
 // production source every close is 503 rules.closure.unavailable before any write (decision B2, as task 408). Errors are ProblemDetails with a
 // stable errorCode (ADR-019); logs carry ids and codes only (ADR-015).
@@ -52,7 +55,7 @@ public static partial class RulesEndpoints
             .AddRecordRouteAccessAuthorizationFilter(ClosureWriteOperation, ClosureTaskEventSet, "taskId")
             .WithName("CloseRulesTask")
             .WithSummary("Quick-close an engine Task with a catalog outcome")
-            .WithDescription("Internal users only; the caller needs Write on the Task (and on every sibling the close closes by block), asked as the caller. Records the outcome, the status and the closer in one write, closes firstCompletes siblings as Closed by block, and records the Task type's completion Action once. Closing again with the same outcome retries the completion; another outcome on a closed Task is a 409.")
+            .WithDescription("Internal users only; the caller needs Write on the Task, Read and Write on the Action the Task was raised by, and Write on every sibling the close closes by block, all asked as the caller. Records the outcome, the status and the closer in one write, closes firstCompletes siblings as Closed by block, and records the Task type's completion Action once. Closing again with the same outcome retries the completion (a 503); a completion refused for good is a 422 rules.closure.completion_refused; another outcome on a closed Task is a 409.")
             .Produces<TaskCloseResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -66,7 +69,7 @@ public static partial class RulesEndpoints
             .AddEndpointFilter(RequireInternalCallerAsync)
             .WithName("CloseRulesTasksInBulk")
             .WithSummary("Quick-close many engine Tasks, each authorized and answered on its own")
-            .WithDescription("Internal users only; at most Rules:Closures:BulkCap items (400 over it). Each item needs the caller's Write on its Task, asked as the caller: a Task the caller cannot read is that item's notFound, one they can read but not write its forbidden, and neither is written. A decision task is refused (400 for that item). The other items are closed as the single close does.")
+            .WithDescription("Internal users only; at most Rules:Closures:BulkCap items (400 over it). Each item needs the caller's Write on its Task and Read and Write on the Action the Task was raised by, asked as the caller: a Task the caller cannot read is that item's notFound; a Task they can read but not write, or an Action they cannot change, is its forbidden; none of these is written. A decision task is refused (400 for that item). The other items are closed as the single close does.")
             .Produces<TaskBulkCloseResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -78,7 +81,7 @@ public static partial class RulesEndpoints
             .AddRecordRouteAccessAuthorizationFilter(ClosureWriteOperation, ClosureTaskEventSet, "taskId")
             .WithName("ConfirmRulesTask")
             .WithSummary("Confirm a held Confirm-gated item into its Task")
-            .WithDescription("Internal users only; the caller needs Write on the item, asked as the caller. Turns a Pending Confirm: item into the Task its rules run's stored plan describes, in one write, and records who confirmed it. Confirming again is a 200 no-op that creates nothing twice. A run that did not store its plan is a 409 (fails closed); the values come from the stored plan, never from the request.")
+            .WithDescription("Internal users only; the caller needs Write on the item and Read and Write on the Action the item was raised by, asked as the caller. Turns a Pending Confirm: item into the Task its rules run's stored plan describes, in one write, and records who confirmed it. Confirming again is a 200 no-op that creates nothing twice. A run that did not store its plan is a 409 (fails closed); the values come from the stored plan, never from the request.")
             .Produces<TaskConfirmResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -96,7 +99,7 @@ public static partial class RulesEndpoints
         if (!TryResolveClosures(http, out var service))
             return ClosureProblem(new ClosureRefusal(StatusCodes.Status503ServiceUnavailable, ClosureCodes.NotConfigured, "The rules engine is not configured in this environment."), http);
 
-        var result = await service.ConfirmAsync(taskId, body, confirmer, ct);
+        var result = await service.ConfirmAsync(taskId, body, await ClosureCallerAsync(http, confirmer, ct), ct);
         return result.Value is { } confirmed ? Results.Ok(confirmed) : ClosureProblem(result.Refusal!, http);
     }
 

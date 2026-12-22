@@ -39,10 +39,14 @@ public sealed class ReminderDeliveryJobHandler : IJobHandler
     internal const string HoldKeyPrefix = "rules:reminder:hold:";
 
     /// <summary>
-    /// How long the sweep leaves a reminder alone after a delivery that reached nobody, or that was sent but could not be logged. Without it the
-    /// sweep would queue the same reminder on every run.
+    /// How long the sweep leaves a reminder alone after a delivery that reached nobody, or whose last attempt faulted. Without it the sweep would
+    /// queue it (and, on a lasting fault, dead-letter it) on every run. Short, because someone may become reachable meanwhile, and never past the
+    /// end of the due date.
     /// </summary>
-    internal static readonly TimeSpan HoldFor = TimeSpan.FromHours(24);
+    internal static readonly TimeSpan RetryAfter = TimeSpan.FromHours(2);
+
+    /// <summary>The same for a reminder that WAS sent but could not be logged: nobody is waiting for it.</summary>
+    internal static readonly TimeSpan SentHold = TimeSpan.FromHours(24);
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -131,47 +135,84 @@ public sealed class ReminderDeliveryJobHandler : IJobHandler
             return Skipped(payload, "reminder.no_longer_due");
 
         var key = payload.Key();
-        var result = await _services.GetRequiredService<ReminderNotifier>().NotifyAsync(
-            planned.Task, main?.Reminders ?? snooze!.Reminders, main?.SnoozedBy ?? new HashSet<Guid>(), snooze?.Person, settings.NoticeGroups, key,
-            RunIdOf(key), app, job.IsFinalDelivery, StillWantedAsync, ct).ConfigureAwait(false);
-        _logger.LogInformation("[RULES-REMINDER] Task {TaskId}, reminder {Offset}: {Delivered} delivered, faulted: {Faulted} ({Codes}); job {JobId}.",
-            payload.TaskId, payload.Offset, result.Delivered, result.Faulted, string.Join(",", result.Counts.Keys.Order(StringComparer.Ordinal)), job.JobId);
-        if (result.Faulted)
-            return RecipientFaultCode;
-
-        var store = _services.GetRequiredService<ReminderStore>();
-        if (snooze is not null)
+        string? fault;
+        try
         {
-            // Settled either way: a person who may no longer read the Task is not asked again on every run.
-            await store.MarkSnoozeDeliveredAsync(snooze.RowId, job.JobId, now, ct).ConfigureAwait(false);
-            return null;
+            fault = await SendAndLogAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (job.IsFinalDelivery && (ex is not OperationCanceledException || !ct.IsCancellationRequested))
+        {
+            await RetryLaterAsync().ConfigureAwait(false);
+            throw;
         }
 
-        if (result.Delivered == 0)
+        if (fault == RecipientFaultCode && job.IsFinalDelivery)
+            await RetryLaterAsync().ConfigureAwait(false);
+        return fault;
+
+        async Task<string?> SendAndLogAsync()
         {
-            await HoldAsync(key, ct).ConfigureAwait(false);
-            return null;
+            var result = await _services.GetRequiredService<ReminderNotifier>().NotifyAsync(
+                planned.Task, main?.Reminders ?? snooze!.Reminders, main?.SnoozedBy ?? new HashSet<Guid>(), snooze?.Person, settings, key,
+                RunIdOf(key), app, job.IsFinalDelivery, StillWantedAsync, ct).ConfigureAwait(false);
+            _logger.LogInformation("[RULES-REMINDER] Task {TaskId}, reminder {Offset}: {Delivered} delivered, faulted: {Faulted} ({Codes}); job {JobId}.",
+                payload.TaskId, payload.Offset, result.Delivered, result.Faulted, string.Join(",", result.Counts.Keys.Order(StringComparer.Ordinal)), job.JobId);
+            if (result.Faulted)
+                return RecipientFaultCode;
+
+            var store = _services.GetRequiredService<ReminderStore>();
+            if (snooze is not null)
+            {
+                // Settled either way: a person who may no longer read the Task is not asked again on every run.
+                await store.MarkSnoozeDeliveredAsync(snooze.RowId, job.JobId, now, ct).ConfigureAwait(false);
+                return null;
+            }
+
+            if (result.Delivered == 0)
+            {
+                await RetryLaterAsync().ConfigureAwait(false);
+                return null;
+            }
+
+            if (await store.LogDeliveredAsync(payload.TaskId, payload.Offset, due, job.JobId, now, ct).ConfigureAwait(false))
+                return null;
+
+            await HoldAsync(payload.TaskId, key, now + SentHold, now, ct).ConfigureAwait(false);
+            return ReminderStore.OwnerUnresolvedCode;
         }
 
-        if (await store.LogDeliveredAsync(payload.TaskId, payload.Offset, due, job.JobId, now, ct).ConfigureAwait(false))
-            return null;
+        // No hold that would outlast the due date: the reminder could then never be sent.
+        Task RetryLaterAsync() => now + RetryAfter < ReminderResolver.EndOf(due, planned.Office!)
+            ? HoldAsync(payload.TaskId, key, now + RetryAfter, now, ct)
+            : Task.CompletedTask;
 
-        await HoldAsync(key, ct).ConfigureAwait(false);
-        return ReminderStore.OwnerUnresolvedCode;
-
-        // The rows are read again for each person: their snooze (or the Task's Suppress row) may have arrived since the plan above.
+        // The Task and its rows are read again for each person: it may have closed or moved, or been snoozed or suppressed, since the plan above.
         async Task<bool> StillWantedAsync(Guid user, CancellationToken token)
         {
-            var latest = (await planner.PlanAsync([planned.Task], settings, app, now, token).ConfigureAwait(false))[0].Plan
-                         ?? throw new InvalidOperationException(PlanUnavailableCode);
+            var open = (await dataverse.RetrieveMultipleAsync(ReminderQuery.One(payload.TaskId, app), token).ConfigureAwait(false)).Entities;
+            var again = (await planner.PlanAsync(open.ToList(), settings, app, now, token).ConfigureAwait(false)).FirstOrDefault();
+            if (again is null || again.DueDate != due)
+                return false;
+            var latest = again.Plan ?? throw new InvalidOperationException(PlanUnavailableCode);
             return snooze is not null
                 ? latest.Snoozes.Any(s => s.Offset == snooze.Offset && s.Person == user && s.Until == snooze.Until)
                 : latest.Due.FirstOrDefault(d => d.Offset == payload.Offset) is { } still && !still.SnoozedBy.Contains(user);
         }
     }
 
-    private Task HoldAsync(string key, CancellationToken ct) => _services.GetRequiredService<IDistributedCache>().SetStringAsync(
-        HoldKeyPrefix + key, "1", new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = HoldFor }, ct);
+    /// <summary>Best effort: without the marker the sweep only queues the reminder again sooner.</summary>
+    private async Task HoldAsync(Guid taskId, string key, DateTimeOffset until, DateTimeOffset now, CancellationToken ct)
+    {
+        try
+        {
+            await _services.GetRequiredService<IDistributedCache>().SetStringAsync(HoldKeyPrefix + key, until.ToString("O", CultureInfo.InvariantCulture),
+                new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = until - now }, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[RULES-REMINDER] Task {TaskId}: the hold marker could not be written ({ExceptionType}).", taskId, ex.GetType().Name);
+        }
+    }
 
     private string? Skipped(ReminderDeliveryPayload payload, string? code)
     {

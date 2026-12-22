@@ -192,8 +192,8 @@ public sealed class ReminderSweepTests
         Logs.Should().Be(1);
     }
 
-    [Fact(DisplayName = "412: a recipient who may not read the Task is not told; with nobody told, nothing is logged and the sweep waits a day")]
-    public async Task NobodyMayReadTheTask_IsLeftForADay()
+    [Fact(DisplayName = "412: a recipient who may not read the Task is not told; with nobody told, nothing is logged and the sweep tries again two hours later")]
+    public async Task NobodyMayReadTheTask_IsTriedAgainLater()
     {
         _world.AddTask(Due);
         _world.Base.AccessOf[MissWorld.UserP] = NotificationRecipientDecision.Refused;
@@ -205,6 +205,122 @@ public sealed class ReminderSweepTests
         Logs.Should().Be(0);
         second.Queued.Should().Be(0);
         second.Counts.Should().Contain(ReminderSweepService.HeldCode, 1);
+
+        _world.Base.AccessOf[MissWorld.UserP] = NotificationRecipientDecision.Allowed;
+        await _world.TickAsync(Noon(4).AddHours(2));
+        _world.Told.Should().Equal(MissWorld.UserP);
+    }
+
+    [Theory(DisplayName = "412: a lasting fault is held after the job's last attempt, not queued on every run, and never held past the due date")]
+    [InlineData(4, false)]
+    [InlineData(11, true)]
+    public async Task ALastingFault_IsHeldAfterTheLastAttempt(int day, bool lastHours)
+    {
+        var at = lastHours ? Noon(day).AddHours(11) : Noon(day);
+        var task = _world.AddTask(Due);
+        if (!lastHours)
+            _world.AddRow(task, ReminderStore.KindSnooze, "P7D", MissWorld.UserA.ToString("D"), Due, until: Noon(3));
+        _world.SetReminders(("P7D", InApp, "assignedParalegal1"), ("P7D", InApp, "assignedAttorney1"));
+        _world.AssignAttorney();
+        _world.Base.AccessOf[MissWorld.UserP] = NotificationRecipientDecision.Unverified;
+        _world.Base.AccessOf[MissWorld.UserA] = NotificationRecipientDecision.Unverified;
+        await _world.SweepAsync(at);
+        var jobs = _world.Base.Submitted.ToList();
+        jobs.Should().HaveCount(lastHours ? 1 : 2);
+
+        foreach (var job in jobs)
+            (await _world.RunAsync(job, at)).Status.Should().Be(JobStatus.Failed);
+        (await _world.SweepAsync(at.AddMinutes(15))).Queued.Should().Be(jobs.Count, "the job's own retries are not over");
+
+        foreach (var job in jobs)
+        {
+            job.DeliveryCount = JobContract.MaxDeliveryCount;
+            (await _world.RunAsync(job, at)).Status.Should().Be(JobStatus.Failed);
+        }
+
+        (await _world.SweepAsync(at.AddMinutes(30))).Queued.Should().Be(lastHours ? 1 : 0);
+        if (!lastHours)
+            (await _world.SweepAsync(at.AddHours(2))).Queued.Should().Be(2);
+    }
+
+    [Fact(DisplayName = "412: a paralegal named on the due date, after a run that reached nobody, is still told that day")]
+    public async Task SomeoneAssignedLate_IsStillTold()
+    {
+        _world.AddTask(Due);
+        _world.Base.Paralegal = null;
+        await _world.TickAsync(Noon(11).AddHours(-3));
+        _world.Told.Should().BeEmpty();
+
+        _world.Base.Paralegal = MissWorld.ParalegalContact;
+        await _world.TickAsync(Noon(11).AddHours(-1));
+        _world.Told.Should().Equal(MissWorld.UserP);
+    }
+
+    [Fact(DisplayName = "412 acceptance 4: a dispatch horizon shorter than the longest reminder does not silence it")]
+    public async Task AShortHorizon_NeverSilencesAReminder()
+    {
+        _world.SettingsBody = ReminderWorld.Body().Replace("P90D", "P3D");
+        _world.AddTask(Due, ReminderWorld.MandatoryMember);
+
+        await _world.TickAsync(Noon(4));
+
+        _world.Told.Should().Equal(MissWorld.UserP);
+    }
+
+    [Fact(DisplayName = "412: Tasks beyond one run's pages are read by the next run, then from the start again")]
+    public async Task ALargeSet_IsReadAcrossRuns()
+    {
+        _world.Limits.PageSize = 2;
+        _world.Limits.MaxPagesPerRun = 1;
+        for (var i = 0; i < 3; i++)
+            _world.AddTask(Due);
+
+        var first = await _world.SweepAsync(Noon(4));
+        var second = await _world.SweepAsync(Noon(4));
+
+        (first.Read, first.Queued, second.Read, second.Queued).Should().Be((2, 2, 1, 1));
+        _world.Base.Submitted.Select(j => j.SubjectId).Should().OnlyHaveUniqueItems();
+        (await _world.SweepAsync(Noon(4))).Read.Should().Be(2);
+    }
+
+    [Theory(DisplayName = "412: a Task that closes or moves while the delivery is running stops the remaining notices")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ATaskThatChangesDuringTheDelivery_StopsTheRest(bool closes)
+    {
+        _world.SetReminders(("P7D", InApp, "assignedParalegal1"), ("P7D", InApp, "assignedAttorney1"));
+        _world.AssignAttorney();
+        var task = _world.AddTask(Due);
+        await _world.SweepAsync(Noon(4));
+        _world.Base.OnAccess = user =>
+        {
+            var changed = new Entity(task.LogicalName, task.Id);
+            foreach (var (column, value) in task.Attributes)
+                changed[column] = value;
+            if (closes)
+                changed[EventStateColumns.StateCode] = new OptionSetValue(1);
+            else
+                changed[EventStateColumns.DueDate] = Due.AddDays(3).ToDateTime(TimeOnly.MinValue);
+            _world.Base.Rows[task.Id] = changed;
+        };
+
+        await _world.RunAsync(_world.Base.Submitted.Single(), Noon(4));
+
+        _world.Told.Should().Equal(MissWorld.UserA);
+    }
+
+    [Fact(DisplayName = "412: a delivery job left over when the sweep is switched off reads neither the Task nor the reminder table")]
+    public async Task ALeftOverJob_WhenOff_ReadsNothing()
+    {
+        _world.AddTask(Due);
+        await _world.SweepAsync(Noon(4));
+        var reads = _world.RowReads;
+        _world.Enabled = false;
+
+        (await _world.RunAsync(_world.Base.Submitted.Single(), Noon(4))).Status.Should().Be(JobStatus.Completed);
+
+        _world.RowReads.Should().Be(reads);
+        _world.Told.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "412: a reminder that was sent but could not be logged is not queued again on every run")]
@@ -324,7 +440,7 @@ public sealed class ReminderSweepTests
     {
         _world.AddTask(Due);
         _world.Release = new ReleaseContentRead(ReleaseContentState.Pending);
-        (await _world.SweepAsync(Noon(4))).Failed.Should().Be(1);
+        (await _world.SweepAsync(Noon(4))).Failed.Should().Be(2, "the look-ahead and the Task are both reported");
 
         _world.SetReminders(("P7D", InApp, "assignedParalegal1"));
         _world.AddTask(Due, "no-such-member");

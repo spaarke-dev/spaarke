@@ -125,7 +125,7 @@ public class EmailAttachmentAddPlanner
         /// blocked extension, an inline or signature image, a tiny image, an oversized file) or they have no content
         /// (<see cref="CanBeCreated"/>), and no child saves them. They can never be added, by this save or a new one, so they
         /// are reported (never answered as "nothing to add", which the pane would show as saved). Kept apart from
-        /// <see cref="NotStored"/> because the advice differs: saving the email again as a new document does not help here.
+        /// <see cref="NotStored"/> because the reason differs: these are in the stored <c>.eml</c>, but no save creates them.
         /// </summary>
         public IReadOnlyList<string> NotSaveable { get; init; } = Array.Empty<string>();
 

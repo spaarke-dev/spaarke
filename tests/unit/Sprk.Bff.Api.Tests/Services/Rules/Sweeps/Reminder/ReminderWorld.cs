@@ -80,6 +80,8 @@ internal sealed class ReminderWorld
 
     public bool Enabled { get; set; } = true;
 
+    public ReminderSweepOptions Limits { get; } = new();
+
     public string SettingsBody { get; set; } = Body();
 
     public ReleaseContentRead Release { get; set; } = null!;
@@ -176,7 +178,7 @@ internal sealed class ReminderWorld
         services.AddSingleton(Base.Cursor);
         services.AddSingleton(Base.Jobs.Object);
         services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
-        services.AddSingleton(Options.Create(new ReminderSweepOptions { Enabled = Enabled }));
+        services.AddSingleton(Options.Create(new ReminderSweepOptions { Enabled = Enabled, PageSize = Limits.PageSize, MaxPagesPerRun = Limits.MaxPagesPerRun }));
         services.AddSingleton(new ReminderSettingsSource(_ => Task.FromResult(MissWorld.SettingsWith(SettingsBody))));
         services.AddSingleton(AssignedAccessTestDoubles.Representation(Base.Links, Base.ContactStore.Object));
         services.AddSingleton(Base.Identities.Object);
@@ -188,6 +190,7 @@ internal sealed class ReminderWorld
             sp.GetRequiredService<ReminderStore>(), new ReleaseRulesReader(null!, null!, NullLogger<ReleaseRulesReader>.Instance))
         {
             ReleaseSource = (_, _) => Task.FromResult(Release),
+            CurrentSource = _ => Task.FromResult(Release),
         });
         services.AddScoped<ReminderNotifier>();
         services.AddScoped<ReminderSweepService>();

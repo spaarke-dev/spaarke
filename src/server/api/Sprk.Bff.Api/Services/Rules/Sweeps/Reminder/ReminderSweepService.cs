@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Options;
 using Spaarke.Dataverse;
@@ -61,8 +62,16 @@ internal sealed class ReminderSweepService
             throw new InvalidOperationException("reminder.app_identity_unknown: the application's own systemuser could not be read; nothing is decided.");
 
         var now = _time.GetUtcNow();
-        var (from, to) = ReminderQuery.Range(now, settings.Horizon);
         int read = 0, queued = 0, failed = 0;
+        var offsets = await _planner.OffsetsInUseAsync(ct).ConfigureAwait(false);
+        if (offsets is null)
+        {
+            // The setting alone may be too short, so the run is reported as failed; what is in range is still queued.
+            failed++;
+            ReminderResolver.Count(counts, ReminderPlanner.ReleaseUnavailableCode);
+        }
+
+        var (from, to) = ReminderQuery.Range(now, [settings.Horizon, .. offsets ?? []]);
         var more = false;
         var after = await ReadCursorAsync(correlationId, ct).ConfigureAwait(false);
         for (var page = 1; ; page++)
@@ -123,7 +132,7 @@ internal sealed class ReminderSweepService
         foreach (var reminder in plan.Due)
         {
             var payload = new ReminderDeliveryPayload(planned.Task.Id, reminder.Offset, due);
-            if (await IsHeldAsync(payload, ct).ConfigureAwait(false))
+            if (await IsHeldAsync(payload, now, ct).ConfigureAwait(false))
             {
                 ReminderResolver.Count(counts, HeldCode);
                 continue;
@@ -136,6 +145,12 @@ internal sealed class ReminderSweepService
         foreach (var snooze in plan.Snoozes)
         {
             var payload = new ReminderDeliveryPayload(planned.Task.Id, snooze.Offset, due, snooze.Person, snooze.Until);
+            if (await IsHeldAsync(payload, now, ct).ConfigureAwait(false))
+            {
+                ReminderResolver.Count(counts, HeldCode);
+                continue;
+            }
+
             await _jobs.SubmitJobAsync(ReminderDeliveryJobHandler.CreateJob(payload, correlationId, now), ct).ConfigureAwait(false);
             queued++;
         }
@@ -144,11 +159,12 @@ internal sealed class ReminderSweepService
     }
 
     /// <summary>A cache fault answers no: the outbox row ids already stop a second notice, and a reminder must not wait for the cache.</summary>
-    private async Task<bool> IsHeldAsync(ReminderDeliveryPayload payload, CancellationToken ct)
+    private async Task<bool> IsHeldAsync(ReminderDeliveryPayload payload, DateTimeOffset now, CancellationToken ct)
     {
         try
         {
-            return await _cache.GetStringAsync(ReminderDeliveryJobHandler.HoldKeyPrefix + payload.Key(), ct).ConfigureAwait(false) is not null;
+            return DateTimeOffset.TryParseExact(await _cache.GetStringAsync(ReminderDeliveryJobHandler.HoldKeyPrefix + payload.Key(), ct).ConfigureAwait(false),
+                "O", CultureInfo.InvariantCulture, DateTimeStyles.None, out var until) && now < until;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
