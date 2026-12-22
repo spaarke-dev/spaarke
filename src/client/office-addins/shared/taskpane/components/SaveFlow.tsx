@@ -2142,6 +2142,8 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
     if (documentIdentity.kind !== 'resolved' || cleanGuid(documentIdentity.documentId) !== savedDocument.documentId) {
       return;
     }
+    // Task 164: a failed re-check keeps the earlier identity; that is not a refresh.
+    if (documentIdentity.lastReadFailed) return;
     const refreshedName = documentIdentity.documentName || documentIdentity.fileName || null;
     const refreshedFiledTo: FiledTo =
       resolvedRelatedRecord.kind === 'associated'
@@ -2189,9 +2191,11 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
     }
     if (!pending.sawChecking) return;
     attachmentsRefreshRef.current = null;
+    // Task 164: an identity kept through a failed re-check is not the server's answer to this re-read.
     const identityOfThisDocument =
       documentIdentity !== undefined &&
       documentIdentity.kind === 'resolved' &&
+      !documentIdentity.lastReadFailed &&
       cleanGuid(documentIdentity.documentId) === pending.documentId;
     const serverNames =
       identityOfThisDocument &&

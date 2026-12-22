@@ -56,10 +56,12 @@ import {
   applyStampPrecedence,
   completeStampIdentity,
   resolveEmailIdentity,
+  EMAIL_LOOKUP_FAILED,
   identityOfSavedDocument,
   type DocumentIdentityContext,
   type DocumentIdentityOutcome,
   type DocumentIdentityState,
+  type EmailLookupResult,
 } from './services/documentIdentityService';
 import {
   prepareSendEmail,
@@ -353,6 +355,20 @@ export const App: React.FC<AppProps> = ({
   // Monotonic attempt counter: a resolution result is applied only if no newer attempt has started.
   const identityAttemptRef = useRef(0);
 
+  // Task 164: the last saved-email identity the pane knew, and the email (RFC Message-ID) it belongs to, so a failed
+  // re-check does not turn a known saved email back into an unsaved one. Never applied to another Message-ID.
+  const identityEmailRef = useRef<string | undefined>(undefined);
+  const knownEmailIdentityRef = useRef<
+    { messageId: string; identity: Extract<DocumentIdentityOutcome, { kind: 'resolved' }> } | undefined
+  >(undefined);
+  // Whatever set the identity (the lookup, the read after a save, "File to record"). Word never sets the email ref.
+  useEffect(() => {
+    const messageId = identityEmailRef.current;
+    if (messageId && typeof documentIdentity === 'object' && documentIdentity.kind === 'resolved') {
+      knownEmailIdentityRef.current = { messageId, identity: documentIdentity };
+    }
+  }, [documentIdentity]);
+
   // Task 094 (owner, 2026-10-04: "yes save should survive tab switch"): the Save tab's saved-state
   // bundle, lifted here so switching to To Do/Find and back does not remount it away. `SaveView`/
   // `SaveFlow` own reading and updating it; `App` only holds the value across the tab switch.
@@ -535,9 +551,10 @@ export const App: React.FC<AppProps> = ({
   // Task 120 (owner UAT round 12 O6): is the email open in Outlook already saved? Capability-gated (NFR-10 —
   // `canResolveEmailIdentity`, Outlook read mode), never `hostType`. A saved copy the caller may read becomes an
   // ordinary resolved identity, so task 111's machinery shows the green "Saved to Spaarke" box, the "Filed to" card or
-  // the filing picker, and Find / To Do / Send Email see the saved `.eml`. EVERY other answer (not saved, 403, 503,
-  // network, no Message-ID) leaves NO identity — the ordinary save form, exactly as before this lookup existed: an
-  // undetermined answer never blocks Save the way it does for Word.
+  // the filing picker, and Find / To Do / Send Email see the saved `.eml`. "Not saved" (and no Message-ID) leaves NO
+  // identity — the ordinary save form. So does a FAILED lookup (403, 503, network) when nothing is known about this
+  // email: an unanswered first lookup does not block Save the way it does for Word. Task 164: a failed RE-check keeps
+  // the identity last known for the same email; only a real "not saved" answer clears it.
   // Shares the attempt counter with the document path, so a stale answer never overwrites a newer one.
   const resolveOpenEmailIdentity = useCallback(async () => {
     const attempt = ++identityAttemptRef.current;
@@ -547,14 +564,16 @@ export const App: React.FC<AppProps> = ({
     setUnsavedEmailSavedAttachmentCounts(undefined);
     setUnsavedEmailSavedAttachmentFiles(undefined);
     setUnsavedEmailCommunication(undefined);
-    let outcome: DocumentIdentityOutcome | null = null;
+    let answer: EmailLookupResult = EMAIL_LOOKUP_FAILED;
+    let messageId: string | undefined;
     let standaloneNames: string[] | undefined;
     let standaloneCounts: SavedAttachmentCounts | undefined;
     let standaloneFiles: SavedAttachmentFile[] | undefined;
     let communication: { communicationId: string; record: ResolvedRelatedRecord } | undefined;
     try {
       const keys = hostAdapter.getEmailIdentityKeys ? await hostAdapter.getEmailIdentityKeys() : null;
-      outcome = await resolveEmailIdentity(keys, (names, counts, extras) => {
+      messageId = keys?.internetMessageId?.trim() || undefined;
+      answer = await resolveEmailIdentity(keys, (names, counts, extras) => {
         standaloneNames = names;
         standaloneCounts = counts;
         standaloneFiles = extras?.savedAttachmentFiles;
@@ -564,12 +583,26 @@ export const App: React.FC<AppProps> = ({
             : undefined;
       });
     } catch (err) {
-      console.warn('[Spaarke] Email identity lookup failed; showing the save form', err);
+      console.warn('[Spaarke] Email identity lookup failed', err);
     }
     if (attempt !== identityAttemptRef.current) {
       return;
     }
-    const settled = outcome;
+    if (messageId) {
+      identityEmailRef.current = messageId;
+    }
+    const known = knownEmailIdentityRef.current;
+    let settled: DocumentIdentityOutcome | null = null;
+    if (answer === EMAIL_LOOKUP_FAILED) {
+      if (known && known.messageId === messageId) {
+        settled = { ...known.identity, lastReadFailed: true };
+      }
+    } else {
+      settled = answer;
+      if (!answer && messageId) {
+        knownEmailIdentityRef.current = undefined;
+      }
+    }
     setDocumentIdentity(settled ?? undefined);
     setUnsavedEmailSavedAttachmentNames(settled ? undefined : standaloneNames);
     setUnsavedEmailSavedAttachmentCounts(settled ? undefined : standaloneCounts);
