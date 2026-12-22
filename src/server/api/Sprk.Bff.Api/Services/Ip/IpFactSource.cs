@@ -72,7 +72,7 @@ internal sealed class IpFactSource : IIpFactSource
         "sprk_languagecode", "sprk_claimscount", "sprk_applicationnumbernorm", "sprk_publicationnumbernorm", "sprk_registrationnumbernorm",
         "sprk_internationalnumbernorm", "sprk_identitynumbernorm", "sprk_identitydiscriminator", "sprk_annuityproviderid",
         "sprk_approvedbyuserid", "sprk_approvedbycontactid", "sprk_approvedtofileon", "sprk_filingbatchid", "sprk_targetfilingdate",
-        "sprk_renewalinstruction", "sprk_renewalinstructionfromperiod", "sprk_renewalservicestartdate",
+        "sprk_renewalinstruction", "sprk_renewalinstructionfromperiod", "sprk_renewalservicestartdate", "sprk_renewalscope",
     ];
 
     /// <summary>The renewal columns read: the period state, and (task 063, uac-r2 pass 1 F2) the creator columns the history is judged by.</summary>
@@ -349,10 +349,10 @@ internal sealed class IpFactSource : IIpFactSource
         var families = subject.FamilyId is { } familyId
             ? (await ByIdsAsync(FamilyTable, "sprk_ipfamilyid",
                 ["sprk_iptype", "sprk_firstfilingrightid", "sprk_earliestprioritydate", "sprk_clientid", "sprk_renewalinstruction",
-                    "sprk_renewalinstructionfromperiod", "sprk_renewalservicestartdate"], [familyId], ct).ConfigureAwait(false))
+                    "sprk_renewalinstructionfromperiod", "sprk_renewalservicestartdate", "sprk_renewalscope"], [familyId], ct).ConfigureAwait(false))
                 .Select(e => new IpFactFamily(e.Id, Opt(e, "sprk_iptype"), Ref(e, "sprk_firstfilingrightid"), Date(e, "sprk_earliestprioritydate"),
                     Ref(e, "sprk_clientid"), Opt(e, "sprk_renewalinstruction"), Int(e, "sprk_renewalinstructionfromperiod"),
-                    Date(e, "sprk_renewalservicestartdate"))).ToDictionary(r => r.Id)
+                    Date(e, "sprk_renewalservicestartdate"), Opt(e, "sprk_renewalscope"))).ToDictionary(r => r.Id)
             : new Dictionary<Guid, IpFactFamily>();
 
         var classes = (await WhereAsync("sprk_iptrademarkclass",
@@ -546,6 +546,7 @@ internal sealed class IpFactSource : IIpFactSource
         RenewalInstruction = Opt(e, "sprk_renewalinstruction"),
         RenewalInstructionFromPeriod = Int(e, "sprk_renewalinstructionfromperiod"),
         RenewalServiceStartDate = Date(e, "sprk_renewalservicestartdate"),
+        RenewalScope = Opt(e, "sprk_renewalscope"),
     };
 
     private static IpFactLink LinkOf(Entity e) => new(

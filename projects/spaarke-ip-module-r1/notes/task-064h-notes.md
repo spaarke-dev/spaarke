@@ -79,7 +79,7 @@ W3 has both paths, so it writes the zone on both:
 
 M3 note: `TheUpdateRecordNode_IsRefused` still passes on M3, because the renewal's update allow-list (`IpRenewalRules.RefuseNotUserEditable`) refuses the column first. That is the layered design, not a gap: the registry entry is what the generic app-only and mapping paths read.
 
-### Verification (zone commit)
+### Verification (zone commit; items 2 and 3 are below)
 
 - `dotnet build src/server/api/Sprk.Bff.Api/`: 0 warnings, 0 errors.
 - `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter "FullyQualifiedName~Ip|FullyQualifiedName~DecisionRecordWriter|FullyQualifiedName~OntologyWriter"`: 11,628 passed, 0 failed, 10 skipped.
@@ -99,6 +99,20 @@ Requested by rules task 405 (coordinator, 2026-12-21); its own commit.
 Tests: `IpRenewalPeriodWriterTests.Scope` (Off on the right; Off on the family only; an Off family with an Engine-managed or Monitor-only right, which wins and writes; Off right with an Engine-managed family; an unknown value on the right and on the family only; Engine-managed, Monitor only and no scope write; an open period re-sent after Off is refused and not updated) and a theory over `ScopeProblem` in `IpRenewalPeriodRulesTests`.
 
 Mutants: (a) the check dropped: 6 fail in `IpRenewalPeriodWriterTests`; (b) family resolved over right (`ResolveRenewalScope(familyScope, rightScope)`): 8 fail (4 in the rules theory, 4 in the writer tests).
+
+## 3. The fact document exposes the resolved `renewalScope` (contract 1.5.0)
+
+Pulled forward from 064c at the coordinator's request (rules task 405 reads it); its own commit.
+
+- **Shape.** `renewalScope { code: ENGINE_MANAGED | MONITOR_ONLY | OFF, source: RIGHT | FAMILY | DEFAULT }`, a new top-level member of the fact document (`IpFactReadModel.RenewalScope`). The code comes from the same helper as W3 and W5, `IpFactCodes.ResolveRenewalScope` (right wins, then family, then Engine-managed), mapped by the new `IpFactCodes.RenewalScopeCode`. An unknown option value is `OFF`, with the source of the level that held it. The source is `RIGHT` when the right holds any value, else `FAMILY` when the family does, else `DEFAULT`. The procedural parent is not a scope level (unlike the instruction).
+- **Reads.** `IpFactSource` selects `sprk_renewalscope` on the right and the family (`IpFactRight.RenewalScope`, `IpFactFamily.RenewalScope`; the family record gets it as an optional last positional parameter so existing constructions compile).
+- **Version.** `IpFactReadModel.ContractVersion` is now `"1.5.0"` (tests that pinned `1.4.0` were updated).
+- **Contract doc** `notes/ip-fact-contract-v1.md` is MINOR 1.5.0: header and status; §1.12 new "Provider scope" table (and the section 1.13 example); §2.4 what scope does to the completion raise; §3.3 the Scope row (W3 refuses Off with `ip_renewal.scope_off`, Monitor only writes) and the result kinds; §3.6 W5's standing entry uses the same helper (Off refused, Monitor only decides nothing) and the error list; a 1.5.0 change-log row (awaiting the rules engine session's acknowledgement).
+- **Not in 1.5.0.** `task-064-notes.md` also lists, for 1.5.0, the engine-side `StandingDecision` cross-check and `renewalInstruction.belowFromPeriod`, and the `IpRenewalCompletion` gateway work. Those belong to other 064 slices and were not done here; the change-log row says so. The `content/docketing/golden/facts/*.json` fixtures (contract 1.3.0, rules-engine content) were not touched.
+
+Tests: `IpFactReadModelTests` (a theory over the 13 combinations of right and family value, including each code, each source and the unknown value on either level; and a loop that checks the document against `ResolveRenewalScope` and against W3's `ScopeProblem` for every input pair, so the document and the W3 refusal cannot disagree); the document key list and version; `IpFactSourceRowMappingTests` (the right's and the family's `sprk_renewalscope` columns are selected and mapped; the right wins) and the endpoint contract test's version.
+
+Mutants (all caught, then restored): family resolved over right (6 fail); unknown value not OFF (7 fail); source resolved family-first (5 fail); right's column unmapped in the source (2 fail); family's column unmapped (1 fail).
 
 ## Live steps pending (nothing here was applied)
 

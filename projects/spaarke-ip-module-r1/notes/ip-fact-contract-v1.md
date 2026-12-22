@@ -1,10 +1,10 @@
-# IP fact contract — v1.4.0 (IP module ↔ rules engine)
+# IP fact contract — v1.5.0 (IP module ↔ rules engine)
 
-> **Contract version**: `1.4.0` · **Status**: agreed by both sessions (2026-12-08; 1.4.0 requested by the rules engine for its task 203 drafts) · **Date**: 2026-12-08
+> **Contract version**: `1.5.0` · **Status**: 1.0.0–1.4.0 agreed by both sessions (2026-12-08; 1.4.0 requested by the rules engine for its task 203 drafts); 1.5.0 (provider scope, IP task 064h) pending the rules engine session · **Date**: 2026-12-21
 > **Owner (producer side)**: `spaarke-ip-module-r1` (record shape, integrity, the BFF write path for IP tables)
 > **Consumer**: `spaarke-rules-engine-r1` (fact resolver, `CreateFamilyMembers`, `CycleSchedule`, executor)
 > **Sources**: IP design v0.4.2 §5, §8, §9.3, §11, §11.1 (v0.4.2 adds §5.3 identity, §5.5.5 stages and closed reasons, §8 run key, duplicate check and filing-plan facts); spec FR-21, FR-23; rules engine design v0.5.2 §5.3, §6.7, §8.6–§8.8, §14.1 (read, not edited)
-> **Agreed by rules engine session**: ☑ 1.0.0–1.2.0, 2026-12-08 (its commits a2b8539bf7, 2347620685) · ☑ 1.3.0, 2026-12-08 (its commit 8d14e254ad)
+> **Agreed by rules engine session**: ☑ 1.0.0–1.2.0, 2026-12-08 (its commits a2b8539bf7, 2347620685) · ☑ 1.3.0, 2026-12-08 (its commit 8d14e254ad) · ☐ 1.5.0 (§1.12 `renewalScope`, §3.3, §3.6; requested by rules task 405)
 > **Consumed by**: IP tasks 061 (fact read model), 062 (seam + stub engine), 063 (renewal output endpoint), 064 (pay/abandon, provider scope)
 
 ---
@@ -37,7 +37,7 @@ One document per right, read **as of** a timestamp. The engine's fact resolver (
 
 | Fact | Type | Source | Basis |
 |---|---|---|---|
-| `contractVersion` | string (semver) | constant `1.4.0` | §7 |
+| `contractVersion` | string (semver) | constant `1.5.0` | §7 |
 | `asOf` | UTC timestamp | read time | Bitemporal evaluation (rules engine §7.1) |
 | `referenceRelease` | string | content version of the filing-type, stage, closed-reason and link-type reference rows used (NFR-08) | §11.1 "filing types are versioned"; static analysis tests rules against a release |
 | `rightId` | guid | `sprk_ipright.sprk_iprightid` | §11 |
@@ -222,6 +222,15 @@ Only the normalised numbers are exposed, produced by the one shared normaliser (
 | `renewalInstruction.serviceStartDate` | date or null | `sprk_renewalservicestartdate` *(proposed)*; periods due before it resolve to `PAID_OTHER_CHANNEL` | §9.4 |
 | `parent.lastPaidPeriod`, `parent.lastPaidOn` | int or null, date or null | the procedural parent's latest recorded renewal with outcome paid | §9.4: inherited paid terms are computed by `CycleSchedule` |
 
+**Provider scope (1.5.0; IP task 064h, pulled forward from 064c; rules task 405).** Resolved by the BFF from `sprk_renewalscope` (global choice `sprk_iprenewalscope`: Engine-managed 659490000, Monitor only 659490001, Off 659490002) by ONE helper, `IpFactCodes.ResolveRenewalScope`, which W3 (§3.3) and W5 (§3.6) also use, so the document, the writes and the standing path never disagree.
+
+| Fact | Type | Source | Basis |
+|---|---|---|---|
+| `renewalScope.code` | code: `ENGINE_MANAGED` · `MONITOR_ONLY` · `OFF` | the right's own value, else its family's, else `ENGINE_MANAGED`. **An unknown option value is `OFF`** (fail closed: nothing is planned or decided on a value the BFF does not know) | §9.3; rules engine §14.1, FR-22, FR-26 |
+| `renewalScope.source` | code: `RIGHT` · `FAMILY` · `DEFAULT` | which level supplied the value (for an unknown value, the level that held it). Unlike `renewalInstruction`, the procedural parent is not a level: a parent's scope never reaches a child | |
+
+What the engine does with it is the engine's (rules engine R6): `OFF` plans nothing; `MONITOR_ONLY` writes the row and the due and grace Tasks but no instruction Task and ignores the standing decision; a missing `renewalScope` plans nothing. An explicit `RIGHT` or `FAMILY` value beats the engine's own settings, and `DEFAULT` defers to them (FR-26). The BFF backs the `OFF` case up at W3 (§3.3). A scope change leaves existing open Tasks until the engine recalculates.
+
 **The right's own renewal state (1.3.0; rules engine G-2).** Derived on read from the right's `sprk_iprenewal` rows; null when the right has no renewal row the history counts. **Which rows count (1.4.0 clarification, task 063, owner 2026-12-17):** only rows the application wrote (`createdby` the BFF identity, `createdonbehalfby` empty) at a W3 id (the deterministic id of right, design item and period); a row's period is the one its id encodes, never its stored number. A row a person created, and an application row at no W3 id, count for nothing (imported history, task 070, is re-decided with its writer). One judgement serves the read model and W3 (`IpRenewalHistory`).
 
 | Fact | Type | Source | Basis |
@@ -242,7 +251,7 @@ Only the normalised numbers are exposed, produced by the one shared normaliser (
 
 ```json
 {
-  "contractVersion": "1.4.0",
+  "contractVersion": "1.5.0",
   "asOf": "2027-03-01T09:00:00Z",
   "referenceRelease": "ip-ref-2027.1",
   "rightId": "5b1c2d3e-0000-4000-8000-000000000101",
@@ -264,7 +273,8 @@ Only the normalised numbers are exposed, produced by the one shared normaliser (
   "family": { "id": "…", "firstFilingRightId": "…", "earliestPriorityDate": "2025-05-30", "clientId": "…" },
   "numbers": { "applicationNormalised": "18123456", "publicationNormalised": null, "registrationNormalised": null, "internationalNormalised": "PCTUS2025012345",
                "identityNumber": "18123456", "identityDiscriminator": "BASE" },
-  "planning": { "approvedByKind": "USER", "approvedById": "…", "approvedOn": "2026-11-02", "filingBatchId": "…", "targetFilingDate": "2026-11-30" }
+  "planning": { "approvedByKind": "USER", "approvedById": "…", "approvedOn": "2026-11-02", "filingBatchId": "…", "targetFilingDate": "2026-11-30" },
+  "renewalScope": { "code": "ENGINE_MANAGED", "source": "DEFAULT" }
 }
 ```
 
@@ -309,7 +319,7 @@ The raise happens **after the right's change set commits**, never inside it, so 
 
 | Field | Type | Meaning |
 |---|---|---|
-| `contractVersion` | string | `1.4.0` |
+| `contractVersion` | string | `1.5.0` (the contract version; the payload is otherwise unchanged) |
 | `actionTypeCode` | code | The engine catalog's Action type code for this trigger. Who supplies it, and whether it varies by filing type or purpose: **OQ-4** |
 | `trigger` | code: `CREATED` · `CONFIRMED` | §2.1 |
 | `rightId` | guid | The new or confirmed right |
@@ -344,6 +354,8 @@ The next renewal period starts only from the previous period's completion Action
 Payload `IpRenewalCompletion`: `contractVersion`; `renewalId`; `rightId`; `designItemId` (or null); `periodNumber`; `outcomeKind`; `outcomeCode` (the row's outcome); `baseDate` (paid date, or the decision date for a lapse); `actorKind` (`USER` · `STANDING_INSTRUCTION`); `decisionRecordId` (or null); `occurredAt`; `idempotencyKey` = `{renewalId}:{outcomeKind}`. The engine maps `outcomeKind` + the right's renewal task type to its Action type code, and treats a completion Action it already recorded from the task close for the same period as the same intent (no second Action).
 
 Raised after the change set commits, like §2.1. No-engine behaviour is §2.3.
+
+**Provider scope (1.5.0, task 064h).** A right whose resolved `renewalScope` is `OFF` has no period written (W3 refuses it, §3.3), and the standing path decides nothing for it (W5 refuses `ip_renewal.scope_off`, §3.6), so no §2.4 raise starts from it. `MONITOR_ONLY` still writes and records periods (a user's decision, a payment or the service-start rule can make a row terminal and raise §2.4 as usual); only the standing path stays silent.
 
 **Counting (1.4.0 clarification, task 063, owner 2026-12-17).** A recorded row covers its period through its last period covered (period + `sprk_periodscovered` − 1; a block payment of several periods, W3's `throughPeriodNumber`), so `lastRecordedPeriod` and `lastPaidPeriod` count through it and the next period is the one after the block. Only rows the application wrote at a W3 id count (§1.12): a row a person created natively, or an application row at no W3 id, is never evidence that a period was recorded. The raise itself moves to IP task 064 (W5).
 
@@ -384,10 +396,10 @@ Every engine write carries the **stamps** of rules engine §7.3: `ruleKey`, `rul
 | Operation | `WriteIpRenewalPeriod` *(logical name)*: `IpRenewalPeriodWriter.WriteAsync` (task 063), an **in-process seam, no public endpoint** (owner OQ-2, 2026-12-08). Its caller pin is empty until rules task 405's renewal executor adds itself under uac-r2 review. App-only, no user identity; it takes no principal |
 | Payload | Built only from the engine's `RaiseRenewalIntent` and run (`IpRenewalPeriod.FromIntent`; uac-r2 ruling 2b): `rightId`; `designItemId` (guid or null; null until rules task 405 resolves the intent's design item); `periodNumber` (int: annuity year or renewal term number); `throughPeriodNumber` (int or null: the last period a block payment covers; stored as `sprk_periodscovered` = through − period + 1, else 1); `periodKind` (code: `ANNUITY` · `RENEWAL_TERM` · `MAINTENANCE`; used in the row's name only); `basisDate` (date) + `basisDateKind` (code: `FILING` · `GRANT` · `REGISTRATION` · `IR_DATE` · `EXPIRY`); `dueDate`, `graceEndDate`, `instructionDeadline` (dates); `rightNextRenewalDate` (date, = the due date); `paidOtherChannel` (bool or null: the period is written recorded at once, outcome Paid by another channel, 1.2.0); stamps (rule key and version; release and run id are logged); the idempotency key is the engine's intent id. **No `tasks` and no `classIds`** (1.4.0 clarification, owner 2026-12-17): the renewal's Tasks are the engine's own CreateTask intents (W1), and the classes are read from the right |
 | BFF does, in one operation | Writes the `sprk_iprenewal` row (design §9.2 "what" and "when" groups) and `sprk_ipright.sprk_nextrenewaldate` in one transaction (WP-4). The family stamp and the owner (the IP owner rule, secure-if-any) are set at create. **No `sprk_event` task**: the engine writes them |
-| Result kinds | `Written` (a new row); `Updated` (the open period's engine-only fields, or a re-asserted next renewal date); `AlreadyWritten` (a re-send with the same values); `Refused(code)` (final; Warning), for example `ip_renewal_period_not_open`, `ip_renewal.period_recorded`, `ip_renewal.id_foreign`, `ip_renewal.right_unavailable`, `ip_renewal.payload_invalid`; `Unavailable(code)` (retryable; Warning): `ip_renewal.busy`, `ip_renewal.unavailable`. Logs carry ids and codes only |
+| Result kinds | `Written` (a new row); `Updated` (the open period's engine-only fields, or a re-asserted next renewal date); `AlreadyWritten` (a re-send with the same values); `Refused(code)` (final; Warning), for example `ip_renewal_period_not_open`, `ip_renewal.period_recorded`, `ip_renewal.id_foreign`, `ip_renewal.right_unavailable`, `ip_renewal.payload_invalid`, `ip_renewal.scope_off` (1.5.0); `Unavailable(code)` (retryable; Warning): `ip_renewal.busy`, `ip_renewal.unavailable`. Logs carry ids and codes only |
 | Invariant | At most **one open (not yet recorded) period** per (right, design item). A write for another period while one is open is refused (`ip_renewal_period_not_open`); a period at or below `lastRecordedPeriod` (counted through the periods covered, §2.4) is refused (`ip_renewal.period_recorded`). A re-send of the same period with the same values is a no-op. A recalculated date for the open period updates that row (OQ-8: update). Only rows the application wrote at a W3 id count (§1.12) |
 | Engine-only fields | Period, periods covered, basis date and kind, due date, grace end, instruction deadline, original due date, rule stamps, the design item and the right's next renewal date. **Users** edit the payer, money, agent confirmation and basis facts only (owner 2026-12-17, question A); decision, outcome and pipeline go only through W5 (§3.6). The BFF refuses every other column on the generic update (`ip_renewal_column_not_user_editable`), and refuses a generic create or delete of a renewal |
-| Scope | The right's annuity provider and the record scope can switch renewal creation off or to "monitor only" (rules engine §14.1, FR-22). The engine applies scope **before** it writes; what "monitor only" writes, if anything, is OQ-6 |
+| Scope (1.5.0) | The right's provider scope (§1.12 `renewalScope`: the right's own value, else the family's, else Engine-managed; an unknown value is Off) can switch renewal creation off or to "monitor only" (rules engine §14.1, FR-22, FR-26). The engine applies scope **before** it writes. W3 is the backstop for the record level: a resolved scope of **Off is refused, final, `ip_renewal.scope_off`**, on every path (a new period, an update, a re-send), nothing written. **Engine-managed and Monitor only both write**: Monitor only still records the period (the row and its due and grace Tasks); it only decides nothing (W5, §3.6) and plans no instruction Task (the engine). W3 reads the scope as the application, with the same helper as the fact document, after it reloads the right |
 | No rules here | The IP module validates shape and integrity only. It holds no renewal rules and does not compute any date (FR-21, D-IP-04) |
 
 ### 3.4 W4 — The completion Action starts the next period
@@ -409,9 +421,9 @@ The chain that turns a recorded renewal into the next period. Every step is eith
 | Operation | `RecordIpRenewalDecision` *(logical name)*: the single path for a renewal's decision, outcome and pipeline fields from a decision closure |
 | Caller | The engine's `decision` closure on the renewal's instruction task (rules engine §8.7), after it has written the Decision Record entry |
 | Payload | `renewalId`; `decision` (`PAY` · `ABANDON` · `HOLD`); `decisionRecordId`; `actorKind` (`USER` · `STANDING_INSTRUCTION`); `actorId` (guid or null); `reason` (required for `ABANDON`); `occurredAt`; `idempotencyKey` = `{renewalId}:{decision}:{decisionRecordId}` |
-| BFF does | Sets the decision and pipeline fields (pay → instructed pay; abandon → abandoned), applies provider scope, and raises §2.4 when the outcome becomes terminal. It never changes engine dates (W3 owns those) |
+| BFF does | Sets the decision and pipeline fields (pay → instructed pay; abandon → abandoned), applies provider scope, and raises §2.4 when the outcome becomes terminal. It never changes engine dates (W3 owns those). **Provider scope (1.5.0):** the standing-instruction entry resolves the scope as W3 does (§3.3): Off is refused (`ip_renewal.scope_off`, final), Monitor only decides nothing (not an error); a person's decision through the closure entry is not a standing decision and is not held back by scope |
 | No task (auto-pay, do not renew) | IP writes the Decision Record entry itself (actor = standing instruction) and runs the same operation internally |
-| Errors | `ip.renewal.notFound`, `ip.renewal.reasonRequired`, `ip.renewal.decisionClosed` (the row is already terminal) |
+| Errors | `ip.renewal.notFound`, `ip.renewal.reasonRequired`, `ip.renewal.decisionClosed` (the row is already terminal), `ip_renewal.scope_off` (1.5.0; the standing entry only) |
 
 ### 3.5 Writes the engine never makes
 
@@ -456,6 +468,7 @@ The contract carries **no** title, short title, mark text or name, goods and ser
 | 1.4.0 (clarification, task 063) | 2026-12-17 | No version change (the members and operations stay; W3 is in-process, not yet called). §3.3 W3: no `tasks` (the engine's own CreateTask intents write the renewal's Tasks) and no `classIds`; `throughPeriodNumber` (stored as `sprk_periodscovered`) and `paidOtherChannel` added; result kinds stated; users edit payer, money, agent confirmation and basis facts only. §2.4 and §1.12: `lastRecordedPeriod` and `lastPaidPeriod` count through the periods covered, and only rows the application wrote at a W3 id count | ☑ owner 2026-12-17 (renewal Tasks are the engine's; question A); rules engine answer 2026-12-17 (payload); uac-r2 agreed the split |
 | 1.4.0 (clarification, fix round 1) | 2026-12-13 | No version change. Section 1.14a states the hidden-looks-like-absent rule of the caller-scoped read (uac-r2 ruling 2a); section 1.11 states `ownership.share` as a 0 to 100 percentage; the H1 reads 1.4.0 | ☑ share unit agreed with the rules engine 2026-12-13; the rule changes no member |
 | 1.4.0 (PATCH clarification, B3) | 2026-12-19 | Wording only; no member, field or payload change, so the version number stays. §2.1 CONFIRMED is "a committed move from a not-active lifecycle (Planned, Closed or none) into an active one", so a Closed right reopened into an active stage needs its base date and raises CONFIRMED, as leaving Planned does; the BFF still writes at most one creating Action per right (a reopen of a right that has one reuses its id). Source: owner rule 2026-12-17 (an active right has its date), uac-r2 item 4 | ☐ rules engine session to acknowledge (no payload change; it may see a CONFIRMED for an Action id it already evaluated, which is a no-op there) |
+| 1.5.0 | 2026-12-21 | MINOR, IP task 064h (rules task 405 needs it). Optional fact `renewalScope { code: ENGINE_MANAGED · MONITOR_ONLY · OFF, source: RIGHT · FAMILY · DEFAULT }` (§1.12): the right's value, else the family's, else Engine-managed; an unknown value is `OFF`. W3 refuses a resolved scope of `OFF` with the final `ip_renewal.scope_off` (§3.3; Monitor only still writes); W5's standing entry uses the same helper (§3.6); §2.4 states what scope does to the raise. **Not in 1.5.0** (still to come in later 064 slices, listed in `task-064-notes.md`): the engine-side `StandingDecision` cross-check, `renewalInstruction.belowFromPeriod`, and the `IpRenewalCompletion` gateway changes | ☐ rules engine session to acknowledge (it must read `renewalScope`; a missing member means "plans nothing", R6) |
 
 **Candidates for a later minor version** (not in design §11; add only when a rule needs them): patent term adjustment and extension days (§6.2 says they are columns), examination-request date, number of independent claims, US trademark register (principal or supplemental), office status code and date, firm reference number.
 

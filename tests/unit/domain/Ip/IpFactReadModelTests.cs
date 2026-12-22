@@ -12,7 +12,7 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Domain.Ip;
 
 /// <summary>
-/// spaarke-ip-module-r1 task 061 (FR-21, FR-23; fact contract 1.4.0): the fact read model's rules. Domain-logic tests (ADR-038): the builder
+/// spaarke-ip-module-r1 task 061 (FR-21, FR-23; fact contract 1.5.0): the fact read model's rules. Domain-logic tests (ADR-038): the builder
 /// takes already-read rows and a time, so nothing is mocked and nothing does I/O. The worked examples (patent, Madrid, Hague and EU design)
 /// run over <c>tests/fixtures/ip-module</c>, converted to rows by the one adapter at the bottom of this file, so the fixtures and the document
 /// cannot drift apart; the engine's own reader (<see cref="IpFactDocument"/>) reads every document built here.
@@ -35,7 +35,7 @@ public class IpFactReadModelTests
     {
         var doc = Fixtures.Build("patent-family.json", "pat-us-ns", nationalPhaseEntry: "2026-07-20");
 
-        doc["contractVersion"]!.GetValue<string>().Should().Be("1.4.0");
+        doc["contractVersion"]!.GetValue<string>().Should().Be("1.5.0");
         doc["asOf"]!.GetValue<string>().Should().Be("2026-12-13T09:00:00Z");
         doc["ipType"]!.GetValue<string>().Should().Be("PATENT");
         At(doc, "filingType.code").Should().Be("US-PAT-NS");
@@ -223,10 +223,10 @@ public class IpFactReadModelTests
         doc.Select(p => p.Key).Should().BeEquivalentTo(
             "contractVersion", "asOf", "referenceRelease", "rightId", "ipType", "filingType", "office", "status", "dates", "entitySize", "markForm",
             "kindOfMark", "language", "claimsCount", "classes", "designItems", "parent", "parentChain", "designations", "links", "parties",
-            "family", "numbers", "planning", "renewalInstruction", "renewal", "linksPending");
+            "family", "numbers", "planning", "renewalInstruction", "renewalScope", "renewal", "linksPending");
         var element = JsonSerializer.SerializeToElement(doc);
         var read = IpFactDocument.Read(element);
-        read.ContractVersion.Should().Be("1.4.0");
+        read.ContractVersion.Should().Be("1.5.0");
         read.RightId.Should().Be(Guid.Parse(doc["rightId"]!.GetValue<string>()));
         read.FamilyId.Should().Be(Guid.Parse(doc["family"]!["id"]!.GetValue<string>()));
         read.ReferenceRelease.Should().Be("ip-ref-fixture.1");
@@ -388,6 +388,49 @@ public class IpFactReadModelTests
         (At(parent, "renewalInstruction.code"), At(parent, "renewalInstruction.source")).Should().Be(("DO_NOT_RENEW", "PARENT"));
         (At(family, "renewalInstruction.code"), At(family, "renewalInstruction.source")).Should().Be(("PAID_OTHER_CHANNEL", "FAMILY"));
         (At(none, "renewalInstruction.code"), At(none, "renewalInstruction.source")).Should().Be(("ASK", "DEFAULT"));
+    }
+
+    // =====================================================================================
+    // Task 064h (contract 1.5.0): renewalScope { code, source }, from the one helper W3 and W5 use
+    // =====================================================================================
+
+    private const long EngineManaged = IpFactCodes.RenewalScopeEngineManaged, MonitorOnly = IpFactCodes.RenewalScopeMonitorOnly, Off = IpFactCodes.RenewalScopeOff;
+
+    [Theory]
+    [InlineData(null, null, "ENGINE_MANAGED", "DEFAULT")]
+    [InlineData(EngineManaged, null, "ENGINE_MANAGED", "RIGHT")]
+    [InlineData(MonitorOnly, null, "MONITOR_ONLY", "RIGHT")]
+    [InlineData(Off, null, "OFF", "RIGHT")]
+    [InlineData(null, EngineManaged, "ENGINE_MANAGED", "FAMILY")]
+    [InlineData(null, MonitorOnly, "MONITOR_ONLY", "FAMILY")]
+    [InlineData(null, Off, "OFF", "FAMILY")]
+    [InlineData(EngineManaged, Off, "ENGINE_MANAGED", "RIGHT")] // the right wins over the family
+    [InlineData(MonitorOnly, Off, "MONITOR_ONLY", "RIGHT")]
+    [InlineData(Off, EngineManaged, "OFF", "RIGHT")]
+    [InlineData(123456789L, null, "OFF", "RIGHT")] // an unknown value fails closed, and says where it came from
+    [InlineData(null, 123456789L, "OFF", "FAMILY")]
+    [InlineData(EngineManaged, 123456789L, "ENGINE_MANAGED", "RIGHT")]
+    public void RenewalScope_ResolvesRight_ThenFamily_ThenEngineManaged_AndAnUnknownValueIsOff(long? right, long? family, string code, string source)
+    {
+        var doc = Fixtures.Build("patent-family.json", "pat-ep-up", rightScope: right, familyScope: family);
+
+        (At(doc, "renewalScope.code"), At(doc, "renewalScope.source")).Should().Be((code, source));
+        doc["renewalScope"]!.AsObject().Select(p => p.Key).Should().Equal("code", "source");
+    }
+
+    [Fact]
+    public void RenewalScope_IsTheValueW3AndW5Resolve_ForEveryInput()
+    {
+        foreach (long? right in new long?[] { null, EngineManaged, MonitorOnly, Off, 9 })
+        {
+            foreach (long? family in new long?[] { null, EngineManaged, MonitorOnly, Off, 9 })
+            {
+                var doc = Fixtures.Build("patent-family.json", "pat-ep-up", rightScope: right, familyScope: family);
+
+                At(doc, "renewalScope.code").Should().Be(IpFactCodes.RenewalScopeCode(IpFactCodes.ResolveRenewalScope(right, family)), $"{right}/{family}");
+                (At(doc, "renewalScope.code") == "OFF").Should().Be(IpRenewalPeriodRules.ScopeProblem(right, family) is not null, "W3 refuses exactly the Off the document names");
+            }
+        }
     }
 
     // =====================================================================================
@@ -717,7 +760,8 @@ public class IpFactReadModelTests
             long? familyInstruction = null,
             (bool IsRight, long Role, string Org, string From, string? To)[]? extraOwners = null,
             (int Period, long? Outcome, int? Covered)[]? coveredRenewals = null,
-            (int Period, long? Outcome, int? Covered)[]? parentCoveredRenewals = null, IEnumerable<IpFactRenewal>? extraRenewals = null)
+            (int Period, long? Outcome, int? Covered)[]? parentCoveredRenewals = null, IEnumerable<IpFactRenewal>? extraRenewals = null,
+            long? rightScope = null, long? familyScope = null)
         {
             using var json = JsonDocument.Parse(File.ReadAllText(System.IO.Path.Combine(FindFixtureDirectory(), file)));
             var root = json.RootElement;
@@ -735,6 +779,7 @@ public class IpFactReadModelTests
                 RenewalInstruction = rightInstruction?.Instruction,
                 RenewalInstructionFromPeriod = rightInstruction?.FromPeriod,
                 RenewalServiceStartDate = rightInstruction is null ? null : DateOnly.Parse(rightInstruction.Value.ServiceStart),
+                RenewalScope = rightScope,
             };
             rights[subjectId] = subject;
             if (parentKey is not null && parentInstruction is not null)
@@ -745,7 +790,7 @@ public class IpFactReadModelTests
             var firstFiling = Str(familyJson, "firstFiling");
             var family = new IpFactFamily(
                 Stable(familyKey), IpTypeValue(Str(familyJson, "type")!), firstFiling is null ? null : Stable(firstFiling),
-                Str(familyJson, "earliestPriorityDate") is { } d ? DateOnly.Parse(d) : null, Stable("client:" + familyKey), familyInstruction, null, null);
+                Str(familyJson, "earliestPriorityDate") is { } d ? DateOnly.Parse(d) : null, Stable("client:" + familyKey), familyInstruction, null, null, familyScope);
 
             var links = root.GetProperty("links").EnumerateArray().Select(LinkOf).ToList();
             var owners = OwnershipOf(root, familyKey, extraOwners);
