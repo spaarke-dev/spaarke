@@ -775,3 +775,47 @@ describe('worklist — registration (task 059)', () => {
     expect(resolved).toBe(require('../WorklistWorkspaceWidget').WorklistWorkspaceWidget);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Tests: docket-timeline - the docket timeline of an IP right or family (spaarke-rules-engine-r1 task 601)
+// ---------------------------------------------------------------------------
+
+describe('docket-timeline - registration (rules-engine task 601)', () => {
+  beforeEach(() => {
+    loadRegistrations();
+  });
+
+  it('is registered once, one tab per right or family', () => {
+    expect(registry.getAllWorkspaceWidgetTypes().filter((t: string) => t === 'docket-timeline')).toEqual([
+      'docket-timeline',
+    ]);
+    const meta = registry.getWorkspaceWidgetMetadata('docket-timeline');
+    expect(meta).toBeDefined();
+    expect(meta!.displayName).toBe('Docket timeline');
+    expect(meta!.allowMultiple).toBe(true);
+  });
+
+  it('its defaultOrder does not collide with any other registration', () => {
+    const order = registry.getWorkspaceWidgetMetadata('docket-timeline')!.defaultOrder;
+    const same = registry
+      .getAllWorkspaceWidgetTypes()
+      .filter((t: string) => registry.getWorkspaceWidgetMetadata(t)?.defaultOrder === order);
+    expect(same).toEqual(['docket-timeline']);
+  });
+
+  it('declares an explicit Assistant-contract opt-out with a reason (FR-15)', () => {
+    const declared = registry.getWorkspaceWidgetMetadata('docket-timeline')!.assistantContract as {
+      optOut?: boolean;
+      reason?: string;
+    };
+    expect(declared.optOut).toBe(true);
+    expect(declared.reason).toMatch(/rules timeline route/);
+    expect(registry.getWidgetAssistantContract('docket-timeline')).toBeUndefined();
+  });
+
+  it('resolves to the real DocketTimelineWidget, not the GenericTextWidget fallback', async () => {
+    const resolved = await registry.resolveWorkspaceWidget('docket-timeline');
+    expect(resolved).not.toBe(MockGenericText);
+    expect(resolved).toBe(require('../DocketTimelineWidget').DocketTimelineWidget);
+  });
+});

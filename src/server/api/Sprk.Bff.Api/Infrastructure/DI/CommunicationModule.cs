@@ -126,7 +126,8 @@ public static class CommunicationModule
         services.AddSingleton<ApprovedSenderValidator>();
         services.AddSingleton<CommunicationService>();
         // ISS-010 part E (#3184; spec ADR Tensions, ADR-052 row): the deferred post-send work of a decision email, ONE ADR-004 job on
-        // the main queue (ServiceBusJobProcessor), scoped like the other queue handlers.
+        // the main queue (ServiceBusJobProcessor), scoped like the other queue handlers. It also runs the enrichment of an email saved
+        // from Outlook (EmailUploadCaptureService queues it; spaarkeai-word-add-in-r1 task 165).
         services.AddScoped<IJobHandler, CommunicationPostSendJobHandler>();
         // Budget Inquiry executor (ontology task 070): called by the decision commit route; scoped because it holds the
         // caller's IDataverseUserClient. The sender delegates to the singleton CommunicationService above.
