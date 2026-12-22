@@ -22,6 +22,7 @@ Branch `work/spaarke-rules-engine-r1-t405`, based on `work/spaarke-ip-module-r1`
    - **Closed (659490003).** The run is Completed with `Execution = Skipped / rules.subject.inactive` and the diagnostic `SubjectInactive` (Info). Nothing is planned or stored, and the executor is never called, so no W3 call happens.
    - **Other values.** Planned, Pending, In force and a null lifecycle evaluate as before. A missing row (NotFound) also evaluates as before; the facts read then decides.
    - **A faulted read** gives a retryable `rules.subject.unavailable`, and the final delivery writes the run as Failed.
+   - **A resumed run (review F1).** A redelivery of a run whose earlier delivery began executing is also a rule job running, so `ResumeStoredPlanAsync` reads the lifecycle first. On Closed it completes the run without executing the stored plan again. It keeps the stored Execution, so `MayOverwriteBegunRun` still holds, and adds `SubjectInactive` to the stored diagnostics, keeping room for it under the 100 cap. A faulted read is retried, and the stored Execution is kept.
    - **statecode is never read.** A test shows that a right with Closed lifecycle and statecode Active is skipped, and that In force with statecode Inactive is evaluated.
 2. **Scope "off".** The engine does not read `sprk_renewalscope`. W3 on this branch has no scope refusal yet; `ip_renewal.scope_off` exists only in W5's rules. The handler passes any W3 `Refused` code through unchanged, so scope off maps to Refused with IP's code once IP adds it to W3. A test proves the pass-through with IP's real refusals: `design_item_unsupported`, and `right_unavailable` for an inactive right.
 3. **Monitor-only is not in this slice.** The instruction Task is a separate `CreateTask` intent (`period:N/instruction`) that the planner emits. Dropping it needs a scope fact (contract 1.5.0), which is task 405c. That must land before the IP module merges to master.
@@ -35,7 +36,7 @@ Branch `work/spaarke-rules-engine-r1-t405`, based on `work/spaarke-ip-module-r1`
    | NotDecided | `Refused(rules.renewal.unexpected_outcome)` |
 
    The switch is exhaustive. `#pragma warning disable CS8524` covers only an unnamed enum value, so CS8509 still fires under `-warnaserror` if IP adds a named member.
-5. **Office zone.** `RaiseRenewalHandler.OfficeZoneOf(request, intent)` resolves the zone from the period's trace, the same way `PlanExecutor.OfficeZoneOf` does for the period's /due Task: the release calendar the due date rolled on, otherwise the plan's one zone. With no trusted calendar it gives no zone and a code; it never falls back to UTC. A test asserts it equals the executor's answer for the same trace.
+5. **Office zone.** `PlanExecutor.OfficeZoneOf` now takes any `PlanIntent` (review F2); its `CreateTaskIntent` callers are unchanged. `RaiseRenewalHandler.OfficeZoneOf` is a one-line call to it, and the copy is gone. It resolves the zone from the period's trace, the same way as for the period's /due Task: the release calendar the due date rolled on, otherwise the plan's one zone. With no trusted calendar it gives no zone and a code; it never falls back to UTC. A test asserts it equals the executor's answer for the same trace.
    - **Not passed yet.** `FromIntent` has 4 parameters on this branch (IP 064h adds `officeZoneId`). A test fails when that parameter appears.
    - **Follow-up for 064h:** pass `OfficeZoneOf(request, intent).ZoneId` and update `TheZone_IsNotWrittenYet`.
 6. **Pins.** Both allow-lists are exactly the handler's `ApplyAsync` signature.
@@ -70,6 +71,8 @@ Seeded checks, with each file restored byte-identical afterwards (checked with `
 
 - **W3 write disabled.** `_writer.WriteAsync` was replaced with a fake Written result. 9 of the 24 `RaiseRenewalHandlerTests` failed: every test that observes the write, the refusal, Unavailable, idempotency or compensation. The 15 that passed are the mapping, zone and gate tests, which do not depend on the write.
 - **Skip disabled.** The 2a0 call was short-circuited. 3 of the 10 `EvaluateActionJobHandlerSubjectStateTests` failed: Closed is skipped, lifecycle rather than statecode decides, and the unreadable lifecycle is retried. The 7 must-not-fire and unit tests passed, as expected.
+- **Resume skip disabled (review F1).** The `ResumeStoredPlanAsync` call was short-circuited. 2 of the then 14 skip tests failed: a resumed Closed run is not executed again, and a resumed unreadable lifecycle is retried. The resumed must-not-fire test and the cap test passed.
+- **Wrong run id to FromIntent (review K3).** `request.ActionEventId` was passed instead of `request.RunId`. The must-fire write test failed on the run id W3 logged.
 
 Results:
 
@@ -81,6 +84,9 @@ Results:
 | The four rules seam and auth classes (outside that filter: NotifyOutcomeSeam, NoticeGroupSeam, InteractiveAuth, TimelineAuth) | 75 passed, 0 failed |
 | The whole `Sprk.Bff.Api.Tests` assembly | 70336 passed, 5 failed, 47 skipped. None of the 5 is this task's; see "Failures not from this task" |
 | `dotnet test tests/Spaarke.ArchTests` | 3899 passed, 0 failed, including the updated W3 pin tests |
+| Review-fix re-run: filtered unit tests | 2401 passed, 0 failed (`-warnaserror` builds clean) |
+| Review-fix re-run: Rules seam and auth classes | 75 passed, plus FactResolverSeamTests 40 passed, 0 failed |
+| Review-fix re-run: ArchTests | 3899 passed, 0 failed |
 | `dotnet format whitespace . --folder --include <changed .cs> --verify-no-changes` | clean |
 
 Existing tests changed, with reasons:
@@ -98,18 +104,23 @@ These are classified from the files involved, not by running the base commit. No
 
 ## Known limits (K-class, not defects on a reachable path)
 
-- **K1, a resumed run is not re-checked.** If an earlier delivery already began executing, the run resumes its stored plan, and that plan was evaluated while the right was active. The skip runs only before an evaluation. *Scenario:* a right is closed between delivery 1 (which claimed two intents and then faulted) and delivery 2. Delivery 2 finishes the plan, and its W3 write can still succeed, because W3 checks statecode only.
+- **K1, an intent already being applied when the right closes completes.** The lifecycle is checked once per delivery, before execution (both the evaluation and the resume path), not before each intent.
 - **K2, the interactive commit has no lifecycle check.** `InteractiveRulesService.CommitAsync` executes plans without the job's skip. It is unreachable while RightSource is unset (uac-r2 condition e, `RightSourceWiringGuardTests`). If RightSource is ever wired, the skip has to be added there too (W3 and 405 go back to uac-r2 first anyway).
 - **K3, a right with no lifecycle evaluates.** This covers a right with no stage yet. Only 659490003 is "inactive", per the owner's wording "closed and no further work".
+- **K3, the release id passed to FromIntent is not asserted.** The run id is asserted through W3's own structured log (review K3). W3 neither writes nor logs `ReleaseId`, so asserting it needs a production seam; per the review it was skipped. Two things cover it instead: the handler passes `request.ReleaseId`, and the executor's request carries the job's stored release (`EvaluateActionJobHandlerResumeTests`).
 - **K4, the event-id range is now full.** 50519 is the last id of the documented rules-evaluation range (50500–50519). The next id there needs a new range.
 
 ## Out-of-scope findings, with failure scenarios
 
-1. **W3 checks the right's statecode, not its lifecycle (IP's code, `IpRenewalPeriodWriter`).** An IP close never changes statecode, so W3 would write a renewal row for a Closed right if any caller reached it. Today the only caller, this handler, is reached only through the job, which now skips Closed rights (with K1 and K2 as the remaining holes). *Scenario:* K1 above. *Proposed owner:* IP adds a lifecycle refusal to W3, which matches one owner per invariant. Filed here for the coordinator to raise with IP.
+1. **W3 checks the right's statecode, not its lifecycle (IP's code, `IpRenewalPeriodWriter`).** An IP close never changes statecode, so W3 would write a renewal row for a Closed right if any caller reached it. Today the only caller, this handler, is reached only through the job, which now skips Closed rights (with K1 and K2 as the remaining holes). *Scenario:* a future caller, or the interactive commit if RightSource is wired, reaches W3 for a Closed right and W3 writes the period. *Proposed owner:* IP adds a lifecycle refusal to W3, which matches one owner per invariant. Filed here for the coordinator to raise with IP.
 2. **Task 401 was marked done without its Q-IP-4043 skip.** 401's constraint deferred the skip, but `rules.subject.inactive` existed on no branch, including origin/master, until this task. *Scenario:* before this task, every Action on a Closed right was evaluated and executed. Recommendation: correct 401's completion note in TASK-INDEX and current-task.md. I did not edit these, because the coordinator owns them.
 3. **W3 has no scope-off refusal yet** (IP was asked on 2026-12-21). *Scenario:* until IP adds it, a scope-off right's renewal periods are written by W3. The handler needs no change; the refusal maps to Refused when it lands.
 
+## Publish size and CVE scan (review F4)
+
+- **Publish size,** measured by the caller (git archive, then a Release linux-x64 publish, zipped): the IP base 832a536902 is 45,047,774 bytes and 405a 60249e6956 is 45,050,416 bytes, a change of +2,642 bytes. That is far below the +5 MB justification threshold, and the total is below 55 MB.
+- **`dotnet list src/server/api/Sprk.Bff.Api package --vulnerable --include-transitive`:** "The given project `Sprk.Bff.Api` has no vulnerable packages given the current sources" (nuget.org, 2026-12-21). No package reference changed.
+
 ## Not done here
 
-- Publish-size delta and the CVE scan: the caller measures these.
 - `current-task.md` and `notes/task-405-split.md`: modified by the coordinator, not committed here.

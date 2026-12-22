@@ -385,8 +385,10 @@ internal sealed class PlanExecutor : IPlanExecutor
     /// gets none (uac-r2 K1-a, fails closed and counted). Exactly one zone id among them is the Task's; none, an unknown calendar or two zone
     /// ids (an alias and its canonical id count as two: K-c) give no zone, and so does an id <see cref="EngineEventColumns.ZoneIdProblem"/> refuses. It NEVER gives UTC or the server's zone,
     /// and never refuses the create: the code says why the zone is empty, for the count. Pure: the plan model is not changed (no plan hash change).
+    /// Task 405a (review F2): any intent's trace, so the RaiseRenewal handler resolves a renewal period's zone here too (its trace is its
+    /// <c>/due</c> Task's), never with a copy; the executor still stamps only rule Tasks.
     /// </summary>
-    internal static OfficeZoneDecision OfficeZoneOf(PlanExecutionRequest request, CreateTaskIntent intent)
+    internal static OfficeZoneDecision OfficeZoneOf(PlanExecutionRequest request, PlanIntent intent)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(intent);

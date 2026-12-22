@@ -86,6 +86,10 @@ public sealed class RaiseRenewalHandlerTests
         claim.IntentKey.Should().Be(intent.IntentId);
         claim.IsTask.Should().BeFalse();
         claim.Columns[PlanExecutor.NameColumn].Should().Be("Renewal: period 4-5 (EP-PAT-ANNUITY)");
+
+        // 405a review K3: the run id FromIntent was given is the request's (W3 logs the period's RunId; it writes and logs no release id).
+        _dataverse.Log.ValuesOf("RunId").Should().NotBeEmpty().And.OnlyContain(v => Equals(v, Run));
+        _dataverse.Log.ValuesOf("RightId").Should().OnlyContain(v => Equals(v, Right));
     }
 
     [Fact(DisplayName = "405a must-fire: a period paid by another channel is written recorded at once, and the right's next renewal date is left alone")]
@@ -451,12 +455,15 @@ public sealed class RaiseRenewalHandlerTests
 
         public int Queries => Volatile.Read(ref _queries);
 
+        /// <summary>W3's own log, with each entry's structured values (405a review K3: the period's RunId as W3 received it).</summary>
+        public StateLog<IpRenewalPeriodWriter> Log { get; } = new();
+
         /// <summary>W3 with its W5 standing hand-off, as IP's factory builds them (the test assembly is outside the construction pin's scan).</summary>
         public IpRenewalPeriodWriter Writer() => new(
             Entities.Object, new RecordOwnershipResolverDouble(), Lease,
             new IpRenewalDecisionWriter(Entities.Object, Lease, new NoEngineRenewalTaskConfirmation(), _ => Task.FromResult(RecordWriter),
                 (_, _) => Task.CompletedTask, TimeProvider.System, NullLogger<IpRenewalDecisionWriter>.Instance),
-            NullLogger<IpRenewalPeriodWriter>.Instance);
+            Log);
 
         private EntityCollection Query(QueryExpression q)
         {
@@ -519,6 +526,26 @@ public sealed class RaiseRenewalHandlerTests
             foreach (var (k, v) in source.Attributes)
                 copy[k] = v;
             return copy;
+        }
+    }
+
+    /// <summary>Captures each entry's structured values (the message template's named holes), never the formatted text.</summary>
+    private sealed class StateLog<T> : Microsoft.Extensions.Logging.ILogger<T>
+    {
+        private readonly ConcurrentQueue<IReadOnlyList<KeyValuePair<string, object?>>> _entries = new();
+
+        public IEnumerable<object?> ValuesOf(string name) =>
+            _entries.SelectMany(e => e).Where(kv => kv.Key == name).Select(kv => kv.Value);
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state,
+            Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (state is IReadOnlyList<KeyValuePair<string, object?>> values)
+                _entries.Enqueue(values.ToList());
         }
     }
 

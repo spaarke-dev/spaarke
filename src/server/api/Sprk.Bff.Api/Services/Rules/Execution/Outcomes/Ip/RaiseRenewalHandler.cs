@@ -140,48 +140,12 @@ internal sealed class RaiseRenewalHandler : IOutcomeHandler
     }
 
     /// <summary>
-    /// The office zone of the renewal period (uac-r2 405 binding), from trusted release data only: the calendars of the release the plan was
-    /// evaluated under (<see cref="PlanExecutionRequest.OfficeZones"/>), for the calendar the period's dates were rolled on. The resolution is
-    /// <see cref="PlanExecutor.OfficeZoneOf"/>'s, on the intent's own trace: the CycleSchedule evaluator builds the RaiseRenewal intent's trace
-    /// from the due date's trace, the same trace as the period's <c>/due</c> Task, so the period gets that Task's zone. The roll calendars of the
-    /// trace decide it; a due date no roll moved takes the plan's calendars; none, an unknown calendar, two zones or an id the pinned-TZDB check
-    /// refuses give no zone and a code. Never UTC or the server's zone; never a payload or a user-editable column. Pure.
+    /// The office zone of the renewal period (uac-r2 405 binding), from trusted release data only: <see cref="PlanExecutor.OfficeZoneOf"/>, the
+    /// one resolver, on the intent's own trace (405a review F2: no copy). The CycleSchedule evaluator builds the RaiseRenewal intent's trace from
+    /// the due date's trace, the same trace as the period's <c>/due</c> Task, so the period gets that Task's zone. Not passed to W3 until IP task
+    /// 064h adds <c>FromIntent</c>'s zone parameter; then <see cref="ApplyAsync"/> passes this <c>ZoneId</c>.
     /// </summary>
-    internal static OfficeZoneDecision OfficeZoneOf(PlanExecutionRequest request, RaiseRenewalIntent intent)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-        ArgumentNullException.ThrowIfNull(intent);
-        if (request.OfficeZones is not { } zones)
-            return new OfficeZoneDecision(null, PlanExecutor.OfficeZoneCalendarsUnavailableCode);
-
-        var rolled = intent.Trace.Steps.Select(step => step.Roll?.CalendarId).OfType<string>().Where(id => id.Length > 0)
-            .Distinct(StringComparer.Ordinal).ToList();
-        var calendars = rolled.Count > 0
-            ? rolled
-            : request.Plan.CalendarVersions.Select(CalendarIdOf).Distinct(StringComparer.Ordinal).ToList();
-        if (calendars.Count == 0)
-            return new OfficeZoneDecision(null, PlanExecutor.OfficeZoneNoCalendarCode);
-
-        var found = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var calendar in calendars)
-        {
-            if (!zones.TryGetValue(calendar, out var zone))
-                return new OfficeZoneDecision(null, PlanExecutor.OfficeZoneCalendarUnknownCode);
-            found.Add(zone);
-        }
-
-        if (found.Count != 1)
-            return new OfficeZoneDecision(null, PlanExecutor.OfficeZoneAmbiguousCode);
-        var id = found.Single();
-        return EngineEventColumns.ZoneIdProblem(id) is { } problem ? new OfficeZoneDecision(null, problem) : new OfficeZoneDecision(id, null);
-    }
-
-    /// <summary>The calendar id of a plan calendar entry (<c>USPTO 2027.1</c>: the text before the first space), as <see cref="PlanExecutor"/> reads it.</summary>
-    private static string CalendarIdOf(string entry)
-    {
-        var space = entry.IndexOf(' ', StringComparison.Ordinal);
-        return space < 0 ? entry : entry[..space];
-    }
+    internal static OfficeZoneDecision OfficeZoneOf(PlanExecutionRequest request, RaiseRenewalIntent intent) => PlanExecutor.OfficeZoneOf(request, intent);
 
     private static string PeriodText(RaiseRenewalIntent intent) =>
         intent.ThroughPeriodNumber is { } through && through != intent.PeriodNumber

@@ -51,8 +51,9 @@ public sealed record RunDiagnostic(
     IReadOnlyList<string>? StartStageCodes = null);
 
 /// <summary>What the executor did with the plan (<see cref="PlanExecutionResult"/>), as the run records it.</summary>
-/// <param name="State">The execution state name, or <c>NothingToExecute</c> when the plan has no intent.</param>
-/// <param name="Code">The executor's stable code, when it gave one.</param>
+/// <param name="State">The execution state name, or <c>NothingToExecute</c> when the plan has no intent, or <c>Skipped</c> (task 405a,
+/// Q-IP-4043) when the run's right is Closed and nothing was evaluated.</param>
+/// <param name="Code">The executor's stable code, when it gave one; <c>rules.subject.inactive</c> for a Skipped run.</param>
 /// <param name="Intents">Task 402: each intent's state in plan order (the partial state a retry resumes from). Null when nothing ran.</param>
 /// <param name="IntentsTruncated">True when <see cref="Intents"/> was cut to fit the run record (the applied ones are dropped first).</param>
 public sealed record RunExecution(string State, string? Code = null, IReadOnlyList<IntentOutcome>? Intents = null, bool IntentsTruncated = false);

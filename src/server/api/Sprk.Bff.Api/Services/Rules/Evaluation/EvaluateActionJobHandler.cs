@@ -467,7 +467,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         // evaluated again on the release applied now). Decided before the reset, which clears the stored plan.
         if (RunRecorder.ExecutionBegan(state))
         {
-            return await ResumeStoredPlanAsync(job, recorder, state, payload, rightId, correlationId, stopwatch, ct).ConfigureAwait(false);
+            return await ResumeStoredPlanAsync(job, recorder, state, entities, payload, rightId, correlationId, stopwatch, ct).ConfigureAwait(false);
         }
 
         var earlierPlanHash = state.PlanHash;
@@ -480,8 +480,8 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
 
         // 2a0. Task 405a (owner decision Q-IP-4043): a Closed right triggers no rule. Its lifecycle is read app-only now, before anything is
         //      read or evaluated: Closed ends the run Skipped (rules.subject.inactive), a read that faults is retried (never evaluated as active).
-        //      A resumed plan (above) was evaluated while the right was active and is not re-checked (EvaluateActionJobHandler.SubjectState.cs).
-        if (await SkipInactiveSubjectAsync(job, recorder, state, entities, rightId, stopwatch, ct).ConfigureAwait(false) is { } skipped)
+        //      A resumed plan (above) is checked the same way in ResumeStoredPlanAsync (EvaluateActionJobHandler.SubjectState.cs).
+        if (await SkipInactiveSubjectAsync(job, recorder, state, entities, rightId, resumesStoredPlan: false, stopwatch, ct).ConfigureAwait(false) is { } skipped)
         {
             return skipped;
         }
@@ -776,13 +776,19 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     /// A redelivery of a run whose earlier delivery began executing: the stored plan goes to the executor again with the release and settings
     /// version it was evaluated under (the executor finds the claims already made). Nothing is read or evaluated again. A stored plan that is
     /// missing, unreadable or not the one its hash names fails the run closed, never retried (<see cref="PlanLostCode"/>): executing another
-    /// plan would duplicate or contradict the effects already written.
+    /// plan would duplicate or contradict the effects already written. Task 405a (405a review F1, Q-IP-4043): first, a Closed right completes the
+    /// run without executing the plan again, keeping its stored execution state; a lifecycle read that faults is retried.
     /// </summary>
     private async Task<JobOutcome> ResumeStoredPlanAsync(
-        JobContract job, RunRecorder recorder, RulesRunState state, EvaluateActionPayload payload, Guid rightId, string correlationId, Stopwatch stopwatch,
-        CancellationToken ct)
+        JobContract job, RunRecorder recorder, RulesRunState state, IGenericEntityService entities, EvaluateActionPayload payload, Guid rightId,
+        string correlationId, Stopwatch stopwatch, CancellationToken ct)
     {
         state.ErrorCode = null;
+        if (await SkipInactiveSubjectAsync(job, recorder, state, entities, rightId, resumesStoredPlan: true, stopwatch, ct).ConfigureAwait(false) is { } skipped)
+        {
+            return skipped;
+        }
+
         if (StoredPlanOf(state) is not { } plan || state.ReleaseId is not { } releaseId || state.SettingsVersion is not { } settingsVersion)
         {
             // The stored execution state stays as it is, so a re-drive of this run fails the same way and never evaluates again.
