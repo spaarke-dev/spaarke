@@ -10,7 +10,7 @@ Sources: `task-064-notes.md` (the 064c bindings under "uac-r2 reviews of 064a", 
 |---|---|---|---|
 | OQ-1 | Scope through the instruction route or its own route **Agreed** (uac-r2): own route under `/api/ip/admin`, shared core; the admin role never bypasses Write | uac-r2 |
 | OQ-2 | Which rights a change "would decide" (the Write set) **Agreed** with known limit K (R1): the governed set (§2.3), app-only, Secure rights included; **the set and its size are never disclosed to the caller** (must-change, §2.3, §2.4) | uac-r2 |
-| OQ-3 | Cap on the governed set 250 acceptable for access (uac-r2); **the number is pending the owner** | owner |
+| OQ-3 | Cap on the governed set | **Decided (owner, 2026-12-22): no cap.** Any family size is accepted; checks run in parallel batches; duration is logged (ids, counts, ms) | owner |
 | OQ-4 | Re-judging inline or queued **Agreed**, with the eighth W5 pin; the payload carries the checked set (§3.2) | uac-r2 |
 | OQ-5 | A standing decision whose instruction no longer decides (now ASK, PAID_OTHER_CHANNEL or Monitor only) **Pending the owner.** Recommendation unchanged (withdraw). uac-r2: a withdrawal through the pinned entry, recorded, is fine for access | owner |
 | OQ-6 | Standing record citing a missing instruction record (legacy, imported) **Agreed**: cite null, counted; revisit fail-closed after DEF-40 is live | uac-r2 |
@@ -47,7 +47,7 @@ The job recomputes the hash from its payload and refuses final `ip_instruction.r
 |---|---|
 | OQ-1 | Agreed. The admin role never bypasses Write: the scope route checks Write exactly as the instruction route does |
 | OQ-2 | Agreed. **Known limit K:** a refusal (`ip_instruction.access_unverified`) reveals that SOME governed right is beyond the caller's Write, but not which one, nor whether it is hidden |
-| OQ-3 | 250 is acceptable for access; the number is the owner's call (pending) |
+| OQ-3 | No cap: the owner decided (2026-12-22). For access, an unbounded set is fine: every governed right is still checked, and an over-time request fails with nothing written. |
 | OQ-4 | Agreed, with the eighth W5 pin (§3.3) |
 | OQ-5 | Owner decision (pending). A withdrawal through the pinned entry, recorded, is fine for access |
 | OQ-6 | Agreed. Revisit fail-closed after DEF-40 goes live |
@@ -115,7 +115,7 @@ The writer's Global Write on `sprk_ipright` is scoped by the close's own column 
 | 1 | — | Parse the closed body | 400 `ip_instruction.invalid` |
 | 2 | caller | Read the target (right or family) as the caller: `versionnumber`, the instruction columns, set-on | 404 `ip_instruction.not_found` (unreadable and absent look the same) |
 | 3 | — | No-op: every named value already equals the stored one → **200, no body** (`ip_instruction.already_set` in the server log only): nothing written, no record, nothing disclosed | — |
-| 4 | app | Compute the **governed set** (§2.3), app-only reads | over the cap: 400 `ip_instruction.too_many_rights` (OQ-3; names no right) |
+| 4 | app | Compute the **governed set** (§2.3), app-only reads | no size cap (OQ-3); the Write checks run in parallel batches; a request that times out writes nothing |
 | 5 | caller | `GetCallerRightsForRecordsOrUnknownAsync` over the target + every governed right. Every answer must hold Write | any None or unknown: **403 `ip_instruction.access_unverified`**, one answer, names no right (NFR-01; same shape as `ip_close_access_unverified`) |
 | 6 | app | Stamp: `seton = IpRenewalDecisionKey.NextDecidedOn(now, stored seton)` (strictly increasing), `setby` = the caller's systemuser from **WhoAmI on the caller's OBO token** (as the probe resolves it), never from the body | — |
 | 7a | record writer | **Record first** (064a option (b); OQ-7): `DecisionRecordWriter.WriteIpInstructionDecisionAsync` creates the keyed record (§2.4) alone. Idempotent: a taken id finds the same record | fault with no record: 500 `ip_check_failed`, nothing changed |
@@ -124,7 +124,7 @@ The writer's Global Write on `sprk_ipright` is scoped by the close's own column 
 | 8 | app | Enqueue the re-judge job (§3), keyed by the record id, payload `{ recordId, governedRightIds, salt }` (app-only). A send failure never undoes the change: it is logged `ip_instruction.rejudge_not_queued` (ids), counted, and the W3 hand-off remains the backstop | — |
 | 9 | — | 200 `{ recordId, rejudgeQueued }`: no governed ids, no count (R1) | — |
 
-**No lease on the target.** The route takes no per-right lease (a family change would need up to 250). Correctness comes from three things: the version-conditional target write; W3 and W5 re-reading the levels under their own per-right lease; and the R7 cross-check (§5). §5.3 lists the interleavings.
+**No lease on the target.** The route takes no per-right lease (a family change can cover many rights). Correctness comes from three things: the version-conditional target write; W3 and W5 re-reading the levels under their own per-right lease; and the R7 cross-check (§5). §5.3 lists the interleavings.
 
 **OQ-7 (ruled, R1): record first, for both levels.** The record writer holds no Write on `sprk_ipfamily`, and the grant is not widened. Its Write on `sprk_ipright` is pinned to the close's columns, so it is not reused for a right either: one shape for both levels. Consequence: a record can exist without its change (7c lost the version race). That is safe because:
 - the record is append-only history, coded and counted;
@@ -145,7 +145,7 @@ A level governs a right when the right's resolution can reach that level for som
 - Scope route: the scope resolves right → family only (no parent level). The set is R (right target), or the rights in F with no own scope (family target).
 - **Alternative rejected:** "every right in the family". It refuses a person who lacks Write on a Secure right that has its own instruction, which the change cannot touch.
 
-**OQ-3 (cap).** The probe asks at most 4 at a time; about 100 ms each gives about 6 s at 250. Above 250 the change is refused with no partial write. Large Madrid/Hague families then set the instruction per right until the cap is reviewed. **Recommend 250.**
+**OQ-3 (no cap; owner, 2026-12-22).** The probe runs in parallel batches (degree set in code, e.g. 8), at about 100 ms per check: about 1.3 s per 100 rights, about 13 s for 1,000. Every governed right is checked; there is no partial write. The route logs the governed count and the probe duration (ids and numbers only, server-side) so a slow case is visible. If one ever nears the request timeout, the follow-up is to move the check into the job, not to cap.
 
 ### 2.4 The instruction change's own Decision Record
 
@@ -189,7 +189,7 @@ If OQ-5 is answered "no": a standing decision stays until a person changes it th
 ### 3.2 How it runs (OQ-4)
 
 - **A queued job, always:** `IpRenewalInstructionRejudgeJobHandler : IJobHandler` (ADR-004), job type `ip.renewal.instruction-rejudge`, payload `{ recordId, governedRightIds, salt }` (Service Bus, app-only; R1 option (b)). It runs app-only, as the BFF's identity, with no principal.
-  - Recommended over inline because a family change touches up to 250 rights at about 6 Dataverse calls each. One path covers both levels and keeps the request bounded.
+  - Recommended over inline because a family change can touch many rights at about 6 Dataverse calls each. One path covers both levels and keeps the request bounded.
   - Rejected: inline for a right, queued for a family. That is two paths to test, and a right change also governs its children.
 - **The job's steps:**
   - Verify the record: created by the record writer, not on behalf, one of the two codes, facts readable, and `governedSetHash` = the hash of the payload's salt and sorted ids. Otherwise final `ip_instruction.rejudge_record_invalid` (a forged or altered payload ends here).
@@ -198,7 +198,7 @@ If OQ-5 is answered "no": a standing decision stays until a person changes it th
   - W5 does the rest under the per-right lease, `IfRowVersionMatches`, with `StandingMaxAttempts` 2. It derives the decision from the CURRENT data (not from the record's values), so a second change committed meanwhile wins. It cites the record of the level's CURRENT set-on.
   - Leaving a standing Abandon is bound to exactly the checked set. W5 recomputes the cited record from the level's current set-on and allows Abandon → Pay only when it equals the payload's verified `recordId`; the job calls W5 only for rights in the verified set. If a newer change superseded the record, this job never leaves Abandon (coded `ip_instruction.rejudge_superseded`); the newer change's job does.
 - **Bounds:**
-  - ≤ 250 rights per message (the cap); rows processed sequentially.
+  - The job payload is split into messages of at most 250 rights each (a Service Bus size bound, not a business cap), all carrying the same recordId, salt and set hash; each message verifies the hash over the full sorted set it carries a page of (the first message carries the full id list, or the pages carry page index and count; implementer chooses, and tests it). Rows are processed sequentially.
   - Each W5 call is idempotent (keyed standing records), so a redelivery re-runs the whole list cheaply: done rows answer AlreadyWritten or skip.
   - Any Unavailable row fails the message, and Service Bus retries it (max delivery count as configured).
   - On the final delivery the remaining rows are logged Warning `ip_instruction.rejudge_unapplied` (record id, right id, renewal id, code) and counted. The W3 hand-off at the engine's next send is the backstop.
@@ -334,7 +334,6 @@ Field security removes the native path, so until 064c-5 an instruction is set th
 | `ip_instruction.invalid` | 400 | route |
 | `ip_instruction.not_found` | 404 | route |
 | `ip_instruction.access_unverified` | 403, names no right | route (denied or unknown, target or any governed right) |
-| `ip_instruction.too_many_rights` | 400 | route (OQ-3) |
 | `ip_instruction.already_set` | 200 with no body; server log only | route no-op |
 | `ip_instruction.record_unapplied` | Warning, counted | route (7c lost the version race; record kept, never cited) |
 | `ip_change_conflict`, `ip_check_failed` | 409 / 500 | reused |
