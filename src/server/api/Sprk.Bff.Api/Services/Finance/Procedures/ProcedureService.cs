@@ -136,7 +136,7 @@ public sealed record ProcedureUpdateRequest(
 /// (its pending key or run lock is held, the state publish refuses on), false when neither is held, null when the lock store could not be
 /// read. Null on every non-Draft version (not read). Filled only by <c>GET /procedures/{id}</c>; null elsewhere.</param>
 /// <param name="CanUploadFile">Task 196 (owner option A): may the caller store this version's source file (<c>PUT …/versions/{versionId}/file</c>)?
-/// The route's own declaration (<c>BillingAdminAuthorization.WriteProcedure</c>) and the caller's Read and Write on the version
+/// The route's own declaration (<c>BillingAdminAuthorization.WriteProcedure</c>) and the caller's right to change the version (Read on it, Write on its Procedure: ISS-082)
 /// (<c>ProcedureEndpoints.CallerVersionRightsAsync</c>). True or false on a Draft version, false on every other; null outside
 /// <c>GET /procedures/{id}</c>. A hint for the page: the route still decides.</param>
 /// <param name="CanDraft">Task 196: may the caller start drafting this version's rules (<c>POST …/versions/{versionId}/draft</c>)? The route's

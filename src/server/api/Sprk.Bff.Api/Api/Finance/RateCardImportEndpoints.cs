@@ -437,14 +437,14 @@ public static class RateCardImportEndpoints
 
     /// <summary>
     /// Task 116: the file store refused the workbook (the rows were removed). Mapped as <c>ProcedureEndpoints.PutVersionFile</c> maps a refused
-    /// caller write: step 0 is a 403 <c>system_failure</c>, no Write on the version a 403 <c>insufficient_rights</c>, no owner the 409 owner code,
+    /// caller write: step 0 is a 403 <c>system_failure</c>, no Write on the version's Procedure a 403 <c>insufficient_rights</c>, no owner the 409 owner code,
     /// a store that is not configured 503, a request the store does not accept 400, anything else 500 <c>ratecard.import_failed</c>.
     /// </summary>
     private static IResult FileRefused(StoredFileCreateResult refusal, HttpContext http) => refusal.RefusalCode switch
     {
         StoredFileRefusal.CallerNotInternal => ProblemDetailsHelper.Forbidden(FinanceAuthorizationFilter.SystemFailureReasonCode, traceId: http.TraceIdentifier),
         StoredFileRefusal.NoWriteOnParent => ProblemDetailsHelper.Forbidden(
-            FinanceAuthorizationFilter.InsufficientRightsReasonCode, detail: "You need Write on this Procedure Version.", traceId: http.TraceIdentifier),
+            FinanceAuthorizationFilter.InsufficientRightsReasonCode, detail: "You need Write on this version's Procedure.", traceId: http.TraceIdentifier),
         StoredFileRefusal.OwnerUnresolved => Results.Problem(
             statusCode: StatusCodes.Status409Conflict, detail: "The workbook could not be given an owner; nothing was imported.",
             extensions: new Dictionary<string, object?> { ["errorCode"] = refusal.OwnerRefusalCode ?? StoredFileRefusal.OwnerUnresolved }),

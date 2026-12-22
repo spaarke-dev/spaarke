@@ -234,7 +234,7 @@ public sealed class ProcedureEndpointsTests
             Access.Grant("sprk_rulesets", SetId, AccessRights.Read);
 
             // Fix round 1: the version routes ask the caller's own rights on the version first (the file store's check).
-            Files.Probe.Grant(StoredFileSchema.ProcedureVersionEntitySet, VersionId, AccessRights.Read | AccessRights.Write);
+            Files.GrantVersion(VersionId, ProcedureId, AccessRights.Read | AccessRights.Write);
         }
 
         /// <summary>Fix round 1 (F4): the request body throws the server's 413 when read, as Kestrel does past its body cap.</summary>
@@ -275,7 +275,7 @@ public sealed class ProcedureEndpointsTests
             Service.VerifyNoOtherCalls();
             RuleSets.VerifyNoOtherCalls();
             Jobs.VerifyNoOtherCalls();
-            Files.Dataverse.Calls.Should().BeEmpty();
+            Files.Dataverse.StoreCalls.Should().BeEmpty();
             Files.Gateway.StorageCalls.Should().Be(0);
         }
 
@@ -903,7 +903,7 @@ public sealed class ProcedureEndpointsTests
         response.StatusCode.Should().Be(HttpStatusCode.RequestEntityTooLarge);
         (await Json(response))["errorCode"]!.GetValue<string>().Should().Be(ProcedureEndpoints.CodeFileTooLarge);
         host.Service.Verify(s => s.ResetDraftedStateIfDraftAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
-        host.Files.Dataverse.Calls.Should().BeEmpty();
+        host.Files.Dataverse.StoreCalls.Should().BeEmpty();
         host.Files.Gateway.StorageCalls.Should().Be(0);
     }
 
@@ -917,7 +917,7 @@ public sealed class ProcedureEndpointsTests
 
         response.StatusCode.Should().Be(HttpStatusCode.RequestEntityTooLarge);
         (await Json(response))["errorCode"]!.GetValue<string>().Should().Be(ProcedureEndpoints.CodeFileTooLarge);
-        host.Files.Dataverse.Calls.Should().BeEmpty();
+        host.Files.Dataverse.StoreCalls.Should().BeEmpty();
         host.Files.Gateway.StorageCalls.Should().Be(0);
     }
 
@@ -935,7 +935,7 @@ public sealed class ProcedureEndpointsTests
 
         ((int)response.StatusCode).Should().Be(status);
         (await Json(response))["errorCode"]!.GetValue<string>().Should().Be(code);
-        host.Files.Dataverse.Calls.Should().BeEmpty();
+        host.Files.Dataverse.StoreCalls.Should().BeEmpty();
         host.Files.Gateway.StorageCalls.Should().Be(0);
     }
 
@@ -944,7 +944,7 @@ public sealed class ProcedureEndpointsTests
     {
         await using var host = await Host.StartAsync();
         TheVersionIsADraft(host);
-        host.Files.Probe.Grant(StoredFileSchema.ProcedureVersionEntitySet, VersionId, AccessRights.Read | AccessRights.Write);
+        host.Files.GrantVersion(VersionId, ProcedureId, AccessRights.Read | AccessRights.Write);
         var earlier = Guid.NewGuid();
         host.Files.SeedFile(earlier, VersionParent, new byte[] { 1 }, purpose: StoredFilePurpose.ProcedureSource);
 
@@ -964,7 +964,7 @@ public sealed class ProcedureEndpointsTests
     {
         await using var host = await Host.StartAsync();
         TheVersionIsADraft(host);
-        host.Files.Probe.Grant(StoredFileSchema.ProcedureVersionEntitySet, VersionId, AccessRights.Read | AccessRights.Write);
+        host.Files.GrantVersion(VersionId, ProcedureId, AccessRights.Read | AccessRights.Write);
         var earlier = Guid.NewGuid();
         host.Files.SeedFile(earlier, VersionParent, new byte[] { 1 }, purpose: StoredFilePurpose.ProcedureSource);
         host.Files.Dataverse.Mock.Setup(e => e.UpdateIfRowVersionMatchesAsync(
@@ -980,12 +980,12 @@ public sealed class ProcedureEndpointsTests
         Status(host, created).Should().Be(StoredFileStatus.Removed);
     }
 
-    [Fact(DisplayName = "116 must-fire: PUT /file without the caller's own Write on the VERSION is 403 insufficient_rights from the file store; nothing stored")]
-    public async Task File_WithoutWriteOnTheVersion_Is403_AndStoresNothing()
+    [Fact(DisplayName = "116 must-fire: PUT /file without the caller's own Write on the version's Procedure (ISS-082) is 403 insufficient_rights from the file store; nothing stored")]
+    public async Task File_WithoutWriteOnTheVersionsProcedure_Is403_AndStoresNothing()
     {
         await using var host = await Host.StartAsync();
         TheVersionIsADraft(host);
-        host.Files.Probe.Grant(StoredFileSchema.ProcedureVersionEntitySet, VersionId, AccessRights.Read);
+        host.Files.GrantVersion(VersionId, ProcedureId, AccessRights.Read);
 
         var response = await host.Client.SendAsync(Req("PUT", FileUrl, content: FileBody(10)));
 
@@ -1005,7 +1005,7 @@ public sealed class ProcedureEndpointsTests
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await Json(response))["errorCode"]!.GetValue<string>().Should().Be(ProcedureEndpoints.CodeFileMissing);
-        host.Files.Dataverse.Calls.Should().BeEmpty();
+        host.Files.Dataverse.StoreCalls.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "116: PUT /file stores the media type derived from the file name, never the client's claimed Content-Type")]
@@ -1013,7 +1013,7 @@ public sealed class ProcedureEndpointsTests
     {
         await using var host = await Host.StartAsync();
         TheVersionIsADraft(host);
-        host.Files.Probe.Grant(StoredFileSchema.ProcedureVersionEntitySet, VersionId, AccessRights.Read | AccessRights.Write);
+        host.Files.GrantVersion(VersionId, ProcedureId, AccessRights.Read | AccessRights.Write);
         var body = new MultipartFormDataContent();
         var part = new ByteArrayContent(new byte[] { 1, 2, 3 });
         part.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("text/html");
@@ -1035,7 +1035,7 @@ public sealed class ProcedureEndpointsTests
             .ReturnsAsync(RuleSetOutcome<ProcedureVersionView>.Refused(404, ProcedureService.CodeVersionNotFound, "The version was not found in this Procedure."));
 
     private static void NoRightsOnTheVersion(Host host, AccessRights rights = AccessRights.None) =>
-        host.Files.Probe.Grant(StoredFileSchema.ProcedureVersionEntitySet, VersionId, rights);
+        host.Files.GrantVersion(VersionId, ProcedureId, rights);
 
     [Theory(DisplayName = "116 fix 1 must-fire: PUT /file on a version the caller cannot read answers exactly as an unknown version, for a non-Draft version and an oversize body")]
     [InlineData("not-draft")]
@@ -1064,7 +1064,7 @@ public sealed class ProcedureEndpointsTests
         unknown.StatusCode.Should().Be(HttpStatusCode.NotFound);
         hidden.StatusCode.Should().Be(unknown.StatusCode);
         (await hidden.Content.ReadAsStringAsync()).Should().Be(await unknown.Content.ReadAsStringAsync());
-        host.Files.Dataverse.Calls.Should().BeEmpty();
+        host.Files.Dataverse.StoreCalls.Should().BeEmpty();
         host.Files.Gateway.StorageCalls.Should().Be(0);
     }
 
@@ -1080,11 +1080,11 @@ public sealed class ProcedureEndpointsTests
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await Json(response))["reasonCode"]!.GetValue<string>().Should().Be(FinanceAuthorizationFilter.InsufficientRightsReasonCode);
-        host.Files.Dataverse.Calls.Should().BeEmpty();
+        host.Files.Dataverse.StoreCalls.Should().BeEmpty();
     }
 
-    [Fact(DisplayName = "116 fix 1 must-fire: /draft without Write on the version is 403 and queues nothing")]
-    public async Task Draft_WithoutWriteOnTheVersion_Is403()
+    [Fact(DisplayName = "116 fix 1 must-fire: /draft without Write on the version's Procedure (ISS-082) is 403 and queues nothing")]
+    public async Task Draft_WithoutWriteOnTheVersionsProcedure_Is403()
     {
         await using var host = await Host.StartAsync();
         host.RuleSets.Setup(r => r.GetDraftSourceAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
@@ -1194,7 +1194,7 @@ public sealed class ProcedureEndpointsTests
 
         response.StatusCode.Should().Be(HttpStatusCode.RequestEntityTooLarge);
         (await Json(response))["errorCode"]!.GetValue<string>().Should().Be(ProcedureEndpoints.CodeFileTooLarge);
-        host.Files.Dataverse.Calls.Should().BeEmpty();
+        host.Files.Dataverse.StoreCalls.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "ISS-043 must-fire: PUT /file whose multipart body has no closing boundary is 400 file_missing, not a 500")]
@@ -1207,7 +1207,7 @@ public sealed class ProcedureEndpointsTests
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, await response.Content.ReadAsStringAsync());
         (await Json(response))["errorCode"]!.GetValue<string>().Should().Be(ProcedureEndpoints.CodeFileMissing);
-        host.Files.Dataverse.Calls.Should().BeEmpty("nothing is stored");
+        host.Files.Dataverse.StoreCalls.Should().BeEmpty("nothing is stored");
     }
 
     [Fact(DisplayName = "ISS-043 must-fire: PUT /file whose body stream fails with an IOException (token not cancelled) is 400 file_missing")]
@@ -1234,7 +1234,7 @@ public sealed class ProcedureEndpointsTests
         var act = async () => await host.Client.SendAsync(Req("PUT", FileUrl, content: FileBody(10)));
 
         (await act.Should().ThrowAsync<Exception>()).Which.Should().Match(e => e is IOException || e is OperationCanceledException);
-        host.Files.Dataverse.Calls.Should().BeEmpty();
+        host.Files.Dataverse.StoreCalls.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "ISS-043 fix round 1 (F1): PUT /file logs the 400 for a body stream fault at Warning with the exception type and HResult, never the message")]
@@ -1264,7 +1264,7 @@ public sealed class ProcedureEndpointsTests
         var act = async () => await host.Client.SendAsync(Req("PUT", FileUrl, content: FileBody(10)));
 
         await act.Should().ThrowAsync<Microsoft.AspNetCore.Connections.ConnectionResetException>();
-        host.Files.Dataverse.Calls.Should().BeEmpty();
+        host.Files.Dataverse.StoreCalls.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "116 fix 1 (F4): PUT /file carries the submission routes' body cap, above the server's 30 MB default")]
@@ -1301,7 +1301,7 @@ public sealed class ProcedureEndpointsTests
         asksAfterFile.Should().Be(1, "PUT /file asks the version rights before acting on the 404");
         asksAfterDraft.Should().Be(2, "/draft asks them too");
         host.Jobs.VerifyNoOtherCalls();
-        host.Files.Dataverse.Calls.Should().BeEmpty();
+        host.Files.Dataverse.StoreCalls.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "116 fix 2 (item 3) must-fire: PUT /file with a name the store refuses is 400 before the drafted state is reset; nothing is written")]
@@ -1315,7 +1315,7 @@ public sealed class ProcedureEndpointsTests
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await Json(response))["errorCode"]!.GetValue<string>().Should().Be(ProcedureEndpoints.CodeFileMissing);
         host.Service.Verify(s => s.ResetDraftedStateIfDraftAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
-        host.Files.Dataverse.Calls.Should().BeEmpty();
+        host.Files.Dataverse.StoreCalls.Should().BeEmpty();
         host.Files.Gateway.StorageCalls.Should().Be(0);
     }
 
@@ -1330,7 +1330,7 @@ public sealed class ProcedureEndpointsTests
         response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
         (await Json(response))["errorCode"]!.GetValue<string>().Should().Be(StoredFileRefusal.NotConfigured);
         host.Service.Verify(s => s.ResetDraftedStateIfDraftAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
-        host.Files.Dataverse.Calls.Should().BeEmpty();
+        host.Files.Dataverse.StoreCalls.Should().BeEmpty();
     }
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -1946,7 +1946,7 @@ public sealed class ProcedureEndpointsTests
         var response = await host.Client.SendAsync(Req("GET", $"{Base}/{ProcedureId}"));
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
-        host.Files.Dataverse.Calls.Should().BeEmpty();
+        host.Files.Dataverse.StoreCalls.Should().BeEmpty();
     }
 }
 

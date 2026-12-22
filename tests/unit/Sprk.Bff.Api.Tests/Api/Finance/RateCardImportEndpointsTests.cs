@@ -187,10 +187,10 @@ public sealed class RateCardImportEndpointsTests
                 Probe.Hold(p);
             }
 
-            // 116 fix round 2: an admin of the version's Procedure, with Read and Write on the version itself.
+            // 116 fix round 2: an admin of the version's Procedure, with Read on the version itself (ISS-082).
             VersionBelongsTo(VersionId, ProcedureId);
             Access.Grant("sprk_procedures", ProcedureId, AccessRights.Read | AccessRights.Write);
-            Files.Probe.Grant(StoredFileSchema.ProcedureVersionEntitySet, VersionId, AccessRights.Read | AccessRights.Write);
+            Files.GrantVersion(VersionId, ProcedureId, AccessRights.Read | AccessRights.Write);
         }
 
         public async ValueTask DisposeAsync()
@@ -462,7 +462,7 @@ public sealed class RateCardImportEndpointsTests
         var unknownVersion = Guid.NewGuid();
         var unknown = await host.Client.SendAsync(Req("POST", $"{Import}?procedureVersionId={unknownVersion}&name=Card", content: Upload(new byte[] { 1 })));
 
-        host.Files.Probe.Grant(StoredFileSchema.ProcedureVersionEntitySet, VersionId, AccessRights.None);
+        host.Files.GrantVersion(VersionId, ProcedureId, AccessRights.None);
         var hidden = await host.Client.SendAsync(Req("POST", $"{Import}?procedureVersionId={VersionId}&name=Card", content: Upload(new byte[] { 1 })));
 
         unknown.StatusCode.Should().Be(HttpStatusCode.NotFound);
@@ -476,18 +476,18 @@ public sealed class RateCardImportEndpointsTests
         host.Service.VerifyNoOtherCalls();
     }
 
-    [Fact(DisplayName = "116 fix 2 (item 9) must-fire: Read without Write on the version is 403 before any answer about the workbook; the service is never reached")]
-    public async Task Import_ReadWithoutWriteOnTheVersion_Is403_BeforeTheWorkbookIsChecked()
+    [Fact(DisplayName = "116 fix 2 (item 9) must-fire: Read on the version without Write on its Procedure is 403 before any answer about the workbook; the service is never reached")]
+    public async Task Import_ReadWithoutWriteOnTheVersionsProcedure_Is403_BeforeTheWorkbookIsChecked()
     {
         await using var host = await Host.StartAsync();
-        host.Files.Probe.Grant(StoredFileSchema.ProcedureVersionEntitySet, VersionId, AccessRights.Read);
+        host.Files.GrantVersion(VersionId, ProcedureId, AccessRights.Read);
 
         var response = await host.Client.SendAsync(Req("POST", $"{Import}?procedureVersionId={VersionId}&name=Card", content: Upload(new byte[] { 1 })));
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         var problem = await Json(response);
         problem["reasonCode"]!.GetValue<string>().Should().Be(FinanceAuthorizationFilter.InsufficientRightsReasonCode);
-        problem["detail"]!.GetValue<string>().Should().Be("You need Write on this Procedure Version.");
+        problem["detail"]!.GetValue<string>().Should().Be("You need Write on this version's Procedure.");
         host.Files.Probe.Calls.Should().Contain(c => c.Set == StoredFileSchema.ProcedureVersionEntitySet && c.Id == VersionId && c.Token != null,
             "asked as the caller");
         host.Service.VerifyNoOtherCalls();
@@ -583,7 +583,7 @@ public sealed class RateCardImportEndpointsTests
         body[field]!.GetValue<string>().Should().Be(code);
         if (refusal == StoredFileRefusal.NoWriteOnParent)
         {
-            body["detail"]!.GetValue<string>().Should().Be("You need Write on this Procedure Version.");
+            body["detail"]!.GetValue<string>().Should().Be("You need Write on this version's Procedure.");
         }
     }
 

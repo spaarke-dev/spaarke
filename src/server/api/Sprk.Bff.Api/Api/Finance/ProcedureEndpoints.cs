@@ -857,7 +857,7 @@ public static class ProcedureEndpoints
     /// same 404, no Write 403), the version's state (409), then the size (Content-Length before the body is buffered, the server's cap while it
     /// is read, the file's own length after). A drafted version's drafted state is reset before anything is staged (owner ruling 2026-11-10:
     /// a new file makes the version draftable again); if that fails, nothing is stored. The bytes go through
-    /// <see cref="StoredFileService.ReplaceForCallerAsync"/> (step 0, the caller's Write on the version again, owner, stage, row, flip, the
+    /// <see cref="StoredFileService.ReplaceForCallerAsync"/> (step 0, the caller's right to change the version again, owner, stage, row, flip, the
     /// version re-read, then the earlier file Removed).
     /// </summary>
     internal static async Task<IResult> PutVersionFile(
@@ -1006,7 +1006,7 @@ public static class ProcedureEndpoints
         {
             StoredFileRefusal.CallerNotInternal => ProblemDetailsHelper.Forbidden(FinanceAuthorizationFilter.SystemFailureReasonCode, traceId: http.TraceIdentifier),
             StoredFileRefusal.NoWriteOnParent => ProblemDetailsHelper.Forbidden(
-                FinanceAuthorizationFilter.InsufficientRightsReasonCode, detail: "You need Write on this Procedure Version.", traceId: http.TraceIdentifier),
+                FinanceAuthorizationFilter.InsufficientRightsReasonCode, detail: "You need Write on this version's Procedure.", traceId: http.TraceIdentifier),
             StoredFileRefusal.OwnerUnresolved => Results.Problem(
                 statusCode: StatusCodes.Status409Conflict, detail: "The file could not be given an owner.",
                 extensions: new Dictionary<string, object?> { ["errorCode"] = stored.OwnerRefusalCode ?? StoredFileRefusal.OwnerUnresolved }),
@@ -1023,9 +1023,9 @@ public static class ProcedureEndpoints
     private const string VersionNotFoundForFile = "The version was not found in this Procedure.";
 
     /// <summary>
-    /// Fix round 1: the caller's own rights on the version, asked as the user (the file store's check, <see
+    /// Fix round 1: the caller's own right to change the version (Read on it and, ISS-082, Write on its Procedure), asked as the user (the file store's check, <see
     /// cref="StoredFileService.GetCallerRightsOnParentAsync"/>). No Read answers exactly as an unknown version does (<paramref
-    /// name="notFoundDetail"/> is the route's own unknown-id text); Read without Write is 403; a fault is 403 <c>system_failure</c>. Null: go on.
+    /// name="notFoundDetail"/> is the route's own unknown-id text); Read without Write on its Procedure is 403; a fault is 403 <c>system_failure</c>. Null: go on.
     /// </summary>
     internal static async Task<IResult?> CallerVersionRefusalAsync(
         StoredFileService files, Guid versionId, string notFoundDetail, HttpContext http, ILogger logger, CancellationToken ct) =>
@@ -1058,7 +1058,7 @@ public static class ProcedureEndpoints
         return rights.HasFlag(AccessRights.Write)
             ? (null, false)
             : (ProblemDetailsHelper.Forbidden(
-                FinanceAuthorizationFilter.InsufficientRightsReasonCode, detail: "You need Write on this Procedure Version.", traceId: http.TraceIdentifier), false);
+                FinanceAuthorizationFilter.InsufficientRightsReasonCode, detail: "You need Write on this version's Procedure.", traceId: http.TraceIdentifier), false);
     }
 
     /// <summary>The unknown-version 404 (<c>procedure.version_not_found</c>) with the route's own text; the same body as no Read on it.</summary>

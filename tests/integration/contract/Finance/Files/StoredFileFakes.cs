@@ -373,6 +373,9 @@ internal sealed class StoredFileDataverse
 
     public ConcurrentQueue<string> Calls { get; } = new();
 
+    /// <summary>ISS-082: the calls that touch the store itself: every call but the read of a version's Procedure, which decides the caller's rights.</summary>
+    public IEnumerable<string> StoreCalls => Calls.Where(c => !c.StartsWith("retrieve sprk_procedureversion ", StringComparison.Ordinal));
+
     public Exception? RetrieveFault { get; set; }
     public Exception? CreateFault { get; set; }
     public Exception? QueryFault { get; set; }
@@ -612,6 +615,17 @@ internal sealed class StoredFileRig
     public ServiceProvider Provider { get; }
     public StoredFileBlobs Blobs { get; }
     public StoredFileService Service { get; }
+
+    /// <summary>
+    /// ISS-082: a stored version of <paramref name="procedureId"/>, and the caller's rights as the shipped Billing Administrator role gives
+    /// them: <paramref name="rights"/> on the PROCEDURE and at most Read on the version. No role holds Write on a version.
+    /// </summary>
+    public void GrantVersion(Guid versionId, Guid procedureId, Spaarke.Dataverse.AccessRights rights = Spaarke.Dataverse.AccessRights.Read | Spaarke.Dataverse.AccessRights.Write)
+    {
+        Dataverse.AddOther("sprk_procedureversion", versionId, ("sprk_procedure", new EntityReference("sprk_procedure", procedureId)));
+        Probe.Grant(StoredFileSchema.ProcedureVersionEntitySet, versionId, rights & Spaarke.Dataverse.AccessRights.Read);
+        Probe.Grant("sprk_procedures", procedureId, rights);
+    }
 
     /// <summary>A user principal whose oid is the step-0 test caller's.</summary>
     public static System.Security.Claims.ClaimsPrincipal Caller() =>
