@@ -31,7 +31,7 @@
 - #4460 CI is green at b304dcc364 (checked by name, "rest" included). For #4470 confirm the same.
 
 ## Waiting for a peer (I check only the fix diff)
-- **Word-add-in 166 step 1** (df14e6973a): both passes done, CHANGES for tests sent; then step 2 (two passes) and the task 165 guard line.
+- **Word-add-in 166 step 1:** AGREE at 3b43d6dbfd; PR, then merge on the owner go in their session (build 97; compare the filing route times at that gate). Step 2 (two passes) and the task 165 guard line to come.
 - **IP:** full suites for 557bf227b7 and 6c132b846e; size delta for 52ed27911a.
 
 ## AGREED, waiting for their merge (owner's go in their session)
