@@ -699,7 +699,8 @@ internal sealed class EngineEventCreator : IEngineEventCreator
         var verified = row.GetAttributeValue<OptionSetValue>(EngineEventColumns.Source)?.Value == EngineEventColumns.EngineSourceValue
                        && Evaluation.RunRecorder.IntegrityOf(row, app) == Evaluation.RunIntegrity.Intact;
         return new EngineClaimHolder(row.Id, row.GetAttributeValue<string>(EngineEventColumns.RunId),
-            row.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)?.Value, verified);
+            row.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)?.Value)
+        { Verified = verified };
     }
 
     /// <summary>
@@ -766,11 +767,17 @@ internal sealed class EngineEventCreator : IEngineEventCreator
 internal sealed record TaskAssigneeDecision(IReadOnlyDictionary<TaskAssigneeSlot, Guid> Assignees, string? NotFilled);
 
 /// <summary>
-/// The row holding a claim: its id, the run that claimed it and its gate state. <paramref name="Verified"/> (task 405a, uac-r2 pass 1): the
-/// holder is verified like a run row (origin Engine, and <c>RunRecorder.IntegrityOf</c> Intact against this application); set by
-/// <see cref="EngineEventCreator.FindClaimAsync"/>, the one production constructor. The executor refuses an unverified holder.
+/// The row holding a claim: its id, the run that claimed it and its gate state.
 /// </summary>
-internal sealed record EngineClaimHolder(Guid EventId, string? RunId, int? ConfirmationState, bool Verified = true);
+internal sealed record EngineClaimHolder(Guid EventId, string? RunId, int? ConfirmationState)
+{
+    /// <summary>
+    /// Task 405a (uac-r2 pass 1): the holder is verified like a run row (origin Engine, and <c>RunRecorder.IntegrityOf</c> Intact against this
+    /// application). Required, so every construction states it (fail closed: never a default); <see cref="EngineEventCreator.FindClaimAsync"/>
+    /// is the one production constructor. The executor refuses an unverified holder.
+    /// </summary>
+    public required bool Verified { get; init; }
+}
 
 /// <summary>
 /// Task 411c R3 S2b: the type row of a code (<see cref="Id"/>, with its catalog <see cref="Kind"/>), or why there is none (<see cref="Code"/>: not found,

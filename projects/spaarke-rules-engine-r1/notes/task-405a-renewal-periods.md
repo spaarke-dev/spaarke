@@ -59,7 +59,7 @@ Branch `work/spaarke-rules-engine-r1-t405`, based on `work/spaarke-ip-module-r1`
   Must-fire controls: a forged intent through the interface (`with { Intent = ... }`), through the concrete class resolved from DI, and through a constructed handler. A sibling-method control fails if the shared matcher is ever widened to a whole class. Must-not-fire: the executor in the real assembly.
 - **Pass 1, claim holders are verified like run rows.** `EngineEventCreator.FindClaimAsync` reads the origin and the creator columns. It marks a holder verified only when the origin is Engine and `RunRecorder.IntegrityOf` against the app identity is Intact (the existing K3 helper, reused). `PlanExecutor` refuses an unverified holder with `rules.exec.claim_holder_unverified`, logs it at Warning with ids and code only under event id 50530, and never treats it as applied.
   - 50530 opens the rules execution range, 50530–50539, because the evaluation range is full.
-  - `EngineClaimHolder.Verified` defaults to true, so the existing test fakes keep describing genuine holders. `FindClaimAsync` is the one production constructor and always sets it.
+  - `EngineClaimHolder.Verified` is a `required` init member with no default (fail closed), so the compiler makes every construction state it. The 11 test fakes set `Verified = true` for genuine holders. `FindClaimAsync` is the one production constructor and sets it from the check.
   - The other callers of `FindClaimAsync` (`CreateAsync`, `ReleaseClaimAsync`, `CompletionActionEnqueuer`) are unchanged; this check is on the executor's claim-held path only.
 
 ### Re-review checks

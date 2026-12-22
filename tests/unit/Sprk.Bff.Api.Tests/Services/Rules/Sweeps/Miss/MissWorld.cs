@@ -393,7 +393,7 @@ internal sealed class MissWorld
         {
             var row = world.Rows.Values.FirstOrDefault(r => r.GetAttributeValue<string>(EngineEventColumns.IntentKey) == intentKey);
             return System.Threading.Tasks.Task.FromResult(row is null ? null
-                : new EngineClaimHolder(row.Id, row.GetAttributeValue<string>(EngineEventColumns.RunId), row.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)?.Value));
+                : new EngineClaimHolder(row.Id, row.GetAttributeValue<string>(EngineEventColumns.RunId), row.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)?.Value) { Verified = true });
         }
 
         public Task<bool> ReleaseClaimAsync(EngineRunRoute route, Guid eventId, string intentKey, CancellationToken ct) =>
