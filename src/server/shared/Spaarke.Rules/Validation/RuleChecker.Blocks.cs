@@ -23,6 +23,11 @@ internal sealed partial class RuleChecker
             {
                 var keyPointer = Child(Item("/members", i), "key");
                 Matches(members[i].Key, ContentPatterns.MemberKey, keyPointer, "member key");
+                if (_doc.RuleType != RuleType.Watch && string.Equals(members[i].Key, Evaluation.RuleTypes.WatchEvaluator.MemberKey, StringComparison.Ordinal))
+                {
+                    Error(DiagnosticCodes.MemberKeyReserved, keyPointer, "member key '" + members[i].Key + "' is the key of a watch item; the miss sweep would treat this deadline member as one and record no missed-date Action for it", members[i].Key);
+                }
+
                 if (!_memberKeys.Add(members[i].Key))
                 {
                     Error(DiagnosticCodes.DuplicateValue, keyPointer, "member key '" + members[i].Key + "' is used by more than one member", members[i].Key);

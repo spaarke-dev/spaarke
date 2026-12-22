@@ -84,7 +84,7 @@ public class CreatorPersonProvenanceOnlyGuardTests
         ["api/Sprk.Bff.Api/Services/Rules/Admin/DocketingSettingsService.cs"] = (2, "docketing settings proposals: the sprk_rulesimulation row's requesting person (select, and the caller-is-requester check); that table only"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventWriter.cs"] = (1, "the engine-row test reads the event's creator person: a row the BFF created for a person is not an engine row (uac-r2 pass 2 F1); sprk_event only"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/EngineTaskRow.cs"] = (2, "an engine Task has no creator person (the check and its column set); sprk_event only"),
-        ["api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Events/CompletionActionEnqueuer.cs"] = (2, "engine-row queries filter creator person IS NULL (a person's row is never matched); sprk_event only"),
+        ["api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Events/CompletionActionEnqueuer.cs"] = (3, "engine-row queries filter creator person IS NULL (a person's row is never matched); sprk_event only; the third is master's H-4 completion-regarding read (#4404)"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Events/EngineTaskOrigin.cs"] = (1, "the engine-origin column set includes the creator person (null on an engine row); sprk_event only"),
         ["api/Sprk.Bff.Api/Services/Rules/Recalculation/RecalculationService.cs"] = (1, "recalculation's engine-row column set includes the creator person; sprk_event only"),
         ["api/Sprk.Bff.Api/Services/Rules/Recalculation/RollbackService.cs"] = (1, "rollback's engine-row query filters creator person IS NULL; sprk_event only"),

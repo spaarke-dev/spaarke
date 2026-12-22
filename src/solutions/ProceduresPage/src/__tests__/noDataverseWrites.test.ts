@@ -1,7 +1,8 @@
 /**
  * Guard: the Procedures page never writes Dataverse and never calls the BFF around `authenticatedFetch` (ebilling-r1 task 196, acceptance
  * criterion 3; ADR-002, ADR-028). Patterned after `Spaarke.UI.Components/src/__tests__/architecture/noClientRegistryCreate.test.ts`: every
- * `.ts` / `.tsx` file of the page's `src/` (tests skipped) is read with its comments removed, and must not contain
+ * `.ts` / `.tsx` file of the page's `src/` (tests skipped), and the shared read-only data service it uses, is read with its comments
+ * removed, and must not contain
  *
  * - a `<receiver>.createRecord(` / `.updateRecord(` / `.deleteRecord(` call, on any receiver (`Xrm.WebApi`, `webApi()`, a data service); the
  *   read-only data service DEFINES those members only to reject them, which is not a call;
@@ -56,11 +57,13 @@ describe('the scan itself', () => {
 });
 
 describe('the Procedures page source', () => {
-  const files = sourceFiles(SRC);
+  // The read-only data service lives in the e-billing pages' shared folder (#2866); it is scanned with the page's own files.
+  const files = [...sourceFiles(SRC), path.resolve(SRC, '../../_ebilling-shared/readOnlyDataService.ts')];
 
   it('reads the page\'s files (a scan of nothing must not pass)', () => {
     const names = files.map(f => path.relative(SRC, f).replace(/\\/g, '/'));
-    expect(names).toEqual(expect.arrayContaining(['main.tsx', 'App.tsx', 'services/procedureApi.ts', 'services/lookups.ts', 'services/procedureList.ts']));
+    expect(names).toEqual(expect.arrayContaining(['main.tsx', 'App.tsx', 'services/procedureApi.ts', 'services/lookups.ts', 'services/procedureList.ts',
+      '../../_ebilling-shared/readOnlyDataService.ts']));
   });
 
   it('contains no Dataverse create, update or delete, and no raw fetch', () => {

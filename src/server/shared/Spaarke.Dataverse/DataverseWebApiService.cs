@@ -2495,8 +2495,10 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
                 ? sf.GetString()! : string.Empty,
             SourceFieldType = data.TryGetValue("sprk_sourcefieldtype", out var sft) && sft.ValueKind != JsonValueKind.Null
                 ? FieldMappingColumns.NormalizeFieldType(sft.GetInt32()) : 0,
+            // Data-onboarding task 015 slice 4b commit 3 (field-mapping-r1): the target is configuration, trimmed ONCE here, at load,
+            // so every later reader (selection, preview, the per-rule refusal, the write key) sees the same name.
             TargetField = data.TryGetValue("sprk_targetfield", out var tf) && tf.ValueKind != JsonValueKind.Null
-                ? tf.GetString()! : string.Empty,
+                ? (tf.GetString() ?? string.Empty).Trim() : string.Empty,
             // #2281: both option encodings (bare n and 100000000 + n) read as the same type.
             TargetFieldType = data.TryGetValue("sprk_targetfieldtype", out var tft) && tft.ValueKind != JsonValueKind.Null
                 ? FieldMappingColumns.NormalizeFieldType(tft.GetInt32()) : 0,

@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using System.Diagnostics.CodeAnalysis;
 
 namespace Spaarke.Dataverse.Invariants;
 
@@ -160,6 +161,43 @@ public static class ServerOwnedColumnRule
         }
 
         return name.ToLowerInvariant();
+    }
+
+    /// <summary>The one write-key suffix <see cref="TryNormalizeWellFormedColumn"/> accepts (matched in any case).</summary>
+    public const string ODataBindSuffix = "@odata.bind";
+
+    /// <summary>
+    /// Data-onboarding task 015 slice 4b commit 3 (uac-r2): whether <paramref name="key"/> is a WELL-FORMED write key and, when it
+    /// is, its logical column, exactly as <see cref="NormalizeColumn"/> maps it. Well-formed is one of three forms, nothing else:
+    /// a plain logical name (<see cref="DataverseIdentifier.IsColumnName"/>: <c>^[A-Za-z_][A-Za-z0-9_]*$</c>, ASCII), that name
+    /// followed by exactly <see cref="ODataBindSuffix"/> (any case; every BFF writer sends it in lower case), or the read form
+    /// <c>_{column}_value</c> (a plain name too). Malformed (false): null or empty; any whitespace, leading, trailing or inner
+    /// (<c>"x @odata.bind"</c> included); any non-ASCII character (a fullwidth <c>＠</c>, a non-breaking space); any other
+    /// <c>@</c> suffix (<c>@odata.type</c>, <c>@OData.Community.Display.V1.FormattedValue</c>); and a key with no column in it
+    /// (a bare <c>_value</c>, or <c>__value</c>, which <see cref="NormalizeColumn"/> maps to the empty name). Pure.
+    /// </summary>
+    public static bool TryNormalizeWellFormedColumn(string? key, [NotNullWhen(true)] out string? column)
+    {
+        column = null;
+        if (key is null)
+        {
+            return false;
+        }
+
+        var name = key.EndsWith(ODataBindSuffix, StringComparison.OrdinalIgnoreCase) ? key[..^ODataBindSuffix.Length] : key;
+        if (!DataverseIdentifier.IsColumnName(name))
+        {
+            return false;
+        }
+
+        var normalized = NormalizeColumn(key);
+        if (normalized.Length == 0 || string.Equals(normalized, "_value", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        column = normalized;
+        return true;
     }
 }
 

@@ -1036,6 +1036,10 @@ public sealed partial class RecordCreationServiceMappingSeamTests
     public async Task CreateAsync_ADateRuleWhoseTargetIsNoLogicalName_NeverReachesTheMetadataFilter_AndIsDroppedNamed()
     {
         // Fix round 1 (review K-9): a rule's target is admin-written text; only a logical name is put in a $filter.
+        // Intended behaviour change (data-onboarding task 015 slice 4b commit 3, uac-r2 item 3): a non-identifier target is now
+        // refused as malformed (sdap.access.column_key_malformed) by the shared access-column rule, BEFORE the metadata filter,
+        // so it is dropped as a skipped rule (mapping_rule_skipped, "is not a valid column name") rather than as a dropped
+        // mapped value. Field-mapping-r1 condition (a): only that rule is skipped; the good rule on the same record is written.
         _user.DateBehaviours[("sprk_event", "sprk_duedate")] = "DateOnly";
         Profile("sprk_matter", "sprk_event",
             Rule("sprk_duedate", "sprk_due'date", CreateTimeFieldMapping.FieldTypeDateTime),
@@ -1047,9 +1051,12 @@ public sealed partial class RecordCreationServiceMappingSeamTests
         StringOf(_creates.Should().ContainSingle().Subject.Fields, "sprk_duedate").Should().Be("2027-03-04");
         _user.Paths.Where(p => p.Contains("EntityDefinitions", StringComparison.Ordinal))
             .Should().NotContain(p => p.Contains("due'date", StringComparison.Ordinal));
-        outcome.MappingWarnings.Should().ContainSingle()
-            .Which.Should().Match<RecordCreationWarning>(w =>
-                w.Code == RecordCreationWarning.MappedValueDroppedCode && w.Column == "sprk_due'date");
+        var warning = outcome.MappingWarnings.Should().ContainSingle().Which;
+        warning.Code.Should().Be(RecordCreationWarning.MappingRuleSkippedCode);
+        warning.Column.Should().Be("sprk_due'date");
+        warning.Detail.Should().Be(InheritedAccessPermission.MalformedMappingTargetSkipped("sprk_due'date"))
+            .And.Contain("(" + InheritedAccessPermission.ColumnKeyMalformedReasonCode + ")")
+            .And.NotContain("managed by the server");
     }
 
     // =====================================================================================

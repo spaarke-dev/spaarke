@@ -1,5 +1,5 @@
 /**
- * Read-only Dataverse access for the Procedures page (ebilling-r1 task 196; copied from RuleReview `services/firmLookup.ts`).
+ * Read-only Dataverse access for the Procedures page (ebilling-r1 task 196; patterned after RuleReview `services/firmLookup.ts`).
  *
  * Two reads go through `Xrm.WebApi` as the signed-in user, both read only (owner choice A1; DATA-ACCESS-DECISION-CRITERIA "simple lookup,
  * host-context" and "single-entity read"): the Procedure list (`procedureList.ts`) and the firm and contact pickers here. The data
@@ -10,34 +10,20 @@
  */
 
 import {
-  getXrm,
   searchContactsAsLookup,
   searchOrganizationsAsLookup,
   type IDataService,
   type ILookupItem,
   type INavigationService,
 } from '@spaarke/ui-components';
+import { createReadOnlyDataService as createSharedReadOnlyDataService } from '../../../_ebilling-shared/readOnlyDataService';
 
-const READ_ONLY = 'The Procedures page does not write Dataverse rows; Procedures are changed only through the BFF (ADR-002).';
-
-/** The page's data service: reads through `Xrm.WebApi` (resolved at call time), writes throw. */
+/** The page's data service: reads through `Xrm.WebApi` (resolved at call time), writes throw (the e-billing pages' shared one, #2866). */
 export function createReadOnlyDataService(): IDataService {
-  const webApi = () => {
-    const api = getXrm()?.WebApi;
-    if (!api) throw new Error('Xrm.WebApi is not available. The Procedures page needs a Dataverse-hosted context for its list and lookups.');
-    return api;
-  };
-
-  return {
-    retrieveRecord: (entityName, id, options) => webApi().retrieveRecord(entityName, id, options),
-    retrieveMultipleRecords: async (entityName, options) => {
-      const result = await webApi().retrieveMultipleRecords(entityName, options);
-      return { entities: result.entities as Record<string, unknown>[] };
-    },
-    createRecord: () => Promise.reject(new Error(READ_ONLY)),
-    updateRecord: () => Promise.reject(new Error(READ_ONLY)),
-    deleteRecord: () => Promise.reject(new Error(READ_ONLY)),
-  };
+  return createSharedReadOnlyDataService({
+    readOnly: 'The Procedures page does not write Dataverse rows; Procedures are changed only through the BFF (ADR-002).',
+    unavailable: 'Xrm.WebApi is not available. The Procedures page needs a Dataverse-hosted context for its list and lookups.',
+  });
 }
 
 export const FIRM_TABLE = 'sprk_organization';

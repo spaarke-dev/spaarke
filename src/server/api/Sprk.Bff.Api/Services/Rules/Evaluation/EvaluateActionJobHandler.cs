@@ -93,6 +93,16 @@ public static class RulesEvaluationEvents
 
     /// <summary>Warning (uac-r2 IP 062 pass 2 F2): the base-date check could not read what it needs (the fault's type name only). The delivery is retried.</summary>
     public static readonly EventId BaseDateUnavailable = new(50515, nameof(BaseDateUnavailable));
+
+    /// <summary>Warning (#4382, uac-r2 pass 1 K-1): an intact run row's stored result does not read as a run; the write that needed it was not applied (ids and code only).</summary>
+    public static readonly EventId RunStateUnreadable = new(50516, nameof(RunStateUnreadable));
+
+    /// <summary>
+    /// Warning (counted; H-4, uac-r2 pass 1 F2): a completion Action's completed Task could not be named from trusted data (a Task-side code,
+    /// <c>CompletionRegardingCodes.TaskSide</c>). The Action is evaluated with no regarding, as before H-4, so only its <c>on: outcome</c> remedies
+    /// are lost; every other rule its code triggers (a next period, a close) is still planned. Ids and the code only.
+    /// </summary>
+    public static readonly EventId CompletionRegardingDropped = new(50517, nameof(CompletionRegardingDropped));
 }
 
 /// <summary>
@@ -160,7 +170,17 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     /// <summary>The run error code when the docketing settings cannot be read or used (task 418; retried).</summary>
     internal const string SettingsUnavailableCode = "rules.settings.unavailable";
 
+    /// <summary>
+    /// The final code of a job whose pass key is reserved for another caller (issue #4402): <see cref="InteractiveRulesService.PassKey"/>
+    /// belongs to the interactive commit. A job carrying it would share the commit's run id and run row, which the run lease (#4382)
+    /// assumes never happens. Poisoned: a retry cannot change the payload.
+    /// </summary>
+    internal const string PassKeyReservedCode = "rules.payload.pass_key_reserved";
+
     private const int PassKeyMaxLength = 48;
+
+    /// <summary>Whether <paramref name="passKey"/> is reserved for a caller other than a job (ordinal; issue #4402).</summary>
+    internal static bool IsReservedPassKey(string? passKey) => string.Equals(passKey, Interactive.InteractiveRulesService.PassKey, StringComparison.Ordinal);
 
     /// <summary>
     /// Task 411c R3 (uac-r2 ruling A): the Action claims to be an engine Action (origin Engine, an engine stamp, or an engine right) and is not
@@ -204,7 +224,8 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     [
         "sprk_eventtypecode", "sprk_basedate", Execution.EngineEventRegardingLock.RightColumn, .. Execution.EngineEventColumns.EngineRightReadColumns,
 
-        // Task 411c-3 (H-1): what names a TaskMissed Action's missed Task (its intent key and source Action; the base date is read above).
+        // Task 411c-3 (H-1): what names a TaskMissed Action's missed Task (its intent key and source Action; the base date is read above), and
+        // (H-4) a completion Action's completed Task.
         Execution.EngineEventColumns.IntentKey, Execution.EngineEventColumns.SourceAction,
     ];
 
@@ -227,6 +248,11 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     public static JobContract CreateJob(EvaluateActionPayload payload, string correlationId)
     {
         ArgumentNullException.ThrowIfNull(payload);
+        if (IsReservedPassKey(payload.PassKey))
+        {
+            throw new ArgumentException($"The pass key '{payload.PassKey}' is reserved for the interactive commit (issue #4402).", nameof(payload));
+        }
+
         var runId = RunRecorder.RunIdFor(payload.ActionEventId, payload.RightId, payload.PassKey ?? DefaultPassKey);
         return new JobContract
         {
@@ -253,6 +279,13 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             _logger.LogError(RulesEvaluationEvents.RunSkipped,
                 "[RULES-EVAL] job {JobId} has an unreadable payload; it is poisoned (a retry cannot fix it).", job.JobId);
             return JobOutcome.Poisoned(job.JobId, JobType, "rules.payload.invalid", job.Attempt, stopwatch.Elapsed);
+        }
+
+        if (IsReservedPassKey(passKey))
+        {
+            _logger.LogError(RulesEvaluationEvents.RunSkipped,
+                "[RULES-EVAL] job {JobId} carries a pass key reserved for the interactive commit; it is poisoned ({Code}).", job.JobId, PassKeyReservedCode);
+            return JobOutcome.Poisoned(job.JobId, JobType, PassKeyReservedCode, job.Attempt, stopwatch.Elapsed);
         }
 
         var runId = RunRecorder.RunIdFor(payload.ActionEventId, payload.RightId, passKey);
@@ -420,7 +453,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
 
         // An earlier delivery began executing its plan: its effects may exist, so this delivery executes that plan and no other (never
         // evaluated again on the release applied now). Decided before the reset, which clears the stored plan.
-        if (ExecutionBegan(state))
+        if (RunRecorder.ExecutionBegan(state))
         {
             return await ResumeStoredPlanAsync(job, recorder, state, payload, rightId, correlationId, stopwatch, ct).ConfigureAwait(false);
         }
@@ -577,14 +610,51 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         state.ReleaseContentHash = index.Key.ContentHash;
         state.EngineVersion = EngineVersion;
 
+        // 4a. H-4: a completion Action (an engine Action, K3-trusted above, whose type code is a completion Action code of this release's catalog)
+        //     is about the Task a person completed, named from trusted engine data only (CompletionRegarding; its block and member from the
+        //     open-block read below), so the release's on-outcome remedies fire. Nothing is regarded from untrusted data. uac-r2 pass 1 F2: a
+        //     completed Task that cannot be named (a Task-side code: deleted, re-opened, re-pointed, edited) is evaluated with NO regarding, as
+        //     before H-4 (counted Warning), so only its on-outcome remedies are lost, never the other rules its code triggers (FR-07's next
+        //     period). An untrusted Action still fails the run; a read fault is retried.
+        Execution.Outcomes.Events.CompletionRegardingRead? completed = null;
+        if (missed is null && ClaimsEngine(action.Row) && Execution.Outcomes.Events.CompletionRegarding.IsCompletionCode(content.Catalog, action.TypeCode))
+        {
+            completed = await Execution.Outcomes.Events.CompletionRegarding.ResolveAsync(entities, action.Row, action.TypeCode!, rightId, _logger, ct)
+                .ConfigureAwait(false);
+            if (completed.Code is { } completedCode)
+            {
+                if (!Execution.Outcomes.Events.CompletionRegardingCodes.TaskSide.Contains(completedCode))
+                    return await RefuseCompletedAsync(completedCode).ConfigureAwait(false);
+
+                DropCompletedRegarding(completedCode);
+                completed = null;
+            }
+        }
+
+        void DropCompletedRegarding(string code) =>
+            _logger.LogWarning(RulesEvaluationEvents.CompletionRegardingDropped,
+                "[RULES-EVAL] run {RunId}: completion Action {ActionEventId}: its completed Task is not named from trusted data ({Code}); evaluated with no regarding (no on-outcome remedy).",
+                runId, payload.ActionEventId, code);
+
+        async Task<JobOutcome> RefuseCompletedAsync(string code)
+        {
+            _logger.LogWarning(
+                "[RULES-EVAL] run {RunId}: completion Action {ActionEventId}: its completed Task is not named from trusted data ({Code}); nothing evaluated.",
+                runId, payload.ActionEventId, code);
+            return await FailAsync(job, recorder, state, code, retryable: code == Execution.Outcomes.Events.CompletionRegardingCodes.Unavailable,
+                stopwatch, ct).ConfigureAwait(false);
+        }
+
         // 4b. Task 411c R3 S4 (the task 403 hand-off): the right's open blocks, read app-only by the engine's own stamp (EngineOpenBlockReader; a
         //     decision, never shown). A read that cannot answer fails the run with its code, retried when it faulted and final when the right has
         //     too many engine rows: it is never evaluated as "no open blocks" (uac-r2 condition 4).
         //     The registered reader; otherwise the same reader over the same app-only service.
         var openBlockReader = _services.GetService<EngineOpenBlockReader>()
                               ?? new EngineOpenBlockReader(entities, Microsoft.Extensions.Logging.Abstractions.NullLogger<EngineOpenBlockReader>.Instance);
-        //     Task 411c-3: the missed Task's block is open for its TaskMissed Action even though the sweep closed the Task as missed.
-        var openBlocks = await openBlockReader.ReadAsync([rightId], payload.ActionEventId, createdBefore: null, missed?.TaskEventId, ct).ConfigureAwait(false);
+        //     Task 411c-3: the missed Task's block is open for its TaskMissed Action even though the sweep closed the Task as missed; H-4: so is the
+        //     completed Task's for its completion Action, though the person closed it.
+        var openBlocks = await openBlockReader.ReadAsync([rightId], payload.ActionEventId, createdBefore: null, missed?.TaskEventId ?? completed?.TaskEventId, ct)
+            .ConfigureAwait(false);
         if (openBlocks.RefusalCode is { } openBlocksCode)
         {
             return await FailAsync(job, recorder, state, openBlocksCode, retryable: openBlocks.Outcome == EngineOpenBlocksOutcome.Unavailable, stopwatch, ct)
@@ -598,6 +668,14 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             (regarding, var identityCode) = missed.RegardingOf(openBlocks.Regarded);
             if (identityCode is not null)
                 return await RefuseMissedAsync(identityCode).ConfigureAwait(false);
+        }
+        else if (completed is not null)
+        {
+            //  H-4: the completed Task's block and member as the read classified it, with the outcome its Action's key binds; left out: no
+            //  regarding (a Task-side code, uac-r2 pass 1 F2). The read had no member to force open, so its blocks are what master lists.
+            (regarding, var identityCode) = completed.RegardingOf(openBlocks.Regarded);
+            if (identityCode is not null)
+                DropCompletedRegarding(identityCode);
         }
 
         // 5. Evaluate. Every rule of the release goes in: the evaluator selects versions and applies scope itself, and the rules of
@@ -666,17 +744,13 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             state.Execution = new RunExecution(NothingToExecute);
         }
         else if (await ExecuteAsync(job, recorder, state, payload, rightId, plan, content.ReleaseId, settingsVersion, correlationId, stopwatch, ct,
-                     PlanExecutionRequest.OfficeZonesOf(content.Calendars)).ConfigureAwait(false) is { } ended)
+                     PlanExecutionRequest.OfficeZonesOf(content.Calendars), resumesStoredPlan: false).ConfigureAwait(false) is { } ended)
         {
             return ended;
         }
 
         return await CompleteAsync(job, recorder, state, status, stopwatch, ct).ConfigureAwait(false);
     }
-
-    /// <summary>True when an earlier delivery of the run began executing its plan: the marker, or any stored execution result but "nothing to execute".</summary>
-    private static bool ExecutionBegan(RulesRunState state) =>
-        state.Execution is { State: var executionState } && !string.Equals(executionState, NothingToExecute, StringComparison.Ordinal);
 
     /// <summary>
     /// A redelivery of a run whose earlier delivery began executing: the stored plan goes to the executor again with the release and settings
@@ -705,7 +779,8 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         // The stored diagnostics are capped review-first, so they hold every review item and decide the status as the full list did.
         var status = RunDiagnostics.StatusOf(state.Diagnostics ?? []);
         var officeZones = await OfficeZonesOfReleaseAsync(state.RunId, releaseId, state.ReleaseContentHash, ct).ConfigureAwait(false);
-        if (await ExecuteAsync(job, recorder, state, payload, rightId, plan, releaseId, settingsVersion, correlationId, stopwatch, ct, officeZones).ConfigureAwait(false) is { } ended)
+        if (await ExecuteAsync(job, recorder, state, payload, rightId, plan, releaseId, settingsVersion, correlationId, stopwatch, ct, officeZones,
+                resumesStoredPlan: true).ConfigureAwait(false) is { } ended)
         {
             return ended;
         }
@@ -783,10 +858,12 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     /// Records that execution begins, with the plan, then hands the plan to the executor. Null when the executor applied (or held) the plan and
     /// the run is to be completed; otherwise the delivery's outcome. A plan that would not fit the run row is not executed
     /// (<see cref="PlanTooLargeCode"/>, never retried): a later delivery could not find it and would have to evaluate again.
+    /// <paramref name="resumesStoredPlan"/>: the plan is the one an earlier delivery began executing (<see cref="ResumeStoredPlanAsync"/>); a
+    /// freshly evaluated plan is never written over a run whose execution began (#4382, <see cref="RunRecorder.NoteExecutionStartedAsync"/>).
     /// </summary>
     private async Task<JobOutcome?> ExecuteAsync(
         JobContract job, RunRecorder recorder, RulesRunState state, EvaluateActionPayload payload, Guid rightId, OutcomePlan plan, string releaseId, string settingsVersion,
-        string correlationId, Stopwatch stopwatch, CancellationToken ct, IReadOnlyDictionary<string, string>? officeZones)
+        string correlationId, Stopwatch stopwatch, CancellationToken ct, IReadOnlyDictionary<string, string>? officeZones, bool resumesStoredPlan)
     {
         var runId = state.RunId;
 
@@ -810,11 +887,12 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         }
 
         // Written before any effect. The write is guarded: a row that is gone is a fault of this delivery (the next one creates it anew), one a
-        // person created or changed is refused, and a run another delivery completed or failed is not executed by this one.
-        if (await recorder.NoteExecutionStartedAsync(state, ct).ConfigureAwait(false) == RunWriteOutcome.Superseded)
+        // person created or changed is refused, and a run another delivery completed, failed or (#4382) began executing is not executed by this
+        // one (that delivery, or its redelivery, owns the run's plan).
+        if (await recorder.NoteExecutionStartedAsync(state, resumesStoredPlan, ct).ConfigureAwait(false) == RunWriteOutcome.Superseded)
         {
             _logger.LogInformation(RulesEvaluationEvents.RunSuperseded,
-                "[RULES-EVAL] run {RunId} is no longer open (another delivery completed or failed it); this one does not execute.", runId);
+                "[RULES-EVAL] run {RunId} is no longer open, or another delivery began executing it; this one does not execute.", runId);
             return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
         }
 
@@ -870,9 +948,10 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
                 : await recorder.NoteAttemptFailureAsync(state, code, ct).ConfigureAwait(false);
             if (written == RunWriteOutcome.Superseded)
             {
-                // Another delivery completed the run while this one failed: the run is done, so this delivery is too (never retried, never dead-lettered).
+                // Another delivery completed the run, or (#4382) began executing it, while this one failed: the run is that delivery's now (or
+                // done), so this delivery is done too (never retried, never dead-lettered; the executing delivery or its redelivery owns the run).
                 _logger.LogInformation(RulesEvaluationEvents.RunSuperseded,
-                    "[RULES-EVAL] run {RunId}: the failure ({Code}) was not written; another delivery already completed the run.", state.RunId, code);
+                    "[RULES-EVAL] run {RunId}: the failure ({Code}) was not written; another delivery completed the run or began executing it.", state.RunId, code);
                 return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
             }
         }
@@ -949,7 +1028,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
                 if (await FinishFailedAsync(recorder, state, code, ct).ConfigureAwait(false) == RunWriteOutcome.Superseded)
                 {
                     _logger.LogInformation(RulesEvaluationEvents.RunSuperseded,
-                        "[RULES-EVAL] run {RunId}: the failure ({Code}) was not written; another delivery already completed the run.", runId, code);
+                        "[RULES-EVAL] run {RunId}: the failure ({Code}) was not written; another delivery completed the run or began executing it.", runId, code);
                     return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
                 }
             }
