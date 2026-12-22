@@ -578,3 +578,69 @@ Recorded from the coordinator's relay of uac-r2's two CHANGES reviews of the 064
 - **Binding (uac-r2 check of 5785d7d1fd):** the engine record's facts (`sprk_factsnapshot` `facts`) carry `renewalId` (D), `priorDecision` (`IpRenewalDecisionKey.PriorText`) and `priorDecidedOn` (`IpRenewalDecisionKey.PriorDecidedOnFact`: `yyyy-MM-ddTHH:mm:ssZ`, or null). W5 rebuilds the id from them (`EngineRecordIdOfFacts(input.RenewalId, factPrior, factStamp, decision)`) and requires it to equal the payload id, both for a repeat (`IsClosureRepeat`, fixed in IP: another renewal's record no longer answers AlreadyWritten) and for the race answer below. An engine record without these facts is `decision_record_invalid`.
 - **Binding:** the engine keeps its record id across retries of the same decision, and never recomputes it after the row has landed (a repeat is recognised from the row plus the payload record).
 - **Race:** if the row moved between the engine's read and W5's lease, W5 answers Unavailable `ip_renewal.changed` when the payload record is genuine (facts check passes and its facts rebuild the payload id) but is not at the id W5 recomputes. The engine re-reads the row and re-keys; the first record stays as history (append-only).
+
+## rules-engine 405b / 405c (2026-12-22): what IP must do
+Relayed by rules-engine-r1. Both are built from 2b74fa1f7b and edit no IP files, apart from adding the engine caller to IP's ArchTest pins.
+- **405b (completion):**
+  - ClosureService implements IIpRenewalTaskConfirmation and becomes the only caller of W5's outcome entry, after a renewal due or grace Task is closed Completed.
+  - The engine intake for IpRenewalCompletion takes COMPLETED, LAPSE_INSTRUCTED and LAPSED, and is pinned to RulesEngineIpGateway.
+  - **IP adds `RaiseRenewalCompletionAsync` on the gateway in 064b/064f, once 405b is on the branch.**
+  - The intake checks IP's trusted facts, not the payload. LAPSED requires the right to be Closed, so it is raised after the IP transaction commits.
+  - A raise that names a design item is refused for now.
+  - IP does NOT raise for periods paid by another channel; the engine records those itself.
+- **405c (planner):** reads renewalScope.
+  - OFF plans nothing.
+  - MONITOR_ONLY gets the row plus the due and grace Tasks, with no instruction Task.
+  - Do-not-renew gets the row plus one Task created closed.
+  - Must be on the branch before the IP module merges to master.
+- **Next from the engine:** 405e (Task reconcile when a decision changes), 405d (reinstatement), 410.
+- **Contract edits for IP (064e):** §2.4 adds the LAPSED kind. The service-start rule moves from an IP raise to an engine record.
+
+## Engine renewal switch (2026-12-22; uac-r2 OQ-12 ruling, rules-engine 405b)
+- **Setting:** `Rules:IpRenewals:Enabled` (name to be confirmed when 405b lands). OFF when absent or invalid.
+- **What OFF covers:** every engine renewal call into IP. There are no W3 or W5 outcome calls, and the completion intake answers Unavailable (retryable) and writes nothing.
+- **Turning it on** is a settings change made by uac-r2 on the owner's go. It waits on all of:
+  - 064c-1 to 064c-4 having passed their reviews;
+  - the field security (064c §6.1 plus the DEF-40 list) applied live;
+  - engine 405e, 405f and 405g.
+- **Binding for module → master:** the IP branch does not merge to master until 405b's switch commit is on it (405a at 2b74fa1f7b carries a caller with no switch).
+- **Binding for 064b/064f:** a completion raise answered Unavailable while the switch is off stays retryable. IP's retry cap must not drop it as final.
+- **Known effect:** periods planned while the switch is off never reach sprk_iprenewal on their own. Turn-on needs a re-plan of the affected rights (405g).
+
+## Owner decisions on 064c (2026-12-22)
+- **OQ-5:** "follow recommendation". When an instruction no longer decides a period, its standing decision is withdrawn to undecided, through the pinned W5 entry, with a record. Periods a person decided are untouched.
+- **OQ-12:** "follow recommendation". The engine's renewal calls stay off on DEV (the `Rules:IpRenewals:Enabled` switch) until 064c-1 to 064c-4 have passed review, the field security is live, and engine 405e, 405f and 405g are in.
+- **OQ-3 (the cap):** owner, after asking whether 250 was arbitrary: "yes drop limit". No cap on the governed set: checks run in parallel batches and the duration is logged. The 064c shape is updated at 0407001393.
+
+## uac-r2 on the 064c shape amendments (2026-12-22): must-change closed; no-cap conditions (binding for 064c-2/3)
+- The must-change is closed at 7d2471c146:
+  - a salted hash in the facts, with the salt only in the app-only payload;
+  - the 200 carries no count;
+  - Abandon → Pay is bound to the verified set while the record is current;
+  - OQ-7 is option (b), with no grant change.
+- **No cap (OQ-3), with no access objection.** A too_many_rights code would itself have disclosed the set's size. Conditions:
+  1. **Request deadline.** An over-time or throttled check fails with nothing written, and answers exactly as any other check fault (`ip_check_failed`). There is no separate code and never a partial result.
+  2. **Job payload size.** Above a safe Service Bus size, keep the set app-only: a writer-only, field-secured blob column on the record, or chunked messages all bound to the same salted hash. The set never reaches the caller's view, and no right is dropped silently. Add a test at the size boundary.
+  3. **Bounded load.** The batched parallel checks run under the existing OBO concurrency limit, with a per-caller rate limit.
+  4. **K (accepted).** Response time grows with the governed set, hidden rights included. It is a coarse signal of size, limited to the target's own family or children.
+- These go into the 064c shape's §2/§3 when 064c-2 starts (the shape file is not edited while 064c-1 is being built in the same worktree).
+
+## PeriodStanding on W3's result (2026-12-22): agreed with rules-engine; NOT built, waits for uac-r2's ruling
+IP builds it as its own small commit on ip-r1/task-064c after 064c-1. It lands on the work branch before or together with engine 405c.
+- **Field:** `IpRenewalWriteResult.PeriodStanding`, required, no default. W5's standing entry sets it under the right's lease, and W3 passes it through (also on AlreadyWritten). Unavailable stays `ip_renewal.standing_pending`.
+- **Settled** (judged first, ahead of scope and instruction): paid, paid by another channel, not payable, cancelled, a person's own Abandon, or a lapse W5 positively read. The engine creates no Tasks.
+- **StandingAbandoned:** the derived decision is DO_NOT_RENEW, the row holds it (actor Standing instruction, outcome Abandoned), and W5's own record is intact. The engine creates the closed record.
+- **Open:** everything else, including an Abandon with no actor, an unreadable closed reason, Monitor only, an older standing Abandon whose instruction changed, and an untrusted row. When in doubt, Open.
+- **Record check on an AlreadyWritten re-send:** one query by renewal, decided-on and action code (the id is keyed on the prior decision, which the row no longer holds). A fault answers `standing_pending`; no intact record answers Open.
+- **Settled is not final:** engine 405e recreates the Tasks when a person's Abandon becomes Pay or Hold (405d plans only the periods after a lapsed one: D5). Neither reversal may be reachable on DEV before its task lands.
+- **Asked of uac-r2:** (1) are those two tasks a condition for turning the switch on; (2) must sprk_outcome, sprk_decision and sprk_decisionactor on sprk_iprenewal be field-secured first (#4395 / DEF-40)? Send the answer to rules-engine.
+- Engine-side write-up: `projects/spaarke-rules-engine-r1/notes/renewal-period-standing.md` on work/spaarke-rules-engine-r1-t405c.
+
+**uac-r2's ruling on PeriodStanding (2026-12-22): build it, own commit; reviewed with 405c's two passes.**
+- The rules above are agreed. Additions:
+  - Settled must never swallow a standing Abandon: tell them apart by the actor, pinned by a test. A standing Abandon whose instruction changed is Open.
+  - The re-send query must find exactly ONE intact record written by the app. None or several: Open. A fault: `standing_pending`.
+  - The row must be the engine's own, at its W3 id. An imported or hand-made row is Open.
+- **Switch-on condition 1:** 405e recreates the period's open Tasks on a reversal, with a test. (Corrected 2026-12-22, uac-r2: D5 holds, so a reinstatement never recreates the lapsed period's Tasks; 405d plans the period after it onwards, including any already due.)
+- **Switch-on condition 2 (field security, extends the DEF-40 list):** sprk_iprenewal outcome, decision and actor, plus every other column the Settled test reads (payment facts included), and the closed reason on sprk_ipright. No extra evidence reads are needed once these are live. A test lists the columns the Settled test reads and fails if one is not in the expected field-security list. The switch-on check runs the field-security script's `-Verify` on the target environment. Applying on DEV needs the owner's go in uac-r2's session.
+- Built on ip-r1/period-standing (C:\wt\ipstanding), cut from 064c-1 at a40aca299c, so 064c-1's test runs are not disturbed.

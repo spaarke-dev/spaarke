@@ -4,7 +4,8 @@
     (the next period only), with the right, the period and its dates, the decision, the outcome, the agent confirmation, the
     payer, the money, the pipeline, the basis facts, the engine output reference, the family stamp and the onboarding landing
     columns. DRY RUN by default; -Apply writes; -Verify checks (read-only, exit 0 / 1); -Probe writes and then deletes a few
-    test rows to prove the keys and the column behaviour.
+    test rows to prove the key and the column behaviour; -RemovePeriodKey removes the retired period key (opt-in only);
+    -CheckRowIds counts the rows whose id is not the computed one (read-only).
 
 .DESCRIPTION
     Design: projects/spaarke-ip-module-r1/design.md 9.1 to 9.4 (the record, who creates it, the standing instruction) and
@@ -29,12 +30,13 @@
     claims counted, classes or designs counted), engine output reference, the family stamp sprk_regardingipfamily and the
     landing columns (source system, id, etag, as-of, import batch lookup).
 
-    Alternate keys (the right and the design item are lookups, the number is never a printed one):
-      sprk_iprenewal_rightperiod  right + design item + period number    (one row per period per right and design item)
+    Alternate key:
       sprk_iprenewal_source       source system + source id              (onboarding landing contract, created while empty)
-    The design item is optional (a right that renews as a whole has none). Dataverse does not reliably enforce a key whose
-    member is null (task 050 finding), so with no design item the one-row-per-period rule is the BFF's (task 063: at most
-    one open period per right and design item). -Probe records what DEV does; it never fails on either answer.
+    Right + design item + period number must NOT be an alternate key: the three columns are to be field-secured, and Dataverse
+    does not allow column security on an alternate key column. One row per period comes from the row id, computed from the
+    three (IpRenewalPeriodRules.RowIdOf) and written with Create. The design item is optional (a right that renews as a whole
+    has none). The retired key sprk_iprenewal_rightperiod is never created; where an environment has it, -RemovePeriodKey
+    deletes it and -Verify fails until it is gone.
 
     What it never creates: a plugin, a plugin-backed Custom API, a rule, schedule or future-period column, a hierarchical
     relationship, a global choice, a second copy of the sprk_iptype / sprk_iplifecycle / ST.27 value sets (this table has no
@@ -53,20 +55,35 @@
     Unmanaged solution the components are added to. Default SpaarkeMaster.
 
 .PARAMETER Apply
-    Create what is missing, wait for the key indexes, publish, then run the checks.
+    Create what is missing, wait for the key indexes, publish, then run the checks. With -RemovePeriodKey: delete the retired
+    key instead (nothing is created).
 
 .PARAMETER Verify
-    Read-only check of every column, relationship, key, the negative checks and solution membership.
+    Read-only check of every column, relationship, key, the negative checks and solution membership. Fails while the retired
+    period key exists. Reports, as information, whether the right, design item and period number columns are field-secured
+    (securing them is another script's step).
+
+.PARAMETER RemovePeriodKey
+    Its own mode: deletes the alternate key sprk_iprenewal_rightperiod, and nothing else, when the environment has it, then
+    publishes the table. A dry run unless -Apply is also passed. Re-runnable: a re-run publishes too, so a run that stopped before
+    the publish is completed by running it again. Run it with -Apply only on the owner's go.
+
+.PARAMETER CheckRowIds
+    Its own mode, read-only: counts the renewal rows whose id is not the one computed from their right, design item and period
+    number (IpRenewalPeriodRules.RowIdOf). Prints counts only. Exit 0 when there are none, else 1.
 
 .PARAMETER Probe
-    Writes test rows (a family, rights, a design item and renewal rows), proves the period key, the required members, the
-    column types and the landing key, then deletes every test row it wrote. Run after -Apply.
+    Writes test rows (a family, rights, a design item and renewal rows), proves the required members, the column types and
+    the landing key, then deletes every test row it wrote. Run after -Apply.
 
 .EXAMPLE
     pwsh scripts/Set-IpRenewalSchema.ps1               # dry run
     pwsh scripts/Set-IpRenewalSchema.ps1 -Apply
     pwsh scripts/Set-IpRenewalSchema.ps1 -Verify
     pwsh scripts/Set-IpRenewalSchema.ps1 -Probe
+    pwsh scripts/Set-IpRenewalSchema.ps1 -RemovePeriodKey          # dry run of the key removal
+    pwsh scripts/Set-IpRenewalSchema.ps1 -RemovePeriodKey -Apply
+    pwsh scripts/Set-IpRenewalSchema.ps1 -CheckRowIds
 
 .NOTES
     OPERATOR-RUN. Auth: the operator's own `az login` (System Administrator in the environment). No secrets.
@@ -83,11 +100,15 @@ param(
     [ValidatePattern('^[A-Za-z0-9_]+$')][string]$SolutionUniqueName = 'SpaarkeMaster',
     [switch]$Apply,
     [switch]$Verify,
-    [switch]$Probe
+    [switch]$Probe,
+    [switch]$RemovePeriodKey,
+    [switch]$CheckRowIds
 )
 
 $ErrorActionPreference = 'Stop'
 if (@($Apply, $Verify, $Probe | Where-Object { $_ }).Count -gt 1) { throw '-Apply, -Verify and -Probe are separate modes; pass at most one.' }
+if ($RemovePeriodKey -and ($Verify -or $Probe)) { throw '-RemovePeriodKey is its own mode: pass it alone (dry run) or with -Apply.' }
+if ($CheckRowIds -and ($Apply -or $Verify -or $Probe -or $RemovePeriodKey)) { throw '-CheckRowIds is its own mode: pass it alone.' }
 $EnvironmentUrl = $EnvironmentUrl.TrimEnd('/')
 $DryRun = -not $Apply
 $Renewal = 'sprk_iprenewal'
@@ -97,6 +118,10 @@ $DesignItem = 'sprk_ipdesignitem'
 $Invoice = 'sprk_invoice'
 $Office = 'sprk_countryregion_ref'
 $ImportBatchTable = 'sprk_importbatch'
+
+# The retired alternate key and its members. The members are to be field-secured, which Dataverse does not allow on a key column.
+$RetiredPeriodKey = 'sprk_iprenewal_rightperiod'
+$PeriodColumns = @('sprk_rightid', 'sprk_designitemid', 'sprk_periodnumber')
 
 # ── FR-21 negative check ────────────────────────────────────────────────────────────────────────────────────────
 # A column name or label that says rule, schedule, annuity, cycle, term length, period count, projection or a later period is a
@@ -157,10 +182,10 @@ function Get-LandingColumns {
 
 $RenewalColumns = @(
     # What
-    L 'sprk_rightid' 'sprk_RightId' 'Right' $Right 'The right the renewal period belongs to. Required. A right has one row per period (alternate key with the design item and the period number).' -Menu 'UseCollectionName' -Rel 'sprk_ipright_iprenewal_right' -Level 'SystemRequired'
+    L 'sprk_rightid' 'sprk_RightId' 'Right' $Right 'The right the renewal period belongs to. Required. A right has one row per period.' -Menu 'UseCollectionName' -Rel 'sprk_ipright_iprenewal_right' -Level 'SystemRequired'
     L 'sprk_designitemid' 'sprk_DesignItemId' 'Design Item' $DesignItem 'The design item the renewal is for, where renewal is per design. Empty when the right renews as a whole. A citation, not a parent: the right is the parent.' -Rel 'sprk_ipdesignitem_iprenewal_designitem'
     S 'sprk_classesrenewed' 'sprk_ClassesRenewed' 'Classes Renewed' 200 'Trademarks: the class numbers this renewal covers, as a text list (for example 9, 35, 42). Empty = all classes of the right.'
-    I 'sprk_periodnumber' 'sprk_PeriodNumber' 'Period Number' 1 200 'The renewal period: annuity year or renewal term number. Required: a member of the alternate key. Written by the engine through the BFF.' -Level 'SystemRequired'
+    I 'sprk_periodnumber' 'sprk_PeriodNumber' 'Period Number' 1 200 'The renewal period: annuity year or renewal term number. Required. Written by the engine through the BFF.' -Level 'SystemRequired'
     Dt 'sprk_basisdate' 'sprk_BasisDate' 'Basis Date' 'The date the period is counted from (see Basis Kind). Written by the engine through the BFF.'
     C 'sprk_basiskind' 'sprk_BasisKind' 'Basis Kind' $BasisKindLabels 'What the basis date is: filing, grant, registration, international registration date, or the expiry of the term (the anchor of the next term).'
     # When
@@ -219,7 +244,6 @@ $Tables = @(
        Desc = 'One renewal or annuity period of one right that the rules engine has written (design 9.2, FR-21): the next period only. Later periods are projected by the engine on read and have no row. Holds the decision, outcome, payer, money and pipeline; holds no renewal rule.'
        Columns = $RenewalColumns
        Keys = @(
-           @{ Schema = 'sprk_iprenewal_rightperiod'; Display = 'Right, design item and period (unique)'; Attrs = @('sprk_rightid', 'sprk_designitemid', 'sprk_periodnumber') }
            @{ Schema = 'sprk_iprenewal_source'; Display = 'Renewal source system and id (landing)'; Attrs = @('sprk_sourcesystem', 'sprk_sourceid') }
        ) }
 )
@@ -235,7 +259,7 @@ function New-BoolDef([string]$Schema, [string]$Display, [string]$Description) {
        OptionSet = @{ TrueOption = @{ Value = 1; Label = (New-Label 'Yes') }; FalseOption = @{ Value = 0; Label = (New-Label 'No') } } }
 }
 
-$ModeText = if ($Apply) { 'APPLY' } elseif ($Verify) { 'VERIFY (read-only)' } elseif ($Probe) { 'PROBE (writes and deletes test rows)' } else { 'DRY RUN (read-only; pass -Apply to write)' }
+$ModeText = if ($CheckRowIds) { 'CHECK ROW IDS (read-only)' } elseif ($RemovePeriodKey) { if ($Apply) { 'REMOVE PERIOD KEY' } else { 'REMOVE PERIOD KEY, DRY RUN (read-only; add -Apply to delete)' } } elseif ($Apply) { 'APPLY' } elseif ($Verify) { 'VERIFY (read-only)' } elseif ($Probe) { 'PROBE (writes and deletes test rows)' } else { 'DRY RUN (read-only; pass -Apply to write)' }
 Write-Host ''
 Write-Host "Set-IpRenewalSchema  -  $ModeText" -ForegroundColor White
 Write-Host "Environment: $EnvironmentUrl   Table: $Renewal   Solution: $SolutionUniqueName"
@@ -284,6 +308,48 @@ function Add-SpecColumn([string]$Table, $c) {
             if ($c.Level -ne 'None') { Set-LookupRequiredLevel -Table $Table -Column $c.N -Level $c.Level }
         }
     }
+}
+
+# ── The retired period key ───────────────────────────────────────────────────────────────────────────────────────
+function Get-RetiredPeriodKey { Get-Keys $Renewal | Where-Object { $_.SchemaName -eq $RetiredPeriodKey } | Select-Object -First 1 }
+
+function Remove-RetiredPeriodKey {
+    $key = Get-RetiredPeriodKey
+    if (-not $key) { $State.Skipped.Add("key $RetiredPeriodKey"); Write-Host "  skipped  key $RetiredPeriodKey is not present" -ForegroundColor Yellow; return }
+    if ($DryRun) { $State.Changed.Add("key $RetiredPeriodKey"); Write-Host "  WOULD DELETE alternate key $RetiredPeriodKey" -ForegroundColor Cyan; return }
+    Invoke-Dv -Path "EntityDefinitions(LogicalName='$Renewal')/Keys($($key.MetadataId))" -Method DELETE -ExtraHeaders $State.SolutionHeader | Out-Null
+    # The delete is asynchronous: done only when the key reads as gone.
+    for ($i = 0; $i -lt 36 -and (Get-RetiredPeriodKey); $i++) { Start-Sleep -Seconds 10 }
+    if (Get-RetiredPeriodKey) { throw "key $RetiredPeriodKey is still readable 360 s after the delete; run -Verify later." }
+    $State.Changed.Add("key $RetiredPeriodKey"); Write-Host "  DELETED  alternate key $RetiredPeriodKey (reads as gone)" -ForegroundColor Green
+}
+
+# ── Computed row ids ─────────────────────────────────────────────────────────────────────────────────────────────
+# IpRenewalPeriodRules.RowIdOf, step for step (the Pester test compares this function with the C# source).
+function Get-ComputedRowId([guid]$RightId, $DesignItemId, [int]$Period) {
+    $design = if ($DesignItemId) { ([guid]$DesignItemId).ToString('D') } else { '-' }
+    $text = "ip-renewal-period|$($RightId.ToString('D'))|$design|$($Period.ToString([cultureinfo]::InvariantCulture))"
+    [byte[]]$bytes = [System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($text))[0..15]
+    $bytes[6] = ($bytes[6] -band 0x0F) -bor 0x80
+    $bytes[8] = ($bytes[8] -band 0x3F) -bor 0x80
+    [guid]::new([System.Convert]::ToHexString($bytes))
+}
+
+# Reads every renewal row (all pages) and returns how many there are and how many have another id than the computed one.
+function Read-RowIdCounts {
+    $path = 'sprk_iprenewals?$select=sprk_iprenewalid,_sprk_rightid_value,_sprk_designitemid_value,sprk_periodnumber'
+    $rows = 0; $other = 0
+    while ($path) {
+        $page = Invoke-Dv -Path $path
+        if ($null -eq $page -or $null -eq $page.PSObject.Properties['value']) { throw 'the renewal rows could not be read; nothing was counted.' }
+        foreach ($r in $page.value) {
+            $rows++
+            if (-not $r._sprk_rightid_value -or $null -eq $r.sprk_periodnumber) { $other++; continue }
+            if ((Get-ComputedRowId $r._sprk_rightid_value $r._sprk_designitemid_value $r.sprk_periodnumber) -ne [guid]$r.sprk_iprenewalid) { $other++ }
+        }
+        $path = $page.PSObject.Properties['@odata.nextLink']?.Value
+    }
+    [pscustomobject]@{ Rows = $rows; Other = $other }
 }
 
 # ── Verify helpers ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -357,6 +423,12 @@ function Read-Checks {
             if ((@($k.KeyAttributes | Sort-Object) -join ',') -ne (@($want.Attrs | Sort-Object) -join ',')) { Report 'FAIL' "key $($want.Schema) is on [$(@($k.KeyAttributes) -join ', ')], expected [$($want.Attrs -join ', ')]"; continue }
             if ($k.EntityKeyIndexStatus -ne 'Active') { Report 'FAIL' "key $($want.Schema) index is $($k.EntityKeyIndexStatus), expected Active"; continue }
             Report 'OK' "key $($want.Schema) on ($($want.Attrs -join ' + ')), index Active"
+        }
+        if ($keys | Where-Object { $_.SchemaName -eq $RetiredPeriodKey }) { Report 'FAIL' "key $RetiredPeriodKey exists; it must be removed (-RemovePeriodKey -Apply)" }
+        else { Report 'OK' "key $RetiredPeriodKey is absent" }
+        foreach ($name in $PeriodColumns) {
+            $a = Get-Attr $Renewal $name 'LogicalName,IsSecured'
+            if ($a) { Report 'INFO' "$Renewal.$name field-secured: $(if ($a.IsSecured) { 'yes' } else { 'no' }) (information only; securing is a separate step)" }
         }
     }
 
@@ -468,22 +540,16 @@ function Invoke-Probe {
         if ($r4._transactioncurrencyid_value) { $results.Add('PASS  the row took a currency from the platform default (transactioncurrencyid is set)') }
         else { $results.Add('INFO  the row has no currency when the create names none: the BFF must set transactioncurrencyid (task 063)') }
 
-        # B: the same right + design item (none) + period twice. Dataverse may not enforce a key with a null member (task 050); record the answer.
-        $dupNull = Test-Refused { Add-ProbeRow $Renewal @{ sprk_name = 'IP060 PROBE period 4 again'; sprk_periodnumber = 4; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rP)" } }
-        if ($dupNull -and $dupNull -match '0x80060892|412|duplicate') { $results.Add('INFO  a second row for the same right and period with NO design item was refused by the key (null member enforced)') }
-        else { $results.Add('INFO  a second row for the same right and period with NO design item was ACCEPTED: the key does not cover a null design item here, so the one-row-per-period rule for a whole-right renewal is the BFF''s (task 063, one open period per right and design item)') }
+        # B: period numbers are per right.
         $other = Test-Refused { Add-ProbeRow $Renewal @{ sprk_name = 'IP060 PROBE period 4 on another right'; sprk_periodnumber = 4; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rP2)" } }
         if (-not $other) { $results.Add('PASS  the same period number on another right was written') } else { $failed = $true; $results.Add("FAIL  period 4 on another right was refused: $other") }
         $p5 = Add-ProbeRow $Renewal @{ sprk_name = 'IP060 PROBE period 5'; sprk_periodnumber = 5; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rP)" }
         $results.Add('PASS  a different period number on the same right was written')
 
-        # C: per-design renewals: the key enforces right + design item + period when the design item is set.
+        # C: per-design renewals: each design item of one right takes its own period 1.
         $d1 = Add-ProbeRow $Renewal @{ sprk_name = 'IP060 PROBE design 1 period 1'; sprk_periodnumber = 1; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rD)"; 'sprk_DesignItemId@odata.bind' = "/$($set[$DesignItem])($i1)" }
         $d2 = Add-ProbeRow $Renewal @{ sprk_name = 'IP060 PROBE design 2 period 1'; sprk_periodnumber = 1; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rD)"; 'sprk_DesignItemId@odata.bind' = "/$($set[$DesignItem])($i2)" }
         $results.Add('PASS  period 1 of two different design items of one right was written (per-design renewals)')
-        $dupI = Test-Refused { Add-ProbeRow $Renewal @{ sprk_name = 'IP060 PROBE design 1 period 1 again'; sprk_periodnumber = 1; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rD)"; 'sprk_DesignItemId@odata.bind' = "/$($set[$DesignItem])($i1)" } }
-        if ($dupI -and $dupI -match '0x80060892|412|duplicate') { $results.Add('PASS  a second row for the same right, design item and period was refused (alternate key)') }
-        else { $failed = $true; $results.Add("FAIL  a duplicate right + design item + period was not refused (message: $dupI)") }
 
         # D: required members and ranges.
         $noRight = Test-Refused { Add-ProbeRow $Renewal @{ sprk_name = 'IP060 PROBE no right'; sprk_periodnumber = 1 } }
@@ -493,9 +559,7 @@ function Invoke-Probe {
         $zero = Test-Refused { Add-ProbeRow $Renewal @{ sprk_name = 'IP060 PROBE period 0'; sprk_periodnumber = 0; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rP)" } }
         if ($zero) { $results.Add('PASS  period number 0 (outside 1-200) was refused') } else { $failed = $true; $results.Add('FAIL  period number 0 was accepted') }
 
-        # E: retrieve by the right + design item + period key (design item set), and the source key (landing contract).
-        $byKey = Test-Refused { Invoke-Dv -Path "$($set[$Renewal])(_sprk_rightid_value=$rD,_sprk_designitemid_value=$i2,sprk_periodnumber=1)?`$select=sprk_name" -NoRetry }
-        if (-not $byKey) { $results.Add('PASS  retrieve by the right + design item + period key works') } else { $failed = $true; $results.Add("FAIL  retrieve by the period key failed: $byKey") }
+        # E: the source key (landing contract).
         $b1 = @{ sprk_name = 'IP060 PROBE source 1'; sprk_periodnumber = 11; sprk_sourcesystem = 'IP060PROBE'; sprk_sourceid = 'S1'; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rP2)" }
         $b2 = @{ sprk_name = 'IP060 PROBE source 2'; sprk_periodnumber = 12; sprk_sourcesystem = 'IP060PROBE'; sprk_sourceid = 'S1'; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rP2)" }
         Add-ProbeRow $Renewal $b1 | Out-Null
@@ -525,12 +589,32 @@ function Invoke-Probe {
     Write-Host 'Probe results' -ForegroundColor Cyan
     $results | ForEach-Object { Write-Host "  $_" -ForegroundColor $(if ($_ -like 'FAIL*') { 'Red' } elseif ($_ -like 'INFO*') { 'Gray' } else { 'Green' }) }
     if ($failed) { Write-Host 'PROBE FAIL' -ForegroundColor Red; exit 1 }
-    Write-Host 'PROBE PASS: the renewal row, its required members, the period key and the landing key behave as designed.' -ForegroundColor Green
+    Write-Host 'PROBE PASS: the renewal row, its required members and the landing key behave as designed.' -ForegroundColor Green
 }
 
 # ── Main ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 try {
     if ($Probe) { Invoke-Probe; exit 0 }
+
+    if ($CheckRowIds) {
+        $counts = Read-RowIdCounts
+        Write-Host "Renewal rows: $($counts.Rows). With another id than the computed one: $($counts.Other)."
+        if ($counts.Other -gt 0) { Write-Host 'FAIL: every renewal row must have its computed id.' -ForegroundColor Red; exit 1 }
+        Write-Host 'PASS: every renewal row has its computed id.' -ForegroundColor Green
+        exit 0
+    }
+
+    if ($RemovePeriodKey) {
+        Write-Host ''
+        Write-Host "Remove the retired alternate key $RetiredPeriodKey" -ForegroundColor Cyan
+        Remove-RetiredPeriodKey
+        if ($DryRun) { Write-Host 'DRY RUN: nothing was written. Re-run with -RemovePeriodKey -Apply.' -ForegroundColor Cyan; exit 0 }
+        # Always: a run that stopped between the delete and the publish is completed by running it again.
+        Invoke-Dv -Path 'PublishXml' -Method POST -Body @{ ParameterXml = "<importexportxml><entities><entity>$Renewal</entity></entities></importexportxml>" } | Out-Null
+        Write-Host '  customizations published' -ForegroundColor Green
+        Write-Host 'Done. Run -Verify to check.' -ForegroundColor Green
+        exit 0
+    }
 
     if (-not $Verify) {
         Write-Host ''
@@ -600,7 +684,7 @@ try {
             exit 1
         }
         Write-Host ''
-        Write-Host "PASS: every column, relationship and alternate key of $Renewal is present and Active; no renewal rule or future-period column exists." -ForegroundColor Green
+        Write-Host "PASS: every column, relationship and alternate key of $Renewal is present and Active; the retired period key is absent; no renewal rule or future-period column exists." -ForegroundColor Green
     }
 }
 catch [EscalationException] {
