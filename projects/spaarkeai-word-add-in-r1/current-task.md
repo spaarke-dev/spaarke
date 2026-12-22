@@ -7,33 +7,38 @@
 | Field | Value |
 |-------|-------|
 | **Tasks** | 164 (remove email "Save again"), 165 (save enrichment to a background job), 166 (fewer Dataverse calls on Change) |
-| **Status** | 164 and 165: worktrees ready, one implementer each. all started 2026-12-22. 166: uac-r2 agreed with conditions (`notes/164-166-slow-save-and-change.md`); build in `C:\wt166` plus a read-only call inventory; uac-r2 reviews the diff twice; expected gain only about 5-6 s of 28 s |
-| **Next Action** | Review each implementer's diff when it reports (one full review per task; 166 two), then open PRs. Merge only on the owner's go |
+| **Status** | 165: PR #4462 open, reviewed. 164: review fixes running. 166 step 1: build running |
+| **Next Action** | 165: when CI is green, ask the owner for the merge. 164 and 166: handle each agent's report as below |
 
-- Worktrees from master 481aec134f: `C:\wt164` (`task/wai-164-remove-email-save-again`), `C:\wt165` (`task/wai-165-save-enrichment-background`). If no agent is running there and there are no commits, start it from the POML.
-- Measurements and causes: `notes/164-166-slow-save-and-change.md`.
+## Lanes
+- **165** — `C:\wt165`, `task/wai-165-save-enrichment-background`, d3b08fb27c. Full review done, 3 findings handled, fix diff re-checked by the main session. PR #4462. Merge only on the owner's go. After merge: POML + TASK-INDEX, then the time is measured on dev after a deploy.
+- **164** — `C:\wt164`, `task/wai-164-remove-email-save-again`. Option A built; full review found 4 items; an implementer is fixing them (withheld-copy card, failed re-check clears a saved email, unrealistic test, stale comments). Next: re-check the fix diff only, then PR (one BFF comment changes too). Local builds need `NODE_ENV=production`; never accept a certificate prompt.
+- **166 step 1** — `C:\wt166`, `task/wai-166-change-filing-fewer-reads`: request cache + parallel probes, opus implementer running. Conditions: `notes/164-166-slow-save-and-change.md`. Next: send uac-r2 the diff and the audit for their two passes, then PR.
+- **166 step 2** — separate PR after step 1 passes: one family walk, approved repeats, S19 parallel reads. Binding rulings and the call inventory: `word-add-in-166-call-inventory.md` in the session group's shared notes folder (kept out of the public repo).
+- Expected Change time after both steps: about 18-20 s, from 28 s.
 
-- 166 step 2 (one walk, approved repeats): rulings in the shared notes folder, `word-add-in-166-call-inventory.md`. Build only after step 1 is reviewed; separate PR.
-- 164: built (option A), full review done 2026-12-22: 4 findings, fix round 1 running in `C:\wt164` (withheld-copy card, failed re-check clears a saved email). Older problems filed as #4453 (ISS-054). Next: re-check the fix diff only, then PR.
-
-- 165: built on `task/wai-165-save-enrichment-background` (0b32c66f49), checks green; its one full review is done (2026-12-22). Fix round 1 running: enrich-started marker on redelivery, null subject/sender. Slot risk filed as #4451 (ISS-053). Next: re-check the fix diff only, then PR (merge on the owner's go).
-- Filed #4448 (HTML email body missing on rebuild; ISS-052).
+## Open owner questions (none answered yet)
+1. Change: finish part of the work after the user sees "done"? (recommended: yes, design it; uac-r2 must agree too)
+2. Look into moving the dev BFF closer to Dataverse? (78 ms floor per call; Dataverse region inferred, not confirmed)
+3. Save attachments that were not stored with a saved email on their own? (recommended yes)
+4. Write up the multi-record design (one document, one main record, link table to others) and the naming design (rules-based per customer, AI only suggests, own project)?
+5. Fix #4448 here (HTML email body missing on rebuild: AI suggestions cannot be approved)? (recommended yes)
+6. Invoice tab: reuse an already saved email instead of storing another copy? (check with ebilling first)
+7. #4453 item 2: tell the user when the first "already saved?" check fails? (recommended: message + Retry, saving still possible)
 
 ## Owner decisions
-- OPEN: attachments not stored with a saved email, savable on their own? (recommended yes).
-- OPEN: finish part of a Change after the response, in a durable job (needs uac-r2 too).
-- 2026-12-22: fix the slow save and Change here; remove "Save again" for emails.
-- OPEN: multi-record filing (owner asked for best practice; recommended one document with one home record plus links to others, needs uac-r2 review).
-- OPEN: naming convention (owner: customers configure their own convention; asked whether it is AI-assisted. Recommended: rules-based, with AI only suggesting descriptive parts; its own project).
-- OPEN: whether to look at moving the dev BFF closer to Dataverse (78 ms floor per call).
+- 2026-12-22: fix the slow save and Change here; remove "Save again" for emails (Word keeps its own).
+
+## Filed 2026-12-22
+#4448 (ISS-052), #4451 (ISS-053, customer staging slot takes queue jobs; check before a stamp takes 165), #4453 (ISS-054, Outlook re-save gaps).
 
 ## Dev state
-- Dev BFF build 95 (e78fd50b83) is live, gate PASS (uac-r2). Signed-in identity probe not run on 95 (owner's go per build).
+- Dev BFF build 95 (e78fd50b83) is live, gate PASS (uac-r2). Signed-in identity probe not run on 95 (owner's go per build). Dev has no deployment slots.
 - Add-in site manifest 1.0.22.
 
 ## Other state
 - Housekeeping owed: POML 163 + TASK-INDEX row for #3880 (merged #4320).
-- Worktrees to remove later (Remove-WorktreeSafe.ps1 only): `C:\wt156`, `C:\wt157`, `C:\wt3880`, `C:\wt4331` (after uac-r2 confirms). `C:\wt160e` is not ours.
+- Worktrees to remove later (Remove-WorktreeSafe.ps1 only): `C:\wt156`, `C:\wt157`, `C:\wt3880`, `C:\wt4331` (after uac-r2 confirms), then 164-166 after their merges. `C:\wt160e` is not ours.
 - Uncommitted here, leave alone: `.claude/agent-memory/researcher/*`. Stray copies, never commit, delete before merging master: `src/server/api/Sprk.Bff.Api/Api/DocumentPutEmailRefile.cs`, `tests/Spaarke.ArchTests/EmailDocumentLookupWriteGuardTests.cs`, `tests/integration/contract/Api/Documents/DocumentEmailIdentityCommunicationOnlyContractTests.cs`.
 - This branch is about 8,300 commits behind master: build code only in fresh master worktrees.
 
