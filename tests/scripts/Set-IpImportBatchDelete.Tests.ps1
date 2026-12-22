@@ -4,8 +4,8 @@
 # lifts the create block and the -Verify block of each out of its syntax tree and runs them with the REAL shared module
 # (scripts/ebilling/EbillingSchema.psm1) over an in-memory org that stands in for Invoke-Dv (no environment, no network).
 # Must-fire: a new environment creates the lookup with Restrict; an existing RemoveLink relationship is corrected once, published, and
-# reported by -Verify; a relationship that cannot be read is a gap. Must-not-fire: a Restrict relationship is not written again; a dry
-# run writes nothing; a caller that does not pass -EnforceDelete leaves an existing relationship alone.
+# reported by -Verify; a relationship that cannot be read is a gap. Must-not-fire: a Restrict relationship is not written again
+# (it is published, so a re-run completes a run that stopped before its publish); a dry run writes nothing; a caller that does not pass -EnforceDelete leaves an existing relationship alone.
 # ADR-038 class: MAINTAIN.
 
 BeforeDiscovery {
@@ -65,6 +65,7 @@ BeforeAll {
     # The org: $Org[table] is that table's relationship on sprk_importbatchid (absent = the column does not exist yet).
     function Initialize-Org([switch]$DryRun) {
         $script:Org = @{}
+        $script:PublishFails = $false
         $script:Writes = [System.Collections.Generic.List[object]]::new()
         $script:Reports = [System.Collections.Generic.List[string]]::new()
         $script:State = Initialize-EbillingSchema -EnvironmentUrl 'https://example.invalid' -SolutionUniqueName 'SpaarkeMaster' -DryRun:$DryRun
@@ -84,6 +85,7 @@ BeforeAll {
     Mock -ModuleName EbillingSchema Start-Sleep {}
     Mock -ModuleName EbillingSchema Invoke-Dv {
         # A mock does not keep the parameter's default: a read arrives with no -Method.
+        if ($Path -eq 'PublishXml' -and $script:PublishFails) { throw 'publish failed' }
         if ($Method -and $Method -ne 'GET') {
             $copy = if ($null -ne $Body) { $Body | ConvertTo-Json -Depth 10 | ConvertFrom-Json }
             $script:Writes.Add([pscustomobject]@{ Method = $Method; Path = $Path; Body = $copy })
@@ -117,7 +119,7 @@ Describe 'Import batch lookup: create and correct (<Script>, <Table>)' -ForEach 
         Get-Writes 'PUT' | Should -BeNullOrEmpty
     }
 
-    It 'corrects an existing RemoveLink relationship once, changes only Delete, publishes, and does not write again' {
+    It 'corrects an existing RemoveLink relationship once, changes only Delete, publishes, and does not change it again' {
         Initialize-Org
         $script:Org[$Table] = New-Relationship $Table 'RemoveLink'
         Invoke-Create $Script $Table
@@ -138,8 +140,24 @@ Describe 'Import batch lookup: create and correct (<Script>, <Table>)' -ForEach 
 
         Invoke-Create $Script $Table
         @(Get-Writes 'PUT').Count | Should -Be 1
-        @(Get-Writes 'POST').Count | Should -Be 1
         $State.Changed.Count | Should -Be 1
+    }
+
+    It 'publishes on a re-run when the first run changed the relationship but stopped before its publish (must-fire)' {
+        Initialize-Org
+        $script:Org[$Table] = New-Relationship $Table 'RemoveLink'
+        $script:PublishFails = $true
+        { Invoke-Create $Script $Table } | Should -Throw '*publish failed*'
+        $script:Org[$Table].CascadeConfiguration.Delete | Should -Be 'Restrict'
+        Get-Writes 'POST' | Should -BeNullOrEmpty
+
+        $script:PublishFails = $false
+        Invoke-Create $Script $Table
+        @(Get-Writes 'PUT').Count | Should -Be 1
+        $publish = @(Get-Writes 'POST')
+        $publish.Count | Should -Be 1
+        $publish[0].Path | Should -Be 'PublishXml'
+        $publish[0].Body.ParameterXml | Should -Match "<entity>$Table</entity><entity>sprk_importbatch</entity>"
     }
 
     It 'writes nothing in a dry run and lists the change it would make' {
@@ -150,12 +168,18 @@ Describe 'Import batch lookup: create and correct (<Script>, <Table>)' -ForEach 
         @($State.Changed) | Should -Be @("$Table.sprk_importbatchid delete Restrict")
     }
 
-    It 'leaves a Restrict relationship alone (must-not-fire)' {
+    It 'does not write a Restrict relationship, and a dry run does not publish it either (must-not-fire)' {
         Initialize-Org
         $script:Org[$Table] = New-Relationship $Table 'Restrict'
         Invoke-Create $Script $Table
-        $script:Writes | Should -BeNullOrEmpty
+        Get-Writes 'PUT' | Should -BeNullOrEmpty
+        @(Get-Writes 'POST').Path | Should -Be @('PublishXml')
         $State.Changed.Count | Should -Be 0
+
+        Initialize-Org -DryRun
+        $script:Org[$Table] = New-Relationship $Table 'Restrict'
+        Invoke-Create $Script $Table
+        $script:Writes | Should -BeNullOrEmpty
     }
 }
 

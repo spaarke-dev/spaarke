@@ -422,15 +422,20 @@ function Get-LookupDeleteGap([string]$Table, [string]$Column, [string]$Behavior)
     return $null
 }
 
-# Changes ONLY CascadeConfiguration.Delete of the lookup's relationship and publishes both tables; does nothing when the
-# value is already the wanted one. The update is a PUT of the full definition (the Web API has no partial update for
+# Changes ONLY CascadeConfiguration.Delete of the lookup's relationship and publishes both tables. When the value is already
+# the wanted one it writes nothing but still publishes: a run that stopped between the change and the publish is completed by
+# running it again. A dry run neither writes nor publishes. The update is a PUT of the full definition (the Web API has no partial update for
 # relationship metadata; same form as scripts/Set-DocumentLinkDeleteRestrict.ps1).
 function Set-LookupDeleteBehavior {
     param([string]$Table, [string]$Column, [ValidateSet('RemoveLink', 'Restrict')][string]$Behavior)
     $found = Get-LookupRelationship $Table $Column
     if (-not $found) { throw "$Table.$Column exists but its relationship cannot be read; its delete behaviour was not checked. Re-run." }
     $was = $found.CascadeConfiguration.Delete
-    if ($was -eq $Behavior) { return }
+    $publish = @{ ParameterXml = "<importexportxml><entities><entity>$Table</entity><entity>$($found.ReferencedEntity)</entity></entities></importexportxml>" }
+    if ($was -eq $Behavior) {
+        if (-not $script:DryRun) { Invoke-Dv -Path 'PublishXml' -Method POST -Body $publish | Out-Null; Write-Host "  ok       $Column delete behaviour is $Behavior (published)" -ForegroundColor Green }
+        return
+    }
     $tally = "$(Format-Tally $Table $Column) delete $Behavior"
     if ($script:DryRun) { $script:Changed.Add($tally); Write-Host "  WOULD SET $Column delete behaviour $was -> $Behavior" -ForegroundColor Cyan; return }
     $read = "RelationshipDefinitions(SchemaName='$($found.SchemaName)')/Microsoft.Dynamics.CRM.OneToManyRelationshipMetadata"
@@ -451,7 +456,7 @@ function Set-LookupDeleteBehavior {
         Start-Sleep -Seconds 5
     }
     if ($after.CascadeConfiguration.Delete -ne $Behavior) { throw "$($found.SchemaName) still reads Delete = $($after.CascadeConfiguration.Delete) after the update." }
-    Invoke-Dv -Path 'PublishXml' -Method POST -Body @{ ParameterXml = "<importexportxml><entities><entity>$Table</entity><entity>$($found.ReferencedEntity)</entity></entities></importexportxml>" } | Out-Null
+    Invoke-Dv -Path 'PublishXml' -Method POST -Body $publish | Out-Null
     $script:Changed.Add($tally); Write-Host "  CHANGED  $Column delete behaviour $was -> $Behavior (published)" -ForegroundColor Green
 }
 

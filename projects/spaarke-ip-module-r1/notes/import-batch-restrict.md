@@ -23,7 +23,7 @@ Lookups to `sprk_importbatch` from tables that are not IP tables belong to `spaa
 ## Where the rule is held
 
 - Solution source: `src/dataverse/solutions/SpaarkeMaster/Other/Relationships/sprk_importbatch.xml`.
-- Scripts: the lookup is created with `Restrict`. `-Apply` also corrects an existing relationship, once, and publishes both tables (`Add-Lookup -EnforceDelete` in `scripts/ebilling/EbillingSchema.psm1`). A dry run, still the default, lists the change. `-Verify` fails on any other value, or when the relationship cannot be read.
+- Scripts: the lookup is created with `Restrict`. `-Apply` also corrects an existing relationship, once, and publishes both tables (`Add-Lookup -EnforceDelete` in `scripts/ebilling/EbillingSchema.psm1`). A re-run publishes even when the value is already right, so a run that stopped before its publish is completed by running it again. A dry run, still the default, lists the change. `-Verify` fails on any other value, or when the relationship cannot be read.
 - Enforced by: `tests/scripts/Set-IpImportBatchDelete.Tests.ps1`.
 
 ## What an administrator sees
