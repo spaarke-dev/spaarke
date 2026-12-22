@@ -1,6 +1,6 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-22 (pre-restart checkpoint: 4c merged + live in DEV build 95; YamlDotNet PR #4425 auto-merging)
+> **Last Updated**: 2026-12-22 (after restart: #4425 merged; build 95 gate still open; 4d not started)
 > **Format**: CURRENT state only; rewritten at each checkpoint.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -8,8 +8,8 @@
 | Field | Value |
 |-------|-------|
 | **Branch** | `work/spaarke-data-onboarding-r1`. Master was merged 2026-12-13 at 9ec6ae2537 (31 conflicts, both sides kept). 063 was merged at ce159bc7db and pushed. 016 was merged at 165372061d and pushed (head 48c7ea250d). |
-| **Active** | 015 step 4. 4a (#4380), 4b (#4411) and **4c (#4415, c4046206b3)** merged. 4c is live in DEV BFF build 95 (e78fd50b83, live 2026-12-22T15:40:53Z, with #4417); uac-r2 runs its 30-min gate (rollback = build 94). Side fix: PR #4425 (branch fix/yamldotnet-ghsa-r5w3, worktree C:\code_files\spaarke-wt-fix-yamldotnet): YamlDotNet 18.1.2 for GHSA-r5w3-c3gf-w53h, owner-approved, auto-merge ON; local BFF tests 67,835 and ControlPlane 5,384 pass, audit clean. Then: 4d (derivations; K1 merge conditions incl. SearchIndexColumns on derived keys, before 4e), 4e (owner/secure), 4f (IP; waits on IP 029f + IpBaseDateCheck + BulkRecordWriter). Job obligations: RecordNumberTaken loader (key with NumberKey + RecordNumberKey.Comparer; merge fold-equal rows into Several), K3 escape Column. |
-| **Next action** | After restart: check #4425 merged (if CI failed, fix and push); remove worktree spaarke-wt-fix-yamldotnet with Remove-WorktreeSafe.ps1; confirm uac-r2 build-95 GATE result. Then ask owner to start slice 4d. No open owner questions. |
+| **Active** | 015 step 4. 4a (#4380), 4b (#4411) and **4c (#4415, c4046206b3)** merged. 4c is live in DEV BFF build 95 (e78fd50b83, live 2026-12-22T15:40:53Z, with #4417); uac-r2 runs its 30-min gate (rollback = build 94). Side fix #4425 (YamlDotNet 18.1.2) MERGED as 9666ff6277, worktree removed. Then: 4d (derivations; K1 merge conditions incl. SearchIndexColumns on derived keys, before 4e), 4e (owner/secure), 4f (IP; waits on IP 029f + IpBaseDateCheck + BulkRecordWriter). Job obligations: RecordNumberTaken loader (key with NumberKey + RecordNumberKey.Comparer; merge fold-equal rows into Several), K3 escape Column. |
+| **Next action** | Owner go to start slice 4d (asked 2026-12-22). Build 95 gate NOT passed yet: uac-r2 is checking whether `assigned-access-reconciliation` (6 of 6 runs failed on build 95) also failed on build 94. Help if they trace it to #4415. |
 
 ## Tasks
 
