@@ -90,3 +90,10 @@ Further checks:
 ### Result
 
 Attach/send/open passes in all three hosts for local files; existing documents pass in the code page and the Console and fail in the PCF host (D15). Access (NFR-01), filing (#3880), types and dark mode pass. Defects D13–D15 (#4421–#4423) are filed in `defer-issues.md` and on GitHub.
+## D15 fix (2026-12-22, owner: "Yes fix here")
+
+- `ConversationModal.tsx` wraps the factory's `onLookupRecord`: while a lookup is pending the modal passes `yieldToSidePane` to `SprkModal` (non-modal, inert, layered under or docked left of the pane), so a click in the pane is no longer a light-dismiss. Same mechanism as the wizards and SemanticSearchControl. A counter clears it when the lookup resolves or fails.
+- Tests: 3 new cases in `ConversationModal.attachments.test.tsx` (yields while open and stops on close without closing the modal; stops on failure; no yield before a lookup). Mutation check: with `yieldToSidePane={false}` the yield case fails. 17/17 modal tests pass.
+- PCF bumped to 1.18.17; `build:prod` succeeded (bundle 801,744 bytes, carries `yieldToSidePane:…>0`); packed `Solution/bin/CommunicationConversationPanelSolution_v1.18.17.zip`.
+- The record-scoped New-conversation modal locks regarding to the host record, so it should open no regarding lookup from the PCF (per the code comment; not checked live).
+- Remaining: the owner imports the zip; re-test Attach → Spaarke document in the PCF host on MAT-000032; then close #4423 and task 030.
