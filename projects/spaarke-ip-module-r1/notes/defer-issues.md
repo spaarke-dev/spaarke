@@ -612,3 +612,16 @@ IP changes the shared check; onboarding supplies the fact. Reviewed with onboard
 - Point 4: open. Onboarding has proposed a shape to uac-r2.
 - Point 5: the two-column updater runs only while the batch is Loading.
 - `IpImportBatchState(bool LoadingWithApprovalHeld)` agreed. IP builds it when onboarding says 4f is starting.
+
+**DEF-40 update, 2026-12-22 (IP requirements before the renewal switch, uac-r2 through rules-engine-r1).** The working list is in the shared side-session notes folder (`renewal-switch-on-list-full-2026-12-22.md`, `renewal-input-table-full.md`). From here on, public notes state requirements only.
+
+| # | Requirement | Where |
+|---|---|---|
+| 1 | The stage is secured with the lifecycle and closed reason, after (c) | (c), being built |
+| 2 | The renewal row's right and design item are secured with the other sprk_iprenewal columns | PeriodStanding branch (list) |
+| 3 | Grant and registration dates change through a typed change like the filing date's; every generic path refuses them; the form and the Right actions dialog follow | new slice, shape to uac-r2 first |
+| 4 | Filing types change only through the admin route: role change, audit on the four reference tables, `sprk_creatingactioncode` refused on generic updates | new slice; role and audit are live steps (owner) |
+| 5 | The fact source and W3 read the same renewal history, design item included | new slice with 6 (IP takes it) |
+| 6 | A renewal row at a W3 id created by another application reads as "history can't be read" | with 5 |
+
+**Order question, with the owner:** the daily renewal check (engine 405k) comes before switch-on, and immediate re-planning (405g) after it. It also needs 064c's binding condition (064c-4 not live before 405g) re-ruled; asked of rules-engine-r1 and uac-r2.
