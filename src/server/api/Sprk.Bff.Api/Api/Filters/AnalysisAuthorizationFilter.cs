@@ -557,7 +557,7 @@ public class AnalysisAuthorizationFilter : IEndpointFilter
         // GitHub #3498 (owner, on the issue): an analysis on a service request is AI output the requester must not read before
         // attorney approval and return, as the request's output documents are held until return on the external plane. Only an
         // internal systemuser (returned above, never narrowed) may read it; any other caller is withheld, with no further read.
-        if (IsOnServiceRequest(row))
+        if (row.GetAttributeValue<EntityReference>(ServiceRequestAnchorColumn) is { } request && request.Id != Guid.Empty)
         {
             logger?.LogInformation(
                 "[ANALYSIS-AUTH] Analysis {AnalysisId} withheld from a caller who is not an internal systemuser "
@@ -565,7 +565,12 @@ public class AnalysisAuthorizationFilter : IEndpointFilter
             return true;
         }
 
-        var documentIds = DocumentIdsOf(row).Select(id => id.ToString()).ToList();
+        var documentIds = AnalysisDocumentColumns
+            .Select(column => row.GetAttributeValue<EntityReference>(column))
+            .Where(reference => reference is not null && reference.Id != Guid.Empty)
+            .Select(reference => reference!.Id.ToString())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
         if (documentIds.Count == 0)
         {
             return false;
@@ -583,29 +588,6 @@ public class AnalysisAuthorizationFilter : IEndpointFilter
             + "(reason=source_document_hidden); uniform 404", analysisId);
         return true;
     }
-
-    /// <summary>
-    /// The service-request half of <see cref="IsAnalysisDocumentHiddenFromCallerAsync"/>, over a row read with
-    /// <see cref="AnalysisWithholdingColumns"/>: true when its typed regarding service request is populated (GitHub #3498: withheld
-    /// from every caller who is not an internal systemuser). Shared with the worklist's witness narrowing (<c>SignalReadService</c>,
-    /// #4155), which reads its analysis rows in one batch, so the two cannot disagree.
-    /// </summary>
-    internal static bool IsOnServiceRequest(Entity row) =>
-        row.GetAttributeValue<EntityReference>(ServiceRequestAnchorColumn) is { } request && request.Id != Guid.Empty;
-
-    /// <summary>
-    /// The documents half of <see cref="IsAnalysisDocumentHiddenFromCallerAsync"/>, over a row read with
-    /// <see cref="AnalysisWithholdingColumns"/>: the distinct, non-empty documents its content derives from
-    /// (<see cref="AnalysisDocumentColumns"/>). The analysis is withheld unless THE external document narrowing shows every one.
-    /// Shared with the worklist's witness narrowing (<c>SignalReadService</c>, #4155).
-    /// </summary>
-    internal static IReadOnlyList<Guid> DocumentIdsOf(Entity row) =>
-        AnalysisDocumentColumns
-            .Select(column => row.GetAttributeValue<EntityReference>(column))
-            .Where(reference => reference is not null && reference.Id != Guid.Empty)
-            .Select(reference => reference!.Id)
-            .Distinct()
-            .ToList();
 
     /// <summary>
     /// The analysis-read rule's ONE declaration: the checks a caller must pass to read analysis

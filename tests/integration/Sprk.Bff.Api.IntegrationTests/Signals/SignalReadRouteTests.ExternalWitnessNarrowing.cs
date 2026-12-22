@@ -12,7 +12,6 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Signals;
 using Xunit;
@@ -52,7 +51,9 @@ public sealed partial class SignalReadRouteTests
         WitnessRuleGaps(SecureChildLineage.Children.Keys, SignalReadService.ExternalWitnessRules).Should().BeEmpty(
             "a new lineage table can be a witness (SignalSuppressionService.WitnessOf), so its external decision must be stated");
         SignalReadService.ExternalWitnessRules.Where(r => r.Value != SignalReadService.ExternalWitnessRule.Withheld).Select(r => r.Key)
-            .Should().BeEquivalentTo(["sprk_document", "sprk_analysis"], "only these two have a reusable internal-plane decision");
+            .Should().BeEquivalentTo(["sprk_document"], "only the document has a reusable internal-plane decision the worklist applies whole");
+        SignalReadService.ExternalWitnessRules["sprk_analysis"].Should().Be(SignalReadService.ExternalWitnessRule.Withheld,
+            "the analysis routes' rule for such a caller covers its anchor and creator too, which the worklist does not apply");
     }
 
     [Fact]
@@ -94,49 +95,66 @@ public sealed partial class SignalReadRouteTests
         world.NarrowingCalls.Should().ContainSingle("ONE narrowing call per request").Which.Should().BeEquivalentTo(new[] { hidden, shown });
     }
 
-    [Fact]
-    public async Task Issue4155_AnExternalCaller_DoesNotSeeAnAnalysisWitness_OnAHiddenDocument_ButKeepsOneOnAShownDocument()
+    /// <summary>A world whose caller is external (<c>external</c>, a resolved external systemuser; <c>unresolved</c>, no matching systemuser)
+    /// or whose externality lookup fails (<c>resolver-throws</c>, <c>flag-read-throws</c>, <c>lookup-failed</c>).</summary>
+    private static World NarrowedCallerWorld(string caller) => caller switch
     {
-        var world = new World { CallerIsExternal = true };
+        "external" => new World { CallerIsExternal = true },
+        "unresolved" => new World { CallerUnresolved = true },
+        "resolver-throws" => new World { CallerResolverThrows = true },
+        "flag-read-throws" => new World { ExternalFlagReadThrows = true },
+        "lookup-failed" => new World { CallerUnresolved = true, CallerUnresolvedReason = SignalReadService.CallerLookupFailedReason },
+        _ => throw new ArgumentOutOfRangeException(nameof(caller), caller, "unknown caller"),
+    };
+
+    public static TheoryData<string> NarrowedCallers => new() { "external", "unresolved", "resolver-throws", "flag-read-throws", "lookup-failed" };
+
+    [Theory]
+    [MemberData(nameof(NarrowedCallers))]
+    public async Task Issue4155_AnAnalysisWitness_IsAlwaysWithheld_FromACallerWhoIsNotAResolvedInternalSystemuser(string caller)
+    {
+        var world = NarrowedCallerWorld(caller);
         var m = world.Matter(readers: [Alice]);
-        var hiddenDocument = Guid.NewGuid();
         var shownDocument = world.Record("sprk_document", readers: [Alice]);
-        world.HiddenByNarrowing.Add(hiddenDocument);
-        var onHidden = world.Analysis(readers: [Alice], document: hiddenDocument);
-        var onShown = world.Analysis(readers: [Alice], document: shownDocument);
-        var noDocument = world.Analysis(readers: [Alice]);
-        var s = world.Signal(Decide, core: (MatterType, m), evidence: Evidence(
-            ClauseLine("sprk_analysis", onHidden, "Hidden clause table", 0),
-            ClauseLine("sprk_analysis", onShown, "Shown clause table", 1),
-            ClauseLine("sprk_analysis", noDocument, "Standalone analysis", 2),
-            ContextLine("sprk_document", shownDocument, "Engagement letter")));
-
-        var lines = EvidenceOf(await OkAsync(world, Alice), s);
-
-        IsWithheldLine(lines[0]).Should().BeTrue("its source document is hidden from the caller");
-        lines[1].GetProperty("text").GetString().Should().Be("Shown clause table");
-        lines[2].GetProperty("text").GetString().Should().Be("Standalone analysis", "no service request and no document: unaffected");
-        lines[3].GetProperty("text").GetString().Should().Be("Engagement letter");
-        world.AnalysisAppReads.Should().Be(1, "ONE app-only read of the analyses");
-        world.NarrowingCalls.Should().ContainSingle("the documents and the analyses' documents in ONE narrowing call")
-            .Which.Should().BeEquivalentTo(new[] { hiddenDocument, shownDocument });
-    }
-
-    [Fact]
-    public async Task Issue4155_AnExternalCaller_DoesNotSeeAnAnalysisWitness_OnAServiceRequest()
-    {
-        var world = new World { CallerIsExternal = true };
-        var m = world.Matter(readers: [Alice]);
+        var onShownDocument = world.Analysis(readers: [Alice], document: shownDocument);
+        var standalone = world.Analysis(readers: [Alice]);
         var onRequest = world.Analysis(readers: [Alice], serviceRequest: Guid.NewGuid());
-        var s = world.Signal(Decide, core: (MatterType, m), evidence: Evidence(
-            ClauseLine("sprk_analysis", onRequest, "Intake clause table", 0),
-            ContextLine("sprk_analysis", onRequest, "Intake analysis")));
+        // No policy on the row: the enrichment (which answers a failed lookup with 503) reads nothing, so the witness rule alone decides.
+        var s = world.Signal(Decide, core: (MatterType, m), policy: Guid.Empty, evidence: Evidence(
+            ClauseLine("sprk_analysis", onShownDocument, "Shown clause table", 0),
+            ClauseLine("sprk_analysis", standalone, "Standalone analysis", 1),
+            ClauseLine("sprk_analysis", onRequest, "Intake clause table", 2),
+            ContextLine("sprk_analysis", standalone, "Standalone context")));
 
         var body = await OkAsync(world, Alice);
 
-        RawEvidenceOf(body, s).Should().NotContain("Intake");
-        EvidenceOf(body, s).Should().ContainSingle().Which.Should().Match<JsonElement>(l => IsWithheldLine(l));
-        world.NarrowingCalls.Should().BeEmpty("an analysis on a service request is withheld with no document decision");
+        Ids(body).Should().Equal(s);
+        RawEvidenceOf(body, s).Should().NotContain("clause table").And.NotContain("Standalone").And.NotContain(WitnessSender);
+        EvidenceOf(body, s).Should().HaveCount(3, "the analysis context line is left out").And.OnlyContain(l => IsWithheldLine(l));
+        world.Requests.Should().Contain(r => r.StartsWith("sprk_analysises?", StringComparison.Ordinal), "the caller's own read returned them");
+        world.AnalysisAppReads.Should().Be(0, "no app-only analysis read: the analysis is withheld whole");
+        world.NarrowingCalls.Should().BeEmpty("no document decision is asked for an analysis");
+    }
+
+    [Fact]
+    public async Task Issue4155_AnAnalysisWitness_IsStillShown_ToAnInternalCaller()
+    {
+        var world = new World();
+        var m = world.Matter(readers: [Alice]);
+        var document = world.Record("sprk_document", readers: [Alice]);
+        world.HiddenByNarrowing.Add(document);
+        var onDocument = world.Analysis(readers: [Alice], document: document);
+        var onRequest = world.Analysis(readers: [Alice], serviceRequest: Guid.NewGuid());
+        var s = world.Signal(Decide, core: (MatterType, m), evidence: Evidence(
+            ClauseLine("sprk_analysis", onDocument, "Derived clause table", 0),
+            ClauseLine("sprk_analysis", onRequest, "Intake clause table", 1)));
+
+        var lines = EvidenceOf(await OkAsync(world, Alice), s);
+
+        lines.Select(l => l.GetProperty("text").GetString()).Should().Equal("Derived clause table", "Intake clause table");
+        lines.Should().OnlyContain(l => CarriesNoWithheldFlag(l));
+        world.AnalysisAppReads.Should().Be(0);
+        world.NarrowingCalls.Should().BeEmpty();
     }
 
     [Theory]
@@ -202,6 +220,51 @@ public sealed partial class SignalReadRouteTests
         narrowed.Should().Be(unreadable, "the clause line and the context line are shaped exactly as for a witness the caller cannot read");
     }
 
+    /// <summary>The Decide-lane page as the MCP tools read it (<see cref="IDecisionCapability.ListDecidePageAsync"/>), serialized whole.</summary>
+    private async Task<string> DecidePageJsonAsync(World world, Guid actingAs)
+    {
+        _factory.World = world;
+        world.ActingAs = actingAs;
+        using var scope = _factory.Services.CreateScope();
+        var decisions = scope.ServiceProvider.GetRequiredService<IDecisionCapability>();
+        var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim("oid", actingAs.ToString("D"))], "Test"));
+
+        var page = await decisions.ListDecidePageAsync(user, cursor: null, CancellationToken.None);
+
+        page.Outcome.Should().Be(DecidePageOutcome.Ok);
+        return JsonSerializer.Serialize(new { page.Items, page.Cores, page.NextCursor }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+    }
+
+    [Fact]
+    public async Task Issue4155_ANarrowedCommunication_IsByteForByteAnUnreadableOne_OnTheWorklistAndOnTheDecidePage()
+    {
+        var world = new World { CallerIsExternal = true };
+        var m = world.Matter(readers: [Alice]);
+        var communication = world.AppCommunication(secureOwned: false, ("sprk_regardingmatter", "sprk_matter", m));
+        var s = world.Signal(Decide, core: (MatterType, m), evidence: Evidence(
+            ClauseLine("sprk_communication", communication, WitnessSubject, 0),
+            ContextLine("sprk_communication", communication, "Thread context")));
+        var plain = world.Signal(Decide, core: (MatterType, m));
+
+        // 1. The caller reads the communication (classified none); the external narrowing withholds it.
+        var narrowedRest = await (await GetAsync(world, Alice)).Content.ReadAsStringAsync();
+        var narrowedPage = await DecidePageJsonAsync(world, Alice);
+
+        // 2. The caller's own read does not return the communication.
+        world.OnlyReadableBy(communication, Bob);
+        var unreadableRest = await (await GetAsync(world, Alice)).Content.ReadAsStringAsync();
+        var unreadablePage = await DecidePageJsonAsync(world, Alice);
+
+        Ids(JsonDocument.Parse(narrowedRest).RootElement).Should().BeEquivalentTo([s, plain], "the narrowing removes detail, never a row");
+        narrowedRest.Should().NotContain(WitnessSubject).And.NotContain("Thread context");
+        narrowedRest.Should().Be(unreadableRest, "the worklist shapes a narrowed communication exactly as one the caller cannot read");
+        var items = JsonDocument.Parse(narrowedPage).RootElement.GetProperty("items").EnumerateArray().ToList();
+        items.Select(i => i.GetProperty("signalId").GetGuid()).Should().BeEquivalentTo([s, plain]);
+        items.Single(i => i.GetProperty("signalId").GetGuid() == s).GetProperty("privilegeFlagged").GetBoolean()
+            .Should().BeTrue("a communication the caller may not see flags its item, whichever rule hides it");
+        narrowedPage.Should().Be(unreadablePage, "the Decide page's privilege flag cannot tell a narrowed communication from an unreadable one");
+    }
+
     // ---------------------------------------------------------------------------------------------------------------
     // (c) fail closed
     // ---------------------------------------------------------------------------------------------------------------
@@ -246,13 +309,9 @@ public sealed partial class SignalReadRouteTests
         var m = world.Matter(readers: [Alice]);
         var document = world.Record("sprk_document", readers: [Alice]);
         var otherDocument = world.Record("sprk_document", readers: [Alice]);
-        var analysis = world.Analysis(readers: [Alice], document: otherDocument);
-        var standalone = world.Analysis(readers: [Alice]);
         var s = world.Signal(Decide, core: (MatterType, m), evidence: Evidence(
             ContextLine("sprk_document", document, "Engagement letter"),
-            ClauseLine("sprk_document", otherDocument, "Clause text", 0),
-            ClauseLine("sprk_analysis", analysis, "Derived clause table", 1),
-            ClauseLine("sprk_analysis", standalone, "Standalone analysis", 2)));
+            ClauseLine("sprk_document", otherDocument, "Clause text", 0)));
         var plain = world.Signal(Decide, core: (MatterType, m));
         _factory.Logs.Warnings.Clear();
 
@@ -261,32 +320,8 @@ public sealed partial class SignalReadRouteTests
         var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.Clone();
 
         Ids(body).Should().BeEquivalentTo([s, plain]);
-        var lines = EvidenceOf(body, s);
-        lines.Should().HaveCount(3, "the document's context line is left out");
-        IsWithheldLine(lines[0]).Should().BeTrue();
-        IsWithheldLine(lines[1]).Should().BeTrue("an analysis on a document the narrowing could not decide is withheld with it");
-        lines[2].GetProperty("text").GetString().Should().Be("Standalone analysis", "a witness that needs no document decision is unaffected");
+        EvidenceOf(body, s).Should().ContainSingle("the document's context line is left out").Which.Should().Match<JsonElement>(l => IsWithheldLine(l));
         _factory.Logs.Warnings.Should().Contain(w => w.Contains("the external narrowing of sprk_document witnesses failed", StringComparison.Ordinal));
-    }
-
-    [Fact]
-    public async Task Issue4155_WhenTheAnalysisReadFaults_EveryAnalysisWitnessIsWithheld_AndTheDocumentsAreUnaffected()
-    {
-        var world = new World { CallerIsExternal = true };
-        var m = world.Matter(readers: [Alice]);
-        var document = world.Record("sprk_document", readers: [Alice]);
-        var analysis = world.Analysis(readers: [Alice]);
-        var s = world.Signal(Decide, core: (MatterType, m), evidence: Evidence(
-            ClauseLine("sprk_analysis", analysis, "Standalone analysis", 0),
-            ContextLine("sprk_document", document, "Engagement letter")));
-        world.FaultAppOnlyTables.Add("sprk_analysis");
-        _factory.Logs.Warnings.Clear();
-
-        var lines = EvidenceOf(await OkAsync(world, Alice), s);
-
-        IsWithheldLine(lines[0]).Should().BeTrue();
-        lines[1].GetProperty("text").GetString().Should().Be("Engagement letter");
-        _factory.Logs.Warnings.Should().Contain(w => w.Contains("the external narrowing of sprk_analysis witnesses faulted (TimeoutException)", StringComparison.Ordinal));
     }
 
     // ---------------------------------------------------------------------------------------------------------------
@@ -320,8 +355,7 @@ public sealed partial class SignalReadRouteTests
     }
 
     // ---------------------------------------------------------------------------------------------------------------
-    // Follow-up round: the map build, no request, a failed lookup in either order, agreement with the analysis routes,
-    // a table outside the lineage
+    // Follow-up round: the map build, no request, a failed lookup in either order, a table outside the lineage
     // ---------------------------------------------------------------------------------------------------------------
 
     [Fact]
@@ -330,7 +364,7 @@ public sealed partial class SignalReadRouteTests
         var build = () => SignalReadService.BuildExternalWitnessRules(
         [
             ("sprk_document", ExternalMarkerKind.Never), // listed (document narrowing) and re-marked by the registry
-            ("sprk_analysis", ExternalMarkerKind.HardDeny), // listed (analysis withholding) and re-marked by the registry
+            ("sprk_analysis", ExternalMarkerKind.HardDeny), // listed (withheld) and re-marked by the registry
             ("sprk_memo", ExternalMarkerKind.HardDeny), // listed (withheld) and re-marked by the registry
             ("sprk_newneverchild", ExternalMarkerKind.Never), // not listed: taken from the registry
             ("sprk_newnonechild", ExternalMarkerKind.None), // not listed, no marker that adds it
@@ -338,13 +372,13 @@ public sealed partial class SignalReadRouteTests
 
         var rules = build.Should().NotThrow("a registry re-marking must never throw at type initialisation").Subject;
         rules["sprk_document"].Should().Be(SignalReadService.ExternalWitnessRule.Withheld, "a never-show marking fails closed over a listed narrowing");
-        rules["sprk_analysis"].Should().Be(SignalReadService.ExternalWitnessRule.Withheld, "a never-show marking fails closed over a listed withholding");
+        rules["sprk_analysis"].Should().Be(SignalReadService.ExternalWitnessRule.Withheld);
         rules["sprk_memo"].Should().Be(SignalReadService.ExternalWitnessRule.Withheld);
         rules["sprk_newneverchild"].Should().Be(SignalReadService.ExternalWitnessRule.Withheld);
         rules.Should().NotContainKey("sprk_newnonechild");
     }
 
-    /// <summary>The tables listed with a narrowing rule (document narrowing, analysis withholding) that <paramref name="registryMarkers"/>
+    /// <summary>The tables listed with a narrowing rule (document narrowing) that <paramref name="registryMarkers"/>
     /// marks <see cref="ExternalMarkerKind.Never"/> or <see cref="ExternalMarkerKind.HardDeny"/>: the build withholds them, and a person
     /// decides whether the listing or the marking is wrong.</summary>
     private static List<string> ListedNarrowingMarkedNeverShown(
@@ -353,7 +387,7 @@ public sealed partial class SignalReadRouteTests
         [.. registryMarkers
             .Where(m => m.Kind is ExternalMarkerKind.Never or ExternalMarkerKind.HardDeny
                 && listed.TryGetValue(m.Table, out var rule)
-                && rule is SignalReadService.ExternalWitnessRule.DocumentNarrowing or SignalReadService.ExternalWitnessRule.AnalysisWithholding)
+                && rule is SignalReadService.ExternalWitnessRule.DocumentNarrowing)
             .Select(m => $"{m.Table} is listed as {listed[m.Table]} but the registry marks it {m.Kind}")
             .Order(StringComparer.Ordinal)];
 
@@ -373,9 +407,7 @@ public sealed partial class SignalReadRouteTests
         ListedNarrowingMarkedNeverShown(
             [("sprk_document", ExternalMarkerKind.Never), ("sprk_analysis", ExternalMarkerKind.HardDeny), ("sprk_memo", ExternalMarkerKind.HardDeny)],
             listed)
-            .Should().Equal(
-                "sprk_analysis is listed as AnalysisWithholding but the registry marks it HardDeny",
-                "sprk_document is listed as DocumentNarrowing but the registry marks it Never");
+            .Should().Equal("sprk_document is listed as DocumentNarrowing but the registry marks it Never");
         ListedNarrowingMarkedNeverShown(
             [("sprk_document", ExternalMarkerKind.Predicate), ("sprk_memo", ExternalMarkerKind.Never), ("sprk_newneverchild", ExternalMarkerKind.Never)],
             listed)
@@ -389,18 +421,14 @@ public sealed partial class SignalReadRouteTests
     }
 
     [Fact]
-    public async Task Issue4155_WithNoRequestOnTheAccessor_AnExternalCallersDocumentWitnesses_AndAnalysesOnADocument_AreWithheld()
+    public async Task Issue4155_WithNoRequestOnTheAccessor_AnExternalCallersDocumentWitnesses_AreWithheld()
     {
         var world = new World { CallerIsExternal = true };
         var m = world.Matter(readers: [Alice]);
         var document = world.Record("sprk_document", readers: [Alice]);
-        var onDocument = world.Analysis(readers: [Alice], document: document);
-        var standalone = world.Analysis(readers: [Alice]);
         var s = world.Signal(Decide, core: (MatterType, m), evidence: Evidence(
             ContextLine("sprk_document", document, "Engagement letter"),
-            ClauseLine("sprk_document", document, "Clause text", 0),
-            ClauseLine("sprk_analysis", onDocument, "Derived clause table", 1),
-            ClauseLine("sprk_analysis", standalone, "Standalone analysis", 2)));
+            ClauseLine("sprk_document", document, "Clause text", 0)));
         _factory.Logs.Warnings.Clear();
         using var noRequest = _factory.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
         {
@@ -416,13 +444,8 @@ public sealed partial class SignalReadRouteTests
 
         response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
         var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.Clone();
-        RawEvidenceOf(body, s).Should().NotContain("Engagement letter").And.NotContain("Clause text").And.NotContain("Derived clause table");
-        var lines = EvidenceOf(body, s);
-        lines.Should().HaveCount(3, "the document's context line is left out");
-        IsWithheldLine(lines[0]).Should().BeTrue();
-        IsWithheldLine(lines[1]).Should().BeTrue("an analysis on a document is withheld when no document decision can run");
-        lines[2].GetProperty("text").GetString().Should().Be("Standalone analysis",
-            "no service request and no document: kept, as the analysis routes keep it");
+        RawEvidenceOf(body, s).Should().NotContain("Engagement letter").And.NotContain("Clause text");
+        EvidenceOf(body, s).Should().ContainSingle("the document's context line is left out").Which.Should().Match<JsonElement>(l => IsWithheldLine(l));
         world.NarrowingCalls.Should().BeEmpty("no request: the narrowing seam cannot be resolved");
         _factory.Logs.Warnings.Should().Contain(w => w.Contains("witnesses could not run (no-request)", StringComparison.Ordinal));
     }
@@ -482,44 +505,6 @@ public sealed partial class SignalReadRouteTests
     }
 
     [Fact]
-    public async Task Issue4155_TheAnalysisRoutesDecision_AndTheWorklistWitness_Agree_ForTheSameAnalyses()
-    {
-        var world = new World { CallerIsExternal = true };
-        var m = world.Matter(readers: [Alice]);
-        var hiddenDocument = Guid.NewGuid();
-        var shownDocument = Guid.NewGuid();
-        world.HiddenByNarrowing.Add(hiddenDocument);
-        Guid[] analyses =
-        [
-            world.Analysis(readers: [Alice], document: hiddenDocument),
-            world.Analysis(readers: [Alice], serviceRequest: Guid.NewGuid()),
-            world.Analysis(readers: [Alice], document: shownDocument),
-            world.Analysis(readers: [Alice]),
-        ];
-        var s = world.Signal(Decide, core: (MatterType, m), evidence: Evidence(
-            [.. analyses.Select((a, i) => ClauseLine("sprk_analysis", a, $"Analysis {i}", i))]));
-
-        var withheldOnTheWorklist = EvidenceOf(await OkAsync(world, Alice), s).Select(IsWithheldLine).ToList();
-
-        // The analysis routes' own decision (AnalysisAuthorizationFilter), for the same caller over the same world: the same caller
-        // resolver, the same document narrowing seam and the same app-only rows.
-        using var scope = _factory.Services.CreateScope();
-        var request = new DefaultHttpContext
-        {
-            RequestServices = scope.ServiceProvider,
-            User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("oid", Alice.ToString("D"))], "Test")),
-        };
-        var hiddenByTheAnalysisRoutes = new List<bool>();
-        foreach (var analysis in analyses)
-        {
-            hiddenByTheAnalysisRoutes.Add(await AnalysisAuthorizationFilter.IsAnalysisDocumentHiddenFromCallerAsync(request, analysis, logger: null));
-        }
-
-        hiddenByTheAnalysisRoutes.Should().Equal([true, true, false, false], "hidden document, service request, shown document, no document");
-        withheldOnTheWorklist.Should().Equal(hiddenByTheAnalysisRoutes);
-    }
-
-    [Fact]
     public async Task Issue4155_AnExternalCaller_DoesNotSeeAWitnessNamingATableOutsideTheLineage()
     {
         // WitnessOf rejects a table that is not a lineage child before any read or narrowing, so the map's default (withheld) is never
@@ -539,5 +524,39 @@ public sealed partial class SignalReadRouteTests
             "a ref naming no witness table is not a context line, so both keep the withheld shape");
         world.Requests.Should().NotContain(r => r.StartsWith("sprk_madeuptable", StringComparison.Ordinal));
         world.NarrowingCalls.Should().BeEmpty();
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // (9b) the Duplicate sentence: no earlier-invoice detail for a caller who is not a resolved internal systemuser
+    // ---------------------------------------------------------------------------------------------------------------
+
+    public static TheoryData<string> DuplicateCallers => new() { "internal", "external", "unresolved", "resolver-throws", "flag-read-throws", "lookup-failed" };
+
+    [Theory]
+    [MemberData(nameof(DuplicateCallers))]
+    public async Task Issue4155_ADuplicatesEarlierInvoiceDetail_IsShownOnlyToAResolvedInternalCaller(string caller)
+    {
+        var world = caller == "internal" ? new World() : NarrowedCallerWorld(caller);
+        var m = world.Matter(readers: [Alice]);
+        var current = world.Invoice([Alice], VendorOrg);
+        var earlier = world.Invoice([Alice], VendorOrg);
+        // No policy on the row: the enrichment (which answers a failed lookup with 503) reads nothing, so the Duplicate rule alone decides.
+        var s = world.Signal(Decide, core: (MatterType, m), subject: (NotCoreType, current), title: DuplicateTitle,
+            evidence: DuplicateEvidence(earlier), sentence: QuotedSentence, policy: Guid.Empty);
+
+        var body = await OkAsync(world, Alice);
+
+        Ids(body).Should().Equal(s);
+        if (caller == "internal")
+        {
+            ShouldKeepTheEarlierInvoice(body, s, storedLines: 5);
+            world.Requests.Should().Contain(r => r.StartsWith(EarlierInvoiceRead, StringComparison.Ordinal));
+            return;
+        }
+
+        ShouldWithholdTheEarlierInvoice(body, s, earlier.ToString("D"));
+        Item(body, s).GetProperty("evidenceRefs").GetString().Should().NotContain(EarlierNumber);
+        world.Requests.Should().NotContain(r => r.StartsWith(EarlierInvoiceRead, StringComparison.Ordinal),
+            "nothing is shown to such a caller, so the earlier invoice is not read");
     }
 }

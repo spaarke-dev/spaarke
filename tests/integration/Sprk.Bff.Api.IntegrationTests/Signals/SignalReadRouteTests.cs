@@ -2563,7 +2563,7 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
         /// <summary>#4155: every narrowing call, with the ids it was asked.</summary>
         public System.Collections.Concurrent.ConcurrentQueue<Guid[]> NarrowingCalls { get; } = new();
 
-        /// <summary>#4155: the app-only <c>sprk_analysis</c> reads, and the caller's external-flag reads.</summary>
+        /// <summary>#4155: the app-only <c>sprk_analysis</c> reads (none: an analysis is withheld whole), and the caller's external-flag reads.</summary>
         public int AnalysisAppReads => Volatile.Read(ref _analysisAppReads);
         private int _analysisAppReads;
         public int ExternalFlagReads => Volatile.Read(ref _externalFlagReads);
@@ -2585,7 +2585,7 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
             return Task.FromResult(new DocumentNarrowingResult(decided, faulted: false));
         }
 
-        /// <summary>#4155: an analysis the readers read as themselves, with its app-only row (the analysis routes' withholding columns).</summary>
+        /// <summary>#4155: an analysis the readers read as themselves, with its app-only row (its document and service request).</summary>
         public Guid Analysis(Guid[] readers, Guid? document = null, Guid? serviceRequest = null)
         {
             var id = Record("sprk_analysis", readers);
@@ -3556,11 +3556,6 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
                         }).ToList()),
                     _ => World.AppOnly(q),
                 }, ct));
-            // #4155: the analysis routes' own app-only read of one analysis (AnalysisAuthorizationFilter), from the same rows.
-            DataverseServiceMock
-                .Setup(s => s.RetrieveAsync("sprk_analysis", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-                .Returns((string _, Guid id, string[] _, CancellationToken ct) => World.CallAsync("app:sprk_analysis", () =>
-                    World.AppRows.SingleOrDefault(r => r.LogicalName == "sprk_analysis" && r.Id == id)!, ct));
             DataverseServiceMock
                 .Setup(s => s.RetrieveAsync("usersettings", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
                 .Returns((string _, Guid user, string[] _, CancellationToken ct) => World.CallAsync("app:usersettings", () =>
