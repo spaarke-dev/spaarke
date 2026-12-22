@@ -75,11 +75,18 @@ public class IpInvariantRegistrationTests
             ("sprk_ipright", 100, IpNumberCollisionCheck.Instance.Name),
             ("sprk_ipright", 200, IpFamilyRequiredCheck.Instance.Name),
             ("sprk_ipright", 300, IpClassificationCheck.Instance.Name),
+            // DEF-40 (data-onboarding D-ON-25): the BFF's "active right needs its base date" rule in registry form, so an import refuses
+            // the rows the BFF refuses. It is a check, so it follows every derivation (the status derivation proposes the lifecycle).
+            ("sprk_ipright", 400, IpBaseDateRequiredCheck.RegistrationName),
+            ("sprk_ipright", 900, IpLookupIdCheck.RegistrationName),
             ("sprk_iprightlink", 100, IpLinkDerivation.RegistrationName),
             ("sprk_iprightlink", 100, IpLinkCheck.RegistrationName),
+            ("sprk_iprightlink", 900, IpLookupIdCheck.RegistrationName),
             ("sprk_ipinventorlink", 100, IpPartyRowCheck.RegistrationName),
             ("sprk_ipinventorlink", 200, IpInventorOrderCheck.RegistrationName),
+            ("sprk_ipinventorlink", 900, IpLookupIdCheck.RegistrationName),
             ("sprk_ipownership", 100, IpPartyRowCheck.RegistrationName),
+            ("sprk_ipownership", 900, IpLookupIdCheck.RegistrationName),
             ("sprk_iptrademarkclass", 100, IpClassDesignCheck.RegistrationName),
             ("sprk_ipdesignitem", 100, IpClassDesignCheck.RegistrationName));
     }

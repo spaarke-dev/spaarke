@@ -60,6 +60,7 @@ public sealed class IpRuleFactLoaders
             new FilingTypeLoader(this), new DiscriminatorLoader(this), new OfficeLoader(this), new ParentLoader(this),
             new StageLoader(this), new SiblingsLoader(this), new RightIpTypeLoader(this), new LinkTypeLoader(this),
             new StageStatusLoader(this), new ClosedReasonLoader(this), new RightClassContextLoader(this), new ClassDesignRowsLoader(this),
+            new FilingTypeCreatingActionLoader(this),
         ];
         _loaders = loaders.ToDictionary(l => l.Kind);
     }
@@ -351,6 +352,31 @@ public sealed class IpRuleFactLoaders
             return found;
         }
     }
+    /// <summary>
+    /// DEF-40: a filing type's creating Action code, through the reader (the BFF's base-date rule reads the same column the same way). A
+    /// reader's answer that lacks the column on a row with no columns at all (a caller who may not read it), or carries it as neither text
+    /// nor null, is unreadable: the rule that asked fails closed. An app-only read leaves a null column out, so a row read with the column
+    /// absent has no code (the rule refuses a missing code, never exempts it).
+    /// </summary>
+    private sealed class FilingTypeCreatingActionLoader(IpRuleFactLoaders owner) : CallerLoader<IpCreatingActionCode>(owner)
+    {
+        public override ReferenceFactKind<Guid, IpCallerRead<IpCreatingActionCode>> Kind => IpRuleFacts.FilingTypeCreatingAction;
+
+        protected override async Task<IpCallerRead<IpCreatingActionCode>?> ReadOneAsync(Guid id, CancellationToken ct)
+        {
+            var (state, row) = await IpFilingTypeReader.ReadRowAsync(Owner._read, IpNumbering.FilingTypeTable, id,
+                [IpBaseDateMap.CreatingActionCodeColumn], ct).ConfigureAwait(false);
+            if (state != IpRecordReadState.Read)
+                return state == IpRecordReadState.Missing ? null : IpCallerRead<IpCreatingActionCode>.Unreadable;
+
+            return !row!.Attributes.TryGetValue(IpBaseDateMap.CreatingActionCodeColumn, out var value)
+                ? IpCallerRead<IpCreatingActionCode>.Of(new IpCreatingActionCode(null))
+                : value is null or string
+                    ? IpCallerRead<IpCreatingActionCode>.Of(new IpCreatingActionCode(value as string))
+                    : IpCallerRead<IpCreatingActionCode>.Unreadable;
+        }
+    }
+
     private sealed class SiblingsLoader(IpRuleFactLoaders owner) : CallerLoader<IReadOnlyList<IpFilingType>>(owner)
     {
         public override ReferenceFactKind<Guid, IpCallerRead<IReadOnlyList<IpFilingType>>> Kind => IpRuleFacts.FilingTypeSiblings;
