@@ -1,6 +1,6 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-22 (015 slice 4d-1 in PR #4461, with uac-r2 for its one pass)
+> **Last Updated**: 2026-12-22 (4d-1 #4461: uac-r2 CHANGES, fixes in progress; owner approved the merge)
 > **Format**: CURRENT state only; rewritten at each checkpoint.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -9,7 +9,7 @@
 |-------|-------|
 | **Branch** | `work/spaarke-data-onboarding-r1`. Master was merged 2026-12-13 at 9ec6ae2537 (31 conflicts, both sides kept). 063 was merged at ce159bc7db and pushed. 016 was merged at 165372061d and pushed (head 48c7ea250d). |
 | **Active** | 015 step 4. 4a, 4b, 4c merged and live in DEV build 95 (gate PASS). **4d (owner "Yes, start 4d")**: design + both reviews in notes/015-invariant-registry.md "Slice 4d: design". Order: 4d-1, 4d-2 (stamp taxonomy move), 4d-3 (Access Permission; sprk_accessinheritance derived, option B), 4e (owner/secure), 4d-4 (mapping), 4f (IP). **4d-1**: PR #4461, head a5035eb636, worktree C:\code_files\spaarke-wt-onboarding-015-derivations; invariants 878, ArchTests 3595; local full suite had 32 host-test failures under load, those classes pass alone (627), CI is the second full run. Review passes (uac-r2): one for 4d-1 and 4d-2, two for 4d-3 and 4d-4; field-mapping-r1 reviews 4d-2 and 4d-4. IP for 4f: DEF-45 ruled: Loading with the approval holding, not Released (bound in 034, 037, 070; new task 049 secures the batch columns). Reconcile capacity: notes/import-staging-plan.md. |
-| **Next action** | uac-r2's pass and CI on #4461; fix findings; merge only on the owner's go. Then 4d-2 (taxonomy move + stamp). 4d-3 must also refuse an undeclared derived sprk_accesspermission on sprk_event. Tell ip-module-r1 when 070 is about to be scheduled. **Open owner questions:** (1) bulk field-mapping exception (3b): same as Repair incl. secured values (recommended) / skip secured values / no exception; (2) migrated IP rights carry renewal instruction, from-period, scope, service start: yes when the source has them (recommended) / no. set-by and set-on stay empty. Tell ip-module-r1 the answer to (2). |
+| **Next action** | #4461 fixes (uac-r2 CHANGES; rulings in notes/015-invariant-registry.md): implementer agent a61998aed6d265fbe is seeding in the 4d-1 worktree, UNCOMMITTED; do not touch that folder until it finishes. Then review, commit, push, send the fix diff to uac-r2. **Owner 2026-12-22: "Yes, merge when green"** = merge once uac-r2 approves the fixes AND checks pass. Then 4d-2. 4d-3 needs the column-supply table (notes). Tell ip-module-r1 when 070 is about to be scheduled. **Open owner questions:** (1) bulk field-mapping exception (3b): same as Repair incl. secured values (recommended) / skip secured values / no exception; (2) migrated IP rights carry renewal instruction, from-period, scope, service start: yes when the source has them (recommended) / no. set-by and set-on stay empty. Tell ip-module-r1 the answer to (2). |
 
 ## Tasks
 
