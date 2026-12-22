@@ -624,3 +624,14 @@ Relayed by rules-engine-r1. Both are built from 2b74fa1f7b and edit no IP files,
   3. **Bounded load.** The batched parallel checks run under the existing OBO concurrency limit, with a per-caller rate limit.
   4. **K (accepted).** Response time grows with the governed set, hidden rights included. It is a coarse signal of size, limited to the target's own family or children.
 - These go into the 064c shape's §2/§3 when 064c-2 starts (the shape file is not edited while 064c-1 is being built in the same worktree).
+
+## PeriodStanding on W3's result (2026-12-22): agreed with rules-engine; NOT built, waits for uac-r2's ruling
+IP builds it as its own small commit on ip-r1/task-064c after 064c-1. It lands on the work branch before or together with engine 405c.
+- **Field:** `IpRenewalWriteResult.PeriodStanding`, required, no default. W5's standing entry sets it under the right's lease, and W3 passes it through (also on AlreadyWritten). Unavailable stays `ip_renewal.standing_pending`.
+- **Settled** (judged first, ahead of scope and instruction): paid, paid by another channel, not payable, cancelled, a person's own Abandon, or a lapse W5 positively read. The engine creates no Tasks.
+- **StandingAbandoned:** the derived decision is DO_NOT_RENEW, the row holds it (actor Standing instruction, outcome Abandoned), and W5's own record is intact. The engine creates the closed record.
+- **Open:** everything else, including an Abandon with no actor, an unreadable closed reason, Monitor only, an older standing Abandon whose instruction changed, and an untrusted row. When in doubt, Open.
+- **Record check on an AlreadyWritten re-send:** one query by renewal, decided-on and action code (the id is keyed on the prior decision, which the row no longer holds). A fault answers `standing_pending`; no intact record answers Open.
+- **Settled is not final:** engine 405e recreates the Tasks when a person's Abandon becomes Pay or Hold, and 405d on a reinstatement. Neither reversal may be reachable on DEV before its task lands.
+- **Asked of uac-r2:** (1) are those two tasks a condition for turning the switch on; (2) must sprk_outcome, sprk_decision and sprk_decisionactor on sprk_iprenewal be field-secured first (#4395 / DEF-40)? Send the answer to rules-engine.
+- Engine-side write-up: `projects/spaarke-rules-engine-r1/notes/renewal-period-standing.md` on work/spaarke-rules-engine-r1-t405c.
