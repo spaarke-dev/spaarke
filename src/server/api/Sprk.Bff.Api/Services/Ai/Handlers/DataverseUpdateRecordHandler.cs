@@ -103,6 +103,9 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
     private readonly Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep? _directOwner;
     private readonly IHttpContextAccessor? _requests;
 
+    /// <summary>The renewals switch, for the re-file core's renewal Task check (rules-engine task 405b).</summary>
+    private readonly Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? _renewals;
+
     /// <param name="scopes">Task 142 (L1): the scope the Assigned-To materializer is resolved from after an update that
     /// wrote a root's "Assigned *" column. Optional for the same reason as on <c>DataverseCreateRecordHandler</c>.</param>
     /// <param name="appOnlyEntities">ebilling-r1 D-96: the app-only reader an invoice's lines are counted with when this tool
@@ -113,6 +116,8 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
     /// <param name="requests">bff-performance-r1 task 011: the request whose table-metadata reads are shared
     /// (<see cref="ChatToolMetadataReads"/>). Registered by AddToolFramework (AddHttpContextAccessor); optional so a test
     /// composition keeps compiling — absent, each call keeps a memo of its own.</param>
+    /// <param name="renewals">rules-engine task 405b: the renewals switch, for the renewal Task check
+    /// (<see cref="Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard"/>). Registered by the host; absent, the check runs as if it were on.</param>
     public DataverseUpdateRecordHandler(
         IDataverseUserClient dataverse,
         Sprk.Bff.Api.Services.Dataverse.CoreAncestorAfterWriteRestamp restamp,
@@ -122,8 +127,10 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
         IServiceScopeFactory? scopes = null,
         Spaarke.Dataverse.IGenericEntityService? appOnlyEntities = null,
         Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep? directOwner = null,
-        IHttpContextAccessor? requests = null)
+        IHttpContextAccessor? requests = null,
+        Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? renewals = null)
     {
+        _renewals = renewals;
         _requests = requests;
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         // Owner round 8 item 1: unconditionally registered beside the restamper (AddCoreAncestorResolver, which
@@ -667,7 +674,7 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
         var callerOid = Guid.TryParse(context.UserId, out var oid) && oid != Guid.Empty ? oid : (Guid?)null;
         var outcome = await OwnedChildWrite.RefileAsync(
             _dataverse, _ownership, tablename, recordId, entitySetName, primaryIdAttribute, item, callerOid, ct, _appOnlyEntities,
-            _directOwner, lockedFields, _logger)
+            _directOwner, lockedFields, _logger, renewals: _renewals)
             .ConfigureAwait(false);
 
         // rules-engine 408b, uac-r2 pass 1 (F1-a): a row the engine-event lock's read did not find gets the tool error a normal update of
@@ -1092,11 +1099,13 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
 
     /// <summary>
     /// rules-engine 408b, uac-r2 pass 1 (F1-b): whether a re-file core refusal is a row rule's, not an owner decision's: the engine-event
-    /// lock (every code extending <see cref="Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.LockedReasonCode"/>) or the
+    /// lock (every code extending <see cref="Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.LockedReasonCode"/>), the
+    /// renewal-task check (task 405b, <see cref="Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard"/>) or the
     /// private-message guard (<see cref="RecordOwnerRefusal.PrivateMessageNotFileable"/>, its unavailable code).
     /// </summary>
     private static bool IsRowRuleRefusal(string code) =>
         code.StartsWith(Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.LockedReasonCode, StringComparison.Ordinal)
+        || code.StartsWith(Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.UseClosureRouteCode, StringComparison.Ordinal)
         || code == RecordOwnerRefusal.PrivateMessageNotFileable
         || code == Sprk.Bff.Api.Services.Communication.Access.PrivateMessageWriteGuard.CheckUnavailable;
 

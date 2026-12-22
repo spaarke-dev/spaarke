@@ -26,6 +26,9 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
     /// <summary>Task 156c: the code of a link change on an email document this handler refuses (notes D4).</summary>
     internal const string EmailDocumentLinkRefusedCode = "document.filing_change_refused";
 
+    /// <summary>The renewals switch, for <see cref="Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard"/> (rules-engine task 405b).</summary>
+    private readonly Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? _renewals;
+
     /// <param name="children">#2091: the ONE step after a re-file (<see cref="Sprk.Bff.Api.Services.Access.SecureChildReconciler.AfterRefileAsync"/>).
     /// REQUIRED: without it a re-file into a Secure record would silently leave the row business-unit readable. Scoped, like
     /// this handler (ExternalAccessModule registers it unconditionally). It also lets a re-filed communication's thread follow
@@ -50,6 +53,8 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
     /// CommunicationModule) a plain write of a communication's filing runs its session through
     /// (<see cref="Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.AroundPlainWriteAsync"/>). Optional: without it
     /// such a write is the write alone, as on every other plain writer.</param>
+    /// <param name="renewals">rules-engine task 405b: the renewals switch, for the renewal Task check
+    /// (<see cref="Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard"/>). Registered by the host; absent, the check runs as if it were on.</param>
     public DataverseUpdateHandler(
         IFieldMappingDataverseService fieldMappingService,
         IGenericEntityService genericEntityService,
@@ -63,8 +68,10 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
         Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep? directOwner = null,
         Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe? lockedWriteProbe = null,
         Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror? mirror = null,
-        Sprk.Bff.Api.Services.Communication.EmailDocumentWriteGate? emailDocumentGate = null)
+        Sprk.Bff.Api.Services.Communication.EmailDocumentWriteGate? emailDocumentGate = null,
+        Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? renewals = null)
     {
+        _renewals = renewals;
         _emailDocumentGate = emailDocumentGate;
         _mirror = mirror;
         _directOwner = directOwner;
@@ -245,6 +252,17 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
             throw lockRefusal.RefusalCode == Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.NotFound
                 ? RecordNotFoundRefusal(entityLogicalName, impersonateSystemUserId, CarriesLookupBind(fields.Keys))
                 : Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.UpdateRefused(entityLogicalName, lockRefusal);
+        }
+
+        // rules-engine task 405b (#4428, uac-r2 ruling 2026-12-22): a renewal due or grace Task is completed on the closure route only. On a person's
+        // write a row they cannot read is not refused here: Dataverse answers the write, as before. A write that completes no event reads nothing.
+        if (await Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.RefuseUpdateAsync(
+                _genericEntityService, _renewals, entityLogicalName, recordId, fields,
+                Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.AsPerson(
+                    _readAsPerson, _genericEntityService, impersonateSystemUserId, entityLogicalName, recordId),
+                _logger, ct).ConfigureAwait(false) is { } renewalRefusal)
+        {
+            throw Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.UpdateRefused(entityLogicalName, renewalRefusal);
         }
 
         // #2091: a write that may re-file the row (the ONE predicate, RecordReparent.MayRefile) runs the ONE step after a

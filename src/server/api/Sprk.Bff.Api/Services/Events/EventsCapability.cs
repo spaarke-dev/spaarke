@@ -1161,6 +1161,19 @@ internal sealed class EventsCapability : IEventsCapability
                 };
             }
 
+            // rules-engine task 405b (#4428, uac-r2 ruling 2026-12-22): a renewal due or grace Task is completed on the closure route only.
+            if (await Rules.Execution.RenewalTaskCloseGuard.RefuseCompletionAsync(
+                    genericEntityService, httpContext.RequestServices?.GetService<Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>>(), id, logger, ct) is { } renewalRefusal)
+            {
+                return new EventCapabilityResult<EventActionResponse>(
+                    renewalRefusal.RefusalCode == Rules.Execution.RenewalTaskCloseGuard.CheckUnavailableCode
+                        ? EventCapabilityStatus.ClosureRouteCheckUnavailable
+                        : EventCapabilityStatus.UseClosureRoute)
+                {
+                    Message = $"The event was not completed: {renewalRefusal.Reason}.",
+                };
+            }
+
             var previousStatus = existing.Status;
             var actionTimestamp = DateTime.UtcNow;
 

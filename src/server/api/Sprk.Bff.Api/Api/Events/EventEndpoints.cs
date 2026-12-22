@@ -530,6 +530,16 @@ public static class EventEndpoints
                 statusCode: StatusCodes.Status400BadRequest,
                 title: "Invalid Status Transition",
                 type: "https://tools.ietf.org/html/rfc7231#section-6.5.1"),
+            EventCapabilityStatus.UseClosureRoute => Results.Problem(
+                detail: result.Message,
+                statusCode: StatusCodes.Status409Conflict,
+                title: Services.Rules.Execution.RenewalTaskCloseGuard.UseClosureRouteTitle,
+                extensions: new Dictionary<string, object?> { ["reasonCode"] = result.ReasonCode, ["traceId"] = httpContext.TraceIdentifier }),
+            EventCapabilityStatus.ClosureRouteCheckUnavailable => Results.Problem(
+                detail: result.Message,
+                statusCode: StatusCodes.Status503ServiceUnavailable,
+                title: Services.Rules.Execution.RenewalTaskCloseGuard.CheckUnavailableTitle,
+                extensions: new Dictionary<string, object?> { ["reasonCode"] = result.ReasonCode, ["traceId"] = httpContext.TraceIdentifier }),
             _ => InternalServerError("An error occurred while completing the event"),
         };
     }

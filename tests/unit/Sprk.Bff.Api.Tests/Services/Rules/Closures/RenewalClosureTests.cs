@@ -1,0 +1,692 @@
+using FluentAssertions;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using Spaarke.Dataverse;
+using Spaarke.Rules.Model;
+using Sprk.Bff.Api.Services.Ip.Renewals;
+using Sprk.Bff.Api.Services.Rules.Closures;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Tests.Services.Rules.Admin;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
+using Xunit;
+using static Sprk.Bff.Api.Tests.Services.Rules.Closures.RenewalClosureTestRig;
+
+namespace Sprk.Bff.Api.Tests.Services.Rules.Closures;
+
+/// <summary>
+/// spaarke-rules-engine-r1 task 405b part 1 (uac-r2 rulings 1 and 2, 2026-12-22): closing a renewal period's due or grace Task. The order (IP's renewal
+/// row, the closure record, the close and the record in one transaction, IP's outcome, the completion Action), what stops it at each step, what a repeat may resume, and
+/// that none of it runs while the switch is off. The real service, writer, recorder, enqueuer, W5 and Task confirmation
+/// (<see cref="RenewalClosureTestRig"/>).
+/// </summary>
+public sealed class RenewalClosureTests
+{
+    private readonly RenewalClosureTestRig _r = new();
+
+    private void NothingWritten(Guid? task = null)
+    {
+        _r.Rig.Writes.Should().BeEmpty();
+        _r.Rig.Status(task ?? DueTask).Should().Be(EventStatusCode.Open);
+        _r.IpWrites.Should().Be(0);
+        _r.Rig.Claims.Rows.Should().BeEmpty();
+        _r.Rig.Submitted.Should().BeEmpty();
+    }
+
+    // ── The order ──
+
+    [Theory(DisplayName = "405b: closing a renewal due or grace Task reads IP's row of the period, opens the record, closes and completes the record in one transaction, tells IP, then records the Action on the period's key")]
+    [InlineData(Due)]
+    [InlineData(Grace)]
+    public async Task Close_RunsTheStepsInOrder(string member)
+    {
+        var task = member == Due ? DueTask : GraceTask;
+        (int Status, RulesRunStatus? Record, int Claims)? atIpWrite = null;
+        _r.OnIpWrite = () => atIpWrite = (_r.Rig.Status(task), _r.Record(task)?.Status, _r.Rig.Claims.Rows.Count);
+
+        var result = await _r.CloseAsync(task, on: new DateOnly(2027, 1, 15));
+
+        result.Refusal.Should().BeNull();
+        result.Value!.Completion.Should().Be(nameof(CompletionRecordState.Enqueued));
+        result.Value.RenewalAlreadyPaid.Should().BeFalse();
+        _r.StateReads.Should().Equal([(Renewal, 0, 0)], "exactly this period's row is read, before the record and the close");
+        _r.Rig.Transactions.Should().Be(1);
+        atIpWrite!.Value.Should().Be((EventStatusCode.Completed, (RulesRunStatus?)RulesRunStatus.Completed, 0), "IP is told after the close and the completed record, before the Action");
+
+        _r.PaidAtIp.Should().BeTrue();
+        _r.PaidOnAtIp.Should().Be(new DateTime(2027, 1, 15), "the paid date is the closure record's");
+        _r.Record(task)!.Closure.Should().Be(new RunClosure(task, member, Outcome, "2027-01-15", ClosureTestRig.Person));
+        _r.Rig.Claims.Rows.Keys.Should().Equal(ActionKey);
+        _r.Rig.Submitted.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "405b: a close that is not written leaves the record open and tells IP nothing; the same close again finishes it")]
+    public async Task CloseNotWritten_LeavesTheRecordOpen()
+    {
+        _r.Rig.ChangeBeforeWrite = DueTask;
+
+        (await _r.CloseAsync(DueTask)).Refusal!.ErrorCode.Should().Be(ClosureCodes.RowChanged);
+
+        _r.Record(DueTask)!.Status.Should().Be(RulesRunStatus.InProgress);
+        NothingWritten();
+        (await _r.CloseAsync(DueTask)).Refusal.Should().BeNull();
+        _r.Record(DueTask)!.Status.Should().Be(RulesRunStatus.Completed);
+        _r.PaidAtIp.Should().BeTrue();
+    }
+
+    // ── Already paid, in both orders ──
+
+    [Fact(DisplayName = "405b item 3: a period IP already shows paid opens no record and is not told again; its Action is still recorded, and the answer says it was already paid")]
+    public async Task AlreadyPaid_SkipsTheRecordAndTheOutcome()
+    {
+        _r.PaidByAnotherChannel();
+
+        var result = await _r.CloseAsync(DueTask);
+
+        (result.Value!.Completion, result.Value.RenewalAlreadyPaid).Should().Be((nameof(CompletionRecordState.Enqueued), true));
+        (_r.WriterAsked, _r.IpWrites).Should().Be((0, 0), "W5 is not called at all");
+        _r.PaidOnAtIp.Should().Be(new DateTime(2027, 1, 10), "IP's own paid date stands");
+        _r.Rig.ConfirmRuns.Should().BeEmpty();
+        _r.Rig.Status(DueTask).Should().Be(EventStatusCode.Completed);
+
+        var repeat = await _r.CloseAsync(DueTask);
+
+        (repeat.Value!.Repeated, repeat.Value.RenewalAlreadyPaid).Should().Be((true, true));
+        _r.Rig.Claims.Rows.Keys.Should().Equal([ActionKey], "the repeat meets the same key");
+    }
+
+    [Theory(DisplayName = "405b item 3 must-fire: an outcome that contradicts a paid period is 409 with its own code and nothing is written")]
+    [InlineData("NotApplicable")]
+    [InlineData("Abandoned")]
+    public async Task AlreadyPaid_AnotherOutcome_IsRefused(string outcome)
+    {
+        _r.PaidByAnotherChannel();
+
+        var refusal = (await _r.CloseAsync(DueTask, outcome)).Refusal!;
+
+        (refusal.Status, refusal.ErrorCode).Should().Be((409, ClosureCodes.RenewalAlreadyPaid));
+        NothingWritten();
+        _r.Rig.ConfirmRuns.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "405b items 3 and 6 must-fire: no renewal row, or one that is not the engine's own of this right and period, is 422 renewal_missing, paid or not; nothing is written, not even the record")]
+    [InlineData("none")]
+    [InlineData("created by a person")]
+    [InlineData("created for a person")]
+    [InlineData("another right")]
+    [InlineData("a design item's")]
+    public async Task NoTrustedRenewalRow_IsRefused(string how)
+    {
+        _r.PaidByAnotherChannel();
+        switch (how)
+        {
+            case "none": _r.RenewalRow = null; break;
+            case "created by a person": _r.RenewalRow!["createdby"] = new EntityReference("systemuser", OtherPerson); break;
+            case "created for a person": _r.RenewalRow!["createdonbehalfby"] = new EntityReference("systemuser", OtherPerson); break;
+            case "another right": _r.RenewalRow!["sprk_rightid"] = new EntityReference("sprk_ipright", Guid.NewGuid()); break;
+            case "a design item's": _r.RenewalRow![IpRenewalPeriodWriter.DesignItemColumn] = new EntityReference("sprk_ipdesignitem", Guid.NewGuid()); break;
+        }
+
+        var refusal = (await _r.CloseAsync(DueTask)).Refusal!;
+
+        (refusal.Status, refusal.ErrorCode).Should().Be((422, ClosureCodes.RenewalMissing));
+        NothingWritten();
+        _r.Rig.ConfirmRuns.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405b item 6 must-not-fire: a renewal Task IP has no row for still closes as Not applicable, which tells IP nothing")]
+    public async Task NoRenewalRow_NotApplicable_Closes()
+    {
+        _r.RenewalRow = null;
+
+        (await _r.CloseAsync(DueTask, "NotApplicable")).Refusal.Should().BeNull();
+
+        _r.Rig.Status(DueTask).Should().Be(EventStatusCode.Closed);
+    }
+
+    [Fact(DisplayName = "405b: IP's raise first, then the Task close: one Action and one evaluation (AlreadyRecorded)")]
+    public async Task IpRaiseFirst_ThenTheClose_IsOneAction()
+    {
+        _r.PaidByAnotherChannel();
+        _r.Rig.Claims.Rows[ActionKey] = (Guid.NewGuid(), Guid.NewGuid(), null!); // what IP's raise of period 3 recorded, on the shared key
+
+        var result = await _r.CloseAsync(DueTask);
+
+        result.Value!.Completion.Should().Be(nameof(CompletionRecordState.AlreadyRecorded));
+        _r.Rig.Claims.Rows.Should().ContainSingle();
+        _r.Rig.Submitted.Should().BeEmpty("the raise's own evaluation is the one");
+    }
+
+    [Fact(DisplayName = "405b: the due Task's close, then the same period's grace Task: one Action, one evaluation, IP told once")]
+    public async Task DueThenGrace_IsOneAction()
+    {
+        (await _r.CloseAsync(DueTask)).Value!.Completion.Should().Be(nameof(CompletionRecordState.Enqueued));
+
+        var grace = (await _r.CloseAsync(GraceTask)).Value!;
+        (grace.Completion, grace.RenewalAlreadyPaid).Should().Be((nameof(CompletionRecordState.AlreadyRecorded), true));
+
+        _r.Rig.ConfirmRuns.Keys.Should().Equal(RecordId(DueTask));
+        _r.IpWrites.Should().Be(1);
+        _r.Rig.Claims.Rows.Should().ContainSingle();
+        _r.Rig.Submitted.Should().ContainSingle();
+    }
+
+    // ── The read of IP's row fails closed ──
+
+    [Theory(DisplayName = "405b: IP's row of the period that cannot be read refuses the close (503) with nothing written, not even the record")]
+    [InlineData("Completed")]
+    [InlineData("NotApplicable")]
+    public async Task UnreadableState_Refuses(string outcome)
+    {
+        _r.FailStateReads = true;
+
+        var refusal = (await _r.CloseAsync(DueTask, outcome)).Refusal!;
+
+        (refusal.Status, refusal.ErrorCode, refusal.ReasonCode).Should().Be((503, ClosureCodes.RenewalStateUnavailable, null));
+        refusal.Detail.Should().NotContain("secret-77");
+        NothingWritten();
+        _r.Rig.ConfirmRuns.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405b: a Task whose engine right is not the right the close is about is 422 with nothing written and nothing read at IP")]
+    public async Task AnotherEngineRight_IsRefused()
+    {
+        _r.Rig.Rows[DueTask][EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, Guid.NewGuid());
+
+        (await _r.CloseAsync(DueTask)).Refusal!.ErrorCode.Should().Be(ClosureCodes.StampMismatch);
+
+        NothingWritten();
+        _r.StateReads.Should().BeEmpty();
+    }
+
+    // ── IP's outcome entry cannot take it ──
+
+    [Fact(DisplayName = "405b: IP unavailable keeps the close and answers 503 with IP's code and no Action; the repeat finishes with no second close, record or Action")]
+    public async Task IpUnavailable_ThenTheRepeat()
+    {
+        _r.FailIpReads = true;
+
+        var refusal = (await _r.CloseAsync(DueTask, on: new DateOnly(2027, 1, 15))).Refusal!;
+
+        (refusal.Status, refusal.ErrorCode, refusal.ReasonCode).Should().Be((503, ClosureCodes.RenewalNotRecorded, IpRenewalDecisionRules.UnavailableCode));
+        _r.Rig.Status(DueTask).Should().Be(EventStatusCode.Completed, "the close is kept");
+        _r.Rig.Claims.Rows.Should().BeEmpty();
+
+        _r.FailIpReads = false;
+        var repeat = await _r.CloseAsync(DueTask);
+
+        repeat.Value!.Repeated.Should().BeTrue();
+        repeat.Value.Completion.Should().Be(nameof(CompletionRecordState.Enqueued));
+        _r.PaidOnAtIp.Should().Be(new DateTime(2027, 1, 15), "the first close's date, not the repeat's today");
+        (_r.Rig.Writes.Count, _r.IpWrites, _r.Rig.ConfirmRuns.Count, _r.Rig.Claims.Rows.Count, _r.Rig.Submitted.Count).Should().Be((1, 1, 1, 1, 1));
+    }
+
+    [Fact(DisplayName = "405b: a final refusal by IP keeps the close, records no Action and answers 422 with IP's code")]
+    public async Task IpRefuses_RecordsNoAction()
+    {
+        _r.Rig.OnWritten = () => _r.RenewalRow = null; // gone between the close's check and IP's own
+
+        var refusal = (await _r.CloseAsync(DueTask)).Refusal!;
+
+        (refusal.Status, refusal.ErrorCode, refusal.ReasonCode).Should().Be((422, ClosureCodes.RenewalRefused, IpRenewalDecisionRules.NotFoundCode));
+        _r.Rig.Status(DueTask).Should().Be(EventStatusCode.Completed);
+        _r.Rig.Claims.Rows.Should().BeEmpty();
+        _r.Rig.Submitted.Should().BeEmpty();
+    }
+
+    // ── A Task closed while its record is still open ──
+
+    /// <summary>A first close opened the record and was not written; the Task was then set to Completed with the same outcome and date elsewhere.</summary>
+    private async Task ClosedWithAnOpenRecord()
+    {
+        _r.Rig.ChangeBeforeWrite = DueTask;
+        (await _r.CloseAsync(DueTask, on: new DateOnly(2027, 1, 15))).Refusal!.ErrorCode.Should().Be(ClosureCodes.RowChanged);
+        CompletedNatively();
+        _r.Record(DueTask)!.Status.Should().Be(RulesRunStatus.InProgress);
+    }
+
+    [Fact(DisplayName = "405b ruling 1 must-not-fire: an open record of a closed Task is finished by the same person's repeat")]
+    public async Task OpenRecordOfAClosedTask_TheSamePerson_Finishes()
+    {
+        await ClosedWithAnOpenRecord();
+
+        (await _r.CloseAsync(DueTask)).Value!.Completion.Should().Be(nameof(CompletionRecordState.Enqueued));
+
+        _r.Record(DueTask)!.Status.Should().Be(RulesRunStatus.Completed);
+        _r.PaidOnAtIp.Should().Be(new DateTime(2027, 1, 15));
+        _r.Rig.Writes.Should().BeEmpty("the Task is not closed again");
+    }
+
+    [Theory(DisplayName = "405b ruling 1 must-fire: another person, or a natively changed date, cannot finish an open record: 409, the record stays open and unchanged, nothing recorded")]
+    [InlineData("another person")]
+    [InlineData("another date")]
+    public async Task OpenRecordOfAClosedTask_AMismatch_IsRefused(string mismatch)
+    {
+        await ClosedWithAnOpenRecord();
+        var before = _r.Rig.ConfirmRuns[RecordId(DueTask)].GetAttributeValue<string>(RunRecorder.ResultColumn);
+        if (mismatch == "another date")
+            _r.Rig.Rows[DueTask][EventStateColumns.CompletedDate] = new DateTime(2027, 1, 19);
+
+        var refusal = (await _r.CloseAsync(DueTask, by: mismatch == "another person" ? OtherPerson : null)).Refusal!;
+
+        (refusal.Status, refusal.ErrorCode).Should().Be((409, ClosureCodes.ClosureRecordMismatch));
+        refusal.Detail.Should().NotContain(ClosureTestRig.Person.ToString("D"));
+        _r.Rig.ConfirmRuns[RecordId(DueTask)].GetAttributeValue<string>(RunRecorder.ResultColumn).Should().Be(before);
+        (_r.IpWrites, _r.Rig.Claims.Rows.Count).Should().Be((0, 0));
+    }
+
+    [Fact(DisplayName = "405b: a completed record is resumed by another person who may write the Task, on the record's own date")]
+    public async Task CompletedRecord_IsResumedByAnother()
+    {
+        _r.FailIpReads = true;
+        await _r.CloseAsync(DueTask, on: new DateOnly(2027, 1, 15));
+        _r.FailIpReads = false;
+
+        (await _r.CloseAsync(DueTask, by: OtherPerson)).Refusal.Should().BeNull();
+
+        _r.PaidOnAtIp.Should().Be(new DateTime(2027, 1, 15));
+        _r.Record(DueTask)!.Closure!.ClosedBy.Should().Be(ClosureTestRig.Person);
+    }
+
+    // ── An open record never holds an open Task (uac-r2 item 2) ──
+
+    [Theory(DisplayName = "405b item 2: an open record of a close that was not written is replaced by the next close, whoever, whenever and as whatever it closes: one record, Completed with the close that was written; both ids are logged")]
+    [InlineData("Completed")]
+    [InlineData("NotApplicable")]
+    public async Task OpenRecord_IsReplacedByTheNextClose(string outcome)
+    {
+        var log = new CapturingLogger<ClosureService>();
+        _r.Rig.ServiceLogger = log;
+        _r.Rig.ChangeBeforeWrite = DueTask;
+        await _r.CloseAsync(DueTask, on: new DateOnly(2027, 1, 15));
+
+        (await _r.CloseAsync(DueTask, outcome, new DateOnly(2027, 1, 18), OtherPerson)).Refusal.Should().BeNull();
+
+        _r.Rig.ConfirmRuns.Keys.Should().Equal(RecordId(DueTask));
+        _r.Record(DueTask)!.Status.Should().Be(RulesRunStatus.Completed);
+        _r.Record(DueTask)!.Closure.Should().Be(new RunClosure(DueTask, Due, outcome, "2027-01-18", OtherPerson));
+        _r.PaidOnAtIp.Should().Be(outcome == "Completed" ? new DateTime(2027, 1, 18) : null);
+        log.Entries.Select(e => e.Message).Should().ContainSingle(m => m.Contains("replaced", StringComparison.Ordinal))
+            .Which.Should().Contain(ClosureTestRig.Person.ToString("D")).And.Contain(OtherPerson.ToString("D"));
+    }
+
+    [Fact(DisplayName = "405b item 2 must-not-fire: the same person's same close again replaces nothing and logs no replacement")]
+    public async Task OpenRecord_OfTheSameClose_IsNotAReplacement()
+    {
+        var log = new CapturingLogger<ClosureService>();
+        _r.Rig.ServiceLogger = log;
+        _r.Rig.ChangeBeforeWrite = DueTask;
+        await _r.CloseAsync(DueTask);
+
+        (await _r.CloseAsync(DueTask)).Refusal.Should().BeNull();
+
+        log.Entries.Select(e => e.Message).Should().NotContain(m => m.Contains("replaced", StringComparison.Ordinal));
+    }
+
+    [Theory(DisplayName = "405b item 2 must-fire, two people at once: A opens the record, B replaces it and closes, and A's late write is refused with nothing written, even when the Task is open again at the version A read")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TwoPeopleAtOnce_TheLateWriteIsRefused(bool taskOpenAgain)
+    {
+        _r.Rig.BeforeTransaction = async () =>
+        {
+            // A has opened the record, passed every check and built its write. B's whole close happens here.
+            _r.Record(DueTask)!.Closure!.ClosedBy.Should().Be(ClosureTestRig.Person);
+            var asARead = _r.Rig.Rows[DueTask].RowVersion;
+            (await _r.CloseAsync(DueTask, on: new DateOnly(2027, 1, 18), by: OtherPerson)).Refusal.Should().BeNull();
+            if (taskOpenAgain) // so only the record's own version can refuse A
+                Reopen(asARead);
+        };
+
+        var a = (await _r.CloseAsync(DueTask, on: new DateOnly(2027, 1, 15))).Refusal!;
+
+        (a.Status, a.ErrorCode).Should().Be((409, ClosureCodes.RowChanged));
+        _r.Rig.Writes.Should().ContainSingle("only B's close was written");
+        _r.Rig.Status(DueTask).Should().Be(taskOpenAgain ? EventStatusCode.Open : EventStatusCode.Completed);
+        _r.Record(DueTask)!.Closure.Should().Be(new RunClosure(DueTask, Due, Outcome, "2027-01-18", OtherPerson));
+        (_r.IpWrites, _r.PaidOnAtIp).Should().Be((1, new DateTime(2027, 1, 18)));
+        _r.Rig.Submitted.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "405b item 2: a record deleted under the close is a conflict, not a missing Task; nothing is written")]
+    public async Task RecordDeletedUnderTheClose_IsAConflict()
+    {
+        _r.Rig.BeforeTransaction = () =>
+        {
+            _r.Rig.ConfirmRuns.Clear();
+            return Task.CompletedTask;
+        };
+
+        (await _r.CloseAsync(DueTask)).Refusal!.ErrorCode.Should().Be(ClosureCodes.RowChanged);
+
+        NothingWritten();
+    }
+
+    private void Reopen(string? version = null)
+    {
+        var row = _r.Rig.Rows[DueTask];
+        row[EventStateColumns.StatusCode] = new OptionSetValue(EventStatusCode.Open);
+        row[EventStateColumns.StateCode] = new OptionSetValue(EventStatusCode.GetStateCode(EventStatusCode.Open));
+        row[EventStateColumns.CompletedDate] = null;
+        row[EngineEventColumns.CompletionOutcome] = null;
+        if (version is not null)
+            (row.RowVersion, row["versionnumber"]) = (version, long.Parse(version));
+    }
+
+    [Theory(DisplayName = "405b item 2 must-fire: a Task reopened after a completed close is 409 closed_task_reopened, as any outcome and by anyone; the record is left as it is and there is no second one")]
+    [InlineData("Completed")]
+    [InlineData("NotApplicable")]
+    public async Task ReopenedTask_IsRefused(string outcome)
+    {
+        _r.FailIpReads = true; // closed, and IP not told yet
+        await _r.CloseAsync(DueTask);
+        _r.FailIpReads = false;
+        Reopen();
+        var before = _r.Record(DueTask)!.Serialize();
+
+        var refusal = (await _r.CloseAsync(DueTask, outcome, by: OtherPerson)).Refusal!;
+
+        (refusal.Status, refusal.ErrorCode).Should().Be((409, ClosureCodes.ClosedTaskReopened));
+        _r.Rig.ConfirmRuns.Keys.Should().Equal(RecordId(DueTask));
+        _r.Record(DueTask)!.Serialize().Should().Be(before);
+        _r.Rig.Status(DueTask).Should().Be(EventStatusCode.Open);
+        (_r.Rig.Writes.Count, _r.IpWrites, _r.Rig.Claims.Rows.Count).Should().Be((1, 0, 0));
+    }
+
+    [Fact(DisplayName = "405b item 2 must-not-fire: the reopened Task whose period IP shows paid closes again as already paid")]
+    public async Task ReopenedTask_AlreadyPaid_Closes()
+    {
+        await _r.CloseAsync(DueTask);
+        Reopen();
+
+        (await _r.CloseAsync(DueTask)).Value!.RenewalAlreadyPaid.Should().BeTrue();
+
+        (_r.IpWrites, _r.Rig.ConfirmRuns.Count, _r.Rig.Claims.Rows.Count).Should().Be((1, 1, 1));
+        _r.Rig.Submitted.Select(j => j.IdempotencyKey).Distinct().Should().ContainSingle("the evaluation is asked for again under the same key, so it runs once");
+    }
+
+    [Theory(DisplayName = "405b item 2: the writer takes only a version-conditional update of a run row beside a close; anything else writes nothing")]
+    [InlineData("another table")]
+    [InlineData("unconditional")]
+    [InlineData("no version")]
+    public async Task Writer_RefusesAnyOtherRequest(string how)
+    {
+        var request = new UpdateRequest
+        {
+            Target = new Entity(how == "another table" ? "contact" : RunRecorder.RunEntity, Guid.NewGuid()) { RowVersion = how == "no version" ? null : "1" },
+            ConcurrencyBehavior = how == "unconditional" ? ConcurrencyBehavior.AlwaysOverwrite : ConcurrencyBehavior.IfRowVersionMatches,
+        };
+        var close = new EngineEventUpdate(DueTask, new EngineEventStamp(EventOutcomeTestData.RuleKey, "3", "2027.Q1-full-draft", EventOutcomeTestData.ContentHash))
+        {
+            CompletionOutcome = CompletionOutcomeChoice.Of(ContentCompletionOutcome.Completed),
+            StatusCode = EventStatusCode.Completed,
+            CompletedDate = ClosureTestRig.Today,
+            ClosedOn = ClosureTestRig.Today,
+            ClosedBy = ClosureTestRig.Person,
+        };
+        var route = new EngineRunRoute(EngineRunKind.Closure, Guid.NewGuid());
+
+        var result = await _r.Rig.Writer().CloseAsync(route, [close], request, CancellationToken.None);
+
+        (result.Outcome, result.ReasonCode).Should().Be((EngineEventWriteOutcome.Refused, EngineEventWriter.CloseShapeCode));
+
+        NothingWritten();
+        _r.Rig.Transactions.Should().Be(0);
+    }
+
+    // ── The request goes away (uac-r2 item 7) ──
+
+    [Fact(DisplayName = "405b item 7: a request cancelled right after the close is written still tells IP and records the Action")]
+    public async Task CancelledAfterTheWrite_IsFinished()
+    {
+        using var request = new CancellationTokenSource();
+        _r.Rig.OnWritten = request.Cancel;
+
+        var result = await _r.CloseAsync(DueTask, ct: request.Token);
+
+        request.IsCancellationRequested.Should().BeTrue();
+        result.Value!.Completion.Should().Be(nameof(CompletionRecordState.Enqueued));
+        _r.PaidAtIp.Should().BeTrue();
+        _r.Rig.Claims.Rows.Keys.Should().Equal(ActionKey);
+        _r.Rig.Submitted.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "405b item 7 must-not-fire: a request cancelled before the write closes nothing")]
+    public async Task CancelledBeforeTheWrite_WritesNothing()
+    {
+        using var request = new CancellationTokenSource();
+        _r.OnStateRead = request.Cancel;
+
+        await FluentActions.Awaiting(() => _r.CloseAsync(DueTask, ct: request.Token)).Should().ThrowAsync<OperationCanceledException>();
+
+        NothingWritten();
+    }
+
+    [Theory(DisplayName = "405b item 7: the steps after the write end at the close's own limit; the close is kept, the answer names the step that was not done, and the same close again finishes it")]
+    [InlineData(true, ClosureCodes.RenewalNotRecorded)]
+    [InlineData(false, ClosureCodes.CompletionNotEnqueued)]
+    public async Task AStepThatHangs_EndsAtTheLimit(bool ip, string code)
+    {
+        _r.Rig.AfterWriteLimit = TimeSpan.FromSeconds(3);
+        (_r.HangIp, _r.Rig.HangJobs) = (ip, !ip);
+
+        (await _r.CloseAsync(DueTask)).Refusal!.ErrorCode.Should().Be(code);
+
+        _r.Rig.Status(DueTask).Should().Be(EventStatusCode.Completed);
+        (_r.HangIp, _r.Rig.HangJobs) = (false, false);
+        (await _r.CloseAsync(DueTask)).Refusal.Should().BeNull();
+        _r.PaidAtIp.Should().BeTrue();
+        _r.Rig.Submitted.Should().ContainSingle();
+    }
+
+    // ── A Task closed outside the closure route, and a record a person touched ──
+
+    private void CompletedNatively()
+    {
+        var row = _r.Rig.Rows[DueTask];
+        row[EventStateColumns.StatusCode] = new OptionSetValue(EventStatusCode.Completed);
+        row[EventStateColumns.CompletedDate] = new DateTime(2027, 1, 15);
+        row[EngineEventColumns.CompletionOutcome] = new OptionSetValue(CompletionOutcomeChoice.Of(ContentCompletionOutcome.Completed));
+    }
+
+    [Fact(DisplayName = "405b ruling 1 must-fire: a Task set to Completed natively has no record, so a repeat close is 409, opens none and tells IP nothing")]
+    public async Task NativelyCompleted_IsRefused()
+    {
+        CompletedNatively();
+
+        var refusal = (await _r.CloseAsync(DueTask)).Refusal!;
+
+        (refusal.Status, refusal.ErrorCode).Should().Be((409, ClosureCodes.ClosureRecordMissing));
+        _r.Rig.ConfirmRuns.Should().BeEmpty();
+        (_r.IpWrites, _r.Rig.Claims.Rows.Count).Should().Be((0, 0));
+    }
+
+    [Fact(DisplayName = "405b: the same Task when IP already shows the period paid records the period's Action, on IP's word and not the Task's")]
+    public async Task NativelyCompleted_ButPaidAtIp_Records()
+    {
+        CompletedNatively();
+        _r.PaidByAnotherChannel();
+        _r.StateReads.Should().BeEmpty();
+
+        (await _r.CloseAsync(DueTask)).Refusal.Should().BeNull();
+
+        _r.Rig.Claims.Rows.Keys.Should().Equal(ActionKey);
+        _r.Rig.ConfirmRuns.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "405b ruling 1 must-fire: a record a person modified or created is 422 on a first close and on a repeat; it is left as it is and nothing is recorded")]
+    [InlineData("modifiedby", true)]
+    [InlineData("createdby", true)]
+    [InlineData("modifiedby", false)]
+    [InlineData("createdby", false)]
+    public async Task TamperedRecord_IsRefused(string column, bool repeat)
+    {
+        if (repeat)
+            await ClosedWithAnOpenRecord();
+        else
+        {
+            _r.Rig.ChangeBeforeWrite = DueTask;
+            await _r.CloseAsync(DueTask);
+        }
+
+        var record = _r.Rig.ConfirmRuns[RecordId(DueTask)];
+        record[column] = new EntityReference("systemuser", OtherPerson);
+        var before = record.GetAttributeValue<string>(RunRecorder.ResultColumn);
+
+        var refusal = (await _r.CloseAsync(DueTask)).Refusal!;
+
+        (refusal.Status, refusal.ErrorCode).Should().Be((422, ClosureCodes.ClosureRecordUntrusted));
+        record.GetAttributeValue<string>(RunRecorder.ResultColumn).Should().Be(before);
+        (_r.IpWrites, _r.Rig.Claims.Rows.Count).Should().Be((0, 0));
+    }
+
+    // ── Abandoned, and what is not a renewal closed as paid ──
+
+    [Theory(DisplayName = "405b R2.4 must-fire: a renewal due or grace Task closed as Abandoned is 400 renewal_decision_required, whatever its close mode and even when IP cannot be read; nothing written")]
+    [InlineData(Due, ContentCloseMode.Quick)]
+    [InlineData(Grace, ContentCloseMode.Quick)]
+    [InlineData(Due, ContentCloseMode.Decision)]
+    [InlineData(Due, ContentCloseMode.Quick, true)]
+    public async Task Abandoned_IsRefused(string member, ContentCloseMode mode, bool unreadable = false)
+    {
+        _r.FailStateReads = unreadable;
+        _r.Rig.LoneRules[(EventOutcomeTestData.RuleKey, 3, member)] = new ClosureLoneRule(mode, ContentTaskClass.Mandatory);
+        var task = member == Due ? DueTask : GraceTask;
+
+        var refusal = (await _r.CloseAsync(task, "Abandoned")).Refusal!;
+
+        (refusal.Status, refusal.ErrorCode).Should().Be((400, ClosureCodes.RenewalDecisionRequired));
+        NothingWritten(task);
+        _r.Rig.ConfirmRuns.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405b R2.4 must-not-fire: Abandoned on a block Task and on a renewal instruction Task closes as before, on the per-Task key")]
+    public async Task Abandoned_OnAnotherTask_Closes()
+    {
+        (await _r.CloseAsync(ClosureTestRig.TaskA, "Abandoned")).Refusal.Should().BeNull();
+        (await _r.CloseAsync(InstructionTask, "Abandoned")).Refusal.Should().BeNull();
+
+        _r.Rig.Claims.Rows.Should().HaveCount(2).And.NotContainKey(ActionKey);
+    }
+
+    [Fact(DisplayName = "405b must-not-fire: a block Task and a renewal instruction Task closed Completed read nothing at IP, open no record, tell IP nothing and keep the per-Task key")]
+    public async Task OtherTasks_CloseAsBefore()
+    {
+        (await _r.CloseAsync(ClosureTestRig.TaskA)).Refusal.Should().BeNull();
+        (await _r.CloseAsync(InstructionTask)).Refusal.Should().BeNull();
+
+        OnlyAnOrdinaryClose();
+        _r.Rig.Claims.Rows.Should().HaveCount(2).And.NotContainKey(ActionKey);
+    }
+
+    [Fact(DisplayName = "405b must-not-fire: NotApplicable on a renewal due Task closes as before: no record, no word to IP")]
+    public async Task NotApplicable_ClosesAsBefore()
+    {
+        (await _r.CloseAsync(DueTask, "NotApplicable")).Refusal.Should().BeNull();
+
+        _r.Rig.ConfirmRuns.Should().BeEmpty();
+        (_r.Rig.Transactions, _r.WriterAsked, _r.IpWrites).Should().Be((0, 0, 0));
+        _r.Rig.Status(DueTask).Should().Be(EventStatusCode.Closed);
+    }
+
+    private void OnlyAnOrdinaryClose()
+    {
+        _r.StateReads.Should().BeEmpty();
+        _r.Rig.ConfirmRuns.Should().BeEmpty();
+        (_r.Rig.Transactions, _r.WriterAsked, _r.IpReads, _r.IpWrites).Should().Be((0, 0, 0, 0));
+    }
+
+    // ── The switch ──
+
+    [Fact(DisplayName = "405b item 5 must-fire: a Task closed while the switch was off answers a repeat after switch-on with its own code; nothing is recorded")]
+    public async Task ClosedWhileOff_ThenARepeat_NeedsConfirming()
+    {
+        _r.Enabled = false;
+        (await _r.CloseAsync(DueTask)).Refusal.Should().BeNull();
+        _r.Enabled = true;
+
+        var refusal = (await _r.CloseAsync(DueTask)).Refusal!;
+
+        (refusal.Status, refusal.ErrorCode).Should().Be((409, ClosureCodes.ClosedBeforeRenewals));
+        _r.Rig.ConfirmRuns.Should().BeEmpty();
+        (_r.WriterAsked, _r.IpWrites).Should().Be((0, 0));
+    }
+
+    [Theory(DisplayName = "405b switch off: Completed and Abandoned close as before, and a repeat re-records; nothing read at IP, no record, no word to it; the Action still carries the period's key")]
+    [InlineData("Completed")]
+    [InlineData("Abandoned")]
+    public async Task SwitchOff_ClosesAsBefore_WithThePeriodKey(string outcome)
+    {
+        _r.Enabled = false;
+
+        (await _r.CloseAsync(DueTask, outcome)).Value!.Completion.Should().Be(nameof(CompletionRecordState.Enqueued));
+        (await _r.CloseAsync(DueTask, outcome)).Value!.Repeated.Should().BeTrue();
+
+        OnlyAnOrdinaryClose();
+        _r.Rig.Claims.Rows.Keys.Should().Equal(ActionKey);
+    }
+
+    [Fact(DisplayName = "405b switch must-fire: off, the W5 outcome write called directly refuses with its own code and never asks for IP's writer")]
+    public async Task SwitchOff_TheOutcomeWriteItselfRefuses()
+    {
+        _r.Enabled = false;
+        var close = new ClosureService.RenewalClose(ClosureTestRig.Right, Period,
+            new RunClosure(DueTask, Due, Outcome, "2027-01-15", ClosureTestRig.Person), AlreadyPaid: false);
+
+        var result = await _r.Rig.Service().RecordRenewalPaidAsync(close, CancellationToken.None);
+
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Renewal, "rules.exec.ip_renewals_off"));
+        (_r.WriterAsked, _r.IpReads, _r.IpWrites).Should().Be((0, 0, 0));
+    }
+
+    [Fact(DisplayName = "405b switch: turned off during a close, the person's close is held, not lost: kept, 503 with the switch's code, IP not told; the same close again records its Action")]
+    public async Task SwitchedOffDuringAClose_HoldsTheClose()
+    {
+        _r.OnStateRead = () => _r.Enabled = false;
+
+        var refusal = (await _r.CloseAsync(DueTask)).Refusal!;
+
+        (refusal.Status, refusal.ErrorCode, refusal.ReasonCode).Should().Be((503, ClosureCodes.RenewalNotRecorded, "rules.exec.ip_renewals_off"));
+        _r.Rig.Status(DueTask).Should().Be(EventStatusCode.Completed);
+        _r.Rig.Claims.Rows.Should().BeEmpty();
+
+        (await _r.CloseAsync(DueTask)).Value!.Completion.Should().Be(nameof(CompletionRecordState.Enqueued));
+
+        _r.Rig.Writes.Should().ContainSingle();
+        _r.Rig.Claims.Rows.Keys.Should().Equal(ActionKey);
+        (_r.WriterAsked, _r.IpWrites).Should().Be((0, 0));
+    }
+
+    [Fact(DisplayName = "405b switch absent (no options registered): a renewal Task closes as before")]
+    public async Task SwitchAbsent_ClosesAsBefore()
+    {
+        _r.Rig.Register = null;
+
+        (await _r.CloseAsync(DueTask)).Refusal.Should().BeNull();
+
+        OnlyAnOrdinaryClose();
+    }
+
+    // ── The member key ──
+
+    [Theory(DisplayName = "405b: only period:{n}/due and /grace, in their one spelling, name a renewal period")]
+    [InlineData("period:1/due", 1)]
+    [InlineData("period:12/grace", 12)]
+    [InlineData("period:3/instruction", null)]
+    [InlineData("period:0/due", null)]
+    [InlineData("period:03/due", null)]
+    [InlineData("period:+3/due", null)]
+    [InlineData("period:-3/due", null)]
+    [InlineData("period: 3/due", null)]
+    [InlineData("period:/due", null)]
+    [InlineData("period:3/due/x", null)]
+    [InlineData("period:3/Due", null)]
+    [InlineData("Period:3/due", null)]
+    [InlineData("period:99999999999/due", null)]
+    [InlineData("renewal", null)]
+    [InlineData("", null)]
+    [InlineData(null, null)]
+    public void MemberKey(string? key, int? period) => RenewalTaskMember.DueOrGracePeriodOf(key).Should().Be(period);
+}

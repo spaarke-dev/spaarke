@@ -7,14 +7,15 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 /// preconditions are in <c>notes/task-405b-renewal-completion.md</c>.
 /// </summary>
 /// <remarks>
-/// <para><b>Read by.</b> <see cref="RaiseRenewalHandler"/> (W3) today. Every later engine write to IP's renewal records (the W5 outcome entry, the
-/// completion intake, the Task confirmation, a period paid by another channel) reads this same flag.</para>
+/// <para><b>Read by</b> each path to IP's renewal records itself, so that one reached without its caller's check still refuses (uac-r2, 2026-12-22):
+/// <see cref="RaiseRenewalHandler"/> (W3), <c>ClosureService.RecordRenewalPaidAsync</c> (the W5 outcome entry) and
+/// <see cref="EngineRenewalTaskConfirmation"/>. The completion intake and a period paid by another channel must do the same when they are built.</para>
 /// <para><b>Not behind it:</b> the Closed-right skip and the claim-holder checks of task 405a.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <c>MissSweepOptions</c> (another feature's flag) and the tenant
 /// <c>killSwitches</c> (settings data, not a deployment gate). (2) Extension: neither can stop W3 for one environment without stopping
 /// something else. (3) Cost of doing nothing: any DEV build of master calls W3 before the review and field security it waits for.</para>
 /// </remarks>
-internal sealed class IpRenewalsOptions
+public sealed class IpRenewalsOptions
 {
     public const string SectionName = "Rules:IpRenewals";
 

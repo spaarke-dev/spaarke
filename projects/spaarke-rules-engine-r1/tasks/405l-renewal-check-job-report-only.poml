@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="405l" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Daily renewal check 2: its table, the scheduled job and the report-only pass</title>
+    <phase>1 Phase 1 execution (workstream D)</phase>
+    <gate>405k merged, and IP's fact contract 1.7.0 in the base branch. Creating the table in any environment is a LIVE STEP on the owner's go in uac-r2's session; the builder never does it. Required before the renewal switch.</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>bff-api and dataverse; new table, new scheduled job reading every right. FR-04, FR-17.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Resumable paging, trust of stored state and a mode switch that must never write outside its table.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>gated</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>New RenewalCheck area and one line in RulesModule.cs. Can run beside 405n.</parallel-reason>
+    <deps>405k</deps>
+    <tags>bff-api, dataverse</tags>
+  </metadata>
+
+  <prompt>Build the daily renewal check as an ADR-036 scheduled job that plans every active right with 405k's code, compares, and records the result in one new table. In this slice it only reports: it writes nothing but that table, creates no event and queues no job. Write the table's schema script and its document; do not run the script against any environment.</prompt>
+  <role>SPAARKE platform developer. Expert in .NET 10, Dataverse write paths and the rules engine. Follow the ADRs strictly.</role>
+  <goal>A dry run works: one complete pass over all rights leaves, per right and slot, the expected period, its state and any finding code, survives a restart, and a second pass gives the same answer.</goal>
+
+  <context>
+    <background>MissSweepJob is the model for the job, and its page cursor (MissQuery.cs:84-86) for paging. The table remembers the last expected period, which no other store may hold: the next-renewal date on the right has no period, a cache can be lost, ADR-036 keeps scheduled jobs out of sprk_processingjob, and sprk_backgroundjobrun is one row per run. Line numbers are those of the 405c branch at c7977310b1. Code written by 405b is cited by symbol only. Check each before editing.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/Sweeps/RenewalCheck/RenewalCheckJob.cs, RenewalCheckOptions.cs, RenewalCheckService.cs, RenewalCheckStore.cs, RenewalCheckReader.cs, RenewalTaskSealCheck.cs (the seam), RenewalCheckIdentity.cs (the identity question)</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.RenewalCheck.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.cs (declare AddRenewalCheck and call it, next to AddMissSweep)</file>
+      <file role="new">scripts/rules/Deploy-RenewalCheckTable.ps1; tests/scripts/Deploy-RenewalCheckTable.Tests.ps1; docs/data-model/sprk_renewalcheck.md</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.cs (writer-only table, as sprk_rulesimulation)</file>
+      <file role="modify">tests/Spaarke.ArchTests/WorkloadPlacementGuardTests.cs and SchemaScriptSolutionMembershipGuardTests.cs, only if they list jobs or scripts by name</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Sweeps/RenewalCheck/RenewalCheckServiceTests.cs, RenewalCheckStoreTests.cs, RenewalCheckJobTests.cs, RenewalTaskSealCheckTests.cs, RenewalCheckIdentityTests.cs; tests/Spaarke.ArchTests/RenewalTaskSealSeamTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Rules/Sweeps/Miss/MissSweepJob.cs, MissSweepOptions.cs, MissSweepService.cs (RunAsync :163), MissQuery.cs; src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.MissSweep.cs; scripts/rules/Deploy-RulesSimulationTable.ps1 with its Pester test; src/server/api/Sprk.Bff.Api/Services/Rules/Evaluation/EngineOpenBlockReader.cs (bulk trusted Task read, :333); src/server/api/Sprk.Bff.Api/Services/Rules/Evaluation/RunRecorder.cs (RunIdFor :204, ReadAsync :486, FindRunsOfActionAsync :516, IntegrityOf :547); src/server/api/Sprk.Bff.Api/Services/Ip/IpFactSource.cs</file>
+    </relevant-files>
+    <dependencies>405k. 405h connects through one seam and is not needed to build this. IP's batched fact reads (#4260) are separate work: this slice works on small sets without them, and a set of more than a few thousand rights needs them first.</dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="table (working name sprk_renewalcheck)">Organisation-owned (uac-r2). It holds ids, codes, dates and counts only: no names, reasons, free text or amounts; the primary name is built from the id. One row per right and slot with a deterministic id, plus one run-state row at a fixed id and, only when needed, one alert row (see the application's own identity). Columns: right, slot, expected period, due date, state or reason code, finding code, first seen, passes seen, inputs fingerprint, attempts, last attempt, Task id last seen, finding Task id, finding generation, and the acknowledgement 405p writes: period, who, when (the right is the row's own). Run-state row: pass start and end, last right id, counts, oldest unchecked right, mode, release. A row is written only when something changed.</constraint>
+    <constraint source="table access (uac-r2)">Only this application writes it: no user role has Create, Write or Delete. Read goes to System Administrator only, and to no rules or billing administrator role. The data-model document states this; the role step is the owner's, in uac-r2's session. The script changes no role. No endpoint returns the table.</constraint>
+    <constraint source="trusting the table">The job uses a row only when this application created it and last modified it (RunRecorder.IntegrityOf is the check to share). Any other row is ignored, left as it is, and reported as a finding.</constraint>
+    <constraint source="mode">Rules:RenewalCheck:Mode is Off (default), ReportOnly or Raise. Off returns at once and reads nothing. Raise acts as ReportOnly while Rules:IpRenewals:Enabled is off. In this slice Raise is ReportOnly in every case. ReportOnly writes only this table: no event, no notice, no queued job.</constraint>
+    <constraint source="schedule (ADR-036, ADR-052)">IScheduledJob through AddScheduledJob, tick every 15 minutes. The first tick after the daily start (setting, UTC) opens a pass; later ticks continue it; when it is done a tick exits after one read. Each tick stops starting new work after 10 minutes, well under the host's limit (ScheduledJobHostOptions.MaxRunDuration, 2 h). The host's lease gives one instance; the job takes no lease and keeps no state in memory or cache.</constraint>
+    <constraint source="paging">Page by right id, "greater than the last one", with the position on the run-state row. A restart continues from it and skips no right.</constraint>
+    <constraint source="one bad right">A right whose read or plan faults is marked "could not check", the pass goes on, and it is retried on the next tick. A second failure becomes a finding.</constraint>
+    <constraint source="facts">Facts are read as the application. Only an IJobHandler or IScheduledJob type may create that caller (RulesBackgroundFactCallerTests), so RenewalCheckJob makes FactCaller.ForBackgroundRun() and passes it in. A fact fault is never read as "nothing due".</constraint>
+    <constraint source="reads per page">Renewal rows through IpRenewalHistory.Trusted; engine Tasks of the page's rights, open and closed, in one query. Runs are read only for a right that differs, and for a Task that is not verified, by computed or recorded id. A Task a trusted run created is also read by its own id: if it exists but now names another right, it is "changed outside the system", not "deleted". Creator, modifier and outcome columns are always selected.</constraint>
+    <constraint source="the application's own identity (uac-r2)">Asked at the start of EVERY tick, before any right is read. Everything the check trusts is recognised by its creator, so a changed BFF identity makes every engine row look foreign. How it is noticed, from recorded facts: (1) read the current identity (GetCurrentIdentityIdAsync); unknown or faulted: stop the tick and retry, no alert. (2) The run-state row exists at its fixed id, only this application writes that table, and its creator is ANOTHER APPLICATION USER (systemuser.applicationid is set on the creator): changed. A creator who is a person is not this case and follows "trusting the table". (3) No run-state row: read the newest 50 rules run rows. At least one was made by another application user for nobody, and none by the current identity: changed. No run rows, or one of its own among them: not changed. A creator record that cannot be read: retry, no conclusion. Many rights with unreadable history is only counted as a supporting number; it never raises or clears the alert, because it can have other causes. Changed: the pass stops there. One alert state for the environment, no finding for any right, no comparison, no evaluation. No row of the former identity is changed; the alert is kept on one row at an id computed from the alert and the current identity. One log entry with a stable event id, in ReportOnly too. The answer comes from one small type, RenewalCheckIdentity, that everything in this area which starts work asks first (405o's starter and its same-day look included).</constraint>
+    <constraint source="renewal history that cannot be read (fact contract 1.7.0)">Read unavailableFacts on every right's facts. When it names the renewal history, the right gets 405k's own result for it, as the only result for the right: nothing is compared, nothing is started, and it is never read as "no history" or as "nothing due". Keep the ids of the rows the contract names for 405m; they are read again with the facts on each pass, so no column is added. The other paths that unavailableFacts can name (links that are still being written) are "could not check", as a fact fault is.</constraint>
+    <constraint source="active and inactive alike (owner, uac-r2)">Every read of engine rows (Tasks, renewal rows, run rows) takes active and inactive rows alike, with no filter on statecode. Inactive is never read as gone or deleted. Whether a Task is open or closed is decided by its own status value, not by statecode. The pass never archives a row or sets one inactive.</constraint>
+    <constraint source="seal seam (405h hands this over)">RenewalTaskSealCheck is the one named seam: for an engine Task row it answers Verified, Mismatch, MadeBeforeSeal, HasNoSeal, or NotAvailable, and names the columns to select (createdon and overriddencreatedon included). Every engine Task the check reads goes through it. Before 405h has landed it answers NotAvailable: the existing trust check decides, nothing is reported about seals, and the run-state row says the seal was not checked. After, it calls 405h's shared check (EngineRowSeal) and its start-time reader (EngineSealStart), with no second implementation of either. Not a build dependency: whichever of 405h slice 2 and this task lands second connects them, and a test fails while EngineRowSeal exists and the seam does not call it. It must be live before the renewal switch.</constraint>
+    <constraint source="a Task that is not verified">Three codes, three meanings (uac-r2). "Changed outside the system": the seal is present and does not match, nothing else. "Made before the seal": the seal is missing AND the row was created before the recorded start of sealing. "Has no seal": the seal is missing on a newer row, or no start time is recorded; it is counted as a fault. The start time is 405h's recorded value, read once per tick, never worked out from rows; a read that faults is retried and classes nothing. With no valid start time, missing or unreadable, no row is EVER classed "made before the seal": not recorded means "has no seal", and a read that faults classes nothing until it succeeds. All three stay unverified and nothing is done with the row. They apply only to rows this application created for nobody (EngineTaskRow.IsAppCreated, asked first). A row a person made with the same stamps is a look-alike, with or without a seal: it is ignored for the period, does not hold back its evaluation, and is shown. The right comes from the TRUSTED run record, never from the row: the run the row names is read (RunRecorder.ReadAsync, IntegrityOf Intact) and counts only when that run itself names this Task's id or holds its intent key in its stored plan. No such record: the finding goes to the rules administrator, with the Task id only and no right.</constraint>
+    <constraint source="many rows without a seal">Setting Rules:RenewalCheck:MissingSealAlertThreshold (default 20). The pass counts every engine Task whose seal is missing, both kinds together. These findings need no second pass. They are evaluated at the end of EVERY tick from what the pass has counted so far, so a pass that stops early still raises them, marked "incomplete". At or below the threshold: each is a finding on its right. ABOVE it: one alert state with both counts, the number of affected periods due within 30 days, the earliest due date, the number of Tasks whose period is not known, and complete or incomplete. Periods due within 30 days keep their own findings above the threshold too; only the rest are folded into the alert. The due date is today's planned date for the period, never a date on the row. A period stays listed until its Task is verified or the period has an outcome. While an alert is open, an incomplete pass at or below the threshold changes nothing: it does not close the alert or unfold a finding; only a complete one does. Mismatches never count here and are always shown one by one.</constraint>
+    <constraint source="native completions">List each trusted renewal Task that is Completed with no engine outcome while its period has no outcome in IP. One whose period has an outcome is only counted. Must be live before the renewal switch.</constraint>
+    <constraint source="when a finding is shown">Apart from the missing-seal findings above, it must be seen on two passes that started at least one hour apart; one whose due date is within 30 days counts at once. This slice records "ready to show"; 405m shows it.</constraint>
+    <constraint source="rights no rule covers">Counted per office on the run-state row, never a finding.</constraint>
+    <constraint source="counts">Planned, equal, to start, to show, could not plan, could not check, no rule, rows ignored, completed natively, whether the seal was checked, and each seal code by itself: mismatch, made before the seal, has no seal (a fault). The run-state row holds them per pass, with the missing-seal alert state. The job result JSON carries the same numbers.</constraint>
+    <constraint source="live steps, never by the builder">Creating the table and its role settings, turning the mode on, and running the dry run in an environment. Write the commands in the notes for the coordinator.</constraint>
+    <constraint source="public repository">This repository is public. Code comments, notes, test names and the PR say what is required and what was built. They never describe a gap in a live environment. Settle any access question in the uac-r2 review, not here.</constraint>
+    <constraint source="ADR-015">Logs carry ids, counts and stable codes only: no names, titles, dates of a client's right or free text.</constraint>
+    <constraint source="component rules (bff-extensions.md, ADR-010, project CLAUDE.md)">Placement: the BFF, because this is the rules engine's Dataverse and job code. Register only in the area's own RulesModule.{Area}.cs, concrete types, no new package. New surface beyond this brief needs its own three justification answers in the notes.</constraint>
+    <constraint source="tests (ADR-038)">Write each test first and see it fail for the reason it names. Assert outcomes, not calls. A must-fire test has a must-not-fire partner. No DI-registration or constructor-null tests.</constraint>
+    <constraint source="checks to run">Build with -warnaserror -p:NuGetAudit=false (this lineage). Then Spaarke.Rules.Tests, BFF unit tests filtered to Services.Rules and Services.Ip, the Rules seam and auth tests, and the full Spaarke.ArchTests. Run one heavy suite at a time. Then dotnet format whitespace . --folder --include with the changed files, dotnet list package --vulnerable, and the publish-size delta against a fresh base build (+5 MB needs a reason; 60 MB is a stop).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/data-model/sprk_rulesimulation.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+    </files>
+    <patterns>
+      <pattern>.claude/patterns/api/scheduled-jobs.md</pattern>
+      <pattern>.claude/patterns/CAPABILITY-INDEX.md</pattern>
+      <pattern>scripts/common/DataverseSolutionMembership.ps1</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the miss sweep end to end, ADR-036 and the simulation table script.</step>
+    <step order="2">Schema script (plan-only and what-if modes first), Pester test, data-model document.</step>
+    <step order="3">Store and run-state row with the trust check.</step>
+    <step order="4">Reader and service: page, plan, compare, record; then the job, options and registration.</step>
+    <step order="5">Simulated passes: restart, fault, tampered row, two passes.</step>
+    <step order="6">Checks, notes with the live commands and the dry-run proof list.</step>
+  </steps>
+
+  <acceptance-criteria>
+    <criterion testable="true">Identity changed: the run-state row was made by another application user. One alert state and one log entry, no right is read, no finding, no queued job, and no row of the former identity is changed. A second tick gives no second alert. The same without a run-state row, when the newest run rows are all another application user's.</criterion>
+    <criterion testable="true">Identity not changed: the run-state row is its own; or there is no run-state row and no run row (a new environment); or one of the newest run rows is its own; or the run-state row was made by a person. No alert, and the pass runs. Many rights with unreadable history and an unchanged identity: one result per right and no alert.</criterion>
+    <criterion testable="true">The current identity or a creator record cannot be read: the tick stops, is retried, and raises nothing.</criterion>
+    <criterion testable="true">unavailableFacts names the renewal history: the right has 405k's result with the row ids, nothing is compared or started, and it is not "nothing due". The next pass with a readable history compares as usual. Pending links give "could not check", not this result.</criterion>
+    <criterion testable="true">An inactive engine Task for the period is found and counted as the period's Task: the period is not "to start", not "deleted", and no second Task is asked for. The same Task active gives the same answer.</criterion>
+    <criterion testable="true">Off reads and writes nothing. ReportOnly over a mixed set writes only sprk_renewalcheck: a recording fake sees no event create or update and no queued job. Raise does the same with the renewal switch off, and in this slice with it on.</criterion>
+    <criterion testable="true">A pass stopped halfway and continued by a new instance checks every right exactly once.</criterion>
+    <criterion testable="true">A quiet second pass writes no right rows and gives the same answers.</criterion>
+    <criterion testable="true">One right that faults does not stop the pass; it is retried on the next tick; a second failure is a finding.</criterion>
+    <criterion testable="true">A table row created or last changed by someone else is ignored, not overwritten, and reported.</criterion>
+    <criterion testable="true">A difference seen on one pass only is not ready to show; seen again under an hour later it is not; after an hour it is; one due within 30 days is at once.</criterion>
+    <criterion testable="true">A failed and a partial pass leave no pass end; a tick before the daily start opens nothing; a completed pass is not opened again the same day.</criterion>
+    <criterion testable="true">A tick stops taking rights after 10 minutes on a fake clock and records its position.</criterion>
+    <criterion testable="true">Rights without a rule are counted per office and give no finding.</criterion>
+    <criterion testable="true">Seam NotAvailable: no finding of a changed Task, and the run says the seal was not checked; never reported as verified. With a test double until 405h lands: Mismatch, MadeBeforeSeal and HasNoSeal each give their own finding code and count, and none counts as the period's Task. A scan shows every engine Task read passes through the seam; the connection test fails with a probe EngineRowSeal that the seam does not call.</criterion>
+    <criterion testable="true">A changed Task whose row names right B and whose trusted run names right A is reported under A. A run that does not name this Task, is missing, or is not trusted: reported to the rules administrator without a right.</criterion>
+    <criterion testable="true">Missing seal: created before the recorded time is made before the seal; created at or after it, or with no time recorded, has no seal. A present seal that does not match is changed outside the system whatever the dates. A start time that cannot be read classes nothing and is retried. With no start time recorded, or one that cannot be read, no row is made before the seal, however old it is.</criterion>
+    <criterion testable="true">A row a person made with an engine Task's stamps, no seal and no real Task: the period is counted "to start" and the row is shown as a look-alike. The same row made by the application starts nothing.</criterion>
+    <criterion testable="true">Threshold, both sides: with the setting at 3, three rows missing a seal give three findings and no alert; four give one alert state in any mix of the two kinds, and a finding of its own only for a period due within 30 days. The alert state holds both counts, the number due within 30 days and the earliest due date. A mismatch beside them is still its own finding. No evaluation is started for their periods.</criterion>
+    <criterion testable="true">A pass stopped halfway raises the missing-seal findings, or the alert, from what it counted, marked incomplete. With an alert open, an incomplete pass at or below the threshold leaves it open and unfolds nothing; a complete one closes it.</criterion>
+    <criterion testable="true">A Task completed natively is listed; one closed through the engine is not; one whose period has an outcome is only counted.</criterion>
+    <criterion testable="true">A fact source or Task read that faults never gives "equal" or "nothing due".</criterion>
+    <criterion testable="true">The script is idempotent in its Pester test, refuses a conflicting column, and adds the table to the solution; the document gives Read to System Administrator only and the script changes no role.</criterion>
+    <criterion testable="true">The table is organisation-owned, and a schema test fails for a column that could hold a name, reason, free text or amount.</criterion>
+    <criterion testable="true">The dry-run proof is written down: one complete pass with no unexplained "could not plan", a sample checked by hand against real due dates, a second pass with the same answer.</criterion>
+    <criterion testable="true">Test scope: every test added protects one criterion above or one constraint; the notes list them by criterion.</criterion>
+    <criterion testable="true">Build 0/0 and every suite under "checks to run" green; vulnerable-package scan and publish-size delta recorded in the notes.</criterion>
+  </acceptance-criteria>
+
+  <escalation>
+    <trigger>The trust check cannot be met because another identity writes as the application: stop.</trigger>
+    <trigger>A column or role setting is needed that the list does not have: ask uac-r2 before writing it into the script.</trigger>
+    <trigger>A right needs more than one row per slot.</trigger>
+    <trigger>The BFF's identity is changed on purpose: how the engine's earlier rows are trusted again is a decision for uac-r2 and the owner. This task only shows it.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>sprk_nextrenewaldate, the cache, sprk_processingjob and sprk_backgroundjobrun were considered; MissSweepJob is the nearest job.</existing>
+    <extension>None holds a period per right that only the application writes, and the miss sweep reads existing Tasks, so it cannot see one that was never created. One table and one job are the smallest addition.</extension>
+    <cost-of-doing-nothing>A skipped term would look exactly like "nothing due".</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">build, test, format</tool>
+  </tools>
+
+  <outputs>
+    <output>The job, options, service, store and reader, registered in the RenewalCheck area</output>
+    <output>Schema script, its test and docs/data-model/sprk_renewalcheck.md (not applied)</output>
+    <output>projects/spaarke-rules-engine-r1/notes/task-405l-renewal-check-job-report-only.md (results, consumer list, known limits)</output>
+  </outputs>
+
+  <notes>Review: one uac-r2 pass. Organisation ownership, Read and the acknowledgement columns are uac-r2 rulings; the daily start as a setting is this brief's choice. Until 405m a finding is visible only in the table and the counts.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+  </execution>
+</task>

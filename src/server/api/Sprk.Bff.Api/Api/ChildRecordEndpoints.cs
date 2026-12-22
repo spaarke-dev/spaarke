@@ -1038,7 +1038,8 @@ public static class ChildRecordEndpoints
                 user, ownership, entity, id, entitySet, primaryId, mapped.Item!, CallerObjectId(httpContext), ct, appOnlyEntities,
                 // fm task 054 piece 3b: the step that returns an unfiled Direct message to the Direct team.
                 httpContext.RequestServices?.GetService<Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep>(),
-                lockedFields, logger, httpContext.TraceIdentifier, serverMarks)
+                lockedFields, logger, httpContext.TraceIdentifier, serverMarks,
+                httpContext.RequestServices?.GetService<Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>>())
                 .ConfigureAwait(false);
 
             // Task 158 fix round 1 (finding 5): a plain update that moves a communication's regarding pair is routed through

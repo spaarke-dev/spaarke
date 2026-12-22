@@ -36,6 +36,9 @@ public sealed partial class SecureChildOwnershipAiToolTests
     /// <summary>The stored origin (<c>sprk_source</c>) of each event, as the app reads it for the lock.</summary>
     private readonly Dictionary<Guid, int> _eventOrigins = new();
 
+    /// <summary>Task 405b: the renewal Tasks, as the app reads them for the completion check.</summary>
+    private readonly TestInfrastructure.RenewalStampReads _renewalTasks = new();
+
     /// <summary>Events the lock's app-only read does not find.</summary>
     private readonly HashSet<Guid> _eventsTheAppDoesNotFind = new();
 
@@ -56,6 +59,7 @@ public sealed partial class SecureChildOwnershipAiToolTests
                     row[EngineEventColumns.Source] = new OptionSetValue(origin);
                 return new EntityCollection(new List<Entity> { row });
             });
+        _renewalTasks.On(app);
         return app.Object;
     }
 
@@ -154,7 +158,7 @@ public sealed partial class SecureChildOwnershipAiToolTests
                 Sprk.Bff.Api.Tests.TestInfrastructure.SecureRootFilingGateFixtures.NothingSecure(),
                 scopes: Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions
                     .GetRequiredService<Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>(LockedWriteServices()),
-                appOnlyEntities: EngineEventLockReader())
+                appOnlyEntities: EngineEventLockReader(), renewals: _renewalTasks.Renewals)
             .ExecuteChatAsync(
                 BuildChatInvocationContext(toolArgumentsJson: JsonSerializer.Serialize(new
                 {
@@ -195,6 +199,46 @@ public sealed partial class SecureChildOwnershipAiToolTests
             $"({EngineEventRegardingLock.LockedReasonCode}).");
         result.ErrorMessage.Should().NotContain("owner could not be decided");
         _user.Patches.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "405b (#4428): the chat update tool cannot complete a renewal Task, worded as the rule and never as an owner question; one the caller cannot read gets their usual not-found")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UpdateTool_ARenewalTask_IsNotCompleted(bool unreadable)
+    {
+        if (unreadable)
+            _user.MissingRows.Add(Event);
+        else
+            AnEventOfOrigin(EngineEventColumns.EngineSourceValue);
+        _renewalTasks.MemberKeys[Event] = TestInfrastructure.RenewalStampReads.RenewalDue;
+
+        var result = await ChatUpdateOfAnEvent(Event, "statuscode", "659490002");
+
+        result.Success.Should().BeFalse();
+        _user.Patches.Should().BeEmpty();
+        if (unreadable)
+        {
+            result.ErrorCode.Should().Be(DataverseUserClientErrorCodes.NotFound);
+            return;
+        }
+
+        result.ErrorCode.Should().Be(RenewalTaskCloseGuard.UseClosureRouteCode);
+        result.ErrorMessage.Should().StartWith("The update was NOT written: a renewal task is completed in the docket task list with Close")
+            .And.NotContain("owner could not be decided");
+    }
+
+    [Fact(DisplayName = "405b switch off: the chat update tool completes a renewal Task as before, and its stamps are never read")]
+    public async Task UpdateTool_ARenewalTask_WhileRenewalsAreOff_IsCompleted()
+    {
+        AnEventOfOrigin(EngineEventColumns.EngineSourceValue);
+        _renewalTasks.MemberKeys[Event] = TestInfrastructure.RenewalStampReads.RenewalDue;
+        _renewalTasks.RenewalsOn = false;
+
+        var result = await ChatUpdateOfAnEvent(Event, "statuscode", "659490002");
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        _user.Patches.Should().ContainSingle();
+        _renewalTasks.Asked.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "408b must not fire: the chat update tool re-types a person's event")]

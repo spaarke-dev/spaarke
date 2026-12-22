@@ -472,7 +472,7 @@ internal sealed record CompletionRegardingRead(Guid? TaskEventId, bool InBlock, 
 /// </summary>
 /// <remarks>
 /// <para><b>The link.</b> The completion Action carries no member key or block id. Its intent key is the identity stamp the creator set once:
-/// <c>CompletionActions.ActionId</c>(completed Task, outcome, Action type code) (the closure passes no period); its <c>sprk_sourceaction</c> is the
+/// <c>CompletionActions.ActionId</c>(completed Task, outcome, Action type code) (a renewal's is keyed on its period instead, and nothing is regarded: <see cref="IsPeriodKey"/>); its <c>sprk_sourceaction</c> is the
 /// completed Task's source Action and its base date the completion date. So the completed Task is the engine row filed under that source Action,
 /// created by this application for nobody, for which that hash over its own id, an outcome and the Action's type code IS the intent key. The
 /// outcome is the one the hash binds, never a column a person writes.</para>
@@ -517,6 +517,14 @@ internal static class CompletionRegarding
     }
 
     /// <summary>
+    /// Whether <paramref name="key"/> is <see cref="CompletionActionKey.For"/> of this right and type for a period IP can hold (1 to
+    /// <see cref="Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodRules.MaxPeriod"/>).
+    /// </summary>
+    internal static bool IsPeriodKey(string key, Guid rightId, string typeCode) =>
+        Enumerable.Range(1, Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodRules.MaxPeriod)
+            .Any(period => string.Equals(CompletionActionKey.For(rightId, typeCode, period), key, StringComparison.Ordinal));
+
+    /// <summary>
     /// The Task <paramref name="action"/> (a completion Action of type <paramref name="typeCode"/>, read with its intent key, source Action, base
     /// date and the K3 columns) is about, and its outcome, for <paramref name="rightId"/>, the run's verified right. Reads app-only; writes nothing;
     /// logs ids and codes only. A fault is <see cref="CompletionRegardingCodes.Unavailable"/> (Warning); the caller's cancellation propagates.
@@ -537,6 +545,14 @@ internal static class CompletionRegarding
                 || action.GetAttributeValue<DateTime?>(EngineEventColumns.BaseDate) is not { } baseDate)
             {
                 return CompletionRegardingRead.Refused(CompletionRegardingCodes.ActionUntrusted);
+            }
+
+            // Task 405b: an Action keyed on a renewal period names no Task by its key, and a cycle's Task is in no block: nothing is regarded.
+            if (IsPeriodKey(key, rightId, typeCode))
+            {
+                logger.LogInformation("[RULES-COMPLETION] Completion Action {ActionId}: keyed on a renewal period ({Code}); nothing regarded.",
+                    action.Id, CompletionRegardingCodes.NoBlock);
+                return new CompletionRegardingRead(null, InBlock: false, null, null);
             }
 
             var query = new QueryExpression(EngineEventColumns.Table) { ColumnSet = new ColumnSet(TaskColumns), TopCount = MaxCandidates + 1 };

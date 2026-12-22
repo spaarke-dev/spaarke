@@ -598,6 +598,16 @@ public sealed class RaiseRenewalHandlerTests
         _dataverse.Transactions.Should().BeEmpty();
     }
 
+    [Fact(DisplayName = "405b switch must-fire: OFF, ApplyAsync called past the registry refuses for good with its own code and never calls W3")]
+    public async Task SwitchedOff_ApplyItselfRefuses()
+    {
+        var result = await Handler(enabled: false).ApplyAsync(Context(Intent(4)), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        result.Should().Be(OutcomeApplyResult.Refused("rules.exec.ip_renewals_off"));
+        _dataverse.Queries.Should().Be(0, "W3 is never called");
+        _dataverse.Transactions.Should().BeEmpty();
+    }
+
     [Fact(DisplayName = "405b switch control: the same plan with the switch ON reaches W3")]
     public async Task SwitchedOn_TheSamePlanReachesW3()
     {

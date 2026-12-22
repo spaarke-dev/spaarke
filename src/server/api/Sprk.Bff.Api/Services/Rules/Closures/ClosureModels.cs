@@ -93,6 +93,50 @@ internal static class ClosureCodes
 
     /// <summary>uac-r2 pre-master ruling (2026-12-13): the run that held the item recorded no fact source this build knows, so it fails closed. Nothing is written.</summary>
     internal const string FactSourceUnknown = "rules.closure.fact_source_unknown";
+
+    /// <summary>Task 405b (R2.4): a renewal due or grace Task is not closed as Abandoned here; the decision flow records it. Nothing is written.</summary>
+    internal const string RenewalDecisionRequired = "rules.closure.renewal_decision_required";
+
+    /// <summary>Task 405b: IP's renewal row of the Task's period could not be read. Nothing is written.</summary>
+    internal const string RenewalStateUnavailable = "rules.closure.renewal_state_unavailable";
+
+    /// <summary>
+    /// Task 405b: the close was written but IP did not record the period as paid now (<c>reasonCode</c>: IP's code). No completion Action. The same close
+    /// again retries it.
+    /// </summary>
+    internal const string RenewalNotRecorded = "rules.closure.renewal_not_recorded";
+
+    /// <summary>Task 405b: the close was written and IP refused to record the period as paid (<c>reasonCode</c>: IP's code). No completion Action.</summary>
+    internal const string RenewalRefused = "rules.closure.renewal_refused";
+
+    /// <summary>Task 405b (uac-r2 item 6): IP has no trusted renewal row for the Task's right and period, so nothing could be told it is paid. Nothing is written.</summary>
+    internal const string RenewalMissing = "rules.closure.renewal_missing";
+
+    /// <summary>Task 405b (uac-r2 item 3): IP already shows the period paid, so its Task is closed as Completed and no other way. Nothing is written.</summary>
+    internal const string RenewalAlreadyPaid = "rules.closure.renewal_already_paid";
+
+    /// <summary>
+    /// Task 405b (uac-r2 item 2): the Task is open, but its closure record says it was closed. A person must look at it; there is never a second record.
+    /// Nothing is written.
+    /// </summary>
+    internal const string ClosedTaskReopened = "rules.closure.closed_task_reopened";
+
+    /// <summary>
+    /// Task 405b (uac-r2 item 5): the Task was closed on this route while renewals were switched off, so it has no closure record. It needs confirming.
+    /// Nothing is recorded.
+    /// </summary>
+    internal const string ClosedBeforeRenewals = "rules.closure.closed_before_renewals";
+
+    /// <summary>
+    /// Task 405b: a repeat of a close already written does not match the Task's closure record (outcome, person or date). The record is left as it is.
+    /// </summary>
+    internal const string ClosureRecordMismatch = "rules.closure.record_mismatch";
+
+    /// <summary>Task 405b: the renewal Task is Completed, but has no closure record, and IP does not show its period paid. Nothing is recorded.</summary>
+    internal const string ClosureRecordMissing = "rules.closure.record_missing";
+
+    /// <summary>Task 405b: the row at the closure record's id is not this application's work. Nothing is written.</summary>
+    internal const string ClosureRecordUntrusted = "rules.closure.record_untrusted";
 }
 
 /// <summary>A confirmation of one held Task (<c>POST /api/rules/tasks/{id}/confirm</c>, task 409b).</summary>
@@ -164,9 +208,11 @@ public sealed record TaskBulkCloseItem(Guid? TaskId, string? Outcome, Guid? Righ
 /// <param name="Repeated">True when the Task was already closed with this outcome: nothing was written, the enqueue ran again.</param>
 /// <param name="SiblingsNotClosed">uac-r2 409a K3: rows marked as the Task's siblings that the close left open because the engine's stored block plan does not name them, or is not available.</param>
 /// <param name="SiblingsNotClosedCode">Why (<see cref="ClosureCodes.BlockPlanUnavailable"/> or <see cref="ClosureCodes.SiblingNotInPlan"/>); null when none was left open.</param>
+/// <param name="RenewalAlreadyPaid">Task 405b: true when IP already showed the renewal's period paid, so its paid date and person were left as they are. Omitted otherwise.</param>
 public sealed record TaskCloseResponse(
     Guid TaskId, string Outcome, string Status, int SiblingsClosed, int SiblingsAwaitingConfirmation, string Completion, Guid? CompletionActionId, bool Repeated,
-    int SiblingsNotClosed = 0, string? SiblingsNotClosedCode = null);
+    int SiblingsNotClosed = 0, string? SiblingsNotClosedCode = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool RenewalAlreadyPaid = false);
 
 /// <summary>One item's answer in a bulk close.</summary>
 /// <param name="TaskId">The Task the item named.</param>

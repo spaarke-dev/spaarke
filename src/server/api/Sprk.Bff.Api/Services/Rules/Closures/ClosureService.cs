@@ -28,6 +28,8 @@ namespace Sprk.Bff.Api.Services.Rules.Closures;
 /// <see cref="ClosureCodes.SiblingNotWritable"/>, no sibling named); (7) ONE all-or-nothing write (<see cref="EngineEventWriter.CloseAsync"/>);
 /// (8) <see cref="CompletionActionEnqueuer.RecordAsync"/>: a failure there keeps the close and answers 503
 /// <see cref="ClosureCodes.CompletionNotEnqueued"/>.</para>
+/// <para><b>Renewals (task 405b).</b> Closing a renewal period's due or grace Task as Completed also tells IP the period is paid, between (7) and (8),
+/// behind the default-off renewals switch (<c>ClosureService.Renewal.cs</c>). Its completion Action is keyed on the period, switch on or off.</para>
 /// <para><b>Stamps a person can forge natively (uac-r2 409a K3).</b> The engine stamp columns are writer-only on BFF paths only, not
 /// field-secured. So before (3) the Task's link to its source Action is re-derived from what a person cannot set (<see cref="EngineTaskOrigin"/>:
 /// the Task's creator and its intent key; 422 <see cref="ClosureCodes.StampMismatch"/>), and in (6) a sibling is closed only when the stored block
@@ -76,13 +78,23 @@ internal sealed partial class ClosureService
     /// <summary>The earliest completion date a close accepts (uac-r2 409a F2: a date the Dataverse date column and the calendar both hold).</summary>
     internal static readonly DateOnly EarliestCompletion = new(1900, 1, 1);
 
+    /// <summary>
+    /// Task 405b (uac-r2 item 7): how long a close's write and the steps after it (IP's outcome, the completion Action) may take, on a token of their own. They
+    /// do not stop when the request is cancelled; a step this limit stops is answered as not done, and the same close again resumes there.
+    /// </summary>
+    internal static readonly TimeSpan DefaultAfterWriteLimit = TimeSpan.FromSeconds(60);
+
+    /// <summary><see cref="DefaultAfterWriteLimit"/>; a test sets a short one.</summary>
+    internal TimeSpan AfterWriteLimit { get; init; } = DefaultAfterWriteLimit;
+
     /// <summary>The most sibling candidates one close reads (uac-r2 409a F1): far above any block the engine creates; a larger set is refused.</summary>
     internal const int MaxBlockCandidates = 50;
 
     /// <summary>
     /// Quick-closes <paramref name="taskId"/> as <paramref name="caller"/> (see the class remarks for the order). A fault anywhere in the close
     /// (a read, the release, the right seam, the write) answers 503 <see cref="ClosureCodes.Unavailable"/> rather than the global 500 (uac-r2 409a
-    /// F2); a cancelled request stays cancelled. A fault after the write is the enqueue's, which keeps the close (decision 2).
+    /// F2); a request cancelled before the write stays cancelled. After it, the close is finished whatever the request does
+    /// (<see cref="AfterWriteLimit"/>), and a fault there keeps the close (decision 2).
     /// </summary>
     internal async Task<ClosureResult> CloseAsync(
         Guid taskId, TaskCloseRequest? request, ClosureCaller caller, bool bulk, string correlationId, CancellationToken ct)
@@ -215,6 +227,10 @@ internal sealed partial class ClosureService
                     "The Task's rule member is not in the applied release, so how it closes is not known.");
             }
 
+            // Task 405b (R2.4): before the close mode and class, so every renewal due or grace Task answers one code.
+            if (await AbandonedRefusalAsync(taskId, rightId, memberKey, outcome, app, ct).ConfigureAwait(false) is { } abandonedRefused)
+                return abandonedRefused;
+
             // Owner decision 2026-12-12: confirm-mode members may be quick-closed until 408's interactive commit (the confirm dialog) works in production;
             // then quick close of a confirm member is refused 400 confirm_member, mirroring decision_member (design 8.7, "the rule sets the minimum").
             if (lone.CloseMode == ContentCloseMode.Decision)
@@ -267,6 +283,11 @@ internal sealed partial class ClosureService
             }
         }
 
+        // Task 405b: the renewal period this Task is for, if any. The member key is the one the intent key binds (above). The completion Action is keyed on
+        // it for Completed and Abandoned only: the two outcomes IP can also raise for a period, so whichever side records first holds the one key.
+        var renewalPeriod = RenewalPeriodOf(blockId, memberKey);
+        var actionPeriod = outcome is ContentCompletionOutcome.Completed or ContentCompletionOutcome.Abandoned ? renewalPeriod : null;
+
         // (5) Already closed: the same close again re-runs the enqueue (decision 2); another outcome is a conflict.
         var stored = task.GetAttributeValue<OptionSetValue>(EventStateColumns.StatusCode)?.Value;
         if (stored is not { } status || !EventStatusCode.IsOpenWork(status))
@@ -289,7 +310,19 @@ internal sealed partial class ClosureService
                         "The Task is already closed with this outcome on another date.");
                 }
 
-                return await RecordCompletionAsync(taskId, rightId, outcome, closedOn, release.Catalog, choice, new SiblingCounts(0, 0, 0, null), repeated: true, correlationId, ct)
+                // Task 405b: a renewal's repeat first finishes its closure record and IP's outcome, on the record's own date.
+                var resumed = await ResumeRenewalAsync(task, action, app, rightId, renewalPeriod, outcome, closedOn, caller, ct).ConfigureAwait(false);
+                if (resumed.Refusal is { } resumeRefused)
+                    return resumeRefused;
+
+                ct.ThrowIfCancellationRequested();
+                using var resuming = new CancellationTokenSource(AfterWriteLimit);
+                if (await FinishRenewalAsync(resumed.Close, resuming.Token).ConfigureAwait(false) is { } resumeStopped)
+                    return resumeStopped;
+
+                return await RecordCompletionAsync(taskId, rightId, outcome, resumed.Close?.PaidOn ?? closedOn, release.Catalog, choice,
+                        new SiblingCounts(0, 0, 0, null), repeated: true, correlationId, period: actionPeriod,
+                        renewalAlreadyPaid: resumed.Close?.AlreadyPaid == true, resuming.Token)
                     .ConfigureAwait(false);
             }
 
@@ -384,11 +417,21 @@ internal sealed partial class ClosureService
             }
         }
 
-        // (7) One all-or-nothing write of the Task and its siblings, under the close's run id (decision 4).
+        // Task 405b: IP's renewal row and the closure record, before the write.
+        var renewal = await BeginRenewalAsync(task, action, app, rightId, renewalPeriod, outcome, completedOn, caller, ct).ConfigureAwait(false);
+        if (renewal.Refusal is { } renewalRefused)
+            return renewalRefused;
+
+        // (7) One all-or-nothing write of the Task and its siblings, under the close's run id (decision 4), and with it the Task's closure record (task
+        // 405b, uac-r2 item 2). From here on the request's own token is not used: a browser that goes away must not leave a written close unfinished.
+        ct.ThrowIfCancellationRequested();
+        using var closing = new CancellationTokenSource(AfterWriteLimit);
+        var openRecord = renewal.Close?.OpenRecord;
         var route = new EngineRunRoute(EngineRunKind.Closure, ClosureRunId.For(taskId, choice));
         var closes = new List<EngineEventUpdate> { Close(task, choice, completedOn, caller.SystemUserId) };
         closes.AddRange(siblings.Select(s => Close(s, CompletionOutcomeChoice.ClosedByBlock, completedOn, caller.SystemUserId)));
-        var written = await _writer.CloseAsync(route, closes, ct).ConfigureAwait(false);
+        var written = await _writer.CloseAsync(
+            route, closes, openRecord is null ? null : _runs.ClosureCompletion(openRecord, renewal.Close!.Closure), closing.Token).ConfigureAwait(false);
         switch (written.Outcome)
         {
             case EngineEventWriteOutcome.Written:
@@ -408,27 +451,39 @@ internal sealed partial class ClosureService
                 return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.WriteRefused, "The Task cannot be closed.", written.ReasonCode);
         }
 
+        if (openRecord is not null && openRecord.Closure != renewal.Close!.Closure)
+        {
+            _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: the open closure record of {PreviousCloser} was replaced by the close of {Closer}.",
+                taskId, openRecord.Closure.ClosedBy, renewal.Close.Closure.ClosedBy);
+        }
+
+        // Task 405b: IP's outcome recorded, before the completion Action. The record was completed by the write above.
+        if (await FinishRenewalAsync(renewal.Close is { } closed ? closed with { OpenRecord = null } : null, closing.Token).ConfigureAwait(false) is { } renewalStopped)
+            return renewalStopped;
+
         // (8) The completion Action (claim-idempotent); a failure keeps the close (decision 2).
         return await RecordCompletionAsync(taskId, rightId, outcome, completedOn, release.Catalog, choice,
-                new SiblingCounts(siblings.Count, awaitingConfirmation, notClosed, notClosedCode), repeated: false, correlationId, ct)
+                new SiblingCounts(siblings.Count, awaitingConfirmation, notClosed, notClosedCode), repeated: false, correlationId, period: actionPeriod,
+                renewalAlreadyPaid: renewal.Close?.AlreadyPaid == true, closing.Token)
             .ConfigureAwait(false);
     }
 
     /// <summary>What a close did to the Task's siblings: closed, left for a confirmation, and left open with why (uac-r2 409a K3).</summary>
     private sealed record SiblingCounts(int Closed, int AwaitingConfirmation, int NotClosed, string? NotClosedCode);
 
+    /// <param name="afterWrite">Never the request's token (<see cref="AfterWriteLimit"/>): when it ends, the completion Action was not enqueued.</param>
     private async Task<ClosureResult> RecordCompletionAsync(
         Guid taskId, Guid rightId, ContentCompletionOutcome outcome, DateOnly completedOn, CatalogSet catalog, int choice, SiblingCounts siblings,
-        bool repeated, string correlationId, CancellationToken ct)
+        bool repeated, string correlationId, int? period, bool renewalAlreadyPaid, CancellationToken afterWrite)
     {
         CompletionRecordResult recorded;
         try
         {
             recorded = await _completions.RecordAsync(
-                new RecordedTaskOutcome(rightId, taskId, outcome, LocalDate.FromDateOnly(completedOn), CompletionCause.Person), catalog, correlationId, ct)
+                new RecordedTaskOutcome(rightId, taskId, outcome, LocalDate.FromDateOnly(completedOn), CompletionCause.Person, Period: period), catalog, correlationId, afterWrite)
                 .ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        catch (Exception ex)
         {
             _logger.LogError("[RULES-CLOSE] Task {TaskId}: closed, but its completion Action was not enqueued ({ExceptionType}).", taskId, ex.GetType().Name);
             return NotEnqueued(null);
@@ -444,7 +499,7 @@ internal sealed partial class ClosureService
             taskId, outcome, siblings.Closed, recorded.State);
         return ClosureResult.Ok(new TaskCloseResponse(
             taskId, outcome.ToString(), EventStatusCode.GetDisplayName(EngineEventWriter.ClosureStatusFor(choice)), siblings.Closed, siblings.AwaitingConfirmation,
-            recorded.State.ToString(), recorded.ActionEventId, repeated, siblings.NotClosed, siblings.NotClosedCode));
+            recorded.State.ToString(), recorded.ActionEventId, repeated, siblings.NotClosed, siblings.NotClosedCode, renewalAlreadyPaid));
 
         static ClosureResult NotEnqueued(string? reason) => ClosureResult.Refused(StatusCodes.Status503ServiceUnavailable, ClosureCodes.CompletionNotEnqueued,
             "The Task was closed, but its next steps were not started. Close it again with the same outcome to retry.", reason);
@@ -504,6 +559,7 @@ internal sealed partial class ClosureService
         EngineEventColumns.BlockId, EngineEventColumns.ClosureGroup, EngineEventColumns.RunId,
         EngineEventColumns.CompletionOutcome, CreateTaskHandler.TypeCodeColumn, EventStateColumns.StatusCode,
         CreatedOnColumn, EventStateColumns.CompletedDate, EngineEventColumns.FieldProvenance,
+        .. EngineEventColumns.OwnerCheckColumns.Except(EngineTaskOrigin.TaskColumns, StringComparer.Ordinal), // task 405b: each column once
     ];
 
     /// <summary>How far a block's stored plan can be believed (uac-r2 409a K3).</summary>

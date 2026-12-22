@@ -113,6 +113,11 @@ public static partial class RulesEndpoints
     }
 
     /// <summary>
+    /// How long one bulk item may take up to its write; from there the close has its own limit (<see cref="ClosureService.DefaultAfterWriteLimit"/>).
+    /// </summary>
+    private static readonly TimeSpan BulkItemLimit = TimeSpan.FromSeconds(60);
+
+    /// <summary>
     /// The bulk close. Each item's Task is authorized AS THE CALLER here, with the route filter's own decision
     /// (<see cref="RecordRouteAccessAuthorizationFilter.DecideRouteRecordAsync"/> over <see cref="CallerRecordAccessProbe"/>), before the item is
     /// closed; an item that is refused is answered and never written, and the others go on (no all-or-nothing).
@@ -143,10 +148,13 @@ public static partial class RulesEndpoints
         var results = new List<TaskBulkCloseItemResult>(items.Count);
         foreach (var item in items)
         {
+            // Task 405b (uac-r2 item 7): a cancelled request stops before the NEXT Task, never in the middle of one, so an item runs on its own bounded token.
+            ct.ThrowIfCancellationRequested();
+            using var itemLimit = new CancellationTokenSource(BulkItemLimit);
             var taskId = item.TaskId!.Value;
             try
             {
-                results.Add(await CloseBulkItemAsync(http, probe, logger, service, caller, item, taskId, ct));
+                results.Add(await CloseBulkItemAsync(http, probe, logger, service, caller, item, taskId, itemLimit.Token));
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {

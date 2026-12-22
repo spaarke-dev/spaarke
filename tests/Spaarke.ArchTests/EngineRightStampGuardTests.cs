@@ -352,6 +352,45 @@ public class EngineRightStampGuardTests
             .Distinct()
             .ToArray();
 
+    // ── 2c. Who asks whether a row is about a right (task 405b) ──
+
+    /// <summary>
+    /// The only BFF types that may reference <see cref="EngineEventColumns.OwnerCheckColumns"/> or <see cref="EngineEventColumns.IsTrustedRowAbout"/>. The
+    /// first hands out a read set that includes the column under a name the source pin does not match, as in 2b. Both types select it to check a renewal
+    /// Task against the right its close is about, and write nothing from it. A new reader is a uac-r2 review item.
+    /// </summary>
+    private static readonly Type[] OwnerCheckers =
+        [typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService), typeof(Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.EngineRenewalTaskConfirmation)];
+
+    [Fact(DisplayName = "405b: only the closure service and the renewal Task confirmation reference the owner check and its read set (IL)")]
+    public void OnlyTheReviewedTypes_UseTheOwnerCheck()
+    {
+        var users = OwnerCheckersIn(BffTypes.Value);
+
+        Assert.True(users.All(OwnerCheckers.Contains),
+            "EngineEventColumns.OwnerCheckColumns carries sprk_engineright past the source pin. Found:\n" +
+            string.Join("\n", users.Where(u => !OwnerCheckers.Contains(u)).Select(u => u.FullName)));
+        Assert.All(OwnerCheckers, reviewed => Assert.Contains(reviewed, users)); // armed, and not stale
+    }
+
+    [Fact(DisplayName = "405b controls: another type using the owner check or its read set fires (a method, a static initializer, a lambda); a name only does not")]
+    public void WhoUsesTheOwnerCheck_MustFireAndMustNotFire()
+    {
+        foreach (var control in new[] { typeof(OwnerCheckControlMethod), typeof(OwnerCheckControlStaticInitializer), typeof(OwnerCheckControlLambda) })
+            Assert.Equal([control], OwnerCheckersIn(IlCallScan.WithNested(control)));
+
+        Assert.Empty(OwnerCheckersIn([typeof(OwnerCheckControlNameOnly)]));
+    }
+
+    private static Type[] OwnerCheckersIn(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types)
+            .Where(r => r.Target.DeclaringType == typeof(EngineEventColumns)
+                        && r.Target.Name is "get_" + nameof(EngineEventColumns.OwnerCheckColumns) or nameof(EngineEventColumns.IsTrustedRowAbout))
+            .Select(r => IlCallScan.Outermost(r.Caller))
+            .Where(t => t != typeof(EngineEventColumns))
+            .Distinct()
+            .ToArray();
+
     // ── 3. What it files ──
 
     [Fact(DisplayName = "411c condition 4: the engine right files nothing: no filing lookup, family edge, lineage or core-ancestor lookup; it is a citation, never an ownership parent lookup")]
@@ -379,6 +418,30 @@ public class EngineRightStampGuardTests
 }
 
 // Compiled control fixtures for EngineRightStampGuardTests. Never run; only their IL is read.
+
+/// <summary>MUST FIRE (2c): asks the owner check in a method.</summary>
+internal static class OwnerCheckControlMethod
+{
+    internal static bool Ask(Microsoft.Xrm.Sdk.Entity row, Guid app, Guid right) => EngineEventColumns.IsTrustedRowAbout(row, app, right);
+}
+
+/// <summary>MUST FIRE (2c): takes the read set in a static initializer.</summary>
+internal static class OwnerCheckControlStaticInitializer
+{
+    internal static readonly string[] Columns = [.. EngineEventColumns.OwnerCheckColumns];
+}
+
+/// <summary>MUST FIRE (2c): takes the read set in a lambda.</summary>
+internal static class OwnerCheckControlLambda
+{
+    internal static Func<int> Count() => () => EngineEventColumns.OwnerCheckColumns.Count;
+}
+
+/// <summary>MUST NOT FIRE (2c): names the member only.</summary>
+internal static class OwnerCheckControlNameOnly
+{
+    internal static string Name() => nameof(EngineEventColumns.OwnerCheckColumns);
+}
 
 /// <summary>MUST FIRE: a class that is not a reviewed create site builds an engine create.</summary>
 internal static class EngineRightControlOutsideBuilder

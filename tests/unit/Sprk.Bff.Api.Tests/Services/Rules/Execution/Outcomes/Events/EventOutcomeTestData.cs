@@ -12,7 +12,10 @@ internal static class EventOutcomeTestData
     internal const string RuleKey = "US-TM-RENEWAL";
     internal const string ContentHash = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
-    internal static CatalogSet Catalog()
+    internal static CatalogSet Catalog() => Catalog(moreRenewalOutcomes: null);
+
+    /// <summary>The same catalog with another declared outcome of the renewal Task type (task 405b: Abandoned).</summary>
+    internal static CatalogSet Catalog(string? moreRenewalOutcomes)
     {
         var loaded = CatalogSet.Load([new CatalogSource("catalog/US-TM.json", """
             {
@@ -34,7 +37,8 @@ internal static class EventOutcomeTestData
                 "closedReasons": [{ "code": "EXPIRED", "label": "Expired" }]
               }
             }
-            """)]);
+            """.Replace("""{ "outcome": "NotApplicable" }""",
+                moreRenewalOutcomes is null ? """{ "outcome": "NotApplicable" }""" : $$"""{ "outcome": "NotApplicable" }, {{moreRenewalOutcomes}}""", StringComparison.Ordinal))]);
         return loaded.Value ?? throw new InvalidOperationException("The test catalog did not load: " + string.Join("; ", loaded.Diagnostics.Select(d => d.ToString())));
     }
 

@@ -12,6 +12,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
@@ -51,7 +52,7 @@ public sealed class ClosureAuthTests : IAsyncLifetime
     private static readonly Guid E4 = Guid.Parse("40900000-0000-4000-8000-0000000001e4");
     private static readonly Guid Absent = Guid.Parse("40900000-0000-4000-8000-0000000001ff");
 
-    private readonly ClosureTestRig _rig = new();
+    private ClosureTestRig _rig = new();
     private WebApplication _app = null!;
     private HttpClient _client = null!;
 
@@ -215,6 +216,129 @@ public sealed class ClosureAuthTests : IAsyncLifetime
         (await BulkAsync([ClosureTestRig.TaskA], authenticated: false)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         Probe.Calls.Should().BeEmpty();
         NothingTouched();
+    }
+
+    // ── Task 405b: a renewal Task (the caller's Write comes before the read of IP's renewal row, the closure record and IP's outcome) ──
+
+    [Fact(DisplayName = "405b auth: with Read but not Write on a renewal Task the close is 403, and nothing is read at IP, no closure record opened, nothing told to IP")]
+    public async Task RenewalTask_ReadWithoutWrite_Is403_BeforeAnyRenewalStep()
+    {
+        var renewal = await WithRenewalsAsync();
+        Probe.Grant(RenewalClosureTestRig.DueTask, AccessRights.Read);
+
+        (await CloseAsync(RenewalClosureTestRig.DueTask)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        renewal.StateReads.Should().BeEmpty();
+        renewal.Rig.ConfirmRuns.Should().BeEmpty();
+        renewal.Rig.Writes.Should().BeEmpty();
+        (renewal.IpReads, renewal.IpWrites).Should().Be((0, 0));
+    }
+
+    [Fact(DisplayName = "405b auth: a renewal Task the caller cannot read answers Completed and Abandoned with the uniform 404, as an absent Task")]
+    public async Task RenewalTask_NoRights_IsTheUniform404()
+    {
+        var renewal = await WithRenewalsAsync();
+        var absent = await Normalised(await CloseAsync(Absent));
+
+        foreach (var outcome in new[] { "Completed", "Abandoned" })
+        {
+            var response = await CloseAsync(RenewalClosureTestRig.DueTask, outcome);
+            response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+            (await Normalised(response)).Should().Be(absent);
+        }
+
+        renewal.StateReads.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405b auth: with Write the renewal Task closes, the record's closer is the caller's own systemuser, and the answer carries no IP fact")]
+    public async Task RenewalTask_Writer_Closes()
+    {
+        var renewal = await WithRenewalsAsync();
+        Probe.Grant(RenewalClosureTestRig.DueTask, AccessRights.Read | AccessRights.Write);
+
+        var response = await CloseAsync(RenewalClosureTestRig.DueTask);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        renewal.Record(RenewalClosureTestRig.DueTask)!.Closure!.ClosedBy.Should().Be(ClosureTestRig.Person);
+        renewal.PaidAtIp.Should().BeTrue();
+        (await response.Content.ReadAsStringAsync()).Should().NotContainAny("lastPaidPeriod", "renewal", "paid", RenewalClosureTestRig.Renewal.ToString("D"));
+    }
+
+    [Theory(DisplayName = "405b auth: each renewal refusal is its status, its code and IP's code alone; no fact value, no person, no renewal id")]
+    [InlineData("abandoned", 400, ClosureCodes.RenewalDecisionRequired)]
+    [InlineData("state unreadable", 503, ClosureCodes.RenewalStateUnavailable)]
+    [InlineData("no renewal row", 422, ClosureCodes.RenewalMissing)]
+    [InlineData("paid and not applicable", 409, ClosureCodes.RenewalAlreadyPaid)]
+    [InlineData("ip unavailable", 503, ClosureCodes.RenewalNotRecorded)]
+    [InlineData("ip refuses", 422, ClosureCodes.RenewalRefused)]
+    public async Task RenewalRefusals_CarryCodesOnly(string how, int status, string code)
+    {
+        var renewal = await WithRenewalsAsync();
+        Probe.Grant(RenewalClosureTestRig.DueTask, AccessRights.Read | AccessRights.Write);
+        renewal.FailStateReads = how == "state unreadable";
+        if (how == "paid and not applicable")
+            renewal.PaidByAnotherChannel();
+        if (how == "no renewal row")
+            renewal.RenewalRow = null;
+        renewal.FailIpReads = how == "ip unavailable";
+        if (how == "ip refuses")
+            renewal.Rig.OnWritten = () => renewal.RenewalRow = null; // gone between the close's check and IP's own
+
+        var response = await CloseAsync(RenewalClosureTestRig.DueTask, how switch
+        {
+            "abandoned" => "Abandoned",
+            "paid and not applicable" => "NotApplicable",
+            _ => "Completed",
+        });
+
+        ((int)response.StatusCode).Should().Be(status);
+        (await ErrorCode(response)).Should().Be(code);
+        (await response.Content.ReadAsStringAsync()).Should().NotContainAny(
+            "secret-77", "2027-01-10", RenewalClosureTestRig.Renewal.ToString("D"), ClosureTestRig.Person.ToString("D"));
+    }
+
+    /// <summary>The same host over a rig with IP's side of a renewal attached and the renewals switch on.</summary>
+    private async Task<RenewalClosureTestRig> WithRenewalsAsync()
+    {
+        var renewal = new RenewalClosureTestRig();
+        await DisposeAsync();
+        _rig = renewal.Rig;
+        await InitializeAsync();
+        return renewal;
+    }
+
+    [Theory(DisplayName = "405b item 7: a bulk close whose request is cancelled during a Task finishes that Task, tells IP and records its Action, and starts no other")]
+    [InlineData("in its access check")]
+    [InlineData("right after its write")]
+    public async Task Bulk_Cancelled_StopsBeforeTheNextTask(string when)
+    {
+        var renewal = await WithRenewalsAsync();
+        Probe.Grant(RenewalClosureTestRig.DueTask, AccessRights.Read | AccessRights.Write);
+        Probe.Grant(E1, AccessRights.Read | AccessRights.Write);
+        using var request = new CancellationTokenSource();
+        if (when == "in its access check")
+            Probe.OnAsked = request.Cancel;
+        else
+            renewal.Rig.OnWritten = request.Cancel;
+        using var scope = _app.Services.CreateScope();
+        var http = new Microsoft.AspNetCore.Http.DefaultHttpContext { RequestServices = scope.ServiceProvider, RequestAborted = request.Token };
+        http.Request.Headers.Authorization = "Bearer caller-token";
+        http.Items[RulesEndpoints.CloserItemKey] = ClosureTestRig.Person;
+        var body = new TaskBulkCloseRequest(
+        [
+            new TaskBulkCloseItem(RenewalClosureTestRig.DueTask, "Completed", ClosureTestRig.Right, null),
+            new TaskBulkCloseItem(E1, "Completed", ClosureTestRig.Right, null),
+        ]);
+
+        await FluentActions.Awaiting(() => RulesEndpoints.CloseTasksInBulk(
+                body, http, scope.ServiceProvider.GetRequiredService<IOptions<ClosureOptions>>(), request.Token))
+            .Should().ThrowAsync<OperationCanceledException>();
+
+        renewal.Rig.Status(RenewalClosureTestRig.DueTask).Should().Be(EventStatusCode.Completed);
+        renewal.PaidAtIp.Should().BeTrue();
+        renewal.Rig.Submitted.Should().ContainSingle();
+        renewal.Rig.Status(E1).Should().Be(EventStatusCode.Open);
+        Probe.Calls.Should().NotContain(c => c.Id == E1);
     }
 
     // ── Decision 3: a sibling the caller cannot write ──
@@ -576,11 +700,11 @@ public sealed class ClosureAuthTests : IAsyncLifetime
     /// </summary>
     private Entity LoneTask(Guid id) => _rig.LoneTask(id);
 
-    private async Task<HttpResponseMessage> CloseAsync(Guid task, bool authenticated = true)
+    private async Task<HttpResponseMessage> CloseAsync(Guid task, string outcome = "Completed", bool authenticated = true)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, $"/api/rules/tasks/{task:D}/close")
         {
-            Content = JsonContent.Create(new { outcome = "Completed", rightId = ClosureTestRig.Right }),
+            Content = JsonContent.Create(new { outcome, rightId = ClosureTestRig.Right }),
         };
         return await SendAsync(request, authenticated);
     }
@@ -647,11 +771,16 @@ public sealed class ClosureAuthTests : IAsyncLifetime
 
         public Dictionary<Guid, Exception> Faults { get; } = new();
 
+        /// <summary>Runs each time a record is asked about.</summary>
+        public Action? OnAsked { get; set; }
+
         public void Grant(Guid id, AccessRights rights) => _rights[id] = rights;
 
         public override Task<AccessRights> GetCallerRightsAsync(string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct = default)
         {
             Calls.Add((entitySet, recordId, !string.IsNullOrEmpty(callerBearerToken)));
+            OnAsked?.Invoke();
+            ct.ThrowIfCancellationRequested();
             if (Faults.TryGetValue(recordId, out var fault))
                 return Task.FromException<AccessRights>(fault);
 

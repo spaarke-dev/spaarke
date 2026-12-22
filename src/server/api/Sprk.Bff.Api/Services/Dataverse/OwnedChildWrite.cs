@@ -2502,6 +2502,7 @@ internal static class OwnedChildWrite
     /// write (<see cref="WithServerMarks"/>) after those refusals and are in the PATCH this core sends. When the update turns out
     /// to be no re-file (<see cref="RefileOutcome.NotARefile"/>) the caller writes the item itself and adds the same marks the same
     /// way. Null or empty: nothing is added.</param>
+    /// <param name="renewals">The renewals switch, for <see cref="Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard"/>; null asks as if it were on.</param>
     internal static async Task<RefileOutcome> RefileAsync(
         IDataverseUserClient user,
         IRecordOwnershipResolver ownership,
@@ -2517,7 +2518,8 @@ internal static class OwnedChildWrite
         IFieldMappingDataverseService? appOnlyFields = null,
         ILogger? logger = null,
         string? traceId = null,
-        IReadOnlyDictionary<string, object?>? serverMarks = null)
+        IReadOnlyDictionary<string, object?>? serverMarks = null,
+        Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? renewals = null)
     {
         // The core record pair is fixed after create on BFF update paths (RecordTableRule.FixedAfterCreateColumns): asked on the
         // item's shape alone, before any read or write, so the re-file core holds it for any table a caller passes. Nothing written.
@@ -2575,6 +2577,20 @@ internal static class OwnedChildWrite
                 .ConfigureAwait(false) is { } lockRefusal)
         {
             return new RefileOutcome { OwnerRefusal = lockRefusal };
+        }
+
+        // rules-engine task 405b (#4428, uac-r2 ruling 2026-12-22): a renewal due or grace Task is completed on the closure route only. A row the caller
+        // cannot read is not refused here: their own PATCH goes on and Dataverse answers it, as before. An update that completes no event reads nothing.
+        if (await Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.RefuseUpdateAsync(
+                appOnlyEntities, renewals, table, recordId, Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.FieldsOf(table, item.JsonBody),
+                async token =>
+                {
+                    var asCaller = await user.GetAsync($"{entitySetName}({recordId:D})", token).ConfigureAwait(false);
+                    return Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.CanRead(asCaller.IsSuccess ? StatusCodes.Status200OK : asCaller.StatusCode);
+                },
+                logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, ct).ConfigureAwait(false) is { } renewalRefusal)
+        {
+            return new RefileOutcome { OwnerRefusal = renewalRefusal };
         }
 
         var isChild = RecordOwnershipResolver.IsReparentableChild(table);

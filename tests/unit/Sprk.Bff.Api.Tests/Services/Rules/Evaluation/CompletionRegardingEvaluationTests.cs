@@ -212,6 +212,22 @@ public class CompletionRegardingEvaluationTests
 
     // ── Must not fire: no regarding, no lookup ──
 
+    [Fact(DisplayName = "405b job (must not fire): a completion Action keyed on a renewal period is evaluated with no regarding, no Task lookup and no Warning")]
+    public async Task Job_APeriodKeyedCompletion_IsRegardedAsNothing()
+    {
+        var (rig, payload, action) = await RigAsync(CompletedMember(), ContentCompletionOutcome.Completed);
+        action[EngineEventColumns.IntentKey] = CompletionActionKey.For(Right, CompletionCode, 3);
+
+        var (outcome, log) = await RunLoggedAsync(rig, payload);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        rig.StoredState(EvaluationRig.RunId(payload)).ErrorCode.Should().BeNull();
+        FollowUps(PlanOf(rig, payload), Block).Should().BeEmpty();
+        rig.Rows.Mock.Verify(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => IsTheLookup(q) && q.ColumnSet.Columns.Contains(EngineEventColumns.CompletionOutcome)),
+            It.IsAny<CancellationToken>()), Times.Never);
+        log.Entries.Should().NotContain(e => e.Level >= Microsoft.Extensions.Logging.LogLevel.Warning);
+    }
+
     [Fact(DisplayName = "H-4 job (must not fire): a person's Action of the completion code is evaluated with no regarding and no lookup")]
     public async Task Job_APersonsActionOfTheCompletionCode_HasNoRegarding()
     {

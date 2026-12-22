@@ -1,5 +1,6 @@
 using System.Data;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse;
@@ -666,7 +667,18 @@ internal sealed class EngineEventWriter
     /// every row is at the version read: a change in between is <see cref="EngineEventWriteOutcome.Conflict"/>, a row deleted in between is
     /// <see cref="EngineEventWriteOutcome.NotFound"/>, and either way NO row is written.</para>
     /// </remarks>
-    internal async Task<EngineEventWriteResult> CloseAsync(EngineRunRoute route, IReadOnlyList<EngineEventUpdate> closes, CancellationToken ct)
+    internal Task<EngineEventWriteResult> CloseAsync(EngineRunRoute route, IReadOnlyList<EngineEventUpdate> closes, CancellationToken ct) =>
+        CloseAsync(route, closes, closureRecord: null, ct);
+
+    /// <summary>
+    /// <see cref="CloseAsync(EngineRunRoute, IReadOnlyList{EngineEventUpdate}, CancellationToken)"/> with the Task's closure record in the same transaction
+    /// (task 405b, uac-r2 item 2): <paramref name="closureRecord"/> is the record's own version-conditional update
+    /// (<see cref="Evaluation.RunRecorder.ClosureCompletion"/>). The rows and the record are written together or not at all: a record another close has
+    /// changed is a <see cref="EngineEventWriteOutcome.Conflict"/>. Anything but a conditional update of a run row is <see cref="CloseShapeCode"/>. Null:
+    /// the rows alone, as before.
+    /// </summary>
+    internal async Task<EngineEventWriteResult> CloseAsync(
+        EngineRunRoute route, IReadOnlyList<EngineEventUpdate> closes, UpdateRequest? closureRecord, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(closes);
 
@@ -676,7 +688,8 @@ internal sealed class EngineEventWriter
             return EngineEventWriteResult.Refused(route is { IsKnown: true } ? CloseRouteCode : RouteUnknownCode);
         }
 
-        if (closes.Count == 0 || closes.Any(c => c is null || !IsCloseShape(c)) || closes.Select(c => c.EventId).Distinct().Count() != closes.Count)
+        if (closes.Count == 0 || closes.Any(c => c is null || !IsCloseShape(c)) || closes.Select(c => c.EventId).Distinct().Count() != closes.Count
+            || closureRecord is not null && !Evaluation.RunRecorder.IsClosureCompletion(closureRecord))
         {
             _logger.LogWarning("[RULES-WRITE] Refused a malformed close: run {RunId}.", route.RunId);
             return EngineEventWriteResult.Refused(CloseShapeCode);
@@ -713,7 +726,7 @@ internal sealed class EngineEventWriter
             updates.Add((close.EventId, CloseFields(row, route, close, Outcomes.Fields.FieldValueSource.Human), version));
         }
 
-        return await WriteClosesAsync(route, updates, ct).ConfigureAwait(false);
+        return await WriteClosesAsync(route, updates, closureRecord, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -781,7 +794,8 @@ internal sealed class EngineEventWriter
             ClosedBy = app,
             ClosedOn = miss.MissedOn,
         };
-        return await WriteClosesAsync(route, [(miss.EventId, CloseFields(row, route, close, Outcomes.Fields.FieldValueSource.Engine), version)], ct)
+        return await WriteClosesAsync(
+                route, [(miss.EventId, CloseFields(row, route, close, Outcomes.Fields.FieldValueSource.Engine), version)], closureRecord: null, ct)
             .ConfigureAwait(false);
     }
 
@@ -807,15 +821,28 @@ internal sealed class EngineEventWriter
         return fields;
     }
 
-    /// <summary>The close's one all-or-nothing conditional write (task 409a; task 411a's miss takes it too).</summary>
+    /// <summary>
+    /// The close's one all-or-nothing conditional write (task 409a; task 411a's miss takes it too). With <paramref name="closureRecord"/> (task 405b) the same
+    /// row updates and the record's go in one <c>ExecuteTransaction</c>, the record last; each is conditional on its own row version.
+    /// </summary>
     private async Task<EngineEventWriteResult> WriteClosesAsync(
-        EngineRunRoute route, List<(Guid id, Dictionary<string, object> fields, long rowVersion)> updates, CancellationToken ct)
+        EngineRunRoute route, List<(Guid id, Dictionary<string, object> fields, long rowVersion)> updates, UpdateRequest? closureRecord, CancellationToken ct)
     {
         try
         {
-            await _dataverse.BulkUpdateIfRowVersionsMatchAsync(EngineEventColumns.Table, updates, ct).ConfigureAwait(false);
+            if (closureRecord is null)
+            {
+                await _dataverse.BulkUpdateIfRowVersionsMatchAsync(EngineEventColumns.Table, updates, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                var rows = DataverseServiceClientImpl.BuildBulkUpdateTransaction(
+                    EngineEventColumns.Table, updates.Select(u => (u.id, u.fields)).ToList(), updates.Select(u => (long?)u.rowVersion).ToList()).Requests;
+                await _dataverse.ExecuteTransactionAsync([.. rows, closureRecord], ct).ConfigureAwait(false);
+            }
         }
-        catch (DBConcurrencyException)
+        catch (Exception ex) when (ex is DBConcurrencyException
+                                   || closureRecord is not null && (DataverseConcurrencyFault.IsVersionMismatch(ex) || IsMissingRecord(ex, updates.Count)))
         {
             _logger.LogInformation("[RULES-WRITE] A row changed between the read and the close; nothing written: run {RunId}, {Count} row(s).", route.RunId, updates.Count);
             return new EngineEventWriteResult(EngineEventWriteOutcome.Conflict, RowChangedCode, [], []);
@@ -829,6 +856,12 @@ internal sealed class EngineEventWriter
         _logger.LogInformation("[RULES-WRITE] Close applied: run {RunId}, {Count} row(s).", route.RunId, updates.Count);
         return new EngineEventWriteResult(EngineEventWriteOutcome.Written, null, updates[0].fields.Keys.Order(StringComparer.Ordinal).ToList(), []);
     }
+
+    /// <summary>
+    /// Task 405b: the transaction failed because the closure record, its last request, is gone. A change under the close, not an answer about the Task.
+    /// </summary>
+    private static bool IsMissingRecord(Exception ex, int recordIndex) =>
+        ex is DataverseTransactionException { FailedRequestIndex: { } index } && index == recordIndex && DataverseServiceClientImpl.IsRecordNotFound(ex);
 
     /// <summary>
     /// Task 409b (design D2): turns the held item <see cref="EngineEventConfirm.EventId"/> into the Task its plan's intent describes, in ONE

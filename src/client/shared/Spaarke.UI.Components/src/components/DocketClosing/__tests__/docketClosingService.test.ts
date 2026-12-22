@@ -116,7 +116,8 @@ describe('documented codes', () => {
     'needs_confirm', 'unavailable', 'completion_not_enqueued', 'already_closed', 'sibling_not_writable', 'not_engine_task', 'no_source_action',
     'no_task_type', 'release_unavailable', 'member_unknown', 'block_mismatch', 'row_changed', 'write_refused', 'not_configured', 'not_found',
     'stamp_mismatch', 'block_plan_untrusted', 'not_pending', 'not_confirmable', 'plan_not_stored', 'plan_untrusted', 'intent_not_in_plan',
-    'synthetic_facts', 'fact_source_unknown',
+    'synthetic_facts', 'fact_source_unknown', 'renewal_decision_required', 'renewal_state_unavailable', 'renewal_missing', 'renewal_already_paid',
+    'renewal_not_recorded', 'renewal_refused', 'record_mismatch', 'record_missing', 'record_untrusted', 'closed_task_reopened', 'closed_before_renewals',
   ].map(code => `rules.closure.${code}`);
   const others = ['rules.close.outcome_not_in_catalog', 'rules.close.task_type_not_in_catalog'];
   const reasons = ['sdap.access.deny.insufficient_rights', 'sdap.access.deny.internal_callers_only', 'sdap.access.error.system_failure'];
@@ -145,6 +146,21 @@ describe('documented codes', () => {
     expect(missing).toEqual([]);
   });
 
+  it.each(['renewal_not_recorded', 'renewal_refused', 'record_mismatch', 'record_missing', 'closed_before_renewals'])(
+    '%s says the Task is closed and its payment is not recorded',
+    code => {
+      const message = messageForFailure(500, `rules.closure.${code}`, null);
+      expect(message).toMatch(/Task (was|is) (already )?(closed|completed)/);
+      expect(message).toMatch(/isn't recorded|wasn't recorded/);
+    },
+  );
+
+  it('no renewal or close-record sentence asks for a reload, which would not change the answer', () => {
+    for (const code of closureCodes.filter(c => /renewal|record_|reopened/.test(c))) {
+      expect({ code, reload: /reload|refresh/i.test(messageForFailure(500, code, null)) }).toEqual({ code, reload: false });
+    }
+  });
+
   it('falls back to the status\'s sentence for a code it does not know, and never to the server\'s text', () => {
     expect(messageForFailure(422, 'rules.closure.something_new', null)).toBe("This item can't be changed here.");
     expect(messageForFailure(500, null, null)).toBe('This could not be done right now. Try again.');
@@ -170,6 +186,11 @@ describe('wording', () => {
       const offending = strings.filter(s => /missed/i.test(s) && s !== 'missed');
       expect({ file, offending }).toEqual({ file, offending: [] });
     }
+  });
+
+  it('closeNotes says when the renewal was already recorded as paid', () => {
+    const paid = { taskId: TASK, outcome: 'Completed', status: 'Completed', siblingsClosed: 0, siblingsAwaitingConfirmation: 0, completion: 'Enqueued', repeated: false, renewalAlreadyPaid: true };
+    expect(closeNotes(paid)).toEqual(['The renewal was already recorded as paid, so its payment date was not changed.']);
   });
 
   it('closeNotes words the siblings the close touched', () => {

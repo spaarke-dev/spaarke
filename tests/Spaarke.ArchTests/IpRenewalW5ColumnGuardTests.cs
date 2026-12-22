@@ -20,6 +20,7 @@ namespace Spaarke.ArchTests;
 /// <item><c>IpRenewalRules</c>: classification (refused on every generic update).</item>
 /// <item><c>IpFactSource</c>: reads.</item>
 /// <item><c>RecordTableRules.Ip.cs</c>: the writer-only and mapping-protected sets.</item>
+/// <item><c>ClosureService.Renewal.cs</c> (rules-engine task 405b): reads <c>sprk_outcome</c> of one period's own row, never writes it.</item>
 /// </list>
 /// Enforced by: this guard (ArchTests, Stop hook and CI), with must-fire controls (a new file naming a column, in each form; W3 naming a second
 /// W5 column) and must-not-fire controls (a file that names the columns of another table; a comment; the real tree). Also pinned: all eight
@@ -40,6 +41,9 @@ public sealed class IpRenewalW5ColumnGuardTests
         ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalRules.cs"] = All(),
         ["src/server/api/Sprk.Bff.Api/Services/Ip/IpFactSource.cs"] = All(),
         ["src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.Ip.cs"] = All(),
+        // Rules-engine task 405b (uac-r2 rulings of 2026-12-22, items 3 and 6): before a renewal Task is closed, whether IP's own row of that right and
+        // period exists and is paid. A read of this one column; the write stays W5's (IpRenewalDecisionWriterCallerGuardTests).
+        ["src/server/api/Sprk.Bff.Api/Services/Rules/Closures/ClosureService.Renewal.cs"] = new HashSet<string>(StringComparer.Ordinal) { "sprk_outcome" },
     };
 
     private static IReadOnlySet<string> All() => new HashSet<string>(StringComparer.Ordinal) { AllColumns };
@@ -116,6 +120,8 @@ public sealed class IpRenewalW5ColumnGuardTests
             ["src/server/api/Sprk.Bff.Api/Services/Ip/Other.cs"] = "var t = \"sprk_iprenewal\"; body[\"sprk_decidedbyid@odata.bind\"] = x; var v = \"_sprk_decidedbyid_value\";",
             ["src/server/api/Sprk.Bff.Api/Services/Ip/Third.cs"] = "var t = IpRenewalPeriodWriter.Table; row[IpRenewalDecisionRules.PipelineColumn] = p;",
             ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalPeriodWriter.cs"] = "row[\"sprk_outcome\"] = o; row[\"sprk_paidon\"] = d;",
+            ["src/server/api/Sprk.Bff.Api/Services/Rules/Closures/ClosureService.Renewal.cs"] =
+                "var t = IpRenewalPeriodWriter.Table; c = IpRenewalDecisionRules.OutcomeColumn; d = IpRenewalDecisionRules.PaidOnColumn;",
             // Must not fire: another table's columns of the same name (no renewal in the file); W3's own outcome.
             ["src/server/api/Sprk.Bff.Api/Services/Signals/DecisionRecordWriter.cs"] = "e[\"sprk_decidedon\"] = now; e[\"sprk_outcome\"] = 1;",
         });
@@ -124,7 +130,8 @@ public sealed class IpRenewalW5ColumnGuardTests
         Assert.Contains("src/server/api/Sprk.Bff.Api/Services/Ip/Other.cs names the W5-only column sprk_decidedbyid", problems);
         Assert.Contains("src/server/api/Sprk.Bff.Api/Services/Ip/Third.cs names the W5-only column sprk_pipeline", problems);
         Assert.Contains("src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalPeriodWriter.cs names the W5-only column sprk_paidon", problems);
-        Assert.Equal(4, problems.Count);
+        Assert.Contains("src/server/api/Sprk.Bff.Api/Services/Rules/Closures/ClosureService.Renewal.cs names the W5-only column sprk_paidon", problems);
+        Assert.Equal(5, problems.Count);
 
         // A comment is not code (SourceScan.CodeText strips it).
         Assert.Empty(Violations(new Dictionary<string, string>(StringComparer.Ordinal)
