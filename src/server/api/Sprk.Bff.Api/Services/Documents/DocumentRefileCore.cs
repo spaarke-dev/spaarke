@@ -493,7 +493,12 @@ public sealed class DocumentRefileRequest
     /// document (<see cref="RecordReparent.LookupCache"/>). <see langword="null"/> (the document PUT, the marker retry, the
     /// backfill, every other writer): every read is asked, as before.
     /// </summary>
-    internal RecordOwnerLookupCache? LookupCache { get; init; }
+    /// <remarks>A pass's cache is refused (<see cref="RecordOwnerLookupCache.RequireRequestScoped"/>).</remarks>
+    internal RecordOwnerLookupCache? LookupCache
+    {
+        get;
+        init => field = RecordOwnerLookupCache.RequireRequestScoped(value);
+    }
 
     /// <summary>Task 166: <see cref="RecordReparent.ParallelFamilyProbes"/> for this document's own step after its re-file.</summary>
     internal bool ParallelFamilyProbes { get; init; }

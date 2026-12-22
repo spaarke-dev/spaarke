@@ -834,6 +834,8 @@ public static class ChildRecordEndpoints
         RecordOwnerLookupCache? ownerLookups = null,
         bool parallelFamilyProbes = false)
     {
+        RecordOwnerLookupCache.RequireRequestScoped(ownerLookups);
+
         // Task 158 part 3b: the communication's filing route also takes a status-only body (CommunicationFilingShapeProblem); the
         // event's stays filing-only.
         var statusOnly = filingOnly

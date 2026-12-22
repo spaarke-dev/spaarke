@@ -18,6 +18,10 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Sprk.Bff.Api.Services.Communication.Models;
+using Sprk.Bff.Api.Services.Communication.Threads;
+using Sprk.Bff.Api.Services.Communication.Engine;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
@@ -143,16 +147,188 @@ public sealed class FilingRouteOwnerLookupCacheTests
         after.ShareReads.Should().Equal(before.ShareReads, "every share is read each time ({0})", move);
     }
 
+    /// <summary>
+    /// The reconciler's pass keeps its own cache for its own run; the request's is never handed to it. Pinned exactly, because a
+    /// pass given the request's cache would only read less: the reconciler side's reads of the Secure team, and the resolver's of
+    /// the Secure unit and team.
+    /// </summary>
+    [Theory]
+    [InlineData("into a Secure record", 9, 10, 1, 6)]
+    [InlineData("out of a Secure record", 10, 10, 1, 4)]
+    public async Task TheFilingPatch_ThePassOverWhatIsFiledUnderTheEmail_AsksTheConfigurationItself(
+        string move, int reconcilerUnitReads, int reconcilerTeamReads, int resolverUnitReads, int resolverTeamReads)
+    {
+        var into = move == "into a Secure record";
+        var filing = new Filing(into ? OldMatter : SecureMatter);
+
+        await filing.ChangeToAsync(into ? SecureMatter : NewMatter, asTheRoute: true);
+
+        (filing.World.Shares.Queries.Select(Filing.Render).Count(Filing.IsSecureUnitByName),
+            filing.World.Shares.Queries.Select(Filing.Render).Count(Filing.IsSecureOwnerTeam),
+            filing.ResolverReads.Count(Filing.IsSecureUnitByName),
+            filing.ResolverReads.Count(Filing.IsSecureOwnerTeam))
+            .Should().Be((reconcilerUnitReads, reconcilerTeamReads, resolverUnitReads, resolverTeamReads), move);
+    }
+
+    /// <summary>The pinned total of each move: a step that no longer reads through the request's cache reads more, and fails here.</summary>
+    [Theory]
+    [InlineData("between ordinary records", 159)]
+    [InlineData("into a Secure record", 220)]
+    [InlineData("out of a Secure record", 226)]
+    [InlineData("between Secure records", 225)]
+    public async Task TheFilingPatch_OfEachKind_MakesThePinnedNumberOfReads(string move, int reads)
+    {
+        var (from, to) = Moves.Where(m => (string)m[0] == move).Select(m => ((Guid)m[1], (Guid)m[2])).Single();
+        var filing = new Filing(from);
+
+        await filing.ChangeToAsync(to, asTheRoute: true);
+
+        filing.Reads.Count.Should().Be(reads, move);
+    }
+
+    /// <summary>
+    /// The rarer places the request's cache reaches: the pinned total of each, and the total of a caller that passes no cache
+    /// (more, so the place really is asked with it).
+    /// </summary>
+    [Theory]
+    [InlineData("confirmed only", 60, 66)]
+    [InlineData("unfiled", 133, 148)]
+    [InlineData("without a thread", 144, 161)]
+    [InlineData("to a matter with no default thread", 160, 182)]
+    [InlineData("in a thread of its own", 151, 168)]
+    public async Task TheFilingPatch_OnARarerPath_MakesThePinnedNumberOfReads(string path, int asTheRoute, int withoutTheCache)
+    {
+        async Task<Filing> ChangeAsync(bool route)
+        {
+            var filing = new Filing(OldMatter);
+            var before = filing.ThreadHeld();
+            var result = path switch
+            {
+                "confirmed only" => await filing.SuggestedWithAnUnfiledDocument().ConfirmAsync(route),
+                "unfiled" => await filing.ChangeToAsync(null, route),
+                "without a thread" => await filing.WithoutAThread().ChangeToAsync(NewMatter, route),
+                "to a matter with no default thread" => await filing.WithNoDefaultThreadOf(NewMatter).ChangeToAsync(NewMatter, route),
+                _ => await filing.InAThreadOfItsOwn().ChangeToAsync(NewMatter, route),
+            };
+            Status(result).Should().BeOneOf([StatusCodes.Status200OK, StatusCodes.Status204NoContent], path + ": " + Body(result));
+
+            // Anti-vacuous: the path was really taken.
+            switch (path)
+            {
+                case "confirmed only":
+                    Held(filing.World.Row(Eml), "sprk_matter").Should().Be(OldMatter, "the document follows the confirmed email");
+                    break;
+                case "unfiled":
+                    Held(filing.World.CommunicationRow, "sprk_regardingmatter").Should().BeNull();
+                    break;
+                case "in a thread of its own":
+                    filing.ThreadHeld().Should().Be(Filing.OwnThread);
+                    filing.AnchoredOwnThread.Should().BeTrue("the thread follows its email whole");
+                    break;
+                default:
+                    filing.CreatedThread.Should().NotBeNull();
+                    filing.ThreadHeld().Should().Be(filing.CreatedThread, "it left {0}", before);
+                    break;
+            }
+
+            return filing;
+        }
+
+        var cached = await ChangeAsync(route: true);
+        var plain = await ChangeAsync(route: false);
+
+        (cached.Reads.Count, plain.Reads.Count).Should().Be((asTheRoute, withoutTheCache), path);
+        cached.Writes.Should().Equal(plain.Writes, "every write is the same ({0})", path);
+    }
+
+    /// <summary>A confirm alone re-files the email's document, and its family walk is asked together too, only as the route.</summary>
+    [Theory]
+    [InlineData(true, ExternalTeamShareSynchronizer.MaxParallelProbes)]
+    [InlineData(false, 1)]
+    public async Task TheFilingPatch_ThatOnlyConfirms_WalksItsDocumentsFamilyTogether_OnlyAsTheRoute(bool asTheRoute, int asked)
+    {
+        var filing = new Filing(OldMatter).SuggestedWithAnUnfiledDocument();
+
+        var rounds = await filing.WalkRoundsAsync(() => filing.ConfirmAsync(asTheRoute));
+
+        rounds.Exists(r => r.Below.SetEquals([Eml])).Should().BeTrue("the document's family is walked");
+        rounds.Max(r => r.Asked).Should().Be(asked);
+    }
+
+    /// <summary>A family that cannot be walked: the changed row itself is still decided through the request's cache.</summary>
     [Fact]
-    public async Task TheFilingPatch_IntoASecureRecord_ThePassOverWhatIsFiledUnderTheEmail_AsksTheConfigurationItself()
+    public async Task TheFamilyThatCannotBeWalked_SyncsTheChangedRow_ThroughTheRequestsCache()
+    {
+        (await ReadsOfTheSecureTeamAsync(cached: false)).Should().BeGreaterThan(0);
+        (await ReadsOfTheSecureTeamAsync(cached: true)).Should().Be(0, "the request has already asked");
+
+        static async Task<int> ReadsOfTheSecureTeamAsync(bool cached)
+        {
+            var filing = new Filing(OldMatter);
+            var cache = RecordOwnerLookupCache.ForRequest(new DefaultHttpContext());
+            await filing.External.SyncRowsAsync([("sprk_communication", CommunicationId)], "test", CancellationToken.None, cache);
+            filing.World.Shares.FailingQueriesOf("sprk_analysisoutput").FailingQueriesOf("sprk_communicationattachment");
+            var asked = SecureTeamReads();
+
+            await filing.External.SyncFamilyAsync("sprk_communication", CommunicationId, "test", CancellationToken.None,
+                ownerLookups: cached ? cache : null);
+            return SecureTeamReads() - asked;
+
+            int SecureTeamReads() => filing.Reads.Count(Filing.IsSecureOwnerTeam);
+        }
+    }
+
+    /// <summary>Both places the route's family walk asks one level's queries together: after the document's re-file (the mirror)
+    /// and after the email's own.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheFilingPatch_AsksTheFamilyWalksOfTheDocumentAndOfTheEmailTogether_OnlyAsTheRoute(bool asTheRoute)
     {
         var filing = new Filing(OldMatter);
 
-        await filing.ChangeToAsync(SecureMatter, asTheRoute: true);
+        var rounds = await filing.WalkRoundsOfAsync(NewMatter, asTheRoute);
 
-        // The reconciler's pass keeps its own cache for its own run; the request's is never handed to it.
-        filing.World.Shares.Queries.Count(q => q.EntityName == "team" && q.Criteria.Conditions.Any(c => c.AttributeName == "name"))
-            .Should().BeGreaterThan(1);
+        var email = rounds.FindIndex(r => r.Below.SetEquals([CommunicationId]));
+        var document = rounds.FindIndex(r => r.Below.SetEquals([Eml]));
+        document.Should().BeGreaterThanOrEqualTo(0, "the document's family is walked");
+        email.Should().BeGreaterThan(document, "the email's family is walked after its document's");
+        if (asTheRoute)
+        {
+            rounds[document].Asked.Should().Be(ExternalTeamShareSynchronizer.MaxParallelProbes);
+            rounds[email].Asked.Should().Be(ExternalTeamShareSynchronizer.MaxParallelProbes);
+        }
+        else
+        {
+            rounds.Should().OnlyContain(r => r.Asked == 1);
+        }
+    }
+
+    /// <summary>A pass's cache keeps "not found" and "is this email filed", which the filing change must never read from an earlier
+    /// answer: every place that takes the cache refuses it, before a read or a write.</summary>
+    [Fact]
+    public async Task APassesCache_IsRefusedWhereverTheFilingChangeTakesOne_AndNothingIsReadOrWritten()
+    {
+        var pass = new RecordOwnerLookupCache();
+        var filing = new Filing(OldMatter);
+        var places = new Dictionary<string, Func<Task>>
+        {
+            ["the route's handler"] = () => filing.ChangeToAsync(NewMatter, asTheRoute: true, pass),
+            ["the reparent"] = () => Task.FromResult(new RecordReparent
+            {
+                EntityLogicalName = "sprk_communication",
+                RecordId = CommunicationId,
+                ParentChanges = new Dictionary<string, EntityReference?>(),
+                LookupCache = pass,
+            }),
+        };
+        foreach (var (place, ask) in filing.PlacesThatTakeTheCache(pass))
+            places[place] = ask;
+
+        foreach (var (place, ask) in places)
+            (await ask.Should().ThrowAsync<ArgumentException>(place)).Which.Message.Should().Contain("never a pass's");
+        filing.Reads.Should().BeEmpty();
+        filing.Writes.Should().BeEmpty();
     }
 
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -268,6 +444,11 @@ public sealed class FilingRouteOwnerLookupCacheTests
         private readonly IGenericEntityService _appOnly;
         private readonly RecordOwnershipResolver _resolver;
         private readonly SecureChildReconciler _children;
+        private readonly ExternalTeamShareSynchronizer _external;
+        private readonly ThreadResolver _threads;
+        private readonly ServiceProvider _scopes;
+        private readonly List<(QueryExpression Query, TaskCompletionSource<EntityCollection> Answer)> _walking = new();
+        private bool _holdWalks;
 
         public EmailFilingMirrorWorld World { get; } = new(KnownColleagues());
 
@@ -286,6 +467,9 @@ public sealed class FilingRouteOwnerLookupCacheTests
             .. World.Stamps.Queries.Select(Render),
             .. Enumerable.Repeat("row (restamper)", World.Stamps.RowReads),
         ];
+
+        /// <summary>The reads of the resolver, the mirror and the thread resolver alone.</summary>
+        public IReadOnlyList<string> ResolverReads => _calls;
 
         /// <summary>The strict reads of the share store, in order.</summary>
         public List<string> ShareReads { get; } = new();
@@ -415,6 +599,7 @@ public sealed class FilingRouteOwnerLookupCacheTests
                     World.Shares.Set(table, id, ThreadResolver.ThreadLookupOnCommunication, fields[ThreadResolver.ThreadLookupOnCommunication]);
                     return Task.CompletedTask;
                 });
+            AnswerThreadWrites();
             _appOnly = Recorder<IGenericEntityService>.Over(World.AppOnly.Object, Record);
             var shareStore = Recorder<IDataverseRecordShareService>.Over(World.ShareTable, RecordShare);
             World.Shares.Sequence = () => { Writes.Add("owner write by the reconciler"); return Writes.Count; };
@@ -428,23 +613,36 @@ public sealed class FilingRouteOwnerLookupCacheTests
             }).Build();
             RecordOwnershipResolver? resolver = null;
             SecureChildReconciler? children = null;
-            var scopes = new ServiceCollection()
+            _scopes = new ServiceCollection()
                 .AddScoped(_ => new EmailDocumentFilingMirror(
                     resolver!, World.Restamper, children!, _appOnly, World.MirrorLog, World.Indexing.Object,
                     SecureChildShareWorld.SynchronizerOver(() => World.Shares, World.ShareTable, KnownColleagues())))
-                .BuildServiceProvider()
-                .GetRequiredService<IServiceScopeFactory>();
+                .BuildServiceProvider();
+            var scopes = _scopes.GetRequiredService<IServiceScopeFactory>();
             resolver = new RecordOwnershipResolver(_appOnly, configuration, NullLogger<RecordOwnershipResolver>.Instance, scopes: scopes);
             _resolver = resolver;
 
-            var external = new ExternalTeamShareSynchronizer(
-                SecureChildShareWorld.EntitiesOver(() => World.Shares).Object, shareStore, DecideAsync, configuration,
+            // The family walk's queries (no column, one Or of lookups), which a test may hold to see how many are asked together.
+            var walked = SecureChildShareWorld.EntitiesOver(() => World.Shares);
+            walked
+                .Setup(e => e.RetrieveMultipleAsync(
+                    It.Is<QueryExpression>(q => _holdWalks && q.ColumnSet.Columns.Count == 0 && !q.ColumnSet.AllColumns
+                        && q.Criteria.Conditions.Count == 0 && q.Criteria.Filters.Count == 1),
+                    It.IsAny<CancellationToken>()))
+                .Returns((QueryExpression query, CancellationToken _) =>
+                {
+                    var answer = new TaskCompletionSource<EntityCollection>();
+                    _walking.Add((query, answer));
+                    return answer.Task;
+                });
+            var external = _external = new ExternalTeamShareSynchronizer(
+                walked.Object, shareStore, DecideAsync, configuration,
                 NullLogger<ExternalTeamShareSynchronizer>.Instance, ownership: resolver)
             {
                 DirectTeamIdentity = _ => Task.FromResult(new DirectMessageOwnerTeamIdentity(Guid.NewGuid(), Guid.NewGuid(), null, null)),
             };
             children = SecureChildShareWorld.ReconcilerOver(
-                () => World.Shares, shareStore, null!, threads: Threads(shareStore), externalTeam: external, configuration: configuration,
+                () => World.Shares, shareStore, null!, threads: _threads = Threads(shareStore), externalTeam: external, configuration: configuration,
                 noAccessGuard: KnownColleagues());
             _children = children;
         }
@@ -452,15 +650,179 @@ public sealed class FilingRouteOwnerLookupCacheTests
         /// <summary><paramref name="asTheRoute"/>: with the request's configuration cache and the family walk's parallel probes, as
         /// the mapped route passes them; else as an in-process caller that passes neither. A test that asks the same instance twice
         /// gives it in <paramref name="cache"/>.</summary>
-        public Task<IResult> ChangeToAsync(Guid matter, bool asTheRoute, RecordOwnerLookupCache? cache = null)
+        public Task<IResult> ChangeToAsync(Guid? matter, bool asTheRoute, RecordOwnerLookupCache? cache = null) =>
+            PatchAsync(
+                new() { ["sprk_RegardingMatter@odata.bind"] = matter is { } to ? $"/sprk_matters({to:D})" : null }, asTheRoute, cache);
+
+        /// <summary>The status-only body of the route: the email's filing is confirmed.</summary>
+        public Task<IResult> ConfirmAsync(bool asTheRoute) =>
+            PatchAsync(new() { ["sprk_associationstatus"] = AssociationStatusCodes.Resolved }, asTheRoute);
+
+        private Task<IResult> PatchAsync(Dictionary<string, object?> payload, bool asTheRoute, RecordOwnerLookupCache? cache = null)
         {
-            var context = CallerContext();
-            var payload = new Dictionary<string, object?> { ["sprk_RegardingMatter@odata.bind"] = $"/sprk_matters({matter:D})" };
+            var context = CallerContext(_scopes);
             return CommunicationEndpoints.RefileCommunicationAsync(
                 CommunicationId, JsonSerializer.SerializeToElement(payload), _user, _resolver, World.Restamper, _children, _appOnly,
                 signalTrigger: null, context, NullLogger<Program>.Instance, CancellationToken.None,
                 ownerLookups: asTheRoute ? cache ?? RecordOwnerLookupCache.ForRequest(context) : null,
                 parallelFamilyProbes: asTheRoute);
+        }
+
+        /// <summary>The change, with the family walks held: each round is how many of their queries were waiting together, and the
+        /// rows they asked below. Everything else answers at once and continues inline, so a round is exactly what the walk asked
+        /// before it waited.</summary>
+        public Task<List<(int Asked, HashSet<Guid> Below)>> WalkRoundsOfAsync(Guid matter, bool asTheRoute) =>
+            WalkRoundsAsync(() => ChangeToAsync(matter, asTheRoute));
+
+        public async Task<List<(int Asked, HashSet<Guid> Below)>> WalkRoundsAsync(Func<Task<IResult>> ask)
+        {
+            var rounds = new List<(int Asked, HashSet<Guid> Below)>();
+            var context = SynchronizationContext.Current;
+            SynchronizationContext.SetSynchronizationContext(null);
+            Task<IResult> change;
+            try
+            {
+                _holdWalks = true;
+                change = ask();
+                while (!change.IsCompleted)
+                {
+                    _walking.Should().NotBeEmpty("only a held query can keep the change waiting");
+                    var round = _walking.ToList();
+                    _walking.Clear();
+                    rounds.Add((round.Count, round
+                        .SelectMany(q => q.Query.Criteria.Filters[0].Conditions)
+                        .SelectMany(c => c.Values)
+                        .Select(v => Guid.Parse(v.ToString()!))
+                        .ToHashSet()));
+                    foreach (var (query, answer) in round)
+                        answer.SetResult(World.Shares.Answer(query));
+                }
+            }
+            finally
+            {
+                SynchronizationContext.SetSynchronizationContext(context);
+            }
+
+            Status(await change).Should().BeOneOf(StatusCodes.Status200OK, StatusCodes.Status204NoContent);
+            return rounds;
+        }
+
+        /// <summary>Each step of the change that takes the request's cache, asked with <paramref name="cache"/>.</summary>
+        public IEnumerable<(string Place, Func<Task> Ask)> PlacesThatTakeTheCache(RecordOwnerLookupCache cache)
+        {
+            var ct = CancellationToken.None;
+            static Task<bool> NotIsolated() => Task.FromResult(false);
+            yield return ("the reconciler's step", () => _children.AfterRefileAsync(
+                "sprk_communication", CommunicationId, NotIsolated, RefileThreadStep.Reconcile, null, null, ct, cache, false));
+            yield return ("the share mirror's step", () => SecureChildShareWorld
+                .SynchronizerOver(() => World.Shares, World.ShareTable, KnownColleagues())
+                .AfterRefileAsync("sprk_communication", CommunicationId, NotIsolated, LogLevel.Error, ct, cache));
+            yield return ("the external team's family", () => _external.SyncFamilyAsync(
+                "sprk_communication", CommunicationId, "test", ct, ownerLookups: cache));
+            yield return ("the external team's rows", () => _external.SyncRowsAsync(
+                [("sprk_communication", CommunicationId)], "test", ct, cache));
+            yield return ("the thread step", () => _threads.ReconcileThreadForFilingAsync(
+                CommunicationId, FilingReconcileHost.AfterRefileStep, null, null, cache, ct));
+            yield return ("the completion step", () => RefileCompletionStep.AfterWriteAsync(
+                "sprk_communication", CommunicationId, [], new OwnedChildWrite.RefileOutcome { NotARefile = true }, NotIsolated, World.Restamper, _children,
+                NullLogger<Program>.Instance, cache));
+            yield return ("a document's re-file", () => Task.FromResult(new Sprk.Bff.Api.Services.Documents.DocumentRefileRequest
+            {
+                DocumentId = Eml,
+                ParentChanges = new Dictionary<string, EntityReference?>(),
+                Caller = null!,
+                WriteAsync = _ => Task.CompletedTask,
+                RestampColumns = [],
+                LookupCache = cache,
+            }));
+        }
+
+        // ── The rarer paths ──
+
+        public static readonly Guid OwnThread = Guid.Parse("16616616-0000-4000-8000-000000000041");
+        private readonly HashSet<Guid> _withoutDefaultThread = [];
+
+        public ExternalTeamShareSynchronizer External => _external;
+
+        /// <summary>The thread the change created (null: none).</summary>
+        public Guid? CreatedThread { get; private set; }
+
+        public bool AnchoredOwnThread { get; private set; }
+
+        public Guid? ThreadHeld() => Held(World.CommunicationRow, ThreadResolver.ThreadLookupOnCommunication);
+
+        public Filing SuggestedWithAnUnfiledDocument()
+        {
+            World.Directory.Write("sprk_communication", CommunicationId,
+                new() { ["sprk_associationstatus"] = new OptionSetValue(AssociationStatusCodes.Suggested) });
+            World.Directory.Row("sprk_document", Eml).Attributes.Remove("sprk_matter");
+            World.Shares.Set("sprk_document", Eml, "sprk_matter", null);
+            return this;
+        }
+
+        public Filing WithoutAThread()
+        {
+            World.Directory.Row("sprk_communication", CommunicationId).Attributes.Remove(ThreadResolver.ThreadLookupOnCommunication);
+            World.Shares.Set("sprk_communication", CommunicationId, ThreadResolver.ThreadLookupOnCommunication, null);
+            return this;
+        }
+
+        public Filing WithNoDefaultThreadOf(Guid matter)
+        {
+            _withoutDefaultThread.Add(matter);
+            return this;
+        }
+
+        /// <summary>The email alone in a person's Open thread that is no record's default.</summary>
+        public Filing InAThreadOfItsOwn()
+        {
+            AddThread(OwnThread, new()
+            {
+                ["sprk_threadtype"] = new OptionSetValue(100000000),
+                ["sprk_privacystate"] = new OptionSetValue(100000000),
+                ["sprk_isdefaultthread"] = false,
+                ["statecode"] = new OptionSetValue(0)
+            }, owningTeam: null);
+            World.AppOnly
+                .Setup(e => e.RetrieveMultipleAsync(
+                    It.Is<QueryExpression>(q => q.EntityName == "sprk_communication" && q.Criteria.Conditions.Any(c =>
+                        c.AttributeName == ThreadResolver.ThreadLookupOnCommunication && c.Values.Contains(OwnThread))),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => new EntityCollection([World.CommunicationRow]));
+            var held = new EntityReference("sprk_communicationthread", OwnThread);
+            World.Directory.Row("sprk_communication", CommunicationId)[ThreadResolver.ThreadLookupOnCommunication] = held;
+            World.Shares.Set("sprk_communication", CommunicationId, ThreadResolver.ThreadLookupOnCommunication, held);
+            return this;
+        }
+
+        private void AddThread(Guid id, Dictionary<string, object> columns, Guid? owningTeam)
+        {
+            World.Directory.WithRecord("sprk_communicationthread", id, OwnershipDirectory.ChildBu,
+                owningTeam: owningTeam, extra: columns);
+            World.Shares.Add("sprk_communicationthread", id, columns.Select(c => (c.Key, c.Value))
+                .Concat(owningTeam is { } team ? [("owningteam", (object)new EntityReference("team", team))] : []).ToArray());
+        }
+
+        /// <summary>The Dataverse the rarer paths write: a thread created, and the email's own thread anchored.</summary>
+        private void AnswerThreadWrites()
+        {
+            World.AppOnly
+                .Setup(e => e.CreateAsync(It.Is<Entity>(t => t.LogicalName == "sprk_communicationthread"), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((Entity thread, CancellationToken _) =>
+                {
+                    CreatedThread = Guid.Parse("16616616-0000-4000-8000-000000000042");
+                    AddThread(CreatedThread.Value, thread.Attributes.Where(a => a.Key != "ownerid").ToDictionary(a => a.Key, a => a.Value),
+                        OwnershipDirectory.ChildTeam);
+                    return CreatedThread.Value;
+                });
+            World.AppOnly
+                .Setup(e => e.UpdateAsync(
+                    "sprk_communicationthread", OwnThread, It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+                .Returns((string _, Guid _, Dictionary<string, object> fields, CancellationToken _) =>
+                {
+                    AnchoredOwnThread |= fields.TryGetValue("sprk_regardingmatter", out var to) && to is EntityReference { Id: var id } && id == NewMatter;
+                    return Task.CompletedTask;
+                });
         }
 
         public Guid? OwningTeamOf(string table, Guid id) => Held(World.Directory.Row(table, id), "owningteam");
@@ -518,14 +880,15 @@ public sealed class FilingRouteOwnerLookupCacheTests
                 DirectMessageOwnerTeamDouble.Unconfigured(), new UserFlagDirectoryDouble(),
                 SecureChildShareWorld.CoreAncestorsOver(() => World.Shares));
             return new ThreadResolver(
-                [], _appOnly, _resolver, NullLogger<ThreadResolver>.Instance, grants, recordShares: shareStore);
+                [new NoConversationYet()], _appOnly, _resolver, NullLogger<ThreadResolver>.Instance, grants, recordShares: shareStore);
         }
 
         private EntityCollection DefaultThreadOf(QueryExpression query)
         {
             var key = query.Criteria.Conditions
                 .FirstOrDefault(c => c.AttributeName == "sprk_regardingrecordid")?.Values.FirstOrDefault()?.ToString();
-            return Guid.TryParse(key, out var matter) && ThreadOf.TryGetValue(matter, out var thread)
+            return Guid.TryParse(key, out var matter) && !_withoutDefaultThread.Contains(matter)
+                && ThreadOf.TryGetValue(matter, out var thread)
                 ? new EntityCollection([new Entity("sprk_communicationthread", thread)])
                 : new EntityCollection();
         }
@@ -587,15 +950,26 @@ public sealed class FilingRouteOwnerLookupCacheTests
             _ => Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty,
         };
 
-        private static HttpContext CallerContext() => new DefaultHttpContext
+        private static HttpContext CallerContext(IServiceProvider services) => new DefaultHttpContext
         {
-            RequestServices = new ServiceCollection().BuildServiceProvider(),
+            RequestServices = services,
             User = new ClaimsPrincipal(new ClaimsIdentity(new[]
             {
                 new Claim("oid", OwnershipDirectory.CallerOid.ToString()),
                 new Claim("http://schemas.microsoft.com/identity/claims/objectidentifier", OwnershipDirectory.CallerOid.ToString()),
             }, "test")),
         };
+    }
+
+    /// <summary>An email whose conversation has no thread yet: a new one is made (asked only for an email that has none).</summary>
+    private sealed class NoConversationYet : IThreadKeyStrategy
+    {
+        public CommunicationType SupportedType => CommunicationType.Email;
+
+        public Task<ThreadKeyResolution> ResolveAsync(ThreadResolutionRequest request, CancellationToken ct) =>
+            Task.FromResult(ThreadKeyResolution.CreateNew);
+
+        public Task OnThreadCreatedAsync(Guid threadId, ThreadResolutionRequest request, CancellationToken ct) => Task.CompletedTask;
     }
 
     /// <summary>Records each call of a module boundary before it runs, then lets the double answer it unchanged.</summary>

@@ -481,6 +481,7 @@ public sealed class SecureChildShareSynchronizer
         RecordOwnerLookupCache? cache = null)
     {
         ArgumentNullException.ThrowIfNull(wasIsolated);
+        RecordOwnerLookupCache.RequireRequestScoped(cache);
         SecureChildShareSyncStatus mirrored;
         try
         {

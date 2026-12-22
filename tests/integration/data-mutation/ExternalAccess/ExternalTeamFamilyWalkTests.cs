@@ -10,6 +10,7 @@
 
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
@@ -52,7 +53,8 @@ public sealed class ExternalTeamFamilyWalkTests
             ("sprk_matter", "sprk_matter", Matter), ("sprk_relatedcommunication", "sprk_communication", RowId(301)));
     }
 
-    private static ExternalTeamShareSynchronizer Engine(IGenericEntityService entities, FakeRecordShareTable? shares = null) => new(
+    private static ExternalTeamShareSynchronizer Engine(
+        IGenericEntityService entities, FakeRecordShareTable? shares = null, ILogger<ExternalTeamShareSynchronizer>? logger = null) => new(
         entities, shares ?? new FakeRecordShareTable(),
         (_, _) => throw new InvalidOperationException("Test: the walk asks no visibility decision."),
         new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -61,7 +63,7 @@ public sealed class ExternalTeamFamilyWalkTests
             ["SecureRecord:OwnerTeamName"] = SecureChildShareWorld.SecureOwnerTeamName,
             [ExternalTeamShareSynchronizer.WritesEnabledConfigKey] = "true",
         }).Build(),
-        NullLogger<ExternalTeamShareSynchronizer>.Instance);
+        logger ?? NullLogger<ExternalTeamShareSynchronizer>.Instance);
 
     private static ExternalTeamShareSynchronizer EngineOver(SecureChildShareWorld world) =>
         Engine(SecureChildShareWorld.EntitiesOver(() => world).Object);
@@ -176,6 +178,86 @@ public sealed class ExternalTeamFamilyWalkTests
         }
     }
 
+    /// <summary>
+    /// The cap and a fault in ONE group of queries asked together, in both orders. The rows' query merged first: the cap ends the
+    /// walk, as it ends the serial walk, and the fault it did not need is only logged. The unreadable query merged first: the fault
+    /// is raised, whatever a later query of the group found.
+    /// </summary>
+    [Theory]
+    [InlineData("sprk_document", "sprk_event", false)]
+    [InlineData("sprk_event", "sprk_document", true)]
+    public async Task DescendantsAsync_WhenTheCapAndAFaultAreInOneGroup_TheFirstOfThemInTheQueriesOrderDecides(
+        string found, string unreadable, bool faults)
+    {
+        var log = new List<(LogLevel Level, string Text, Exception? Fault)>();
+        var gate = new GatedDataverse(World());
+        var walk = Engine(gate.Service, logger: new ListLogger(log)).DescendantsAsync(Start, CancellationToken.None, 1, parallelProbes: true);
+        while (!gate.InFlight.Any(q => q.Table == found))
+        {
+            gate.InFlight.Should().NotBeEmpty("the walk asks {0}", found);
+            gate.AnswerLast();
+        }
+
+        var group = gate.InFlight.Select(q => q.Table).ToList();
+        group.Should().Contain(unreadable, "the two queries are asked together, or this proves nothing about their order");
+        (group.IndexOf(unreadable) < group.IndexOf(found)).Should().Be(faults);
+        while (gate.InFlight.Count > 0)
+            gate.AnswerLast();
+
+        var serial = () => Walk(World(), parallel: false, maxRows: 1);
+        if (faults)
+        {
+            var expected = (await serial.Should().ThrowAsync<InvalidOperationException>()).Which.Message;
+            (await FluentActions.Awaiting(() => walk).Should().ThrowAsync<InvalidOperationException>())
+                .Which.Message.Should().Be(expected).And.Contain(unreadable);
+            log.Should().BeEmpty("the fault is raised");
+            return;
+        }
+
+        var (rows, truncated) = await walk;
+        rows.Should().Equal((await serial()).Rows).And.ContainSingle().Which.Table.Should().Be(found);
+        truncated.Should().BeTrue();
+        var line = log.Should().ContainSingle("the fault that is not raised is logged once").Which;
+        line.Level.Should().Be(LogLevel.Warning);
+        line.Text.Should().Contain(unreadable).And.Contain(nameof(InvalidOperationException));
+        line.Text.Should().NotContain(Matter.ToString(), "the table and the fault's type only");
+        line.Fault.Should().BeNull("a fault's own text can name records");
+
+        SecureChildShareWorld World() => SecureChildShareWorld.Standard().OrdinaryRoot("sprk_matter", Matter)
+            .OrdinaryChild("sprk_document", RowId(201), ("sprk_matter", "sprk_matter", Matter))
+            .OrdinaryChild("sprk_event", RowId(101), ("sprk_regardingmatter", "sprk_matter", Matter))
+            .FailingQueriesOf(unreadable);
+    }
+
+    [Theory]
+    [InlineData(1000)]
+    [InlineData(451)] // one row into the second query of the versions
+    public async Task DescendantsAsync_WhenALevelNeedsMoreThanOneQueryPerTable_FindsTheSameRowsInTheSameOrder(int cap)
+    {
+        const int documents = ExternalTeamShareSynchronizer.Chunk + 50;
+        var world = Large();
+
+        var serial = await Walk(Large(), parallel: false, cap);
+        var parallel = await Walk(world, parallel: true, cap);
+
+        world.Queries.Count(q => q.EntityName == "sprk_fileversion").Should().BeGreaterThan(1, "the level is asked in more than one query");
+        serial.Rows.Should().HaveCount(Math.Min(cap, documents * 2));
+        parallel.Rows.Should().Equal(serial.Rows);
+        parallel.Truncated.Should().Be(serial.Truncated).And.Be(cap < documents * 2);
+
+        static SecureChildShareWorld Large()
+        {
+            var world = SecureChildShareWorld.Standard().OrdinaryRoot("sprk_matter", Matter);
+            for (var i = 1; i <= documents; i++)
+            {
+                world.OrdinaryChild("sprk_document", RowId(10_000 + i), ("sprk_matter", "sprk_matter", Matter));
+                world.OrdinaryChild("sprk_fileversion", RowId(20_000 + i), ("sprk_document", "sprk_document", RowId(10_000 + i)));
+            }
+
+            return world;
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -250,6 +332,17 @@ public sealed class ExternalTeamFamilyWalkTests
         gate.InFlight.Should().BeEmpty("nothing is asked after a fault");
     }
 
+    private sealed class ListLogger(List<(LogLevel Level, string Text, Exception? Fault)> lines) : ILogger<ExternalTeamShareSynchronizer>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            lines.Add((logLevel, formatter(state, exception), exception));
+    }
+
     /// <summary>
     /// The world's Dataverse, answering a query only when the test says so. Continuations run inline (a plain
     /// <see cref="TaskCompletionSource{TResult}"/>), so after an answer the walk has taken its next step when the call returns.
@@ -286,7 +379,17 @@ public sealed class ExternalTeamFamilyWalkTests
         {
             var (query, level, answer) = _waiting[^1];
             _waiting.RemoveAt(_waiting.Count - 1);
-            var rows = _world.Answer(query);
+            EntityCollection rows;
+            try
+            {
+                rows = _world.Answer(query);
+            }
+            catch (InvalidOperationException fault)
+            {
+                Inline(() => answer.SetException(fault));
+                return;
+            }
+
             foreach (var row in rows.Entities)
                 _levelOf.TryAdd(row.Id, level + 1);
             Inline(() => answer.SetResult(rows));

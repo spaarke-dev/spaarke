@@ -1353,9 +1353,10 @@ public sealed class SecureChildReconciler
     /// <summary>
     /// spaarkeai-word-add-in-r1 task 166: the overload above for <c>PATCH /api/communications/{id}/filing</c> (its communication,
     /// and each document its mirror re-files). The same steps in the same order. <paramref name="ownerLookups"/>, that request's
-    /// configuration cache, answers only which team is the Secure Record owner team for the share steps, and the owner question of
-    /// a thread the thread step creates or anchors; every owner, share and filing is read each time, and "is this row owned by
-    /// the Secure team" (<see cref="IsSecureTeamOwnedAsync"/>) asks for itself. The pass over what is filed under the
+    /// configuration cache, answers only which team is the Secure Record owner team for the share steps, and the owner questions of
+    /// the thread step: a thread it creates or anchors, and the email's own owner when it moves the email to another
+    /// thread; every owner, share and filing is read each time, and "is this row owned by the Secure team"
+    /// (<see cref="IsSecureTeamOwnedAsync"/>) asks for itself. The pass over what is filed under the
     /// row (<see cref="ReconcileBelowAsync"/>, <see cref="Pass"/>) is never given it. <paramref name="parallelFamilyProbes"/> is
     /// the external-team family walk's opt-in (<see cref="ExternalTeamShareSynchronizer.DescendantsAsync"/>).
     /// <see langword="null"/> and <see langword="false"/> are exactly the overload above.
@@ -1365,7 +1366,8 @@ public sealed class SecureChildReconciler
         SecureRemovalCaller? secureExitCaller, RecordOwnerResolution? reparent, CancellationToken ct,
         RecordOwnerLookupCache? ownerLookups, bool parallelFamilyProbes) =>
         AfterRefileCoreAsync(
-            childLogicalName, childId, wasIsolated, thread, secureExitCaller, reparent, ct, ownerLookups, parallelFamilyProbes);
+            childLogicalName, childId, wasIsolated, thread, secureExitCaller, reparent, ct,
+            RecordOwnerLookupCache.RequireRequestScoped(ownerLookups), parallelFamilyProbes);
 
     private async Task<SecureChildReconcileReport?> AfterRefileCoreAsync(
         string childLogicalName, Guid childId, Func<Task<bool>> wasIsolated, RefileThreadStep thread,

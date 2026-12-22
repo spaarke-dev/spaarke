@@ -85,6 +85,8 @@ public static class CommunicationEndpoints
         Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null,
         bool parallelFamilyProbes = false)
     {
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache.RequireRequestScoped(ownerLookups);
+
         // The matter BEFORE the write (a bounded app-only read, skipped without a trigger; never throws), so the trigger fires
         // only when the filing changed and also re-evaluates the matter it left. Read before UpdateAsync can refuse: a refused
         // PATCH costs one small read, and nothing else.

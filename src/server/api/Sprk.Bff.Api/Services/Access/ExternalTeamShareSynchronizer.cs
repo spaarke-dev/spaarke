@@ -421,6 +421,7 @@ public sealed class ExternalTeamShareSynchronizer
         bool parallelProbes = false, RecordOwnerLookupCache? ownerLookups = null)
     {
         ArgumentNullException.ThrowIfNull(changed);
+        RecordOwnerLookupCache.RequireRequestScoped(ownerLookups);
         var start = Normalize(changed);
         if (start.Count == 0)
             return ExternalTeamShareResult.Nothing;
@@ -474,6 +475,7 @@ public sealed class ExternalTeamShareSynchronizer
         RecordOwnerLookupCache? ownerLookups = null)
     {
         ArgumentNullException.ThrowIfNull(rows);
+        RecordOwnerLookupCache.RequireRequestScoped(ownerLookups);
         var asked = Normalize(rows);
         if (asked.Count == 0)
             return ExternalTeamShareResult.Nothing;
@@ -609,7 +611,8 @@ public sealed class ExternalTeamShareSynchronizer
     /// the previous level alone); the reads return rows and touch no state, and one thread merges them in the order the queries
     /// are asked one by one (<see cref="LineageTables"/>, then chunk), so the rows, their order, the cap and the truncated flag
     /// are the serial walk's. A fault is met in that same order, after every started read has settled: it faults the whole walk,
-    /// unless the cap was reached by a query before it, where the serial walk stops too.
+    /// unless the cap was reached by a query before it, where the serial walk stops too; that fault is logged, not raised
+    /// (<see cref="LogUnraisedFaults"/>).
     /// </remarks>
     internal async Task<(IReadOnlyList<(string Table, Guid Id)> Rows, bool Truncated)> DescendantsAsync(
         IReadOnlyCollection<(string Table, Guid Id)> start, CancellationToken ct, int maxRows = MaxFamilyRows,
@@ -635,7 +638,10 @@ public sealed class ExternalTeamShareSynchronizer
                         next.Add((table, row.Id));
                         found.Add((table, row.Id));
                         if (found.Count >= maxRows)
+                        {
+                            LogUnraisedFaults(probes, reads, after: i, ct);
                             return (found, true);
+                        }
                     }
                 }
             }
@@ -644,6 +650,22 @@ public sealed class ExternalTeamShareSynchronizer
         }
 
         return (found, false);
+    }
+
+    /// <summary>
+    /// Task 166 (uac-r2): the walk stopped at its cap on query <paramref name="after"/>, so a fault of a query asked together with
+    /// it but merged later is not raised: the serial walk would not have asked that query. It is logged, by table and fault type only.
+    /// </summary>
+    private void LogUnraisedFaults(QueryExpression[] probes, Task[] reads, int after, CancellationToken ct)
+    {
+        for (var i = after + 1; i < reads.Length && !ct.IsCancellationRequested; i++)
+        {
+            if (reads[i].IsCompletedSuccessfully)
+                continue;
+            _logger.LogWarning("{Tag} the family walk stopped at its row cap; a query of {Table} asked at the same time faulted " +
+                "({ErrorType}) and was not needed.", LogTag, probes[i].EntityName,
+                reads[i].Exception?.InnerException?.GetType().Name ?? nameof(TaskCanceledException));
+        }
     }
 
     /// <summary>The most queries of one level <see cref="DescendantsAsync"/> asks at a time when its caller opts in (task 166).</summary>

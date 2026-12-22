@@ -1,4 +1,7 @@
 using System.Text.RegularExpressions;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Xunit;
 
 namespace Spaarke.ArchTests;
@@ -21,8 +24,11 @@ namespace Spaarke.ArchTests;
 /// reviewed by uac-r2 before merge; task 166: the filing change, whose every step was audited to write no team, business unit or
 /// user's business unit, agreed and reviewed by uac-r2).</para>
 /// <para><b>The parallel family walk</b> (task 166) is the same route's second opt-in and is pinned here too:
-/// <c>parallelFamilyProbes: true</c> appears once, in <c>Api/CommunicationEndpoints.cs</c>; every other caller, the two-minute share
-/// job included, keeps the serial walk.</para>
+/// it is turned on once, in <c>Api/CommunicationEndpoints.cs</c>; every other caller, the two-minute share job included, keeps the
+/// serial walk. This check reads the syntax: the opt-in given by name, by position, by assignment or as a default is "on" unless it
+/// is <c>false</c> or the opt-in passed on, so <c>!false</c>, a setting or a positional <c>true</c> counts. Its limits: a call
+/// through a delegate, a method group or reflection; a method whose parameter, or a property, carries the opt-in under another
+/// name; and a call of a method of the same name and argument count that is not the one declared (a false alarm, never a miss).</para>
 /// <para><b>Signal and limits.</b> A source scan of <c>src/server/**</c> code text (comments stripped, as
 /// <see cref="RequestMetadataScopeCallerGuardTests"/> does) for <c>RecordOwnerLookupCache.ForRequest(</c>, for
 /// <c>RecordOwnerLookupCache.ForJobRun(</c> and for an assignment to <c>OwnerConfigurationReads</c>. The definitions and the property
@@ -55,11 +61,6 @@ public class RequestOwnerLookupCacheCallerGuardTests
 
     private static readonly Regex HandOver = new(@"\bOwnerConfigurationReads\s*=(?![=>])", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
-    /// <summary>Turning the parallel walk on: either parameter's name given <c>true</c>, as an argument or an assignment.</summary>
-    private static readonly Regex ParallelOptIn = new(
-        @"\b(?:parallelFamilyProbes|parallelProbes)\s*(?::|=(?![=>]))\s*true\b",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-
     private static readonly Regex BlockComment = new(@"/\*.*?\*/", RegexOptions.Compiled | RegexOptions.Singleline);
 
     private static string Code(string source) => SourceScan.CodeText(BlockComment.Replace(source, " ").Split('\n'));
@@ -73,8 +74,93 @@ public class RequestOwnerLookupCacheCallerGuardTests
     /// <summary>The number of assignments to <c>OwnerConfigurationReads</c> in <paramref name="source"/>'s code.</summary>
     internal static int HandOvers(string source) => HandOver.Matches(Code(source)).Count;
 
-    /// <summary>The number of places <paramref name="source"/>'s code turns the parallel family walk on.</summary>
-    internal static int ParallelOptIns(string source) => ParallelOptIn.Matches(Code(source)).Count;
+    // ── The parallel walk's opt-in, by syntax ────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The names the opt-in is carried under: the parameters and the property.</summary>
+    private static bool IsOptInName(string name) =>
+        name is "parallelFamilyProbes" or "parallelProbes" or "ParallelFamilyProbes" or "ParallelProbes";
+
+    /// <summary>A method that takes the opt-in: its name, the parameter's position, and how many arguments a call of it can have.</summary>
+    internal sealed record OptInMethod(string Name, int Position, int Required, int Total);
+
+    private static SyntaxNode Parse(string source) =>
+        CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Latest)).GetRoot();
+
+    /// <summary>The methods <paramref name="source"/> declares that take the opt-in.</summary>
+    internal static IEnumerable<OptInMethod> OptInMethods(string source) =>
+        from method in Parse(source).DescendantNodes().OfType<MethodDeclarationSyntax>()
+        let parameters = method.ParameterList.Parameters
+        from position in Enumerable.Range(0, parameters.Count)
+        where IsOptInName(parameters[position].Identifier.ValueText)
+        select new OptInMethod(
+            method.Identifier.ValueText, position, parameters.Count(p => p.Default is null), parameters.Count);
+
+    /// <summary>
+    /// The number of places <paramref name="source"/> turns the parallel family walk on: the opt-in given, by name, by position,
+    /// by assignment or as a default, anything but <c>false</c> or the opt-in the code was itself given. An expression this cannot
+    /// read (<c>!false</c>, another variable, a setting) counts as turning it on.
+    /// </summary>
+    internal static int ParallelOptIns(string source, IReadOnlyCollection<OptInMethod>? methods = null)
+    {
+        var root = Parse(source);
+        var given = new List<ExpressionSyntax?>();
+        foreach (var node in root.DescendantNodes())
+        {
+            switch (node)
+            {
+                case ArgumentSyntax { NameColon.Name.Identifier.ValueText: var name } argument when IsOptInName(name):
+                    given.Add(argument.Expression);
+                    break;
+                case AssignmentExpressionSyntax assignment when LastName(assignment.Left) is { } target && IsOptInName(target):
+                    given.Add(assignment.Right);
+                    break;
+                case ParameterSyntax { Default: { } value } parameter when IsOptInName(parameter.Identifier.ValueText):
+                    given.Add(value.Value);
+                    break;
+                case PropertyDeclarationSyntax property when IsOptInName(property.Identifier.ValueText):
+                    given.Add(property.Initializer?.Value);
+                    given.Add(property.ExpressionBody?.Expression);
+                    break;
+                case VariableDeclaratorSyntax { Initializer: { } value } variable when IsOptInName(variable.Identifier.ValueText):
+                    given.Add(value.Value);
+                    break;
+                case InvocationExpressionSyntax invocation when methods is not null:
+                    var arguments = invocation.ArgumentList.Arguments;
+                    given.AddRange(methods
+                        .Where(m => m.Name == LastName(invocation.Expression) && arguments.Count >= m.Required
+                                    && arguments.Count <= m.Total && arguments.Count > m.Position
+                                    && arguments[m.Position].NameColon is null)
+                        .Select(m => arguments[m.Position])
+                        .Distinct()
+                        .Select(argument => argument.Expression));
+                    break;
+            }
+        }
+
+        return given.Count(expression => expression is not null && !IsOffOrPassedOn(expression));
+    }
+
+    /// <summary><c>false</c>, or the opt-in the code was given: <c>parallelFamilyProbes</c>, <c>request.ParallelFamilyProbes</c>,
+    /// <c>request?.ParallelFamilyProbes ?? false</c>.</summary>
+    private static bool IsOffOrPassedOn(ExpressionSyntax expression) => expression switch
+    {
+        ParenthesizedExpressionSyntax inner => IsOffOrPassedOn(inner.Expression),
+        LiteralExpressionSyntax literal => literal.IsKind(SyntaxKind.FalseLiteralExpression),
+        BinaryExpressionSyntax either when either.IsKind(SyntaxKind.CoalesceExpression) =>
+            IsOffOrPassedOn(either.Left) && IsOffOrPassedOn(either.Right),
+        IdentifierNameSyntax or MemberAccessExpressionSyntax or ConditionalAccessExpressionSyntax =>
+            LastName(expression) is { } name && IsOptInName(name),
+        _ => false,
+    };
+
+    private static string? LastName(ExpressionSyntax expression) => expression switch
+    {
+        SimpleNameSyntax name => name.Identifier.ValueText,
+        MemberAccessExpressionSyntax member => member.Name.Identifier.ValueText,
+        MemberBindingExpressionSyntax binding => binding.Name.Identifier.ValueText,
+        ConditionalAccessExpressionSyntax conditional => LastName(conditional.WhenNotNull),
+        _ => null,
+    };
 
     [Fact(DisplayName = "ISS-010 D1 / tasks 010, 166: ForRequest and OwnerConfigurationReads only in the named routes, ForJobRun only in the post-send job")]
     public void OnlyTheNamedRoutesAndTheJob_BuildAnOwnerLookupCache()
@@ -138,8 +224,18 @@ public class RequestOwnerLookupCacheCallerGuardTests
     [Fact(DisplayName = "Task 166: only the filing route asks the external-team family walk's queries of one level together")]
     public void OnlyTheFilingRoute_TurnsTheParallelFamilyWalkOn()
     {
-        var optIns = SourceScan.ServerSourceFiles()
-            .Select(file => (File: SourceScan.Relative(file).Replace('\\', '/'), Count: ParallelOptIns(SourceScan.ReadText(file))))
+        var sources = SourceScan.ServerSourceFiles()
+            .Select(file => (File: SourceScan.Relative(file).Replace('\\', '/'), Text: SourceScan.ReadText(file)))
+            .ToList();
+        var methods = sources.Where(s => NamesTheOptIn(s.Text)).SelectMany(s => OptInMethods(s.Text)).Distinct().ToList();
+        Assert.Contains(methods, m => m.Name == "DescendantsAsync");
+        Assert.Contains(methods, m => m.Name == "RefileCommunicationAsync");
+
+        // Only a file that names the opt-in, or calls a method that takes it, can turn it on.
+        var names = methods.Select(m => m.Name).Distinct().ToList();
+        var optIns = sources
+            .Where(s => NamesTheOptIn(s.Text) || names.Exists(n => s.Text.Contains(n, StringComparison.Ordinal)))
+            .Select(s => (s.File, Count: ParallelOptIns(s.Text, methods)))
             .Where(f => f.Count > 0)
             .ToList();
 
@@ -147,21 +243,57 @@ public class RequestOwnerLookupCacheCallerGuardTests
             "The parallel family walk is agreed for PATCH /api/communications/{id}/filing only (task 166); every other caller and the "
             + "two-minute share job walk serially. Expected one opt-in in " + AllowedParallelWalk + ", found: "
             + (optIns.Count == 0 ? "none" : string.Join(", ", optIns.Select(o => $"{o.File} ({o.Count})"))));
+
+        static bool NamesTheOptIn(string text) =>
+            text.Contains("parallelFamilyProbes", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("parallelProbes", StringComparison.OrdinalIgnoreCase);
     }
 
-    [Fact(DisplayName = "Task 166 guard controls: an opt-in is counted; a default, a pass-through, a test of the value and a comment are not")]
-    public void Control_ParallelOptIns()
+    [Theory(DisplayName = "Task 166 guard control (must fire): the parallel walk turned on, however it is written")]
+    [InlineData("await engine.SyncFamiliesAsync(anchors, t, ct, parallelProbes: true);")]
+    [InlineData("RefileCommunicationAsync(id, parallelFamilyProbes :\n    true);")]
+    [InlineData("RefileCommunicationAsync(id, parallelFamilyProbes: !false);")]
+    [InlineData("RefileCommunicationAsync(id, parallelFamilyProbes: options.Fast);")]
+    [InlineData("RefileCommunicationAsync(id, parallelFamilyProbes: request?.ParallelFamilyProbes ?? true);")]
+    [InlineData("var r = new RecordReparent { ParallelFamilyProbes = true };")]
+    [InlineData("var r = request with { ParallelFamilyProbes = (1 == 1) };")]
+    [InlineData("request.ParallelFamilyProbes = !request.ParallelFamilyProbes;")]
+    [InlineData("bool parallelFamilyProbes = !false; Walk(parallelFamilyProbes: parallelFamilyProbes);")]
+    [InlineData("engine.Walk(start, ct, true);")]
+    [InlineData("engine.Walk(start, ct, !false);")]
+    [InlineData("engine?.Walk(start, ct, true, 5);")]
+    public void Control_ParallelOptIns_MustFire(string statement) =>
+        Assert.Equal(1, ParallelOptIns(InAMethod(statement), OptInMethods(WalkDeclaration).ToList()));
+
+    [Theory(DisplayName = "Task 166 guard control (must not fire): off, passed on, read, commented out, or another method")]
+    [InlineData("Walk(parallelFamilyProbes: parallelFamilyProbes);")]
+    [InlineData("Walk(parallelFamilyProbes: false);")]
+    [InlineData("var r = new RecordReparent { ParallelFamilyProbes = request.ParallelFamilyProbes };")]
+    [InlineData("var r = new RecordReparent { ParallelFamilyProbes = request?.ParallelFamilyProbes ?? false };")]
+    [InlineData("if (parallelProbes == true) { }")]
+    [InlineData("// parallelProbes: true")]
+    [InlineData("engine.Walk(start, ct);")]
+    [InlineData("engine.Walk(start, ct, parallelProbes);")]
+    [InlineData("engine.Walk(start, ct, false, 5);")]
+    [InlineData("engine.Other(start, ct, true);")]
+    public void Control_ParallelOptIns_MustNotFire(string statement) =>
+        Assert.Equal(0, ParallelOptIns(InAMethod(statement), OptInMethods(WalkDeclaration).ToList()));
+
+    [Fact(DisplayName = "Task 166 guard control: a parameter or property that is on by default counts; off by default does not")]
+    public void Control_ParallelOptIns_Defaults()
     {
-        Assert.Equal(1, ParallelOptIns("await engine.SyncFamiliesAsync(anchors, t, ct, parallelProbes: true);"));
-        Assert.Equal(1, ParallelOptIns("RefileCommunicationAsync(id, parallelFamilyProbes :\n    true);"));
-        Assert.Equal(1, ParallelOptIns("new RecordReparent { ParallelFamilyProbes = true }"));
-
-        Assert.Equal(0, ParallelOptIns("bool parallelFamilyProbes = false)"));
-        Assert.Equal(0, ParallelOptIns("parallelFamilyProbes: parallelFamilyProbes);"));
-        Assert.Equal(0, ParallelOptIns("ParallelFamilyProbes = request.ParallelFamilyProbes,"));
-        Assert.Equal(0, ParallelOptIns("if (parallelProbes == true) { }"));
-        Assert.Equal(0, ParallelOptIns("// parallelProbes: true"));
+        Assert.Equal(new OptInMethod("Walk", 2, 2, 4), Assert.Single(OptInMethods(WalkDeclaration)));
+        Assert.Equal(0, ParallelOptIns(WalkDeclaration));
+        Assert.Equal(1, ParallelOptIns(WalkDeclaration.Replace("parallelProbes = false", "parallelProbes = true", StringComparison.Ordinal)));
+        Assert.Equal(0, ParallelOptIns("class R { internal bool ParallelFamilyProbes { get; init; } }"));
+        Assert.Equal(1, ParallelOptIns("class R { internal bool ParallelFamilyProbes { get; init; } = true; }"));
+        Assert.Equal(1, ParallelOptIns("class R { internal bool ParallelFamilyProbes => true; }"));
     }
+
+    private const string WalkDeclaration =
+        "class Engine { void Walk(string start, CancellationToken ct, bool parallelProbes = false, int most = 1) { } }";
+
+    private static string InAMethod(string statement) => "class C { void M() {\n" + statement + "\n} }";
 
     [Fact(DisplayName = "ISS-010 D1 guard control (must fire): a build or a hand-over in any other file is counted")]
     public void Control_ACallElsewhere_IsCounted()

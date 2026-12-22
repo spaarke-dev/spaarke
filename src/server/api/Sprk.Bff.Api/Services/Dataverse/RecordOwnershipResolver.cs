@@ -316,7 +316,10 @@ internal sealed record UnfiledCommunicationFacts(Guid CommunicationId, Guid? Cre
 /// other callers of that handler (the document PUT, the invoice submission), every other re-file writer and the jobs hand none
 /// and read as before, and the reconciler's own pass (<c>SecureChildReconciler.Pass</c>) keeps its own instance, never this
 /// one. "Is this team (or this row's owner) the Secure Record owner team" (<c>IsSecureOwnerTeamAsync</c>,
-/// <c>IsSecureTeamOwnedAsync</c>) is still asked each time: those readers take no instance (review F4).</para>
+/// <c>IsSecureTeamOwnedAsync</c>) is still asked each time: those readers take no instance (review F4). Only a request's instance
+/// is accepted there (<see cref="RequireRequestScoped"/>).
+/// Accepted limit (uac-r2): if an administrator replaces the Secure Record owner team while such a request runs, the request
+/// finishes on the answer it read first, and the two-minute share job corrects the shares.</para>
 /// <para><b>What is kept.</b> In a request's instance, only a successful, non-empty answer: a fault, a cancellation, "not found", "ambiguous" and a
 /// refusal are removed (the exact entry, <c>TryRemove</c> of that key and instance) before the reader returns or rethrows, so the
 /// next read goes to the wire and a misconfiguration refuses the same way on every create. A pass keeps every R1 and R4 answer
@@ -393,6 +396,18 @@ public sealed class RecordOwnerLookupCache
     /// <summary>True for a request's instance (<see cref="ForRequest"/>, or a job run's, <see cref="ForJobRun"/>): only the R1, R2 and R4 configuration reads are kept, by the
     /// request rule; the acting user's own path (<c>ResolveFromUserAsync</c>) takes R1 and R4 from a request's instance only.</summary>
     internal bool RequestScoped { get; }
+
+    /// <summary>
+    /// Task 166 (uac-r2 review): <paramref name="cache"/> as given, or a throw when it is a pass's (<c>new RecordOwnerLookupCache()</c>),
+    /// which keeps "not found" and "is this communication filed". The change of a communication's filing must never read either
+    /// from an earlier answer, so every place that takes its cache asks this first, before anything is written.
+    /// <see langword="null"/> (each read is asked) passes.
+    /// </summary>
+    internal static RecordOwnerLookupCache? RequireRequestScoped(RecordOwnerLookupCache? cache) =>
+        cache is null or { RequestScoped: true }
+            ? cache
+            : throw new ArgumentException(
+                "Only a request's owner lookup cache (RecordOwnerLookupCache.ForRequest) may be used here, never a pass's.", nameof(cache));
 
     private readonly ConcurrentDictionary<string, Lazy<Task<(Guid? Id, bool Ambiguous)>>> _secureBusinessUnits = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<Guid, Lazy<Task<RecordOwnerResolution>>> _defaultOwnerTeams = new();
@@ -1424,7 +1439,12 @@ public sealed record RecordReparent
     /// it to each document it re-files. Never a parent, an owner, a version, a share or a caller-access answer: those are read
     /// each time. <see langword="null"/> (every other writer and job): every read is asked, as before.
     /// </summary>
-    internal RecordOwnerLookupCache? LookupCache { get; init; }
+    /// <remarks>A pass's cache is refused (<see cref="RecordOwnerLookupCache.RequireRequestScoped"/>).</remarks>
+    internal RecordOwnerLookupCache? LookupCache
+    {
+        get;
+        init => field = RecordOwnerLookupCache.RequireRequestScoped(value);
+    }
 
     /// <summary>
     /// Task 166: the family walk after the mirror's re-file of a document may ask one level's probes together

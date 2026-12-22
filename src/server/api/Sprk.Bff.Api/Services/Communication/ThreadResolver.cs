@@ -962,6 +962,7 @@ public sealed class ThreadResolver : IThreadResolver
         Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups,
         CancellationToken ct = default)
     {
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache.RequireRequestScoped(ownerLookups);
         try
         {
             var columns = MessageRegardingColumns();

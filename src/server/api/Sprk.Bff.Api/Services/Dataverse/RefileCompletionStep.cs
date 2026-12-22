@@ -56,6 +56,7 @@ internal static class RefileCompletionStep
         RecordOwnerLookupCache? ownerLookups = null,
         bool parallelFamilyProbes = false)
     {
+        RecordOwnerLookupCache.RequireRequestScoped(ownerLookups);
         var restamp = await restamper.AfterWriteAsync(entity, id, columnsWritten, CancellationToken.None).ConfigureAwait(false);
         if (!restamp.Complete)
         {

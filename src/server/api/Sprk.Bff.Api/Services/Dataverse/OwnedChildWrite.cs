@@ -2464,6 +2464,8 @@ internal static class OwnedChildWrite
         RecordOwnerLookupCache? ownerLookups = null,
         bool parallelFamilyProbes = false)
     {
+        RecordOwnerLookupCache.RequireRequestScoped(ownerLookups);
+
         // The core record pair is fixed after create on BFF update paths (RecordTableRule.FixedAfterCreateColumns): asked on the
         // item's shape alone, before any read or write, so the re-file core holds it for any table a caller passes. Nothing written.
         if (Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.RefuseFixedAfterCreateColumns(table, item.Columns) is { } fixedRefusal)
@@ -2726,6 +2728,7 @@ internal static class OwnedChildWrite
         RecordOwnerLookupCache? ownerLookups = null,
         bool parallelFamilyProbes = false)
     {
+        RecordOwnerLookupCache.RequireRequestScoped(ownerLookups);
         ArgumentNullException.ThrowIfNull(item);
         ArgumentNullException.ThrowIfNull(patch);
 
