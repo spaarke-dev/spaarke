@@ -8,6 +8,7 @@ using System.Xml.Linq;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Ai.Context;
@@ -370,7 +371,21 @@ public sealed class SignalReadService
     private readonly ICallerSystemUserResolver _callerResolver;
     private readonly ISystemUserIdentityResolver _systemUsers;
     private readonly IReadOnlyList<IWorkItemClaimHandler> _claimHandlers;
+    private readonly IHttpContextAccessor _requests;
 
+    /// <summary>Builds the reader.</summary>
+    /// <remarks><paramref name="requests"/> (#4155): the request whose services hold THE internal plane's document narrowing seam, which
+    /// <see cref="InternalPlaneDocumentNarrowing.NarrowForExternalCallerAsync"/> resolves from it. Component justification (CLAUDE.md
+    /// section 11). Existing: <c>IHttpContextAccessor</c> is already registered unconditionally by <c>AddSignals</c> (for the intake claim
+    /// handler) and is how the other request services that reach a narrowing helper get their request. Extension: the narrowing helper
+    /// takes an <c>HttpContext</c> and this reader is called with a principal only, by three hosts (the worklist route, the MCP tools,
+    /// the finance alert reader), so passing the context through every caller would change three call chains for one read. Cost of doing
+    /// nothing: a caller who is not an internal systemuser reads the label of a worklist evidence line whose document the document routes
+    /// hide from them. Required: every construction supplies it (DI, and the tests that build the reader directly). An accessor with no
+    /// current request (a host that reads outside one) is still possible: then a narrowed caller's document witnesses, and the analysis
+    /// witnesses that derive from a document, are withheld (fail closed). An analysis on no service request and with no document link
+    /// needs no document decision and is kept, as <see cref="AnalysisAuthorizationFilter.IsAnalysisDocumentHiddenFromCallerAsync"/>
+    /// keeps it. An internal caller is unaffected.</remarks>
     public SignalReadService(
         IDataverseUserClient user,
         IGenericEntityService entities,
@@ -382,9 +397,11 @@ public sealed class SignalReadService
         ISystemUserIdentityResolver systemUsers,
         TimeProvider clock,
         ILogger<SignalReadService> logger,
+        IHttpContextAccessor requests,
         IEnumerable<IWorkItemClaimHandler>? claimHandlers = null)
     {
         _claimHandlers = claimHandlers?.ToList() ?? [];
+        _requests = requests ?? throw new ArgumentNullException(nameof(requests));
         _records = records ?? throw new ArgumentNullException(nameof(records));
         _earlierInvoices = earlierInvoices ?? throw new ArgumentNullException(nameof(earlierInvoices));
         _callerResolver = callerResolver ?? throw new ArgumentNullException(nameof(callerResolver));
@@ -617,11 +634,15 @@ public sealed class SignalReadService
             // removes the text of every line whose ref is not a witness, which is every billing line.
             // (11), started here: for every set but Decided the policy ids of the returned rows are fixed from here on (steps 9 to 10 change
             // no row's policy and drop none), so the BFF's policy read runs beside them. Applied, and its fault judged, at (11), as before.
+            // #4155: whether the caller is external or unknown is asked at most ONCE per request: (11)'s enrichment and (9)'s external
+            // narrowing of the witnesses share the one answer (so an internal caller costs no second lookup). (11) judges a fault as before.
+            var callerIsExternalOrUnknown = new Lazy<Task<bool>>(
+                () => IsExternalOrUnknownCallerAsync(_callerResolver, _systemUsers, user, _logger, ct));
             var admitted = visible;
             Task<Dictionary<Guid, PolicyColumns>?>? policyRead = null;
             if (set != WorklistSet.Decided)
             {
-                policyRead = gate.RunAsync(c => ReadPolicyColumnsAsync(admitted, user, c), ct);
+                policyRead = gate.RunAsync(c => ReadPolicyColumnsAsync(admitted, callerIsExternalOrUnknown, c), ct);
                 started.Add(policyRead);
             }
 
@@ -632,7 +653,7 @@ public sealed class SignalReadService
             started.Add(lineInvoicesRead);
 
             var duplicates = DuplicateQuotesOf(visible);
-            visible = await ApplyWitnessRuleAsync(visible, gate, ct).ConfigureAwait(false);
+            visible = await ApplyWitnessRuleAsync(visible, callerIsExternalOrUnknown, gate, ct).ConfigureAwait(false);
             var lineInvoices = await lineInvoicesRead.ConfigureAwait(false);
 
             // (9b) D-176 (task 157): a Duplicate keeps its earlier-invoice detail only when the caller's own read returns that invoice;
@@ -670,7 +691,7 @@ public sealed class SignalReadService
             // (11) D-185 (task 163, #2285): the policy short name, work type and severity of the rows that are returned, read as the
             // BFF. A read fault is caught below as "fault" (503): severity ranks the list, so rows are never returned without it.
             var policies = policyRead is null
-                ? await ReadPolicyColumnsAsync(visible, user, ct).ConfigureAwait(false)
+                ? await ReadPolicyColumnsAsync(visible, callerIsExternalOrUnknown, ct).ConfigureAwait(false)
                 : await policyRead.ConfigureAwait(false);
             visible = WithPolicyColumns(visible, policies);
 
@@ -1119,9 +1140,11 @@ public sealed class SignalReadService
     /// what their own read returned (the same blanks as the caller-run link gave), so the BFF read never shows them more than their own read did.
     /// </summary>
     /// <remarks>Task 222 (D): read (<see cref="ReadPolicyColumnsAsync"/>) and applied (<see cref="WithPolicyColumns"/>) in two halves, so
-    /// the read can run beside steps (9) to (10); the rule is unchanged.</remarks>
+    /// the read can run beside steps (9) to (10); the rule is unchanged. #4155: <paramref name="callerIsExternalOrUnknown"/> is the
+    /// request's one <see cref="IsExternalOrUnknownCallerAsync"/> call, shared with step (9)'s external narrowing of the witnesses; its
+    /// answer, and the fault it throws here, are unchanged.</remarks>
     private async Task<Dictionary<Guid, PolicyColumns>?> ReadPolicyColumnsAsync(
-        IReadOnlyList<VisibleRow> visible, ClaimsPrincipal? user, CancellationToken ct)
+        IReadOnlyList<VisibleRow> visible, Lazy<Task<bool>> callerIsExternalOrUnknown, CancellationToken ct)
     {
         var ids = visible.Select(v => v.Row.PolicyId).Where(id => id is { } g && g != Guid.Empty).Select(id => id!.Value).Distinct().ToArray();
         if (ids.Length == 0)
@@ -1131,7 +1154,7 @@ public sealed class SignalReadService
 
         // D-185 (uac-r2 condition): a caller who is external or unknown gets no enrichment and no sprk_policy query. Their rows keep what
         // the caller-run read carried (blank name and work type, severity unknown, ranked last), as when the link was caller-run.
-        if (await IsExternalOrUnknownCallerAsync(_callerResolver, _systemUsers, user, _logger, ct).ConfigureAwait(false))
+        if (await callerIsExternalOrUnknown.Value.ConfigureAwait(false))
         {
             return null;
         }
@@ -2221,9 +2244,11 @@ public sealed class SignalReadService
     /// otherwise both are removed and the line carries <c>"withheld": true</c> (kind, ref, tier, as-of and clause stay). A context line
     /// (a witness-table ref with no clause) in that case is left out of the response instead, in the order of the rest. A fault in
     /// either judgement withholds every such line (fail closed; the list itself is unchanged). Stored evidence that is not a JSON array
-    /// is returned as null: what it holds cannot be judged line by line.
+    /// is returned as null: what it holds cannot be judged line by line. #4155: for a caller who is not an internal systemuser, a witness
+    /// the external narrowing hides counts as one the caller's read did not return (<see cref="NarrowedForExternalCallerAsync"/>).
     /// </summary>
-    private async Task<List<VisibleRow>> ApplyWitnessRuleAsync(List<VisibleRow> rows, DataverseConcurrencyGate gate, CancellationToken ct)
+    private async Task<List<VisibleRow>> ApplyWitnessRuleAsync(
+        List<VisibleRow> rows, Lazy<Task<bool>> callerIsExternalOrUnknown, DataverseConcurrencyGate gate, CancellationToken ct)
     {
         var parsed = new Dictionary<Guid, JsonArray?>();
         var asked = new List<(Guid SignalId, IReadOnlyList<string> References)>();
@@ -2252,7 +2277,8 @@ public sealed class SignalReadService
         IReadOnlyDictionary<Guid, IReadOnlySet<string>>? shown = new Dictionary<Guid, IReadOnlySet<string>>();
         if (asked.Count > 0)
         {
-            var readable = await WitnessesTheCallerReadsAsync(asked.SelectMany(a => a.References), gate, ct).ConfigureAwait(false);
+            var readable = await WitnessesTheCallerReadsAsync(asked.SelectMany(a => a.References), callerIsExternalOrUnknown, gate, ct)
+                .ConfigureAwait(false);
             shown = readable is null
                 ? null
                 : await gate.RunAsync(c => _families.WitnessDetailShownOnReadAsync(asked, readable, c), ct).ConfigureAwait(false);
@@ -2331,7 +2357,8 @@ public sealed class SignalReadService
     /// entity set and key come from uac-r2's lineage (<see cref="SecureChildLineage"/>), the only tables a witness can name. A table
     /// the caller has no Read on (403) returns none of its rows. Any other failure (a 5xx, throttling, an unparseable body, an
     /// exception) returns null: the caller then withholds every detail on the page, and the list itself is unchanged (fail closed,
-    /// logged at Warning with the table and the error code only).
+    /// logged at Warning with the table and the error code only). #4155: the rows it returns are then narrowed for a caller who is not an
+    /// internal systemuser (<see cref="NarrowedForExternalCallerAsync"/>); an internal caller's set is returned as read.
     /// </summary>
     /// <remarks>Component justification (CLAUDE.md section 11). Existing: the core-record and subject reads above (batched caller
     /// reads through <see cref="IDataverseUserClient"/>, <see cref="InFilter"/>). Extension: they read core and subject tables, never
@@ -2339,7 +2366,7 @@ public sealed class SignalReadService
     /// sees the subject and sender of a communication they cannot open (re-filed to another business unit's matter, or unfiled and
     /// privately owned), contrary to D-142.</remarks>
     private async Task<IReadOnlySet<(string Table, Guid Id)>?> WitnessesTheCallerReadsAsync(
-        IEnumerable<string> references, DataverseConcurrencyGate gate, CancellationToken ct)
+        IEnumerable<string> references, Lazy<Task<bool>> callerIsExternalOrUnknown, DataverseConcurrencyGate gate, CancellationToken ct)
     {
         var readable = new HashSet<(string Table, Guid Id)>();
 
@@ -2404,7 +2431,278 @@ public sealed class SignalReadService
             }
         }
 
-        return readable;
+        return await NarrowedForExternalCallerAsync(readable, callerIsExternalOrUnknown, gate, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>#4155: what a witness table's rows need, beyond the caller's own read, before a caller who is not an internal systemuser
+    /// keeps their detail (<see cref="ExternalWitnessRules"/>).</summary>
+    internal enum ExternalWitnessRule
+    {
+        /// <summary>Never kept for such a caller: no decision of the internal plane can show it to them.</summary>
+        Withheld = 0,
+
+        /// <summary>THE internal plane's document narrowing (<see cref="InternalPlaneDocumentNarrowing.NarrowForExternalCallerAsync"/>)
+        /// returns the document as visible.</summary>
+        DocumentNarrowing = 1,
+
+        /// <summary>The analysis routes' withholding (<see cref="AnalysisAuthorizationFilter.IsAnalysisDocumentHiddenFromCallerAsync"/>):
+        /// not on a service request, and every document it derives from shown by the document narrowing.</summary>
+        AnalysisWithholding = 2,
+    }
+
+    /// <summary>#4155: the explicit entries of <see cref="ExternalWitnessRules"/>. Declared BEFORE it: static fields are initialised in
+    /// textual order, so this one is set when <see cref="BuildExternalWitnessRules"/> runs for it.</summary>
+    private static readonly IReadOnlyDictionary<string, ExternalWitnessRule> ListedExternalWitnessRules =
+        new Dictionary<string, ExternalWitnessRule>(StringComparer.Ordinal)
+        {
+            ["sprk_document"] = ExternalWitnessRule.DocumentNarrowing,
+            ["sprk_analysis"] = ExternalWitnessRule.AnalysisWithholding,
+
+            // Predicate: an own-row rule not reused here.
+            ["sprk_communication"] = ExternalWitnessRule.Withheld,
+            ["sprk_communicationthread"] = ExternalWitnessRule.Withheld,
+            ["sprk_invoice"] = ExternalWitnessRule.Withheld,
+
+            // Document text with no reusable decision of its own.
+            ["sprk_analysisoutput"] = ExternalWitnessRule.Withheld,
+
+            // None: inherited taint (Restricted roots, hidden lineage parents) applies, which the caller's own read does not.
+            ["sprk_agreement"] = ExternalWitnessRule.Withheld,
+            ["sprk_billingevent"] = ExternalWitnessRule.Withheld,
+            ["sprk_budget"] = ExternalWitnessRule.Withheld,
+            ["sprk_budgetrevision"] = ExternalWitnessRule.Withheld,
+            ["sprk_budgetbucket"] = ExternalWitnessRule.Withheld,
+            ["sprk_communicationattachment"] = ExternalWitnessRule.Withheld,
+            ["sprk_communicationparticipant"] = ExternalWitnessRule.Withheld,
+            ["sprk_decisionrecord"] = ExternalWitnessRule.Withheld,
+            ["sprk_event"] = ExternalWitnessRule.Withheld,
+            ["sprk_eventlog"] = ExternalWitnessRule.Withheld,
+            ["sprk_fileversion"] = ExternalWitnessRule.Withheld,
+            ["sprk_invoicesubmission"] = ExternalWitnessRule.Withheld,
+            ["sprk_invoiceapproval"] = ExternalWitnessRule.Withheld,
+            ["sprk_externalidentifier"] = ExternalWitnessRule.Withheld,
+            ["sprk_invoicecorrection"] = ExternalWitnessRule.Withheld,
+            ["sprk_kpiassessment"] = ExternalWitnessRule.Withheld,
+            ["sprk_memo"] = ExternalWitnessRule.Withheld,
+            ["sprk_reportcard"] = ExternalWitnessRule.Withheld,
+            ["sprk_signal"] = ExternalWitnessRule.Withheld,
+            ["sprk_spendsignal"] = ExternalWitnessRule.Withheld,
+            ["sprk_spendsnapshot"] = ExternalWitnessRule.Withheld,
+            ["sprk_todo"] = ExternalWitnessRule.Withheld,
+        };
+
+    /// <summary>
+    /// #4155 (agreed with unified-access-control-r2): the CLOSED map from every witness table (every <see cref="SecureChildLineage.Children"/>
+    /// key, the only tables <see cref="SignalSuppressionService.WitnessOf"/> can name) to the internal plane's existing decision for a
+    /// caller who is not an internal systemuser. A table with no entry is withheld; a test fails when a lineage table has none. The
+    /// <see cref="ExternalMarkerKind.Never"/> and <see cref="ExternalMarkerKind.HardDeny"/> entries are taken from the registry's own
+    /// markers, never named again here (uac-r2 191b: the registry is the one table-to-marker map).
+    /// <list type="bullet">
+    /// <item><c>sprk_document</c>: THE document narrowing, as the document routes apply it.</item>
+    /// <item><c>sprk_analysis</c>: the analysis routes' withholding (its documents, its service request).</item>
+    /// <item>Every other table is withheld. <see cref="ExternalMarkerKind.Never"/> and <see cref="ExternalMarkerKind.HardDeny"/> tables are
+    /// never externally visible. The <see cref="ExternalMarkerKind.Predicate"/> tables other than the document (the communication, its
+    /// thread, the invoice) have an own-row rule this read does not reuse here. The <see cref="ExternalMarkerKind.None"/> tables are NOT
+    /// "the caller's read decides": the external plane hides such a row when a root it is filed under is Restricted or a lineage parent
+    /// is hidden (<c>ExternalVisibility</c>, the taint closure), which the caller's own read does not apply. The analysis output
+    /// carries a document's text with no reusable decision of its own.</item>
+    /// </list>
+    /// </summary>
+    /// <remarks>Known limit: a <see cref="ExternalMarkerKind.None"/> lineage table is withheld from every caller who is not an internal
+    /// systemuser, even where the external plane would show its row. If a future external need for such a table arises, that table is
+    /// added here explicitly, through <c>AppOnlyExternalVisibility</c>'s decision for it, with its own access review; it is never
+    /// opened by default.</remarks>
+    internal static readonly FrozenDictionary<string, ExternalWitnessRule> ExternalWitnessRules =
+        BuildExternalWitnessRules(SecureChildLineage.Children.Values.Select(t => (t.LogicalName, t.External.Kind)));
+
+    /// <summary>
+    /// #4155: <see cref="ExternalWitnessRules"/> from the explicit entries and the registry's markers (<paramref name="registryMarkers"/>:
+    /// each lineage table and its <see cref="ExternalMarkerKind"/>). Every <see cref="ExternalMarkerKind.Never"/> or
+    /// <see cref="ExternalMarkerKind.HardDeny"/> table not already listed is added as <see cref="ExternalWitnessRule.Withheld"/>; a
+    /// table that is both listed and so marked keeps its listed entry, so a registry re-marking never throws at type initialisation.
+    /// </summary>
+    internal static FrozenDictionary<string, ExternalWitnessRule> BuildExternalWitnessRules(
+        IEnumerable<(string Table, ExternalMarkerKind Kind)> registryMarkers)
+    {
+        var rules = new Dictionary<string, ExternalWitnessRule>(ListedExternalWitnessRules, StringComparer.Ordinal);
+        foreach (var (table, kind) in registryMarkers)
+        {
+            // Never / HardDeny: never externally visible, by the registry's own markers.
+            if (kind is ExternalMarkerKind.Never or ExternalMarkerKind.HardDeny)
+            {
+                rules.TryAdd(table, ExternalWitnessRule.Withheld);
+            }
+        }
+
+        return rules.ToFrozenDictionary(StringComparer.Ordinal);
+    }
+
+    /// <summary>The document narrowing's log label for the worklist's witnesses (no ids).</summary>
+    private const string WitnessNarrowingSurface = "worklist-witnesses";
+
+    /// <summary>
+    /// #4155: <paramref name="readable"/> (the witnesses the caller's own read returned) narrowed for a caller who is not an internal
+    /// systemuser, by the internal plane's EXISTING decisions (<see cref="ExternalWitnessRules"/>); nothing of those rules is copied here.
+    /// A witness it removes is then judged exactly as one the caller cannot read (NFR-01: the same withheld clause line, the same left-out
+    /// context line; nothing tells the two apart).
+    /// <list type="bullet">
+    /// <item>Who: <see cref="IsExternalOrUnknownCallerAsync"/>'s answer, the one the policy enrichment uses. A lookup that FAILS counts as
+    /// external here (fail closed, as <see cref="InternalPlaneDocumentNarrowing"/>). An internal caller's set is returned unchanged and
+    /// nothing more is read; an empty set asks nothing.</item>
+    /// <item>Analyses: ONE app-only read of their <see cref="AnalysisAuthorizationFilter.AnalysisWithholdingColumns"/> (in lists of at most
+    /// <see cref="WitnessIdChunk"/> ids), judged by the analysis routes' own pieces. A row that does not come back is withheld.</item>
+    /// <item>Documents: ONE narrowing call over the document witnesses and the analyses' documents together.</item>
+    /// <item>A fault in either withholds every witness that depends on it (fail closed), logged at Warning with the table and the error
+    /// type only (ADR-015: no ids, no text); the list itself is unchanged.</item>
+    /// </list>
+    /// </summary>
+    private async Task<IReadOnlySet<(string Table, Guid Id)>> NarrowedForExternalCallerAsync(
+        HashSet<(string Table, Guid Id)> readable, Lazy<Task<bool>> callerIsExternalOrUnknown, DataverseConcurrencyGate gate,
+        CancellationToken ct)
+    {
+        if (readable.Count == 0)
+        {
+            return readable;
+        }
+
+        bool narrowed;
+        try
+        {
+            narrowed = await callerIsExternalOrUnknown.Value.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(SuppressionEvents.WitnessReadFailed,
+                "Signal read: the caller's external flag could not be read ({ExceptionType}); the witnesses are narrowed as for an external caller (#4155, fail closed).",
+                ex.GetType().Name);
+            narrowed = true;
+        }
+
+        if (!narrowed)
+        {
+            return readable;
+        }
+
+        var documents = new HashSet<Guid>();
+        var analyses = new HashSet<Guid>();
+        foreach (var (table, id) in readable)
+        {
+            switch (ExternalWitnessRules.GetValueOrDefault(table, ExternalWitnessRule.Withheld))
+            {
+                case ExternalWitnessRule.DocumentNarrowing:
+                    documents.Add(id);
+                    break;
+                case ExternalWitnessRule.AnalysisWithholding:
+                    analyses.Add(id);
+                    break;
+            }
+        }
+
+        var analysisDocuments = analyses.Count == 0
+            ? new Dictionary<Guid, IReadOnlyList<Guid>>()
+            : await gate.RunAsync(c => AnalysisDocumentsAsync(analyses, c), ct).ConfigureAwait(false);
+        var asked = documents.Concat(analysisDocuments.Values.SelectMany(d => d)).ToHashSet();
+        var shown = asked.Count == 0
+            ? new HashSet<Guid>()
+            : await gate.RunAsync(c => VisibleWitnessDocumentsAsync(asked, c), ct).ConfigureAwait(false);
+
+        var kept = new HashSet<(string Table, Guid Id)>();
+        foreach (var witness in readable)
+        {
+            var keep = ExternalWitnessRules.GetValueOrDefault(witness.Table, ExternalWitnessRule.Withheld) switch
+            {
+                ExternalWitnessRule.DocumentNarrowing => shown.Contains(witness.Id),
+                ExternalWitnessRule.AnalysisWithholding =>
+                    analysisDocuments.TryGetValue(witness.Id, out var derivedFrom) && derivedFrom.All(shown.Contains),
+                _ => false,
+            };
+            if (keep)
+            {
+                kept.Add(witness);
+            }
+        }
+
+        if (kept.Count != readable.Count)
+        {
+            _logger.LogInformation(
+                "Signal read: {Count} of {Total} witness(es) the caller reads are withheld from a caller who is not an internal systemuser (#4155).",
+                readable.Count - kept.Count, readable.Count);
+        }
+
+        return kept;
+    }
+
+    /// <summary>
+    /// #4155: each analysis of <paramref name="analysisIds"/> the analysis routes would NOT withhold for its service request, with the
+    /// documents it derives from (<see cref="AnalysisAuthorizationFilter.IsOnServiceRequest"/>,
+    /// <see cref="AnalysisAuthorizationFilter.DocumentIdsOf"/>). One app-only read of
+    /// <see cref="AnalysisAuthorizationFilter.AnalysisWithholdingColumns"/>, as those routes read them. An analysis that is on a service
+    /// request or does not come back is absent (withheld); a read fault returns none (every analysis withheld).
+    /// </summary>
+    private async Task<Dictionary<Guid, IReadOnlyList<Guid>>> AnalysisDocumentsAsync(IReadOnlyCollection<Guid> analysisIds, CancellationToken ct)
+    {
+        var found = new Dictionary<Guid, IReadOnlyList<Guid>>();
+        try
+        {
+            foreach (var chunk in analysisIds.Chunk(WitnessIdChunk))
+            {
+                var query = new QueryExpression(AnalysisAuthorizationFilter.AnalysisEntityLogicalName)
+                {
+                    ColumnSet = new ColumnSet(AnalysisAuthorizationFilter.AnalysisWithholdingColumns),
+                };
+                query.Criteria.AddCondition(
+                    $"{AnalysisAuthorizationFilter.AnalysisEntityLogicalName}id", ConditionOperator.In, chunk.Cast<object>().ToArray());
+                var rows = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+                foreach (var row in rows.Entities.Where(e => chunk.Contains(e.Id)))
+                {
+                    if (!AnalysisAuthorizationFilter.IsOnServiceRequest(row))
+                    {
+                        found[row.Id] = AnalysisAuthorizationFilter.DocumentIdsOf(row);
+                    }
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(SuppressionEvents.WitnessReadFailed,
+                "Signal read: the external narrowing of {Table} witnesses faulted ({ExceptionType}); those witnesses are withheld (#4155, fail closed).",
+                AnalysisAuthorizationFilter.AnalysisEntityLogicalName, ex.GetType().Name);
+            return new();
+        }
+
+        return found;
+    }
+
+    /// <summary>
+    /// #4155: the documents of <paramref name="documentIds"/> THE internal plane's document narrowing shows a caller who is not an internal
+    /// systemuser (<see cref="InternalPlaneDocumentNarrowing.NarrowForExternalCallerAsync"/>: ONE call). No request to resolve the seam
+    /// from, or a narrowing that could not decide, shows none.
+    /// </summary>
+    private async Task<HashSet<Guid>> VisibleWitnessDocumentsAsync(IReadOnlyCollection<Guid> documentIds, CancellationToken ct)
+    {
+        if (_requests.HttpContext is not { } request)
+        {
+            _logger.LogWarning(SuppressionEvents.WitnessReadFailed,
+                "Signal read: the external narrowing of {Table} witnesses could not run ({ErrorCode}); those witnesses are withheld (#4155, fail closed).",
+                "sprk_document", "no-request");
+            return [];
+        }
+
+        var visibility = await InternalPlaneDocumentNarrowing.NarrowForExternalCallerAsync(
+            request, documentIds.Select(id => (string?)id.ToString("D")), WitnessNarrowingSurface, _logger, ct).ConfigureAwait(false);
+        if (visibility.Faulted)
+        {
+            _logger.LogWarning(SuppressionEvents.WitnessReadFailed,
+                "Signal read: the external narrowing of {Table} witnesses failed ({ErrorCode}); those witnesses are withheld (#4155, fail closed).",
+                "sprk_document", "narrowing-faulted");
+            return [];
+        }
+
+        return [.. documentIds.Where(id => visibility.IsShown(id.ToString("D")))];
     }
 
     // ---------------------------------------------------------------------------------------------------------------
