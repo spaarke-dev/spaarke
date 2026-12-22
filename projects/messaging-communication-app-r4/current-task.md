@@ -1,17 +1,17 @@
 # Current Task State — messaging-communication-app-r4
 
-> **Last Updated**: 2026-12-15 (#4314 merged fdddc903f8, #4211/#4212 closed; task 030 UAT in progress, gate ON; 16/18 tasks done)
+> **Last Updated**: 2026-12-22 (task 030 done; 17/18 tasks done; only 090 left)
 > **Recovery**: self-contained; read this, then project `CLAUDE.md`, `tasks/TASK-INDEX.md`, `spec.md`.
 
 ## Quick Recovery
 
 | Field | Value |
 |---|---|
-| **Active task** | **Task 030 — attachments UAT on dev (in progress).** Dev BFF build 89 (884d3aa147) carries 004 + #3880; PCF 1.18.16 and the Console (`sprk_spaarkeai`, 2026-12-15 11:00) carry the attach code (f9b4a81f42). Gate ON since 17:48:31Z (uac-r2, owner go in its session; health PASS). Conversation code page deployed from here 2026-12-15 20:23:39Z as a one-time exception (owner go in this session; master 02cf5ef66a; live copy verified byte-identical). All three hosts now carry the attach code. Evidence: notes/task-030-uat.md. |
-| **Previously** | None runnable. Task 031 done 2026-12-13 (spaarke-acs-dev deleted with the owner's go, verified; owner confirmed sends before and after; notes/task-031-notes.md). Remaining: **030** (UAT of attach/open, blocked on #3880, word-add-in-r1) and **090** wrap-up (after 030; run /test-diet). |
+| **Active task** | None. **Next: 090 project wrap-up** (FULL, opus/high; includes /test-diet). Not started. |
+| **Previously** | Task 030 done 2026-12-22: UAT passes in all three hosts; D15 (#4423) fixed (PCF 1.18.17, d50202c91b), imported by the owner and re-tested on dev. Evidence: notes/task-030-uat.md. |
 | **Branch / worktree** | `work/messaging-communication-app-r4` in `C:/code_files/spaarke-worktrees/demo-w2-ai-content-c381ab`. PR #4219 merged (447c149ce8), #4114 closed; dev runs candidate 81 (e919ae9070, gate PASS). |
 | **Portfolio** | Project Issue #3887, Board #2, Epic #431. Board says Tasks Completed = 12 (synced 2026-12-10); actual 16/18. Sync failed 2026-12-13: the gh token lacks `read:project`/`project` scope (`gh auth refresh -s project`). |
-| **Next action** | **D15 fix built and pushed (d50202c91b), waiting on the owner's import (2026-12-22). Dev BFF is now build 95 (e78fd50b83, live 15:40:53Z, uac-r2 GATE pending at checkpoint). Paused for an owner restart; resume only on the owner's word.** UAT run complete: all hosts pass except existing-document attach in the PCF host (D15 #4423). Owner said "Yes fix here": PCF 1.18.17 (ConversationModal yields to the lookup pane) built and packed at `src/client/pcf/CommunicationConversationPanel/Solution/bin/CommunicationConversationPanelSolution_v1.18.17.zip`. Next: owner imports it → re-test Attach → Spaarke document on MAT-000032 in the browser pane → close #4423 → close 030 (POML status, TASK-INDEX ✅, drift check) → 090. D13 #4421 and D14 #4422 stay open. Board Type for #4421–#4423 not set (gh token lacks project scope). Open owner question: stop leftover bash pid 41476 under C:\wtdep94? |
+| **Next action** | **Ask the owner to approve a PR to master for the D15 fix** (PCF 1.18.17 is live on dev but the source is only on this branch, so a panel build from master would undo it). Close #4423 when merged. Then task 090. Open defects: D13 #4421, D14 #4422. Board sync and Type for #4421–#4423 blocked: gh token lacks project scope. |
 
 ## Open with the owner / others
 

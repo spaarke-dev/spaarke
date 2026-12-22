@@ -97,3 +97,15 @@ Attach/send/open passes in all three hosts for local files; existing documents p
 - PCF bumped to 1.18.17; `build:prod` succeeded (bundle 801,744 bytes, carries `yieldToSidePane:…>0`); packed `Solution/bin/CommunicationConversationPanelSolution_v1.18.17.zip`.
 - The record-scoped New-conversation modal locks regarding to the host record, so it should open no regarding lookup from the PCF (per the code comment; not checked live).
 - Remaining: the owner imports the zip; re-test Attach → Spaarke document in the PCF host on MAT-000032; then close #4423 and task 030.
+
+## D15 re-test on dev: PASS (2026-12-22, about 16:17Z)
+
+- Environment: PCF 1.18.17 (customcontrols version read from Dataverse, imported 15:32:17Z), dev BFF /healthz 200 (uac-r2 reported build 95, e78fd50b83, live 15:40:53Z). User: Ralph Schroeder, matter MAT-000032, thread MAT-000032, marked Internal Only.
+- Typed a draft, Attach > Spaarke document: the panel docked left, dimmed, behind the lookup pane. Selecting a document and clicking Add did not close it; the draft stayed and "Test Document 16.docx" was attached.
+- Sent; the message shows Sent with the attachment, and the preview opened the document. Closing the preview returned to the panel; a click outside the panel still dismisses it.
+- Filing: document 57b2182d-23fe-f111-a2cf-002248359bb2 has sprk_matter = MAT-000032 and sprk_relatedcommunication = 55b2182d-23fe-f111-a2cf-002248359bb2.
+- Existing documents now attach, send and open in all three hosts.
+
+## Task 030 close
+
+Limits: the "contact sees no attachments" check is by code contract only, not live (needs an external sign-in). The conversation code page was deployed once from this session as an owner-approved exception to the no-deploy rule. Open defects: D13 (#4421), D14 (#4422). The D15 fix is on the work branch, not yet on master.
