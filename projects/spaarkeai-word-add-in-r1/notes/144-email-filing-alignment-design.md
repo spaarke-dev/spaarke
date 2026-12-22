@@ -1,6 +1,6 @@
 # Task 144 design — an email's Communication, Documents and record always move together
 
-> Status: DRAFT for review (uac-r2, field-mapping-r1, then the owner). 2026-11-27.
+> Status: IMPLEMENTED (tasks 154–160, merged to master; owner UAT passed on dev 2026-12-22). Drafted 2026-11-27 for review by uac-r2, field-mapping-r1 and the owner.
 > Inputs: [`144-email-filing-alignment-inventory.md`](144-email-filing-alignment-inventory.md) (write paths, the nine-point review against master 60933c82be, corrections). Facts below are file:line on that master; re-locate by name before acting.
 
 ## 1. The rule (owner, 2026-11-27)

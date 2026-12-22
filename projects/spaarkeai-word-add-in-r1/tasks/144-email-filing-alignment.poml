@@ -4,7 +4,7 @@
     <title>Email Document and Communication always filed to the same record (umbrella for tasks 154-160)</title>
     <phase>Phase 7: email filing alignment (owner 2026-11-27, decided 2026-12-04)</phase>
     <gate>after 154-160</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>MINIMAL</rigor>
     <rigor-reason>Coordination only: the code is in tasks 154-160; this task closes when they do (159, 160 added by uac-r2's review).</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -68,4 +68,12 @@
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;.</protocol>
   </execution>
+  <notes>
+    Closed 2026-12-22 on the owner's word: "UAT passed, close task 144".
+    - Parts: 159, 160, 154, 158, 155, 156, 157 (and 161, 162) are done and merged to master. The BFF was live on dev build 94 (68a98ce725) and the add-in site at manifest 1.0.22 when the owner tested.
+    - Owner UAT on dev, in Outlook: save to a Matter; Change to another record; the "filed to" card; a filing set in Spaarke (not the pane) shows in the pane and can be saved to another record. A no-write signed-in probe of the identity route passed on builds 90 to 94.
+    - Raised by the owner at close, handled outside this task: (1) a save and a Change each take about 20 seconds; (2) "Save again as a new document" is confusing: it shows a record picker, but the copy stays on the email's filing; (3) new asks: file one email or Word file to several records; a shared document naming convention service.
+    - Design note status set to IMPLEMENTED. No code or test files changed in this task.
+    rework: none task 144
+  </notes>
 </task>
