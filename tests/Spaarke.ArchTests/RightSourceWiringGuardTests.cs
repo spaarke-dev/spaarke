@@ -11,10 +11,10 @@ namespace Spaarke.ArchTests;
 /// </summary>
 /// <remarks>
 /// <para><b>Why.</b> The close path enqueues <c>rules.evaluate</c> for the Task type's completion Action through <c>CompletionActionEnqueuer</c>, and
-/// it never asks whether the caller may read or write the source Action that the Task was raised by. It is safe today only because nothing sets
-/// <c>RightSource</c>: the default is <see cref="InteractiveRulesService.NoActionRightSource"/>, which answers Unavailable, so the close, the confirm and
-/// the commit all answer 503 before they record anything. The moment a source is wired, the close would enqueue evaluation of an Action the caller was
-/// never checked against.</para>
+/// until task 409c it never asked whether the caller may read or write the source Action that the Task was raised by. 409c added that check (and the
+/// enqueuer refuses a Task re-pointed after it); the other preconditions below still hold. Nothing sets <c>RightSource</c>: the default is
+/// <see cref="InteractiveRulesService.NoActionRightSource"/>, which answers Unavailable, so the close, the confirm and the commit all answer 503 (after
+/// 409c's 403 for a caller who may not change the source Action) before they record anything.</para>
 /// <para><b>What is pinned (IL).</b> <see cref="IlCallScan"/> reads every compiled body of the BFF assembly (lambdas, async state machines and object
 /// initializers included) and fails on any call to the <c>init</c> accessor <c>set_RightSource</c> of either service. Tests set it from the test
 /// assembly (the auth and unit tests), which is not scanned. The task that wires a source ships <see cref="Preconditions"/> with it and changes this
@@ -37,8 +37,8 @@ public class RightSourceWiringGuardTests
     /// <summary>The preconditions binding on the first production code that sets a <c>RightSource</c> (uac-r2 pre-master route pass, 2026-12-13).</summary>
     internal const string Preconditions =
         "Before anyone wires a RightSource into InteractiveRulesService or ClosureService, the close checks the caller for Read/Write on the source Action "
-        + "before recording the completion Action (CompletionActionEnqueuer enqueues rules.evaluate for it, and today only the default NoActionRightSource, "
-        + "which makes close, confirm and commit answer 503, stops a caller who may not touch that Action). The same change must also: "
+        + "before recording the completion Action (CompletionActionEnqueuer enqueues rules.evaluate for it; met by task 409c, see STATUS below). "
+        + "The same change must also: "
         + "(1) answer ActionRightCheck.Matches only for the Action's OWN right. The sprk_event Action row now carries a right link (sprk_regardingipright, "
         + "and sprk_engineright on an engine row), but a person can write the first, so the link alone is never trusted: the right is the one recorded on "
         + "the Action's own intact rules.evaluate run, checked against that link, as ActionPlanEvaluator.CheckRightAsync derives it (review F1). "

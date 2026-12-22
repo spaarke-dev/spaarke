@@ -172,6 +172,28 @@ public sealed class CompletionActionEnqueuerTests
         _submitted.Should().BeEmpty();
     }
 
+    [Theory(DisplayName = "409c review F1: an expected source Action that is not the Task's own is refused stamp_mismatch (nothing claimed); the Task's own records")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExpectedSourceAction_MustBeTheTasksOwn(bool matches)
+    {
+        var expected = matches ? SourceAction : Guid.Parse("40300000-0000-4000-8000-0000000009a2");
+
+        var result = await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2) with { ExpectedSourceAction = expected }, EventOutcomeTestData.Catalog(), "corr-403", CancellationToken.None);
+
+        if (matches)
+        {
+            result.State.Should().Be(CompletionRecordState.Enqueued);
+            _claims.Rows.Should().ContainSingle();
+        }
+        else
+        {
+            result.Should().Be(new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.StampMismatch));
+            _claims.Rows.Should().BeEmpty();
+            _submitted.Should().BeEmpty();
+        }
+    }
+
     [Fact(DisplayName = "409a K3: a Task whose source Action does not exist is refused stamp_mismatch; nothing claimed")]
     public async Task ATaskWhoseSourceActionIsGone_IsRefused()
     {

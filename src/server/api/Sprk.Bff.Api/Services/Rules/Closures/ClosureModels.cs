@@ -205,7 +205,8 @@ internal sealed record ClosureResult(TaskCloseResponse? Value, ClosureRefusal? R
 
 /// <summary>
 /// The person closing: their system user id (the closer recorded in provenance), today in their time zone (the default completion date and the
-/// future-date bound), and their own Write check on another row (the siblings a close would close by block, asked AS THE CALLER, decision 3).
+/// future-date bound), and their own Write check on another row (the Task's source Action, task 409c, and the siblings a close would close by
+/// block, decision 3), asked AS THE CALLER.
 /// </summary>
 internal sealed record ClosureCaller(Guid SystemUserId, DateOnly Today, Func<Guid, CancellationToken, Task<bool>> CanWrite);
 

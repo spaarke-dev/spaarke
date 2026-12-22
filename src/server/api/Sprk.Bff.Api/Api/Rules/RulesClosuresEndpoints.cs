@@ -28,6 +28,9 @@ namespace Sprk.Bff.Api.Api.Rules;
 //      notFound, Read without Write its forbidden; a refused item is never written, and the others go on.
 //   3. a close that would also close firstCompletes siblings needs the caller's Write on each of them too (the same decision); one refusal or fault
 //      writes nothing (403 rules.closure.sibling_not_writable, naming no sibling).
+//   4. a close (single, bulk item, or a repeat) needs the caller's Read and Write on the Task's source Action (the same decision; task 409c), asked
+//      before the right seam and before the completion Action is recorded; no Read, no Write or a fault is one 403
+//      rules.closure.source_action_not_writable, naming no Action.
 // The service then confirms the body's right is the Task's source Action's own through the interactive commit's seam (ActionRightSource): with the
 // production source every close is 503 rules.closure.unavailable before any write (decision B2, as task 408). Errors are ProblemDetails with a
 // stable errorCode (ADR-019); logs carry ids and codes only (ADR-015).
@@ -52,7 +55,7 @@ public static partial class RulesEndpoints
             .AddRecordRouteAccessAuthorizationFilter(ClosureWriteOperation, ClosureTaskEventSet, "taskId")
             .WithName("CloseRulesTask")
             .WithSummary("Quick-close an engine Task with a catalog outcome")
-            .WithDescription("Internal users only; the caller needs Write on the Task (and on every sibling the close closes by block), asked as the caller. Records the outcome, the status and the closer in one write, closes firstCompletes siblings as Closed by block, and records the Task type's completion Action once. Closing again with the same outcome retries the completion; another outcome on a closed Task is a 409.")
+            .WithDescription("Internal users only; the caller needs Write on the Task, Read and Write on the Action the Task was raised by, and Write on every sibling the close closes by block, all asked as the caller. Records the outcome, the status and the closer in one write, closes firstCompletes siblings as Closed by block, and records the Task type's completion Action once. Closing again with the same outcome retries the completion; another outcome on a closed Task is a 409.")
             .Produces<TaskCloseResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)

@@ -235,6 +235,24 @@ public sealed class ClosureServiceTests
         _rig.Writes.Should().ContainSingle("only the first close wrote");
     }
 
+    [Fact(DisplayName = "409c review F1 must-fire: a Task re-pointed to another engine Action between the caller's check and the record records nothing under that Action")]
+    public async Task TaskRepointedAfterTheCheck_RecordsNothing()
+    {
+        var other = Guid.Parse("40900000-0000-4000-8000-0000000001a2");
+        _rig.Rows[other] = EventOutcomeTestData.EngineRow(other,
+            (CreateTaskHandler.TypeCodeColumn, EventOutcomeTestData.RenewalFiled),
+            (ClosureService.CreatedByColumn, new EntityReference("systemuser", ClosureTestRig.Engine)));
+        _rig.RepointAfterWrite = (ClosureTestRig.TaskA, other, ClosureTestRig.MemberA);
+
+        var result = await CloseAsync(ClosureTestRig.TaskA);
+
+        result.Refusal!.ErrorCode.Should().Be(ClosureCodes.CompletionNotEnqueued);
+        result.Refusal.ReasonCode.Should().Be(CompletionCodes.StampMismatch);
+        _rig.WriteChecks.Should().NotContain(other, "the caller was never asked about the Action the Task was moved to");
+        _rig.Claims.Rows.Should().BeEmpty();
+        _rig.Submitted.Should().BeEmpty();
+    }
+
     // ── Decision 3: the cascade ──
 
     [Fact(DisplayName = "409a D3: a sibling the caller cannot write is 403 rules.closure.sibling_not_writable, naming no sibling, and NOTHING is written")]

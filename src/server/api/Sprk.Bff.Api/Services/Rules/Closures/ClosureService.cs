@@ -35,7 +35,8 @@ namespace Sprk.Bff.Api.Services.Rules.Closures;
 /// the Task's creator and its intent key; 422 <see cref="ClosureCodes.StampMismatch"/>), and in (6) a sibling is closed only when the stored block
 /// plan of the Task's run names it (a run that is not trusted: 422 <see cref="ClosureCodes.BlockPlanUntrusted"/>; no plan: the Task alone,
 /// <see cref="ClosureCodes.BlockPlanUnavailable"/>; a row the plan does not name: left open, <see cref="ClosureCodes.SiblingNotInPlan"/>).</para>
-/// <para><b>Identity.</b> The caller's rights are asked as the caller (the route filter, and <see cref="ClosureCaller.CanWrite"/> per sibling).
+/// <para><b>Identity.</b> The caller's rights are asked as the caller (the route filter, and <see cref="ClosureCaller.CanWrite"/> for the source
+/// Action (task 409c) and per sibling).
 /// The rows are written app-only through the engine route, as the person (<see cref="EngineEventUpdate.ClosedBy"/>, in the outcome's
 /// provenance). Logs carry ids and codes only (ADR-015).</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: the generic complete core (<c>EventsCapability</c>: status only,
@@ -301,7 +302,7 @@ internal sealed partial class ClosureService
                         "The Task is already closed with this outcome on another date.");
                 }
 
-                return await RecordCompletionAsync(taskId, rightId, outcome, closedOn, release.Catalog, choice, new SiblingCounts(0, 0, 0, null), repeated: true, correlationId, ct)
+                return await RecordCompletionAsync(taskId, action, rightId, outcome, closedOn, release.Catalog, choice, new SiblingCounts(0, 0, 0, null), repeated: true, correlationId, ct)
                     .ConfigureAwait(false);
             }
 
@@ -410,7 +411,7 @@ internal sealed partial class ClosureService
         }
 
         // (8) The completion Action (claim-idempotent); a failure keeps the close (decision 2).
-        return await RecordCompletionAsync(taskId, rightId, outcome, completedOn, release.Catalog, choice,
+        return await RecordCompletionAsync(taskId, action, rightId, outcome, completedOn, release.Catalog, choice,
                 new SiblingCounts(siblings.Count, awaitingConfirmation, notClosed, notClosedCode), repeated: false, correlationId, ct)
             .ConfigureAwait(false);
     }
@@ -436,14 +437,14 @@ internal sealed partial class ClosureService
     private sealed record SiblingCounts(int Closed, int AwaitingConfirmation, int NotClosed, string? NotClosedCode);
 
     private async Task<ClosureResult> RecordCompletionAsync(
-        Guid taskId, Guid rightId, ContentCompletionOutcome outcome, DateOnly completedOn, CatalogSet catalog, int choice, SiblingCounts siblings,
+        Guid taskId, Guid checkedAction, Guid rightId, ContentCompletionOutcome outcome, DateOnly completedOn, CatalogSet catalog, int choice, SiblingCounts siblings,
         bool repeated, string correlationId, CancellationToken ct)
     {
         CompletionRecordResult recorded;
         try
         {
             recorded = await _completions.RecordAsync(
-                new RecordedTaskOutcome(rightId, taskId, outcome, LocalDate.FromDateOnly(completedOn), CompletionCause.Person), catalog, correlationId, ct)
+                new RecordedTaskOutcome(rightId, taskId, outcome, LocalDate.FromDateOnly(completedOn), CompletionCause.Person) { ExpectedSourceAction = checkedAction }, catalog, correlationId, ct)
                 .ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)

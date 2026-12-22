@@ -205,6 +205,12 @@ internal sealed class ClosureTestRig
     /// <summary>When set, the next bulk write finds this row changed (the row version moved) and throws as Dataverse does.</summary>
     public Guid? ChangeBeforeWrite { get; set; }
 
+    /// <summary>
+    /// Task 409c (review F1): after the close's write, a person natively re-points this Task to another Action, with that Action's intent key,
+    /// between the caller's check and the completion record.
+    /// </summary>
+    public (Guid Task, Guid Action, string Member)? RepointAfterWrite { get; set; }
+
     public bool FailJobs { get; set; }
 
     /// <summary>Whether the source Action names a responsible internal contact (the assignee a confirmed Task gets, task 404).</summary>
@@ -624,6 +630,14 @@ internal sealed class ClosureTestRig
             foreach (var (column, value) in fields)
                 Rows[id][column] = value;
             Bump(Rows[id]);
+        }
+
+        if (RepointAfterWrite is { } repoint)
+        {
+            RepointAfterWrite = null;
+            Rows[repoint.Task][EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, repoint.Action);
+            Rows[repoint.Task][EngineEventColumns.IntentKey] = IntentKeyOf(repoint.Member, repoint.Action);
+            Bump(Rows[repoint.Task]);
         }
 
         return Task.CompletedTask;

@@ -700,7 +700,15 @@ internal sealed record MissedTask(Guid TaskEventId, DateOnly DueDate, Guid RunId
 /// <param name="Cause">How the Task was closed: only a person's close records a completion Action.</param>
 /// <param name="Period">The period the Task is for (a renewal's period number), when it is periodic: the key's period.</param>
 internal sealed record RecordedTaskOutcome(
-    Guid RightId, Guid TaskEventId, ContentCompletionOutcome Outcome, LocalDate CompletionDate, CompletionCause Cause, int? Period = null);
+    Guid RightId, Guid TaskEventId, ContentCompletionOutcome Outcome, LocalDate CompletionDate, CompletionCause Cause, int? Period = null)
+{
+    /// <summary>
+    /// Task 409c (adversarial review F1): the source Action a person's close checked the caller against. When set, a Task whose source link no
+    /// longer names it at the time of recording (re-pointed natively between the check and the record) records nothing
+    /// (<see cref="CompletionCodes.StampMismatch"/>). Null for the app-only callers, which check no caller.
+    /// </summary>
+    public Guid? ExpectedSourceAction { get; init; }
+}
 
 /// <summary>How a completion record ended.</summary>
 internal enum CompletionRecordState
@@ -823,6 +831,14 @@ internal sealed class CompletionActionEnqueuer
         var sourceAction = task.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id;
         if (sourceAction is not { } parent || parent == Guid.Empty)
             return new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.NoSourceAction);
+
+        // Task 409c (review F1): the Action the close checked the caller against must still be the one this record files under.
+        if (outcome.ExpectedSourceAction is { } expected && expected != parent)
+        {
+            _logger.LogWarning("[RULES-COMPLETION] Task {TaskId}: its source Action changed after the caller was checked ({Code}); nothing recorded.",
+                outcome.TaskEventId, CompletionCodes.StampMismatch);
+            return new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.StampMismatch);
+        }
 
         // uac-r2 409a K3: the stamps are writer-only on BFF paths only, so the link to the Action is re-derived from what a person cannot set
         // natively (the Task's creator and its intent key) before anything is filed under that Action.

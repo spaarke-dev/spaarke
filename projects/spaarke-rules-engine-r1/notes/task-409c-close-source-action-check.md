@@ -41,6 +41,34 @@ With the check disabled (`if (false && ...)`), the closure filter gives 11 faile
 - **Confirm** (`ClosureService.ConfirmAsync`) also acts on the source Action: it applies a held intent of that Action's plan. It asks the same right seam but does not check the caller on the source Action. The guard's precondition names only the close, so confirm is unchanged here. Question for uac-r2: should confirm take the same check before 408b part B?
 - **K (known limit, unchanged precedent):** `DecideRouteRecordAsync` folds a probe fault into NoRead, so a transient fault answers 403 (not retryable 503). The sibling check accepted by uac-r2 does the same.
 
+## Adversarial review (Opus, one full pass, at 57f650d1e3)
+
+- **F1 (fixed).** Time of check versus time of use. The close checked the caller on the source Action from its own read of the Task, but `CompletionActionEnqueuer.RecordAsync` reads the Task again and files the completion Action under that read's `sprk_sourceaction`. A person could natively re-point the Task (with the matching intent key, which passes K3) between the write and the record.
+  - Fix: `RecordedTaskOutcome.ExpectedSourceAction` (an init property, so no other caller changes). `ClosureService.RecordCompletionAsync` passes the Action it checked. The enqueuer refuses `rules.completion.stamp_mismatch` when the Task's source no longer matches it. The close then answers 503 `completion_not_enqueued` with that reason, and a repeat close re-reads the Task and checks the caller on the new Action (403).
+  - Tests: `ClosureServiceTests.TaskRepointedAfterTheCheck_RecordsNothing` (the rig gains `RepointAfterWrite`) and `CompletionActionEnqueuerTests.ExpectedSourceAction_MustBeTheTasksOwn` (must-fire and must-not-fire).
+  - Seeding proof: with the enqueuer check disabled, exactly those 2 tests fail (425 pass). Restored.
+- **F2 (fixed).** Comments and the OpenAPI description now name the source-Action requirement:
+  - the `RulesClosuresEndpoints` header and the close `WithDescription`;
+  - the `ClosureService` Identity paragraph;
+  - the `ClosureCaller` doc;
+  - the guard's "Why" paragraph and the first sentence of `Preconditions`.
+- **K2 (filed: [#4436](https://github.com/spaarke-dev/spaarke/issues/4436), `defer-issues.md`).** A forged source link reveals whether an `sprk_event` id exists (422 versus 403). Pre-existing, and nothing is written.
+- **K3.** The bulk "others go on" case is not shown for this refusal, because every rig Task shares one source Action. Continuation is structural (the refusal is returned, not thrown) and is proven by `Bulk_TwoSucceed_OneForbidden`.
+- **K4.** Bulk asks one more uncached access probe per item, up to 200. A per-request memo is possible if it is ever measured as slow.
+- **K4, for uac-r2 and the owner.** A caller with Write on the Task but not its Action now cannot close it at all, even with an outcome that records no completion Action. This matches the guard and the POML goal.
+
 ## Gates
 
-See the PR. BFF build, the closure filter (401 passed), the full ArchTests, the Rules filter, publish size and the CVE scan.
+- BFF build: 0 errors.
+- Closure and enqueuer tests (fresh build): 427 passed.
+- Full ArchTests at 57f650d1e3: 3595 passed.
+- Final Rules filter and ArchTests: see the PR.
+- Publish size, measured with Compress-Archive on fresh `git archive` trees:
+  - master base `d3446e4eb4`: 44,494,549 bytes, 185 files;
+  - branch `57f650d1e3`: 44,495,143 bytes, 185 files;
+  - delta: **+594 bytes**. The F1 fix adds a few lines, so the delta stays negligible.
+- CVE scan (`dotnet list package --vulnerable --include-transitive`): no vulnerable packages. No package was changed.
+- Placement: in the BFF, inside the existing closure service (`.claude/constraints/bff-extensions.md`: the close's authorization lives with the route and its service). No new endpoint, service, DI registration, package or background work.
+- §11: Existing: `ClosureCaller.CanWrite` and the route filter's decision. Extension: the same check, asked for one more row, plus one error code and one init property. Cost of doing nothing: once 408b part B wires a right source, a caller who may write a Task but not its Action records and enqueues a completion Action on that Action.
+
+rework: fix-round-1 task 409c
