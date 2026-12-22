@@ -23,9 +23,10 @@
 ## Review queue, in order
 1. **Rules 405b part 1**, b5a10e2ea5 (export `r405b`, `r405b.diff`): two passes; 408b waits for it.
 2. **Rules 405c with IP PeriodStanding**, 37fcbddfa0 (contains IP 52ed27911a; export `r405cc`, `r405c-rules.diff`, `r405c-ip.diff`): two passes on this one head; start with DoNotRenewExecutionTests.RealStanding.cs.
-3. **Rules 412 #4480**, 2a12e73c7d, base 6cca022eba (export `r4480`, `r4480.diff`): two passes, only after they say CI is green. Look at the notice-group guard, the not-yet-live table list, the resolver merge.
+3. **Rules 412 #4480**, 2a12e73c7d, base 6cca022eba (export `r4480`, `r4480.diff`): CI GREEN (checked); two passes. Look at the notice-group guard, the not-yet-live table list, the resolver merge.
 4. **ebilling #4470**, d61a28b55f (export `r4470`): one pass, incl. H11c, the workflow line, and Write on the Procedure when adding a version.
-- For #4460 and #4470 confirm "Full Unit Tests (Debug) / rest" is green myself.
+5. **Onboarding 4d-2 #4486**: one pass on the NEW head (c07196bfeb read once; asked to refuse a pair whose type differs from its lookup, and a supplied IP lookup). Export must be refreshed (`r4d2` incomplete); compare the moved resolver code. May go before 405c if it arrives, being one pass.
+- #4460 CI is green at b304dcc364 (checked by name, "rest" included). For #4470 confirm the same.
 
 ## Waiting for a peer (I check only the fix diff)
 - **Word-add-in 166 step 1** (df14e6973a): both passes done, CHANGES for tests sent; then step 2 (two passes) and the task 165 guard line.
