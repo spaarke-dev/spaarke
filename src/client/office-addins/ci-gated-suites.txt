@@ -508,3 +508,5 @@ shared/taskpane/services/__tests__/savedEmailAttachments.contentLength.test.ts
 shared/taskpane/hooks/__tests__/useAttachmentContentLengths.test.ts
 shared/commands/__tests__/refileDialog.fixRound3.test.ts
 shared/commands/__tests__/refileDialog.fixRound4.test.ts
+shared/taskpane/__tests__/App.emailRecheck.test.tsx
+shared/taskpane/components/__tests__/SaveFlow.emailRecheck.test.tsx

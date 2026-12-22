@@ -537,7 +537,7 @@ const UNSAVED_REASON_TEXT: Readonly<Record<UnsavedAttachmentReason, string>> = {
 /**
  * Task 151 (owner 2026-12-03): the "Unsaved attachments" warning's lines, one per reason: the reason, the files and the
  * next step. `canAdd` = the saved email's attachments section offers Save-to-add here; otherwise (and always for one
- * the stored email does not hold) the next step is "Save again as a new document".
+ * the stored email does not hold) there is no next step, and the line says the file cannot be added from here (task 164).
  */
 export function describeUnsavedAttachments(groups: readonly UnsavedAttachmentGroup[], canAdd: boolean): string[] {
   return groups.map(({ reason, names }) => {
@@ -547,7 +547,7 @@ export function describeUnsavedAttachments(groups: readonly UnsavedAttachmentGro
         ? one
           ? 'Tick it below and select Save to add it.'
           : 'Tick them below and select Save to add them.'
-        : `Choose "Save again as a new document" to include ${one ? 'it' : 'them'}.`;
+        : `${one ? 'It' : 'They'} can't be added from here.`;
     return `${UNSAVED_REASON_TEXT[reason]}: ${names.join(', ')}. ${nextStep}`;
   });
 }

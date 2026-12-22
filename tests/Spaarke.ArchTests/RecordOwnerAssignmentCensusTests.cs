@@ -509,8 +509,8 @@ public class RecordOwnerAssignmentCensusTests
         // another file (RuleSetService.NewProcedureRuleSet, a two-argument construction) and created through a CreateRequest batch ──
         new UnscannedWriter("ProcedureService.cs",
             "CreateRequest batch of a Procedure and its sprk_ruleset (RuleSetService.NewProcedureRuleSet, caller-chosen id)",
-            "CreateAsync asks IRecordOwnershipResolver two questions before anything is written: the Procedure is the caller's "
-            + "business-unit team's (RuleSetService.CallerOwnerContext) and its rule set is a hard-deny row "
+            "CreateAsync asks IRecordOwnershipResolver two questions before anything is written: the Procedure is the "
+            + "customer's restricted-content owner team's (ProcedureService.OwnerQuestionOf, ISS-080) and its rule set is a hard-deny row "
             + "(RuleSetService.ContentOwnerContext, EB-D-168a: the restricted-content owner team); a refusal of either writes nothing. "
             + "A Procedure rule set names no core record, so it is not a secure child (model 5.2) and falls under the RuleSetService "
             + "waiver's conditions (WaivedRuleFamilyWritersNameNoRecordScope scans this file too)."),
@@ -4485,10 +4485,10 @@ public class RecordOwnerAssignmentCensusTests
         new PersonBearingWriter("DataverseServiceClientImpl.cs", "CreateAttachmentArtifactAsync", "seam: maps CreatedByPersonId"),
         new PersonBearingWriter("DataverseWebApiService.cs", "CreateEventLogAsync", "seam: binds createdByPersonId"),
         // ebilling-r1 task 081 (procedure model 13, O-23): the calling admin creates Procedures, their versions and the copied policy
-        // versions, and RuleSetService's uploads and drafts. EB-D-168a: both services ask through RuleSetService's two questions — the
-        // caller's team (a Procedure, its versions, a source document) and a hard-deny row's (a rule set, a policy, a version) — and each
+        // versions, and RuleSetService's uploads and drafts. Two questions: a Procedure's or its version's
+        // (ProcedureService.OwnerQuestionOf, ISS-080) and a hard-deny row's (a rule set, a policy, a version; EB-D-168a). Each
         // names the caller (RequestedBy), which ApplyTo stamps.
-        new PersonBearingWriter("RuleSetService.cs", "CallerOwnerContext", "the calling admin (oid) of a Procedure, version or source-document create"),
+        new PersonBearingWriter("ProcedureService.cs", "OwnerQuestionOf", "the calling admin (oid) of a Procedure or Procedure Version create"),
         new PersonBearingWriter("RuleSetService.cs", "ContentOwnerContext", "the calling admin (oid) of a rule set, policy or policy version create"),
         // ebilling-r1 task 086: every Stored File records the person who asked (none for a job or a contact uploader, model 5.2 K6).
         new PersonBearingWriter("StoredFileService.cs", "StageCreateFlipAsync", "the caller (or the app create's requestedBy) as RequestedBy of the file's owner"),

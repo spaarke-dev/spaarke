@@ -25,9 +25,9 @@ Verified already right (no change): 407-adjacent 408/408b (part B open), 510, 60
 
 ## Left open on purpose
 
-- 412 (reminder dispatch sweep): the PR #4387 / `task-412-ip-action-entry.md` work is a different task that was briefed as "412" (`IpActionEntry`). The reminder POML is untouched and not started, so 412 stays open. The note itself asks for one of the two to be renumbered. Not done here.
+- 412 (reminder dispatch sweep): the PR #4387 / `task-412-ip-action-entry.md` work is a different task that was briefed as "412" (`IpActionEntry`). The reminder POML is untouched and not started, so 412 stays open. The note itself asks for one of the two to be renumbered. Resolved 2026-12-22: the IP work is now 412b (done).
 - 006, 015-018, 211, 306, 414-417, 501-504, 508, 509, 511, 513, 600, 601, 603, 605, 607, 608, 700-711, 090: no completion commits found.
 
 ## Counts
 
-Index rows: 115. Open: 42. Done: 73.
+Index rows: 115. Open: 42. Done: 73. (After 412b was added on 2026-12-22: 116 rows, 42 open, 74 done.)

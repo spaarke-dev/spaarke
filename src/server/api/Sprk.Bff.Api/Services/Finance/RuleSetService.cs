@@ -326,8 +326,7 @@ public sealed class RuleSetOutcome<T> where T : class
 /// admin (D-76). The writes run as the application (like the rate card import); the rows are owned by the owner team resolved for the caller.
 /// The rule set, policy and version rows are hard-deny tables (EB-D-168 / EB-D-168a, UAC 194b R4b-2): their question is built by
 /// <see cref="RecordOwnershipContext.ForRow"/> for the row's table (<see cref="ContentOwnerContext"/>), so an ordinary answer is the
-/// customer's restricted-content owner team, never a business unit's default team. The source document is not hard-deny and keeps the
-/// caller's business-unit team (<see cref="CallerOwnerContext"/>).</para>
+/// customer's restricted-content owner team, never a business unit's default team.</para>
 /// <para>§11: <i>Existing</i> — RateCardImportService (the Draft-to-Published shape, SPE upload, ownership) and the Ontology authoring publish
 /// order (stamp then move). <i>Extension</i> — neither can be extended: the Ontology service is caller-identity and Ontology-domain by
 /// design, and the rate card service owns other tables. <i>Cost of doing nothing</i> — no billing rule can be reviewed or put in force.</para>
@@ -4000,16 +3999,6 @@ public class RuleSetService
         {
             RequestedBy = RecordRequester.Of(objectId: callerObjectId),
         };
-
-    /// <summary>
-    /// The ownership question for a row that is NOT hard-deny (a rule set's source document; a Procedure and its versions): the caller's own
-    /// business-unit team (no parent named, I-6), as before 194b.
-    /// </summary>
-    internal static RecordOwnershipContext CallerOwnerContext(Guid? callerObjectId) => new()
-    {
-        CallerObjectId = callerObjectId,
-        RequestedBy = RecordRequester.Of(objectId: callerObjectId),
-    };
 
     private async Task<bool> ExistsAsync(string entity, string idColumn, Guid id, CancellationToken ct)
     {

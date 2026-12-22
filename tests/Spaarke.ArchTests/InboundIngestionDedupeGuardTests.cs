@@ -12,7 +12,7 @@ namespace Spaarke.ArchTests;
 /// message id, then the canonical internet message id, then the race-proof create keyed on the internet message id; a delivery
 /// that loses the race returns before any side effect (attachments, archive, thread, association, enrichment). (2) The upload
 /// capture (<c>EmailUploadCaptureService</c>): the same race-proof create, and a reconciled save skips the association, thread
-/// and enrichment. The former chat path (<c>IncomingMessagingJobHandler</c> + <c>MessagingIngestor</c>, ACS) was removed with ACS
+/// and enrichment (queued as a job). The former chat path (<c>IncomingMessagingJobHandler</c> + <c>MessagingIngestor</c>, ACS) was removed with ACS
 /// (messaging-communication-app-r4 task 023; ADR-046 A1 retires its dedupe invariant): the Message channel has no inbound transport.</para>
 /// <para>The race-proof create itself (<c>DataverseServiceClientImpl.CreateCommunicationRaceProofAsync</c>) is pinned for the
 /// behaviour the callers rely on: a UNIQUE-key duplicate reconciles to the existing row and reports <c>true</c>; a blank id
@@ -171,7 +171,7 @@ public class InboundIngestionDedupeGuardTests
             violations.Add("EmailUploadCaptureService must write sprk_internetmessageid on the row: it is the key the next save is deduped on.");
 
         violations.AddRange(DuplicateBranchViolations("EmailUploadCaptureService", code, "ReconciledToExisting: true",
-            ["_associationResolver.ApplyToNewRecordAsync(", "await ResolveThreadAsync(", "_enrichmentService.EnrichAsync("]));
+            ["_associationResolver.ApplyToNewRecordAsync(", "await ResolveThreadAsync(", "await QueueEnrichmentAsync("]));
         return violations;
     }
 

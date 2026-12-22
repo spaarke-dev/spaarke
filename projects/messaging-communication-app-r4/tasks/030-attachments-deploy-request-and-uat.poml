@@ -4,7 +4,7 @@
     <title>Attachments: deploy request to unified-access-control-r2 and UAT on dev</title>
     <phase>4 Deploy and UAT</phase>
     <gate>after 004 MERGED (so #3880 is on master), 005, 011, 012, 013</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Phase 4 deployment coordination and UAT; no code change in this project's session.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -137,7 +137,10 @@
     <criterion testable="true">No deploy command was run from this project's session.</criterion>
   </acceptance-criteria>
 
-  <notes>#3881 can be closed with 004's PR; this task records the live evidence.</notes>
+  <notes>#3881 can be closed with 004's PR; this task records the live evidence.
+
+Completed 2026-12-22: UAT passes in all three hosts (local file and existing document). D15 (#4423) was fixed here (PCF 1.18.17, d50202c91b) and re-tested on dev; the fix still has to reach master. Filed and open: D13 #4421 (existing-document copy takes the SPE stored name), D14 #4422 (same-name upload refused). Limits: contact check by code contract only; one owner-approved code page deploy ran from this session. Notes: notes/task-030-uat.md.
+rework: fix-round-1 task 030</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

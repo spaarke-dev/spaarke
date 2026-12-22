@@ -156,7 +156,7 @@ No 429s. Within the +10% limit, but this is weak evidence: the overlap was 19 s,
 **Conditions**
 1. **No orchestrator and no merge step (ADR-052).** Each chunk is an independent job that writes its own results and marks its own row done. The preview report is a query over those rows, and "complete" means every chunk row is done. The prototype merged per-chunk files at the end; the product must not. If the owner reads this as fan-out/fan-in, ADR-052 sends it to Durable Task in its own host, which needs owner approval.
 2. **#4435 is fixed first,** so evaluation uses the rule index.
-3. **The access-job backlog is solved before task 415.** The External-team pass takes 500 changed events every 2 minutes. A Mid Base build would keep it busy for about **15 hours** (221,250 / 500 x 2 min), and real access changes would wait behind it. Every host has this problem.
+3. **The access-job backlog (#4471) is solved before task 415.** The External-team pass takes 500 changed events every 2 minutes. A Mid Base build would keep it busy for about **15 hours** (221,250 / 500 x 2 min), and real access changes would wait behind it. Every host has this problem.
 4. **Re-measured on a customer-sized environment** (onboarding D-ON-09) before go-live: a full Mid build and preview, running as the BFF application user, with M5 alongside. If p95 rises more than 10%, 429s reach users, or Mid misses its targets, the host question reopens.
 
 **Alternatives:** a Container Apps Job or a Durable Task worker would isolate the load, at the cost of a deployable per customer stamp. Nothing measured here justifies that cost yet.
