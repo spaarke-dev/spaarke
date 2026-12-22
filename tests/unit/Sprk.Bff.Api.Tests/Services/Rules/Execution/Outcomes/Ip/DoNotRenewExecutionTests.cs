@@ -34,9 +34,10 @@ namespace Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Ip;
 /// Only the Dataverse service, the rows and the owner resolver are doubles. Rulings of uac-r2 pinned here: the record Task is stored closed with
 /// the full engine stamps; a person reopening it natively brings nothing back; and (2026-12-22) which of the period's two alternatives is created
 /// follows what IP answers at the delivery, never the plan.
-/// <para>W3 answers <see cref="IpRenewalPeriodStanding.Open"/> for every period until IP computes the standing, so a test that needs
-/// <c>StandingAbandoned</c> or <c>Settled</c> uses <see cref="AnsweringRenewal"/>: the real handler, W3 and W5 run, and only the standing in the
-/// answer is replaced. The committed rule plans no grace Task, so <see cref="WithGrace"/> adds one as a rule with a grace Task type would.</para>
+/// <para>The standing is W5's own, computed over these rows (<see cref="Confirming"/> only counts the calls); "the switch is off" is the real handler
+/// with its option off. <see cref="AnsweringRenewal"/> replaces the standing in the real answer where a test walks every answer over one stored
+/// state (<see cref="TheAlternativesTable"/>) or seeds a period with no Task; the same answers from IP's stored state are in the RealStanding part.
+/// The committed rule plans no grace Task, so <see cref="WithGrace"/> adds one as a rule with a grace Task type would.</para>
 /// </summary>
 public sealed partial class DoNotRenewExecutionTests
 {
@@ -54,6 +55,10 @@ public sealed partial class DoNotRenewExecutionTests
     private static readonly Guid Person = Guid.Parse("405c0000-0000-4000-8000-0000000000cc");
     private static readonly Guid RecordWriter = Guid.Parse("405c0000-0000-4000-8000-0000000000ab");
     private static readonly LocalDate Grant = new(2023, 6, 13);
+
+    // The client's standing instruction (sprk_renewalinstruction).
+    private const int Ask = 659490001;
+    private const int DoNotRenew = 659490002;
 
     private readonly World _world = new();
 
@@ -168,7 +173,7 @@ public sealed partial class DoNotRenewExecutionTests
         var before = _world.Rows.Keys.ToList();
         var log = new ChoiceLog();
 
-        var result = await ExecuteAsync(plan, sameRun ? Run : LaterRun, answer == "SwitchedOff" ? null : new AnsweringRenewal(_world, StandingOf(answer)), log, withRenewal: answer != "SwitchedOff");
+        var result = await ExecuteAsync(plan, sameRun ? Run : LaterRun, answer == "SwitchedOff" ? null : new AnsweringRenewal(_world, StandingOf(answer)), log, switchedOn: answer != "SwitchedOff");
 
         result.State.Should().Be(PlanExecutionState.Executed);
         Members().Should().Equal(Split(expected));
@@ -234,7 +239,7 @@ public sealed partial class DoNotRenewExecutionTests
         Members().Should().BeEmpty();
 
         _world.Standing.FaultBeforeCreate = false;
-        _world.SetInstruction(659490001); // ask
+        _world.SetInstruction(Ask);
         var result = await ExecuteAsync(PlanJson.Parse(System.Text.Encoding.UTF8.GetString(PlanJson.Canonical(plan))), Run);
 
         result.State.Should().Be(PlanExecutionState.Executed);
@@ -264,14 +269,19 @@ public sealed partial class DoNotRenewExecutionTests
         var plan = Plan(await ContentAsync());
         if (raisedBefore)
             await ExecuteAsync(plan, Run, new AnsweringRenewal(_world, IpRenewalPeriodStanding.Settled));
-        var (transactions, records) = (_world.Transactions.Count, _world.Records.Count);
+        var (transactions, records, reads) = (_world.Transactions.Count, _world.Records.Count, _world.RenewalReads);
+        var outcome = raisedBefore ? _world.RenewalOutcome() : null;
 
-        var result = await ExecuteAsync(plan, LaterRun, withRenewal: false);
+        var result = await ExecuteAsync(plan, LaterRun, switchedOn: false);
 
         result.Intents![0].State.Should().Be(nameof(IntentState.HeldNoHandler));
         Members().Should().Equal(DueMember);
+        _world.RenewalReads.Should().Be(reads, "IP's writers are never asked");
         _world.Transactions.Should().HaveCount(transactions, "no W3 or W5 write");
         _world.Records.Should().HaveCount(records);
+        _world.Renewals.Should().Be(raisedBefore ? 1 : 0);
+        if (raisedBefore)
+            _world.RenewalOutcome().Should().Be(outcome);
     }
 
     [Theory(DisplayName = "405c (uac-r2): switch off, then on: the held period is raised and W5 confirms it; the open Task stays and no record is added")]
@@ -280,7 +290,7 @@ public sealed partial class DoNotRenewExecutionTests
     public async Task TheSwitchOffThenOn_KeepsTheOpenTask(bool sameRun)
     {
         var plan = Plan(await ContentAsync());
-        await ExecuteAsync(plan, Run, withRenewal: false);
+        await ExecuteAsync(plan, Run, switchedOn: false);
         Members().Should().Equal(DueMember);
 
         var result = await ExecuteAsync(plan, sameRun ? Run : LaterRun, Confirming());
@@ -296,18 +306,20 @@ public sealed partial class DoNotRenewExecutionTests
     public async Task ACrashBetweenDueAndGrace_FinishesTheOpenSide()
     {
         var plan = WithGrace(Plan(await ContentAsync()));
+        _world.SetInstruction(Ask);
         _world.FaultCreateOf = GraceMember;
         (await ExecuteAsync(plan, Run)).State.Should().Be(PlanExecutionState.Failed);
         Members().Should().Equal(DueMember);
 
         _world.FaultCreateOf = null;
+        _world.SetInstruction(DoNotRenew);
         var result = await ExecuteAsync(plan, Run, Confirming());
 
         result.State.Should().Be(PlanExecutionState.Executed);
         Members().Should().Equal(DueMember, GraceMember);
     }
 
-    [Fact(DisplayName = "405c must-fire: W5 unavailable creates neither side and the run is retried; the retry then creates the open Task")]
+    [Fact(DisplayName = "405c must-fire: W5 unavailable creates neither side and the run is retried; the retry then creates the side IP's answer gives, the record")]
     public async Task W5Unavailable_CreatesNeitherSide()
     {
         var plan = Plan(await ContentAsync());
@@ -321,7 +333,7 @@ public sealed partial class DoNotRenewExecutionTests
 
         _world.Standing.FaultBeforeCreate = false;
         (await ExecuteAsync(plan, Run)).State.Should().Be(PlanExecutionState.Executed);
-        Members().Should().Equal(DueMember);
+        Members().Should().Equal(RecordMember);
     }
 
     [Fact(DisplayName = "405c must-fire: another run raised the period and IP is unavailable when asked again: neither side is created and the run is retried")]
@@ -345,7 +357,8 @@ public sealed partial class DoNotRenewExecutionTests
         Members().Should().Equal(RecordMember);
         var transactions = _world.Transactions.Count;
 
-        // The real W3 over the row it already wrote: no write, and an answer that does not confirm.
+        // The client's instruction is Ask now: W3 writes nothing over its row, and W5 no longer confirms the abandonment.
+        _world.SetInstruction(Ask);
         var result = await ExecuteAsync(plan, Run);
 
         _world.Transactions.Should().HaveCount(transactions, "AlreadyWritten");
@@ -473,7 +486,12 @@ public sealed partial class DoNotRenewExecutionTests
 
     private static IpRenewalPeriodStanding StandingOf(string name) => Enum.Parse<IpRenewalPeriodStanding>(name);
 
-    private AnsweringRenewal Confirming() => new(_world, IpRenewalPeriodStanding.StandingAbandoned);
+    /// <summary>The real handler over the real W3 and W5, with its calls counted. The client's instruction is do not renew, so W5 confirms the period.</summary>
+    private AnsweringRenewal Confirming() => new(_world, standing: null);
+
+    /// <summary>The real handler; the switch (<c>Rules:IpRenewals:Enabled</c>) is on unless the test says otherwise.</summary>
+    private static RaiseRenewalHandler Handler(World world, bool switchedOn = true) =>
+        new(world.Writer(), Microsoft.Extensions.Options.Options.Create(new IpRenewalsOptions { Enabled = switchedOn }), NullLogger<RaiseRenewalHandler>.Instance);
 
     /// <summary>Brings the period to the state <paramref name="exists"/> names, by running the plan as run <see cref="Run"/>.</summary>
     private async Task SeedAsync(OutcomePlan plan, string exists)
@@ -560,24 +578,22 @@ public sealed partial class DoNotRenewExecutionTests
     /// <param name="run">The run.</param>
     /// <param name="renewal">The RaiseRenewal handler; by default the real one, over the real W3.</param>
     /// <param name="log">The executor's log.</param>
-    /// <param name="withRenewal">False: the switch is off, so the registry answers no RaiseRenewal handler (<c>HeldNoHandler</c>).</param>
+    /// <param name="switchedOn">False: the switch is off, so the registry does not give the real handler (<c>HeldNoHandler</c>).</param>
     /// <param name="finalDelivery">The job's last delivery.</param>
     private Task<PlanExecutionResult> ExecuteAsync(
-        OutcomePlan plan, Guid run, IOutcomeHandler? renewal = null, ILogger<PlanExecutor>? log = null, bool withRenewal = true, bool finalDelivery = false) =>
+        OutcomePlan plan, Guid run, IOutcomeHandler? renewal = null, ILogger<PlanExecutor>? log = null, bool switchedOn = true, bool finalDelivery = false) =>
         new PlanExecutor(
-                new OutcomeHandlerRegistry(withRenewal
-                    ? [renewal ?? new RaiseRenewalHandler(_world.Writer(), NullLogger<RaiseRenewalHandler>.Instance), new CreateTaskHandler()]
-                    : [new CreateTaskHandler()]),
+                new OutcomeHandlerRegistry([renewal ?? Handler(_world, switchedOn), new CreateTaskHandler()]),
                 _world, GateSettings.None, log ?? NullLogger<PlanExecutor>.Instance)
             .ExecuteAsync(new PlanExecutionRequest(run, Action, Right, Family, plan.Release!, "settings-1", "corr-405c", plan, FinalDelivery: finalDelivery), CancellationToken.None);
 
     /// <summary>
-    /// The real RaiseRenewal handler over the real W3 and W5, with the standing in its answer replaced: W3 cannot answer
-    /// <c>StandingAbandoned</c> or <c>Settled</c> until IP computes them.
+    /// The real RaiseRenewal handler over the real W3 and W5, counted. A <paramref name="standing"/> replaces the one in its answer; null leaves
+    /// IP's own.
     /// </summary>
-    private sealed class AnsweringRenewal(World world, IpRenewalPeriodStanding standing) : IOutcomeHandler
+    private sealed class AnsweringRenewal(World world, IpRenewalPeriodStanding? standing) : IOutcomeHandler
     {
-        private readonly RaiseRenewalHandler _real = new(world.Writer(), NullLogger<RaiseRenewalHandler>.Instance);
+        private readonly RaiseRenewalHandler _real = Handler(world);
 
         public int Calls { get; private set; }
 
@@ -597,7 +613,7 @@ public sealed partial class DoNotRenewExecutionTests
                 throw new TimeoutException("ip");
             var result = await _real.ApplyAsync(context, mode, ct);
             (result.Applied || result.FailsRun).Should().BeTrue("the stand-in replaces the standing of an answer, never a refusal");
-            return result.Applied ? result with { PeriodStanding = standing } : result;
+            return result.Applied && standing is { } replaced ? result with { PeriodStanding = replaced } : result;
         }
 
         public Task CompensateAsync(OutcomeContext context, CancellationToken ct) => _real.CompensateAsync(context, ct);
@@ -655,11 +671,18 @@ public sealed partial class DoNotRenewExecutionTests
             {
                 [IpRenewalPeriodWriter.RightStateColumn] = new OptionSetValue(0),
                 [IpRenewalPeriodWriter.RightFamilyColumn] = new EntityReference("sprk_ipfamily", Family),
-                [IpRenewalDecisionWriter.InstructionColumn] = new OptionSetValue(659490002), // do not renew
+                [IpRenewalDecisionWriter.InstructionColumn] = new OptionSetValue(DoNotRenew),
             };
             Entities.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(App);
             Entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((QueryExpression q, CancellationToken _) => new EntityCollection(Table(q.EntityName).Where(r => q.Criteria.Conditions.All(c => Matches(r, c))).Select(Copy).ToList()));
+                .ReturnsAsync((QueryExpression q, CancellationToken _) =>
+                {
+                    if (q.EntityName == IpRenewalPeriodWriter.Table)
+                        RenewalReads++;
+                    if (RecordReadsFault && q.EntityName == IpRenewalDecisionWriter.RecordTable)
+                        throw new TimeoutException("dataverse");
+                    return new EntityCollection(Table(q.EntityName).Where(r => q.Criteria.Conditions.All(c => Matches(r, c))).Select(Copy).ToList());
+                });
             Entities.Setup(e => e.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<OrganizationRequest>>(), It.IsAny<CancellationToken>()))
                 .Returns((IReadOnlyList<OrganizationRequest> requests, CancellationToken _) =>
                 {
@@ -683,11 +706,22 @@ public sealed partial class DoNotRenewExecutionTests
         /// <summary>IP's writes fault, so W3 answers Unavailable.</summary>
         public bool WritesFault { get; set; }
 
+        /// <summary>Reads of the Decision Records fault, so W5 cannot find the record of an abandonment it already wrote.</summary>
+        public bool RecordReadsFault { get; set; }
+
+        /// <summary>How often IP's writers read the renewal rows: they do on every call.</summary>
+        public int RenewalReads { get; private set; }
+
+        /// <summary>The one renewal row, as stored.</summary>
+        public Entity Renewal => _renewals.Values.Single();
+
         /// <summary>The number of IP renewal rows.</summary>
         public int Renewals => _renewals.Count;
 
         /// <summary>IP's scope for the right is off: W3 refuses every period for good.</summary>
-        public void ScopeOff() => _right[IpRenewalDecisionWriter.ScopeColumn] = new OptionSetValue((int)IpFactCodes.RenewalScopeOff);
+        public void ScopeOff() => SetScope(IpFactCodes.RenewalScopeOff);
+
+        public void SetScope(long choice) => _right[IpRenewalDecisionWriter.ScopeColumn] = new OptionSetValue((int)choice);
 
         /// <summary>Every committed W3 and W5 transaction.</summary>
         public List<IReadOnlyList<OrganizationRequest>> Transactions { get; } = [];

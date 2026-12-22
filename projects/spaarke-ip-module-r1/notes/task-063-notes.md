@@ -189,7 +189,7 @@ The first M2 (`if (false)`) did not compile (CS0162 is an error here); it was re
 - **K5. The currency is not set.** W3 writes no money column, so it sets no `transactioncurrencyid`; whoever first writes money sets it (the user-path slice).
 - **K6. Not read by W3:** `sprk_manuallypinned` and `sprk_duewithgrantfee` (R-07). The engine owns pinning and grant-fee anchoring; W3 overwrites the engine-only dates it is given.
 - **K7. A re-send with `paidOtherChannel` for an already open row** updates its engine columns but does not set the outcome (outcome is W5's; W3 sets it at create only).
-- **K8. Per-design renewals** are refused until 405 (design item null only). With a non-null design item, the alternate key also applies.
+- **K8. Per-design renewals** are refused until 405 (design item null only). The row id covers the design item too; there is no alternate key on right, design item and period (removed 2026-12-22, `renewal-key-removal.md`).
 - **K9. BFF hygiene (§10):** the publish-size delta was not measured in this slice. The change is three source files, with no package.
 
 ## uac-r2 pass 1 fixes (063a) (2026-12-17)

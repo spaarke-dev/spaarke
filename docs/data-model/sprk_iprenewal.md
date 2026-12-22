@@ -1,6 +1,6 @@
 # IP Renewal (`sprk_iprenewal`)
 
-> **Last Updated**: 2026-12-17
+> **Last Updated**: 2026-12-22
 > **Solution**: SpaarkeMaster (to be created in dev by `scripts/Set-IpRenewalSchema.ps1 -Apply`; the unpacked solution source and version are synchronised once, in spaarke-ip-module-r1 task 067)
 > **Project**: spaarke-ip-module-r1, task 060 (FR-21, D-IP-04). Design: `projects/spaarke-ip-module-r1/design.md` sections 9.1 to 9.4; fact contract `notes/ip-fact-contract-v1.md` sections 2.4, 3.3 and 3.6; R-07 note `notes/r07-renewal-instruction-proposal.md`
 > **Source of truth**: live Dataverse metadata (`spaarkedev1`) once applied; `scripts/Set-IpRenewalSchema.ps1 -Verify` checks every column, relationship and key below. Until the owner's go for the dev run the table does not exist in dev.
@@ -46,10 +46,13 @@ Who writes what:
 
 | Key | Columns | Purpose |
 |---|---|---|
-| `sprk_iprenewal_rightperiod` | `sprk_rightid` + `sprk_designitemid` + `sprk_periodnumber` | One row per period per right and design item. Retrieve by key uses `_sprk_rightid_value=<id>,_sprk_designitemid_value=<id>,sprk_periodnumber=<n>` |
 | `sprk_iprenewal_source` | `sprk_sourcesystem` + `sprk_sourceid` | Onboarding landing contract; not applied while either is null. Created while the table is empty |
 
-The right and the period number are **SystemRequired** (key members). The design item is optional (a right that renews as a whole has none), and **Dataverse does not reliably enforce a key whose member is null** (task 050 finding). So for a whole-right renewal (no design item) the one-row-per-period rule is the BFF's, not the key's: at most one open period per right and design item (fact contract 3.3, task 063). `Set-IpRenewalSchema.ps1 -Probe` records what dev does with a null design item and does not fail on either answer. For per-design renewals the key enforces the rule.
+`sprk_rightid`, `sprk_designitemid` and `sprk_periodnumber` **must not be members of an alternate key**: the three columns are to be field-secured, and Dataverse does not allow column security on an alternate key column. **One row per period** comes from the row id, computed from the three (`IpRenewalPeriodRules.RowIdOf`) and written with Create; a reader trusts a row's period only through that id. The BFF also allows at most one open period per right and design item (fact contract 3.3, task 063).
+
+The right and the period number are **SystemRequired**. The design item is optional (a right that renews as a whole has none).
+
+The retired key `sprk_iprenewal_rightperiod` must be absent from every environment. Where an environment has it, `Set-IpRenewalSchema.ps1 -RemovePeriodKey` shows the removal (dry run) and `-RemovePeriodKey -Apply` performs it; a managed customer environment removes it through a solution upgrade. `-Verify` fails while it exists.
 
 ## Columns
 

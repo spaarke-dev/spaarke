@@ -73,6 +73,15 @@ uac-r2 asks that a plan older than the one that holds or last wrote the period n
 | The MCP line does not mark an alternative | `Compute_EachAlternative_SaysItIsOneOfTwo` |
 | The earlier explanation text | `ExplainIntent_Alternatives` |
 
+## The merge with IP (2026-12-22)
+
+IP's `52ed27911a` (the period's standing on W5 and W3, fact contract 1.6.0) and IP's work branch (the switch, `f6cb4619b8`) are merged into the landing branch. IP's files are IP's version, the rules engine's files are 405c's.
+
+- **One type.** W5 sets `IpRenewalPeriodStanding`, W3 passes it on, and the handler and executor read the same enum. There is no second enum and no mapping.
+- **The tests take W5's own answer.** `Confirming()` replaces nothing any more; "the switch is off" is the real handler with its option off, not a missing handler. `DoNotRenewExecutionTests.RealStanding.cs` adds Settled, Open and an unreadable Decision Record from IP's stored state.
+- **Five tests assumed that W3 always answers Open.** Each now states the fact that makes it so (the client's instruction is Ask) or expects the record that W5 confirms.
+- **`CyclePlanner` is unchanged.** It reads `code`, `fromPeriod` and `serviceStartDate` of the top level; `belowFromPeriod` is read from 405f on (row 4b of the switch-on list).
+
 ## What a CycleSchedule rule plans now
 
 | Scope (`asset.renewalScope.code`) | Standing instruction | Plan |
@@ -135,8 +144,7 @@ BFF work stays in the rules engine's existing executor, creator and sweep (`bff-
 
 ## Known limits
 
-- **`StandingAbandoned` and `Settled` are tested with a stand-in.** W3 answers `Open` until IP computes the standing. `AnsweringRenewal` runs the real handler, W3 and W5 and replaces only the standing in the answer. No released rule has a grace Task type, so the grace Task in those tests is added to the real plan.
-- **Until IP computes the standing, a do-not-renew period always gets its open Tasks**, never the record.
+- **The alternatives table uses a stand-in for the answer.** `AnsweringRenewal` runs the real handler, W3 and W5 and replaces only the standing, so every answer is walked over every stored state. The other tests take W5's own answer, except where an earlier run is seeded with no Task ("The merge with IP" above). No released rule has a grace Task type, so the grace Task in those tests is added to the real plan.
 - **Undo waits for a Failed run.** Undoing a completion whose run ended Failed on an owed period answers "evaluation pending" until the run is re-driven, as for any Failed run.
 - **A race.** The open side is looked up just before the record is created. Two runs of one Action that get different answers in that moment can create both. The result is an extra closed row, never a missing open Task.
 - **A rule version change** gives the open Tasks new intent ids. Until recalculation is applied (which claims them), an earlier version's open Tasks do not count as existing. The same is true of every Task today (413a, D7).

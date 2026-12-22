@@ -628,12 +628,63 @@ public sealed class RaiseRenewalHandlerTests
     }
 
     // =====================================================================================
+    // Task 405b: the switch (Rules:IpRenewals:Enabled)
+    // =====================================================================================
+
+    [Theory(DisplayName = "405b switch must-fire: OFF, a RaiseRenewal intent ends exactly as with no handler (HeldNoHandler, no claim, no W3 call) and its period's Tasks are created: OFF is not a refusal")]
+    [InlineData(false, null)]
+    [InlineData(true, null)] // paid by another channel: W3 would record it, so OFF must stop that too
+    [InlineData(false, "D-1")] // a period W3 would refuse for good: OFF never asks, so the period's Tasks stay
+    public async Task SwitchedOff_IsExactlyAsWithNoHandler(bool paidOtherChannel, string? designItem)
+    {
+        var period = Intent(4, designItem: designItem, paidOtherChannel: paidOtherChannel ? true : null);
+        var request = Request(Plan(period, TaskOf(period, "instruction"), TaskOf(period, "due"), TaskOf(period, "grace"), TaskOf(period, "due", OtherRule)));
+        var before405a = new ClaimStore();
+        var expected = await new PlanExecutor(new OutcomeHandlerRegistry([new CreateTaskHandler()]), before405a, GateSettings.None, new StateLog<PlanExecutor>())
+            .ExecuteAsync(request, CancellationToken.None);
+
+        var result = await Executor(Handler(enabled: false)).ExecuteAsync(request, CancellationToken.None);
+
+        result.Should().BeEquivalentTo(expected, o => o.WithStrictOrdering()
+            .Excluding((FluentAssertions.Equivalency.IMemberInfo m) => m.Name == nameof(IntentOutcome.EventId))); // the claim store's random row id
+        result.State.Should().Be(PlanExecutionState.Executed);
+        result.Intents![0].Should().Match<IntentOutcome>(o => o.State == nameof(IntentState.HeldNoHandler) && o.Code == ExecutorCodes.HandlerNotAvailable);
+        result.Intents.Skip(1).Should().HaveCount(4).And.OnlyContain(o => o.State == nameof(IntentState.Applied));
+        _claims.Rows.Keys.Should().BeEquivalentTo(before405a.Rows.Keys).And.NotContain(period.IntentId);
+        _dataverse.Queries.Should().Be(0, "W3 is never called");
+        _dataverse.Transactions.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405b switch must-fire: OFF, ApplyAsync called past the registry refuses for good with its own code and never calls W3")]
+    public async Task SwitchedOff_ApplyItselfRefuses()
+    {
+        var result = await Handler(enabled: false).ApplyAsync(Context(Intent(4)), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        result.Should().Be(OutcomeApplyResult.Refused("rules.exec.ip_renewals_off"));
+        _dataverse.Queries.Should().Be(0, "W3 is never called");
+        _dataverse.Transactions.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405b switch control: the same plan with the switch ON reaches W3")]
+    public async Task SwitchedOn_TheSamePlanReachesW3()
+    {
+        var period = Intent(4);
+
+        var result = await Executor(Handler(enabled: true)).ExecuteAsync(Request(Plan(period, TaskOf(period, "due"))), CancellationToken.None);
+
+        result.Intents!.Should().OnlyContain(o => o.State == nameof(IntentState.Applied));
+        _dataverse.Renewals.Should().ContainSingle();
+    }
+
+    // =====================================================================================
     // Helpers
     // =====================================================================================
 
     private readonly ClaimStore _claims = new();
 
-    private RaiseRenewalHandler Handler() => new(_dataverse.Writer(), NullLogger<RaiseRenewalHandler>.Instance);
+    /// <summary>The handler, with the engine's renewal writes switched on unless the test says otherwise (task 405b; production defaults to OFF).</summary>
+    private RaiseRenewalHandler Handler(bool enabled = true) =>
+        new(_dataverse.Writer(), Microsoft.Extensions.Options.Options.Create(new IpRenewalsOptions { Enabled = enabled }), NullLogger<RaiseRenewalHandler>.Instance);
 
     private readonly StateLog<PlanExecutor> _executorLog = new();
 

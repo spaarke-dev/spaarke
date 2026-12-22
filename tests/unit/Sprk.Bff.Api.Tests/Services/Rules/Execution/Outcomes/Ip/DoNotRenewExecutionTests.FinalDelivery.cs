@@ -44,13 +44,13 @@ public sealed partial class DoNotRenewExecutionTests
 
     [Theory(DisplayName = "405c must-fire (uac-r2 2026-12-22): IP unavailable on all five deliveries leaves the run Failed with IP's code and the rest of the plan done; a re-drive resumes the stored plan and gives one renewal row and one set of Tasks, and doubles nothing")]
     [InlineData("ordinary", "writes", DueMember)]
-    [InlineData("do-not-renew", "writes", DueMember)]
-    [InlineData("do-not-renew", "standing", DueMember)]
-    [InlineData("do-not-renew confirmed", "writes", RecordMember)]
-    [InlineData("do-not-renew confirmed", "standing", RecordMember)]
+    [InlineData("do-not-renew", "writes", RecordMember)]
+    [InlineData("do-not-renew", "standing", RecordMember)]
+    [InlineData("do-not-renew, withdrawn before the re-drive", "writes", DueMember)]
+    [InlineData("do-not-renew, withdrawn before the re-drive", "standing", DueMember)]
     public async Task IpUnavailableToTheEnd_FailsTheRun_AndARedriveFinishesIt(string plan, string outage, string expected)
     {
-        var path = await JobPath.CreateAsync(this, doNotRenew: plan != "ordinary", confirmed: plan.EndsWith("confirmed", StringComparison.Ordinal));
+        var path = await JobPath.CreateAsync(this, doNotRenew: plan != "ordinary");
         var code = outage == "writes" ? IpRenewalPeriodRules.UnavailableCode : IpRenewalPeriodRules.StandingPendingCode;
         SetOutage(true);
 
@@ -89,6 +89,8 @@ public sealed partial class DoNotRenewExecutionTests
 
         // The dead letter is sent again once IP answers.
         SetOutage(false);
+        if (plan.Contains("withdrawn", StringComparison.Ordinal))
+            _world.SetInstruction(Ask);
         var others = _world.Rows.Values.Where(r => MemberOf(r) == OtherMember).Select(r => r.Id).ToList();
         (await path.DeliverAsync(1)).Outcome.Status.Should().Be(JobStatus.Completed);
 
@@ -118,7 +120,7 @@ public sealed partial class DoNotRenewExecutionTests
     [InlineData(true)]
     public async Task ARefusalOnTheFinalDelivery_CompletesTheRun(bool doNotRenew)
     {
-        var path = await JobPath.CreateAsync(this, doNotRenew, confirmed: false);
+        var path = await JobPath.CreateAsync(this, doNotRenew);
         _world.ScopeOff();
 
         (await path.DeliverAsync(5)).Outcome.Status.Should().Be(JobStatus.Completed);
@@ -169,7 +171,7 @@ public sealed partial class DoNotRenewExecutionTests
 
         (await ExecuteAsync(plan, Run)).State.Should().Be(PlanExecutionState.Executed);
         _world.Renewals.Should().Be(1);
-        Members().Should().Equal(DueMember);
+        Members().Should().Equal(RecordMember);
     }
 
     [Fact(DisplayName = "405c: a fault after a still-owed period stops the plan as before, and the execution keeps IP's code, the first thing that went wrong")]
@@ -223,7 +225,7 @@ public sealed partial class DoNotRenewExecutionTests
         private readonly StubFactResolver _facts;
         private readonly EvaluateActionPayload _payload = new(EvaluationRig.ActionId, Right);
 
-        private JobPath(EvaluationRig rig, World world, StubFactResolver facts, bool confirmed)
+        private JobPath(EvaluationRig rig, World world, StubFactResolver facts)
         {
             _rig = rig;
             _facts = facts;
@@ -231,8 +233,7 @@ public sealed partial class DoNotRenewExecutionTests
             _executor = new PlanExecutor(
                 new OutcomeHandlerRegistry(
                 [
-                    confirmed ? new AnsweringRenewal(world, IpRenewalPeriodStanding.StandingAbandoned) : new RaiseRenewalHandler(world.Writer(), NullLogger<RaiseRenewalHandler>.Instance),
-                    new CreateTaskHandler(), Notices.Handler(),
+                    Handler(world), new CreateTaskHandler(), Notices.Handler(),
                 ]),
                 world, GateSettings.None, NullLogger<PlanExecutor>.Instance);
         }
@@ -250,7 +251,7 @@ public sealed partial class DoNotRenewExecutionTests
 
         public string? RunErrorCode => _rig.Rows.Runs.Single().GetAttributeValue<string>(RunRecorder.ErrorCodeColumn);
 
-        public static async Task<JobPath> CreateAsync(DoNotRenewExecutionTests test, bool doNotRenew, bool confirmed)
+        public static async Task<JobPath> CreateAsync(DoNotRenewExecutionTests test, bool doNotRenew)
         {
             var rig = await EvaluationRig.CreateAsync();
             rig.Rows.AddAction(EvaluationRig.ActionId, "US.PAT.GRANTED", new DateTime(Grant.Year, Grant.Month, Grant.Day));
@@ -269,8 +270,8 @@ public sealed partial class DoNotRenewExecutionTests
                 NullFacts = [],
             }));
             if (!doNotRenew)
-                test._world.SetInstruction(659490001); // ask
-            return new JobPath(rig, test._world, facts, confirmed);
+                test._world.SetInstruction(Ask);
+            return new JobPath(rig, test._world, facts);
         }
 
         private static List<KeyValuePair<string, FactValue>> FactsOf(bool doNotRenew) =>

@@ -1,13 +1,15 @@
 # spaarke-ip-module-r1 task 060 (FR-21, D-IP-04): Set-IpRenewalSchema.ps1 defines sprk_iprenewal. The script talks to Dataverse at top
-# level, so this test loads only its pure parts (the column specification, the choice labels and the rule-column detector) from the
-# script's syntax tree and runs them on fixtures.
+# level, so this test loads its pure parts (the column specification, the choice labels and the rule-column detector) from the
+# script's syntax tree and runs them on fixtures. The retired period key is tested by running a COPY of the whole script in a child
+# pwsh next to a fake EbillingSchema module (an in-memory org that logs every write), so no test reaches an environment.
 #
 # Must-fire: a column named like a renewal rule, an annuity, a schedule, a term length, a period count or a later period is a
 # rule/future-period column (the detector fires on each; the closed column set fails on an extra column); the two engine reference
-# columns are the only rule-named columns and only while allowed by name; the R-07 fields, the landing columns, the period key and the
-# required members are in the specification with the types the criteria name.
+# columns are the only rule-named columns and only while allowed by name; the R-07 fields, the landing columns, the source key and the
+# required members are in the specification with the types the criteria name; -Verify fails while the retired period key exists.
 # Must-not-fire: every column the specification holds passes the detector once the two references are allowed; the right's own
-# renewal columns pass with their allow-list; sprk_lifecycle (it contains the letters "cycle") is not a rule column.
+# renewal columns pass with their allow-list; sprk_lifecycle (it contains the letters "cycle") is not a rule column; -Verify passes
+# without the period key; no run creates it, and only -RemovePeriodKey -Apply deletes it, and nothing else.
 # ADR-038 class: MAINTAIN (the closed column set and the detector are what -Verify relies on to keep rules out of this module).
 
 BeforeAll {
@@ -126,7 +128,7 @@ Describe 'Global choices (task 010): no local copy of the IP type, lifecycle or 
     }
 }
 
-Describe 'Onboarding landing contract and the period key' {
+Describe 'Onboarding landing contract and the alternate key' {
     It 'carries source system (50), source id (100), source etag (100) and source as-of (date and time), all optional' {
         $script:Cols['sprk_sourcesystem'].Max | Should -Be 50
         $script:Cols['sprk_sourceid'].Max | Should -Be 100
@@ -134,14 +136,17 @@ Describe 'Onboarding landing contract and the period key' {
         $script:Cols['sprk_sourceasof'].K | Should -Be 'DateTime'
         foreach ($n in 'sprk_sourcesystem', 'sprk_sourceid', 'sprk_sourceetag', 'sprk_sourceasof') { $script:Cols[$n].Keys | Should -Not -Contain 'Level' }
     }
-    It 'has the source alternate key on source system + source id and the period key on right + design item + period number' {
-        $keys = @{}
-        foreach ($k in $script:Tables[0].Keys) { $keys[$k.Schema] = $k.Attrs }
-        $keys['sprk_iprenewal_source'] | Should -Be @('sprk_sourcesystem', 'sprk_sourceid')
-        $keys['sprk_iprenewal_rightperiod'] | Should -Be @('sprk_rightid', 'sprk_designitemid', 'sprk_periodnumber')
-        $keys.Count | Should -Be 2
+    It 'has one alternate key, on source system + source id, and none on a column that is to be field-secured' {
+        @($script:Tables[0].Keys).Count | Should -Be 1
+        $script:Tables[0].Keys[0].Schema | Should -Be 'sprk_iprenewal_source'
+        $script:Tables[0].Keys[0].Attrs | Should -Be @('sprk_sourcesystem', 'sprk_sourceid')
+        foreach ($n in 'sprk_rightid', 'sprk_designitemid', 'sprk_periodnumber') { $script:Tables[0].Keys[0].Attrs | Should -Not -Contain $n }
     }
-    It 'requires the right and the period (key members that must not be null) but not the design item' {
+    It 'declares only the source key in the SpaarkeMaster solution source' {
+        [xml]$x = Get-Content (Join-Path $PSScriptRoot '../../src/dataverse/solutions/SpaarkeMaster/Entities/sprk_iprenewal/Entity.xml') -Raw
+        @($x.SelectNodes('//EntityKeys/EntityKey') | ForEach-Object { $_.Name }) | Should -Be @('sprk_iprenewal_source')
+    }
+    It 'requires the right and the period but not the design item' {
         $script:Cols['sprk_rightid'].Level | Should -Be 'SystemRequired'
         $script:Cols['sprk_periodnumber'].Level | Should -Be 'SystemRequired'
         $script:Cols['sprk_designitemid'].Level | Should -Be 'None'
@@ -267,6 +272,227 @@ Describe 'The script itself' {
     It 'gives the currency to the platform (no separate currency column) and says so' {
         $script:Cols.ContainsKey('sprk_currency') | Should -BeFalse
         $script:Text | Should -Match 'transactioncurrencyid'
+    }
+}
+
+Describe 'The retired period key: never created, removed only on request, -Verify fails while it exists' {
+    BeforeAll {
+        $root = Join-Path $TestDrive 'scripts'
+        New-Item -ItemType Directory -Force (Join-Path $root 'ebilling'), (Join-Path $root 'common') | Out-Null
+        $script:Copy = Join-Path $root 'Set-IpRenewalSchema.ps1'
+        Copy-Item $script:Schema $script:Copy
+        $script:OrgFile = Join-Path $TestDrive 'org.json'
+        $script:LogFile = Join-Path $TestDrive 'calls.log'
+
+        Set-Content (Join-Path $root 'common' 'DataverseSolutionMembership.ps1') -Value @'
+function Get-DvSolutionMembership { 'membership' }
+function Test-DvInSolution { 'Direct' }
+'@
+        # The fake org: every metadata read answers from org.json; every write is logged.
+        Set-Content (Join-Path $root 'ebilling' 'EbillingSchema.psm1') -Value @'
+class EscalationException : System.Exception { EscalationException([string]$m) : base($m) {} }
+$script:Org = Get-Content $env:IPR_FAKE_ORG -Raw | ConvertFrom-Json -AsHashtable
+function Add-Call([string]$Text) { Add-Content -Path $env:IPR_FAKE_LOG -Value $Text }
+function Initialize-EbillingSchema {
+    param($EnvironmentUrl, $SolutionUniqueName, [switch]$DryRun, [switch]$UnqualifiedTallies)
+    $s = @{ SolutionHeader = @{} }
+    foreach ($n in 'Created', 'Changed', 'Skipped', 'Deferred', 'Planned') { $s[$n] = [System.Collections.Generic.List[string]]::new() }
+    [pscustomobject]$s
+}
+function Invoke-Dv {
+    param([string]$Path, [string]$Method = 'GET', $Body, [hashtable]$ExtraHeaders, [switch]$NoRetry)
+    Add-Call "$Method $Path"
+    if ($Path -like 'http*page2') { return [pscustomobject]@{ value = @($script:Org.rows | Select-Object -Skip 1 | ForEach-Object { [pscustomobject]$_ }) } }
+    if ($Path -like 'sprk_iprenewals*') {
+        if ($null -eq $script:Org.rows) { return $null }
+        $first = [pscustomobject]@{ value = @($script:Org.rows | Select-Object -First 1 | ForEach-Object { [pscustomobject]$_ }) }
+        if (@($script:Org.rows).Count -gt 1) { $first | Add-Member -NotePropertyName '@odata.nextLink' -NotePropertyValue 'https://example.invalid/page2' }
+        return $first
+    }
+    if ($Method -eq 'DELETE' -and $Path -match '/Keys\((.+)\)$') { $id = $Matches[1]; $script:Org.keys = @($script:Org.keys | Where-Object { $_.MetadataId -ne $id }) }
+}
+function Invoke-RestMethod { [pscustomobject]@{ value = @([pscustomobject]@{ solutionid = 'sol'; ismanaged = $false }) } }
+function Get-DataverseToken { 'fake' }
+function Get-Keys { foreach ($k in $script:Org.keys) { [pscustomobject]$k } }
+function Get-Attr($Table, $Column) {
+    $c = $script:Org.columns[$Column]
+    if ($c) { [pscustomobject]@{ LogicalName = $Column; AttributeType = $c.type; MetadataId = "attr-$Column"; RequiredLevel = [pscustomobject]@{ Value = $c.level }; IsSecured = [bool]$c.secured } }
+}
+function Get-PicklistLabels($Table, $Column) { $script:Org.columns[$Column].labels }
+function Get-DvOrNull([string]$Path, [int]$Retries) {
+    if ($Path -match "Attributes\(LogicalName='(\w+)'\)/Microsoft\.Dynamics\.CRM\.(Lookup|Integer)AttributeMetadata") {
+        $c = $script:Org.columns[$Matches[1]]
+        return [pscustomobject]@{ Targets = @($c.target); MinValue = $c.min; MaxValue = $c.max }
+    }
+    if ($Path -match "^EntityDefinitions\(LogicalName='sprk_importbatch'\)") { return $null }
+    if ($Path -match "^EntityDefinitions\(LogicalName='sprk_iprenewal'\)(\?\`$select=MetadataId.*)?$") {
+        return [pscustomobject]@{ MetadataId = 'table-id'; OwnershipType = 'UserOwned'; PrimaryNameAttribute = 'sprk_name'; IsAuditEnabled = [pscustomobject]@{ Value = $true } }
+    }
+    [pscustomobject]@{ value = @() }
+}
+function Test-TableKnown($Table) { $Table -ne 'sprk_importbatch' }
+function Add-AlternateKey($Table, $Schema) { Add-Call "KEY $Schema" }
+function Format-Tally($Table, $Item) { "$Table.$Item" }
+function New-Label { @{} }
+function Add-Table { }
+function Set-PrimaryNameLength { }
+function Set-PrimaryNameRequired { }
+function Set-EbEntity { }
+function Add-Column { }
+function Add-Lookup { }
+function Add-LocalChoice { }
+function Set-IntegerRequiredLevel { }
+function Set-LookupRequiredLevel { }
+function New-StringDef { }
+function New-MemoDef { }
+function New-MoneyDef { }
+function New-DateOnlyDef { }
+function New-DateTimeDef { }
+Export-ModuleMember -Function *
+'@
+
+        # A conforming org, built from the specification.
+        $type = @{ Str = 'String'; Memo = 'Memo'; Date = 'DateTime'; DateTime = 'DateTime'; Int = 'Integer'; Bool = 'Boolean'; Money = 'Money'; Local = 'Picklist'; Lookup = 'Lookup' }
+        $script:FakeColumns = @{ transactioncurrencyid = @{ type = 'Lookup'; level = 'None' } }
+        foreach ($c in $script:RenewalColumns) {
+            $script:FakeColumns[$c.N] = @{ type = $type[$c.K]; level = $(if ($c.Level) { $c.Level } else { 'None' }); target = $c.Target; min = $c.Min; max = $c.Max; labels = $c.Labels; secured = $false }
+        }
+        $script:SourceKey = @{ SchemaName = 'sprk_iprenewal_source'; KeyAttributes = @('sprk_sourceid', 'sprk_sourcesystem'); EntityKeyIndexStatus = 'Active'; MetadataId = 'key-source' }
+        $script:PeriodKey = @{ SchemaName = 'sprk_iprenewal_rightperiod'; KeyAttributes = @('sprk_designitemid', 'sprk_periodnumber', 'sprk_rightid'); EntityKeyIndexStatus = 'Active'; MetadataId = 'key-period' }
+
+        function script:Invoke-Schema([string[]]$Switches, [object[]]$Keys, [string[]]$Secured = @(), $Rows = $null) {
+            foreach ($n in $script:FakeColumns.Keys) { $script:FakeColumns[$n].secured = $n -in $Secured }
+            @{ keys = @($Keys); columns = $script:FakeColumns; rows = $Rows } | ConvertTo-Json -Depth 6 | Set-Content $script:OrgFile
+            Set-Content $script:LogFile -Value $null
+            $env:IPR_FAKE_ORG = $script:OrgFile; $env:IPR_FAKE_LOG = $script:LogFile
+            try { $out = & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -File $script:Copy -EnvironmentUrl 'https://example.invalid' @Switches 2>&1 | Out-String; $code = $LASTEXITCODE }
+            finally { Remove-Item Env:IPR_FAKE_ORG, Env:IPR_FAKE_LOG }
+            $calls = @(Get-Content $script:LogFile | Where-Object { $_ })
+            @{ Exit = $code; Out = $out; Writes = @($calls | Where-Object { $_ -notlike 'GET *' }) }
+        }
+    }
+
+    It '-Verify fails, naming the key, while the period key exists and everything else conforms (must-fire)' {
+        $r = Invoke-Schema @('-Verify') @($script:SourceKey, $script:PeriodKey)
+        $r.Exit | Should -Be 1 -Because $r.Out
+        $r.Out | Should -Match 'FAIL \(1\):'
+        $r.Out | Should -Match 'FAIL\s+key sprk_iprenewal_rightperiod exists'
+        $r.Writes | Should -BeNullOrEmpty
+    }
+    It '-Verify passes without the period key and still checks the source key (must-not-fire)' {
+        $r = Invoke-Schema @('-Verify') @($script:SourceKey)
+        $r.Exit | Should -Be 0 -Because $r.Out
+        $r.Out | Should -Match 'OK\s+key sprk_iprenewal_rightperiod is absent'
+        $r.Out | Should -Match 'OK\s+key sprk_iprenewal_source on .*index Active'
+        $r.Writes | Should -BeNullOrEmpty
+    }
+    It '-Verify still fails when the source key is missing (must-fire)' {
+        $r = Invoke-Schema @('-Verify') @()
+        $r.Exit | Should -Be 1 -Because $r.Out
+        $r.Out | Should -Match 'MISSING\s+key sprk_iprenewal_source'
+    }
+    It '-Verify reports whether the three columns are field-secured as information, never as a failure' {
+        $r = Invoke-Schema @('-Verify') @($script:SourceKey) @('sprk_rightid')
+        $r.Exit | Should -Be 0 -Because $r.Out
+        $r.Out | Should -Match 'INFO\s+sprk_iprenewal\.sprk_rightid field-secured: yes'
+        $r.Out | Should -Match 'INFO\s+sprk_iprenewal\.sprk_designitemid field-secured: no'
+        $r.Out | Should -Match 'INFO\s+sprk_iprenewal\.sprk_periodnumber field-secured: no'
+    }
+    It 'a default run (dry run) neither creates nor deletes the period key' {
+        foreach ($keys in @(, @($script:SourceKey)) + @(, @($script:SourceKey, $script:PeriodKey))) {
+            $r = Invoke-Schema @() $keys
+            $r.Exit | Should -Be 0 -Because $r.Out
+            @($r.Writes | Where-Object { $_ -notlike 'KEY sprk_iprenewal_source' }) | Should -BeNullOrEmpty
+        }
+    }
+    It '-Apply creates no period key where it is absent' {
+        $r = Invoke-Schema @('-Apply') @($script:SourceKey)
+        $r.Exit | Should -Be 0 -Because $r.Out
+        @($r.Writes | Where-Object { $_ -like 'KEY *' }) | Should -Be @('KEY sprk_iprenewal_source')
+        @($r.Writes | Where-Object { $_ -like 'DELETE *' }) | Should -BeNullOrEmpty
+    }
+    It '-Apply without the opt-in never deletes the period key, and its checks fail while it exists' {
+        $r = Invoke-Schema @('-Apply') @($script:SourceKey, $script:PeriodKey)
+        $r.Exit | Should -Be 1 -Because $r.Out
+        @($r.Writes | Where-Object { $_ -like 'DELETE *' }) | Should -BeNullOrEmpty
+        @($r.Writes | Where-Object { $_ -like 'KEY *' }) | Should -Be @('KEY sprk_iprenewal_source')
+    }
+    It '-RemovePeriodKey without -Apply is a dry run' {
+        $r = Invoke-Schema @('-RemovePeriodKey') @($script:SourceKey, $script:PeriodKey)
+        $r.Exit | Should -Be 0 -Because $r.Out
+        $r.Out | Should -Match 'WOULD DELETE alternate key sprk_iprenewal_rightperiod'
+        $r.Writes | Should -BeNullOrEmpty
+    }
+    It '-RemovePeriodKey -Apply deletes only the period key, publishes, and creates nothing' {
+        $r = Invoke-Schema @('-RemovePeriodKey', '-Apply') @($script:SourceKey, $script:PeriodKey)
+        $r.Exit | Should -Be 0 -Because $r.Out
+        $r.Writes | Should -Be @("DELETE EntityDefinitions(LogicalName='sprk_iprenewal')/Keys(key-period)", 'POST PublishXml')
+    }
+    It '-RemovePeriodKey -Apply deletes nothing and still publishes when the key is already gone (completes an interrupted run)' {
+        $r = Invoke-Schema @('-RemovePeriodKey', '-Apply') @($script:SourceKey)
+        $r.Exit | Should -Be 0 -Because $r.Out
+        $r.Out | Should -Match 'sprk_iprenewal_rightperiod is not present'
+        $r.Writes | Should -Be @('POST PublishXml')
+    }
+    It 'refuses -RemovePeriodKey together with -Verify or -Probe' {
+        foreach ($mode in '-Verify', '-Probe') {
+            $r = Invoke-Schema @('-RemovePeriodKey', $mode) @($script:SourceKey, $script:PeriodKey)
+            $r.Exit | Should -Not -Be 0
+            $r.Out | Should -Match 'is its own mode'
+            $r.Writes | Should -BeNullOrEmpty
+        }
+    }
+
+    Context '-CheckRowIds: every renewal row must have its computed id' {
+        BeforeAll {
+            # RowIdOf compiled from the C# source itself, so the script's function cannot drift from it.
+            $cs = Get-Content (Join-Path $PSScriptRoot '../../src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalPeriodRules.cs') -Raw
+            $body = [regex]::Match($cs, '(?s)internal (static Guid RowIdOf\(.*?\n    \})')
+            $body.Success | Should -BeTrue
+            Add-Type -TypeDefinition "using System; using System.Globalization; using System.Security.Cryptography; using System.Text; public static class IprRowId { public $($body.Groups[1].Value) }"
+            . ([scriptblock]::Create(([regex]::Match($script:Text, '(?s)function Get-ComputedRowId.*?\n\}').Value -replace '^function ', 'function script:')))
+            $script:RightA = [guid]'11111111-2222-4333-8444-555555555555'
+            $script:DesignA = [guid]'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+            function script:Row($Right, $Design, $Period, $Id) {
+                @{ sprk_iprenewalid = "$(if ($Id) { $Id } else { [IprRowId]::RowIdOf($Right, $Design, $Period) })"; _sprk_rightid_value = "$Right"; _sprk_designitemid_value = $(if ($Design) { "$Design" }); sprk_periodnumber = $Period }
+            }
+        }
+        It 'computes the id the BFF computes, with and without a design item' {
+            foreach ($period in 1, 3, 20, 200) {
+                Get-ComputedRowId $script:RightA $null $period | Should -Be ([IprRowId]::RowIdOf($script:RightA, $null, $period))
+                Get-ComputedRowId $script:RightA $script:DesignA $period | Should -Be ([IprRowId]::RowIdOf($script:RightA, $script:DesignA, $period))
+            }
+        }
+        It 'passes when every row has its computed id, on every page, and when there are no rows (must-not-fire)' {
+            $r = Invoke-Schema @('-CheckRowIds') @($script:SourceKey) -Rows @((Row $script:RightA $null 3), (Row $script:RightA $script:DesignA 1))
+            $r.Exit | Should -Be 0 -Because $r.Out
+            $r.Out | Should -Match 'Renewal rows: 2\. With another id than the computed one: 0'
+            $r.Writes | Should -BeNullOrEmpty
+            $r = Invoke-Schema @('-CheckRowIds') @($script:SourceKey) -Rows @()
+            $r.Exit | Should -Be 0 -Because $r.Out
+            $r.Out | Should -Match 'Renewal rows: 0\.'
+        }
+        It 'fails with the count when a row on a later page has another id, right, design item or period (must-fire)' {
+            $good = Row $script:RightA $null 3
+            $id = $good.sprk_iprenewalid
+            $rows = @($good, (Row $script:RightA $null 4 $id), (Row $script:DesignA $null 3 $id), (Row $script:RightA $script:DesignA 3 $id), (Row $script:RightA $null 5 ([guid]::NewGuid())))
+            $r = Invoke-Schema @('-CheckRowIds') @($script:SourceKey) -Rows $rows
+            $r.Exit | Should -Be 1 -Because $r.Out
+            $r.Out | Should -Match 'Renewal rows: 5\. With another id than the computed one: 4'
+            $r.Out | Should -Not -Match $id
+            $r.Writes | Should -BeNullOrEmpty
+        }
+        It 'fails, never passes, when the rows could not be read' {
+            $r = Invoke-Schema @('-CheckRowIds') @($script:SourceKey)
+            $r.Exit | Should -Not -Be 0
+            $r.Out | Should -Not -Match 'PASS'
+        }
+        It 'is its own mode' {
+            $r = Invoke-Schema @('-CheckRowIds', '-Apply') @($script:SourceKey) -Rows @()
+            $r.Exit | Should -Not -Be 0
+            $r.Out | Should -Match 'is its own mode'
+            $r.Writes | Should -BeNullOrEmpty
+        }
     }
 }
 

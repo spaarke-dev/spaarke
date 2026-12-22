@@ -21,6 +21,8 @@
 | DEF-15 | A right's own family copy is not re-derived outside the BFF; `sprk_familyid` not form-locked (task 030) | to file | OPEN: IP forms task + uac-r2 reconciliation |
 | DEF-16 | Deploy steps for the family as a core record (task 030) | to file | OPEN: IP release (main session with the owner) |
 | DEF-39 | A walled IP family aborted the secure-child reconciliation run (task 063); fixed in source on ip-r1/def-31-walled-family, live apply pending | IP module; uac-r2 reviews the reconciler change. Blocks the module merge | #4398 |
+| DEF-46 | A checked way to correct a renewal record the daily check reports | IP module; shape to uac-r2 first. Before a customer relies on renewals | #4474 |
+| DEF-47 | Record a renewal period as Not payable or Cancelled | IP module; shape to uac-r2 first. Before a customer relies on renewals | #4475 |
 | DEF-40 | Native writes to sprk_ipright bypass the BFF's stage, key-field and base-date rules (dateless slice review) | IP module; uac-r2 reviews (c) with two Opus passes. Blocks the module merge | #4405 |
 | DEF-38 | sprk_iprenewal engine and decision columns writable only by the BFF (task 063) | IP module after #4228 | #4395 |
 | DEF-37 | Re-raise sweep for creating Actions that did not reach the rules engine (task 062) | IP module | #4390 |
@@ -532,3 +534,154 @@ This is a live step and needs the owner's go; nothing was applied by 064h. Until
 ## DEF-41: where the right and family timeline opens in the IP UI (https://github.com/spaarke-dev/spaarke/issues/4418)
 
 Rules-engine task 601 builds DocketTimelineWidget (Spaarke.AI.Widgets, context { rightId } or { familyId }) and RuleProvenancePanel without touching IP files (agreed 2026-12-21). IP still has to choose where it opens: a row action in the Console IP section, a tab on the sprk_ipright form, or the RecordFamily code page. That's an owner decision. The family timeline returns 503 until the IP IFamilyMemberSource adapter exists. 601 sends the registration key and context shape once it's merged.
+
+**DEF-41 update, 2026-12-22:** task 601 is merged to master (PR #4424, 4c9627c00f). Task 601 reports it live in the DEV Console since 14:28Z (merging to master triggers deploy-spaarke-ai.yml). It reaches the IP branch with the next master merge.
+- Registration key: `docket-timeline` (constant `DOCKET_TIMELINE_WIDGET_TYPE`, `DocketTimelineWidget.tsx` in Spaarke.AI.Widgets).
+- Context: exactly one of `{ rightId }` or `{ familyId }`, a record GUID.
+- A right the user can't read shows "not available". A family shows "not available yet" until IP provides an `IFamilyMemberSource`.
+- Still open: where it opens from (owner), the wiring, and the IFamilyMemberSource adapter.
+
+**DEF-40 update, 2026-12-22 (uac-r2 ruling): item (c) for the stage change is a condition for the engine renewal switch.**
+`IpStageChangeFieldSecurityGuardTests` forbids securing `sprk_lifecycle` and `sprk_closedreasonid` until the stage change runs a caller field-level check, so these two wait for (c). (c) keeps its two Opus passes.
+- **Order per environment:**
+  1. Deploy the BFF that carries (c); uac-r2's gate.
+  2. Secure `sprk_lifecycle` and `sprk_closedreasonid`, then `-Verify` (live, owner's go).
+  3. Check that a permitted user can still change stage, and that a direct edit of either column is refused.
+  4. `Rules:IpRenewals:Enabled` last.
+- **Conditions for (c):**
+  - The guard changes in the same PR as (c). It allows a secured stage-change column only while the caller check exists, with a must-fire control for removing the check.
+  - Inventory every writer of the two columns (stage change, reopen, reinstatement, wizard, key-field change, generic PATCH, form and ribbon actions). Each writes as the app after the caller check, or is refused with a clear message.
+  - **Rollback (runbook):** once secured, a BFF without (c) stops stage changes. Unsecure the columns first.
+- **Can be secured earlier, as their own live step:** the `sprk_iprenewal` columns (office zone, grace end, due date, outcome, decision, actor, and the payment columns the Settled test reads) and `sprk_event.sprk_intentkey`, once the same writer inventory for them comes back clean.
+
+**DEF-40 update, 2026-12-22 (`sprk_event.sprk_intentkey` on hold):**
+- rules-engine reports it is the whole of the alternate key `sprk_event_intentkey`, and that Microsoft's documentation says a column with column security can't be in an alternate key. Leave it OUT of any live step until uac-r2 rules (asked by rules-engine).
+- Its only writer is app-only (`EngineEventCreator`, at create). One reader runs as the user (the docket timeline), so if it is ever secured, users keep Read.
+- **Checked in the solution source:** none of IP's columns on the list is a member of an alternate key on sprk_iprenewal, sprk_ipright or sprk_ipfamily, so this limit does not touch them.
+
+**DEF-40 update, 2026-12-22 (final on the intent key):** `sprk_event.sprk_intentkey` is dropped from the field-security list for good (uac-r2's ruling, relayed by rules-engine). It supersedes every earlier list here that names it. Engine task 405h adds a second, field-secured copy instead, which must be live before `Rules:IpRenewals:Enabled` goes on. IP builds nothing for it.
+
+## DEF-42: closing a right is refused for users with only the IP roles (https://github.com/spaarke-dev/spaarke/issues/4444)
+
+Found 2026-12-22 while shaping DEF-40 (c). It fails closed; nothing is written.
+- **Role gap, confirmed on dev (read-only query):** both IP roles lack AppendTo on `sprk_ipclosedreason_ref`. Fix: a separate reviewed role change (owner decides; live go).
+- **Non-routine close check, from source, not confirmed live:** `IpStageChange.CallerCloseAccessAsync` asks for record-level access on two organization-owned tables. Fix in the DEF-40 (c) change.
+- Shape and evidence: `def40-c-stage-change-shape.md` F1, F2, OQ-1, OQ-8.
+
+## DEF-43: base-date route, one refusal for denied, unknown and faulted (https://github.com/spaarke-dev/spaarke/issues/4445)
+
+Follow-up from DEF-40 (c), OQ-3 (uac-r2, 2026-12-22). The stage route changes in (c); the base-date route follows separately.
+
+## DEF-44: should the three approval columns be fixed after create? (https://github.com/spaarke-dev/spaarke/issues/4446)
+
+From DEF-40 (c), OQ-6. They reach the rules engine as facts only; no BFF code decides access or an engine step from them. Whether any rule content does is asked of rules-engine-r1. Owner decides.
+
+**DEF-40 update, 2026-12-22 (uac-r2 rulings on the instruction columns and the links):**
+- **Writer-only now:** sprk_renewalservicestartdate, sprk_renewalinstructionsetby and sprk_renewalinstructionseton on the right and the family; one small commit reviewed with PeriodStanding. Import: if migrated rights carry these, they join the OQ-7 allowance, nothing wider.
+- **Field security, one live step:** those three plus instruction, from-period and scope, on both tables, Read kept for users. It may run before 064c's typed path exists. Conditions: the writer-only build is deployed and gated first, and the owner's go names this consequence: until 064c ships, nobody can set a renewal instruction on that environment. If one is needed on dev sooner, wait for 064c. Each app path 064c adds must be covered by the writer profile, checked in the same `-Verify`.
+- **sprk_iprenewal.sprk_periodscovered** joins the secured columns (inventory: W3 only).
+- **NEW condition for the renewal switch: the parent and family links on sprk_ipright** get the stage treatment: check as the user, write as the app, then secure. Build after DEF-40 (c), reusing its check type; a short shape to uac-r2 first.
+
+**DEF-40 update, 2026-12-22 (links on sprk_ipright, detail of uac-r2's ruling, relayed by rules-engine-r1):** the typed key-field change checks as the user and writes as the app; then the parent and family links are secured, Read kept. Column audit goes on for both links. The change's preview covers periods that would be skipped and an instruction or scope that would start to apply. The renewal switch stays off until this is live, with no exception for individual rights. More inputs may follow from the engine's task 405j (one table of every input that can skip a period, drop a Task or record an outcome).
+
+**DEF-44 update, 2026-12-22:** rules-engine-r1 reports that no rule, draft, release or engine code uses the three approval facts, so this does not hold up the engine. The owner's decision stands on its own merits.
+
+## DEF-45: a closed right can't land while its import batch is loading (https://github.com/spaarke-dev/spaarke/issues/4447)
+
+Reported by data-onboarding-r1, 2026-12-22; the check is confirmed in source (`IpStatusInvariants.cs`, `ImportCloseRefusal`; `IpRuleFacts.cs:106`). The batch order is onboarding's report, not checked here.
+- Rows are created in state Loading; the check asks for Released, which comes last. Every closed right would be refused (fails closed; IP import is not built yet).
+- Proposed: Loading with its approval still holding. uac-r2 rules first; the same word appears in `design-4043-onboarding-import.md` for the job's other writes.
+- Settle with 4f and the DEF-40 (c) OQ-7 allowance, which would inherit the condition.
+- **Migrated columns (onboarding, same day):** closed reason yes; instruction, from-period, scope and service start undecided (their owner question); set-by and set-on recommended no; families none.
+
+**DEF-45 ruling (uac-r2, 2026-12-22).** It replaces "Released batch" for every write by the import job: closed-on-import, the two-column updater and the closed-reason allowance.
+
+**The batch is Loading, and its approval still holds.**
+1. Every other state refuses, Released included, as does an unknown or unreadable state.
+2. The approval is checked at load: the hash of the approved content (staged content, mapping version, trigger policy) is recomputed and compared with the approval record, and the approver rules hold. A mismatch or a missing part refuses the whole batch before its first write.
+3. The state is read at the start of every write block, not once per run.
+4. The batch's status, approval and hash columns are writer-only and field-secured (onboarding confirms).
+5. A write after the batch leaves Loading is refused, a second updater pass included.
+6. The fact `IpImportBatchState.Released` is renamed to its new meaning. Tests: every other state refuses, a changed hash refuses, the allowed case passes.
+
+IP changes the shared check; onboarding supplies the fact. Reviewed with onboarding's slice 4f, two passes.
+
+- Sent to data-onboarding-r1 with questions on 2, 4 and 5. Planned fact: `IpImportBatchState(bool LoadingWithApprovalHeld)`, built when 4f starts.
+- Migrated renewal instructions, if onboarding's owner wants them, are a separate request to uac-r2.
+
+**DEF-45 update, 2026-12-22 (data-onboarding-r1's answers):** the ruling is bound into its tasks 034, 037 and 070.
+- Point 2: the load stage isn't built yet. The approved hash will cover the staged rows, and the load recomputes it before the first write.
+- Point 4: open. Onboarding has proposed a shape to uac-r2.
+- Point 5: the two-column updater runs only while the batch is Loading.
+- `IpImportBatchState(bool LoadingWithApprovalHeld)` agreed. IP builds it when onboarding says 4f is starting.
+
+**DEF-40 update, 2026-12-22 (IP requirements before the renewal switch, uac-r2 through rules-engine-r1).** The working list is in the shared side-session notes folder (`renewal-switch-on-list-full-2026-12-22.md`, `renewal-input-table-full.md`). From here on, public notes state requirements only.
+
+| # | Requirement | Where |
+|---|---|---|
+| 1 | The stage is secured with the lifecycle and closed reason, after (c) | (c), being built |
+| 2 | The renewal row's right and design item are secured with the other sprk_iprenewal columns | PeriodStanding branch (list). Both are in the alternate key `sprk_iprenewal_rightperiod`, and Dataverse does not allow column security on a key column: uac-r2 agreed to remove the key first; the period number joins them (ruling below) |
+| 3 | Grant and registration dates change through a typed change like the filing date's; every generic path refuses them; the form and the Right actions dialog follow | new slice, shape to uac-r2 first |
+| 4 | Filing types change only through the admin route: role change, audit on the four reference tables, `sprk_creatingactioncode` refused on generic updates | new slice; role and audit are live steps (owner) |
+| 5 | The fact source and W3 read the same renewal history, design item included | new slice with 6 (IP takes it) |
+| 6 | A renewal row at a W3 id created by another application reads as "history can't be read" | with 5 |
+
+**Order question, with the owner:** the daily renewal check (engine 405k) comes before switch-on, and immediate re-planning (405g) after it. It also needs 064c's binding condition (064c-4 not live before 405g) re-ruled; asked of rules-engine-r1 and uac-r2.
+
+**405k, 2026-12-22 (uac-r2: AGREE to build, with conditions; full text in the shared notes folder, last section).** For IP:
+
+- **Milestone Action (first fee):** a separate entry point on `IpCreatingActionWriter`, called only by the daily check and pinned by a test; its own map of the two milestone codes, not the base-date map; date, right and owner from the server's own read; active rights only. Needs requirement 3 above live first. Two review passes.
+- **A payment for a term past its grace date that never had a row:** shown and acknowledged with a reason. The import (onboarding 070) does not cover it: it is a migration load. A typed way to record it would be a new slice, reviewed by uac-r2.
+- **Reinstatement record** states whether the lapsed fee was paid; "no" or "unknown" is shown to a person. Asked of the owner.
+- **064c-4** may go live after 405k with guards G1 and G2, instead of after 405g, only once the owner accepts the wait (OQ-12, asked 2026-12-22).
+- **Batched reads (#4260):** IP, after requirements 5 and 6.
+
+**Renewal period key, 2026-12-22 (uac-r2: AGREE).** Remove `sprk_iprenewal_rightperiod`, then secure `sprk_rightid`, `sprk_designitemid` and `sprk_periodnumber` on `sprk_iprenewal`. The renewal switch stays off until all three are secured.
+
+1. Every reader keeps the computed-id check: a row whose id does not match its own right, design item and period is unreadable history, and is shown, never skipped (goes into the slice for requirements 5 and 6).
+2. Everyone who can read the row keeps Read on the three columns; only the BFF writer profile may create or update them. Test a person's read of the grid and the form.
+3. Rows a person creates natively stay untrusted.
+4. One change: Set-IpRenewalSchema.ps1 and its Pester test, the solution file, docs/data-model/sprk_iprenewal.md, task-060-notes.md, and a search for views, flows and mappings that upsert by the key. The live check shows the key gone before the columns are secured; `-Verify` checks both.
+5. Customer environments need a solution upgrade, not an update, to remove a component: release notes, and both facts in the switch-on check.
+6. data-onboarding-r1 confirms first: rows found by the landing key or the computed id, and imported rows created with the computed id. Asked 2026-12-22.
+
+Order on DEV: onboarding's yes, then both live steps in one session on the owner's go (asked in uac-r2's session, naming the key removal).
+
+**data-onboarding-r1's answer, 2026-12-22: yes to removing the key.** Its bulk writer finds stored rows only by the landing key.
+
+- **Onboarding (070):** the bulk writer gets a typed way to set the row id for `sprk_iprenewal`; no renewal row loads before that exists. The load resolves every lookup to an id before the checks run.
+- **IP, before 070 starts:** move `IpRenewalPeriodRules.RowIdOf` to `Spaarke.Dataverse` (one copy), and have the shared renewal check refuse a create whose id is not `RowIdOf` of its own right, design item and period. Built with requirements 5 and 6.
+- **Repo change for the key removal:** branch ip-r1/renewal-key-removal (C:\wt\iprenewalkey). No live step.
+
+**W3 expected row state, 2026-12-22 (rules-engine-r1, agreed by uac-r2; a condition for the renewal switch; needed by engine 405n).** W3's write takes a REQUIRED expected state of the period's row.
+
+- A small read on W3 (right, design item, period) returns one opaque value, `IpRenewalRowState`: the computed row id with a version or "no row". Only that read creates it; W3 refuses a state for another row; a failed read throws.
+- The state is compared before W3 decides. "No row" means Create at the computed id. Any difference answers Unavailable `ip_renewal.changed` (the existing code), AlreadyWritten included. W3 does not read again and retry by itself.
+- The caller reads the state again for each delivery.
+- Tests with a pause between the call and W3's read, in both orders.
+- Order: after PeriodStanding and the one-history slice (same files), before 405n. Agreed in full by rules-engine-r1.
+- The same merge holds the engine handler's first use, and IP makes that edit (rules-engine-r1's OK, 2026-12-22): only the state read just before the call, inside `RaiseRenewalHandler.ApplyAsync`. Base it on engine 405c, whose `ResultOf` ends the run Failed on a final Unavailable. Add one test there: `ip_renewal.changed` on an earlier delivery is retried; on the final one the run ends Failed with that code. 405n then moves the read and the call into its guard.
+- uac-r2 reviews the change before it merges.
+
+**Service start date, conditions from uac-r2's AGREE on 064c-1 (dedc0288b9, 2026-12-22).**
+- For 064c-3 and the switch-on list: no service start date is set on real data until 064c-3 (the re-judge job) is live. 064c-3 judges a stored standing pay again when the service start changes.
+- Before the switch: W5 and the engine's planner compare the service start with the same due date. Settled 2026-12-22 (uac-r2, rules-engine-r1): the date stored on the renewal row, rolled to a working day. W5 does this already; the planner changes in 405f. Shared case `service-start-between-unrolled-and-rolled-due`.
+
+**W3 "would create" read, 2026-12-22 (rules-engine-r1, for engine 405s "Plan this period again"; before the renewal switch).** A read-only answer from W3: would it create the row for this right, design item and period now? Yes, or no with W3's own code.
+- Built with `IpRenewalRowState`, same files. It runs the write's own checks in the same order (shape, right, scope, `IpRenewalPeriodRules.Decide`) from one shared method, never a copy, and writes nothing.
+- Input: the same `IpRenewalPeriod` the write takes, because shape is part of the decision. A failed read is Unavailable, never a yes.
+- A yes holds only at the time of the read; the write still decides.
+- Tests: for each refusal code, the read and the write give the same answer; no write is sent.
+- rules-engine-r1 says uac-r2 agreed the shape of 405s. It starts after 405h, 405l, 405m, 405n and 405o.
+
+**Lookup ids, follow-up (uac-r2, optional):** a guard that fails when an IP rule reads a lookup through `Id(...)` that is neither in `IpLookupIdCheck.ColumnsByTable` nor in a short list of rules that require it themselves. Take it with the one-history slice.
+
+## DEF-46: a checked way to correct a renewal record the daily check reports (https://github.com/spaarke-dev/spaarke/issues/4474)
+
+Asked by rules-engine-r1, 2026-12-22; it reports that uac-r2 agrees IP owns it. For a period whose record is not the application's, or a history that can't be read. No route exists today. Required before a customer relies on renewals; not for DEV. A short shape goes to uac-r2 first, after the one-history slice.
+
+Also covers a period whose record no longer exists (rules-engine-r1, same day): the correction puts the record or its result back. Until then the engine's 405s refuses to plan that period again if the record may have held a result.
+
+## DEF-47: record a period as Not payable or Cancelled (https://github.com/spaarke-dev/spaarke/issues/4475)
+
+Asked by rules-engine-r1, 2026-12-22. Both outcomes exist on `sprk_iprenewal` and close the period, but no route sets them. Paid by another channel comes with engine 405b part 2. Required before a customer relies on renewals; not for DEV. A short shape goes to uac-r2 first, after DEF-46's or together with it.
