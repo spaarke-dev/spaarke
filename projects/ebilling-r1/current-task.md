@@ -15,11 +15,12 @@
   - Next is uac-r2's: owner-team script dry run and role reads, `-Apply` on the owner's go in uac-r2's session, `-Verify`, then the BFF build (also a go). Change nothing live from here.
   - Then the owner retests create as Test User 1 (checklist section AT). Test as an administrator NOT homed in the root unit.
   - #4432 stays open for the page title "Whether the Procedure was created is not known" on a definite failure. Worktree `C:\wt080` can go once #4460 is merged.
-- **ISS-082 (#4452): draft PR #4460**, base master since the merge. Worktree `C:\wt082`, head abc98c141a.
+- **ISS-082 (#4452): PR #4460**, base master since the merge. Worktree `C:\wt082`, head abc98c141a.
   - `StoredFileService.GetCallerRightsOnParentAsync`: Read on the version plus Write on its Procedure (uac-r2 ruling; it read the source at 97bf2d8121 and agrees). `CanDraft` already needs Read on the rule set.
   - Publish size measured 2026-12-22: 43.490 MB both sides, 185 files, delta 0.000 (master 16f9b560a2). Master merged into the branch on GitHub (update-branch); `C:\wt082` is behind: pull when the local run has ended.
-  - Local full run on abc98c141a (scratchpad `run82/*.txt`): services 20,678/0; API 10,420/1 (chat streaming, known #1633; passes alone). The `rest` part has five failures in unrelated areas on a PC at 100% CPU. **Rerun each alone before claiming anything**; then integration and ArchTests. Put results and size into the body (scratchpad `pr082.md`), mark ready, two uac-r2 passes (tell it the chat failure is #1633), ontology-r1's review.
-- **ISS-084 (#4466): draft PR #4470**, worktree `C:\wt084`, head d61a28b55f, diff reviewed here and follows the ruling. Left: Pester rerun after adding it to CI, publish size (adapt scratchpad `pub082.ps1`), CI green, mark ready, one uac-r2 pass, ontology-r1's review. The role step comes before the build, on the owner's go in uac-r2's session.
+  - READY FOR REVIEW at **d20b89b5143ed253e83a12f4cd4e47e697593797**. ontology-r1 AGREE 2026-12-22. uac-r2's two passes asked for.
+  - Local full run on abc98c141a (scratchpad `run82/*.txt`): six failures in unrelated areas, every class passes alone (chat one is #1633). Still to finish: rest, integration, ArchTests; add them to the PR body BEFORE merge. Then CI green and the owner's go.
+- **ISS-084 (#4466): PR #4470, out of draft for CI**, worktree `C:\wt084`, head d61a28b55f, diff reviewed here and follows the ruling. Left: Pester rerun after adding it to CI, publish size (adapt scratchpad `pub082.ps1`), CI green, then ask uac-r2 (one pass) and ontology-r1 (list each table, privilege, depth, and the live order). The role step comes before the build, on the owner's go in uac-r2's session.
   - Follow-up at the next release: its `role-privilege-expectations` file carries the three Creates.
 - **ISS-083 (https://github.com/spaarke-dev/spaarke/issues/4465):** version publish ignores rate cards (fails safe: findings). uac-r2 agreed: refuse a Draft card or conflicting Published cards. Not started.
   - Until then the import, publishing a card and version 2 of a Rate card Procedure are refused for this role: put that in the test plan.
