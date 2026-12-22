@@ -1,9 +1,8 @@
 # Current Task State
 
-> **Auto-updated by task-execute and context-handoff skills**
-> **Last Updated**: 2026-12-12
+> **Last Updated**: 2026-12-22
 > **Protocol**: [Context Recovery](../../docs/procedures/context-recovery.md)
-> **Format**: CURRENT state only. Each checkpoint REWRITES this file. Target ≤ 10 KB.
+> **Format**: CURRENT state only. Each checkpoint REWRITES this file. Target <= 10 KB.
 
 ---
 
@@ -11,35 +10,33 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | 043 (`spaarke_save_record_changes`) — UNCOMMITTED, in final fix (`/project-pipeline` Step 5) |
-| **Step** | Done + pushed: 001-003, 010-013, 020-030, 040-042, 044 (042 a435748048, size +0.022 MB, project 43.011 MB). 043 built + 2 opus reviews (pass 1 clean; pass 2 six F1 card-contract defects) -> fix round 1 server + card side -> sonnet re-check: all six fixed, one F4 left: a transient file-lookup search failure at Save shows record.field_not_editable "not among the proposed changes" (SaveRecordChangesTool ~:430-441) -> small fix next. Uncommitted 043 files: SaveRecordChangesTool.cs (new), GetRecordDraftTool.cs, SearchRecordLookupTool.cs, McpToolAuthorization.cs, RecordUpdateService.cs, RecordPrefillJobHandler.cs, tests (SaveRig, SaveRecordChangesToolTests, SaveRecordChangesAuthTests, RecordUpdateServiceTests, RecordPrefillJobHandlerTests, UpdateRecordToolContractTests, ledger RecordsUpdate partial, McpCallerPathTests, McpHostContractTests), record-card widget (proposalTools.ts, ConfirmCard.tsx, App.tsx, ConfirmCard.test.tsx), notes task-042/043/044. |
-| **Status** | in progress |
-| **Next Action** | Fix the F4 (re-resolve failure -> record.unavailable "could not be checked just now"), then my gates: BFF build, Sprk.Bff.Api.Tests Mcp|Record|FrozenBytes, full ArchTests, conformance (Git Bash, MCP_SKIP_WIDGET=1), widget jest/tsc/build; mark 043 done; commit; size in fresh worktrees. Then ask owner about deploys 019/039/049 (uac-r2 only, per-SHA go); 080 docs (main session, touches .claude/), 090 wrap-up. |
+| **Task** | Deploys 019 / 039 / 049 to DEV (`/project-pipeline` Step 5) |
+| **Step** | All build tasks are done and pushed (001-003, 010-013, 020-030, 040-044; 043 = 93c2ca4d95). Nothing is deployed. |
+| **Status** | in progress: bringing the branch up to master before any deploy |
+| **Next Action** | Merge origin/master (802 commits behind at 481aec134f). Conflicts: `.claude/patterns/CAPABILITY-INDEX.md`, `DataverseUpdateRecordHandler.cs` (master changes must be carried into `RecordUpdateService`), `RouteAuthorizationGuardTests.Mcp.cs`, `McpHostContractTests.cs`. Then the gates: BFF build, Sprk.Bff.Api.Tests `Mcp|Record(|FrozenBytes`, full ArchTests, conformance (Git Bash, MCP_SKIP_WIDGET=1), widget jest/tsc/build. Then a new owner go for the new SHA, and the request to uac-r2. |
 
-### Owner decisions 2026-12-13 (all in notes/decisions.md)
-- #4249 option A — done in 026; OBO route paths filed #4270.
-- 029 blocker → task 030 (host-staged files seam) — done.
-- 029: form locked during the AI pre-fill (as Console); FR-04(b) deviation recorded.
-- 044: file-proposed lookups resolved to caller-readable candidates (technical decision, decisions.md).
+### Deploy facts (2026-12-22)
+- The 2026-12-14 deploy request never reached uac-r2 (`local_94feedd9-4df1-43b0-b64b-8f530ca3626a`): not in its transcript or notes.
+- The owner's go of 2026-12-14 names SHA 412bcb7c7b. DEV is on build 95 (e78fd50b83), so that SHA would regress DEV. Do not deploy it; a new SHA needs a new go.
+- uac-r2 builds each candidate from the previous live build plus master, so the branch probably needs a PR merged to master first (uac-r2 to confirm).
+- Rules-engine task 414 plans a large DEV data load after the build 95 gate; agree the window through uac-r2.
+
+### After the deploys
+- Live checks per POML 019/039/049: tool list, Copilot Chat and Cowork end to end, routing eval by hand, NFR-01 30 s with a 30 MB 5-file commit (039), 20-page pre-fill timing, #4242 memory.
+- 080 docs (main session, touches `.claude/`; include 043's reason codes), then 090 wrap-up (fix project CLAUDE.md section 2: the `Mcp.Records.cs` ledger is now split into partials).
 
 ### Open
-- Filed: #4258, #4270, #4272, #4273, #4274, #4275 (hide Secure Project toggle).
-- Reviews owed at PR: uac-r2 caller path (024/026/042/043; OperationAccessPolicy keys; RecordTableRules vs RecordFieldSets on commit; 042 caches record values in the proposal up to 4 h — needs explicit acceptance), consolidation-r1 (pre-fill), shared-wizard owners (027/028/030).
-- NFR-01 30 s with 30 MB 5-file commit: live run at 039. Redis capacity before 019. gh project scope for Board #2.
-- Gotcha: widgets compiling UIC sources must build in a clean checkout (only the widget's own npm install) — check with a fresh worktree; UIC SprkChat types pull pdfjs-dist/mammoth.
+- Filed: #4258, #4270, #4272, #4273, #4274, #4275.
+- Reviews owed at PR: uac-r2 caller path (024/026/042/043; OperationAccessPolicy keys; RecordTableRules vs RecordFieldSets on commit; explicit acceptance of record values cached in proposals up to 4 h), mcp-r2 (AppOnlyTools and ledger rows), consolidation-r1 (pre-fill), shared-wizard owners (027/028/030). Cite ADR path A (D-003).
+- Redis capacity for drafts (up to ~42 MB each, 4 h) before 019. gh `project` scope for Board #2.
+- Gotcha: widgets compiling UIC sources must build in a clean checkout with only the widget's own npm install. Measure publish size in fresh worktrees with no widget pages built on either side.
 
 ## Blockers
 
-**Status**: None for Step 4.2.
-
----
-
-## Parallel Execution
-
-No agents running. Session cap 4. Commits so far: wave 1 + 012/020 (284ef21b82).
+None for the merge. Deploys wait on the merge, the gates and a new owner go.
 
 ---
 
 ## Quick Reference
 
-- **Project**: spaarkeai-mcp-bff-api-r3 · `CLAUDE.md` · `tasks/TASK-INDEX.md`
+- **Project**: spaarkeai-mcp-bff-api-r3 - `CLAUDE.md` - `tasks/TASK-INDEX.md`

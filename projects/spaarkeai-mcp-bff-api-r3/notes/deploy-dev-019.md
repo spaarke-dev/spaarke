@@ -9,4 +9,8 @@
 
 ## Request sent to uac-r2
 
-(see below; outcome recorded when uac-r2 answers)
+2026-12-14: sent, delivery unconfirmed. 2026-12-22: checked; it never reached uac-r2 (absent from its transcript and notes). Nothing was deployed.
+
+## Superseded 2026-12-22
+
+DEV is on build 95 (e78fd50b83) and master is 802 commits ahead of 412bcb7c7b, so deploying that SHA would regress DEV. The go above covers only that SHA. After the branch is merged with master and the gates pass, a new go is needed for the new SHA.
