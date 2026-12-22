@@ -3,7 +3,7 @@
   <metadata>
     <title>Remove "Save again as a new document" for a saved email</title>
     <phase>Phase 7: email filing alignment (owner UAT follow-ups, 2026-12-22)</phase>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <model-tier>sonnet</model-tier>
     <effort>high</effort>
@@ -38,4 +38,9 @@
     <criterion testable="true">Full office-addins jest passes; typecheck adds no error; npm run build succeeds.</criterion>
   </acceptance-criteria>
   <escalation><trigger>An email state is found whose only way forward was "Save again" (for example, the saved document can no longer be opened).</trigger></escalation>
+  <notes>
+    Merged 2026-12-22 (PR #4467, 6cca022eba) on the owner's go. Live Outlook check still owed.
+    Known limits: a failed first lookup, an unknown save outcome and a deleted email reported as saved are #4453; Submit Invoice can still store another copy of a saved email (owner question open).
+    rework: fix-round-1 task 164
+  </notes>
 </task>
