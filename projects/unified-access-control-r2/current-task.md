@@ -26,7 +26,8 @@
 3. **Rules 412 #4480**, 2a12e73c7d, base 6cca022eba (export `r4480`, `r4480.diff`): CI GREEN (checked); two passes. Look at the notice-group guard, the not-yet-live table list, the resolver merge.
 4. **ebilling #4470**, d61a28b55f (export `r4470`): one pass, incl. H11c, the workflow line, and Write on the Procedure when adding a version.
 5. **Onboarding 4d-2 #4486**: one pass on the NEW head (c07196bfeb read once; asked to refuse a pair whose type differs from its lookup, and a supplied IP lookup). Export must be refreshed (`r4d2` incomplete); compare the moved resolver code. May go before 405c if it arrives, being one pass.
-6. **Rules 405k**, 37fcbddfa0..c4406fc40d (`r405k.diff`, export still to make): one pass after 405c. Look at: stored plans with new diagnostic kinds and a deploy rollback; a passed due Task leaving the period to its grace Task; contradicts_payment; a mismatched seal; the two lower instruction levels in the fingerprint.
+6. **Rules 405k**, 37fcbddfa0..c4406fc40d (`r405k.diff`, export still to make): one pass after 405c. Look at: a passed due Task leaving the period to its grace Task; contradicts_payment; a mismatched seal; the two lower instruction levels in the fingerprint.
+- **Reader-first PR (rules, from master, coming):** one pass, goes ahead of the long reviews. It must be LIVE one build before the IP module (405c/f/k writers); afterwards rollback goes no further back than that build.
 - #4460 CI is green at b304dcc364 (checked by name, "rest" included). For #4470 confirm the same.
 
 ## Waiting for a peer (I check only the fix diff)
