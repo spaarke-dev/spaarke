@@ -1,6 +1,7 @@
 // ebilling-r1 ISS-080 (#4432, uac-r2 ruling 2026-12-22): a Procedure and a Procedure Version are owned by the customer's restricted-content
 // owner team, never the caller's business-unit default team: default teams may hold no Read on either table (EB-D-168), so Dataverse
-// refuses them as owner. The root refusal and the Secure Record answer are the hard-deny rows' own. The REAL resolver over the shared
+// refuses them as owner. The root refusal is the hard-deny rows' own; a caller in
+// the Secure Record unit is refused too, where a hard-deny row would take that unit's named team. The REAL resolver over the shared
 // ownership directory.
 
 using FluentAssertions;
@@ -60,11 +61,21 @@ public class ProcedureOwnerTests
     public async Task AMissingTeam_IsRefused(string table) =>
         ShouldRefuse(await AskAsync(CallerIn(FakeDirectory.CustomerChildBu, withTeam: false), RecordOwnershipContext.ForProcedure(table, UserOid)));
 
-    [Theory(DisplayName = "ISS-080: a caller in the Secure Record unit keeps the Secure Record owner team")]
+    [Theory(DisplayName = "ISS-080 fail closed: a caller in the Secure Record unit is refused, never given the Secure Record owner team")]
     [MemberData(nameof(Tables))]
-    public async Task ACallerInTheSecureRecordUnit_GetsTheSecureTeam(string table)
+    public async Task ACallerInTheSecureRecordUnit_IsRefused(string table)
     {
         var resolution = await AskAsync(CallerIn(FakeDirectory.SecureBu), RecordOwnershipContext.ForProcedure(table, UserOid));
+
+        ShouldRefuse(resolution);
+        resolution.IsSecureOwner.Should().BeFalse();
+        resolution.Reason.Should().Be("a Procedure cannot be created by a user in the Secure Record business unit");
+    }
+
+    [Fact(DisplayName = "ISS-080 must not fire: a hard-deny row asked for a Secure Record unit caller still gets that unit's named team")]
+    public async Task AHardDenyRow_ForASecureRecordUnitCaller_IsUnchanged()
+    {
+        var resolution = await AskAsync(CallerIn(FakeDirectory.SecureBu), RecordOwnershipContext.ForRow("sprk_ruleset", [], callerObjectId: UserOid));
 
         resolution.OwningTeamId.Should().Be(FakeDirectory.SecureNamedTeam);
         resolution.IsSecureOwner.Should().BeTrue();

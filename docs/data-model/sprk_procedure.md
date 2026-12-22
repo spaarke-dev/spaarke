@@ -23,7 +23,7 @@ sprk_procedureassignment ──> core record (sprk_matter | sprk_project | sprk_
 
 ## sprk_procedure (Procedure)
 
-User-owned, entity set `sprk_procedures`, primary name `sprk_name`, auditing on. Owner: the customer's memberless `Spaarke Restricted Content Owners` team (`RecordOwnershipContext.ForProcedure`, ISS-080), never the caller's business-unit default team, which may hold no Read here (EB-D-168); a caller homed in the root is refused.
+User-owned, entity set `sprk_procedures`, primary name `sprk_name`, auditing on. Owner: the customer's memberless `Spaarke Restricted Content Owners` team (`RecordOwnershipContext.ForProcedure`, ISS-080), never the caller's business-unit default team, which may hold no Read here (EB-D-168); a caller homed in the root or in the Secure Record unit is refused.
 
 ### Fields
 

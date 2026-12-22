@@ -1216,7 +1216,8 @@ public sealed record RecordOwnershipContext
     /// <see cref="ForRow"/>'s with no parent (neither row is filed under a record), so the caller's business unit decides; the
     /// resolver's ordinary exit then answers with the customer's restricted-content owner team in place of that unit's default team,
     /// which may hold no Read on either table (EB-D-168). A caller in the root is refused
-    /// (<see cref="RecordOwnerRefusal.RestrictedContentOwnerTeamUnresolved"/>); a caller in the Secure Record unit keeps its named team.
+    /// (<see cref="RecordOwnerRefusal.RestrictedContentOwnerTeamUnresolved"/>), and so is a caller in the Secure Record unit: a Procedure is
+    /// filed under nothing, so it never belongs to a secure record, and billing administrators could not see one that team owned.
     /// </summary>
     /// <remarks>
     /// The ONLY way to set <see cref="ProcedureRow"/> (private setter). One caller, <c>ProcedureService.OwnerQuestionOf</c>, pinned by
@@ -2141,7 +2142,7 @@ public static class RecordOwnerRefusal
     public const string ParentUndetermined = "record_owner_parent_undetermined";
 
     /// <summary>UAC task 194b R4b-2/R4b-2c: a hard-deny row's restricted-content owner team cannot be used — the answer is in
-    /// the root itself or under the Secure Record unit, the parent chain cannot be read or loops, or the team in the customer's
+    /// the root itself or under the Secure Record unit (for a Procedure, in it too: ISS-080), the parent chain cannot be read or loops, or the team in the customer's
     /// top business unit is missing, ambiguous or has a member
     /// (<see cref="Sprk.Bff.Api.Infrastructure.Dataverse.RestrictedContentOwnerTeamStatus"/>).</summary>
     public const string RestrictedContentOwnerTeamUnresolved = "record_owner_restricted_content_team_unresolved";
@@ -6254,6 +6255,17 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
             return RecordOwnerResolution.Refused(
                 RecordOwnerRefusal.SecureBusinessUnitAmbiguous,
                 "more than one business unit carries the Secure Record name, so the acting user's business unit cannot be classified");
+        }
+
+        // ISS-080 (uac-r2 2026-12-22): a Procedure never belongs to a secure record, and that team holds no Read on its tables.
+        if (context.ProcedureRow && secureBu.Id == businessUnitId)
+        {
+            _logger.LogError(
+                "Refusing to resolve an owner for a {Table} row: the acting user is in the Secure Record business unit "
+                + "{BusinessUnitId}, and a Procedure is never owned there. ISS-080.", context.ChildEntityLogicalName, businessUnitId);
+            return RecordOwnerResolution.Refused(
+                RecordOwnerRefusal.RestrictedContentOwnerTeamUnresolved,
+                "a Procedure cannot be created by a user in the Secure Record business unit");
         }
 
         return secureBu.Id == businessUnitId

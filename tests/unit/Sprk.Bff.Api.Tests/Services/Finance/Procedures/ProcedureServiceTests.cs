@@ -394,6 +394,39 @@ public sealed class ProcedureServiceTests
         w.H.Transactions.Should().BeEmpty();
     }
 
+    [Fact(DisplayName = "ISS-080 (fail closed): a Procedure created by a caller in the Secure Record unit is refused before its rule set; nothing is written")]
+    public async Task Create_ByACallerInTheSecureRecordUnit_IsRefused_NothingWritten()
+    {
+        var w = WithRealOwnership(CallerIn(Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.SecureBu));
+
+        var outcome = await w.Service().CreateAsync(Create("Guideline", firm: FirmId), CallerOid, default);
+
+        outcome.Kind.Should().Be(RuleSetOutcomeKind.OwnerRefused);
+        outcome.OwnerRefusal!.RefusalCode.Should().Be(RecordOwnerRefusal.RestrictedContentOwnerTeamUnresolved);
+        w.H.Transactions.Should().BeEmpty();
+        w.H.Writes.Should().BeEmpty();
+        w.H.Ownership.Verify(o => o.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()), Times.Once,
+            "the Procedure's own question is asked first and stops the rest");
+    }
+
+    [Fact(DisplayName = "ISS-080 (fail closed): a version created by a caller in the Secure Record unit is refused before its policy copies; nothing is written")]
+    public async Task CreateVersion_ByACallerInTheSecureRecordUnit_IsRefused_NothingWritten()
+    {
+        var w = WithRealOwnership(CallerIn(Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.SecureBu));
+        var p = w.Procedure();
+        var set = w.RuleSetOf(p);
+        w.Rule(set, "BILL-A", w.Version(p, 1, ProcedureEntity.VersionStatusActive, Jan1));
+
+        var outcome = await w.Service().CreateVersionAsync(p, Mar1, null, CallerOid, w.TypeOf(p), default);
+
+        outcome.Kind.Should().Be(RuleSetOutcomeKind.OwnerRefused);
+        outcome.OwnerRefusal!.RefusalCode.Should().Be(RecordOwnerRefusal.RestrictedContentOwnerTeamUnresolved);
+        w.H.Transactions.Should().BeEmpty();
+        w.H.Writes.Should().BeEmpty();
+        w.H.Ownership.Verify(o => o.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()), Times.Once,
+            "the Procedure's own question is asked first and stops the rest");
+    }
+
     [Theory]
     [InlineData("RateCard", null)]
     [InlineData("Guideline", "Firm")]
