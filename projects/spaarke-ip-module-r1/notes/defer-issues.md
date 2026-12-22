@@ -663,6 +663,10 @@ Order on DEV: onboarding's yes, then both live steps in one session on the owner
 - The same merge holds the engine handler's first use, and IP makes that edit (rules-engine-r1's OK, 2026-12-22): only the state read just before the call, inside `RaiseRenewalHandler.ApplyAsync`. Base it on engine 405c, whose `ResultOf` ends the run Failed on a final Unavailable. Add one test there: `ip_renewal.changed` on an earlier delivery is retried; on the final one the run ends Failed with that code. 405n then moves the read and the call into its guard.
 - uac-r2 reviews the change before it merges.
 
+**Service start date, conditions from uac-r2's AGREE on 064c-1 (dedc0288b9, 2026-12-22).**
+- For 064c-3 and the switch-on list: no service start date is set on real data until 064c-3 (the re-judge job) is live. 064c-3 judges a stored standing pay again when the service start changes.
+- Before the switch: W5 and the engine's planner compare the service start with the same due date. uac-r2 recommends the date stored on the renewal row (rolled to a working day); settled with rules-engine-r1 in 405f, with one shared case where the service start falls between the two dates.
+
 **W3 "would create" read, 2026-12-22 (rules-engine-r1, for engine 405s "Plan this period again"; before the renewal switch).** A read-only answer from W3: would it create the row for this right, design item and period now? Yes, or no with W3's own code.
 - Built with `IpRenewalRowState`, same files. It runs the write's own checks in the same order (shape, right, scope, `IpRenewalPeriodRules.Decide`) from one shared method, never a copy, and writes nothing.
 - Input: the same `IpRenewalPeriod` the write takes, because shape is part of the decision. A failed read is Unavailable, never a yes.
