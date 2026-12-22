@@ -1034,8 +1034,8 @@ public sealed class ProcedureEndpointsTests
         host.Service.Setup(s => s.GetDraftVersionForFileAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(RuleSetOutcome<ProcedureVersionView>.Refused(404, ProcedureService.CodeVersionNotFound, "The version was not found in this Procedure."));
 
-    private static void NoRightsOnTheVersion(Host host, AccessRights rights = AccessRights.None) =>
-        host.Files.GrantVersion(VersionId, ProcedureId, rights);
+    /// <summary>No Read on the version while the caller holds Write on its Procedure (ISS-082).</summary>
+    private static void NoRightsOnTheVersion(Host host) => host.Files.HideVersion(VersionId, ProcedureId);
 
     [Theory(DisplayName = "116 fix 1 must-fire: PUT /file on a version the caller cannot read answers exactly as an unknown version, for a non-Draft version and an oversize body")]
     [InlineData("not-draft")]
@@ -1074,7 +1074,7 @@ public sealed class ProcedureEndpointsTests
         await using var host = await Host.StartAsync();
         host.Service.Setup(s => s.GetDraftVersionForFileAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(RuleSetOutcome<ProcedureVersionView>.Refused(409, RuleSetService.CodeVersionNotDraft, "A file can be stored only on a Draft version."));
-        NoRightsOnTheVersion(host, AccessRights.Read);
+        host.Files.GrantVersion(VersionId, ProcedureId, AccessRights.Read);
 
         var response = await host.Client.SendAsync(Req("PUT", FileUrl, content: FileBody(10)));
 
@@ -1089,7 +1089,7 @@ public sealed class ProcedureEndpointsTests
         await using var host = await Host.StartAsync();
         host.RuleSets.Setup(r => r.GetDraftSourceAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(RuleSetOutcome<DraftSource>.Done(Source()));
-        NoRightsOnTheVersion(host, AccessRights.Read);
+        host.Files.GrantVersion(VersionId, ProcedureId, AccessRights.Read);
 
         var response = await host.Client.SendAsync(Req("POST", DraftUrl, content: BodyFor("POST")));
 
@@ -1398,7 +1398,7 @@ public sealed class ProcedureEndpointsTests
         await using var host = await Host.StartAsync();
         host.RuleSets.Setup(r => r.GetDraftSourceAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(RuleSetOutcome<DraftSource>.Refused(404, ProcedureService.CodeVersionNotFound, "The Procedure Version was not found."));
-        NoRightsOnTheVersion(host, AccessRights.Read);
+        host.Files.GrantVersion(VersionId, ProcedureId, AccessRights.Read);
 
         var response = await host.Client.SendAsync(Req("POST", DraftUrl, content: BodyFor("POST")));
 

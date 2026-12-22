@@ -462,7 +462,7 @@ public sealed class RateCardImportEndpointsTests
         var unknownVersion = Guid.NewGuid();
         var unknown = await host.Client.SendAsync(Req("POST", $"{Import}?procedureVersionId={unknownVersion}&name=Card", content: Upload(new byte[] { 1 })));
 
-        host.Files.GrantVersion(VersionId, ProcedureId, AccessRights.None);
+        host.Files.HideVersion(VersionId, ProcedureId); // Write on its Procedure is held
         var hidden = await host.Client.SendAsync(Req("POST", $"{Import}?procedureVersionId={VersionId}&name=Card", content: Upload(new byte[] { 1 })));
 
         unknown.StatusCode.Should().Be(HttpStatusCode.NotFound);

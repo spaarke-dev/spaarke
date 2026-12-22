@@ -627,6 +627,13 @@ internal sealed class StoredFileRig
         Probe.Grant("sprk_procedures", procedureId, rights);
     }
 
+    /// <summary>ISS-082 (uac-r2): the version exists and the caller holds Write on its Procedure, but no Read on the version itself.</summary>
+    public void HideVersion(Guid versionId, Guid procedureId)
+    {
+        GrantVersion(versionId, procedureId);
+        Probe.Grant(StoredFileSchema.ProcedureVersionEntitySet, versionId, Spaarke.Dataverse.AccessRights.None);
+    }
+
     /// <summary>A user principal whose oid is the step-0 test caller's.</summary>
     public static System.Security.Claims.ClaimsPrincipal Caller() =>
         new(new System.Security.Claims.ClaimsIdentity(
