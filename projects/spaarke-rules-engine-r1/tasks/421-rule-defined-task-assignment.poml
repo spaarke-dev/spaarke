@@ -4,7 +4,7 @@
     <title>Rule-defined Event task assignment (Assigned To / 1 / 2 from role fields)</title>
     <phase>1 Phase 1 execution (workstream D)</phase>
     <gate>startable after uac-r2 design review (external-contact assignees) and 418's settings shape</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api; it changes the security-reviewed engine create route (EngineEventCreator) and the rule content schema.</rigor-reason>
     <model-tier>opus</model-tier>

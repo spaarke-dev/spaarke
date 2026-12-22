@@ -140,7 +140,7 @@ public sealed class CompletionActionEnqueuerTests
     public async Task AnOutcomeThatRecordsNoCompletionAction_WritesAndEnqueuesNothing(CompletionCause cause, ContentCompletionOutcome outcome)
     {
         var result = await Enqueuer().RecordAsync(
-            new RecordedTaskOutcome(Right, RenewalTask, outcome, new LocalDate(2027, 1, 15), cause, 2), EventOutcomeTestData.Catalog(), "corr-403", CancellationToken.None);
+            new RecordedTaskOutcome(Right, RenewalTask, outcome, new LocalDate(2027, 1, 15), cause, 2) { ExpectedSourceAction = null }, EventOutcomeTestData.Catalog(), "corr-403", CancellationToken.None);
 
         result.State.Should().Be(CompletionRecordState.NothingToRecord);
         _claims.Rows.Should().BeEmpty();
@@ -199,6 +199,28 @@ public sealed class CompletionActionEnqueuerTests
         result.Should().Be(new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.StampMismatch));
         _claims.Rows.Should().BeEmpty();
         _submitted.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "409c review F1: an expected source Action that is not the Task's own is refused stamp_mismatch (nothing claimed); the Task's own records")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExpectedSourceAction_MustBeTheTasksOwn(bool matches)
+    {
+        var expected = matches ? SourceAction : Guid.Parse("40300000-0000-4000-8000-0000000009a2");
+
+        var result = await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2) with { ExpectedSourceAction = expected }, EventOutcomeTestData.Catalog(), "corr-403", CancellationToken.None);
+
+        if (matches)
+        {
+            result.State.Should().Be(CompletionRecordState.Enqueued);
+            _claims.Rows.Should().ContainSingle();
+        }
+        else
+        {
+            result.Should().Be(new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.StampMismatch));
+            _claims.Rows.Should().BeEmpty();
+            _submitted.Should().BeEmpty();
+        }
     }
 
     [Fact(DisplayName = "409a K3: a Task whose source Action does not exist is refused stamp_mismatch; nothing claimed")]
@@ -394,7 +416,7 @@ public sealed class CompletionActionEnqueuerTests
         NullLogger<CompletionActionEnqueuer>.Instance); // the release is read only by the TaskMissed path (task 411c-2)
 
     private static RecordedTaskOutcome Completed(Guid task, int? period) =>
-        new(Right, task, ContentCompletionOutcome.Completed, new LocalDate(2027, 1, 15), CompletionCause.Person, period);
+        new(Right, task, ContentCompletionOutcome.Completed, new LocalDate(2027, 1, 15), CompletionCause.Person, period) { ExpectedSourceAction = null };
 
     /// <summary>The <c>sprk_event_intentkey</c> alternate key in memory.</summary>
     private sealed class ClaimStore : IEngineEventCreator

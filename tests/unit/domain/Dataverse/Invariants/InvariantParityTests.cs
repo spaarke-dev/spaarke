@@ -40,7 +40,8 @@ public class InvariantParityTests
             Guid.Parse("10000000-0000-0000-0000-000000000001"), null),
         "corr-parity");
 
-    private static readonly RecordInvariantRegistry Registry = new(RecordInvariants.Entries, []);
+    // Slice 4c: every entry, with row 10's taken fact loaded (no event number is taken).
+    private static readonly RecordInvariantRegistry Registry = RecordNumberFixture.Registry;
 
     /// <summary>The row-1 entries of <see cref="RecordInvariants.Entries"/>: the bulk side of the row-1 corpus.</summary>
     private static readonly RecordInvariantRegistry RowOneRegistry =
@@ -237,6 +238,8 @@ public class InvariantParityTests
         RecordCreationService.CallerBlockedColumnRefusal(RecordTableRules.Get(table), table, named.Attributes.Keys.ToList())!
             .Code.Should().Be(Blocked, "a caller's payload never names the owner");
 
+        // Slice 4c: a number table's bulk Create carries a legacy number, as the source must (row 10).
+        source = RecordNumberFixture.WithLegacyNumber(new InvariantRow(source, InvariantOperation.Create)).Row;
         var bound = (await Registry.EvaluateAsync(table, [WithTheWritersOwnerBind(source)], Context)).Single();
         bound.IsAccepted.Should().BeTrue("the writer's own ownerid bind is not in the declared source columns");
 

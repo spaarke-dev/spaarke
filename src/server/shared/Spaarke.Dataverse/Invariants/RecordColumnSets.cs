@@ -274,6 +274,63 @@ public static class RecordColumnSets
             ["sprk_document"] = FrozenSet<string>.Empty,
         }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
+    // ── data-onboarding task 015 slice 4c: contract rows 9 (search index) and 10 (record number) ────────────────────
+
+    /// <summary>
+    /// A search-indexed record's index lookup (to <c>sprk_aisearchindex</c>). The BFF's <c>SearchIndexNameResolver.LookupColumn</c>
+    /// is this constant; a BFF test pins the two equal.
+    /// </summary>
+    public const string SearchIndexLookupColumn = "sprk_ai_search_index";
+
+    /// <summary>
+    /// A search-indexed record's deprecated index-name text column. The BFF's <c>SearchIndexNameResolver.LegacyTextColumn</c> is
+    /// this constant; a BFF test pins the two equal.
+    /// </summary>
+    public const string SearchIndexLegacyTextColumn = "sprk_searchindexname";
+
+    /// <summary>
+    /// The search-index columns of a search-indexed table (FR-38, contract row 9): the index lookup and the legacy index-name text
+    /// column. Only the indexing pipeline writes them. The BFF's single path drops a client or mapped value for either
+    /// (<c>RecordTableRules.SearchIndexColumnOf</c> reads this set; <c>client_search_index_dropped</c>); the bulk path refuses it
+    /// (<see cref="SearchIndexColumnsCheck"/>).
+    /// </summary>
+    public static readonly FrozenSet<string> SearchIndexColumns = Of(SearchIndexLookupColumn, SearchIndexLegacyTextColumn);
+
+    /// <summary>
+    /// The R1 tables whose search index is the server's (the BFF's <c>RecordTableRule.SearchIndexed</c> tables, restricted to
+    /// <see cref="R1TableColumnPolicies"/>): matter, project, event and document. Contract row 9 (<see cref="SearchIndexColumnsCheck"/>)
+    /// is registered for exactly these. <c>SearchIndexColumnsCheckTests</c> pins it against <c>RecordTableRules</c>.
+    /// </summary>
+    public static readonly FrozenSet<string> R1SearchIndexedTables = Of("sprk_matter", "sprk_project", "sprk_event", DocumentTable);
+
+    /// <summary>
+    /// The digit count of the platform autonumber on every R1 number table (<c>{SEQNUM:6}</c>).
+    /// </summary>
+    public const int PlatformNumberDigits = 6;
+
+    /// <summary>
+    /// The platform autonumber prefix of each R1 number table, keyed by table in any case: the table's
+    /// <c>AutoNumberFormat</c> is the prefix followed by <c>{SEQNUM:</c><see cref="PlatformNumberDigits"/><c>}</c>. The one C# copy;
+    /// <c>RecordNumberCheckTests</c> pins each against the SpaarkeMaster solution's <c>Entity.xml</c> (what deploys), on the
+    /// table's <see cref="TableColumnPolicy.AutonumberColumn"/>. Contract row 10 (<see cref="RecordNumberCheck"/>) refuses a value
+    /// in that shape, so a kept legacy number can never collide with a later sequence value (Q-F3).
+    /// </summary>
+    public static readonly FrozenDictionary<string, string> R1RecordNumberPrefixes =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["sprk_matter"] = "MAT-",
+            ["sprk_project"] = "PRJ-",
+            ["sprk_event"] = "EVT-",
+        }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The R1 number tables with no alternate key on their number column, so nothing in Dataverse stops a second record taking a
+    /// number: the event. Contract row 10 asks the <see cref="RecordNumberCheck.RecordNumberTaken"/> fact for these only; matter
+    /// and project rely on their alternate keys (<c>sprk_MatterNumber</c>, <c>sprk_ProjectNumber</c>). <c>RecordNumberCheckTests</c>
+    /// pins it against the SpaarkeMaster solution's <c>EntityKeys</c>.
+    /// </summary>
+    public static readonly FrozenSet<string> R1RecordNumberTablesWithoutKey = Of("sprk_event");
+
     // ── uac-r2 pass 2 condition (a): the columns no derivation may propose ─────────────────────────────────────
 
     /// <summary>

@@ -1,6 +1,8 @@
-# Task 412: the IP action entry point (`IpActionEntry`)
+# Task 412b: the IP action entry point (`IpActionEntry`)
 
 Branch `work/spaarke-rules-engine-r1-t412` (worktree `spaarke-wt-rre-t412`), from master 57a6971456. Nothing pushed, nothing live, no Api/Mcp change. The IP side (its raise path, the `sprk_ipfilingtype_ref.sprk_creatingactioncode` column, the creating Action writer) is not on master; this task builds against the contract below and mocks IP in tests.
+
+**Numbering (resolved 2026-12-22).** This work is now task **412b** (POML `tasks/412b-ip-action-entry.poml`, done, PR #4387). Task 412 is the reminder dispatch sweep only. The paragraph below is the original note, kept as written.
 
 **Numbering.** The project's `tasks/412-reminder-dispatch-sweep.poml` is a different task (reminder sweep, not started). This work was briefed as "task 412" by the main session; the reminder POML is untouched. The main session should renumber one of them (for example 412 → 412r for the reminders, or this one → 412i) when it next edits the task index.
 

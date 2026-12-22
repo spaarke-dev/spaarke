@@ -1070,6 +1070,11 @@ public sealed partial class RecordRepairModeTests
     [Fact]
     public async Task AMappingRuleTargetingTheSearchIndex_IsNeverApplied_AndRepairWritesNoIndex()
     {
+        // Data-onboarding task 015 slice 4c: Repair protects the shared set (RecordColumnSets.SearchIndexColumns), and this test
+        // maps a rule onto every member of it.
+        Spaarke.Dataverse.Invariants.RecordColumnSets.SearchIndexColumns
+            .Should().BeEquivalentTo(["sprk_searchindexname", "sprk_ai_search_index"], "the rules below target every shared index column");
+
         var matter = _world.Directory.Row("sprk_matter", RepairWorld.Matter);
         matter["sprk_searchindexname"] = RepairWorld.GeneralIndexName;
         matter["sprk_ai_search_index"] = new EntityReference("sprk_aisearchindex", RepairWorld.GeneralIndex);

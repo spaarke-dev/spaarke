@@ -215,6 +215,12 @@ internal sealed class ClosureTestRig
     /// <summary>When set, the next bulk write finds this row changed (the row version moved) and throws as Dataverse does.</summary>
     public Guid? ChangeBeforeWrite { get; set; }
 
+    /// <summary>
+    /// Task 409c (review F1): after the close's write, a person natively re-points this Task to another Action, with that Action's intent key,
+    /// between the caller's check and the completion record.
+    /// </summary>
+    public (Guid Task, Guid Action, string Member)? RepointAfterWrite { get; set; }
+
     public bool FailJobs { get; set; }
 
     /// <summary>While set, a job submission never answers; it ends only with its token.</summary>
@@ -499,7 +505,7 @@ internal sealed class ClosureTestRig
 
     public static readonly ActionRightSource KnownRight = (_, _, _) => Task.FromResult(ActionRightCheck.Matches);
 
-    public ClosureCaller Caller() => new(Person, Today, (id, _) =>
+    public ClosureCaller Caller(Guid? person = null) => new(person ?? Person, Today, (id, _) =>
     {
         WriteChecks.Add(id);
         if (FaultingWriteChecks.Contains(id))
@@ -714,7 +720,32 @@ internal sealed class ClosureTestRig
         }
 
         OnWritten?.Invoke();
+        if (RepointAfterWrite is { } repoint)
+        {
+            RepointAfterWrite = null;
+            Repoint(repoint.Task, repoint.Action, repoint.Member);
+        }
+
         return Task.CompletedTask;
+    }
+
+    /// <summary>Task 409c: another engine Action, which exists and which the caller may change unless a test takes it away.</summary>
+    public Guid AddOtherAction()
+    {
+        var other = Guid.Parse("40900000-0000-4000-8000-0000000001a2");
+        Rows[other] = EventOutcomeTestData.EngineRow(other,
+            (CreateTaskHandler.TypeCodeColumn, EventOutcomeTestData.RenewalFiled),
+            (ClosureService.CreatedByColumn, new EntityReference("systemuser", Engine)));
+        return other;
+    }
+
+    /// <summary>Task 409c: natively re-points a Task to <paramref name="action"/>, with that Action's own intent key and block id.</summary>
+    public void Repoint(Guid task, Guid action, string member)
+    {
+        Rows[task][EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, action);
+        Rows[task][EngineEventColumns.IntentKey] = IntentKeyOf(member, action);
+        Rows[task][EngineEventColumns.BlockId] = BlockKeys.BlockId(action.ToString("D"), EventOutcomeTestData.RuleKey, 3);
+        Bump(Rows[task]);
     }
 
     private static void Bump(Entity row)
@@ -740,11 +771,16 @@ internal sealed class ClosureTestRig
         /// <summary>While set, the create answers Unavailable before any claim (an outage before the completion Action exists).</summary>
         public bool FailCreates { get; set; }
 
+        /// <summary>While set, the create is refused with this code before any claim (task 409c).</summary>
+        public string? RefuseCreatesWith { get; set; }
+
         public Task<EngineEventCreateResult> CreateAsync(EngineRunRoute route, EngineEventCreate create, string? correlationId, CancellationToken ct)
         {
             EngineEventCreator.BodyOf(route, create);
             if (FailCreates)
                 return Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.Unavailable, null));
+            if (RefuseCreatesWith is { } code)
+                return Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.Refused, null, code));
             var id = Guid.NewGuid();
             return Task.FromResult(Rows.TryAdd(create.IntentKey, (id, route.RunId, create))
                 ? new EngineEventCreateResult(EngineEventCreateOutcome.Created, id)

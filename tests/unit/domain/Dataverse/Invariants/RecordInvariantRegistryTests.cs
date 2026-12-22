@@ -439,8 +439,9 @@ public class RecordInvariantRegistryTests
     [Fact]
     public async Task Evaluate_ACanonicalRowWithTheSeamsOwnerBind_IsStillAccepted()
     {
-        var row = WithOwnerBind(CreateRow(), declared: ["sprk_name", "sprk_description"]);
+        var row = WithOwnerBind(CreateRow(), declared: ["sprk_name", "sprk_description", RecordColumnSets.MatterNumberColumn]);
         row.Row["sprk_description"] = "d";
+        row.Row[RecordColumnSets.MatterNumberColumn] = RecordNumberFixture.LegacyNumber; // slice 4c: row 10 requires it
 
         var registry = new RecordInvariantRegistry(RecordInvariants.Entries, []);
         var decision = (await registry.EvaluateAsync(Table, [row], Context)).Single();

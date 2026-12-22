@@ -4,7 +4,7 @@
     <title>Administrator settings service and admin endpoints</title>
     <phase>1 Phase 1 execution (workstream D)</phase>
     <gate>startable after 303 and 402</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api, endpoints and auth; authorization and safety controls.</rigor-reason>
     <model-tier>opus</model-tier>

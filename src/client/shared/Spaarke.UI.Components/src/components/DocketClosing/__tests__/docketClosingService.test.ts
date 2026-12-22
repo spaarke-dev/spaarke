@@ -22,11 +22,24 @@ const RIGHT = '20000000-0000-4000-8000-000000000001';
 const json = (status: number, body: unknown): Response =>
   ({ ok: status >= 200 && status < 300, status, json: async () => body }) as unknown as Response;
 
-const thrown = (name: string, extra: Record<string, unknown>): Error => Object.assign(new Error('boom'), { name }, extra);
+const thrown = (name: string, extra: Record<string, unknown>): Error =>
+  Object.assign(new Error('boom'), { name }, extra);
 
 describe('docketClosingService wire contract', () => {
   it('close posts { outcome, rightId } to /api/rules/tasks/{id}/close (and the date only when given)', async () => {
-    const fetchFn = jest.fn().mockResolvedValue(json(200, { taskId: TASK, outcome: 'Completed', status: 'Completed', siblingsClosed: 0, siblingsAwaitingConfirmation: 0, completion: 'Enqueued', repeated: false }));
+    const fetchFn = jest
+      .fn()
+      .mockResolvedValue(
+        json(200, {
+          taskId: TASK,
+          outcome: 'Completed',
+          status: 'Completed',
+          siblingsClosed: 0,
+          siblingsAwaitingConfirmation: 0,
+          completion: 'Enqueued',
+          repeated: false,
+        })
+      );
     const service = createDocketClosingService({ fetch: fetchFn, baseUrl: BASE });
     const answer = await service.close({ taskId: TASK, outcome: 'Completed', rightId: RIGHT });
     expect(answer.ok).toBe(true);
@@ -36,7 +49,11 @@ describe('docketClosingService wire contract', () => {
     expect(JSON.parse(init.body)).toEqual({ outcome: 'Completed', rightId: RIGHT });
 
     await service.close({ taskId: TASK, outcome: 'Waived', rightId: RIGHT, completedDate: '2026-12-10' });
-    expect(JSON.parse(fetchFn.mock.calls[1][1].body)).toEqual({ outcome: 'Waived', rightId: RIGHT, completedDate: '2026-12-10' });
+    expect(JSON.parse(fetchFn.mock.calls[1][1].body)).toEqual({
+      outcome: 'Waived',
+      rightId: RIGHT,
+      completedDate: '2026-12-10',
+    });
   });
 
   it('closeBulk posts { items } to /api/rules/tasks/close-bulk', async () => {
@@ -49,7 +66,9 @@ describe('docketClosingService wire contract', () => {
   });
 
   it('confirm posts { rightId } to /api/rules/tasks/{id}/confirm', async () => {
-    const fetchFn = jest.fn().mockResolvedValue(json(200, { taskId: TASK, confirmationState: 'Confirmed', repeated: false }));
+    const fetchFn = jest
+      .fn()
+      .mockResolvedValue(json(200, { taskId: TASK, confirmationState: 'Confirmed', repeated: false }));
     const service = createDocketClosingService({ fetch: fetchFn, baseUrl: BASE });
     const answer = await service.confirm({ itemId: TASK, rightId: RIGHT });
     expect(answer).toEqual({ ok: true, value: { taskId: TASK, confirmationState: 'Confirmed', repeated: false } });
@@ -63,22 +82,42 @@ describe('docketClosingService failures', () => {
   afterEach(() => jest.restoreAllMocks());
 
   const failureOf = async (fetchFn: jest.Mock) => {
-    const answer = await createDocketClosingService({ fetch: fetchFn, baseUrl: BASE }).close({ taskId: TASK, outcome: 'Completed', rightId: RIGHT });
+    const answer = await createDocketClosingService({ fetch: fetchFn, baseUrl: BASE }).close({
+      taskId: TASK,
+      outcome: 'Completed',
+      rightId: RIGHT,
+    });
     if (answer.ok) throw new Error('expected a failure');
     return answer;
   };
 
   it('a returned non-2xx response reads its errorCode and shows the fixed sentence, not the server detail', async () => {
     const answer = await failureOf(
-      jest.fn().mockResolvedValue(json(409, { errorCode: 'rules.closure.already_closed', detail: 'Task Contoso Ltd patent 123 is closed' })),
+      jest
+        .fn()
+        .mockResolvedValue(
+          json(409, { errorCode: 'rules.closure.already_closed', detail: 'Task Contoso Ltd patent 123 is closed' })
+        )
     );
-    expect(answer).toMatchObject({ ok: false, status: 409, errorCode: 'rules.closure.already_closed', message: 'This Task is already closed with another outcome.' });
+    expect(answer).toMatchObject({
+      ok: false,
+      status: 409,
+      errorCode: 'rules.closure.already_closed',
+      message: 'This Task is already closed with another outcome.',
+    });
     expect(JSON.stringify(answer)).not.toContain('Contoso');
   });
 
   it('a thrown ApiError is read the same way (status and problem details)', async () => {
     const answer = await failureOf(
-      jest.fn().mockRejectedValue(thrown('ApiError', { status: 403, problemDetails: { reasonCode: 'sdap.access.deny.insufficient_rights', detail: 'secret' } })),
+      jest
+        .fn()
+        .mockRejectedValue(
+          thrown('ApiError', {
+            status: 403,
+            problemDetails: { reasonCode: 'sdap.access.deny.insufficient_rights', detail: 'secret' },
+          })
+        )
     );
     expect(answer.status).toBe(403);
     expect(answer.message).toBe("You can see this item but you don't have permission to change it.");
@@ -86,21 +125,34 @@ describe('docketClosingService failures', () => {
   });
 
   it('an exhausted sign-in is its own sentence; a network fault is another', async () => {
-    expect((await failureOf(jest.fn().mockRejectedValue(thrown('AuthError', { code: 'no_token' })))).message).toBe('Your sign-in has expired. Sign in again and retry.');
+    expect((await failureOf(jest.fn().mockRejectedValue(thrown('AuthError', { code: 'no_token' })))).message).toBe(
+      'Your sign-in has expired. Sign in again and retry.'
+    );
     const network = await failureOf(jest.fn().mockRejectedValue(new TypeError('Failed to fetch')));
     expect(network.status).toBeNull();
     expect(network.message).toBe('The server could not be reached. Check your connection and try again.');
   });
 
-  it('a 200 that is not the contract\'s shape is a failure, never a success', async () => {
+  it("a 200 that is not the contract's shape is a failure, never a success", async () => {
     expect((await failureOf(jest.fn().mockResolvedValue(json(200, { unexpected: true })))).ok).toBe(false);
-    const bulk = await createDocketClosingService({ fetch: jest.fn().mockResolvedValue(json(200, 'ok')), baseUrl: BASE }).closeBulk([]);
+    const bulk = await createDocketClosingService({
+      fetch: jest.fn().mockResolvedValue(json(200, 'ok')),
+      baseUrl: BASE,
+    }).closeBulk([]);
     expect(bulk.ok).toBe(false);
   });
 
-  it('a body that is not JSON still gives the status\'s sentence', async () => {
-    const response = { ok: false, status: 503, json: async () => { throw new SyntaxError('not json'); } } as unknown as Response;
-    expect((await failureOf(jest.fn().mockResolvedValue(response))).message).toBe('The server could not finish this right now. Try again.');
+  it("a body that is not JSON still gives the status's sentence", async () => {
+    const response = {
+      ok: false,
+      status: 503,
+      json: async () => {
+        throw new SyntaxError('not json');
+      },
+    } as unknown as Response;
+    expect((await failureOf(jest.fn().mockResolvedValue(response))).message).toBe(
+      'The server could not finish this right now. Try again.'
+    );
   });
 });
 
@@ -112,15 +164,57 @@ describe('documented codes', () => {
   // The codes the closure routes can answer with in an errorCode (the server's own list), plus the close catalog's two and the
   // filters' reason codes. A code with no sentence falls to the status's generic one; the test pins that none does.
   const closureCodes = [
-    'invalid_request', 'invalid_outcome', 'future_completion', 'completion_before_task', 'completed_date_mismatch', 'bulk_over_cap', 'decision_member',
-    'needs_confirm', 'unavailable', 'completion_not_enqueued', 'already_closed', 'sibling_not_writable', 'not_engine_task', 'no_source_action',
-    'no_task_type', 'release_unavailable', 'member_unknown', 'block_mismatch', 'row_changed', 'write_refused', 'not_configured', 'not_found',
-    'stamp_mismatch', 'block_plan_untrusted', 'not_pending', 'not_confirmable', 'plan_not_stored', 'plan_untrusted', 'intent_not_in_plan',
-    'synthetic_facts', 'fact_source_unknown', 'renewal_decision_required', 'renewal_state_unavailable', 'renewal_missing', 'renewal_already_paid',
-    'renewal_not_recorded', 'renewal_refused', 'record_mismatch', 'record_missing', 'record_untrusted', 'closed_task_reopened', 'closed_before_renewals',
+    'invalid_request',
+    'invalid_outcome',
+    'future_completion',
+    'completion_before_task',
+    'completed_date_mismatch',
+    'bulk_over_cap',
+    'decision_member',
+    'needs_confirm',
+    'unavailable',
+    'completion_not_enqueued',
+    'already_closed',
+    'sibling_not_writable',
+    'not_engine_task',
+    'no_source_action',
+    'no_task_type',
+    'release_unavailable',
+    'member_unknown',
+    'block_mismatch',
+    'row_changed',
+    'write_refused',
+    'not_configured',
+    'not_found',
+    'stamp_mismatch',
+    'block_plan_untrusted',
+    'not_pending',
+    'not_confirmable',
+    'plan_not_stored',
+    'plan_untrusted',
+    'intent_not_in_plan',
+    'synthetic_facts',
+    'fact_source_unknown',
+    'source_action_not_writable',
+    'completion_refused',
+    'renewal_decision_required',
+    'renewal_state_unavailable',
+    'renewal_missing',
+    'renewal_already_paid',
+    'renewal_not_recorded',
+    'renewal_refused',
+    'record_mismatch',
+    'record_missing',
+    'record_untrusted',
+    'closed_task_reopened',
+    'closed_before_renewals',
   ].map(code => `rules.closure.${code}`);
   const others = ['rules.close.outcome_not_in_catalog', 'rules.close.task_type_not_in_catalog'];
-  const reasons = ['sdap.access.deny.insufficient_rights', 'sdap.access.deny.internal_callers_only', 'sdap.access.error.system_failure'];
+  const reasons = [
+    'sdap.access.deny.insufficient_rights',
+    'sdap.access.deny.internal_callers_only',
+    'sdap.access.error.system_failure',
+  ];
 
   // Status 500 has no sentence of its own, so a code that is registered answers differently from the catch-all.
   const catchAll = messageForFailure(500, null, null);
@@ -161,7 +255,7 @@ describe('documented codes', () => {
     }
   });
 
-  it('falls back to the status\'s sentence for a code it does not know, and never to the server\'s text', () => {
+  it("falls back to the status's sentence for a code it does not know, and never to the server's text", () => {
     expect(messageForFailure(422, 'rules.closure.something_new', null)).toBe("This item can't be changed here.");
     expect(messageForFailure(500, null, null)).toBe('This could not be done right now. Try again.');
   });
@@ -181,7 +275,10 @@ describe('wording', () => {
     expect(files.length).toBeGreaterThan(4);
     for (const file of files) {
       // Strip comments (they may name the server's wire value) and the one wire-name key of the label map.
-      const code = fs.readFileSync(path.join(dir, file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+      const code = fs
+        .readFileSync(path.join(dir, file), 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/\/\/.*$/gm, '');
       const strings = [...code.matchAll(/(['"`])((?:\\.|(?!\1).)*)\1/g)].map(m => m[2]);
       const offending = strings.filter(s => /missed/i.test(s) && s !== 'missed');
       expect({ file, offending }).toEqual({ file, offending: [] });
@@ -194,9 +291,26 @@ describe('wording', () => {
   });
 
   it('closeNotes words the siblings the close touched', () => {
-    const base = { taskId: TASK, outcome: 'Completed', status: 'Completed', siblingsClosed: 0, siblingsAwaitingConfirmation: 0, completion: 'Enqueued', repeated: false };
+    const base = {
+      taskId: TASK,
+      outcome: 'Completed',
+      status: 'Completed',
+      siblingsClosed: 0,
+      siblingsAwaitingConfirmation: 0,
+      completion: 'Enqueued',
+      repeated: false,
+    };
     expect(closeNotes(base)).toEqual([]);
-    expect(closeNotes({ ...base, siblingsClosed: 1, siblingsAwaitingConfirmation: 2, siblingsNotClosed: 1, siblingsNotClosedCode: 'rules.closure.block_plan_unavailable', repeated: true })).toEqual([
+    expect(
+      closeNotes({
+        ...base,
+        siblingsClosed: 1,
+        siblingsAwaitingConfirmation: 2,
+        siblingsNotClosed: 1,
+        siblingsNotClosedCode: 'rules.closure.block_plan_unavailable',
+        repeated: true,
+      })
+    ).toEqual([
       'It was already closed with this outcome.',
       '1 related Task was closed with it.',
       '2 related Tasks were left open until they are confirmed.',
