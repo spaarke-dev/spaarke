@@ -523,8 +523,14 @@ public sealed partial class IpRenewalPeriodWriterTests
         ["sprk_engineruleversion"] = IpRenewalPeriodRules.RuleVersionText(p.RuleVersion),
     }.Versioned("1");
 
+    private Exception? _recordSearchFault;
+
     private EntityCollection Query(QueryExpression q)
     {
+        // Task 064: the re-send's record search is the one query with several conditions.
+        if (q.EntityName == IpRenewalDecisionWriter.RecordTable && q.Criteria.Conditions.Count > 1)
+            return _recordSearchFault is { } fault ? throw fault : IpRenewalDecisionWriterTests.Matching(_records.Values.Select(Copy), q);
+
         var condition = q.Criteria.Conditions.Single();
         var value = (Guid)condition.Values.Single();
         IEnumerable<Entity> rows = q.EntityName switch

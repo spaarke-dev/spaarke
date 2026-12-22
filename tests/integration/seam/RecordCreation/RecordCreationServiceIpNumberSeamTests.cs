@@ -196,6 +196,47 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         _createAttempts.Should().BeEmpty();
     }
 
+    // Task 064 (uac-r2): the columns only a typed writer sets are refused in a caller's create, on every table that holds them.
+    [Theory]
+    [InlineData("sprk_ipfamily", "sprk_renewalinstruction")]
+    [InlineData("sprk_ipfamily", "sprk_renewalservicestartdate")]
+    [InlineData("sprk_ipfamily", "sprk_renewalinstructionseton")]
+    [InlineData("sprk_ipright", "sprk_renewalinstruction")]
+    [InlineData("sprk_ipright", "sprk_renewalservicestartdate")]
+    [InlineData("sprk_ipright", "sprk_renewalinstructionseton")]
+    [InlineData("sprk_iprenewal", "sprk_duedate")]
+    [InlineData("sprk_iprenewal", "sprk_graceperiodend")]
+    [InlineData("sprk_iprenewal", "sprk_periodscovered")]
+    [InlineData("sprk_iprenewal", "sprk_rightid")]
+    [InlineData("sprk_iprenewal", "sprk_designitemid")]
+    [InlineData("sprk_iprenewal", "sprk_periodnumber")]
+    public async Task CreateAsync_ACallerNamingAWritersColumn_IsRefused_AndNothingIsWritten(string table, string column)
+    {
+        IpWorld();
+        var body = new Dictionary<string, object> { ["sprk_name"] = "Widget", [column] = "2027-01-01" };
+        if (table == IpFamilyInvariant.RightTable)
+            body["sprk_FamilyId@odata.bind"] = $"/sprk_ipfamilies({IpExistingFamily:D})";
+
+        var outcome = await Service().CreateAsync(WebApiRequest(table, body), AsCaller(), CancellationToken.None);
+
+        outcome.Refusal.Should().NotBeNull($"{table}.{column}");
+        // A renewal is refused whole (no generic create of the table at all); the family and the right are refused for the column.
+        if (table != "sprk_iprenewal")
+        {
+            outcome.Refusal!.Kind.Should().Be(RecordCreationRefusalKind.BlockedColumn, outcome.Refusal.Detail);
+            outcome.Refusal.Detail.Should().Contain(column);
+        }
+
+        _createAttempts.Should().BeEmpty();
+    }
+
+    // The lookup among them, in the bind form a create sends it: the same create-side check.
+    [Theory]
+    [InlineData("sprk_ipfamily")]
+    [InlineData("sprk_ipright")]
+    public void TheCreateSideCheck_NamesTheInstructionsSetByLookup_AsACallerBindsIt(string table) =>
+        RecordTableRules.RefuseWriterOnlyColumns(table, ["sprk_RenewalInstructionSetBy@odata.bind"]).Should().NotBeNull();
+
     [Fact]
     public void TheFamilysRegistryEntry_LetsACallerTypeTheNumberAtCreate_NeverChangeIt_AndKeepsTheKeyCopyAndAliasTheServers()
     {

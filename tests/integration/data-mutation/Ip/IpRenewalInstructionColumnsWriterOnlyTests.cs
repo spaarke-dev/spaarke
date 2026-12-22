@@ -1,5 +1,5 @@
 // spaarke-ip-module-r1 task 064a, uac-r2 review 1 F4 (2026-12-21): the standing renewal instruction columns are writer-only and
-// mapping-protected on the family and the right.
+// mapping-protected on the family and the right. Task 064 (uac-r2) adds the service start date and who set the instruction, and when.
 //
 // WHAT IS REAL: RecordTableRules, InheritedAccessPermission.RefuseAppOnlyWrite, UpdateRecordActionCore (the Update Record node),
 // RecordCreationService.ProtectedFromMapping (create-time mapping) and PushRuleSelection.TypedWriterTargetRefusal (a field-mapping push).
@@ -27,8 +27,9 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 
 /// <summary>
 /// uac-r2 review 1 of task 064a, F4: <c>sprk_renewalinstruction</c>, <c>sprk_renewalinstructionfromperiod</c> and <c>sprk_renewalscope</c>
-/// decide what W5 writes on every open period they reach; a family set to DO_NOT_RENEW abandons every right in it. On <c>sprk_ipfamily</c> and
-/// <c>sprk_ipright</c> they are <see cref="RecordTableRule.WriterOnlyColumns"/> and <see cref="RecordTableRule.MappingProtectedColumns"/>: the
+/// decide what W5 writes on every open period they reach; a family set to DO_NOT_RENEW abandons every right in it. Task 064 (uac-r2) adds
+/// <c>sprk_renewalservicestartdate</c> (periods before it are another provider's), <c>sprk_renewalinstructionsetby</c> and
+/// <c>sprk_renewalinstructionseton</c> (the instruction's audit). On <c>sprk_ipfamily</c> and <c>sprk_ipright</c> they are <see cref="RecordTableRule.WriterOnlyColumns"/> and <see cref="RecordTableRule.MappingProtectedColumns"/>: the
 /// typed instruction path (task 064c) is their only writer. Must fire: the Update Record node (a playbook), for each table and column, set and
 /// cleared; a create-time mapping rule and a field-mapping push aimed at one. Must not fire: an ordinary column of each table, and the same
 /// names on a table that does not hold the instruction.
@@ -56,10 +57,12 @@ public sealed class IpRenewalInstructionColumnsWriterOnlyTests
     private static string NodeValueOf(string column) =>
         column == IpRenewalDecisionWriter.FromPeriodColumn ? "1" : "659490002"; // DO_NOT_RENEW / Off, as a node's text field sends it
 
-    [Fact(DisplayName = "064a F4: the three instruction columns are W5's own constants")]
+    [Fact(DisplayName = "064a F4, 064: the six standing-instruction columns, by their logical names")]
     public void TheColumns_AreTheLogicalNames()
     {
-        IpRenewalDecisionWriter.InstructionColumns.Should().Equal("sprk_renewalinstruction", "sprk_renewalinstructionfromperiod", "sprk_renewalscope");
+        IpRenewalDecisionWriter.InstructionColumns.Should().Equal(
+            "sprk_renewalinstruction", "sprk_renewalinstructionfromperiod", "sprk_renewalscope",
+            "sprk_renewalservicestartdate", "sprk_renewalinstructionsetby", "sprk_renewalinstructionseton");
     }
 
     [Theory(DisplayName = "064a F4: each instruction column is writer-only and mapping-protected on the family and the right")]
