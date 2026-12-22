@@ -15,7 +15,7 @@
 
 DEV is on build 95 (e78fd50b83) and master is 802 commits ahead of 412bcb7c7b, so deploying that SHA would regress DEV. The go above covers only that SHA. After the branch is merged with master and the gates pass, a new go is needed for the new SHA.
 
-## New candidate: 7d1f79547d (needs the owner's go)
+## New candidate: 7d1f79547d (owner's go 2026-12-22)
 
 Merge of master 481aec134f. Checks on 2026-12-22:
 - ArchTests: 3,600 of 3,601 in the full run; the one failure was a guard pinning the old class name. Corrected, then its three guard classes passed (30/30); the full suite was not repeated.
@@ -23,3 +23,9 @@ Merge of master 481aec134f. Checks on 2026-12-22:
 - MCP conformance: exit 0 (MCP_SKIP_WIDGET=1).
 - Widgets: record card 202/202. Record create 107/108; the failed timing test passed when re-run alone.
 - Not measured: publish size after the merge.
+
+### Owner go and request, 2026-12-22
+
+- The owner, asked "Do you want me to ask the access-control team to deploy build 7d1f79547d to DEV: yes, or hold off?", answered: "Yes, ask them". Covers this SHA on DEV only.
+- Request sent to uac-r2 (message ba175c51-34a3-48e2-9991-6de495c6cb0f), reported as queued. Confirm receipt in its transcript before relying on it.
+- Asked: which candidate and whether a PR must merge first; timing against rules-engine task 414's data load (pilot started about 19:40 UTC; not to be interrupted); Redis sizing for drafts; review of the email-document gate port into RecordUpdateService.
