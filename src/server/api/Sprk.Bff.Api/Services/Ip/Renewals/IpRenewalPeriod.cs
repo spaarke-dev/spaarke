@@ -67,6 +67,14 @@ internal sealed class IpRenewalPeriod
     /// <summary>The engine rule version (<c>sprk_engineruleversion</c>).</summary>
     public int RuleVersion { get; private init; }
 
+    /// <summary>
+    /// Task 064h: the IANA time zone id of the office whose calendar the engine planned the period on (<c>sprk_officetimezone</c>), as the
+    /// rules engine resolved it from trusted release data; trimmed. Null: the release has no calendar for the office, and W5 then never closes
+    /// a move away from Abandon on the lapse date (<c>ip_renewal.lapse_date_no_zone</c>, counted). Not validated as IANA here: an invalid id is
+    /// no zone to <see cref="IpOfficeLocalDate"/>.
+    /// </summary>
+    public string? OfficeZoneId { get; private init; }
+
     /// <summary>The release the plan was evaluated under. Logged; the table has no column for it.</summary>
     public string ReleaseId { get; private init; } = "";
 
@@ -83,7 +91,9 @@ internal sealed class IpRenewalPeriod
     /// THE factory: the period the engine's <paramref name="intent"/> raises for <paramref name="rightId"/>, stamped with the run's
     /// <paramref name="releaseId"/> and <paramref name="runId"/>. Only rules task 405's executor may call it (pinned).
     /// </summary>
-    internal static IpRenewalPeriod FromIntent(RaiseRenewalIntent intent, Guid rightId, string releaseId, Guid runId)
+    /// <param name="officeZoneId">Task 064h: the office's IANA zone id from the engine's trusted release data, or null when the release has no
+    /// calendar for the office. Stored trimmed (<see cref="IpRenewalPeriodRules.OfficeZoneOf"/>): blank, or longer than the column, is null.</param>
+    internal static IpRenewalPeriod FromIntent(RaiseRenewalIntent intent, Guid rightId, string releaseId, Guid runId, string? officeZoneId)
     {
         ArgumentNullException.ThrowIfNull(intent);
         ArgumentException.ThrowIfNullOrWhiteSpace(releaseId);
@@ -109,6 +119,7 @@ internal sealed class IpRenewalPeriod
             PaidOtherChannel = intent.PaidOtherChannel == true,
             RuleKey = intent.Rule.RuleKey,
             RuleVersion = intent.Rule.Version,
+            OfficeZoneId = IpRenewalPeriodRules.OfficeZoneOf(officeZoneId),
             ReleaseId = releaseId,
             RunId = runId,
             IdempotencyKey = intent.IntentId,

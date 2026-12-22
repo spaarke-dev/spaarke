@@ -40,6 +40,7 @@ public class IpFactSourceRowMappingTests
         right["sprk_nationalphaseentrydate"] = InMemoryEntityWorld.Day("2026-07-20");
         right["sprk_entitysize"] = InMemoryEntityWorld.Opt(100000001);
         right["sprk_renewalinstruction"] = InMemoryEntityWorld.Opt(659490002);
+        right["sprk_renewalscope"] = InMemoryEntityWorld.Opt(659490001); // Monitor only (task 064h)
         w.Add("sprk_iptrademarkclass", Guid.NewGuid(), ("sprk_rightid", InMemoryEntityWorld.Ref("sprk_ipright", IpFactsScenario.Open)), ("sprk_niceclass", 9),
             ("sprk_niceedition", "12-2026"), ("sprk_filingbasis", InMemoryEntityWorld.Opt(100000000)), ("sprk_status", InMemoryEntityWorld.Opt(100000000)),
             ("sprk_firstusedate", InMemoryEntityWorld.Day("2024-06-01")));
@@ -75,8 +76,33 @@ public class IpFactSourceRowMappingTests
         doc.GetProperty("renewal").GetProperty("lastPaidOn").GetString().Should().Be("2026-10-05");
         doc.GetProperty("renewalInstruction").GetProperty("code").GetString().Should().Be("DO_NOT_RENEW");
         doc.GetProperty("renewalInstruction").GetProperty("source").GetString().Should().Be("RIGHT");
+        doc.GetProperty("renewalScope").GetProperty("code").GetString().Should().Be("MONITOR_ONLY");
+        doc.GetProperty("renewalScope").GetProperty("source").GetString().Should().Be("RIGHT");
         doc.GetProperty("referenceRelease").GetString().Should().Contain("ip-ref-test.1").And.Contain("ip-ref-test.2");
         IpFactDocument.Read(doc).RightId.Should().Be(IpFactsScenario.Open);
+    }
+
+    [Fact]
+    public async Task RenewalScope_OfTheFamily_IsReadFromItsRow_WhenTheRightSetsNone()
+    {
+        // Task 064h: the family's sprk_renewalscope is selected and mapped (an unmapped column would read as the Engine-managed default).
+        var scenario = new IpFactsScenario();
+        var w = scenario.World;
+        w.Row("sprk_ipfamily", IpFactsScenario.FamilyId)["sprk_renewalscope"] = InMemoryEntityWorld.Opt(659490002); // Off
+        var source = new IpFactSource(w.Entities.Object, new CallerRecordAccessProbeDouble(),
+            new IpWizardRunWriter(w.Entities.Object, new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<IpWizardRunWriter>.Instance),
+            NullLogger<IpFactSource>.Instance);
+
+        var result = await source.ReadAsync(IpFactsScenario.Open, Now, FactCaller.ForBackgroundRun());
+
+        var scope = result.Document!.Value.GetProperty("renewalScope");
+        scope.GetProperty("code").GetString().Should().Be("OFF");
+        scope.GetProperty("source").GetString().Should().Be("FAMILY");
+
+        w.Row("sprk_ipright", IpFactsScenario.Open)["sprk_renewalscope"] = InMemoryEntityWorld.Opt(659490000);
+        var again = (await source.ReadAsync(IpFactsScenario.Open, Now, FactCaller.ForBackgroundRun())).Document!.Value.GetProperty("renewalScope");
+        again.GetProperty("code").GetString().Should().Be("ENGINE_MANAGED", "the right wins");
+        again.GetProperty("source").GetString().Should().Be("RIGHT");
     }
 
     [Fact]

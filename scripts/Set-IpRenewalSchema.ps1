@@ -203,6 +203,8 @@ $RenewalColumns = @(
     # Engine output reference (traceability only: the key and the version of the rule that produced the period, never its content)
     S 'sprk_engineruleref' 'sprk_EngineRuleRef' 'Engine Rule Reference' 100 'Traceability: the key of the engine schedule rule that produced this period. A reference only; the rule itself lives in the rules engine.'
     S 'sprk_engineruleversion' 'sprk_EngineRuleVersion' 'Engine Rule Version' 50 'Traceability: the version (release) of that rule when the period was written.'
+    # Office zone (task 064h): the IANA time zone id of the office calendar the engine planned the period on. Same name, type and length (text 64) as sprk_event.sprk_officetimezone (Deploy-RulesEventSchema.ps1). Written only by W3 (from the engine's trusted release data); read by W5 for the office-local lapse date. Writer-only and mapping-protected in the BFF registry; field security is a live step (DEF-40).
+    S 'sprk_officetimezone' 'sprk_OfficeTimeZone' 'Office Time Zone' 64 'The IANA time zone id of the office calendar the rules engine planned this period on (for example America/New_York). Written only by the BFF from the engine''s trusted release data; empty when the release has no calendar for the office. Read for the office-local lapse date.'
     # Creator person (task 063): the standard creator-person column (task 146 c1-r1). Every child table the BFF creates as the application
     # carries it (RecordOwnerAssignmentCensusTests). The W3 writer acts for nobody, so it stays empty on every row W3 writes. Created here,
     # unsecured and empty, in this table's solution (the sprk_ipwizardrun precedent); scripts/Set-ChildRecordCreatorPersonSchema.ps1 then

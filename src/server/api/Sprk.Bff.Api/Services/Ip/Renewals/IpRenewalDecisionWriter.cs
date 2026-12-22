@@ -94,6 +94,8 @@ internal sealed class IpRenewalDecisionWriter
         IpRenewalDecisionRules.DecidedByColumn, IpRenewalDecisionRules.DecidedOnColumn, IpRenewalDecisionRules.PaidOnColumn,
         IpRenewalPeriodWriter.DueDateColumn, IpRenewalPeriodWriter.GraceEndColumn, IpRenewalPeriodWriter.VersionColumn,
         IpRenewalDecisionRules.PipelineColumn,
+        // Task 064h: read only (the office-local lapse date, W5); W3 writes it.
+        IpRenewalPeriodWriter.OfficeZoneColumn,
     ];
 
     /// <summary>The closed reason of a lapsed right (<c>sprk_ipclosedreason_ref.sprk_code</c>, seeded "Lapsed (fee not paid)").</summary>
@@ -468,8 +470,9 @@ internal sealed class IpRenewalDecisionWriter
         return result;
     }
 
-    /// <summary>The right's, its procedural parent's and its family's standing-instruction data, read as the application (condition 3).</summary>
-    private async Task<IpRenewalStandingFacts> StandingFactsAsync(Guid rightId, CancellationToken ct)
+    /// <summary>The right's, its procedural parent's and its family's standing-instruction data, read as the application (condition 3). Internal
+    /// since task 064h: W3 reads the two scope values from it (<see cref="IpRenewalPeriodRules.ScopeProblem"/>), so the scope is read in one place.</summary>
+    internal async Task<IpRenewalStandingFacts> StandingFactsAsync(Guid rightId, CancellationToken ct)
     {
         var right = await OneAsync(IpRenewalPeriodWriter.RightTable, IpRenewalPeriodWriter.RightIdColumn, rightId,
             [InstructionColumn, FromPeriodColumn, ScopeColumn, ParentColumn, IpRenewalPeriodWriter.RightFamilyColumn], ct).ConfigureAwait(false);
@@ -531,9 +534,9 @@ internal sealed class IpRenewalDecisionWriter
             GraceEnd = e.GetAttributeValue<DateTime?>(IpRenewalPeriodWriter.GraceEndColumn) is { } grace ? DateOnly.FromDateTime(grace) : null,
             RowVersion = e.RowVersion,
             Pipeline = e.GetAttributeValue<OptionSetValue>(IpRenewalDecisionRules.PipelineColumn)?.Value,
-            // No zone column on sprk_iprenewal yet: rules task 405 adds the office zone to RaiseRenewalIntent and the row (binding in
-            // task-064g-notes.md). Until then null, and the lapse date never closes a decision (counted).
-            OfficeZoneId = null,
+            // Task 064h: the office zone W3 stored from the engine's trusted release data (null when the release had no calendar for the
+            // office, or the row predates the column): then the lapse date never closes a decision, coded and counted.
+            OfficeZoneId = e.GetAttributeValue<string>(IpRenewalPeriodWriter.OfficeZoneColumn),
         };
     }
 
