@@ -265,6 +265,72 @@ public sealed partial class SignalReadRouteTests
         narrowedPage.Should().Be(unreadablePage, "the Decide page's privilege flag cannot tell a narrowed communication from an unreadable one");
     }
 
+    /// <summary>A communication line stored with no <c>text</c> and no <c>source</c>: the witness rule has no detail to judge on it.</summary>
+    private static object BareCommunicationLine(Guid id) => new { kind = "communication", @ref = $"sprk_communication:{id:D}", tier = "Fact" };
+
+    private static bool PrivilegeFlaggedOn(string pageJson, Guid signalId) =>
+        JsonDocument.Parse(pageJson).RootElement.GetProperty("items").EnumerateArray()
+            .Single(i => i.GetProperty("signalId").GetGuid() == signalId).GetProperty("privilegeFlagged").GetBoolean();
+
+    [Fact]
+    public async Task Issue4155_ACommunicationLineStoredWithoutDetail_FlagsItsItem_ForANarrowedCaller_AsAnUnreadableOneDoes()
+    {
+        var world = new World { CallerIsExternal = true };
+        var m = world.Matter(readers: [Alice]);
+        var communication = world.AppCommunication(secureOwned: false, ("sprk_regardingmatter", "sprk_matter", m));
+        var s = world.Signal(Decide, core: (MatterType, m), evidence: Evidence(BareCommunicationLine(communication)));
+        var plain = world.Signal(Decide, core: (MatterType, m));
+
+        // 1. The caller reads the communication (classified none); it is not a resolved internal systemuser.
+        var narrowedRest = await (await GetAsync(world, Alice)).Content.ReadAsStringAsync();
+        var narrowedPage = await DecidePageJsonAsync(world, Alice);
+
+        // 2. The caller's own read does not return the communication.
+        world.OnlyReadableBy(communication, Bob);
+        var unreadableRest = await (await GetAsync(world, Alice)).Content.ReadAsStringAsync();
+        var unreadablePage = await DecidePageJsonAsync(world, Alice);
+
+        narrowedRest.Should().Be(unreadableRest);
+        PrivilegeFlaggedOn(narrowedPage, s).Should().BeTrue("a line with no detail still names the communication the flag is derived from");
+        PrivilegeFlaggedOn(narrowedPage, plain).Should().BeFalse("an item about no communication keeps its flag");
+        narrowedPage.Should().Be(unreadablePage, "the Decide page cannot tell a narrowed reader's communication from an unreadable one");
+    }
+
+    [Fact]
+    public async Task Issue4155_ACommunicationSubject_FlagsItsItem_ForANarrowedCaller_AsAnUnreadableOneDoes()
+    {
+        var world = new World { CallerIsExternal = true };
+        var m = world.Matter(readers: [Alice]);
+        var communication = world.AppCommunication(secureOwned: false, ("sprk_regardingmatter", "sprk_matter", m));
+        // A communication subject is an untyped pair (it has no record-type catalog row).
+        var s = world.Signal(Decide, core: (MatterType, m), subject: (null, communication));
+        var plain = world.Signal(Decide, core: (MatterType, m));
+
+        var narrowedPage = await DecidePageJsonAsync(world, Alice);
+        world.OnlyReadableBy(communication, Bob);
+        var unreadablePage = await DecidePageJsonAsync(world, Alice);
+
+        PrivilegeFlaggedOn(narrowedPage, s).Should().BeTrue("the Signal's own communication subject decides the flag too");
+        PrivilegeFlaggedOn(narrowedPage, s).Should().Be(PrivilegeFlaggedOn(unreadablePage, s));
+        PrivilegeFlaggedOn(narrowedPage, plain).Should().BeFalse("an item about no communication keeps its flag");
+    }
+
+    [Fact]
+    public async Task Issue4155_AnInternalCaller_AReadableUnclassifiedCommunication_DoesNotFlagItsItem_HoweverTheItemNamesIt()
+    {
+        var world = new World();
+        var m = world.Matter(readers: [Alice]);
+        var communication = world.AppCommunication(secureOwned: false, ("sprk_regardingmatter", "sprk_matter", m));
+        var asClause = world.Signal(Decide, core: (MatterType, m), evidence: Evidence(ClauseLine("sprk_communication", communication, WitnessSubject, 0)));
+        var asBareLine = world.Signal(Decide, core: (MatterType, m), evidence: Evidence(BareCommunicationLine(communication)));
+        var asSubject = world.Signal(Decide, core: (MatterType, m), subject: (null, communication));
+
+        var page = await DecidePageJsonAsync(world, Alice);
+
+        new[] { asClause, asBareLine, asSubject }.Select(s => PrivilegeFlaggedOn(page, s))
+            .Should().Equal([false, false, false], "an internal caller's own read of the classification decides, as before");
+    }
+
     // ---------------------------------------------------------------------------------------------------------------
     // (c) fail closed
     // ---------------------------------------------------------------------------------------------------------------

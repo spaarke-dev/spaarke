@@ -653,7 +653,7 @@ public sealed class SignalReadService
             started.Add(lineInvoicesRead);
 
             var duplicates = DuplicateQuotesOf(visible);
-            (visible, var narrowedAway) = await ApplyWitnessRuleAsync(visible, callerIsNarrowed, gate, ct).ConfigureAwait(false);
+            visible = await ApplyWitnessRuleAsync(visible, callerIsNarrowed, gate, ct).ConfigureAwait(false);
             var lineInvoices = await lineInvoicesRead.ConfigureAwait(false);
 
             // (9b) D-176 (task 157): a Duplicate keeps its earlier-invoice detail only when the caller's own read returns that invoice;
@@ -743,10 +743,12 @@ public sealed class SignalReadService
                 var stored = rows.ToDictionary(r => r.SignalId, r => r.EvidenceRefs);
                 foreach (var v in visible)
                 {
-                    // #4155: a communication (9)'s external narrowing removed is never read for its classification: the item's sources
-                    // are undetermined, so it is flagged exactly as for a communication the caller's own read does not return.
+                    // #4155: for a caller who is not a resolved internal systemuser (or whose lookup failed), an item about ANY
+                    // communication (its subject, or any stored line, with or without detail) is never read for its classification: its
+                    // sources are undetermined, so it is flagged exactly as for a communication the caller's own read does not return. An
+                    // item about no communication keeps its flag, and asks no lookup.
                     var sources = WorkItemPrivilege.SourcesOf(SubjectTable(v.Row, catalog), v.Row.SubjectId, stored.GetValueOrDefault(v.Row.SignalId));
-                    if (sources.CommunicationIds.Any(id => narrowedAway.Contains((WorkItemPrivilege.CommunicationTable, id))))
+                    if (sources.CommunicationIds.Count > 0 && await callerIsNarrowed.Value.ConfigureAwait(false))
                     {
                         sources = WorkItemPrivilegeSources.Unknown;
                     }
@@ -2252,13 +2254,11 @@ public sealed class SignalReadService
     /// (a witness-table ref with no clause) in that case is left out of the response instead, in the order of the rest. A fault in
     /// either judgement withholds every such line (fail closed; the list itself is unchanged). Stored evidence that is not a JSON array
     /// is returned as null: what it holds cannot be judged line by line. #4155: for a caller who is not an internal systemuser, a witness
-    /// the external narrowing hides counts as one the caller's read did not return (<see cref="NarrowedForExternalCallerAsync"/>); the
-    /// witnesses it so removed are returned beside the rows (<c>NarrowedAway</c>), for the privilege sources.
+    /// the external narrowing hides counts as one the caller's read did not return (<see cref="NarrowedForExternalCallerAsync"/>).
     /// </summary>
-    private async Task<(List<VisibleRow> Rows, IReadOnlySet<(string Table, Guid Id)> NarrowedAway)> ApplyWitnessRuleAsync(
+    private async Task<List<VisibleRow>> ApplyWitnessRuleAsync(
         List<VisibleRow> rows, Lazy<Task<bool>> callerIsNarrowed, DataverseConcurrencyGate gate, CancellationToken ct)
     {
-        IReadOnlySet<(string Table, Guid Id)> narrowedAway = new HashSet<(string Table, Guid Id)>();
         var parsed = new Dictionary<Guid, JsonArray?>();
         var asked = new List<(Guid SignalId, IReadOnlyList<string> References)>();
         foreach (var row in rows)
@@ -2279,7 +2279,7 @@ public sealed class SignalReadService
 
         if (parsed.Count == 0)
         {
-            return (rows, narrowedAway);
+            return rows;
         }
 
         // D-142 (task 151): the caller's own read of the witness rows first; a fault there withholds every detail on the page.
@@ -2288,11 +2288,6 @@ public sealed class SignalReadService
         {
             var read = await WitnessesTheCallerReadsAsync(asked.SelectMany(a => a.References), gate, ct).ConfigureAwait(false);
             var readable = read is null ? null : await NarrowedForExternalCallerAsync(read, callerIsNarrowed, gate, ct).ConfigureAwait(false);
-            if (read is not null && readable is not null && readable.Count != read.Count)
-            {
-                narrowedAway = read.Where(w => !readable.Contains(w)).ToHashSet();
-            }
-
             shown = readable is null
                 ? null
                 : await gate.RunAsync(c => _families.WitnessDetailShownOnReadAsync(asked, readable, c), ct).ConfigureAwait(false);
@@ -2353,7 +2348,7 @@ public sealed class SignalReadService
             _logger.LogInformation("Signal read: the detail of {Count} witness line(s) is withheld and {Dropped} context line(s) are left out (a witness the caller cannot read, or another or an undetermined secure family; D-142, D-123).", withheld, dropped);
         }
 
-        return (result, narrowedAway);
+        return result;
 
         static bool HasDetail(JsonObject line) => line["text"] is not null || line["source"] is not null;
 
