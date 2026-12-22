@@ -12,7 +12,7 @@
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy and dev BFF setting change. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Don't merge other sessions' PRs. |
 | **Owner question (open)** | None. |
-| **NEXT ACTION** | Two Opus passes on #4437 (rules 409c, d0815af753) running from scratchpad r409c and r409c-m2; send ONE combined verdict to local_864c1c8b with rulings (a) confirm route check, (b) K2 #4436, (c) fault answers 403, (d) Write on the Action needed to close. Rules 414 (local_40bb426b) may load synthetic DEV rows now: warn it before any deploy. Waiting: rules switch e732a8e587 + 2 adds; 405b part 1; IP 064c build; ebilling Procedure owner PR (then Set-CustomerOwnerTeams, owner go); intake #4155. |
+| **NEXT ACTION** | Two Opus passes on #4437 (rules 409c, d0815af753) running from scratchpad r409c and r409c-m2; send ONE combined verdict to local_864c1c8b with rulings (a) confirm route check, (b) K2 #4436, (c) fault answers 403, (d) Write on the Action needed to close. Rules 414 (local_40bb426b) may load synthetic DEV rows now: warn it before any deploy. Waiting: 405b part 1; 405c; IP 064c build; ebilling Procedure owner PR (then Set-CustomerOwnerTeams, owner go); intake #4155. |
 
 ## Live: build 95
 e78fd50b83 = build 94 (68a98ce725) + master ba6be44292 (#4415, #4417). API Release 0/0; ArchTests 3,683/0; unit 69,669 passed + 35 load timeouts, all 35 passed when re-run alone (79/79). Test builds used -p:NuGetAudit=false (YamlDotNet advisory, fixed on master by #4425, test projects only). Deploy t0 15:02:24Z; "Application started" 15:40:53Z; /healthz 200. BEFORE + LIVE sent (bff-performance archived). GATE PASS 16:14Z (no 5xx since start; baselines only). Worktree C:\wtdep95. Rollback 94 (C:\wtdep94).
@@ -24,7 +24,7 @@ e78fd50b83 = build 94 (68a98ce725) + master ba6be44292 (#4415, #4417). API Relea
 - **#4437 (rules 409c, d0815af753):** two Opus passes running. Exports r409c (pass 1) and r409c-m2 (pass 2); diff r409c.diff.
 - **AGREE, waiting for owners' merges:** #4424 at 36eb39c7b0 (Console only); #4434 at e5a670f11d (schema only, after #4427); IP 064h at deac7d978c.
 - **Done:** rules 405a AGREE e14733c86a, landed on the IP branch at 2b74fa1f7b.
-- **Coming:** rules switch Rules:IpRenewals:Enabled (e732a8e587 + handler self-refusal + value pins); 405b and 405c (two passes each); IP 064c-1..5 (shape 7d2471c146 agreed; 064c-2 and -3 two passes); ebilling Procedure owner (ProcedureTableSet, two passes); intake #4155 (two passes).
+- **Coming:** rules switch AGREE e13650f4dc (check at every gate that it is absent or off on DEV); 405b; 405c with IP PeriodStanding (two passes); 405h intent-key copy (one pass); onboarding 4d-1, 4d-2 (one pass each), 4d-3 (two); word-add-in 166 step 1 then step 2 (two each); IP 064c-1..5 (shape 7d2471c146 agreed; 064c-2 and -3 two passes); ebilling Procedure owner (ProcedureTableSet, two passes); intake #4155 (two passes).
 - **Before renewals run on DEV (owner go here):** 064c-1..4 reviewed, 405e/f/g, field security on lifecycle, office zone, grace end, due date, sprk_event.sprk_intentkey and the 064c list, then the setting.
 - **Temporary DEV test role** (ebilling): kept by the owner until the Procedure test is done; ebilling removes it with notices.
 
