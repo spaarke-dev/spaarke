@@ -241,6 +241,65 @@ public sealed class PlanExecutorTests
         handler.Modes.Should().BeEmpty();
     }
 
+    // ── Task 405c: a Task planned closed is claimed closed, or not at all ───────────────────────────────────────
+
+    [Fact(DisplayName = "405c must-fire: a Task planned closed is claimed closed on the plan's date and carries no assignee, not even a customer's override")]
+    public async Task ATaskPlannedClosed_IsClaimedClosed_AndUnassigned()
+    {
+        var record = Task("a") with { ClosedOutcome = ContentCompletionOutcome.Abandoned };
+        var plan = Plan(record, Task("b"));
+        var settings = new GateSettings
+        {
+            Assignees = new TaskAssigneeSettings
+            {
+                ByTaskType = new Dictionary<string, TaskAssigneeCodes>(StringComparer.Ordinal) { ["PAT.RESP.OA"] = new("assignedParalegal2", null, null) },
+            },
+        };
+
+        var result = await Executor(new RecordingHandler(IntentKind.CreateTask), settings).ExecuteAsync(Request(plan, RunA), CancellationToken.None);
+
+        result.Intents!.Select(i => i.State).Should().Equal("Applied", "Applied");
+        var closed = _store.Rows[IdOf("a")].Create;
+        closed.Closed.Should().Be(new EngineEventClosed(ContentCompletionOutcome.Abandoned, plan.AsOf.ToDateOnly()));
+        closed.IsTask.Should().BeTrue();
+        closed.AssigneeRoles.Should().BeNull();
+        var open = _store.Rows[IdOf("b")].Create;
+        open.Closed.Should().BeNull("must not fire: an ordinary Task is created open");
+        open.AssigneeRoles.Should().NotBeNull();
+    }
+
+    [Theory(DisplayName = "405c must-fire: a Task planned closed whose gate a customer tightened is refused, and nothing is written (a held item would be open work)")]
+    [InlineData(ContentGate.Confirm)]
+    [InlineData(ContentGate.Manual)]
+    [InlineData(ContentGate.Draft)]
+    public async Task ATaskPlannedClosed_IsNeverHeld(ContentGate gate)
+    {
+        var handler = new RecordingHandler(IntentKind.CreateTask) { CanDraft = true };
+        var record = Task("a") with { ClosedOutcome = ContentCompletionOutcome.Abandoned };
+        var settings = new GateSettings { ByRuleKey = new Dictionary<string, ContentGate> { [record.Rule.RuleKey] = gate } };
+
+        var result = await Executor(handler, settings).ExecuteAsync(Request(Plan(record), RunA), CancellationToken.None);
+
+        result.State.Should().Be(PlanExecutionState.Executed);
+        result.Intents!.Single().Should().Match<IntentOutcome>(o => o.State == nameof(IntentState.Refused) && o.Code == ExecutorCodes.ClosedRecordHeld);
+        _store.Rows.Should().BeEmpty();
+        handler.Modes.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405c: a plan stored before the closed outcome existed loads and executes as before: its Task is created open")]
+    public async Task APlanStoredWithoutTheField_ExecutesAsBefore()
+    {
+        var task = Task("a");
+        task = task with { DueDate = new LocalDate(2027, 3, 1), Trace = task.Trace with { Steps = [new TraceStep { Operator = "anchor", Value = new LocalDate(2026, 12, 1) }] } };
+        var json = System.Text.Encoding.UTF8.GetString(PlanJson.Canonical(Plan(task)));
+        json.Should().NotContain("closedOutcome", "an open Task's stored form is unchanged");
+
+        var result = await Executor(new RecordingHandler(IntentKind.CreateTask)).ExecuteAsync(Request(PlanJson.Parse(json), RunA), CancellationToken.None);
+
+        result.State.Should().Be(PlanExecutionState.Executed);
+        _store.Rows[IdOf("a")].Create.Closed.Should().BeNull();
+    }
+
     // ── Handlers: closed registry, not built yet, unknown ───────────────────────────────────────────────────────
 
     [Fact]

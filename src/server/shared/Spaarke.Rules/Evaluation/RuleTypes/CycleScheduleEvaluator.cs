@@ -31,12 +31,6 @@ namespace Spaarke.Rules.Evaluation.RuleTypes;
 /// </remarks>
 internal static class CycleScheduleEvaluator
 {
-    /// <summary>
-    /// The member key suffix of a period's do-not-pay record Task: <c>period:{N}/do-not-pay</c>. Under the period's key like its other Tasks, so
-    /// a period IP refuses takes it along (task 405a's cascade).
-    /// </summary>
-    internal const string DoNotPaySuffix = "/do-not-pay";
-
     /// <summary>The intents a triggered CycleSchedule rule version plans, or the reason it plans none.</summary>
     internal static void Trigger(RuleRun run, PlanBuilder plan)
     {
@@ -132,7 +126,7 @@ internal static class CycleScheduleEvaluator
         if (result.DoNotRenew)
         {
             // The client's instruction is the decision: one closed record of it, and no Task anybody has to act on (owner 2026-12-19).
-            plan.Add(Task(run, cycle, key + DoNotPaySuffix, cycle.DueTaskType, cycle.CloseMode, due, graceEnd?.Rolled, facts) with
+            plan.Add(Task(run, cycle, key + CycleMemberKeys.DoNotPaySuffix, cycle.DueTaskType, cycle.CloseMode, due, graceEnd?.Rolled, facts) with
             {
                 ClosedOutcome = ContentCompletionOutcome.Abandoned,
                 Reminders = null,
@@ -154,7 +148,7 @@ internal static class CycleScheduleEvaluator
     }
 
     /// <summary>The member key of a period: <c>period:{first term}</c>.</summary>
-    internal static string PeriodKey(CyclePeriod period) => "period:" + Diagnostics.Number(period.FirstTerm);
+    internal static string PeriodKey(CyclePeriod period) => CycleMemberKeys.PeriodPrefix + Diagnostics.Number(period.FirstTerm);
 
     /// <summary>
     /// The W3 <c>basisDateKind</c> of the base fact (contract 3.3: FILING, GRANT, REGISTRATION, IR_DATE, EXPIRY); null when the base

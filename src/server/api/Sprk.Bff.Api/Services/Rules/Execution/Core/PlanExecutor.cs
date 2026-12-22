@@ -40,7 +40,13 @@ internal static class ExecutorCodes
     /// </summary>
     internal const string ClaimHolderUnverified = "rules.exec.claim_holder_unverified";
 
-    internal static readonly IReadOnlyList<string> All = [HandlerNotAvailable, UnknownKind, ClaimFault, HandlerFault, CompensationFault, ClaimRefused, ClaimHolderUnverified];
+    /// <summary>
+    /// Task 405c: a Task that is planned already closed (<see cref="CreateTaskIntent.ClosedOutcome"/>) under a gate stricter than Auto (a
+    /// customer setting, or a cycle rule authored with one; the released cycle rules are all Auto). Nothing is written: a held item is open work, and a person's confirmation would make an open Task of it.
+    /// </summary>
+    internal const string ClosedRecordHeld = "rules.exec.closed_record_held";
+
+    internal static readonly IReadOnlyList<string> All = [HandlerNotAvailable, UnknownKind, ClaimFault, HandlerFault, CompensationFault, ClaimRefused, ClaimHolderUnverified, ClosedRecordHeld];
 }
 
 /// <summary>Where one intent ended in a run (the partial state, <see cref="IntentOutcome.State"/>).</summary>
@@ -87,6 +93,9 @@ internal enum IntentState
 /// <para><b>Gates.</b> Auto: claimed Auto-created / Green and applied. Draft: claimed Pending / Yellow and drafted when the handler can draft,
 /// else held for confirmation. Confirm: claimed Pending / Yellow as a confirmation item (<see cref="HeldItemColumns"/>: never the handler's Task,
 /// ADR-041), nothing applied (task 408/409's confirmation applies it). Manual: claimed Pending / Red as a review item. The gate is <see cref="GatePolicy.Effective"/>: settings and callers only tighten.</para>
+/// <para><b>A Task planned closed (task 405c).</b> <see cref="CreateTaskIntent.ClosedOutcome"/> names a Task that records a decision nobody has to
+/// act on: its claim row is created closed in the same write (<see cref="EngineEventCreate.Closed"/>), so it is never open work. It has no held
+/// form: under a gate stricter than Auto it is refused (<see cref="ExecutorCodes.ClosedRecordHeld"/>) and nothing is written.</para>
 /// <para><b>Partial state and compensation.</b> A permanent refusal is recorded and the loop goes on. A fault stops the loop: the failing
 /// intent's own effect is compensated and its claim (if this delivery took it) released, so the retry claims it again; intents applied before
 /// it keep their claims (the retry finds them held by this run and calls the idempotent handler again). A check that faulted in the one
@@ -181,6 +190,14 @@ internal sealed class PlanExecutor : IPlanExecutor
         PlanExecutionRequest request, EngineRunRoute route, PlanIntent intent, ContentGate gate, IOutcomeHandler handler, CancellationToken ct)
     {
         var mode = ModeOf(gate, handler);
+        if (mode != OutcomeApplyMode.Apply && intent is CreateTaskIntent { ClosedOutcome: not null })
+        {
+            // Task 405c: never an open row for a Task the plan creates closed (a held item is open work, and confirming it makes an open Task).
+            _logger.LogWarning("[RULES-EXEC] run {RunId}: intent {IntentId} is planned closed, and its gate {Gate} holds it for a person ({Code}); nothing written.",
+                request.RunId, intent.IntentId, gate, ExecutorCodes.ClosedRecordHeld);
+            return (false, Outcome(intent, gate, IntentState.Refused, ExecutorCodes.ClosedRecordHeld));
+        }
+
         var context = new OutcomeContext(request, intent, gate, route);
 
         EngineEventCreateResult claim;
@@ -363,6 +380,11 @@ internal sealed class PlanExecutor : IPlanExecutor
 
         var plan = request.Plan;
         var isTask = mode is not null && intent is CreateTaskIntent { EventKind: PlanEventKind.Task };
+
+        // Task 405c: a Task planned closed is written closed, on the plan's own date. A caller that would hold it must not come here (RunIntentAsync).
+        var closed = (intent as CreateTaskIntent)?.ClosedOutcome is { } outcome ? new EngineEventClosed(outcome, plan.AsOf.ToDateOnly()) : null;
+        if (closed is not null && mode != OutcomeApplyMode.Apply)
+            throw new InvalidOperationException("A Task planned closed has no held form.");
         return new EngineEventCreate(
             request.ActionEventId,
             // Task 411c R3 (uac-r2 ruling C): the job-verified right (EvaluateActionJobHandler checked the payload's right against the Action's own).
@@ -386,9 +408,11 @@ internal sealed class PlanExecutor : IPlanExecutor
             // another kind's claim row and a held item (no Task exists until it is confirmed) stay unassigned.
             IsTask = isTask,
             // Task 421: only such a Task carries a role map; a SystemAction, another kind's claim row and a held item carry none.
-            AssigneeRoles = isTask && intent is CreateTaskIntent task
+            // Task 405c: a Task created closed is nobody's work, so a customer's assignee override does not reach it either.
+            AssigneeRoles = isTask && closed is null && intent is CreateTaskIntent task
                 ? TaskAssigneeRoles.Effective(task.TypeCode, task.Rule.RuleKey, task.Assignees, settings.Assignees)
                 : null,
+            Closed = closed,
         };
     }
 

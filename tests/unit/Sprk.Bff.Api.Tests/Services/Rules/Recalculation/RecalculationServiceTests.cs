@@ -96,6 +96,26 @@ public class RecalculationServiceTests
         set.UnchangedCount.Should().Be(1, "m5 keeps its dates and its version: its own key is the plan's intent id");
     }
 
+    [Theory(DisplayName = "405c must-not-fire (uac-r2): a do-not-pay record a person reopened is never moved, and never superseded when the plan no longer has it; an open /due Task beside it is")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AReopenedDoNotPayRecord_IsNeverMovedOrSuperseded(bool planned)
+    {
+        const string record = "period:4/do-not-pay", due = "period:3/due";
+        var world = await DocketAsync(record, due);
+        world.Rows[world.TaskOf(record).Id][EventStateColumns.StatusCode] = new OptionSetValue(EventStatusCode.Open); // reopened
+
+        var plan = planned
+            ? W.Plan(W.Release1, W.TaskIntent(record, 1, NewDue, NewFinal), W.TaskIntent(due, 1, NewDue, NewFinal))
+            : W.Plan(W.Release1);
+        var set = await world.ComputeAsync(RecalcRun, plan, W.Release1);
+
+        set.Problem().Should().BeNull();
+        set.Items.Should().NotContain(i => i.TaskId == world.TaskOf(record).Id);
+        set.Items.Should().NotBeEmpty().And.OnlyContain(i => i.TaskId == world.TaskOf(due).Id
+            && i.Kind == (planned ? ChangeSetItemKind.Changed : ChangeSetItemKind.Superseded));
+    }
+
     // ── Acceptance 2 and decision 1 / D7: apply updates the Tasks and writes the new-version claim ──
 
     [Fact]
