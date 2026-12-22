@@ -573,3 +573,9 @@ Follow-up from DEF-40 (c), OQ-3 (uac-r2, 2026-12-22). The stage route changes in
 ## DEF-44: should the three approval columns be fixed after create? (https://github.com/spaarke-dev/spaarke/issues/4446)
 
 From DEF-40 (c), OQ-6. They reach the rules engine as facts only; no BFF code decides access or an engine step from them. Whether any rule content does is asked of rules-engine-r1. Owner decides.
+
+**DEF-40 update, 2026-12-22 (uac-r2 rulings on the instruction columns and the links):**
+- **Writer-only now:** sprk_renewalservicestartdate, sprk_renewalinstructionsetby and sprk_renewalinstructionseton on the right and the family; one small commit reviewed with PeriodStanding. Import: if migrated rights carry these, they join the OQ-7 allowance, nothing wider.
+- **Field security, one live step:** those three plus instruction, from-period and scope, on both tables, Read kept for users. It may run before 064c's typed path exists. Conditions: the writer-only build is deployed and gated first, and the owner's go names this consequence: until 064c ships, nobody can set a renewal instruction on that environment. If one is needed on dev sooner, wait for 064c. Each app path 064c adds must be covered by the writer profile, checked in the same `-Verify`.
+- **sprk_iprenewal.sprk_periodscovered** joins the secured columns (inventory: W3 only).
+- **NEW condition for the renewal switch: the parent and family links on sprk_ipright** get the stage treatment: check as the user, write as the app, then secure. Build after DEF-40 (c), reusing its check type; a short shape to uac-r2 first.
