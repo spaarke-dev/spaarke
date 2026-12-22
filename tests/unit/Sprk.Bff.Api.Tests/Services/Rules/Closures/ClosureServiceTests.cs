@@ -274,6 +274,21 @@ public sealed class ClosureServiceTests
         _rig.Claims.Rows.Should().HaveCount(claims);
     }
 
+    [Fact(DisplayName = "409c must-not-fire: a refused create (a record number collision) keeps the 503 retry answer, and closing again records the completion")]
+    public async Task RefusedCreate_KeepsTheRetryAnswer_AndTheRepeatRecords()
+    {
+        _rig.Claims.RefuseCreatesWith = "record_number_unavailable";
+
+        var refused = await CloseAsync(ClosureTestRig.TaskA);
+        _rig.Claims.RefuseCreatesWith = null;
+        var again = await CloseAsync(ClosureTestRig.TaskA);
+
+        refused.Refusal!.Status.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        refused.Refusal.ErrorCode.Should().Be(ClosureCodes.CompletionNotEnqueued);
+        again.Value!.Repeated.Should().BeTrue();
+        _rig.Submitted.Should().ContainSingle();
+    }
+
     [Fact(DisplayName = "409c must-fire: a Task re-pointed between the caller's check and the write is 409 row_changed and stays open")]
     public async Task TaskRepointedBeforeTheWrite_Is409_AndStaysOpen()
     {

@@ -216,9 +216,9 @@ public partial class RouteAuthorizationGuardTests
             "/api/rules/tasks/{taskId}/close, /api/rules/tasks/{taskId}/confirm and /api/rules/tasks/close-bulk — internal users only (CallerExternality.ClassifyCallerAsync; a contact, a flagged or "
             + "unresolvable caller or a lookup fault is 403), then the caller's own Write on each Task: the close and the confirm carry RecordRouteAccessAuthorizationFilter(\"write\", "
             + "sprk_events, taskId) (no Read, an absent row or a probe fault: the uniform 404; Read without Write: 403), the bulk close asks the same decision "
-            + "(DecideRouteRecordAsync) per item in its handler (HandlerDecisions), and a close that closes firstCompletes siblings asks it for every sibling too. "
-            + "Every close, bulk item and confirm also asks it for the row's source Action, before the origin check (task 409c: an absent Action, no Read, no Write or a fault is one 403) "
+            + "(DecideRouteRecordAsync) per item in its handler (HandlerDecisions), and a close that closes firstCompletes siblings asks it for every sibling too "
             + "(spaarke-rules-engine-r1 task 409a; the confirm is task 409b: one held item, no siblings, the source Action check, then the origin check, then the right check). "
+            + "Every close, bulk item and confirm also asks it for the row's source Action, before the origin check (task 409c: an absent Action, no Read, no Write or a fault is one 403). "
             + "401/403/404 proven by tests/integration/auth/Rules/ClosureAuthTests.cs."),
         new GovernedFile("Api/Rules/RulesTimelineEndpoints.cs", Scope.GroupGated,
             "/api/rules/rights/{id}/timeline and /api/rules/families/{id}/timeline — read-only, under the /api/rules group (signed-in), internal users only (AddEndpointFilter(RequireInternalCallerAsync), the shared uac-r2 filter: a contact, an external or a lookup fault is a 403 before anything is read; TimelineAuthTests must-fire). The right is then read AS THE CALLER, with no "

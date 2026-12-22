@@ -49,7 +49,7 @@ internal static class CompletionCodes
     /// <summary>Task 411c R3 (uac-r2 ruling C): the caller's right is not the completed Task's own engine right. Nothing recorded.</summary>
     internal const string RightMismatch = "rules.completion.right_mismatch";
 
-    /// <summary>Every code, for the length test.</summary>
+    /// <summary>Every code: the length test, and the close's refusals that closing again does not help (task 409c).</summary>
     internal static readonly IReadOnlyList<string> All =
         [TaskNotFound, NotEngineTask, NoSourceAction, RecordsNothing, NoTaskType, StampMismatch, EngineRightUntrusted, RightMismatch];
 }

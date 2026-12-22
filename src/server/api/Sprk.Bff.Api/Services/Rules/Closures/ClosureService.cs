@@ -474,7 +474,9 @@ internal sealed partial class ClosureService
         if (recorded.State is CompletionRecordState.Refused or CompletionRecordState.Unavailable)
         {
             _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: closed, but its completion Action was not enqueued ({ReasonCode}).", taskId, recorded.Code);
-            return recorded.State == CompletionRecordState.Refused
+            // Only the record's own refusals (rules.completion.*) are final. A refused create (a record number collision, an owner an administrator can
+            // set) can succeed on a retry, so it keeps the retry answer.
+            return recorded is { State: CompletionRecordState.Refused, Code: { } code } && CompletionCodes.All.Contains(code)
                 ? ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.CompletionRefused,
                     "The Task was closed, but its next steps cannot be started from it.", recorded.Code)
                 : NotEnqueued(recorded.Code);

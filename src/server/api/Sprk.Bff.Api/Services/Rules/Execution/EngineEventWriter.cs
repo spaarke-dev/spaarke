@@ -858,7 +858,7 @@ internal sealed class EngineEventWriter
     /// route, else <see cref="RouteUnknownCode"/> / <see cref="ConfirmRouteCode"/>; (2) the confirmation names a person, a Task type, and the dates its
     /// kind needs, else <see cref="ConfirmShapeCode"/>; (3) the stamp is complete, else <see cref="StampIncompleteCode"/>; (4) the row is read app-only
     /// with its row version: absent is <see cref="EngineEventWriteOutcome.NotFound"/>, not an engine row is <see cref="NotEngineEventCode"/>, another
-    /// rule key is <see cref="RuleKeyMismatchCode"/>; (5) the row is still a held item in this read, the one the write is bound to
+    /// rule key is <see cref="RuleKeyMismatchCode"/>, another source Action is <see cref="MatchKeyChangedCode"/>; (5) the row is still a held item in this read, the one the write is bound to
     /// (<see cref="NotHeldItemCode"/>): Pending, the Confirm gate's Yellow band, open work, and carrying none of the columns the confirmation writes
     /// (a value a person entered is never overwritten, FR-17); (6) one conditional write, applied only while the row is at the version read: a change in
     /// between is <see cref="EngineEventWriteOutcome.Conflict"/>, a deletion <see cref="EngineEventWriteOutcome.NotFound"/>.</para>
@@ -894,6 +894,13 @@ internal sealed class EngineEventWriter
 
         if (!string.Equals(row.GetAttributeValue<string>(EngineEventColumns.RuleKey), confirm.Stamp.RuleKey, StringComparison.Ordinal))
             return EngineEventWriteResult.Refused(RuleKeyMismatchCode);
+
+        // Task 409c: the source Action the confirming person was checked on, in the read the write is bound to.
+        if (row.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id != confirm.SourceActionId)
+        {
+            _logger.LogWarning("[RULES-WRITE] Refused a confirmation of an event whose source Action changed: event {EventId}, run {RunId}.", confirm.EventId, route.RunId);
+            return EngineEventWriteResult.Refused(MatchKeyChangedCode);
+        }
 
         if (!Outcomes.Events.EngineTaskOrigin.IsHeldItem(row))
         {
@@ -1034,7 +1041,7 @@ internal sealed class EngineEventWriter
                 EngineEventColumns.Source, EngineEventColumns.RuleKey, EngineEventColumns.RuleVersion, EngineEventColumns.ReleaseId,
                 EngineEventColumns.ContentHash, EngineEventColumns.FieldProvenance, EngineEventColumns.ConfirmationState, EngineEventColumns.ConfidenceBand,
                 EventStateColumns.StatusCode, EventStateColumns.StateCode, Outcomes.Events.CreateTaskHandler.TypeCodeColumn, EventStateColumns.DueDate,
-                EngineEventColumns.FinalDueDate, EngineEventColumns.BaseDate, VersionNumberColumn,
+                EngineEventColumns.FinalDueDate, EngineEventColumns.BaseDate, VersionNumberColumn, EngineEventColumns.SourceAction,
                 // The three assignee slots (task 421 K3): an unread slot would look blank and be overwritten.
                 .. TaskAssigneeRoles.Slots.Select(s => s.Column),
             ]),

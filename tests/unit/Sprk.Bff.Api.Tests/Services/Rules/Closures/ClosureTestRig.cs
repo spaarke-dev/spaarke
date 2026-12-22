@@ -683,11 +683,16 @@ internal sealed class ClosureTestRig
         /// <summary>While set, the create answers Unavailable before any claim (an outage before the completion Action exists).</summary>
         public bool FailCreates { get; set; }
 
+        /// <summary>While set, the create is refused with this code before any claim (task 409c).</summary>
+        public string? RefuseCreatesWith { get; set; }
+
         public Task<EngineEventCreateResult> CreateAsync(EngineRunRoute route, EngineEventCreate create, string? correlationId, CancellationToken ct)
         {
             EngineEventCreator.BodyOf(route, create);
             if (FailCreates)
                 return Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.Unavailable, null));
+            if (RefuseCreatesWith is { } code)
+                return Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.Refused, null, code));
             var id = Guid.NewGuid();
             return Task.FromResult(Rows.TryAdd(create.IntentKey, (id, route.RunId, create))
                 ? new EngineEventCreateResult(EngineEventCreateOutcome.Created, id)

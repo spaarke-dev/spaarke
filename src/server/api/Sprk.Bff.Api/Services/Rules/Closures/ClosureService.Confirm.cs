@@ -250,6 +250,7 @@ internal sealed partial class ClosureService
             case EngineEventWriteOutcome.NotFound:
                 return ConfirmResult.Refused(ClosureRefusal.NotFound);
             case EngineEventWriteOutcome.Conflict:
+            case EngineEventWriteOutcome.Refused when written.ReasonCode == EngineEventWriter.MatchKeyChangedCode:
                 return ConfirmResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.RowChanged, "The item changed while it was confirmed. Try again.");
             case EngineEventWriteOutcome.Refused when written.ReasonCode == EngineEventWriter.NotHeldItemCode:
                 return ConfirmResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.NotPending, "The item is no longer awaiting a confirmation. Try again.");

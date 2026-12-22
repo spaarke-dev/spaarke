@@ -45,6 +45,20 @@ public sealed class ClosureConfirmServiceTests
         _rig.ConfirmRuns.Should().BeEmpty("nobody is recorded as the confirmer");
     }
 
+    [Fact(DisplayName = "409c must-fire: a held item re-pointed between the caller's check and the write is 409 row_changed; nothing is written")]
+    public async Task Confirm_RepointedBeforeTheWrite_Is409_AndNothingIsWritten()
+    {
+        var other = _rig.AddOtherAction();
+        _rig.OnWriterReadOfHeldItem = () => _rig.Repoint(ClosureTestRig.HeldItem, other, ClosureTestRig.HeldMember);
+
+        var result = await ConfirmAsync();
+
+        result.Refusal!.Status.Should().Be(StatusCodes.Status409Conflict);
+        result.Refusal.ErrorCode.Should().Be(ClosureCodes.RowChanged);
+        _rig.WriteChecks.Should().NotContain(other);
+        _rig.Writes.Should().BeEmpty();
+    }
+
     // ── The happy path (must NOT fire) ──
 
     [Fact(DisplayName = "409b: confirming a held item writes the Task its run's plan describes in ONE write (type, dates, assignee, Confirmed), keeps its run id and stamps, and records the confirmer")]
