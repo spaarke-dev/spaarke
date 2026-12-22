@@ -12,7 +12,7 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Domain.Ip;
 
 /// <summary>
-/// spaarke-ip-module-r1 task 061 (FR-21, FR-23; fact contract 1.5.0): the fact read model's rules. Domain-logic tests (ADR-038): the builder
+/// spaarke-ip-module-r1 task 061 (FR-21, FR-23; fact contract 1.6.0): the fact read model's rules. Domain-logic tests (ADR-038): the builder
 /// takes already-read rows and a time, so nothing is mocked and nothing does I/O. The worked examples (patent, Madrid, Hague and EU design)
 /// run over <c>tests/fixtures/ip-module</c>, converted to rows by the one adapter at the bottom of this file, so the fixtures and the document
 /// cannot drift apart; the engine's own reader (<see cref="IpFactDocument"/>) reads every document built here.
@@ -35,7 +35,7 @@ public class IpFactReadModelTests
     {
         var doc = Fixtures.Build("patent-family.json", "pat-us-ns", nationalPhaseEntry: "2026-07-20");
 
-        doc["contractVersion"]!.GetValue<string>().Should().Be("1.5.0");
+        doc["contractVersion"]!.GetValue<string>().Should().Be("1.6.0");
         doc["asOf"]!.GetValue<string>().Should().Be("2026-12-13T09:00:00Z");
         doc["ipType"]!.GetValue<string>().Should().Be("PATENT");
         At(doc, "filingType.code").Should().Be("US-PAT-NS");
@@ -226,7 +226,7 @@ public class IpFactReadModelTests
             "family", "numbers", "planning", "renewalInstruction", "renewalScope", "renewal", "linksPending");
         var element = JsonSerializer.SerializeToElement(doc);
         var read = IpFactDocument.Read(element);
-        read.ContractVersion.Should().Be("1.5.0");
+        read.ContractVersion.Should().Be("1.6.0");
         read.RightId.Should().Be(Guid.Parse(doc["rightId"]!.GetValue<string>()));
         read.FamilyId.Should().Be(Guid.Parse(doc["family"]!["id"]!.GetValue<string>()));
         read.ReferenceRelease.Should().Be("ip-ref-fixture.1");
@@ -422,6 +422,158 @@ public class IpFactReadModelTests
         }
 
         checkedCombinations.Should().Be(4 * 2 * 4 * 2 * 4 * 2);
+    }
+
+    // =====================================================================================
+    // Task 064c-1 (contract 1.6.0): renewalInstruction.belowFromPeriod, from the one resolver W5 also uses
+    // =====================================================================================
+
+    private const long PayAutoValue = 659490000;
+    private const long DoNotRenewValue = 659490002;
+
+    private static JsonObject InstructionOf(JsonObject doc) => doc["renewalInstruction"]!.AsObject();
+
+    [Fact]
+    public void RenewalInstruction_HasExactlyTheContractsMembers_AndEveryNestedLevelHasThree()
+    {
+        var doc = Fixtures.Build("patent-family.json", "pat-ep-up", rightInstruction: (PayAutoValue, 7, "2027-01-01"),
+            parentInstruction: DoNotRenewValue, parentInstructionFrom: 4, familyInstruction: PayAutoValue, familyInstructionFrom: 2);
+
+        var top = InstructionOf(doc);
+        top.Select(p => p.Key).Should().Equal("code", "source", "fromPeriod", "serviceStartDate", "belowFromPeriod");
+        var below = top["belowFromPeriod"]!.AsObject();
+        below.Select(p => p.Key).Should().Equal("code", "source", "fromPeriod", "belowFromPeriod");
+        below["belowFromPeriod"]!.AsObject().Select(p => p.Key).Should().Equal("code", "source", "fromPeriod", "belowFromPeriod");
+    }
+
+    [Fact]
+    public void BelowFromPeriod_IsNull_WhenTheSupplyingLevelHasNoFromPeriod_OrStartsAtOne_OrNothingIsAbove()
+    {
+        const long paidElsewhere = 659490003;
+        var noFrom = Fixtures.Build("patent-family.json", "pat-ep-up", rightInstruction: (PayAutoValue, null, "2027-01-01"), familyInstruction: DoNotRenewValue, familyInstructionFrom: 3);
+        var fromOne = Fixtures.Build("patent-family.json", "pat-ep-up", rightInstruction: (PayAutoValue, 1, "2027-01-01"), familyInstruction: DoNotRenewValue);
+        var lastLevel = Fixtures.Build("patent-family.json", "pat-ep-up", familyInstruction: paidElsewhere, familyInstructionFrom: 6);
+        var none = Fixtures.Build("patent-family.json", "pat-ep-up");
+
+        foreach (var doc in new[] { noFrom, fromOne, lastLevel, none })
+        {
+            InstructionOf(doc).ContainsKey("belowFromPeriod").Should().BeTrue("the member is always there");
+            InstructionOf(doc)["belowFromPeriod"].Should().BeNull();
+        }
+
+        (At(noFrom, "renewalInstruction.code"), At(noFrom, "renewalInstruction.source")).Should().Be(("PAY_AUTO", "RIGHT"), "the top is unchanged");
+        (At(lastLevel, "renewalInstruction.code"), At(lastLevel, "renewalInstruction.source")).Should().Be(("PAID_OTHER_CHANNEL", "FAMILY"));
+    }
+
+    [Fact]
+    public void BelowFromPeriod_OfTwoThresholds_IsTheNextLevelUp()
+    {
+        // right PAY_AUTO from 5, family DO_NOT_RENEW from 3: periods 1-2 ASK, 3-4 DO_NOT_RENEW, 5+ PAY_AUTO
+        var doc = Fixtures.Build("patent-family.json", "pat-ep-up", rightInstruction: (PayAutoValue, 5, "2027-01-01"), familyInstruction: DoNotRenewValue, familyInstructionFrom: 3);
+
+        var top = InstructionOf(doc);
+        (top["code"]!.GetValue<string>(), top["source"]!.GetValue<string>(), top["fromPeriod"]!.GetValue<int>()).Should().Be(("PAY_AUTO", "RIGHT", 5));
+        At(doc, "renewalInstruction.serviceStartDate").Should().Be("2027-01-01");
+        var below = top["belowFromPeriod"]!.AsObject();
+        (below["code"]!.GetValue<string>(), below["source"]!.GetValue<string>(), below["fromPeriod"]!.GetValue<int>()).Should().Be(("DO_NOT_RENEW", "FAMILY", 3));
+        below["belowFromPeriod"].Should().BeNull();
+    }
+
+    [Fact]
+    public void BelowFromPeriod_OfThreeThresholds_NestsRightParentFamily_ThreeDeep()
+    {
+        // right PAY_AUTO from 7, parent DO_NOT_RENEW from 4, family PAY_AUTO from 2: 1 ASK, 2-3 PAY_AUTO, 4-6 DO_NOT_RENEW, 7+ PAY_AUTO
+        var doc = Fixtures.Build("patent-family.json", "pat-ep-up", rightInstruction: (PayAutoValue, 7, "2027-01-01"),
+            parentInstruction: DoNotRenewValue, parentInstructionFrom: 4, familyInstruction: PayAutoValue, familyInstructionFrom: 2);
+
+        var expected = JsonNode.Parse("""
+            {
+              "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": 7, "serviceStartDate": "2027-01-01",
+              "belowFromPeriod": {
+                "code": "DO_NOT_RENEW", "source": "PARENT", "fromPeriod": 4,
+                "belowFromPeriod": {
+                  "code": "PAY_AUTO", "source": "FAMILY", "fromPeriod": 2,
+                  "belowFromPeriod": null
+                }
+              }
+            }
+            """);
+        JsonNode.DeepEquals(InstructionOf(doc), expected).Should().BeTrue("the whole member, three levels: " + InstructionOf(doc).ToJsonString());
+        Depth(InstructionOf(doc)).Should().Be(IpFactCodes.MaxInstructionDepth);
+    }
+
+    private static int Depth(JsonObject node) => node["belowFromPeriod"] is JsonObject below ? 1 + Depth(below) : 1;
+
+    [Fact]
+    public void ARightWithNoOwnInstruction_ButAParentAndFamilyThatStartLate_NestsFromTheParent()
+    {
+        var doc = Fixtures.Build("patent-family.json", "pat-ep-up", parentInstruction: DoNotRenewValue, parentInstructionFrom: 4, familyInstruction: PayAutoValue);
+
+        var top = InstructionOf(doc);
+        (top["source"]!.GetValue<string>(), top["fromPeriod"]!.GetValue<int>()).Should().Be(("PARENT", 4));
+        At(doc, "renewalInstruction.belowFromPeriod.source").Should().Be("FAMILY");
+        At(doc, "renewalInstruction.belowFromPeriod.code").Should().Be("PAY_AUTO");
+    }
+
+    /// <summary>The document and W5's derivation agree for every combination: reading the document at a period IS the resolver's answer.</summary>
+    [Fact]
+    public void TheDocument_ReadAtAPeriod_IsTheResolversAnswer_ForEveryCombination()
+    {
+        long?[] values = [null, PayAutoValue, DoNotRenewValue];
+        int?[] froms = [null, 3];
+        var count = 0;
+        foreach (var r in values) foreach (var rf in froms) foreach (var p in values) foreach (var pf in froms) foreach (var f in values) foreach (var ff in froms)
+        {
+            var doc = Fixtures.Build("patent-family.json", "pat-ep-up",
+                rightInstruction: r is null ? null : (r.Value, rf, "2027-01-01"), parentInstruction: p, parentInstructionFrom: pf,
+                familyInstruction: f, familyInstructionFrom: ff);
+            var levels = new IpRenewalStandingFacts(r, r is null ? null : rf, null, p, p is null ? null : pf, f, f is null ? null : ff, null);
+
+            foreach (var period in new[] { 1, 2, 3, 4, 5 })
+            {
+                var (code, source) = ReadAt(InstructionOf(doc), period);
+                var expected = IpFactCodes.InstructionFor(levels.InstructionLevels, period);
+                (code, source).Should().Be((expected.Code, expected.Source), $"right {r}/{rf}, parent {p}/{pf}, family {f}/{ff} at period {period}");
+                var derived = IpRenewalDecisionRules.StandingDecisionOf(levels, period);
+                derived.Decision.Should().Be(code switch { "PAY_AUTO" => IpRenewalDecisionKey.PayAuto, "DO_NOT_RENEW" => IpRenewalDecisionKey.DoNotRenew, _ => null });
+                if (derived.Decision is not null)
+                    derived.Source.Should().Be(source);
+            }
+
+            count++;
+        }
+
+        count.Should().Be(3 * 2 * 3 * 2 * 3 * 2);
+    }
+
+    private static (string Code, string Source) ReadAt(JsonObject top, int period)
+    {
+        for (JsonObject? node = top; node is not null; node = node["belowFromPeriod"] as JsonObject)
+        {
+            if (node["fromPeriod"] is null || period >= node["fromPeriod"]!.GetValue<int>())
+                return (node["code"]!.GetValue<string>(), node["source"]!.GetValue<string>());
+        }
+
+        return ("ASK", "DEFAULT");
+    }
+
+    [Fact]
+    public void TheEnginesReader_ReadsTheNestedLevels_AsFactsUnderTheInstruction()
+    {
+        var doc = Fixtures.Build("patent-family.json", "pat-ep-up", rightInstruction: (PayAutoValue, 7, "2027-01-01"),
+            parentInstruction: DoNotRenewValue, parentInstructionFrom: 4, familyInstruction: PayAutoValue, familyInstructionFrom: 2);
+
+        var read = IpFactDocument.Read(JsonSerializer.SerializeToElement(doc));
+
+        read.ContractVersion.Should().Be("1.6.0");
+        string Text(string name) => read.Facts.TryGet(name, out var v) ? v.Text ?? "<null>" : "<missing>";
+        Text("asset.renewalInstruction.code").Should().Be("PAY_AUTO");
+        Text("asset.renewalInstruction.belowFromPeriod.code").Should().Be("DO_NOT_RENEW");
+        Text("asset.renewalInstruction.belowFromPeriod.source").Should().Be("PARENT");
+        Text("asset.renewalInstruction.belowFromPeriod.belowFromPeriod.code").Should().Be("PAY_AUTO");
+        Text("asset.renewalInstruction.belowFromPeriod.belowFromPeriod.source").Should().Be("FAMILY");
+        read.Facts.TryGet("asset.renewalInstruction.belowFromPeriod.belowFromPeriod.fromPeriod", out var from).Should().BeTrue();
+        from!.Integer.Should().Be(2);
     }
 
     // =====================================================================================

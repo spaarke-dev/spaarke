@@ -42,7 +42,16 @@ internal sealed record IpRenewalDecisionRow : IIpRenewalHistoryRow
 internal sealed record IpRenewalStandingFacts(
     long? RightInstruction, int? RightFromPeriod, long? RightScope,
     long? ParentInstruction, int? ParentFromPeriod,
-    long? FamilyInstruction, int? FamilyFromPeriod, long? FamilyScope);
+    long? FamilyInstruction, int? FamilyFromPeriod, long? FamilyScope)
+{
+    /// <summary>The three levels in resolution order, for <see cref="IpFactCodes.InstructionFor"/> (task 064c-1): the ONE resolver.</summary>
+    internal IReadOnlyList<IpInstructionLevel> InstructionLevels =>
+    [
+        new(IpFactCodes.InstructionSourceRight, RightInstruction, RightFromPeriod),
+        new(IpFactCodes.InstructionSourceParent, ParentInstruction, ParentFromPeriod),
+        new(IpFactCodes.InstructionSourceFamily, FamilyInstruction, FamilyFromPeriod),
+    ];
+}
 
 /// <summary>What the stored data decides for one period: a standing decision (PAY_AUTO or DO_NOT_RENEW) and where it came from, or none and why.</summary>
 internal sealed record IpRenewalStandingDerivation(string? Decision, string? Source, string Code);
@@ -294,9 +303,9 @@ internal static class IpRenewalDecisionRules
     /// <summary>
     /// What the right's stored data decides for <paramref name="period"/> (task-064-notes.md §1; owner O1, O2, O5; uac-r2 condition 3): the scope
     /// first (<see cref="IpFactCodes.ResolveRenewalScope"/>: Off refuses, Monitor only decides nothing), then the instruction resolved right,
-    /// procedural parent, family (the first level that holds one, as the fact document resolves it), applied from its from-period on. Only
-    /// PAY_AUTO and DO_NOT_RENEW decide; ASK and PAID_OTHER_CHANNEL (owner O2) decide nothing. Below the from-period nothing is decided
-    /// (the engine planner's reading; rules-engine R7's "next level up" is task 064c's).
+    /// procedural parent, family, by <see cref="IpFactCodes.InstructionFor"/> (task 064c-1: the one resolver the fact document uses): the first
+    /// level whose instruction applies to the period. Before a level's from-period the period is the next level up's (contract 1.6.0, §1.12),
+    /// and ASK when no level above holds an instruction. Only PAY_AUTO and DO_NOT_RENEW decide; ASK and PAID_OTHER_CHANNEL (owner O2) decide nothing.
     /// </summary>
     internal static IpRenewalStandingDerivation StandingDecisionOf(IpRenewalStandingFacts facts, int period)
     {
@@ -307,21 +316,16 @@ internal static class IpRenewalDecisionRules
         if (scope == IpFactCodes.RenewalScopeMonitorOnly)
             return new(null, null, NoStandingDecisionCode);
 
-        var (value, fromPeriod, source) =
-            facts.RightInstruction is not null ? (facts.RightInstruction, facts.RightFromPeriod, "RIGHT")
-            : facts.ParentInstruction is not null ? (facts.ParentInstruction, facts.ParentFromPeriod, "PARENT")
-            : facts.FamilyInstruction is not null ? (facts.FamilyInstruction, facts.FamilyFromPeriod, "FAMILY")
-            : ((long?)null, (int?)null, "DEFAULT");
-
-        var decision = IpFactCodes.RenewalInstruction(value) switch
+        var resolved = IpFactCodes.InstructionFor(facts.InstructionLevels, period);
+        var decision = resolved.Code switch
         {
             "PAY_AUTO" => IpRenewalDecisionKey.PayAuto,
             "DO_NOT_RENEW" => IpRenewalDecisionKey.DoNotRenew,
             _ => null,
         };
-        if (decision is null || (fromPeriod is { } from && period < from))
-            return new(null, null, NoStandingDecisionCode);
-        return new(decision, source, WrittenCode);
+        return decision is null
+            ? new(null, null, NoStandingDecisionCode)
+            : new(decision, resolved.Source, WrittenCode);
     }
 
     /// <summary>
