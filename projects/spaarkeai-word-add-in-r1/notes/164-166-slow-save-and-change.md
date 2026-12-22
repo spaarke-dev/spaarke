@@ -14,3 +14,25 @@ The calls run one after another. Over 24 h the fastest 5% of Dataverse calls too
 1. **Distance (both).** The BFF runs in West US 2. Dataverse resolves to `bn1--namcrmlivesg711`, which reads as a Virginia datacentre (inferred from the name, not confirmed). The 78 ms floor fits that. OpenAI and Service Bus are in East US; Search, Redis and Document Intelligence are in West US 2. Moving the BFF is an owner/infrastructure decision, not part of 165 or 166.
 2. **Save waits for enrichment.** `EmailUploadCaptureService` awaits `EnrichAsync` before the file is stored: 14:53:27.6 to 14:53:38.0 = **10.4 s of 21.8 s** (two of the three gpt-4o-mini calls, proposals, task, notifications). The rest: association ladder 4.1 s (needed: it decides C's status, which decides the filing), C + thread 3.5 s, store and record 3.2 s.
 3. **Change repeats reads.** By log count: `businessunit` 21 times and `team` 22 times for a few distinct rows, `sprk_matter` 25+, `sprk_communication` 34. `RecordOwnerLookupCache` exists for this but the filing route does not use it. The child tables (about 14) are probed one by one, for the document and again for C.
+
+## Task 166: uac-r2's agreement and conditions (2026-12-22)
+uac-r2 agreed to (1) the request cache on the filing route and (2) parallel child-table probes. This project builds; uac-r2 reviews with two passes.
+
+**1. Cache**
+- `RecordOwnerLookupCache.ForRequest` only, passed explicitly. Never `new RecordOwnerLookupCache()` on this route.
+- The reconciler `Pass` keeps its own cache; never hand it the request's.
+- Audit every step the cache reaches: none may write a team, a business unit or a user's business unit. Show it in the PR, and update the guard list and the cache's doc comment with the reason.
+- Every new parameter defaults to null = read as before. Other re-file writers and the jobs are unchanged.
+- Tests: a refusal, "not found" and a fault are read again. A re-file into, out of and between Secure records gives the same owner, shares and order of writes with and without the cache.
+
+**2. Parallel probes** (`ExternalTeamShareSynchronizer.DescendantsAsync`)
+- Within one level only, at most 4 at a time; finish the level before the next.
+- Tasks return rows only; merge on one thread in `LineageTables` order, so `seen`, `found`, the row cap and the truncated flag are exactly as today.
+- Any fault still faults the whole walk (the caller answers Incomplete). Started reads settle before the rethrow (`CallerWriteAuthorization.WhenAllSettledAsync`, `RecordFamilyReader`).
+- Opt-in for this route; the two-minute job keeps its serial walk.
+
+**3. Matter and communication reads** are all deliberate in 166. Never reuse a row's owner, version, parents, secure or restricted flags, or shares across a step. List candidate repeats by file:line for uac-r2 to rule on.
+
+**4. Expected gain is modest** (uac-r2's estimate): about 3-4 s from 1 and about 2 s from 2, so a Change still takes over 20 s. Next, design first: the call-site inventory of all 264 calls, and one family walk instead of two (`SyncFamiliesAsync` takes several starting rows) if nothing between the two relies on the first and a failure in between still leaves the job to finish it.
+
+Measure before and after on the same kind of Change, by call count and time.

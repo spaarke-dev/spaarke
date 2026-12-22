@@ -7,7 +7,7 @@
 | Field | Value |
 |-------|-------|
 | **Tasks** | 164 (remove email "Save again"), 165 (save enrichment to a background job), 166 (fewer Dataverse calls on Change) |
-| **Status** | 164 and 165: worktrees ready, one implementer each. 166: design only, waits for uac-r2's agreement |
+| **Status** | 164 and 165: worktrees ready, one implementer each. all started 2026-12-22. 166: uac-r2 agreed with conditions (`notes/164-166-slow-save-and-change.md`); build in `C:\wt166` plus a read-only call inventory; uac-r2 reviews the diff twice; expected gain only about 5-6 s of 28 s |
 | **Next Action** | Review each implementer's diff when it reports (one full review per task; 166 two), then open PRs. Merge only on the owner's go |
 
 - Worktrees from master 481aec134f: `C:\wt164` (`task/wai-164-remove-email-save-again`), `C:\wt165` (`task/wai-165-save-enrichment-background`). If no agent is running there and there are no commits, start it from the POML.
