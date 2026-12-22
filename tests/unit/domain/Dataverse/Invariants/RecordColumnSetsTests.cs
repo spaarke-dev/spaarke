@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using FluentAssertions;
+using Spaarke.Dataverse;
 using Spaarke.Dataverse.Invariants;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
@@ -87,6 +88,29 @@ public class RecordColumnSetsTests
     {
         RecordColumnSets.RegardingPairIdColumn.Should().Be("sprk_regardingrecordid");
         RecordColumnSets.RegardingPairTypeColumn.Should().Be("sprk_regardingrecordtype");
+    }
+
+    [Fact(DisplayName = "Task 015 4d-2: the core ancestor columns of the event and the communication are those the solution deploys")]
+    public void CoreAncestorColumns_AreTheSolutionsCoreLookups()
+    {
+        var core = CoreAncestorTaxonomy.CoreAncestorLookups.Select(l => l.LookupAttribute).ToList();
+        foreach (var (table, folder, set) in new[]
+                 {
+                     ("sprk_event", "sprk_Event", RecordColumnSets.EventCoreAncestorColumns),
+                     ("sprk_communication", "sprk_Communication", RecordColumnSets.CommunicationCoreAncestorColumns),
+                 })
+        {
+            var entity = File.ReadAllText(Path.Combine(
+                RecordNumberFixture.RepoRoot(), "src", "dataverse", "solutions", "SpaarkeMaster", "Entities", folder, "Entity.xml"));
+            var deployed = core.Where(c => entity.Contains($"<attribute PhysicalName=\"{c}\"", StringComparison.OrdinalIgnoreCase));
+
+            AssertFrozenAndExactly(set, [.. deployed]);
+            AssertFrozenAndExactly(set, "sprk_regardingproject", "sprk_regardingmatter", "sprk_regardingworkassignment",
+                "sprk_regardingservicerequest");
+            RecordColumnSets.R1CoreAncestorColumns[table].Should().BeSameAs(set);
+        }
+
+        RecordColumnSets.R1CoreAncestorColumns.Keys.Should().BeEquivalentTo("sprk_event", "sprk_communication");
     }
 
     [Fact(DisplayName = "Task 015 3b (uac-r2 owns): OwnerColumns holds exactly the pre-move list")]

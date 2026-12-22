@@ -303,7 +303,11 @@ public class TypeOnlyRegardingPairCheckTests
     [InlineData("sprk_project")]
     public async Task ThroughTheRegistry_ATypeOnlyPairIsRefused_AndAWholeOneIsAccepted(string table)
     {
-        var decisions = await RecordNumberFixture.Registry.EvaluateAsync(
+        // Row 4 (slice 4d-2) asks which table the whole pair's type names; a matter is filled and accepted.
+        var registry = new RecordInvariantRegistry(
+            RecordInvariants.Entries, [RecordNumberFixture.NoNumberTaken, new TypeNamesTheMatter()]);
+
+        var decisions = await registry.EvaluateAsync(
             table,
             [
                 Writers(new Entity(table) { [TypeColumn] = Type() }),
@@ -326,6 +330,15 @@ public class TypeOnlyRegardingPairCheckTests
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    private sealed class TypeNamesTheMatter : ReferenceFactLoader<Guid, string>
+    {
+        public override ReferenceFactKind<Guid, string> Kind => RegardingRecordUrlCheck.RecordTypeTable;
+
+        protected override Task<IReadOnlyDictionary<Guid, string>> LoadAsync(
+            IReadOnlyCollection<Guid> keys, InvariantWriteContext context, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyDictionary<Guid, string>>(keys.ToDictionary(k => k, _ => "sprk_matter"));
+    }
 
     private static EntityReference Type() => new("sprk_recordtype_ref", Guid.Parse("cccccccc-1111-2222-3333-dddddddddddd"));
 

@@ -52,6 +52,10 @@ public class PrivateContextColumnGuardTests
         // Data-onboarding task 015 slice 4d-2: the column names and IsPrivate moved to the shared PrivateContextReference, which
         // PrivateContextColumns aliases, so the shared derivation's pure half (CoreAncestorTaxonomy) can ask "is this private".
         ("src/server/shared/Spaarke.Dataverse/PrivateContextReference.cs", true, "the column names and the private-message test"),
+        // Data-onboarding task 015 slice 4d-2 (design agreed with uac-r2 and field-mapping-r1): the bulk path's "a private message
+        // is never filed" check reads the reference of a loaded row and its stored row; it only refuses and writes nothing.
+        ("src/server/shared/Spaarke.Dataverse/Invariants/PrivateMessageNeverFiledCheck.cs", true,
+            "the bulk path's never-filed refusal: reads the reference to refuse a filing, never writes it"),
         (Bff + "Services/Communication/Access/PrivateMessageSendGate.cs", false, "the send path's writer: sets the reference once, at create"),
         (Bff + "Services/Communication/CommunicationThreadReadService.cs", true, "the per-viewer reader: the impersonated about reads and privateContext"),
         // Data-onboarding task 015 step 3b: the BFF-owned communication column list moved from ParentLineage.cs (which now only reads
@@ -265,6 +269,7 @@ public class PrivateContextColumnGuardTests
             ("other/SharedAll.cs", Lines("""var all = PrivateContextReference.All;""")),
             ("other/SharedColumn.cs", Lines("""row[Spaarke.Dataverse.PrivateContextReference.Matter] = id;""")),
             ("other/SharedPredicate.cs", Lines("""if (PrivateContextReference.IsPrivate(row)) return;""")),
+            ("other/SharedCode.cs", Lines("""return Refused(PrivateContextReference.NotFileableCode, reason);""")),
         };
 
         var problems = Judge(files, new HashSet<string>(StringComparer.Ordinal), "endpoints/Endpoints.cs");
@@ -485,9 +490,12 @@ public class PrivateContextColumnGuardTests
     /// (<c>IsPrivate</c>), the columns a read adds so the predicate can answer (<c>PresentColumnsOf</c>) and the OData clause
     /// that keeps private messages out of a read (<c>NotPrivateODataFilterAsync</c>). None can turn a column into a filing,
     /// scope or ownership selector. A line that also names a column, an alias or any other member still fires.
+    /// <c>NotFileableCode</c> (data-onboarding task 015 slice 4d-2) is the refusal's code text: it holds no column name.
     /// </summary>
-    private static readonly IReadOnlySet<string> EncapsulatedMembers =
-        new HashSet<string>(StringComparer.Ordinal) { "IsPrivate", "PresentColumnsOf", "PresentColumnsAsync", "NotPrivateODataFilterAsync" };
+    private static readonly IReadOnlySet<string> EncapsulatedMembers = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "IsPrivate", "PresentColumnsOf", "PresentColumnsAsync", "NotPrivateODataFilterAsync", "NotFileableCode",
+    };
 
     private static List<string> Judge(
         IReadOnlyList<(string File, IReadOnlyList<string> Lines)> files, IReadOnlySet<string> allowed, string endpointsFile)

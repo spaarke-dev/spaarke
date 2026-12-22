@@ -356,6 +356,50 @@ public static class RecordColumnSets
     /// </summary>
     public static readonly FrozenSet<string> R1RegardingRecordUrlTables = Of("sprk_event", "sprk_communication", "sprk_project");
 
+    // ── data-onboarding task 015 slice 4d-2: contract row 4 (I-1, the core ancestor stamp) and the private message ────
+
+    /// <summary>
+    /// The core ancestor columns (<c>CoreAncestorTaxonomy.CoreAncestorLookups</c>) that <c>sprk_event</c> holds: all four. Source:
+    /// <c>src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Event/Entity.xml</c>, and
+    /// <c>docs/data-model/sprk_event-related-tables.md</c>. <c>RecordColumnSetsTests</c> pins it against the solution file.
+    /// </summary>
+    public static readonly FrozenSet<string> EventCoreAncestorColumns = Of(
+        "sprk_regardingproject", "sprk_regardingmatter", "sprk_regardingworkassignment", "sprk_regardingservicerequest");
+
+    /// <summary>
+    /// The core ancestor columns that <c>sprk_communication</c> holds: all four. Source:
+    /// <c>src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Communication/Entity.xml</c>, and
+    /// <c>docs/data-model/sprk_communication.md</c>. <c>RecordColumnSetsTests</c> pins it against the solution file.
+    /// </summary>
+    public static readonly FrozenSet<string> CommunicationCoreAncestorColumns = Of(
+        "sprk_regardingproject", "sprk_regardingmatter", "sprk_regardingworkassignment", "sprk_regardingservicerequest");
+
+    /// <summary>
+    /// The R1 tables the core ancestor stamp is judged on (contract row 4: <see cref="CoreAncestorStampCheck"/> and
+    /// <see cref="CoreAncestorStampDerivation"/>), each with the core columns it holds, keyed by table in any case. A core column a
+    /// table lacks makes a stamp unstampable, which is refused.
+    /// </summary>
+    public static readonly FrozenDictionary<string, FrozenSet<string>> R1CoreAncestorColumns =
+        new Dictionary<string, FrozenSet<string>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["sprk_event"] = EventCoreAncestorColumns,
+            ["sprk_communication"] = CommunicationCoreAncestorColumns,
+        }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The columns that file a <c>sprk_communication</c> under a record, which a private message never holds
+    /// (<see cref="PrivateMessageNeverFiledCheck"/>): every typed regarding lookup, parties included, the regarding pair, and the
+    /// pair's display columns. Not the thread lookup. Equal to the BFF's <c>DirectMessageOwnerStep.PrivateFilingColumns</c> and
+    /// <c>PrivateDisplayColumns</c> together, which the BFF derives from its own registries; a test pins the two equal.
+    /// </summary>
+    public static readonly FrozenSet<string> CommunicationFilingColumns = Of(
+        "sprk_regardingmatter", "sprk_regardingproject", "sprk_regardingworkassignment", "sprk_regardingservicerequest",
+        "sprk_regardinganalysis", "sprk_regardingbudget", "sprk_regardingevent", "sprk_regardinginvoice",
+        "sprk_regardingreportcard",
+        "sprk_regardingperson", "sprk_regardingorganization", "sprk_regardingaccount",
+        RegardingPairIdColumn, RegardingPairTypeColumn,
+        "sprk_regardingrecordname", "sprk_regardingrecordnumber", RegardingRecordUrlColumn);
+
     // ── uac-r2 pass 2 condition (a): the columns no derivation may propose ─────────────────────────────────────
 
     /// <summary>

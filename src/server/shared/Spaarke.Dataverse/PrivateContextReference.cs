@@ -31,6 +31,12 @@ public static class PrivateContextReference
     public static readonly IReadOnlyList<string> All = new[] { Matter, Project, WorkAssignment };
 
     /// <summary>
+    /// The refusal of a write that would file a private message. The BFF's <c>PrivateMessageWriteGuard</c> and the bulk path's
+    /// <c>PrivateMessageNeverFiledCheck</c> answer with it; a test pins <c>RecordOwnerRefusal.PrivateMessageNotFileable</c> equal.
+    /// </summary>
+    public const string NotFileableCode = "sdap.communication.private.not_fileable";
+
+    /// <summary>
     /// Whether <paramref name="row"/> (a <c>sprk_communication</c> read with the reference columns) is a PRIVATE message: any
     /// reference column holds a record. A private message holds no filing anywhere, so every reader of a filing that meets one
     /// treats it as filed under nothing. A <c>null</c> or an <see cref="EntityReference"/> to <see cref="Guid.Empty"/> is no

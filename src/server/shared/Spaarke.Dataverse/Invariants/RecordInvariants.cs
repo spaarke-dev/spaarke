@@ -12,7 +12,10 @@ namespace Spaarke.Dataverse.Invariants;
 /// (<see cref="RecordNumberCheck"/>) for the tables in <see cref="RecordColumnSets.R1RecordNumberPrefixes"/>, after row 2; slice
 /// 4d-1 registers contract row NEW-7 (<see cref="TypeOnlyRegardingPairCheck"/>) for
 /// <see cref="RecordColumnSets.R1RegardingPairTables"/> and contract row NEW-8 (<see cref="RegardingRecordUrlCheck"/>) for
-/// <see cref="RecordColumnSets.R1RegardingRecordUrlTables"/>, after row 10; later slices add their rows here.
+/// <see cref="RecordColumnSets.R1RegardingRecordUrlTables"/>, after row 10; slice 4d-2 registers contract row 4
+/// (<see cref="CoreAncestorStampDerivation"/> and <see cref="CoreAncestorStampCheck"/>) for
+/// <see cref="RecordColumnSets.R1CoreAncestorColumns"/>, after row NEW-8, and the private message rule
+/// (<see cref="PrivateMessageNeverFiledCheck"/>) for the communication, last; later slices add their rows here.
 /// </summary>
 /// <remarks>
 /// The BFF does not register these: its single path calls each extracted pure function itself (row 1:
@@ -24,7 +27,8 @@ public static class RecordInvariants
 {
     /// <summary>
     /// Every entry: per R1 table, in ordinal table order, the row-1 check, the row-2 check, then (where the table has them) the
-    /// row-9, row-10, row-NEW-7 and row-NEW-8 checks, in their order (200, 210, 220, 230, 240, 250). Immutable (uac-r2 condition iv):
+    /// row-9, row-10, row-NEW-7 and row-NEW-8 checks, the row-4 derivation and check, and the private message check, in their order
+    /// (200, 210, 220, 230, 240, 250, 260, 260, 270). Immutable (uac-r2 condition iv):
     /// an <see cref="ImmutableArray{T}"/>, so no caller can cast it back to a list and add, remove or replace an entry.
     /// </summary>
     public static IReadOnlyList<InvariantEntry> Entries { get; } =
@@ -34,7 +38,8 @@ public static class RecordInvariants
             .ToImmutableArray();
 
     /// <summary>One table's entries, in order: rows 1 and 2 always; row 9 on a search-indexed table; row 10 on a number table; row
-    /// NEW-7 on a regarding-pair table; row NEW-8 on a table the record URL rule applies to.</summary>
+    /// NEW-7 on a regarding-pair table; row NEW-8 on a table the record URL rule applies to; row 4 on a stamped table; the private
+    /// message rule on the communication.</summary>
     private static IEnumerable<InvariantEntry> EntriesOf(string table, TableColumnPolicy policy)
     {
         yield return new InvariantEntry(table, ServerOwnedColumnsCheck.Order, new ServerOwnedColumnsCheck(table, policy));
@@ -57,6 +62,17 @@ public static class RecordInvariants
         if (RecordColumnSets.R1RegardingRecordUrlTables.Contains(table))
         {
             yield return new InvariantEntry(table, RegardingRecordUrlCheck.Order, new RegardingRecordUrlCheck(table));
+        }
+
+        if (RecordColumnSets.R1CoreAncestorColumns.ContainsKey(table))
+        {
+            yield return new InvariantEntry(table, CoreAncestorStampDerivation.Order, new CoreAncestorStampDerivation(table));
+            yield return new InvariantEntry(table, CoreAncestorStampCheck.Order, new CoreAncestorStampCheck(table));
+        }
+
+        if (string.Equals(table, PrivateMessageNeverFiledCheck.TableName, StringComparison.OrdinalIgnoreCase))
+        {
+            yield return new InvariantEntry(table, PrivateMessageNeverFiledCheck.Order, new PrivateMessageNeverFiledCheck());
         }
     }
 }
