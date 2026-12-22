@@ -11,14 +11,14 @@
 
 ## Now — read first
 
-- **IN PROGRESS: ISS-080 (#4432), Procedure create fails.** Worktree `C:\wt080`, branch `fix/ebilling-iss080-procedure-owner` (from master 4c9627c00f). Code, tests and config are committed locally as 364c0a62c2, NOT pushed.
-  - uac-r2 ruling 2026-12-22: Procedures and versions are owned by the customer's restricted-content owner team through a named context, NOT added to RestrictedContentTableSet. ebilling builds one PR; uac-r2 reviews with two passes.
-  - Done: `RecordOwnershipContext.ForProcedure` + `ProcedureTables`; `ProcedureService.OwnerQuestionOf` in both create paths; `CallerOwnerContext` removed; role config +2 tables; `ProcedureOwnerTests`, `ProcedureOwnerCallerGuardTests`; ProcedureServiceTests, census and role guard updated. BFF build 0/0; Set-CustomerOwnerTeams Pester 86/0.
-  - **STOPPED 2026-12-22 for a PC restart (resume only when the owner says so).** ArchTests on 364c0a62c2: 3597 passed, 0 failed. The unit run was stopped part-way with 39 failures in many unrelated areas (Compose, Office, MCP, route retirement), none in the Procedure or ownership tests seen so far. RAM was nearly full, which may be the cause; NOT confirmed, so the run does not count.
-  - **NEXT ACTION:** in `C:\wt080`, rerun the full unit suite (Sprk.Bff.Api.Tests) alone on the machine; for any failure left, compare with the same test on master 4c9627c00f. Then the integration tests, publish-size delta against a fresh master build, format check, push, PR, send to uac-r2.
-  - Tell uac-r2: `config/secure-record-owner-role.json` lists neither Procedure table, so a caller homed in the Secure Record unit would get the same Dataverse refusal (no person is homed there today; its call).
+- **IN REVIEW: ISS-080 (#4432), Procedure create fails.** PR #4443, head 902f35baae, worktree `C:\wt080`, branch `fix/ebilling-iss080-procedure-owner`. Sent 2026-12-22 to uac-r2 (two access passes) and ontology-r1.
+  - uac-r2 ruling 2026-12-22: Procedures and versions are owned by the customer's restricted-content owner team through a named context (`ForProcedure`), NOT added to RestrictedContentTableSet.
+  - Tests: unit 67,860/0 (the 39 failures before the restart did not come back), integration 357/0, Pester 86/0. ArchTests 3597/0 before the rebase.
+  - **NEXT ACTION:** rerun ArchTests on the PR head and measure publish size against fresh master (scratchpad `pub080.ps1`; wait for 12 GB free memory), add both to the PR body. Then answer review findings; merge on the owner's go.
+  - Open with uac-r2: whether `config/secure-record-owner-role.json` should list the two Procedure tables.
   - Still open in #4432: the page title says "not known" for a definite failure (ProceduresPage; separate page change).
   - Live step after PR approval, before the BFF build: Set-CustomerOwnerTeams.ps1 dry run / -Apply / -Verify on dev, only on the owner's go relayed from uac-r2's session. Then retest create + form button as the test user, remove the temporary access (shared notes), close 196.
+  - Test runs: split the unit suite into parts and check free memory first; other sessions' runs can fill the PC.
 - Owner answered 2026-12-22: leave git history as it is; the temporary test access stays until the test is done. Open owner decision: ISS-081 (#4433), who may open the Spaarke Administration app.
 
 
