@@ -4,7 +4,7 @@
     <title>Reminder override, snooze and delivery-log table</title>
     <phase>1 Phase 1 build - data and schema</phase>
     <gate>after M8 (016)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Additive schema script and doc for a new table; no code surface and no live change (task-create Step 3.5.5).</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -89,7 +89,9 @@
     <criterion testable="true">Negative: no live change is made.</criterion>
   </acceptance-criteria>
 
-  <notes>Gated after 016. Live apply is a deploy task.</notes>
+  <notes>Gated after 016. Live apply is a deploy task.
+Completed 2026-12-22. M8 settled by owner ruling (standard table, not measured: no A7 perf environment; 016 still blocked on 015). Script scripts/rules/Deploy-RulesReminderTable.ps1 (-PlanOnly, -WhatIf, -Apply, -Verify) with the unique alternate key sprk_docketreminder_event_offset_duedate on (sprk_event, sprk_offset, sprk_duedate); proved by tests/scripts/Deploy-RulesReminderTable.Tests.ps1 (20 Pester tests, in-memory Dataverse); doc docs/data-model/sprk_docketreminder.md. No live change. Notes: notes/task-306-reminder-table.md.
+rework: fix-round-1 task 306</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
