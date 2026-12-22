@@ -84,7 +84,7 @@ M3 note: `TheUpdateRecordNode_IsRefused` still passes on M3, because the renewal
 - `dotnet build src/server/api/Sprk.Bff.Api/`: 0 warnings, 0 errors.
 - `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter "FullyQualifiedName~Ip|FullyQualifiedName~DecisionRecordWriter|FullyQualifiedName~OntologyWriter"`: 11,628 passed, 0 failed, 10 skipped.
 - `dotnet test tests/Spaarke.ArchTests`: 3,899 passed, 0 failed.
-- `tests/scripts/Set-IpRenewalSchema.Tests.ps1` (Pester): 35 passed, 3 failed. The 3 failures predate this task: `sprk_createdbyperson` (task 063) is in the script but not in the test's expected list or the data-model doc. The `sprk_officetimezone` entries pass. Not fixed here (out of scope); listed below.
+- `tests/scripts/Set-IpRenewalSchema.Tests.ps1` (Pester): 35 passed, 3 failed at the zone commit. The 3 failures predated this task (`sprk_createdbyperson`, task 063, was in the script but not in the test or the data-model doc); fixed in the follow-up commit below: now 38 passed, 0 failed.
 
 ## 2. W3 refuses provider scope Off (`ip_renewal.scope_off`)
 
@@ -121,6 +121,13 @@ Mutants (all caught, then restored): family resolved over right (6 fail); unknow
 - Full `Spaarke.ArchTests`: 3,899 passed, 0 failed.
 - `dotnet format whitespace` on the changed `.cs` files: no findings other than the line-ending notice the LF working copy gives every untouched file.
 
+## Pester fix: `sprk_createdbyperson` (follow-up commit)
+
+The 3 failures were one omission, three ways: the closed column set, the RemoveLink-lookup list, and "documents every column".
+- `tests/scripts/Set-IpRenewalSchema.Tests.ps1`: `sprk_createdbyperson` added to the expected column list; the RemoveLink lookup test now expects `sprk_createdbyperson`, `sprk_decidedbyid`, `sprk_invoiceid` (renamed to say so).
+- `docs/data-model/sprk_iprenewal.md`: a row for `sprk_createdbyperson`, from the script: lookup to `systemuser`, RemoveLink, hidden; the person a row was created for (task 063, task 146 c1-r1 column), BFF-stamped, field-secured by `Set-ChildRecordCreatorPersonSchema.ps1`, empty for engine-written periods, provenance only.
+- Result: Pester 38 passed, 0 failed (was 35 and 3).
+
 ## Live steps pending (nothing here was applied)
 
 1. **Create the column.** Run `scripts/Set-IpRenewalSchema.ps1 -Apply` on DEV, or import SpaarkeMaster with the solution version bumped. The unpacked source has the attribute, but the solution version was NOT bumped here, so the bump and the live import are still to do.
@@ -129,5 +136,4 @@ Mutants (all caught, then restored): family resolved over right (6 fail); unknow
 
 ## Noticed, not fixed
 
-- `tests/scripts/Set-IpRenewalSchema.Tests.ps1`: 3 Pester failures from `sprk_createdbyperson` (above).
 - `content/docketing/golden/facts/*.json` are contract 1.3.0 fixtures; they were not touched (rules-engine content).
