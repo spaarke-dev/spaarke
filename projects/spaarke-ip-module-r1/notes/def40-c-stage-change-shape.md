@@ -196,3 +196,25 @@ Application reads (W3, W5, the engine's subject state) need Read through the wri
 | OQ-6 | Should the three approval columns also be fixed after create? | Not in this slice: they are not being secured and drive no status. File it. | Owner |
 | OQ-7 | How does the import set the closed reason under a writer-only rule (§8)? | One narrow allowance in the shared column check under the existing Released-batch condition, covering the landing columns too. Agree it before 4f starts; it does not hold (c). | data-onboarding-r1, with uac-r2 |
 | OQ-8 | Repair the non-routine close's check here (F1), or separately? | Here: same method and same reviewers, and two checks would drift. File it as a found defect either way, and confirm it on dev in §11 step 2. | uac-r2 |
+
+## 15. uac-r2's rulings (2026-12-22): AGREE, build it, with these changes
+
+These win over the text above where they differ.
+
+| # | Ruling |
+|---|---|
+| OQ-2 | Yes. The record-rights check is the guard's condition. The guard needs both halves: the check exists, and the app write takes its result. Rename the wording. |
+| OQ-3 | Yes. One 403, same code and body, on both stage branches. Base-date route: DEF-43. |
+| OQ-5 | The BFF and the Ontology writer, by name; `-Verify` fails on any other member. The migration identity gets its own Create-only profile, during an import window only; its removal is an import-runbook line that `-Verify` proves. |
+| OQ-7 | Yes in principle, narrow as described; reviewed with 4f (two passes). |
+| OQ-8 | Yes, in this PR. F1 is confirmed live on dev at §11 step 2. |
+| OQ-1 | No objection to AppendTo at Global for both IP roles. A separate change (role expectations, `CoreUserWizardLinkingGuardTests`); the live grant needs the owner's go in uac-r2's session, before §11 step 2. Not in (c). |
+| OQ-4 | uac-r2's view: the log is enough on dev, not for customers; a person column as its own slice before the first customer environment has the columns locked. Owner decides. |
+| OQ-6 | Filed as DEF-44. |
+
+**Changes to the shape**
+1. **An unreadable lifecycle fails closed in code.** A stored right with a stage but no lifecycle is refused by `ReadStoredAsync` for all three callers (stage, key-field, base-date), before any rule and with nothing written. Chosen over "treat as leaving Planned" because one check at the one read covers all three. Dev holds no rights at all (read-only count, 2026-12-22), so no older row is stranded. New mutant 12: that refusal removed.
+2. **`DBNull.Value` clears** are tested against the real mapping, for the closed reason and the other approver.
+3. **An approver out of reach** gets its own refusal the person can act on. An unknown approver and one they can't use get the same answer.
+4. **The PR states the changed answers** (404 and 429 becoming 500), and the 500's wording tells the person to reload before trying again.
+5. All 12 mutants run before the push; two Opus passes at the head.

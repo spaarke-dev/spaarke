@@ -565,3 +565,11 @@ Found 2026-12-22 while shaping DEF-40 (c). It fails closed; nothing is written.
 - **Role gap, confirmed on dev (read-only query):** both IP roles lack AppendTo on `sprk_ipclosedreason_ref`. Fix: a separate reviewed role change (owner decides; live go).
 - **Non-routine close check, from source, not confirmed live:** `IpStageChange.CallerCloseAccessAsync` asks for record-level access on two organization-owned tables. Fix in the DEF-40 (c) change.
 - Shape and evidence: `def40-c-stage-change-shape.md` F1, F2, OQ-1, OQ-8.
+
+## DEF-43: base-date route, one refusal for denied, unknown and faulted (https://github.com/spaarke-dev/spaarke/issues/4445)
+
+Follow-up from DEF-40 (c), OQ-3 (uac-r2, 2026-12-22). The stage route changes in (c); the base-date route follows separately.
+
+## DEF-44: should the three approval columns be fixed after create? (https://github.com/spaarke-dev/spaarke/issues/4446)
+
+From DEF-40 (c), OQ-6. They reach the rules engine as facts only; no BFF code decides access or an engine step from them. Whether any rule content does is asked of rules-engine-r1. Owner decides.
