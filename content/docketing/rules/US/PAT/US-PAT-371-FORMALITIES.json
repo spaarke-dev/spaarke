@@ -6,6 +6,7 @@
   "title": "US national stage (35 USC 371) formalities notice: response block",
   "description": "Draft - not counsel-verified. Task 004 spike block promoted by task 205 with its sources; codes are proposals and every roll is new content. National stage notice of missing requirements: 2 months from the notice, extendable under 37 CFR 1.136(a); whether the later-of 32-months-from-priority reading of 37 CFR 1.495(c) applies is gap G205-02.",
   "ruleType": "DeadlineFamily",
+  "stage": "FILING",
   "assurance": "migrated-draft",
   "migratedFrom": [546, 3366, 3367, 3368, 3369, 3370, 3371],
   "migrationConfidence": "medium",

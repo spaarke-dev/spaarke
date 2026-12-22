@@ -19,8 +19,46 @@ using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Mcp;
 
-public sealed class McpHostContractTests
+public sealed class McpHostContractTests :
+    IClassFixture<McpProgramHostFactory>,
+    IClassFixture<McpHostContractTests.McpOnHost>,
+    IClassFixture<McpHostContractTests.McpOffHost>
 {
+    // bff-test-host-sharing-r1 task 036: the two real-BFF-host tests that read the production tool catalog (the exact tools/list and the
+    // schema scan) share ONE host, the class fixture. It holds no per-test state (nothing a test sets, no cache a test writes), so the
+    // class does not derive from SharedHostTest. The kill-switch theory below shares one host per kill-switch state (McpOnHost, McpOffHost:
+    // a host configured differently is a second class fixture); the probe hosts (McpTestHost) are slim hosts, which this project leaves alone.
+    private readonly McpProgramHostFactory _factory;
+    private readonly McpOnHost _mcpOn;
+    private readonly McpOffHost _mcpOff;
+
+    public McpHostContractTests(McpProgramHostFactory factory, McpOnHost mcpOn, McpOffHost mcpOff)
+    {
+        _factory = factory;
+        _mcpOn = mcpOn;
+        _mcpOff = mcpOff;
+    }
+
+    /// <summary>The real BFF host with <c>Mcp:Enabled</c> true. UseSetting, not ConfigureAppConfiguration: AddMcpModule reads it while Program.cs registers services.</summary>
+    public sealed class McpOnHost : CustomWebAppFactory
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            base.ConfigureWebHost(builder);
+            builder.UseSetting("Mcp:Enabled", "true");
+        }
+    }
+
+    /// <summary>The real BFF host with <c>Mcp:Enabled</c> false (the kill switch off), configured like <see cref="McpOnHost"/>.</summary>
+    public sealed class McpOffHost : CustomWebAppFactory
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            base.ConfigureWebHost(builder);
+            builder.UseSetting("Mcp:Enabled", "false");
+        }
+    }
+
     private static readonly Guid CallerOne = Guid.Parse("66666666-7777-4888-9999-aaaaaaaaaaaa");
     private static readonly Guid CallerTwo = Guid.Parse("66666666-7777-4888-9999-bbbbbbbbbbbb");
 
@@ -338,10 +376,10 @@ public sealed class McpHostContractTests
     [InlineData(true)]
     public async Task RealBffHost_AnonymousRequest_Returns401_WhateverTheKillSwitch(bool mcpEnabled)
     {
-        // UseSetting, not ConfigureAppConfiguration: AddMcpModule reads Mcp:Enabled while Program.cs registers services, and a
-        // ConfigureAppConfiguration source added here arrives after that read (both rows would silently run disabled).
-        using var factory = new CustomWebAppFactory().WithWebHostBuilder(builder =>
-            builder.UseSetting("Mcp:Enabled", mcpEnabled ? "true" : "false"));
+        // One host per kill-switch state, each a class fixture (McpOnHost, McpOffHost): Mcp:Enabled is read while Program.cs registers
+        // services, so it is set with UseSetting in the fixture's ConfigureWebHost (a ConfigureAppConfiguration source arrives after that
+        // read and both rows would silently run disabled). Each row proves the registration cannot abort start-up in its state.
+        CustomWebAppFactory factory = mcpEnabled ? _mcpOn : _mcpOff;
         using var client = factory.CreateClient();
 
         // The switch picked the right catalog, and with MCP enabled the real BFF-assembly tool scan ran without throwing (an
@@ -371,7 +409,7 @@ public sealed class McpHostContractTests
     [Fact]
     public async Task RealBffHost_ToolsList_WhenEnabledWithAValidToken_IsExactlyThePinnedTools()
     {
-        using var factory = new McpProgramHostFactory();
+        var factory = _factory;
         using var client = factory.CreateClient();
         using var request = new HttpRequestMessage(HttpMethod.Post, McpEndpoints.LegalOperationsRoute)
         {
@@ -424,6 +462,9 @@ public sealed class McpHostContractTests
                 "spaarke_commit_record_create", // r3 task 026 (app-only)
                 "spaarke_update_record", // r3 task 042
                 "spaarke_save_record_changes", // r3 task 043 (app-only)
+                "spaarke_compute_deadlines", // rules-engine-r1 task 604
+                "spaarke_list_applicable_rules", // rules-engine-r1 task 604
+                "spaarke_explain_deadline", // rules-engine-r1 task 604
             ],
             "FR-01: tools/list returns exactly the pinned tools (each new tool task adds its row); the paging tool is spaarke_list_decision_page (task 022)");
 
@@ -442,7 +483,7 @@ public sealed class McpHostContractTests
     [Fact]
     public void EveryToolSchema_HasOnlyStringEnums_BecauseCopilotDropsAToolWithANumericEnum()
     {
-        using var factory = new McpProgramHostFactory();
+        var factory = _factory;
         using var client = factory.CreateClient();
 
         var tools = factory.Services.GetRequiredService<McpToolCatalog>().ToolsFor(McpEndpoints.LegalOperationsArea);

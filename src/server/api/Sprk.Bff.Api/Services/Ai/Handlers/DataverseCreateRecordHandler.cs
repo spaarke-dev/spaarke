@@ -186,6 +186,12 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
         $"Do NOT retry this create — {tablename} is blocked on this tool unconditionally and no argument change makes it " +
         "valid; open the Create Invoice wizard from the matter, project or work assignment and submit the invoice there.";
 
+    /// <summary>spaarke-rules-engine-r1 task 418 (uac-r2 pass 1 item 2): the policy and its versions, written only by their typed writers (their own refusal words).</summary>
+    internal const string PolicyTable = "sprk_policy";
+
+    /// <summary>The policy version (see <see cref="PolicyTable"/>).</summary>
+    internal const string PolicyVersionTable = "sprk_policyversion";
+
     /// <summary>The single rejection message for an <see cref="IsCreatedOnlyByItsWriter"/> create (user- and model-facing).</summary>
     internal static string CreatedOnlyByItsWriterCreateBlockedMessage(string tablename) =>
         string.Equals(tablename, InvoiceLineTable, StringComparison.Ordinal)
@@ -203,6 +209,11 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
               "run records are written only by Spaarke itself, when a playbook runs. " +
               $"Do NOT retry this create — {tablename} is blocked on this tool unconditionally and no argument change makes it " +
               "valid; start the playbook instead."
+            : string.Equals(tablename, PolicyTable, StringComparison.Ordinal) || string.Equals(tablename, PolicyVersionTable, StringComparison.Ordinal)
+            ? $"'{tablename}' records can't be created from chat — this create was REJECTED and nothing was written. Policies " +
+              "and policy versions are written only from their administration pages (docketing settings, billing rules, ontology policies). " +
+              $"Do NOT retry this create — {tablename} is blocked on this tool unconditionally and no argument change makes it " +
+              "valid; make the change on its administration page instead."
             : $"'{tablename}' records can't be created from chat — this create was REJECTED and nothing was written. They are " +
               "created only by Spaarke itself: a signal when its rule is evaluated, a decision record or a budget revision when a " +
               $"decision is committed. Do NOT retry this create — {tablename} is blocked on this tool unconditionally and no argument " +

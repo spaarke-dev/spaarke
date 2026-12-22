@@ -1,4 +1,5 @@
 using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse;
 
 namespace Sprk.Bff.Api.Services.Signals;
@@ -15,8 +16,11 @@ namespace Sprk.Bff.Api.Services.Signals;
 /// <para>One rule for both writers (<see cref="SignalWriter"/> and the gate path of <see cref="DecisionRecordWriter"/>), so a
 /// Signal and its Decision Record group under the same core record. No table is named in step (3): a core type added to the
 /// resolver's taxonomy follows it with no change here (D-34, D-36).</para>
-/// <para>Grouping only. Ownership still asks every stamp (secure-if-any, D-130), and the access model's "a core record's own
-/// parents are not its ancestors" is untouched: step (3) reads a candidate's core lookups only to order the candidates.</para>
+/// <para>Not grouping only. Secure-if-any is unchanged (ownership still asks every stamp, D-130), and the access model's "a core
+/// record's own parents are not its ancestors" is untouched: step (3) reads a candidate's core lookups only to order the
+/// candidates, and it picks only among the item's own stamps. But for an ordinary row the picked core, as the primary parent,
+/// decides the owning business unit, and a Decision Record's core is frozen (D-34). uac-r2 access review of #4226: accepted, with
+/// its known limits K1-K4 recorded in the ontology project notes.</para>
 /// <para>Step (3) reads only columns the candidate's table has (<paramref name="probeColumns"/>, the resolver's cached probe), one
 /// row per candidate that has any. A probe or read FAULT propagates: an unknown answer never picks a core record.</para>
 /// <para>§11: <i>Existing</i> - the two writers each held a copy of steps (1) and (2). <i>Extension</i> - this replaces both

@@ -101,7 +101,7 @@ public sealed class EngineTaskCommunicationApplyTests
     {
         var body = EngineEventCreator.BodyOf(
             new EngineRunRoute(EngineRunKind.Evaluation, Guid.Parse("e4020000-0000-0000-0000-0000000e0e99")),
-            new EngineEventCreate(Action, "sha256:" + new string('4', 64),
+            new EngineEventCreate(Action, Guid.Parse("e4020000-0000-0000-0000-00000000a11e"), "sha256:" + new string('4', 64),
                 new EngineEventStamp("US-PAT-OA", "7", "2027.Q1-full-draft", "sha256:" + new string('a', 64)),
                 EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
             {

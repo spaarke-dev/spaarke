@@ -185,6 +185,17 @@ public sealed partial class TopicRegistryWorkProductPersister : IWorkProductReco
                 "Fix the registry row.");
         }
 
+        // rules-engine task 408b (uac-r2 ruling 4, 2026-12-11): this writer reads no row, so an event's right, family and type are refused
+        // on shape alone, whatever the event's origin (no registry row targets them: task 408b notes). Fix the registry row.
+        if (Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.RefuseLockedColumns(
+                mapping.HostEntity, [mapping.TargetField]) is { } lockedColumn)
+        {
+            throw new InvalidOperationException(
+                $"Work-product persistence for output '{entry.Key}': registry row for topic '{topic}' targets " +
+                $"{mapping.HostEntity}.{mapping.TargetField}, which is not written: {lockedColumn.Reason} ({lockedColumn.RefusalCode}). " +
+                "Fix the registry row.");
+        }
+
         // ebilling-r1 task 165d fix round (EB-D-207; the configuration-built payload rule, #2257): the target column comes from a registry
         // row (configuration), not reviewed code, so it is asked the writer-only column refusal as the Update Record node and the output
         // mapping are: a row that targets a column only its typed writer sets (the invoice's AP export claim) is refused as a bad mapping.

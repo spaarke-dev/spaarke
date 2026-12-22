@@ -45,6 +45,17 @@ public sealed class ExternalRecordDocumentsGridConfigurationTests : IClassFixtur
     /// <summary>The new row's fixed id (config/external-record-documents.gridconfiguration.json; the SPA's constant in task 023c).</summary>
     private static readonly Guid RecordDocumentsGridId = Guid.Parse("286be8b4-f96f-4d5a-b1d5-82fd83ca9693");
 
+    /// <summary>D-25 (#2960): the record Invoices list's row (config/external-record-invoices.gridconfiguration.json). It is pinned in
+    /// full by <c>ExternalRecordInvoicesGridConfigurationTests</c>; it is named here only so the exact admitted set can be asserted.</summary>
+    private static readonly Guid RecordInvoicesGridId = Guid.Parse("5697ed77-9be7-431d-b786-ee03d2040e7d");
+
+    /// <summary>D-25 (#2960): the record Events list's and the invoice Files list's rows. Each is pinned in full by its own
+    /// <c>ExternalRecordEventsGridConfigurationTests</c> / <c>ExternalInvoiceFilesGridConfigurationTests</c>; named here only so the exact
+    /// admitted set can be asserted.</summary>
+    private static readonly Guid RecordEventsGridId = Guid.Parse("2783b41c-d54c-43e2-82f4-52d2d18ca5fa");
+
+    private static readonly Guid InvoiceFilesGridId = Guid.Parse("885658af-2ab9-4bd2-be7b-df002ca214b8");
+
     /// <summary>The six outside-counsel grid configurations admitted before task 023b. They must stay admitted.</summary>
     public static TheoryData<string> ExistingGridConfigurationIds => new()
     {
@@ -169,15 +180,19 @@ public sealed class ExternalRecordDocumentsGridConfigurationTests : IClassFixtur
     }
 
     [Fact]
-    public void ProductionModule_GridConfiguration_AdmitsExactlyTheSevenOutsideCounselIds()
+    public void ProductionModule_GridConfiguration_AdmitsExactlyTheTenOutsideCounselIds()
     {
         var module = ProductionRegistry().FindByEntity(GridConfigurationEntity)!;
 
         var admitted = module.AccessibleRecordIds!(CallerWithNoGrants());
 
         admitted.Should().BeEquivalentTo(
-            ExistingGridConfigurationIds.Select(row => Guid.Parse((string)row[0])).Append(RecordDocumentsGridId),
-            "task 023b adds ONE id and no other; a wider set would expose other grid configurations");
+            ExistingGridConfigurationIds.Select(row => Guid.Parse((string)row[0]))
+                .Append(RecordDocumentsGridId)
+                .Append(RecordInvoicesGridId)
+                .Append(RecordEventsGridId)
+                .Append(InvoiceFilesGridId),
+            "task 023b and D-25 (#2960) add ONE id per list and no other; a wider set would expose other grid configurations");
     }
 
     // ═════════════════════════════════════════════════════════════════════════════

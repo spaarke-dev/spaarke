@@ -6,6 +6,7 @@
   "title": "File Power of Attorney (migrated legacy rule 1877)",
   "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
   "ruleType": "DeadlineFamily",
+  "stage": "FILING",
   "assurance": "migrated-draft",
   "migratedFrom": [1877],
   "migrationConfidence": "low",

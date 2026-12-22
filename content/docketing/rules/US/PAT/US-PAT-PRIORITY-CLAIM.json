@@ -6,6 +6,7 @@
   "title": "US original application with a priority or benefit claim: present the claim",
   "description": "Draft - not counsel-verified. Promoted by task 205 from the legacy rules listed in migratedFrom (task 203 draft US-PAT-L45); codes are proposals and every roll is new content. The claim to foreign priority or to a provisional's benefit is due by the later of 4 months from the filing date and 16 months from the earliest claimed date (37 CFR 1.55(d)(1), 1.78(a)(4)). The legacy formula (16 months only) is corrected. Design, reissue and national stage applications are out of scope (G205-03); continuing applications use US-PAT-BENEFIT-CLAIM-PARENT.",
   "ruleType": "DeadlineFamily",
+  "stage": "FILING",
   "assurance": "migrated-draft",
   "migratedFrom": [45, 512],
   "migrationConfidence": "medium",

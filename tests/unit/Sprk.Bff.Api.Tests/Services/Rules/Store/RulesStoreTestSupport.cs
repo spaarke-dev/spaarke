@@ -67,6 +67,45 @@ internal static class RulesReleaseFiles
         return (bundle, manifest);
     }
 
+    /// <summary>
+    /// The committed release with a <c>stage</c> set on the named rules (rule key to stage): a different release content under the same id, with its
+    /// own manifest (the rules' artifact hashes, the bundle hash and size), as a re-cut after task 606b would be. The committed release itself has no stage.
+    /// </summary>
+    public static (byte[] Bundle, byte[] Manifest) WithStages(IReadOnlyDictionary<string, string> stageByRuleKey)
+    {
+        var artifactHashes = new Dictionary<string, string>(StringComparer.Ordinal);
+        var bundle = Edited(root =>
+        {
+            foreach (var artifact in root["artifacts"]!.AsArray().Select(a => a!.AsObject()))
+            {
+                if (artifact["kind"]!.GetValue<string>() != "rule"
+                    || !stageByRuleKey.TryGetValue(artifact["content"]!["ruleKey"]!.GetValue<string>(), out var stage))
+                {
+                    continue;
+                }
+
+                artifact["content"]!["stage"] = stage;
+                var hash = ContentHash.OfCanonicalBytes(CanonicalJson.Canonicalize(Encoding.UTF8.GetBytes(artifact["content"]!.ToJsonString())));
+                artifact["hash"] = hash;
+                artifactHashes[artifact["path"]!.GetValue<string>()] = hash;
+            }
+        });
+        var manifest = EditedManifest(root =>
+        {
+            foreach (var artifact in root["artifacts"]!.AsArray().Select(a => a!.AsObject()))
+            {
+                if (artifactHashes.TryGetValue(artifact["path"]!.GetValue<string>(), out var hash))
+                {
+                    artifact["hash"] = hash;
+                }
+            }
+
+            root["bundleHash"] = ContentHash.OfCanonicalBytes(bundle);
+            root["bundleBytes"] = bundle.Length;
+        });
+        return (bundle, manifest);
+    }
+
     private static string FindRoot()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
@@ -125,6 +164,9 @@ internal sealed class RuleSetFake
     /// <summary>The next create throws this (a duplicate key written by another request).</summary>
     public Exception? CreateFault { get; set; }
 
+    /// <summary>When set, a plain update whose table and id it accepts throws (a write that fails after an earlier one landed); null = none.</summary>
+    public Func<string, Guid, bool>? UpdateFaultWhen { get; set; }
+
     public int Writes => Calls.Count(c => c.StartsWith("create", StringComparison.Ordinal) || c.StartsWith("update", StringComparison.Ordinal));
 
     /// <summary>Adds a row as it would be read (the caller sets every column, including the secured ones).</summary>
@@ -157,6 +199,11 @@ internal sealed class RuleSetFake
     private Task Update(string table, Guid id, Dictionary<string, object> fields)
     {
         Calls.Enqueue($"update {table} {id}");
+        if (UpdateFaultWhen is { } fails && fails(table, id))
+        {
+            return Task.FromException(new HttpRequestException("Dataverse unavailable"));
+        }
+
         if (!Rows.TryGetValue(id, out var row))
         {
             return Task.FromException(new InvalidOperationException("Does Not Exist"));

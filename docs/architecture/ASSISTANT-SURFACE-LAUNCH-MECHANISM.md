@@ -71,6 +71,10 @@ ConversationPane.handleSurfaceLaunch({ consumerType, payload })
 
 **Two entry paths, one router.** A surface can be triggered by the **text/agent path** (an SSE `surface_launch` event) or the **click/chip path** (a terminal chunk carrying `disposition:"surface_launch"`). Both converge on the same `handleSurfaceLaunch` → `resolveSurfaceLaunch` router — the routing is identical regardless of how the capability was invoked.
 
+### 2.1 Tool-result widgets (`output_pane`) — the same event bus, no registry entry
+
+A chat tool can also hand its result to the workspace as a **widget**: the BFF writes a standard chat frame `{"type":"output_pane","data":{"widgetType","widgetData"}}`. `parsePaneEvent` (`useSseStream.ts`) maps it to an `IAiPaneEvent` only for the widget types listed in `WIRE_OUTPUT_PANE_WIDGET_TYPES` (today `SearchResults`; any other `output_pane` frame is still dropped), `AiSessionProvider` routes it to the `workspace` channel as `widget_load`, and `WorkspacePane` opens the tab. A widget registered `allowMultiple:false` (as `SearchResults` is) is **refreshed in place** by the next event instead of stacking a tab (#4237). This is the same Event-bus family as the table above; it has no `consumerType` because no Binding selected a surface. Add a type to the list only when the Console should show it. A search hit's title opens its `sprk_document` record in the standard 85% x 85% record modal: `WorkspaceTabManagerComponent` adds `openDocument` (from `searchHitOpener.ts`, which calls `createXrmNavigationService().openRecordModal`) to a `SearchResults` tab's data each time it renders the tab, so live, refreshed and restored tabs all have it, and only when a frame has `Xrm.Navigation.navigateTo`; titles without a url and without a host opener stay plain text (Copilot hits that carry a url render as links). Each hit also shows its parent record name and type under the title when the BFF sends them.
+
 ## 3. The registry contract
 
 **File**: [`src/client/shared/Spaarke.UI.Components/src/services/surfaceHandoff/surfaceLaunchRegistry.ts`](../../src/client/shared/Spaarke.UI.Components/src/services/surfaceHandoff/surfaceLaunchRegistry.ts)

@@ -12,6 +12,7 @@ using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.HealthChecks;
 using Sprk.Bff.Api.Services.Compose;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api;
@@ -34,12 +35,15 @@ namespace Sprk.Bff.Api.Tests.Api;
 /// <see cref="ComposeIdentityKeyHealthCheck"/>, its Dataverse fetch seam counted — the subclass seam its own contract
 /// tests use; no transport is mocked, ADR-038 B1).</para>
 /// </summary>
-public class CatalogHealthMemoContractTests : IClassFixture<CustomWebAppFactory>
+public class CatalogHealthMemoContractTests : SharedHostTest<CatalogHealthMemoHost>, IClassFixture<CatalogHealthMemoHost>
 {
     private static readonly TimeSpan Window = CatalogHealthChecks.MemoTtl;
-    private readonly CustomWebAppFactory _factory;
+    private readonly CatalogHealthMemoHost _factory;
 
-    public CatalogHealthMemoContractTests(CustomWebAppFactory factory) => _factory = factory;
+    // bff-test-host-sharing-r1 task 036: ONE host for the class. The route test sets the clock and the identity-key check it needs
+    // (optional override slots, unset = the host's registered ones); the registration test sets nothing.
+    public CatalogHealthMemoContractTests(CatalogHealthMemoHost factory)
+        : base(factory) => _factory = factory;
 
     /// <summary>An inner check that counts its evaluations and answers whatever <see cref="Next"/> says.</summary>
     private sealed class CountingCheck : IHealthCheck
@@ -298,14 +302,9 @@ public class CatalogHealthMemoContractTests : IClassFixture<CustomWebAppFactory>
     {
         var clock = new FakeTimeProvider();
         var probe = new CountingKeyProbe(new ServiceCollection().AddSingleton(new Mock<IDataverseService>().Object).BuildServiceProvider());
-        using var factory = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<TimeProvider>();
-            services.AddSingleton<TimeProvider>(clock);
-            services.RemoveAll<ComposeIdentityKeyHealthCheck>();
-            services.AddSingleton<ComposeIdentityKeyHealthCheck>(probe);
-        }));
-        using var client = factory.CreateClient();
+        _factory.Clock.Set(clock);
+        _factory.KeyCheck.Set(probe);
+        using var client = _factory.CreateClient();
 
         var before = probe.Fetches;   // the startup surface (IHostedService.StartAsync) reads once, unmemoized by design
         for (var i = 0; i < 5; i++)
@@ -350,5 +349,74 @@ public class CatalogHealthMemoContractTests : IClassFixture<CustomWebAppFactory>
         options["memoized"].Factory(provider).Should().BeOfType<MemoizedHealthCheck>();
         options["plain"].Timeout.Should().Be(Timeout.InfiniteTimeSpan, "a plain AddCheck has no bound — the control for the pin above");
         options["memoized"].Tags.Should().BeEquivalentTo(new[] { "x", CatalogHealthChecks.Tag });
+    }
+}
+
+/// <summary>
+/// bff-test-host-sharing-r1 task 036: ONE BFF host for <see cref="CatalogHealthMemoContractTests"/>, where the route test may swap two
+/// seams for its own: the host's clock (<see cref="TimeProvider"/>) and the identity-key health check it counts Dataverse reads
+/// through. They replace the per-test <c>WithWebHostBuilder(... RemoveAll/AddSingleton ...)</c> the route test made.
+/// </summary>
+/// <remarks>
+/// <para><b>Optional override slots, not ordinary <see cref="Slot{T}"/>s</b> (owner-approved 2026-12-10, conversion-procedure section 2).
+/// Unset, the host resolves exactly what the old per-test host resolved when the test did not swap the seam: the registered clock
+/// (<c>TimeProvider.System</c>) and the registered identity-key check, both read from the registrations in place
+/// (<see cref="RegisteredDefault.Of{T}"/>), never hard-coded. The only test that sets either asserts the swap took effect: it counts
+/// the check's Dataverse reads and moves the clock across the window.</para>
+/// <para>The clock is registered once as a forwarder over the slot (a <see cref="TimeProvider"/> is a class, so <c>Slot.Proxy</c> cannot
+/// stand in for it). The check is registered scoped: <c>MemoizedHealthCheck</c> resolves it in the scope of each evaluation, so a
+/// swap made after the host started is read at the next evaluation. The memo's own state lives as long as the host and is touched only
+/// by the route test.</para>
+/// </remarks>
+public sealed class CatalogHealthMemoHost : CustomWebAppFactory, ISharedHostFixture
+{
+    public CatalogHealthMemoHost()
+    {
+        SharedHost = new SharedHostFixture(GetType());
+        Clock = SharedHost.CreateSlot<TimeProvider>();
+        KeyCheck = SharedHost.CreateSlot<ComposeIdentityKeyHealthCheck>();
+    }
+
+    public SharedHostFixture SharedHost { get; }
+
+    /// <summary>Override: the host's clock for the rest of the test (unset = the registered one).</summary>
+    public Slot<TimeProvider> Clock { get; }
+
+    /// <summary>Override: the identity-key health check for the rest of the test (unset = the registered one).</summary>
+    public Slot<ComposeIdentityKeyHealthCheck> KeyCheck { get; }
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        base.ConfigureWebHost(builder);
+        builder.ConfigureTestServices(services =>
+        {
+            var defaultClock = RegisteredDefault.Of<TimeProvider>(services);
+            var defaultKeyCheck = RegisteredDefault.Of<ComposeIdentityKeyHealthCheck>(services);
+
+            services.RemoveAll<TimeProvider>();
+            services.AddSingleton<TimeProvider>(sp =>
+            {
+                var registered = defaultClock(sp);
+                return new SwitchableTimeProvider(() => Clock.IsSet ? Clock.Current : registered);
+            });
+
+            services.RemoveAll<ComposeIdentityKeyHealthCheck>();
+            services.AddScoped(sp => KeyCheck.IsSet ? KeyCheck.Current : defaultKeyCheck(sp));
+        });
+    }
+
+    /// <summary>A <see cref="TimeProvider"/> whose every member answers from the provider <c>current</c> names at call time.</summary>
+    private sealed class SwitchableTimeProvider(Func<TimeProvider> current) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => current().GetUtcNow();
+
+        public override TimeZoneInfo LocalTimeZone => current().LocalTimeZone;
+
+        public override long TimestampFrequency => current().TimestampFrequency;
+
+        public override long GetTimestamp() => current().GetTimestamp();
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+            current().CreateTimer(callback, state, dueTime, period);
     }
 }

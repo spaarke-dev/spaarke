@@ -268,6 +268,11 @@ jobs:
   # cap (matrix `timeout` key) after its classes moved to one host per class; see the shard.
   # 2026-12-11 (bff-test-host-sharing-r1 task 029): api-office gets a 21-min cap the same way
   # after Phase 2; see the shard.
+  # 2026-12-13 (bff-test-host-sharing-r1 task 039): api-insights-integration 20 and api-seam 34 min
+  # caps after Phase 3; see the shards. api-ai-finance-external 28 min by owner decision (2x its slowest run).
+  #
+  # 2026-12-14: the seam namespaces ALSO run BLOCKING in ci-tier1-blocking.yml `bff-seam-tests`; they stay
+  # in these shards so the nightly mirror keeps running them (TestShardFilterSyncGuardTests).
   #
   # Each shard writes its own verdict; `full-unit-tests` (below) aggregates them,
   # so the PR comment keeps one line and a cancelled or crashed shard reads as a
@@ -304,6 +309,11 @@ jobs:
             timeout: 21
           - shard: api-insights-integration
             filter: '(FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Insights.|FullyQualifiedName~Sprk.Bff.Api.Tests.Integration.)&FullyQualifiedName!~Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.'
+            # 2026-12-13 (bff-test-host-sharing-r1 task 039, FR-15): 40 -> 20 min. After Phase 3 (Insights,
+            # Workspace, DataMutation, Auth, Regression one host per class) the job took 7.2-9.9 min in 5 master runs
+            # (49075824086..49118974166, 2026-12-13), down from 8.7-15.5 min (median 13.0) in 14 runs before it
+            # (48886143591..49020335077, 2026-12-11/12). Cap = ~2x the slowest run.
+            timeout: 20
           - shard: office-version-save
             filter: 'FullyQualifiedName~Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.'
             # 2026-12-11 (bff-test-host-sharing-r1 task 019, FR-15): 40 -> 16 min. After Phase 1
@@ -313,8 +323,18 @@ jobs:
             timeout: 16
           - shard: api-ai-finance-external
             filter: 'FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Ai.|FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Finance.|FullyQualifiedName~Sprk.Bff.Api.Tests.Api.ExternalAccess.'
+            # 2026-12-13 (bff-test-host-sharing-r1, owner decision after task 039, FR-15): 40 -> 28 min. The job is
+            # not faster after Phase 3 (8.2-13.6 min, median 12.2, in 14 runs 48886143591..49020335077; 9.4-12.8 min in
+            # 3 runs 49082630198..49118974166); its slowest master run in the 51 measured was 14.1 min (48886067717).
+            # Cap = ~2x that: it only stops a stuck job sooner.
+            timeout: 28
           - shard: api-seam
             filter: '(FullyQualifiedName~Sprk.Bff.Api.Tests.Api.|FullyQualifiedName~Sprk.Bff.Api.Tests.Seam.)&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.Office.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.Insights.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Integration.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.Ai.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.Finance.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.ExternalAccess.'
+            # 2026-12-13 (bff-test-host-sharing-r1 task 039, FR-15): 40 -> 34 min. After Phase 3 (Documents,
+            # Memory, Mcp, Communication one host per class) the job took 13.6-16.6 min in 3 master runs
+            # (49082630198..49118974166, 2026-12-13), down from 14.8-24.6 min (median 16.9) in 14 runs before it
+            # (48886143591..49020335077). Cap = ~2x the slowest after-run, above every before-run.
+            timeout: 34
           - shard: rest
             filter: 'FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Seam.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Integration.'
     steps:

@@ -5,12 +5,14 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Ai.Nodes;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Communication.Access;
 using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Services.Notifications;
 using Sprk.Bff.Api.Services.Notifications.Envelopes;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 using DataverseEntity = Microsoft.Xrm.Sdk.Entity;
 
@@ -217,7 +219,9 @@ public sealed class CommunicationArrivedProducerSeamTests
 
         var logs = new List<(Microsoft.Extensions.Logging.LogLevel Level, string Message)>();
         var producer = new CommunicationArrivedProducer(
-            entity.Object, fanout, outbox, delivery, seam.Object, new CapturingLogger(logs));
+            entity.Object, fanout, outbox, delivery, seam.Object,
+            NotificationRecipientAccessDoubles.ScopeFactoryWith(NotificationRecipientAccessDoubles.Answering(NotificationRecipientDecision.Allowed).Object),
+            new CapturingLogger(logs));
 
         return new Harness
         {

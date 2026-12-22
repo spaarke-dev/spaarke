@@ -6,6 +6,7 @@
   "title": "US Office action on a Madrid extension of protection (Section 66(a)): response",
   "description": "Draft - not counsel-verified. Promoted by task 207 from legacy rule 3791 (task 203 draft US-TM-L3791), corrected: the draft combined a Madrid route with the national filing-type codes and could never match. A US designation of an international registration (filing type XX-TM-MD, route MADRID_DESIGNATION, Section 66(a) basis) has 6 months from the issue date to respond and no extension (37 CFR 2.62(a), TMEP 711); the 3-month regime of 2022-12-03 does not apply to it. The period comes from parameters/US-TM.json. Final actions on a Section 66(a) extension use the same period (G207-04).",
   "ruleType": "DeadlineFamily",
+  "stage": "PROSECUTION",
   "assurance": "migrated-draft",
   "migratedFrom": [3791],
   "migrationConfidence": "medium",

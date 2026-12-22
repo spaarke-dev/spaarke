@@ -6,6 +6,7 @@
   "title": "File Response to First Office Action (migrated legacy rule 1400)",
   "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
   "ruleType": "DeadlineFamily",
+  "stage": "PROSECUTION",
   "assurance": "migrated-draft",
   "migratedFrom": [
     1400,
@@ -182,13 +183,13 @@
         {
           "op": "anchor",
           "kind": "memberDate",
-          "member": "t2",
+          "member": "due",
           "date": "due",
           "basis": "computed"
         },
         {
           "op": "plus",
-          "period": "P1M"
+          "period": "P2M"
         },
         {
           "op": "roll",

@@ -145,7 +145,7 @@ internal static class ValidatorCases
         cases.Add(Fire(DiagnosticCodes.RuleTypePartMissing, "a Notice without outcomes", Notice, Remove("/outcomes"), "/outcomes"));
         cases.Add(Quiet(DiagnosticCodes.RuleTypePartMissing, "every part present", Watch));
         cases.Add(Fire(DiagnosticCodes.RuleTypePartForbidden, "a Notice with blockClosingActions", Notice, Set("/blockClosingActions", Step("""[{ "actionTypeCode": "US.PAT.ABANDONMENT.MAILED", "closeOutcome": "Completed" }]""")), "/blockClosingActions"));
-        cases.Add(Fire(DiagnosticCodes.RuleTypePartForbidden, "a CycleSchedule with outcomes", Cycle, Set("/outcomes", Step("""[{ "type": "Notify", "gate": "Auto", "template": "T-ONE", "recipientRole": "ROLE", "channel": "inApp" }]""")), "/outcomes"));
+        cases.Add(Fire(DiagnosticCodes.RuleTypePartForbidden, "a CycleSchedule with outcomes", Cycle, Set("/outcomes", Step("""[{ "type": "Notify", "gate": "Auto", "template": "T-ONE", "recipientRole": "assignedAttorney1", "channel": "inApp" }]""")), "/outcomes"));
         cases.Add(Quiet(DiagnosticCodes.RuleTypePartForbidden, "a DeadlineFamily with blockClosingActions", DeadlineFamily));
         cases.Add(Fire(DiagnosticCodes.OutcomeTypeNotAllowed, "a FieldDerivation with Notify", "rule.invalid.field-derivation-wrong-outcome.json", null, "/outcomes/2/type"));
         cases.Add(Quiet(DiagnosticCodes.OutcomeTypeNotAllowed, "a DeadlineFamily with CreateEvent", DeadlineFamily, Set("/outcomes", Step("""[{ "type": "CreateEvent", "gate": "Auto", "eventKind": "SystemAction", "actionTypeCode": "SYS.TASK.MISSED" }]"""))));
@@ -275,6 +275,12 @@ internal static class ValidatorCases
         cases.Add(Fire(DiagnosticCodes.MemberDateCycle, "a trigger member bounded by its own date", DeadlineFamily, r => JsonEdit.Insert(r, "/members/1/formula", 2, Step("""{ "op": "cap", "kind": "memberDate", "member": "ext1", "date": "due", "basis": "computed", "whenNull": "ignore" }""")), "/members/1/formula"));
         cases.Add(Quiet(DiagnosticCodes.MemberDateCycle, "a chain of memberDate references with no cycle, in any declaration order", DeadlineFamily, r => JsonEdit.Insert(r, "/members/0/formula", 2, Step("""{ "op": "cap", "kind": "memberDate", "member": "bar", "date": "due", "basis": "computed", "whenNull": "ignore" }"""))));
         cases.Add(Quiet(DiagnosticCodes.MemberDateCycle, "a remedy anchored on a trigger member it is activated by", ClosedByAction));
+        cases.Add(Fire(DiagnosticCodes.MemberKeyReserved, "a deadline member keyed watch", DeadlineFamily, Set("/members/0/key", "watch"), "/members/0/key"));
+        cases.Add(Fire(DiagnosticCodes.MemberKeyReserved, "a remedy member keyed watch", ClosedByAction, Set("/members/2/key", "watch"), "/members/2/key"));
+        cases.Add(Quiet(DiagnosticCodes.MemberKeyReserved, "a watch rule (its item is keyed watch by the engine and is not a listed member)", Watch));
+        cases.Add(Quiet(DiagnosticCodes.MemberKeyReserved, "a deadline member keyed watcher (only the exact key is the watch item's)", DeadlineFamily, Set("/members/0/key", "watcher")));
+        cases.Add(Quiet(DiagnosticCodes.MemberKeyReserved, "a deadline member keyed Watch (the sweep compares ordinally, so another case is not the key)", DeadlineFamily, Set("/members/0/key", "Watch")));
+        cases.Add(Quiet(DiagnosticCodes.MemberKeyReserved, "the deadline family example as written", DeadlineFamily));
         cases.Add(Fire(DiagnosticCodes.CycleDueDaysWithMonthPeriod, "a first period in days with a 6-month grace and window counted from the anchor", Cycle, Set("/cycle/firstPeriod", "P90D"), "/cycle/firstPeriod"));
         cases.Add(Fire(DiagnosticCodes.CycleDueDaysWithMonthPeriod, "a recurrence in days with a month window only, origin anchor stated", Cycle, All2(Set("/cycle/period", "P400D"), Remove("/cycle/grace"), Set("/cycle/graceAndWindowFrom", "anchor")), "/cycle/period"));
         cases.Add(Fire(DiagnosticCodes.CycleDueDaysWithMonthPeriod, "an instalment offset in days with a month grace", Cycle, All2(Remove("/cycle/period"), Set("/cycle/instalments", Step("""[{ "term": 2, "offset": "P2000D" }]"""))), "/cycle/instalments/0/offset"));
@@ -298,6 +304,22 @@ internal static class ValidatorCases
         cases.Add(Fire(DiagnosticCodes.SelfReferentialDerivation, "a date write anchored on the field it writes", FieldDerivation, Set("/outcomes/1/formula/0/fact", "asset.dates.expiry"), "/outcomes/1/formula/0/fact"));
         cases.Add(Fire(DiagnosticCodes.SelfReferentialDerivation, "a date write bounded by the field it writes", FieldDerivation, r => JsonEdit.Insert(r, "/outcomes/1/formula", 2, Step("""{ "op": "cap", "kind": "firstNonEmpty", "fact": "asset.dates.grant", "orElse": "asset.dates.expiry", "whenNull": "ignore" }""")), "/outcomes/1/formula/2/orElse"));
         cases.Add(Quiet(DiagnosticCodes.SelfReferentialDerivation, "a date write read from another field", FieldDerivation));
+        cases.Add(Fire(DiagnosticCodes.NoticeRecipientRoleInvalid, "a Notify to the label RESPONSIBLE_ATTORNEY", Notice, Set("/outcomes/0/recipientRole", "RESPONSIBLE_ATTORNEY"), "/outcomes/0/recipientRole"));
+        cases.Add(Fire(DiagnosticCodes.NoticeRecipientRoleInvalid, "an Email to the label CLIENT_CONTACT", Notice, Set("/outcomes/1/recipientRole", "CLIENT_CONTACT"), "/outcomes/1/recipientRole"));
+        cases.Add(Fire(DiagnosticCodes.NoticeRecipientRoleInvalid, "a Notify to a team code outside the closed notice team list", Notice, Set("/outcomes/0/recipientRole", "LEGAL_TEAM"), "/outcomes/0/recipientRole"));
+        cases.Add(Fire(DiagnosticCodes.NoticeRecipientRoleInvalid, "a Notify to a notice team code spelled in another case", Notice, Set("/outcomes/0/recipientRole", "annuity_team"), "/outcomes/0/recipientRole"));
+        cases.Add(Fire(DiagnosticCodes.NoticeRecipientRoleInvalid, "an Email to a notice team code (no team drafts an email)", Notice, Set("/outcomes/1/recipientRole", "DOCKETING_TEAM"), "/outcomes/1/recipientRole"));
+        cases.Add(Quiet(DiagnosticCodes.NoticeRecipientRoleInvalid, "a Notify to the notice team code ANNUITY_TEAM (task 407c)", Notice, Set("/outcomes/0/recipientRole", "ANNUITY_TEAM")));
+        cases.Add(Quiet(DiagnosticCodes.NoticeRecipientRoleInvalid, "a Notify to the notice team code DOCKETING_TEAM (task 407c)", Notice, Set("/outcomes/0/recipientRole", "DOCKETING_TEAM")));
+        cases.Add(Fire(DiagnosticCodes.NoticeRecipientRoleInvalid, "a Notify to a party role", Notice, Set("/outcomes/0/recipientRole", "APPLICANT"), "/outcomes/0/recipientRole"));
+        cases.Add(Fire(DiagnosticCodes.NoticeRecipientRoleInvalid, "a role code spelled in another case", Notice, Set("/outcomes/0/recipientRole", "assignedattorney1"), "/outcomes/0/recipientRole"));
+        cases.Add(Quiet(DiagnosticCodes.NoticeRecipientRoleInvalid, "a Notify to assignedAttorney1", Notice, Set("/outcomes/0/recipientRole", "assignedAttorney1")));
+        cases.Add(Quiet(DiagnosticCodes.NoticeRecipientRoleInvalid, "a Notify to assignedAttorney2", Notice, Set("/outcomes/0/recipientRole", "assignedAttorney2")));
+        cases.Add(Quiet(DiagnosticCodes.NoticeRecipientRoleInvalid, "a Notify to assignedParalegal1", Notice, Set("/outcomes/0/recipientRole", "assignedParalegal1")));
+        cases.Add(Quiet(DiagnosticCodes.NoticeRecipientRoleInvalid, "a Notify to assignedParalegal2", Notice, Set("/outcomes/0/recipientRole", "assignedParalegal2")));
+        cases.Add(Quiet(DiagnosticCodes.NoticeRecipientRoleInvalid, "a Notify to assignedToInternal", Notice, Set("/outcomes/0/recipientRole", "assignedToInternal")));
+        cases.Add(Quiet(DiagnosticCodes.NoticeRecipientRoleInvalid, "a Notify to assignedToExternal", Notice, Set("/outcomes/0/recipientRole", "assignedToExternal")));
+        cases.Add(Quiet(DiagnosticCodes.NoticeRecipientRoleInvalid, "an Email to assignedToExternal", Notice, Set("/outcomes/1/recipientRole", "assignedToExternal")));
 
         cases.AddRange(ReleaseCases.Build());
         return cases;

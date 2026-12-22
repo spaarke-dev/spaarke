@@ -1,0 +1,58 @@
+{
+  "_definition": "1.0",
+  "kind": "datagrid",
+  "id": "885658af-2ab9-4bd2-be7b-df002ca214b8",
+  "name": "External invoice files",
+  "entity": "sprk_storedfile",
+  "description": "The Files list on an Invoice in the external SPA record template (spaarke-SPA-external-access-platform-r4 D-25, #2960). sprk_configjson is the configJson member below, exactly as the shared DataGrid reads it. The rows are the invoice files route DTOs (GET /api/v1/external/invoices/{id}/files, ExternalInvoiceFileItem: fileName, sizeBytes, createdOn, scanStatus), handed to the grid by the SPA through its rowSource; sprk_storedfile has no external module, so the SPA also answers the grid column metadata from its own typed description of that DTO (api/hostGridMetadata.ts). The FetchXML here is never executed and names the DTO members, kept valid for the lint only. The list is read-only: Download is the only row action and shows only for a served file; the Status cell says Checking file for a file whose malware scan has no verdict. Size, Added and Status are drawn by the SPA (host renderers). Export to Excel is off.",
+  "configJson": {
+    "_version": "1.0",
+    "source": {
+      "type": "inline",
+      "fetchXml": "<fetch><entity name='sprk_storedfile'><attribute name='id' /><attribute name='fileName' /><attribute name='sizeBytes' /><attribute name='createdOn' /><attribute name='scanStatus' /><order attribute='createdOn' descending='false' /></entity></fetch>",
+      "layoutXml": "<grid name=\"result\" object=\"1\" jump=\"fileName\" select=\"1\" icon=\"1\" preview=\"1\"><row name=\"result\" id=\"id\"><cell name=\"fileName\" width=\"320\" /><cell name=\"sizeBytes\" width=\"110\" /><cell name=\"createdOn\" width=\"140\" /><cell name=\"scanStatus\" width=\"150\" /></row></grid>"
+    },
+    "display": {
+      "title": "Files",
+      "emptyStateMessage": "No files for this invoice.",
+      "truncateWithTooltip": true
+    },
+    "rowOpen": {
+      "type": "formDialog"
+    },
+    "commandBar": {
+      "showDefaultCommands": {
+        "newRecord": false,
+        "refresh": false,
+        "exportExcel": false,
+        "delete": false,
+        "editColumns": false,
+        "editFilters": false
+      }
+    },
+    "columns": {
+      "fileName": {
+        "label": "File",
+        "width": 320
+      },
+      "sizeBytes": {
+        "label": "Size",
+        "width": 110
+      },
+      "createdOn": {
+        "label": "Added",
+        "width": 140
+      },
+      "scanStatus": {
+        "label": "Status",
+        "width": 150
+      }
+    },
+    "behavior": {
+      "selectionMode": "none",
+      "pageSize": 50,
+      "enableSorting": true,
+      "enableColumnResize": true
+    }
+  }
+}

@@ -181,6 +181,13 @@ public static class DiagnosticCodes
     /// </summary>
     public const string CycleDueDaysWithMonthPeriod = "RV067";
 
+    /// <summary>
+    /// A DeadlineFamily member is keyed <c>watch</c>, the member key of a watch item (<c>WatchEvaluator.MemberKey</c>). The miss sweep tells a watch
+    /// item from a deadline by that key (a watch lapses and is never missed), so a deadline member with it would be treated as a watch item and no
+    /// "Task date passed" Action would be recorded for it (#4364). Only a Watch rule's own item carries the key, and it is never a listed member.
+    /// </summary>
+    public const string MemberKeyReserved = "RV068";
+
     // ── RV07x: outcomes ──────────────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>An outcome has the wrong gate: CreateRecord and CreateFamilyMembers are Confirm, Email is Draft (R1 sends no external mail without a human).</summary>
@@ -194,6 +201,9 @@ public static class DiagnosticCodes
 
     /// <summary>A date UpdateField reads the field it writes (<c>expiry := expiry + P10Y</c>): evaluated again after its write was applied, it moves the field again (known limit K2). A warning.</summary>
     public const string SelfReferentialDerivation = "RV073";
+
+    /// <summary>A Notify or Email outcome's recipientRole is not a task assignee role code (task 421: assignedAttorney1, assignedAttorney2, assignedParalegal1, assignedParalegal2, assignedToInternal, assignedToExternal). A label such as RESPONSIBLE_ATTORNEY or a free-text team name does not resolve to a person, so content may not use it (owner decision 2026-12-13). A Notify may also name one of the closed notice team role codes (RuleNoticeTeamRole: ANNUITY_TEAM, DOCKETING_TEAM; task 407c); an Email may not.</summary>
+    public const string NoticeRecipientRoleInvalid = "RV074";
 
     // ── RV11x: content-release checks (catalog, signal map) ──────────────────────────────────────────────────────────────
 
@@ -262,10 +272,12 @@ public static class DiagnosticCodes
         Info(ClosingActionRepeated, nameof(ClosingActionRepeated), ContentSeverity.Error, "One Action type is listed twice among a group's closing entries or the block-closing entries."),
         Info(MemberDateCycle, nameof(MemberDateCycle), ContentSeverity.Error, "Trigger members read each other's dates in a cycle."),
         Info(CycleDueDaysWithMonthPeriod, nameof(CycleDueDaysWithMonthPeriod), ContentSeverity.Error, "A cycle's due offset carries days and its grace or window, in months, counts from the anchor."),
+        Info(MemberKeyReserved, nameof(MemberKeyReserved), ContentSeverity.Error, "A DeadlineFamily member is keyed 'watch', the key the miss sweep reads as a watch item."),
         Info(OutcomeGateInvalid, nameof(OutcomeGateInvalid), ContentSeverity.Error, "The outcome has the wrong gate."),
         Info(UpdateFieldValueInvalid, nameof(UpdateFieldValueInvalid), ContentSeverity.Error, "The UpdateField value does not fit its value kind."),
         Info(FieldWrittenTwice, nameof(FieldWrittenTwice), ContentSeverity.Error, "One rule writes one field twice."),
         Info(SelfReferentialDerivation, nameof(SelfReferentialDerivation), ContentSeverity.Warning, "A date UpdateField reads the field it writes, so it is not idempotent across re-evaluation."),
+        Info(NoticeRecipientRoleInvalid, nameof(NoticeRecipientRoleInvalid), ContentSeverity.Error, "A Notify or Email recipientRole is not a task assignee role code (or, for Notify, a notice team role code)."),
         Info(SignalMapUnknownActionType, nameof(SignalMapUnknownActionType), ContentSeverity.Error, "A signal-map entry maps to an unknown Action type."),
         Info(SignalMapUndeclaredFact, nameof(SignalMapUndeclaredFact), ContentSeverity.Error, "A signal-map entry extracts an undeclared fact."),
         Info(SignalMapConflict, nameof(SignalMapConflict), ContentSeverity.Error, "Two signal-map entries tie on every resolver rule and differ in an effect: the resolver would return red."),

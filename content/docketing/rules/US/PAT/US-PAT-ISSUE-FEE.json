@@ -6,6 +6,7 @@
   "title": "US allowance: pay the issue fee",
   "description": "Draft - not counsel-verified. Task 004 spike block promoted by task 205 with its sources; codes are proposals and every roll is new content. Issue fee due 3 months from the notice of allowance; the period is not extendable.",
   "ruleType": "DeadlineFamily",
+  "stage": "GRANT",
   "assurance": "migrated-draft",
   "migratedFrom": [104, 206, 207],
   "migrationConfidence": "medium",

@@ -93,7 +93,7 @@ public class MessageAttachmentSecureSourceRuleTests
 
     private readonly Mock<IGenericEntityService> _entities = new();
     private readonly Mock<IDirectThreadAccessService> _directAccess = new();
-    private readonly Mock<IDataverseRecordShareService> _shares = new();
+    private readonly Mock<IDataverseRecordShareService> _shares = RecordShareDoubles.SenderCanRead();
     private readonly Mock<IDocumentDataverseService> _documents = new();
     private readonly Mock<ISpeFileOperations> _uploads = new();
     /// <summary>Strict: a pair-routed send never asks it. A test whose send is not routed sets up the sender's new Direct thread.</summary>
@@ -835,6 +835,7 @@ public class MessageAttachmentSecureSourceRuleTests
             Unused<Sprk.Bff.Api.Services.Notifications.OutboxService>(),
             Unused<Sprk.Bff.Api.Services.Notifications.SignalRDeliveryService>(),
             Mock.Of<Sprk.Bff.Api.Services.Ai.PublicContracts.IActionSeam>(),
+            Mock.Of<Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>(), // never reached: the producer stops at the thread read
             NullLogger<CommunicationArrivedProducer>.Instance);
     }
 

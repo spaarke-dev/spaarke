@@ -203,6 +203,42 @@ public class WorkProductRecordPersisterTests
         patches.Should().ContainSingle().Which.Path.Should().Be($"sprk_invoices({HostRecordId:D})");
     }
 
+    // ─── rules-engine task 408b (uac-r2 ruling 4): an event's right, family and type are refused on shape alone ───────────
+
+    [Theory]
+    [InlineData("sprk_regardingipright")]
+    [InlineData("sprk_regardingipfamily")]
+    [InlineData("sprk_eventtypecode")]
+    [InlineData("sprk_eventtype_ref")]
+    public async Task PersistAsync_RegistryRowTargetingAnEventsRightFamilyOrType_IsRefusedBeforeAnyWrite(string targetField)
+    {
+        // MUST FIRE: this writer reads no row, so every event is refused these columns, whatever its origin.
+        SetupEntitySet(TopicRegistryWorkProductPersister.RegistryLogicalName, "sprk_aitopicregistries");
+        SetupRegistryRows("matter-summary", ("sprk_event", targetField));
+
+        var act = () => CreateSut().PersistAsync(BuildEntry(), BuildBinding(), new ChatHostContext("sprk_event", HostRecordId.ToString("D")));
+
+        (await act.Should().ThrowAsync<InvalidOperationException>())
+            .Which.Message.Should().Contain("Fix the registry row").And.Contain("record_update.regarding_locked");
+        _dataverse.Verify(
+            d => d.PatchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task PersistAsync_RegistryRowTargetingAnOrdinaryEventColumn_IsStillWritten()
+    {
+        // MUST NOT FIRE: an ordinary column of an event persists as before.
+        SetupEntitySet(TopicRegistryWorkProductPersister.RegistryLogicalName, "sprk_aitopicregistries");
+        SetupRegistryRows("matter-summary", ("sprk_event", "sprk_description"));
+        SetupEntitySet("sprk_event", "sprk_events");
+        var patches = CapturePatches();
+
+        await CreateSut().PersistAsync(BuildEntry(), BuildBinding(), new ChatHostContext("sprk_event", HostRecordId.ToString("D")));
+
+        patches.Should().ContainSingle().Which.Path.Should().Be($"sprk_events({HostRecordId:D})");
+    }
+
     [Fact]
     public async Task PersistAsync_InvalidHostRecordId_ThrowsLoud()
     {

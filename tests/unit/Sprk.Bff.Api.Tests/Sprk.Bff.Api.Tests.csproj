@@ -42,6 +42,8 @@
     <PackageReference Include="Scriban.Signed" Version="7.2.1" />
     <!-- GHSA-7pxr-59rr-hqj2 (HIGH, DoS via YAML alias expansion, published 2026-10-14): Microsoft.OpenApi.Readers < 1.6.30 is vulnerable. Transitive via WireMock.Net 1.5.45 -> WireMock.Net.OpenApiParser -> Microsoft.OpenApi.Readers 1.2.3 (and RamlToOpenApiConverter). Pinned to the 1.6.30 fix (same 1.x major line). Test-only assembly; nothing ships. -->
     <PackageReference Include="Microsoft.OpenApi.Readers" Version="1.6.30" />
+    <!-- GHSA-r5w3-c3gf-w53h (HIGH): YamlDotNet < 18.1.2 is vulnerable. Transitive via WireMock.Net 1.5.45 -> WireMock.Net.OpenApiParser -> RamlToOpenApiConverter 0.6.1 -> YamlDotNet 8.1.0. Pinned to the 18.1.2 fix. Test-only assembly; nothing ships, and no test parses RAML or OpenAPI through WireMock. -->
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
 
     <!-- MimeKitLite: exclude the COMPILE asset only, never the runtime asset.
          MimeKitLite re-declares MimeKit's types in the same namespaces, so referencing both at

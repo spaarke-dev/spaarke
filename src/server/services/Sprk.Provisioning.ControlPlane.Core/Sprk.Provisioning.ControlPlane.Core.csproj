@@ -249,7 +249,7 @@
          generator (Invoke-CatalogGenerator.ps1) parses via powershell-yaml.
          No transitive conflicts with any existing package in this project
          (verified: `dotnet add package` resolved cleanly, zero NU1605s). -->
-    <PackageReference Include="YamlDotNet" Version="18.1.0" />
+    <PackageReference Include="YamlDotNet" Version="18.1.2" /><!-- 18.1.2: GHSA-r5w3-c3gf-w53h (HIGH) fix -->
 
     <!-- Microsoft.Graph — task 130 (Wave G-3, xhigh) H3 SDK port
          (GraphAppRegistrationProvisioner / GraphAdminConsentVerifier —
@@ -463,6 +463,36 @@
     <EmbeddedResource Include="..\..\..\..\config\external-record-documents.gridconfiguration.json"
                        Link="Handlers\AppConfigSeed\ExternalRecordDocuments\external-record-documents.gridconfiguration.json">
       <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed.ExternalRecordDocuments.external-record-documents.gridconfiguration.json</LogicalName>
+    </EmbeddedResource>
+
+    <!-- #2960 (D-25): the external record Invoices row definition, the same file
+         scripts/Apply-ExternalRecordInvoicesGridConfiguration.ps1 applies on a release (a wrapper: only its
+         configJson member is written to sprk_configjson). Seeded by DataverseWebApiFixedGridConfigSeeder (H12b, scope
+         "external-record-invoices") and asserted by GridConfigurationRowVerifier (H13 step 7h);
+         ExternalRecordInvoicesGridConfiguration reads it. -->
+    <EmbeddedResource Include="..\..\..\..\config\external-record-invoices.gridconfiguration.json"
+                       Link="Handlers\AppConfigSeed\ExternalRecordInvoices\external-record-invoices.gridconfiguration.json">
+      <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed.ExternalRecordInvoices.external-record-invoices.gridconfiguration.json</LogicalName>
+    </EmbeddedResource>
+
+    <!-- #2960 (D-25): the external record events row definition, the same file
+         scripts/Apply-ExternalRecordEventsGridConfiguration.ps1 applies on a release (a wrapper: only its
+         configJson member is written to sprk_configjson). Seeded by DataverseWebApiFixedGridConfigSeeder (H12b, scope
+         "external-record-events") and asserted by GridConfigurationRowVerifier (H13 step 7i);
+         ExternalRecordEventsGridConfiguration reads it. -->
+    <EmbeddedResource Include="..\..\..\..\config\external-record-events.gridconfiguration.json"
+                       Link="Handlers\AppConfigSeed\ExternalRecordEvents\external-record-events.gridconfiguration.json">
+      <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed.ExternalRecordEvents.external-record-events.gridconfiguration.json</LogicalName>
+    </EmbeddedResource>
+
+    <!-- #2960 (D-25): the external invoice files row definition, the same file
+         scripts/Apply-ExternalInvoiceFilesGridConfiguration.ps1 applies on a release (a wrapper: only its
+         configJson member is written to sprk_configjson). Seeded by DataverseWebApiFixedGridConfigSeeder (H12b, scope
+         "external-invoice-files") and asserted by GridConfigurationRowVerifier (H13 step 7j);
+         ExternalInvoiceFilesGridConfiguration reads it. -->
+    <EmbeddedResource Include="..\..\..\..\config\external-invoice-files.gridconfiguration.json"
+                       Link="Handlers\AppConfigSeed\ExternalInvoiceFiles\external-invoice-files.gridconfiguration.json">
+      <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed.ExternalInvoiceFiles.external-invoice-files.gridconfiguration.json</LogicalName>
     </EmbeddedResource>
 
     <!-- #2300: the ontology policy definitions, the same files scripts/Apply-DoLanePolicies.ps1 applies by hand

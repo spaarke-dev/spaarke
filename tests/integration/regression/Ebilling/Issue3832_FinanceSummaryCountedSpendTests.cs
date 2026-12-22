@@ -145,7 +145,7 @@ public sealed class Issue3832_FinanceSummaryCountedSpendTests
         summary!.CurrentSpend.Should().Be(300m);
         summary.Budget.Should().Be(0m);
         summary.BudgetVariance.Should().Be(0m, "no budget is recorded: the matter is not over budget");
-        var text = GetMatterFinanceTool.BuildText(summary);
+        var text = GetMatterFinanceTool.BuildText(summary, alertsRead: false);
         text.Should().Contain("No budget is recorded for this matter.").And.NotContain("over budget");
     }
 
@@ -160,7 +160,7 @@ public sealed class Issue3832_FinanceSummaryCountedSpendTests
         var summary = await Summary(world).GetSummaryAsync(MatterId);
 
         summary!.BudgetVariance.Should().Be(-100m).And.Be((await RollupAsync(world)).RemainingBudget);
-        GetMatterFinanceTool.BuildText(summary).Should().Contain("Budget variance: -100.00 (over budget)").And.NotContain("No budget is recorded");
+        GetMatterFinanceTool.BuildText(summary, alertsRead: false).Should().Contain("Budget variance: -100.00 (over budget)").And.NotContain("No budget is recorded");
     }
 
     // Velocity is rounded as the rollup's stored column holds it (FinanceBaseValues.AsStoredPercent), not returned with 26 decimal places.
@@ -187,7 +187,7 @@ public sealed class Issue3832_FinanceSummaryCountedSpendTests
 
         var summary = await Summary(world).GetSummaryAsync(MatterId);
 
-        GetMatterFinanceTool.BuildText(summary!).Should().Contain("Spend velocity (this month so far vs last month): 33.33%")
+        GetMatterFinanceTool.BuildText(summary!, alertsRead: false).Should().Contain("Spend velocity (this month so far vs last month): 33.33%")
             .And.NotContain("month over month");
         GetMatterFinanceTool.Description.Should().Contain("this month so far vs last month");
     }
@@ -210,7 +210,7 @@ public sealed class Issue3832_FinanceSummaryCountedSpendTests
         summary.VelocityPct.Should().BeNull("there is no prior-month spend");
         summary.ActiveSignals.Should().BeEmpty();
         summary.RecentInvoices.Should().BeEmpty("the matter has no invoice");
-        var text = GetMatterFinanceTool.BuildText(summary);
+        var text = GetMatterFinanceTool.BuildText(summary, alertsRead: false);
         text.Should().Contain("Current spend: 0.00 of budget 5,000.00").And.Contain("Budget variance: 5,000.00 (under budget)")
             .And.NotContain("No budget is recorded").And.NotContain("Spend velocity");
         GetMatterFinanceTool.Description.Should().Contain("no data until the matter has a budget or an approved invoice");
@@ -247,8 +247,9 @@ public sealed class Issue3832_FinanceSummaryCountedSpendTests
         (await Summary(world).GetSummaryAsync(MatterId)).Should().BeNull("In Review spend is pending, not counted, and there is no budget");
     }
 
-    // EB-D-277 (owner, 2026-12-07): spend and budget alerts are not read here yet (task 201 adds the read). A matter over its budget, from
-    // the real service, must not be told it has "0" alerts: the tool says alerts are not available, and the workflow passes no alert list.
+    // EB-D-277 (owner, 2026-12-07): the summary service reads no alerts (task 201 reads them as the caller, outside the cached summary). A
+    // matter over its budget, from the real service, with no alert read, must not be told it has "0" alerts: the tool says alerts are not
+    // available, and the workflow passes no alert list.
     [Fact]
     public async Task GetSummary_OverBudgetWithNoSignalRead_NeverSaysZeroAlerts()
     {
@@ -259,11 +260,17 @@ public sealed class Issue3832_FinanceSummaryCountedSpendTests
         var summary = await Summary(world).GetSummaryAsync(MatterId);
 
         summary!.BudgetVariance.Should().Be(-500m);
-        summary.ActiveSignals.Should().BeEmpty("the DTO shape is unchanged; the list stays empty until task 201");
-        var text = GetMatterFinanceTool.BuildText(summary);
+        summary.ActiveSignals.Should().BeEmpty("the DTO shape is unchanged; the cached summary never holds alerts (task 201)");
+        var text = GetMatterFinanceTool.BuildText(summary, alertsRead: false);
         text.Should().Contain("(over budget)").And.Contain("Spend and budget alerts: not available here.")
-            .And.NotContain("Active spend signals").And.NotMatchRegex(@"\b0\s+alerts?\b").And.NotContain("alerts: 0");
-        Sprk.Bff.Api.Services.Ai.Workflows.MatterSummaryWorkflow.BuildFinance(summary).ActiveSignals
-            .Should().BeNull("the narrator gets no alert list, so it says nothing about alerts");
+            .And.NotContain("Active spend signals").And.NotMatchRegex(@"\b0\s+alerts?\b").And.NotContain("alerts: 0").And.NotContain("alerts: none");
+        var narrator = Sprk.Bff.Api.Services.Ai.Workflows.MatterSummaryWorkflow.ToOperand(new Sprk.Bff.Api.Services.Ai.Workflows.MatterSummaryWorkflow.MatterSummaryInput(
+            new Sprk.Bff.Api.Services.Ai.Workflows.MatterSummaryWorkflow.MatterFacts(),
+            Sprk.Bff.Api.Services.Ai.Workflows.MatterSummaryWorkflow.HealthSection.Unavailable,
+            Sprk.Bff.Api.Services.Ai.Workflows.MatterSummaryWorkflow.BuildFinance(summary),
+            Sprk.Bff.Api.Services.Ai.Workflows.MatterSummaryWorkflow.EventsSection.Unavailable,
+            Sprk.Bff.Api.Services.Ai.Workflows.MatterSummaryWorkflow.DocumentsSection.Unavailable));
+        narrator.GetProperty("finance").TryGetProperty("activeSignals", out _)
+            .Should().BeFalse("the narrator gets no alert list, so it says nothing about alerts");
     }
 }

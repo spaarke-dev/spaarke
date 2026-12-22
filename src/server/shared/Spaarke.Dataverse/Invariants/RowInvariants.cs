@@ -52,6 +52,26 @@ public interface IRowDerivation : IRowInvariant
     /// (<see cref="RowSupply.IsSupplied"/>, judged on the merged row): a supplied value always wins.
     /// </summary>
     DerivationResult Derive(InvariantRow row, InvariantWriteContext context, IReferenceSnapshot refs);
+
+    /// <summary>
+    /// The server-owned columns (contract row 1) this derivation is the ONE writer of on the bulk path, matched on
+    /// <see cref="ServerOwnedColumnRule.NormalizeColumn"/>. Empty by default. Each slice that declares a column here proves it
+    /// against the BFF writer of that column (for example slice 4d's row-7 derivation of <c>sprk_accesspermission</c>, against the
+    /// BFF's own derivation of it).
+    /// </summary>
+    /// <remarks>
+    /// <para><b>How the registry reads it.</b> After the derivations run, <see cref="RecordInvariantRegistry"/> judges every key a
+    /// derivation proposed against the table's row-1 rule (<see cref="ServerOwnedColumnRule.FirstServerOwnedColumn"/>). A
+    /// server-owned key is accepted only when EVERY derivation that proposed it declares it here and is registered for the
+    /// table being evaluated; a column declared by one derivation and proposed by another is refused. A column in
+    /// <see cref="RecordColumnSets.NeverDerivedColumns"/> is refused even when declared
+    /// (<see cref="RecordInvariantRegistry.DerivedHardColumnCode"/>).</para>
+    /// <para><b>Per table.</b> The declaration has no table of its own: a derivation is registered per table
+    /// (<see cref="InvariantEntry"/>), and that registration is what scopes it. The registry only runs, and only reads the
+    /// declarations of, the derivations registered for the table it evaluates.</para>
+    /// <para><b>Additive.</b> A default interface member, so every existing implementation still builds and declares nothing.</para>
+    /// </remarks>
+    IReadOnlySet<string> DerivesServerOwnedColumns => System.Collections.Frozen.FrozenSet<string>.Empty;
 }
 
 /// <summary>Whether an entry is a derivation or a check (contract §2.4). Derivations run before checks (§2.3).</summary>

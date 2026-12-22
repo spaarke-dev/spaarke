@@ -4,6 +4,8 @@ using Xunit;
 namespace Spaarke.ArchTests;
 
 /// <summary>
+/// #4311 (owner, 2026-12-15): a communication records its own narrowing too (<c>InheritedAccessPermission.RecordTables</c>),
+/// so every rule below for a "document" holds for a communication: its writers are listed with the document writers.
 /// unified-access-control-r2 task 189 (D7 T7a, #2126) — a document's <c>sprk_accesspermission</c> is max(own narrowing,
 /// inherited), and under D7 its Restricted hides it from partners (task 188). Only the writers that decide it through
 /// <c>InheritedAccessPermission.DecideDocument</c>, with its record in the same update, may write it. A writer that stores a
@@ -13,7 +15,9 @@ namespace Spaarke.ArchTests;
 /// <para><b>The signal.</b> A source scan of <c>src/server/**</c> for every WRITE of the column. That means an indexer
 /// assignment, an <c>Add</c>/<c>TryAdd</c>/<c>SetAttributeValue</c> with the column as its key, a dictionary-initializer entry
 /// (on one line, or on its own line in a multi-line initializer), a JSON writer call, or a member assignment (an anonymous payload). The column is matched by its literal and by the
-/// constants that hold it (<see cref="KnownAliases"/>; a new constant fails until it is listed). Each write is attributed to
+/// constants that hold it (<see cref="KnownAliases"/>; a new constant fails until it is listed). #4344: a constant assigned
+/// <c>InheritedAccessPermission.Column</c> counts as one, and a constant a file declares (a field, or a local <c>const</c> inside
+/// its member) is also matched there by its bare name. Each write is attributed to
 /// its enclosing member (a method or a local function), and every member that writes must be listed:</para>
 /// <list type="bullet">
 /// <item><see cref="DocumentWriters"/>: the approved document writers.</item>
@@ -30,7 +34,7 @@ namespace Spaarke.ArchTests;
 /// <para><b>Why text, not IL.</b> The table a write targets is a runtime value, and IL cannot tell a read of the column's
 /// constant from a write. The key at the write site is in the text.</para>
 /// <para><b>Limits (accepted, task 189).</b> The scan works per member, as the #2091 guard works per type. A key held in a
-/// local variable, a payload a caller hands in (the generic update writers, a playbook) and a write outside
+/// local variable that is not a <c>const</c> (#4344 resolves local and field constants), a payload a caller hands in (the generic update writers, a playbook) and a write outside
 /// <c>src/server</c> are not seen. For the app-only generic writers that take a caller's payload (a playbook's Update Record
 /// node and output mapping), a run-time refusal covers it instead: <c>InheritedAccessPermission.RefuseAppOnlyWrite</c>
 /// (fix round C, K5), pinned by <c>DocumentAccessPermissionAppOnlyWriterTests</c>.
@@ -39,7 +43,9 @@ namespace Spaarke.ArchTests;
 /// <para><b>Controls.</b> <see cref="Detector_MustFireAndMustNotFire"/> runs the same detector over inline sources: each write
 /// shape is found and attributed to the right member (including the outer method after a local function). A read, a
 /// comparison, a column list, a set (on one line or several), a comment, another column's constant, a log message and a one-argument <c>Add</c> are
-/// not found. A new constant holding the column is reported.</para>
+/// not found. A new constant holding the column is reported. #4344: a write through a field constant assigned
+/// <c>InheritedAccessPermission.Column</c> and through a local <c>const</c> (also from a nested local function) is found; a read
+/// through either, and a name another member's local <c>const</c> holds, are not.</para>
 /// </remarks>
 public class DocumentAccessPermissionWriterGuardTests
 {
@@ -79,7 +85,18 @@ public class DocumentAccessPermissionWriterGuardTests
             "field-mapping-server-write-path-r1 task 022b: step 10 of the unified create. A document's value comes only from " +
             "CoreAncestorResolver.DecideNewDocumentAccessPermissionAsync, which decides it through " +
             "InheritedAccessPermission.DecideDocument (or DecideDocumentRaiseOnly where documents lack the record column), and " +
-            "is written with its record in the same create. The other three tables take their parents' value, as before."),
+            "is written with its record in the same create. #4311: a communication's too (RecordsOwnNarrowing). To Do and Event " +
+            "take their parents' value, as before."),
+        new Writer("src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs", "ApplyNewCommunicationAccessPermissionAsync",
+            "#4311: a NEW outbound communication's value, before its create, only from CoreAncestorResolver." +
+            "DecideNewDocumentAccessPermissionAsync (DecideDocument, or DecideDocumentRaiseOnly where communications lack the " +
+            "record column), with that decision's record in the same create."),
+        new Writer("src/server/api/Sprk.Bff.Api/Services/Communication/IncomingAssociationResolver.cs", "ApplyCoreAncestorStampsAsync",
+            "#4311: a communication NOT yet created (the inbound create's fields), from CoreAncestorResolver." +
+            "DecideNewDocumentAccessPermissionAsync with its record in the same create; #4311 F4-1: an existing one, from " +
+            "CoreAncestorResolver.DecideUpdatedDocumentAccessPermissionAsync (the same DecideDocument over its stored value and " +
+            "record and the parents it holds after the update), with its record in the same filing update. ApplyDecisionAsync " +
+            "still refreshes it after its write (RefreshInheritedAccessPermissionAsync) as a backstop."),
         new Writer("src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs", "StageEmbeddedAttachmentNarrowing",
             "Ontology task 177 review F1b (uac-r2 binding addition): a sent .eml embeds its attachments' bytes, so it is created " +
             "with the most restrictive OWN value of their source documents (unreadable = Restricted), only Limited or " +
@@ -87,10 +104,18 @@ public class DocumentAccessPermissionWriterGuardTests
             "own narrowing the reconciler's DecideDocument keeps as max(own, inherited) and never widens. " +
             "messaging-communication-app-r4 task 005 FR-09 (c) (owner 2026-12-08): MessageAttachmentMaterializer.MaterializeAsync " +
             "calls it for a Message attachment copy whose source the pre-flight found Restricted for copy, with Restricted only " +
-            "(the same value + NON-provisional record pair, in the copy's one create)."),
+            "(the same value + NON-provisional record pair, in the copy's one create). #3880: a group Message's attachment is then " +
+            "created through EmailDocumentFilingMirror.CreateFiling, whose decision keeps max(that own value, inherited)."),
+        new Writer("src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs", "StageReplySourceNarrowingAsync",
+            "#4311 F2-2 (owner ruling): a NEW reply/forward carries its source's narrowing (Limited or Restricted; unreadable = " +
+            "Restricted) as its OWN value, staged before ApplyNewCommunicationAccessPermissionAsync decides it (max(own, " +
+            "parents)). With the record column it goes through StageEmbeddedAttachmentNarrowing (value + OwnNarrowing record in " +
+            "the one create); it writes the value alone only where communications lack the record column or their column set " +
+            "cannot be read, so the decision's raise-only fallback keeps it. It only raises: never below a value already on the row."),
         new Writer("src/server/api/Sprk.Bff.Api/Services/Communication/EmailDocumentFilingMirror.CreateFiling.cs", "DecideAsync",
             "spaarkeai-word-add-in-r1 task 158 round 4a (uac-r2 create-path condition 4): an email's .eml and attachment documents " +
-            "created filed like their Resolved email. The value comes only from CoreAncestorResolver." +
+            "created filed like their Resolved email (#3880: and a group Message's attachment documents, like their Resolved " +
+            "message). The value comes only from CoreAncestorResolver." +
             "DecideNewDocumentAccessPermissionAsync (as BindInCreateAccessPermission), over the document's own staged value and its " +
             "staged parents, and is written with that decision's record in the same create; an undecided value leaves the document " +
             "unfiled with none of it written (condition 5)."),
@@ -99,18 +124,16 @@ public class DocumentAccessPermissionWriterGuardTests
     private static readonly IReadOnlyList<Writer> NonDocumentWriters = new[]
     {
         new Writer(Reconciler, "RunAsync",
-            "Task 173: To Do, Event and Communication. A document always goes to DecideDocumentAsync, including where " +
-            "documents lack the record column (TablesWithoutColumn): it is then raised only, never lowered."),
+            "Task 173: To Do and Event. A document or (#4311) a communication always goes to DecideDocumentAsync, including " +
+            "where its table lacks the record column (TablesWithoutColumn): it is then raised only, never lowered."),
         new Writer(Resolver, "RefreshInheritedAccessPermissionAsync",
-            "Task 173: To Do, Event and Communication. A document returns through RefreshDocumentAccessPermissionAsync before " +
-            "this write (InheritedAccessPermission.RecordsOwnNarrowing)."),
+            "Task 173: To Do and Event. A document or (#4311) a communication returns through " +
+            "RefreshDocumentAccessPermissionAsync before this write (InheritedAccessPermission.RecordsOwnNarrowing)."),
         new Writer("src/server/api/Sprk.Bff.Api/Services/Access/SecureRootInheritance.Cascade.cs", "WritePermissionAsync",
             "Task 175: work assignments and projects only (FollowParentsAsync throws for any other table)."),
-        new Writer("src/server/api/Sprk.Bff.Api/Services/Communication/IncomingAssociationResolver.cs", "ApplyCoreAncestorStampsAsync",
-            "Task 173: the communication being associated (CommunicationEntity)."),
         new Writer(Resolver, "StampAsync",
             "Task 189's fence (both overloads): the value comes from InheritedAccessPermissionAsync, which returns none for " +
-            "a document (RecordsOwnNarrowing), so the stamp path never writes one, whoever calls it. Pinned by " +
+            "a document or (#4311) a communication (RecordsOwnNarrowing), so the stamp path never writes one, whoever calls it. Pinned by " +
             "InheritedAccessPermissionStampTests."),
         new Writer(Resolver, "ApplyInheritedAccessPermissionAsync",
             "Task 189's fence: the same helper (its only caller today is the Office To Do create)."),
@@ -124,12 +147,20 @@ public class DocumentAccessPermissionWriterGuardTests
     private static readonly IReadOnlyList<(string File, string Name)> KnownAliases = new[]
     {
         ("src/server/api/Sprk.Bff.Api/Services/Dataverse/ParentLineage.cs", "Column"), // InheritedAccessPermission.Column
+        // Data-onboarding 015 slice 4b: the one definition, which InheritedAccessPermission.Column is assigned. Read-only (the shared
+        // column rule's narrowing and secure-root arms, refusals); a write through it is found by Key (\w*AccessPermissionColumn).
+        ("src/server/shared/Spaarke.Dataverse/Invariants/RecordColumnSets.cs", "AccessPermissionColumn"),
         ("src/server/api/Sprk.Bff.Api/Services/Access/SecureChildShareSynchronizer.cs", "AccessPermissionColumn"),
         ("src/server/api/Sprk.Bff.Api/Services/Access/SecureRootInheritance.cs", "AccessPermissionColumn"),
         ("src/server/shared/Spaarke.Dataverse/DataverseServiceClientImpl.cs", "AccessPermissionColumn"), // task 130
         // provisioning-r1 P2 (H11b freshness probe): read-only — a metadata discovery filter and messages; never a write key.
         ("src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/GuestExternalFlag/DataverseWebApiExternalAccessSwitchReader.cs",
             "AccessPermissionColumn"),
+        // #4344: constants assigned InheritedAccessPermission.Column. Read-only today (column lists and row reads); a write
+        // through any of them is found by Key (and by its bare name in its own file).
+        ("src/server/api/Sprk.Bff.Api/Infrastructure/ExternalAccess/ExternalDocumentNarrowing.cs", "AccessPermissionField"),
+        ("src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationOpenThreadGate.cs", "AccessPermissionField"),
+        ("src/server/api/Sprk.Bff.Api/Services/Finance/Submission/InvoiceSubmissionService.cs", "DocumentAccessPermission"),
     };
 
     [Fact(DisplayName = "Task 189: only the approved writers write a document's sprk_accesspermission (every writer is listed)")]
@@ -195,15 +226,22 @@ public class DocumentAccessPermissionWriterGuardTests
         Assert.Equal(
             new[]
             {
-                ("AddStyle", 0), ("AliasWrite", 0), ("AnonymousPayload", 0), ("ExpressionBodied", 0), ("GenericTuple", 0),
-                ("Initializer", 0), ("JsonWriter", 0), ("LocalFunction", 0), ("MultiLineInitializer", 0),
-                ("MultiLineInitializer", 1), ("Outer", 0), ("Outer", 1), ("QualifiedAlias", 0), ("Tuple", 0),
+                ("AddStyle", 0), ("AliasWrite", 0), ("AnonymousPayload", 0), ("ExpressionBodied", 0),
+                ("FieldAliasWrite", 0), // #4344: through a field constant assigned InheritedAccessPermission.Column
+                ("GenericTuple", 0), ("Initializer", 0), ("JsonWriter", 0),
+                ("LocalConstWrite", 0), // #4344: through a local const
+                ("LocalFunction", 0), ("MultiLineInitializer", 0), ("MultiLineInitializer", 1),
+                ("Nested", 0), // #4344: through the enclosing member's local const, in a nested local function
+                ("Outer", 0), ("Outer", 1), ("QualifiedAlias", 0), ("Tuple", 0),
             },
             sites.GroupBy(s => s.Member).SelectMany(g => g.Select((_, i) => (g.Key, i)))
                 .OrderBy(x => x.Key, StringComparer.Ordinal).ThenBy(x => x.i).ToArray());
 
+        // Must not fire: reads (through an alias and a local const too), and a name a local const holds in ANOTHER member.
         Assert.DoesNotContain(sites, s => s.Member is "Reads" or "NotWrites");
-        Assert.Equal(new[] { "AccessPermissionKey" }, AliasesIn(ControlSource.Split('\n')).ToArray());
+        // #4344: a field constant assigned InheritedAccessPermission.Column is inventoried; a local const is not (it is resolved
+        // in its member).
+        Assert.Equal(new[] { "AccessPermissionKey", "NarrowingKey" }, AliasesIn(ControlSource.Split('\n')).ToArray());
     }
 
     [Fact(DisplayName = "Task 189 guard control: an alias Key does not match is reported; the listed forms are matched")]
@@ -214,6 +252,14 @@ public class DocumentAccessPermissionWriterGuardTests
         Assert.True(KeyMatches("AccessPermissionColumn"));
         Assert.True(KeyMatches("DocumentAccessPermissionColumn"), "a prefixed name is matched (must not fire)");
         Assert.True(KeyMatches("SecureRootInheritance.AccessPermissionColumn"));
+        // Data-onboarding 015 slice 4b: the shared definition is a key, and a constant assigned it is an alias.
+        Assert.True(KeyMatches("Spaarke.Dataverse.Invariants.RecordColumnSets.AccessPermissionColumn"));
+        Assert.Equal(new[] { "SharedKey" },
+            AliasesIn(new[] { "    internal const string SharedKey = Spaarke.Dataverse.Invariants.RecordColumnSets.AccessPermissionColumn;" }).ToArray());
+        // #4344: the constants assigned InheritedAccessPermission.Column.
+        Assert.True(KeyMatches("ExternalDocumentNarrowing.AccessPermissionField"));
+        Assert.True(KeyMatches("DocumentAccessPermission"));
+        Assert.False(KeyMatches("DocumentAccessPermissionReason"), "a longer name is not the column constant");
     }
 
     /// <summary>True when an indexer write through <paramref name="name"/> is one the scan finds.</summary>
@@ -225,7 +271,8 @@ public class DocumentAccessPermissionWriterGuardTests
 
     /// <summary>The column as a key: its literal, or a constant that holds it (<see cref="KnownAliases"/>).</summary>
     private const string Key =
-        @"(?:""sprk_accesspermission""|(?:\w+\.)*InheritedAccessPermission\.Column|(?:\w+\.)*\w*AccessPermissionColumn\b)";
+        @"(?:""sprk_accesspermission""|(?:\w+\.)*InheritedAccessPermission\.Column|(?:\w+\.)*\w*AccessPermissionColumn\b" +
+        @"|(?:\w+\.)*(?:AccessPermissionField|DocumentAccessPermission)\b)";
 
     private static readonly Regex[] KeyedWrites =
     {
@@ -240,11 +287,29 @@ public class DocumentAccessPermissionWriterGuardTests
     private static readonly Regex MemberWrite =
         new(@"(?<![\w""])sprk_accesspermission\s*=(?![=>])", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
-    /// <summary>The bare constant inside the file that declares it (InheritedAccessPermission's own code).</summary>
-    private static readonly Regex BareColumnWrite = new(@"\[\s*Column\s*\]\s*=(?![=>])", RegexOptions.Compiled);
-
+    /// <summary>
+    /// A constant that holds the column: assigned its literal, (#4344) <c>InheritedAccessPermission.Column</c> or (data-onboarding
+    /// 015 slice 4b) <c>RecordColumnSets.AccessPermissionColumn</c>. A field or a local <c>const</c>; group 1 is its name.
+    /// </summary>
     private static readonly Regex Alias = new(
-        @"\b(?:const|static\s+readonly)\s+string\s+(\w+)\s*=\s*""sprk_accesspermission""\s*;", RegexOptions.Compiled);
+        @"\b(?:const|static\s+readonly)\s+string\s+(\w+)\s*=\s*(?:""sprk_accesspermission""|(?:\w+\.)*InheritedAccessPermission\.Column|(?:\w+\.)*RecordColumnSets\.AccessPermissionColumn)\s*;",
+        RegexOptions.Compiled);
+
+    /// <summary>
+    /// #4344: the write forms of <see cref="KeyedWrites"/> for a constant by its bare name, in the file that declares it (a
+    /// field: the whole file; a local <c>const</c>: its member, nested local functions included). Matched with strings blanked.
+    /// </summary>
+    private static Regex[] BareAliasWrites(string name)
+    {
+        var bareName = @"(?<![\w.])" + Regex.Escape(name) + @"\b";
+        return new Regex[]
+        {
+            new(@"\[\s*" + bareName + @"\s*\]\s*=(?![=>])"),
+            new(@"\.(?:Add|TryAdd|SetAttributeValue)\(\s*" + bareName + @"\s*,"),
+            new(@"(?:^|[{,])\s*\{\s*" + bareName + @"\s*,"),
+            new(@"\.Write\w*\(\s*" + bareName),
+        };
+    }
 
     /// <summary>A method, constructor or local function declaration: modifiers, a type, a name, an open parenthesis.</summary>
     private static readonly Regex Declaration = new(
@@ -261,37 +326,60 @@ public class DocumentAccessPermissionWriterGuardTests
     {
         var code = lines.Select(SourceScan.StripLineComment).ToList();
         var bare = code.Select(l => StringLiteral.Replace(l, "\"\"")).ToList();
-        var members = MembersByLine(bare);
-        var declaresColumn = lines.Any(l => Regex.IsMatch(l, @"\bconst\s+string\s+Column\s*=\s*""sprk_accesspermission"""));
+        var (members, frames) = MembersByLine(bare);
+        // #4344: each constant this file declares that holds the column, by its bare name, where it is in scope (InheritedAccessPermission's
+        // own "Column" included).
+        var declared = DeclaredAliases(code, frames)
+            .Select(a => (a.Frame, Writes: BareAliasWrites(a.Name)))
+            .ToList();
 
         for (var i = 0; i < code.Count; i++)
         {
-            var write = KeyedWrites.Any(r => r.IsMatch(code[i])) || MemberWrite.IsMatch(bare[i])
-                || (declaresColumn && BareColumnWrite.IsMatch(bare[i]));
+            var line = i;
+            var write = KeyedWrites.Any(r => r.IsMatch(code[line])) || MemberWrite.IsMatch(bare[line])
+                || declared.Any(a => (a.Frame is not { } frame || frames[line].Contains(frame))
+                                     && a.Writes.Any(r => r.IsMatch(bare[line])));
             if (write)
                 yield return new Site(file, members[i], i + 1, code[i].Trim());
         }
     }
 
-    private static IEnumerable<string> AliasesIn(IReadOnlyList<string> lines) =>
-        lines.Select(SourceScan.StripLineComment).SelectMany(l => Alias.Matches(l).Select(m => m.Groups[1].Value));
+    /// <summary>
+    /// The constants a file declares that hold the column: each name, and the member frame it is scoped to (<c>null</c> for a
+    /// field, which the whole file sees; a local <c>const</c>'s innermost member).
+    /// </summary>
+    private static IEnumerable<(string Name, int? Frame)> DeclaredAliases(IReadOnlyList<string> code, int[][] frames) =>
+        code.SelectMany((line, i) => Alias.Matches(line)
+            .Select(m => (m.Groups[1].Value, frames[i].Length == 0 ? (int?)null : frames[i][^1])));
+
+    /// <summary>The FIELD constants a file declares that hold the column (a local <c>const</c> is resolved in its member).</summary>
+    private static IEnumerable<string> AliasesIn(IReadOnlyList<string> lines)
+    {
+        var code = lines.Select(SourceScan.StripLineComment).ToList();
+        var (_, frames) = MembersByLine(code.Select(l => StringLiteral.Replace(l, "\"\"")).ToList());
+        return DeclaredAliases(code, frames).Where(a => a.Frame is null).Select(a => a.Name);
+    }
 
     /// <summary>
     /// The member each line belongs to: a declaration pushes its name; its body ends when the brace depth returns to where it
     /// was declared (or at its <c>;</c>, for an expression-bodied or abstract member). <paramref name="bare"/> has comments
-    /// removed and strings blanked, so their braces do not count.
+    /// removed and strings blanked, so their braces do not count. #4344: also each line's open members, outermost first, by an
+    /// id unique in the file (empty at type level), so a local <c>const</c> is resolved only inside the member that declares it.
     /// </summary>
-    private static string[] MembersByLine(IReadOnlyList<string> bare)
+    private static (string[] Members, int[][] Frames) MembersByLine(IReadOnlyList<string> bare)
     {
         var result = new string[bare.Count];
-        var stack = new List<(string Name, int Depth, bool Opened)>();
+        var frames = new int[bare.Count][];
+        var stack = new List<(string Name, int Depth, bool Opened, int Id)>();
         var depth = 0;
+        var nextId = 0;
         for (var i = 0; i < bare.Count; i++)
         {
             var line = bare[i];
             if (Declaration.Match(line) is { Success: true } declared)
-                stack.Add((declared.Groups["name"].Value, depth, false));
+                stack.Add((declared.Groups["name"].Value, depth, false, nextId++));
             result[i] = stack.Count > 0 ? stack[^1].Name : "(type level)";
+            frames[i] = stack.Select(f => f.Id).ToArray();
 
             foreach (var c in line)
             {
@@ -315,7 +403,7 @@ public class DocumentAccessPermissionWriterGuardTests
             }
         }
 
-        return result;
+        return (result, frames);
     }
 
     // The control source. It is never compiled; only the detector reads it.
@@ -376,9 +464,26 @@ public class DocumentAccessPermissionWriterGuardTests
 
             internal int ExpressionBodied(Entity e) => (e[InheritedAccessPermission.Column] = new OptionSetValue(1)) is null ? 0 : 1;
 
+            private const string NarrowingKey = Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column;
+
+            internal void FieldAliasWrite(Dictionary<string, object> update) { update[NarrowingKey] = 1; }
+
+            internal void LocalConstWrite(Dictionary<string, object> fields, Entity row)
+            {
+                const string column = "sprk_accesspermission";
+                fields[column] = new OptionSetValue(1);
+                const string key = InheritedAccessPermission.Column;
+                void Nested() => row.Attributes.Add(key, new OptionSetValue(2));
+                Nested();
+            }
+
             internal void Reads(Entity row, Dictionary<string, object> fields, List<string> columns)
             {
                 var stored = row["sprk_accesspermission"];
+                var viaAlias = row[NarrowingKey];
+                const string localKey = "sprk_accesspermission";
+                if (fields[localKey] == null) { }
+                columns.Add(localKey);
                 if (fields[InheritedAccessPermission.Column] == null) { }
                 var set = new ColumnSet("sprk_name", "sprk_accesspermission");
                 var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "sprk_accesspermission", "sprk_issecure" };
@@ -396,10 +501,12 @@ public class DocumentAccessPermissionWriterGuardTests
                 _logger.LogInformation("{Table}: sprk_accesspermission = {Value} {", table, value);
             }
 
-            internal void NotWrites(Dictionary<string, object> fields, AccessInheritance record)
+            internal void NotWrites(Dictionary<string, object> fields, AccessInheritance record, string column)
             {
                 fields[AccessInheritance.Column] = record.Serialize();
                 fields["sprk_accesspermissionreason"] = "x";
+                fields[column] = "x"; // another member's local const of this name is not in scope here
+                fields.Add(localKey, "x");
             }
         }
         """;

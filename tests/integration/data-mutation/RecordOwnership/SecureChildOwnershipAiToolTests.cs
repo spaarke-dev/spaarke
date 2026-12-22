@@ -4,10 +4,10 @@ using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
-using Sprk.Bff.Api.Services.Ai.Handoff;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Handlers;
+using Sprk.Bff.Api.Services.Ai.Handoff;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Tests.Services.Ai.Handlers;
@@ -76,10 +76,21 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
     private readonly List<(string Table, Guid Id, Dictionary<string, object?> Fields)> _appLockedWrites = new();
 
     /// <summary>#2799: the host's application writer (the route's request services; the chat tool's scope).</summary>
-    private IServiceProvider LockedWriteServices() =>
-        Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(
-            Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(
-                new Microsoft.Extensions.DependencyInjection.ServiceCollection(), _appOnly.Object));
+    /// Task 156c: with the email-document write gate the chat tool asks on a document's link change (fail closed without it),
+    /// over an app-only read that answers every document as linked to no communication (an ordinary document).
+    private IServiceProvider LockedWriteServices()
+    {
+        var services = Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(
+            new Microsoft.Extensions.DependencyInjection.ServiceCollection(), _appOnly.Object);
+        var unlinked = new Mock<IGenericEntityService>();
+        unlinked
+            .Setup(a => a.RetrieveAsync("sprk_document", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string table, Guid id, string[] _, CancellationToken _) => new Entity(table, id));
+        Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(
+            services, new Sprk.Bff.Api.Services.Communication.EmailDocumentWriteGate(
+                unlinked.Object, Microsoft.Extensions.Logging.Abstractions.NullLogger<Sprk.Bff.Api.Services.Communication.EmailDocumentWriteGate>.Instance));
+        return Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(services);
+    }
 
     public SecureChildOwnershipAiToolTests()
     {
@@ -793,6 +804,9 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
             ["sprk_analysisplaybook"] = "sprk_analysisplaybooks",
             // Task 031 fix round 1 (F3): the typed event route's event-type lookup target (user-owned live: Deep Read grants).
             ["sprk_eventtype_ref"] = "sprk_eventtype_refs",
+            // rules-engine task 408b (uac-r2 pass 1, F3): the IP module's right and family an event is filed under (IP task 015).
+            ["sprk_ipright"] = "sprk_iprights",
+            ["sprk_ipfamily"] = "sprk_ipfamilies",
         };
 
         /// <summary>
@@ -901,6 +915,9 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
                 ("sprk_regardinginvoice", "sprk_invoice", "sprk_RegardingInvoice"),
                 // #2091 (b): a communication's project filing (SecureChildLineage: sprk_communication.sprk_regardingproject).
                 ("sprk_regardingproject", "sprk_project", "sprk_RegardingProject"),
+                // spaarkeai-word-add-in-r1 task 157 fix round 1: the work assignment filing (live: docs/data-model/sprk_communication.md,
+                // sprk_RegardingWorkAssignment), which the Outlook dialog's Clear nulls with the other three typed lookups.
+                ("sprk_regardingworkassignment", "sprk_workassignment", "sprk_RegardingWorkAssignment"),
                 // #2110: a communication's thread — a lineage parent, not an ownership parent (SecureChildLineage).
                 ("sprk_communicationthread", "sprk_communicationthread", "sprk_CommunicationThread"),
                 // Field mapping task 045b: the communication's ADR-024 pair type (live: SpaarkeMaster sprk_Communication
@@ -916,6 +933,13 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
                 // Task 147 r1c (round 34 item 6): the document's event lookup is sprk_relatedevent / sprk_RelatedEvent
                 // (Spaarke.Dataverse.DocumentLinkFields, live metadata). There is NO sprk_event column on sprk_document.
                 ("sprk_relatedevent", "sprk_event", "sprk_RelatedEvent"),
+                // spaarkeai-word-add-in-r1 task 156c: the document's person filing and its identity links (DocumentLinkFields).
+                ("sprk_relatedcontact", "contact", "sprk_RelatedContact"),
+                // Task 156 fix: the related twins of the direct matter and project lookups (DocumentLinkFields schema names).
+                ("sprk_relatedmatter", "sprk_matter", "sprk_relatedmatter"),
+                ("sprk_relatedproject", "sprk_project", "sprk_relatedproject"),
+                ("sprk_parentdocument", "sprk_document", "sprk_ParentDocument"),
+                ("sprk_relatedcommunication", "sprk_communication", "sprk_RelatedCommunication"),
             },
             // Task 147 r1c: the remaining census create/re-file tables (live navigation-property casing).
             ["sprk_invoice"] = new[]
@@ -1041,12 +1065,19 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
                 ("sprk_regardingrecordtype", "sprk_recordtype_ref", "sprk_RegardingRecordType"),
                 // A person the event is assigned to — not a column the pair's readers match the pair against.
                 ("sprk_assignedto", "contact", "sprk_AssignedTo"),
+                // spaarke-rules-engine-r1 task 421: the engine Task's other two assignee slots (docs/data-model/sprk_event-related-tables.md:
+                // schema names sprk_AssignedTo1 and sprk_AssignedTo2, contact lookups).
+                ("sprk_assignedto1", "contact", "sprk_AssignedTo1"),
+                ("sprk_assignedto2", "contact", "sprk_AssignedTo2"),
                 // Field mapping task 017 (Phase 2d-1): an event filed under another event, an intermediate, so its I-1 stamp
                 // is derived (live navigation property: Spaarke.Dataverse.Models GetEventNavigationProperty).
                 ("sprk_regardingevent", "sprk_event", "sprk_RegardingEvent"),
                 // spaarke-rules-engine-r1 task 403: the engine's provenance self-lookup (task 300 script: schema sprk_SourceAction;
                 // live casing checked by task 700 when the column is applied).
                 ("sprk_sourceaction", "sprk_event", "sprk_SourceAction"),
+                // spaarke-rules-engine-r1 task 411c (R3): the engine's own right lookup (scripts/rules/Deploy-RulesEventSchema.ps1: schema
+                // sprk_EngineRight, a lookup to sprk_ipright; live casing checked by task 700 when the column is applied).
+                ("sprk_engineright", "sprk_ipright", "sprk_EngineRight"),
                 // Field mapping task 031: the typed event route's analysis regarding and event type (live navigation properties:
                 // Spaarke.Dataverse.Models GetEventNavigationProperty).
                 ("sprk_regardinganalysis", "sprk_analysis", "sprk_RegardingAnalysis"),
@@ -1056,6 +1087,10 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
                 ("sprk_regardingaccount", "account", "sprk_RegardingAccount"),
                 ("sprk_regardingcontact", "contact", "sprk_RegardingContact"),
                 ("sprk_eventtype_ref", "sprk_eventtype_ref", "sprk_EventType_Ref"),
+                // rules-engine task 408b (uac-r2 pass 1, F3): the IP right and family an event is filed under (IP task 015; the
+                // navigation names lower-case to the logical names, K7).
+                ("sprk_regardingipright", "sprk_ipright", "sprk_RegardingIPRight"),
+                ("sprk_regardingipfamily", "sprk_ipfamily", "sprk_RegardingIPFamily"),
             },
             // #2084 round 2: a Signal's core matter (sprk_signal.sprk_matter) and the rule it CITES (sprk_signal.sprk_policy).
             ["sprk_signal"] = new[]
@@ -1090,6 +1125,9 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
         };
 
         public HashSet<Guid> NoAppendTo { get; } = new();
+
+        /// <summary>Records the caller holds no Write on (RetrievePrincipalAccess leaves WriteAccess out; uac-r2 review B2).</summary>
+        public HashSet<Guid> NoWrite { get; } = new();
 
         /// <summary>
         /// Task 031 fix round 1 (F3): the caller's rights on EVERY row of a configuration table the typed routes bind, by entity
@@ -1351,6 +1389,8 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
                     : TableRights.TryGetValue(targetSet, out var shipped)
                         ? shipped
                         : "ReadAccess,WriteAccess,AppendAccess,AppendToAccess";
+                if (NoWrite.Contains(id))
+                    rights = string.Join(",", rights.Split(',').Where(r => r != "WriteAccess"));
                 return Ok(new { AccessRights = FullAccessOn.Contains(id) ? rights + ",DeleteAccess" : rights });
             }
 

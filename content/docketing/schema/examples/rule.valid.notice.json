@@ -17,8 +17,8 @@
   "hitPolicy": "Collect",
   "slot": "US-PAT-GRANT-NOTICE",
   "outcomes": [
-    { "type": "Notify", "gate": "Auto", "template": "PAT-GRANT-INTERNAL", "recipientRole": "RESPONSIBLE_ATTORNEY", "channel": "inApp" },
-    { "type": "Email", "gate": "Draft", "template": "PAT-GRANT-CLIENT", "recipientRole": "CLIENT_CONTACT", "external": true }
+    { "type": "Notify", "gate": "Auto", "template": "PAT-GRANT-INTERNAL", "recipientRole": "assignedAttorney1", "channel": "inApp" },
+    { "type": "Email", "gate": "Draft", "template": "PAT-GRANT-CLIENT", "recipientRole": "assignedToExternal", "external": true }
   ],
   "sources": [
     { "authorityCode": "35USC153", "part": "trigger", "locator": "35 U.S.C. 153" }

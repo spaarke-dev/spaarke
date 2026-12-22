@@ -4,7 +4,7 @@
     <title>Timeline endpoint (projected on read)</title>
     <phase>1 Phase 1 execution (workstream D)</phase>
     <gate>startable after 114, 400 and 418</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api and endpoints; new authenticated read endpoints under an interactive latency budget.</rigor-reason>
     <model-tier>sonnet</model-tier>

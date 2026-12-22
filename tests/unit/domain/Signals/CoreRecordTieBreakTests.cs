@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Signals;
 using Xunit;
@@ -77,7 +78,8 @@ public sealed class CoreRecordTieBreakTests
             CoreRecordTieBreak.PickAsync(stamps, direct, Probe, Read, CancellationToken.None);
     }
 
-    /// <summary>Every core table carries the four core lookups, as on spaarkedev1 for the service request's matter lookup.</summary>
+    /// <summary>A test world, not a schema claim: the service request carries matter and project lookups, the work assignment a
+    /// matter lookup, matter and project none. A test that needs another column adds it (the probe is what decides).</summary>
     private static World WithCoreLookups() =>
         new World()
             .Columns("sprk_servicerequest", "sprk_regardingmatter", "sprk_regardingproject")
@@ -192,6 +194,32 @@ public sealed class CoreRecordTieBreakTests
             .Row("sprk_servicerequest", ServiceRequest, ("sprk_regardingmatter", "sprk_matter", Matter))
             .Row("sprk_matter", Matter, ("sprk_regardingservicerequest", "sprk_servicerequest", ServiceRequest))
             .Row("sprk_workassignment", WorkAssignment, ("sprk_regardingmatter", "sprk_matter", OtherMatter));
+
+        (await world.PickAsync([MatterStamp, ServiceRequestStamp, WorkAssignmentStamp])).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task AChainOfCandidates_GroupsUnderTheTop()
+    {
+        // The work assignment is under the service request, which is under the matter: both yield, the matter is the one left.
+        var world = WithCoreLookups()
+            .Columns("sprk_workassignment", "sprk_regardingmatter", "sprk_regardingservicerequest")
+            .Row("sprk_servicerequest", ServiceRequest, ("sprk_regardingmatter", "sprk_matter", Matter))
+            .Row("sprk_workassignment", WorkAssignment, ("sprk_regardingservicerequest", "sprk_servicerequest", ServiceRequest));
+
+        (await world.PickAsync([WorkAssignmentStamp, ServiceRequestStamp, MatterStamp])).Should().Be(MatterStamp);
+    }
+
+    [Fact]
+    public async Task AThreeWayCycle_StaysUndecided()
+    {
+        // Matter -> service request -> work assignment -> matter: every candidate yields, none is left.
+        var world = WithCoreLookups()
+            .Columns("sprk_matter", "sprk_regardingservicerequest")
+            .Columns("sprk_servicerequest", "sprk_regardingworkassignment")
+            .Row("sprk_matter", Matter, ("sprk_regardingservicerequest", "sprk_servicerequest", ServiceRequest))
+            .Row("sprk_servicerequest", ServiceRequest, ("sprk_regardingworkassignment", "sprk_workassignment", WorkAssignment))
+            .Row("sprk_workassignment", WorkAssignment, ("sprk_regardingmatter", "sprk_matter", Matter));
 
         (await world.PickAsync([MatterStamp, ServiceRequestStamp, WorkAssignmentStamp])).Should().BeNull();
     }

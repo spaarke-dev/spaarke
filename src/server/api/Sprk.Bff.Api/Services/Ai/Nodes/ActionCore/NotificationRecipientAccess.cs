@@ -58,11 +58,14 @@ public enum NotificationRecipientDecision
 /// Information. <see cref="NotificationRecipientDecision.Unverified"/> is a fault (a read that throws or answers nothing, a record
 /// not found, a governing record that cannot be derived, an unverifiable wall), logged at Warning with ids and a reason code only,
 /// never a name, subject, email or UPN. Both withhold the notification. Only the caller's own cancellation propagates.</para>
-/// <para><b>Memo.</b> One instance lives for one seam call, and each caller makes one seam call per recipient, so an instance
-/// decides one (record, recipient) and nothing is shared across recipients. Within that decision a part read twice is read
-/// once (a Direct thread's row serves both its governing roots and the task 197b exception); a repeat ask of the same
-/// instance is answered from its kept settled answer. A fault is never kept, so a later ask re-reads. Nothing is cached
-/// across seam calls.</para>
+/// <para><b>Memo.</b> One instance lives for one lease: one seam call (<c>ActionSeam</c>, one recipient), or one emit of a producer that
+/// checks several recipients of one record (<c>CommunicationArrivedProducer</c>, <c>CommunicationRiActionService</c>). Sharing the instance
+/// across recipients is safe because every kept answer is keyed by the recipient (the settled answer per (record, recipient), the externality
+/// per recipient) and every per-record read is keyed by the record (its governing roots, a thread's row and participants, its external
+/// visibility), which does not depend on who is asking; one recipient's answer is never served for another. Within a decision a part read
+/// twice is read once (a Direct thread's row serves both its governing roots and the task 197b exception); a repeat ask of the same
+/// (record, recipient) is answered from its kept settled answer. A fault is never kept, so a later ask re-reads. Nothing is cached across
+/// leases.</para>
 /// <para><b>Seams.</b> <see cref="WallAsync"/> and <see cref="DirectThreadParticipantAsync"/> are virtual for tests of the
 /// composition; the tests also run the real guard, resolver and thread filing over a Dataverse-level fake.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <c>AssignTaskRecipientGate</c> asks a similar question
@@ -495,7 +498,7 @@ public class NotificationRecipientAccess
 
 /// <summary>
 /// #1548: one run's <see cref="NotificationRecipientAccess"/>, resolved from a scope of its own on first use, so a notification that
-/// names no record opens no scope. Its singleton owner (<c>ActionSeam</c>) holds one per call; disposing it disposes the scope.
+/// names no record opens no scope. Its singleton owners hold one per use and dispose it: <c>ActionSeam</c> one per call, and <c>CommunicationArrivedProducer</c> and <c>CommunicationRiActionService</c> (#4177) one per emit, shared by the recipients of one record. Disposing it disposes the scope.
 /// </summary>
 internal sealed class NotificationRecipientAccessLease : IDisposable
 {

@@ -212,7 +212,9 @@ public class RecordOwnerAssignmentCensusTests
             "Inbound attachment rows — owned like the email (the owner resolved before its create)."),
         new CensusEntry("MessageAttachmentMaterializer.cs", "sprk_document", 1, Disposition.Routed,
             "Chat attachment document — content of the message (ContentOf), resolved before the SPE upload; a refusal is "
-            + "a 409 rejection."),
+            + "a 409 rejection. #3880: a group message's attachment is created through EmailDocumentFilingMirror.CreateFiling, "
+            + "which, while the message is Resolved, replaces that owner with the resolver's ForChild answer for the document "
+            + "(filed like the message); a Direct message's keeps the ContentOf owner."),
         new CensusEntry("MessageAttachmentMaterializer.cs", "sprk_communicationattachment", 1, Disposition.Routed,
             "Chat attachment link row — content of the message, same owner as its document."),
         new CensusEntry("CommunicationParticipantIndexer.cs", "sprk_communicationparticipant", 1, Disposition.Routed,
@@ -333,6 +335,16 @@ public class RecordOwnerAssignmentCensusTests
             + "Docketing rule set with no record lookup, so its owner question is the row's own (RuleSetService.ContentOwnerContext: ForRow on the "
             + "hard-deny sprk_ruleset, the caller's object id as RequestedBy), asked of IRecordOwnershipResolver before any write; a refusal ends the "
             + "import with the resolver's own code and nothing is written (ReleaseImporterTests.OwnerRefused_NothingWritten). The answer is written with ApplyTo."),
+        // spaarke-rules-engine-r1 task 418: the docketing settings admin service (SystemAdmin + the docketing administrator marker).
+        new CensusEntry("DocketingSettingsService.cs", "sprk_policy", 1, Disposition.Routed,
+            "spaarke-rules-engine-r1 task 418: EnsureSeededAsync is the one DK-SETTINGS sprk_policy create, only when no Docketing-domain DK-SETTINGS "
+            + "policy exists (the seeder's fixed id, so a second policy is never made). The row has no record lookup, so it asks its own question "
+            + "(ForRow on sprk_policy, the caller as RequestedBy) of IRecordOwnershipResolver before any write; a refusal returns 409 "
+            + "owner_unresolved and nothing is written (DocketingSettingsServiceTests). The answer is written with ApplyTo."),
+        new CensusEntry("DocketingSettingsService.cs", "sprk_policyversion", 1, Disposition.Routed,
+            "spaarke-rules-engine-r1 task 418: CreateVersionAsync is the one settings-version create (the seeded v1 and each proposal, not in force "
+            + "until apply). It asks ForRow on sprk_policyversion with its policy (sprk_policy lookup) as the ownership parent and the caller as RequestedBy, refuses before any write (409 owner_unresolved), "
+            + "and writes the answer with ApplyTo."),
         new CensusEntry("ProcedureAssignmentService.cs", "sprk_policy", 1, Disposition.Routed,
             "ebilling-r1 task 089c: RecordRuleCreateAsync is the one record-rule sprk_policy create (a change rule's stage 2, after its set "
             + "exists). It asks the row's own question (ForChild: the record-scoped set is its parent, so the rule follows its record) with the "
@@ -397,6 +409,15 @@ public class RecordOwnerAssignmentCensusTests
             "transaction UpsertRequest of one sprk_invoicecorrection row (Corrected or Confirmed individually) built with a deterministic id",
             "ebilling-r1 task 101 part B1: ResolveOwnerAsync over the row's own question (RecordOwnershipContext.ForChild, the same one the "
             + "secure-child reconciler asks), applied with RecordOwnerResolution.ApplyTo; an unresolved owner refuses before the write, so nothing is created."),
+        // ── spaarke-rules-engine-r1 task 413a-2 (D4): sprk_rulesimulation is a writer-only registry table (CreatedOnlyByItsWriter); not a
+        // child table (uac-r2 review 10.2: no census, lineage or secure-role entry), so it is named here as its typed writer ──────────────
+        new UnscannedWriter("ChangeSetStore.cs",
+            "app-only create of one sprk_rulesimulation row (a recalculation change set) with a deterministic id from the run id",
+            "spaarke-rules-engine-r1 task 413a-2b (D6): ResolveOwnerAsync over RecordOwnershipContext.ForRulesChangeSet(sprk_rulesimulation) "
+            + "(ChangeSetStore.OwnerQuestionOf: no parent, no caller; the customer's restricted-content owner team above the application user's "
+            + "own business unit), asked at write time, applied with RecordOwnerResolution.ApplyTo; a refusal writes nothing. The report is a "
+            + "Stored File created through StoredFileService.CreateRulesChangeSetReportFileAsync, asked the same question for sprk_storedfile "
+            + "(RulesChangeSetOwnerCallerGuardTests)."),
         new UnscannedWriter("InvoiceAdjustmentService.cs",
             "transaction CreateRequest of one sprk_billingevent Adjustment line built with a deterministic id",
             "ebilling-r1 task 102: ResolveOwnerAsync ForParents over the invoice's one core record (secure-if-any), applied with "
@@ -4476,6 +4497,9 @@ public class RecordOwnerAssignmentCensusTests
         // spaarke-rules-engine-r1 Q-700-1: an Official rules release's files and row record the approving administrator (RequestedBy).
         new PersonBearingWriter("StoredFileService.cs", "OfficialRulesReleaseQuestionOf", "the approving administrator (requestedBy) of an Official rules release file"),
         new PersonBearingWriter("ReleaseImporter.cs", "OwnerQuestionOf", "the approving administrator (oid) of an Official rules release row"),
+        // spaarke-rules-engine-r1 413a-2b (D6): a rules change set's row and report record the person who started it (RequestedBy; none for a job).
+        new PersonBearingWriter("StoredFileService.cs", "RulesChangeSetQuestionOf", "the person who started a rules change set (requestedBy) of its report file"),
+        new PersonBearingWriter("ChangeSetStore.cs", "OwnerQuestionOf", "the person who started a rules change set (requestedBy) of its simulation row"),
         // ebilling-r1 task 089b: an override row records the calling billing admin (the owner question's RequestedBy, which ApplyTo stamps).
         new PersonBearingWriter("ProcedureAssignmentService.cs", "AssignmentCreateAsync", "the calling billing admin (oid) of an assignment, rule Exclude or rule change"),
         // ebilling-r1 task 089c: a change rule's record-scoped set, record rule and version record the calling billing admin too.

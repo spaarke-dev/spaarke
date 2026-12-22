@@ -55,7 +55,11 @@ public class RecordOwnershipResolverUnfileOwnerTests
             "the owner is written conditionally, at the version read after the change");
         resolution.ParentsUnchanged.Should().BeFalse();
         resolution.UnfiledContentFollows.Should().Be(
-            new Sprk.Bff.Api.Services.Communication.Access.UnfiledContentMove(FakeDirectory.ChildTeam, FakeDirectory.CustomerChildTeam),
+            new Sprk.Bff.Api.Services.Communication.Access.UnfiledContentMove(FakeDirectory.ChildTeam, FakeDirectory.CustomerChildTeam)
+            {
+                // #3880 (uac-r2 F1): the record it was filed to before the unfile, for its attachments still holding it alone.
+                MessageFilingBefore = new HashSet<(string Table, Guid Id)> { ("sprk_matter", MatterId) },
+            },
             "its content rows that had the matter team follow it (round 90 decision)");
         resolution.DirectUnfile.Should().BeNull();
     }
@@ -277,7 +281,11 @@ public class RecordOwnershipResolverUnfileOwnerTests
         Owner(directory).Should().Be(FakeDirectory.CustomerChildTeam, resolution.Reason);
         resolution.OwningTeamId.Should().Be(FakeDirectory.CustomerChildTeam);
         resolution.UnfiledContentFollows.Should().Be(
-            new Sprk.Bff.Api.Services.Communication.Access.UnfiledContentMove(FakeDirectory.ChildTeam, FakeDirectory.CustomerChildTeam),
+            new Sprk.Bff.Api.Services.Communication.Access.UnfiledContentMove(FakeDirectory.ChildTeam, FakeDirectory.CustomerChildTeam)
+            {
+                // #3880 (uac-r2 F1): the record it was filed to before the unfile, for its attachments still holding it alone.
+                MessageFilingBefore = new HashSet<(string Table, Guid Id)> { ("sprk_matter", MatterId) },
+            },
             "the move landed, so its content rows follow it");
     }
 

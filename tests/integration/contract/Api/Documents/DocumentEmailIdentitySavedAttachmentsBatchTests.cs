@@ -15,6 +15,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Tests.Services.Documents;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Documents;
@@ -31,7 +32,15 @@ namespace Sprk.Bff.Api.Tests.Api.Documents;
 /// </remarks>
 [Trait("status", "task-141-word-add-in-r1")]
 public class DocumentEmailIdentitySavedAttachmentsBatchTests
+    : SharedHostTest<DocumentEmailIdentityBatchHost>, IClassFixture<DocumentEmailIdentityBatchHost>
 {
+    // bff-test-host-sharing-r1 task 031: one host for the class. Each Run(..) states the doubles it used to hand to a host of its own
+    // (Fixture.Dataverse, Fixture.Identity, Fixture.Caller and Fixture.Use(..)); a test that runs twice sets them again for the second run.
+    public DocumentEmailIdentitySavedAttachmentsBatchTests(DocumentEmailIdentityBatchHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string Route = "/api/documents/resolve-email-identity";
     private const string MessageId = "<CAF0-141-batch@mail.example.com>";
 
@@ -58,7 +67,7 @@ public class DocumentEmailIdentitySavedAttachmentsBatchTests
 
     private sealed record Outcome(List<string> Names, int ExternalLookups);
 
-    private static async Task<Outcome> Run(int childCount, int? deniedChild = null)
+    private async Task<Outcome> Run(int childCount, int? deniedChild = null)
     {
         var emlId = Guid.NewGuid();
         var children = Enumerable.Range(0, childCount)
@@ -79,13 +88,9 @@ public class DocumentEmailIdentitySavedAttachmentsBatchTests
             .Setup(r => r.ResolveAsync(It.IsAny<ClaimsPrincipal?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(CallerSystemUserResolution.Resolved(Guid.Parse("14114114-0141-4141-8141-0000000005e1").ToString("D")));
 
-        using var host = Host(emlId, rights, children, services =>
-        {
-            services.RemoveAll<ISystemUserIdentityResolver>();
-            services.AddSingleton(identity.Object);
-            services.RemoveAll<ICallerSystemUserResolver>();
-            services.AddSingleton(caller.Object);
-        });
+        Fixture.Identity.Set(identity.Object);
+        Fixture.Caller.Set(caller.Object);
+        var host = Host(emlId, rights, children);
         var client = host.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
         var response = await client.PostAsJsonAsync(Route, new { internetMessageId = MessageId });
@@ -95,8 +100,8 @@ public class DocumentEmailIdentitySavedAttachmentsBatchTests
         return new Outcome(names, externalLookups);
     }
 
-    private static WebApplicationFactory<Program> Host(
-        Guid emlId, Dictionary<Guid, AccessRights> rights, DocumentEntity[] children, Action<IServiceCollection> configure)
+    private WebApplicationFactory<Program> Host(
+        Guid emlId, Dictionary<Guid, AccessRights> rights, DocumentEntity[] children)
     {
         var entityService = new Mock<IGenericEntityService>(MockBehavior.Strict);
         entityService
@@ -118,16 +123,11 @@ public class DocumentEmailIdentitySavedAttachmentsBatchTests
         var dataverse = new Mock<IDataverseService>();
         dataverse.Setup(d => d.GetDocumentsByParentAsync(emlId, It.IsAny<CancellationToken>())).ReturnsAsync(children);
 
-        var factory = new DocumentIdentityTestWebAppFactory(
+        Fixture.Dataverse.Set(dataverse.Object);
+        return Fixture.Use(
             // Placeholder: this route never reaches SharePoint Embedded.
             DocumentUrlIdentityResolutionTests.Spe(DocumentUrlIdentityResolutionTests.ResolvedFor("unused-drive", "unused-item")),
             entityService,
             accessSource);
-        return factory.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<IDataverseService>();
-            services.AddSingleton(dataverse.Object);
-            configure(services);
-        }));
     }
 }

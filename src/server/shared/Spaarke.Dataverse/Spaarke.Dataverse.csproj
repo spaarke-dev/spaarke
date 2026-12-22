@@ -40,6 +40,9 @@
          is not satisfiable any other way: the surrounding call is an HTTP request, and mocking that
          transport is banned by B1. -->
     <InternalsVisibleTo Include="Sprk.Bff.Api.Tests" />
+    <!-- data-onboarding task 015 slice 4a (uac-r2 pass 3): RecordColumnSets.NeverDerivedColumns is internal; the ArchTests'
+         IL reader pin needs a compiled must-fire fixture that reads it. -->
+    <InternalsVisibleTo Include="Spaarke.ArchTests" />
   </ItemGroup>
 
 </Project>

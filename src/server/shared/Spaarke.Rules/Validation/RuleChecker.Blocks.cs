@@ -23,6 +23,11 @@ internal sealed partial class RuleChecker
             {
                 var keyPointer = Child(Item("/members", i), "key");
                 Matches(members[i].Key, ContentPatterns.MemberKey, keyPointer, "member key");
+                if (_doc.RuleType != RuleType.Watch && string.Equals(members[i].Key, Evaluation.RuleTypes.WatchEvaluator.MemberKey, StringComparison.Ordinal))
+                {
+                    Error(DiagnosticCodes.MemberKeyReserved, keyPointer, "member key '" + members[i].Key + "' is the key of a watch item; the miss sweep would treat this deadline member as one and record no missed-date Action for it", members[i].Key);
+                }
+
                 if (!_memberKeys.Add(members[i].Key))
                 {
                     Error(DiagnosticCodes.DuplicateValue, keyPointer, "member key '" + members[i].Key + "' is used by more than one member", members[i].Key);
@@ -122,6 +127,20 @@ internal sealed partial class RuleChecker
         if (member.Reminders is not null)
         {
             ReminderSet(member.Reminders, Child(pointer, "reminders"));
+        }
+
+        CheckAssignees(member.Assignees, Child(pointer, "assignees"));
+    }
+
+    /// <summary>
+    /// Task 421: an assignee map names at least one slot (schema minProperties). The role codes themselves are a closed set the loader
+    /// already enforces (an unknown code, or a law-firm role, does not load: RV001). The cycle's map is checked by its loader.
+    /// </summary>
+    private void CheckAssignees(RuleTaskAssignees? assignees, string pointer)
+    {
+        if (assignees is { IsEmpty: true })
+        {
+            Error(DiagnosticCodes.LimitViolation, pointer, "an assignee map names at least one slot (assignedTo, assignedTo1, assignedTo2); leave it out to map none");
         }
     }
 
@@ -245,6 +264,8 @@ internal sealed partial class RuleChecker
         {
             ReminderSet(watch.Reminders, "/watch/reminders");
         }
+
+        CheckAssignees(watch.Assignees, "/watch/assignees");
     }
 
     /// <summary>

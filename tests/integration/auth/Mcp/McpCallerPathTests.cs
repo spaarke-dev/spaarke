@@ -348,6 +348,9 @@ public sealed class McpCallerPathTests
             ["spaarke_get_matter_summary"] = ["idempotencyKey", "matterId"], // r2 tasks 032a, 032c
             ["spaarke_compose_email"] = ["body", "cc", "matterId", "subject", "suggestedDocumentIds", "to"], // r2 task 040
             ["spaarke_send_email"] = ["attachmentDocumentIds", "body", "bodyFormat", "cc", "idempotencyKey", "regardingEntityType", "regardingId", "subject", "to"], // r2 task 040 (app-only)
+            ["spaarke_compute_deadlines"] = ["actionId", "asOfDate", "familyId", "rightId"], // rules-engine-r1 task 604
+            ["spaarke_list_applicable_rules"] = ["actionId", "asOfDate", "familyId", "rightId"], // rules-engine-r1 task 604
+            ["spaarke_explain_deadline"] = ["taskId"], // rules-engine-r1 task 604
         }, options => options.WithStrictOrdering());
     }
 

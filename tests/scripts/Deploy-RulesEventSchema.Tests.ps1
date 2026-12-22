@@ -75,7 +75,7 @@ BeforeAll {
     function New-Fake([hashtable]$SourceOptions = $null) {
         if (-not $SourceOptions) { $SourceOptions = [ordered]@{ 0 = 'User'; 1 = 'System'; 2 = 'Workflow'; 3 = 'External' } }
         $global:Fake = @{
-            Tables = @('sprk_event', 'sprk_document'); Keys = [System.Collections.Generic.List[object]]::new()
+            Tables = @('sprk_event', 'sprk_document', 'sprk_ipright'); Keys = [System.Collections.Generic.List[object]]::new()
             Calls = [System.Collections.Generic.List[string]]::new(); Writes = [System.Collections.Generic.List[string]]::new()
             Publishes = [System.Collections.Generic.List[string]]::new()
             Attrs = @{ 'sprk_event.sprk_source' = @{ Type = 'Picklist'; Options = @($SourceOptions.Keys | ForEach-Object { @{ Value = [int]$_; Label = $SourceOptions[$_] } }) } }
@@ -96,6 +96,9 @@ BeforeAll {
         sprk_blockid = 'String'; sprk_memberkey = 'String'; sprk_closuregroup = 'String'
         sprk_completionoutcome = 'Picklist'; sprk_intentkey = 'String'
         sprk_intakechannel = 'Picklist'; sprk_confidenceband = 'Picklist'; sprk_candidateid = 'String'
+        sprk_candidatepayload = 'Memo' # task 500b-1
+        sprk_officetimezone = 'String' # task 411-pre
+        sprk_engineright = 'Lookup' # task 411c S1 (R3)
     }
 }
 
@@ -157,6 +160,9 @@ Describe '-Apply: creates once, then is idempotent' {
         ($global:Fake.Attrs['sprk_event.sprk_confirmationstate'].Options | ForEach-Object { $_.Label }) | Should -Be @('Pending', 'Confirmed', 'Corrected', 'Auto-created', 'Dismissed')
         $global:Fake.Attrs['sprk_event.sprk_engineversion'].Max | Should -Be 50
         $global:Fake.Attrs['sprk_event.sprk_calendarversion'].Max | Should -Be 50
+        $global:Fake.Attrs['sprk_event.sprk_candidatepayload'].Max | Should -Be 100000 -Because 'CandidatePayload.MaxLength is the column width (task 500b-1)'
+        $global:Fake.Attrs['sprk_event.sprk_officetimezone'].Max | Should -Be 64 -Because 'EngineEventColumns.OfficeTimeZoneMaxLength is the column width (task 411-pre)'
+        $global:Fake.Attrs['sprk_event.sprk_engineright'].Target | Should -Be 'sprk_ipright' -Because 'the engine links a row to the RIGHT its run evaluated (task 411c, R3)'
         $global:Fake.Publishes.Count | Should -Be 1
         $global:Fake.Publishes[0] | Should -Be '<importexportxml><entities><entity>sprk_event</entity></entities></importexportxml>'
     }
@@ -177,7 +183,7 @@ Describe '-Apply: creates once, then is idempotent' {
         $r.Exit | Should -Be 0
         $global:Fake.Writes.Count | Should -Be 0 -Because 'every item exists'
         $r.Out | Should -Match 'created : 0'
-        $r.Out | Should -Match 'skipped : 22'
+        $r.Out | Should -Match 'skipped : 25' # 23 columns (task 500b-1 added sprk_candidatepayload, task 411-pre sprk_officetimezone, task 411c sprk_engineright), the key and the option
         $global:Fake.Publishes.Count | Should -Be 2 -Because 'a re-run publishes again so a first run whose publish did not finish is healed'
     }
 
@@ -219,6 +225,13 @@ Describe 'conflicts stop with exit 2 and write nothing further (must fire)' {
         $r.Exit | Should -Be 2
         $r.Out | Should -Match 'sprk_blockid already exists with type'
     }
+    It 'sprk_officetimezone already there as another type (task 411-pre)' {
+        New-Fake
+        $global:Fake.Attrs['sprk_event.sprk_officetimezone'] = @{ Type = 'Memo'; Max = 2000; Options = @() }
+        $r = Invoke-Script @{ Apply = $true }
+        $r.Exit | Should -Be 2
+        $r.Out | Should -Match 'sprk_officetimezone already exists with type'
+    }
     It 'an alternate key of the same name on other columns' {
         New-Fake
         $global:Fake.Keys.Add([pscustomobject]@{ SchemaName = 'sprk_event_intentkey'; KeyAttributes = @('sprk_rulekey'); EntityKeyIndexStatus = 'Active'; MetadataId = 'k' })
@@ -239,6 +252,40 @@ Describe '-Verify' {
         $r2 = Invoke-Script @{ Verify = $true }
         $r2.Exit | Should -Be 0
         $r2.Out | Should -Match 'PASS'
+    }
+}
+
+Describe 'sprk_engineright (task 411c S1, R3): an environment applied before it' {
+    It '-Verify names only the missing sprk_engineright, -Apply then creates only it, and -Verify passes (must fire, then must not fire)' {
+        New-Fake
+        $null = Invoke-Script @{ Apply = $true }
+        $global:Fake.Attrs.Remove('sprk_event.sprk_engineright')
+        $r = Invoke-Script @{ Verify = $true }
+        $r.Exit | Should -Be 1 -Because 'DEV was applied before the column, so -Verify reports it missing until the owner''s go'
+        $r.Out | Should -Match 'sprk_event.sprk_engineright does not exist'
+        $r.Out | Should -Not -Match 'sprk_event.sprk_rulekey does not exist'
+        $writes = $global:Fake.Writes.Count
+        $a = Invoke-Script @{ Apply = $true }
+        $a.Exit | Should -Be 0
+        $global:Fake.Writes.Count - $writes | Should -Be 1 -Because 'only the new lookup is created'
+        $global:Fake.Attrs['sprk_event.sprk_engineright'].Target | Should -Be 'sprk_ipright'
+        (Invoke-Script @{ Verify = $true }).Exit | Should -Be 0
+    }
+    It '-Apply refuses to create sprk_engineright where sprk_ipright does not exist (must fire)' {
+        New-Fake
+        $global:Fake.Tables = @('sprk_event', 'sprk_document')
+        $r = Invoke-Script @{ Apply = $true }
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match "Lookup target table 'sprk_ipright' for sprk_engineright does not exist"
+        $global:Fake.Attrs.ContainsKey('sprk_event.sprk_engineright') | Should -BeFalse
+    }
+    It '-Verify reports an sprk_engineright that targets another table (must fire)' {
+        New-Fake
+        $null = Invoke-Script @{ Apply = $true }
+        $global:Fake.Attrs['sprk_event.sprk_engineright'].Target = 'sprk_event'
+        $r = Invoke-Script @{ Verify = $true }
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match 'sprk_event.sprk_engineright does not target sprk_ipright'
     }
 }
 
@@ -409,5 +456,33 @@ Describe 'column list' {
         $names = @([regex]::Matches($script:Text, "Kind = '\w+'; Column = '(sprk_[a-z]+)'") | ForEach-Object { $_.Groups[1].Value }) + 'sprk_intentkey'
         @($names | Sort-Object) | Should -Be @(@($script:ExpectedColumns.Keys) | Sort-Object)
         $script:Text | Should -Match 'sprk_blockid'
+    }
+}
+
+Describe 'the completion outcome a user sees never says missed (owner decision 2026-12-14, task 411e)' {
+    It 'plans 100000004 as Date passed and no label says missed (must fire on the old label)' {
+        New-Fake
+        $r = Invoke-Script @{ Apply = $true }
+        $r.Exit | Should -Be 0
+        $options = @($global:Fake.Attrs['sprk_event.sprk_completionoutcome'].Options)
+        ($options | Where-Object { [int]$_.Value -eq 100000004 }).Label | Should -Be 'Date passed' -Because 'the value stays 100000004; only its label changed'
+        ($options | ForEach-Object { $_.Label }) | Should -Be @('Completed', 'Extended', 'Waived', 'Abandoned', 'Date passed', 'Closed by block', 'Not applicable')
+        @($options | Where-Object { $_.Label -match 'missed' }).Count | Should -Be 0
+        $script:Text | Should -Not -Match "'Missed'" -Because 'the script plans no label Missed'
+    }
+
+    It 'an environment still labelled Missed is reported by -Verify and stops -Apply with exit 2 (the script never relabels; DEV needs the owner''s go)' {
+        New-Fake
+        $null = Invoke-Script @{ Apply = $true }
+        $global:Fake.Attrs['sprk_event.sprk_completionoutcome'].Options = @(
+            @($global:Fake.Attrs['sprk_event.sprk_completionoutcome'].Options) | ForEach-Object {
+                if ([int]$_.Value -eq 100000004) { @{ Value = 100000004; Label = 'Missed' } } else { $_ } })
+        $verify = Invoke-Script @{ Verify = $true }
+        $verify.Exit | Should -Be 1
+        $verify.Out | Should -Match 'sprk_completionoutcome has options'
+        $writes = $global:Fake.Writes.Count
+        $apply = Invoke-Script @{ Apply = $true }
+        $apply.Exit | Should -Be 2
+        $global:Fake.Writes.Count | Should -Be $writes
     }
 }

@@ -1,33 +1,30 @@
 # Current task: spaarke-rules-engine-r1
 
-> State, not history. Checkpoint 2026-12-11 ~01:30Z (context at 86%). Worktree `C:\code_files\spaarke-wt-spaarke-rules-engine-r1`, branch `work/spaarke-rules-engine-r1`, pushed HEAD c80422e1cc. PR #3971 is READY FOR REVIEW (no longer draft), Auto-fix ON. **The OWNER SAID "you can merge #3971"** (2026-12-11), once CI is green and the review findings are fixed. The ontology-r1 gate is cleared at 61ad6e9751.
+> State, not history. Checkpoint 2026-12-19. Work runs in per-task worktrees cut from origin/master (the old main worktree `spaarke-wt-spaarke-rules-engine-r1`, branch `work/spaarke-rules-engine-r1`, is far behind master: do not build there). Owner direction: finish the project, run tasks in parallel where possible.
 
 ## Quick recovery
 
 | Field | Value |
 |---|---|
-| Activity | **Fixing the Codex review findings on #3971 before merging (owner OK to merge).** |
-| In flight | Two implementer agents, working uncommitted in this worktree: (1) opus, P1 `EvaluateActionJobHandler` retry: persist the plan before executing, resume the stored plan on redelivery, fail closed `rules.run.plan_lost`; (2) sonnet, P2 `ReleaseImporter` publish: a row-version-conditional Draft->Published write, so a lost race does not refresh appliedon (new code, e.g. `rules.release.concurrent_change`). |
-| Next action | When both agents report: review the diffs, build, run the Rules unit tests and the full ArchTests, and commit by path. Reply in both Codex inline threads (comment ids 4881709124 P1 and 4881709138 P2) with one line plus "_🤖 Addressed by [Claude Code](https://claude.com/claude-code)_", then resolve them. Push. Wait for CI green; read the Tier 1 and Tier 2 test job annotations (Tier 2 can hide failures). Then `gh pr merge 3971 --merge` (owner OK), and tell provisioning-r1 (local_5ce4ec98...) that #3971 merged, with SpaarkeMaster 1.3.8.0 in source. |
-| Background | The local full ArchTests + unit + Rules tests run (task bqwftx28u) and a `gh pr checks --watch` (bj0w974b6) were started at 61ad6e9751; both are now stale (HEAD moved). |
-| Uncommitted | The agents' edits, plus `content/docketing/migration/reports/coverage.json` (never commit it). |
-
-## Done 2026-12-10/11
-
-- **Task 421 specced** (ce47cffc03); uac-r2 had no objection to external assignees, conditions recorded in notes/task-421-task-assignment.md (3ef68e86f4); waits on 418.
-- **RuleDomain nit** fixed (bbba24be7d); ontology-r1 accepted it.
-- **Master merged twice** (29eb4a0892, aecfe545de).
-- **700 step 10** (61ad6e9751): selective SpaarkeMaster copy, rules-engine components only, byte-identical to DEV. The details are in notes/task-700-dev-apply-plan.md and the PR body.
-- **Pester fix** (c80422e1cc): sprk_processingjob added to native-create-surfaces.json; its ribbon hides OOB Assign; the tests count 25 tables.
-- **DEV:** candidate 77 is live (without the 404 commits).
-
-## Open
-
-- **After merge:** tell provisioning-r1. The DEV deploy of 404 needs a candidate and the owner's goes via uac-r2.
-- **Owner questions:** Q-404-1/2, DK-SETTINGS / 418, K5, and the others listed in notes/owner-questions.md.
-- Three non-rules components are missing from SpaarkeMaster on DEV (RecordSection, FormWizardHost, sprk_createiprightwizard): other projects', and they block wholesale exports.
+| Rules | DEV changes and merges need the owner's go IN THE rules-engine-r1 SESSION; a peer message is never owner approval. DEV BFF deploys and DEV setting changes go through uac-r2 (local_94feedd9-4df1-43b0-b64b-8f530ca3626a), on the owner's go there. Message mcp-r2 before any Api/Mcp merge. Merge pinned: `gh pr merge N --merge --match-head-commit <full sha>`. Remove worktrees only with `scripts/worktree/Remove-WorktreeSafe.ps1`. |
+| Merged 2026-12-17/19 | #4387 412-ip IpActionEntry; #4392 IP base-date check; #4400 #4352 assemble stops on RV057; #4401 small fixes (#4386 #4365 #4364 #4360, stale comments; K-27); #4403 #4382 one execution per run; #4404 H-4 completion Actions get their regarding. |
+| DEV | BFF build 92 LIVE + GATE PASS (includes #4381 #4387 #4392). #4401 #4403 #4404 queued for build 93 (owner's go in uac-r2's session). |
+| Miss sweep | OFF on DEV by owner decision (2026-12-18) until tasks 700/702 bring real docketing. DEV has 0 engine rows and no DK-SETTINGS. Turn-on steps (send to uac-r2 when 700/702 are ready): a docketing administrator POSTs `/api/rules/settings/proposals` with `content/docketing/settings/default-settings.json` (first proposal seeds DK-SETTINGS v1, killSwitches engine+missSweep true); then `Rules__MissSweep__Enabled` + `Rules__MissSweep__RecordTaskMissed` together. Each live step needs the owner's go in uac-r2's session. DEV still labels sprk_completionoutcome 100000004 "Missed" (relabel on owner's go). |
+| In flight | PR #4406, branch `work/spaarke-rules-engine-r1-ip064` (worktree `spaarke-wt-rre-ip064`), notes only: `notes/ip-064-answers.md` (answers to IP 064 R1-R9, owner decisions 2026-12-19, and the agreements with IP after them) + this checkpoint. NEXT ACTION: merge #4406 pinned to its head once CI is green, on the owner's go (asked, not yet answered). Agreed with IP: Will Lapse = IP stage written by W5; the automatic lapse = the IP job IpWillLapseSweep (design note to uac-r2 before build); outcome LAPSED; GraceEnd is already on RaiseRenewalIntent; the planner plans nothing after DO_NOT_RENEW/ABANDON (405). New engine work to add as a task: the BaseDateChanged(rightId, actionEventId) gateway signal giving an anchor-change recalculation change set (ties to H-3; uac-r2 reviews). |
+| Owner decisions 2026-12-19 | (1) 410 = engine decision route on a keyed DecisionRecordWriter entry, then W5 (exception to spec line 343; record under ADR tensions in design.md at 410 start). (2) Do not renew: one record Task for that period (created closed), later periods and their Tasks removed (cancel, not hard delete — confirm with owner if hard delete is wanted). (3) Do not pay / abandon: right status "Will Lapse" until due + grace passes, then the system auto-creates the Decision Record (no wizard) and lapses the right (no office confirmation; contract §3.4 step 7 MINOR). (4) HOLD keeps the instruction Task open. |
+| Owner questions open | The 6 drafts excluded since draft2 need a legal reading before the next full cut: SA123 on CN-DES-L3753, CN-PAT-L1400, CN-PAT-L1402, CN-UM-L3754 (which member t4 anchors on); SA231 on IL-DES-D3743/D3744 (conflicting expiry dates). Also: #4297 Copilot spot check; #4312 (ADR-002 WP-7) go; Q-510-1..3. |
+| Blocked | 405/406/410/603 on IP 062/063/064 merges (IP 062/063 W3 shape settled; 064 W5 shape in progress). 500b/501 on IP lineage. 415/416/417 on onboarding 056/063/014-016 and #4312. 702/703/705 on 700/701 and owner OK. |
+| Startable | #4361 (open-block reader >5,000 rows: needs a design read first); #4340 (ipmember runs, after IP 037b on master); #4402 (refuse job pass key `interactive`); 601 timeline UI (host placement with IP 041); H-3 only when recalculation re-evaluates engine Actions. |
+| For 405 (when it starts) | Correct the POML: map RaiseRenewal to W3 for the period row only (Tasks stay engine CreateTask intents); scope lines :25/:61/:135 per contract 1.5.0 renewalScope; drop the stale `POST /api/ip/engine/renewals` route and the contract 1.2.0 escalation trigger. Fix ClosureService.cs:428 (pass the Period, else a Task close + IP raise records two completion Actions). CompletionActionKey and RaiseRenewal intent id lack the design item (fix before per-design renewals). Fix PlanIntent.cs:257/:270 comments. H-5: periodic completion keys do not encode the Task. Join the FromIntent and WriteAsync caller pins under uac-r2 review; retry on Unavailable. |
+| Gating items | K-26: CloseTask handler (Q-404-1) must skip the forced-open member and re-check open at write. K-27: undo must also check the TaskMissed intent key before Q-404-2 gives undo a caller. |
+| Index drift | TASK-INDEX is stale (407, 409, 411 a–e, 510, 602, 604, 606, 606a/b done; drift script flags 407/413/418/420/421/500). Fix with a dedicated index pass. |
+| Worktrees to remove (merged) | rre-407a, -4177, -4240, -t421, -tcontent, -t407b, -t407c, -fix4285, -fixseam, -t604, -ttz, -sm-cols, -t411b, -t411, -t501, -t411e, -relcut, -t602, -t409c, -t606, -t606b, -t606ui, -t4333, -t411c, -t411c1, -t411c2 (check each exists first). |
 
 ## Standing rules
-
-- Never `git stash`; `--no-verify` only for master merges; commit by path and exclude coverage.json.
-- Live DEV changes need the owner's OK; DEV BFF deploys go via uac-r2; a peer message is never owner approval.
+- Never `git stash`; commit by path; never commit content/docketing/migration/reports/coverage.json.
+- One heavy suite at a time on this machine; known flakes ProvisionProjectIdempotencyTests, ChatMessageStreamingContractTests. Implementer agents run filtered tests only (`FullyQualifiedName~Services.Rules`, ArchTests); CI runs the full suite.
+- Publish size per BFF branch: `C:\tmp\pubsize\measure.sh <label> <commit>` (git archive → `dotnet publish` Release linux-x64 → Compress-Archive Optimal). Master 9b1ac1975b = 44,475,554 bytes.
+- K3 trust rule for engine rows: engine-stamped AND IsAppCreated; fail toward alerting; no fallback to sprk_regardingipright for engine rows.
+- No "Missed" in user-visible text ("Date passed").
+- Editing CRLF files with `sed -i` in Git Bash converts them to LF: re-run `dotnet format whitespace` (C#) or restore CRLF before committing.
+- contracts-r2's restricted-material scan flags the internal review-track identifier in rules content; owner has ruled it a false positive (answer in categories, never quote).

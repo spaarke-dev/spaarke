@@ -1,0 +1,48 @@
+{
+  "_definition": "1.0",
+  "kind": "datagrid",
+  "id": "5697ed77-9be7-431d-b786-ee03d2040e7d",
+  "name": "External record invoices",
+  "entity": "sprk_invoice",
+  "description": "The Invoices list on a Project or Matter in the external SPA record template (spaarke-SPA-external-access-platform-r4 D-25, #2960). sprk_configjson is the configJson member below, exactly as the shared DataGrid reads it. The SPA gives the grid its rows from the same module read the list always used (POST /api/v1/external/api/dataverse/fetch on sprk_invoice, filtered by the record's lookup) through the grid's rowSource, so the FetchXML here is not executed by the SPA; it is kept valid for any other host, and every attribute it selects is on the invoice module's ReadableColumns. The first layout cell is the grid's primary-name link, which opens the invoice record: its value is the invoice number, or the invoice name when the number is blank (the SPA sets that on the row). sprk_reviewdetail is drawn by the SPA (a host renderer): it shows text only while the invoice is In Review (the one gate in record/reviewDetail.ts). Export to Excel is off: it would re-run the FetchXML through the module path without the record's lookup filter.",
+  "configJson": {
+    "_version": "1.0",
+    "source": {
+      "type": "inline",
+      "fetchXml": "<fetch><entity name='sprk_invoice'><attribute name='sprk_invoiceid' /><attribute name='sprk_name' /><attribute name='sprk_invoicenumber' /><attribute name='sprk_invoicedate' /><attribute name='statuscode' /><attribute name='sprk_reviewdetail' /><attribute name='sprk_totalamount' /><order attribute='sprk_invoicedate' descending='true' /></entity></fetch>",
+      "layoutXml": "<grid name=\"result\" object=\"1\" jump=\"sprk_invoicenumber\" select=\"1\" icon=\"1\" preview=\"1\"><row name=\"result\" id=\"sprk_invoiceid\"><cell name=\"sprk_invoicenumber\" width=\"200\" /><cell name=\"statuscode\" width=\"150\" /><cell name=\"sprk_reviewdetail\" width=\"260\" /><cell name=\"sprk_totalamount\" width=\"140\" /></row></grid>"
+    },
+    "display": {
+      "title": "Invoices",
+      "emptyStateMessage": "No invoices for this record.",
+      "truncateWithTooltip": true
+    },
+    "rowOpen": {
+      "type": "formDialog"
+    },
+    "commandBar": {
+      "showDefaultCommands": {
+        "newRecord": false,
+        "refresh": false,
+        "exportExcel": false,
+        "delete": false,
+        "editColumns": false,
+        "editFilters": false
+      }
+    },
+    "columns": {
+      "sprk_invoicenumber": { "label": "Invoice", "width": 200 },
+      "statuscode": { "label": "Status", "width": 150 },
+      "sprk_reviewdetail": { "label": "Review detail", "width": 260 },
+      "sprk_totalamount": { "label": "Total", "width": 140, "renderer": "currency" },
+      "sprk_name": { "hidden": true },
+      "sprk_invoicedate": { "hidden": true }
+    },
+    "behavior": {
+      "selectionMode": "none",
+      "pageSize": 50,
+      "enableSorting": true,
+      "enableColumnResize": true
+    }
+  }
+}
