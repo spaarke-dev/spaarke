@@ -97,11 +97,15 @@ No form, view, ribbon, plugin, business rule, calculated or rollup column, or fl
 
 | Control | Setting | Where it is applied |
 |---|---|---|
-| Table privileges | Create, Write, Delete, Append and Assign: the BFF application user only. No user role is granted Read; the sweep and the delivery handler read with the application identity. | Task 700 (live apply, owner's go). The exact role entries are decided with uac-r2 at the 412 review. |
+| Table privileges | Create, Write, Delete, Append and Assign: the BFF application user only. **The owning principal needs Read at Basic** (Dataverse refuses an owner without it, "Read Privilege Check For Owner failed"; uac-r2 2026-12-22). Owners: a Task on a Secure matter -> the Secure Record Owners team (add the table to `config/secure-record-owner-role.json`); an ordinary Task -> either the Task's owner (then Read at Basic through a user role) or the customer's restricted-content owner team through a named context (the ProcedureTableSet / RulesChangeSetTables precedent; uac-r2 leans to the team, so no user role needs Read). Decided in 412 with uac-r2. No role gets Read above Basic. | Task 412 (owner choice), task 700 (grants, and a DEV create probe of each owner, with the owner's go in uac-r2's session). |
 | Owner | **A child of its Task** (uac-r2 rule 2, "stored outputs inherit the source record's access"). Owned through `IRecordOwnershipResolver` from the Task, which means the Secure Record team when the Task's matter is secure. | Task 412 (the writer). The table must also enter the owner census (`ChildTables`, `SecureChildLineage`) in the same change. |
 | Recipients | Every reminder and digest entry is built **per recipient after trimming** to the records that recipient can read (uac-r2 rule 1). This row stores no recipient list and no combined output. | Task 412 |
 | Writer-only in code | `RecordTableRules` registers the table with `GenericCreateRefused` and all of its columns writer-only, so the generic create path and the client guard refuse it. | Task 412 |
 | Field security | None. Nobody but the BFF holds Create or Write, so a column mask would add nothing. | n/a |
+| Follow the parent | Assign, Share and Reparent do not cascade, so when the Task's matter turns Secure or the Task is re-owned, the reminder rows must move with it: the table joins the ownership reconciler's child set, with must-fire tests for Secure-ing and for re-owning. | Task 412 |
+| Person routes | Snooze, suppress and override routes check the caller's own access to the Task, as the caller, before writing (Write, unless the owner rules Read). An unreadable Task answers exactly like an absent one (NFR-01). `sprk_createdbyperson` is the WhoAmI of the OBO token, never taken from the request body. | Task 412 |
+| Team recipients | Trimmed per member at send time. One member's snooze affects the others only if the owner rules a snooze is shared (open owner question); if it is per person, the person joins the key. | Task 412 |
+| Delivery log content | Ids and codes only: no rendered content and no recipient names. | Task 412 |
 
 ## Hand-offs
 

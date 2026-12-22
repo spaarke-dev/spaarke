@@ -82,3 +82,5 @@ Known limits:
 - No C# was changed, so there is no BFF build, publish-size delta or CVE scan.
 
 Scoped re-check (Sonnet) of c3af28bb63: no F-class finding in the script. Two doc F2s were fixed: the carry-over now clears the delivery columns and handles a taken key, and the stale notes lines were corrected. K2/K3 (not defects on a real path): the deferred list for a SystemRequired raise is not printed, because a new table holds no null rows and -Verify catches it; the fake count is always 0; -WhatIf prints no WOULD SET for an absent table.
+
+uac-r2: AGREE at fa1f3f11f0 (2026-12-22). Its five binding conditions for 412 and 700 are now in the doc Security section (follow-up commit): owner Read at Basic (Secure Record Owners team for Secure; team vs Task owner decided in 412), follow-the-parent reconciler child set, person routes check caller access as caller, team recipients trimmed per member, ids-only delivery log. Merge after #4427 lands and the owner gives the go.
