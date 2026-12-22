@@ -81,7 +81,7 @@ The Phase column follows spec scope. The date library and calendars (100, 103, 1
 | 403 | Event outcomes, task blocks, completion Actions, undo | 1 | ✅ [done] | 300, 305, 402 | W10a | true | opus / high | FULL | bff-api | FR-05, FR-07, FR-18 | startable after deps |
 | 404 | `UpdateField` allow-list, trust order and held changes | 1 | ✅ [done] | 010, 402 | W10a | true | opus / high | FULL | bff-api | FR-17, FR-18 | owner trust order (U-05) |
 | 405 | IP integration (split 2026-12-21 into 405a-d, notes/task-405-split.md) | 1 | 🔲 [open] | 109, 403 | gated | true | opus / high | FULL | bff-api | FR-04, FR-07, FR-18 | superseded by 405a-405d; branch from work/spaarke-ip-module-r1 |
-| 405a | Renewal periods to IP: RaiseRenewal outcome handler (W3) | 1 | 🔲 [open] | 109, 403, 412-ip | gated | false | opus / high | FULL | bff-api | FR-04, FR-18 | startable on work/spaarke-ip-module-r1 (832a536902) |
+| 405a | Renewal periods to IP: RaiseRenewal outcome handler (W3) | 1 | ✅ [done] | 109, 403, 412-ip | gated | false | opus / high | FULL | bff-api | FR-04, FR-18 | done e14733c86a (uac-r2 AGREE); on IP lineage, not on master |
 | 405b | IpRenewalCompletion intake; ClosureService period fix | 1 | 🔲 [open] | 405a | gated | true | opus / high | FULL | bff-api | FR-04, FR-07 | after 405a; IP raise type needed |
 | 405c | Planner follows the latest decision; Task reconcile | 1 | 🔲 [open] | 405a | gated | true | opus / high | FULL | bff-api | FR-04 | after 405a; design note D2/D3 |
 | 405d | Reinstatement re-planning (ASSET.REINSTATEMENT.RECORDED) | 1 | 🔲 [open] | 405c | gated | true | opus / high | FULL | bff-api | FR-04 | after 405c; design note D5 |

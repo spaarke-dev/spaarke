@@ -4,7 +4,7 @@
     <title>Renewal periods to IP: the RaiseRenewal outcome handler (W3)</title>
     <phase>1 Phase 1 execution (workstream D)</phase>
     <gate>Branch from work/spaarke-ip-module-r1 (owner 2026-12-20); lands on master after IP does</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>bff-api; a new engine write into IP rows (cross-project seam); uac-r2 two Opus passes.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -79,4 +79,12 @@
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
   </execution>
+  <notes>
+    Completed 2026-12-22 at e14733c86a on work/spaarke-rules-engine-r1-t405 (based on IP's branch, including IP 064h e74be0444e).
+    - What was built: the RaiseRenewal handler writes periods through IP's W3, and the zone is passed from PlanExecutor.OfficeZoneOf. A refused period refuses its own Tasks. The Q-IP-4043 Closed-right skip covers fresh runs and resumed runs. Claim holders are verified like run rows (creator-only, uac-r2 ruling). The caller guards are pinned.
+    - Reviews: one internal Opus pass, then uac-r2's two Opus passes and an Opus re-check. AGREE at e14733c86a; full ArchTests 3,915/0.
+    - Go-live condition: DEF-40 field security (lifecycle, office zone, grace end, due date, sprk_event.sprk_intentkey) must be on DEV before the caller runs there. That needs the owner's go through uac-r2.
+    - Details and the K list: notes/task-405a-renewal-periods.md.
+    rework: fix-round-4 task 405a
+  </notes>
 </task>
