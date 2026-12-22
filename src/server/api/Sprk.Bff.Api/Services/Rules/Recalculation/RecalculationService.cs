@@ -614,6 +614,17 @@ internal sealed class RecalculationService
             throw new InvalidOperationException($"{RecalculationCodes.ClaimUnavailable}: the claim-row create could not be decided; retry.");
         }
 
+        // Task 405a (uac-r2): claim holders are verified like run rows (the creator only: the matched Task itself, which a person may have edited,
+        // still holds it). One that is not is refused with the code, never reported as held.
+        if (created.Outcome == EngineEventCreateOutcome.ClaimHeld
+            && await _claims.FindClaimAsync(item.NewIntentId!, ct).ConfigureAwait(false) is { Verified: false } holder)
+        {
+            _logger.LogWarning(RulesExecutionEvents.ClaimHolderUnverified,
+                "[RULES-RECALC] run {RunId}: the claim for Task {TaskId} is held by row {HolderId}, which is not verified ({Code}).",
+                route.RunId, item.TaskId, holder.EventId, ExecutorCodes.ClaimHolderUnverified);
+            return new RecalculationClaimOutcome(item.TaskId!.Value, EngineEventCreateOutcome.Refused, null, ExecutorCodes.ClaimHolderUnverified);
+        }
+
         return new RecalculationClaimOutcome(item.TaskId!.Value, created.Outcome, created.EventId, created.Code);
     }
 

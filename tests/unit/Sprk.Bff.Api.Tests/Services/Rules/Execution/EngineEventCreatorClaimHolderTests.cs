@@ -13,9 +13,11 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Services.Rules.Execution;
 
 /// <summary>
-/// spaarke-rules-engine-r1 task 405a (uac-r2 pass 1): claim holders are verified like run rows. <see cref="EngineEventCreator.FindClaimAsync"/>
-/// marks a holder verified only when it is an engine row (origin Engine) created and last modified by this application for nobody
-/// (<see cref="RunRecorder.IntegrityOf"/>, the run row's check, reused); the executor refuses any other holder (RaiseRenewalHandlerTests).
+/// spaarke-rules-engine-r1 task 405a (uac-r2 pass 1, and its ruling on modifiedby): <see cref="EngineEventCreator.FindClaimAsync"/> marks a
+/// holder verified on its CREATOR only: an engine row (origin Engine) this application created for nobody (<see cref="RunRecorder.CreatedByApp"/>).
+/// People legitimately edit engine Tasks (a due date), so the last modifier never unverifies a holder; it only decides whether the holder is
+/// resumable (<see cref="RunRecorder.IntegrityOf"/> Intact, the run row's check, unchanged for run rows). Consumers refuse an unverified holder
+/// and treat a verified, non-resumable one as AlreadyApplied (RaiseRenewalHandlerTests, CompletionActionEnqueuerTests, UpdateFieldHandlerTests).
 /// </summary>
 public sealed class EngineEventCreatorClaimHolderTests
 {
@@ -62,6 +64,7 @@ public sealed class EngineEventCreatorClaimHolderTests
         var (holder, query) = await FindAsync(row, App);
 
         holder!.Verified.Should().BeTrue();
+        holder.Resumable.Should().BeTrue();
         holder.EventId.Should().Be(row.Id);
         query!.ColumnSet.Columns.Should().Contain([EngineEventColumns.Source, RunRecorder.CreatedByColumn, RunRecorder.ModifiedByColumn,
             RunRecorder.CreatedOnBehalfByColumn, RunRecorder.ModifiedOnBehalfByColumn]);
@@ -71,9 +74,20 @@ public sealed class EngineEventCreatorClaimHolderTests
     public async Task APersonWrittenHolder_IsNotVerified() =>
         (await FindAsync(Holder(Person, Person), App)).Holder!.Verified.Should().BeFalse();
 
-    [Theory(DisplayName = "405a must-fire: a holder created by a person, modified by a person, written on someone's behalf, not of Engine origin, or read with no known application identity is not verified")]
+    [Fact(DisplayName = "405a ruling on modifiedby (must not fire): an engine holder a person later edited (a moved due date) is still verified, and not resumable")]
+    public async Task APersonEditedEngineHolder_IsVerified_ButNotResumable()
+    {
+        var row = Holder(App, Person);
+        row[RunRecorder.ModifiedOnBehalfByColumn] = new EntityReference("systemuser", Person);
+
+        var holder = (await FindAsync(row, App)).Holder!;
+
+        holder.Verified.Should().BeTrue("the creator is the engine; a person's later edit is legitimate");
+        holder.Resumable.Should().BeFalse("it is AlreadyApplied: never resumed, its id never reused, its content never read");
+    }
+
+    [Theory(DisplayName = "405a must-fire: a holder created by a person, created on someone's behalf, not of Engine origin, or read with no known application identity is not verified (nor resumable)")]
     [InlineData("createdByPerson")]
-    [InlineData("modifiedByPerson")]
     [InlineData("onBehalfOf")]
     [InlineData("notEngineOrigin")]
     [InlineData("noAppIdentity")]
@@ -88,6 +102,17 @@ public sealed class EngineEventCreatorClaimHolderTests
             _ => (Holder(App, App), Guid.Empty),
         };
 
-        (await FindAsync(row, app)).Holder!.Verified.Should().BeFalse();
+        var holder = (await FindAsync(row, app)).Holder!;
+        holder.Verified.Should().BeFalse();
+        holder.Resumable.Should().BeFalse();
+    }
+
+    [Fact(DisplayName = "405a ruling on modifiedby: run rows keep the full check (RunRecorder.IntegrityOf is unchanged: a person's edit is ForeignModified)")]
+    public void RunRows_KeepTheFullCheck()
+    {
+        RunRecorder.IntegrityOf(Holder(App, Person), App).Should().Be(RunIntegrity.ForeignModified);
+        RunRecorder.IntegrityOf(Holder(App, App), App).Should().Be(RunIntegrity.Intact);
+        RunRecorder.CreatedByApp(Holder(App, Person), App).Should().BeTrue();
+        RunRecorder.CreatedByApp(Holder(Person, App), App).Should().BeFalse();
     }
 }

@@ -461,6 +461,7 @@ public sealed class TaskMissedTests
         [EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, forgery == "otherRight" ? OtherRight : MissWorld.Right),
         [CreateTaskHandler.TypeCodeColumn] = forgery == "otherType" ? "US.PAT.OA.MAILED" : TaskMissedAction.TypeCode,
         ["createdby"] = new EntityReference("systemuser", forgery == "person" ? MissWorld.Person : MissWorld.App),
+        ["modifiedby"] = new EntityReference("systemuser", forgery == "person" ? MissWorld.Person : MissWorld.App), // as Dataverse sets it on a create
     };
 
     /// <summary>The TaskMissed Actions the engine created for <paramref name="task"/>'s miss (the creator's rows; forged rows excluded).</summary>
@@ -515,6 +516,23 @@ public sealed class TaskMissedTests
 
         again.State.Should().Be(CompletionRecordState.Enqueued);
         again.ActionEventId.Should().Be(_world.MissedActions.Single().Id);
+    }
+
+    [Fact(DisplayName = "405a ruling on modifiedby (must not fire): the miss's own Action, changed by a person since, is AlreadyRecorded: never resumed, enqueued again or recorded beside")]
+    public async Task TheOwnClaim_ChangedByAPerson_IsAlreadyRecorded()
+    {
+        var task = DeadlineTask();
+        await _world.Actions().RecordMissAsync(new MissedTask(task.Id, Yesterday, MissRunId.For(task.Id, Yesterday)), "corr-411c2", null, CancellationToken.None);
+        var own = _world.MissedActions.Single();
+        own["modifiedby"] = new EntityReference("systemuser", MissWorld.Person);
+        var submitted = _world.Submitted.Count;
+
+        var again = await _world.Actions().RecordMissAsync(new MissedTask(task.Id, Yesterday, MissRunId.For(task.Id, Yesterday)), "corr-411c2", null, CancellationToken.None);
+
+        again.State.Should().Be(CompletionRecordState.AlreadyRecorded);
+        again.ActionEventId.Should().Be(own.Id);
+        _world.Submitted.Should().HaveCount(submitted, "a changed Action is never resumed");
+        _world.MissedActions.Should().ContainSingle("nothing is recorded beside it");
     }
 
     [Theory(DisplayName = "411c-2: a stamped release that cannot name the rule does not hold a TaskMissed back (recorded, toward alerting)")]

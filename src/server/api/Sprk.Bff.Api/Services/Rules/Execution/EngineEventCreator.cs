@@ -694,13 +694,26 @@ internal sealed class EngineEventCreator : IEngineEventCreator
         if (row is null)
             return null;
 
-        // Task 405a (uac-r2 pass 1): claim holders are verified like run rows (the run row's own K3 check, reused).
-        var app = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        return HolderOf(row, await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false));
+    }
+
+    /// <summary>
+    /// Task 405a (uac-r2 pass 1, and its ruling on modifiedby): the holder <paramref name="row"/> is, judged against <paramref name="app"/>.
+    /// Verified on the creator only: origin Engine and <see cref="Evaluation.RunRecorder.CreatedByApp"/> (people legitimately edit engine Tasks,
+    /// for example a due date). Resumable only when, besides, nobody else has modified it (<see cref="Evaluation.RunRecorder.IntegrityOf"/>
+    /// Intact, the run row's own check). Pure; <see cref="FindClaimAsync"/> is its production caller.
+    /// </summary>
+    internal static EngineClaimHolder HolderOf(Entity row, Guid app)
+    {
+        ArgumentNullException.ThrowIfNull(row);
         var verified = row.GetAttributeValue<OptionSetValue>(EngineEventColumns.Source)?.Value == EngineEventColumns.EngineSourceValue
-                       && Evaluation.RunRecorder.IntegrityOf(row, app) == Evaluation.RunIntegrity.Intact;
+                       && Evaluation.RunRecorder.CreatedByApp(row, app);
         return new EngineClaimHolder(row.Id, row.GetAttributeValue<string>(EngineEventColumns.RunId),
             row.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)?.Value)
-        { Verified = verified };
+        {
+            Verified = verified,
+            Resumable = verified && Evaluation.RunRecorder.IntegrityOf(row, app) == Evaluation.RunIntegrity.Intact,
+        };
     }
 
     /// <summary>
@@ -772,11 +785,19 @@ internal sealed record TaskAssigneeDecision(IReadOnlyDictionary<TaskAssigneeSlot
 internal sealed record EngineClaimHolder(Guid EventId, string? RunId, int? ConfirmationState)
 {
     /// <summary>
-    /// Task 405a (uac-r2 pass 1): the holder is verified like a run row (origin Engine, and <c>RunRecorder.IntegrityOf</c> Intact against this
-    /// application). Required, so every construction states it (fail closed: never a default); <see cref="EngineEventCreator.FindClaimAsync"/>
-    /// is the one production constructor. The executor refuses an unverified holder.
+    /// Task 405a (uac-r2 pass 1; ruling on modifiedby): the engine created the holder: origin Engine, created by this application, never on
+    /// anyone's behalf. The creator only: a person who later edits it (an engine Task's due date) does not unverify it. Required, so every
+    /// construction states it (fail closed: never a default); <see cref="EngineEventCreator.HolderOf"/> is the one production constructor. Every
+    /// consumer refuses (or, the TaskMissed sweep, treats as a squatter) an unverified holder.
     /// </summary>
     public required bool Verified { get; init; }
+
+    /// <summary>
+    /// Task 405a (ruling on modifiedby): <see cref="Verified"/>, and nobody but this application has modified it since. A verified holder that
+    /// is not resumable is AlreadyApplied: never resumed, its id never reused for a write, its content never read as input. Required (fail
+    /// closed).
+    /// </summary>
+    public required bool Resumable { get; init; }
 }
 
 /// <summary>

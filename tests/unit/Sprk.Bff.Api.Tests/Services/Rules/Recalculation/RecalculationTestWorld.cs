@@ -352,11 +352,8 @@ internal sealed class RecalculationWorld
         public Task<EngineClaimHolder?> FindClaimAsync(string intentKey, CancellationToken ct)
         {
             var row = world.Rows.Values.FirstOrDefault(r => r.GetAttributeValue<string>(EngineEventColumns.IntentKey) == intentKey);
-            return Task.FromResult(row is null
-                ? null
-                : new EngineClaimHolder(row.Id, row.GetAttributeValue<string>(EngineEventColumns.RunId),
-                    row.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)?.Value)
-                { Verified = true });
+            // Task 405a: the creator's own verdict on the stored row (creator only; resumable when nobody else modified it).
+            return Task.FromResult(row is null ? null : EngineEventCreator.HolderOf(row, App));
         }
 
         public Task<bool> ReleaseClaimAsync(EngineRunRoute route, Guid eventId, string intentKey, CancellationToken ct) =>

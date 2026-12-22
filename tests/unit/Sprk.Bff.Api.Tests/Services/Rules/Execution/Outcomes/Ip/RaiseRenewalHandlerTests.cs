@@ -435,6 +435,21 @@ public sealed class RaiseRenewalHandlerTests
         _dataverse.Transactions.Should().BeEmpty();
     }
 
+    [Fact(DisplayName = "405a F1 control (mutant M6): the cascade matches the period's own '/' members only: refusing period 1 never takes period 10's Task")]
+    public async Task ARefusedPeriod_NeverTakesAPeriodWhoseKeyMerelyStartsWithIts()
+    {
+        var refused = Intent(1);
+        var tenth = Intent(10);
+        var tenthDue = TaskOf(tenth, "due");
+
+        var result = await Executor(new RefusingRenewal(refused.IntentId, IpRenewalPeriodRules.RightClosedCode))
+            .ExecuteAsync(Request(Plan(refused, tenth, tenthDue)), CancellationToken.None);
+
+        var byId = result.Intents!.ToDictionary(o => o.IntentId);
+        byId[refused.IntentId].State.Should().Be(nameof(IntentState.Refused));
+        byId[tenthDue.IntentId].State.Should().Be(nameof(IntentState.Applied), "'period:10/due' does not start with 'period:1/'");
+    }
+
     [Fact(DisplayName = "405a F1 must-not-fire: a period W3 writes keeps its Tasks")]
     public async Task AWrittenPeriod_KeepsItsTasks()
     {
@@ -534,6 +549,24 @@ public sealed class RaiseRenewalHandlerTests
 
         result.Intents!.Single().State.Should().Be(nameof(IntentState.Applied));
         _dataverse.Renewals.Should().ContainSingle();
+        _executorLog.Events.Should().NotContain(e => e.Id == RulesExecutionEvents.ClaimHolderUnverified.Id);
+    }
+
+    [Fact(DisplayName = "405a ruling on modifiedby (must not fire): this run's /due Task, whose due date a person moved, is AlreadyApplied: verified, never refused, never applied again")]
+    public async Task APersonMovedDueDate_IsAlreadyApplied_NeverRefusedOrResumed()
+    {
+        var period = Intent(4);
+        var due = TaskOf(period, "due");
+        var taskId = Guid.NewGuid();
+        _claims.Rows[due.IntentId] = (taskId, Run, null!);
+        _claims.Changed.Add(due.IntentId);
+
+        var result = await Executor().ExecuteAsync(Request(Plan(period, due)), CancellationToken.None);
+
+        result.State.Should().Be(PlanExecutionState.Executed);
+        result.Intents![0].State.Should().Be(nameof(IntentState.Applied), "the period itself is unaffected");
+        result.Intents[1].Should().Match<IntentOutcome>(o => o.State == nameof(IntentState.AlreadyApplied) && o.Code == null);
+        _claims.Rows[due.IntentId].Id.Should().Be(taskId, "the person's Task is left as it is");
         _executorLog.Events.Should().NotContain(e => e.Id == RulesExecutionEvents.ClaimHolderUnverified.Id);
     }
 
@@ -813,8 +846,11 @@ public sealed class RaiseRenewalHandlerTests
     {
         public ConcurrentDictionary<string, (Guid Id, Guid Run, EngineEventCreate Create)> Rows { get; } = new();
 
-        /// <summary>Intent keys whose holder is not verified like a run row (FindClaimAsync's verdict).</summary>
+        /// <summary>Intent keys whose holder is not verified like a run row (FindClaimAsync's verdict: a person created it).</summary>
         public HashSet<string> Unverified { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>Intent keys whose verified holder a person has changed since (not resumable).</summary>
+        public HashSet<string> Changed { get; } = new(StringComparer.Ordinal);
 
         public Task<EngineEventCreateResult> CreateAsync(EngineRunRoute route, EngineEventCreate create, string? correlationId, CancellationToken ct)
         {
@@ -826,7 +862,7 @@ public sealed class RaiseRenewalHandlerTests
         }
 
         public Task<EngineClaimHolder?> FindClaimAsync(string intentKey, CancellationToken ct) =>
-            Task.FromResult(Rows.TryGetValue(intentKey, out var row) ? new EngineClaimHolder(row.Id, row.Run.ToString("D"), null) { Verified = !Unverified.Contains(intentKey) } : null);
+            Task.FromResult(Rows.TryGetValue(intentKey, out var row) ? new EngineClaimHolder(row.Id, row.Run.ToString("D"), null) { Verified = !Unverified.Contains(intentKey), Resumable = !Unverified.Contains(intentKey) && !Changed.Contains(intentKey) } : null);
 
         public Task<bool> ReleaseClaimAsync(EngineRunRoute route, Guid eventId, string intentKey, CancellationToken ct) =>
             Task.FromResult(Rows.TryGetValue(intentKey, out var row) && row.Id == eventId && Rows.TryRemove(intentKey, out _));

@@ -21,8 +21,13 @@ namespace Spaarke.ArchTests;
 /// <item><c>RaiseRenewalHandler.ApplyAsync</c> is called directly by no method, and no method constructs a <c>RaiseRenewalHandler</c> (DI
 /// activates it);</item>
 /// <item>an <c>OutcomeContext</c> is constructed, cloned (<c>with</c>) and its init members set only by <c>PlanExecutor.RunIntentAsync</c>,
-/// which sets only <c>ClaimEventId</c> (the record's own generated members aside).</item>
+/// which sets only <c>ClaimEventId</c>; inside <c>OutcomeContext</c> itself only its compiler-generated members are exempt, so a factory
+/// written there is reported (uac-r2 re-check hardening);</item>
+/// <item><c>PlanExecutor.RunIntentAsync</c> is called only by <c>PlanExecutor.ExecuteAsync</c>, and <c>PlanExecutor.ApplyAsync</c> only by
+/// <c>RunIntentAsync</c>.</item>
 /// </list>
+/// Not covered: <c>dynamic</c>, reflection, and callers outside the BFF assembly. <c>CompensateAsync</c> callers are not pinned (K: a no-op for
+/// RaiseRenewal).
 /// Each pin is a full signature, never a type or a name. Enforced by: this guard (ArchTests, Stop hook and CI), with must-fire controls (a
 /// forged intent through the interface, through the concrete class resolved from DI and through a constructed handler; a sibling method of an
 /// allowed caller, which fails if the shared matcher is ever widened to a whole class) and must-not-fire controls (the executor in the real
@@ -50,6 +55,23 @@ public sealed class RulesOutcomeHandlerCallerGuardTests
     internal static readonly MemberSig ExecutorRunIntent = Sig(Executor, "RunIntentAsync", Request, Route, "Spaarke.Rules.Plans.PlanIntent",
         "Spaarke.Rules.Model.ContentGate", HandlerInterface, Token);
 
+    /// <summary>The one caller of <see cref="ExecutorRunIntent"/>.</summary>
+    internal static readonly MemberSig ExecutorExecute = Sig(Executor, "ExecuteAsync", Request, Token);
+
+    /// <summary>The record's own compiler-generated members (clone, copy constructor, equality, accessors), read from the BFF: the only
+    /// members inside <c>OutcomeContext</c> that may build or set one.</summary>
+    internal static IReadOnlySet<string> GeneratedContextMembers { get; } = ReadGeneratedContextMembers();
+
+    private static IReadOnlySet<string> ReadGeneratedContextMembers()
+    {
+        using var module = Bff();
+        return module.GetType(Context).Methods
+            .Where(m => m.Name.StartsWith('<')
+                        || m.CustomAttributes.Any(a => a.AttributeType.FullName == "System.Runtime.CompilerServices.CompilerGeneratedAttribute"))
+            .Select(m => SigOf(m).ToString())
+            .ToHashSet(StringComparer.Ordinal);
+    }
+
     /// <summary>What <see cref="ExecutorRunIntent"/> may do to an <c>OutcomeContext</c>: build it, and <c>with { ClaimEventId = ... }</c>.</summary>
     private static readonly IReadOnlySet<string> AllowedContextMembers = new HashSet<string>(StringComparer.Ordinal) { ".ctor", "<Clone>$", "set_ClaimEventId" };
 
@@ -58,11 +80,13 @@ public sealed class RulesOutcomeHandlerCallerGuardTests
     {
         var problems = IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, HandlerApply, new HashSet<MemberSig> { ExecutorApply }, callers);
         problems.AddRange(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, RenewalApply, new HashSet<MemberSig>()));
+        problems.AddRange(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, ExecutorRunIntent, new HashSet<MemberSig> { ExecutorExecute }, callers));
+        problems.AddRange(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, ExecutorApply, new HashSet<MemberSig> { ExecutorRunIntent }, callers));
         problems.AddRange(references
             .Where(r => r.TargetType == RenewalHandler && r.TargetName == ".ctor")
             .Select(r => $"{r.Source} constructs {RenewalHandler} ({r.Opcode}); allowed: none (DI activates it)"));
         problems.AddRange(references
-            .Where(r => r.TargetType == Context && r.Outer != Context
+            .Where(r => r.TargetType == Context && !(r.Outer == Context && GeneratedContextMembers.Contains(r.Source))
                         && (r.TargetName is ".ctor" or "<Clone>$" || r.TargetName.StartsWith("set_", StringComparison.Ordinal))
                         && !(r.Source == ExecutorRunIntent.ToString() && AllowedContextMembers.Contains(r.TargetName)))
             .Select(r => $"{r.Source} references {r.Target} ({r.Opcode}); allowed: {ExecutorRunIntent} building it or setting ClaimEventId"));
@@ -113,6 +137,21 @@ public sealed class RulesOutcomeHandlerCallerGuardTests
 
         Assert.Contains(problems, p => p.StartsWith($"{Widening}::{nameof(PinWideningControl.Sibling)}(", StringComparison.Ordinal));
         Assert.DoesNotContain(problems, p => p.StartsWith($"{Widening}::{nameof(PinWideningControl.Allowed)}(", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "405a hardening (must fire): a hand-written factory inside OutcomeContext is reported; its generated clone is not")]
+    public void AFactoryInsideTheContextIsReported()
+    {
+        var clone = GeneratedContextMembers.Single(m => m.StartsWith($"{Context}::<Clone>$(", StringComparison.Ordinal));
+        var copy = $"{Context}::.ctor({Context})";
+        Assert.Contains(copy, GeneratedContextMembers); // the copy constructor <Clone>$ calls is generated, so the real assembly passes
+        var forged = new Reference(Context, $"{Context}::Forge({Request})", Context, ".ctor", $"{Context}::.ctor({Request},x)", "Newobj", null);
+        var generated = new Reference(Context, clone, Context, ".ctor", copy, "Newobj", null);
+
+        var problems = Problems([forged, generated]);
+
+        Assert.Contains(problems, p => p.StartsWith($"{Context}::Forge(", StringComparison.Ordinal));
+        Assert.DoesNotContain(problems, p => p.StartsWith(clone, StringComparison.Ordinal));
     }
 
     private const string Probes = "Spaarke.ArchTests.RaiseRenewalForgedIntentProbes";

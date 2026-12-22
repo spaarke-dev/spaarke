@@ -12,6 +12,7 @@ using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Store;
 
 namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
@@ -875,7 +876,18 @@ internal sealed class CompletionActionEnqueuer
                 break;
             case EngineEventCreateOutcome.ClaimHeld:
                 var holder = await _creator.FindClaimAsync(key, ct).ConfigureAwait(false);
-                var ours = holder?.RunId is { } run && string.Equals(run, route.RunId.ToString("D"), StringComparison.OrdinalIgnoreCase);
+                if (holder is { Verified: false })
+                {
+                    // Task 405a (uac-r2): claim holders are verified like run rows. One that is not is refused; its id is never reused.
+                    _logger.LogWarning(RulesExecutionEvents.ClaimHolderUnverified,
+                        "[RULES-COMPLETION] Task {TaskId}: its completion claim is held by row {HolderId}, which is not verified ({Code}); nothing recorded.",
+                        outcome.TaskEventId, holder.EventId, ExecutorCodes.ClaimHolderUnverified);
+                    return new CompletionRecordResult(CompletionRecordState.Refused, ExecutorCodes.ClaimHolderUnverified);
+                }
+
+                // Task 405a (ruling on modifiedby): this run's holder, changed by a person since, is already recorded: never resumed or reused.
+                var ours = holder?.RunId is { } run && string.Equals(run, route.RunId.ToString("D"), StringComparison.OrdinalIgnoreCase)
+                           && holder.Resumable;
                 if (!ours || holder!.EventId == Guid.Empty)
                 {
                     _logger.LogInformation("[RULES-COMPLETION] Task {TaskId}: its completion Action is already recorded ({ActionId}); nothing new.",
@@ -1027,7 +1039,20 @@ internal sealed class CompletionActionEnqueuer
                 break;
             case EngineEventCreateOutcome.ClaimHeld:
                 var holder = await _creator.FindClaimAsync(key, ct).ConfigureAwait(false);
-                var verdict = holder is null ? HolderVerdict.Untrusted : await HolderVerdictOfAsync(holder, route, parent, rightId, app, ct).ConfigureAwait(false);
+
+                // Task 405a: a holder that is not verified is a squatter, handled as E-1 handles one (coded, counted, recorded beside), never
+                // trusted. Refusing would let a person's row at the key suppress the miss, which E-1 forbids.
+                var verdict = holder is null or { Verified: false }
+                    ? HolderVerdict.Untrusted
+                    : await HolderVerdictOfAsync(holder, route, parent, rightId, app, ct).ConfigureAwait(false);
+                if (verdict is HolderVerdict.Own or HolderVerdict.RightChanged && holder is { Resumable: false })
+                {
+                    // Task 405a (ruling on modifiedby): this miss's own Action (by identity), changed by a person since: already recorded. Never
+                    // reused, and its right is not read as input. A re-keyed row of another kind fails the identity check above: never this.
+                    _logger.LogInformation("[RULES-MISSED] Task {TaskId}: its TaskMissed Action {ActionId} was changed since it was recorded; nothing new.",
+                        miss.TaskEventId, holder.EventId);
+                    return new CompletionRecordResult(CompletionRecordState.AlreadyRecorded, null, holder.EventId);
+                }
                 if (verdict == HolderVerdict.Own)
                 {
                     actionEventId = holder!.EventId;

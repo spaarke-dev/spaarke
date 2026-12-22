@@ -379,6 +379,7 @@ internal sealed class MissWorld
                 [EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, create.EngineRightId),
                 [EngineEventColumns.ConfirmationState] = new OptionSetValue((int)create.Confirmation),
                 ["createdby"] = new EntityReference("systemuser", world.AppIdentity),
+                ["modifiedby"] = new EntityReference("systemuser", world.AppIdentity),
                 ["createdon"] = new DateTime(2027, 3, 10, 5, 0, 0, DateTimeKind.Utc).AddSeconds(Created.Count),
                 ["versionnumber"] = 1L,
             };
@@ -392,8 +393,8 @@ internal sealed class MissWorld
         public Task<EngineClaimHolder?> FindClaimAsync(string intentKey, CancellationToken ct)
         {
             var row = world.Rows.Values.FirstOrDefault(r => r.GetAttributeValue<string>(EngineEventColumns.IntentKey) == intentKey);
-            return System.Threading.Tasks.Task.FromResult(row is null ? null
-                : new EngineClaimHolder(row.Id, row.GetAttributeValue<string>(EngineEventColumns.RunId), row.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)?.Value) { Verified = true });
+            // Task 405a: the creator's own verdict on the stored row (creator only; resumable when nobody else modified it).
+            return System.Threading.Tasks.Task.FromResult(row is null ? null : EngineEventCreator.HolderOf(row, world.AppIdentity));
         }
 
         public Task<bool> ReleaseClaimAsync(EngineRunRoute route, Guid eventId, string intentKey, CancellationToken ct) =>

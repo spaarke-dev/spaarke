@@ -441,6 +441,25 @@ public class RecalculationServiceTests
         world.EngineRows.Should().HaveCount(rows);
     }
 
+    [Fact(DisplayName = "405a (uac-r2): a claim held by a row a person edited is still held; one a person CREATED is refused claim_holder_unverified")]
+    public async Task AClaimHolder_IsVerifiedOnItsCreatorOnly()
+    {
+        var world = await DocketAsync();
+        var set = await world.ComputeAsync(RecalcRun, V2(), W.Release2);
+        var first = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        var claim = world.Rows[first.Claims.Single().ClaimEventId!.Value];
+
+        claim["modifiedby"] = new EntityReference("systemuser", W.Person);
+        (await world.Service().ApplyAsync(set, null, CancellationToken.None)).Claims.Single().Outcome
+            .Should().Be(EngineEventCreateOutcome.ClaimHeld, "must not fire: a person's later edit leaves the engine's claim verified");
+
+        claim["createdby"] = new EntityReference("systemuser", W.Person);
+        var refused = (await world.Service().ApplyAsync(set, null, CancellationToken.None)).Claims.Single();
+        refused.Outcome.Should().Be(EngineEventCreateOutcome.Refused, "must fire: a holder a person created is never trusted");
+        refused.Code.Should().Be(ExecutorCodes.ClaimHolderUnverified);
+        refused.ClaimEventId.Should().BeNull();
+    }
+
     // ── Negative: a manual due date is not overwritten; a value changed since compute is held ──
 
     [Fact]

@@ -58,7 +58,8 @@ Branch `work/spaarke-rules-engine-r1-t405`, based on `work/spaarke-ip-module-r1`
   Must-fire controls: a forged intent through the interface (`with { Intent = ... }`), through the concrete class resolved from DI, and through a constructed handler. A sibling-method control fails if the shared matcher is ever widened to a whole class. Must-not-fire: the executor in the real assembly.
 - **Pass 1, claim holders are verified like run rows.** `EngineEventCreator.FindClaimAsync` reads the origin and the creator columns. It marks a holder verified only when the origin is Engine and `RunRecorder.IntegrityOf` against the app identity is Intact (the existing K3 helper, reused). `PlanExecutor` refuses an unverified holder with `rules.exec.claim_holder_unverified`, logs it at Warning with ids and code only under event id 50530, and never treats it as applied.
   - 50530 opens the rules execution range, 50530–50539, because the evaluation range is full.
-  - `EngineClaimHolder.Verified` is a `required` init member with no default (fail closed), so the compiler makes every construction state it. The 11 test fakes set `Verified = true` for genuine holders. `FindClaimAsync` is the one production constructor and sets it from the check.
+  - `EngineClaimHolder.Verified` is a `required` init member with no default (fail closed), so the compiler makes every construction state it. `FindClaimAsync` is the one production constructor and sets it from the check.
+  - **Superseded by the creator-only ruling below** (uac-r2 re-check of a223f8f2e4): Verified now reads the creator only.
   - The other callers of `FindClaimAsync` (`CreateAsync`, `ReleaseClaimAsync`, `CompletionActionEnqueuer`) are unchanged; this check is on the executor's claim-held path only.
 
 ### Re-review checks
@@ -75,6 +76,44 @@ Seeded checks (each file restored byte-identical, checked with `cmp`):
 | Rules seam and auth (NotifyOutcome, NoticeGroup, FactResolver, InteractiveAuth, TimelineAuth) | 115 passed, 0 failed |
 | ArchTests | 3907 passed, 0 failed (8 new in `RulesOutcomeHandlerCallerGuardTests`) |
 | `dotnet format whitespace` on the changed files | clean |
+
+## uac-r2 re-check of a223f8f2e4 (CHANGES): changes in this head
+
+- **Ruling on modifiedby: the creator only.** People legitimately edit engine Tasks (a moved due date). `EngineEventCreator.HolderOf(row, app)` (pure; `FindClaimAsync` is its production caller) sets:
+  - `Verified` = origin Engine and `RunRecorder.CreatedByApp` (createdby = the app, createdonbehalfby empty). modifiedby is not read.
+  - `Resumable` (a new `required` member, fail closed) = Verified and `RunRecorder.IntegrityOf` Intact (nobody else modified it).
+  - `RunRecorder.IntegrityOf` is unchanged, so run rows keep the full check. `CreatedByApp` sits beside it.
+  - A verified holder that is not resumable is AlreadyApplied: never resumed, its id never reused for a write, its content never read as input.
+- **Every ClaimHeld / FindClaimAsync consumer, and how it now handles Verified and Resumable:**
+
+  | Consumer | Unverified holder | Verified, not resumable (a person changed it) |
+  |---|---|---|
+  | `PlanExecutor.RunIntentAsync` | Refused `rules.exec.claim_holder_unverified`, Warning (50530), ids and code only | This run's holder: AlreadyApplied, never applied again. Another run's: AlreadyApplied, as before |
+  | `CompletionActionEnqueuer.RecordAsync` (completion Action) | Refused with the code, Warning (50530); its id is never reused and nothing is enqueued (item 1, was AlreadyRecorded or a reused id) | AlreadyRecorded, never enqueued again |
+  | `CompletionActionEnqueuer.RecordMissAsync` (TaskMissed) | Treated as a squatter, as E-1 already handles one (coded `claim_untrusted`, counted, the miss's own Action found by its run or recorded beside). Refusing would let a person's row at the key suppress the miss, which E-1 forbids | After the identity check (run, source Action, type): AlreadyRecorded, never enqueued again, and its right is not used. A re-keyed row of another kind fails the identity check and is a squatter |
+  | `HeldFieldChange.RaiseAsync` | Now calls `FindClaimAsync` on ClaimHeld (item 2: it used the create result's id). Refused with the code, Warning (50530); the id is never reported | AlreadyRaised with the holder's id (reported only; the acceptance re-reads and verifies the held change itself) |
+  | `RecalculationService.ClaimAsync` | Now calls `FindClaimAsync` on ClaimHeld. Refused with the code, Warning (50530), no id | ClaimHeld, as before. The matched Task itself holds the key when the version did not change, and a person may have moved its due date |
+  | `EngineEventCreator.CreateAsync` | Exempt: the producer passes the holder's id on and decides nothing | Same |
+  | `EngineEventCreator.ReleaseClaimAsync` | Exempt: it deletes only the row this delivery's own Created answer returned, of this run | Same |
+
+- **Item 2, the shape.** The consumers call `FindClaimAsync` (the review's second option) rather than a new member on `EngineEventCreateResult`. That keeps the create result, its 33 construction sites and the creator's contract unchanged, and every consumer reads one verdict from one place.
+- **Guard for reads: `EngineClaimHolderVerifiedGuardTests` (ArchTests, IL).** Every BFF method that calls the creator's `CreateAsync` or `FindClaimAsync` must read `EngineClaimHolder.Verified` in the same method (async state machines count as their method). The two exemptions above are listed by full signature, and each must still exist and still reach a holder.
+  - Must fire: probes that take a FindClaimAsync holder's id, or a ClaimHeld id, without reading Verified.
+  - Must not fire: a probe that reads it, and the real assembly. The scan must also see the executor, HeldFieldChange and Recalculation consumers.
+  - Not covered: `dynamic`, reflection, and a consumer that reads Verified but then ignores it.
+- **402 C1 guard widened (for uac-r2 to review).** `EngineEventWriterCallerGuardTests` pinned RecalculationService's use of the engine routes to the claim create alone (413a-3). Recalculation now also calls `FindClaimAsync`, an app-only read, so the pin lists exactly CreateAsync and FindClaimAsync. ReleaseClaimAsync (a delete) and the writer's update routes stay excluded. The guard's own text says uac-r2 reviews this entry.
+- **Item 4, mutant M6.** `ARefusedPeriod_NeverTakesAPeriodWhoseKeyMerelyStartsWithIts` refuses Intent(1) and asserts that TaskOf(Intent(10), "due") is Applied.
+- **Hardening (`RulesOutcomeHandlerCallerGuardTests`).**
+  - `PlanExecutor.RunIntentAsync` is pinned to `ExecuteAsync` as its one caller, and `PlanExecutor.ApplyAsync` to `RunIntentAsync`.
+  - Inside `OutcomeContext`, only its compiler-generated members (read from the BFF) may build or set one. A hand-written factory there is reported (must-fire control), while the generated clone is not.
+  - The summary now says: not covered: `dynamic`, reflection.
+- **Test doubles.**
+  - The fakes that hold real rows use the creator's own `HolderOf` instead of a hard-coded verdict: HeldStore (UpdateFieldHandlerTests), the recalculation ClaimTable and MissWorld. Where verification is under test, the stores take per-key `Unverified` and `Changed` sets (RaiseRenewalHandlerTests, CompletionActionEnqueuerTests).
+  - Other test data was brought in line with what Dataverse stores. HeldStore now keeps choices as `OptionSetValue`. MissWorld rows and the forged-holder rows now carry `modifiedby`, as a create sets it.
+- **Seeded checks** (each file restored and compared with `cmp`):
+  - Item 1 and item 2: the Verified refusal was removed from the enqueuer's completion path and from HeldFieldChange. The two must-fire tests failed, and the guard reported both methods.
+  - Creator-only: Verified was put back on `IntegrityOf` Intact. 4 must-not-fire tests failed: the creator, Recalculation, HeldFieldChange and the TaskMissed path.
+  - M6: the "/" was dropped from the cascade prefix, and the new control failed.
 
 ## Placement justification (bff-extensions)
 
@@ -141,11 +180,14 @@ These are classified from the files involved, not by running the base commit. No
 - **K5, `sprk_lifecycle` is natively editable.** It is not field-secured, and IP User holds Write, so a person can set a right Closed (skipping its rules) or un-Close it. The engine depends on it for Q-IP-4043. It goes on the DEF-40 field-security list (#4405) together with `sprk_intentkey` (the claim key), which is natively updatable too. Claim holders are now verified like run rows, but field security is still the fix.
 - **K6, an orphaned claim when a resumed plan meets a now-Closed right.** The resume completes without executing, so a claim that an earlier delivery took for an intent it had not finished (an Applied claim row with no effect, or a Task row) stays as it is. Nothing releases it, because the run is complete. It is visible on the run (stored Execution plus the SubjectInactive diagnostic).
 - **K7, the resume via M1a is equivalent.** The 1b path forces the right, so it meets the same check. No action.
+- **K8, the claim key rests on field security.** A verified holder is one the engine created. Its key (`sprk_event.sprk_intentkey`) is natively updatable today, so a person could re-key an engine row onto another intent's key. That row would pass as verified, and the intent would be AlreadyApplied (never resumed, its id never reused), so the effect is suppressed. Nothing is written from it. The safety rests on DEF-40 field security on `sprk_intentkey` (#4405; the live-step condition below).
+- **K9, `CompensateAsync` callers are not pinned.** It is a no-op for RaiseRenewal (IP owns undoing its rows), and the executor is its one caller today.
+- **K10, a null holder after a collision reports AlreadyApplied.** The claim row was deleted between the create's collision and the read, so there is nothing to verify, resume or reuse.
 - **K4, the event-id range is now full.** 50519 is the last id of the documented rules-evaluation range (50500–50519). The executor's first id opens 50530–50539 (`RulesExecutionEvents`).
 
 ## Live-step condition
 
-- **DEF-40 field security before 405a's caller goes live.** Field security on `sprk_ipright.sprk_lifecycle`, the renewal row's office zone (`sprk_officetimezone`), grace end (`sprk_graceperiodend`), due date (`sprk_duedate`), and `sprk_event.sprk_intentkey` is applied on DEV before 405a's caller goes live (#4405; K5).
+- **DEF-40 field security before 405a's caller goes live.** Field security on `sprk_ipright.sprk_lifecycle`, the renewal row's office zone (`sprk_officetimezone`), grace end (`sprk_graceperiodend`), due date (`sprk_duedate`), and `sprk_event.sprk_intentkey` is applied on DEV before 405a's caller goes live (#4405; K5). Verifying a claim holder on its creator only (the modifiedby ruling) depends on `sprk_intentkey` being field-secured (K8).
 
 ## IP 064h merge (origin/work/spaarke-ip-module-r1 at e74be0444e)
 

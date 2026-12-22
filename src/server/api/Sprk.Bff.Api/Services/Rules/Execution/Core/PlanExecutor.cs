@@ -226,6 +226,12 @@ internal sealed class PlanExecutor : IPlanExecutor
 
             case EngineEventCreateOutcome.ClaimHeld:
                 var ours = holder?.RunId is { } runId && string.Equals(runId, request.RunId.ToString("D"), StringComparison.OrdinalIgnoreCase);
+
+                // Task 405a (uac-r2 ruling on modifiedby): this run's holder, changed by a person since (an engine Task whose due date was
+                // moved), is AlreadyApplied: never resumed, its id never reused, its content never read.
+                if (ours && holder is { Resumable: false })
+                    return (false, Outcome(intent, gate, IntentState.AlreadyApplied, null, holder.EventId));
+
                 if (!ours || mode is null)
                     return (false, Outcome(intent, gate, ours ? HeldState(gate, mode) : IntentState.AlreadyApplied, null, holder?.EventId ?? claim.EventId));
 

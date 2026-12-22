@@ -151,10 +151,24 @@ internal sealed class HeldFieldChange
             IsTask = true, // task 404: a HeldFieldChange Task follows Assigned To (owner 2026-12-10)
         };
         var created = await _creator.CreateAsync(route, create, request.CorrelationId, ct).ConfigureAwait(false);
+        EngineClaimHolder? holder = null;
+        if (created.Outcome == EngineEventCreateOutcome.ClaimHeld)
+        {
+            // Task 405a (uac-r2): claim holders are verified like run rows. One that is not is refused with the code; its id is never reported.
+            holder = await _creator.FindClaimAsync(key, ct).ConfigureAwait(false);
+            if (holder is { Verified: false })
+            {
+                _logger.LogWarning(RulesExecutionEvents.ClaimHolderUnverified,
+                    "[RULES-FIELD] Held change for event {TargetId}, run {RunId}: its claim is held by row {HolderId}, which is not verified ({Code}).",
+                    request.TargetId, route.RunId, holder.EventId, ExecutorCodes.ClaimHolderUnverified);
+                return new HeldFieldChangeResult(HeldFieldChangeOutcome.Refused, null, ExecutorCodes.ClaimHolderUnverified);
+            }
+        }
+
         var result = created.Outcome switch
         {
             EngineEventCreateOutcome.Created => new HeldFieldChangeResult(HeldFieldChangeOutcome.Raised, created.EventId),
-            EngineEventCreateOutcome.ClaimHeld => new HeldFieldChangeResult(HeldFieldChangeOutcome.AlreadyRaised, created.EventId),
+            EngineEventCreateOutcome.ClaimHeld => new HeldFieldChangeResult(HeldFieldChangeOutcome.AlreadyRaised, holder?.EventId ?? created.EventId),
             EngineEventCreateOutcome.Refused => new HeldFieldChangeResult(HeldFieldChangeOutcome.Refused, null, created.Code),
             _ => new HeldFieldChangeResult(HeldFieldChangeOutcome.Unavailable, null, created.Code),
         };

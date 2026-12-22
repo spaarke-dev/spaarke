@@ -49,12 +49,14 @@ public class EngineEventWriterCallerGuardTests
         // The guard is armed: the executor itself is found calling the create route.
         Assert.Contains(Callers(BffTypes.Value), c => c.Type.FullName!.StartsWith(EngineNamespace + ".Core", StringComparison.Ordinal));
 
-        // Task 413a-3: the named exemption is real (recalculation is found calling the create route), and it is the claim create alone.
+        // Task 413a-3: the named exemption is real (recalculation is found calling the create route), and it is the claim create alone, plus
+        // (task 405a, uac-r2 re-check of a223f8f2e4 item 2) the app-only READ of a claim's holder, so a holder a person created is refused.
+        // Never the release (a delete) or the writer's update routes. uac-r2 reviews this widening.
         var recalculation = Callers(BffTypes.Value).Where(c => AllowedOutsideTheEngine.Contains(c.Type)).ToArray();
         Assert.NotEmpty(recalculation);
         Assert.All(IlCallScan.MethodReferences(AllowedOutsideTheEngine.SelectMany(IlCallScan.WithNested))
                 .Where(r => Routes.Contains(r.Target.DeclaringType) && r.Target.Name is not ".ctor"),
-            r => Assert.Equal(nameof(IEngineEventCreator.CreateAsync), r.Target.Name));
+            r => Assert.Contains(r.Target.Name, new[] { nameof(IEngineEventCreator.CreateAsync), nameof(IEngineEventCreator.FindClaimAsync) }));
     }
 
     [Fact(DisplayName = "402 C1 (review F2-1): only the rules evaluation job runs a plan (IPlanExecutor), so no endpoint can hand the executor a made-up plan")]

@@ -125,6 +125,35 @@ public sealed partial class UpdateFieldHandlerTests
         world.Creator.Creates.Single().EngineRightId.Should().Be(TaskRight, "task 411c: the held change is about the held Task's own right");
     }
 
+    [Fact(DisplayName = "405a must-fire (uac-r2): a held change key held by a row a person created is refused claim_holder_unverified; it is never reported as the held change")]
+    public async Task AHeldChangeKey_HeldByAPersonsRow_IsRefused()
+    {
+        var world = new World(Row(EngineEventColumns.FinalDueDate, Stored, FieldValueSource.Human));
+        await world.Handler().WriteFieldAsync(Write(EngineEventColumns.FinalDueDate, Proposed), CancellationToken.None);
+        world.Creator.Rows.Single()[RunRecorder.CreatedByColumn] = new EntityReference("systemuser", Person);
+
+        var result = await world.Handler().WriteFieldAsync(Write(EngineEventColumns.FinalDueDate, Proposed), CancellationToken.None);
+
+        result.Outcome.Should().Be(FieldWriteOutcome.Refused);
+        result.Code.Should().Be(ExecutorCodes.ClaimHolderUnverified);
+        result.HeldChangeId.Should().BeNull();
+        world.Creator.Rows.Should().ContainSingle();
+        world.Updates.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405a ruling on modifiedby (must not fire): a held change a person has since edited (for example reassigned) is still the held change: AlreadyRaised, same id")]
+    public async Task AHeldChange_APersonEdited_IsStillAlreadyRaised()
+    {
+        var world = new World(Row(EngineEventColumns.FinalDueDate, Stored, FieldValueSource.Human));
+        var first = await world.Handler().WriteFieldAsync(Write(EngineEventColumns.FinalDueDate, Proposed), CancellationToken.None);
+        world.Creator.Rows.Single()[RunRecorder.ModifiedByColumn] = new EntityReference("systemuser", Person);
+
+        var again = await world.Handler().WriteFieldAsync(Write(EngineEventColumns.FinalDueDate, Proposed), CancellationToken.None);
+
+        again.Should().Be(first);
+        world.Creator.Rows.Should().ContainSingle();
+    }
+
     [Fact(DisplayName = "411c condition 6 must-fire: a held write with no engine right raises no held change and is refused no_engine_right; nothing written")]
     public async Task AHeldWrite_WithNoEngineRight_RaisesNothing_AndIsRefused()
     {
@@ -859,12 +888,18 @@ public sealed partial class UpdateFieldHandlerTests
                 [RunRecorder.ModifiedByColumn] = new EntityReference("systemuser", App),
             };
             foreach (var (column, value) in body.Where(b => !b.Key.Contains('@', StringComparison.Ordinal)))
-                row[column] = column == EngineEventColumns.Source ? new OptionSetValue((int)value!) : value;
+                row[column] = column is EngineEventColumns.Source or EngineEventColumns.ConfirmationState or EngineEventColumns.ConfidenceBand
+                    ? new OptionSetValue((int)value!) // a choice is stored as Dataverse stores it
+                    : value;
             Rows.Add(row);
             return Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.Created, row.Id));
         }
 
-        public Task<EngineClaimHolder?> FindClaimAsync(string intentKey, CancellationToken ct) => throw new NotSupportedException();
+        /// <summary>Task 405a: the creator's own verdict on the stored row (creator only; resumable when nobody else modified it).</summary>
+        public Task<EngineClaimHolder?> FindClaimAsync(string intentKey, CancellationToken ct) =>
+            Task.FromResult(Rows.FirstOrDefault(r => r.GetAttributeValue<string>(EngineEventColumns.IntentKey) == intentKey) is { } row
+                ? EngineEventCreator.HolderOf(row, App)
+                : null);
 
         public Task<bool> ReleaseClaimAsync(EngineRunRoute route, Guid eventId, string intentKey, CancellationToken ct) => throw new NotSupportedException();
     }

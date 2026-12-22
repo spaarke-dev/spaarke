@@ -564,6 +564,16 @@ public partial class RunRecorder
     }
 
     /// <summary>
+    /// Task 405a (uac-r2 ruling on modifiedby): whether this application created <paramref name="row"/>, never on anyone's behalf. The last
+    /// modifier is not read: this is for engine claim holders, which people legitimately edit (<c>EngineEventCreator.HolderOf</c>). Run rows keep
+    /// <see cref="IntegrityOf"/>. Fail closed: an unknown application or an unreadable creator is false.
+    /// </summary>
+    internal static bool CreatedByApp(Entity row, Guid app) =>
+        app != Guid.Empty
+        && row.GetAttributeValue<EntityReference>(CreatedByColumn)?.Id == app
+        && row.GetAttributeValue<EntityReference>(CreatedOnBehalfByColumn) is null;
+
+    /// <summary>
     /// Refuses a stored run this delivery may not take up (uac-r2 access review F1). Not intact, unreadable, an identity (run id, Action,
     /// right, pass key) other than <paramref name="expected"/>'s, or an as-of or instant that does not parse: <see cref="TamperedCode"/>, and
     /// the row is to be marked. Already marked tampered: <see cref="TamperedCode"/>, left as it is. A genuine run whose as-of differs from the
