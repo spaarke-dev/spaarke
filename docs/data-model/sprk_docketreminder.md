@@ -27,7 +27,7 @@ Delivery goes through the notification outbox (`OutboxService`), or the Daily Br
 
 | Kind | Matches a computed reminder on | So, when the Task's due date moves |
 |---|---|---|
-| Override, Suppress | (Task, offset), **any** `sprk_duedate` | The override or suppression carries to the new date: it belongs to the Task's reminder set (FR-22: rule, then profile, then Task override), not to one occurrence. The sweep updates the row's `sprk_duedate` to the new date, under the same claim rules, before it delivers. |
+| Override, Suppress | (Task, offset), **any** `sprk_duedate` | The override or suppression carries to the new date: it belongs to the Task's reminder set (FR-22: rule, then profile, then Task override), not to one occurrence. The sweep carries the row to the new date with one conditional update (`If-Match`): it sets `sprk_duedate` to the new date and **clears** `sprk_deliveredon`, `sprk_deliveryjobid` and `sprk_channel`, so the reminder for the new date is still due. If a row already holds the new key (Task, offset, new date), the update is refused by the key: the sweep keeps the existing row, copies the kind and recipient role onto it (an Override or Suppress outranks a plain delivery-log row), and deletes the old one. |
 | Snooze, delivery log | (Task, offset, due date), the full key | A snooze or delivery for the old date no longer matches. The old reminder is not sent, and a fresh one is computed for the new date. |
 
 A snoozed reminder is due when `sprk_snoozeuntil` has passed and `sprk_deliveredon` is empty **or earlier than** `sprk_snoozeuntil` (a snooze set after the first delivery re-delivers once). Its ADR-004 delivery job key includes `sprk_snoozeuntil`. The second delivery overwrites `sprk_deliveredon` and `sprk_deliveryjobid`: the row keeps the latest delivery, which is all the claim needs.
@@ -40,7 +40,7 @@ An upsert by the alternate key is **not** a guard: it updates an existing row an
 - **An existing Override or Snooze row:** a conditional update (`If-Match: <etag>`) of a read in which the reminder is still due by the rules above. A 412 response means another run won.
 - **Per recipient:** one reminder can go to several people. Each recipient's notice is written with `OutboxService.WriteAsync`'s deterministic row id (task 407a), derived from (Task, offset, due date, recipient). A job that claimed the row and crashed part way is retried under the same ADR-004 key, and re-writes only the notices that are missing.
 
-**Open question for the owner:** one row per key means a snooze or suppression applies to every recipient of the reminder. When the recipient role resolves to a team, one member's snooze defers the reminder for all of them. Per-person snooze would need a person column in the key. Decide before task 412.
+**Open question for the owner:** one row per key means a snooze or suppression applies to every recipient of the reminder. When the recipient role resolves to a team, one member's snooze defers the reminder for all of them. Per-person snooze would need a person column in the key. Also, a row holds one kind: an overridden reminder that is then snoozed becomes a Snooze row, and the override (recipient role) is kept only through `sprk_recipientrole`. Decide both before task 412.
 
 ## Table type: standard (M8)
 

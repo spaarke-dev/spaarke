@@ -22,8 +22,8 @@
 
 | File | What |
 |---|---|
-| `scripts/rules/Deploy-RulesReminderTable.ps1` | Idempotent, additive. Modes: `-PlanOnly` (no connection), `-WhatIf` (read-only dry run), `-Apply` (DEV only), `-Verify`. Table `sprk_docketreminder` (user-owned, primary `sprk_name` 200), 9 columns, the alternate key `sprk_docketreminder_event_offset_duedate` on (`sprk_event`, `sprk_offset`, `sprk_duedate`). `-Apply` waits for the key index to be Active. The publish is entity-scoped. Helpers come from `scripts/ebilling/EbillingSchema.psm1` (`Add-AlternateKey`, `Add-Lookup -Cascade`). |
-| `tests/scripts/Deploy-RulesReminderTable.Tests.ps1` | 20 Pester tests against an in-memory Dataverse (the task 303 fake plus alternate keys). They cover: -PlanOnly makes no request; -WhatIf lists the table, every column and the key, and writes nothing; -Apply creates them, and a second run creates nothing; a Failed key index stops the run; conflicts exit 2 (ownership, column type, offset length, choice options, Task delete behaviour, a key of this name on other columns, a key of another name on the key columns); -Verify names the gaps (key missing or not Active, delete behaviour) and writes nothing. |
+| `scripts/rules/Deploy-RulesReminderTable.ps1` | Idempotent, additive. Modes: `-PlanOnly` (no connection), `-WhatIf` (read-only dry run), `-Apply` (DEV only), `-Verify`. Table `sprk_docketreminder` (user-owned, primary `sprk_name` 200), 10 columns, the alternate key `sprk_docketreminder_event_offset_duedate` on (`sprk_event`, `sprk_offset`, `sprk_duedate`). `-Apply` waits for the key index to be Active. The publish is entity-scoped. Helpers come from `scripts/ebilling/EbillingSchema.psm1` (`Add-AlternateKey`, `Add-Lookup -Cascade`). |
+| `tests/scripts/Deploy-RulesReminderTable.Tests.ps1` | 23 Pester tests against an in-memory Dataverse (the task 303 fake plus alternate keys). They cover: -PlanOnly makes no request; -WhatIf lists the table, every column and the key, and writes nothing; -Apply creates them, and a second run creates nothing; a Failed key index stops the run; conflicts exit 2 (ownership, column type, offset length, choice options, Task delete behaviour, a key of this name on other columns, a key of another name on the key columns); -Verify names the gaps (key missing or not Active, delete behaviour) and writes nothing. |
 | `docs/data-model/sprk_docketreminder.md` | Purpose, the M8 ruling, fields, key, relationships, security (uac-r2 absent-record rules), hand-offs to 412 and 700. |
 
 ## Design decisions (for review)
@@ -32,7 +32,7 @@
 - **Offset is text 16, as a canonical period** (`P7D`), the `ParametersReminder.Before` value. It is not a day count, because periods in months are not a fixed number of days.
 - **Due date is a date-only key column**, copied from the Task's `sprk_duedate` (DateOnly). A moved due date never matches an old row, so stale reminders are never sent and fresh ones are computed (design 8.3).
 - **The Task lookup cascades delete only.** Assign, share, unshare and reparent do not cascade, because the BFF sets the owner from the Task through `IRecordOwnershipResolver` (uac-r2 rule 2). Making the relationship parental would let a Task reassign silently re-own the rows, and a table can have only one parental relationship anyway.
-- **The three key columns are ApplicationRequired.** That is enforced on forms only; the BFF always writes them.
+- **The three key columns are created ApplicationRequired and raised to SystemRequired** (review fix 5): a null key column would escape the unique key.
 - **`sprk_deliveryjobid` is text 36, not a lookup:** ADR-004 jobs have no Dataverse row.
 - **`sprk_createdbyperson`** is set only when a person snoozed, suppressed or overrode the reminder.
 
@@ -73,10 +73,12 @@ Known limits:
 - K4: the fake accepts any cascade payload. Task 080's delete-only cascade is the live precedent.
 - K4: the overlap with outbox row-id de-duplication is justified because the table also covers the Email and Digest channels.
 
-**Owner question (before 412):** a snooze or suppression is per reminder, not per person. One team member's snooze defers the reminder for the whole team. Per-person snooze would need a person column in the key.
+**Owner questions (before 412):** a row holds one kind (an overridden reminder that is then snoozed keeps only its recipient role); and a snooze or suppression is per reminder, not per person. One team member's snooze defers the reminder for the whole team. Per-person snooze would need a person column in the key.
 
 ## Verification
 
 - Pester: 23 passed, 0 failed (`Invoke-Pester tests/scripts/Deploy-RulesReminderTable.Tests.ps1`, Pester 5.7.1).
 - The sibling suites that use the shared module (`Deploy-RulesSimulationTable.Tests.ps1`, `Deploy-RulesEventSchema.Tests.ps1`): 70 passed.
 - No C# was changed, so there is no BFF build, publish-size delta or CVE scan.
+
+Scoped re-check (Sonnet) of c3af28bb63: no F-class finding in the script. Two doc F2s were fixed: the carry-over now clears the delivery columns and handles a taken key, and the stale notes lines were corrected. K2/K3 (not defects on a real path): the deferred list for a SystemRequired raise is not printed, because a new table holds no null rows and -Verify catches it; the fake count is always 0; -WhatIf prints no WOULD SET for an absent table.
