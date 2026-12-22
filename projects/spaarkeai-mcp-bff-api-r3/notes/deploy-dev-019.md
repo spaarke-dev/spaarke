@@ -14,3 +14,12 @@
 ## Superseded 2026-12-22
 
 DEV is on build 95 (e78fd50b83) and master is 802 commits ahead of 412bcb7c7b, so deploying that SHA would regress DEV. The go above covers only that SHA. After the branch is merged with master and the gates pass, a new go is needed for the new SHA.
+
+## New candidate: 7d1f79547d (needs the owner's go)
+
+Merge of master 481aec134f. Checks on 2026-12-22:
+- ArchTests: 3,600 of 3,601 in the full run; the one failure was a guard pinning the old class name. Corrected, then its three guard classes passed (30/30); the full suite was not repeated.
+- Sprk.Bff.Api.Tests (MCP, record, email-document, writer-only filter): 16,146 passed, 8 skipped, 18 failed in a run sharing the machine with ArchTests. The log gave no failure reasons. All 18 test methods passed when re-run alone (32/32 cases).
+- MCP conformance: exit 0 (MCP_SKIP_WIDGET=1).
+- Widgets: record card 202/202. Record create 107/108; the failed timing test passed when re-run alone.
+- Not measured: publish size after the merge.

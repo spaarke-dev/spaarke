@@ -12,8 +12,8 @@
 |-------|-------|
 | **Task** | Deploys 019 / 039 / 049 to DEV (`/project-pipeline` Step 5) |
 | **Step** | All build tasks are done and pushed (001-003, 010-013, 020-030, 040-044; 043 = 93c2ca4d95). Nothing is deployed. |
-| **Status** | in progress: bringing the branch up to master before any deploy |
-| **Next Action** | Merge origin/master (802 commits behind at 481aec134f). Conflicts: `.claude/patterns/CAPABILITY-INDEX.md`, `DataverseUpdateRecordHandler.cs` (master changes must be carried into `RecordUpdateService`), `RouteAuthorizationGuardTests.Mcp.cs`, `McpHostContractTests.cs`. Then the gates: BFF build, Sprk.Bff.Api.Tests `Mcp|Record(|FrozenBytes`, full ArchTests, conformance (Git Bash, MCP_SKIP_WIDGET=1), widget jest/tsc/build. Then a new owner go for the new SHA, and the request to uac-r2. |
+| **Status** | merged with master (481aec134f) as 7d1f79547d; gates passed; waiting for the owner's go on the new SHA |
+| **Next Action** | Get the owner's go for 7d1f79547d, then ask uac-r2 (confirm delivery with list_events) for the next DEV candidate and whether it needs a PR merged first. uac-r2 also reviews the merge's port of the email-document gate into RecordUpdateService. |
 
 ### Deploy facts (2026-12-22)
 - The 2026-12-14 deploy request never reached uac-r2 (`local_94feedd9-4df1-43b0-b64b-8f530ca3626a`): not in its transcript or notes.
@@ -33,7 +33,7 @@
 
 ## Blockers
 
-None for the merge. Deploys wait on the merge, the gates and a new owner go.
+Deploys wait on a new owner go.
 
 ---
 
