@@ -114,6 +114,13 @@ Tests: `IpFactReadModelTests` (a theory over the 13 combinations of right and fa
 
 Mutants (all caught, then restored): family resolved over right (6 fail); unknown value not OFF (7 fail); source resolved family-first (5 fail); right's column unmapped in the source (2 fail); family's column unmapped (1 fail).
 
+## Final verification (branch head, all three items)
+
+- `dotnet build src/server/api/Sprk.Bff.Api/`: 0 warnings, 0 errors.
+- The brief's unit filter (`~Ip|~DecisionRecordWriter|~OntologyWriter`): 11,667 passed, 0 failed, 10 skipped.
+- Full `Spaarke.ArchTests`: 3,899 passed, 0 failed.
+- `dotnet format whitespace` on the changed `.cs` files: no findings other than the line-ending notice the LF working copy gives every untouched file.
+
 ## Live steps pending (nothing here was applied)
 
 1. **Create the column.** Run `scripts/Set-IpRenewalSchema.ps1 -Apply` on DEV, or import SpaarkeMaster with the solution version bumped. The unpacked source has the attribute, but the solution version was NOT bumped here, so the bump and the live import are still to do.
