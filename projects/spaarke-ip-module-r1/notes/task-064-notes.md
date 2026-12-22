@@ -578,3 +578,20 @@ Recorded from the coordinator's relay of uac-r2's two CHANGES reviews of the 064
 - **Binding (uac-r2 check of 5785d7d1fd):** the engine record's facts (`sprk_factsnapshot` `facts`) carry `renewalId` (D), `priorDecision` (`IpRenewalDecisionKey.PriorText`) and `priorDecidedOn` (`IpRenewalDecisionKey.PriorDecidedOnFact`: `yyyy-MM-ddTHH:mm:ssZ`, or null). W5 rebuilds the id from them (`EngineRecordIdOfFacts(input.RenewalId, factPrior, factStamp, decision)`) and requires it to equal the payload id, both for a repeat (`IsClosureRepeat`, fixed in IP: another renewal's record no longer answers AlreadyWritten) and for the race answer below. An engine record without these facts is `decision_record_invalid`.
 - **Binding:** the engine keeps its record id across retries of the same decision, and never recomputes it after the row has landed (a repeat is recognised from the row plus the payload record).
 - **Race:** if the row moved between the engine's read and W5's lease, W5 answers Unavailable `ip_renewal.changed` when the payload record is genuine (facts check passes and its facts rebuild the payload id) but is not at the id W5 recomputes. The engine re-reads the row and re-keys; the first record stays as history (append-only).
+
+## rules-engine 405b / 405c (2026-12-22): what IP must do
+Relayed by rules-engine-r1. Both are built from 2b74fa1f7b and edit no IP files, apart from adding the engine caller to IP's ArchTest pins.
+- **405b (completion):**
+  - ClosureService implements IIpRenewalTaskConfirmation and becomes the only caller of W5's outcome entry, after a renewal due or grace Task is closed Completed.
+  - The engine intake for IpRenewalCompletion takes COMPLETED, LAPSE_INSTRUCTED and LAPSED, and is pinned to RulesEngineIpGateway.
+  - **IP adds `RaiseRenewalCompletionAsync` on the gateway in 064b/064f, once 405b is on the branch.**
+  - The intake checks IP's trusted facts, not the payload. LAPSED requires the right to be Closed, so it is raised after the IP transaction commits.
+  - A raise that names a design item is refused for now.
+  - IP does NOT raise for periods paid by another channel; the engine records those itself.
+- **405c (planner):** reads renewalScope.
+  - OFF plans nothing.
+  - MONITOR_ONLY gets the row plus the due and grace Tasks, with no instruction Task.
+  - Do-not-renew gets the row plus one Task created closed.
+  - Must be on the branch before the IP module merges to master.
+- **Next from the engine:** 405e (Task reconcile when a decision changes), 405d (reinstatement), 410.
+- **Contract edits for IP (064e):** §2.4 adds the LAPSED kind. The service-start rule moves from an IP raise to an engine record.
