@@ -68,6 +68,9 @@ public sealed class ClosureAuthTests : IAsyncLifetime
         foreach (var id in new[] { E1, E2, E3, E4 })
             _rig.Rows[id] = LoneTask(id);
 
+        // Task 409c: every Task here is raised by the rig's one source Action, which the caller may change unless a test takes it away.
+        Probe.Grant(ClosureTestRig.SourceAction, AccessRights.Read | AccessRights.Write);
+
         var callers = new Mock<ICallerSystemUserResolver>(MockBehavior.Strict);
         callers.Setup(c => c.ResolveAsync(It.IsAny<ClaimsPrincipal?>(), It.IsAny<CancellationToken>()))
             .Returns(() => Caller switch
@@ -139,8 +142,9 @@ public sealed class ClosureAuthTests : IAsyncLifetime
         _rig.Submitted.Should().ContainSingle();
         _rig.Rows[ClosureTestRig.TaskA].GetAttributeValue<string>(EngineEventColumns.FieldProvenance)
             .Should().Contain(ClosureTestRig.Person.ToString("D"), "the closer is the caller's own systemuser");
-        Probe.Calls.Should().BeEquivalentTo([(Set, ClosureTestRig.TaskA, true), (Set, ClosureTestRig.SiblingB, true)], o => o.WithStrictOrdering(),
-            "Write on the Task (route filter), then Write on the sibling, each asked with the caller's own token");
+        Probe.Calls.Should().BeEquivalentTo(
+            [(Set, ClosureTestRig.TaskA, true), (Set, ClosureTestRig.SourceAction, true), (Set, ClosureTestRig.SiblingB, true)], o => o.WithStrictOrdering(),
+            "Write on the Task (route filter), then on its source Action (409c), then on the sibling, each asked with the caller's own token");
     }
 
     // ── Close: Write on the Task, as the caller (seeding proof: removing the route filter turns these red) ──
@@ -232,6 +236,68 @@ public sealed class ClosureAuthTests : IAsyncLifetime
         (await response.Content.ReadAsStringAsync()).Should().NotContain(ClosureTestRig.SiblingB.ToString("D"));
         _rig.Writes.Should().BeEmpty();
         _rig.Status(ClosureTestRig.TaskA).Should().Be(EventStatusCode.Open);
+    }
+
+    // ── Task 409c: Read/Write on the source Action, as the caller (uac-r2 route pass K1) ──
+
+    [Fact(DisplayName = "409c auth must-fire: Read-only, no rights, or a faulting check on the source Action is the same 403 source_action_not_writable; nothing is written or enqueued")]
+    public async Task SourceActionWithoutWrite_IsOne403_AndNothingIsWritten()
+    {
+        Probe.Grant(E1, AccessRights.Read | AccessRights.Write);
+
+        Probe.Grant(ClosureTestRig.SourceAction, AccessRights.Read);
+        var readOnly = await CloseAsync(E1);
+        Probe.Grant(ClosureTestRig.SourceAction, AccessRights.None);
+        var none = await CloseAsync(E1);
+        Probe.Grant(ClosureTestRig.SourceAction, AccessRights.Read | AccessRights.Write);
+        Probe.Faults[ClosureTestRig.SourceAction] = new HttpRequestException("dataverse down");
+        var fault = await CloseAsync(E1);
+
+        foreach (var response in new[] { readOnly, none, fault })
+        {
+            response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            (await ErrorCode(response)).Should().Be(ClosureCodes.SourceActionNotWritable);
+            (await response.Content.ReadAsStringAsync()).Should().NotContain(ClosureTestRig.SourceAction.ToString("D"));
+        }
+
+        (await Normalised(none)).Should().Be(await Normalised(readOnly)).And.Be(await Normalised(fault));
+        Probe.Calls.Where(c => c.Id == ClosureTestRig.SourceAction).Should().HaveCount(3).And.OnlyContain(c => c.HasToken, "asked with the caller's own token");
+        _rig.Writes.Should().BeEmpty();
+        _rig.Submitted.Should().BeEmpty();
+        _rig.Status(E1).Should().Be(EventStatusCode.Open);
+    }
+
+    [Fact(DisplayName = "409c auth must-fire: in a bulk close, each item whose source Action the caller cannot change is forbidden with source_action_not_writable and not written")]
+    public async Task Bulk_SourceActionWithoutWrite_IsForbiddenPerItem()
+    {
+        Probe.Grant(E1, AccessRights.Read | AccessRights.Write);
+        Probe.Grant(E2, AccessRights.Read | AccessRights.Write);
+        Probe.Grant(ClosureTestRig.SourceAction, AccessRights.Read);
+
+        var response = await BulkAsync(E1, E2);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var items = JsonNode.Parse(await response.Content.ReadAsStringAsync())!["items"]!.AsArray();
+        items.Select(i => i!["result"]!.GetValue<string>()).Should().Equal("forbidden", "forbidden");
+        items.Select(i => i!["errorCode"]!.GetValue<string>()).Should().AllBe(ClosureCodes.SourceActionNotWritable);
+        _rig.Writes.Should().BeEmpty();
+        _rig.Submitted.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "409c auth: with the production right source, a caller who cannot change the source Action is 403, not the 503 of the right seam")]
+    public async Task ProductionRightSource_SourceActionWithoutWrite_Is403()
+    {
+        Production = true;
+        await DisposeAsync();
+        await InitializeAsync();
+        Probe.Grant(E1, AccessRights.Read | AccessRights.Write);
+        Probe.Grant(ClosureTestRig.SourceAction, AccessRights.Read);
+
+        var response = await CloseAsync(E1);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await ErrorCode(response)).Should().Be(ClosureCodes.SourceActionNotWritable);
+        _rig.Writes.Should().BeEmpty();
     }
 
     // ── Decision B2: the production right source ──

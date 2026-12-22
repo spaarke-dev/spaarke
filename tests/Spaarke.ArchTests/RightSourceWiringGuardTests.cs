@@ -51,7 +51,9 @@ public class RightSourceWiringGuardTests
         + "(4) update this guard and its auth tests (ClosureAuthTests, InteractiveAuthTests) in the same change. "
         + "OPEN DESIGN QUESTION (needs a uac-r2 ruling, likely with the owner, before any RightSource is wired): "
         + "What does an interactive commit do when the background plan differs from what the caller previewed (because of rights the caller cannot see), "
-        + "and how do the Tasks it writes avoid showing that caller a date derived from rights hidden from them?";
+        + "and how do the Tasks it writes avoid showing that caller a date derived from rights hidden from them? "
+        + "STATUS (task 409c, 2026-12-22): the close's Read/Write check on the source Action is in place (ClosureService, "
+        + "rules.closure.source_action_not_writable; ClosureAuthTests 409c); items (1)-(4) and the open design question still hold.";
 
     [Fact(DisplayName = "uac-r2 pre-master K1: nothing in the BFF sets RightSource on InteractiveRulesService or ClosureService, so close, confirm and commit stay unavailable")]
     public void NothingInTheBff_SetsARightSource()
@@ -81,6 +83,8 @@ public class RightSourceWiringGuardTests
             + "The background re-evaluation comes AFTER the caller checks (internal caller, Write on the Action, and Read/Write on the source Action), never instead of them.", Preconditions);
         Assert.Contains("OPEN DESIGN QUESTION (needs a uac-r2 ruling, likely with the owner, before any RightSource is wired)", Preconditions);
         Assert.Contains("how do the Tasks it writes avoid showing that caller a date derived from rights hidden from them?", Preconditions);
+        // Task 409c: the status line names the close's check by its code, which must still exist.
+        Assert.Contains(ClosureCodes.SourceActionNotWritable, Preconditions);
         // Withdrawn by uac-r2: a refusal that happens only when hidden rights change the result is itself the signal.
         Assert.DoesNotContain("commit refuses with one uniform code that reveals nothing about why", Preconditions);
     }

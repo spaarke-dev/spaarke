@@ -20,7 +20,9 @@ namespace Sprk.Bff.Api.Services.Rules.Closures;
 /// </summary>
 /// <remarks>
 /// <para><b>Order (decisions of 2026-12-11, <c>notes/task-409-closure-endpoints.md</c>).</b> The route filters (internal caller, Write on the
-/// Task as the caller) have already answered. Then: (1) the request shape (400); (2) the Task read app-only (uniform 404 when gone); (3) the
+/// Task as the caller) have already answered. Then: (1) the request shape (400); (2) the Task read app-only (uniform 404 when gone), and,
+/// after the origin check below, the caller's Read and Write on the Task's source Action, as the caller (task 409c: 403
+/// <see cref="ClosureCodes.SourceActionNotWritable"/>, before anything can record the completion Action); (3) the
 /// right check over the SAME seam as the interactive commit (<see cref="ActionRightSource"/>, asked for the Task's source Action): with the
 /// production source, <see cref="ClosureCodes.Unavailable"/> (503) BEFORE any write; a right that is not the Action's is the uniform 404;
 /// (4) the release (catalog outcome valid for the Task type, 400; the member's close mode and class, design 8.7); (5) an already-closed Task:
@@ -145,6 +147,16 @@ internal sealed partial class ClosureService
             _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: its link to its source Action is not the engine's ({Reason}); nothing written.", taskId, stampRefusal);
             return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.StampMismatch,
                 "The Task's rules marking does not match the Action it names, so it cannot be closed here.");
+        }
+
+        // Task 409c (uac-r2 route pass K1, the first RightSourceWiringGuardTests precondition): the caller must hold Read and Write on the
+        // source Action, asked AS THE CALLER with the route filter's own decision, before the right seam and before anything can record the
+        // completion Action (step 8, and the repeat in step 5). No Read, no Write and a check fault are one constant answer that names no row.
+        if (!await CallerMayWriteAsync(caller, action, ct).ConfigureAwait(false))
+        {
+            _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: the caller may not change its source Action; nothing written.", taskId);
+            return ClosureResult.Refused(StatusCodes.Status403Forbidden, ClosureCodes.SourceActionNotWritable,
+                "Closing this Task records its completion against the Action it was raised by, and you cannot change that Action.");
         }
 
         // (3) The right (decision B2): the same seam as the interactive commit, asked for the Task's source Action, BEFORE any write.
@@ -366,18 +378,7 @@ internal sealed partial class ClosureService
 
         foreach (var sibling in siblings)
         {
-            bool writable;
-            try
-            {
-                writable = await caller.CanWrite(sibling.Id, ct).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-            {
-                _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: a sibling's access check failed ({ExceptionType}); nothing written.", taskId, ex.GetType().Name);
-                writable = false;
-            }
-
-            if (!writable)
+            if (!await CallerMayWriteAsync(caller, sibling.Id, ct).ConfigureAwait(false))
             {
                 return ClosureResult.Refused(StatusCodes.Status403Forbidden, ClosureCodes.SiblingNotWritable,
                     "Closing this Task also closes other tasks of its group, and you cannot change all of them.");
@@ -412,6 +413,23 @@ internal sealed partial class ClosureService
         return await RecordCompletionAsync(taskId, rightId, outcome, completedOn, release.Catalog, choice,
                 new SiblingCounts(siblings.Count, awaitingConfirmation, notClosed, notClosedCode), repeated: false, correlationId, ct)
             .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Task 409c: the caller's Write (with Read) on <paramref name="rowId"/>, through <see cref="ClosureCaller.CanWrite"/>. A check that faults
+    /// answers false (fail closed); a cancelled request stays cancelled.
+    /// </summary>
+    private async Task<bool> CallerMayWriteAsync(ClosureCaller caller, Guid rowId, CancellationToken ct)
+    {
+        try
+        {
+            return await caller.CanWrite(rowId, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[RULES-CLOSE] Row {RowId}: the caller's access check failed ({ExceptionType}); refused.", rowId, ex.GetType().Name);
+            return false;
+        }
     }
 
     /// <summary>What a close did to the Task's siblings: closed, left for a confirmation, and left open with why (uac-r2 409a K3).</summary>

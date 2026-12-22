@@ -44,6 +44,12 @@ internal static class ClosureCodes
     /// <summary>Decision 3: the caller may not write a sibling the close would close by block (no sibling id is named).</summary>
     internal const string SiblingNotWritable = "rules.closure.sibling_not_writable";
 
+    /// <summary>
+    /// Task 409c (uac-r2 route pass K1): the caller may not read or write the Task's source Action, or the check could not answer. One answer
+    /// for all three; the Action is not named. Nothing is written or enqueued.
+    /// </summary>
+    internal const string SourceActionNotWritable = "rules.closure.source_action_not_writable";
+
     internal const string NotEngineTask = "rules.closure.not_engine_task";
     internal const string NoSourceAction = "rules.closure.no_source_action";
     internal const string NoTaskType = "rules.closure.no_task_type";
