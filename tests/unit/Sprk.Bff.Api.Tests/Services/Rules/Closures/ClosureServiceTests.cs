@@ -57,7 +57,7 @@ public sealed class ClosureServiceTests
         _rig.Status(ClosureTestRig.OtherGroupD).Should().Be(EventStatusCode.Open, "another group is not touched");
         _rig.Claims.Rows.Should().ContainSingle();
         _rig.Submitted.Should().ContainSingle();
-        _rig.WriteChecks.Should().Equal([ClosureTestRig.SiblingB], "the caller's Write is asked for every sibling the close writes");
+        _rig.WriteChecks.Should().Equal([ClosureTestRig.SourceAction, ClosureTestRig.SiblingB], "the caller's Write is asked for every sibling the close writes");
     }
 
     [Fact(DisplayName = "409a: a non-Completed outcome closes the Task as Closed with no completed date, cascades nothing, and records no completion Action it does not declare")]
@@ -197,6 +197,133 @@ public sealed class ClosureServiceTests
         _rig.Writes.Should().ContainSingle();
     }
 
+    // ── Task 409c: the caller's Read/Write on the source Action (uac-r2 route pass K1) ──
+
+    [Theory(DisplayName = "409c must-fire: a source Action the caller cannot change, or whose check faults, is one 403 source_action_not_writable; the right seam is never asked and nothing is written or enqueued")]
+    [InlineData("not-writable")]
+    [InlineData("fault")]
+    public async Task SourceActionNotWritable_Is403_BeforeTheRightSeam_AndNothingIsWritten(string kind)
+    {
+        if (kind == "fault")
+            _rig.FaultingWriteChecks.Add(ClosureTestRig.SourceAction);
+        else
+            _rig.NotWritable.Add(ClosureTestRig.SourceAction);
+        var asked = 0;
+        var service = _rig.Service((_, _, _) => { asked++; return Task.FromResult(ActionRightCheck.Matches); });
+
+        var result = await CloseAsync(ClosureTestRig.TaskA, service: service);
+
+        result.Refusal!.Status.Should().Be(StatusCodes.Status403Forbidden);
+        result.Refusal.ErrorCode.Should().Be(ClosureCodes.SourceActionNotWritable);
+        result.Refusal.Detail.Should().NotContain(ClosureTestRig.SourceAction.ToString("D"));
+        asked.Should().Be(0, "the right seam is asked only after the caller's check on the source Action");
+        _rig.WriteChecks.Should().Equal([ClosureTestRig.SourceAction], "no sibling is asked about either");
+        NothingWritten();
+    }
+
+    [Fact(DisplayName = "409c must-fire: the same close again on a closed Task does not re-run the completion enqueue for a caller who cannot change the source Action")]
+    public async Task SameCloseAgain_SourceActionNotWritable_Is403_AndEnqueuesNothingNew()
+    {
+        (await CloseAsync(ClosureTestRig.TaskA)).Value.Should().NotBeNull();
+        var submitted = _rig.Submitted.Count;
+        _rig.NotWritable.Add(ClosureTestRig.SourceAction);
+
+        var again = await CloseAsync(ClosureTestRig.TaskA);
+
+        again.Refusal!.ErrorCode.Should().Be(ClosureCodes.SourceActionNotWritable);
+        _rig.Submitted.Should().HaveCount(submitted);
+        _rig.Writes.Should().ContainSingle("only the first close wrote");
+    }
+
+    [Fact(DisplayName = "409c review F1 must-fire: a Task re-pointed to another engine Action between the caller's check and the record records nothing under that Action")]
+    public async Task TaskRepointedAfterTheCheck_RecordsNothing()
+    {
+        var other = _rig.AddOtherAction();
+        _rig.RepointAfterWrite = (ClosureTestRig.TaskA, other, ClosureTestRig.MemberA);
+
+        var result = await CloseAsync(ClosureTestRig.TaskA);
+
+        result.Refusal!.Status.Should().Be(StatusCodes.Status422UnprocessableEntity);
+        result.Refusal.ErrorCode.Should().Be(ClosureCodes.CompletionRefused, "closing again would not help");
+        result.Refusal.ReasonCode.Should().Be(CompletionCodes.StampMismatch);
+        _rig.WriteChecks.Should().NotContain(other, "the caller was never asked about the Action the Task was moved to");
+        _rig.Claims.Rows.Should().BeEmpty();
+        _rig.Submitted.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "409c must-fire: a Task re-pointed to another engine Action during a REPEAT close, after the caller's check, records nothing under that Action")]
+    public async Task RepeatClose_TaskRepointedAfterTheCheck_RecordsNothing()
+    {
+        var other = _rig.AddOtherAction();
+        _rig.FailJobs = true;
+        (await CloseAsync(ClosureTestRig.TaskA)).Refusal!.ErrorCode.Should().Be(ClosureCodes.CompletionNotEnqueued);
+        _rig.FailJobs = false;
+        var claims = _rig.Claims.Rows.Count;
+        var service = _rig.Service((_, _, _) =>
+        {
+            _rig.Repoint(ClosureTestRig.TaskA, other, ClosureTestRig.MemberA);
+            return Task.FromResult(ActionRightCheck.Matches);
+        });
+
+        var again = await service.CloseAsync(ClosureTestRig.TaskA, ClosureTestRig.Request(), _rig.Caller(), bulk: false, "corr-409", CancellationToken.None);
+
+        again.Refusal!.ErrorCode.Should().Be(ClosureCodes.CompletionRefused);
+        again.Refusal.ReasonCode.Should().Be(CompletionCodes.StampMismatch);
+        _rig.WriteChecks.Should().NotContain(other);
+        _rig.Submitted.Should().BeEmpty();
+        _rig.Claims.Rows.Should().HaveCount(claims);
+    }
+
+    [Fact(DisplayName = "409c must-not-fire: a refused create (a record number collision) keeps the 503 retry answer, and closing again records the completion")]
+    public async Task RefusedCreate_KeepsTheRetryAnswer_AndTheRepeatRecords()
+    {
+        _rig.Claims.RefuseCreatesWith = "record_number_unavailable";
+
+        var refused = await CloseAsync(ClosureTestRig.TaskA);
+        _rig.Claims.RefuseCreatesWith = null;
+        var again = await CloseAsync(ClosureTestRig.TaskA);
+
+        refused.Refusal!.Status.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        refused.Refusal.ErrorCode.Should().Be(ClosureCodes.CompletionNotEnqueued);
+        again.Value!.Repeated.Should().BeTrue();
+        _rig.Submitted.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "409c must-fire: a Task re-pointed between the caller's check and the write is 409 row_changed and stays open")]
+    public async Task TaskRepointedBeforeTheWrite_Is409_AndStaysOpen()
+    {
+        var other = _rig.AddOtherAction();
+        var service = _rig.Service((_, _, _) =>
+        {
+            _rig.Repoint(ClosureTestRig.TaskA, other, ClosureTestRig.MemberA);
+            return Task.FromResult(ActionRightCheck.Matches);
+        });
+
+        var result = await service.CloseAsync(ClosureTestRig.TaskA, ClosureTestRig.Request(), _rig.Caller(), bulk: false, "corr-409", CancellationToken.None);
+
+        result.Refusal!.Status.Should().Be(StatusCodes.Status409Conflict);
+        result.Refusal.ErrorCode.Should().Be(ClosureCodes.RowChanged);
+        _rig.Writes.Should().BeEmpty();
+        _rig.Submitted.Should().BeEmpty();
+        _rig.Status(ClosureTestRig.TaskA).Should().Be(EventStatusCode.Open);
+    }
+
+    [Fact(DisplayName = "409c: within one request a refusal on an Action is remembered, an allow never is (a right lost between two items refuses the second)")]
+    public async Task OneCaller_RemembersARefusal_NeverAnAllow()
+    {
+        var caller = _rig.Caller();
+        var service = _rig.Service();
+        Task<ClosureResult> Close() => service.CloseAsync(ClosureTestRig.TaskA, ClosureTestRig.Request(), caller, bulk: true, "corr-409", CancellationToken.None);
+
+        (await Close()).Value.Should().NotBeNull();
+        _rig.NotWritable.Add(ClosureTestRig.SourceAction);
+        (await Close()).Refusal!.ErrorCode.Should().Be(ClosureCodes.SourceActionNotWritable, "the first allow was not remembered");
+        var asked = _rig.WriteChecks.Count;
+        (await Close()).Refusal!.ErrorCode.Should().Be(ClosureCodes.SourceActionNotWritable);
+
+        _rig.WriteChecks.Should().HaveCount(asked, "the refusal was remembered");
+    }
+
     // ── Decision 3: the cascade ──
 
     [Fact(DisplayName = "409a D3: a sibling the caller cannot write is 403 rules.closure.sibling_not_writable, naming no sibling, and NOTHING is written")]
@@ -249,7 +376,7 @@ public sealed class ClosureServiceTests
         result.Value!.SiblingsClosed.Should().Be(0);
         result.Value.SiblingsAwaitingConfirmation.Should().Be(1);
         _rig.Status(ClosureTestRig.SiblingB).Should().Be(EventStatusCode.Open);
-        _rig.WriteChecks.Should().BeEmpty();
+        _rig.WriteChecks.Should().Equal([ClosureTestRig.SourceAction], "only the source Action (409c); a sibling left for a confirmation is not asked about");
     }
 
     // ── Design 8.7: close modes ──
@@ -350,7 +477,7 @@ public sealed class ClosureServiceTests
         var result = await CloseAsync(ClosureTestRig.TaskA);
 
         result.Value!.SiblingsClosed.Should().Be(1, "only the engine's own sibling");
-        _rig.WriteChecks.Should().Equal([ClosureTestRig.SiblingB], "the forged row is not asked about, so it cannot turn the close into a 403");
+        _rig.WriteChecks.Should().Equal([ClosureTestRig.SourceAction, ClosureTestRig.SiblingB], "the forged row is not asked about, so it cannot turn the close into a 403");
         _rig.Status(forged).Should().Be(EventStatusCode.Open);
         _rig.Writes.Single().Select(w => w.Id).Should().NotContain(forged);
     }
@@ -549,7 +676,7 @@ public sealed class ClosureServiceTests
         _rig.Writes.Single().Select(w => w.Id).Should().Equal(ClosureTestRig.TaskA, ClosureTestRig.SiblingB);
         _rig.Status(joined).Should().Be(EventStatusCode.Open);
         _rig.Status(renamed).Should().Be(EventStatusCode.Open);
-        _rig.WriteChecks.Should().Equal([ClosureTestRig.SiblingB], "a row the plan does not name is not even asked about");
+        _rig.WriteChecks.Should().Equal([ClosureTestRig.SourceAction, ClosureTestRig.SiblingB], "a row the plan does not name is not even asked about");
     }
 
     [Fact(DisplayName = "409a K3 must-fire: a sibling whose member key is not in the stored block plan is never closed; the Task closes and the sibling is reported")]

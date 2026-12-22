@@ -135,7 +135,8 @@ export function outcomeLabel(outcome: string): string {
 export const SIGN_IN_MESSAGE = 'Your sign-in has expired. Sign in again and retry.';
 export const NO_ANSWER_MESSAGE = 'The server could not be reached. Check your connection and try again.';
 export const TRY_AGAIN_MESSAGE = 'This could not be done right now. Try again.';
-const NOT_AVAILABLE_MESSAGE = "This item isn't available to you. It may have been removed, or you may not have access to it.";
+const NOT_AVAILABLE_MESSAGE =
+  "This item isn't available to you. It may have been removed, or you may not have access to it.";
 
 /** Plain sentence per documented `errorCode` (the closure routes, task 409). Keys are the server's stable codes. */
 const CODE_MESSAGES: Readonly<Record<string, string>> = {
@@ -143,10 +144,12 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
   'rules.closure.invalid_request': 'This request is incomplete. Reload the page and try again.',
   'rules.closure.invalid_outcome': 'That outcome is not one a Task can be closed with.',
   'rules.close.outcome_not_in_catalog': "This kind of Task can't be closed with that outcome. Pick another outcome.",
-  'rules.close.task_type_not_in_catalog': "This kind of Task isn't in the rules now in use, so it can't be closed here.",
+  'rules.close.task_type_not_in_catalog':
+    "This kind of Task isn't in the rules now in use, so it can't be closed here.",
   'rules.closure.future_completion': "A completion date can't be in the future.",
   'rules.closure.completion_before_task': "A completion date can't be before the Task was created.",
-  'rules.closure.completed_date_mismatch': 'This Task is already closed with this outcome on another date. Use that date, or leave the date empty.',
+  'rules.closure.completed_date_mismatch':
+    'This Task is already closed with this outcome on another date. Use that date, or leave the date empty.',
   'rules.closure.bulk_over_cap': 'Too many Tasks were selected for one bulk close. Select fewer and try again.',
   // What a quick close may not do
   'rules.closure.decision_member': 'This Task needs a decision. Open it in the decision flow instead.',
@@ -160,7 +163,10 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
   'rules.closure.block_plan_untrusted': "This Task's group couldn't be checked, so it can't be closed here.",
   'rules.closure.write_refused': "This item can't be changed right now.",
   // Access
-  'rules.closure.sibling_not_writable': "Closing this Task also closes other Tasks in its group, and you can't change all of them.",
+  'rules.closure.sibling_not_writable':
+    "Closing this Task also closes other Tasks in its group, and you can't change all of them.",
+  'rules.closure.source_action_not_writable':
+    'You need permission to change the Action this item came from. Ask someone who can change that Action.',
   'rules.closure.not_found': NOT_AVAILABLE_MESSAGE,
   // State
   'rules.closure.already_closed': 'This Task is already closed with another outcome.',
@@ -169,12 +175,15 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
   'rules.closure.not_confirmable': 'This item is waiting for a person to review it, so it is not confirmed here.',
   'rules.closure.plan_not_stored': "This item can't be confirmed because the plan that held it was not kept.",
   'rules.closure.plan_untrusted': "This item can't be confirmed because the plan that held it could not be checked.",
-  'rules.closure.intent_not_in_plan': "This item can't be confirmed because it is no longer part of the plan that held it.",
+  'rules.closure.intent_not_in_plan':
+    "This item can't be confirmed because it is no longer part of the plan that held it.",
   'rules.closure.synthetic_facts': "This item came from sample data and can't be confirmed.",
   'rules.closure.fact_source_unknown': "This item's source could not be verified, so it can't be confirmed.",
   // Server side
   'rules.closure.completion_not_enqueued':
     "The Task was closed, but its next steps didn't start. Close it again with the same outcome to retry them.",
+  'rules.closure.completion_refused':
+    "The Task was closed, but its next steps can't be started from it. Closing it again won't help; check the Action it came from.",
   'rules.closure.release_unavailable': 'No set of rules is in use right now, so this cannot be done. Try again later.',
   'rules.closure.not_configured': 'Closing Tasks is not switched on in this environment.',
   'rules.closure.unavailable': 'The server could not finish this right now. Try again.',
@@ -189,8 +198,10 @@ const REASON_MESSAGES: Readonly<Record<string, string>> = {
 
 /** The sentence for a failed answer: the code first, then the status. Never the server's own text. */
 export function messageForFailure(status: number | null, errorCode: string | null, reasonCode: string | null): string {
-  if (errorCode !== null && Object.prototype.hasOwnProperty.call(CODE_MESSAGES, errorCode)) return CODE_MESSAGES[errorCode];
-  if (reasonCode !== null && Object.prototype.hasOwnProperty.call(REASON_MESSAGES, reasonCode)) return REASON_MESSAGES[reasonCode];
+  if (errorCode !== null && Object.prototype.hasOwnProperty.call(CODE_MESSAGES, errorCode))
+    return CODE_MESSAGES[errorCode];
+  if (reasonCode !== null && Object.prototype.hasOwnProperty.call(REASON_MESSAGES, reasonCode))
+    return REASON_MESSAGES[reasonCode];
   switch (status) {
     case null:
       return NO_ANSWER_MESSAGE;
@@ -219,12 +230,22 @@ export function messageForFailure(status: number | null, errorCode: string | nul
 
 const asString = (value: unknown): string | null => (typeof value === 'string' && value.length > 0 ? value : null);
 
-function failure(label: string, id: string | null, status: number | null, body: Record<string, unknown> | null): DocketFailure {
+function failure(
+  label: string,
+  id: string | null,
+  status: number | null,
+  body: Record<string, unknown> | null
+): DocketFailure {
   const errorCode = asString(body?.errorCode);
   const reasonCode = asString(body?.reasonCode);
   // ADR-015: ids, the status and the codes only.
   console.warn(`[${label}] refused`, { id, status, errorCode, reasonCode });
-  return { ok: false, status, errorCode: errorCode ?? reasonCode, message: messageForFailure(status, errorCode, reasonCode) };
+  return {
+    ok: false,
+    status,
+    errorCode: errorCode ?? reasonCode,
+    message: messageForFailure(status, errorCode, reasonCode),
+  };
 }
 
 async function post<T>(
@@ -233,7 +254,7 @@ async function post<T>(
   id: string | null,
   address: string,
   body: unknown,
-  accept: (json: unknown) => T | null,
+  accept: (json: unknown) => T | null
 ): Promise<DocketCall<T>> {
   let response: Response;
   try {
@@ -257,7 +278,12 @@ async function post<T>(
   }
 
   if (!response.ok) {
-    return failure(label, id, response.status, typeof json === 'object' && json !== null ? (json as Record<string, unknown>) : null);
+    return failure(
+      label,
+      id,
+      response.status,
+      typeof json === 'object' && json !== null ? (json as Record<string, unknown>) : null
+    );
   }
 
   // A 200 that is not the contract's shape is never shown as a success.
@@ -269,7 +295,13 @@ async function post<T>(
 const isRecord = (json: unknown): json is Record<string, unknown> => typeof json === 'object' && json !== null;
 
 function acceptClose(json: unknown): DocketCloseResult | null {
-  if (!isRecord(json) || typeof json.taskId !== 'string' || typeof json.outcome !== 'string' || typeof json.status !== 'string') return null;
+  if (
+    !isRecord(json) ||
+    typeof json.taskId !== 'string' ||
+    typeof json.outcome !== 'string' ||
+    typeof json.status !== 'string'
+  )
+    return null;
   return json as unknown as DocketCloseResult;
 }
 
@@ -299,12 +331,18 @@ export function createDocketClosingService(options: {
         taskId,
         `${base}/${encodeURIComponent(taskId)}/close`,
         completedDate ? { outcome, rightId, completedDate } : { outcome, rightId },
-        acceptClose,
+        acceptClose
       ),
-    closeBulk: items =>
-      post(fetchFn, 'docketClosing.closeBulk', null, `${base}/close-bulk`, { items }, acceptBulk),
+    closeBulk: items => post(fetchFn, 'docketClosing.closeBulk', null, `${base}/close-bulk`, { items }, acceptBulk),
     confirm: ({ itemId, rightId }) =>
-      post(fetchFn, 'docketClosing.confirm', itemId, `${base}/${encodeURIComponent(itemId)}/confirm`, { rightId }, acceptConfirm),
+      post(
+        fetchFn,
+        'docketClosing.confirm',
+        itemId,
+        `${base}/${encodeURIComponent(itemId)}/confirm`,
+        { rightId },
+        acceptConfirm
+      ),
   };
 }
 
@@ -320,20 +358,24 @@ export function closeNotes(close: DocketCloseResult): string[] {
   const notes: string[] = [];
   if (close.repeated) notes.push('It was already closed with this outcome.');
   if (close.siblingsClosed > 0) {
-    notes.push(close.siblingsClosed === 1 ? '1 related Task was closed with it.' : `${close.siblingsClosed} related Tasks were closed with it.`);
+    notes.push(
+      close.siblingsClosed === 1
+        ? '1 related Task was closed with it.'
+        : `${close.siblingsClosed} related Tasks were closed with it.`
+    );
   }
   if (close.siblingsAwaitingConfirmation > 0) {
     notes.push(
       close.siblingsAwaitingConfirmation === 1
         ? '1 related Task was left open until it is confirmed.'
-        : `${close.siblingsAwaitingConfirmation} related Tasks were left open until they are confirmed.`,
+        : `${close.siblingsAwaitingConfirmation} related Tasks were left open until they are confirmed.`
     );
   }
   if ((close.siblingsNotClosed ?? 0) > 0) {
     notes.push(
       close.siblingsNotClosed === 1
         ? '1 related Task was left open because its group could not be checked.'
-        : `${close.siblingsNotClosed} related Tasks were left open because their group could not be checked.`,
+        : `${close.siblingsNotClosed} related Tasks were left open because their group could not be checked.`
     );
   }
   return notes;

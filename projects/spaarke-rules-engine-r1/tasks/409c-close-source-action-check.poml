@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="409c" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Close checks the caller's Read/Write on the source Action before recording the completion Action</title>
+    <phase>1 Phase 1 execution (workstream D)</phase>
+    <gate>uac-r2 access review (two passes: authorization path) before merge</gate>
+    <status>in-progress</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api and auth: a caller authorization check on a write path.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Authorization change on a route whose ordering and no-signal answers uac-r2 has ruled on.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W11d</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>409</deps>
+    <tags>bff-api, auth, testing</tags>
+    <estimated-effort>2-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Meet the first precondition in RightSourceWiringGuardTests.Preconditions (uac-r2 route pass K1, 2026-12-13): the close checks the caller for Read/Write on the Task's source Action before it records the completion Action. Today the close (ClosureService.CloseCoreAsync, single and bulk) checks Write on the Task (route filter) and on each block sibling (ClosureCaller.CanWrite), but never on the source Action. CompletionActionEnqueuer then records the completion Action and enqueues rules.evaluate for it. This blocks 408b part B.</prompt>
+  <role>SPAARKE platform developer. Expert in the rules engine's closure service and the BFF's record route authorization filter.</role>
+  <goal>Every close that reaches the right seam or the completion record has first confirmed, AS THE CALLER, Read and Write on the Task's source Action (sprk_sourceaction). A caller without them is refused with one constant 403 and nothing is read beyond what is read today, written or enqueued.</goal>
+
+  <context>
+    <background>Order today (ClosureService remarks): (1) shape, (2) Task app-only plus the K3 origin check (EngineTaskOrigin), (3) the right seam, (4) release, (5) already-closed (a repeat re-runs RecordCompletionAsync), (6) siblings as the caller, (7) write, (8) RecordCompletionAsync. The new check goes after the K3 origin check and before (3), so it also precedes the repeat path in (5). The source Action is a sprk_event row, so ClosureCaller.CanWrite (the route filter's own decision, Write on sprk_events) answers it.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/Closures/ClosureService.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/Closures/ClosureModels.cs (one code)</file>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Closures/ClosureServiceTests.cs, ClosureTestRig.cs</file>
+      <file role="modify">tests/integration/auth/Rules/ClosureAuthTests.cs</file>
+      <file role="modify">tests/Spaarke.ArchTests/RightSourceWiringGuardTests.cs (record that the first precondition is met; the guard stays armed)</file>
+      <file role="canonical-reference">the sibling check in ClosureService.CloseCoreAsync (step 6) and its tests</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="uac-r2 route pass K1 (2026-12-13)">Scope: the close. Read/Write on the source Action, as the caller, before the completion Action is recorded (and before the right seam).</constraint>
+    <constraint source="no-signal rule (uac-r2)">Scope: the refusal. One constant 403 code and text for no Read, no Write and a check fault; never names the Action. A fault refuses (fail closed).</constraint>
+    <constraint source="ADR-008, ADR-003">Scope: authorization. Reuse the route filter's decision (RecordRouteAccessAuthorizationFilter.DecideRouteRecordAsync through ClosureCaller.CanWrite); no new seam.</constraint>
+    <constraint source="ADR-015">Scope: logs. Ids and codes only.</constraint>
+    <constraint source="project">Scope: wiring. Does NOT set RightSource; RightSourceWiringGuardTests stays armed.</constraint>
+    <constraint source="bff-extensions">Scope: notes and PR. Placement Justification, publish-size delta against a fresh master build, a clean CVE scan.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-003-authorization-seams.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/task-409-closure-endpoints.md</file>
+      <file>tests/Spaarke.ArchTests/RightSourceWiringGuardTests.cs</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Add the source-Action check (CanWrite on sprk_sourceaction) after the K3 origin check, before the right seam; a fault refuses.</step>
+    <step order="2">Add the code rules.closure.source_action_not_writable (403, constant text).</step>
+    <step order="3">Update the unit and auth tests: grants on the source Action where a close must succeed; must-fire (Read-only, no rights, fault) for single, bulk and repeated close; nothing written or enqueued.</step>
+    <step order="4">Note in RightSourceWiringGuardTests that the first precondition is met (its Preconditions test still passes).</step>
+    <step order="5">Gates: BFF build, Rules unit filter, ClosureAuthTests, full ArchTests; seeding proof; notes in notes/task-409c-close-source-action-check.md; send to uac-r2.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the confirm route (ClosureService.ConfirmAsync) must also check the source Action, ask uac-r2; it is out of this task's scope.</trigger>
+    <trigger>If uac-r2 objects, STOP and bring the objection to the owner before merging.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>ClosureCaller.CanWrite (sibling check) and the route filter's decision.</existing>
+    <extension>Yes: the same check, asked for one more row; one new error code.</extension>
+    <cost-of-doing-nothing>Once a right source is wired (408b part B), a caller who may write a Task but not its source Action records a completion Action and enqueues its evaluation.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">ClosureService.cs, ClosureModels.cs</output>
+    <output type="test">ClosureServiceTests, ClosureAuthTests</output>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/task-409c-close-source-action-check.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A caller with Read+Write on the Task and its source Action closes as before (must-not-fire).</criterion>
+    <criterion testable="true">Read-only, no rights, or a check fault on the source Action: 403 rules.closure.source_action_not_writable, identical body in all three cases, Action id not named, nothing written, nothing enqueued, the right seam never asked (must-fire).</criterion>
+    <criterion testable="true">The same refusal holds for a bulk item (forbidden, others go on) and for a repeated close of an already-closed Task.</criterion>
+    <criterion testable="true">With the production right source, a caller without the source Action is 403, not 503.</criterion>
+    <criterion testable="true">BFF build, the Rules unit filter, ClosureAuthTests and the full ArchTests pass; a seeding proof shows removing the check fails the must-fire tests.</criterion>
+  </acceptance-criteria>
+
+  <notes>Created 2026-12-22 as the 409 follow-up named by the 408b gate check (RightSourceWiringGuardTests precondition, first sentence).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>
