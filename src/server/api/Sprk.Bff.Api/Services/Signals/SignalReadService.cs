@@ -2451,8 +2451,9 @@ public sealed class SignalReadService
     }
 
     /// <summary>#4155: the explicit entries of <see cref="ExternalWitnessRules"/>. Declared BEFORE it: static fields are initialised in
-    /// textual order, so this one is set when <see cref="BuildExternalWitnessRules"/> runs for it.</summary>
-    private static readonly IReadOnlyDictionary<string, ExternalWitnessRule> ListedExternalWitnessRules =
+    /// textual order, so this one is set when <see cref="BuildExternalWitnessRules"/> runs for it. Internal so a test can report a listed
+    /// table that the registry marks <see cref="ExternalMarkerKind.Never"/> or <see cref="ExternalMarkerKind.HardDeny"/>.</summary>
+    internal static readonly IReadOnlyDictionary<string, ExternalWitnessRule> ListedExternalWitnessRules =
         new Dictionary<string, ExternalWitnessRule>(StringComparer.Ordinal)
         {
             ["sprk_document"] = ExternalWitnessRule.DocumentNarrowing,
@@ -2496,7 +2497,8 @@ public sealed class SignalReadService
     /// key, the only tables <see cref="SignalSuppressionService.WitnessOf"/> can name) to the internal plane's existing decision for a
     /// caller who is not an internal systemuser. A table with no entry is withheld; a test fails when a lineage table has none. The
     /// <see cref="ExternalMarkerKind.Never"/> and <see cref="ExternalMarkerKind.HardDeny"/> entries are taken from the registry's own
-    /// markers, never named again here (uac-r2 191b: the registry is the one table-to-marker map).
+    /// markers, never named again here (uac-r2 191b: the registry is the one table-to-marker map). Precedence fails closed: such a
+    /// registry marking overrides any listed entry, so a listed table the registry marks Never or HardDeny is withheld.
     /// <list type="bullet">
     /// <item><c>sprk_document</c>: THE document narrowing, as the document routes apply it.</item>
     /// <item><c>sprk_analysis</c>: the analysis routes' withholding (its documents, its service request).</item>
@@ -2518,8 +2520,9 @@ public sealed class SignalReadService
     /// <summary>
     /// #4155: <see cref="ExternalWitnessRules"/> from the explicit entries and the registry's markers (<paramref name="registryMarkers"/>:
     /// each lineage table and its <see cref="ExternalMarkerKind"/>). Every <see cref="ExternalMarkerKind.Never"/> or
-    /// <see cref="ExternalMarkerKind.HardDeny"/> table not already listed is added as <see cref="ExternalWitnessRule.Withheld"/>; a
-    /// table that is both listed and so marked keeps its listed entry, so a registry re-marking never throws at type initialisation.
+    /// <see cref="ExternalMarkerKind.HardDeny"/> table is set to <see cref="ExternalWitnessRule.Withheld"/>, OVERRIDING any listed entry
+    /// (fail closed: the registry's never-show marking wins over a listed narrowing). The build never throws at type initialisation;
+    /// a test reports a listed narrowed table so marked, so the conflict is seen rather than silently resolved.
     /// </summary>
     internal static FrozenDictionary<string, ExternalWitnessRule> BuildExternalWitnessRules(
         IEnumerable<(string Table, ExternalMarkerKind Kind)> registryMarkers)
@@ -2527,10 +2530,10 @@ public sealed class SignalReadService
         var rules = new Dictionary<string, ExternalWitnessRule>(ListedExternalWitnessRules, StringComparer.Ordinal);
         foreach (var (table, kind) in registryMarkers)
         {
-            // Never / HardDeny: never externally visible, by the registry's own markers.
+            // Never / HardDeny: never externally visible, by the registry's own markers; overrides a listed entry (fail closed).
             if (kind is ExternalMarkerKind.Never or ExternalMarkerKind.HardDeny)
             {
-                rules.TryAdd(table, ExternalWitnessRule.Withheld);
+                rules[table] = ExternalWitnessRule.Withheld;
             }
         }
 

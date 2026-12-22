@@ -325,21 +325,61 @@ public sealed partial class SignalReadRouteTests
     // ---------------------------------------------------------------------------------------------------------------
 
     [Fact]
-    public void Issue4155_TheMapBuild_ToleratesATableBothListedAndMarkedNeverOrHardDeny_AndKeepsTheListedEntry()
+    public void Issue4155_TheMapBuild_ARegistryNeverOrHardDenyMarking_OverridesAListedEntry_AndYieldsWithheld()
     {
         var build = () => SignalReadService.BuildExternalWitnessRules(
         [
             ("sprk_document", ExternalMarkerKind.Never), // listed (document narrowing) and re-marked by the registry
+            ("sprk_analysis", ExternalMarkerKind.HardDeny), // listed (analysis withholding) and re-marked by the registry
             ("sprk_memo", ExternalMarkerKind.HardDeny), // listed (withheld) and re-marked by the registry
             ("sprk_newneverchild", ExternalMarkerKind.Never), // not listed: taken from the registry
             ("sprk_newnonechild", ExternalMarkerKind.None), // not listed, no marker that adds it
         ]);
 
         var rules = build.Should().NotThrow("a registry re-marking must never throw at type initialisation").Subject;
-        rules["sprk_document"].Should().Be(SignalReadService.ExternalWitnessRule.DocumentNarrowing);
+        rules["sprk_document"].Should().Be(SignalReadService.ExternalWitnessRule.Withheld, "a never-show marking fails closed over a listed narrowing");
+        rules["sprk_analysis"].Should().Be(SignalReadService.ExternalWitnessRule.Withheld, "a never-show marking fails closed over a listed withholding");
         rules["sprk_memo"].Should().Be(SignalReadService.ExternalWitnessRule.Withheld);
         rules["sprk_newneverchild"].Should().Be(SignalReadService.ExternalWitnessRule.Withheld);
         rules.Should().NotContainKey("sprk_newnonechild");
+    }
+
+    /// <summary>The tables listed with a narrowing rule (document narrowing, analysis withholding) that <paramref name="registryMarkers"/>
+    /// marks <see cref="ExternalMarkerKind.Never"/> or <see cref="ExternalMarkerKind.HardDeny"/>: the build withholds them, and a person
+    /// decides whether the listing or the marking is wrong.</summary>
+    private static List<string> ListedNarrowingMarkedNeverShown(
+        IEnumerable<(string Table, ExternalMarkerKind Kind)> registryMarkers,
+        IReadOnlyDictionary<string, SignalReadService.ExternalWitnessRule> listed) =>
+        [.. registryMarkers
+            .Where(m => m.Kind is ExternalMarkerKind.Never or ExternalMarkerKind.HardDeny
+                && listed.TryGetValue(m.Table, out var rule)
+                && rule is SignalReadService.ExternalWitnessRule.DocumentNarrowing or SignalReadService.ExternalWitnessRule.AnalysisWithholding)
+            .Select(m => $"{m.Table} is listed as {listed[m.Table]} but the registry marks it {m.Kind}")
+            .Order(StringComparer.Ordinal)];
+
+    [Fact]
+    public void Issue4155_NoListedNarrowingTable_IsMarkedNeverOrHardDeny_InTheRealRegistry()
+    {
+        ListedNarrowingMarkedNeverShown(
+                SecureChildLineage.Children.Values.Select(t => (t.LogicalName, t.External.Kind)),
+                SignalReadService.ListedExternalWitnessRules)
+            .Should().BeEmpty("the registry's never-show marking silently withholds a listed narrowing table; resolve the conflict");
+    }
+
+    [Fact]
+    public void Issue4155_TheListedVersusRegistryGuard_FiresOnAConflict_AndNotWithout()
+    {
+        var listed = SignalReadService.ListedExternalWitnessRules;
+        ListedNarrowingMarkedNeverShown(
+            [("sprk_document", ExternalMarkerKind.Never), ("sprk_analysis", ExternalMarkerKind.HardDeny), ("sprk_memo", ExternalMarkerKind.HardDeny)],
+            listed)
+            .Should().Equal(
+                "sprk_analysis is listed as AnalysisWithholding but the registry marks it HardDeny",
+                "sprk_document is listed as DocumentNarrowing but the registry marks it Never");
+        ListedNarrowingMarkedNeverShown(
+            [("sprk_document", ExternalMarkerKind.Predicate), ("sprk_memo", ExternalMarkerKind.Never), ("sprk_newneverchild", ExternalMarkerKind.Never)],
+            listed)
+            .Should().BeEmpty("a withheld listed table or an unlisted table marked never-show is no conflict");
     }
 
     /// <summary>An accessor with no current request (a host that reads outside one).</summary>
