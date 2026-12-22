@@ -723,13 +723,16 @@ internal static partial class RecordTableRules
     {
         ArgumentNullException.ThrowIfNull(keys);
         var keyList = keys as IReadOnlyCollection<string> ?? keys.ToList();
-        if (Find(table) is not { FixedAfterCreateColumns.Count: > 0 } rule)
+        if (Find(table) is not { } rule || (rule.FixedAfterCreateColumns.Count == 0 && rule.AutonumberColumn is null))
             return InheritedAccessPermission.RefuseBffOwnedCommunicationColumn(table, keyList);
 
         // Trimmed after the normalization too, so a space before the '@' of a bind key ("sprk_corerecordtype @odata.bind")
-        // still names its column.
+        // still names its column. The table's autonumber column (RecordTableRule.AutonumberColumn: the record number the
+        // platform fills at create) is fixed after create too: no generic update path renumbers a record, as no create path
+        // may set the number.
         var named = keyList.Select(k => Sprk.Bff.Api.Services.Access.SecureRootInheritance.NormalizeColumn(k).Trim())
-            .FirstOrDefault(rule.FixedAfterCreateColumns.Contains);
+            .FirstOrDefault(c => rule.FixedAfterCreateColumns.Contains(c)
+                                 || string.Equals(c, rule.AutonumberColumn, StringComparison.OrdinalIgnoreCase));
         return named is null
             ? InheritedAccessPermission.RefuseBffOwnedCommunicationColumn(table, keyList)
             : RecordOwnerResolution.Refused(FixedAfterCreateReasonCode,
