@@ -136,6 +136,8 @@ export function buildRows(
     }
   }
 
+  // uac-r2 (2026-12-21): "Member N" numbers only the readable members the server returned (`members[]`), 1..n with no gaps; never
+  // a server-side position, which could hint at a member the caller cannot read.
   const memberIndex = new Map<string, number>();
   options.memberOrder?.forEach((id, index) => memberIndex.set(id.toLowerCase(), index + 1));
 

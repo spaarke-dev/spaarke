@@ -60,3 +60,9 @@ Known limits (K): sign-in message without a retry button (app-only callers only)
 retries); diagnostic kinds typed by hand in the test (an unknown kind fails safe to "Note"); URL built from the host-only
 `bffBaseUrl` (as task 602). Server contract gaps outside this diff: FR-27 evaluated-at and derivation trace are not in
 `TaskProvenanceResponse`.
+
+## uac-r2 verdict (2026-12-21)
+
+AGREE at 938f0998fd (client-only; reads the two accepted routes). Standing requirement for any later change: "Member N" numbers
+only the readable members the server returned (`members[]` order), never a server position or a gap that hints at an unreadable
+member. Merge on the owner's go; ships with the Console bundle, not the BFF build.
