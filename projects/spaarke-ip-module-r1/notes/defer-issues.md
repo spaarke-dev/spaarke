@@ -606,3 +606,9 @@ IP changes the shared check; onboarding supplies the fact. Reviewed with onboard
 
 - Sent to data-onboarding-r1 with questions on 2, 4 and 5. Planned fact: `IpImportBatchState(bool LoadingWithApprovalHeld)`, built when 4f starts.
 - Migrated renewal instructions, if onboarding's owner wants them, are a separate request to uac-r2.
+
+**DEF-45 update, 2026-12-22 (data-onboarding-r1's answers):** the ruling is bound into its tasks 034, 037 and 070.
+- Point 2: the load stage isn't built yet. The approved hash will cover the staged rows, and the load recomputes it before the first write.
+- Point 4: open. Onboarding has proposed a shape to uac-r2.
+- Point 5: the two-column updater runs only while the batch is Loading.
+- `IpImportBatchState(bool LoadingWithApprovalHeld)` agreed. IP builds it when onboarding says 4f is starting.
