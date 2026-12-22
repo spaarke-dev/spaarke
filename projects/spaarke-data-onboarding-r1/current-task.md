@@ -1,6 +1,6 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-21 (015 slice 4b merged as #4411 f84085f6ba; 063 done; D-ON-25)
+> **Last Updated**: 2026-12-22 (015 slice 4c PR #4415 AGREE, auto-merge on, blocked by a repo-wide YamlDotNet CVE gate)
 > **Format**: CURRENT state only; rewritten at each checkpoint.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -8,8 +8,8 @@
 | Field | Value |
 |-------|-------|
 | **Branch** | `work/spaarke-data-onboarding-r1`. Master was merged 2026-12-13 at 9ec6ae2537 (31 conflicts, both sides kept). 063 was merged at ce159bc7db and pushed. 016 was merged at 165372061d and pushed (head 48c7ea250d). |
-| **Active** | 015 step 4. Slices 4a (#4380) and 4b (#4411, f84085f6ba, 2026-12-21) are MERGED. Next: slice 4c (rows 9 and 10, refuse renumbering on Update). Then 4d (derivations, K2/K3, declaration proof; uac-r2 K1 merge condition: DerivedKeyRefusal also runs AppOnlyColumnRule.FirstRefusal on derived keys, before ANY derivation is registered, i.e. by 4e), 4e (owner and secure), 4f (IP wiring; waits on IP branch 029f + IpBaseDateCheck extraction by ip-module-r1, and BulkRecordWriter on master). BulkRecordWriter PR merge conditions: census ArchTest, job assembly in guard/snapshot lists, registry from RecordInvariants.Entries only, K3 escape Column via ShownKey. 063 DONE (Bicep 780f96b12d; what-if on first opting-in stamp; tell provisioning-r1 before a release with deployOnboardingJob=true reaches a stamp). D-ON-25: refuse active IP right without base date per row + programmatic fix route (mapping rule from IP shared creatingactioncode map, correction template, re-run stages 3-4). |
-| **Next action** | #4411 verified and LIVE on DEV in BFF build 94 (gate passed 2026-12-21; rollback 93). Start slice 4c (rows 9 and 10; owner ruled: refuse a changed record number on Update) in a fresh worktree off master. Cleanup with Remove-WorktreeSafe.ps1 -Force: spaarke-wt-onboarding-015-mapping, -015-stamps, -column-sets, -015-registry, spaarke-wt-fix-4389, spaarke-wt-onboarding-015-access (after uac-r2 check), spaarke-wt-onboarding-063-bicep, C:\tmp\wt-master-pub. No open owner questions. |
+| **Active** | 015 step 4. 4a (#4380) and 4b (#4411, live in DEV build 94) merged. **4c = PR #4415** (branch work/onboarding-015-search-number, worktree C:\code_files\spaarke-wt-onboarding-015-number, head bad7df119d): rows 9 (search index, refuse on bulk) and 10 (record number; FoldForCollation). uac-r2 AGREE at bad7df119d, field-mapping-r1 AGREE. Owner said "Yes, merge when green"; auto-merge ON. BLOCKER: CI "Dependencies audit (dotnet, transitive)" fails on YamlDotNet GHSA-r5w3-c3gf-w53h (High; fixed 18.1.2) in Sprk.Bff.Api.Tests (8.1.0 transitive) and Sprk.Provisioning.ControlPlane.Tests (18.1.0, from ControlPlane.Core.csproj:252). Pre-existing, not caused by 4c; master last passed 2026-12-21 15:08. Contract rev 4.5 applied. Then: 4d (derivations; K1 merge conditions incl. SearchIndexColumns on derived keys, before 4e), 4e (owner/secure), 4f (IP; waits on IP 029f + IpBaseDateCheck + BulkRecordWriter). Job obligations: RecordNumberTaken loader (spec in notes), K3 escape Column. field-mapping-r1 fixed the BFF renumber gap in PR #4417 (#4416). |
+| **Next action** | Resolve the YamlDotNet CVE gate blocking #4415 (bump to 18.1.2 or coordinate with whoever owns it; it blocks every PR), then let auto-merge land #4415, send uac-r2 the merge SHA, remove worktree spaarke-wt-onboarding-015-number. No open owner questions. |
 
 ## Tasks
 
