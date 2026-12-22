@@ -24,7 +24,7 @@ namespace Spaarke.Rules.Cli.Golden;
 /// missing), <c>links</c> (<c>linkTypeCode</c>, <c>date</c>), <c>openBlocks</c> (<c>blockId</c>, <c>ruleKey</c>,
 /// <c>ruleVersion</c>, optional <c>baseDate</c>), <c>asOf</c>, <c>calendarKnownAt</c>, and <c>expect</c> (<c>tasks</c>,
 /// optional <c>closes</c>, <c>renewals</c> and <c>missingFacts</c>; an absent list expects none; optional booleans <c>notStarted</c>
-/// and <c>scopeOff</c>, absent meaning false; a task that is created already closed names its outcome in <c>closed</c>). A RaiseRenewal (CycleSchedule rules) passes only when <c>renewals</c> lists it with the same fields (task 206,
+/// and <c>scopeOff</c>, absent meaning false; a task that is created already closed names its outcome in <c>closed</c>, and one of two alternatives its side in <c>alternative</c>). A RaiseRenewal (CycleSchedule rules) passes only when <c>renewals</c> lists it with the same fields (task 206,
 /// D-206-2). An informational NotStarted diagnostic (a cycle start refused by its stage gate, review R4c-7) passes only when the case
 /// sets <c>notStarted: true</c>, and such a case fails when the plan has none; an informational ScopeOff (task 405c) likewise with <c>scopeOff: true</c>. A fact value that is an ISO date is a date; other
 /// strings are text; a list of strings is a code list; null is a read null fact.</para>
@@ -312,13 +312,15 @@ internal static class RuleGoldenSuite
     };
 
     private static string ExpectedTask(JsonObject task) =>
-        Task(Text(task, "member"), Text(task, "taskType"), Text(task, "class"), Optional(task, "computed"), Optional(task, "due"), Optional(task, "finalDue"), Optional(task, "closed"));
+        Task(Text(task, "member"), Text(task, "taskType"), Text(task, "class"), Optional(task, "computed"), Optional(task, "due"), Optional(task, "finalDue"), Optional(task, "closed"), Optional(task, "alternative"));
 
     private static string ActualTask(CreateTaskIntent intent) =>
-        Task(intent.MemberKey, intent.TypeCode, intent.TaskClass?.ToString() ?? "-", Format(intent.ComputedDate), Format(intent.DueDate), Format(intent.FinalDueDate), intent.ClosedOutcome?.ToString() ?? "-");
+        Task(intent.MemberKey, intent.TypeCode, intent.TaskClass?.ToString() ?? "-", Format(intent.ComputedDate), Format(intent.DueDate), Format(intent.FinalDueDate), intent.ClosedOutcome?.ToString() ?? "-",
+            intent.Alternative?.ToString() ?? "-");
 
-    private static string Task(string member, string taskType, string taskClass, string computed, string due, string finalDue, string closed) =>
-        member + " " + taskType + " " + taskClass + " computed " + computed + " due " + due + " final " + finalDue + (closed == "-" ? string.Empty : " closed " + closed);
+    private static string Task(string member, string taskType, string taskClass, string computed, string due, string finalDue, string closed, string alternative) =>
+        member + " " + taskType + " " + taskClass + " computed " + computed + " due " + due + " final " + finalDue + (closed == "-" ? string.Empty : " closed " + closed)
+        + (alternative == "-" ? string.Empty : " alternative " + alternative);
 
     /// <summary>
     /// An expected RaiseRenewal: required <c>member</c>, <c>period</c> (integer), <c>basisDate</c> and <c>due</c> (the rolled due date);

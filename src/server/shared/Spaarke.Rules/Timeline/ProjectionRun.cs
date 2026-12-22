@@ -465,6 +465,7 @@ internal sealed class ProjectionRun
             TaskClass = task.TaskClass,
             ClosureGroup = task.ClosureGroup,
             ClosedOutcome = task.ClosedOutcome,
+            Alternative = task.Alternative,
             PeriodNumber = raise?.PeriodNumber,
             DateBasis = start.Basis,
             Trigger = trigger,

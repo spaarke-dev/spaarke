@@ -117,6 +117,12 @@ public sealed record CreateTaskIntent : PlanIntent
     /// </summary>
     public ContentCompletionOutcome? ClosedOutcome { get; init; }
 
+    /// <summary>
+    /// Task 405c: the side this Task is on when the plan carries two alternatives for its renewal period (<see cref="PlanAlternative"/>); null
+    /// for every other Task, which is created whenever the plan is executed. A plan stored before this field reads as null.
+    /// </summary>
+    public PlanAlternative? Alternative { get; init; }
+
     // The synthesized PrintMembers would call LocalDate.ToString(), which depends on the thread culture (RulesPurityTests).
     protected override bool PrintMembers(StringBuilder builder)
     {
@@ -134,7 +140,8 @@ public sealed record CreateTaskIntent : PlanIntent
             .Append(", BaseDate = ").Append(RuleDateText.Iso(BaseDate))
             .Append(", Reminders = ").Append(Reminders)
             .Append(", Assignees = ").Append(Assignees)
-            .Append(", ClosedOutcome = ").Append(ClosedOutcome);
+            .Append(", ClosedOutcome = ").Append(ClosedOutcome)
+            .Append(", Alternative = ").Append(Alternative);
         return true;
     }
 }

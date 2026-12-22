@@ -321,12 +321,32 @@ public class OutcomePlanValidationTests
             [task with { EventKind = PlanEventKind.SystemAction, BaseDate = new LocalDate(2026, 1, 5), Assignees = null }])).Pointer);
     }
 
+    [Fact(DisplayName = "405c: an alternative round-trips; the record side must be created closed and the open side open; a stored closed Task with no mark still loads")]
+    public void AnAlternativeIsChecked()
+    {
+        var task = (CreateTaskIntent)PlanSamples.Intent(IntentKind.CreateTask) with { Reminders = null };
+        var closed = task with { ClosedOutcome = ContentCompletionOutcome.Abandoned };
+
+        foreach (var intent in new[] { closed with { Alternative = PlanAlternative.DoNotPayRecord }, task with { Alternative = PlanAlternative.OpenTasks }, closed })
+        {
+            var loaded = PlanJson.Parse(System.Text.Encoding.UTF8.GetString(PlanJson.Serialize(PlanSamples.Plan([intent]))));
+            Assert.Equal(intent.Alternative, Assert.IsType<CreateTaskIntent>(Assert.Single(loaded.Intents)).Alternative);
+        }
+
+        Assert.Contains("Alternative = OpenTasks", (task with { Alternative = PlanAlternative.OpenTasks }).ToString(), StringComparison.Ordinal);
+        Assert.Equal("/intents/0/alternative", Refused(PlanSamples.Plan([task with { Alternative = PlanAlternative.DoNotPayRecord }])).Pointer);
+        Assert.Equal("/intents/0/alternative", Refused(PlanSamples.Plan([closed with { Alternative = PlanAlternative.OpenTasks }])).Pointer);
+        Assert.Equal("/intents/0/alternative", Refused(PlanSamples.Plan(
+            [task with { Alternative = PlanAlternative.OpenTasks, EventKind = PlanEventKind.SystemAction, BaseDate = new LocalDate(2026, 1, 5), Assignees = null }])).Pointer);
+    }
+
     [Fact(DisplayName = "405c: a plan stored before the closedOutcome field still loads, as open work, and writes back the same bytes")]
     public void AStoredPlanWithoutTheFieldLoads()
     {
         var plan = PlanSamples.Plan([PlanSamples.Intent(IntentKind.CreateTask)]);
         var stored = System.Text.Encoding.UTF8.GetString(PlanJson.Canonical(plan));
         Assert.DoesNotContain("closedOutcome", stored, StringComparison.Ordinal);
+        Assert.DoesNotContain("alternative", stored, StringComparison.OrdinalIgnoreCase);
 
         var loaded = PlanJson.Parse(stored);
         Assert.Null(Assert.IsType<CreateTaskIntent>(Assert.Single(loaded.Intents)).ClosedOutcome);

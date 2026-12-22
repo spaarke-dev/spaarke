@@ -116,6 +116,27 @@ public class RecalculationServiceTests
             && i.Kind == (planned ? ChangeSetItemKind.Changed : ChangeSetItemKind.Superseded));
     }
 
+    /// <summary>Task 405c: a do-not-renew period plans two alternatives. The one that did not happen is no missing Task; with neither, both are possible.</summary>
+    [Theory(DisplayName = "405c: recalculation lists a period's other alternative as created only while neither side exists")]
+    [InlineData("", "period:4/do-not-pay,period:4/due,period:4/grace")]
+    [InlineData("period:4/do-not-pay", "")]
+    [InlineData("period:4/due", "period:4/grace")]
+    [InlineData("period:4/due,period:4/grace", "")]
+    [InlineData("period:3/due", "period:4/do-not-pay,period:4/due,period:4/grace")]
+    public async Task TheOtherAlternative_IsNotListedAsCreated(string existing, string created)
+    {
+        var world = existing.Length == 0 ? new W() : await DocketAsync(existing.Split(','));
+        var plan = W.Plan(W.Release1,
+            W.TaskIntent("period:4/do-not-pay", 1, Due, Final) with { ClosedOutcome = Spaarke.Rules.Model.ContentCompletionOutcome.Abandoned, Alternative = PlanAlternative.DoNotPayRecord },
+            W.TaskIntent("period:4/due", 1, Due, Final) with { Alternative = PlanAlternative.OpenTasks },
+            W.TaskIntent("period:4/grace", 1, Due, Final) with { Alternative = PlanAlternative.OpenTasks });
+
+        var set = await world.ComputeAsync(RecalcRun, plan, W.Release1);
+
+        set.Problem().Should().BeNull();
+        string.Join(',', set.Items.Where(i => i.Kind == ChangeSetItemKind.Created).Select(i => i.Key.MemberKey).Order(StringComparer.Ordinal)).Should().Be(created);
+    }
+
     // ── Acceptance 2 and decision 1 / D7: apply updates the Tasks and writes the new-version claim ──
 
     [Fact]

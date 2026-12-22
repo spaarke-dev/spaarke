@@ -153,6 +153,12 @@ public sealed class ProjectedItem
     /// </summary>
     public ContentCompletionOutcome? ClosedOutcome { get; init; }
 
+    /// <summary>
+    /// The side of a Task of a period the client does not renew (<see cref="CreateTaskIntent.Alternative"/>): both sides are listed, and one at
+    /// most becomes real. Null for every other item.
+    /// </summary>
+    public PlanAlternative? Alternative { get; init; }
+
     /// <summary>The renewal period this item belongs to (a renewal period, and the Tasks of a cycle); null for any other Task.</summary>
     public int? PeriodNumber { get; init; }
 

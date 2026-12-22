@@ -1,6 +1,7 @@
 using NodaTime;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Model;
+using Spaarke.Rules.Plans;
 using Spaarke.Rules.Timeline;
 using Xunit;
 using Fixtures = Spaarke.Rules.Tests.Evaluation.Fixtures.EvaluationFixtures;
@@ -400,19 +401,25 @@ public sealed class TimelineProjectionTests
         Assert.Contains(Project("ENGINE_MANAGED").Items, i => i.MemberKey == "period:2/instruction");
     }
 
-    [Fact(DisplayName = "405c must-fire: a do-not-renew period is projected as its closed record, and nothing after it")]
+    [Fact(DisplayName = "405c must-fire: a do-not-renew period is projected as both alternatives, the closed record and the open Tasks, and nothing after it")]
     public void DoNotRenew_EndsTheProjection()
     {
         var start = InForce("2020-02-18", 1, 1);
         var atOnce = TimelineProjector.Project(Context(Instructed(start, "ENGINE_MANAGED", "DO_NOT_RENEW"), [Maintenance()], [RecordedGrant("2020-02-18")]), Settings("P10Y", 20));
 
-        Assert.Equal(["2027-08-18 US-PAT-MAINTENANCE period:2", "2027-08-18 US-PAT-MAINTENANCE period:2/do-not-pay"], Rows(atOnce));
-        Assert.Equal(ContentCompletionOutcome.Abandoned, atOnce.Items[1].ClosedOutcome);
+        Assert.Equal(["period:2", "period:2/do-not-pay", "period:2/due", "period:2/grace"], atOnce.Items.Select(i => i.MemberKey).Order(StringComparer.Ordinal));
+        var record = Assert.Single(atOnce.Items, i => i.ClosedOutcome is not null);
+        Assert.Equal((ContentCompletionOutcome.Abandoned, PlanAlternative.DoNotPayRecord), (record.ClosedOutcome, record.Alternative));
+        Assert.All(atOnce.Items.Where(i => i.MemberKey is "period:2/due" or "period:2/grace"), i => Assert.Equal(PlanAlternative.OpenTasks, i.Alternative));
+        Assert.Null(atOnce.Items.Single(i => i.MemberKey == "period:2").Alternative);
         Assert.Empty(atOnce.Diagnostics);
 
         // From period 3: period 2 is projected as open work, period 3 as the record.
         var later = TimelineProjector.Project(Context(Instructed(start, "ENGINE_MANAGED", "DO_NOT_RENEW", 3), [Maintenance()], [RecordedGrant("2020-02-18")]), Settings("P20Y", 20));
-        Assert.Equal(["period:2", "period:2/due", "period:2/grace", "period:3", "period:3/do-not-pay"], later.Items.Select(i => i.MemberKey));
+        Assert.Equal(
+            ["period:2", "period:2/due", "period:2/grace", "period:3", "period:3/do-not-pay", "period:3/due", "period:3/grace"],
+            later.Items.Select(i => i.MemberKey).Order(StringComparer.Ordinal));
+        Assert.All(later.Items.Where(i => i.MemberKey.StartsWith("period:2", StringComparison.Ordinal)), i => Assert.Null(i.Alternative));
         Assert.All(later.Items.Where(i => !i.MemberKey.EndsWith("/do-not-pay", StringComparison.Ordinal)), i => Assert.Null(i.ClosedOutcome));
     }
 

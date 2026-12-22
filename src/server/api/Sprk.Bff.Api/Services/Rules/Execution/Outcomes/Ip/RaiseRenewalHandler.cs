@@ -19,9 +19,10 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 /// the handler maps W3's answer. Both W3 members are IL-pinned to <see cref="ApplyAsync"/> (<c>IpRenewalPeriodWriterCallerGuardTests</c>), and
 /// the writer comes from DI (IP's factory, <c>IpModule.AddIpModule</c>), never constructed here.</para>
 /// <para><b>The answer (<see cref="ResultOf"/>).</b> Every <see cref="IpRenewalWriteOutcome"/> member is mapped by name, with no default branch:
-/// Written, Updated and AlreadyWritten are Done; Refused is a final <see cref="OutcomeApplyResult.Refused"/> with IP's own code (for example
+/// Written, Updated and AlreadyWritten are Done, with W3's <see cref="IpRenewalWriteResult.PeriodStanding"/> passed through (task 405c); Refused is a final <see cref="OutcomeApplyResult.Refused"/> with IP's own code (for example
 /// <c>ip_renewal.after_abandon</c>); Unavailable throws <see cref="RaiseRenewalUnavailableException"/>, a handler fault, so the executor
-/// releases the claim and the job retries the run; NotDecided, which W3 never answers (it is W5's), is refused with
+/// releases the claim and the job retries the run, and on the final delivery it is <see cref="OutcomeApplyResult.StillOwed"/> with IP's code:
+/// the rest of the plan runs and the run then fails, so a re-drive raises the period; NotDecided, which W3 never answers (it is W5's), is refused with
 /// <see cref="Codes.UnexpectedOutcome"/>.</para>
 /// <para><b>Idempotent.</b> Two deliveries of one run may both reach <see cref="ApplyAsync"/>. W3's row id is deterministic per (right, design
 /// item, period), a create never overwrites, and a re-send with the same values is AlreadyWritten, so a second delivery writes nothing.</para>
@@ -100,6 +101,12 @@ internal sealed class RaiseRenewalHandler : IOutcomeHandler
                 "[RULES-RENEWAL] run {RunId}: intent {IntentId} written to IP ({Outcome}, {Code}): right={RightId} renewal={RenewalId}.",
                 request.RunId, intent.IntentId, result.Outcome, result.Code, request.RightId, result.RenewalId);
         }
+        else if (answer.FailsRun)
+        {
+            _logger.LogWarning(
+                "[RULES-RENEWAL] run {RunId}: intent {IntentId} is still owed after the final delivery ({Outcome}, {Code}): right={RightId} renewal={RenewalId}; the run fails.",
+                request.RunId, intent.IntentId, result.Outcome, answer.Code, request.RightId, result.RenewalId);
+        }
         else
         {
             _logger.LogWarning(
@@ -122,8 +129,9 @@ internal sealed class RaiseRenewalHandler : IOutcomeHandler
     /// The executor's answer for one W3 result. Every <see cref="IpRenewalWriteOutcome"/> member is named and there is no default branch, so a
     /// member IP adds fails the build (CS8509, an error under <c>-warnaserror</c>) until it is mapped here. Only CS8524 (a cast integer that
     /// names no member) is silenced: such a value throws <see cref="System.Runtime.CompilerServices.SwitchExpressionException"/>, a handler
-    /// fault, never a guessed answer. Unavailable on the FINAL delivery (task 405a, uac-r2 pass 2 F2) is refused with IP's code, as the Notify
-    /// handlers do (<c>RulesNoticeDelivery</c>): the run records IP's code, the period's Tasks are refused with it, and the rest of the plan runs.
+    /// fault, never a guessed answer. Unavailable on the FINAL delivery (task 405c, uac-r2 2026-12-22) is <see cref="OutcomeApplyResult.StillOwed"/>
+    /// with IP's code, for every period: the period's Tasks wait with it, the rest of the plan runs, and the run then ends Failed, never complete.
+    /// This differs from the Notify handlers, whose final delivery is a counted drop (<c>RulesNoticeDelivery</c>): a notice may be dropped, a period may not.
     /// </summary>
     /// <exception cref="RaiseRenewalUnavailableException">W3 answered Unavailable before the final delivery: the run is retried.</exception>
     internal static OutcomeApplyResult ResultOf(IpRenewalWriteResult result, bool finalDelivery)
@@ -132,11 +140,11 @@ internal sealed class RaiseRenewalHandler : IOutcomeHandler
 #pragma warning disable CS8524 // Unnamed enum values only; every named member is mapped below (CS8509 still fires for a new one).
         return result.Outcome switch
         {
-            IpRenewalWriteOutcome.Written => OutcomeApplyResult.Done,
-            IpRenewalWriteOutcome.Updated => OutcomeApplyResult.Done,
-            IpRenewalWriteOutcome.AlreadyWritten => OutcomeApplyResult.Done,
+            IpRenewalWriteOutcome.Written => OutcomeApplyResult.Done with { PeriodStanding = result.PeriodStanding },
+            IpRenewalWriteOutcome.Updated => OutcomeApplyResult.Done with { PeriodStanding = result.PeriodStanding },
+            IpRenewalWriteOutcome.AlreadyWritten => OutcomeApplyResult.Done with { PeriodStanding = result.PeriodStanding },
             IpRenewalWriteOutcome.Refused => OutcomeApplyResult.Refused(result.Code),
-            IpRenewalWriteOutcome.Unavailable => finalDelivery ? OutcomeApplyResult.Refused(result.Code) : throw new RaiseRenewalUnavailableException(result.Code),
+            IpRenewalWriteOutcome.Unavailable => finalDelivery ? OutcomeApplyResult.StillOwed(result.Code) : throw new RaiseRenewalUnavailableException(result.Code),
             IpRenewalWriteOutcome.NotDecided => OutcomeApplyResult.Refused(Codes.UnexpectedOutcome),
         };
 #pragma warning restore CS8524

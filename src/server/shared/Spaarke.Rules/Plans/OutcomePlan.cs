@@ -289,6 +289,13 @@ public sealed record OutcomePlan
                     }
                 }
 
+                // Task 405c. A closed Task with no mark still loads: the executor, which must choose a side, refuses such a plan.
+                if (task.Alternative is { } alternative
+                    && (task.EventKind != PlanEventKind.Task || (alternative == PlanAlternative.DoNotPayRecord) != (task.ClosedOutcome is not null)))
+                {
+                    throw new PlanModelException(pointer + "/alternative", "The do-not-pay record is a Task created closed, and its alternative is open Tasks.");
+                }
+
                 break;
 
             case CloseTaskIntent close:

@@ -20,9 +20,12 @@ namespace Spaarke.Rules.Evaluation.RuleTypes;
 /// <item>The due-date Task, its final due date the rolled grace end.</item>
 /// <item>The grace Task, when grace is a second tier (parameter 6). The schema names no grace Task type, so it is the due Task type.</item>
 /// </list>
-/// <para>A period the client's standing instruction says not to renew (task 405c, owner 2026-12-19) has the renewal and ONE Task,
+/// <para>A period the client's standing instruction says not to renew (task 405c, owner 2026-12-19; uac-r2 2026-12-22) has the renewal and two
+/// marked alternatives (<see cref="CreateTaskIntent.Alternative"/>), of which an execution creates one. The first is ONE Task,
 /// <c>period:{N}/do-not-pay</c>: the record of the instruction, of the due Task type at the period's due date, created already closed as
-/// Abandoned (<see cref="CreateTaskIntent.ClosedOutcome"/>), with no reminders and no assignee roles: nobody acts on it.</para>
+/// Abandoned (<see cref="CreateTaskIntent.ClosedOutcome"/>), with no reminders and no assignee roles: nobody acts on it. The second is the
+/// period's ordinary due and grace Tasks. The instruction alone does not settle the period: IP may refuse to record the abandonment, or not have
+/// been asked, and then somebody must have the open Tasks.</para>
 /// <para>A period due before the renewal service start date (parameter 14b) is raised as paid by another channel, with no Task.
 /// The plan is whole or nothing: a missing fact, a content defect or a roll outside coverage plans no intent and says why. A start
 /// Action that arrives while the right is outside the start stages plans no intent and says so with an informational
@@ -125,14 +128,14 @@ internal static class CycleScheduleEvaluator
 
         if (result.DoNotRenew)
         {
-            // The client's instruction is the decision: one closed record of it, and no Task anybody has to act on (owner 2026-12-19).
+            // The first alternative: one closed record of the instruction, for a period IP confirms abandoned (owner 2026-12-19).
             plan.Add(Task(run, cycle, key + CycleMemberKeys.DoNotPaySuffix, cycle.DueTaskType, cycle.CloseMode, due, graceEnd?.Rolled, facts) with
             {
                 ClosedOutcome = ContentCompletionOutcome.Abandoned,
                 Reminders = null,
                 Assignees = null,
+                Alternative = PlanAlternative.DoNotPayRecord,
             });
-            return;
         }
 
         if (result.InstructionTask && result.Instruction is { } instruction)
@@ -140,10 +143,12 @@ internal static class CycleScheduleEvaluator
             plan.Add(Task(run, cycle, key + "/instruction", cycle.InstructionTaskType!, cycle.InstructionCloseMode ?? cycle.CloseMode, instruction, null, facts));
         }
 
-        plan.Add(Task(run, cycle, key + "/due", cycle.DueTaskType, cycle.CloseMode, due, graceEnd?.Rolled, facts));
+        // The ordinary open Tasks: under do not renew, the second alternative (uac-r2 2026-12-22); in every other plan, no alternative.
+        PlanAlternative? side = result.DoNotRenew ? PlanAlternative.OpenTasks : null;
+        plan.Add(Task(run, cycle, key + "/due", cycle.DueTaskType, cycle.CloseMode, due, graceEnd?.Rolled, facts) with { Alternative = side });
         if (graceEnd is not null && cycle.Grace is { AsTier: true })
         {
-            plan.Add(Task(run, cycle, key + "/grace", cycle.DueTaskType, cycle.CloseMode, graceEnd, graceEnd.Rolled, facts));
+            plan.Add(Task(run, cycle, key + "/grace", cycle.DueTaskType, cycle.CloseMode, graceEnd, graceEnd.Rolled, facts) with { Alternative = side });
         }
     }
 

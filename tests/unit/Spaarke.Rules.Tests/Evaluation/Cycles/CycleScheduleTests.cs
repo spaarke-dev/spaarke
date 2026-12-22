@@ -1022,19 +1022,33 @@ public sealed class CycleScheduleTests
         Assert.Equal([InstructionCode, InstructionFrom], Assert.Single(plan.Diagnostics).MissingFacts);
     }
 
-    [Theory(DisplayName = "405c must-fire: Do not renew plans the period and ONE Task created closed as Abandoned, whether or not the rule declares an instruction Task type")]
+    [Theory(DisplayName = "405c must-fire: Do not renew plans the period, ONE Task created closed as Abandoned and, as the marked other alternative, the ordinary open due and grace Tasks; never an instruction Task")]
     [InlineData(false)]
     [InlineData(true)]
-    public void DoNotRenew_OneClosedRecord(bool declaresInstructionTask)
+    public void DoNotRenew_CarriesBothAlternatives(bool declaresInstructionTask)
     {
         var rule = declaresInstructionTask ? Instructed() : Maintenance(c => c["reminders"] = "STANDARD");
         var asked = Run(rule, Scoped("ENGINE_MANAGED"));
         var plan = Run(rule, Scoped("ENGINE_MANAGED", "DO_NOT_RENEW"));
 
         Assert.Empty(plan.Diagnostics);
-        Assert.Equal(["period:1", "period:1/do-not-pay"], Members(plan));
-        var record = Assert.Single(plan.Intents.OfType<CreateTaskIntent>());
+        Assert.Equal(["period:1", "period:1/do-not-pay", "period:1/due", "period:1/grace"], Members(plan));
+        var record = Tasks(plan)["period:1/do-not-pay"];
         var due = Tasks(asked)["period:1/due"];
+        Assert.Equal(PlanAlternative.DoNotPayRecord, record.Alternative);
+
+        // uac-r2 2026-12-22: the other side is the period's ordinary Tasks, their ids included (so an earlier plan's Tasks are the same claims),
+        // open, with their reminders and assignees; only the mark and the trace differ.
+        foreach (var member in new[] { "period:1/due", "period:1/grace" })
+        {
+            var (open, ordinary) = (Tasks(plan)[member], Tasks(asked)[member]);
+            Assert.Equal(ordinary.IntentId, open.IntentId);
+            Assert.Equal(PlanAlternative.OpenTasks, open.Alternative);
+            Assert.Null(open.ClosedOutcome);
+            Assert.Equal(ordinary with { Alternative = PlanAlternative.OpenTasks, Trace = open.Trace }, open);
+        }
+
+        Assert.Equal(4, plan.Intents.Select(i => i.IntentId).Distinct().Count());
         Assert.Equal(ContentCompletionOutcome.Abandoned, record.ClosedOutcome);
         Assert.Equal(PlanEventKind.Task, record.EventKind);
         Assert.Equal(due.TypeCode, record.TypeCode);
@@ -1050,9 +1064,12 @@ public sealed class CycleScheduleTests
 
         // Every other Task is open work.
         Assert.All(asked.Intents.OfType<CreateTaskIntent>(), t => Assert.Null(t.ClosedOutcome));
+        Assert.All(asked.Intents.OfType<CreateTaskIntent>(), t => Assert.Null(t.Alternative));
 
         var json = System.Text.Encoding.UTF8.GetString(PlanJson.Canonical(plan));
         Assert.Contains("\"closedOutcome\":\"Abandoned\"", json, StringComparison.Ordinal);
+        Assert.Contains("\"alternative\":\"DoNotPayRecord\"", json, StringComparison.Ordinal);
+        Assert.Contains("\"alternative\":\"OpenTasks\"", json, StringComparison.Ordinal);
         Assert.Equal(PlanJson.Canonical(plan), PlanJson.Canonical(PlanJson.Parse(json)));
     }
 
@@ -1064,6 +1081,7 @@ public sealed class CycleScheduleTests
             var plan = Run(Maintenance(), Scoped("ENGINE_MANAGED", instruction));
             Assert.Equal(EligiblePlanHash, PlanJson.Hash(plan));
             Assert.DoesNotContain("closedOutcome", System.Text.Encoding.UTF8.GetString(PlanJson.Canonical(plan)), StringComparison.Ordinal);
+            Assert.DoesNotContain("alternative", System.Text.Encoding.UTF8.GetString(PlanJson.Canonical(plan)), StringComparison.OrdinalIgnoreCase);
         }
     }
 
@@ -1076,7 +1094,7 @@ public sealed class CycleScheduleTests
         var plan = Run(Maintenance(), Scoped("ENGINE_MANAGED", "DO_NOT_RENEW", from, lastRecorded: 1, lastPaid: 1));
         if (decides)
         {
-            Assert.Equal(["period:2", "period:2/do-not-pay"], Members(plan));
+            Assert.Equal(["period:2", "period:2/do-not-pay", "period:2/due", "period:2/grace"], Members(plan));
             return;
         }
 

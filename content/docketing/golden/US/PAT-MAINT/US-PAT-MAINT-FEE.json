@@ -858,7 +858,7 @@
     },
     {
       "key": "do-not-renew",
-      "title": "Do not renew: the period and one Task created closed as Abandoned, the record of the instruction; no open Task (this rule declares no instruction Task type)",
+      "title": "Do not renew: the period and two alternatives, of which an execution creates one: a Task created closed as Abandoned (the record of the instruction) when IP confirms the period abandoned, the ordinary open fee Task when it does not",
       "source": "Owner decision 2026-12-19 item 2 (do not renew shows one closed do-not-pay Task); dates: 37 CFR 1.362(d) (fee due 3.5, 7.5, 11.5 years after grant; payable from 3, 7, 11 years), 1.362(e) (grace with surcharge to the 4th, 8th, 12th anniversary of grant), 1.362(f) and 35 U.S.C. 21(b) (last day on a Saturday, Sunday or DC federal holiday moves to the next business day; USPTO closed days from calendars/USPTO.json); MPEP 2506",
       "action": {
         "typeCode": "US.PAT.GRANTED",
@@ -884,7 +884,17 @@
             "computed": "2026-12-13",
             "due": "2026-12-14",
             "finalDue": "2027-06-14",
-            "closed": "Abandoned"
+            "closed": "Abandoned",
+            "alternative": "DoNotPayRecord"
+          },
+          {
+            "member": "period:1/due",
+            "taskType": "PAT.MAINT.FEE",
+            "class": "Mandatory",
+            "computed": "2026-12-13",
+            "due": "2026-12-14",
+            "finalDue": "2027-06-14",
+            "alternative": "OpenTasks"
           }
         ],
         "renewals": [

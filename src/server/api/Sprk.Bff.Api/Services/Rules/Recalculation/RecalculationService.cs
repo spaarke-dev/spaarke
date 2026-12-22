@@ -739,6 +739,15 @@ internal sealed class RecalculationService
 
         foreach (var ((ruleKey, memberKey), intent) in byKey)
         {
+            // Task 405c: a do-not-renew period plans two alternatives and a run creates one. Once a Task of one side exists, the other side is not
+            // a Task that is missing. With neither, both possibilities are listed (apply creates none of them).
+            if (intent.Alternative is { } side && planned.Any(o => o.Alternative is { } other && other != side
+                    && string.Equals(o.Rule.RuleKey, ruleKey, StringComparison.Ordinal) && PlanExecutor.SamePeriod(o.MemberKey, memberKey)
+                    && matched.ContainsKey((ruleKey, o.MemberKey))))
+            {
+                continue;
+            }
+
             var key = new ChangeSetMatchKey(input.ActionId, ruleKey, memberKey);
             if (key.Problem() is not null || !Spaarke.Rules.Canonical.ContentHash.IsWellFormed(intent.IntentId))
             {

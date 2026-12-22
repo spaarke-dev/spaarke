@@ -70,6 +70,25 @@ public sealed class EngineEventCreatorClaimHolderTests
             RunRecorder.CreatedOnBehalfByColumn, RunRecorder.ModifiedOnBehalfByColumn]);
     }
 
+    [Fact(DisplayName = "405c: a verified holder names the right it is about; an unverified one names none")]
+    public async Task AVerifiedHolder_NamesItsRight()
+    {
+        var right = Guid.NewGuid();
+        Entity About(Guid creator)
+        {
+            var row = Holder(creator, creator);
+            row[EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, right);
+            return row;
+        }
+
+        var (holder, query) = await FindAsync(About(App), App);
+
+        holder!.RightId.Should().Be(right);
+        query!.ColumnSet.Columns.Should().Contain(EngineEventColumns.EngineRight);
+        (await FindAsync(About(Person), App)).Holder!.RightId.Should().BeNull();
+        (await FindAsync(Holder(App, App), App)).Holder!.RightId.Should().BeNull();
+    }
+
     [Fact(DisplayName = "405a must-fire: a holder a person wrote is not verified")]
     public async Task APersonWrittenHolder_IsNotVerified() =>
         (await FindAsync(Holder(Person, Person), App)).Holder!.Verified.Should().BeFalse();

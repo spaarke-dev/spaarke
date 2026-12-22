@@ -2,29 +2,76 @@
 
 Branch `work/spaarke-rules-engine-r1-t405c`. The brief is `tasks/405c-planner-scope-do-not-renew.poml`, plus three rulings relayed during the task: uac-r2's conditions on the record Task, its precise reopen test, and "read the standing instruction for every ENGINE_MANAGED cycle rule".
 
-**The two code commits ship together.** The planner (`fb015195de`) plans a Task with a closed outcome. Without the second commit the executor would create that Task open.
+**The code commits ship together.** The planner (`fb015195de`) plans a Task with a closed outcome. Without the second commit the executor would create that Task open.
 
-## Paused (2026-12-22, machine restart)
+**IP's shape commit: `d7f60d6d57446d0648d5b8951831de8ca026fa39`.** `IpRenewalPeriodStanding` and the required `IpRenewalWriteResult.PeriodStanding`, with no 405c code. `git merge-tree --write-tree --merge-base <sha>^ 2b74fa1f7b <sha>` exits 0. Every construction answers `Open`; computing the real value is IP's (`renewal-period-standing.md`).
 
-**Done.** The planner (`fb015195de`). All code and tests for the created-closed Task are written and are in the commit "wip(rules-engine): 405c paused for restart". It compiles: the BFF with -warnaserror 0/0, and the BFF test project with 0 errors. No seeded fault is left in the code; every seeded file was restored and compared, and the tree was searched for the seeded text.
+## Two alternatives for a do-not-renew period (uac-r2, 2026-12-22)
 
-**Half done.** The notes' results table has gaps, and the commit needs its final message.
+**The defect.** The plan created only the closed record. When IP did not record the abandonment (W5 refused or decided nothing, or the switch was off), no open Task existed for a renewal that may need paying.
 
-**Not confirmed.**
+**The plan** now carries both sides, marked by `CreateTaskIntent.Alternative`: `DoNotPayRecord` on `period:N/do-not-pay`, and `OpenTasks` on the period's ordinary `/due` and `/grace`, with their ordinary ids. No `/instruction` Task. The field is null, and left out of the JSON, in every other plan.
 
-- **BFF scoped tests.** The last complete run had 7,044 passed and 1 failed: `APlanStoredWithoutTheField_ExecutesAsBefore`, whose test plan had no due date. That test is fixed and passed in a later 160-test run. The full scope has not been re-run since; the re-run was stopped for the restart.
-- **ArchTests.** The run ended without printing a verdict, so it proves nothing. The raised baseline in `EventStateWriteOwnerGuardTests` (6 to 8) has never been run.
-- **Two failures in a wider run that I stopped part way.** `ProvisionProjectIdempotencyTests.ProvisionProject_WhenRecordingTheContainerTimesOut_FailsLoudlyAndLogsTheContainerId` and `ComposePdfIntakeRoundTripSeamTests.ReplaceSave_OntoAPdfItem_Returns422PdfCannotBeSavedInPlace`. Both timed out while the machine was at over 90% CPU, in code this task does not touch. Load is the likely cause, not a proven one: run each alone.
-- **Format.** `CycleMemberKeysTests.cs` had LF line endings. Converted to CRLF; the check has not been re-run.
+**The executor** chooses a side once per period and delivery, from the `PeriodStanding` the RaiseRenewal handler passes on from W3 at that delivery:
 
-**Next step.** In this worktree, one at a time:
+| Exists already | Confirmed (`StandingAbandoned`) | Not confirmed, or held by the switch | `Settled` |
+|---|---|---|---|
+| Nothing | Record | Open Tasks | Nothing |
+| Any open-side Task | Finish the open side | Finish the open side | No more; what exists stays |
+| Only the record | Nothing more | Open Tasks; the record stays as history | Nothing |
 
-1. `dotnet test tests/Spaarke.ArchTests -p:NuGetAudit=false`
-2. `dotnet build tests/unit/Sprk.Bff.Api.Tests "-p:WarningsNotAsErrors=NU1903" -warnaserror`, then `dotnet test tests/unit/Sprk.Bff.Api.Tests --no-build --filter "FullyQualifiedName~Rules|FullyQualifiedName~Services.Ip|FullyQualifiedName~DataMutation.Ip|FullyQualifiedName~Seam.RecordCreation"`
-3. The two timed-out tests alone.
-4. `dotnet format whitespace . --folder --verify-no-changes --include <the changed .cs files>`
+- **"Exists"** means a claim under the open side's intent id that is verified as the engine's own (`EngineClaimHolder.Verified`, 405a). A person's edit of a due date does not undo that. A claim that cannot be read stops the run for a retry, with neither side created.
+- **W3 unavailable** stops the run before either side. **A period W3 refuses** still refuses both sides.
+- **Another run holds the RaiseRenewal claim.** The confirmation must be read at this delivery, so the handler is asked again (W3 is idempotent on the period), but only for a period with alternatives, at gate Auto, and when the claim was applied by the engine and changed by nobody. Otherwise nobody is asked, the period is not confirmed, and the open Tasks are created. The other run's claim is never released.
+- **A lone side is refused** (`rules.exec.alternative_missing`) before anything is applied: a record with no open alternative (also one stored before the mark existed), and the reverse.
+- **Reported.** The side not created ends `NotChosen`, with the reason as its code. Event 50531 `RenewalPeriodAlternative` is logged once per period and delivery with the same code: `period_not_confirmed`, `period_held_by_switch`, `period_settled` (warnings), `period_abandoned`, `period_open_side_kept` (information). Ids and codes only. The module counts by event id and has no meter, so none was added.
+- **Preview, commit, projection.** Each intent's explanation says it is one of two possibilities and when it applies; the preview has an `alternative` field; the commit answers `NotChosen`. The projection lists both sides. The timeline hides the other side once a Task of one side is recorded, and recalculation then no longer lists it as `Created`.
 
-Then fill in the table, remove this section, commit, and send the final report.
+**Writes to IP's records and the switch (uac-r2).** This change adds no new write to IP's renewal records and no new caller of W3. The one path is still `RaiseRenewalHandler.ApplyAsync`, which on `e13650f4dc` reads `Rules:IpRenewals:Enabled` itself and refuses when off. The re-ask above goes through that same handler, taken from the registry, so with the switch off there is no handler and no call (`TheSwitchOff_CreatesTheOpenTask_AndNeverCallsIp`, also over a claim another run holds). The two switch tests of the handler itself belong to `e13650f4dc`.
+
+## Second review (2026-12-22)
+
+### IP unavailable on the final delivery
+
+This holds for every renewal period, with or without alternatives.
+
+- **The handler** answers `OutcomeApplyResult.StillOwed(IP's code)` for W3's Unavailable on the final delivery only, `standing_pending` included. Before that it still throws, and the run is retried. A refusal still completes the run.
+- **The executor** releases the claim this delivery took and records the period Failed with IP's code. The period's own Tasks, whichever side they are on, end `NotReached` with the same code. Every other intent runs. The execution then ends Failed with IP's code, also when a later intent faults.
+- **The run** is written Failed with that code, and `ServiceBusJobProcessor` dead-letters the message. The outcomes and the status are one guarded write. A re-drive takes up the stored plan: intents already applied keep their claims, and only the period and its Tasks are still to do.
+- The Notify handlers' final delivery is unchanged: a counted drop.
+
+### An older plan's dates
+
+uac-r2 asks that a plan older than the one that holds or last wrote the period never updates its dates, on a resume and on the second ask to W3.
+
+- **Built: the claim must be about the same right.** An intent id names the Action, rule and member, not the right. `EngineClaimHolder.RightId` carries the claim's `sprk_engineright`, and the executor asks W3 again only when it equals the run's right. Otherwise nobody is asked, the period is not confirmed, and the open Tasks are created.
+- **"No older than" is built in 405n and 405o, without a new column** (uac-r2 2026-12-22). Every path that writes a renewal takes the per-right lease, reads the facts again under it and compares the inputs fingerprint, the plan's own Action included. If they differ, the renewal parts are skipped with one code, everything else runs, and the daily check decides about the period. The lease is confirmed before each W3 call. The full conditions are in those two briefs.
+- **Until 405n and 405o land, do not re-drive a Failed renewal run,** because it re-sends the dates of its stored plan. The renewal switch stays off until both are live (switch-on list).
+
+### Other changes
+
+- The explanation of each side now also says that neither is created when the period is already finished in the IP record.
+- `spaarke_compute_deadlines` (`Api/Mcp`): the text line of each side ends "one of two possibilities for this period (at most one is created)". `structuredContent` is unchanged.
+- The alternatives table has tests for both open Tasks with an Open answer and with the switch off, and for the record together with both open Tasks under each answer.
+
+### Checks of this change
+
+`-p:NuGetAudit=false`, `-warnaserror`: the BFF, `Sprk.Bff.Api.Tests`, `Spaarke.ArchTests`, `Spaarke.Rules.Tests` and `Spaarke.Rules.Cli.Tests` build with 0 warnings and 0 errors.
+
+| Suite | Result |
+|---|---|
+| BFF tests: Rules, Ip, Mcp, `Seam.RecordCreation` | 9,094 passed, 5 skipped |
+| `Spaarke.Rules.Tests`; `Spaarke.Rules.Cli.Tests` | 2,705 passed; 191 passed |
+| CLI `golden content/docketing` | 0 errors. No file under `content/` changed, and the evaluator is unchanged, so no plan changes: only the explanation text does. |
+| ArchTests, the classes for rules, engine rows, IP writers, MCP, routes, DI and event state | 504 passed. Not the full suite. |
+
+| Seeded fault (each file restored and compared by hash) | Failing tests |
+|---|---|
+| Unavailable on the final delivery mapped back to a refusal | 10: the five whole-path cases, both handler tests, two `TheFinalDelivery_WithIpUnavailable_CreatesNeitherSide` cases, `AFaultAfterAStillOwedPeriod_KeepsIpsCode` |
+| Outcomes stored after the run is marked Failed | 7: the five whole-path cases, `Executor_failure_fails_the_delivery_and_keeps_the_plan_on_the_run`, `Redelivery_after_a_partial_execution_executes_the_stored_plan_with_the_original_release` |
+| The claim's right is not compared | `AClaimAboutAnotherRight_IsNotAskedAgain` (2 cases) |
+| The MCP line does not mark an alternative | `Compute_EachAlternative_SaysItIsOneOfTwo` |
+| The earlier explanation text | `ExplainIntent_Alternatives` |
 
 ## What a CycleSchedule rule plans now
 
@@ -33,7 +80,7 @@ Then fill in the table, remove this section, commit, and send the final report.
 | OFF | not read | Nothing. One informational `ScopeOff` diagnostic. |
 | MONITOR_ONLY | ignored | RaiseRenewal, `/due`, `/grace`. Never `/instruction`. |
 | ENGINE_MANAGED | ASK, PAY_AUTO | As before this task, byte for byte. |
-| ENGINE_MANAGED | DO_NOT_RENEW, period at or above `fromPeriod` (or no `fromPeriod`) | RaiseRenewal and one Task `period:N/do-not-pay`, created closed as Abandoned. |
+| ENGINE_MANAGED | DO_NOT_RENEW, period at or above `fromPeriod` (or no `fromPeriod`) | RaiseRenewal and two marked alternatives: `period:N/do-not-pay`, created closed as Abandoned, or the open `/due` and `/grace`. |
 | ENGINE_MANAGED | DO_NOT_RENEW, period below `fromPeriod` | As ASK. |
 | Missing or unknown | – | Nothing. The missing fact, or `ScopeOff` with its own text for an unknown code. |
 
@@ -60,7 +107,7 @@ The engine never reads the Task's state as a decision. The row is recognised by 
 | Consumer | What it does with a reopened record |
 |---|---|
 | Planner | Nothing changes: the same facts give the same bytes. |
-| Executor | The intent's claim is held by that row: AlreadyApplied, nothing written. |
+| Executor | While IP confirms the abandonment, the claim is held by that row: AlreadyApplied, nothing written. If IP no longer confirms it, the open Tasks are created and the row is left as it is. |
 | Miss sweep | Read, then left out as `miss.do_not_pay_record`: no mark, notice or TaskMissed Action. |
 | Recalculation | Never moved or superseded. |
 | Engine close (`ClosureService`) | Refused `member_unknown` (422), because no release member answers for it. No completion Action. No edit to 405b's files was needed. |
@@ -76,6 +123,7 @@ No existing expected plan changed. A dump of all 1,038 canonical plans from the 
 
 - 14 rule golden files gained file-level facts (scope ENGINE_MANAGED, instruction ASK, `fromPeriod` null): the 8 `golden/US/PAT-MAINT` files, and in `golden/US/TM` `US-TM-RENEWAL`, `US-TM-RENEWAL-NEXT`, `US-TM-S71-TEN-YEAR`, `US-TM-S71-TEN-YEAR-NEXT`, `US-TM-S71-SIXTH-YEAR` and `US-TM-S8-SIXTH-YEAR`. The two SIXTH-YEAR rules are not cycle rules, but a cycle rule fires on the same trigger and its missing-fact list would have grown.
 - 11 `golden/facts` files and 3 `synthetic/dev-portfolio` files gained a `renewalScope` block (ENGINE_MANAGED, DEFAULT).
+- **2026-12-22:** the `do-not-renew` case expects both alternatives (`alternative` in an expected task). All 525 canonical plans of the golden suites were dumped with the planner before and after: that case's plan is the only one whose bytes differ.
 - `US-PAT-MAINT-FEE.json` gained 6 cases: `scope-off`, `scope-unknown`, `scope-missing`, `monitor-only-ignores-do-not-renew`, `do-not-renew`, `do-not-renew-from-a-later-period`.
 
 ## Placement and new surface
@@ -87,6 +135,15 @@ BFF work stays in the rules engine's existing executor, creator and sweep (`bff-
 
 ## Known limits
 
+- **`StandingAbandoned` and `Settled` are tested with a stand-in.** W3 answers `Open` until IP computes the standing. `AnsweringRenewal` runs the real handler, W3 and W5 and replaces only the standing in the answer. No released rule has a grace Task type, so the grace Task in those tests is added to the real plan.
+- **Until IP computes the standing, a do-not-renew period always gets its open Tasks**, never the record.
+- **Undo waits for a Failed run.** Undoing a completion whose run ended Failed on an owed period answers "evaluation pending" until the run is re-driven, as for any Failed run.
+- **A race.** The open side is looked up just before the record is created. Two runs of one Action that get different answers in that moment can create both. The result is an extra closed row, never a missing open Task.
+- **A rule version change** gives the open Tasks new intent ids. Until recalculation is applied (which claims them), an earlier version's open Tasks do not count as existing. The same is true of every Task today (413a, D7).
+- **When a later run asks W3 again, or a Failed run is re-driven,** it re-sends the period from its stored plan, so W3 may update an open row's dates, as any re-send does. See "An older plan's dates" below.
+- **If the registry is bypassed with the switch off**, `e13650f4dc`'s handler refuses, and a refused renewal takes both sides along. Through the registry the open Tasks are created.
+- **The MCP preview tool** does not return the `alternative` field. Its text line and its explanation both say that the item is one of two possibilities.
+- `IpRenewalDecisionWriter.cs` was edited at its three construction sites only, to compile with the required field.
 - A person can reopen the record, and can close it again only natively or through the generic complete route.
 - `TodoGenerationService` and the generic events complete treat a reopened record as ordinary open work. Neither is an engine consumer.
 - Recalculation lists the record of a changed decision but applies nothing. Creating and cancelling Tasks when a decision or the scope changes is 405e.
@@ -96,15 +153,17 @@ BFF work stays in the rules engine's existing executor, creator and sweep (`bff-
 
 ## Checks
 
+Run on `fd479ae368` plus the README line of the next commit (2026-12-22):
+
 | Check | Result |
 |---|---|
-| `dotnet build src/server/api/Sprk.Bff.Api -warnaserror` | 0 warnings, 0 errors |
-| `tests/unit/Spaarke.Rules.Tests` (-warnaserror) | 2,703 passed |
-| `tests/unit/Spaarke.Rules.Cli.Tests` (-warnaserror) | 188 passed |
-| CLI `golden content/docketing` | 250 rule cases and 275 fact evaluations, 0 failed |
-| BFF tests: Rules, `Services.Ip`, `DataMutation.Ip`, `Seam.RecordCreation` | NOT CONFIRMED on the final code (see Paused) |
-| Full ArchTests | NO RESULT (see Paused) |
-| `dotnet format whitespace --folder` on the changed files | Failed on one file, line endings only; fixed after, not re-run |
+| Build of `Spaarke.Rules.Tests`, `Spaarke.Rules.Cli.Tests`, `Sprk.Bff.Api.Tests` and `Spaarke.ArchTests` (with the projects they reference), `-warnaserror`, NU1903 excepted | 0 errors |
+| `tests/unit/Spaarke.Rules.Tests` | 2,705 passed |
+| `tests/unit/Spaarke.Rules.Cli.Tests` | 191 passed |
+| CLI `golden content/docketing` | 250 rule cases and 275 fact evaluations, 0 failed. With the planner before this fix, `do-not-renew` fails. |
+| BFF tests: Rules, `Services.Ip`, `DataMutation.Ip`, `Seam.RecordCreation` | 7,106 passed |
+| ArchTests, the classes that scan the changed files (DI, asymmetric registration, claim holder, event writer, engine right, event state, IpRenewal*, outcome handlers, interactive, recalculation, right source, synthetic facts) | 162 passed. The full ArchTests are the coordinator's run. |
+| `dotnet format whitespace --folder` on the changed files | Clean |
 | Vulnerable packages of the BFF | `dotnet list package --vulnerable --include-transitive`: none |
 
 - The BFF test project builds with `WarningsNotAsErrors=NU1903`: its own YamlDotNet 8.1.0 has a known advisory (GHSA-r5w3-c3gf-w53h). This task did not add it.
@@ -136,3 +195,34 @@ Each fault was put into the code, the tests run, and the file restored and compa
 | B2 A row a person changed is resumed | `AReopenedRecord_BringsNothingBack` |
 | B2 No refused-period cascade | `ARefusedPeriod_CreatesNoRecord` |
 | B2 `ScopeOff` asks for review | `RunDiagnosticsTests.NotStarted_and_ScopeOff_are_informational_...` |
+
+**Two alternatives (2026-12-22).** The BFF faults were built once behind an environment variable and run one at a time; with none switched on, all 290 tests of the changed classes passed. Every file was restored, and the final build was made from the committed code.
+
+| Fault | Failing tests |
+|---|---|
+| E1 Not confirmed gives the record (the original defect) | 22 |
+| E2 Switch off gives the record | 10 |
+| E3, E4 Settled gives the open side; the record | 12; 12 |
+| E5 An existing open side is ignored | 7 |
+| E6 An unverified holder counts as an open Task | `APersonsRow_IsNotTheOpenSide` |
+| E7 An unreadable open side counts as none | `AnUnreadableOpenSide_CreatesNeitherSide` |
+| E8, E9, E10 A lone side is not refused; the other side may be of another period; of another rule | `ALoneAlternative_IsRefused`: 7; 2; 1 |
+| E11 Another run's period is not asked about again | 11 |
+| E12 A person-changed claim is asked under | `APersonChangedRenewalClaim_IsNotAskedAgain` |
+| E13 An ordinary period is asked about again | `AnOrdinaryPlan_IsNotAskedAgain` |
+| E14 A refusal when asked again is hidden | `ARefusalOverAnotherRunsClaim_CreatesNeitherSide` |
+| E15 A failed re-ask releases the other run's claim | `IpUnavailable_OverAnotherRunsClaim_CreatesNeitherSide` |
+| E16 The reason is not a warning | 20 |
+| E17 Both sides are created | 44 |
+| E18 A closed Task without the mark is no alternative | 2 |
+| H1 The handler drops the standing | 3 |
+| T1 The timeline keeps the other side | 2 |
+| R1 Recalculation lists the other side as created | 3 |
+| P1 The preview drops the side | 1 |
+| L1 No open alternative in the plan | 5 |
+| L2 The open side is not marked | 3 |
+| L3 An ordinary plan is marked | 5, including the pinned plan hash |
+| L4 The mark is not validated | 1 |
+| L5 The explanation drops the alternative | 1 |
+| L6 The projection drops the side | 1 |
+| G1 The golden suite ignores the side | 3 |

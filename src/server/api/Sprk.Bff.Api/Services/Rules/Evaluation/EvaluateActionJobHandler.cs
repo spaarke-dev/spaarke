@@ -938,7 +938,9 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             result = new PlanExecutionResult(PlanExecutionState.Failed, "rules.exec.fault");
         }
 
-        state.Execution = new RunExecution(result.State.ToString(), result.Code, result.Intents); // task 402: the partial state
+        // Task 402: the partial state. Set before the run's status is decided, so a run is never written Failed without every intent's outcome
+        // (one guarded write holds both), and a re-drive of it takes up the stored plan (task 405c).
+        state.Execution = new RunExecution(result.State.ToString(), result.Code, result.Intents);
         return result.State == PlanExecutionState.Failed
             ? await FailAsync(job, recorder, state, result.Code ?? "rules.exec.failed", retryable: true, stopwatch, ct).ConfigureAwait(false)
             : null;

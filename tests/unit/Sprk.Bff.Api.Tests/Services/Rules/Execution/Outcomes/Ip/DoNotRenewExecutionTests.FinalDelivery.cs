@@ -1,0 +1,394 @@
+using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
+using Spaarke.Dataverse;
+using Spaarke.Rules.Evaluation;
+using Spaarke.Rules.Model;
+using Spaarke.Rules.Plans;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Models;
+using Sprk.Bff.Api.Services.Ai.Nodes;
+using Sprk.Bff.Api.Services.ExternalAccess;
+using Sprk.Bff.Api.Services.Identity;
+using Sprk.Bff.Api.Services.Ip.Renewals;
+using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Services.Notifications;
+using Sprk.Bff.Api.Services.Notifications.Envelopes;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Notify;
+using Sprk.Bff.Api.Tests.AccessControl;
+using Sprk.Bff.Api.Tests.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Tests.Shared.RulesFacts;
+using Xunit;
+using FactResolution = Sprk.Bff.Api.Services.Rules.Facts.FactResolution;
+using ServedFacts = Sprk.Bff.Api.Services.Rules.Facts.FactSnapshot;
+
+namespace Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Ip;
+
+/// <summary>
+/// Task 405c (uac-r2 2026-12-22): a period IP could not take on the last delivery is never dropped. The whole path: the real
+/// <see cref="EvaluateActionJobHandler"/> and <see cref="RunRecorder"/> over the run rows, the real evaluator over the committed release, and
+/// this class's world (the real executor, claims, W3 and W5), with another rule's Task and two notices (the real <see cref="NotifyHandler"/>
+/// and <see cref="OutboxService"/>) added to the plan, one before the period and one after it.
+/// </summary>
+public sealed partial class DoNotRenewExecutionTests
+{
+    private const string OtherMember = "other-task";
+
+    [Theory(DisplayName = "405c must-fire (uac-r2 2026-12-22): IP unavailable on all five deliveries leaves the run Failed with IP's code and the rest of the plan done; a re-drive resumes the stored plan and gives one renewal row and one set of Tasks, and doubles nothing")]
+    [InlineData("ordinary", "writes", DueMember)]
+    [InlineData("do-not-renew", "writes", DueMember)]
+    [InlineData("do-not-renew", "standing", DueMember)]
+    [InlineData("do-not-renew confirmed", "writes", RecordMember)]
+    [InlineData("do-not-renew confirmed", "standing", RecordMember)]
+    public async Task IpUnavailableToTheEnd_FailsTheRun_AndARedriveFinishesIt(string plan, string outage, string expected)
+    {
+        var path = await JobPath.CreateAsync(this, doNotRenew: plan != "ordinary", confirmed: plan.EndsWith("confirmed", StringComparison.Ordinal));
+        var code = outage == "writes" ? IpRenewalPeriodRules.UnavailableCode : IpRenewalPeriodRules.StandingPendingCode;
+        SetOutage(true);
+
+        for (var delivery = 1; delivery <= 4; delivery++)
+        {
+            (await path.DeliverAsync(delivery)).Outcome.Status.Should().Be(JobStatus.Failed);
+            path.RunStatus.Should().NotBe((int)ProcessingJobStatus.Failed, "a retry follows");
+            Members().Should().BeEmpty();
+        }
+
+        var (last, final) = await path.DeliverAsync(5);
+
+        // ServiceBusJobProcessor dead-letters a delivery that did not complete and is the final one.
+        (last.Status, final).Should().Be((JobStatus.Failed, true));
+        path.RunStatus.Should().Be((int)ProcessingJobStatus.Failed);
+        path.RunErrorCode.Should().Be(code);
+        Members().Should().BeEmpty("neither the period's own Task nor either alternative is created");
+        OtherTasks().Should().Be(1, "the rest of the plan ran");
+        path.Notices.Rows.Should().HaveCount(2);
+
+        // What the run holds with its Failed status: every intent's outcome.
+        var stored = path.State;
+        stored.Status.Should().Be(RulesRunStatus.Failed);
+        stored.Execution!.State.Should().Be(nameof(PlanExecutionState.Failed));
+        stored.Execution.Code.Should().Be(code);
+        var outcomes = stored.Execution.Intents!.ToDictionary(i => i.IntentId);
+        outcomes.Should().HaveCount(path.Executed!.Intents.Count);
+        foreach (var intent in path.Executed.Intents)
+        {
+            var outcome = outcomes[intent.IntentId];
+            (outcome.State, outcome.Code).Should().Be(
+                intent is RaiseRenewalIntent ? (nameof(IntentState.Failed), code)
+                : intent.MemberKey.StartsWith("period:1/", StringComparison.Ordinal) ? (nameof(IntentState.NotReached), code)
+                : (nameof(IntentState.Applied), null));
+        }
+
+        // The dead letter is sent again once IP answers.
+        SetOutage(false);
+        var others = _world.Rows.Values.Where(r => MemberOf(r) == OtherMember).Select(r => r.Id).ToList();
+        (await path.DeliverAsync(1)).Outcome.Status.Should().Be(JobStatus.Completed);
+
+        path.Evaluations.Should().Be(1, "the stored plan is resumed, never evaluated again");
+        path.RunStatus.Should().Be((int)ProcessingJobStatus.Completed);
+        path.State.Execution!.State.Should().Be(nameof(PlanExecutionState.Executed));
+        _world.Renewals.Should().Be(1);
+        Members().Should().Equal(expected);
+        _world.Rows.Values.Where(r => MemberOf(r) == OtherMember).Select(r => r.Id).Should().Equal(others);
+        path.Notices.Rows.Should().HaveCount(2);
+        path.Notices.Pings.Should().Be(2, "a delivered notice is not sent again");
+
+        // And once more: nothing is left to do.
+        (await path.DeliverAsync(1)).Outcome.Status.Should().Be(JobStatus.Completed);
+        _world.Renewals.Should().Be(1);
+        Members().Should().Equal(expected);
+
+        void SetOutage(bool on)
+        {
+            _world.WritesFault = on && outage == "writes";
+            _world.Standing.FaultBeforeCreate = on && outage == "standing";
+        }
+    }
+
+    [Theory(DisplayName = "405c must-not-fire: a period IP refuses for good on the final delivery still completes the run, with its Tasks refused and the rest done")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARefusalOnTheFinalDelivery_CompletesTheRun(bool doNotRenew)
+    {
+        var path = await JobPath.CreateAsync(this, doNotRenew, confirmed: false);
+        _world.ScopeOff();
+
+        (await path.DeliverAsync(5)).Outcome.Status.Should().Be(JobStatus.Completed);
+
+        path.RunStatus.Should().Be((int)ProcessingJobStatus.Completed);
+        path.RunErrorCode.Should().BeNull();
+        Members().Should().BeEmpty();
+        OtherTasks().Should().Be(1);
+        path.State.Execution!.Intents!.Where(i => i.State == nameof(IntentState.Refused)).Should()
+            .HaveCount(doNotRenew ? 3 : 2).And.OnlyContain(i => i.Code == IpRenewalPeriodRules.ScopeOffCode);
+    }
+
+    [Theory(DisplayName = "405c must-fire: a do-not-renew plan on the final delivery with IP unavailable creates neither side; also when another run holds the period's claim, which stays")]
+    [InlineData("writes", false)]
+    [InlineData("standing", false)]
+    [InlineData("standing", true)]
+    public async Task TheFinalDelivery_WithIpUnavailable_CreatesNeitherSide(string outage, bool raisedByAnotherRun)
+    {
+        var plan = WithGrace(Plan(await ContentAsync()));
+        var code = outage == "writes" ? IpRenewalPeriodRules.UnavailableCode : IpRenewalPeriodRules.StandingPendingCode;
+        if (raisedByAnotherRun)
+            await ExecuteAsync(plan, LaterRun, new OwedRenewal(code) { Applies = true });
+        _world.WritesFault = outage == "writes";
+        _world.Standing.FaultBeforeCreate = outage == "standing";
+
+        var result = await ExecuteAsync(plan, Run, raisedByAnotherRun ? new OwedRenewal(code) : null, finalDelivery: true);
+
+        result.State.Should().Be(PlanExecutionState.Failed);
+        result.Code.Should().Be(code);
+        result.Intents!.Select(i => (i.State, i.Code)).Should().Equal(
+            (nameof(IntentState.Failed), code), (nameof(IntentState.NotReached), code), (nameof(IntentState.NotReached), code), (nameof(IntentState.NotReached), code));
+        Members().Should().BeEmpty();
+        _world.Rows.Should().HaveCount(raisedByAnotherRun ? 1 : 0, "this run releases its own claim, never another run's");
+    }
+
+    [Fact(DisplayName = "405c: a still-owed period whose claim cannot be released is recorded with its row, and the execution still fails with IP's code; the re-drive applies it under that claim")]
+    public async Task AStillOwedPeriod_WhoseClaimIsNotReleased_IsFinishedByTheRedrive()
+    {
+        var plan = Plan(await ContentAsync());
+        const string Code = IpRenewalPeriodRules.StandingPendingCode;
+
+        var result = await ExecuteAsync(plan, Run, new OwedRenewal(Code) { CompensationFaults = true }, finalDelivery: true);
+
+        (result.State, result.Code).Should().Be((PlanExecutionState.Failed, Code));
+        result.Intents![0].Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.Failed) && i.Code == ExecutorCodes.CompensationFault && i.EventId != null);
+        result.Intents[1].Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.NotReached) && i.Code == Code);
+        Members().Should().BeEmpty();
+
+        (await ExecuteAsync(plan, Run)).State.Should().Be(PlanExecutionState.Executed);
+        _world.Renewals.Should().Be(1);
+        Members().Should().Equal(DueMember);
+    }
+
+    [Fact(DisplayName = "405c: a fault after a still-owed period stops the plan as before, and the execution keeps IP's code, the first thing that went wrong")]
+    public async Task AFaultAfterAStillOwedPeriod_KeepsIpsCode()
+    {
+        var plan = Plan(await ContentAsync());
+        var due = plan.Intents.OfType<CreateTaskIntent>().Single(i => i.MemberKey == DueMember);
+        plan = plan with
+        {
+            Intents = [.. plan.Intents, due with { MemberKey = OtherMember, IntentId = IntentId.Compute(Action.ToString("D"), due.Rule, IntentKind.CreateTask, OtherMember), Alternative = null }],
+        };
+        _world.WritesFault = true;
+        _world.FaultCreateOf = OtherMember;
+
+        var result = await ExecuteAsync(plan, Run, finalDelivery: true);
+
+        (result.State, result.Code).Should().Be((PlanExecutionState.Failed, IpRenewalPeriodRules.UnavailableCode));
+        result.Intents!.Last().Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.Failed) && i.Code == ExecutorCodes.ClaimFault);
+    }
+
+    // ── Helpers ──
+
+    private int OtherTasks() => _world.Rows.Values.Count(r => MemberOf(r) == OtherMember);
+
+    /// <summary>A RaiseRenewal stand-in whose period is still owed on the final delivery, or (<see cref="Applies"/>) applied and settled.</summary>
+    private sealed class OwedRenewal(string code) : IOutcomeHandler
+    {
+        public bool Applies { get; init; }
+
+        public bool CompensationFaults { get; init; }
+
+        public IntentKind Kind => IntentKind.RaiseRenewal;
+
+        public bool CanDraft => false;
+
+        public IReadOnlyDictionary<string, object?> ClaimColumns(OutcomeContext context) =>
+            new Dictionary<string, object?>(StringComparer.Ordinal) { [PlanExecutor.NameColumn] = "Renewal" };
+
+        public Task<OutcomeApplyResult> ApplyAsync(OutcomeContext context, OutcomeApplyMode mode, CancellationToken ct) =>
+            Task.FromResult(Applies ? OutcomeApplyResult.Done with { PeriodStanding = IpRenewalPeriodStanding.Settled } : OutcomeApplyResult.StillOwed(code));
+
+        public Task CompensateAsync(OutcomeContext context, CancellationToken ct) =>
+            CompensationFaults ? Task.FromException(new TimeoutException("dataverse")) : Task.CompletedTask;
+    }
+
+    /// <summary>The evaluation job over the committed release and this class's world.</summary>
+    private sealed class JobPath : IPlanExecutor
+    {
+        private readonly EvaluationRig _rig;
+        private readonly PlanExecutor _executor;
+        private readonly StubFactResolver _facts;
+        private readonly EvaluateActionPayload _payload = new(EvaluationRig.ActionId, Right);
+
+        private JobPath(EvaluationRig rig, World world, StubFactResolver facts, bool confirmed)
+        {
+            _rig = rig;
+            _facts = facts;
+            rig.Facts = facts;
+            _executor = new PlanExecutor(
+                new OutcomeHandlerRegistry(
+                [
+                    confirmed ? new AnsweringRenewal(world, IpRenewalPeriodStanding.StandingAbandoned) : new RaiseRenewalHandler(world.Writer(), NullLogger<RaiseRenewalHandler>.Instance),
+                    new CreateTaskHandler(), Notices.Handler(),
+                ]),
+                world, GateSettings.None, NullLogger<PlanExecutor>.Instance);
+        }
+
+        public NoticeWorld Notices { get; } = new();
+
+        /// <summary>The plan the executor was last given, the other rule's intents included.</summary>
+        public OutcomePlan? Executed { get; private set; }
+
+        public int Evaluations => _facts.Requests.Count;
+
+        public RulesRunState State => _rig.StoredState(EvaluationRig.RunId(_payload));
+
+        public int RunStatus => _rig.Rows.Runs.Single().GetAttributeValue<OptionSetValue>(RunRecorder.StatusColumn).Value;
+
+        public string? RunErrorCode => _rig.Rows.Runs.Single().GetAttributeValue<string>(RunRecorder.ErrorCodeColumn);
+
+        public static async Task<JobPath> CreateAsync(DoNotRenewExecutionTests test, bool doNotRenew, bool confirmed)
+        {
+            var rig = await EvaluationRig.CreateAsync();
+            rig.Rows.AddAction(EvaluationRig.ActionId, "US.PAT.GRANTED", new DateTime(Grant.Year, Grant.Month, Grant.Day));
+            var served = (await rig.Facts.ResolveAsync(RulesFactTestSupport.Request(
+                RulesFactTestSupport.RightIdOf(RulesFactTestSupport.FixtureNames().First()), Sprk.Bff.Api.Services.Rules.Facts.FactCaller.ForBackgroundRun()))).Snapshot!;
+            var facts = new StubFactResolver(_ => FactResolution.Found(new ServedFacts
+            {
+                RightId = Right,
+                FamilyId = Family,
+                ContractVersion = served.ContractVersion,
+                ReferenceRelease = served.ReferenceRelease,
+                AsOf = served.AsOf,
+                ActionId = served.ActionId,
+                Source = served.Source,
+                Facts = FactSnapshot.Create(FactsOf(doNotRenew)),
+                NullFacts = [],
+            }));
+            if (!doNotRenew)
+                test._world.SetInstruction(659490001); // ask
+            return new JobPath(rig, test._world, facts, confirmed);
+        }
+
+        private static List<KeyValuePair<string, FactValue>> FactsOf(bool doNotRenew) =>
+        [
+            new("asset.ipType", FactValue.OfText("PATENT")),
+            new("asset.office.st3Code", FactValue.OfText("US")),
+            new("asset.filingType.code", FactValue.OfText("US-PAT-UTIL")),
+            new("asset.status.stageCode", FactValue.OfText("GRANTED")),
+            new("asset.entitySize", FactValue.OfText("LARGE")),
+            new("asset.dates.grant", FactValue.OfDate(Grant)),
+            new("asset.renewalScope.code", FactValue.OfText("ENGINE_MANAGED")),
+            new("asset.renewalInstruction.code", FactValue.OfText(doNotRenew ? "DO_NOT_RENEW" : "ASK")),
+            new("asset.renewalInstruction.fromPeriod", FactValue.Null),
+            new("asset.renewal", FactValue.Null),
+        ];
+
+        /// <summary>One delivery of the job, and whether it is the final one.</summary>
+        public async Task<(JobOutcome Outcome, bool Final)> DeliverAsync(int deliveryCount)
+        {
+            var services = new ServiceCollection()
+                .AddSingleton(_rig.Rows.Service).AddSingleton(_rig.Recorder).AddSingleton(_rig.Store.Store)
+                .AddSingleton(_rig.Facts).AddSingleton<IPlanExecutor>(this)
+                .BuildServiceProvider();
+            var job = _rig.JobFor(_payload, deliveryCount);
+            return (await _rig.Handler(services).ProcessAsync(job, CancellationToken.None), job.IsFinalDelivery);
+        }
+
+        /// <summary>The real executor over the run's plan with another rule's intents around it: a notice before the period, a Task and a notice after.</summary>
+        public Task<PlanExecutionResult> ExecuteAsync(PlanExecutionRequest request, CancellationToken ct)
+        {
+            var due = request.Plan.Intents.OfType<CreateTaskIntent>().Single(i => i.MemberKey == DueMember);
+            var rule = due.Rule with { RuleKey = "OTHER-RULE" };
+            var trace = due.Trace with { Rule = rule };
+            var action = request.ActionEventId.ToString("D");
+            NotifyIntent Notice(string member) => new()
+            {
+                IntentId = IntentId.Compute(action, rule, IntentKind.Notify, member),
+                MemberKey = member,
+                Gate = ContentGate.Auto,
+                Trace = trace,
+                Template = "NOTICE_FINAL",
+                RecipientRole = NoticeWorld.Role,
+                Channel = RuleNotifyChannel.InApp,
+            };
+            var task = due with
+            {
+                MemberKey = OtherMember,
+                IntentId = IntentId.Compute(action, rule, IntentKind.CreateTask, OtherMember),
+                Trace = trace,
+                Alternative = null,
+            };
+            Executed = request.Plan with { Intents = [Notice("notice-before"), .. request.Plan.Intents, task, Notice("notice-after")] };
+            return _executor.ExecuteAsync(request with { Plan = Executed }, ct);
+        }
+    }
+
+    /// <summary>The Dataverse the real <see cref="NotifyHandler"/> sees: a matter with one person in the role, and the outbox.</summary>
+    private sealed class NoticeWorld
+    {
+        public const string Role = "assignedAttorney1";
+        private const string RoleColumn = "sprk_assignedattorney1";
+        private static readonly Guid Matter = Guid.NewGuid();
+        private static readonly Guid Contact = Guid.NewGuid();
+        private static readonly Guid User = Guid.NewGuid();
+
+        public List<Entity> Rows { get; } = [];
+
+        public int Pings { get; private set; }
+
+        public NotifyHandler Handler()
+        {
+            var links = new AssignedAccessTestDoubles.FakeAssignedAccessStore();
+            links.UsersByLink[Contact] = [new AssignedLinkCandidate(User, Contact, null, false, 0, null, false)];
+            var contacts = new Mock<IContactIdentityStore>();
+            contacts.Setup(s => s.GetContactAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((Guid id, CancellationToken _) => ContactLookup.Of(new ContactBindingRow(id, 0, null, null)));
+            var identities = new Mock<ISystemUserIdentityResolver>();
+            identities.Setup(i => i.IsExternalAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(false);
+
+            var dataverse = new Mock<IGenericEntityService>();
+            dataverse.Setup(d => d.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((string table, Guid id, string[] _, CancellationToken _) => table == "sprk_event"
+                    ? new Entity(table, id) { ["sprk_regardingmatter"] = new EntityReference("sprk_matter", Matter) }
+                    : new Entity(table, id) { [RoleColumn] = new EntityReference("contact", Contact) });
+            dataverse.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_notificationoutbox"), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((QueryExpression q, CancellationToken _) =>
+                {
+                    var id = (Guid)q.Criteria.Conditions.Single(c => c.AttributeName == "sprk_notificationoutboxid").Values.Single();
+                    return new EntityCollection(Rows.Where(r => r.Id == id).ToList());
+                });
+            dataverse.Setup(d => d.CreateAsync(It.Is<Entity>(e => e.LogicalName == "sprk_notificationoutbox"), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((Entity e, CancellationToken _) =>
+                {
+                    Rows.Add(e);
+                    return e.Id;
+                });
+
+            var scopes = new ServiceCollection().AddScoped<NotificationRecipientAccess>(_ => new Allowing()).BuildServiceProvider()
+                .GetRequiredService<IServiceScopeFactory>();
+            return new NotifyHandler(
+                dataverse.Object, AssignedAccessTestDoubles.Representation(links, contacts.Object), identities.Object, scopes,
+                new OutboxService(dataverse.Object, NullLogger<OutboxService>.Instance), new CountingDelivery(this), NullLogger<NotifyHandler>.Instance,
+                GateSettings.None, new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
+        }
+
+        private sealed class Allowing() : NotificationRecipientAccess(null!, null!, null!, null!, null!, null!, null!, NullLogger<NotificationRecipientAccess>.Instance)
+        {
+            public override Task<NotificationRecipientDecision> CheckAsync(Guid recipientId, string? recordTable, Guid recordId, CancellationToken ct) =>
+                Task.FromResult(NotificationRecipientDecision.Allowed);
+        }
+
+        private sealed class CountingDelivery(NoticeWorld world) : SignalRDeliveryService(null, NullLogger<SignalRDeliveryService>.Instance)
+        {
+            public override Task PingUserAsync(Guid outboxRowId, Guid recipientSystemUserId, NotificationKind kind, CancellationToken ct = default)
+            {
+                world.Pings++;
+                return Task.CompletedTask;
+            }
+        }
+    }
+}

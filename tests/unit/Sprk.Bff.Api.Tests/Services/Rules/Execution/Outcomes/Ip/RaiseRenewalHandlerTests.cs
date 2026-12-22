@@ -126,9 +126,11 @@ public sealed class RaiseRenewalHandlerTests
     public async Task ASecondApply_IsDone_AndWritesNothing()
     {
         var context = Context(Intent(4));
-        (await Handler().ApplyAsync(context, OutcomeApplyMode.Apply, CancellationToken.None)).Should().Be(OutcomeApplyResult.Done);
+        // Task 405c: with W3's own answer about the period's standing, on the write and on the AlreadyWritten re-send.
+        var done = OutcomeApplyResult.Done with { PeriodStanding = IpRenewalPeriodStanding.Open };
+        (await Handler().ApplyAsync(context, OutcomeApplyMode.Apply, CancellationToken.None)).Should().Be(done);
 
-        (await Handler().ApplyAsync(context, OutcomeApplyMode.Apply, CancellationToken.None)).Should().Be(OutcomeApplyResult.Done);
+        (await Handler().ApplyAsync(context, OutcomeApplyMode.Apply, CancellationToken.None)).Should().Be(done);
 
         _dataverse.Transactions.Should().ContainSingle();
     }
@@ -194,9 +196,20 @@ public sealed class RaiseRenewalHandlerTests
     [InlineData(nameof(IpRenewalWriteOutcome.NotDecided), false, RaiseRenewalHandler.Codes.UnexpectedOutcome)]
     public void EachOutcome_MapsExplicitly(string outcome, bool applied, string? code)
     {
-        var answer = RaiseRenewalHandler.ResultOf(new IpRenewalWriteResult(Enum.Parse<IpRenewalWriteOutcome>(outcome), Guid.NewGuid(), "ip_renewal.after_abandon", IpRenewalPeriodStanding.Open), finalDelivery: false);
+        var answer = RaiseRenewalHandler.ResultOf(new IpRenewalWriteResult(Enum.Parse<IpRenewalWriteOutcome>(outcome), Guid.NewGuid(), "ip_renewal.after_abandon", IpRenewalPeriodStanding.Settled), finalDelivery: false);
 
-        answer.Should().Be(new OutcomeApplyResult(applied, code));
+        // Task 405c: an applied answer carries W3's standing; a refusal carries none.
+        answer.Should().Be(new OutcomeApplyResult(applied, code) { PeriodStanding = applied ? IpRenewalPeriodStanding.Settled : null });
+    }
+
+    [Fact(DisplayName = "405c must-fire: every standing W3 answers reaches the executor unchanged")]
+    public void EveryStanding_PassesThrough()
+    {
+        foreach (var standing in Enum.GetValues<IpRenewalPeriodStanding>())
+        {
+            RaiseRenewalHandler.ResultOf(new IpRenewalWriteResult(IpRenewalWriteOutcome.AlreadyWritten, Guid.NewGuid(), "ip_renewal.x", standing), finalDelivery: false)
+                .PeriodStanding.Should().Be(standing);
+        }
     }
 
     [Fact(DisplayName = "405a: W3 Unavailable throws with IP's code, so the executor retries the run")]
@@ -461,8 +474,8 @@ public sealed class RaiseRenewalHandlerTests
         _claims.Rows.Should().HaveCount(2);
     }
 
-    [Fact(DisplayName = "405a F2: on the FINAL delivery a persistent W3 Unavailable is refused with IP's code, the period's Tasks go with it, and the rest of the plan runs")]
-    public async Task APersistentUnavailable_OnTheFinalDelivery_IsRefusedWithIpsCode()
+    [Fact(DisplayName = "405c must-fire (uac-r2 2026-12-22): on the FINAL delivery a persistent W3 Unavailable leaves the period and its Tasks owed, the rest of the plan runs, and the execution then fails with IP's code")]
+    public async Task APersistentUnavailable_OnTheFinalDelivery_RunsTheRest_ThenFailsWithIpsCode()
     {
         var grant = await _dataverse.Lease.TryAcquireAsync(IpRenewalPeriodWriter.LeaseIdOf(Right), null, TimeSpan.FromMinutes(5), CancellationToken.None);
         grant.Status.Should().Be(ScheduledJobLeaseStatus.Granted);
@@ -472,15 +485,59 @@ public sealed class RaiseRenewalHandlerTests
 
         var result = await Executor().ExecuteAsync(Request(Plan(period, due, otherRule), finalDelivery: true), CancellationToken.None);
 
-        result.State.Should().Be(PlanExecutionState.Executed, "the final delivery records the code; it never drops the rest of the plan");
-        result.Intents![0].Should().Match<IntentOutcome>(o => o.State == nameof(IntentState.Refused) && o.Code == IpRenewalPeriodRules.BusyCode);
-        result.Intents[1].Should().Match<IntentOutcome>(o => o.State == nameof(IntentState.Refused) && o.Code == IpRenewalPeriodRules.BusyCode);
+        result.State.Should().Be(PlanExecutionState.Failed, "the period is still owed, so the run is never complete");
+        result.Code.Should().Be(IpRenewalPeriodRules.BusyCode);
+        result.Intents![0].Should().Match<IntentOutcome>(o => o.State == nameof(IntentState.Failed) && o.Code == IpRenewalPeriodRules.BusyCode && o.EventId == null);
+        result.Intents[1].Should().Match<IntentOutcome>(o => o.State == nameof(IntentState.NotReached) && o.Code == IpRenewalPeriodRules.BusyCode);
         result.Intents[2].State.Should().Be(nameof(IntentState.Applied));
         _claims.Rows.Should().ContainSingle().Which.Key.Should().Be(otherRule.IntentId);
         _dataverse.Transactions.Should().BeEmpty();
 
         RaiseRenewalHandler.ResultOf(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Guid.Empty, IpRenewalPeriodRules.BusyCode, IpRenewalPeriodStanding.Open), finalDelivery: true)
-            .Should().Be(OutcomeApplyResult.Refused(IpRenewalPeriodRules.BusyCode));
+            .Should().Be(OutcomeApplyResult.StillOwed(IpRenewalPeriodRules.BusyCode)).And.NotBe(OutcomeApplyResult.Refused(IpRenewalPeriodRules.BusyCode));
+    }
+
+    [Fact(DisplayName = "405c must-not-fire: a real refusal on the final delivery is a refusal as before, and the execution completes")]
+    public async Task ARealRefusal_OnTheFinalDelivery_StillCompletes()
+    {
+        _dataverse.Rights[Right][IpRenewalDecisionWriter.ScopeColumn] = new OptionSetValue((int)IpFactCodes.RenewalScopeOff);
+        var period = Intent(4);
+
+        var result = await Executor().ExecuteAsync(Request(Plan(period, TaskOf(period, "due"), TaskOf(period, "due", OtherRule)), finalDelivery: true), CancellationToken.None);
+
+        result.State.Should().Be(PlanExecutionState.Executed);
+        result.Code.Should().BeNull();
+        result.Intents!.Select(o => (o.State, o.Code)).Should().Equal(
+            (nameof(IntentState.Refused), IpRenewalPeriodRules.ScopeOffCode), (nameof(IntentState.Refused), IpRenewalPeriodRules.ScopeOffCode), (nameof(IntentState.Applied), null));
+    }
+
+    [Fact(DisplayName = "405c: a claim this run already held stays when the period is still owed on the final delivery; the rest runs and the execution fails with IP's code")]
+    public async Task AStillOwedPeriod_WhoseClaimStays_StillFailsWithIpsCode()
+    {
+        (await _dataverse.Lease.TryAcquireAsync(IpRenewalPeriodWriter.LeaseIdOf(Right), null, TimeSpan.FromMinutes(5), CancellationToken.None))
+            .Status.Should().Be(ScheduledJobLeaseStatus.Granted);
+        var period = Intent(4);
+        var otherRule = TaskOf(period, "due", OtherRule);
+        var held = Guid.NewGuid();
+        _claims.Rows[period.IntentId] = (held, Run, null!);
+
+        var result = await Executor().ExecuteAsync(Request(Plan(period, TaskOf(period, "due"), otherRule), finalDelivery: true), CancellationToken.None);
+
+        result.State.Should().Be(PlanExecutionState.Failed);
+        result.Code.Should().Be(IpRenewalPeriodRules.BusyCode);
+        result.Intents!.Select(o => o.State).Should().Equal(nameof(IntentState.Failed), nameof(IntentState.NotReached), nameof(IntentState.Applied));
+        result.Intents![0].EventId.Should().Be(held);
+        _claims.Rows.Keys.Should().BeEquivalentTo([period.IntentId, otherRule.IntentId], "a claim an earlier delivery took is never released");
+    }
+
+    [Fact(DisplayName = "405c: every code W3 answers with fits the run's error code column (50): a still-owed period writes it there")]
+    public void EveryW3Code_FitsTheRunsErrorCode()
+    {
+        var codes = typeof(IpRenewalPeriodRules).GetFields(System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public)
+            .Where(f => f.IsLiteral && f.Name.EndsWith("Code", StringComparison.Ordinal)).Select(f => (string)f.GetRawConstantValue()!).ToList();
+
+        codes.Should().Contain([IpRenewalPeriodRules.UnavailableCode, IpRenewalPeriodRules.StandingPendingCode, IpRenewalPeriodRules.BusyCode])
+            .And.OnlyContain(c => c.Length <= 50);
     }
 
     [Fact(DisplayName = "405a F3 (IP 064 notes): W5 standing_pending once: delivery 1 fails with the claim released and the row present; delivery 2 applies, finishes the standing record, and writes no second row or claim")]

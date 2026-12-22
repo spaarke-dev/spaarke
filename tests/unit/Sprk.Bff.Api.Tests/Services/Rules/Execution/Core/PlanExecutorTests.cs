@@ -5,6 +5,7 @@ using NodaTime;
 using Spaarke.Rules.Explanation;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
+using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
@@ -246,8 +247,7 @@ public sealed class PlanExecutorTests
     [Fact(DisplayName = "405c must-fire: a Task planned closed is claimed closed on the plan's date and carries no assignee, not even a customer's override")]
     public async Task ATaskPlannedClosed_IsClaimedClosed_AndUnassigned()
     {
-        var record = Task("a") with { ClosedOutcome = ContentCompletionOutcome.Abandoned };
-        var plan = Plan(record, Task("b"));
+        var plan = Plan(Raise(), Record(), Open("due"), Task("b"));
         var settings = new GateSettings
         {
             Assignees = new TaskAssigneeSettings
@@ -256,10 +256,10 @@ public sealed class PlanExecutorTests
             },
         };
 
-        var result = await Executor(new RecordingHandler(IntentKind.CreateTask), settings).ExecuteAsync(Request(plan, RunA), CancellationToken.None);
+        var result = await Executor(settings, new RecordingHandler(IntentKind.CreateTask), Confirming()).ExecuteAsync(Request(plan, RunA), CancellationToken.None);
 
-        result.Intents!.Select(i => i.State).Should().Equal("Applied", "Applied");
-        var closed = _store.Rows[IdOf("a")].Create;
+        result.Intents!.Select(i => i.State).Should().Equal("Applied", "Applied", "NotChosen", "Applied");
+        var closed = _store.Rows[IdOf(RecordMember)].Create;
         closed.Closed.Should().Be(new EngineEventClosed(ContentCompletionOutcome.Abandoned, plan.AsOf.ToDateOnly()));
         closed.IsTask.Should().BeTrue();
         closed.AssigneeRoles.Should().BeNull();
@@ -275,15 +275,47 @@ public sealed class PlanExecutorTests
     public async Task ATaskPlannedClosed_IsNeverHeld(ContentGate gate)
     {
         var handler = new RecordingHandler(IntentKind.CreateTask) { CanDraft = true };
-        var record = Task("a") with { ClosedOutcome = ContentCompletionOutcome.Abandoned };
-        var settings = new GateSettings { ByRuleKey = new Dictionary<string, ContentGate> { [record.Rule.RuleKey] = gate } };
 
-        var result = await Executor(handler, settings).ExecuteAsync(Request(Plan(record), RunA), CancellationToken.None);
+        // The gate is tightened on the record alone, so its period is still raised and confirmed.
+        var result = await Executor(GateSettings.None, handler, Confirming())
+            .ExecuteAsync(Request(Plan(Raise(), Record() with { Gate = gate }, Open("due")), RunA), CancellationToken.None);
 
         result.State.Should().Be(PlanExecutionState.Executed);
-        result.Intents!.Single().Should().Match<IntentOutcome>(o => o.State == nameof(IntentState.Refused) && o.Code == ExecutorCodes.ClosedRecordHeld);
-        _store.Rows.Should().BeEmpty();
+        result.Intents![1].Should().Match<IntentOutcome>(o => o.State == nameof(IntentState.Refused) && o.Code == ExecutorCodes.ClosedRecordHeld);
+        _store.Rows.Keys.Should().Equal(Raise().IntentId);
         handler.Modes.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "405c must-fire: a plan that holds one side of a renewal period without the other is refused before anything is applied, also when it was stored before the mark existed")]
+    [InlineData("record, stored before the mark")]
+    [InlineData("record")]
+    [InlineData("record with another period's open Task")]
+    [InlineData("record with another rule's open Task")]
+    [InlineData("record with an unmarked due Task")]
+    [InlineData("record that names no period")]
+    [InlineData("open Task")]
+    public async Task ALoneAlternative_IsRefused(string what)
+    {
+        PlanIntent[] tasks = what switch
+        {
+            "record, stored before the mark" => [Record() with { Alternative = null }],
+            "record" => [Record()],
+            "record with another period's open Task" => [Record(), Task("period:2/due") with { Alternative = PlanAlternative.OpenTasks }],
+            "record with another rule's open Task" => [Record(), Task("period:1/due", rule: Rule() with { RuleKey = "US-OTHER" }) with { Alternative = PlanAlternative.OpenTasks }],
+            "record with an unmarked due Task" => [Record(), Task("period:1/due")],
+            "record that names no period" => [Task("a") with { ClosedOutcome = ContentCompletionOutcome.Abandoned }, Open("due")],
+            _ => [Open("due")],
+        };
+        var renewal = Confirming();
+
+        var result = await Executor(GateSettings.None, new RecordingHandler(IntentKind.CreateTask), renewal)
+            .ExecuteAsync(Request(Plan([Task("b"), Raise(), .. tasks]), RunA), CancellationToken.None);
+
+        result.State.Should().Be(PlanExecutionState.Failed);
+        result.Code.Should().Be(ExecutorCodes.AlternativeMissing);
+        result.Intents![2].Should().Match<IntentOutcome>(o => o.State == nameof(IntentState.Failed) && o.Code == ExecutorCodes.AlternativeMissing);
+        _store.Rows.Should().BeEmpty("nothing was claimed, not even the intents before it");
+        renewal.Applied.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "405c: a plan stored before the closed outcome existed loads and executes as before: its Task is created open")]
@@ -428,6 +460,33 @@ public sealed class PlanExecutorTests
 
     // ── Helpers ──────────────────────────────────────────────────────────────────────────────────────────────
 
+    private const string RecordMember = "period:1/do-not-pay";
+
+    private PlanExecutor Executor(GateSettings settings, params IOutcomeHandler[] handlers) =>
+        new(new OutcomeHandlerRegistry(handlers), _store, settings, NullLogger<PlanExecutor>.Instance);
+
+    /// <summary>A RaiseRenewal stand-in: IP confirms the abandonment (W3 cannot answer it yet).</summary>
+    private static RecordingHandler Confirming() =>
+        new(IntentKind.RaiseRenewal) { Answer = OutcomeApplyResult.Done with { PeriodStanding = IpRenewalPeriodStanding.StandingAbandoned } };
+
+    private static CreateTaskIntent Record() =>
+        Task(RecordMember) with { ClosedOutcome = ContentCompletionOutcome.Abandoned, Alternative = PlanAlternative.DoNotPayRecord };
+
+    private static CreateTaskIntent Open(string task) => Task("period:1/" + task) with { Alternative = PlanAlternative.OpenTasks };
+
+    private static RaiseRenewalIntent Raise() => new()
+    {
+        IntentId = IntentId.Compute(Action.ToString("D"), Rule(), IntentKind.RaiseRenewal, "period:1"),
+        MemberKey = "period:1",
+        Gate = ContentGate.Auto,
+        Trace = Trace(Rule()),
+        PeriodNumber = 1,
+        PeriodKind = ParametersCyclePeriodKind.Maintenance,
+        BasisDate = new LocalDate(2023, 6, 13),
+        BasisDateKind = "GRANT",
+        DueDate = new LocalDate(2026, 12, 14),
+    };
+
     private PlanExecutor Executor(IOutcomeHandler handler, GateSettings? settings = null) =>
         new(new OutcomeHandlerRegistry([handler]), _store, settings ?? GateSettings.None, NullLogger<PlanExecutor>.Instance);
 
@@ -497,6 +556,8 @@ public sealed class PlanExecutorTests
 
         public string? FaultOn { get; set; }
 
+        public OutcomeApplyResult Answer { get; init; } = OutcomeApplyResult.Done;
+
         public ConcurrentQueue<string> AppliedQueue { get; } = new();
 
         public List<string> Applied => [.. AppliedQueue];
@@ -515,7 +576,7 @@ public sealed class PlanExecutorTests
             AppliedQueue.Enqueue(context.Intent.IntentId);
             lock (Modes)
                 Modes.Add(mode);
-            return System.Threading.Tasks.Task.FromResult(OutcomeApplyResult.Done);
+            return System.Threading.Tasks.Task.FromResult(Answer);
         }
 
         public Task CompensateAsync(OutcomeContext context, CancellationToken ct)

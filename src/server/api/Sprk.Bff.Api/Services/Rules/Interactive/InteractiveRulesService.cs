@@ -156,7 +156,8 @@ internal sealed class InteractiveRulesService
                     string.IsNullOrEmpty(intent.MemberKey) ? null : intent.MemberKey,
                     RuleExplainer.ExplainIntent(intent, intent.Rule.Assurance, plan.Release),
                     IsoDate(DueDateOf(intent)),
-                    IsoDate((intent as CreateTaskIntent)?.FinalDueDate)));
+                    IsoDate((intent as CreateTaskIntent)?.FinalDueDate),
+                    (intent as CreateTaskIntent)?.Alternative?.ToString()));
             }
         }
         catch (ExplanationException)

@@ -101,6 +101,23 @@ public class IntentSnapshotTests
         Assert.DoesNotContain(Line, RuleExplainer.ExplainPlan(PlanSamples.Plan([task]), _ => tier), StringComparison.Ordinal);
     }
 
+    [Fact(DisplayName = "405c: each alternative of a do-not-renew period says it is one of two, when it is the one created and when neither is; no other Task does")]
+    public void ExplainIntent_Alternatives()
+    {
+        var task = (CreateTaskIntent)PlanSamples.Intent(IntentKind.CreateTask) with { Reminders = null };
+        string Text(CreateTaskIntent intent) => RuleExplainer.ExplainIntent(intent, Spaarke.Rules.Model.ContentAssurance.AuthoredDraft, null);
+
+        var record = Text(task with { Alternative = PlanAlternative.DoNotPayRecord, ClosedOutcome = Spaarke.Rules.Model.ContentCompletionOutcome.Abandoned });
+        Assert.Contains("One of two possibilities for this period: created only if the IP record confirms that the renewal is abandoned. If the IP record does not confirm it, the open Tasks are created instead. If the period is already finished in the IP record, neither is created", record, StringComparison.Ordinal);
+        var open = Text(task with { Alternative = PlanAlternative.OpenTasks });
+        Assert.Contains("One of two possibilities for this period: created if the IP record does not confirm that the renewal is abandoned. If the IP record confirms it, the closed do-not-pay record is created instead. If the period is already finished in the IP record, neither is created", open, StringComparison.Ordinal);
+        Assert.DoesNotContain("possibilities", Text(task), StringComparison.Ordinal);
+        Assert.All(new[] { record, open }, text => Assert.DoesNotContain("otherwise", text, StringComparison.OrdinalIgnoreCase)); // a finished period gets neither side
+
+        // The preview tool clips each explanation to 1,500 bytes: the line must be inside it.
+        Assert.All(new[] { record, open }, text => Assert.InRange(text.IndexOf("One of two possibilities", StringComparison.Ordinal), 0, 400));
+    }
+
     [Fact(DisplayName = "FR-12: a plan with no intent still names the tier: draft, never verified (Wave 3a review finding 4)")]
     public void ExplainPlan_NoIntents_NamesTheTier()
     {

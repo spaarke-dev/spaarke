@@ -491,30 +491,52 @@ public sealed class RuleGoldenSuiteTests
         }
     }
 
-    [Theory(DisplayName = "rule golden (405c): a Task created closed passes only when the case names its outcome in closed")]
-    [InlineData("Abandoned", true)]
-    [InlineData(null, false)]
-    public void ClosedTask_NeedsTheOutcome(string? closed, bool passes)
+    [Theory(DisplayName = "rule golden (405c): the two alternatives of a do-not-renew period pass only when the case names the closed outcome and each side")]
+    [InlineData("Abandoned", "DoNotPayRecord", "OpenTasks", null)]
+    [InlineData(null, "DoNotPayRecord", "OpenTasks", "closed Abandoned")]
+    [InlineData("Abandoned", null, "OpenTasks", "alternative DoNotPayRecord")]
+    [InlineData("Abandoned", "DoNotPayRecord", null, "alternative OpenTasks")]
+    [InlineData("Abandoned", "DoNotPayRecord", "-", "alternative OpenTasks")]
+    public void DoNotRenew_NeedsBothAlternatives(string? closed, string? recordSide, string? openSide, string? message)
     {
         using var content = WithCycleRule();
         content.Edit(RenewalCaseFile, root =>
         {
             var item = root["cases"]![0]!.AsObject();
             item["facts"]!["asset.renewalInstruction.code"] = "DO_NOT_RENEW";
-            var task = item["expect"]!["tasks"]![0]!.AsObject();
-            task["member"] = "period:1/do-not-pay";
+            var tasks = item["expect"]!["tasks"]!.AsArray();
+            var record = tasks[0]!.DeepClone().AsObject();
+            record["member"] = "period:1/do-not-pay";
             if (closed is not null)
             {
-                task["closed"] = closed;
+                record["closed"] = closed;
             }
+
+            if (recordSide is not null)
+            {
+                record["alternative"] = recordSide;
+            }
+
+            // Every open Task of the case is the other side; "-" leaves them out of the expectation.
+            foreach (var open in tasks.Where(_ => openSide is not (null or "-")))
+            {
+                open!["alternative"] = openSide;
+            }
+
+            if (openSide == "-")
+            {
+                tasks.Clear();
+            }
+
+            tasks.Insert(0, record);
         });
 
         var run = Cli.Run("golden", content.Root);
 
-        run.Exit.Should().Be(passes ? ExitCodes.Ok : ExitCodes.Errors, run.Out + run.Err);
-        if (!passes)
+        run.Exit.Should().Be(message is null ? ExitCodes.Ok : ExitCodes.Errors, run.Out + run.Err);
+        if (message is not null)
         {
-            run.Out.Should().Contain("closed Abandoned");
+            run.Out.Should().Contain(message);
         }
     }
 

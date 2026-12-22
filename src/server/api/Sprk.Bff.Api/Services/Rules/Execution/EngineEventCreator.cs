@@ -759,7 +759,7 @@ internal sealed class EngineEventCreator : IEngineEventCreator
         ArgumentException.ThrowIfNullOrWhiteSpace(intentKey);
         var query = new QueryExpression(EngineEventColumns.Table)
         {
-            ColumnSet = new ColumnSet(EngineEventColumns.RunId, EngineEventColumns.ConfirmationState, EngineEventColumns.Source,
+            ColumnSet = new ColumnSet(EngineEventColumns.RunId, EngineEventColumns.ConfirmationState, EngineEventColumns.Source, EngineEventColumns.EngineRight,
                 Evaluation.RunRecorder.CreatedByColumn, Evaluation.RunRecorder.ModifiedByColumn,
                 Evaluation.RunRecorder.CreatedOnBehalfByColumn, Evaluation.RunRecorder.ModifiedOnBehalfByColumn),
             TopCount = 1,
@@ -788,6 +788,7 @@ internal sealed class EngineEventCreator : IEngineEventCreator
         {
             Verified = verified,
             Resumable = verified && Evaluation.RunRecorder.IntegrityOf(row, app) == Evaluation.RunIntegrity.Intact,
+            RightId = verified ? row.GetAttributeValue<EntityReference>(EngineEventColumns.EngineRight)?.Id : null,
         };
     }
 
@@ -874,6 +875,12 @@ internal sealed record EngineClaimHolder(Guid EventId, string? RunId, int? Confi
     /// closed).
     /// </summary>
     public required bool Resumable { get; init; }
+
+    /// <summary>
+    /// Task 405c (uac-r2 2026-12-22): the right a <see cref="Verified"/> holder is about (its engine right stamp). Null when the holder is not
+    /// verified or names none: no right matches it.
+    /// </summary>
+    public Guid? RightId { get; init; }
 }
 
 /// <summary>

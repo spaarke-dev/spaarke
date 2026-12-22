@@ -35,7 +35,8 @@ public interface IPlanExecutor
 /// True when this is the job's last delivery (<c>JobContract.IsFinalDelivery</c>: no retry follows). The executor's retry budget is the
 /// job's, so only the job knows it. A handler that would otherwise throw to have the run retried (a transient fault) ends its intent as a
 /// coded, counted drop instead, so the run completes with that recipient dropped rather than failing without a trace (task 407a, uac-r2
-/// rulings 2026-12-13). False for a caller that has no retry (the interactive commit): a fault fails the call and the person tries again.
+/// rulings 2026-12-13). A renewal period IP could not take is never dropped: the rest of the plan runs and the execution then fails with IP's
+/// code (task 405c, uac-r2 2026-12-22). False for a caller that has no retry (the interactive commit): a fault fails the call and the person tries again.
 /// </param>
 /// <param name="OfficeZones">
 /// Task 411-pre: the IANA zone of each calendar of the release the plan was evaluated under, by calendar id (<see cref="OfficeZonesOf"/>), from
@@ -72,7 +73,7 @@ public enum PlanExecutionState
     /// <summary>The plan's intents were applied or held as the executor's gates decided; the executor keeps its own partial state.</summary>
     Executed,
 
-    /// <summary>The executor could not finish; the job retries the delivery.</summary>
+    /// <summary>The executor could not finish, or finished with an intent still owed on the final delivery (task 405c); the job retries the delivery, or fails the run when none is left.</summary>
     Failed,
 }
 
@@ -89,7 +90,7 @@ public sealed record PlanExecutionResult(PlanExecutionState State, string? Code 
 /// <param name="Kind">The intent kind name.</param>
 /// <param name="Gate">The effective gate name (the rule's, tightened by settings or the caller; never loosened).</param>
 /// <param name="State">The intent state name (<c>Applied</c>, <c>AlreadyApplied</c>, <c>AwaitingConfirmation</c>, <c>Drafted</c>,
-/// <c>ReviewItem</c>, <c>HeldNoHandler</c>, <c>Refused</c>, <c>Failed</c>, <c>NotReached</c>).</param>
-/// <param name="Code">The stable code for a held, refused or failed intent.</param>
+/// <c>ReviewItem</c>, <c>HeldNoHandler</c>, <c>Refused</c>, <c>Failed</c>, <c>NotReached</c>, <c>NotChosen</c>).</param>
+/// <param name="Code">The stable code for a held, refused, failed or not chosen intent.</param>
 /// <param name="EventId">The <c>sprk_event</c> row that holds the intent's claim, when there is one.</param>
 public sealed record IntentOutcome(string IntentId, string Kind, string Gate, string State, string? Code = null, Guid? EventId = null);
