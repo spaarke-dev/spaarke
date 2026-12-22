@@ -36,7 +36,29 @@ Platform check (read-only, 2026-12-22):
 
 ## 2. Results
 
-_To be filled: M1 (017), M2, M3, M6, M8 (016), M4, M5, M7 (017)._
+### 2.1 M1: engine compute (017; local, not DEV)
+
+Measured 2026-12-22 on an AMD Ryzen 9 9950X (16 cores), 61.7 GB RAM, Windows 11, .NET 10.0.16, Release. The machine was shared, so expect about ±15%.
+- Harness and raw output: `tests/perf/docketing/Benchmarks/` and its `results/` folder (BenchmarkDotNet reports, `data-profile.md`, `retained-size.md`, the latency and parallel files).
+- The benchmark runs the real `Evaluator.Evaluate`, the real bundle reader and `CompiledRuleIndex`, and the 11 golden fact fixtures.
+
+**Real content vs the model.** The real release `2027.Q1-full-draft2` has 1,491 rule versions and 6,427 index entries. Its busiest key has 165 candidates and the mean key 28.3. The model's 5,000 rules, 71,720 instances, 573 max and 65 mean candidates were reached by cloning real rules under new keys; those rows are marked *scaled*.
+
+| Target (volume-model §7) | Result | Verdict |
+|---|---|---|
+| (a) ≥ 1,000 single-asset evaluations/s per core, busiest key (573 candidates) | One Action, 573 candidates (scaled): about 6,000–7,000/s. Real busiest key (165): 26,000/s. Index lookup path: about 133,000/s | **Pass** for the evaluator. If "asset" means every one of the key's 129 Action types at once, which does not happen, the scaled key gives 285–332/s (fail) |
+| (a) as the BFF calls it today | `ActionPlanEvaluator` passes the whole release: 2,782/s at 1,491 rules, **173/s at 5,000 (scaled)**, 25/s at 17,213 (scaled) | **Fail at scale.** Defect filed as #4435: `CompiledRuleIndex.RulesFor` is never used |
+| (b) preview compute p95 ≤ 10 ms | Real busiest key 66 µs; 573 candidates 270 µs; production path 0.56 ms (1,491 rules), 7.7 ms (5,000), 89 ms (17,213) | **Pass** up to 5,000 rules; fails beyond until #4435 is fixed |
+| (c) compiled index ≤ 200 MB | Retained 10.6 MB (real), 21.2 MB (5,000), 57.6 MB (71,729 entries); about 3 KB per rule | **Pass** |
+
+Other findings:
+- **Cold load:** the bundle read takes 0.4–1.2 s but allocates 94–869 MB of transient memory per load. That matters for any host that reloads per chunk.
+- **Scaling:** with server GC it scales 13–16× on 32 threads; with workstation GC it stalls at 4–6×. A build host should use server GC.
+- **Mostly the rejection path:** the golden fixtures rarely satisfy rule tests (0.18 intents per call on the busiest key), so these figures mostly measure rejection. A hit-heavy mix would be slower.
+
+**For D-DK-19:** compute is not the constraint. A Mid build evaluates 95,000 assets, and even at 173/s on one core that is about 9 minutes; it is seconds on several cores, or once #4435 is fixed. The decision turns on reads (M2) and writes (M3).
+
+_To be filled: M2, M3, M6, M8 (016), M4, M5, M7 (017)._
 
 ## 3. D-DK-19 proposal
 
