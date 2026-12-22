@@ -20,7 +20,7 @@ For period N: the first level in the order RIGHT, PARENT, FAMILY that holds an i
 ### Two design points the shape left open (both stated in contract section 1.12)
 
 1. **Where the chain ends.** The shape says `belowFromPeriod` is null when the from-period is null or 1, "otherwise the resolution for periods below fromPeriod, built by the same rule from the remaining levels". It does not say what the node is when the level starts late and no level above holds an instruction (for example the family alone, from period 6). Adding a `DEFAULT` node would make three late levels four nodes deep and break "at most 3". Chosen: the chain ends (null) and the contract states that the periods before the last level's from-period then resolve `ASK (DEFAULT)`; the default is not a level. A reader that walks the chain and finds nothing covering N answers `ASK`. This is the only reading that keeps the depth at 3 for right + parent + family. If rules-engine wants an explicit terminal node, the cap becomes 4 (a one-line change in `MaxInstructionDepth` plus the chain's tail) and the contract text changes with it.
-2. **Resolver input.** The shape names `InstructionFor(IpRenewalStandingFacts, period)`. The core takes an ordered list of levels (`IpInstructionLevel`), so the depth cap is a property of the resolver (and testable) and the fact document, which holds `IpFactRight` / `IpFactFamily` and no `IpRenewalStandingFacts`, uses the same code. `IpRenewalStandingFacts.InstructionLevels` is the adapter W5 uses. The shape's other additions to `IpRenewalStandingFacts` (service start and set-on per level) are not made here: nothing in 064c-1 reads them, and adding them means changing which columns `StandingFactsAsync` reads. They belong to 064c-2 (set-on, citation) and are listed there.
+2. **Resolver input.** The shape names `InstructionFor(IpRenewalStandingFacts, period)`. The core takes an ordered list of levels (`IpInstructionLevel`), so the depth cap is a property of the resolver (and testable) and the fact document, which holds `IpFactRight` / `IpFactFamily` and no `IpRenewalStandingFacts`, uses the same code. `IpRenewalStandingFacts.InstructionLevels` is the adapter W5 uses. The service start per level is on `IpRenewalStandingFacts` since review pass 1 (below). Set-on per level is not: nothing in 064c-1 reads it; it belongs to 064c-2 (set-on, citation) and is listed there.
 
 ## Before and after (behaviour)
 
@@ -32,7 +32,7 @@ W5's derivation was proven unchanged on every input except the one the shape cha
 | Only one level holds an instruction; the period is before its from-period | nothing decided (`no_standing_decision`) | unchanged (ASK by default) |
 | A level holds an instruction, the period is before its from-period, a LOWER level also holds one | nothing decided | **the lower level's instruction applies**: PAY_AUTO / DO_NOT_RENEW decides, with that level as `instructionSource`; ASK or PAID_OTHER_CHANNEL decides nothing |
 | Fact document: `code`, `source`, `fromPeriod`, `serviceStartDate` | the supplying level's | unchanged (pinned over 4^3 x 2^3 = 512 documents) |
-| Fact document: `belowFromPeriod` | absent | `{ code, source, fromPeriod, belowFromPeriod }` or null |
+| Fact document: `belowFromPeriod` | absent | `{ code, source, fromPeriod, serviceStartDate, belowFromPeriod }` or null |
 | `contractVersion` | 1.5.0 | 1.6.0 |
 
 The changed row is a W5 behaviour change by design (shape section 4: "a W5 behaviour change"). It affects only a standing decision for a period before a level's from-period when a lower level holds an instruction. Nothing runs live.
@@ -47,9 +47,9 @@ Three levels (right PAY_AUTO from 7, procedural parent DO_NOT_RENEW from 4, fami
 "renewalInstruction": {
   "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": 7, "serviceStartDate": "2027-01-01",
   "belowFromPeriod": {
-    "code": "DO_NOT_RENEW", "source": "PARENT", "fromPeriod": 4,
+    "code": "DO_NOT_RENEW", "source": "PARENT", "fromPeriod": 4, "serviceStartDate": null,
     "belowFromPeriod": {
-      "code": "PAY_AUTO", "source": "FAMILY", "fromPeriod": 2,
+      "code": "PAY_AUTO", "source": "FAMILY", "fromPeriod": 2, "serviceStartDate": "2024-01-01",
       "belowFromPeriod": null
     }
   }
@@ -65,7 +65,7 @@ Single level, applies to every period (no from-period, or from-period 1), and th
 
 A single late level (family DO_NOT_RENEW from 3, nothing above): `belowFromPeriod` is null and periods 1-2 are `ASK (DEFAULT)`.
 
-How to read it for the planner's first term N: take the top; if its `fromPeriod` is null or N >= `fromPeriod`, the answer is `code` / `source`; else descend into `belowFromPeriod` and repeat; run out of nodes: `ASK`. This is exactly `IpFactCodes.InstructionFor`. `serviceStartDate` is the TOP's only; a nested node has none (the engine's service-start rule stays on the supplying level). The depth is at most 3 nodes (top + 2 nested). A new-intent `StandingDecision` (405f/064c-4) is the planner's mapping of that reading: PAY_AUTO, DO_NOT_RENEW, PAID_OTHER_CHANNEL as the code, `NONE` for ASK / DEFAULT / MONITOR_ONLY.
+How to read it for the planner's first term N: take the top; if its `fromPeriod` is null or N >= `fromPeriod`, the answer is `code` / `source`; else descend into `belowFromPeriod` and repeat; run out of nodes: `ASK`. This is exactly `IpFactCodes.InstructionFor`. `serviceStartDate` is on every node and is that node's own: use the one on the node the walk stopped at. The depth is at most 3 nodes (top + 2 nested). A new-intent `StandingDecision` (405f/064c-4) is the planner's mapping of that reading: PAY_AUTO, DO_NOT_RENEW, PAID_OTHER_CHANNEL as the code, `NONE` for ASK / DEFAULT / MONITOR_ONLY.
 
 ## Mutants
 
@@ -102,6 +102,90 @@ The full run shared the machine with other sessions' suites (CPU at 100%). 49 of
 
 ## Left for later slices (noticed, not done)
 
-- Service start and set-on per level on `IpRenewalStandingFacts` (064c-2/064c-3: they need new columns read by `StandingFactsAsync`).
+- Set-on per level on `IpRenewalStandingFacts` (064c-2/064c-3: a new column read by `StandingFactsAsync`).
 - `IpRenewalDecisionWriter` class doc and the contract's section 3.6 still describe W5's standing derivation without "next level up" wording beyond the contract change log; the 064c-3 notes should restate W5's derivation when W5 changes next.
 - The unmutated build needed `-p:NuGetAudit=false`: `Sprk.Bff.Api.Tests` restore fails with NU1903 (YamlDotNet 8.1.0, high severity, transitive through `Sprk.Provisioning.ControlPlane.Core`) because warnings are errors. It is on the branch before this work; not touched here.
+
+## Review pass 1, uac-r2, 2026-12-22
+
+### Findings and fix
+
+| Finding | Required | Fix |
+|---|---|---|
+| F1 | The renewal service start date belongs to the level that covers the period, in the document and in W5 | `IpInstructionLevel`, `IpInstructionAt` and `IpInstructionChain` carry the level's own date, so the one resolver (`IpFactCodes.InstructionFor` / `InstructionChain`) gives both readers the level AND its date. The document has `serviceStartDate` on every level. `IpFactCodes.IsBeforeServiceStart(at, dueDate)`, beside the resolver, is the one date rule. The resolver's codes, sources and from-periods are unchanged (the 82,944-input tests still pass) |
+| F3 | One test through both real read paths | `IpRenewalInstructionLevelsReadersTests` stores a case's rows once and reads them through `IpFactSource.ReadAsync` and W5's `StandingFactsAsync`; instruction, level and date must agree for periods 1 to 12 and equal the case. The in-memory Dataverse returns only the columns a query names |
+| Minor | The "Reading `renewalInstruction`" paragraph follows the fact table | Moved below the `parent.lastPaidPeriod` row in contract section 1.12 |
+
+Contract 1.6.0 has not been released, so it was updated in place (sections 1.12, 1.13, 3.6 and the change log).
+
+### W5's service start rule
+
+After the scope check, for the instruction `InstructionFor` gives the period:
+
+| Covering instruction | Covering level's service start | Due date of the trusted row | Result |
+|---|---|---|---|
+| `PAY_AUTO` | none | any | as before |
+| `PAY_AUTO` | set | on or after it | `PAY_AUTO`, as before |
+| `PAY_AUTO` | set | before it | `NotDecided`, `ip_renewal.no_standing_decision`; no record, no write |
+| `PAY_AUTO` | set | none | the same |
+| anything else | any | any | as before |
+
+`StandingFactsAsync` reads the date in its three existing queries (right, parent, family): added columns, no added query.
+
+**A re-send when the row already holds a standing pay and the period is now before the service start.** W5 derives nothing, so it answers `NotDecided` / `ip_renewal.no_standing_decision` before it judges the row (without the change of date it answers `AlreadyWritten`). No record, no transaction, and the row keeps its pay and its "Instructed to pay" pipeline. Nothing wrong is newly written, and nothing is undone: re-judging a stored standing decision is 064c-3's. Pinned by `AReSend_WhenTheRowHoldsAStandingPay_AndTheServiceNowStartsLater_WritesNothing_AndLeavesTheRowAsItIs`.
+
+### Shared cases
+
+`tests/fixtures/ip-renewal-instruction-levels/cases.json` (56 cases, 148 periods) and its README are the one table for this project and the rules engine (405f). IP's tests drive both the reader test and W5's full standing write (`TheStandingPath_WritesTheCasesDecision_OrNothingWhenItIsUndecided`) from it. An empty table, a case with no periods, a duplicate id, or a `reason` that the case's own data does not give fails the test. The optional `planner` member is ignored. Beyond the four agreed reasons the resolver has two real undecided causes, so the README lists them too: `PAID_OTHER_CHANNEL` and `UNKNOWN_CODE`.
+
+### Requirements that follow
+
+- **064c-1 goes live only behind the renewal switch, and together with engine 405f.**
+- **The document a person is shown can differ from the instruction applied.** Someone without access to the parent right may be shown a different instruction from the one W5 applies (contract 1.14a, hidden looks like absent). The screen (064c-5) must say that a higher level may not be visible, without naming the parent.
+- **ASK, or an unknown value, on the right from period N applies only from N.** Earlier periods are the next level's, so they are no longer held back; and a period that is open and undecided can be decided when the engine sends it again. Both follow from the agreed rule.
+
+### Before and after
+
+The tests were written first and run on the code with only the new record members added (compiled, no behaviour): 72 of 494 failed, all of them this change's: the reader test for 43 of 56 cases, the W5 write for 25 of 148 periods, the re-send test, and 3 pinned-shape tests in `IpFactReadModelTests`. After the fix: 494 passed, 0 failed.
+
+### Mutants
+
+Each run alone against commit 56332bc51b: the six affected classes, 494 tests, all passing unmutated. They were compiled into one build behind an environment switch and turned on one at a time; (a) to (d) were first run as separate builds and failed the same number of tests. The sources were then restored from the commit. All 19 are killed.
+
+| Mutant | Tests that fail |
+|---|---|
+| (a) document: the family's from-period dropped | 9 (5 reader, 0 W5 write, 4 other) |
+| (b) document: the right's from-period dropped | 36 (30 reader, 0 W5 write, 6 other) |
+| (c) document: the parent's from-period dropped | 16 (11 reader, 0 W5 write, 5 other) |
+| (d) W5: the parent's from-period dropped | 31 (11 reader, 20 W5 write, 0 other) |
+| (e) W5: the family's from-period dropped | 9 (5 reader, 4 W5 write, 0 other) |
+| (f) `serviceStartDate` empty when the parent or family supplies the top | 6 (6 reader, 0 W5 write, 0 other) |
+| (g) nested `serviceStartDate` member removed | 33 (30 reader, 0 W5 write, 3 other) |
+| (g) nested `serviceStartDate` always null | 15 (15 reader, 0 W5 write, 0 other) |
+| (h) W5's date check removed | 50 (24 reader, 26 W5 write, 0 other) |
+| (i) `<` to `<=` in the date check | 12 (6 reader, 6 W5 write, 0 other) |
+| (j) no due date treated as allowed | 4 (2 reader, 2 W5 write, 0 other) |
+| (k) W5 uses the top's date for a nested period | 30 (14 reader, 16 W5 write, 0 other) |
+| also: the date check applied to every instruction, not only pay | 5 (2 reader, 3 W5 write, 0 other) |
+| also: W5 drops the right's date | 17 (10 reader, 7 W5 write, 0 other) |
+| also: W5 drops the parent's date | 16 (8 reader, 8 W5 write, 0 other) |
+| also: W5 drops the family's date | 25 (14 reader, 11 W5 write, 0 other) |
+| also: W5 drops the right's from-period | 84 (29 reader, 55 W5 write, 0 other) |
+| also: W5 does not name the date column in the parent query | 8 (8 reader, 0 W5 write, 0 other) |
+| also: W5 does not name the date column in the family query | 14 (14 reader, 0 W5 write, 0 other) |
+
+### Runs
+
+At commit 56332bc51b, `-p:NuGetAudit=false`, build 0 warnings, 0 errors. One suite at a time.
+
+| Run | Result |
+|---|---|
+| `Sprk.Bff.Api.Tests`, every IP, fact, planner and rules-reader namespace | 5,868 passed, 0 failed |
+| `Spaarke.Rules.Tests`, full | 2,662 passed, 0 failed |
+| `Spaarke.ArchTests`, full | 3,915 passed, 0 failed |
+
+The full unit suite was not run (the review brief excludes it), and the publish size was not measured (no package, registration or new production file).
+
+### Noticed, not changed
+
+- The date compared is the row's stored due date, which the engine rolls to a working day (`CycleScheduleEvaluator`: `DueDate = due.Rolled`); the planner's own service start test (`CyclePlanner`, `PaidOtherChannel`) uses the unrolled date. When a service start date falls between the two, the engine says "paid by another channel" and W5 records a pay. For the rules engine to settle in 405f; the shared cases use one date for both.
