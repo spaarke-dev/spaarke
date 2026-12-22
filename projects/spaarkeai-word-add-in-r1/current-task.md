@@ -7,13 +7,13 @@
 | Field | Value |
 |-------|-------|
 | **Tasks** | 164 (remove email "Save again"), 165 (save enrichment to a background job), 166 (fewer Dataverse calls on Change) |
-| **Status** | 165: PR #4462 open, reviewed. 164: review fixes running. 166 step 1: build running |
+| **Status** | 165: PR #4462 open, reviewed. 164: review fixes running. 166 step 1: with uac-r2 for review |
 | **Next Action** | 165: when CI is green, ask the owner for the merge. 164 and 166: handle each agent's report as below |
 
 ## Lanes
 - **165** — `C:\wt165`, `task/wai-165-save-enrichment-background`, d3b08fb27c. Full review done, 3 findings handled, fix diff re-checked by the main session. PR #4462. Merge only on the owner's go. After merge: POML + TASK-INDEX, then the time is measured on dev after a deploy.
 - **164** — `C:\wt164`, `task/wai-164-remove-email-save-again`. Option A built; full review found 4 items; an implementer is fixing them (withheld-copy card, failed re-check clears a saved email, unrealistic test, stale comments). Next: re-check the fix diff only, then PR (one BFF comment changes too). Local builds need `NODE_ENV=production`; never accept a certificate prompt.
-- **166 step 1** — `C:\wt166`, `task/wai-166-change-filing-fewer-reads`: request cache + parallel probes, opus implementer running. Conditions: `notes/164-166-slow-save-and-change.md`. Next: send uac-r2 the diff and the audit for their two passes, then PR.
+- **166 step 1** — `C:\wt166`, `task/wai-166-change-filing-fewer-reads`: built (df14e6973a, not pushed): 179 to 159 reads in the harness. Sent to uac-r2 2026-12-22 for two passes and a ruling on the R3 reader test. Next: their findings, then push + PR.
 - **166 step 2** — separate PR after step 1 passes: one family walk, approved repeats, S19 parallel reads. Binding rulings and the call inventory: `word-add-in-166-call-inventory.md` in the session group's shared notes folder (kept out of the public repo).
 - Expected Change time after both steps: about 18-20 s, from 28 s.
 
