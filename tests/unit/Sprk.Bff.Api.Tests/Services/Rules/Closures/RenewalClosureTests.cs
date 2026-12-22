@@ -598,6 +598,135 @@ public sealed class RenewalClosureTests
         (_r.Rig.Transactions, _r.WriterAsked, _r.IpReads, _r.IpWrites).Should().Be((0, 0, 0, 0));
     }
 
+    // ── With task 409c: the caller's Read and Write on the source Action, and the Action that was checked ──
+
+    public static TheoryData<string, bool, bool> EveryOutcome()
+    {
+        var data = new TheoryData<string, bool, bool>();
+        foreach (var outcome in Enum.GetNames<ContentCompletionOutcome>())
+        {
+            foreach (var repeat in new[] { false, true })
+            {
+                data.Add(outcome, repeat, true);
+                data.Add(outcome, repeat, false);
+            }
+        }
+
+        return data;
+    }
+
+    [Theory(DisplayName = "405b with 409c must-fire: a caller who cannot change the source Action gets that one 403 for every outcome, on a first close and on a repeat, before the Task's origin is judged, IP's row read, a record opened or anything written")]
+    [MemberData(nameof(EveryOutcome))]
+    public async Task SourceActionNotWritable_ComesBeforeEveryRenewalStep(string outcome, bool repeat, bool engineOrigin)
+    {
+        if (repeat)
+            ClosedAs(Enum.Parse<ContentCompletionOutcome>(outcome));
+        if (!engineOrigin)
+            _r.Rig.Rows[DueTask]["createdby"] = new EntityReference("systemuser", ClosureTestRig.Forger);
+        _r.Rig.NotWritable.Add(ClosureTestRig.SourceAction);
+        var version = _r.Rig.Rows[DueTask].RowVersion;
+
+        var refusal = (await _r.CloseAsync(DueTask, outcome)).Refusal!;
+
+        (refusal.Status, refusal.ErrorCode).Should().Be((403, ClosureCodes.SourceActionNotWritable));
+        _r.Rig.WriteChecks.Should().Equal(ClosureTestRig.SourceAction);
+        _r.Rig.Rows[DueTask].RowVersion.Should().Be(version);
+        _r.Rig.Claims.Rows.Should().BeEmpty();
+        _r.Rig.Submitted.Should().BeEmpty();
+        OnlyAnOrdinaryClose();
+
+        if (!engineOrigin)
+        {
+            _r.Rig.NotWritable.Clear();
+            (await _r.CloseAsync(DueTask, outcome)).Refusal!.ErrorCode.Should().Be(ClosureCodes.StampMismatch, "the origin is judged next");
+        }
+    }
+
+    /// <summary>The Task as a close with <paramref name="outcome"/> leaves it.</summary>
+    private void ClosedAs(ContentCompletionOutcome outcome)
+    {
+        var choice = CompletionOutcomeChoice.Of(outcome);
+        var row = _r.Rig.Rows[DueTask];
+        row[EngineEventColumns.CompletionOutcome] = new OptionSetValue(choice);
+        row[EventStateColumns.StatusCode] = new OptionSetValue(EngineEventWriter.ClosureStatusFor(choice));
+        row[EventStateColumns.CompletedDate] = new DateTime(2027, 1, 15);
+    }
+
+    private void MoveToAnotherAction() => _r.Rig.Repoint(DueTask, _r.Rig.AddOtherAction(), Due);
+
+    [Theory(DisplayName = "405b with 409c must-fire: a Task moved to another Action after the caller's check, on a first close and on a repeat, records no completion Action under it")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MovedAfterTheCheck_RecordsNoAction(bool repeat)
+    {
+        _r.PaidByAnotherChannel(); // so the completion Action is the next step after the write
+        if (repeat)
+        {
+            _r.Rig.Claims.FailCreates = true;
+            (await _r.CloseAsync(DueTask)).Refusal!.ErrorCode.Should().Be(ClosureCodes.CompletionNotEnqueued);
+            _r.Rig.Claims.FailCreates = false;
+            _r.OnStateRead = MoveToAnotherAction;
+        }
+        else
+        {
+            _r.Rig.RepointAfterWrite = (DueTask, _r.Rig.AddOtherAction(), Due);
+        }
+
+        var refusal = (await _r.CloseAsync(DueTask)).Refusal!;
+
+        (refusal.Status, refusal.ErrorCode, refusal.ReasonCode).Should().Be((422, ClosureCodes.CompletionRefused, CompletionCodes.StampMismatch));
+        _r.Rig.Claims.Rows.Should().BeEmpty();
+        _r.Rig.Submitted.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "405b with 409c must-fire: a Task moved to another Action before the close's one transaction is 409 row_changed; the Task stays open and its open closure record is not touched")]
+    [InlineData("before the writer reads it")]
+    [InlineData("after the writer read it")]
+    public async Task MovedBeforeTheWrite_LeavesTheRecordUntouched(string when)
+    {
+        _r.Rig.ChangeBeforeWrite = DueTask;
+        await _r.CloseAsync(DueTask, on: new DateOnly(2027, 1, 15)); // leaves an open record
+        var record = _r.Rig.ConfirmRuns[RecordId(DueTask)];
+        var (before, version) = (record.GetAttributeValue<string>(RunRecorder.ResultColumn), record.RowVersion);
+        if (when == "before the writer reads it")
+        {
+            _r.OnStateRead = MoveToAnotherAction;
+        }
+        else
+        {
+            _r.Rig.BeforeTransaction = () =>
+            {
+                MoveToAnotherAction();
+                return Task.CompletedTask;
+            };
+        }
+
+        var refusal = (await _r.CloseAsync(DueTask, on: new DateOnly(2027, 1, 18), by: OtherPerson)).Refusal!;
+
+        (refusal.Status, refusal.ErrorCode).Should().Be((409, ClosureCodes.RowChanged));
+        NothingWritten();
+        _r.Rig.ConfirmRuns.Should().ContainSingle();
+        (record.GetAttributeValue<string>(RunRecorder.ResultColumn), record.RowVersion).Should().Be((before, version));
+        _r.Record(DueTask)!.Status.Should().Be(RulesRunStatus.InProgress);
+    }
+
+    [Fact(DisplayName = "405b with 409c: a repeat whose request goes away while IP is told still records the completion Action, under the Action that was checked")]
+    public async Task RepeatCancelledAtIp_IsFinished()
+    {
+        _r.FailIpReads = true;
+        await _r.CloseAsync(DueTask);
+        _r.FailIpReads = false;
+        using var request = new CancellationTokenSource();
+        _r.OnIpWrite = request.Cancel;
+
+        var repeat = await _r.CloseAsync(DueTask, ct: request.Token);
+
+        request.IsCancellationRequested.Should().BeTrue();
+        repeat.Value!.Completion.Should().Be(nameof(CompletionRecordState.Enqueued));
+        _r.Rig.Claims.Rows.Should().ContainSingle().Which.Value.Create.SourceActionId.Should().Be(ClosureTestRig.SourceAction);
+        _r.Rig.Submitted.Should().ContainSingle();
+    }
+
     // ── The switch ──
 
     [Fact(DisplayName = "405b item 5 must-fire: a Task closed while the switch was off answers a repeat after switch-on with its own code; nothing is recorded")]

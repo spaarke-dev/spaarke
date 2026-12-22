@@ -678,7 +678,7 @@ internal sealed class ClosureTestRig
                 Bump(stored);
         }
 
-        OnWritten?.Invoke();
+        AfterTheWrite();
 
         static DataverseTransactionException Failed(int index, int code, string message) => new(message, index, outcomeUnknown: false,
             new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = code, Message = message }, message));
@@ -719,14 +719,19 @@ internal sealed class ClosureTestRig
             Bump(Rows[id]);
         }
 
-        OnWritten?.Invoke();
+        AfterTheWrite();
+        return Task.CompletedTask;
+    }
+
+    private void AfterTheWrite()
+    {
         if (RepointAfterWrite is { } repoint)
         {
             RepointAfterWrite = null;
             Repoint(repoint.Task, repoint.Action, repoint.Member);
         }
 
-        return Task.CompletedTask;
+        OnWritten?.Invoke();
     }
 
     /// <summary>Task 409c: another engine Action, which exists and which the caller may change unless a test takes it away.</summary>
@@ -739,12 +744,15 @@ internal sealed class ClosureTestRig
         return other;
     }
 
-    /// <summary>Task 409c: natively re-points a Task to <paramref name="action"/>, with that Action's own intent key and block id.</summary>
+    /// <summary>
+    /// Task 409c: natively re-points a Task to <paramref name="action"/>, with that Action's own intent key and, for a block member, its block id.
+    /// </summary>
     public void Repoint(Guid task, Guid action, string member)
     {
         Rows[task][EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, action);
         Rows[task][EngineEventColumns.IntentKey] = IntentKeyOf(member, action);
-        Rows[task][EngineEventColumns.BlockId] = BlockKeys.BlockId(action.ToString("D"), EventOutcomeTestData.RuleKey, 3);
+        if (Rows[task].Contains(EngineEventColumns.BlockId))
+            Rows[task][EngineEventColumns.BlockId] = BlockKeys.BlockId(action.ToString("D"), EventOutcomeTestData.RuleKey, 3);
         Bump(Rows[task]);
     }
 
