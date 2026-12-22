@@ -250,12 +250,30 @@ public sealed partial class IpBaseDateChangeTests
         CodeWasRead.Should().BeFalse();
     }
 
-    [Fact]
-    public async Task ARightWithAStageButNoReadableLifecycle_IsTreatedAsActive_FailClosed()
+    [Theory]
+    [InlineData("""{"sprk_filingdate":null}""")]
+    [InlineData("""{"sprk_filingdate":"2026-04-01"}""")]
+    public async Task ARightWithAStageButNoReadableLifecycle_IsCheckFailed_ForAClearAndForASet_AndNothingIsWritten(string body)
     {
+        // DEF-40 (c): refused at the shared read (IpKeyFieldChange.ReadStoredAsync), before the rule.
         StoredRight["sprk_lifecycle"] = null;
 
-        Problem(await Change("""{"sprk_filingdate":null}"""), StatusCodes.Status400BadRequest, IpErrorCodes.BaseDateRequired);
+        Problem(await Change(body), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)
+            .ProblemDetails.Detail.Should().StartWith("The record has a stage but its lifecycle could not be read");
+        CodeWasRead.Should().BeFalse("no rule ran");
+        _writes.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("""{"sprk_filingdate":null}""")]
+    [InlineData("""{"sprk_filingdate":"2026-04-01"}""")]
+    public async Task ARightWithALifecycleButNoReadableStage_IsCheckFailed_ForAClearAndForASet_AndNothingIsWritten(string body)
+    {
+        StoredRight["_sprk_stageid_value"] = null;
+
+        Problem(await Change(body), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)
+            .ProblemDetails.Detail.Should().StartWith("The record has a lifecycle but its stage could not be read");
+        CodeWasRead.Should().BeFalse("no rule ran");
         _writes.Should().BeEmpty();
     }
 

@@ -24,8 +24,9 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 
 /// <summary>
 /// spaarke-ip-module-r1 task 023 criterion 4, slice B (owner option a, 2026-12-09; uac-r2 conditions 1-7): a non-routine close on the stage
-/// route (<see cref="IpStageChange.ApplyAsync"/>) is checked AS THE CALLER (<see cref="CallerRecordAccessProbe"/>), then written as the writer
-/// identity: the right's close and its Decision Record in ONE transaction (<see cref="DecisionRecordWriter.CommitIpCloseAsync"/>). The caller's
+/// route (<see cref="IpStageChange.ApplyAsync"/>) is checked AS THE CALLER, by the check every stage change runs (DEF-40 (c): Write and Append on
+/// the right through <see cref="CallerRecordAccessProbe"/>, AppendTo on the stage and closed reason, which Dataverse answers by the table's
+/// privilege because both tables are organization-owned), then written as the writer identity: the right's close and its Decision Record in ONE transaction (<see cref="DecisionRecordWriter.CommitIpCloseAsync"/>). The caller's
 /// client is <see cref="IpKeyFieldChangeTests.ScriptedCaller"/>; the writer is the real <see cref="DecisionRecordWriter"/> over
 /// <see cref="DecisionRecordWriterTests.Harness"/>'s Dataverse doubles (the transaction is the organization service's ExecuteTransaction).
 /// KEEP path: tests/integration/data-mutation (ADR-038).
@@ -48,7 +49,7 @@ public sealed class IpStageChangeNonRoutineCloseTests
     private static readonly Guid Lapsed = Guid.Parse("a023b000-0000-4000-8000-0000000000f3");
     private static readonly Guid ActingUser = Guid.Parse("a023b000-0000-4000-8000-0000000000b1");
 
-    private const AccessRights Full = AccessRights.Read | AccessRights.Write | AccessRights.Append | AccessRights.AppendTo;
+    private const AccessRights WriteAndAppend = AccessRights.Read | AccessRights.Write | AccessRights.Append;
 
     private readonly IpKeyFieldChangeTests.ScriptedCaller _caller = new();
     private readonly Mock<IGenericEntityService> _appOnly = new(MockBehavior.Strict);
@@ -58,6 +59,9 @@ public sealed class IpStageChangeNonRoutineCloseTests
         MockBehavior.Strict, new HttpClient(), new ConfigurationBuilder().Build(), NullLogger<CallerRecordAccessProbe>.Instance, null!, null!);
     private readonly List<ExecuteTransactionRequest> _transactions = [];
     private readonly List<IReadOnlyList<(string EntitySet, Guid RecordId)>> _asked = [];
+
+    /// <summary>The routine (application) writes: always empty for a non-routine close.</summary>
+    private readonly List<(string Table, Guid Id, string Version, Dictionary<string, object> Fields)> _writes = [];
 
     public IpStageChangeNonRoutineCloseTests()
     {
@@ -116,7 +120,12 @@ public sealed class IpStageChangeNonRoutineCloseTests
         _h.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>()))
             .Callback<OrganizationRequest, CancellationToken>((r, _) => _transactions.Add((ExecuteTransactionRequest)r))
             .ReturnsAsync(new ExecuteTransactionResponse());
-        Rights(Full, Full, Full);
+        _caller.OnPatch = () => throw new InvalidOperationException("the stage change never writes as the user (DEF-40 (c))");
+        _appOnly.Setup(e => e.UpdateIfRowVersionMatchesAsync(
+                It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Callback<string, Guid, string, Dictionary<string, object>, CancellationToken>((table, id, version, fields, _) => _writes.Add((table, id, version, fields)))
+            .Returns(Task.CompletedTask);
+        Rights(WriteAndAppend);
     }
 
     private static Dictionary<string, object?> StageRow(string code, long lifecycle, long state, long stage) => new()
@@ -136,18 +145,17 @@ public sealed class IpStageChangeNonRoutineCloseTests
         ["sprk_continuedinlaterfilings"] = false,
     };
 
-    /// <summary>The caller's rights, as <see cref="CallerRecordAccessProbe.GetCallerRightsForRecordsOrUnknownAsync"/> answers them (null: unknown).</summary>
-    private void Rights(AccessRights? right, AccessRights? stage, AccessRights? reason) =>
+    /// <summary>The caller's rights on the right, as <see cref="CallerRecordAccessProbe.GetCallerRightsForRecordsOrUnknownAsync"/> answers them
+    /// (null: unknown).</summary>
+    private void Rights(AccessRights? right) =>
         _probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync("caller-token", It.IsAny<IReadOnlyList<(string, Guid)>>(), It.IsAny<CancellationToken>()))
             .Callback<string?, IReadOnlyList<(string, Guid)>, CancellationToken>((_, targets, _) => _asked.Add(targets))
-            .ReturnsAsync(new AccessRights?[] { right, stage, reason });
+            .ReturnsAsync(new AccessRights?[] { right });
 
-    private IpStageChange.NonRoutineCloseWriter CloseWriter => new(_writer, _probe.Object, "caller-token");
-
-    private Task<IResult> Change(object body, IpStageChange.NonRoutineCloseWriter? closeWriter = null, bool wired = true) =>
-        IpStageChange.ApplyAsync(RightId, JsonSerializer.SerializeToElement(body), _caller, _appOnly.Object, NullLogger.Instance, "trace-023b",
-            CancellationToken.None, new FakeTimeProvider(new DateTimeOffset(2026, 12, 9, 10, 0, 0, TimeSpan.Zero)),
-            wired ? closeWriter ?? CloseWriter : null);
+    private Task<IResult> Change(object body, bool wired = true) =>
+        IpStageChange.ApplyAsync(RightId, JsonSerializer.SerializeToElement(body), _caller, _appOnly.Object,
+            new IpBaseDateChange.WriteAccess(_probe.Object, "caller-token"), NullLogger.Instance, "trace-023b",
+            CancellationToken.None, new FakeTimeProvider(new DateTimeOffset(2026, 12, 9, 10, 0, 0, TimeSpan.Zero)), wired ? _writer : null);
 
     private static object AbandonClose => new { sprk_stageid = ClosedStage.ToString("D"), sprk_closedreasonid = Abandoned.ToString("D") };
 
@@ -162,7 +170,7 @@ public sealed class IpStageChangeNonRoutineCloseTests
     private void NothingWritten()
     {
         _transactions.Should().BeEmpty("a refusal never reaches the writer's transaction");
-        _caller.Patches.Should().BeEmpty("a non-routine close is never the caller's PATCH");
+        _writes.Should().BeEmpty("a non-routine close is never the routine write");
         _h.Created.Should().BeEmpty();
         _h.Org.Verify(o => o.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
         _h.Org.Verify(o => o.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -202,25 +210,31 @@ public sealed class IpStageChangeNonRoutineCloseTests
             .And.Subject.As<EntityReference>().Id.Should().Be(ActingUser);
         create.Target.Id.Should().Be(DecisionRecordWriter.DecisionRecordIdOf(IpCloseDecisionKey.IdOf(RightId, "7")));
 
-        _caller.Patches.Should().BeEmpty("the close is the writer's transaction, not the caller's PATCH");
+        _writes.Should().BeEmpty("the close is the writer's transaction, not the routine write");
         _h.Created.Should().BeEmpty("the record is created only inside the transaction");
-        _asked.Should().ContainSingle().Which.Should().Equal(
-            ("sprk_iprights", RightId), ("sprk_ipstage_refs", ClosedStage), ("sprk_ipclosedreason_refs", Abandoned));
+        _asked.Should().ContainSingle().Which.Should().Equal(("sprk_iprights", RightId));
+        // The stage and the closed reason are organization-owned: Dataverse answers no record-level question about them (400), so the close is
+        // allowed by the tables' AppendTo privilege. Before DEF-40 (c) the close asked the record-level question and could never be confirmed.
+        _caller.Reads.Should().Contain(r => r.Contains("RetrieveUserSetOfPrivilegesByNames", StringComparison.Ordinal)
+                                            && r.Contains("prvAppendTosprk_ipstage_ref", StringComparison.Ordinal))
+            .And.Contain(r => r.Contains("RetrieveUserSetOfPrivilegesByNames", StringComparison.Ordinal)
+                              && r.Contains("prvAppendTosprk_ipclosedreason_ref", StringComparison.Ordinal));
     }
 
     [Fact]
     public void TheCloseUpdate_SetsOnlyStageChangeColumns_AndNoOwnerStateOrAccessColumn()
     {
-        var update = IpStageChange.BuildCloseUpdate(RightId, "7",
+        var update = IpStageChange.BuildCloseUpdate(RightId, "7", IpStageChange.StatusFields(
             new IpStatusRules.IpStage(ClosedStage, "CLOSED", Patent, Closed, Unspecified, 659490005),
             new IpStatusRules.IpClosedReason(Abandoned, "ABANDONED", true, NotActive, false),
-            new IpStatusRules.Derived(Closed, NotActive, 659490005));
+            new IpStatusRules.Derived(Closed, NotActive, null)));
 
         IpStageChange.NonRoutineCloseColumns.Should().BeSubsetOf(IpStageChange.StageChangeColumns);
         IpStageChange.StageChangeColumns.Should().BeEquivalentTo(
             ["sprk_stageid", "sprk_closedreasonid", "sprk_lifecycle", "sprk_st27state", "sprk_st27stage",
              "sprk_approvedbyuserid", "sprk_approvedbycontactid", "sprk_approvedtofileon"]);
-        update.Target.Attributes.Keys.Should().BeSubsetOf(IpStageChange.StageChangeColumns);
+        update.Target.Attributes.Keys.Should().BeEquivalentTo(IpStageChange.NonRoutineCloseColumns);
+        update.Target["sprk_st27stage"].Should().BeNull("a cleared column is a null attribute here (the SDK's clear), never a DBNull");
         foreach (var forbidden in new[] { "ownerid", "owninguser", "owningteam", "owningbusinessunit", "statecode", "statuscode", "sprk_issecure" })
             update.Target.Attributes.Keys.Should().NotContain(forbidden);
         update.ConcurrencyBehavior.Should().Be(ConcurrencyBehavior.IfRowVersionMatches);
@@ -230,69 +244,72 @@ public sealed class IpStageChangeNonRoutineCloseTests
     // Condition 1: fail closed before any write
     // =====================================================================================
 
-    public static TheoryData<string, AccessRights, AccessRights, AccessRights> Denials() => new()
-    {
-        { "lacks Write on the right", Full & ~AccessRights.Write, Full, Full },
-        { "lacks Append on the right", Full & ~AccessRights.Append, Full, Full },
-        { "lacks AppendTo on the stage", Full, Full & ~AccessRights.AppendTo, Full },
-        { "lacks AppendTo on the closed reason", Full, Full, Full & ~AccessRights.AppendTo },
-        { "Dataverse said no on the right", AccessRights.None, Full, Full },
-    };
-
     [Theory]
-    [MemberData(nameof(Denials))]
-    public async Task ACallerWhoLacksARight_Is403_AndNothingIsWritten(string because, AccessRights right, AccessRights stage, AccessRights reason)
+    [InlineData(AccessRights.Read | AccessRights.Append)] // lacks Write on the right
+    [InlineData(AccessRights.Read | AccessRights.Write)] // lacks Append on the right
+    [InlineData(AccessRights.None)] // Dataverse said no
+    [InlineData(null)] // no answer
+    public async Task ACallerWithoutWriteAndAppendOnTheRight_IsTheOne403_BeforeAnyRule_AndNothingIsWritten(AccessRights? right)
     {
-        Rights(right, stage, reason);
+        Rights(right);
 
-        Problem(await Change(AbandonClose), StatusCodes.Status403Forbidden, RecordCreationRefusal.DeniedCode);
+        Problem(await Change(AbandonClose), StatusCodes.Status403Forbidden, RecordCreationRefusal.DeniedCode)
+            .ProblemDetails.Detail.Should().Be("Your permission to make this change could not be confirmed, so nothing was changed.");
 
+        NoRuleWasReached();
         NothingWritten();
-        _ = because;
     }
 
-    public static TheoryData<string, AccessRights?, AccessRights?, AccessRights?> Unknowns() => new()
-    {
-        { "the right's answer is unknown", null, Full, Full },
-        { "the stage's answer is unknown", Full, null, Full },
-        { "the closed reason's answer is unknown", Full, Full, null },
-    };
-
     [Theory]
-    [MemberData(nameof(Unknowns))]
-    public async Task AnUnknownAnswer_Is403CloseAccessUnverified_AndNothingIsWritten(string because, AccessRights? right, AccessRights? stage, AccessRights? reason)
+    [InlineData("sprk_ipstage_ref")]
+    [InlineData("sprk_ipclosedreason_ref")]
+    public async Task ACallerWithoutAppendToOnTheStageOrTheClosedReason_IsTheSame403_AndNothingIsWritten(string table)
     {
-        Rights(right, stage, reason);
+        _caller.NoAppendToPrivilege.Add(table);
 
-        Problem(await Change(AbandonClose), StatusCodes.Status403Forbidden, IpErrorCodes.CloseAccessUnverified);
+        Problem(await Change(AbandonClose), StatusCodes.Status403Forbidden, RecordCreationRefusal.DeniedCode)
+            .ProblemDetails.Detail.Should().Be("Your permission to make this change could not be confirmed, so nothing was changed.");
 
         NothingWritten();
-        _ = because;
     }
 
     [Fact]
-    public async Task AProbeThatFaults_Is403CloseAccessUnverified_AndNothingIsWritten()
+    public async Task AProbeThatFaults_IsTheSame403_AndNothingIsWritten()
     {
         _probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync(It.IsAny<string?>(), It.IsAny<IReadOnlyList<(string, Guid)>>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new HttpRequestException("transport"));
 
-        Problem(await Change(AbandonClose), StatusCodes.Status403Forbidden, IpErrorCodes.CloseAccessUnverified);
+        Problem(await Change(AbandonClose), StatusCodes.Status403Forbidden, RecordCreationRefusal.DeniedCode);
+        NoRuleWasReached();
         NothingWritten();
     }
 
     [Fact]
-    public async Task NoCloseWriterWired_IsUnverified_FailClosed_AndNothingIsWritten()
+    public async Task AnAppendToQuestionThatFaults_IsTheSame403_AndNothingIsWritten()
     {
-        Problem(await Change(AbandonClose, wired: false), StatusCodes.Status403Forbidden, IpErrorCodes.CloseAccessUnverified);
+        _caller.OnGet = path => path.Contains("RetrieveUserSetOfPrivilegesByNames", StringComparison.Ordinal) ? throw new HttpRequestException("transport") : null;
+
+        Problem(await Change(AbandonClose), StatusCodes.Status403Forbidden, RecordCreationRefusal.DeniedCode);
         NothingWritten();
     }
 
+    [Fact]
+    public async Task NoCloseWriterWired_IsCheckFailed_AndNothingIsWritten()
+    {
+        Problem(await Change(AbandonClose, wired: false), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
+        NothingWritten();
+    }
+
+    /// <summary>The filing type, the first thing the classification reads, was never read.</summary>
+    private void NoRuleWasReached() =>
+        _caller.Reads.Should().NotContain(r => r.StartsWith("sprk_ipfilingtype_refs", StringComparison.Ordinal), "the caller's access is asked before any rule");
+
     // =====================================================================================
-    // Condition 4: the BFF gates still run first, unchanged
+    // Condition 4: the BFF gates still run, unchanged, after the caller's Write and Append on the right and before any write
     // =====================================================================================
 
     [Fact]
-    public async Task AClassificationRefusal_StillRunsFirst_AndTheProbeIsNeverAsked()
+    public async Task AClassificationRefusal_StillStopsTheClose_BeforeAppendToAndTheWriter()
     {
         // Leaving Planned for Closed with a required link missing is refused by the classification before the close is reached.
         _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"] =
@@ -300,7 +317,8 @@ public sealed class IpStageChangeNonRoutineCloseTests
 
         Problem(await Change(AbandonClose), StatusCodes.Status400BadRequest, IpErrorCodes.RequiredLinkMissing);
 
-        _asked.Should().BeEmpty();
+        _asked.Should().ContainSingle("the caller could make the change, so they are told what the rule needs");
+        _caller.Reads.Should().NotContain(r => r.Contains("RetrieveUserSetOfPrivilegesByNames", StringComparison.Ordinal));
         NothingWritten();
     }
 
@@ -325,7 +343,6 @@ public sealed class IpStageChangeNonRoutineCloseTests
             sprk_approvedbyuserid = ActingUser.ToString("D"),
         }), StatusCodes.Status400BadRequest, IpErrorCodes.KeyChangeInvalid);
 
-        _asked.Should().BeEmpty();
         NothingWritten();
     }
 
@@ -346,7 +363,7 @@ public sealed class IpStageChangeNonRoutineCloseTests
         Problem(await Change(AbandonClose), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
 
         _transactions.Should().ContainSingle("the right's update rode in the failed transaction, so it rolled back with the create");
-        _caller.Patches.Should().BeEmpty("the right is never written outside the transaction");
+        _writes.Should().BeEmpty("the right is never written outside the transaction");
         _h.Org.Verify(o => o.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
         _h.Org.Verify(o => o.ExecuteAsync(It.Is<OrganizationRequest>(r => r is UpdateRequest), It.IsAny<CancellationToken>()), Times.Never);
     }
@@ -415,7 +432,7 @@ public sealed class IpStageChangeNonRoutineCloseTests
         problem.ProblemDetails.Detail.Should().Contain("existing Decision Record blocks this close").And.Contain("administrator");
         _transactions.Should().ContainSingle();
         _caller.Reads.Should().Contain($"sprk_iprights({RightId:D})?$select=versionnumber", "the version is re-read as the caller to tell a stray record from a retry");
-        _caller.Patches.Should().BeEmpty();
+        _writes.Should().BeEmpty();
         _h.Created.Should().BeEmpty();
     }
 
@@ -434,25 +451,24 @@ public sealed class IpStageChangeNonRoutineCloseTests
     }
 
     // =====================================================================================
-    // The routine close stays the caller's PATCH (no Decision Record)
+    // The routine close is the application's ordinary write (no Decision Record)
     // =====================================================================================
 
     [Fact]
-    public async Task ARoutineClose_TakesTheCallersPatch_WithNoDecisionRecord_AndNoWriterTransaction()
+    public async Task ARoutineClose_IsTheApplicationsOneWrite_WithNoDecisionRecord_AndNoWriterTransaction()
     {
         (await Change(new { sprk_stageid = ClosedStage.ToString("D"), sprk_closedreasonid = NotFiled.ToString("D") })).Should().BeOfType<NoContent>();
 
-        var (path, json, version) = _caller.Patches.Should().ContainSingle().Subject;
-        path.Should().Be($"sprk_iprights({RightId:D})");
-        version.Should().Be(Version);
-        JsonDocument.Parse(json).RootElement.GetProperty("sprk_lifecycle").GetInt64().Should().Be(Closed);
+        var (table, id, version, fields) = _writes.Should().ContainSingle().Subject;
+        (table, id, version).Should().Be(("sprk_ipright", RightId, "7"));
+        fields["sprk_lifecycle"].Should().Be(new OptionSetValue((int)Closed));
         _transactions.Should().BeEmpty();
-        _asked.Should().BeEmpty("a routine close is decided by Dataverse on the caller's own PATCH");
+        _asked.Should().ContainSingle("a routine close is checked as the caller by the same check").Which.Should().Equal(("sprk_iprights", RightId));
     }
 
     /// <summary>
     /// Task 064a (task-064-notes.md §4, AC2; owner R8): after the renewal's abandon (W5 ABANDON or a standing DO_NOT_RENEW, whose Decision
-    /// Record is the decision of record), a person closing the right as Lapsed is a ROUTINE close: the caller's own PATCH, with no second
+    /// Record is the decision of record), a person closing the right as Lapsed is a ROUTINE close: the application's ordinary write, with no second
     /// Decision Record and no writer transaction. The stage route reads no renewal, so nothing about the abandon changes this.
     /// </summary>
     [Fact]
@@ -460,15 +476,12 @@ public sealed class IpStageChangeNonRoutineCloseTests
     {
         (await Change(new { sprk_stageid = ClosedStage.ToString("D"), sprk_closedreasonid = Lapsed.ToString("D") })).Should().BeOfType<NoContent>();
 
-        var (_, json, _) = _caller.Patches.Should().ContainSingle().Subject;
-        var body = JsonDocument.Parse(json).RootElement;
-        body.GetProperty("sprk_lifecycle").GetInt64().Should().Be(Closed);
-        body.EnumerateObject().Should().Contain(p => p.Name == "sprk_ClosedReasonId@odata.bind"
-                                                   && p.Value.ToString().Contains(Lapsed.ToString("D")));
+        var fields = _writes.Should().ContainSingle().Subject.Fields;
+        fields["sprk_lifecycle"].Should().Be(new OptionSetValue((int)Closed));
+        fields["sprk_closedreasonid"].Should().Be(new EntityReference("sprk_ipclosedreason_ref", Lapsed));
         _transactions.Should().BeEmpty();
         _h.Created.Should().BeEmpty("the abandon's record is the decision of record; the lapse close writes none");
         _h.Org.Verify(o => o.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
-        _asked.Should().BeEmpty();
         _caller.Rows.Keys.Should().NotContain(k => k.StartsWith("sprk_iprenewal", StringComparison.Ordinal));
     }
 }
