@@ -85,6 +85,10 @@ Run on r1's rows before cleanup: 53,751 `sprk_event` rows in the table. All open
 - Auditing is on for the org and for `sprk_event`, `sprk_ipright` and `sprk_ipfamily`, with retention -1 (never expires). Every synthetic create and delete leaves a permanent audit row: about 107,000 from r1.
 - The full Small load (496,584 rows) is **on hold**: the main session had told uac-r2 "tens of thousands of events" and had not given the owner a row count. At the measured delete rate its cleanup alone would take about 5 hours. A reduced load needs the owner's OK on a stated number.
 
+- **Side effect of r1 on DEV access jobs.** `SecureChildShareReconciliationJob`'s External-team pass lists at most 500 changed rows per table every 2 minutes, oldest change first, with no filter on owner or parent (`ExternalTeamShareSynchronizer.cs:507-537`). r1's rows filled it: it logged the 500-row cap on `sprk_event` 24 times from 16:22 to 17:08 UTC, and its runs peaked at 119.5 s (21 to 30 s before). It listed 0 again from 17:10. The only untagged event modified since 16:15 was changed at 16:17:47, before r1 started, so no real event is known to have waited.
+- **What this means for product code:** a docket build that writes many events quickly puts the same backlog in front of real access updates. The host decision does not change that; it needs its own answer before 415.
+- **Revised load (waiting for the owner):** 7,500 families and rights, which no covered job reads, plus 2,001 events, plus 11,000 rows in the two throwaway M8 tables. The event backlog is at most about 5 runs (10 minutes).
+
 _To be filled: M2, M8 (016), M4, M5, M7 (017)._
 
 ## 3. D-DK-19 proposal
