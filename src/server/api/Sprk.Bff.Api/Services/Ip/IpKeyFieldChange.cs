@@ -410,6 +410,9 @@ internal static class IpKeyFieldChange
     /// the row's version and owning team, and for a right its links (the required-link check asks for their link-type codes). Shared
     /// by the key-field change and the stage change (<see cref="IpStageChange"/>). The failure is the HTTP answer: a row the caller
     /// cannot read and a missing row are one 404; a read that did not answer is 500 <see cref="IpErrorCodes.CheckFailed"/>.
+    /// A right with a stage but no readable lifecycle, or a lifecycle but no readable stage, is that same 500 (DEF-40 (c), uac-r2 rulings
+    /// 2026-12-22): every writer sets the two together, so its status is not known and no change of it is decided. A right with neither has no
+    /// stage yet and is read as usual (a caller who may not read either column sees the same, so IP roles need Read on both).
     /// <paramref name="extraColumns"/> (task 062): plain column names also selected and left on <see cref="StoredRow.Row"/> only.
     /// </summary>
     internal static async Task<(StoredRow? Stored, IResult? Failure)> ReadStoredAsync(
@@ -448,6 +451,16 @@ internal static class IpKeyFieldChange
 
         if (entity != IpFamilyInvariant.RightTable)
             return (new StoredRow(storedRow.Clone(), version, values, null), null);
+
+        // Every caller (stage, key-field, base-date) decides on whether the right is active: a stage without a lifecycle, or a lifecycle without a
+        // stage, cannot say, so it stops here, before any rule. (A null stage or lifecycle is not in values at all; an unreadable one neither.)
+        var hasStage = values.TryGetValue(IpClassificationRules.StageColumn, out var stage) && stage is Guid stageId && stageId != Guid.Empty;
+        if (hasStage != values.ContainsKey(IpStatusRules.LifecycleColumn))
+        {
+            return (null, Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                (hasStage ? "The record has a stage but its lifecycle could not be read" : "The record has a lifecycle but its stage could not be read")
+                + ", so nothing was changed. Ask your administrator to check the record.", traceId));
+        }
 
         var links = await user.GetAsync(
                 $"sprk_iprightlinks?$select=_sprk_linktypeid_value&$expand=sprk_LinkTypeId($select=sprk_code)&$filter=_sprk_fromrightid_value eq {id:D}",

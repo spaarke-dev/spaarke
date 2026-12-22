@@ -23,14 +23,14 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <c>sprk_nationalphaseentrydate</c>, each a date as <c>yyyy-MM-dd</c> or <c>null</c> (cleared). Any other column, a column named twice, an empty
 /// body, another value or a date before 1753-01-01 (the earliest Dataverse stores) is 400 <see cref="IpErrorCodes.KeyChangeInvalid"/>.</para>
 /// <para><b>The rule.</b> Setting a date (a first date, or a corrected one after the creating Action was raised) is always allowed. Clearing a date
-/// of a right that is active (stored lifecycle neither Planned nor Closed, or a stored stage with no readable lifecycle) reads its filing type's
+/// of a right that is active (stored lifecycle neither Planned nor Closed; a stage with no readable lifecycle is refused at the read) reads its filing type's
 /// creating-Action code AS THE CALLER and decides with <see cref="IpBaseDateRule.Decide"/> on the right as it will be: clearing the date the code
 /// needs is 400 <see cref="IpErrorCodes.BaseDateRequired"/>; clearing the other date is allowed; no filing type is 400
 /// <see cref="IpErrorCodes.FilingTypeRequired"/>; a code that cannot be read, is empty or names no known date is 500
 /// <see cref="IpErrorCodes.CheckFailed"/>. A Planned, Closed or stageless right may have either date cleared.</para>
 /// <para><b>Checked as the caller, written as the app.</b> The stored right is read as the caller (<see cref="IpKeyFieldChange.ReadStoredAsync"/>:
 /// a row they cannot read is the one 404); Write on the right is asked as the caller (<see cref="CallerRecordAccessProbe"/>, OBO
-/// RetrievePrincipalAccess, as the stage change's non-routine close asks it): a denial is 403, an unknown answer 500
+/// RetrievePrincipalAccess, the probe the stage change asks too): a denial is 403, an unknown answer 500
 /// <see cref="IpErrorCodes.CheckFailed"/>, nothing written. The write is the application's, the two date columns only, conditional on the row
 /// version read in this request (<see cref="IGenericEntityService.UpdateIfRowVersionMatchesAsync"/>): a stage change (itself version-conditional)
 /// committed in between moves the version, so this change answers 409 <see cref="IpErrorCodes.ChangeConflict"/> and writes nothing, and the

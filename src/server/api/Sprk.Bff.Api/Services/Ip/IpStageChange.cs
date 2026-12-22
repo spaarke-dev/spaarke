@@ -1,6 +1,6 @@
+using System.Data;
 using System.Globalization;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Spaarke.Dataverse;
@@ -32,7 +32,15 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// stage change touches neither. The lifecycle and ST.27 columns are derived from the stage row (the state of a Closed right from the
 /// closed-reason row), the closed reason is cleared when the new stage does not close, and a move to
 /// <see cref="IpStatusRules.ApprovedToFileStageCode"/> stamps the approver and date the caller gave none of
-/// (<see cref="IpStatusRules.StampApproval"/>). The one write is the caller's own version-conditional PATCH.</para>
+/// (<see cref="IpStatusRules.StampApproval"/>).</para>
+/// <para><b>Checked as the caller, written as the application (DEF-40 (c), uac-r2 rulings 2026-12-22).</b> Once the right is read, and before any
+/// rule, who the caller is and their Write and Append on it are asked AS THE CALLER (<see cref="CallerOnRight"/>). After the rules, AppendTo is asked
+/// as the caller on every row the write binds (<see cref="CheckedWrite"/>: stage, closed reason, approving user or contact, taken from the write's
+/// own lookups). Then ONE application write of <see cref="StageChangeColumns"/> at most, conditional on the version read first
+/// (<see cref="WriteStageAsync"/>). Denied, unknown and faulted are one 403 <c>record_creation.denied</c>, told apart in the log only; an approver
+/// who is unknown or out of the caller's reach is one 404 that says so. Both writers take a <see cref="CheckedWrite"/>, which only its check can
+/// make, so a write without the check does not compile (guard: <c>IpStageChangeAppWriteGuardTests</c>). Known limit: a right can change between the
+/// check and the write, within one request; a change of the record itself is refused by its version.</para>
 /// <para><b>Leaving Planned needs a base date (task 062, owner decision 2026-12-17).</b> A routine move out of Planned is refused with
 /// <see cref="IpErrorCodes.BaseDateRequired"/> (400, nothing written) unless the stored right has the base date its filing type's creating
 /// Action code names (<c>sprk_filingdate</c> or <c>sprk_nationalphaseentrydate</c>, the raiser's own mapping). A close needs no date, and neither
@@ -41,8 +49,8 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// the non-routine close and any write.</para>
 /// <para><b>A non-routine close is a Decision (task 023 criterion 4, owner option a, 2026-12-09; uac-r2 conditions).</b> A close for a
 /// non-routine reason (abandon, withdraw, surrender, stop prosecution) is written with its Decision Record entry in ONE transaction on the
-/// writer identity, after every check above and a caller-as-caller access check (<see cref="CloseNonRoutineAsync"/>). A routine close
-/// (Expired, Not filed, a route-completed reason, and so on) stays the caller's own PATCH and records no decision.</para>
+/// writer identity, after every check above, the caller's access included (<see cref="CloseNonRoutineAsync"/>). A routine close
+/// (Expired, Not filed, a route-completed reason, and so on) is the application's ordinary write and records no decision.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <see cref="IpKeyFieldChange"/> (the typed key-field change) and the
 /// generic update paths. Extension: the key-field change takes key fields and writes only what it changes; a stage change also
 /// derives and writes the status, stamps the approval and decides a close, so it is a second typed operation over the same reads and
@@ -152,12 +160,13 @@ internal static class IpStageChange
     }
 
     /// <summary>
-    /// Moves right <paramref name="id"/> to the stage the body names, as the caller: shape, read, the checks on the right as it will
-    /// be, then one version-conditional write. The HTTP result (204, or ProblemDetails with an <c>ip_</c> code).
+    /// Moves right <paramref name="id"/> to the stage the body names: shape, the caller's read, the caller's Write and Append, the checks on the
+    /// right as it will be, the caller's AppendTo on every row the write binds, then one version-conditional application write. The HTTP result
+    /// (204, or ProblemDetails with an <c>ip_</c> code). <paramref name="access"/> or <paramref name="closeRecords"/> not wired fails closed.
     /// </summary>
     internal static async Task<IResult> ApplyAsync(
-        Guid id, JsonElement body, IDataverseUserClient user, IGenericEntityService entities, ILogger logger, string traceId,
-        CancellationToken ct, TimeProvider? clock = null, NonRoutineCloseWriter? closeWriter = null, ConfirmedRaise? confirmed = null)
+        Guid id, JsonElement body, IDataverseUserClient user, IGenericEntityService entities, IpBaseDateChange.WriteAccess? access, ILogger logger,
+        string traceId, CancellationToken ct, TimeProvider? clock = null, DecisionRecordWriter? closeRecords = null, ConfirmedRaise? confirmed = null)
     {
         var (change, shapeRefusal) = ParseChange(body);
         if (shapeRefusal is not null)
@@ -167,13 +176,18 @@ internal static class IpStageChange
         }
 
         const string entity = IpFamilyInvariant.RightTable;
-        var path = $"sprk_iprights({id:D})";
 
         // ── The stored right, as the caller ──────────────────────────────────────────────────────────────────────────
         // Task 062: the right's two base dates ride along on the row's JSON (never in the values the checks see).
         var (stored, readFailure) = await IpKeyFieldChange.ReadStoredAsync(entity, id, user, traceId, ct, IpBaseDateRule.BaseDateColumns).ConfigureAwait(false);
         if (readFailure is not null)
             return readFailure;
+
+        // ── Who the caller is, and their Write and Append on the right, as the caller, before any rule: no rule's refusal reaches a caller
+        // who could not make the change ───────────────────────────────────────────────────────────────────────────────
+        var (onRight, notHeld) = await CallerOnRight.CheckRightAsync(id, stored!, access, user, logger, traceId, ct).ConfigureAwait(false);
+        if (notHeld is not null)
+            return notHeld;
 
         // ── The right as it will be: the new stage and closed reason; the lifecycle is re-derived, never carried ──────────
         var values = new Dictionary<string, object?>(stored!.Values, StringComparer.OrdinalIgnoreCase);
@@ -228,13 +242,13 @@ internal static class IpStageChange
             return baseDateRefusal;
         }
 
-        // ── A non-routine close is a Decision (FR-14): the close and its Decision Record in ONE transaction (task 023 c4 slice B) ──
-        // Every check above (the caller's read of the right, the classification with its required links and facts, the status rules)
-        // has already run, unchanged, before this branch is reached (uac-r2 condition 4).
-        if (IpStatusRules.NonRoutineCloseRefusal(status) is not null && status.ClosedReason is { } closedReason)
+        // ── A non-routine close is a Decision (FR-14): written with its Decision Record (CloseNonRoutineAsync), never by the routine write ──
+        var nonRoutine = IpStatusRules.NonRoutineCloseRefusal(status) is not null ? status.ClosedReason : null;
+        if (nonRoutine is not null && (change.NamedUser || change.NamedContact || change.NamedOn))
         {
-            return await CloseNonRoutineAsync(id, change, stored, stage, closedReason, derived, user, closeWriter, logger, traceId,
-                (clock ?? TimeProvider.System).GetUtcNow(), ct).ConfigureAwait(false);
+            // It changes the status only; the filing approval is a separate change (nothing from the body reaches the writer).
+            return IpKeyFieldChange.Problem(StatusCodes.Status400BadRequest, IpErrorCodes.KeyChangeInvalid,
+                "Nothing was changed: a close for this reason does not change the filing approval; send the approval in a separate change.", traceId);
         }
 
         // ── The approval stamp (design §5.5.6): a move to Approved to file stamps what the caller did not give ──────────────
@@ -242,69 +256,226 @@ internal static class IpStageChange
         // A re-send of the stage the right is already at is not a move: it stamps nothing (a retry must not replace the approver).
         var alreadyThere = stored.Values.TryGetValue(IpClassificationRules.StageColumn, out var storedStage) && Equals(storedStage, stage.Id);
         var stamps = !alreadyThere && string.Equals(stage.Code, IpStatusRules.ApprovedToFileStageCode, StringComparison.OrdinalIgnoreCase);
-        var acting = Guid.Empty;
-        if (stamps && given.UserId is null && given.ContactId is null)
-        {
-            var me = await CallerWriteAuthorization.WhoAmIAsync(user, ct).ConfigureAwait(false);
-            if (me.Failure is { } whoAmIFailure)
-                return IpKeyFieldChange.CallerFailure(whoAmIFailure, traceId);
-            acting = me.SystemUserId;
-        }
+        var now = (clock ?? TimeProvider.System).GetUtcNow();
+        var approval = IpStatusRules.StampApproval(stage.Code, given, onRight!.ActingUser, DateOnly.FromDateTime(now.UtcDateTime));
 
-        var today = DateOnly.FromDateTime((clock ?? TimeProvider.System).GetUtcNow().UtcDateTime);
-        var approval = IpStatusRules.StampApproval(stage.Code, given, acting, today);
-
-        // ── One write, as the caller, conditional on the version read ────────────────────────────────────────────────
-        var patch = new JsonObject
-        {
-            ["sprk_StageId@odata.bind"] = $"/sprk_ipstage_refs({stage.Id:D})",
-            // A stage that does not close carries no closed reason: a reopened right loses the old one.
-            ["sprk_ClosedReasonId@odata.bind"] = derived.IsClosed && status.ClosedReason is { } reason ? $"/sprk_ipclosedreason_refs({reason.Id:D})" : null,
-            [IpStatusRules.LifecycleColumn] = derived.Lifecycle,
-            [IpStatusRules.St27StateColumn] = derived.St27State,
-            [IpStatusRules.St27StageColumn] = derived.St27Stage,
-        };
-
+        // ── What will be written: the derived status, and the approval when it is stamped or named ─────────────────────────────
+        var fields = StatusFields(stage, status.ClosedReason, derived);
         if (stamps || change.NamedUser || change.NamedContact)
         {
             // At most one approver: setting one clears the other.
-            patch["sprk_ApprovedByUserId@odata.bind"] = approval.UserId is { } approver ? $"/systemusers({approver:D})" : null;
-            patch["sprk_ApprovedByContactId@odata.bind"] = approval.ContactId is { } contact ? $"/contacts({contact:D})" : null;
+            fields[UserApproverColumn] = approval.UserId is { } approver ? new EntityReference("systemuser", approver) : DBNull.Value;
+            fields[ContactApproverColumn] = approval.ContactId is { } contact ? new EntityReference("contact", contact) : DBNull.Value;
         }
 
         if (stamps || change.NamedOn)
-            patch[ApprovedOnColumn] = approval.On?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            fields[ApprovedOnColumn] = approval.On is { } on ? on.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified) : DBNull.Value;
 
-        var written = await user.PatchAsync(path, patch.ToJsonString(), stored.Version, ct).ConfigureAwait(false);
-        if (written.IsSuccess)
+        // ── AppendTo on every row it binds, as the caller, then the one write ────────────────────────────────────────────────
+        var (write, refused) = await CheckedWrite.CheckLookupsAsync(onRight, fields, user, logger, traceId, ct).ConfigureAwait(false);
+        if (refused is not null)
+            return refused;
+
+        if (nonRoutine is not null)
+            return await CloseNonRoutineAsync(write!, stage, nonRoutine, user, closeRecords, logger, traceId, now, ct).ConfigureAwait(false);
+
+        if (await WriteStageAsync(write!, entities, logger, traceId, ct).ConfigureAwait(false) is { } notWritten)
+            return notWritten;
+
+        // DEF-40 (c): the row's Modified By is the application, so this line is the record of who moved it (their systemuserid).
+        logger.LogInformation("[IP-STAGE-CHANGE] {Id}: moved to stage {Stage}, lifecycle {Lifecycle} by {ActingUserId} (traceId={TraceId})",
+            id, stage.Code, derived.Lifecycle, onRight.ActingUser, traceId);
+
+        // Task 062 (contract §2.1): a committed move from a not-active lifecycle (Planned, Closed or none) into an active one raises the
+        // right's creating Action (CONFIRMED); a reopen meets the Action already held and is AlreadyRaised.
+        // After the commit; the hook never throws and never changes this 204.
+        if (LeavesPlanned(stored.Values, derived))
         {
-            logger.LogInformation("[IP-STAGE-CHANGE] {Id}: moved to stage {Stage}, lifecycle {Lifecycle} (traceId={TraceId})",
-                id, stage.Code, derived.Lifecycle, traceId);
-
-            // Task 062 (contract §2.1): a committed move from a not-active lifecycle (Planned, Closed or none) into an active one raises the
-            // right's creating Action (CONFIRMED); a reopen meets the Action already held and is AlreadyRaised.
-            // After the commit; the hook never throws and never changes this 204.
-            if (LeavesPlanned(stored.Values, derived))
-            {
-                await Engine.IpCreatingActionRaiser.AfterStageMoveHookAsync(
-                    confirmed?.ResolveRaiser, id, acting, user, confirmed?.CallerBearerToken, logger).ConfigureAwait(false);
-            }
-
-            return Results.NoContent();
+            await Engine.IpCreatingActionRaiser.AfterStageMoveHookAsync(
+                confirmed?.ResolveRaiser, id, onRight.ActingUser, user, confirmed?.CallerBearerToken, logger).ConfigureAwait(false);
         }
 
-        if (written.StatusCode == StatusCodes.Status412PreconditionFailed)
+        return Results.NoContent();
+    }
+
+    // =====================================================================================
+    // The caller's access, then the application's write (DEF-40 (c); uac-r2 rulings 2026-12-22)
+    // =====================================================================================
+
+    // Why the one 403 was given, for the log only (codes and ids, ADR-015).
+    internal const string RightDeniedCode = "right_denied";
+    internal const string RightUnknownCode = "right_unknown";
+    internal const string RightFaultedCode = "right_faulted";
+    internal const string AppendToRefusedCode = "append_to_refused";
+    internal const string AppendToFaultedCode = "append_to_faulted";
+
+    /// <summary>The one answer when the caller's permission is denied, unknown or could not be asked: a 403 that never says which. The log does
+    /// (<paramref name="why"/>, with the column and row a refused lookup named).</summary>
+    private static IResult NotConfirmed(
+        Guid id, string why, ILogger logger, string traceId, string? column = null, Guid? target = null, string? fault = null)
+    {
+        logger.LogWarning("[IP-STAGE-CHANGE] {Id} refused: {Code} | Access: {Access} | Column: {Column} | Target: {Target} | Fault: {Fault} (traceId={TraceId})",
+            id, RecordCreationRefusal.DeniedCode, why, column, target, fault, traceId);
+        return IpKeyFieldChange.Problem(StatusCodes.Status403Forbidden, RecordCreationRefusal.DeniedCode,
+            "Your permission to make this change could not be confirmed, so nothing was changed.", traceId);
+    }
+
+    /// <summary>
+    /// The proof that the caller is known and holds Write and Append on the right, as Dataverse answered AS THE CALLER
+    /// (<see cref="CallerRecordAccessProbe"/>: role depth, teams and shares included). Only <see cref="CheckRightAsync"/> can make one. It carries the
+    /// right as read BEFORE the check, so the write is conditional on that version and no later one.
+    /// </summary>
+    private sealed class CallerOnRight
+    {
+        private CallerOnRight(Guid rightId, Guid actingUser, IpKeyFieldChange.StoredRow stored) =>
+            (RightId, ActingUser, Stored) = (rightId, actingUser, stored);
+
+        internal Guid RightId { get; }
+
+        /// <summary>The caller's <c>systemuserid</c> (<c>WhoAmI</c> under their own token).</summary>
+        internal Guid ActingUser { get; }
+
+        internal IpKeyFieldChange.StoredRow Stored { get; }
+
+        internal static async Task<(CallerOnRight? Held, IResult? Refusal)> CheckRightAsync(
+            Guid id, IpKeyFieldChange.StoredRow stored, IpBaseDateChange.WriteAccess? access, IDataverseUserClient user, ILogger logger,
+            string traceId, CancellationToken ct)
+        {
+            try
+            {
+                var me = await CallerWriteAuthorization.WhoAmIAsync(user, ct).ConfigureAwait(false);
+                if (me.Failure is not null || access is null)
+                    return (null, NotConfirmed(id, RightUnknownCode, logger, traceId));
+
+                var answers = await access.Probe.GetCallerRightsForRecordsOrUnknownAsync(access.CallerBearerToken, [("sprk_iprights", id)], ct)
+                    .ConfigureAwait(false);
+                if (answers is not { Count: 1 } || answers[0] is not { } rights)
+                    return (null, NotConfirmed(id, RightUnknownCode, logger, traceId));
+
+                return rights.HasFlag(AccessRights.Write) && rights.HasFlag(AccessRights.Append)
+                    ? (new CallerOnRight(id, me.SystemUserId, stored), null)
+                    : (null, NotConfirmed(id, RightDeniedCode, logger, traceId));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                return (null, NotConfirmed(id, RightFaultedCode, logger, traceId, fault: ex.GetType().Name));
+            }
+        }
+    }
+
+    /// <summary>
+    /// A write the caller may make: the columns to set on a right they hold (<see cref="CallerOnRight"/>), with AppendTo confirmed AS THE CALLER on
+    /// every row those columns bind. Only <see cref="CheckLookupsAsync"/> can make one, and it copies the columns it checked, so what is written is
+    /// what was checked. Both writers take it: <see cref="WriteStageAsync"/> and <see cref="CloseNonRoutineAsync"/>.
+    /// </summary>
+    private sealed class CheckedWrite
+    {
+        /// <summary>The entity set of each table a stage change binds. A lookup to any other table is refused (the check faults).</summary>
+        private static readonly IReadOnlyDictionary<string, string> EntitySetByTable = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [IpFilingTypeReader.StageTable] = "sprk_ipstage_refs",
+            [IpStatusRules.ClosedReasonTable] = "sprk_ipclosedreason_refs",
+            ["systemuser"] = "systemusers",
+            ["contact"] = "contacts",
+        };
+
+        private CheckedWrite(CallerOnRight right, IReadOnlyDictionary<string, object> fields) => (Right, Fields) = (right, fields);
+
+        internal CallerOnRight Right { get; }
+
+        /// <summary>The columns to set, as checked; <see cref="DBNull.Value"/> clears one.</summary>
+        internal IReadOnlyDictionary<string, object> Fields { get; }
+
+        /// <summary>The version the right was read at, before any check.</summary>
+        internal string RowVersion => Right.Stored.Version.ToString(CultureInfo.InvariantCulture);
+
+        /// <summary>
+        /// AppendTo on each lookup in <paramref name="fields"/> (<see cref="CallerWriteAuthorization.CheckCallerMayAppendToAsync"/>: record rights,
+        /// or the table's privilege for the organization-owned stage and closed reason and for a user). A refused approver is one answer, whether
+        /// they do not exist or are out of the caller's reach; anything else not confirmed is the one 403. A question Dataverse did not answer
+        /// comes back from that shared check as a refusal, so the log says <see cref="AppendToRefusedCode"/> for both (known limit).
+        /// </summary>
+        internal static async Task<(CheckedWrite? Write, IResult? Refusal)> CheckLookupsAsync(
+            CallerOnRight right, IReadOnlyDictionary<string, object> fields, IDataverseUserClient user, ILogger logger, string traceId, CancellationToken ct)
+        {
+            var id = right.RightId;
+            try
+            {
+                var bound = fields.Where(f => f.Value is EntityReference).ToDictionary(f => f.Key, f => (EntityReference)f.Value, StringComparer.Ordinal);
+                var lookups = bound.Select(b =>
+                    new DataverseWriteItemMapper.MappedLookup(b.Key, b.Value.LogicalName, EntitySetByTable[b.Value.LogicalName], b.Value.Id)).ToArray();
+                var appendTo = await CallerWriteAuthorization.CheckCallerMayAppendToAsync(user, right.ActingUser, lookups, ct).ConfigureAwait(false);
+                if (appendTo.Denied is null)
+                    return (new CheckedWrite(right, new Dictionary<string, object>(fields, StringComparer.Ordinal)), null);
+
+                var column = appendTo.RefusedColumn;
+                Guid? target = column is not null && bound.TryGetValue(column, out var row) ? row.Id : null;
+                if (column is not (UserApproverColumn or ContactApproverColumn))
+                    return (null, NotConfirmed(id, AppendToRefusedCode, logger, traceId, column, target));
+
+                logger.LogWarning("[IP-STAGE-CHANGE] {Id} refused: {Code} | Access: {Access} | Column: {Column} | Target: {Target} (traceId={TraceId})",
+                    id, IpErrorCodes.RecordNotFound, AppendToRefusedCode, column, target, traceId);
+                return (null, IpKeyFieldChange.Problem(StatusCodes.Status404NotFound, IpErrorCodes.RecordNotFound,
+                    "The approver was not found, or you do not have permission to name them as the approver, so nothing was changed. "
+                    + "Choose another approver, or ask your administrator for access.", traceId));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                return (null, NotConfirmed(id, AppendToFaultedCode, logger, traceId, fault: ex.GetType().Name));
+            }
+        }
+    }
+
+    /// <summary>
+    /// The stage, the closed reason and the derived status columns (<see cref="NonRoutineCloseColumns"/>), typed for the application's write. A value
+    /// to clear is <see cref="DBNull.Value"/>, never <c>null</c>: <see cref="IGenericEntityService.UpdateIfRowVersionMatchesAsync"/> skips a
+    /// <c>null</c>, and a reopened right would keep its old reason.
+    /// </summary>
+    internal static Dictionary<string, object> StatusFields(
+        IpStatusRules.IpStage stage, IpStatusRules.IpClosedReason? reason, IpStatusRules.Derived derived)
+    {
+        static object Choice(long? value) => value is { } option ? new OptionSetValue(checked((int)option)) : DBNull.Value;
+
+        return new Dictionary<string, object>(StringComparer.Ordinal)
+        {
+            [IpClassificationRules.StageColumn] = new EntityReference(IpFilingTypeReader.StageTable, stage.Id),
+            // A stage that does not close carries no closed reason: a reopened right loses the old one.
+            [IpStatusRules.ClosedReasonColumn] = derived.IsClosed && reason is not null
+                ? new EntityReference(IpStatusRules.ClosedReasonTable, reason.Id)
+                : DBNull.Value,
+            [IpStatusRules.LifecycleColumn] = Choice(derived.Lifecycle),
+            [IpStatusRules.St27StateColumn] = Choice(derived.St27State),
+            [IpStatusRules.St27StageColumn] = Choice(derived.St27Stage),
+        };
+    }
+
+    /// <summary>
+    /// The ONE application write of a routine stage change: exactly the checked columns, in one update, conditional on the version read before the
+    /// check. <c>null</c> when it committed; a version that moved is 409 <see cref="IpErrorCodes.ChangeConflict"/>; any other failure (the right
+    /// deleted in between, Dataverse throttling) is 500 <see cref="IpErrorCodes.CheckFailed"/>, which cannot say whether it was saved.
+    /// </summary>
+    private static async Task<IResult?> WriteStageAsync(
+        CheckedWrite write, IGenericEntityService entities, ILogger logger, string traceId, CancellationToken ct)
+    {
+        var id = write.Right.RightId;
+        try
+        {
+            await entities.UpdateIfRowVersionMatchesAsync(IpFamilyInvariant.RightTable, id, write.RowVersion,
+                new Dictionary<string, object>(write.Fields, StringComparer.Ordinal), ct).ConfigureAwait(false);
+            return null;
+        }
+        catch (Exception ex) when (ex is DBConcurrencyException || SignalWriter.IsConcurrencyVersionMismatch(ex))
         {
             logger.LogWarning("[IP-STAGE-CHANGE] {Id} refused at the write: {Code} (traceId={TraceId})", id, IpErrorCodes.ChangeConflict, traceId);
             return IpKeyFieldChange.Problem(StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict,
                 "The record changed while this change was being checked, so nothing was changed. Reload it and try again.", traceId);
         }
-
-        logger.LogWarning("[IP-STAGE-CHANGE] {Id}: the write failed (status {Status}, {ErrorCode}) (traceId={TraceId})",
-            id, written.StatusCode, written.ErrorCode, traceId);
-        return written.StatusCode == StatusCodes.Status404NotFound
-            ? IpKeyFieldChange.Problem(StatusCodes.Status404NotFound, IpErrorCodes.RecordNotFound, "The record was not found.", traceId)
-            : IpKeyFieldChange.CallerFailure(written, traceId);
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogError("[IP-STAGE-CHANGE] {Id}: the write faulted ({ExceptionType}) (traceId={TraceId})", id, ex.GetType().Name, traceId);
+            return IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                "The change could not be confirmed. Reload the record to see whether it was saved before trying again.", traceId);
+        }
     }
 
     /// <summary>
@@ -442,14 +613,15 @@ internal static class IpStageChange
     /// is its first status, so a move straight into an active stage must get the base-date rule and the CONFIRMED raise, or it would never be
     /// docketed); and the new lifecycle is active (<see cref="IpBaseDateRule.IsActive"/>: neither Planned nor Closed). A reopen of a Closed right
     /// into an active stage counts (owner rule 2026-12-17, uac-r2 item 4: an active right has its date; B3). A close (e.g. not filed), a move into
-    /// Planned and a move between active stages are not, from any start. A stored stage with no readable lifecycle is not "no stage": it is not
-    /// treated as not active. Pure.
+    /// Planned and a move between active stages are not, from any start. A stored stage with no readable lifecycle (or a lifecycle with no readable
+    /// stage) is not "no stage", and never gets here: <see cref="IpKeyFieldChange.ReadStoredAsync"/> refuses it. Pure.
     /// </summary>
     internal static bool LeavesPlanned(IReadOnlyDictionary<string, object?> storedValues, IpStatusRules.Derived moved) =>
         StoredIsNotActive(storedValues) && IpBaseDateRule.IsActive(moved);
 
     /// <summary>Whether the stored right is NOT active: its stored lifecycle is Planned or Closed, or it has no stored stage (and so no lifecycle).
-    /// A stored stage with no readable lifecycle is active (fail closed). Pure; also the base-date change's and the key-field change's test (B4).</summary>
+    /// A stored stage or lifecycle without the other is refused before any caller asks this (<see cref="IpKeyFieldChange.ReadStoredAsync"/>, DEF-40 (c));
+    /// were a stage alone to reach it, the answer is "active", never "not active". Pure; also the base-date change's and the key-field change's test (B4).</summary>
     internal static bool StoredIsNotActive(IReadOnlyDictionary<string, object?> storedValues)
     {
         if (storedValues.TryGetValue(IpStatusRules.LifecycleColumn, out var storedLifecycle) && storedLifecycle is not null)
@@ -465,9 +637,10 @@ internal static class IpStageChange
     // =====================================================================================
 
     /// <summary>
-    /// uac-r2 condition 3: the ONE set of IP right columns the stage change owns. The caller's PATCH (routine path) and the writer-identity
+    /// uac-r2 condition 3: the ONE set of IP right columns the stage change owns. The application's update (routine path) and the writer-identity
     /// update (non-routine close) set columns from this set only, and never an owner, state, status or access column. Pinned by
-    /// <c>IpStageChangeFieldSecurityGuardTests</c> (condition 2: none of them may be field-secured without a caller field-level check).
+    /// <c>IpStageChangeFieldSecurityGuardTests</c> (condition 2, as amended 2026-12-22: one of them may be field-secured only while both writes
+    /// require the caller's record-rights check, <see cref="CheckedWrite"/>).
     /// </summary>
     internal static readonly IReadOnlyList<string> StageChangeColumns =
     [
@@ -493,44 +666,32 @@ internal static class IpStageChange
     ];
 
     /// <summary>
-    /// What a non-routine close needs beyond the caller's client: the Decision Record writer (whose writer identity runs the one transaction)
-    /// and the caller-as-caller access probe with the caller's own bearer token. <c>null</c> (not wired) fails closed:
-    /// <see cref="IpErrorCodes.CloseAccessUnverified"/>, nothing written.
-    /// </summary>
-    internal sealed record NonRoutineCloseWriter(DecisionRecordWriter Records, CallerRecordAccessProbe Probe, string? CallerBearerToken);
-
-    /// <summary>
-    /// The non-routine close: CHECK as the caller, then WRITE as the writer identity, the right's close and its Decision Record in ONE
-    /// transaction (<see cref="DecisionRecordWriter.CommitIpCloseAsync"/>, the ONE call site guarded by <c>IpCloseWriterCallSiteGuardTests</c>).
+    /// The non-routine close, already checked as the caller (<paramref name="write"/>): WRITE as the writer identity, the right's close and its
+    /// Decision Record in ONE transaction (<see cref="DecisionRecordWriter.CommitIpCloseAsync"/>, the ONE call site guarded by
+    /// <c>IpCloseWriterCallSiteGuardTests</c>).
     /// </summary>
     /// <remarks>
-    /// <para><b>Fail closed before any write (condition 1).</b> The caller's rights are asked AS THE CALLER (<see cref="CallerRecordAccessProbe"/>,
-    /// OBO, <c>RetrievePrincipalAccess</c>): Write and Append on the right (what the caller's own PATCH of its lookups would need) and AppendTo on
-    /// the stage and closed-reason rows. A definite "no" is 403 <c>record_creation.denied</c> (the caller-failure shape); a missing or faulted
-    /// answer is 403 <see cref="IpErrorCodes.CloseAccessUnverified"/>. Neither reaches the writer.</para>
-    /// <para><b>The server builds the update (condition 3).</b> <see cref="BuildCloseUpdate"/> sets <see cref="NonRoutineCloseColumns"/> only,
-    /// from the rows the server read and derived; nothing in the body passes through (approval columns in the body are refused).</para>
+    /// <para><b>Fail closed before any write (condition 1).</b> The caller's rights are asked before this is reached, by the check every stage
+    /// change runs (<see cref="CallerOnRight"/>, <see cref="CheckedWrite"/>). No writer wired is 500 <see cref="IpErrorCodes.CheckFailed"/>.</para>
+    /// <para><b>The server builds the update (condition 3).</b> <see cref="BuildCloseUpdate"/> sends the checked columns
+    /// (<see cref="NonRoutineCloseColumns"/> only, <see cref="StatusFields"/>), from the rows the server read and derived; nothing in the body
+    /// passes through (approval columns in the body are refused).</para>
     /// <para><b>Concurrency (condition 5).</b> The update is conditional on the row version the server read in THIS request
     /// (<see cref="IpKeyFieldChange.ReadStoredAsync"/>), never a client value. Known limit (as for Unsecure): the caller's rights are checked
     /// before the write and can change in between; the window is one request long, and a change of the right itself is refused by the version.</para>
     /// <para><b>Walls (task 031).</b> Not on this branch; <see cref="NonRoutineCloseWallHook"/> marks where the wall check runs.</para>
     /// </remarks>
     private static async Task<IResult> CloseNonRoutineAsync(
-        Guid id, Change change, IpKeyFieldChange.StoredRow stored, IpStatusRules.IpStage stage, IpStatusRules.IpClosedReason reason,
-        IpStatusRules.Derived derived, IDataverseUserClient user, NonRoutineCloseWriter? closeWriter, ILogger logger, string traceId,
-        DateTimeOffset now, CancellationToken ct)
+        CheckedWrite write, IpStatusRules.IpStage stage, IpStatusRules.IpClosedReason reason, IDataverseUserClient user,
+        DecisionRecordWriter? records, ILogger logger, string traceId, DateTimeOffset now, CancellationToken ct)
     {
-        // A non-routine close changes the status only; the filing approval is a separate change (nothing from the body reaches the writer).
-        if (change.NamedUser || change.NamedContact || change.NamedOn)
+        var (id, stored) = (write.Right.RightId, write.Right.Stored);
+        if (records is null)
         {
-            return IpKeyFieldChange.Problem(StatusCodes.Status400BadRequest, IpErrorCodes.KeyChangeInvalid,
-                "Nothing was changed: a close for this reason does not change the filing approval; send the approval in a separate change.", traceId);
+            logger.LogError("[IP-STAGE-CHANGE] {Id}: no Decision Record writer for a non-routine close; nothing was changed (traceId={TraceId})", id, traceId);
+            return IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                "The close could not be recorded as a Decision, so nothing was changed.", traceId);
         }
-
-        // ── Condition 1: the caller's own rights, as the caller, before anything is written ──────────────────────────────
-        var access = await CallerCloseAccessAsync(id, stage.Id, reason.Id, closeWriter, logger, traceId, ct).ConfigureAwait(false);
-        if (access is not null)
-            return access;
 
         NonRoutineCloseWallHook();
 
@@ -542,17 +703,13 @@ internal static class IpStageChange
             return Results.NoContent();
         }
 
-        // ── Condition 6: the acting person, resolved server-side as the caller (never from the body) ─────────────────────
-        var me = await CallerWriteAuthorization.WhoAmIAsync(user, ct).ConfigureAwait(false);
-        if (me.Failure is { } whoAmIFailure)
-            return IpKeyFieldChange.CallerFailure(whoAmIFailure, traceId);
-
-        var rowVersion = stored.Version.ToString(CultureInfo.InvariantCulture);
+        // Condition 6: the acting person is the one the check identified, as the caller (never from the body).
+        var rowVersion = write.RowVersion;
         IpCloseDecisionRecord record;
         try
         {
-            record = await closeWriter!.Records.BuildIpCloseDecisionAsync(
-                new IpCloseDecisionRecordRequest(id, rowVersion, reason.Id, reason.Code, stage.Id, stage.Code, me.SystemUserId, DecidedOn: now),
+            record = await records.BuildIpCloseDecisionAsync(
+                new IpCloseDecisionRecordRequest(id, rowVersion, reason.Id, reason.Code, stage.Id, stage.Code, write.Right.ActingUser, DecidedOn: now),
                 ct).ConfigureAwait(false);
         }
         catch (DecisionRecordRefusedException ex)
@@ -565,7 +722,7 @@ internal static class IpStageChange
 
         try
         {
-            await closeWriter.Records.CommitIpCloseAsync(record, BuildCloseUpdate(id, rowVersion, stage, reason, derived), ct).ConfigureAwait(false);
+            await records.CommitIpCloseAsync(record, BuildCloseUpdate(id, rowVersion, write.Fields), ct).ConfigureAwait(false);
         }
         catch (DecisionRecordRefusedException ex)
         {
@@ -602,53 +759,6 @@ internal static class IpStageChange
         return Results.NoContent();
     }
 
-    /// <summary>
-    /// Condition 1: Write and Append on the right, AppendTo on the stage and the closed reason, asked AS THE CALLER; <c>null</c> when every one
-    /// is held. Any denial is 403 (the caller-failure shape); any unknown (no writer wired, no token, a faulted or missing answer) is 403
-    /// <see cref="IpErrorCodes.CloseAccessUnverified"/>. Never proceeds on a partial answer.
-    /// </summary>
-    private static async Task<IResult?> CallerCloseAccessAsync(
-        Guid rightId, Guid stageId, Guid reasonId, NonRoutineCloseWriter? closeWriter, ILogger logger, string traceId, CancellationToken ct)
-    {
-        IReadOnlyList<AccessRights?>? answers = null;
-        if (closeWriter is not null)
-        {
-            try
-            {
-                answers = await closeWriter.Probe.GetCallerRightsForRecordsOrUnknownAsync(closeWriter.CallerBearerToken,
-                [
-                    ("sprk_iprights", rightId),
-                    ("sprk_ipstage_refs", stageId),
-                    ("sprk_ipclosedreason_refs", reasonId),
-                ], ct).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-            {
-                logger.LogWarning("[IP-STAGE-CHANGE] {Id}: the caller's access check faulted ({ExceptionType}) (traceId={TraceId})",
-                    rightId, ex.GetType().Name, traceId);
-                answers = null;
-            }
-        }
-
-        if (answers is not { Count: 3 } || answers.Any(a => a is null))
-        {
-            logger.LogWarning("[IP-STAGE-CHANGE] {Id} refused: {Code}; nothing was changed (traceId={TraceId})",
-                rightId, IpErrorCodes.CloseAccessUnverified, traceId);
-            return IpKeyFieldChange.Problem(StatusCodes.Status403Forbidden, IpErrorCodes.CloseAccessUnverified,
-                "Your permission to close this record could not be verified, so nothing was changed. Try again in a few minutes.", traceId);
-        }
-
-        var right = answers[0]!.Value;
-        var held = right.HasFlag(AccessRights.Write) && right.HasFlag(AccessRights.Append)
-                   && answers[1]!.Value.HasFlag(AccessRights.AppendTo)
-                   && answers[2]!.Value.HasFlag(AccessRights.AppendTo);
-        if (held)
-            return null;
-
-        logger.LogWarning("[IP-STAGE-CHANGE] {Id} refused: the caller lacks a right the close needs; nothing was changed (traceId={TraceId})", rightId, traceId);
-        return IpKeyFieldChange.CallerFailure(new DataverseUserResponse { IsSuccess = false, StatusCode = StatusCodes.Status403Forbidden, ErrorCode = RecordCreationRefusal.DeniedCode }, traceId);
-    }
-
     /// <summary>uac-r2 review item 7: whether the right's version, re-read AS THE CALLER, is still <paramref name="readVersion"/>. False when it
     /// moved or the re-read did not answer (the caller then gets the ordinary 409, as before).</summary>
     private static async Task<bool> VersionUnmovedAsync(Guid id, long readVersion, IDataverseUserClient user, CancellationToken ct)
@@ -674,21 +784,14 @@ internal static class IpStageChange
     }
 
     /// <summary>
-    /// Condition 3: the writer-identity update of the right, built server-side: <see cref="NonRoutineCloseColumns"/> only, values from the stage
-    /// and closed-reason rows the server read and the status it derived, conditional on <paramref name="rowVersion"/> (read in this request).
+    /// Condition 3: the writer-identity update of the right, built server-side from <paramref name="fields"/> (<see cref="StatusFields"/>:
+    /// <see cref="NonRoutineCloseColumns"/> only; a cleared one null), conditional on <paramref name="rowVersion"/> (read in this request).
     /// </summary>
-    internal static UpdateRequest BuildCloseUpdate(
-        Guid rightId, string rowVersion, IpStatusRules.IpStage stage, IpStatusRules.IpClosedReason reason, IpStatusRules.Derived derived)
+    internal static UpdateRequest BuildCloseUpdate(Guid rightId, string rowVersion, IReadOnlyDictionary<string, object> fields)
     {
-        var right = new Entity(IpFamilyInvariant.RightTable, rightId)
-        {
-            RowVersion = rowVersion,
-            [IpClassificationRules.StageColumn] = new EntityReference(IpFilingTypeReader.StageTable, stage.Id),
-            [IpStatusRules.ClosedReasonColumn] = new EntityReference(IpStatusRules.ClosedReasonTable, reason.Id),
-            [IpStatusRules.LifecycleColumn] = new OptionSetValue(checked((int)derived.Lifecycle)),
-            [IpStatusRules.St27StateColumn] = derived.St27State is { } state ? new OptionSetValue(checked((int)state)) : null,
-            [IpStatusRules.St27StageColumn] = derived.St27Stage is { } st27Stage ? new OptionSetValue(checked((int)st27Stage)) : null,
-        };
+        var right = new Entity(IpFamilyInvariant.RightTable, rightId) { RowVersion = rowVersion };
+        foreach (var (column, value) in fields)
+            right[column] = value is DBNull ? null : value;
         return new UpdateRequest { Target = right, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches };
     }
 }

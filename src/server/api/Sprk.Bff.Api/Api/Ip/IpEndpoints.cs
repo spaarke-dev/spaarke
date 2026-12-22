@@ -91,11 +91,13 @@ public static class IpEndpoints
                 "(required), sprk_closedreasonid (a closing stage needs one), and optionally sprk_approvedbyuserid or " +
                 "sprk_approvedbycontactid and sprk_approvedtofileon. A move to Approved to file stamps the acting user and today when " +
                 "none is given. A move out of Planned needs the right's filing date or national-phase entry date (400 ip_base_date_required " +
-                "and nothing written, unless it is a close or the filing type's creating Action code is NONE) and a filing type (400 ip_filing_type_required). Read and written as the caller; the classification and status checks run on the right as it will be. " +
+                "and nothing written, unless it is a close or the filing type's creating Action code is NONE) and a filing type (400 ip_filing_type_required). The right is read as the caller, and their Write and Append on it are confirmed as the caller before any rule; the classification and status checks run on the right as it will be. " +
                 "A close without a reason is 400 ip_close_without_reason. A close for a non-routine reason (abandoned, withdrawn, " +
-                "surrendered, stop prosecution) is written with its Decision Record in one transaction, after the caller's Write and Append " +
-                "on the right and AppendTo on the stage and closed reason are confirmed; when they cannot be, it is 403 " +
-                "ip_close_access_unverified and nothing is written.")
+                "surrendered, stop prosecution) is written with its Decision Record in one transaction. Before any write the caller's AppendTo on " +
+                "the stage, the closed reason and the approver is confirmed as the caller. A permission that is denied or cannot be confirmed is 403 " +
+                "record_creation.denied, one answer for both; an approver who is not found or not available to the caller is 404 " +
+                "ip_record_not_found. The change is written by the application, conditional on the version read (409 ip_change_conflict when the " +
+                "right changed in between); 500 ip_check_failed when it could not be confirmed: reload before trying again.")
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -167,9 +169,9 @@ public static class IpEndpoints
         HttpContext httpContext,
         ILogger<Program> logger,
         CancellationToken ct) =>
-        IpStageChange.ApplyAsync(id, body, user, entities, logger, httpContext.TraceIdentifier, ct, clock: null,
-            closeWriter: new IpStageChange.NonRoutineCloseWriter(records, callerAccess,
-                Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext)),
+        IpStageChange.ApplyAsync(id, body, user, entities,
+            new IpBaseDateChange.WriteAccess(callerAccess, Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext)),
+            logger, httpContext.TraceIdentifier, ct, clock: null, closeRecords: records,
             confirmed: new IpStageChange.ConfirmedRaise(
                 // Resolved lazily, inside the hook's try (like the create hook): a fault building the raiser must not 500 the stage move.
                 () => httpContext.RequestServices.GetService<Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionRaiser>(),
