@@ -2839,3 +2839,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-22 IP base-date check: the 46 classes with time-outs passed on the re-run (531/0, their run); AGREE at 50fc70db1b is final. The merge is on their owner go.
 - 2026-12-22 rules 016/017 load finished 20:45 UTC, DEV clean (their report). #4471 (bulk event writes fill the External-team pass) is the same problem as #4449, which I own; one design covers both before task 415 and the first delta import.
 - 2026-12-22 build 96 candidate 677b7e8079: API, unit and architecture projects build; ArchTests 3,685/0; unit tests running.
+- 2026-12-22 onboarding 4d-1 merged as 8cfee13198, files compared with 12942270e8. Not in build 96 (677b7e8079); it goes with build 97.
