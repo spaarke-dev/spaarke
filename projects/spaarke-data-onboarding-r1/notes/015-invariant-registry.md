@@ -270,3 +270,18 @@ A new `RecordNumberCheck : IRowCheck` in `Spaarke.Dataverse/Invariants`, registe
 - The order pinned after row 2.
 - `R1TableColumnPoliciesTests` entry counts updated.
 - Fact NotLoaded → undecided.
+
+**Slice 4c built (2026-12-21), branch `work/onboarding-015-search-number` 964238ccab.** Rows 9 (Order 220) and 10 (Order 230) are as agreed; the contract is at rev. 4.5.
+
+**Job obligation (with BulkRecordWriter / task 034):** the `RecordNumberTaken` loader, `ReferenceFactLoader<RecordNumberKey, RecordNumberHolders>`, Kind = `RecordNumberCheck.RecordNumberTaken`.
+- One set read per chunk on `sprk_eventnumber` for the trimmed numbers; read every row, any statecode.
+- Keep only rows that match `RecordNumberKey.Comparer` (Dataverse may return accent-insensitive extras).
+- Return `One(id)` or `Several`, and leave out numbers nobody holds.
+- Merge entries that compare equal.
+- Throw on a read failure, never return empty.
+- Log ids and counts only.
+- Known limit: a stored value with leading whitespace isn't found by an equality filter.
+
+**Not done:**
+- The two table sets (`R1SearchIndexedTables`, `R1RecordNumberTablesWithoutKey`) are not in the no-copy guard: adding them flags 15 unrelated table lists. They are pinned by unit tests instead, as `R1SecureRootTables` is.
+- field-mapping-r1 found a single-path gap: no BFF update path refuses the record-number column (RefuseFixedAfterCreateColumns lacks it). The owner is asked in their session.
