@@ -105,14 +105,13 @@ export function describeAttachmentsNotStored(names: readonly string[] | undefine
   if (!names || names.length < 1) return null;
   const list = names.join(', ');
   return names.length === 1
-    ? `This attachment could not be added because it was not saved with the email: ${list}. To include it, choose "Save again as a new document", which saves a second copy of the email.`
-    : `These attachments could not be added because they were not saved with the email: ${list}. To include them, choose "Save again as a new document", which saves a second copy of the email.`;
+    ? `This attachment could not be stored with this email and can't be added from here: ${list}.`
+    : `These attachments could not be stored with this email and can't be added from here: ${list}.`;
 }
 
 /**
  * Task 141 review: the warning for attachments no email save ever creates a document for (a calendar file, a blocked type,
- * an inline or signature image, an empty file), or `null` when there are none. Saving the email again would not save them,
- * so it is not suggested.
+ * an inline or signature image, an empty file), or `null` when there are none.
  */
 export function describeAttachmentsNotSaveable(names: readonly string[] | undefined): string | null {
   if (!names || names.length < 1) return null;
