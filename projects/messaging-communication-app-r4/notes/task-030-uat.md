@@ -33,6 +33,38 @@ Gate ON 2026-12-15 17:48:31Z: uac-r2 set PublicConfig__FeatureFlags__messageAtta
 
 ## UAT evidence
 
-(pending)
+Environment: dev (spaarkedev1, Matter Management app), BFF build 94 (68a98ce725), attach gate ON. Tester: Claude in the desktop app's built-in browser, signed in by the owner as Ralph Schroeder (1d02f31c-…), owner go "Yes test" 2026-12-21. Other identities checked server-side with `RetrievePrincipalAccess` (read-only), because the tester cannot sign in as them.
+
+### Host 3 — conversation code page (`sprk_communicationconversationpage.html` inside main.aspx) — 2026-12-22 04:13Z
+
+| Check | Result |
+|---|---|
+| Attach menu shows "From this computer" and "Spaarke document" (gate on) | PASS |
+| Local file `uat030-direct-local.txt` uploads (89 B) | PASS. Set on the page's file input by script (DataTransfer), because the browser tool cannot reach a file input inside the web-resource iframe |
+| Existing document "Test Document 16.docx" via the Lookup Records picker | PASS |
+| Send in the Direct thread with Test User 1 | PASS. Message 5b0ff8ff-bdfd-f111-a2cf-002248359bb2, type Message, owner "Spaarke Direct Message Owners", 2 `sprk_communicationattachment` rows (type File): docs 2bd7f705-… (local) and 2fd7f705-… (a copy of Test Document 16, as designed) |
+| Sender opens both chips (preview dialog, 1 of 2 / 2 of 2) | PASS. preview-url 200; txt text and docx render in the SharePoint viewer |
+| Recipient Test User 1 can read message + both docs | PASS (RetrievePrincipalAccess = ReadAccess on all three) |
+| Non-participant Jessica Broyles (7c35232f-…) | PASS (None on the message and both docs) — NFR-01 holds |
+
+Observations (not failures):
+- The preview's Details panel shows "—" for Created by, Created and Size on both attachments (Type is filled).
+- Opened standalone (`/WebResources/sprk_communicationconversationpage.html`, no Dataverse host) the upload fails with "Dataverse is unavailable — cannot upload the attachment"; the page is only supported inside the app, so not a defect.
+- A first trial upload went onto the default (email) thread's draft by mistake; switching threads cleared the draft and no document was created for it.
 
 Code page deploy — ONE-TIME EXCEPTION to project CLAUDE.md §5 (no deploys from this project's sessions), owner go given in this session 2026-12-15 ("Deploy it from here"), after uac-r2 said host deploys are not its job. Built with the code-page-deploy procedure (shared @spaarke/auth and @spaarke/ui-components rebuilt, Vite cache cleared, `npm run build`), uploaded and published with `scripts/Deploy-WebResourceInline.ps1` to web resource 4529e3ae-3c85-f111-8076-7ced8ddc4a05. Rollback: redeploy the previous page build. No other deploy has been run from this session; the exception covers only this page.
+
+### Host 1 — Console (SpaarkeAi `sprk_spaarkeai`, Messages workspace) — 2026-12-22 04:17Z
+
+| Check | Result |
+|---|---|
+| Message compose accepts png, xlsx, pptx (uploaded 70 B / 1.5 KB / 912 B) | PASS |
+| Existing document "nda-01-bluefin-harbor-mutual3 - Clean.docx" via the picker | PASS (attached), but see defect D1 |
+| Send in the Direct thread with Test User 1 | PASS. Message cef556a4-befd-f111-a2cf-002248359bb2, 4 attachment rows, 4 docs owned by "Spaarke Direct Message Owners". The composer showed "Sending…" ~30 s before "Sent" |
+| Sender opens all four (1 of 4 … 4 of 4) | PASS. preview-url 200 ×4; the NDA renders |
+| SprkChat (Assistant) refuses png | PASS. Its file input accepts only txt, md, pdf, docx; a png set on it produced no chip (no message either) |
+| Email compose (Email workspace → New Email) accepts png, xlsx, pptx | PASS (all three listed, "Attach" ticked); draft discarded unsent |
+
+Defects found:
+- **D1** — An existing document attached to a message is copied under its SharePoint stored file name, not its document name: "nda-01-bluefin-harbor-mutual3 - Clean.docx" became "3b8e2afe60815b808baeb9ab20db1490_clean.docx" on the attachment row, the new sprk_document and the recipient's chip. Cause: `CommunicationService.cs` ~5887 `var fileName = metadata.Name` (SPE drive item name) — shared with the email send's existing-document path. Fix: prefer the source `sprk_documentname`/`sprk_filename`. ("Test Document 16.docx" was unaffected: its stored name equals its document name.)
+- **D2** — Email compose refused a local file because the same name had been uploaded before: "Could not attach uat030-sheet.xlsx: A file named "uat030-sheet.xlsx" already exists in this location." (the message upload of that name minutes earlier). Uploads share one location and do not rename on conflict.
