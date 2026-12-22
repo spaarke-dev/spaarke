@@ -405,9 +405,10 @@ internal sealed class ProjectionRun
 
         foreach (var diagnostic in plan.Diagnostics)
         {
-            if (diagnostic.Kind == PlanDiagnosticKind.NotStarted)
+            if (diagnostic.Kind is PlanDiagnosticKind.NotStarted or PlanDiagnosticKind.ScopeOff or PlanDiagnosticKind.Abandoned
+                or PlanDiagnosticKind.SeriesComplete or PlanDiagnosticKind.OutsideRuleRange or PlanDiagnosticKind.RuleNotMatched)
             {
-                // Information only (R4c-7): the projection plans nothing for that start, as the evaluator decided; never a defect.
+                // Information only (R4c-7, tasks 405c and 405k): the projection plans nothing for that start, as the evaluator decided; never a defect.
                 continue;
             }
 

@@ -109,6 +109,20 @@ public sealed record CreateTaskIntent : PlanIntent
     /// </summary>
     public RuleTaskAssignees? Assignees { get; init; }
 
+    /// <summary>
+    /// Task 405c: the outcome of a Task that is created already closed, as the record of a decision nobody has to act on (a renewal period's
+    /// do-not-pay record); null for every Task that is work, which is created open. Only <see cref="ContentCompletionOutcome.Abandoned"/>, on a
+    /// Task with no reminders (<see cref="OutcomePlan.Validate"/>): any other outcome belongs to a Task that was open and somebody closed.
+    /// The executor must create it closed in one write, never open first. A plan stored before this field reads as null.
+    /// </summary>
+    public ContentCompletionOutcome? ClosedOutcome { get; init; }
+
+    /// <summary>
+    /// Task 405c: the side this Task is on when the plan carries two alternatives for its renewal period (<see cref="PlanAlternative"/>); null
+    /// for every other Task, which is created whenever the plan is executed. A plan stored before this field reads as null.
+    /// </summary>
+    public PlanAlternative? Alternative { get; init; }
+
     // The synthesized PrintMembers would call LocalDate.ToString(), which depends on the thread culture (RulesPurityTests).
     protected override bool PrintMembers(StringBuilder builder)
     {
@@ -125,7 +139,9 @@ public sealed record CreateTaskIntent : PlanIntent
             .Append(", FinalDueDate = ").Append(RuleDateText.Iso(FinalDueDate))
             .Append(", BaseDate = ").Append(RuleDateText.Iso(BaseDate))
             .Append(", Reminders = ").Append(Reminders)
-            .Append(", Assignees = ").Append(Assignees);
+            .Append(", Assignees = ").Append(Assignees)
+            .Append(", ClosedOutcome = ").Append(ClosedOutcome)
+            .Append(", Alternative = ").Append(Alternative);
         return true;
     }
 }

@@ -49,6 +49,31 @@ public sealed class DualPathPlanTests
             .Should().BeEquivalentTo(["2027-03-01", "2027-03-02"]);
     }
 
+    [Theory(DisplayName = "510: a plan that a later build stored (tests/fixtures/rules-plans) is read and compared, not reported unreadable")]
+    [MemberData(nameof(StoredPlanFixtures.All), MemberType = typeof(StoredPlanFixtures))]
+    public void AStoredPlanOfALaterBuild_IsCompared(string fixture)
+    {
+        var stored = new ProposedPlan(StoredPlanFixtures.Json(fixture), StoredPlanFixtures.Hash(fixture), "test-release.1");
+        var other = new ProposedPlan(StoredPlanFixtures.Json("405c-scope-off"), StoredPlanFixtures.Hash("405c-scope-off"), "test-release.1");
+
+        DualPathPlanComparer.Compare(stored, stored).Should().BeEmpty();
+        DualPathPlanComparer.Compare(stored, other).Should().BeEquivalentTo(fixture.EndsWith("do-not-renew", StringComparison.Ordinal)
+            ? new[] { "RaiseRenewal:US-PAT-MAINTENANCE:period:1", "CreateTask:US-PAT-MAINTENANCE:period:1/do-not-pay", "CreateTask:US-PAT-MAINTENANCE:period:1/due", "CreateTask:US-PAT-MAINTENANCE:period:1/grace" }
+                .Select(i => new DualPathDifference("plan:" + i, DualPathPlanComparer.Present, DualPathPlanComparer.Absent)).ToArray()
+            : [], "only the renewal's own intents differ; a diagnostic is no computed date");
+    }
+
+    [Theory(DisplayName = "510: a plan with an unknown kind or member is still unreadable")]
+    [MemberData(nameof(StoredPlanFixtures.Unknown), MemberType = typeof(StoredPlanFixtures))]
+    public void AStoredPlanWithUnknownContent_IsUnreadable(string fixture, string known, string unknown)
+    {
+        var (json, hash) = StoredPlanFixtures.WithUnknown(fixture, known, unknown);
+        var good = new ProposedPlan(StoredPlanFixtures.Json(fixture), StoredPlanFixtures.Hash(fixture), "test-release.1");
+
+        DualPathPlanComparer.Compare(good, new ProposedPlan(json, hash, "test-release.1")).Should().ContainSingle()
+            .Which.Should().Be(new DualPathDifference("plan", DualPathPlanComparer.Readable, DualPathPlanComparer.Unreadable));
+    }
+
     [Fact(DisplayName = "510: a statutory bar one plan has and the other lacks is a difference, with '(none)' for the missing date")]
     public void AFinalDueDate_OnlyOnePlanHas_IsADifference()
     {

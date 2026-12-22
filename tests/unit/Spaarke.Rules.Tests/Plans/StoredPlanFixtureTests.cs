@@ -1,0 +1,53 @@
+using System.Text;
+using Spaarke.Rules.Model;
+using Spaarke.Rules.Plans;
+using Xunit;
+
+namespace Spaarke.Rules.Tests.Plans;
+
+/// <summary>
+/// spaarke-rules-engine-r1: plans written by the builds of tasks 405c and 405k are read here, one build before those writers ship, with the hash
+/// the writing build computed. An unknown kind or member is still refused.
+/// </summary>
+public sealed class StoredPlanFixtureTests
+{
+    public static TheoryData<string> Fixtures() => new(PlanFixtures.Names());
+
+    [Theory(DisplayName = "A plan the writers' build stored is read, validates, keeps its bytes and has the hash that build computed")]
+    [MemberData(nameof(Fixtures))]
+    public void AStoredPlanIsRead_WithItsOwnHash(string name)
+    {
+        var plan = PlanFixtures.Plan(name);
+
+        Assert.Equal(PlanFixtures.Hash(name), PlanJson.Hash(plan));
+        Assert.Equal(PlanFixtures.Json(name), Encoding.UTF8.GetString(PlanJson.Canonical(plan)));
+    }
+
+    [Fact(DisplayName = "Together the fixtures show the five kinds, both alternatives and a Task created closed")]
+    public void TheFixturesShowTheNewContent()
+    {
+        var plans = PlanFixtures.Names().Select(PlanFixtures.Plan).ToList();
+        var tasks = plans.SelectMany(p => p.Intents).OfType<CreateTaskIntent>().ToList();
+
+        Assert.Equal(
+            [PlanDiagnosticKind.ScopeOff, PlanDiagnosticKind.Abandoned, PlanDiagnosticKind.SeriesComplete, PlanDiagnosticKind.OutsideRuleRange, PlanDiagnosticKind.RuleNotMatched],
+            plans.SelectMany(p => p.Diagnostics).Select(d => d.Kind).Distinct().Order());
+        Assert.Contains(tasks, t => t.Alternative == PlanAlternative.DoNotPayRecord && t.ClosedOutcome == ContentCompletionOutcome.Abandoned);
+        Assert.Contains(tasks, t => t.Alternative == PlanAlternative.OpenTasks && t.ClosedOutcome is null);
+    }
+
+    [Theory(DisplayName = "An unknown diagnostic kind, alternative or member is still refused")]
+    [InlineData("405c-scope-off", "\"kind\":\"ScopeOff\"", "\"kind\":\"ScopeUnknown\"")]
+    [InlineData("405c-scope-off", "\"kind\":\"ScopeOff\"", "\"kind\":\"scopeOff\"")]
+    [InlineData("405c-do-not-renew", "\"alternative\":\"OpenTasks\"", "\"alternative\":\"Unknown\"")]
+    [InlineData("405c-do-not-renew", "\"alternative\":\"OpenTasks\"", "\"unknownMember\":\"OpenTasks\"")]
+    [InlineData("405c-do-not-renew", "\"closedOutcome\":\"Abandoned\"", "\"closedOutcome\":\"Unknown\"")]
+    public void UnknownContentIsRefused(string name, string known, string unknown)
+    {
+        var json = PlanFixtures.Json(name);
+        Assert.Contains(known, json, StringComparison.Ordinal);
+
+        Assert.False(PlanJson.TryParse(json.Replace(known, unknown, StringComparison.Ordinal), out _, out var error));
+        Assert.NotNull(error);
+    }
+}
