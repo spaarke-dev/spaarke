@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Collections.Immutable;
 
 namespace Spaarke.Dataverse.Invariants;
@@ -25,6 +26,14 @@ namespace Spaarke.Dataverse.Invariants;
 /// </remarks>
 public static class RecordInvariants
 {
+    /// <summary>
+    /// The tables no load may write yet: their contract rows are not all registered (every R1 table lacks the owner rule until
+    /// slice 4e, so a row filed under a Secure record would load with the wrong owner; uac-r2, 2026-12-22). The registry answers
+    /// <see cref="RecordTableAdmission.RulesIncomplete"/> for them. Slice 4e removes a table with its last required row.
+    /// </summary>
+    public static FrozenSet<string> ClosedToLoads { get; } =
+        RecordColumnSets.R1TableColumnPolicies.Keys.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>
     /// Every entry: per R1 table, in ordinal table order, the row-1 check, the row-2 check, then (where the table has them) the
     /// row-9, row-10, row-NEW-7 and row-NEW-8 checks, the row-4 derivation and check, and the private message check, in their order

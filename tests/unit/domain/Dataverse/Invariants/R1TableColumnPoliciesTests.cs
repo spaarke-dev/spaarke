@@ -241,11 +241,11 @@ public class R1TableColumnPoliciesTests
     }
 
     [Fact]
-    public void TheRegistry_OverTheEntries_AdmitsExactlyTheR1Tables()
+    public void TheRegistry_OverTheEntries_KnowsExactlyTheR1Tables_AndAdmitsNoneBeforeTheOwnerRule()
     {
         var registry = new RecordInvariantRegistry(RecordInvariants.Entries, []);
         foreach (var table in R1Tables)
-            registry.GetTableAdmission(table).Should().Be(RecordTableAdmission.Admitted, table);
+            registry.GetTableAdmission(table.ToUpperInvariant()).Should().Be(RecordTableAdmission.RulesIncomplete, "{0} has no owner rule before slice 4e", table);
         registry.GetTableAdmission("sprk_invoice").Should().Be(RecordTableAdmission.Unregistered);
         registry.GetTableAdmission("sprk_organization").Should().Be(RecordTableAdmission.Unregistered, "no rule yet (Q-F5)");
     }

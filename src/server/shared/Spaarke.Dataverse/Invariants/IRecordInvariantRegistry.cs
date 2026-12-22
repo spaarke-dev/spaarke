@@ -70,6 +70,10 @@ public enum RecordTableAdmission
 
     /// <summary>The writer may write the table; every row still goes through <see cref="IRecordInvariantRegistry.EvaluateAsync"/>.</summary>
     Admitted,
+
+    /// <summary>The table has entries, but a contract §4 row a load needs is not registered yet
+    /// (<see cref="RecordInvariants.ClosedToLoads"/>): the writer writes nothing to it.</summary>
+    RulesIncomplete,
 }
 
 /// <summary>Contract §2.1 <c>Operation</c>: <c>Create | Update(storedRow)</c>.</summary>
