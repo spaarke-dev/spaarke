@@ -233,16 +233,21 @@ public partial class CommunicationPostSendTests
     }
 
     /// <summary>From here the host dies inside enrichment: the steps ran (<paramref name="wroteReviewRow"/>: one of them a review row),
-    /// and the call never returns, so no later marker is written.</summary>
-    private static void HostDiesInsideEnrichment(Harness h, bool wroteReviewRow) =>
+    /// and that first call never returns, so no later marker is written. A second call returns, so a repeated run fails the test, not hangs it.</summary>
+    private static void HostDiesInsideEnrichment(Harness h, bool wroteReviewRow)
+    {
+        var died = false;
         h.Enrichment.Setup(e => e.EnrichAsync(It.IsAny<Guid>(), It.IsAny<CommunicationDirection>(), It.IsAny<NormalizedMessage>(), It.IsAny<Guid?>(),
                 It.IsAny<Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache?>(), It.IsAny<CancellationToken>()))
             .Returns((Guid id, CommunicationDirection _, NormalizedMessage _, Guid? _, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? _, CancellationToken _) =>
             {
+                if (died) return Task.CompletedTask;
+                died = true;
                 if (wroteReviewRow)
                     lock (h.Created) h.Created.Add((new Entity("sprk_emailreviewlog") { ["sprk_communication"] = new EntityReference("sprk_communication", id) }, Guid.NewGuid()));
                 return new TaskCompletionSource().Task;
             });
+    }
 
     private static List<string> IncompleteWarnings(Harness h) =>
         h.HandlerLog.At(LogLevel.Warning).Where(l => l.Contains("may be incomplete")).ToList();
