@@ -657,6 +657,8 @@ Order on DEV: onboarding's yes, then both live steps in one session on the owner
 - The state is compared before W3 decides. "No row" means Create at the computed id. Any difference answers Unavailable `ip_renewal.changed` (the existing code), AlreadyWritten included. W3 does not read again and retry by itself.
 - The caller reads the state again for each delivery.
 - Tests with a pause between the call and W3's read, in both orders.
-- Order: after PeriodStanding and the one-history slice (same files), before 405n. The engine handler's first use lands in the same merge (asked who edits it).
+- Order: after PeriodStanding and the one-history slice (same files), before 405n. Agreed in full by rules-engine-r1.
+- The same merge holds the engine handler's first use, and IP makes that edit (rules-engine-r1's OK, 2026-12-22): only the state read just before the call, inside `RaiseRenewalHandler.ApplyAsync`. Base it on engine 405c, whose `ResultOf` ends the run Failed on a final Unavailable. Add one test there: `ip_renewal.changed` on an earlier delivery is retried; on the final one the run ends Failed with that code. 405n then moves the read and the call into its guard.
+- uac-r2 reviews the change before it merges.
 
 **Lookup ids, follow-up (uac-r2, optional):** a guard that fails when an IP rule reads a lookup through `Id(...)` that is neither in `IpLookupIdCheck.ColumnsByTable` nor in a short list of rules that require it themselves. Take it with the one-history slice.
