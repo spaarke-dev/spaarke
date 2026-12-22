@@ -387,9 +387,11 @@ Worktree `C:\code_files\spaarke-wt-onboarding-015-derivations`, branch `work/onb
 | the filing lookups | event, communication, document |
 | the regarding pair | event, communication, project (for a project it is the filing link secure inheritance follows) |
 
-**4d-2 addition (2026-12-22; sent to uac-r2 and field-mapping-r1, answers pending).** The design said a row filed under no intermediate derives nothing; contract row 4 says a direct-core row takes its core lookup from the pair, and no BFF code was found that does it. So on the load:
+**4d-2 addition (2026-12-22; sent to uac-r2 and field-mapping-r1, uac-r2 AGREED with the conditions below; field-mapping-r1 pending).** The design said a row filed under no intermediate derives nothing; contract row 4 says a direct-core row takes its core lookup from the pair, and no BFF code was found that does it. So on the load:
 - Pair names a core record, typed lookup empty: filled from the pair; a different lookup is `invariant.I-1.stamp_mismatch`.
 - Pair names an intermediate this table can be filed under, typed lookup empty: `.typed_lookup_missing` (facts are asked before derivations, so its roots cannot be loaded).
 - An Update moves the filing over a stored stamp it does not replace: `.stored_stamp_differs`. Unread or alternate-key filing column: `.undecided`.
-- Asked: should the load refuse a private message that carries any filing (its own check)? Proposed yes.
+- Fill only when no other core lookup is on the row; otherwise `.stamp_mismatch`.
+- A private message that carries any filing is refused by its own check (merged row, both update directions; an unread marker is undecided), using the one shared rule.
+- **Binding on 4d-3, 4e and 4d-4 (uac-r2):** a filled lookup counts exactly as if the file had supplied it: owner, Secure decision, Access Permission, mapping source. Facts are asked BEFORE derivations, so those slices must take the filing parent from the PAIR too when its typed lookup is empty (the pair gives a record type id, not a table: key the fact on the type id and record id, or resolve the table first). The 4d-3 note "same tops as the row with its stamps" does not hold for this case. Required test in 4e: pair names a Secure matter, typed lookup empty, the row gets the Secure owner; the same row in 4d-3 inherits that matter's Access Permission.
 - `.claude/patterns/CAPABILITY-INDEX.md` row 4 must name `CoreAncestorTaxonomy.cs` (main session edits it, in the 4d-2 PR).
