@@ -606,3 +606,8 @@ Relayed by rules-engine-r1. Both are built from 2b74fa1f7b and edit no IP files,
 - **Binding for module → master:** the IP branch does not merge to master until 405b's switch commit is on it (405a at 2b74fa1f7b carries a caller with no switch).
 - **Binding for 064b/064f:** a completion raise answered Unavailable while the switch is off stays retryable. IP's retry cap must not drop it as final.
 - **Known effect:** periods planned while the switch is off never reach sprk_iprenewal on their own. Turn-on needs a re-plan of the affected rights (405g).
+
+## Owner decisions on 064c (2026-12-22)
+- **OQ-5:** "follow recommendation". When an instruction no longer decides a period, its standing decision is withdrawn to undecided, through the pinned W5 entry, with a record. Periods a person decided are untouched.
+- **OQ-12:** "follow recommendation". The engine's renewal calls stay off on DEV (the `Rules:IpRenewals:Enabled` switch) until 064c-1 to 064c-4 have passed review, the field security is live, and engine 405e, 405f and 405g are in.
+- **OQ-3 (the cap):** the owner questioned 250 as arbitrary ("what if there are 251?"). Open; see the next owner answer.
